@@ -1,0 +1,29 @@
+[Unit]
+Description=Verify the private epoch 296 retained prefix while its exact holder is live
+Requisite=foundation-296-retained-prefix-restore-v2.service
+After=foundation-296-retained-prefix-restore-v2.service
+ConditionPathExists=/var/lib/jetstreamer/horizon296-retained-prefix-restore-v2/restored.json
+ConditionPathExists=/var/lib/jetstreamer/horizon296-retained-prefix-selection-v3/admission.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon296-retained-prefix-selection-v3/launch.json
+
+[Service]
+Type=exec
+ExecStart=/var/lib/jetstreamer/horizon296-retained-prefix-selection-v3/output/verify-virtual-inputs verify-restored-prefix
+RuntimeMaxSec=9000
+AllowedCPUs=30-31
+CPUAffinity=30-31
+MemoryMax=8G
+MemorySwapMax=0
+LimitFSIZE=8M
+TasksMax=64
+Restart=no
+OOMPolicy=kill
+KillMode=control-group
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer/horizon296-retained-prefix-selection-v3
+ReadOnlyPaths=/var/lib/jetstreamer/horizon296-retained-prefix-selection-v3/output
+UnsetEnvironment=HORIZON_ACCESS_KEY_ID HORIZON_SECRET_ACCESS_KEY HORIZON_S3_ENDPOINT
+UMask=0077

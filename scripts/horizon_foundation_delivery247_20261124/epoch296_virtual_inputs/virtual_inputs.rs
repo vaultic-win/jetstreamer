@@ -1,5 +1,6 @@
 #[path = "../../../tools/horizon266-dense-prefix/src/original_view.rs"]
 mod original_view;
+mod restored_prefix;
 mod selected_prefix;
 
 use jetstreamer_horizon::archive::{ArchiveProvenance, ArchiveReader};
@@ -121,8 +122,47 @@ fn stamp(meta: &std::fs::Metadata) -> (u64, u64, u64, i64, i64, i64, i64) {
     )
 }
 
+fn verify_prefix(file: &File) -> Result<serde_json::Value> {
+    let start = file.metadata()?;
+    let extent = original_view::RetainedExtent {
+        epoch: 296,
+        first: 127_872_000,
+        declared: 432_000,
+        width: 128,
+        buckets: 1_849,
+        bytes: 113_854_038_222,
+    };
+    ensure(
+        start.len() == extent.bytes && start.is_file(),
+        "unexpected prefix descriptor identity",
+    )?;
+    let expected = "a9b0e1361ee33a8dcef7fc11d5a1f25f2ee810c6790ebedc423d0e3e4a875bc5";
+    let index = original_view::derive_for(file, &extent)?;
+    let mut input = original_view::open_for(file, &index, extent.bytes)?;
+    let proof = verify(
+        &mut input,
+        Selection {
+            source_sha: expected,
+            first: 127_872_000,
+            last: 128_102_033,
+            terminal_hash: "5eWvmTZ2g9vHxpGi2stW1cc8xtAtWPadqzA3ZXEvLyAJ",
+            raw_start: None,
+            raw_next: None,
+        },
+        extent.bytes,
+    )?;
+    ensure(
+        stamp(&file.metadata()?) == stamp(&start),
+        "retained prefix descriptor changed",
+    )?;
+    Ok(proof)
+}
+
 fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if args == ["verify-restored-prefix"] {
+        return restored_prefix::run();
+    }
     let proof = match args.as_slice() {
         [mode, path] if mode == "tail" => {
             let path = Path::new(path);
@@ -163,41 +203,13 @@ fn main() -> Result<()> {
                 "prefix descriptor must be read only",
             )?;
             let file = unsafe { File::from_raw_fd(fd) };
-            let start = file.metadata()?;
-            let extent = original_view::RetainedExtent {
-                epoch: 296,
-                first: 127_872_000,
-                declared: 432_000,
-                width: 128,
-                buckets: 1_849,
-                bytes: 113_854_038_222,
-            };
-            ensure(
-                start.len() == extent.bytes && start.is_file(),
-                "unexpected prefix descriptor identity",
-            )?;
-            let expected = "a9b0e1361ee33a8dcef7fc11d5a1f25f2ee810c6790ebedc423d0e3e4a875bc5";
-            let index = original_view::derive_for(&file, &extent)?;
-            let mut input = original_view::open_for(&file, &index, extent.bytes)?;
-            let proof = verify(
-                &mut input,
-                Selection {
-                    source_sha: expected,
-                    first: 127_872_000,
-                    last: 128_102_033,
-                    terminal_hash: "5eWvmTZ2g9vHxpGi2stW1cc8xtAtWPadqzA3ZXEvLyAJ",
-                    raw_start: None,
-                    raw_next: None,
-                },
-                extent.bytes,
-            )?;
-            ensure(
-                stamp(&file.metadata()?) == stamp(&start),
-                "retained prefix descriptor changed",
-            )?;
-            proof
+            verify_prefix(&file)?
         }
-        _ => return Err(invalid("expected tail PATH or prefix-fd FD").into()),
+        _ => {
+            return Err(
+                invalid("expected tail PATH, prefix-fd FD, or verify-restored-prefix").into(),
+            );
+        }
     };
     println!("{proof}");
     Ok(())

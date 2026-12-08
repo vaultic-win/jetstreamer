@@ -5,6 +5,28 @@ pub(super) const ACTION: &str = "holding-foundation-296-codec-prefix-restore";
 const STATE_ROOT: &str = "/var/lib/jetstreamer/horizon296-retained-prefix-restore-v1";
 const MOUNT_ROOT: &str = "/run/foundation-296-retained-prefix";
 const UNIT: &str = "foundation-296-retained-prefix-restore-v1.service";
+const RETRY_STATE_ROOT: &str = "/var/lib/jetstreamer/horizon296-retained-prefix-restore-v2";
+const RETRY_MOUNT_ROOT: &str = "/run/foundation-296-retained-prefix-v2";
+const RETRY_UNIT: &str = "foundation-296-retained-prefix-restore-v2.service";
+
+struct Route {
+    state: &'static str,
+    mount: &'static str,
+    unit: &'static str,
+}
+
+fn route(spec_path: &Path) -> Result<Route> {
+    for (state, mount, unit) in [
+        (STATE_ROOT, MOUNT_ROOT, UNIT),
+        (RETRY_STATE_ROOT, RETRY_MOUNT_ROOT, RETRY_UNIT),
+    ] {
+        if spec_path == Path::new(state).join("restore.json") {
+            return Ok(Route { state, mount, unit });
+        }
+    }
+    anyhow::bail!("foreign epoch 296 restore plan path")
+}
+
 const MOUNT_BYTES: u64 = 128 << 30;
 const RAM_BYTES: u64 = 144 << 30;
 const HOME_BYTES: u64 = 128 << 20;
@@ -181,9 +203,10 @@ fn suffix_226_closed(roster: &Value, fleet: &Value) -> bool {
             .is_some_and(|digest| digest.len() == 64 && pair["archive_metadata_sha256"] == digest)
 }
 
-fn validate_admission(plan: &RestorePlan, mount: &Path) -> Result<()> {
+fn validate_admission(plan: &RestorePlan, route: &Route) -> Result<()> {
+    let mount = Path::new(route.mount);
     ensure!(
-        plan.admission.path == Path::new(STATE_ROOT).join("admission.json"),
+        plan.admission.path == Path::new(route.state).join("admission.json"),
         "foreign epoch 296 restore admission"
     );
     let admission = saved(&plan.admission)?;
@@ -215,7 +238,7 @@ fn validate_admission(plan: &RestorePlan, mount: &Path) -> Result<()> {
         .as_u64()
         .context("missing restore census time")?;
     let fs = mount.symlink_metadata()?;
-    let state = Path::new(STATE_ROOT);
+    let state = Path::new(route.state);
     let home_required = cap["required_disk_bytes"]
         .as_u64()
         .and_then(|bytes| bytes.checked_add(HOME_BYTES)?.checked_add(support_disk))
@@ -230,7 +253,7 @@ fn validate_admission(plan: &RestorePlan, mount: &Path) -> Result<()> {
         .context("missing protected cgroup growth")?;
     ensure!(
         admission["schema"] == "foundation-epoch296-prefix-restore-admission-v1"
-            && admission["unit"] == UNIT
+            && admission["unit"] == route.unit
             && admission["prerequisite"] == json!(plan.prerequisite)
             && admission["custody"] == json!(plan.custody)
             && admission["mount"] == json!(mount)
@@ -270,7 +293,7 @@ fn validate_admission(plan: &RestorePlan, mount: &Path) -> Result<()> {
             && available(state)? >= home_required,
         "prefix restore requires fresh capacity through its exact mount and cgroup"
     );
-    accounts229::admitted_scope(UNIT, RAM_BYTES)?;
+    accounts229::admitted_scope(route.unit, RAM_BYTES)?;
     ensure!(
         fs::read_to_string("/proc/self/status")?
             .lines()
@@ -301,10 +324,11 @@ pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
         custody: plan.custody.clone(),
         admission: None,
     })?;
-    let mount = Path::new(MOUNT_ROOT);
-    let state = Path::new(STATE_ROOT);
+    let route = route(&spec.path)?;
+    let mount = Path::new(route.mount);
+    let state = Path::new(route.state);
     private(state)?;
-    validate_admission(&plan, mount)?;
+    validate_admission(&plan, &route)?;
     let mount_before = mount.symlink_metadata()?;
     let mount_witness = state.join("mount.json");
     let pid = std::process::id();

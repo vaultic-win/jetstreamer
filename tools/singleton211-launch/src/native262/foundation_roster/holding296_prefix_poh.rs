@@ -85,13 +85,22 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
 
 pub(super) const RESTORE_UNIT: &str = "foundation-296-retained-prefix-restore-v1.service";
 const RESTORE_ROOT: &str = "/var/lib/jetstreamer/horizon296-retained-prefix-restore-v1";
+pub(super) const RETRY_RESTORE_UNIT: &str = "foundation-296-retained-prefix-restore-v2.service";
+pub(super) const RETRY_RESTORE_ROOT: &str =
+    "/var/lib/jetstreamer/horizon296-retained-prefix-restore-v2";
+pub(super) const RETRY_RESTORE_MOUNT: &str = "/run/foundation-296-retained-prefix-v2";
 const RESTORE_ACTION: &str = "holding-foundation-296-codec-prefix-restore";
 const RESTORE_MOUNT: &str = "/run/foundation-296-retained-prefix";
 const RESTORE_BYTES: u64 = 128 << 30;
 const RESTORE_MEMORY: u64 = 144 << 30;
 
-pub(super) fn active_restore(n: &mut Native) -> Result<AuxiliaryOwner> {
-    let root = Path::new(RESTORE_ROOT);
+pub(super) fn active_restore(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
+    let (root, mount_path) = match unit {
+        RESTORE_UNIT => (RESTORE_ROOT, RESTORE_MOUNT),
+        RETRY_RESTORE_UNIT => (RETRY_RESTORE_ROOT, RETRY_RESTORE_MOUNT),
+        _ => bail!("foreign epoch 296 restore unit"),
+    };
+    let root = Path::new(root);
     let path = root.join("launch.json");
     trusted_parents(&path)?;
     let launch = Bound::new(&path, hash(&path)?);
@@ -104,16 +113,13 @@ pub(super) fn active_restore(n: &mut Native) -> Result<AuxiliaryOwner> {
     image.artifact()?;
     let witness = binding(&record["mount_witness"])?;
     let mount = witness.sealed()?;
-    let owner = n.show_fields(
-        RESTORE_UNIT,
-        &format!("{OWNER_FIELDS},LimitFSIZE,RuntimeMaxUSec"),
-    )?;
+    let owner = n.show_fields(unit, &format!("{OWNER_FIELDS},LimitFSIZE,RuntimeMaxUSec"))?;
     let iid = text(&owner, "InvocationID")?;
-    let memory = live::finite_owner(&owner, RESTORE_UNIT, iid, RESTORE_MEMORY)?;
+    let memory = live::finite_owner(&owner, unit, iid, RESTORE_MEMORY)?;
     let pid = text(&owner, "MainPID")?.parse()?;
     let ticks = process_ticks(pid)?;
     let process = PathBuf::from(format!("/proc/{pid}"));
-    let host_mount = process.join("root").join(&RESTORE_MOUNT[1..]);
+    let host_mount = process.join("root").join(&mount_path[1..]);
     let observed_mount = fs::metadata(&host_mount)?;
     let expected = [
         image
@@ -140,12 +146,12 @@ pub(super) fn active_restore(n: &mut Native) -> Result<AuxiliaryOwner> {
             && request["custody"] == fit["custody"]
             && fit["custody"]["sha256"]
                 == "5f73481e53ee0dd416d2ea6b3162da2879dbffc824d8f3a92f43dd9f6a18c745"
-            && fit["unit"] == RESTORE_UNIT
+            && fit["unit"] == unit
             && fit["publication_authorized"] == false
             && fit["home_bytes"] == DISK
             && fit["ram_bytes"] == RESTORE_MEMORY
             && fit["mount_bytes"] == RESTORE_BYTES
-            && fit["mount"] == RESTORE_MOUNT
+            && fit["mount"] == mount_path
             && fit["cpus"] == CPUS
             && owner["AllowedCPUs"] == CPUS
             && owner["LimitFSIZE"] == RESTORE_BYTES.to_string()
@@ -169,7 +175,7 @@ pub(super) fn active_restore(n: &mut Native) -> Result<AuxiliaryOwner> {
             && mount["plan"] == json!(plan)
             && mount["producer_pid"] == pid
             && mount["invocation_id"] == iid
-            && mount["mount"] == RESTORE_MOUNT
+            && mount["mount"] == mount_path
             && mount["host_view"] == json!(host_mount)
             && mount["device"] == observed_mount.dev()
             && mount["inode"] == observed_mount.ino()
