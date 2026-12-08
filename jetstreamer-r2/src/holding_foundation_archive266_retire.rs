@@ -1,6 +1,9 @@
 use super::super::{retirement, runner};
 use super::*;
 
+#[path = "holding_foundation_archive266_restored_predecessor.rs"]
+mod restored_predecessor;
+
 const CHECK: &str = if WINDOW_115063169 {
     "holding-foundation-266-115063169-check-retire"
 } else if WINDOW_115057217 {
@@ -198,10 +201,13 @@ struct Plan {
     custody: Bound,
     local_private_retirement_authorized: bool,
     restore_roster: Option<Bound>,
+    restored_projection: Option<Bound>,
+    restored_check_completion: Option<Bound>,
 }
 
 pub(super) fn command(action: &str) -> bool {
     (matches!(action, CHECK | APPLY)
+        || (WINDOW_115063169 && matches!(action, restored_predecessor::CHECK_ACTION | restored_predecessor::APPLY_ACTION))
         || (WINDOW_115063169
             && matches!(action, RESTORE | BOOKED_RESTORE | RANGED_RESTORE | DEADLINE_RESTORE | SUBRANGE_RESTORE)))
         && is_lower_hex(PARK_IID, 32)
@@ -629,11 +635,18 @@ struct Native {
     stamp: Option<Stamp>,
     operation: Value,
     scoped_apply: bool,
+    restored: Option<restored_predecessor::Restored>,
 }
 
 impl Native {
+    fn source(&self) -> &'static Path {
+        Path::new(if self.restored.is_some() { restored_predecessor::SOURCE } else { SOURCE })
+    }
+
     fn phase_name(&self, phase: &str) -> String {
-        if self.scoped_apply || WINDOW_115063169 {
+        if self.restored.is_some() {
+            format!("archive266-{LAST_SLOT}-retire-restored-{phase}.json")
+        } else if self.scoped_apply || WINDOW_115063169 {
             format!("archive266-{LAST_SLOT}-retire-sibling-{phase}.json")
         } else {
             format!("archive266-{LAST_SLOT}-retire-{phase}.json")
@@ -668,9 +681,12 @@ impl Native {
         } else {
             verify_replacement(&self.candidate)?;
         }
+        if let Some(restored) = &self.restored {
+            restored.recheck()?;
+        }
         park_terminal()?;
         verify_key(&self.launch_ref, &self.launch, &self.key_ref)?;
-        let source = Path::new(SOURCE);
+        let source = self.source();
         ensure!(
             retirement::absent(&source.with_extension("jet.sha256"))?,
             "epoch 266 private window now has a checksum sidecar"
@@ -680,7 +696,8 @@ impl Native {
             .and_then(Path::parent)
             .context("missing original run root")?;
         if self.scoped_apply {
-            retirement::require_no_scheduled_readers_for_archive266_apply(run, source, APPLY_UNIT)?;
+            let apply = if self.restored.is_some() { restored_predecessor::APPLY_UNIT } else { APPLY_UNIT };
+            retirement::require_no_scheduled_readers_for_archive266_apply(run, source, apply)?;
         } else {
             retirement::require_no_scheduled_readers(run, source)?;
         }
@@ -700,7 +717,7 @@ impl Native {
             &self.phase("unlink-intent")?,
         )?;
         ensure!(
-            retirement::absent(Path::new(SOURCE))?,
+            retirement::absent(self.source())?,
             "original path reappeared"
         );
         Ok(())
@@ -726,7 +743,7 @@ impl runner::RetireOperations for Native {
     fn state(&self) -> Result<runner::RetireState> {
         let exists = |phase| Ok::<_, anyhow::Error>(!retirement::absent(&self.phase_path(phase))?);
         Ok(runner::RetireState {
-            source: !retirement::absent(Path::new(SOURCE))?,
+            source: !retirement::absent(self.source())?,
             quarantine: !retirement::absent(&self.quarantine)?,
             intent: exists("intent")?,
             verified: exists("quarantine-verified")?,
@@ -737,7 +754,7 @@ impl runner::RetireOperations for Native {
 
     async fn step(&mut self, step: runner::RetireStep) -> Result<()> {
         use runner::RetireStep::*;
-        let source = Path::new(SOURCE);
+        let source = self.source();
         match step {
             Inspect => self.inspect()?,
             HashOriginal | HashQuarantine => {
@@ -770,9 +787,13 @@ impl runner::RetireOperations for Native {
             Rename => {
                 let from = Self::directory(source)?;
                 let to = Self::directory(&self.quarantine)?;
+                let original = if let Some(restored) = &self.restored {
+                    restored.stamp()?
+                } else {
+                    super::source(&self.candidate["archive"])?
+                };
                 ensure!(
-                    from.metadata()?.dev() == to.metadata()?.dev()
-                        && super::source(&self.candidate["archive"])? == self.expected,
+                    from.metadata()?.dev() == to.metadata()?.dev() && original == self.expected,
                     "epoch 266 rename crosses a filesystem or source identity changed"
                 );
                 retirement::rename_child(
@@ -847,11 +868,14 @@ impl runner::RetireOperations for Native {
 
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
     let plan: Plan = serde_json::from_value(value)?;
-    let check = action == CHECK;
+    let check = matches!(action,CHECK | restored_predecessor::CHECK_ACTION);
+    let restored_action = matches!(action,restored_predecessor::CHECK_ACTION | restored_predecessor::APPLY_ACTION);
     let booked = restore_booking(action);
     let restoring = action == RESTORE || booked.is_some();
     let expected_schema = if restoring {
         "foundation-epoch266-115063169-encrypted-restore-plan-v1"
+    } else if restored_action {
+        "foundation-epoch266-restored-predecessor-retirement-plan-v1"
     } else {
         "foundation-epoch266-encrypted-retained-archive-retirement-plan-v1"
     };
@@ -859,7 +883,10 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
         command(action)
             && plan.schema == expected_schema
             && plan.restore_roster.is_some() == restoring
-            && (check || plan.local_private_retirement_authorized != restoring),
+            && plan.restored_projection.is_some() == restored_action
+            && plan.restored_check_completion.is_some() == (restored_action && !check)
+            && (if restored_action { plan.local_private_retirement_authorized != check }
+                else { check || plan.local_private_retirement_authorized != restoring }),
         "epoch 266 retirement requires the exact local plan"
     );
     let launch_ref = park_record("launch.json", LAUNCH_SHA);
@@ -899,6 +926,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     if let Some(roster) = &plan.restore_roster {
         return restore(&client, &custody, &candidate, &plan.custody, roster, spec, booked).await;
     }
+    let restored = plan.restored_projection.map(restored_predecessor::Restored::new).transpose()?;
     let mut quarantine = Path::new(STATE)
         .join("quarantine")
         .join(format!("archive266-{LAST_SLOT}-{CLEAR_SHA}.blob"));
@@ -949,6 +977,23 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
         ));
         operation["quarantine"] = json!(quarantine);
     }
+    let expected = if let Some(copy) = &restored {
+        let restored_source = Path::new(restored_predecessor::SOURCE);
+        quarantine = restored_source.with_file_name(format!(".{}.keeper-retirement-quarantine", restored_source.file_name().unwrap().to_string_lossy()));
+        let stamp = restored_predecessor::expected();
+        operation["source"] = json!(restored_source);
+        operation["source_identity"] = json!(stamp);
+        operation["restored_inode_checked_against_keeper_scope"] = json!(true);
+        operation["source_allocated_bytes"] = json!(copy.allocation());
+        operation["quarantine"] = json!(quarantine);
+        operation["keeper_projection"] = json!(copy.projection);
+        if let Some(gate) = &plan.restored_check_completion {
+            copy.complete_check(gate,&operation)?;
+        }
+        stamp
+    } else {
+        expected
+    };
     runner::retire(
         &mut Native {
             client,
@@ -962,6 +1007,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
             stamp: None,
             operation,
             scoped_apply,
+            restored,
         },
         check,
     )
