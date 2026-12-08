@@ -59,7 +59,7 @@ def main():
     args = args[1:] if parent else args
     assert args in (["--check"], ["--await"])
     part = "parent" if parent else "worker"
-    attempt = 3 if parent else 1
+    attempt = 4 if parent else 1
     kit = BASE / f"horizon231-99934488-retained-{part}-preparation-v{attempt}"
     unit = f"qa-foundation-231-99934488-retained-{part}-build-v{attempt}.service"
     ram, disk, runtime = (28 << 30, 192 << 20, 560) if parent else (24 << 30, 64 << 20, 840)

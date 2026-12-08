@@ -14,12 +14,12 @@ import time
 
 BASE = Path("/var/lib/jetstreamer")
 KIT = Path(__file__).resolve().parent
-PARENT = BASE / "horizon231-99934488-retained-parent-preparation-v3"
+PARENT = BASE / "horizon231-99934488-retained-parent-preparation-v4"
 STATE = BASE / "horizon231-99934488-retained-static-v1"
 RELEASE = BASE / "horizon264-114072666-retained-split-fleet-v1/acceptance.json"
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
 UNIT = "qa-foundation-231-99934488-retained-namespace-fixture-v1.service"
-BUILD_UNIT = "qa-foundation-231-99934488-retained-parent-build-v3.service"
+BUILD_UNIT = "qa-foundation-231-99934488-retained-parent-build-v4.service"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99934488-retained-v1")
 CPU = 7
 RAM = 128 << 20

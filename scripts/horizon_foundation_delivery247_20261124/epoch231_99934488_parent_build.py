@@ -9,11 +9,18 @@ import subprocess
 
 
 KIT = Path(__file__).resolve().parent
-UNIT = "qa-foundation-231-99934488-retained-parent-build-v3.service"
+UNIT = "qa-foundation-231-99934488-retained-parent-build-v4.service"
 FEATURE = "epoch231-retained-99934488-diagnostic"
 CPU = {36, 37}
 SCRATCH = Path("/tmp/epoch231-parent")
 OUTPUT = KIT / "output"
+REQUIRED_TESTS = (
+    "checkpoint_continuation231::adjacent::tests::adjacent_dispatch_requires_exact_scope",
+    "checkpoint_continuation231::adjacent::tests::adjacent_restart_keeps_the_terminal_checkpoint_pending_until_replay",
+    "checkpoint_continuation231::tests::entrypoint_rejects_other_plans_and_routes_before_dispatch",
+    "checkpoint_continuation231::adjacent::route::tests::retained_route_requires_bootstrap_seam_and_terminal",
+    "checkpoint_continuation231::adjacent::route::tests::retained_route_binds_full_predecessor_verification",
+)
 
 
 def digest(path):
@@ -55,6 +62,7 @@ def main():
     assert (recipe["revision"], recipe["feature"]) == (admission["revision"], FEATURE)
     assert recipe["publication_authorized"] is admission["publication_authorized"] is False
     assert recipe["actor_sha256"] == admission["actor"]["sha256"]
+    assert tuple(recipe["test_names"]) == REQUIRED_TESTS
     assert not list(OUTPUT.iterdir())
 
     worker_drain = json.loads(checked(admission["worker_drain"]).read_bytes())
@@ -127,6 +135,11 @@ def main():
     test_command[marker] += "tests"
     subprocess.run(test_command + ["--test"], cwd=tree, env=env, check=True, timeout=175)
     test_binary = parent.with_name(parent.name + "tests")
+    listing = subprocess.check_output([test_binary, "--list"], text=True, timeout=35)
+    available_tests = {line.removesuffix(": test") for line in listing.splitlines() if line.endswith(": test")}
+    missing_tests = set(recipe["test_names"]) - available_tests
+    if missing_tests:
+        raise RuntimeError(f"Node test binary is missing required tests: {sorted(missing_tests)}")
     transcripts = []
     for name in recipe["test_names"]:
         result = subprocess.run([test_binary, "--exact", name, "--test-threads=1"],

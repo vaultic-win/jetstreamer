@@ -1,12 +1,12 @@
 [Unit]
 Description=Qualify retained epoch 231 read-only inputs and scratch namespace
 After=checkpoint-foundation-231-99934488-parent.service foundation-publication-cadence-v222.service gent-foundation-dashboard.service
-ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v3/verified-drain.json
+ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v4/verified-drain.json
 ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-namespace-v1/completion.json
 
 [Service]
 Type=exec
-ExecStartPre=/bin/sh -ec 'echo "d44f8eb6b127ca5764a8902c2660bb2253b080ed682c62562743b8726b7f8a48  /var/lib/jetstreamer/horizon231-99934488-retained-namespace-v1/admit.py" | /usr/bin/sha256sum --check --status'
+ExecStartPre=/bin/sh -ec 'echo "4e55a72d841641987aefb31f22eb33d40800e43930e665f6168ac6408e9f5be0  /var/lib/jetstreamer/horizon231-99934488-retained-namespace-v1/admit.py" | /usr/bin/sha256sum --check --status'
 ExecStartPre=/bin/sh -ec 'echo "9f950d7e861f94fc2188e0286a80154740daa00bbe9e74648ea87c58a6ad9a7c  /var/lib/jetstreamer/horizon231-99934488-retained-namespace-v1/fixture.py" | /usr/bin/sha256sum --check --status'
 ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-namespace-v1/admit.py
 MemoryMax=512M
