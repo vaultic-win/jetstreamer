@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for the retained epoch 264 terminal checkpoint and qualified reader
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon264-114072666-retained-split-v1/terminal.json
+PathChanged=/var/lib/jetstreamer/horizon-foundation-reader-indexed-prefix-48aac1aea-v1/build-drain.json
+
+[Install]
+WantedBy=multi-user.target
