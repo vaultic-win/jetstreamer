@@ -1,0 +1,16 @@
+[Unit]
+Description=Build the retained epoch 264 native roster, fleet and terminal controls
+After=checkpoint-foundation-264-114079612-profile.service foundation-publication-cadence-v222.service gent-foundation-dashboard.service
+ConditionPathExists=/var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/recipe.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/build-drain.json
+
+[Service]
+Type=exec
+ExecStartPre=/bin/sh -ec 'echo "2f43cf4cea20205ed11b2d5f34100247fcdb014e2c462ffb2d86f047b1ccc983  /var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/admit.py" | /usr/bin/sha256sum --check --status'
+ExecStartPre=/bin/sh -ec 'echo "fc48b541d0651ad399b5ee922a708e360429d6e28a5e7f2f10a6c1e13e419fa3  /var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/compile.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/admit.py await
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=128
+RuntimeMaxSec=11400
+UMask=0077
