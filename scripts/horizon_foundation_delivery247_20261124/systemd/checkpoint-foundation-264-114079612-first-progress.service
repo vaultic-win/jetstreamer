@@ -1,0 +1,14 @@
+[Unit]
+Description=Seal the first advancing protected slots of epoch 264
+ConditionPathExists=/var/lib/jetstreamer/horizon264-114079612-retained-split-v1/terminal-watcher.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon264-114079612-retained-split-v1/first-protected-progress.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon264-114079612-retained-split-v1/terminal.json
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh -ec 'echo "7eeb5537431f9d026712ce013452b7ce2bf9b774b7bcc6ee8c3125089c444e10  /var/lib/jetstreamer/horizon264-114079612-retained-verification-tools-v1/first-progress.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon264-114079612-retained-verification-tools-v1/first-progress.py
+MemoryMax=512M
+MemorySwapMax=0
+TimeoutStartSec=1350
+UMask=0077

@@ -1,0 +1,15 @@
+[Unit]
+Description=Verify all epoch 264 private archive blocks after the terminal watcher drains
+After=epoch264-114079612-retained-split-terminal-v1.service
+ConditionPathExists=/var/lib/jetstreamer/horizon264-114079612-retained-split-v1/terminal.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon264-114079612-retained-split-v1/verification-run-v1/verified-drain.json
+
+[Service]
+Type=exec
+ExecStartPre=/bin/sh -ec 'echo "26356bf11d348077ec521709efcf186369e74b8b2bbba38910f854ae6f12e065  /var/lib/jetstreamer/horizon264-114079612-retained-verification-tools-v1/verify.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon264-114079612-retained-verification-tools-v1/verify.py await
+MemoryMax=2G
+MemorySwapMax=0
+TasksMax=64
+RuntimeMaxSec=8h
+UMask=0077

@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for the epoch 264 terminal and guard-drain receipt
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon264-114079612-retained-split-v1/terminal.json
+
+[Install]
+WantedBy=multi-user.target
