@@ -5,7 +5,9 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gent_dashboard_live_delivery_retained_227 as dashboard
 
 BASE = Path("/var/lib/jetstreamer")
