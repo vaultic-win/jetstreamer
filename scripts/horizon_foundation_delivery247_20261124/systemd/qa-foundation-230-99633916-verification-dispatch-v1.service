@@ -1,0 +1,25 @@
+[Unit]
+Description=Admit private Foundation epoch 230 PoH verification after clean closure
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99633916-disk-production-v1/terminal.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99633916-private-verification-v1/admission.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99633916-private-verification-v1/replay-failed.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon230-99633916-private-verification-v1/dispatch.py dispatch
+RestartForceExitStatus=75
+RestartSec=90s
+RuntimeMaxSec=180
+AllowedCPUs=63
+CPUAffinity=63
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=64
+UMask=0077
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+AmbientCapabilities=CAP_DAC_OVERRIDE

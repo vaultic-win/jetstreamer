@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the exact Foundation epoch 230 terminal receipt
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon230-99633916-disk-production-v1/terminal.json
+Unit=qa-foundation-230-99633916-verification-dispatch-v1.service
+
+[Install]
+WantedBy=multi-user.target
