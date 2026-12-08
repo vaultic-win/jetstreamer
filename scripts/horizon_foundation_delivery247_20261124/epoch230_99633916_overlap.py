@@ -33,6 +33,14 @@ SUPPORT_CPU, SUPPORT_RAM = "63", 1 << 30
 SUPPORT_SIBLING = 127
 TOKEN_CONTROLLER = "qa-229-hourly-98977565-token-trial-controller-v1.service"
 TOKEN_CONTROLLER_LAUNCH = BASE / "horizon229-98977565-token-trial-fleet-v1/controller-launch.json"
+CLOSED_CHECKPOINT_PEERS = (
+    ("qa-foundation-212-91635541-verification-dispatch-v1.service",
+     "qa-foundation-212-91635541-private-verification-v1.service",
+     BASE / "horizon212-91635541-private-verification-v1"),
+    ("checkpoint-foundation-227-98241655-private-verification.service",
+     "qa-foundation-227-98241655-private-verification-v1.service",
+     BASE / "horizon227-98241655-private-verification-v1"),
+)
 OWNER_FIELDS = "Id,ActiveState,InvocationID,MainPID,ControlGroup,AllowedCPUs,MemoryMax,MemorySwapMax"
 PRIOR_COMPARISON = {
     "path": str(BASE / "horizon230-99625903-retained-overlap-prospect-v1/comparison-v2/verified-drain.json"),
@@ -154,6 +162,20 @@ def fit_margins(capacity, filesystem, available, extra_disk, extra_ram):
     return margins
 
 
+def support_bindings(dispatch, running):
+    bindings = {
+        DISPATCH: (Path(dispatch["path"]), "owner", 0),
+        TOKEN_CONTROLLER: (TOKEN_CONTROLLER_LAUNCH, "owner", 128 << 20),
+    }
+    for dispatcher, verifier, state in CLOSED_CHECKPOINT_PEERS:
+        if dispatcher in running:
+            invocation = running[dispatcher]["InvocationID"]
+            assert re.fullmatch("[0-9a-f]{32}", invocation), dispatcher
+            bindings[dispatcher] = (state / f"dispatch-{invocation}.json", "owner", 0)
+        bindings[verifier] = (state / "launch.json", "owner", 64 << 20)
+    return bindings
+
+
 def admit(poh, common, closure, verification, binary, build_drain, dispatch, snapshot):
     props, ref, bound, publish = (common[name] for name in ("props", "reference", "bound", "publish"))
     before, installation, release, census = snapshot
@@ -163,10 +185,8 @@ def admit(poh, common, closure, verification, binary, build_drain, dispatch, sna
     roster = bound(census)
     support_tools = common["support_tools"]()
     try:
-        owners, guards, support, extra_disk, extra_ram = support_tools["live_scope"](roster, {
-            DISPATCH: (Path(dispatch["path"]), "owner", 0),
-            TOKEN_CONTROLLER: (TOKEN_CONTROLLER_LAUNCH, "owner", 128 << 20),
-        })
+        bindings = support_bindings(dispatch, support_tools["running"]())
+        owners, guards, support, extra_disk, extra_ram = support_tools["live_scope"](roster, bindings)
         closed = {poh[key] for key in ("PRODUCER", "WATCHER", "CONTROLLER", "GUARD", "UNIT")} | {UNIT}
         assert closed.isdisjoint(owners.keys() | guards)
         cpulist = support_tools["cpus"]
@@ -202,7 +222,7 @@ def admit(poh, common, closure, verification, binary, build_drain, dispatch, sna
                          if line.startswith("MemAvailable:"))
         margins = fit_margins(roster["capacity"], fs.f_bavail * fs.f_frsize, available, extra_disk, extra_ram)
         support_tools["assert_same_running"](owners, roster)
-    except (AssertionError, KeyError) as error:
+    except (AssertionError, FileNotFoundError, KeyError) as error:
         raise common["RetryFit"](f"fresh epoch 230 comparison fit refused: {error!r}") from error
 
     terminal = closure["terminal"]
