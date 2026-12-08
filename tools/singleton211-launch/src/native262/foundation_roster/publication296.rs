@@ -1,0 +1,174 @@
+//! Account for the bounded ordinary uploader after epoch 296 verification drains.
+use super::*;
+
+pub(super) const UNIT: &str = "horizon-upload-296-current-reader-v1.service";
+pub(super) const EVIDENCE: u64 = 1 << 30;
+const MEMORY: u64 = 32 << 30;
+const STATE: &str = "/var/lib/jetstreamer/horizon296-v4-publication-v1";
+const VERIFY_DRAIN: &str =
+    "/var/lib/jetstreamer/horizon296-v4-private-verification-v1/verified-drain.json";
+const VERIFIER: &str = "foundation-296-v4-private-verification-v1.service";
+const ARCHIVE: &str = "/var/lib/jetstreamer/horizon296-v4-private-assembly-v2/output/epoch-296.jet";
+const VIEW: &str = "/var/lib/jetstreamer/horizon296-v4-publication-v1/view/epoch-296.jet";
+
+fn check_projection(process: &Path, archive: &Value) -> Result<()> {
+    let actual = identity(Path::new(ARCHIVE))?;
+    let projected = process.join("root").join(VIEW.trim_start_matches('/'));
+    let mapped = fs::symlink_metadata(projected)?;
+    let stamp = &archive["identity"];
+    ensure!(
+        mapped.is_file()
+            && metadata_identity(&mapped) == actual
+            && actual.3 == 0
+            && archive["path"] == ARCHIVE
+            && archive["bytes"] == actual.2
+            && stamp["device"] == actual.0
+            && stamp["inode"] == actual.1
+            && stamp["length"] == actual.2
+            && stamp["mtime_ns"] == actual.6 * 1_000_000_000 + actual.7
+            && stamp["ctime_ns"] == actual.8 * 1_000_000_000 + actual.9,
+        "epoch 296 delivery archive projection changed its verified source inode"
+    );
+    let mounts = fs::read_to_string(process.join("mountinfo"))?;
+    let mut view = mounts.lines().filter_map(|line| {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        (fields.get(4) == Some(&VIEW)).then_some(fields)
+    });
+    ensure!(
+        view.next()
+            .and_then(|fields| fields.get(5).copied())
+            .is_some_and(|flags| flags.split(',').any(|flag| flag == "ro"))
+            && view.next().is_none(),
+        "epoch 296 delivery lost its single read-only archive bind"
+    );
+    Ok(())
+}
+
+pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
+    let state = Path::new(STATE);
+    let path = state.join("launch.json");
+    trusted_parents(&path)?;
+    let launch = Bound::new(&path, hash(&path)?);
+    let record = launch.sealed()?;
+    let admission = binding(&record["admission"])?;
+    let booked = admission.sealed()?;
+    let image = binding(&booked["artifact"])?;
+    image.artifact()?;
+    let build = binding(&booked["build"])?;
+    let built = build.sealed()?;
+    let build_base = build
+        .path
+        .parent()
+        .and_then(Path::parent)
+        .context("epoch 296 build scope")?;
+    let build_version = build_base
+        .file_name()
+        .and_then(|value| value.to_str())
+        .and_then(|name| name.strip_prefix("horizon296-publication-linked-build-v"))
+        .context("epoch 296 publisher build generation")?;
+    ensure!(
+        build_base.parent() == Some(Path::new("/var/lib/jetstreamer"))
+            && build_version
+                .parse::<u64>()
+                .is_ok_and(|version| version > 0)
+            && build.path == build_base.join("output/build.json")
+            && image.path == build_base.join("output/jetstreamer-r2")
+            && built["schema"] == "foundation-epoch296-publisher-build-v1"
+            && built["artifact"] == booked["artifact"],
+        "invalid epoch 296 publisher build binding"
+    );
+    let reader = binding(&booked["reader_plan"])?;
+    let plan = reader.sealed()?;
+    let verification = binding(&booked["verification"])?;
+    let verified = verification.sealed()?;
+    let census = binding(&booked["census"])?.sealed()?;
+
+    let owner = n.show_fields(UNIT, &format!("{OWNER_FIELDS},RuntimeMaxUSec"))?;
+    let invocation = text(&owner, "InvocationID")?;
+    let memory = live::finite_owner(&owner, UNIT, invocation, MEMORY)?;
+    let pid = text(&owner, "MainPID")?.parse()?;
+    let ticks = process_ticks(pid)?;
+    let process = PathBuf::from(format!("/proc/{pid}"));
+    let sidecar = binding(&booked["sidecar"])?;
+    let digest = text(&booked["archive"], "sha256")?;
+    let argv = [
+        image.path.to_str().context("publisher executable")?,
+        "sync",
+        concat!("/var/lib/jetstreamer/horizon296-v4-publication-v1", "/view"),
+        "--epochs",
+        "296-296",
+        "--current-reader-plan",
+        "/var/lib/jetstreamer/horizon296-v4-publication-v1/reader-plan.json",
+        "--current-reader-plan-sha256",
+        reader.sha256.as_str(),
+        "--receipt-directory",
+        "/var/lib/jetstreamer/horizon296-v4-publication-v1/receipts",
+        "--concurrency",
+        "1",
+        "--foundation-296-verification-sha256",
+        verification.sha256.as_str(),
+    ];
+    ensure!(
+        record["schema"] == "foundation-epoch296-publication-launch-v1"
+            && record["process_start_ticks"] == ticks
+            && record["argv"] == json!(argv)
+            && record["artifact"] == booked["artifact"]
+            && [
+                "Id",
+                "ActiveState",
+                "InvocationID",
+                "MainPID",
+                "ControlGroup",
+                "AllowedCPUs",
+                "MemoryMax",
+                "MemorySwapMax",
+            ]
+            .into_iter()
+            .all(|key| owner[key] == record["owner"][key])
+            && admission.path == state.join("admission.json")
+            && booked["schema"] == "foundation-epoch296-publication-admission-v1"
+            && booked["unit"] == UNIT
+            && booked["epoch"] == 296
+            && booked["ordinary_sync_admitted"] == true
+            && booked["archive_copy_bytes"] == 0
+            && booked["ram_bytes"] == MEMORY
+            && booked["home_bytes"] == EVIDENCE
+            && booked["runtime_seconds"] == 86_400
+            && booked["cpus"] == json!([18, 19, 20, 21])
+            && booked["mount_target"] == VIEW
+            && booked["argv"] == record["argv"]
+            && reader.path == state.join("reader-plan.json")
+            && plan["threads"] == 4
+            && verification.path == Path::new(VERIFY_DRAIN)
+            && verified["schema"] == "foundation-epoch296-v4-private-verification-drain-v1"
+            && verified["publication_authorized"] == false
+            && !text(&verified, "pid1_success_cursor")?.is_empty()
+            && verified["archive"] == booked["archive"]
+            && sidecar.path == state.join("view/epoch-296.jet.sha256")
+            && hex(digest, 64)
+            && sidecar.bytes(true)? == format!("{digest}  epoch-296.jet\n").as_bytes()
+            && census["schema"] == "foundation-active-capacity-census-v1"
+            && census["admission_issued"] == false
+            && census["publication_authorized"] == false
+            && census["capacity"]["fits"] == true
+            && census["capacity"]["protected_226_suffix_state"] == "verified-closed"
+            && census["owners"][VERIFIER].is_null()
+            && owner["AllowedCPUs"] == assembly296::CPUS
+            && owner["RuntimeMaxUSec"] == "1d"
+            && fs::read_link(process.join("exe"))? == image.path
+            && metadata_identity(&fs::metadata(process.join("exe"))?) == identity(&image.path)?
+            && fs::read(process.join("cmdline"))? == (argv.join("\0") + "\0").as_bytes(),
+        "epoch 296 publisher changed its exact sync, verifier proof or bounded scope"
+    );
+    check_projection(&process, &booked["archive"])?;
+    ensure!(
+        process_ticks(pid)? == ticks,
+        "epoch 296 publisher changed during the roster measurement"
+    );
+    Ok(AuxiliaryOwner {
+        launch,
+        owner,
+        memory,
+        ticks,
+    })
+}
