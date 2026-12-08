@@ -122,6 +122,8 @@ def main():
                 "--plain", "--no-pager", "--no-legend",
             ).splitlines() if line.startswith(("epoch", "qa-", "horizon-", "foundation-", "archive-",
                                                "jetstreamer-", "gent-foundation"))}
+            if "gent-foundation-dashboard.service" in running:
+                raise Waiting("standing dashboard publisher is completing the accepted observation")
             support = ops["supplemental"](running - {SELECTOR}, owners, guards)
             if SELECTOR in running - owners.keys():
                 launch_ref = ref(SELECTOR_RUN / "launch.json")
