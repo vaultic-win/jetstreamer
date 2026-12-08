@@ -113,6 +113,56 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     })
 }
 
+pub(super) fn readonly_projection(n: &mut Native, profile: &Bound) -> Result<Bound> {
+    let projection = Bound::new(
+        "/var/lib/jetstreamer/horizon266-115063169-keeper-v1/receipts/projection.json",
+        "cafcf29f56d89e374fdd3426f04c2a978a08a234c7bb7ba0daa05ac0bede2d8b",
+    );
+    let receipt = projection.sealed()?;
+    let owner = active(n)?;
+    let profile = profile.sealed()?;
+    let source = &receipt["source"];
+    let path = Path::new(text(source, "path")?);
+    let metadata = path.symlink_metadata()?;
+    let identity = &source["identity"];
+    let row = profile["readonly_bindings"].as_array().context("epoch 266 read-only bindings")?
+        .iter().find(|row| row["role"] == "restored_predecessor")
+        .context("epoch 266 keeper bind missing")?;
+    let mount = std::ffi::CString::new(MOUNT)?;
+    let mut statistics = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // statvfs initializes its output if it succeeds.
+    ensure!(unsafe { libc::statvfs(mount.as_ptr(), statistics.as_mut_ptr()) } == 0,
+        "cannot measure epoch 266 keeper mount");
+    let statistics = unsafe { statistics.assume_init() };
+    ensure!(
+        receipt["schema"] == "foundation-epoch266-keeper-readonly-projection-v1"
+            && receipt["mount"]["readonly"] == true
+            && statistics.f_flag & libc::ST_RDONLY != 0
+            && receipt["publication_authorized"] == false
+            && receipt["owner"]["Id"] == UNIT
+            && receipt["owner"]["InvocationID"] == owner.owner["InvocationID"]
+            && receipt["owner"]["MainPID"] == owner.owner["MainPID"]
+            && profile["keeper_projection"] == json!(projection)
+            && row["keeper_projection"] == json!(projection)
+            && row["path"] == source["path"]
+            && row["sha256"] == source["sha256"]
+            && row["identity"] == *identity
+            && row["target"] == profile["node_plan_inputs"]["predecessor"]["path"]
+            && row["sha256"] == profile["node_plan_inputs"]["predecessor"]["sha256"]
+            && metadata.is_file() && path.canonicalize()? == path
+            && metadata.uid() == 0 && metadata.gid() == 1000
+            && metadata.mode() & 0o777 == 0o440 && metadata.nlink() == 1
+            && metadata.dev() == num(identity, "device")?
+            && metadata.ino() == num(identity, "inode")?
+            && metadata.len() == num(identity, "bytes")?
+            && metadata.blocks() * 512 == num(identity, "allocated_bytes")?
+            && metadata.mtime() * 1_000_000_000 + metadata.mtime_nsec() == num(identity, "mtime_ns")? as i64
+            && metadata.ctime() * 1_000_000_000 + metadata.ctime_nsec() == num(identity, "ctime_ns")? as i64,
+        "epoch 266 replay requires the exact active, read-only predecessor keeper"
+    );
+    Ok(projection)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

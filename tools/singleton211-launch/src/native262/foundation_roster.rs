@@ -73,6 +73,7 @@ use focused::{
     HOURLY_224_96813270, HOURLY_224_96813270_FLAG,
     HOURLY_224_96821478, HOURLY_224_96821478_FLAG,
     BRIDGE_115002263, EXTENSION_115008107, EXTENSION_115013869, EXTENSION_115021104, EXTENSION_115028054, EXTENSION_115034707, EXTENSION_115040225, EXTENSION_115046201, EXTENSION_115052244, EXTENSION_115057217, EXTENSION_115063169, ADJACENT_115069270, ADJACENT_115069270_GUARD, ADJACENT_115069270_EXCLUSIVE,
+    RETAINED_115114663, RETAINED_115114663_PLACEMENT, RETAINED_115114663_EXCLUSIVE,
     RETAINED_115107409, RETRY_RETAINED_115107409, RETAINED_115100605, RETAINED_115093827, RETAINED_115087500, RETAINED_115080914, RETAINED_115075012, RETAINED_115075012_PLACEMENT, RETAINED_115075012_EXCLUSIVE, RETAINED_115075012_GUARD,
     DIRECT_99926737_231, DIRECT_99926737_231_FLAG,
     RETAINED_99934488_231, RETAINED_99934488_231_FLAG,
@@ -2667,6 +2668,11 @@ fn measure(
             Some(window266_next::retained_115107409_predecessor(n)?),
         _ => None,
     };
+    let retained_115114663 = match &quote {
+        Some(Quote::Focused(spec, _)) if spec.unit == RETAINED_115114663.unit =>
+            Some(window266_next::retained_115114663_inputs(n)?),
+        _ => None,
+    };
     let retained_115107409_restore = match &quote {
         Some(Quote::Focused(spec, _)) if spec.unit == RETRY_RETAINED_115107409.unit =>
             Some(window266_next::retained_115107409_retry_archive(n)?),
@@ -3508,7 +3514,7 @@ fn measure(
         closed_predecessor_266 = Some((rows.remove(index), proof));
     }
     if quote.is_some() && !live_replays.contains_key(&266) {
-        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054, &EXTENSION_115034707, &EXTENSION_115040225, &EXTENSION_115046201, &EXTENSION_115052244, &EXTENSION_115057217, &EXTENSION_115063169, &ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500, &RETAINED_115093827, &RETAINED_115100605, &RETAINED_115107409, &RETRY_RETAINED_115107409] {
+        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054, &EXTENSION_115034707, &EXTENSION_115040225, &EXTENSION_115046201, &EXTENSION_115052244, &EXTENSION_115057217, &EXTENSION_115063169, &ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500, &RETAINED_115093827, &RETAINED_115100605, &RETAINED_115107409, &RETRY_RETAINED_115107409, &RETAINED_115114663] {
             if let Some(index) = rows.iter().position(|row| {
                 row["epoch"] == 266 && row["producer"]["Id"] == spec.unit
             }) && let Some(proof) = focused::window_266_drained(n, spec, Some(&rows[index]))?
@@ -3746,6 +3752,7 @@ fn measure(
         266 if retained_115087500_drain.is_some() => RETAINED_115087500.cpus,
         266 if retained_115093827_drain.is_some() => RETAINED_115093827.cpus,
         266 if retained_115100605_drain.is_some() => RETAINED_115100605.cpus,
+        266 if retained_115114663.is_some() => RETAINED_115114663.cpus,
         266 if retained_115107409_drain.is_some() => RETAINED_115107409.cpus,
         266 if retained_115075012_drain.is_some() => RETAINED_115075012.cpus,
         266 => OVERLAP_266.cpus,
@@ -3805,6 +3812,7 @@ fn measure(
     let holding_271_tail_exclusive = units::parse_cpu_list(holding271_tail::EXCLUSIVE)?;
     let overlap_exclusive = units::parse_cpu_list(OVERLAP_266_EXCLUSIVE)?;
     let adjacent_266_group = units::parse_cpu_list(ADJACENT_115069270_EXCLUSIVE)?;
+    let retained_115114663_group = units::parse_cpu_list(RETAINED_115114663_EXCLUSIVE)?;
     let retained_115075012_group = units::parse_cpu_list(RETAINED_115075012_EXCLUSIVE)?;
     let next_hourly_266_exclusive = units::parse_cpu_list(NEXT_HOURLY_266_EXCLUSIVE)?;
     let first_hourly_quote_group = first_hourly_quote
@@ -3982,6 +3990,10 @@ fn measure(
             );
             replay296::verify_cpu_group(spec.cpus, &next_window_266_group)?;
             &next_window_266_group
+        }
+        Some(Quote::Focused(spec, _)) if spec.unit == RETAINED_115114663.unit => {
+            replay296::verify_cpu_group(RETAINED_115114663_PLACEMENT, &retained_115114663_group)?;
+            &retained_115114663_group
         }
         Some(Quote::Focused(spec, _)) if spec.unit == ADJACENT_115069270.unit => {
             replay296::verify_cpu_group(spec.cpus, &adjacent_266_group)?;
@@ -4298,6 +4310,11 @@ fn measure(
                 "epoch {epoch} overlaps the epoch 266 next hourly window's physical cores"
             );
         }
+        if replay.unit == RETAINED_115114663.unit {
+            replay296::verify_cpu_group(RETAINED_115114663_PLACEMENT, &retained_115114663_group)?;
+            ensure!(exclusive.is_disjoint(&retained_115114663_group),
+                "epoch {epoch} overlaps the active epoch 266 keeper-backed replay");
+        }
         if replay.unit == ADJACENT_115069270.unit {
             replay296::verify_cpu_group(ADJACENT_115069270.cpus, &adjacent_266_group)?;
             ensure!(
@@ -4477,6 +4494,7 @@ fn measure(
         Some(Quote::Checkpoint227(route, _)) if route.unit != checkpoint227::RETAINED_98233224.unit => {
             live_guard_floor.max(checkpoint227::MINIMUM_FREE)
         }
+        Some(Quote::Focused(spec, _)) if spec.unit == RETAINED_115114663.unit => live_guard_floor.max(1),
         _ => live_guard_floor,
     };
     for (unit, (owner, memory, start_ticks)) in &mut recorded {
@@ -5998,6 +6016,18 @@ fn measure(
                 binding["producer_unit"] = json!(spec.unit);
                 binding["guard_cpu"] = json!(RETAINED_115075012_GUARD);
             }
+            if let Some(inputs) = &retained_115114663 {
+                let rechecked = window266_next::retained_115114663_inputs(n)?;
+                ensure!(rechecked.drain == inputs.drain && rechecked.comparison == inputs.comparison
+                        && rechecked.keeper == inputs.keeper,
+                    "epoch 266 keeper-backed continuation changed while pricing");
+                binding["predecessor_drain"] = json!(&inputs.drain);
+                binding["strict_overlap"] = json!(&inputs.comparison);
+                binding["keeper_projection"] = json!(&inputs.keeper);
+                binding["source_window"] = json!(window266_next::retained_115114663_source());
+                binding["producer_unit"] = json!(spec.unit);
+                binding["guard_cpu"] = json!(RETAINED_115075012_GUARD);
+            }
             if let Some(restore) = &retained_115107409_restore {
                 ensure!(
                     &window266_next::retained_115107409_retry_archive(n)? == restore,
@@ -6970,6 +7000,7 @@ pub fn run() -> Result<()> {
                 Some("--window-115087500-retained-quote") => &RETAINED_115087500,
                 Some("--window-115093827-retained-quote") => &RETAINED_115093827,
                 Some("--window-115100605-retained-quote") => &RETAINED_115100605,
+                Some("--window-115114663-retained-quote") => &RETAINED_115114663,
                 Some("--window-115107409-retained-quote") => &RETAINED_115107409,
                 Some("--window-115107409-retained-retry-quote") => &RETRY_RETAINED_115107409,
                 Some("--window-115075012-retained-quote") => &RETAINED_115075012,
