@@ -93,7 +93,15 @@ const CHECKPOINT_264_RETAINED_UNIT: &str = "horizon-qualify-264-114072666-retain
 const CHECKPOINT_264_RETAINED_STATE: &str = "horizon264-114072666-retained-split-v1";
 
 fn checkpoint264_split_unit(unit: &str) -> bool {
-    matches!(unit, CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT | CHECKPOINT_264_LARGER_UNIT | CHECKPOINT_264_SCRATCH384_UNIT | CHECKPOINT_264_ADJACENT_UNIT)
+    matches!(
+        unit,
+        CHECKPOINT_264_UNIT
+            | CHECKPOINT_264_RETRY_UNIT
+            | CHECKPOINT_264_LARGER_UNIT
+            | CHECKPOINT_264_SCRATCH384_UNIT
+            | CHECKPOINT_264_ADJACENT_UNIT
+            | CHECKPOINT_264_RETAINED_UNIT
+    )
 }
 const RETAINED_128258593_296_UNIT: &str = "horizon-qualify-296-retained-128258593-split-v1.service";
 const RETAINED_128258593_296_STATE: &str = "horizon296-128258593-retained-split-v1";
@@ -3124,6 +3132,7 @@ mod tests {
 
     #[test]
     fn retained_epoch264_requires_its_exact_home_and_scratch_caps() {
+        assert!(checkpoint264_split_unit(CHECKPOINT_264_RETAINED_UNIT));
         let invocation = "a".repeat(32);
         let plan = json!({
             "filesystem": "/home/ubuntu",
