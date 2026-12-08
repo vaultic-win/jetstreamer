@@ -9,7 +9,7 @@ import subprocess
 
 
 KIT = Path(__file__).resolve().parent
-UNIT = "qa-foundation-231-99934488-retained-parent-build-v1.service"
+UNIT = "qa-foundation-231-99934488-retained-parent-build-v2.service"
 FEATURE = "epoch231-retained-99934488-diagnostic"
 CPU = {36, 37}
 SCRATCH = Path("/tmp/epoch231-parent")

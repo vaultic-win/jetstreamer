@@ -56,8 +56,9 @@ def main():
     args = args[1:] if parent else args
     assert args in (["--check"], ["--await"])
     part = "parent" if parent else "worker"
-    kit = BASE / f"horizon231-99934488-retained-{part}-preparation-v1"
-    unit = f"qa-foundation-231-99934488-retained-{part}-build-v1.service"
+    attempt = 2 if parent else 1
+    kit = BASE / f"horizon231-99934488-retained-{part}-preparation-v{attempt}"
+    unit = f"qa-foundation-231-99934488-retained-{part}-build-v{attempt}.service"
     ram, disk, runtime = (28 << 30, 192 << 20, 560) if parent else (24 << 30, 64 << 20, 840)
     schema = f"foundation-epoch231-99934488-retained-{part}-build"
     ops = runpy.run_path(str(HELPER))

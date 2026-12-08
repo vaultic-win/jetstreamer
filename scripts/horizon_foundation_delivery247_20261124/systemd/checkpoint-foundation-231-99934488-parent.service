@@ -2,12 +2,12 @@
 Description=Admit the retained epoch 231 linked Node build after verified worker closure
 After=checkpoint-foundation-231-99934488-worker.service foundation-publication-cadence-v222.service gent-foundation-dashboard.service
 ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-worker-preparation-v1/verified-drain.json
-ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v1/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v2/verified-drain.json
 
 [Service]
 Type=exec
-ExecStartPre=/bin/sh -ec 'echo "df21489f8b321080dab7dd2f0e4b0e3af080fab31b3d3b4bb83725506f524f6e  /var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v1/admit.py" | /usr/bin/sha256sum --check --status'
-ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v1/admit.py --parent --await
+ExecStartPre=/bin/sh -ec 'echo "48f429f8cbb0472c13768f56802a1341304c2af18b368e980af7e61f689eb3bd  /var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v2/admit.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v2/admit.py --parent --await
 MemoryMax=512M
 MemorySwapMax=0
 TasksMax=128
