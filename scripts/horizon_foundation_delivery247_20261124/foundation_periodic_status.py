@@ -278,6 +278,40 @@ def assembly_task(sample, now):
                 lambda: live_owner(owner))
 
 
+
+def checkpoint_counters(owner, launch, binary, phase):
+    group = owner["ControlGroup"]
+    if group != f"/system.slice/{owner['Id']}":
+        raise OwnerChanged(owner["Id"])
+    parent = Path("/proc") / owner["MainPID"]
+    if proc_ticks(parent)[0] != launch["process_start_ticks"]:
+        raise OwnerChanged(owner["Id"])
+    members = Path("/sys/fs/cgroup") / group.lstrip("/") / "cgroup.procs"
+    executable = Path(binary["path"])
+
+    def snapshot():
+        matches = []
+        for pid in members.read_text().split():
+            process = Path("/proc") / pid
+            try:
+                if process.joinpath("exe").samefile(executable):
+                    born, ticks = proc_ticks(process)
+                    matches.append({"pid": int(pid), "start_ticks": born, "cpu_ticks": ticks,
+                                    "position": None, "stage": phase, "monotonic": time.monotonic()})
+            except FileNotFoundError:
+                continue
+        return matches[0] if len(matches) == 1 else None
+
+    first = snapshot()
+    if first is None:
+        return {}
+    time.sleep(0.25)
+    last = snapshot()
+    live_owner(owner)
+    if proc_ticks(parent)[0] != launch["process_start_ticks"]:
+        raise OwnerChanged(owner["Id"])
+    return {"first_counter": first, "last_counter": last}
+
 def checkpoint_230_task(now):
     producer = BASE / "horizon230-99633916-disk-production-v1"
     scopes = (
@@ -324,6 +358,8 @@ def checkpoint_230_task(now):
         evidence = {"phase": phase, "owner": progress_at(owner, now), "launch": launch_ref,
                     "terminal": terminal_ref, "archive": archive,
                     "estimate_basis": "current admitted verification scope and 72-hour replay planning pace"}
+        if state == OVERLAP_230:
+            evidence.update(checkpoint_counters(owner, launch, admission["binary"], phase))
         return task(230, "verification", archive["identity"]["bytes"], start, now, now, stages,
                     evidence, lambda: live_owner(owner))
     return None
@@ -375,6 +411,8 @@ def checkpoint_266_task(now):
         } | STAGES
         evidence = {"phase": phase, "owner": progress_at(owner, now), "launch": launch_ref,
                     "terminal": closed["terminal"], "archive": archive}
+        if phase == "overlap":
+            evidence.update(checkpoint_counters(owner, launch, admitted["image"]["image"], phase))
         return task(266, "verification", archive["identity"]["bytes"], started, now, now, stages,
                     evidence, lambda: live_owner(owner))
     return None
