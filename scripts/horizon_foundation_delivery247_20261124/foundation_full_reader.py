@@ -63,9 +63,12 @@ def checked_full_reader(kit, pinned_preparation, compiler, git_tree):
         [*git, "diff", "--name-only", build["revision"], branch, "--", *recipe["reader_scopes"]],
         timeout=15,
     ).decode().splitlines()
-    assert not changed, changed
+    prior = checked_json(recipe["prior_equivalence"])
+    assert prior["reader_scopes"] == recipe["reader_scopes"]
+    assert set(changed) <= prior["guard_only_changes"].keys(), changed
+    assert set(changed).isdisjoint(build["compiled_sources"]), changed
     for path, digest in build["compiled_sources"].items():
         compiled = subprocess.check_output([*git, "show", f"{branch}:{path}"], timeout=15)
         assert sha256(compiled).hexdigest() == digest, path
     return {"branch": branch, "reader": build["reader"], "build": drain["build"], "drain": completed,
-            "preparation": preparation, "tested_revision": build["revision"]}
+            "preparation": preparation, "tested_revision": build["revision"], "standalone_guard_changes": changed}
