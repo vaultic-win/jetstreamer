@@ -37,9 +37,9 @@ class Route:
 ROUTES = {
     99625903: Route(
         BASE / "horizon230-99625903-retained-runtime-v1",
-        BASE / "horizon230-99625903-retained-verification-tools-v3/admit-230-v4.py",
-        "e27ec0186cee70a99baa1370f4f3626cf7b259b561406fd7340550e482f05345",
-        "verify-transition-v3.lock", "--await", "cd662d954e2d4bd89a16633cad4a66fe",
+        BASE / "horizon230-99625903-retained-verification-tools-v3/admit-230-v5.py",
+        "d254cefa5b3917aed8ccc11ed07ee31526c29b1fddd2b2e37ae939cb497b22e6",
+        "verify-transition-v4.lock", "--await", "cd662d954e2d4bd89a16633cad4a66fe",
         "qa-foundation-230-99625903-retained-private-verification-v1.service",
         230, 22_820, 21_200, "foundation-epoch230-99625903-retained-private-verification-completion-v1",
     ),

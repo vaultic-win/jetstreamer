@@ -149,7 +149,28 @@ def admit():
             "--plain","--no-pager","--no-legend").splitlines()
             if line.startswith(("epoch","qa-","horizon-","foundation-","archive-","jetstreamer-","gent-foundation"))}
         selector = "qa-foundation-296-restored-prefix-selection-v2.service"
-        support = ops["supplemental"](live-{selector}, owners, guards)
+        compiler = "qa-foundation-231-99934488-retained-linked-controls-v2.service"
+        try:
+            support = ops["supplemental"](live-{selector, compiler}, owners, guards)
+        except AssertionError as error:
+            if error.args and isinstance(error.args[0], str) and error.args[0] in live - owners.keys() - guards.keys():
+                raise WaitForWindow(f"Unclassified support owner {error.args[0]}") from None
+            raise
+        if compiler in live - owners.keys():
+            compiler_state = BASE / "horizon231-99934488-retained-linked-controls-v2"
+            if not (compiler_state / "launch.json").is_file():
+                raise WaitForWindow("Epoch 231 linked compiler launch receipt is being committed")
+            reference = ref(compiler_state / "launch.json")
+            launched = bound(reference)
+            terms = bound(launched["admission"])
+            observed = props(compiler, FIELDS)
+            if observed != launched["actor"]:
+                raise WaitForWindow("Epoch 231 linked compiler changed during the quote")
+            assert terms["schema"] == "foundation-epoch231-99934488-retained-linked-controls-build-admission-v1"
+            assert terms["cpus"] == [28, 29] and terms["memory_bytes"] == 28 << 30
+            assert terms["home_bytes"] == 512 << 20 and terms["publication_authorized"] is False
+            assert (observed["AllowedCPUs"], observed["MemoryMax"], observed["MemorySwapMax"]) == ("28-29", str(28 << 30), "0")
+            support[compiler] = {"owner": observed, "disk_bytes": terms["home_bytes"], "receipt": reference}
         if selector in live - owners.keys():
             selector_ref = ref(BASE/"horizon296-virtual-assembly-inputs-v1/prefix-selection-run-v2/launch.json")
             selector_launch = bound(selector_ref)
@@ -213,7 +234,7 @@ if sys.argv[1:] == ["--check-static"]:
     print(json.dumps({"preparation":prep,"release":release_ref,"verification_admitted":False}))
     raise SystemExit(0)
 assert sys.argv[1:] == ["--await"]
-descriptor = (KIT / "verify-transition-v3.lock").open("a")
+descriptor = (KIT / "verify-transition-v4.lock").open("a")
 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
 print(json.dumps({"awaiting":terminal_path.as_posix(),"producer_invocation":actor["INVOCATION"],"preparation":prep}),flush=True)
 deadline = time.monotonic() + 7 * 3600

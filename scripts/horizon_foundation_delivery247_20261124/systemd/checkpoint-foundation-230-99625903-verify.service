@@ -6,7 +6,7 @@ ConditionPathExists=!/var/lib/jetstreamer/horizon230-99625903-retained-runtime-v
 
 [Service]
 Type=exec
-ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon-foundation-release-selection-v1/foundation_checkpoint_verification.py 99625903
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon-foundation-release-selection-v1/foundation_checkpoint_verification_v2.py 99625903
 UMask=0077
 MemoryMax=4G
 MemorySwapMax=0
