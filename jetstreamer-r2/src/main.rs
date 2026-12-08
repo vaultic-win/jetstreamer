@@ -95,6 +95,7 @@ mod status_fallback_ready;
 mod status_inactive;
 mod status_inspect;
 mod transport_probe;
+mod multipart_resume;
 mod upload_progress;
 
 #[derive(Debug)]
@@ -130,6 +131,7 @@ struct Config {
     current_reader_plan: Option<PathBuf>,
     current_reader_plan_sha256: Option<String>,
     foundation_296_verification_sha256: Option<String>,
+    foundation_296_multipart_resume: Option<current_reader::Bound>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -338,6 +340,8 @@ fn parse_args() -> Result<Config> {
     let mut current_reader_plan = None;
     let mut current_reader_plan_sha256 = None;
     let mut foundation_296_verification_sha256 = None;
+    let mut resume_plan = None;
+    let mut resume_sha256 = None;
     while let Some(argument) = args.next() {
         let argument = argument
             .into_string()
@@ -363,6 +367,8 @@ fn parse_args() -> Result<Config> {
             "--foundation-296-verification-sha256" => {
                 foundation_296_verification_sha256 = Some(value()?);
             }
+            "--foundation-296-multipart-resume-plan" => resume_plan = Some(PathBuf::from(value()?)),
+            "--foundation-296-multipart-resume-sha256" => resume_sha256 = Some(value()?),
             "--recover-staged-247" => recover_staged247 = true,
             "--recover-staged-172" => recover_staged172 = true,
             "--recover-staged-258" => recover_staged258 = true,
@@ -641,6 +647,17 @@ fn parse_args() -> Result<Config> {
             "retained Foundation 296 verification requires ordinary sync of explicit epoch 296 and a SHA-256 digest"
         );
     }
+    let foundation_296_multipart_resume = match (resume_plan, resume_sha256) {
+        (None, None) => None,
+        (Some(path), Some(sha256)) => {
+            ensure!(
+                foundation_296_verification_sha256.is_some() && is_lower_hex(&sha256, 64),
+                "multipart recovery requires the Foundation epoch 296 retained verification and a plan digest"
+            );
+            Some(current_reader::Bound { path, sha256 })
+        }
+        _ => bail!("multipart recovery requires both a plan and its SHA-256"),
+    };
     let epochs = match (command, epochs) {
         (Command::Inventory, None) => bail!("inventory requires --epochs START-END"),
         (Command::PublicVerify, None) => bail!("public-verify requires --epochs START-END"),
@@ -704,6 +721,7 @@ fn parse_args() -> Result<Config> {
         current_reader_plan,
         current_reader_plan_sha256,
         foundation_296_verification_sha256,
+        foundation_296_multipart_resume,
     };
     if config.recover_staged247 {
         ensure!(
@@ -949,7 +967,19 @@ fn hash_and_etag_checked(
     path: &Path,
     expected: FileIdentity,
     part_size: u64,
+    progress: impl FnMut(u64) -> Result<()>,
+) -> Result<LocalProof> {
+    hash_and_etag_parts(path, expected, part_size, progress, |_| {})
+}
+
+type PartDigest = ([u8; 16], [u8; 32]);
+
+fn hash_and_etag_parts(
+    path: &Path,
+    expected: FileIdentity,
+    part_size: u64,
     mut progress: impl FnMut(u64) -> Result<()>,
+    mut part_digest: impl FnMut(PartDigest),
 ) -> Result<LocalProof> {
     ensure!(part_size > 0, "hash part size must be positive");
     let mut file = OpenOptions::new()
@@ -981,8 +1011,11 @@ fn hash_and_etag_checked(
             part_remaining -= take as u64;
             progress(expected.length - remaining + this_part - part_remaining)?;
         }
-        combined_md5.update(md5.finalize());
-        combined_sha256.update(part_sha256.finalize());
+        let md5: [u8; 16] = md5.finalize().into();
+        let sha256: [u8; 32] = part_sha256.finalize().into();
+        combined_md5.update(md5);
+        combined_sha256.update(sha256);
+        part_digest((md5, sha256));
         part_count += 1;
         remaining -= this_part;
     }
@@ -2454,168 +2487,12 @@ async fn upload_object(
         .upload_id()
         .ok_or_else(|| anyhow!("R2 returned no upload ID"))?
         .to_owned();
-    let operation = async {
-        let part_count = local.length.div_ceil(part_size);
-        ensure!(
-            part_count > 0 && part_count <= 10_000,
-            "invalid multipart part count"
-        );
-        let mut tasks = tokio::task::JoinSet::new();
-        let mut next_part = 0u64;
-        let mut uploaded = Vec::with_capacity(usize::try_from(part_count)?);
-        let started = Instant::now();
-        let mut progress = upload_progress::UploadProgress::new(local.length, part_size)?;
-        eprintln!(
-            "{}",
-            serde_json::json!({
-                "event": "r2-upload-start", "epoch": local.epoch, "key": key,
-                "total_bytes": local.length, "acknowledged_bytes": 0,
-                "elapsed_millis": 0, "whole_file_sha256_verified": false
-            })
-        );
-        while next_part < part_count || !tasks.is_empty() {
-            while next_part < part_count && tasks.len() < concurrency {
-                let part_index = next_part;
-                next_part += 1;
-                let client = client.clone();
-                let bucket = bucket.to_owned();
-                let key = key.clone();
-                let upload_id = upload_id.clone();
-                let path = local.path.to_path_buf();
-                let expected = local.identity;
-                let offset = part_index * part_size;
-                let length = usize::try_from((local.length - offset).min(part_size))?;
-                tasks.spawn(async move {
-                    let (bytes, digest, sha256) = tokio::task::spawn_blocking(move || {
-                        read_part(&path, expected, offset, length)
-                    })
-                    .await??;
-                    let content_md5 = BASE64_STANDARD.encode(&digest);
-                    let part_number = i32::try_from(part_index + 1)?;
-                    let mut response = None;
-                    let mut last_error = None;
-                    for attempt in 1..=MAX_PART_ATTEMPTS {
-                        match client
-                            .upload_part()
-                            .bucket(&bucket)
-                            .key(&key)
-                            .upload_id(&upload_id)
-                            .part_number(part_number)
-                            .content_length(i64::try_from(length)?)
-                            .content_md5(&content_md5)
-                            .body(ByteStream::from(bytes.clone()))
-                            .send()
-                            .await
-                        {
-                            Ok(output) => {
-                                response = Some(output);
-                                break;
-                            }
-                            Err(error) => {
-                                last_error = Some(format!("{error:?}"));
-                                if attempt < MAX_PART_ATTEMPTS {
-                                    tokio::time::sleep(std::time::Duration::from_secs(
-                                        (1u64 << (attempt - 1)).min(30),
-                                    ))
-                                    .await;
-                                }
-                            }
-                        }
-                    }
-                    let response = response.ok_or_else(|| {
-                        anyhow!(
-                            "R2 part {part_number} failed after {MAX_PART_ATTEMPTS} attempts: {}",
-                            last_error.unwrap_or_else(|| "unknown error".to_owned())
-                        )
-                    })?;
-                    let etag = response
-                        .e_tag()
-                        .ok_or_else(|| anyhow!("R2 part has no ETag"))?;
-                    let digest_hex = hex_lower(&digest);
-                    // R2 documents each part ETag as the MD5 of that part.
-                    ensure!(normalize_etag(etag) == digest_hex, "R2 part ETag mismatch");
-                    Ok::<_, anyhow::Error>((part_index, etag.to_owned(), digest, sha256))
-                });
-            }
-            if let Some(result) = tasks.join_next().await {
-                let part = result??;
-                if let Some(bytes) = progress.acknowledge(part.0)? {
-                    eprintln!(
-                        "{}",
-                        serde_json::json!({
-                            "event": "r2-upload-progress", "epoch": local.epoch, "key": key,
-                            "total_bytes": local.length, "acknowledged_bytes": bytes,
-                            "elapsed_millis": started.elapsed().as_millis(),
-                            "whole_file_sha256_verified": false
-                        })
-                    );
-                }
-                uploaded.push(part);
-            }
-        }
-        uploaded.sort_by_key(|item| item.0);
-        let expected_etag = multipart_etag(
-            &uploaded
-                .iter()
-                .map(|item| item.2.clone())
-                .collect::<Vec<_>>(),
-        );
-        let expected_composite_sha256 = composite_sha256(
-            &uploaded
-                .iter()
-                .map(|item| item.3.clone())
-                .collect::<Vec<_>>(),
-        );
-        let parts = uploaded
-            .into_iter()
-            .map(|(index, etag, _, _)| {
-                CompletedPart::builder()
-                    .part_number(i32::try_from(index + 1).expect("part count bounded"))
-                    .e_tag(etag)
-                    .build()
-            })
-            .collect::<Vec<_>>();
-        let request = client
-            .complete_multipart_upload()
-            .bucket(bucket)
-            .key(&key)
-            .upload_id(&upload_id)
-            .multipart_upload(
-                CompletedMultipartUpload::builder()
-                    .set_parts(Some(parts))
-                    .build(),
-            );
-        let request = if overwrite_existing {
-            request
-        } else {
-            request.if_none_match("*")
-        };
-        let response = request
-            .send()
-            .await
-            .map_err(|error| anyhow!("failed to complete multipart upload: {error:?}"))?;
-        let actual = response
-            .e_tag()
-            .ok_or_else(|| anyhow!("completed object has no ETag"))?;
-        ensure!(
-            normalize_etag(actual) == expected_etag,
-            "completed multipart ETag mismatch"
-        );
-        eprintln!(
-            "{}",
-            serde_json::json!({
-                "event": "r2-upload-committed", "epoch": local.epoch, "key": key,
-                "total_bytes": local.length, "acknowledged_bytes": local.length,
-                "elapsed_millis": started.elapsed().as_millis(),
-                "whole_file_sha256_verified": false
-            })
-        );
-        Ok::<_, anyhow::Error>((expected_etag, expected_composite_sha256))
-    }
+    let operation = transfer_multipart(
+        client, bucket, local, part_size, concurrency, overwrite_existing, &upload_id, Vec::new(),
+    )
     .await;
     if operation.is_err() {
-        // This only discards an incomplete multipart staging area. It can never
-        // remove or alter a completed R2 object.
+        // Only an upload created by this call can be aborted here.
         if let Err(error) = client
             .abort_multipart_upload()
             .bucket(bucket)
@@ -2628,6 +2505,182 @@ async fn upload_object(
         }
     }
     operation
+}
+
+type UploadedPart = (u64, String, Vec<u8>, Vec<u8>);
+
+async fn transfer_multipart(
+    client: &Client,
+    bucket: &str,
+    local: ObjectUpload<'_>,
+    part_size: u64,
+    concurrency: usize,
+    overwrite_existing: bool,
+    upload_id: &str,
+    mut uploaded: Vec<UploadedPart>,
+) -> Result<(String, String)> {
+    let key = local.key;
+    let part_count = local.length.div_ceil(part_size);
+    ensure!(
+        part_count > 0 && part_count <= 10_000,
+        "invalid multipart part count"
+    );
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut next_part = u64::try_from(uploaded.len())?;
+    ensure!(next_part <= part_count, "retained multipart prefix exceeds archive");
+    uploaded.reserve(usize::try_from(part_count - next_part)?);
+    let started = Instant::now();
+    let mut progress = upload_progress::UploadProgress::new(local.length, part_size)?;
+    for part in &uploaded {
+        progress.acknowledge(part.0)?;
+    }
+    let retained_bytes = (next_part * part_size).min(local.length);
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "event": "r2-upload-start", "epoch": local.epoch, "key": key,
+            "total_bytes": local.length, "acknowledged_bytes": retained_bytes,
+            "elapsed_millis": 0, "whole_file_sha256_verified": false
+        })
+    );
+    while next_part < part_count || !tasks.is_empty() {
+        while next_part < part_count && tasks.len() < concurrency {
+            let part_index = next_part;
+            next_part += 1;
+            let client = client.clone();
+            let bucket = bucket.to_owned();
+            let key = key.to_owned();
+            let upload_id = upload_id.to_owned();
+            let path = local.path.to_path_buf();
+            let expected = local.identity;
+            let offset = part_index * part_size;
+            let length = usize::try_from((local.length - offset).min(part_size))?;
+            tasks.spawn(async move {
+                let (bytes, digest, sha256) = tokio::task::spawn_blocking(move || {
+                    read_part(&path, expected, offset, length)
+                })
+                .await??;
+                let content_md5 = BASE64_STANDARD.encode(&digest);
+                let part_number = i32::try_from(part_index + 1)?;
+                let mut response = None;
+                let mut last_error = None;
+                for attempt in 1..=MAX_PART_ATTEMPTS {
+                    match client
+                        .upload_part()
+                        .bucket(&bucket)
+                        .key(&key)
+                        .upload_id(&upload_id)
+                        .part_number(part_number)
+                        .content_length(i64::try_from(length)?)
+                        .content_md5(&content_md5)
+                        .body(ByteStream::from(bytes.clone()))
+                        .send()
+                        .await
+                    {
+                        Ok(output) => {
+                            response = Some(output);
+                            break;
+                        }
+                        Err(error) => {
+                            last_error = Some(format!("{error:?}"));
+                            if attempt < MAX_PART_ATTEMPTS {
+                                tokio::time::sleep(std::time::Duration::from_secs(
+                                    (1u64 << (attempt - 1)).min(30),
+                                ))
+                                .await;
+                            }
+                        }
+                    }
+                }
+                let response = response.ok_or_else(|| {
+                    anyhow!(
+                        "R2 part {part_number} failed after {MAX_PART_ATTEMPTS} attempts: {}",
+                        last_error.unwrap_or_else(|| "unknown error".to_owned())
+                    )
+                })?;
+                let etag = response
+                    .e_tag()
+                    .ok_or_else(|| anyhow!("R2 part has no ETag"))?;
+                let digest_hex = hex_lower(&digest);
+                // R2 documents each part ETag as the MD5 of that part.
+                ensure!(normalize_etag(etag) == digest_hex, "R2 part ETag mismatch");
+                Ok::<_, anyhow::Error>((part_index, etag.to_owned(), digest, sha256))
+            });
+        }
+        if let Some(result) = tasks.join_next().await {
+            let part = result??;
+            if let Some(bytes) = progress.acknowledge(part.0)? {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({
+                        "event": "r2-upload-progress", "epoch": local.epoch, "key": key,
+                        "total_bytes": local.length, "acknowledged_bytes": bytes,
+                        "elapsed_millis": started.elapsed().as_millis(),
+                        "whole_file_sha256_verified": false
+                    })
+                );
+            }
+            uploaded.push(part);
+        }
+    }
+    uploaded.sort_by_key(|item| item.0);
+    let expected_etag = multipart_etag(
+        &uploaded
+            .iter()
+            .map(|item| item.2.clone())
+            .collect::<Vec<_>>(),
+    );
+    let expected_composite_sha256 = composite_sha256(
+        &uploaded
+            .iter()
+            .map(|item| item.3.clone())
+            .collect::<Vec<_>>(),
+    );
+    let parts = uploaded
+        .into_iter()
+        .map(|(index, etag, _, _)| {
+            CompletedPart::builder()
+                .part_number(i32::try_from(index + 1).expect("part count bounded"))
+                .e_tag(etag)
+                .build()
+        })
+        .collect::<Vec<_>>();
+    let request = client
+        .complete_multipart_upload()
+        .bucket(bucket)
+        .key(key)
+        .upload_id(upload_id)
+        .multipart_upload(
+            CompletedMultipartUpload::builder()
+                .set_parts(Some(parts))
+                .build(),
+        );
+    let request = if overwrite_existing {
+        request
+    } else {
+        request.if_none_match("*")
+    };
+    let response = request
+        .send()
+        .await
+        .map_err(|error| anyhow!("failed to complete multipart upload: {error:?}"))?;
+    let actual = response
+        .e_tag()
+        .ok_or_else(|| anyhow!("completed object has no ETag"))?;
+    ensure!(
+        normalize_etag(actual) == expected_etag,
+        "completed multipart ETag mismatch"
+    );
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "event": "r2-upload-committed", "epoch": local.epoch, "key": key,
+            "total_bytes": local.length, "acknowledged_bytes": local.length,
+            "elapsed_millis": started.elapsed().as_millis(),
+            "whole_file_sha256_verified": false
+        })
+    );
+    Ok((expected_etag, expected_composite_sha256))
 }
 
 async fn put_sidecar(
@@ -3520,9 +3573,19 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     eprintln!("epoch {epoch}: hashing {}", local.archive_path.display());
     let path = local.archive_path.clone();
     let expected = local.identity;
-    let proof =
-        tokio::task::spawn_blocking(move || hash_and_etag(&path, expected, effective_part_size))
-            .await??;
+    let capture_parts = config.foundation_296_multipart_resume.is_some() && existing.is_none();
+    let (proof, part_digests) = tokio::task::spawn_blocking(move || {
+        let mut part_digests = Vec::new();
+        let proof = hash_and_etag_parts(
+            &path, expected, effective_part_size, |_| Ok(()), |digest| {
+                if capture_parts {
+                    part_digests.push(digest);
+                }
+            },
+        )?;
+        Ok::<_, anyhow::Error>((proof, part_digests))
+    })
+    .await??;
     ensure!(
         proof.sha256_hex == local.sha256_hex,
         "local SHA-256 mismatch for epoch {epoch}"
@@ -3582,6 +3645,16 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
         }
     })
     .await??;
+    let retained_parts = if let Some(plan) = &config.foundation_296_multipart_resume {
+        ensure!(existing.is_none() || !config.overwrite_existing, "multipart recovery cannot overwrite a committed object");
+        if existing.is_none() {
+            Some(multipart_resume::verify(client, plan, &r2.bucket, &local, config.part_size, &part_digests).await?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let (etag, _upload_composite_sha256) = if let Some(remote) =
         existing.filter(|_| !config.overwrite_existing)
     {
@@ -3623,15 +3696,23 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
             eprintln!("epoch {epoch}: repairing missing archive bound by matching remote sidecar");
         }
         eprintln!("epoch {epoch}: uploading {} bytes", local.length);
-        let (etag, _locally_expected_composite_checksum) = upload_archive(
-            client,
-            &r2.bucket,
-            &local,
-            config.part_size,
-            config.concurrency,
-            config.overwrite_existing,
-        )
-        .await?;
+        let (etag, _locally_expected_composite_checksum) = if let Some(prefix) = retained_parts {
+            transfer_multipart(
+                client, &r2.bucket,
+                ObjectUpload {
+                    key: &archive_key, epoch: Some(epoch), path: &local.archive_path,
+                    identity: local.identity, length: local.length, sha256: &local.sha256_hex,
+                    format: "jet",
+                },
+                config.part_size, config.concurrency, false, &prefix.upload_id, prefix.parts,
+            )
+            .await?
+        } else {
+            upload_archive(
+                client, &r2.bucket, &local, config.part_size, config.concurrency, config.overwrite_existing,
+            )
+            .await?
+        };
         (etag, None)
     };
     let remote = head_archive(client, &r2.bucket, &archive_key)

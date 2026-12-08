@@ -357,7 +357,7 @@ pub(crate) fn bound_file(binding: &Bound) -> Result<()> {
     Ok(())
 }
 
-fn bound_json(binding: &Bound) -> Result<Value> {
+pub(super) fn bound_json(binding: &Bound) -> Result<Value> {
     bound_file(binding)?;
     ensure!(
         fs::metadata(&binding.path)?.len() <= 1024 * 1024,
