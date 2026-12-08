@@ -103,6 +103,16 @@ pub(crate) fn no_readers_except_own_mount(
     stopped: &[(&str, &str, StoppedReference)],
     own_mount: Option<&Value>,
 ) -> Result<Value> {
+    no_readers_with_schedule_evidence(scope, target, stopped, own_mount, None)
+}
+
+pub(crate) fn no_readers_with_schedule_evidence(
+    scope: &Path,
+    target: &Path,
+    stopped: &[(&str, &str, StoppedReference)],
+    own_mount: Option<&Value>,
+    passive_observer: Option<&Value>,
+) -> Result<Value> {
     let report = scheduled_census(scope, target)?;
     let mut verified = Vec::new();
     for &(unit, invocation, reference) in stopped {
@@ -245,10 +255,11 @@ pub(crate) fn no_readers_except_own_mount(
             continue;
         }
         ensure!(
-            verified
-                .iter()
-                .any(|(unit, reference)| reference.matches(referrer, unit, target)),
-            "unexpected scheduled reference to stopped scratch"
+            passive_observer == Some(referrer)
+                || verified
+                    .iter()
+                    .any(|(unit, reference)| reference.matches(referrer, unit, target)),
+            "unexpected scheduled reference to stopped scratch: {referrer}"
         );
     }
     ensure!(

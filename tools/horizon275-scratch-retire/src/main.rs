@@ -7,6 +7,7 @@ mod appendvec292_bundle;
 mod canary224;
 mod ext4_228;
 mod failed296_bundle;
+mod index212;
 mod index230;
 mod interval141;
 mod parked_accounts;
@@ -395,6 +396,21 @@ fn retire_bootstrap(
 
 fn main() -> Result<()> {
     let args: Vec<String> = env::args().collect();
+    if let Some(mode @ ("--check-index-212-91628579" | "--retire-index-212-91628579")) =
+        args.get(1).map(String::as_str)
+    {
+        ensure!(
+            unsafe { libc::geteuid() } == 0 && args.len() == 3,
+            "usage: horizon275-scratch-retire {mode} SELF_SHA256"
+        );
+        let mut binary = File::open("/proc/self/exe")?;
+        let metadata = binary.metadata()?;
+        ensure!(
+            metadata.uid() == 0 && metadata.mode() & 0o222 == 0 && digest(&mut binary)? == args[2],
+            "unsealed retirement image"
+        );
+        return index212::run(mode.starts_with("--retire-"));
+    }
     if let Some(mode @ ("--drain-interval2-141" | "--drain-interval3-141" | "--drain-interval4-141" | "--drain-interval5-141")) =
         args.get(1).map(String::as_str)
     {
