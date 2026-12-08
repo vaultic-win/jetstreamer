@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch epoch 266 terminal and full-PoH drain receipts
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon266-window-115063170-115114663-retained-runtime-v1/terminal.json
+PathChanged=/var/lib/jetstreamer/horizon266-through-115114663-full-poh-v1/verified-drain.json
+Unit=qa-foundation-266-115114663-verification-dispatch-v1.service
+
+[Install]
+WantedBy=multi-user.target

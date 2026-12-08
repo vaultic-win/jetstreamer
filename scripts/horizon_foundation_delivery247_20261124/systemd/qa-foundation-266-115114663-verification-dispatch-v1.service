@@ -1,0 +1,24 @@
+[Unit]
+Description=Admit the next private epoch 266 verification stage
+ConditionPathExists=/var/lib/jetstreamer/horizon266-window-115063170-115114663-retained-runtime-v1/terminal.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon266-through-115114663-full-poh-v1/overlap/verified-drain.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon266-through-115114663-full-poh-v1/dispatch.py dispatch
+RestartForceExitStatus=75
+RestartSec=90s
+RuntimeMaxSec=180
+AllowedCPUs=14
+CPUAffinity=14
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=64
+UMask=0077
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+AmbientCapabilities=CAP_DAC_OVERRIDE
