@@ -286,6 +286,18 @@ def claim(launch):
     })
 
 
+def owns_fleet(row, fleet):
+    owner = row.get("unit") or {}
+    if owner.get("Id") != UNIT:
+        return False
+    claim_ref = reference(STATE / "pipeline-claim.json")
+    claimed = bound(claim_ref)
+    assert row["epoch"] == claimed["epoch"] == 296
+    assert row["phase"] == claimed["phase"] == "upload-readback"
+    assert owner == fleet["unit_census"][UNIT] and owner["InvocationID"] == claimed["invocation_id"]
+    return True
+
+
 def register_fleet(plan, add):
     path = STATE / "pipeline-claim.json"
     if not path.is_file():
@@ -372,7 +384,7 @@ def dispatch(registry, preview=False):
             "ProtectHome=read-only", "ProtectSystem=strict", "NoNewPrivileges=yes",
             f"ReadWritePaths={RECEIPTS} {reader['scratch_directory']} {reader['repository']}/.git",
             f"BindReadOnlyPaths={archive['path']}:{PROJECTED}", f"ReadOnlyPaths={VIEW}",
-            "KillMode=control-group", "Restart=no", "UMask=0077",
+            "KillMode=control-group", "Restart=no", "UMask=0077", "TasksMax=256",
             "Environment=RUST_MIN_STACK=67108864 RAYON_NUM_THREADS=4 TOKIO_WORKER_THREADS=2 "
             "MALLOC_ARENA_MAX=2 GIT_TERMINAL_PROMPT=0",
         ]
@@ -479,6 +491,9 @@ Description=Watch the epoch 296 verification and publisher build receipts
 PathChanged={folder / "output/build.json"}
 PathChanged={VERIFICATION_DRAIN}
 Unit={DISPATCH_UNIT}
+
+[Install]
+WantedBy=multi-user.target
 """
     collect = f"""[Unit]
 Description=Seal the authenticated epoch 296 publication after a successful exit
