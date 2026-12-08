@@ -1,0 +1,14 @@
+[Unit]
+Description=Admit and reconcile the private epoch 227 retained-bootstrap worker compiler
+After=foundation-publication-cadence-v222.service checkpoint-foundation-230-99633916-worker.service
+ConditionPathExists=/var/lib/jetstreamer/horizon227-98233224-retained-worker-preparation-v1/worker-recipe.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon227-98233224-retained-worker-preparation-v1/parent-ready.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98233224-retained-worker-preparation-v1/dispatch.py --dispatch
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=96
+UMask=0077
+RuntimeMaxSec=720
