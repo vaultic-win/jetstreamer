@@ -231,6 +231,7 @@ struct FullOverlap227 {
     prior_terminal_sha: &'static str,
     prior_proof_sha: &'static str,
     prior_blocks: u64,
+    adjacent_snapshot_layout: bool,
 }
 
 pub(super) fn compare_98193743(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
@@ -248,6 +249,7 @@ pub(super) fn compare_98193743(terminal_sha: &str, verification_sha: &str) -> Re
         prior_terminal_sha: "2ed00f867e1e7af0cba550dbd68dff1876d22f8e7cefc803eabd6be05d3c3016",
         prior_proof_sha: "1832d5b1e9bcf61dd718130ce362f7484628d1c98ea26266b699c32c35f3783d",
         prior_blocks: 27_600,
+        adjacent_snapshot_layout: false,
     }, terminal_sha, verification_sha)
 }
 
@@ -266,6 +268,7 @@ pub(super) fn compare_98201772(terminal_sha: &str, verification_sha: &str) -> Re
         prior_terminal_sha: "545713438bb92e39df3ed5f0af1785d738a62fbd6af0511d17ecaec26eadb70a",
         prior_proof_sha: "e2a3953a0c92b17647ba3af8a7506fa0e99898a9635161b0cff354a045c2ac6a",
         prior_blocks: 34_800,
+        adjacent_snapshot_layout: false,
     }, terminal_sha, verification_sha)
 }
 
@@ -284,6 +287,26 @@ pub(super) fn compare_98209556(terminal_sha: &str, verification_sha: &str) -> Re
         prior_terminal_sha: "1376a9b3240ee0439df1c0f0371de45899924cda31d4cda7c5cbe6c3cfc8a4a5",
         prior_proof_sha: "049d54033a63e480892057460f55cd0b8baf6548d018999330826607410effc2",
         prior_blocks: 42_400,
+        adjacent_snapshot_layout: false,
+    }, terminal_sha, verification_sha)
+}
+
+pub(super) fn compare_98233224(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
+    compare_full_overlap227(&FullOverlap227 {
+        last: 98_233_224,
+        blockhash: "AhZdV3aaCZAtWjjpNM3GEy3EmMjkfzSYHR35rPewrfXB",
+        accounts_hash: "B7eSQFEBXvV4nFWLG3jGo4413P4BKayVjiRxz1Xd5tnc",
+        invocation: "f8d008845b574f0ca4c0bfd2f296273c",
+        launch_sha: "509e4a7af01b0b207b71a5a4057e99da49ce2e4c0c3165520e3c07a31acacd79",
+        blocks: 14_800,
+        cap: 5 << 30,
+        prior_last: 98_225_281,
+        prior_hash: "88zJQRufYCP1NV2hDmKRqT63SqDobR9GTNuqhz4dKZw3",
+        prior_invocation: "e792da87314f4f1288c3c83a9fa81fd7",
+        prior_terminal_sha: "d354432e27d381569a9a66ad27d706e4104672ab0ce989b82f56ac06a593a930",
+        prior_proof_sha: "c7c075ceb6439da23122cb76ea2b98ca4e77cc5f8eef7c5a3bdacee74197f8ae",
+        prior_blocks: 7_300,
+        adjacent_snapshot_layout: true,
     }, terminal_sha, verification_sha)
 }
 
@@ -293,14 +316,23 @@ fn compare_full_overlap227(
     verification_sha: &str,
 ) -> Result<Value> {
     terminal::require_root()?;
-    const FIRST: u64 = 98_155_904;
     let last = scope.last;
     let prior_last = scope.prior_last;
-    let unit = format!("horizon-qualify-227-v1625-checkpoint-{last}-v1.service");
-    let state = format!("/var/lib/jetstreamer/horizon227-checkpoint-{last}-production-v1");
+    let (first, anchor, retained, state_suffix) = if scope.adjacent_snapshot_layout {
+        (98_217_356, "94ZrM3DhWKJxH7wKcEKFLbNLmWi6sJbrtRuscD1DY24F", "retained-", "-retained")
+    } else {
+        (98_155_904, "CxG5PttMyQBJHUMsPDuqAFPZMDt8i7g7EHtHFZ1StrEQ", "", "")
+    };
+    let unit = format!("horizon-qualify-227-v1625-checkpoint-{retained}{last}-v1.service");
+    let state = format!("/var/lib/jetstreamer/horizon227-checkpoint-{last}{state_suffix}-production-v1");
     let prior_state = format!("/var/lib/jetstreamer/horizon227-checkpoint-{prior_last}-production-v1");
-    let archive = format!("/home/ubuntu/.jetstreamer-private/qualification-227-v1625-{last}-v1/output/epoch-227-through-{last}.jet");
-    let prior_archive = format!("/home/ubuntu/.jetstreamer-private/qualification-227-v1625-{prior_last}-v1/output/epoch-227-through-{prior_last}.jet");
+    let archive = format!("/home/ubuntu/.jetstreamer-private/qualification-227-v1625-{retained}{last}-v1/output/epoch-227-through-{last}.jet");
+    let prior_basename = if scope.adjacent_snapshot_layout {
+        format!("epoch-227-slots-{first}-{prior_last}.jet")
+    } else {
+        format!("epoch-227-through-{prior_last}.jet")
+    };
+    let prior_archive = format!("/home/ubuntu/.jetstreamer-private/qualification-227-v1625-{prior_last}-v1/output/{prior_basename}");
     let terminal_path = format!("{state}/terminal.json");
     let verification_path = format!("{state}/verification-run-v1/completion.json");
     let launch_path = format!("{state}/launch.json");
@@ -352,7 +384,7 @@ fn compare_full_overlap227(
             previous_terminal_path.as_str(),
             scope.prior_terminal_sha,
             scope.prior_invocation,
-            prior_last - FIRST + 1,
+            prior_last - first + 1,
             scope.prior_blocks,
             scope.prior_hash,
             &previous["private_output"],
@@ -362,7 +394,7 @@ fn compare_full_overlap227(
             terminal_path.as_str(),
             terminal_sha,
             scope.invocation,
-            last - FIRST + 1,
+            last - first + 1,
             scope.blocks,
             scope.blockhash,
             &terminal["private_output"],
@@ -386,9 +418,9 @@ fn compare_full_overlap227(
     }
     let prefix = Prefix {
         epoch: EPOCH,
-        first: FIRST,
+        first,
         last: prior_last,
-        anchor: "CxG5PttMyQBJHUMsPDuqAFPZMDt8i7g7EHtHFZ1StrEQ",
+        anchor,
         blockhash: scope.prior_hash,
         archive_cap: scope.cap,
     };
@@ -410,7 +442,7 @@ fn compare_full_overlap227(
         normalized::compare(&format!("epoch 227 retained checkpoint through {prior_last}"), &old, &new)?;
     Ok(json!({
         "schema":format!("foundation-epoch227-{last}-retained-overlap-v1"),
-        "epoch":EPOCH,"first_slot":FIRST,"last_slot":prior_last,"positions":prior_last-FIRST+1,
+        "epoch":EPOCH,"first_slot":first,"last_slot":prior_last,"positions":prior_last-first+1,
         "terminal_overlap_blockhash":scope.prior_hash,"normalized_sha256":sha256_hex_string(&normalized),
         "predecessor_verification":{"path":previous_verification_path,"sha256":scope.prior_proof_sha},
         "successor_verification":{"path":verification_path,"sha256":verification_sha},
