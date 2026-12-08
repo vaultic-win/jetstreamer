@@ -1,3 +1,4 @@
+mod assembly;
 #[path = "../../../tools/horizon266-dense-prefix/src/original_view.rs"]
 mod original_view;
 mod restored_prefix;
@@ -160,6 +161,11 @@ fn verify_prefix(file: &File) -> Result<serde_json::Value> {
 
 fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if let [mode, drain, sha256] = args.as_slice()
+        && mode == "prepare-v4"
+    {
+        return assembly::prepare(drain, sha256);
+    }
     if args == ["verify-restored-prefix"] {
         return restored_prefix::run();
     }

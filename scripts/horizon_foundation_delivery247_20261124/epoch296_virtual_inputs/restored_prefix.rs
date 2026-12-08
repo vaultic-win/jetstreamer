@@ -44,7 +44,7 @@ fn trusted(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn stamp(md: &fs::Metadata) -> Value {
+pub(super) fn stamp(md: &fs::Metadata) -> Value {
     json!({
         "device":md.dev(), "inode":md.ino(), "length":md.len(), "uid":md.uid(), "gid":md.gid(),
         "mode":md.mode() & 0o7777, "links":md.nlink(),
@@ -84,19 +84,19 @@ fn sealed(path: &Path) -> Result<(Value, Value)> {
     Ok((reference, serde_json::from_slice(&body)?))
 }
 
-fn bound(reference: &Value) -> Result<Value> {
+pub(super) fn bound(reference: &Value) -> Result<Value> {
     let (observed, row) = sealed(Path::new(field(reference, "path")?))?;
     ensure(observed == *reference, "selector evidence digest mismatch")?;
     Ok(row)
 }
 
-fn field<'a>(row: &'a Value, key: &str) -> Result<&'a str> {
+pub(super) fn field<'a>(row: &'a Value, key: &str) -> Result<&'a str> {
     row[key]
         .as_str()
         .ok_or_else(|| invalid("missing selector receipt field").into())
 }
 
-fn integer(row: &Value, key: &str) -> Result<u64> {
+pub(super) fn integer(row: &Value, key: &str) -> Result<u64> {
     row[key]
         .as_u64()
         .ok_or_else(|| invalid("missing selector receipt integer").into())
@@ -143,7 +143,7 @@ fn process_start(pid: u64) -> Result<u64> {
     Ok(ticks.parse()?)
 }
 
-fn live_holder(launch: &Value, mount: &Value, current: &str) -> Result<PathBuf> {
+pub(super) fn live_holder(launch: &Value, mount: &Value, current: &str) -> Result<PathBuf> {
     let holder = properties(HOLDER_UNIT, OWNER_FIELDS)?;
     let pid: u64 = field(&holder, "MainPID")?.parse()?;
     let process = PathBuf::from(format!("/proc/{pid}"));
