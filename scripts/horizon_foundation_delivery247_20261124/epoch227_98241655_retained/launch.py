@@ -13,6 +13,7 @@ import time
 BASE = Path("/var/lib/jetstreamer")
 KIT = Path(__file__).resolve().parent
 STATE = BASE / "horizon227-checkpoint-98241655-retained-production-v1"
+ATTEMPT = STATE / "controller-retry-v2"
 TOOLS = BASE / "horizon227-checkpoint-98241655-retained-fixture-tools-v1"
 INPUTS = BASE / "horizon227-checkpoint-98241655-retained-runtime-inputs-v1"
 BUILD = TOOLS
@@ -44,7 +45,13 @@ def qualified(ops, assets, release):
     assert release == bound(release_ref)
     assert release["schema"] == "foundation-epoch227-98241655-retained-fleet-release-v1"
     assert release["profile"] == ref(STATE / "profile.json")
-    assert release["launcher"] == ref(Path(__file__).resolve())
+    assert release["launcher"] == ref(STATE / "launch.py")
+    retry = bound(ref(ATTEMPT / "authorization.json"))
+    assert retry["schema"] == SCHEMA + "-controller-retry-v2"
+    assert retry["release"] == release_ref and retry["launcher"] == ref(Path(__file__).resolve())
+    assert retry["initial_controller"] == ref(STATE / "controller-launch.json")
+    assert retry["fixture_support"] == ref(TOOLS / "fixture_support.py")
+    assert retry["publication_authorized"] is False
     assert release["live_support"] == ref(TOOLS / "linked-admission.py")
     assert release["publication_authorized"] is release["admission_authorized"] is False
     proof = bound(release["qualification"])
@@ -104,7 +111,7 @@ def check_fit(ops, peer, linked, release, roster, before):
     if own_controller:
         # The native quote already charges this exact supervisor in TOTAL_RAM.
         observed = ops["props"](CONTROLLER)
-        assert ops["bound"](ops["ref"](STATE / "controller-launch.json"))["owner"] == observed
+        assert ops["bound"](ops["ref"](ATTEMPT / "controller-launch.json"))["owner"] == observed
         owners = {name: owner for name, owner in owners.items() if name != CONTROLLER}
         supporting = owners | {CONTROLLER: observed}
     else:
@@ -122,7 +129,8 @@ def check_fit(ops, peer, linked, release, roster, before):
 def configure_old_launcher(ops, profile):
     assert ops["ref"](OLD_LAUNCH)["sha256"] == "737822263a1dc383fca68be190b09e96bb20d781357622dc48cc789954841bc1"
     path = TOOLS / "fixture_support.py"
-    assert ops["ref"](path)["sha256"] == "f4f8c10bd5db340f8546a364db008ad862bf1255b9c2cda8d260f87742fe0a21"
+    accepted = ops["bound"](ops["ref"](TOOLS / "asset-bindings.json"))
+    assert ops["ref"](path)["sha256"] == accepted["fixture_support.py"]
     spec = importlib.util.spec_from_file_location("split227_mount", path)
     support = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(support)
@@ -205,7 +213,7 @@ def run_producer(ops, peer, linked, assets, release, profile):
     legacy, support = configure_old_launcher(ops, profile)
     issuer = support.load_issuer(profile)
     before = date_window(ops, release)
-    witness = ops["bound"](ops["ref"](STATE / "controller-launch.json"))
+    witness = ops["bound"](ops["ref"](ATTEMPT / "controller-launch.json"))
     controller = ops["props"](CONTROLLER)
     assert witness["owner"] == controller and controller["InvocationID"] == os.environ["INVOCATION_ID"]
     assert controller["MainPID"] == str(os.getpid())
@@ -267,6 +275,8 @@ def run_producer(ops, peer, linked, assets, release, profile):
                 "invocation_id": invocation, "main_pid": pid, "process_start_ticks": identity["main_pid_start_ticks"],
                 "roster": roster_ref, "profile": release["profile"], "executable": profile["node"], "argv": profile["argv"],
                 "startup_release": released, "guard_plan": guard, "active_guard": sample,
+                "controller_launch": ops["ref"](ATTEMPT / "controller-launch.json"),
+                "controller_retry": ops["ref"](ATTEMPT / "authorization.json"),
                 "append_log": {"path": str(LOG), "device": info.st_dev, "inode": info.st_ino},
                 "publication_authorized": False,
             })
@@ -293,7 +303,7 @@ def admit_controller(ops, peer, linked, release_ref, release):
         owners, guards, supplemental, margins = check_fit(ops, peer, linked, release, roster, before)
         assert not (STATE / "launch.json").exists()
         assert ops["props"](CONTROLLER, "LoadState,ActiveState,Job") == {"LoadState":"not-found", "ActiveState":"inactive", "Job":""}
-        fit = ops["seal"](STATE / "precontroller-fit.json", {
+        fit = ops["seal"](ATTEMPT / "precontroller-fit.json", {
             "schema": SCHEMA + "-complete-prelaunch-fit-v1", "release": release_ref, "roster": roster_ref,
             "profile": release["profile"], "owners": owners, "guards": guards, "supplemental": supplemental,
             "margins": margins, "publication_authorized": False,
@@ -305,7 +315,7 @@ def admit_controller(ops, peer, linked, release_ref, release):
             "--property=KillMode=control-group", "--property=UMask=0077", "--", *argv)
         owner = ops["props"](CONTROLLER)
         assert owner["ActiveState"] == "active" and owner["MainPID"] != "0"
-        return ops["seal"](STATE / "controller-launch.json", {
+        return ops["seal"](ATTEMPT / "controller-launch.json", {
             "unit": CONTROLLER, "owner": owner, "fit": fit, "publication_authorized": False,
         })
 
@@ -320,7 +330,7 @@ def main():
     action = sys.argv[1]
     if action == "run":
         deadline = time.monotonic() + 15
-        while not (STATE / "controller-launch.json").is_file():
+        while not (ATTEMPT / "controller-launch.json").is_file():
             assert time.monotonic() < deadline
             time.sleep(.1)
     release = ops["bound"](ops["ref"](RELEASE))
@@ -329,6 +339,13 @@ def main():
         run_producer(ops, peer, linked, assets, release, profile)
     elif action == "admit":
         print(json.dumps(admit_controller(ops, peer, linked, release_ref, release)), flush=True)
+    elif action == "check":
+        legacy, support = configure_old_launcher(ops, profile)
+        settings = legacy["settings"](profile)
+        assert f"--property=MemoryMax={MEMORY}" in settings
+        assert len([flag for flag in settings if flag.startswith("--property=BindReadOnlyPaths=")]) == 7
+        assert support.ROOT == ROOT and support.UNIT == PRODUCER
+        print(json.dumps({"profile": release["profile"], "launcher": ops["ref"](Path(__file__).resolve())}))
     else:
         assert action == "quote"
         print(json.dumps(quote(ops, release)[0]), flush=True)
