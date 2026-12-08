@@ -4,6 +4,12 @@ use super::*;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, os::unix::fs::MetadataExt, process::Command as ProcessCommand};
 
+mod foundation_expired;
+
+pub(super) async fn retire_foundation_expired() -> Result<()> {
+    foundation_expired::run().await
+}
+
 const PLAN_SCHEMA: &str = "jetstreamer-r2-fallback-inactive-status-plan-v1";
 const RELEASE_SCHEMA: &str = "jetstreamer-horizon-fallback-status-owner-release-v1";
 const INTENT_SCHEMA: &str = "jetstreamer-r2-fallback-inactive-status-intent-v1";
@@ -346,8 +352,20 @@ fn validate_fleet(
     release: &OwnerRelease,
     recovering_absence: bool,
 ) -> Result<Value> {
-    let fleet: Value =
-        serde_json::from_slice(&bound_bytes(&plan.fleet, 32 * 1024 * 1024, "fleet")?)?;
+    let fleet = fresh_fleet(&plan.fleet)?;
+    fleet_epoch_claims_clear(
+        &fleet,
+        plan.epoch,
+        status,
+        etag,
+        &release.next_repair_action,
+        recovering_absence,
+    )?;
+    Ok(fleet)
+}
+
+fn fresh_fleet(binding: &Bound) -> Result<Value> {
+    let fleet: Value = serde_json::from_slice(&bound_bytes(binding, 32 * 1024 * 1024, "fleet")?)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let sample = fleet::utc_seconds(
         fleet["sampled_at_utc"]
@@ -369,14 +387,6 @@ fn validate_fleet(
             && fleet["remote_mutations"] == false,
         "fleet is stale, anomalous or has the wrong assignment"
     );
-    fleet_epoch_claims_clear(
-        &fleet,
-        plan.epoch,
-        status,
-        etag,
-        &release.next_repair_action,
-        recovering_absence,
-    )?;
     Ok(fleet)
 }
 

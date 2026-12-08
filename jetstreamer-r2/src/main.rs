@@ -4117,6 +4117,9 @@ async fn main() -> Result<()> {
     if env::args().nth(1).as_deref() == Some("status-delete-fallback-inactive") {
         return status_fallback_inactive::run().await;
     }
+    if env::args().nth(1).as_deref() == Some("status-retire-foundation-expired") {
+        return status_fallback_inactive::retire_foundation_expired().await;
+    }
     if env::args().nth(1).as_deref() == Some("private-resource-audit-verify") {
         return resource_verify::run();
     }
