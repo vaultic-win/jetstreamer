@@ -13,7 +13,10 @@ from prepare_v4_on_drain import BASE, BUILD, BUILD_SHA, DRAIN, STATE, bound, pub
 
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
 CADENCE = "foundation-publication-cadence-v222.service"
-RETAINED_212 = BASE / "horizon212-91635541-retained-fleet-v1"
+RETAINED_212 = (
+    (BASE / "horizon212-91635541-retained-fleet-v1", "v1", "retained"),
+    (BASE / "horizon212-91635541-retained-fleet-v2", "v2", "four-cpu"),
+)
 HOLDER = "foundation-296-retained-prefix-restore-v2.service"
 HOLDER_LAUNCH = BASE / "horizon296-retained-prefix-restore-v2/launch.json"
 UNIT = "foundation-296-v4-private-assembly-v1.service"
@@ -85,28 +88,32 @@ def current_release(registry):
     service = props(CADENCE, "ActiveState,InvocationID,Job,Result,ExecStart,OnSuccess")
     assert (service["ActiveState"], service["Job"], service["Result"]) == ("inactive", "", "success")
     active_ref = entry["release"]
-    if release["cadence_entry"]["path"] + " run ;" not in service["ExecStart"]:
-        active_ref = reference(RETAINED_212 / "acceptance.json")
-        descendant = bound(active_ref)
-        install_212 = bound(reference(RETAINED_212 / "installation.json"))
-        assert descendant["schema"] == "foundation-epoch212-91635541-retained-fleet-release-v1"
-        assert install_212["schema"] == "foundation-epoch212-91635541-retained-fleet-installation-v1"
-        assert descendant["previous_release"] == entry["release"]
-        assert descendant["previous_binding"] == release["cadence_entry"]
-        assert descendant["previous_roster"] == release["roster"]
-        assert install_212["acceptance"] == active_ref and install_212["prior_installation"] == entry["installation"]
-        assert install_212["same_timer_and_hooks"] is True
-        assert install_212["admission_authorized"] is install_212["publication_authorized"] is False
-        assert descendant["admission_authorized"] is descendant["publication_authorized"] is False
-        assert install_212["standing_binding"] == descendant["cadence_entry"]
-        assert install_212["same_cutoff_qualification"] == descendant["qualification"]
-        proof = bound(descendant["qualification"])
-        assert proof["schema"] == "foundation-epoch212-91635541-retained-same-cutoff-v1"
-        assert proof["same_cutoff_equivalent"] is True and proof["previous_release"] == entry["release"]
-        assert proof["roster"] == descendant["roster"]
+    active_installation = entry["installation"]
+    for directory, version, qualification in RETAINED_212:
+        if release["cadence_entry"]["path"] + " run ;" in service["ExecStart"]:
+            break
+        successor_ref = reference(directory / "acceptance.json")
+        successor = bound(successor_ref)
+        install_ref = reference(directory / "installation.json")
+        installation = bound(install_ref)
+        assert successor["schema"] == f"foundation-epoch212-91635541-retained-fleet-release-{version}"
+        assert installation["schema"] == f"foundation-epoch212-91635541-retained-fleet-installation-{version}"
+        assert successor["previous_release"] == active_ref
+        assert successor["previous_binding"] == release["cadence_entry"]
+        assert successor["previous_roster"] == release["roster"]
+        assert installation["acceptance"] == successor_ref and installation["prior_installation"] == active_installation
+        assert installation["same_timer_and_hooks"] is True
+        assert installation["admission_authorized"] is installation["publication_authorized"] is False
+        assert successor["admission_authorized"] is successor["publication_authorized"] is False
+        assert installation["standing_binding"] == successor["cadence_entry"]
+        assert installation["same_cutoff_qualification"] == successor["qualification"]
+        proof = bound(successor["qualification"])
+        assert proof["schema"] == f"foundation-epoch212-91635541-{qualification}-same-cutoff-v1"
+        assert proof["same_cutoff_equivalent"] is True and proof["previous_release"] == active_ref
+        assert proof["roster"] == successor["roster"]
         for label in ("roster", "cycle", "cadence_entry"):
-            assert reference(descendant[label]["path"]) == descendant[label]
-        release = descendant
+            assert reference(successor[label]["path"]) == successor[label]
+        active_ref, active_installation, release = successor_ref, install_ref, successor
     assert release["cadence_entry"]["path"] + " run ;" in service["ExecStart"]
     return entry, release, service, active_ref
 
