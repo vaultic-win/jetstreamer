@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for authenticated readback and drain of the epoch 227 private archive
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon227-98178132-archive-custody-v1/verified-custody-drain.json
+
+[Install]
+WantedBy=multi-user.target
