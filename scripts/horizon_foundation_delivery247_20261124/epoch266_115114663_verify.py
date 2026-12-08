@@ -24,7 +24,7 @@ COMPARE = {"path": str(BASE / "horizon229-98977566-private-overlap-build-v1/veri
            "sha256": "f0025d76d64ea43cf51b674764e400ccd7834afc33e6b7d90fef8095305d38bc"}
 SOURCE = "scripts/horizon_foundation_delivery247_20261124/epoch266_115114663_verify.py"
 ACTOR = Path(__file__).resolve()
-ACTOR_PATH = STATE / "dispatch-worker-result-v2.py"
+ACTOR_PATH = STATE / "dispatch-worker-result-ready-v3.py"
 TOKEN_CONTROLLER = "qa-229-hourly-98977565-token-trial-controller-v1.service"
 TOKEN_CONTROLLER_LAUNCH = BASE / "horizon229-98977565-token-trial-fleet-v1/controller-launch.json"
 CLOSED_CHECKPOINT_PEERS = (
@@ -279,7 +279,7 @@ def folder(phase):
 
 
 OVERLAP_ROSTER_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/overlap266_115114663.rs"
-OVERLAP_ROSTER_SHA = "ed39a5b596bb0ae15d2682f36d712ff8db976b77ec08618e819bf7d305b0a1af"
+OVERLAP_ROSTER_SHA = "741b7dc673a731e56e314ed11a6cb1891ec6be638d3431451e54342132e9097c"
 
 
 def admit_window(helper, phase, remaining, minimum):
@@ -353,7 +353,16 @@ def decide_fit(helper, phase, closed, dispatch, snapshot):
             except (FileNotFoundError, ProcessLookupError):
                 continue
         cap = native["capacity"]
-        assert cap["fits"] and cap["protected_226_suffix_state"] == "verified-closed"
+        assert cap["fits"]
+        if cap["protected_226_suffix_state"] == "outside-quote":
+            assert cap["pending_suffix226_disk_bytes"] == cap["pending_suffix226_memory_bytes"] == 0
+            assert native["active_suffix_226_registration"] is None
+            fleet = helper["bound"](native["fleet"], sealed=False)
+            ready, = [row for row in fleet["inventory"]["entries"] if row["epoch"] == 226]
+            assert ready["state"] == "ready-pair" and ready["archive_length"] > 0
+            assert ready["archive_metadata_sha256"] == ready["sidecar_sha256"]
+        else:
+            assert cap["protected_226_suffix_state"] == "verified-closed"
         assert STATE.stat().st_dev == closed["archive"]["identity"]["device"] == native["filesystem_device"]
         info = os.statvfs(STATE)
         ram_now = next(int(line.split()[1]) << 10 for line in Path("/proc/meminfo").read_text().splitlines()

@@ -229,7 +229,7 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     let actor = binding(&book["actor"])?;
     ensure!(
         actor.path == root.join("dispatch.py")
-            || actor.path == root.join("dispatch-worker-result-v2.py"),
+            || actor.path == root.join("dispatch-worker-result-ready-v3.py"),
         "foreign epoch 266 retained comparison actor"
     );
     actor.artifact()?;
