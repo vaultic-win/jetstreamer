@@ -122,7 +122,7 @@ def install(ops, before, parent, reference, proof, quote, live):
     timer_unit = ops["CADENCE_TIMER"]
     timer = props(timer_unit, TIMER_FIELDS)
     assert timer["ActiveState"] == "active" and timer["Unit"] == cadence
-    on_success = props(cadence, "OnSuccess")
+    on_success = set(props(cadence, "OnSuccess")["OnSuccess"].split())
     prior_installation = bound(PRIOR_INSTALLATION)
     prior_dropin = Path(prior_installation["dropin"]["path"])
     assert ref(prior_dropin) == prior_installation["dropin"]
@@ -131,7 +131,8 @@ def install(ops, before, parent, reference, proof, quote, live):
     assert len(dropin.name) <= 255
     with ops["cycle_lock"]():
         assert predecessor(ops) == (before, parent) and ops["time_to_cadence"]() > 90
-        assert props(timer_unit, TIMER_FIELDS) == timer and props(cadence, "OnSuccess") == on_success
+        assert props(timer_unit, TIMER_FIELDS) == timer
+        assert set(props(cadence, "OnSuccess")["OnSuccess"].split()) == on_success
         profile = bound(launch.PROFILE)
         assert launch.match_live(ops, bound(quote), bound(profile["exact_disk_namespace_fixture"]))["owners"] == live["owners"]
         tip = ops["git"]("rev-parse", "origin/account-updates").decode().strip()
@@ -161,7 +162,8 @@ def install(ops, before, parent, reference, proof, quote, live):
             run("systemctl", "daemon-reload", timeout=30)
             after = props(cadence, ops["CADENCE_FIELDS"])
             assert f"{BINDING} run ;" in after["ExecStart"] and not after["Job"]
-            assert props(timer_unit, TIMER_FIELDS) == timer and props(cadence, "OnSuccess") == on_success
+            assert props(timer_unit, TIMER_FIELDS) == timer
+            assert set(props(cadence, "OnSuccess")["OnSuccess"].split()) == on_success
             assert launch.match_live(ops, bound(quote), bound(profile["exact_disk_namespace_fixture"]))["owners"] == live["owners"]
             return publish(adapter.RELEASE.with_name("installation.json"), dict(
                 schema="foundation-epoch264-114079612-disk-installation-v1", acceptance=accepted,
