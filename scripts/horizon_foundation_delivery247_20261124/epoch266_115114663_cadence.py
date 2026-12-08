@@ -12,7 +12,7 @@ STATE = BASE / "horizon266-window-115063170-115114663-retained-runtime-v1"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115114663-retained-v1")
 CYCLE = CONTROL / "cycle-epoch266-115114663-retained-v1.py"
 SCHEMA = "foundation-epoch266-window-115114663-retained-fleet-release-v1"
-PREVIOUS = BASE / "horizon227-98233224-retained-cadence-repair-v2/acceptance.json"
+PREVIOUS = BASE / "horizon227-98233224-retained-observer-v3/acceptance.json"
 UNIT = f"horizon-qualify-{ROOT.name}.service"
 VERSION = "window-115114663-retained"
 
@@ -20,7 +20,7 @@ VERSION = "window-115114663-retained"
 def checked_release():
     from epoch258_retry_cadence import sealed
     from ordinary249.delivery248 import bound
-    import epoch227_98233224_retained_cadence_v2 as previous
+    import epoch227_98233224_retained_cadence_v3 as previous
 
     before = previous.checked_release()
     release = bound(sealed(RELEASE))
@@ -58,7 +58,7 @@ def render_cycle(previous, raw):
     source = raw.decode()
     anchor = "    cohort = hashlib.sha256(cohort.encode()).hexdigest()\n"
     existing = "import epoch227_98233224_retained_cadence as epoch227_retained\n"
-    native = 'str(T / "epoch227_98233224_retained_cadence.py"),\n           "--run-native-binding"'
+    native = 'str(T / "epoch227_98233224_retained_cadence_v3.py"),\n           "--run-native-binding"'
     inject = """    retained266 = epoch266_retained.checked_release()
     assert publication_handoff.checked_image(retained266["previous_fleet"]) == str(fleet_image)
     fleet_image = Path(publication_handoff.checked_image(retained266["fleet"]))
