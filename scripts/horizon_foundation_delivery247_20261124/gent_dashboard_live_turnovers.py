@@ -1,6 +1,6 @@
 """Project Foundation's current retained replay and private assembly."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 import re
@@ -15,6 +15,8 @@ REPLAY = "horizon-qualify-227-v1625-checkpoint-retained-98241655-v1.service"
 ASSEMBLY = "foundation-296-v4-private-assembly-v2.service"
 ASSEMBLY_LOG = re.compile(r"epoch 296 V4 assembly wrote ([0-9]+) bytes")
 previous_rows = dashboard.lane_rows
+previous_etas = dashboard.eta_rows
+PERIODIC_STATUS = BASE / "horizon-foundation-r2-periodic-status-v1"
 
 
 def replay_row(fleet, observer, sample):
@@ -94,6 +96,98 @@ def assembly_row(sample):
     }
 
 
+
+def periodic_readbacks(fleet, sample, root=PERIODIC_STATUS):
+    """Use the exact post-observation R2 readbacks published before this render."""
+    sample_tag = sample.strftime("%Y%m%dT%H%M%SZ")
+    try:
+        paths = sorted(root.glob(f"{sample_tag}-*/summary.json"))
+        if len(paths) != 1:
+            return {}
+        summary = json.loads(paths[0].read_bytes())
+        accepted = summary["accepted_observation"]
+        if dashboard.bound(accepted["fleet"]) != fleet or summary["publication_authorized"] is not False:
+            return {}
+    except (KeyError, ValueError, OSError, TypeError):
+        return {}
+
+    ready = {row["epoch"] for row in fleet["inventory"]["entries"] if row["sidecar_sha256"] is not None}
+    statuses = {}
+    for number, outcome in summary["outcomes"].items():
+        try:
+            epoch = int(number)
+            if epoch in ready or not fleet["first_epoch"] <= epoch <= fleet["last_epoch"]:
+                continue
+            if outcome["outcome"] != "refreshed" or outcome["sidecar_race_detected"] is not False:
+                continue
+            completion = dashboard.bound(outcome["completion"])
+            key = f"epoch-{epoch}.epoch-status.json"
+            if (completion["key"] != key or completion["authenticated_exact_byte_readback"] is not True
+                    or completion["publication_authorized"] is not False or completion["sidecar_race_detected"] is not False):
+                continue
+            intent = dashboard.bound(completion["intent"])
+            evidence = intent["evidence"]
+            if (intent["key"] != key or intent["accepted_observation"] != accepted
+                    or intent["payload"]["sha256"] != completion["readback"]["sha256"]
+                    or evidence["estimate_through_verified_sidecar"] is not True):
+                continue
+            payload = dashboard.bound(completion["readback"])
+            at = datetime.fromisoformat(payload["sampled_at_utc"])
+            remaining = payload["estimated_remaining_millis"]
+            if (payload["epoch"] != epoch or not sample <= at <= sample + timedelta(minutes=5)
+                    or type(remaining) is not int or remaining <= 0):
+                continue
+            eta = at + timedelta(milliseconds=remaining)
+            statuses[epoch] = (payload, evidence, eta.isoformat())
+        except (KeyError, ValueError, OSError, TypeError, OverflowError):
+            continue
+    return statuses
+
+
+def eta_rows(fleet, sample, receipts):
+    forecasts = {row["epoch"]: row for row in previous_etas(fleet, sample, receipts)}
+    for epoch, (_, _, eta) in periodic_readbacks(fleet, sample).items():
+        forecasts[epoch] = {
+            "epoch": epoch, "eta": eta, "eta_basis": "Authenticated R2 status through verified sidecar",
+        }
+    return [forecasts[epoch] for epoch in sorted(forecasts)]
+
+
+def periodic_lane(epoch, payload, evidence, eta, prior):
+    row = dict(prior, epoch=epoch, eta=eta)
+    if payload["phase"] != "verification":
+        return row
+    if evidence["phase"] == "actively owned repair":
+        if row.get("state") != "Progressing":
+            row.update(state="Repairing", work="Repair", executing_replay=False, attention=evidence["active_work"])
+        return row
+    checks = {
+        "strict overlap": "Strict checkpoint overlap",
+        "overlap": "Strict checkpoint overlap",
+        "poh": "Full checkpoint PoH",
+        "full PoH": "Full checkpoint PoH",
+        "private V4 verification": "Private V4 verification",
+    }
+    if evidence["phase"] not in checks or row.get("executing_replay"):
+        return row
+
+    for key in ("slot_delta", "verification_delta", "completed_bytes", "total_bytes"):
+        row.pop(key, None)
+    row.update(work=checks[evidence["phase"]], executing_replay=False, state="Stalled",
+               attention="The current verifier is running. This observation has no comparable counter advance.")
+    first, last = evidence.get("first_counter"), evidence.get("last_counter")
+    if not first or not last or not all(first.get(key) == last.get(key) for key in ("pid", "start_ticks", "stage")):
+        return row
+    before, after = first.get("position"), last.get("position")
+    ticks = last["cpu_ticks"] - first["cpu_ticks"]
+    if type(before) is int and type(after) is int and 0 <= before < after <= payload["jet_size_bytes"]:
+        row.update(state="Progressing", verification_delta=after - before, completed_bytes=after,
+                   total_bytes=payload["jet_size_bytes"], attention="The exact verifier is advancing through the archive.")
+    elif ticks > 0:
+        row.update(state="Progressing", verification_delta=ticks,
+                   attention="CPU time advanced for the exact verifier. Decoded coverage remains estimated.")
+    return row
+
 def lane_rows(fleet, observer, sample, forecasts):
     rows = previous_rows(fleet, observer, sample, forecasts)
     for project in (lambda: replay_row(fleet, observer, sample), lambda: assembly_row(sample)):
@@ -104,9 +198,15 @@ def lane_rows(fleet, observer, sample, forecasts):
         if replacement is not None:
             rows = [row for row in rows if row["epoch"] != replacement["epoch"]]
             rows.append(replacement)
-    return rows
+    by_epoch = {row["epoch"]: row for row in rows}
+    for epoch, (payload, evidence, eta) in periodic_readbacks(fleet, sample).items():
+        replacement = periodic_lane(epoch, payload, evidence, eta, by_epoch.get(epoch, {}))
+        if "state" in replacement:
+            by_epoch[epoch] = replacement
+    return list(by_epoch.values())
 
 
 if __name__ == "__main__":
+    dashboard.eta_rows = eta_rows
     dashboard.lane_rows = lane_rows
     dashboard.publish_latest(refresh_render=True)
