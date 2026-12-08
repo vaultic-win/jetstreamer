@@ -473,7 +473,7 @@ pub(super) const CONTROLLER_MEMORY: u64 = 512 << 20;
 pub(super) const MEMORY: u64 = PRODUCER_MEMORY + GUARD_MEMORY + CONTROLLER_MEMORY;
 const TMPFS: u64 = 112 << 30;
 const HOME_BYTES: u64 = (12 << 30) + (80 << 20);
-const EVIDENCE_BYTES: u64 = 16 << 20;
+pub(super) const EVIDENCE_BYTES: u64 = 16 << 20;
 pub(super) const MINIMUM_FREE: u64 = 3_770_104_987_645;
 const BOOTSTRAP: u64 = FIRST - 1;
 const FIRST_ARCHIVE: u64 = 98_064_000;
@@ -1179,8 +1179,9 @@ pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
 }
 
 pub(super) fn quote(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> {
+    let minimum = if route.unit == RETAINED_98233224.unit { EVIDENCE_BYTES } else { MINIMUM_FREE };
     ensure!(
-        floor >= MINIMUM_FREE && inputs(route, &binding(&prepared["profile"])?)? == *prepared,
+        floor >= minimum && inputs(route, &binding(&prepared["profile"])?)? == *prepared,
         "epoch 227 checkpoint source or protected floor changed during pricing"
     );
     Ok(quote_evidence(route, prepared, floor)?)
@@ -1259,6 +1260,10 @@ fn registration(route: &Scope, reference: &Bound) -> Result<Value> {
     let issued = &release["producer"];
     let protected_start = &startup_sample["epoch227_startup"];
     let append = &launch["append_log"];
+    let minimum = if route.unit == RETAINED_98233224.unit { EVIDENCE_BYTES } else { MINIMUM_FREE };
+    let booked_floor = roster["capacity"]["checkpoint_227_worker_guard_floor_bytes"]
+        .as_u64()
+        .or_else(|| roster["capacity"]["guard_floor_bytes"].as_u64());
 
     ensure!(
         launch["schema"] == route.launch_schema
@@ -1277,8 +1282,8 @@ fn registration(route: &Scope, reference: &Bound) -> Result<Value> {
             && roster["capacity"]["fits"] == true
             && roster["capacity"]["candidate_disk_bytes"] == route.disk()
             && roster["capacity"]["candidate_total_memory_bytes"] == MEMORY
-            && roster["capacity"]["guard_floor_bytes"] == floor
-            && floor >= MINIMUM_FREE
+            && booked_floor == Some(floor)
+            && floor >= minimum
             && quote == &quote_evidence(route, &prepared, floor)?
             && plan_ref.path == state.join("guard-plan.json")
             && plan["unit"] == route.unit

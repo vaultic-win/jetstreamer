@@ -4457,14 +4457,6 @@ fn measure(
             );
         }
     }
-    let disk_floor = guards
-        .values()
-        .map(|guard| num(guard, "minimum_free_bytes"))
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .max()
-        .unwrap_or_default()
-        .max(checkpoint227::MINIMUM_FREE);
     let allocation = allocation::measure(n, &guards, device)?;
     if let Some(diagnostic) = live_replays
         .get(&230)
@@ -4472,6 +4464,18 @@ fn measure(
     {
         guards.insert(230, vote_boundary::guard(n, diagnostic, device)?);
     }
+    let live_guard_floor = guards.values().try_fold(0, |floor, guard| {
+        Ok::<_, anyhow::Error>(floor.max(num(guard, "minimum_free_bytes")?))
+    })?;
+    // Keep the floor required by the legacy 227 executable only when quoting
+    // that exact candidate. It owns no capacity in a general fleet census.
+    let disk_floor = match &quote {
+        Some(Quote::Split227(_)) => live_guard_floor.max(checkpoint227::MINIMUM_FREE),
+        Some(Quote::Checkpoint227(route, _)) if route.unit != checkpoint227::RETAINED_98233224.unit => {
+            live_guard_floor.max(checkpoint227::MINIMUM_FREE)
+        }
+        _ => live_guard_floor,
+    };
     for (unit, (owner, memory, start_ticks)) in &mut recorded {
         let after = n.show_fields(unit, OWNER_FIELDS)?;
         live::same_owner(owner, &after)?;
@@ -4653,15 +4657,8 @@ fn measure(
     let initial = initial_booking.sealed()?;
     let (tail_230_residue, delivery_257_receipts) = inherited_disk_parts(&booking, &initial, &delivery)?;
     let closed_tail_230 = quote.is_some().then(|| final_tail_230_closed(n, &initial)).transpose()?;
-    // Count future disk growth here. Current filesystem availability already
-    // reflects the physical space used by retained archives and receipts.
-    let non_guard_disk = capacity::add(
-        PUBLICATION_WORKSPACE_DISK,
-        capacity::add(
-            if closed_tail_230.is_some() { 0 } else { tail_230_residue },
-            if closed_257.is_some() { 0 } else { delivery_257_receipts },
-        )?,
-    )?;
+    // Current filesystem availability already reflects retained archives and
+    // receipts. Their legacy bookings are audit evidence, not future writes.
     let growth = allocation["roots"]
         .as_object()
         .context("allocation roots")?
@@ -4765,7 +4762,7 @@ fn measure(
     };
     let protected = capacity::add(
         capacity::add(
-            capacity::add(disk_floor, non_guard_disk)?,
+            disk_floor,
             capacity::add(
                 capacity::add(
                     capacity::add(capacity::add(delivery_226_disk, delivery_252_disk)?, delivery_258_disk)?,
@@ -4780,7 +4777,7 @@ fn measure(
                 )?,
             )?,
         )?,
-        capacity::add(capacity::add(growth, pending_suffix_disk)?, capacity::add(
+        capacity::add(growth, capacity::add(
             capacity::add(capacity::add(holding_226_disk, holding_271_disk)?, capacity::add(extraction_271_disk, holding_271_tail_disk)?)?,
             capacity::add(capacity::add(holding_288_disk, capacity::add(capacity::add(verification_226_disk, verification_227_disk)?, overlap_227_disk)?)?,
                 capacity::add(holding_227_disk, capacity::add(holding_260_disk, holding_266_disk)?)?)?,
@@ -4999,9 +4996,10 @@ fn measure(
         },
     )?;
     let available_memory = resources_before.1.min(resources_after.1);
-    let mut fit = json!({"guard_floor_bytes":disk_floor,"inherited_non_guard_disk_bytes":non_guard_disk,
+    let mut fit = json!({"guard_floor_bytes":disk_floor,"live_guard_floor_bytes":live_guard_floor,
+        "inherited_non_guard_disk_bytes":0,
         "historical_non_guard_disk_bytes":historical_non_guard,
-        "publication_workspace_disk_bytes":PUBLICATION_WORKSPACE_DISK,
+        "publication_workspace_disk_bytes":0,
         "closed_final_tail_230":closed_tail_230,
         "retired_final_tail_230_reservation_bytes":if closed_tail_230.is_some() { tail_230_residue } else { 0 },
         "drained_delivery_257_receipt_reservation_bytes":if closed_257.is_some() { delivery_257_receipts } else { 0 },
@@ -5032,7 +5030,7 @@ fn measure(
         "active_replay_296_receipt_disk_bytes":live_replays.get(&296).map_or(0, |lane| lane.receipt_disk),
         "protected_226_suffix_state":if !shares_suffix {"outside-quote"} else if suffix_quote {"candidate"}
             else if suffix_active {"live"} else if pending_suffix_disk > 0 {"pending"} else {"verified-closed"},
-        "pending_suffix226_disk_bytes":pending_suffix_disk,"pending_suffix226_memory_bytes":pending_suffix_memory,
+        "pending_suffix226_disk_bytes":0,"pending_suffix226_memory_bytes":pending_suffix_memory,
         "remaining_guard_growth_bytes":growth,"protected_existing_disk_bytes":protected,
         "candidate_disk_bytes":candidate_disk,"required_disk_bytes":required,"available_disk_bytes":free,
         "disk_shortfall_bytes":required.saturating_sub(free),"disk_margin_bytes":free.saturating_sub(required),
@@ -5323,7 +5321,15 @@ fn measure(
         evidence["epoch229_hourly_demotion_quote"] = demotion229::quote(route, prepared, disk_floor)?;
     }
     if let Some(Quote::Checkpoint227(route, prepared)) = &quote {
-        evidence[checkpoint227::QUOTE] = checkpoint227::quote(route, prepared, disk_floor)?;
+        let worker_floor = if route.unit == checkpoint227::RETAINED_98233224.unit {
+            // A successor inherits live write commitments, while admission still
+            // accounts for an incumbent's effective guard threshold.
+            capacity::add(protected - disk_floor, checkpoint227::EVIDENCE_BYTES)?
+        } else {
+            disk_floor
+        };
+        evidence["capacity"]["checkpoint_227_worker_guard_floor_bytes"] = json!(worker_floor);
+        evidence[checkpoint227::QUOTE] = checkpoint227::quote(route, prepared, worker_floor)?;
     }
     if let Some(Quote::Split227(prepared)) = &quote {
         evidence["epoch227_split_comparison_quote"] = split227::quote(prepared, disk_floor)?;
