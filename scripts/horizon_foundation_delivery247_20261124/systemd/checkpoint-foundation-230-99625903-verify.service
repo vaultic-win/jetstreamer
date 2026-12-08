@@ -1,6 +1,7 @@
 [Unit]
 Description=Verify PoH after the guarded epoch 230 checkpoint at slot 99625903
 ConditionPathExists=/var/lib/jetstreamer/horizon230-99625903-retained-runtime-v1/terminal.json
+ConditionPathExists=/var/lib/jetstreamer/horizon-foundation-reader-indexed-prefix-48aac1aea-v1/build-drain.json
 ConditionPathExists=!/var/lib/jetstreamer/horizon230-99625903-retained-runtime-v1/verification-run-v1/verified-drain.json
 
 [Service]

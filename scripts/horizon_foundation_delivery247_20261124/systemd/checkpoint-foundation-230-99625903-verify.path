@@ -3,6 +3,7 @@ Description=Watch for the retained epoch 230 terminal checkpoint at slot 9962590
 
 [Path]
 PathChanged=/var/lib/jetstreamer/horizon230-99625903-retained-runtime-v1/terminal.json
+PathChanged=/var/lib/jetstreamer/horizon-foundation-reader-indexed-prefix-48aac1aea-v1/build-drain.json
 
 [Install]
 WantedBy=multi-user.target
