@@ -100,6 +100,7 @@ mod poh230;
 mod overlap212;
 mod overlap227;
 mod overlap229;
+mod trace_overlap229;
 mod overlap231;
 mod window266_next;
 
@@ -3056,10 +3057,18 @@ fn measure(
     let active_overlap_212 = before.contains(overlap_212_unit)
         .then(|| overlap212::active(n, overlap_212_unit))
         .transpose()?;
-    let active_overlap_229 = before
-        .contains(overlap229::UNIT)
-        .then(|| overlap229::active(n))
-        .transpose()?;
+    let mut overlap_229_units = [overlap229::UNIT, trace_overlap229::UNIT]
+        .into_iter().filter(|unit| before.contains(*unit));
+    let overlap_229_unit = overlap_229_units.next().unwrap_or("");
+    ensure!(overlap_229_units.next().is_none(), "epoch 229 comparisons overlap");
+    let active_overlap_229 = match overlap_229_unit {
+        overlap229::UNIT => Some(overlap229::active(n)?),
+        trace_overlap229::UNIT => {
+            ensure!(!before.contains(demotion229::TRACE98977566.unit), "epoch 229 trace replay and comparison overlap");
+            Some(trace_overlap229::active(n)?)
+        }
+        _ => None,
+    };
     let mut overlap_227_units = overlap227::COMPARISON_UNITS
         .into_iter()
         .filter(|unit| before.contains(*unit));
@@ -3138,7 +3147,7 @@ fn measure(
         (verify_227_unit, active_verifier_227.as_ref()),
         (overlap_212_unit, active_overlap_212.as_ref()),
         (overlap_227_unit, active_overlap_227.as_ref()),
-        (overlap229::UNIT, active_overlap_229.as_ref()),
+        (overlap_229_unit, active_overlap_229.as_ref()),
         (overlap_231_unit, active_overlap_231.as_ref()),
         (restore266::UNIT, active_restore_266.as_ref()),
         (keeper266::UNIT, active_keeper_266.as_ref()),
@@ -4197,8 +4206,13 @@ fn measure(
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 231 comparison physical cores");
     }
     if active_overlap_229.is_some() {
-        let cores = units::parse_cpu_list(overlap229::EXCLUSIVE)?;
-        replay296::verify_cpu_group(overlap229::CPUS, &cores)?;
+        let (cpus, siblings) = if overlap_229_unit == trace_overlap229::UNIT {
+            (trace_overlap229::CPUS, trace_overlap229::EXCLUSIVE)
+        } else {
+            (overlap229::CPUS, overlap229::EXCLUSIVE)
+        };
+        let cores = units::parse_cpu_list(siblings)?;
+        replay296::verify_cpu_group(cpus, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 229 comparison physical cores");
     }
     if active_overlap_227.is_some() {
@@ -4831,7 +4845,13 @@ fn measure(
         }
     });
     let overlap_212_disk = active_overlap_212.as_ref().map_or(0, |_| overlap212::DISK);
-    let verification_229_disk = active_overlap_229.as_ref().map_or(0, |_| overlap229::DISK);
+    let verification_229_disk = active_overlap_229.as_ref().map_or(0, |_| {
+        if overlap_229_unit == trace_overlap229::UNIT {
+            trace_overlap229::DISK
+        } else {
+            overlap229::DISK
+        }
+    });
     let verification_231_disk = active_overlap_231.as_ref().map_or(0, |_| overlap231::disk(overlap_231_unit));
     let archive_restore_266_disk = active_archive_restore_266.as_ref().map_or(0, |_| restore266::ARCHIVE_DISK);
     let archive_restore_266_allocation = archive_restore_266_output.as_ref().and_then(|output| {
