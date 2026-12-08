@@ -6,7 +6,7 @@ ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-verification-tools-v1/epoch231_99934488_verify.py reconcile
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-verification-tools-v2/epoch231_99934488_verify.py reconcile
 TimeoutStartSec=180
 UMask=0077
 MemoryMax=4G

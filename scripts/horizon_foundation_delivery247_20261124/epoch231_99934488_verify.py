@@ -270,7 +270,7 @@ def admit(phase, evidence, predecessor):
             "census": quote, "margins": margins, "support": support, "memory_bytes": ram, "disk_bytes": DISK,
             "cpus": sorted(CPUS), "runtime_maximum_seconds": seconds, "actor": actor, "publication_authorized": False,
         })
-        options = (f"AllowedCPUs={CPU_TEXT}", f"CPUAffinity={CPU_TEXT}", f"MemoryMax={ram}", "MemorySwapMax=0",
+        options = ("OnSuccess=checkpoint-foundation-231-99934488-verify.service", f"AllowedCPUs={CPU_TEXT}", f"CPUAffinity={CPU_TEXT}", f"MemoryMax={ram}", "MemorySwapMax=0",
                    f"RuntimeMaxSec={seconds}", "TasksMax=40", "NoNewPrivileges=yes", "PrivateNetwork=yes",
                    "ProtectSystem=strict", "ProtectHome=read-only", f"ReadWritePaths={directory}",
                    "TemporaryFileSystem=/tmp:size=256M,noswap,mode=1777", "UMask=0077", "OOMPolicy=kill")

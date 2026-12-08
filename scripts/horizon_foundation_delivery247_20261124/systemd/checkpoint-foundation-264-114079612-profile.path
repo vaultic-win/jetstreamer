@@ -1,0 +1,8 @@
+[Unit]
+Description=Reconcile the epoch 264 profile from its guarded startup receipt
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-preflight-v1/verified-drain.json
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Seal the exact retained epoch 264 profile after its guarded fixture drains
+After=checkpoint-foundation-264-114079612-fixture.service
+ConditionPathExists=/var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-preflight-v1/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon264-114079612-retained-split-v1/preflight.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-tools-v1/epoch264_114079612_retained_profile.py
+MemoryMax=1G
+MemorySwapMax=0
+UMask=0077
