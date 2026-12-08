@@ -6,7 +6,7 @@ ConditionPathExists=!/var/lib/jetstreamer/horizon264-114079612-retained-split-v1
 
 [Service]
 Type=oneshot
-ExecStartPre=/bin/sh -ec 'echo "7e41691649e9a0f8e3fc274766173272abf329310be5e377067268541124ef7c  /var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/install-and-launch.py" | /usr/bin/sha256sum --check --status'
+ExecStartPre=/bin/sh -ec 'echo "1f535e8b539d6edbf4f3b6ae2b5bdd0042c824aad163d2a6ed1a757166b0cb50  /var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/install-and-launch.py" | /usr/bin/sha256sum --check --status'
 ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/install-and-launch.py
 MemoryMax=2G
 MemorySwapMax=0

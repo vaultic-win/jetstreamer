@@ -68,6 +68,7 @@ def main():
     prevref = ref(PREVIOUS)
     previous = bound(prevref)
     assert previous["cycle"] == ref(adapter.PREVIOUS_CYCLE) and previous["binding"] == ref(adapter.PREVIOUS_BINDING)
+    assert previous["binding"]["sha256"] == adapter.PREVIOUS_BINDING_SHA
     assert qualification["previous_fleet"] == previous["fleet"]
     assert all(ref(qualification[key]["path"]) == qualification[key] for key in ("fleet", "roster", "collector"))
     cadence = ops["CADENCE"]
