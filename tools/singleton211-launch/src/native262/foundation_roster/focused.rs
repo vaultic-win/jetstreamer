@@ -463,6 +463,12 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         monitor_command: "monitor-hourly230-99625903-retained-terminal", custody_field: "bootstrap_custody",
     },
     FirstHourly {
+        replay: &RETAINED_DISK_230, all_cpus: disk230::ALL_CPUS, exclusive: disk230::EXCLUSIVE,
+        guard_cpu: 46, terminal_cpu: 47, terminal_cores: "47,111", first_recorded: disk230::FIRST,
+        terminal_unit: disk230::TERMINAL, roster_schema: disk230::ROSTER_SCHEMA,
+        monitor_command: disk230::MONITOR, custody_field: "bootstrap_custody",
+    },
+    FirstHourly {
         replay: &HELD_128186873_296, all_cpus: "18-27", exclusive: "18-27,82-91",
         guard_cpu: 26, terminal_cpu: 27, terminal_cores: "27,91", first_recorded: 128_164_854,
         terminal_unit: "epoch296-codec-window-128186873-held-terminal-v1.service",
@@ -1379,6 +1385,24 @@ pub(super) const RETAINED_99625903_230: Focused = Focused {
     preflight_schema: "foundation-epoch230-99625903-retained-exact-namespace-preflight-v1",
     preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99625903_RETAINED_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
     profile_sha: match option_env!("JETSTREAMER_EPOCH230_99625903_RETAINED_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+};
+
+pub(super) const RETAINED_DISK_230: Focused = Focused {
+    epoch: 230,
+    unit: disk230::UNIT,
+    guard: disk230::GUARD,
+    root: disk230::ROOT,
+    state: disk230::STATE,
+    kind: disk230::KIND,
+    first: disk230::FIRST,
+    last: disk230::LAST,
+    cpus: disk230::PRODUCER_CPUS,
+    scratch_cap: disk230::TREE,
+    receipt_disk: disk230::RECEIPTS,
+    producer_memory: disk230::PRODUCER_MEMORY,
+    preflight_schema: "foundation-epoch230-99633916-disk-namespace-fixture-v1",
+    preflight_sha: disk230::PREFLIGHT_SHA,
+    profile_sha: disk230::PROFILE_SHA,
 };
 
 pub(super) fn following_99532078_230_source() -> Result<Bound> {
@@ -2711,6 +2735,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &SCRATCH_RETRY_V4_99610874_230,
     &RETAINED_99618434_230,
     &RETAINED_99625903_230,
+    &RETAINED_DISK_230,
     &V1627_230,
     &ADJACENT_230,
     &NEXT_V1627_230,
@@ -5338,6 +5363,9 @@ impl Focused {
     }
 
     pub(super) fn control_memory(&self) -> u64 {
+        if self.unit == disk230::UNIT {
+            return disk230::TERMINAL_MEMORY;
+        }
         if self.is_checkpoint264() {
             return 2 << 30;
         }
@@ -5361,7 +5389,9 @@ impl Focused {
     }
 
     pub(super) fn profile(&self) -> Bound {
-        let path = if self.unit == PREDECESSOR_266.unit {
+        let path = if self.unit == disk230::UNIT {
+            PathBuf::from(disk230::PROFILE)
+        } else if self.unit == PREDECESSOR_266.unit {
             PathBuf::from(PREDECESSOR_PROFILE)
         } else if self.unit == ADJACENT_128199943_296.unit {
             Path::new(self.state).join("profile-104G-native.json")
@@ -6031,7 +6061,7 @@ impl Focused {
                 .iter().all(|proof| proof["publication_authorized"] == false))
     }
 
-    fn verify_live_readonly_inputs(profile: &Value, pid: u64) -> Result<()> {
+    pub(super) fn verify_live_readonly_inputs(profile: &Value, pid: u64) -> Result<()> {
         let process = PathBuf::from(format!("/proc/{pid}"));
         let mounts = fs::read_to_string(process.join("mountinfo"))?;
         let inputs = profile["readonly_bindings"].as_array().context("focused replay input list")?;
@@ -7434,6 +7464,9 @@ impl Focused {
     }
 
     pub(super) fn preflight(&self) -> Result<Bound> {
+        if self.unit == disk230::UNIT {
+            return disk230::preflight();
+        }
         let state = Path::new(self.state);
         let name = if [RETAINED_99618434_230.unit, RETAINED_99625903_230.unit].contains(&self.unit) {
             "exact-namespace-preflight.json"
@@ -8060,6 +8093,9 @@ impl Focused {
     }
 
     pub(super) fn live(&self, n: &mut Native) -> Result<LiveReplay> {
+        if self.unit == disk230::UNIT {
+            return disk230::live(n);
+        }
         let preflight = self.preflight()?;
         let state = Path::new(self.state);
         let registration = state.join("cadence-registration.json");

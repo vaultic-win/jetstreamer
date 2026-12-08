@@ -88,6 +88,7 @@ pub mod checkpoint227;
 use checkpoint227::verification as verification227;
 mod split227;
 mod demotion229;
+mod disk230;
 mod vote_boundary;
 mod capitalization271;
 mod extraction271;
@@ -2350,6 +2351,8 @@ fn guard_binding(
             SCRATCH_RETRY_V4_99610874_230_GUARD
         } else if guard == RETAINED_99618434_230.guard {
             RETAINED_99618434_230_GUARD
+        } else if guard == disk230::GUARD {
+            disk230::GUARD_IMAGE
         } else if guard == RETAINED_99625903_230.guard {
             RETAINED_99625903_230_GUARD
         } else if guard == REPAIR_99610874_230.guard {
@@ -3279,6 +3282,8 @@ fn measure(
         checkpoint_227_controllers.iter().filter(|(_, _, _, controller)| controller.is_some()).count() <= 1,
         "epoch 227 has concurrent checkpoint supervisors"
     );
+    let disk_230_candidate = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == disk230::UNIT);
+    let disk_230_controller = disk230::active_controller(n)?;
     let mut demotion229_controllers = Vec::new();
     for route in demotion229::SUPERVISED_DISK_ROUTES {
         let candidate = matches!(&quote, Some(Quote::Demotion229(selected, _)) if selected.unit == route.unit);
@@ -3955,7 +3960,13 @@ fn measure(
         }
         Some(Quote::Focused(_, _)) if let Some(scope) = first_hourly_quote => {
             let placement = units::parse_cpu_list(scope.all_cpus)?;
-            let width = if scope.replay.is_checkpoint264() { 6 } else { 10 };
+            let width = if scope.replay.unit == disk230::UNIT {
+                11
+            } else if scope.replay.is_checkpoint264() {
+                6
+            } else {
+                10
+            };
             units::affinity_width(&json!({"cpu_affinity":placement}), width)?;
             let group = first_hourly_quote_group.as_ref().context("first-hourly physical cores")?;
             replay296::verify_cpu_group(scope.all_cpus, group)?;
@@ -4256,6 +4267,14 @@ fn measure(
         FIRST_7871_230.unit, SUCCESSOR_REPLAY_230.unit, V1627_230.unit, ADJACENT_230.unit,
         NEXT_V1627_230.unit, RETRY_NEXT_V1627_230.unit,
     ];
+    if let Some(owner) = &disk_230_controller
+        && !disk_230_candidate
+    {
+        let cores = units::parse_cpu_list("63,127")?;
+        replay296::verify_cpu_group(disk230::CONTROLLER_CPUS, &cores)?;
+        ensure!(exclusive.is_disjoint(&cores) && owner["AllowedCPUs"] == disk230::CONTROLLER_CPUS,
+            "epoch {epoch} overlaps the epoch 230 disk controller");
+    }
     for (route, _, _, _) in demotion229_controllers.iter()
         .filter(|(_, live, candidate, controller)| !live && !candidate && controller.is_some()) {
         let (cpus, siblings) = route.controller_cpu();
@@ -4652,6 +4671,8 @@ fn measure(
             "Foundation guard timer changed during roster binding"
         );
     }
+    ensure!(disk230::active_controller(n)? == disk_230_controller,
+        "epoch 230 disk controller changed during roster measurement");
     for (route, _, _, controller) in &demotion229_controllers {
         ensure!(demotion229::active_controller(n, route)? == *controller,
             "epoch 229 supervisor changed during the roster fit");
@@ -4956,6 +4977,10 @@ fn measure(
             capacity::add(capitalization271::TAIL_REPLAY_DISK, capitalization271::TAIL_REPLAY_RECEIPTS)?,
             capitalization271::CANDIDATE_MEMORY,
         ),
+        Some(Quote::Focused(spec, _)) if spec.unit == disk230::UNIT => (
+            disk230::TREE + disk230::SAMPLING + disk230::RECEIPTS,
+            disk230::PRODUCER_MEMORY + (1 << 30) + disk230::TERMINAL_MEMORY + disk230::CONTROLLER_MEMORY,
+        ),
         Some(Quote::Focused(spec, _)) => (
             capacity::add(spec.scratch_cap, spec.receipt_disk)?,
             capacity::add(
@@ -5010,6 +5035,8 @@ fn measure(
         } else {
             0
         })?;
+    let periodic_reserve = capacity::add(periodic_reserve,
+        u64::from(disk_230_controller.is_some() && !disk_230_candidate) * disk230::CONTROLLER_MEMORY)?;
     let guard_141_memory = active_interval_141.len() as u64 * interval141::GUARD_MEMORY;
     let restore_allowance = active_restore_266.as_ref().map_or(0, |_| restore266::ADDITIONAL_MEMORY);
     let guarded_memory = capacity::add(guard_141_memory, restore_allowance)?;
@@ -5352,6 +5379,9 @@ fn measure(
             evidence[key] = control;
         }
     }
+    if let Some(owner) = disk_230_controller {
+        evidence["epoch230_disk_supervisor"] = owner;
+    }
     if let Some(Quote::Demotion229(route, prepared)) = &quote {
         let worker_floor = route.candidate_guard_floor(protected, disk_floor)?;
         evidence["epoch229_hourly_demotion_quote"] = demotion229::quote(route, prepared, worker_floor)?;
@@ -5513,6 +5543,16 @@ fn measure(
             binding["first_slot"] = json!(spec.first);
             binding["first_recorded_slot"] = json!(scope.first_recorded);
             binding["last_slot"] = json!(spec.last);
+        }
+        if spec.unit == disk230::UNIT {
+            let binding = &mut evidence[spec.quote_key()];
+            binding["profile"] = json!(spec.profile());
+            binding["controller_cpu"] = json!(63);
+            binding["sampled_tree_cap_bytes"] = json!(disk230::TREE);
+            binding["filesystem_guard_sampling_allowance_bytes"] = json!(disk230::SAMPLING);
+            binding["minimum_free_bytes"] = json!(disk230::worker_floor(protected, disk_floor)?);
+            binding["workspace_filesystem"] = json!("ext4");
+            binding["kernel_filesystem_quota"] = json!(false);
         }
         if spec.is_codec_window_296() {
             evidence[spec.quote_key()]["exclusive_online_cpus"] = json!(codec_window_296_group);
@@ -6436,7 +6476,7 @@ pub fn run() -> Result<()> {
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
@@ -6880,7 +6920,7 @@ pub fn run() -> Result<()> {
                         | "--retry-next-v1627-230-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG
                         | "--focused258-quote"
                         | "--focused260-quote"
                         | "--overlap266-quote"
@@ -6986,6 +7026,7 @@ pub fn run() -> Result<()> {
                 Some(SCRATCH_RETRY_V4_99610874_230_FLAG) => &SCRATCH_RETRY_V4_99610874_230,
                 Some(RETAINED_99618434_230_FLAG) => &RETAINED_99618434_230,
                 Some(RETAINED_99625903_230_FLAG) => &RETAINED_99625903_230,
+                Some(disk230::FLAG) => &focused::RETAINED_DISK_230,
                 Some(FOLLOWING_99556007_230_FLAG) => &FOLLOWING_99556007_230,
                 Some("--focused258-quote") => &RESTORE_258,
                 Some("--focused260-quote") => &RESTORE_260,

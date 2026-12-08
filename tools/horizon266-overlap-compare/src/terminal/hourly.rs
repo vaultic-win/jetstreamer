@@ -731,6 +731,43 @@ pub(super) const EPOCH230_99625903_RETAINED: Hourly = Hourly {
     ..EPOCH230_99610874_SCRATCH_RETRY
 };
 
+const EPOCH230_DISK_PROFILE: &str =
+    "/var/lib/jetstreamer/horizon230-99633916-disk-preparation-v1/runtime-profile.json";
+const EPOCH230_DISK_PREFLIGHT: &str =
+    "/var/lib/jetstreamer/horizon230-99633916-disk-exact-namespace-fixture-v1/verified-drain.json";
+
+pub(super) const EPOCH230_99633916_DISK: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon230-99633916-disk-production-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99633916-split-v1",
+    unit: "horizon-qualify-230-retained-99633916-disk-v1.service",
+    guard: "horizon-230-retained-99633916-disk-protective-v1.service",
+    timer: "horizon-230-retained-99633916-disk-protective-v1.timer",
+    kind: "epoch230-private-retained-99633916-disk-window",
+    node: "/var/lib/jetstreamer/horizon230-99633916-retained-namespace-fixture-v1/jetstreamer-node",
+    worker: "/var/lib/jetstreamer/horizon230-99633916-retained-namespace-fixture-v1/jetstreamer-historical-worker-v1-6-20",
+    worker_sha: "b2d30cfbbddfdddd1903fdeb8efb3c94491fa10fa87a0a467a750e126dab9147",
+    profile_sha: "73d67a29327c050bb1f98d06af6e62dcf2300c4d8985167c7a15d67b18d24b93",
+    preflight_sha: "9439ebcb05ad9edd31c57223d14e2e273bf796dc483c0b9c9f4f236e6d73d6d0",
+    intermediate: &[
+        EPOCH230_99625903_RETAINED.intermediate[0],
+        EPOCH230_99625903_RETAINED.intermediate[1],
+        (99_625_903, concat!(
+            "historical checkpoint slot=99625903 bank_hash=5XEWn2kzsbk2AvMPwmh23ix7kJLZ8EXftyjoHLX5rrv2 ",
+            "accounts_hash=HXpSNzruxMvZxH5N7Khn9f9GSTUAq6oFiMEefJgvAs2N ",
+            "last_blockhash=EuU3rE9iRT3q4DLiwXDDXYSDVLx2zXVDJTbR7wbksLo7 capitalization=505530673049507919 ",
+            "transactions=31114797643 tick_height=6376057856 complete=true writes=257 next_write_version=117164921427",
+        )),
+    ],
+    cap: 464 << 30,
+    last: 99_633_916,
+    terminal_accounts: "8NFJpEqj2JyfjuUj94KheJgL7vHunVEX6KhZezF38p3F",
+    terminal_block: "2YD7KLvR792VeJpkxhcLrjnNFViYkGgT212RYmaE74Fe",
+    revision: "afbb84baaf053dfd77fc5b54ac9cc7cf34fd8eec",
+    release_schema: "foundation-epoch230-99633916-disk-guard-release-fit-v1",
+    archive: "output/epoch-230-slots-99603084-99633916.jet",
+    ..EPOCH230_99625903_RETAINED
+};
+
 const EPOCH296_128186873_PREPARATION: &str =
     "/var/lib/jetstreamer/horizon296-128186873-held-runtime-preparation-v1/preparation.json";
 const EPOCH296_128186873_PREPARATION_SHA: &str =
@@ -1377,6 +1414,11 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
     } else {
         ("profile.json", "preflight.json")
     };
+    let (profile_path, preflight_path) = if scope.unit == EPOCH230_99633916_DISK.unit {
+        (PathBuf::from(EPOCH230_DISK_PROFILE), PathBuf::from(EPOCH230_DISK_PREFLIGHT))
+    } else {
+        (state.join(profile_name), state.join(preflight_name))
+    };
     ensure!(
         row["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
             && row["epoch"] == scope.epoch
@@ -1394,7 +1436,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
             && row["main_pid"]
                 .as_u64()
                 .is_some_and(|pid| (2..=u64::from(u32::MAX)).contains(&pid))
-            && profile_ref == Reference::new(state.join(profile_name), scope.profile_sha)
+            && profile_ref == Reference::new(profile_path, scope.profile_sha)
             && admission_ref.path == state.join("admission.json")
             && plan_ref.path == state.join("guard-plan.json")
             && release_ref.path == state.join("guard-release-fit.json")
@@ -1416,7 +1458,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
             && admission["bootstrap_custody"] == profile[scope.custody_field]
             && admission["preflight"]
                 == json!(Reference::new(
-                    state.join(preflight_name),
+                    preflight_path,
                     scope.preflight_sha
                 ))
             && admission["first_slot"] == scope.bootstrap + 1
@@ -1572,6 +1614,31 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         );
     }
 
+    if scope.unit == EPOCH230_99633916_DISK.unit {
+        let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
+        let startup = startup_ref.read()?;
+        let held_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
+        let held = held_ref.read_guard_sample(&state.join("guard-receipts"))?;
+        let published: Reference = serde_json::from_value(startup["published_sample"].clone())?;
+        ensure!(
+            startup_ref.path == state.join("startup-release.json")
+                && startup["guard_plan"] == row["guard_plan"]
+                && startup["producer"]["unit"] == scope.unit
+                && startup["producer"]["producer_invocation_id"] == invocation
+                && startup["producer"]["main_pid"] == row["main_pid"]
+                && startup["timer"]["InvocationID"] == token["guard_timer_invocation"]
+                && startup["timer"]["Triggers"] == scope.guard
+                && startup["disk_layout"]["filesystem"] == "ext4"
+                && published.path == state.join("startup").join(invocation).join("guard-sample.json")
+                && published.sha256 == held_ref.sha256
+                && published.read()? == held
+                && held["producer_invocation_id"] == invocation
+                && held["plan_sha256"] == plan_ref.sha256 && held["guard_sha256"] == profile["guard"]["sha256"]
+                && held["trip_reason"].is_null() && held["producer_stop_enabled"] == true
+                && plan["filesystem"] == "/home/ubuntu" && plan["epoch227_split_storage"].is_null(),
+            "epoch 230 disk collector lacks its ext4 startup and invocation-bound guard"
+        );
+    }
     Ok((row, token_ref, token))
 }
 
@@ -2528,7 +2595,9 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if scope.unit == EPOCH212_91621382.unit {
+            if scope.unit == EPOCH230_99633916_DISK.unit {
+                28_850_000
+            } else if scope.unit == EPOCH212_91621382.unit {
                 18_050_000
             } else if [EPOCH264_CHECKPOINT_RETAINED.unit, EPOCH264_CHECKPOINT_RETAINED_114079612.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_OOM_RETRY.unit, EPOCH212_91628579.unit, EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit, EPOCH230_99579782_RETRY.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH230_99618434_RETAINED.unit, EPOCH230_99625903_RETAINED.unit].contains(&scope.unit) {
                 21_650_000

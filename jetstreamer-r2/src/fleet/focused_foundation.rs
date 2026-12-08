@@ -68,6 +68,13 @@ const SCRATCH_RETRY_V4_99610874_230_STATE: &str = "horizon230-99610874-scratch-r
 
 const RETAINED_99618434_230_STATE: &str = "horizon230-99618434-retained-runtime-v1";
 const RETAINED_99625903_230_STATE: &str = "horizon230-99625903-retained-runtime-v1";
+const DISK_99633916_230_UNIT: &str = "horizon-qualify-230-retained-99633916-disk-v1.service";
+const DISK_99633916_230_STATE: &str = "horizon230-99633916-disk-production-v1";
+const DISK_99633916_230_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99633916-split-v1";
+const DISK_99633916_230_PROFILE: &str = "/var/lib/jetstreamer/horizon230-99633916-disk-preparation-v1/runtime-profile.json";
+const DISK_99633916_230_PROFILE_SHA: &str = "73d67a29327c050bb1f98d06af6e62dcf2300c4d8985167c7a15d67b18d24b93";
+const DISK_99633916_230_CAP: u64 = 464 << 30;
+
 const HELD_128186873_296_UNIT: &str = "horizon-qualify-296-codec-window-128186873-held-v1.service";
 const HELD_128186873_296_STATE: &str = "horizon296-codec-window-128186873-held-v1";
 const ADJACENT_128193392_296_UNIT: &str = "horizon-qualify-296-codec-window-128193392-adjacent-v1.service";
@@ -1831,6 +1838,13 @@ const SCOPES: &[Scope] = &[
     },
     Scope {
         epoch: 230,
+        unit: DISK_99633916_230_UNIT,
+        attempt: "retained-230-99633916-disk-v1",
+        state: DISK_99633916_230_STATE,
+        kind: "epoch230-private-retained-99633916-disk-window",
+    },
+    Scope {
+        epoch: 230,
         unit: HOURLY_230_99579782_RETRY_UNIT,
         attempt: "retained-230-99579782-retry-v1",
         state: HOURLY_230_99579782_RETRY_STATE,
@@ -2424,7 +2438,9 @@ pub(crate) fn resource_only(unit: &str) -> bool {
 }
 
 fn run_root(scope: &Scope) -> String {
-    if let Some(hourly) = first_hourly(scope.unit) {
+    if scope.unit == DISK_99633916_230_UNIT {
+        DISK_99633916_230_ROOT.into()
+    } else if let Some(hourly) = first_hourly(scope.unit) {
         hourly.root.into()
     } else if let Some(hourly) = hourly231_scope(scope.unit) {
         hourly.root.into()
@@ -2494,6 +2510,19 @@ fn has_split_startup(unit: &str) -> bool {
 }
 
 pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<bool> {
+    if unit == DISK_99633916_230_UNIT {
+        return Some(
+            plan["schema"] == "jetstreamer-horizon-standalone-guard-plan-v1"
+                && plan["unit"] == unit
+                && plan["filesystem"] == "/home/ubuntu"
+                && plan["worker_root"] == DISK_99633916_230_ROOT
+                && plan["maximum_root_physical_bytes"] == DISK_99633916_230_CAP
+                && plan["minimum_free_bytes"].as_u64().is_some_and(|bytes| bytes > 0)
+                && plan["maximum_worker_vmas"] == 3_500_000
+                && plan["receipt_directory"] == format!("/var/lib/jetstreamer/{DISK_99633916_230_STATE}/guard-receipts")
+                && plan["epoch227_split_storage"].is_null(),
+        );
+    }
     first_hourly(unit).map(|scope| {
         let storage = if has_split_startup(scope.unit) {
             plan["filesystem"] == "/home/ubuntu"
@@ -2633,6 +2662,9 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
             && guard["trip_reason"].is_null(),
         "focused Foundation launch and admission bindings differ"
     );
+    if claim.unit == DISK_99633916_230_UNIT {
+        check_disk230_bindings(claim, launch, &profile, &admission, &plan)?;
+    }
     if let Some(scope) = first_hourly(&claim.unit) {
         let state = format!("/var/lib/jetstreamer/{}", scope.state);
         let release = evidence(launch, "guard_release_fit")?;
@@ -2963,6 +2995,51 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     Ok(())
 }
 
+fn check_disk230_bindings(
+    claim: &DiagnosticClaim,
+    launch: &Value,
+    profile: &Value,
+    admission: &Value,
+    plan: &Value,
+) -> Result<()> {
+    let quote = evidence(admission, "roster")?;
+    let release = evidence(launch, "guard_release_fit")?;
+    let startup = evidence(&release, "startup_release")?;
+    let floor = quote["focused_230_quote"]["minimum_free_bytes"].as_u64()
+        .context("epoch 230 disk guard floor missing")?;
+    ensure!(
+        launch["profile"]["path"] == DISK_99633916_230_PROFILE
+            && launch["profile"]["sha256"] == DISK_99633916_230_PROFILE_SHA
+            && profile["schema"] == "foundation-epoch230-99633916-disk-runtime-profile-v1"
+            && profile["first_slot"] == 99_603_084 && profile["last_slot"] == 99_633_916
+            && profile["tmpfs_bytes"] == 0 && profile["swap_bytes"] == 0
+            && profile["guard_cpu"] == 46 && profile["terminal_cpu"] == 47
+            && launch["bootstrap_slot"] == 99_603_083 && launch["first_replay_slot"] == 99_603_084
+            && launch["target_slot"] == 99_633_916 && launch["terminal_slot"] == 99_633_916
+            && launch["bootstrap_custody"] == profile["bootstrap_custody"]
+            && admission["schema"] == "foundation-epoch230-focused-admission-v1"
+            && admission["first_slot"] == profile["first_slot"] && admission["last_slot"] == profile["last_slot"]
+            && admission["preflight"] == profile["exact_disk_namespace_fixture"]
+            && admission["bootstrap_custody"] == launch["bootstrap_custody"]
+            && quote["schema"] == "foundation-epoch230-99633916-disk-roster-v1"
+            && quote["capacity"]["fits"] == true && quote["capacity"]["protected_226_suffix_state"] == "verified-closed"
+            && quote["capacity"]["candidate_disk_bytes"] == DISK_99633916_230_CAP + (10 << 30) + (128 << 20)
+            && quote["capacity"]["candidate_total_memory_bytes"] == (131_u64 << 30) + (512 << 20)
+            && quote["focused_230_quote"]["preflight"] == admission["preflight"]
+            && first_hourly_guard_matches(&claim.unit, plan) == Some(true)
+            && plan["minimum_free_bytes"] == floor && admission["minimum_free_bytes"] == floor
+            && release["schema"] == "foundation-epoch230-99633916-disk-guard-release-fit-v1"
+            && release["invocation_id"] == launch["invocation_id"] && release["roster"] == admission["roster"]
+            && release["guard_plan"] == launch["guard_plan"] && release["publication_authorized"] == false
+            && startup["guard_plan"] == launch["guard_plan"]
+            && startup["producer"]["producer_invocation_id"] == launch["invocation_id"]
+            && startup["producer"]["main_pid"] == launch["main_pid"]
+            && startup["disk_layout"]["filesystem"] == "ext4",
+        "epoch 230 sealed disk fixture, admission or invocation-bound guard differs"
+    );
+    Ok(())
+}
+
 fn check_window_scope(
     scope: &WindowScope,
     launch: &Value,
@@ -3111,7 +3188,22 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
             .collect::<Result<Vec<_>>>()?
             .join(" ")
     };
-    let command = if has_split_startup(&claim.unit) {
+    let command = if claim.unit == DISK_99633916_230_UNIT {
+        let plan: BoundFile = serde_json::from_value(launch["runner_plan"].clone())?;
+        let state = Path::new("/var/lib/jetstreamer").join(DISK_99633916_230_STATE);
+        ensure!(plan.path == state.join("runner-plan.json"), "epoch 230 disk runner plan moved");
+        let mut expected = Vec::new();
+        for arg in profile["argv"].as_array().context("epoch 230 disk replay arguments")? {
+            expected.extend_from_slice(arg.as_str().context("epoch 230 disk argument")?.as_bytes());
+            expected.push(0);
+        }
+        ensure!(fs::read(format!("/proc/{pid}/cmdline"))? == expected,
+            "epoch 230 disk producer arguments differ from its admitted profile");
+        format!(
+            "{{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -IB {} --run {} {} ; ignore_errors=no ; ",
+            state.join("assets/disk_startup.py").display(), plan.path.display(), plan.sha256,
+        )
+    } else if has_split_startup(&claim.unit) {
         let mut expected = Vec::new();
         for arg in profile["argv"].as_array().context("epoch 230 split replay arguments")? {
             expected.extend_from_slice(arg.as_str().context("epoch 230 split replay argument")?.as_bytes());
@@ -3141,6 +3233,26 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn retained_230_disk_guard_requires_the_sampled_home_tree() {
+        let mut plan = json!({
+            "schema": "jetstreamer-horizon-standalone-guard-plan-v1",
+            "unit": DISK_99633916_230_UNIT,
+            "worker_root": DISK_99633916_230_ROOT,
+            "filesystem": "/home/ubuntu",
+            "minimum_free_bytes": 128 << 20,
+            "maximum_root_physical_bytes": DISK_99633916_230_CAP,
+            "maximum_worker_vmas": 3_500_000,
+            "receipt_directory": format!("/var/lib/jetstreamer/{DISK_99633916_230_STATE}/guard-receipts"),
+        });
+        assert_eq!(first_hourly_guard_matches(DISK_99633916_230_UNIT, &plan), Some(true));
+        plan["epoch227_split_storage"] = json!({"maximum_scratch_used_bytes": 464_u64 << 30});
+        assert_eq!(first_hourly_guard_matches(DISK_99633916_230_UNIT, &plan), Some(false));
+        plan["epoch227_split_storage"] = Value::Null;
+        plan["maximum_root_physical_bytes"] = json!(474_u64 << 30);
+        assert_eq!(first_hourly_guard_matches(DISK_99633916_230_UNIT, &plan), Some(false));
+    }
 
     #[test]
     fn retained_296_split_requires_both_caps_and_the_same_invocation() {

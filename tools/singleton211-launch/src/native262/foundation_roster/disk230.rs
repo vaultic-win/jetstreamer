@@ -1,0 +1,338 @@
+//! Exact ext4 storage and native resource bindings for the private epoch 230 interval.
+use super::*;
+
+pub(super) const FLAG: &str = "--retained230-99633916-disk-quote";
+pub(super) const UNIT: &str = "horizon-qualify-230-retained-99633916-disk-v1.service";
+pub(super) const ROOT: &str =
+    "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99633916-split-v1";
+pub(super) const STATE: &str = "/var/lib/jetstreamer/horizon230-99633916-disk-production-v1";
+pub(super) const GUARD: &str = "horizon-230-retained-99633916-disk-protective-v1";
+pub(super) const GUARD_IMAGE: &str =
+    "/var/lib/jetstreamer/horizon229-98947168-scratch96-guard-v1/guard";
+pub(super) const CONTROLLER: &str = "qa-230-retained-99633916-disk-controller-v1.service";
+pub(super) const CONTROLLER_CPUS: &str = "63";
+pub(super) const CONTROLLER_MEMORY: u64 = 512 << 20;
+pub(super) const TERMINAL: &str = "epoch230-retained-99633916-disk-terminal-v1.service";
+pub(super) const MONITOR: &str = "monitor-hourly230-99633916-disk-terminal";
+pub(super) const KIND: &str = "epoch230-private-retained-99633916-disk-window";
+pub(super) const FIRST: u64 = 99_603_084;
+pub(super) const LAST: u64 = 99_633_916;
+pub(super) const PRODUCER_CPUS: &str = "26-27,56-57,59-62";
+pub(super) const ALL_CPUS: &str = "26-27,46-47,56-57,59-63";
+pub(super) const EXCLUSIVE: &str = "26-27,46-47,56-57,59-63,90-91,110-111,120-121,123-127";
+pub(super) const TREE: u64 = 464 << 30;
+pub(super) const SAMPLING: u64 = 10 << 30;
+pub(super) const RECEIPTS: u64 = 128 << 20;
+pub(super) const PRODUCER_MEMORY: u64 = 128 << 30;
+pub(super) const TERMINAL_MEMORY: u64 = 2 << 30;
+pub(super) const ROSTER_SCHEMA: &str = "foundation-epoch230-99633916-disk-roster-v1";
+pub(super) const PROFILE: &str =
+    "/var/lib/jetstreamer/horizon230-99633916-disk-preparation-v1/runtime-profile.json";
+pub(super) const PROFILE_SHA: &str =
+    "73d67a29327c050bb1f98d06af6e62dcf2300c4d8985167c7a15d67b18d24b93";
+pub(super) const PREFLIGHT: &str =
+    "/var/lib/jetstreamer/horizon230-99633916-disk-exact-namespace-fixture-v1/verified-drain.json";
+pub(super) const PREFLIGHT_SHA: &str =
+    "9439ebcb05ad9edd31c57223d14e2e273bf796dc483c0b9c9f4f236e6d73d6d0";
+const DEVICE: u64 = 66305;
+
+pub(super) fn worker_floor(protected: u64, incumbent_floor: u64) -> Result<u64> {
+    protected
+        .checked_sub(incumbent_floor)
+        .and_then(|growth| growth.checked_add(RECEIPTS))
+        .context("epoch 230 disk guard floor overflow")
+}
+
+fn held_input(input: &Value) -> Result<(u64, u64, u64)> {
+    let path = Path::new(text(input, "path")?);
+    let meta = fs::symlink_metadata(path)?;
+    let nanos = |seconds: i64, remainder: i64| seconds as i128 * 1_000_000_000 + remainder as i128;
+    ensure!(
+        path.canonicalize()? == path
+            && meta.is_file()
+            && meta.dev() == DEVICE
+            && meta.dev() == num(input, "device")?
+            && meta.ino() == num(input, "inode")?
+            && meta.len() == num(input, "size")?
+            && nanos(meta.ctime(), meta.ctime_nsec()) == i128::from(num(input, "ctime_ns")?)
+            && nanos(meta.mtime(), meta.mtime_nsec()) == i128::from(num(input, "mtime_ns")?),
+        "epoch 230 retained source identity changed at {}",
+        path.display()
+    );
+    Ok((meta.dev(), meta.ino(), meta.len()))
+}
+
+pub(super) fn preflight() -> Result<Bound> {
+    let reference = Bound::new(PREFLIGHT, PREFLIGHT_SHA);
+    let probe = reference.sealed()?;
+    let profile = Bound::new(PROFILE, PROFILE_SHA).sealed()?;
+    let trial = binding(&profile["trial"])?;
+    let _ = trial.sealed()?;
+    let tiny = binding(&profile["whole_tree_guard_fixture"])?.sealed()?;
+    let source = binding(&profile["source_readback"])?.sealed()?;
+    let guard = binding(&profile["guard"])?;
+    ensure!(
+        guard.path == Path::new(GUARD_IMAGE) && profile["guard"] == profile["guard_binary"],
+        "epoch 230 disk guard image differs"
+    );
+    guard.artifact()?;
+    let node = binding(&profile["node"])?;
+    let worker = binding(&profile["worker"])?;
+    node.artifact()?;
+    worker.artifact()?;
+    let row = &probe["observed"];
+    let capability = &row["capability"];
+    ensure!(
+        profile["schema"] == "foundation-epoch230-99633916-disk-runtime-profile-v1"
+            && profile["epoch"] == 230
+            && profile["unit"] == UNIT
+            && profile["run_root"] == ROOT
+            && profile["slots"] == json!([FIRST, LAST])
+            && profile["argv"][0] == json!(node.path)
+            && profile["first_slot"] == FIRST
+            && profile["last_slot"] == LAST
+            && profile["disk_bytes_whole_tree"] == TREE
+            && profile["disk_bytes_evidence"] == RECEIPTS
+            && profile["filesystem_guard_sampling_allowance_bytes"] == SAMPLING
+            && profile["placement_home_bytes"] == TREE + SAMPLING + RECEIPTS
+            && profile["producer_ram_bytes"] == PRODUCER_MEMORY
+            && profile["guard_ram_bytes"] == 1_u64 << 30
+            && profile["terminal_ram_bytes"] == TERMINAL_MEMORY
+            && profile["controller_ram_bytes"] == CONTROLLER_MEMORY
+            && profile["guard_cpu"] == 46
+            && profile["terminal_cpu"] == 47
+            && profile["controller_cpu"] == 63
+            && profile["swap_bytes"] == 0
+            && profile["tmpfs_bytes"] == 0
+            && profile["retained_input_bytes_to_transfer"] == 0
+            && profile["properties"]["AllowedCPUs"] == PRODUCER_CPUS
+            && profile["exact_disk_namespace_fixture"] == json!(reference)
+            && profile["production_admitted"] == false
+            && profile["publication_authorized"] == false
+            && tiny["fixture_drained"] == true
+            && tiny["historical_worker_started"] == false
+            && tiny["scratch_fstype"] == "ext4"
+            && tiny["root_device"] == DEVICE
+            && tiny["unlinked_open_file_probe"]["included_in_tree_sample"] == false
+            && source["positions"] == LAST - FIRST + 1
+            && source["blocks"] == 28_800
+            && source["bootstrap_payload_transfer_bytes"] == 0
+            && source["source"] == profile["source"]
+            && source["publication_authorized"] == false
+            && probe["namespace_drained"] == true
+            && probe["worker_spawned"] == false
+            && probe["replay_admitted"] == false
+            && probe["publication_authorized"] == false
+            && row["scratch_fstype"] == "ext4"
+            && row["scratch_device"] == DEVICE
+            && row["scratch_tmpfs_noswap"] == false
+            && row["exit"] == 0
+            && capability["bootstrap_slot"] == FIRST - 1
+            && capability["terminal_slot"] == LAST
+            && capability["output_slot_start"] == FIRST
+            && capability["worker_sha256"] == worker.sha256
+            && capability["run_root"] == ROOT
+            && capability["worker_spawned"] == false,
+        "epoch 230 disk profile, isolated fixtures or retained lineage differ"
+    );
+    let inputs = profile["readonly_bindings"]
+        .as_array()
+        .context("epoch 230 retained inputs")?;
+    let observed = row["binds"]
+        .as_array()
+        .context("epoch 230 fixture mount identities")?;
+    ensure!(
+        inputs.len() == 5 && observed.len() == inputs.len(),
+        "epoch 230 mount count differs"
+    );
+    for (input, proof) in inputs.iter().zip(observed) {
+        let (dev, inode, len) = held_input(input)?;
+        ensure!(
+            proof == &format!("{dev}:{inode}:{len}"),
+            "fixture projection identity differs"
+        );
+    }
+    let custody = binding(&profile["bootstrap_custody"])?;
+    custody.sealed()?;
+    Ok(reference)
+}
+
+pub(super) fn active_controller(n: &mut Native) -> Result<Option<Value>> {
+    let owner = n.show_fields(CONTROLLER, OWNER_FIELDS)?;
+    if matches!(owner["ActiveState"].as_str(), Some("inactive" | "failed")) {
+        ensure!(
+            owner["MainPID"] == "0" && owner["ControlGroup"] == "" && owner["Job"] == "",
+            "epoch 230 disk controller still owns execution"
+        );
+        return Ok(None);
+    }
+    let path = Path::new(STATE).join("controller-launch.json");
+    let receipt = Bound::new(&path, hash(&path)?).sealed()?;
+    let profile = Bound::new(PROFILE, PROFILE_SHA);
+    ensure!(
+        receipt["schema"] == "foundation-epoch230-99633916-disk-controller-launch-v1"
+            && receipt["profile"] == json!(profile)
+            && receipt["publication_authorized"] == false
+            && owner["AllowedCPUs"] == CONTROLLER_CPUS
+            && owner["MemorySwapMax"] == "0",
+        "epoch 230 disk supervisor differs from its admitted scope"
+    );
+    live::same_owner(&receipt["owner"], &owner)?;
+    live::finite_owner(
+        &owner,
+        CONTROLLER,
+        text(&owner, "InvocationID")?,
+        CONTROLLER_MEMORY,
+    )?;
+    Ok(Some(owner))
+}
+
+pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
+    let preflight = preflight()?;
+    let profile_ref = Bound::new(PROFILE, PROFILE_SHA);
+    let profile = profile_ref.sealed()?;
+    let state = Path::new(STATE);
+    let path = state.join("cadence-registration.json");
+    let reference = Bound::new(&path, hash(&path)?);
+    let launch = reference.sealed()?;
+    let admission = binding(&launch["admission"])?.sealed()?;
+    let quote = binding(&admission["roster"])?.sealed()?;
+    let plan_ref = binding(&launch["guard_plan"])?;
+    let plan = plan_ref.sealed()?;
+    let active = binding(&launch["active_guard"])?;
+    let guard = active.sealed()?;
+    let release = binding(&launch["guard_release_fit"])?.sealed()?;
+    let startup = binding(&release["startup_release"])?.sealed()?;
+    let held = binding(&startup["source_sample"])?.json()?;
+    let node = binding(&profile["node"])?;
+    let owner = n.show_fields(UNIT, OWNER_FIELDS)?;
+    let invocation = text(&launch, "invocation_id")?;
+    let pid = text(&owner, "MainPID")?.parse::<u64>()?;
+    let ticks = process_ticks(pid)?;
+    let process = PathBuf::from(format!("/proc/{pid}"));
+    let mapped = fs::metadata(process.join("exe"))?;
+    let sealed = fs::metadata(node.path)?;
+    let mount_ns = fs::metadata(process.join("ns/mnt"))?.ino();
+    let root = process.join("root").join(ROOT.trim_start_matches('/'));
+    let scratch = fs::metadata(root.join("scratch"))?;
+    let backing = fs::metadata(Path::new(ROOT).join("scratch"))?;
+    let exact_argv = profile["argv"]
+        .as_array()
+        .context("epoch 230 disk producer argv")?;
+    let mut argv = Vec::new();
+    for arg in exact_argv {
+        argv.extend_from_slice(arg.as_str().context("epoch 230 disk argument")?.as_bytes());
+        argv.push(0);
+    }
+    let floor = worker_floor(
+        num(&quote["capacity"], "protected_existing_disk_bytes")?,
+        num(&quote["capacity"], "guard_floor_bytes")?,
+    )?;
+    ensure!(
+        launch["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
+            && launch["kind"] == KIND
+            && launch["epoch"] == 230
+            && launch["unit"] == UNIT
+            && launch["run_root"] == ROOT
+            && launch["main_pid"] == pid
+            && launch["process_start_ticks"] == ticks
+            && launch["bootstrap_slot"] == FIRST - 1
+            && launch["first_replay_slot"] == FIRST
+            && launch["target_slot"] == LAST
+            && launch["terminal_slot"] == LAST
+            && launch["launched"] == true
+            && launch["canonical_epoch_publication_authorized"] == false
+            && launch["profile"] == json!(profile_ref)
+            && launch["worker"] == profile["worker"]
+            && launch["bootstrap_custody"] == profile["bootstrap_custody"]
+            && admission["schema"] == "foundation-epoch230-focused-admission-v1"
+            && admission["admitted"] == true
+            && admission["publication_authorized"] == false
+            && admission["profile"] == launch["profile"]
+            && admission["bootstrap_custody"] == launch["bootstrap_custody"]
+            && admission["first_slot"] == FIRST
+            && admission["last_slot"] == LAST
+            && admission["minimum_free_bytes"] == floor
+            && admission["preflight"] == json!(preflight)
+            && quote["schema"] == ROSTER_SCHEMA
+            && quote["capacity"]["fits"] == true
+            && quote["capacity"]["candidate_disk_bytes"] == TREE + SAMPLING + RECEIPTS
+            && quote["capacity"]["candidate_total_memory_bytes"]
+                == PRODUCER_MEMORY + (1 << 30) + TERMINAL_MEMORY + CONTROLLER_MEMORY
+            && quote["focused_230_quote"]["preflight"] == admission["preflight"]
+            && quote["focused_230_quote"]["minimum_free_bytes"] == floor
+            && plan_ref.path == state.join("guard-plan.json")
+            && plan["filesystem"] == "/home/ubuntu"
+            && plan["worker_root"] == ROOT
+            && plan["unit"] == UNIT
+            && plan["invocation_id"] == invocation
+            && plan["maximum_root_physical_bytes"] == TREE
+            && plan["minimum_free_bytes"] == floor
+            && plan["receipt_directory"] == json!(state.join("guard-receipts"))
+            && release["schema"] == "foundation-epoch230-99633916-disk-guard-release-fit-v1"
+            && release["roster"] == admission["roster"]
+            && release["guard_plan"] == launch["guard_plan"]
+            && release["invocation_id"] == invocation
+            && release["publication_authorized"] == false
+            && startup["guard_plan"] == launch["guard_plan"]
+            && startup["producer"]["producer_invocation_id"] == invocation
+            && startup["producer"]["main_pid"] == pid
+            && startup["disk_layout"]["mount_namespace_inode"] == mount_ns
+            && startup["disk_layout"]["filesystem"] == "ext4"
+            && startup["disk_layout"]["writable"][format!("{ROOT}/scratch")]["device"] == DEVICE
+            && startup["disk_layout"]["writable"][format!("{ROOT}/scratch")]["inode"]
+                == scratch.ino()
+            && held["producer_stop_enabled"] == true
+            && held["trip_reason"].is_null()
+            && held["plan_sha256"] == plan_ref.sha256
+            && held["producer_invocation_id"] == invocation
+            && guard["producer_stop_enabled"] == true
+            && guard["trip_reason"].is_null()
+            && guard["guard_sha256"] == profile["guard"]["sha256"]
+            && guard["plan_sha256"] == plan_ref.sha256
+            && guard["producer_invocation_id"] == invocation
+            && guard["producer"]["pid"] == pid
+            && owner["AllowedCPUs"] == PRODUCER_CPUS
+            && owner["MemorySwapMax"] == "0"
+            && (mapped.dev(), mapped.ino()) == (sealed.dev(), sealed.ino())
+            && (scratch.dev(), scratch.ino()) == (backing.dev(), backing.ino())
+            && scratch.dev() == DEVICE
+            && fs::read(process.join("cmdline"))? == argv
+            && process_ticks(pid)? == ticks,
+        "epoch 230 disk launch, admission, exact guard release or live producer changed"
+    );
+    focused::Focused::verify_live_readonly_inputs(&profile, pid)?;
+    let memory = live::finite_owner(&owner, UNIT, invocation, PRODUCER_MEMORY)?;
+    Ok(LiveReplay {
+        reference,
+        unit: UNIT,
+        owner,
+        memory,
+        ticks,
+        guard_booking: json!({"sample":active,"floor_bytes":floor,"cap_bytes":TREE}),
+        receipt_disk: RECEIPTS + SAMPLING,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_cpu_and_guard_charges_match_the_ext4_trial() -> Result<()> {
+        let all = units::parse_cpu_list(ALL_CPUS)?;
+        let producer = units::parse_cpu_list(PRODUCER_CPUS)?;
+        let cpus = units::parse_cpu_list(EXCLUSIVE)?;
+        assert_eq!(producer.len(), 8);
+        assert_eq!(all.len(), 11);
+        assert_eq!(cpus.len(), 22);
+        assert!(producer.is_subset(&all));
+        for cpu in all {
+            assert!(cpus.contains(&cpu) && cpus.contains(&(cpu + 64)));
+        }
+        assert_eq!(TREE + SAMPLING + RECEIPTS, 509_087_842_304);
+        assert_eq!(worker_floor(64 << 30, 16 << 30)?, (48 << 30) + RECEIPTS);
+        assert!(worker_floor(16 << 30, 64 << 30).is_err());
+        Ok(())
+    }
+}
