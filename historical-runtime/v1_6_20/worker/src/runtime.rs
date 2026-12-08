@@ -1906,7 +1906,12 @@ mod tests {
             } else if cfg!(feature = "epoch229-called-program-demotion") {
                 98_939_267
             } else if cfg!(feature = "epoch230-hourly-transaction-demotion") {
-                if option_env!("JETSTREAMER_EPOCH230_99625903_RETAINED").is_some() {
+                if option_env!("JETSTREAMER_EPOCH230_99633916_RETAINED").is_some() {
+                    assert!(validate_candidate_entry_slot(99_610_874).is_ok());
+                    assert!(validate_candidate_entry_slot(99_618_434).is_ok());
+                    assert!(validate_candidate_entry_slot(99_625_903).is_ok());
+                    99_633_917
+                } else if option_env!("JETSTREAMER_EPOCH230_99625903_RETAINED").is_some() {
                     assert!(validate_candidate_entry_slot(99_610_874).is_ok());
                     assert!(validate_candidate_entry_slot(99_618_434).is_ok());
                     99_625_904

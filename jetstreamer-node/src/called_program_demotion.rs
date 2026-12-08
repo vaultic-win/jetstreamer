@@ -80,6 +80,8 @@ const HOURLY_230: bool = cfg!(feature = "epoch230-hourly-transaction-demotion-qu
 const RETAINED_230: bool = false;
 #[cfg(not(feature = "epoch230-hourly-transaction-demotion-qualification"))]
 const EXTENDED_230: bool = false;
+#[cfg(not(feature = "epoch230-hourly-transaction-demotion-qualification"))]
+const NEXT_230: bool = false;
 const SIGNED_HOURLY: bool = cfg!(feature = "epoch229-hourly-transaction-demotion-qualification") || HOURLY_230;
 const SEPARATE_SCRATCH: bool = VOTE_BOUNDARY || SIGNED_HOURLY;
 const BEFORE_SIGNED_TRANSACTION: u8 = if SIGNED_HOURLY { 2 } else { 1 };
@@ -124,7 +126,7 @@ const BEFORE_FIFTH_REPAIR_PARENT: u8 = AFTER_FOURTH_REPAIR + 1;
 const BEFORE_FIFTH_REPAIR_VOTE: u8 = BEFORE_FIFTH_REPAIR_PARENT + 1;
 const BEFORE_TERMINAL: u8 = AFTER_FOURTH_REPAIR
     + 3 * cfg!(feature = "epoch229-hourly-window-98978468-bank98975264-qualification") as u8
-    + RETAINED_230 as u8 + EXTENDED_230 as u8;
+    + RETAINED_230 as u8 + EXTENDED_230 as u8 + NEXT_230 as u8;
 
 fn ledger_dir(root: &Path) -> std::path::PathBuf {
     root.join(if SIGNED_HOURLY { "ledger" } else { "output" })
@@ -477,7 +479,7 @@ pub(crate) fn expectations(
     }
     let root_count = root_count + usize::from(RETAINED_229) + usize::from(EXTENDED_229)
         + usize::from(FOLLOWING_229) + usize::from(NEXT_229)
-        + usize::from(RETAINED_230) + usize::from(EXTENDED_230);
+        + usize::from(RETAINED_230) + usize::from(EXTENDED_230) + usize::from(NEXT_230);
     #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
     if RETAINED_230 {
         let predecessor =
@@ -493,6 +495,15 @@ pub(crate) fn expectations(
         );
         if expected.get(&SECOND_RETAINED_CHECKPOINT) != Some(&predecessor) {
             return Err("epoch 230 requires its verified checkpoint at 99618434".into());
+        }
+    }
+    #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+    if NEXT_230 {
+        let predecessor = BankHashExpectation::LegacyAccountsHash(
+            THIRD_RETAINED_ACCOUNTS.parse().map_err(|error| format!("{error}"))?,
+        );
+        if expected.get(&THIRD_RETAINED_CHECKPOINT) != Some(&predecessor) {
+            return Err("epoch 230 requires its verified checkpoint at 99625903".into());
         }
     }
     if (plan.bootstrap_slot, plan.end_inclusive) != (BOOTSTRAP, END)
@@ -879,7 +890,7 @@ impl Verification {
                 {
                     return Err("epoch 230 retained replay differs at checkpoint 99610874".into());
                 }
-                let next = BEFORE_TERMINAL - EXTENDED_230 as u8;
+                let next = BEFORE_TERMINAL - EXTENDED_230 as u8 - NEXT_230 as u8;
                 self.advance(next - 1, next)?;
             }
             #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
@@ -895,6 +906,23 @@ impl Verification {
                     || checkpoint.next_write_version != SECOND_RETAINED_NEXT_WRITE_VERSION
                 {
                     return Err("epoch 230 retained replay differs at checkpoint 99618434".into());
+                }
+                let next = BEFORE_TERMINAL - NEXT_230 as u8;
+                self.advance(next - 1, next)?;
+            }
+            #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+            THIRD_RETAINED_CHECKPOINT if NEXT_230 => {
+                if !checkpoint.slot_complete
+                    || bank.to_string() != THIRD_RETAINED_BANK
+                    || accounts.to_string() != THIRD_RETAINED_ACCOUNTS
+                    || Hash::new_from_array(checkpoint.last_blockhash).to_string() != THIRD_RETAINED_POH
+                    || checkpoint.capitalization != THIRD_RETAINED_CAPITALIZATION
+                    || checkpoint.transaction_count != THIRD_RETAINED_TRANSACTIONS
+                    || checkpoint.tick_height != THIRD_RETAINED_TICK_HEIGHT
+                    || checkpoint.writes.len() != THIRD_RETAINED_WRITE_COUNT
+                    || checkpoint.next_write_version != THIRD_RETAINED_NEXT_WRITE_VERSION
+                {
+                    return Err("epoch 230 retained replay differs at checkpoint 99625903".into());
                 }
                 self.advance(BEFORE_TERMINAL - 1, BEFORE_TERMINAL)?;
             }
@@ -1475,6 +1503,31 @@ mod tests {
             assert!(gate.checkpoint(&checkpoint).is_err());
 
             checkpoint.bank_hash = raw(SECOND_RETAINED_BANK);
+            gate.checkpoint(&checkpoint).unwrap();
+        }
+        #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+        if NEXT_230 {
+            checkpoint.slot = END;
+            checkpoint.accounts_hash = raw(TERMINAL_ACCOUNTS);
+            checkpoint.last_blockhash = raw(TERMINAL_POH);
+            assert!(gate.checkpoint(&checkpoint).is_err());
+
+            checkpoint.slot = THIRD_RETAINED_CHECKPOINT;
+            checkpoint.bank_hash = raw(THIRD_RETAINED_BANK);
+            checkpoint.accounts_hash = raw(THIRD_RETAINED_ACCOUNTS);
+            checkpoint.last_blockhash = raw(THIRD_RETAINED_POH);
+            checkpoint.capitalization = THIRD_RETAINED_CAPITALIZATION;
+            checkpoint.transaction_count = THIRD_RETAINED_TRANSACTIONS;
+            checkpoint.tick_height = THIRD_RETAINED_TICK_HEIGHT;
+            checkpoint.next_write_version = THIRD_RETAINED_NEXT_WRITE_VERSION;
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            let mut write = checkpoint.writes[0].clone();
+            write.slot = THIRD_RETAINED_CHECKPOINT;
+            write.write_version = THIRD_RETAINED_NEXT_WRITE_VERSION - 1;
+            checkpoint.writes.resize(THIRD_RETAINED_WRITE_COUNT, write);
+            checkpoint.next_write_version -= 1;
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.next_write_version += 1;
             gate.checkpoint(&checkpoint).unwrap();
         }
         checkpoint.slot = END;
