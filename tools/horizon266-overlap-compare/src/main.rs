@@ -546,6 +546,12 @@ fn main() -> Result<()> {
         {
             terminal::qualify_epoch212_91614338_boundary(terminal_sha, verification_sha, mismatch_sha)?
         }
+        [command, drain_sha] if command == "qualify-hourly264-114079612-ext4-overlap" => {
+            terminal::compare_hourly264_114079612_overlap(drain_sha, true)?
+        }
+        [command, drain_sha] if command == "compare-hourly264-114079612-ext4-overlap" => {
+            terminal::compare_hourly264_114079612_overlap(drain_sha, false)?
+        }
         [command, digest] if command == "monitor-hourly224-96779826-terminal" => {
             terminal::monitor_hourly224_96779826(digest)?
         }

@@ -8,6 +8,9 @@ mod epoch230_99633916;
 pub(super) use epoch230_99633916::{
     compare_epoch230_99633916_overlap, recover_epoch230_99633916_manifest,
 };
+#[path = "hourly264_114079612.rs"]
+mod epoch264_114079612;
+pub(in crate::terminal) use epoch264_114079612::compare_epoch264_114079612_overlap;
 use std::io::BufRead;
 use std::{
     thread,
@@ -2007,6 +2010,22 @@ fn capture_hourly_verified_overlap(
             && poh_binding,
         "epoch {} overlap requires both exact private native and full PoH closure", scope.epoch
     );
+    let bound = open_hourly_overlap(scope, private)?;
+    let (overlap, manifest) = capture_bound_hourly_overlap(scope, predecessor, anchor, bound, history)?;
+    Ok((overlap, manifest, terminal_ref, terminal))
+}
+
+struct HourlyOverlapInput {
+    archive_path: PathBuf,
+    archive: File,
+    archive_id: FileIdentity,
+    manifest_path: PathBuf,
+    manifest_file: File,
+    manifest_id: FileIdentity,
+    manifest: HistoricalSegmentManifest,
+}
+
+fn open_hourly_overlap(scope: &Hourly, private: &Value) -> Result<HourlyOverlapInput> {
     let archive_path = Path::new(scope.root).join(scope.archive);
     let manifest_path = archive_path.with_extension("jet.segment.json");
     let (archive, archive_id) = open_source(&archive_path)?;
@@ -2022,6 +2041,22 @@ fn capture_hourly_verified_overlap(
             && private["terminal_checkpoint"] == json!(manifest.terminal),
         "epoch {} archive and manifest custody changed", scope.epoch
     );
+    Ok(HourlyOverlapInput {
+        archive_path, archive, archive_id, manifest_path, manifest_file, manifest_id, manifest,
+    })
+}
+
+fn capture_bound_hourly_overlap(
+    scope: &Hourly,
+    predecessor: &Hourly,
+    anchor: &str,
+    input: HourlyOverlapInput,
+    history: Option<crate::boundary::AccountHistoryScope>,
+) -> Result<(Overlap, HistoricalSegmentManifest)> {
+    let HourlyOverlapInput {
+        archive_path, archive, archive_id, manifest_path, manifest_file, manifest_id, manifest,
+    } = input;
+    let archive_sha = sha256_hex_string(&manifest.archive_sha256);
     let mut input = BufReader::with_capacity(1 << 20, &archive);
     let mut digest = Sha256::new();
     loop {
@@ -2060,7 +2095,7 @@ fn capture_hourly_verified_overlap(
     );
     unchanged(&archive_path, &archive, archive_id)?;
     unchanged(&manifest_path, &manifest_file, manifest_id)?;
-    Ok((overlap, manifest, terminal_ref, terminal))
+    Ok((overlap, manifest))
 }
 
 pub(in crate::terminal) fn compare_epoch230_99625903_overlap(prospect_sha: &str) -> Result<Value> {
