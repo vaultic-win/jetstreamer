@@ -2,6 +2,7 @@
 use super::*;
 mod allocation;
 pub mod assembly226;
+mod assembly296;
 mod boundary263;
 mod bootstrap296;
 mod capture266;
@@ -3082,6 +3083,12 @@ fn measure(
             let holder = active_prefix_restore_296.as_ref().context("epoch 296 selector lacks a live holder")?;
             holding296_prefix_selection::active(n, holder)
         }).transpose()?;
+    let active_assembly_296 = before.contains(assembly296::UNIT)
+        .then(|| {
+            ensure!(active_prefix_selection_296.is_none(), "epoch 296 selector and assembly overlap");
+            let holder = active_prefix_restore_296.as_ref().context("epoch 296 assembly lacks a live holder")?;
+            assembly296::active(n, holder)
+        }).transpose()?;
     let active_keeper_266 = before.contains(keeper266::UNIT)
         .then(|| keeper266::active(n)).transpose()?;
     let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
@@ -3097,6 +3104,7 @@ fn measure(
         (holding296_prefix_poh::UNIT, active_prefix_296.as_ref()),
         (restore_unit, active_prefix_restore_296.as_ref()),
         (holding296_prefix_selection::UNIT, active_prefix_selection_296.as_ref().map(|(owner, _)| owner)),
+        (assembly296::UNIT, active_assembly_296.as_ref().map(|assembly| &assembly.owner)),
         (holding288::UNIT, active_holding_288.as_ref()),
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
         (holding288::stream::UNIT, active_stream_288.as_ref()),
@@ -4196,6 +4204,13 @@ fn measure(
         replay296::verify_cpu_group(holding296_prefix_selection::CPUS, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps the epoch 296 prefix selector");
     }
+    let assembly_296_cores = active_assembly_296.as_ref().map(|_| -> Result<_> {
+        let cores = units::parse_cpu_list(assembly296::EXCLUSIVE)?;
+        replay296::verify_cpu_group(assembly296::CPUS, &cores)?;
+        ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps the epoch 296 private assembly");
+        ensure!(!live_replays.contains_key(&296), "epoch 296 replay and private assembly overlap");
+        Ok(cores)
+    }).transpose()?;
     if active_bootstrap_296.is_some() {
         let cores = units::parse_cpu_list(bootstrap296::EXCLUSIVE)?;
         replay296::verify_cpu_group(bootstrap296::CPUS, &cores)?;
@@ -4514,6 +4529,18 @@ fn measure(
     {
         guards.insert(230, vote_boundary::guard(n, diagnostic, device)?);
     }
+    if let Some(cores) = &assembly_296_cores {
+        for (unit, (owner, _, _)) in &recorded {
+            if unit != assembly296::UNIT {
+                require_disjoint_cpus(296, cores, unit, owner)?;
+            }
+        }
+        for guard in guards.values() {
+            let unit = text(guard, "unit")?;
+            let owner = n.show_fields(unit, "AllowedCPUs")?;
+            require_disjoint_cpus(296, cores, unit, &owner)?;
+        }
+    }
     let live_guard_floor = guards.values().try_fold(0, |floor, guard| {
         Ok::<_, anyhow::Error>(floor.max(num(guard, "minimum_free_bytes")?))
     })?;
@@ -4736,11 +4763,13 @@ fn measure(
     let replay_disk = live_replays.values().try_fold(terminal_disk, |total, replay| {
         capacity::add(total, replay.receipt_disk)
     })?;
+    let (assembly_296_disk, assembly_296_output) = active_assembly_296
+        .as_ref().map_or(Ok((0, None)), |assembly| assembly.reserve(&allocation["roots"]))?;
     let holding_296_disk = capacity::add(
         active_holding_296.as_ref().map_or(0, |_| holding_296_reserve),
         capacity::add(
             active_prefix_296.as_ref().or(active_prefix_restore_296.as_ref()).map_or(0, |_| holding296_prefix_poh::DISK),
-            active_prefix_selection_296.as_ref().map_or(0, |_| holding296_prefix_selection::DISK),
+            capacity::add(active_prefix_selection_296.as_ref().map_or(0, |_| holding296_prefix_selection::DISK), assembly_296_disk)?,
         )?,
     )?;
     // Keep the complete phase reserve through the ciphertext-to-readback
@@ -5299,6 +5328,11 @@ fn measure(
     if let Some((selector, progress)) = active_prefix_selection_296.as_ref() {
         evidence["active_prefix_selection_296_launch"] = json!(&selector.launch);
         evidence["active_prefix_selection_296_progress"] = json!(progress);
+    }
+    if let Some(assembly) = active_assembly_296.as_ref() {
+        evidence["active_assembly_296_launch"] = json!(&assembly.owner.launch);
+        evidence["active_assembly_296_output_allocation"] = json!(assembly_296_output);
+        evidence["capacity"]["active_assembly_296_remaining_disk_bytes"] = json!(assembly_296_disk);
     }
     evidence["active_archive_restore_266_disk_bytes"] = json!(archive_restore_266_disk);
     if active_archive_restore_266.is_some() {

@@ -216,13 +216,32 @@ impl GrowingOutput {
     }
 
     pub(super) fn first(proc: &Path, directory: &Path, device: u64, uid: u32) -> Result<Option<Self>> {
+        Self::first_matching(proc, device, uid, |path| {
+            path.parent() == Some(directory)
+                && path.file_name().is_some_and(|name| name.as_encoded_bytes().starts_with(b".tmp"))
+        })
+    }
+
+    pub(super) fn first_named(
+        proc: &Path,
+        target: &Path,
+        device: u64,
+        uid: u32,
+    ) -> Result<Option<Self>> {
+        Self::first_matching(proc, device, uid, |path| path == target)
+    }
+
+    fn first_matching(
+        proc: &Path,
+        device: u64,
+        uid: u32,
+        matches: impl Fn(&Path) -> bool,
+    ) -> Result<Option<Self>> {
         let mut output: Option<Self> = None;
         for descriptor in fs::read_dir(proc.join("fd"))? {
             let descriptor = descriptor?.path();
             let Ok(path) = fs::read_link(&descriptor) else { continue };
-            if path.parent() != Some(directory)
-                || !path.file_name().is_some_and(|name| name.as_encoded_bytes().starts_with(b".tmp"))
-            {
+            if !matches(&path) {
                 continue;
             }
             let stamp = fs::metadata(&descriptor)?;
