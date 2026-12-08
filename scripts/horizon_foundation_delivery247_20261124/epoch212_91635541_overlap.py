@@ -14,6 +14,7 @@ import time
 BASE = Path("/var/lib/jetstreamer")
 STATE = BASE / "horizon212-91635541-private-overlap-v1"
 BUILD = BASE / "horizon212-91635541-private-overlap-build-v1"
+BUILD_RUN = BUILD / "retry-v2"
 HELPER = BASE / "horizon212-91635541-private-verification-v1/dispatch-v2.py"
 HELPER_SHA = "c07d3c22dc345023817301fe3870811d303984231039c4374187496dd542e1ba"
 PEERS = Path("/home/ubuntu/.jetstreamer-private/epoch264-production-current.ttHlrBuH/combined-linked-controls-v6")
@@ -59,9 +60,9 @@ def source_equivalence(build, tip):
 
 def build_inputs(ops):
     ref, bound = ops["reference"], ops["bound"]
-    launch_ref = ref(BUILD / "launch.json")
+    launch_ref = ref(BUILD_RUN / "launch.json")
     launch = bound(launch_ref)
-    admission_ref = ref(BUILD / "admission.json")
+    admission_ref = ref(BUILD_RUN / "admission.json")
     assert launch["admission"] == admission_ref and launch["publication_authorized"] is False
     assert bound(admission_ref)["publication_authorized"] is False
     owner = launch["owner"]
