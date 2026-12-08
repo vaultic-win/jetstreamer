@@ -4561,7 +4561,7 @@ fn measure(
     // that exact candidate. It owns no capacity in a general fleet census.
     let disk_floor = match &quote {
         Some(Quote::Split227(_)) => live_guard_floor.max(checkpoint227::MINIMUM_FREE),
-        Some(Quote::Checkpoint227(route, _)) if route.unit != checkpoint227::RETAINED_98233224.unit => {
+        Some(Quote::Checkpoint227(route, _)) if !route.uses_live_floor() => {
             live_guard_floor.max(checkpoint227::MINIMUM_FREE)
         }
         Some(Quote::Focused(spec, _)) if spec.unit == RETAINED_115114663.unit => live_guard_floor.max(1),
@@ -4885,7 +4885,7 @@ fn measure(
         Some(Quote::Census) => (0, 0),
         Some(Quote::Verify231(scope)) => (num(scope, "disk_bytes")?, num(scope, "memory_bytes")?),
         Some(Quote::Demotion229(route, _)) => (route.disk(), route.memory()),
-        Some(Quote::Checkpoint227(route, _)) => (route.disk(), checkpoint227::MEMORY),
+        Some(Quote::Checkpoint227(route, _)) => (route.disk(), route.memory()),
         Some(Quote::Split227(_)) => (
             capacity::add(split227::HOME_BYTES, split227::EXTERNAL_EVIDENCE)?,
             capacity::add(split227::PRODUCER_MEMORY, split227::GUARD_MEMORY)?,
@@ -5450,7 +5450,7 @@ fn measure(
         evidence["capacity"]["checkpoint_264_worker_guard_floor_bytes"] = json!(worker_floor);
     }
     if let Some(Quote::Checkpoint227(route, prepared)) = &quote {
-        let worker_floor = if route.unit == checkpoint227::RETAINED_98233224.unit {
+        let worker_floor = if route.uses_live_floor() {
             // A successor inherits live write commitments, while admission still
             // accounts for an incumbent's effective guard threshold.
             capacity::add(protected - disk_floor, checkpoint227::EVIDENCE_BYTES)?
@@ -6763,7 +6763,9 @@ pub fn run() -> Result<()> {
             let route = checkpoint_227_route.context("missing epoch 227 checkpoint route")?;
             checkpoint227::inputs(route, &checkpoint_227_profile.context("missing epoch 227 checkpoint profile")?)
                 .and_then(|inputs| {
-                    if route.unit == checkpoint227::RETAINED_98233224.unit {
+                    if route.unit == checkpoint227::RETAINED_98241655.unit {
+                        checkpoint227::retained98241655::require_predecessor(&mut native, &inputs)?;
+                    } else if route.unit == checkpoint227::RETAINED_98233224.unit {
                         checkpoint227::retained98233224::require_predecessor(&mut native, &inputs)?;
                     } else if [
                         checkpoint227::CHECKPOINT_98155903.unit,

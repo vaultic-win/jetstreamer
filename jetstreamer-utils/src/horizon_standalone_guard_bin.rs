@@ -146,6 +146,8 @@ const EPOCH227_98225281_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98225
 #[cfg(feature = "epoch227-split-layout-check")]
 const EPOCH227_98233224_RETAINED_UNIT: &str =
     "horizon-qualify-227-v1625-checkpoint-retained-98233224-v1.service";
+const EPOCH227_98241655_RETAINED_UNIT: &str =
+    "horizon-qualify-227-v1625-checkpoint-retained-98241655-v1.service";
 const EPOCH230_ADJACENT_UNIT: &str = "horizon-qualify-230-adjacent-99587581-split-v1.service";
 const EPOCH230_99595323_UNIT: &str = "horizon-qualify-230-adjacent-99595323-split-v1.service";
 const EPOCH230_99603083_UNIT: &str = "horizon-qualify-230-adjacent-99603083-split-v1.service";
@@ -327,6 +329,7 @@ fn checkpoint227(unit: &str) -> bool {
             | EPOCH227_98217355_UNIT
             | EPOCH227_98225281_UNIT
             | EPOCH227_98233224_RETAINED_UNIT
+            | EPOCH227_98241655_RETAINED_UNIT
     )
 }
 

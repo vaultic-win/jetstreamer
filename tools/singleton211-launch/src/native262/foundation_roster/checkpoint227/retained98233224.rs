@@ -119,15 +119,18 @@ fn check_namespace(profile: &Value, capability: &Value) -> Result<()> {
     Ok(())
 }
 
-fn check_startup_fixture(profile: &Value, fixture: &Value) -> Result<()> {
-    let root = Path::new(FIXTURE);
-    let route = &RETAINED_98233224;
+pub(super) fn check_startup_fixture(
+    profile: &Value,
+    fixture: &Value,
+    route: &Scope,
+    root: &Path,
+) -> Result<()> {
     let invocation = text(fixture, "invocation")?;
     ensure!(
         hex(invocation, 32)
             && binding(&profile["startup_fixture"])?.path == root.join("startup-fixture.json")
             && fixture["schema"]
-                == "foundation-epoch227-checkpoint-98233224-retained-startup-fixture-v1"
+                == format!("foundation-epoch227-checkpoint-{}-retained-startup-fixture-v1", route.last)
             && fixture["runner_sha256"] == profile["runner"]["sha256"]
             && fixture["issuer_sha256"] == profile["issuer"]["sha256"]
             && fixture["initial_output_empty"] == true
@@ -186,7 +189,7 @@ fn check_startup_fixture(profile: &Value, fixture: &Value) -> Result<()> {
     Ok(())
 }
 
-fn check_bootstrap(declared: &Value) -> Result<()> {
+pub(super) fn check_bootstrap(declared: &Value) -> Result<()> {
     let path = Path::new(text(declared, "path")?);
     let metadata = fs::symlink_metadata(path)?;
     let ns = |sec: i64, nano: i64| i128::from(sec) * 1_000_000_000 + i128::from(nano);
@@ -252,7 +255,7 @@ pub(super) fn check_profile(
         "epoch 227 retained guard binary path changed"
     );
     check_namespace(profile, capability)?;
-    check_startup_fixture(profile, fixture)?;
+    check_startup_fixture(profile, fixture, &RETAINED_98233224, Path::new(FIXTURE))?;
 
     let manifest_ref = binding(&profile["predecessor_manifest"])?;
     let proof = binding(&profile["predecessor_verification"])?;

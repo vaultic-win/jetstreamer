@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) mod retained98233224;
+pub(super) mod retained98241655;
 pub(super) mod verification;
 
 pub struct Scope {
@@ -359,9 +360,44 @@ pub const RETAINED_98233224: Scope = Scope {
     blockhash: "AhZdV3aaCZAtWjjpNM3GEy3EmMjkfzSYHR35rPewrfXB",
 };
 
+pub const RETAINED_98241655: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-retained-98241655-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98241655-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98241655-roster-v1",
+    quote_flag: "--checkpoint227-98241655-retained-quote",
+    guard: "horizon-227-checkpoint-98241655-retained-protective-v1",
+    guard_service: "horizon-227-checkpoint-98241655-retained-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98241655-retained-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-guard-build-v1/output/guard",
+    controller: "qa-227-checkpoint-98241655-retained-controller-v1.service",
+    last: 98_241_655,
+    accounts_hash: "13vB72uCUtzSN123HA2EGt9foP3Y8hMfd7YtUxL2bQuB",
+    blockhash: "HJfPTKk9VGiecEovDuhY7KQ9HjwHKyLy2thwyWTMmzk7",
+};
+
 impl Scope {
+    pub(super) fn memory(&self) -> u64 {
+        self.producer_memory() + GUARD_MEMORY + CONTROLLER_MEMORY
+    }
+
+    fn producer_memory(&self) -> u64 {
+        if self.unit == RETAINED_98241655.unit {
+            148 << 30
+        } else {
+            PRODUCER_MEMORY
+        }
+    }
+
+    pub(super) fn uses_live_floor(&self) -> bool {
+        [RETAINED_98233224.unit, RETAINED_98241655.unit].contains(&self.unit)
+    }
+
     fn home_bytes(&self) -> u64 {
-        if [CHECKPOINT_98148166.unit, CHECKPOINT_98155903.unit, CHECKPOINT_98163407.unit].contains(&self.unit) {
+        if self.unit == RETAINED_98241655.unit {
+            (10 << 30) + (80 << 20)
+        } else if [CHECKPOINT_98148166.unit, CHECKPOINT_98155903.unit, CHECKPOINT_98163407.unit].contains(&self.unit) {
             (6 << 30) + (80 << 20)
         } else if self.unit == CHECKPOINT_98140845.unit {
             (32 << 30) + (80 << 20)
@@ -389,7 +425,9 @@ impl Scope {
     }
 
     fn producer_cpus(&self) -> &'static str {
-        if self.unit == RETAINED_98233224.unit {
+        if self.unit == RETAINED_98241655.unit {
+            "12-13,16-17,22-23,28-29"
+        } else if self.unit == RETAINED_98233224.unit {
             "16-23"
         } else if self.unit == CHECKPOINT_98225281.unit {
             "40-47"
@@ -401,7 +439,9 @@ impl Scope {
     }
 
     pub(super) fn cpu_group(&self) -> (&'static str, &'static str) {
-        if self.unit == RETAINED_98233224.unit {
+        if self.unit == RETAINED_98241655.unit {
+            ("8,10,12-13,16-17,22-23,28-29", "8,10,12-13,16-17,22-23,28-29,72,74,76-77,80-81,86-87,92-93")
+        } else if self.unit == RETAINED_98233224.unit {
             ("8,10,16-23", "8,10,16-23,72,74,80-87")
         } else if self.unit == CHECKPOINT_98225281.unit {
             ("8,10,40-47", "8,10,40-47,72,74,104-111")
@@ -413,7 +453,7 @@ impl Scope {
     }
 
     pub fn checkpoint_start(&self) -> (u64, u64, u64) {
-        if [CHECKPOINT_98225281.unit, RETAINED_98233224.unit].contains(&self.unit) {
+        if self.unit == CHECKPOINT_98225281.unit || self.uses_live_floor() {
             let bootstrap = CHECKPOINT_98217355.last;
             (bootstrap, bootstrap + 1, bootstrap + 1)
         } else if self.unit == CHECKPOINT_98217355.unit {
@@ -445,7 +485,7 @@ impl Scope {
 pub const ROUTES: &[&Scope] = &[
     &PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT, &FOLLOWING, &EXTENSION, &CHECKPOINT_98133478,
     &CHECKPOINT_98140845, &CHECKPOINT_98148166, &CHECKPOINT_98155903, &CHECKPOINT_98163407,
-    &CHECKPOINT_98170549, &CHECKPOINT_98178132, &CHECKPOINT_98186081, &CHECKPOINT_98193743, &CHECKPOINT_98201772, &CHECKPOINT_98209556, &CHECKPOINT_98217355, &CHECKPOINT_98225281, &RETAINED_98233224,
+    &CHECKPOINT_98170549, &CHECKPOINT_98178132, &CHECKPOINT_98186081, &CHECKPOINT_98193743, &CHECKPOINT_98201772, &CHECKPOINT_98209556, &CHECKPOINT_98217355, &CHECKPOINT_98225281, &RETAINED_98233224, &RETAINED_98241655,
 ];
 pub const FIRST: u64 = 98_063_465;
 pub(super) const QUOTE: &str = "epoch227_checkpoint_quote";
@@ -470,7 +510,6 @@ pub(super) const EXCLUSIVE: &str = "8,10,24-31,72,74,88-95";
 const PRODUCER_MEMORY: u64 = 160 << 30;
 const GUARD_MEMORY: u64 = 1 << 30;
 pub(super) const CONTROLLER_MEMORY: u64 = 512 << 20;
-pub(super) const MEMORY: u64 = PRODUCER_MEMORY + GUARD_MEMORY + CONTROLLER_MEMORY;
 const TMPFS: u64 = 112 << 30;
 const HOME_BYTES: u64 = (12 << 30) + (80 << 20);
 pub(super) const EVIDENCE_BYTES: u64 = 16 << 20;
@@ -944,7 +983,10 @@ fn verify_retained_overlap(checkpoint: &Scope, window: &Value, poh: &Bound, veri
 }
 
 fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)> {
-    let profile_sha = if route.unit == RETAINED_98233224.unit {
+    let profile_sha = if route.unit == RETAINED_98241655.unit {
+        option_env!("JETSTREAMER_EPOCH227_98241655_RETAINED_PROFILE_SHA256")
+            .context("compile the roster with the sealed epoch 227 98241655 retained profile")?
+    } else if route.unit == RETAINED_98233224.unit {
         option_env!("JETSTREAMER_EPOCH227_98233224_RETAINED_PROFILE_SHA256")
             .context("compile the roster with the sealed epoch 227 98233224 retained profile")?
     } else if route.unit == CHECKPOINT_98225281.unit {
@@ -1003,7 +1045,13 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
     let profile = reference.sealed()?;
     let capability = binding(&profile["capability"])?.sealed()?;
     let fixture = binding(&profile["startup_fixture"])?.sealed()?;
-    let fixture_mount_count = if route.unit == RETAINED_98233224.unit { 6 } else { 3 };
+    let fixture_mount_count = if route.unit == RETAINED_98241655.unit {
+        7
+    } else if route.unit == RETAINED_98233224.unit {
+        6
+    } else {
+        3
+    };
     ensure!(
         profile["schema"] == format!("foundation-epoch227-checkpoint-{}-prepared-profile-v1", route.last)
             && profile["unit"] == route.unit
@@ -1027,7 +1075,9 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
         binding(&profile[field])?.artifact()?;
     }
     let launch = binding(&profile["predecessor_launch"])?;
-    let predecessor = if route.unit == RETAINED_98233224.unit {
+    let predecessor = if route.unit == RETAINED_98241655.unit {
+        retained98241655::check_profile(&profile, &capability, &fixture, &launch)?
+    } else if route.unit == RETAINED_98233224.unit {
         retained98233224::check_profile(&profile, &capability, &fixture, &launch)?
     } else if [
         CHECKPOINT_98148166.unit,
@@ -1171,7 +1221,7 @@ pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
     if let Some(reference) = predecessor {
         evidence["predecessor_full_poh"] = json!(reference);
     }
-    if route.unit == RETAINED_98233224.unit {
+    if route.uses_live_floor() {
         evidence["namespace_preflight"] = scope["namespace_preflight"].clone();
         evidence["predecessor_poh_drain"] = scope["predecessor_poh_drain"].clone();
     }
@@ -1179,7 +1229,7 @@ pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
 }
 
 pub(super) fn quote(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> {
-    let minimum = if route.unit == RETAINED_98233224.unit { EVIDENCE_BYTES } else { MINIMUM_FREE };
+    let minimum = if route.uses_live_floor() { EVIDENCE_BYTES } else { MINIMUM_FREE };
     ensure!(
         floor >= minimum && inputs(route, &binding(&prepared["profile"])?)? == *prepared,
         "epoch 227 checkpoint source or protected floor changed during pricing"
@@ -1195,7 +1245,7 @@ fn quote_evidence(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> 
         "terminal_accounts_hash":route.accounts_hash, "terminal_blockhash":route.blockhash,
         "producer_cpus":units::parse_cpu_list(route.producer_cpus())?, "guard_cpu":GUARD_CPU,
         "controller_cpu":CONTROLLER_CPU, "exclusive_online_cpus":units::parse_cpu_list(route.cpu_group().1)?,
-        "producer_memory_bytes":PRODUCER_MEMORY, "guard_memory_bytes":GUARD_MEMORY,
+        "producer_memory_bytes":route.producer_memory(), "guard_memory_bytes":GUARD_MEMORY,
         "controller_memory_bytes":CONTROLLER_MEMORY, "tmpfs_bytes_inside_producer_cgroup":TMPFS,
         "maximum_swap_bytes":0, "home_tree_bytes":route.home_bytes(), "external_evidence_bytes":EVIDENCE_BYTES,
         "minimum_free_bytes":floor, "natural_completion":true, "publication_authorized":false,
@@ -1260,7 +1310,7 @@ fn registration(route: &Scope, reference: &Bound) -> Result<Value> {
     let issued = &release["producer"];
     let protected_start = &startup_sample["epoch227_startup"];
     let append = &launch["append_log"];
-    let minimum = if route.unit == RETAINED_98233224.unit { EVIDENCE_BYTES } else { MINIMUM_FREE };
+    let minimum = if route.uses_live_floor() { EVIDENCE_BYTES } else { MINIMUM_FREE };
     let booked_floor = roster["capacity"]["checkpoint_227_worker_guard_floor_bytes"]
         .as_u64()
         .or_else(|| roster["capacity"]["guard_floor_bytes"].as_u64());
@@ -1281,7 +1331,7 @@ fn registration(route: &Scope, reference: &Bound) -> Result<Value> {
             && roster["candidate_held"] == false
             && roster["capacity"]["fits"] == true
             && roster["capacity"]["candidate_disk_bytes"] == route.disk()
-            && roster["capacity"]["candidate_total_memory_bytes"] == MEMORY
+            && roster["capacity"]["candidate_total_memory_bytes"] == route.memory()
             && booked_floor == Some(floor)
             && floor >= minimum
             && quote == &quote_evidence(route, &prepared, floor)?
@@ -1400,7 +1450,7 @@ pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> 
         &owner,
         route.unit,
         text(&launch, "invocation_id")?,
-        PRODUCER_MEMORY,
+        route.producer_memory(),
     )?;
     let plan = binding(&launch["guard_plan"])?.sealed()?;
     let pid = num(&launch, "main_pid")?;
