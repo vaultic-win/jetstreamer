@@ -1137,6 +1137,15 @@ fn pid1_success(unit: &str, invocation: &str) -> Result<Value> {
 }
 
 fn authenticated_apply_mount(unit: &str, scope: &Path, target: &Path) -> Result<Value> {
+    authenticated_apply_mount_at(unit, scope, scope, target)
+}
+
+pub(super) fn authenticated_apply_mount_at(
+    unit: &str,
+    scope: &Path,
+    writable: &Path,
+    target: &Path,
+) -> Result<Value> {
     let iid = std::env::var("INVOCATION_ID")?;
     ensure!(
         iid.len() == 32
@@ -1204,9 +1213,10 @@ fn authenticated_apply_mount(unit: &str, scope: &Path, target: &Path) -> Result<
             .and_then(|line| line.strip_prefix("ReadWritePaths="))
             .is_some_and(|paths| paths
                 .split_whitespace()
-                .any(|entry| { Path::new(entry.trim_matches('"')) == scope }))
+                .any(|entry| { Path::new(entry.trim_matches('"')) == writable }))
             && references.next().is_none()
-            && target.starts_with(scope),
+            && writable.starts_with(scope)
+            && target.starts_with(writable),
         "unexpected source reference in the retirement apply definition"
     );
     let digest_source = raw

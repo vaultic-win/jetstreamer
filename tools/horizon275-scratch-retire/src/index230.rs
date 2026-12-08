@@ -109,7 +109,7 @@ fn exact(replay: &Replay, m: &Metadata, original: bool) -> bool {
         && ns(m.ctime(), m.ctime_nsec()) == changed
 }
 
-fn readers(replay: &Replay, target: &Path) -> Result<Value> {
+fn readers(replay: &Replay, target: &Path, apply: bool) -> Result<Value> {
     assert_no_nested_mount(target)?;
     if replay.unit == RETAINED_99571829.unit {
         terminal_unit(replay.unit)?;
@@ -126,10 +126,27 @@ fn readers(replay: &Replay, target: &Path) -> Result<Value> {
             "origin": format!("/etc/systemd/system/foundation-publication-cadence-v222.service.d/{}-230-99571829.conf", "z".repeat(202)),
             "chain": [observer], "targets": [target], "sha256": RETAINED_CADENCE_SHA,
         });
+        let own_mount = if apply {
+            Some(crate::snapshot296_consumed::authenticated_apply_mount_at(
+                "checkpoint-foundation-230-99571829-index-apply-v2.service",
+                Path::new(replay.root),
+                target.parent().context("duplicate index has no parent")?,
+                target,
+            )?)
+        } else {
+            None
+        };
         return no_readers_with_schedule_evidence(
             Path::new(replay.root),
             target,
             &[
+                (
+                    "checkpoint-foundation-230-99571829-index-apply-v1.service",
+                    "1c03b565dcbe4aa391109c7a9b69d3eb",
+                    StoppedReference::Direct(
+                        "02f15fc9cea97843a609c55fad6eb100edfceb432408661ff1bc14acc5b0172b",
+                    ),
+                ),
                 (
                     "horizon-qualify-230-adjacent-99610874-split-v1.service",
                     "474266df12954371a1ab84a16780217f",
@@ -161,7 +178,7 @@ fn readers(replay: &Replay, target: &Path) -> Result<Value> {
                     },
                 ),
             ],
-            None,
+            own_mount.as_ref(),
             Some(&passive),
         );
     }
@@ -355,7 +372,7 @@ pub(super) fn run(replay: &Replay, apply: bool) -> Result<()> {
         "epoch 230 original index changed"
     );
     let intent = if present {
-        let first = readers(replay, &target)?;
+        let first = readers(replay, &target, apply)?;
         let mut old = open_regular(&target)?;
         ensure!(
             exact(replay, &old.metadata()?, false)
@@ -363,7 +380,7 @@ pub(super) fn run(replay: &Replay, apply: bool) -> Result<()> {
                 && digest(&mut keeper)? == BODY,
             "epoch 230 index bodies differ"
         );
-        let second = readers(replay, &target)?;
+        let second = readers(replay, &target, apply)?;
         if !apply {
             ensure!(pending.is_none(), "epoch 230 retirement already started");
             println!(
