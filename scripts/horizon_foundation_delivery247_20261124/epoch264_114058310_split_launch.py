@@ -18,7 +18,10 @@ HOME_BYTES = (12 << 30) + (128 << 20)
 RECEIPT_BYTES = 128 << 20
 
 
-def launch(version, *, adjacent=False, retained=False):
+def launch(version, *, adjacent=False, retained_last=None):
+    assert retained_last in (None, 114_072_666, 114_079_612)
+    retained = retained_last is not None
+    assert not (adjacent and retained)
     assert not (adjacent or retained) or version == "v1"
     retry = version != "v1"
     first, recorded, last = (114_058_311, 114_058_311, 114_065_309) if adjacent else (FIRST, RECORDED, LAST)
@@ -29,7 +32,7 @@ def launch(version, *, adjacent=False, retained=False):
         "v4": (480, 384, 20 << 30),
     }[version]
     if retained:
-        first, recorded, last = 114_058_311, 114_058_311, 114_072_666
+        first, recorded, last = 114_058_311, 114_058_311, retained_last
         producer_gib, scratch_gib, home_bytes = 320, 288, 8 << 30
     elif adjacent:
         producer_gib, scratch_gib, home_bytes = 400, 384, 10 << 30
@@ -85,7 +88,8 @@ def launch(version, *, adjacent=False, retained=False):
     assert len(profile["readonly_bindings"]) == (7 if adjacent or retained else 4)
     fixture_ref = release["fixture_support"]
     fixture_path = Path(fixture_ref["path"])
-    fixture_assets = f"horizon264-{split_name}-fixture-tools-{'v4' if retained else version}"
+    fixture_version = "v4" if retained_last == 114_072_666 else version
+    fixture_assets = f"horizon264-{split_name}-fixture-tools-{fixture_version}"
     assert fixture_path == BASE / fixture_assets / "fixture_support.py"
     assert ref(fixture_path) == fixture_ref
     spec = importlib.util.spec_from_file_location("split_launch", fixture_path)
@@ -166,6 +170,9 @@ def launch(version, *, adjacent=False, retained=False):
                 BASE/"horizon227-checkpoint-98201772-production-v1/controller-launch.json",
                 "owner", "8", 512<<20),
 
+            "epoch231-99934488-retained-terminal-v1.service": (
+                BASE / "horizon231-99934488-retained-runtime-v1/terminal-watcher.json",
+                "watcher", "9", 2 << 30),
             "epoch231-99919374-retained-repair-terminal-v1.service": (
                 BASE/"horizon231-99919374-retained-repair-runtime-v1/terminal-watcher.json","watcher","9",2<<30),
             "qa-227-checkpoint-98193743-controller-v1.service": (
@@ -362,7 +369,9 @@ if __name__ == "__main__":
     if args == ("--adjacent-114065309",):
         launch("v1", adjacent=True)
     elif args == ("--retained-114072666",):
-        launch("v1", retained=True)
+        launch("v1", retained_last=114_072_666)
+    elif args == ("--retained-114079612",):
+        launch("v1", retained_last=114_079_612)
     else:
         assert args in versions
         launch(versions[args])
