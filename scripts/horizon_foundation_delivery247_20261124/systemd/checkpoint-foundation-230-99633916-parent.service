@@ -1,0 +1,16 @@
+[Unit]
+Description=Admit the receipt-bound epoch 230 retained parent build
+After=foundation-publication-cadence-v222.service checkpoint-foundation-230-99633916-worker.service
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99633916-retained-worker-preparation-v1/verified-drain.json
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99633916-retained-parent-preparation-v1/static-preparation.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99633916-retained-parent-preparation-v1/verified-drain.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon230-99633916-retained-parent-preparation-v1/dispatch.py --dispatch
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=128
+RuntimeMaxSec=690
+UMask=0077
+Restart=no
