@@ -14,7 +14,7 @@ BASE = Path("/var/lib/jetstreamer")
 KIT = Path(__file__).resolve().parent
 RUNTIME = BASE / "horizon231-99934488-retained-runtime-v1"
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
-REVISION = "621751426fe3d20b0597b122ca601feec2958b72"
+REVISION = "cf5f316509017befc30118bef985b24e5b489fc3"
 
 
 def main():
@@ -25,7 +25,7 @@ def main():
     ops = runpy.run_path(str(HELPER))
     ref, bound, seal = (ops[key] for key in ("ref", "bound", "seal"))
     draft_ref = ref(KIT / "recipe-awaiting-preflight.json")
-    assert draft_ref["sha256"] == "08867aaba4362dbe9ac144ebb649362ddde5248bf4e8001b27872cfd188f3c12"
+    assert draft_ref["sha256"] == "717ed0b3dd26cb06deabb4a72c8bfc5e0216963e25d7eecdcae2de17d855b572"
     draft = bound(draft_ref)
     assert draft["schema"] == "foundation-epoch231-99934488-linked-controls-recipe-without-profile-v1"
     assert draft["revision"] == REVISION and draft["scope"] == {"first": 99_919_375, "last": 99_934_488, "slots": 15_114}

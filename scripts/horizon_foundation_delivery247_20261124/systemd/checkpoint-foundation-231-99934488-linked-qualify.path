@@ -2,7 +2,7 @@
 Description=Watch the verified epoch 231 controls build drain
 
 [Path]
-PathChanged=/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v1/build-drain.json
+PathChanged=/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/build-drain.json
 
 [Install]
 WantedBy=multi-user.target

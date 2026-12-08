@@ -30,13 +30,13 @@ recipe = json.loads(recipe_path.read_bytes())
 assert admission["recipe"]["sha256"] == digest(recipe_path)
 assert admission["builder"]["sha256"] == digest(Path(__file__).resolve())
 assert admission["schema"] == "foundation-epoch231-99934488-retained-linked-controls-build-admission-v1"
-assert admission["revision"] == recipe["revision"] == "621751426fe3d20b0597b122ca601feec2958b72"
+assert admission["revision"] == recipe["revision"] == "cf5f316509017befc30118bef985b24e5b489fc3"
 assert admission["cpus"] == [28, 29] and admission["memory_bytes"] == 28 << 30
 assert admission["home_bytes"] == 512 << 20
 assert admission["replay_admitted"] is admission["publication_authorized"] is False
 assert recipe["schema"] == "foundation-epoch231-99934488-retained-linked-controls-recipe-v1"
 assert os.sched_getaffinity(0) == {28, 29}
-group = Path("/sys/fs/cgroup/system.slice/qa-foundation-231-99934488-retained-linked-controls-v1.service")
+group = Path("/sys/fs/cgroup/system.slice/qa-foundation-231-99934488-retained-linked-controls-v2.service")
 assert Path("/proc/self/cgroup").read_text().strip() == f"0::/system.slice/{group.name}"
 assert int((group / "memory.max").read_text()) == 28 << 30
 assert int((group / "memory.swap.max").read_text()) == 0
