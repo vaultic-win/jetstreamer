@@ -14,6 +14,7 @@ STATE = BASE / "horizon227-checkpoint-98233224-retained-production-v1"
 RUN = STATE / "strict-overlap-run-v1"
 COLLECTOR_BUILD = BASE / "horizon266-115114663-linked-controls-v2"
 RECOVERY_RELEASE = BASE / "horizon-foundation-v858-native-recovery-v1/acceptance.json"
+RECOVERY_PROJECTION_RELEASE = BASE / "horizon-foundation-v858-native-recovery-v2/acceptance.json"
 PREVIOUS_RELEASE = BASE / "horizon229-98977566-trace-fleet-v1/acceptance.json"
 DISPATCH = "checkpoint-foundation-227-98233224-strict-overlap-v2.service"
 UNIT = "qa-foundation-227-98233224-strict-overlap-v1.service"
@@ -23,14 +24,17 @@ FIELDS = "Id,ActiveState,InvocationID,MainPID,ControlGroup,AllowedCPUs,MemoryMax
 
 
 def release_for(command, predecessor, ref, bound):
-    recovery_entry = BASE / "horizon-seven-publication-controller-v222/foundation_v858_native_recovery.py"
-    if str(recovery_entry) + " run ;" not in command:
+    control = BASE / "horizon-seven-publication-controller-v222"
+    original_entry = control / "foundation_v858_native_recovery.py"
+    projection_entry = control / "foundation_v858_native_recovery_v2.py"
+    is_projection = str(projection_entry) + " run ;" in command
+    if not is_projection and str(original_entry) + " run ;" not in command:
         return predecessor["release_for"](command, ref, bound)
     reference = ref(RECOVERY_RELEASE)
     release = bound(reference)
     assert release["schema"] == "foundation-v858-native-recovery-release-v1"
     assert release["admission_authorized"] is release["publication_authorized"] is False
-    assert release["binding"] == release["cadence_entry"] == ref(recovery_entry)
+    assert release["binding"] == release["cadence_entry"] == ref(original_entry)
     assert release["previous_release"] == ref(PREVIOUS_RELEASE)
     previous = bound(release["previous_release"])
     assert release["previous_binding"] == previous["binding"] and release["previous_fleet"] == previous["fleet"]
@@ -44,6 +48,17 @@ def release_for(command, predecessor, ref, bound):
     fleet = bound(evidence["accepted_fleet"], sealed=False)
     assert (fleet["first_epoch"], fleet["last_epoch"]) == (201, 300)
     assert fleet["observer_sha256"] == evidence["observer"]["sha256"]
+    if is_projection:
+        projected_ref = ref(RECOVERY_PROJECTION_RELEASE)
+        projected = bound(projected_ref)
+        assert projected["schema"] == "foundation-v858-native-recovery-v2-release-v1"
+        assert projected["admission_authorized"] is projected["publication_authorized"] is False
+        assert projected["binding"] == projected["cadence_entry"] == ref(projection_entry)
+        assert projected["previous_release"] == reference and projected["previous_binding"] == release["binding"]
+        assert projected["previous_fleet"] == release["fleet"]
+        for key in ("fleet", "roster", "build_drain", "qualification", "collector", "file_cache"):
+            assert projected[key] == release[key], key
+        return projected_ref, projected
     return reference, release
 
 
