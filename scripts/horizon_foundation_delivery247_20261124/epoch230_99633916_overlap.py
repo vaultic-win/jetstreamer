@@ -40,6 +40,12 @@ CLOSED_CHECKPOINT_PEERS = (
     ("checkpoint-foundation-227-98241655-private-verification.service",
      "qa-foundation-227-98241655-private-verification-v1.service",
      BASE / "horizon227-98241655-private-verification-v1"),
+    ("qa-foundation-227-98241655-overlap-dispatch-v1.service",
+     "qa-foundation-227-98241655-strict-overlap-v1.service",
+     BASE / "horizon227-checkpoint-98241655-retained-production-v1/strict-overlap-run-v1"),
+    ("qa-foundation-266-115114663-verification-dispatch-v1.service",
+     "foundation-266-through-115114663-full-poh-v1.service",
+     BASE / "horizon266-through-115114663-full-poh-v1"),
 )
 OWNER_FIELDS = "Id,ActiveState,InvocationID,MainPID,ControlGroup,AllowedCPUs,MemoryMax,MemorySwapMax"
 PRIOR_COMPARISON = {
@@ -151,8 +157,8 @@ def take_census(common):
 
 
 def fit_margins(capacity, filesystem, available, extra_disk, extra_ram):
-    assert capacity["fits"] is True and capacity["protected_226_suffix_state"] == "verified-closed"
-    assert capacity["inherited_non_guard_disk_bytes"] == 0
+    assert capacity["fits"] is True, "native capacity does not fit"
+    assert capacity["inherited_non_guard_disk_bytes"] == 0, "native capacity still includes inherited disk"
     margins = {
         "home": min(filesystem, capacity["available_disk_bytes"]) - capacity["required_disk_bytes"] - extra_disk - DISK,
         "hard_ram": capacity["host_total_memory_bytes"] - capacity["required_hard_memory_bytes"] - extra_ram - RAM,
@@ -160,6 +166,26 @@ def fit_margins(capacity, filesystem, available, extra_disk, extra_ram):
     }
     assert min(margins.values()) >= 0, margins
     return margins
+
+
+def suffix_226_binding(roster, bound):
+    capacity = roster["capacity"]
+    state = capacity["protected_226_suffix_state"]
+    if state == "verified-closed":
+        return None
+    assert state == "outside-quote", f"epoch 226 suffix is {state}"
+    assert capacity["pending_suffix226_disk_bytes"] == capacity["pending_suffix226_memory_bytes"] == 0
+    for key in ("active_delivery_226_claim", "active_suffix_226_registration", "active_assembly_226_registration",
+                "active_verification_226_launch", "active_holding_226_launch"):
+        assert roster[key] is None, key
+    fleet_ref = roster["fleet"]
+    fleet = bound(fleet_ref, sealed=False)
+    [pair] = [row for row in fleet["inventory"]["entries"] if row["epoch"] == 226]
+    assert pair["state"] == "ready-pair" and pair["archive_length"] > 0, "epoch 226 lacks the authenticated ready pair"
+    digest = pair["sidecar_sha256"]
+    assert pair["archive_metadata_sha256"] == digest
+    assert isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)
+    return fleet_ref
 
 
 def support_bindings(dispatch, running):
@@ -176,6 +202,33 @@ def support_bindings(dispatch, running):
     return bindings
 
 
+def execution_scope(tools, props):
+    """Use the sealed owner validator for units that currently have an execution."""
+    delayed = {}
+    raw_running = tools["running"]
+
+    def running():
+        units = raw_running()
+        parked = {}
+        for dispatcher, _, _ in CLOSED_CHECKPOINT_PEERS:
+            owner = units.get(dispatcher)
+            if not owner or (owner["ActiveState"], owner["MainPID"], owner["ControlGroup"]) != ("activating", "0", ""):
+                continue
+            info = props(dispatcher, "ActiveState,SubState,MainPID,ControlPID,ControlGroup,Job,InvocationID")
+            if info == {"ActiveState": "activating", "SubState": "auto-restart", "MainPID": "0",
+                        "ControlPID": "0", "ControlGroup": "", "Job": "", "InvocationID": owner["InvocationID"]}:
+                assert not (Path("/sys/fs/cgroup/system.slice") / dispatcher).exists(), dispatcher
+                parked[dispatcher] = info
+                del units[dispatcher]
+        delayed.clear()
+        delayed.update(parked)
+        return units
+
+    # Both helpers use the same globals in this private, runpy-loaded module.
+    tools["live_scope"].__globals__["running"] = running
+    return running, delayed
+
+
 def admit(poh, common, closure, verification, binary, build_drain, dispatch, snapshot):
     props, ref, bound, publish = (common[name] for name in ("props", "reference", "bound", "publish"))
     before, installation, release, census = snapshot
@@ -185,10 +238,13 @@ def admit(poh, common, closure, verification, binary, build_drain, dispatch, sna
     roster = bound(census)
     support_tools = common["support_tools"]()
     try:
-        bindings = support_bindings(dispatch, support_tools["running"]())
+        suffix_proof = suffix_226_binding(roster, bound)
+        running, delayed = execution_scope(support_tools, props)
+        bindings = support_bindings(dispatch, running())
         owners, guards, support, extra_disk, extra_ram = support_tools["live_scope"](roster, bindings)
+        parked = dict(delayed)
         closed = {poh[key] for key in ("PRODUCER", "WATCHER", "CONTROLLER", "GUARD", "UNIT")} | {UNIT}
-        assert closed.isdisjoint(owners.keys() | guards)
+        assert closed.isdisjoint(owners.keys() | guards), "epoch 230 predecessor, guard or PoH still owns a live unit"
         cpulist = support_tools["cpus"]
         support_cpu = int(SUPPORT_CPU)
         support_physical = {support_cpu, SUPPORT_SIBLING}
@@ -216,24 +272,28 @@ def admit(poh, common, closure, verification, binary, build_drain, dispatch, sna
                 assert len(mask) == os.cpu_count() or not mask & excluded or not (task / "cmdline").read_bytes(), task
             except (FileNotFoundError, ProcessLookupError):
                 continue
-        assert STATE.stat().st_dev == roster["filesystem_device"] == closure["archive"]["identity"]["device"]
+        assert STATE.stat().st_dev == roster["filesystem_device"] == closure["archive"]["identity"]["device"], "filesystem identity changed"
         fs = os.statvfs(STATE)
         available = next(int(line.split()[1]) << 10 for line in Path("/proc/meminfo").read_text().splitlines()
                          if line.startswith("MemAvailable:"))
         margins = fit_margins(roster["capacity"], fs.f_bavail * fs.f_frsize, available, extra_disk, extra_ram)
         support_tools["assert_same_running"](owners, roster)
-    except (AssertionError, FileNotFoundError, KeyError) as error:
+        assert parked == delayed, "a parked checkpoint dispatch changed during the fit"
+    except (AssertionError, FileNotFoundError, KeyError, ValueError) as error:
         raise common["RetryFit"](f"fresh epoch 230 comparison fit refused: {error!r}") from error
 
     terminal = closure["terminal"]
     assert ref(terminal["path"]) == terminal and ref(POH / "verified-drain.json") == verification
+    if suffix_proof:
+        assert ref(suffix_proof["path"], sealed=False) == suffix_proof
     argv = [binary["path"], COMMAND, verification["sha256"]]
     return publish(STATE / "admission.json", {
         "schema": PREFIX + "-admission-v1", "unit": UNIT, "roster": census,
         "terminal": terminal, "verification": verification, "build_drain": build_drain,
         "binary": binary, "argv": argv, "cpus": sorted(CPUS), "memory_bytes": RAM, "disk_bytes": DISK,
         "runtime_seconds": TIMEOUT, "margins": margins, "actor": ref(ACTOR), "release": release,
-        "installation": installation, "support": support, "boot": closure["boot"], "publication_authorized": False,
+        "installation": installation, "support": support, "parked_dispatches": parked,
+        "ready_226_fleet": suffix_proof, "boot": closure["boot"], "publication_authorized": False,
     })
 
 
