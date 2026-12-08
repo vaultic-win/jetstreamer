@@ -123,6 +123,7 @@ mod epoch141_suffix;
 mod epoch163_first_output128;
 mod epoch167_local_index;
 mod epoch199200_presence;
+mod epoch212_presence;
 mod epoch207_singleton;
 mod epoch223_qualification;
 mod epoch224_qualification;
@@ -10024,6 +10025,11 @@ async fn build_slot_presence_map(
             if epoch == 223 {
                 epoch224_qualification::verify_warmup_compact(&data)?;
             }
+            let qualified_212_presence = rooted.is_none()
+                && epoch212_presence::applies(epoch, target_epoch, start_slot, end_inclusive);
+            if qualified_212_presence {
+                epoch212_presence::verify_compact(&data)?;
+            }
             if let Some(source) = &rooted {
                 source.verify_compact(&data)?;
             }
@@ -10047,6 +10053,7 @@ async fn build_slot_presence_map(
                 let legacy = index.contains_slot(slot)?;
                 let is_present = match &rooted {
                     Some(source) => source.present(slot, legacy)?,
+                    None if qualified_212_presence => epoch212_presence::present(slot, legacy)?,
                     None => legacy,
                 };
                 if is_present {
