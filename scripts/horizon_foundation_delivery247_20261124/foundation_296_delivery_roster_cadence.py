@@ -36,7 +36,7 @@ def checked_release():
     roster = bound(proof["roster_census"])
     assert roster["capacity"]["fits"] and roster["capacity"]["protected_226_suffix_state"] == "verified-closed"
     assert roster["capacity"]["active_delivery_296_evidence_bytes"] == 1 << 30
-    owner = roster["owners"]["horizon-upload-296-current-reader-v1.service"][2]
+    owner = roster["owners"]["horizon-upload-296-current-reader-v1.service"]["systemd"]
     assert owner["InvocationID"] == proof["publisher_invocation"] and owner["MemoryMax"] == str(32 << 30)
 
     drain = bound(release["build_drain"])
