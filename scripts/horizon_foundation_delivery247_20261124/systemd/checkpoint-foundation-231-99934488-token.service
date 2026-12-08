@@ -1,0 +1,15 @@
+[Unit]
+Description=Qualify retained epoch 231 invocation-bound startup token access
+After=foundation-publication-cadence-v222.service gent-foundation-dashboard.service
+ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/preflight.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/token-access-validation.json
+
+[Service]
+Type=exec
+ExecStartPre=/bin/sh -ec 'echo "da16fecd30436f2721aaa0c31907d3ca1ec4bf02b4c03528b60f0ac4747bd205  /var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/admit-token.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/admit-token.py
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=32
+RuntimeMaxSec=3700
+UMask=0077
