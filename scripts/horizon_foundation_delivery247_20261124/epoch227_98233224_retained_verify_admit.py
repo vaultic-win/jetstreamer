@@ -23,6 +23,7 @@ SOURCES = (
     BASE / "horizon-foundation-v856-native-recovery-v1/acceptance.json",
     BASE / "horizon-foundation-v856-native-recovery-v2/acceptance.json",
     BASE / "horizon266-window-115114663-retained-fleet-v1/acceptance.json",
+    BASE / "horizon229-98977566-trace-fleet-v1/acceptance.json",
     BASE / "horizon264-114079612-retained-split-fleet-v2/acceptance.json",
 )
 INVOCATION = "f8d008845b574f0ca4c0bfd2f296273c"
@@ -131,7 +132,27 @@ def admit(ops):
         self_owner = props(DISPATCH, FIELDS)
         assert self_owner["InvocationID"] == os.environ["INVOCATION_ID"] and int(self_owner["MainPID"]) == os.getpid()
         assert self_owner["MemoryMax"] == str(256 << 20) and self_owner["MemorySwapMax"] == "0"
-        supplemental = ops["supplemental"](active - {DISPATCH}, owners, guards)
+        extras = {}
+        for name, relative, schema, core, ram, disk in (
+            ("qa-229-hourly-98977566-disk-trace-controller-v1.service",
+             "horizon229-98977566-trace-fleet-v1/controller-launch.json",
+             "foundation-epoch229-98977566-trace-controller-launch-v1", "9", 2560 << 20, 64 << 20),
+            ("epoch266-window-115114663-retained-terminal-v1.service",
+             "horizon266-window-115063170-115114663-retained-runtime-v1/terminal-watcher-live.json",
+             "foundation-epoch266-115114663-terminal-watcher-v1", "15", 1 << 30, 64 << 20),
+        ):
+            if name in active - owners.keys() - guards.keys():
+                binding = ref(BASE / relative)
+                started = bound(binding)
+                current = props(name, FIELDS)
+                assert started["schema"] == schema and started["publication_authorized"] is False
+                assert current == {key: started["owner"][key] for key in current}
+                assert (current["ActiveState"], current["AllowedCPUs"], current["MemoryMax"], current["MemorySwapMax"]) == (
+                    "active", core, str(ram), "0",
+                )
+                extras[name] = {"owner": current, "disk_bytes": disk, "receipt": binding}
+        supplemental = ops["supplemental"](active - {DISPATCH} - extras.keys(), owners, guards)
+        supplemental.update(extras)
         supplemental[DISPATCH] = {"owner":self_owner,"disk_bytes":0}
         actors = (*owners.values(), *guards.values(), *(row["owner"] for row in supplemental.values()))
         if any(not cpus(row["AllowedCPUs"]).isdisjoint(SIBLINGS) for row in actors):
