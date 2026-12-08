@@ -1167,6 +1167,14 @@ pub(super) fn monitor_direct231_99926737(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::DIRECT_99926737, launch_sha)
 }
 
+pub(super) fn compare_hourly231_99934488_overlap(
+    terminal_sha: &str,
+    launch_sha: &str,
+    verification_drain_sha: &str,
+) -> Result<Value> {
+    hourly231::compare_99934488_overlap(terminal_sha, launch_sha, verification_drain_sha)
+}
+
 pub(super) fn monitor_retained231_99934488(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::RETAINED_99934488, launch_sha)
 }

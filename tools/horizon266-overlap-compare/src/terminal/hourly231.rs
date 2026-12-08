@@ -690,7 +690,9 @@ fn capture_overlap(
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     let archive_path = Path::new(string(&private["archive"], "path")?);
     let (archive, identity) = open_source(archive_path)?;
-    let (first, anchor) = if uses_99873490_bootstrap(window.unit) {
+    let (first, anchor) = if uses_99919374_bootstrap(window.unit) {
+        (RETAINED_99919374_REPAIR.last + 1, RETAINED_99919374_REPAIR.terminal_blockhash)
+    } else if uses_99873490_bootstrap(window.unit) {
         (ADJACENT_99873490.last + 1, ADJACENT_99873490.terminal_blockhash)
     } else {
         (FIRST, BOOTSTRAP_BLOCKHASH)
@@ -820,16 +822,95 @@ fn compare_overlap(
         "epoch 231 bootstrap checkpoint fields differ"
     );
     let semantic = normalized::compare("epoch 231 retained checkpoint", &previous, &current)?;
+    let first = bootstrap(predecessor_window).0 + 1;
     Ok(json!({
         "schema": schema, "epoch": 231,
         "predecessor": predecessor, "successor": successor,
         "predecessor_archive": prior["private_output"]["archive"],
         "successor_archive": terminal["private_output"]["archive"],
         "successor_invocation": terminal["invocation_id"],
-        "first": FIRST, "last": predecessor_window.last, "positions": predecessor_window.last - FIRST + 1,
+        "first": first, "last": predecessor_window.last, "positions": predecessor_window.last - first + 1,
         "terminal_overlap_blockhash": predecessor_window.terminal_blockhash,
         "normalized_sha256": sha256_hex_string(&semantic), "publication_authorized": false,
     }))
+}
+
+pub(super) fn compare_99934488_overlap(
+    terminal_sha: &str,
+    launch_sha: &str,
+    verification_drain_sha: &str,
+) -> Result<Value> {
+    require_root()?;
+    let previous = Reference::new(
+        Path::new(DIRECT_99926737.state).join("terminal.json"),
+        DIRECT_99926737_TERMINAL,
+    );
+    let terminal = Reference::new(
+        Path::new(RETAINED_99934488.state).join("terminal.json"),
+        terminal_sha,
+    );
+    let prior = previous.read()?;
+    let predecessor_launch = string(&prior["launch"], "sha256")?;
+    let predecessor_verification = verified_close(
+        &DIRECT_99926737,
+        &previous,
+        "3bbed60bac7d835fd7d87e3730c35a1af94079bf52666ac05668547f1f3cd329",
+        6_700,
+    )?;
+    let successor_verification =
+        verified_close(&RETAINED_99934488, &terminal, verification_drain_sha, 13_900)?;
+    let mut result = compare_overlap(
+        (&DIRECT_99926737, DIRECT_99926737_TERMINAL, predecessor_launch),
+        (&RETAINED_99934488, terminal_sha, launch_sha),
+        "foundation-epoch231-99934488-private-overlap-v1",
+    )?;
+    ensure!(
+        result["first"] == 99_919_375_u64
+            && result["last"] == 99_926_737_u64
+            && result["positions"] == 7_363,
+        "epoch 231 retained window comparison did not cover the full seam overlap"
+    );
+    result["predecessor_verification"] = json!(predecessor_verification);
+    result["successor_verification"] = json!(successor_verification);
+    Ok(result)
+}
+
+fn verified_close(
+    window: &Window,
+    terminal_ref: &Reference,
+    verification_drain_sha: &str,
+    blocks: u64,
+) -> Result<Reference> {
+    let state = Path::new(window.state).join("verification-run-v1");
+    let drain = Reference::new(state.join("verified-drain.json"), verification_drain_sha).read()?;
+    let completion: Reference = serde_json::from_value(drain["completion"].clone())?;
+    let launch: Reference = serde_json::from_value(drain["launch"].clone())?;
+    ensure!(
+        completion.path == state.join("completion.json")
+            && launch.path == state.join("launch.json")
+            && drain["pid1_success_cursor"].as_str().is_some_and(|cursor| !cursor.is_empty())
+            && drain["publication_authorized"] == false,
+        "epoch 231 overlap requires a sealed verifier drain from its own runtime"
+    );
+    let verified = completion.read()?;
+    let owner = launch.read()?;
+    let terminal = terminal_ref.read()?;
+    ensure!(
+        verified["terminal"] == json!(terminal_ref)
+            && verified["epoch"] == 231
+            && verified["producer_invocation"] == terminal["invocation_id"]
+            && verified["verifier_invocation"] == owner["owner"]["InvocationID"]
+            && verified["archive"] == terminal["private_output"]["archive"]
+            && verified["manifest"]["path"] == terminal["private_output"]["manifest"]["path"]
+            && verified["manifest"]["sha256"] == terminal["private_output"]["manifest"]["sha256"]
+            && verified["positions"] == window.last - bootstrap(window).0
+            && verified["blocks"] == blocks
+            && verified["verified"] == true
+            && verified["full_poh_verified"] == true
+            && verified["publication_authorized"] == false,
+        "epoch 231 overlap requires full PoH verification of that exact terminal archive"
+    );
+    Ok(completion)
 }
 
 fn verified_reader_matches(receipt: &Value, preparation: &Value) -> bool {

@@ -871,6 +871,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-direct231-99926737-terminal" => {
             terminal::monitor_direct231_99926737(digest)?
         }
+        [command, terminal, launch, verified_drain] if command == "compare-hourly231-99934488-overlap" => {
+            terminal::compare_hourly231_99934488_overlap(terminal, launch, verified_drain)?
+        }
         [command, digest] if command == "monitor-retained231-99934488-terminal" => {
             terminal::monitor_retained231_99934488(digest)?
         }
