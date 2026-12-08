@@ -15,6 +15,8 @@ import time
 BASE = Path("/var/lib/jetstreamer")
 STATE = BASE / "horizon231-99934488-retained-runtime-v1"
 RELEASE = BASE / "horizon231-99934488-retained-fleet-v1/acceptance.json"
+NEXT_RELEASE = BASE / "horizon264-114079612-retained-split-fleet-v1/acceptance.json"
+NEXT_WATCHER = "epoch264-114079612-retained-split-terminal-v1.service"
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
 READER_HELPER = BASE / "horizon230-99625903-retained-verification-tools-v3/foundation_full_reader.py"
 DISPATCH = BASE / "horizon-foundation-release-selection-v1/foundation_checkpoint_verification_v2.py"
@@ -161,7 +163,25 @@ def active_release():
     assert qualification["same_cutoff_equivalent"] and not qualification["admission_issued"]
     assert qualification["artifacts"]["horizon-native262-foundation-roster"] == release["roster"]
     assert release["publication_authorized"] is qualification["publication_authorized"] is False
-    return reference, release
+    current = props(ops["CADENCE"], "ExecStart")["ExecStart"]
+    if release["binding"]["path"] + " run" in current:
+        return reference, release
+    successor_reference = ref(NEXT_RELEASE) if NEXT_RELEASE.is_file() else None
+    if successor_reference is None:
+        raise Pending("Standing cadence no longer uses an accepted successor roster")
+    successor = bound(successor_reference)
+    if successor["binding"]["path"] + " run" not in current:
+        raise Pending("Standing cadence no longer uses an accepted successor roster")
+    assert successor["schema"] == "foundation-epoch264-114079612-retained-split-fleet-release-v1"
+    assert successor["previous_release"] == reference and successor["previous_binding"] == release["binding"]
+    assert successor["previous_fleet"] == release["fleet"]
+    assert successor["publication_authorized"] is successor["admission_authorized"] is False
+    assert all(ref(successor[key]["path"]) == successor[key] for key in ("binding", "roster"))
+    proof = bound(successor["qualification"])
+    assert proof["schema"] == "foundation-epoch264-114079612-retained-split-fleet-shadow-v1"
+    assert proof["same_cutoff_equivalent"] and proof["roster"] == successor["roster"]
+    assert proof["publication_authorized"] is proof["admission_issued"] is False
+    return successor_reference, successor
 
 
 def check_window(release, seconds):
@@ -233,11 +253,22 @@ def admit(phase, evidence, predecessor):
                 "--state=running,activating", "--no-legend", "--plain", "--no-pager").splitlines()
                 if line.startswith(("horizon-", "epoch", "foundation-", "qa-", "archive-", "jetstreamer-", "gent-foundation"))}
         try:
-            support = ops["supplemental"](live, owners, guards)
+            support = ops["supplemental"](live - {NEXT_WATCHER}, owners, guards)
         except AssertionError as error:
             if error.args and isinstance(error.args[0], str) and error.args[0] in live - owners.keys() - guards.keys():
                 raise Pending(f"Unclassified live support owner: {error.args[0]}") from None
             raise
+        if NEXT_WATCHER in live - owners.keys():
+            state = NEXT_RELEASE.parent.with_name("horizon264-114079612-retained-split-v1")
+            watcher_ref = ref(state / "terminal-watcher.json")
+            proof = bound(watcher_ref)
+            owner = props(NEXT_WATCHER, FIELDS)
+            if owner["ActiveState"] != "active" or any(owner[key] != value for key, value in proof["watcher"].items()):
+                raise Pending("The epoch 264 terminal watcher changed during admission")
+            assert proof["unit"] == NEXT_WATCHER and proof["registration"] == ref(state / "cadence-registration.json")
+            assert proof["publication_authorized"] is False
+            assert (owner["AllowedCPUs"], owner["MemoryMax"], owner["MemorySwapMax"]) == ("45", str(2 << 30), "0")
+            support[NEXT_WATCHER] = {"owner": owner, "receipt": watcher_ref, "disk_bytes": 64 << 20}
         if any(not cpus(row["AllowedCPUs"]).isdisjoint(PHYSICAL)
                for row in (*owners.values(), *guards.values(), *(item["owner"] for item in support.values()))):
             raise Pending("Verifier physical CPUs are occupied")
@@ -262,7 +293,7 @@ def admit(phase, evidence, predecessor):
         if min(margins.values()) < 0:
             raise Pending(f"Verifier does not fit protected resources: {margins}")
         assert props(unit, "LoadState,ActiveState,Job") == {"LoadState": "not-found", "ActiveState": "inactive", "Job": ""}
-        assert ref(evidence["terminal"]["path"]) == evidence["terminal"] and ref(RELEASE) == release_ref
+        assert ref(evidence["terminal"]["path"]) == evidence["terminal"] and ref(release_ref["path"]) == release_ref
         directory.mkdir(mode=0o700)
         actor = ref(Path(__file__).resolve())
         admission = seal(directory / "admission.json", {
