@@ -7,7 +7,7 @@ use crate::{
 use jetstreamer_node::segment_manifest::{HistoricalSegmentManifest, SegmentCheckpointSummary};
 use std::{env, path::PathBuf};
 
-const SNAPSHOT_SHA: &str = if super::RETAINED_98233224 {
+const SNAPSHOT_SHA: &str = if super::BOOTSTRAP_98217355 {
     "a9e2a85c403eb15a7f7c334eaa5657e293f7b8a0be6e43b18a544a8bc2f6b949"
 } else if super::BOOTSTRAP_98155903 {
     "cb8dda20931e98cca67ee1a75478733da9ae9827e8ad10346a73e6d36e70632c"
@@ -53,11 +53,26 @@ const PREDECESSOR_FIRST: u64 = if super::BOOTSTRAP_98155903 {
 };
 
 fn retained_manifest() -> Result<HistoricalSegmentManifest, String> {
-    let evidence = Evidence {
-        path: PathBuf::from(
+    let (path, digest, worker, archive, terminal_slot) = if super::RETAINED_98241655 {
+        (
+            "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-runtime-inputs-v1/predecessor-segment.json",
+            "6bd2a4f661dd543b05f0f5daefd0e48701a8c231bfd193dd6da23367e76da1a6",
+            "7201e2b449158841eec4bd2997b04e0c578ca2cb4a7722a3e285ac6df0a5bebc",
+            "b30acbe76c3fb068f7af0437d42e531c912b834cda14a5b3b98b42a4472d7819",
+            98_233_224,
+        )
+    } else {
+        (
             "/var/lib/jetstreamer/horizon227-checkpoint-98233224-runtime-inputs-v1/predecessor-segment.json",
-        ),
-        sha256: "c739acbfb93a3148fee054a2c69e7fb889aa2f9f302ce127be559b6c3b591b32".into(),
+            "c739acbfb93a3148fee054a2c69e7fb889aa2f9f302ce127be559b6c3b591b32",
+            "bc61d9dd5baf4ffb0208b700550ae52078b4957e3964879cae360d7e8116d639",
+            "305dd9d5671cc5bde03f6f52d947e1863af61efdb48490c119f4bf9cef3d3935",
+            98_225_281,
+        )
+    };
+    let evidence = Evidence {
+        path: PathBuf::from(path),
+        sha256: digest.into(),
     };
     let manifest: HistoricalSegmentManifest =
         serde_json::from_slice(&sealed_bytes(&evidence, 1 << 20)?)
@@ -65,15 +80,13 @@ fn retained_manifest() -> Result<HistoricalSegmentManifest, String> {
     manifest.validate().map_err(|error| error.to_string())?;
     require(
         manifest.epoch == 227
-            && manifest.output_slot_start == 98_217_356
-            && manifest.output_slot_count == 7_926
-            && manifest.worker_executable_sha256
-                == sha("bc61d9dd5baf4ffb0208b700550ae52078b4957e3964879cae360d7e8116d639")?
-            && manifest.archive_sha256
-                == sha("305dd9d5671cc5bde03f6f52d947e1863af61efdb48490c119f4bf9cef3d3935")?
-            && manifest.bootstrap.slot == 98_217_355
+            && manifest.output_slot_start == super::FIRST_ARCHIVE_SLOT
+            && manifest.output_slot_count == terminal_slot - super::BOOTSTRAP
+            && manifest.worker_executable_sha256 == sha(worker)?
+            && manifest.archive_sha256 == sha(archive)?
+            && manifest.bootstrap.slot == super::BOOTSTRAP
             && manifest.bootstrap.slot_complete
-            && manifest.terminal.slot == 98_225_281
+            && manifest.terminal.slot == terminal_slot
             && manifest.terminal.slot_complete,
         "epoch 227 retained manifest differs from the independently verified prior segment",
     )?;
@@ -81,7 +94,7 @@ fn retained_manifest() -> Result<HistoricalSegmentManifest, String> {
 }
 
 pub(super) fn predecessor_checkpoint() -> Result<SegmentCheckpointSummary, String> {
-    if super::RETAINED_98233224 {
+    if super::BOOTSTRAP_98217355 {
         return Ok(retained_manifest()?.bootstrap);
     }
     let evidence = Evidence {
@@ -110,9 +123,9 @@ pub(super) fn predecessor_checkpoint() -> Result<SegmentCheckpointSummary, Strin
     Ok(manifest.terminal)
 }
 
-#[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224"))]
+#[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655"))]
 pub(super) fn overlap_checkpoint() -> Result<SegmentCheckpointSummary, String> {
-    if super::RETAINED_98233224 {
+    if super::BOOTSTRAP_98217355 {
         return Ok(retained_manifest()?.terminal);
     }
     #[derive(serde::Deserialize)]
