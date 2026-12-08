@@ -113,10 +113,7 @@ pub(super) fn preflight() -> Result<Bound> {
         "epoch 264 disk input count differs"
     );
     let fixture_scope = binding(&fixture["fixture_scope"])?.sealed()?;
-    let fixture_root = Path::new(text(
-        &fixture_scope["workerless_preflight"]["fixture"],
-        "fixture root",
-    )?);
+    let fixture_root = Path::new(text(&fixture_scope["workerless_preflight"], "fixture")?);
     for (row, mount) in rows.iter().zip(mounts) {
         let (device, inode, size) = disk230::held_input(row)?;
         for field in ["device", "inode", "size", "ctime_ns", "mtime_ns"] {
