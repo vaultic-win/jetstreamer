@@ -314,7 +314,7 @@ def cycle_lock():
         yield
 
 
-def fresh_fit(closed, dispatch_ref):
+def take_census():
     manager = props(CADENCE, CADENCE_FIELDS)
     if (manager["ActiveState"], manager["Job"], manager["Result"]) != ("inactive", "", "success"):
         raise RetryFit("standing cadence has not drained cleanly")
@@ -322,9 +322,21 @@ def fresh_fit(closed, dispatch_ref):
         raise RetryFit("less than 990 seconds to the next standing cadence")
     install, release_ref, release = live_release(manager)
     folder = BASE / f"horizon262-foundation-roster-212-91635541-verify-{time.time_ns()}"
-    raw = run(release["roster"]["path"], str(folder), "--active-census")
+    result = subprocess.run([release["roster"]["path"], str(folder), "--active-census"],
+                            text=True, capture_output=True, timeout=60)
+    if result.returncode and any(gate in result.stderr for gate in
+                                 ("Foundation cadence lock is busy", "stale/future evidence")):
+        raise RetryFit(result.stderr.strip())
+    result.check_returncode()
     census = reference(folder / "roster.json")
-    assert json.loads(raw) == census
+    assert json.loads(result.stdout) == census
+    return manager, install, release_ref, census
+
+
+def fresh_fit(closed, dispatch_ref, snapshot):
+    manager, install, release_ref, census = snapshot
+    if props(CADENCE, CADENCE_FIELDS) != manager or time_to_cadence() <= TIMEOUT + 30:
+        raise RetryFit("cadence changed after the live census")
     roster = bound(census)
     shared = support_tools()
     try:
@@ -395,10 +407,13 @@ def dispatch(plan):
     reader = qualify_reader(plan, require_install=True)
     dispatcher = publish(STATE / f"dispatch-{owner['InvocationID']}.json",
                          {"owner": owner, "publication_authorized": False})
+    # The native census acquires the cycle lock. Recheck its owners and
+    # cadence binding under the lock before admitting the verifier.
+    snapshot = take_census()
     with cycle_lock():
         assert not (STATE / "admission.json").exists(), "recorded admission requires exact reconciliation"
         drained(UNIT)
-        fit = fresh_fit(closed, dispatcher)
+        fit = fresh_fit(closed, dispatcher, snapshot)
         assert reference(TERMINAL) == closed["terminal"]
         admission = publish(STATE / "admission.json", dict(plan=PLAN, actor=reference(ACTOR), closure=closed,
                             reader=reader, fit=fit, publication_authorized=False))
