@@ -6,7 +6,7 @@ ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v
 
 [Service]
 Type=oneshot
-ExecStartPre=/bin/sh -ec 'echo "e5bc61db3d22ec229627d6ac67035bcac28058791be87231addc2e6e6d56f9b7  /var/lib/jetstreamer/horizon231-99934488-retained-guard-preparation-v1/prepare.py" | /usr/bin/sha256sum --check --status'
+ExecStartPre=/bin/sh -ec 'echo "83da8e253ab9209b2fb16f8aec790b3dd791bc187bd1758a54815af1648bc249  /var/lib/jetstreamer/horizon231-99934488-retained-guard-preparation-v1/prepare.py" | /usr/bin/sha256sum --check --status'
 ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-guard-preparation-v1/prepare.py
 MemoryMax=128M
 MemorySwapMax=0

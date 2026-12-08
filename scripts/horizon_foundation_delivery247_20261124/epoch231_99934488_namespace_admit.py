@@ -18,7 +18,7 @@ PARENT = BASE / "horizon231-99934488-retained-parent-preparation-v4"
 STATE = BASE / "horizon231-99934488-retained-static-v1"
 RELEASE = BASE / "horizon264-114072666-retained-split-fleet-v1/acceptance.json"
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
-UNIT = "qa-foundation-231-99934488-retained-namespace-fixture-v1.service"
+UNIT = "qa-foundation-231-99934488-retained-namespace-fixture-v2.service"
 BUILD_UNIT = "qa-foundation-231-99934488-retained-parent-build-v4.service"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99934488-retained-v1")
 CPU = 7
@@ -210,8 +210,27 @@ def main():
 
 def prepare(prospect, forecast, compiled, small, ref):
     assets = KIT / "images"
-    os.mkdir(assets, 0o750)
+    assets.mkdir(mode=0o700, exist_ok=True)
+    assert assets.resolve(strict=True) == assets and assets.stat().st_uid == 0
     os.chown(assets, 0, 1000)
+    os.chmod(assets, 0o750)
+    path = KIT / "layout.json"
+    if path.is_file():
+        layout_ref = ref(path)
+        layout = json.loads(path.read_bytes())
+        assert layout["prospect"] == forecast and layout["run_root"] == str(ROOT)
+        assert layout["indices"] == prospect["compact_readonly_indices"]
+        assert layout["snapshot"] == {"target": prospect["snapshot"]["path"], "identity": prospect["snapshot"]}
+        assert layout["small_inputs"] == small
+        assert set(layout["images"]) == set(compiled)
+        for name, image in layout["images"].items():
+            target = assets / Path(compiled[name]["path"]).name
+            assert target.resolve(strict=True) == target
+            details = target.stat()
+            assert stat.S_ISREG(details.st_mode) and details.st_nlink == 1
+            assert (details.st_uid, details.st_gid, stat.S_IMODE(details.st_mode)) == (0, 1000, 0o550)
+            assert ref(target) == image and image["sha256"] == compiled[name]["sha256"]
+        return layout_ref
     images = {}
     for name, item in compiled.items():
         source = Path(item["path"])
@@ -244,7 +263,6 @@ def prepare(prospect, forecast, compiled, small, ref):
         assert dest.is_relative_to(ROOT / "ledger/compact-indexes")
         dest.touch(mode=0o400, exist_ok=False)
     snapshot = prospect["snapshot"]
-    path = KIT / "layout.json"
     with path.open("x") as file:
         os.fchmod(file.fileno(), 0o444)
         json.dump({"run_root": str(ROOT), "prospect": forecast, "indices": indices, "images": images,

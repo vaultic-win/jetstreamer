@@ -18,7 +18,7 @@ GUARD = BASE / "horizon251-published-guard-20261118-v1/horizon251-standalone-gua
 GUARD_SHA = "938889f9dcca0b4bf271cf8c2cbad985edc3d841f944d132f1e96c8fad81386d"
 ROOT = "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99934488-retained-v1"
 UNIT = "horizon-qualify-checkpoint-continuation-231-99934488-retained-v1.service"
-FIXTURE = "qa-foundation-231-99934488-retained-namespace-fixture-v1.service"
+FIXTURE = "qa-foundation-231-99934488-retained-namespace-fixture-v2.service"
 
 
 def main():
