@@ -910,7 +910,14 @@ pub(super) fn compare_hourly212_91635541_overlap(
     drain_sha: &str,
     qualify_only: bool,
 ) -> Result<Value> {
-    hourly::compare_epoch212_91635541_overlap(drain_sha, qualify_only)
+    hourly::compare_epoch212_91635541_overlap(drain_sha, qualify_only, None)
+}
+
+pub(super) fn compare_hourly212_91635541_boundary(
+    drain_sha: &str,
+    failure_sha: &str,
+) -> Result<Value> {
+    hourly::compare_epoch212_91635541_overlap(drain_sha, false, Some(failure_sha))
 }
 
 pub(super) fn monitor_hourly224_96779826(launch_sha: &str) -> Result<Value> {

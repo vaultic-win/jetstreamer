@@ -15,6 +15,9 @@ const VERIFIER_INVOCATION: &str = "503c3713045d42ceb4eb7c1964c786c6";
 const POSITIONS: u64 = 51_542;
 const BLOCKS: u64 = 44_574;
 const PRIOR_BLOCKS: u64 = 38_374;
+const STRICT_FAILURE: &str = "/var/lib/jetstreamer/horizon212-91635541-private-overlap-v1/failed-drain.json";
+const STRICT_FAILURE_SHA: &str = "bb207da2002adcac5ad9b50fd4e9125c1bc940613a7800105cb22b9116da6259";
+const STRICT_LAUNCH_SHA: &str = "a0f2ad97a7fe31bf865d82a27ac2d1d5d461328bf2ba8d56a5a20f82e3b6eabb";
 
 fn member(record: &Value, key: &str, expected: &Path) -> Result<Reference> {
     let reference: Reference = serde_json::from_value(record[key].clone())?;
@@ -144,6 +147,7 @@ fn verify_suffix(
 pub(in crate::terminal) fn compare_epoch212_91635541_overlap(
     drain_sha: &str,
     qualify_only: bool,
+    failure_sha: Option<&str>,
 ) -> Result<Value> {
     require_root()?;
     ensure!(drain_sha == DRAIN_SHA, "foreign epoch 212 verifier drain");
@@ -203,6 +207,28 @@ pub(in crate::terminal) fn compare_epoch212_91635541_overlap(
     );
     validate_poh(&new_terminal, &new, &new_poh, &completion)?;
     let seam_event = successor_seam(&new, &seam)?;
+    let boundary = if let Some(failure_sha) = failure_sha {
+        ensure!(failure_sha == STRICT_FAILURE_SHA, "foreign epoch 212 strict mismatch");
+        let reference = Reference::new(STRICT_FAILURE, failure_sha);
+        let failed = reference.read()?;
+        let history = crate::boundary::EPOCH_212;
+        ensure!(
+            failed["schema"] == "foundation-epoch212-91635541-private-overlap-failed-drain-v1"
+                && failed["strict_overlap_accepted"] == false
+                && failed["publication_authorized"] == false
+                && failed["first_mismatch_slot"] == history.slot
+                && failed["launch"]["sha256"] == STRICT_LAUNCH_SHA
+                && failed["verification_drain"] == json!(drain_ref)
+                && failed["manager"]["Result"] == "exit-code"
+                && failed["manager"]["ControlGroup"] == ""
+                && failed["manager"]["MainPID"] == "0"
+                && !string(&failed, "pid1_cursor")?.is_empty(),
+            "epoch 212 account history requires its exact drained strict mismatch"
+        );
+        Some((history, reference))
+    } else {
+        None
+    };
     if qualify_only {
         return Ok(json!({
             "schema": "foundation-epoch212-91635541-private-overlap-preflight-v1",
@@ -215,6 +241,7 @@ pub(in crate::terminal) fn compare_epoch212_91635541_overlap(
             "publication_authorized": false,
         }));
     }
+    let history = boundary.as_ref().map(|(scope, _)| *scope);
     let (left, right) = thread::scope(|scope| -> Result<_> {
         let left = scope.spawn(|| {
             capture_hourly_verified_overlap(
@@ -223,7 +250,7 @@ pub(in crate::terminal) fn compare_epoch212_91635541_overlap(
                 EPOCH212_ARCHIVE_ANCHOR,
                 old_terminal.clone(),
                 &old_poh,
-                None,
+                history,
             )
         });
         let right = capture_hourly_verified_overlap(
@@ -232,7 +259,7 @@ pub(in crate::terminal) fn compare_epoch212_91635541_overlap(
             EPOCH212_ARCHIVE_ANCHOR,
             new_terminal.clone(),
             &new_poh,
-            None,
+            history,
         );
         let left = left
             .join()
@@ -254,7 +281,26 @@ pub(in crate::terminal) fn compare_epoch212_91635541_overlap(
     );
     let digest = normalized::compare("epoch 212 retained 91628579 prefix", &left, &right)?;
     let suffix = verify_suffix(&new["private_output"]["archive"], &new_manifest, &seam)?;
-    Ok(json!({
+    let boundary_proof = if let Some((history, strict_mismatch)) = boundary {
+        let account_digest = left.boundary_account_digest()
+            .context("epoch 212 retained boundary account histories are incomplete")?;
+        let digest = sha256_hex_string(&account_digest);
+        ensure!(
+            right.boundary_account_digest() == Some(account_digest)
+                && left.versions.first_raw == history.anchor_write_version
+                && witness_result["boundary_account_histories"]["sha256"] == digest
+                && witness_result["boundary_account_histories"]["slot"] == history.slot
+                && witness_result["boundary_account_histories"]["retained_order_preserved_for_assembly"] == true,
+            "epoch 212 boundary account histories differ from the retained witness"
+        );
+        Some(json!({
+            "slot": history.slot, "sha256": digest, "strict_mismatch": strict_mismatch,
+            "retained_order_preserved_for_assembly": true,
+        }))
+    } else {
+        None
+    };
+    let mut result = json!({
         "schema": "foundation-epoch212-91635541-private-overlap-v1",
         "epoch": 212, "predecessor": old_terminal, "predecessor_verification": old_poh,
         "predecessor_order_witness": old_witness, "predecessor_archive": old["private_output"]["archive"],
@@ -263,6 +309,11 @@ pub(in crate::terminal) fn compare_epoch212_91635541_overlap(
         "first": prior.first_record, "last": prior.last, "positions": prior.last - prior.first_record + 1,
         "blocks": PRIOR_BLOCKS, "normalized_sha256": sha256_hex_string(&digest),
         "bank": seam, "successor_bank_event": seam_event, "suffix": suffix,
-        "strict_overlap_accepted": true, "publication_authorized": false,
-    }))
+        "strict_overlap_accepted": boundary_proof.is_none(), "publication_authorized": false,
+    });
+    if let Some(proof) = boundary_proof {
+        result["schema"] = json!("foundation-epoch212-91635541-private-boundary-witness-v1");
+        result["boundary_account_histories"] = proof;
+    }
+    Ok(result)
 }
