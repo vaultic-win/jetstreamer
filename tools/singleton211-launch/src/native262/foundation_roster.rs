@@ -3085,11 +3085,15 @@ fn measure(
             let holder = active_prefix_restore_296.as_ref().context("epoch 296 selector lacks a live holder")?;
             holding296_prefix_selection::active(n, holder)
         }).transpose()?;
-    let active_assembly_296 = before.contains(assembly296::UNIT)
+    let mut assembly_296_units = [assembly296::UNIT, assembly296::RETRY_UNIT]
+        .into_iter().filter(|unit| before.contains(*unit));
+    let assembly_296_unit = assembly_296_units.next().unwrap_or("");
+    ensure!(assembly_296_units.next().is_none(), "epoch 296 assemblers overlap");
+    let active_assembly_296 = (!assembly_296_unit.is_empty())
         .then(|| {
             ensure!(active_prefix_selection_296.is_none(), "epoch 296 selector and assembly overlap");
             let holder = active_prefix_restore_296.as_ref().context("epoch 296 assembly lacks a live holder")?;
-            assembly296::active(n, holder)
+            assembly296::active(n, holder, assembly_296_unit)
         }).transpose()?;
     let active_verifier_296 = before.contains(verification296::UNIT)
         .then(|| {
@@ -3114,7 +3118,7 @@ fn measure(
         (holding296_prefix_poh::UNIT, active_prefix_296.as_ref()),
         (restore_unit, active_prefix_restore_296.as_ref()),
         (holding296_prefix_selection::UNIT, active_prefix_selection_296.as_ref().map(|(owner, _)| owner)),
-        (assembly296::UNIT, active_assembly_296.as_ref().map(|assembly| &assembly.owner)),
+        (assembly_296_unit, active_assembly_296.as_ref().map(|assembly| &assembly.owner)),
         (verification296::UNIT, active_verifier_296.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),

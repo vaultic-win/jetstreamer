@@ -638,6 +638,7 @@ pub(super) fn hex(digest: &[u8]) -> String {
 mod tests {
     use super::*;
     use jetstreamer_horizon::{
+        account_updates::AccountUpdateView,
         archive::{
             ArchiveProvenanceV1, ArchiveProvenanceV2, ArchiveWriter, ArchiveWriterConfig,
             BootstrapStateKind, RuntimeAdmission, TransactionMetadataPolicy,
@@ -678,6 +679,7 @@ mod tests {
         let mut head = seed.parse().unwrap();
         let mut parent = START - 1;
         writer.preserve_initial_poh_anchor(START, head).unwrap();
+        let mut version = 0;
         for (i, slot) in (START..START + 16).enumerate() {
             if ![1, 5, 8, 12].contains(&i) {
                 writer.write_skipped_slot(slot).unwrap();
@@ -691,6 +693,22 @@ mod tests {
                 epoch.slot_count = 16;
                 epoch.first_block_slot = slot;
                 writer.write_epoch_meta(&epoch).unwrap();
+            }
+            let mut data = [1; 4096];
+            for byte in [i as u8, i as u8 + 1] {
+                data[8] = byte;
+                writer
+                    .write_orphan_update(&AccountUpdateView {
+                        pubkey: Default::default(),
+                        lamports: 10,
+                        owner: Default::default(),
+                        executable: false,
+                        rent_epoch: 0,
+                        write_version: version,
+                        data: &data,
+                    })
+                    .unwrap();
+                version += 1;
             }
             let mut block = BlockMeta::new_boxed();
             block.slot = slot;
@@ -733,18 +751,25 @@ mod tests {
         assert_eq!(selected, Sha256::digest(&physically_read).as_slice());
         assert_eq!(virtual_layout.len(), physically_read.len() as u64);
         let result = semantic_read(Cursor::new(&physically_read), end).unwrap();
-        let (_, reference) = reencode_archive_prefix(
+        let (retry_archive, reference) = reencode_archive_prefix(
             Cursor::new(&original),
             Vec::new(),
             ArchiveWriterConfig {
                 bucket_slots: 4,
-                compression: Compression::Zstd,
-                ..Default::default()
+                ..crate::assembly::retry_config(&serde_json::json!({
+                    "compression": {"algorithm": "zstd", "level": 3}
+                }))
+                .unwrap()
             },
             9,
         )
         .unwrap();
         assert_eq!(result.semantic, reference.output_semantic_sha256);
+        assert_eq!(
+            result,
+            semantic_read(Cursor::new(retry_archive), end).unwrap()
+        );
+        assert_eq!((result.first_raw, result.next_raw), (Some(0), Some(6)));
         assert_eq!(result.last_block, Some(end - 1));
         let start = virtual_layout.front.len();
         let old = virtual_layout.middle.start as usize..virtual_layout.middle.end as usize;

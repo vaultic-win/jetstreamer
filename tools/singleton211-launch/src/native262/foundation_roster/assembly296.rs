@@ -2,12 +2,14 @@
 use super::{holding296_prefix_poh as holder, *};
 
 pub(super) const UNIT: &str = "foundation-296-v4-private-assembly-v1.service";
+pub(super) const RETRY_UNIT: &str = "foundation-296-v4-private-assembly-v2.service";
 pub(super) const CPUS: &str = "18-21";
 pub(super) const EXCLUSIVE: &str = "18-21,82-85";
 const MEMORY: u64 = 16 << 30;
 const OUTPUT_CAP: u64 = 256 << 30;
 const EVIDENCE: u64 = 256 << 20;
 const STATE: &str = "/var/lib/jetstreamer/horizon296-v4-private-assembly-v1";
+const RETRY_STATE: &str = "/var/lib/jetstreamer/horizon296-v4-private-assembly-v2";
 const SELECTOR_DRAIN: &str =
     "/var/lib/jetstreamer/horizon296-retained-prefix-selection-v3/drain.json";
 
@@ -36,8 +38,63 @@ fn remaining(physical: u64) -> Result<u64> {
     capacity::add(OUTPUT_CAP - physical, EVIDENCE)
 }
 
-pub(super) fn active(n: &mut Native, holder: &AuxiliaryOwner) -> Result<Active> {
-    let state = Path::new(STATE);
+fn validate_retry(
+    booking: &Value,
+    record: &Value,
+    holder: &AuxiliaryOwner,
+    state: &Path,
+) -> Result<()> {
+    let compression = json!({"algorithm": "zstd", "level": 3});
+    let extension = binding(&booking["holder_extension"])?;
+    let holder_path = holder.launch.path.with_file_name("runtime-extension.json");
+    let previous = binding(&booking["prior_attempt"])?;
+    let prior = previous.sealed()?;
+    let launch = binding(&prior["launch"])?;
+    let original = launch.sealed()?;
+    let archive = Path::new(STATE).join("output/epoch-296.jet");
+    let (device, inode, length, uid, mode, links, mtime, mtime_ns, ctime, ctime_ns) =
+        identity(&archive)?;
+    let stamp = &prior["archive"]["identity"];
+    ensure!(
+        record["compression"] == compression
+            && booking["compression"] == compression
+            && booking["runtime_seconds"] == 21_600
+            && num(booking, "holder_seconds_remaining")? > 21_720
+            && extension.path == holder_path
+            && holder.owner["RuntimeMaxUSec"] == "16h"
+            && extension.sealed()?["holder"] == json!(holder.launch)
+            && previous.path == state.join("prior-attempt.json")
+            && prior["schema"] == "foundation-epoch296-v4-private-assembly-interrupted-drain-v1"
+            && prior["publication_authorized"] == false
+            && !text(&prior, "pid1_stop_cursor")?.is_empty()
+            && launch.path == Path::new(STATE).join("launch.json")
+            && original["schema"] == "foundation-epoch296-v4-private-assembly-launch-v1"
+            && original["owner"]["Id"] == UNIT
+            && original["owner"]["InvocationID"] == prior["invocation_id"]
+            && original["output"] == json!(archive)
+            && prior["archive"]["path"] == json!(archive)
+            && stamp["device"] == device
+            && stamp["inode"] == inode
+            && stamp["length"] == length
+            && stamp["mtime_ns"] == mtime * 1_000_000_000 + mtime_ns
+            && stamp["ctime_ns"] == ctime * 1_000_000_000 + ctime_ns
+            && uid == 0
+            && mode & 0o277 == 0
+            && links == 1
+            && length > 0
+            && length < OUTPUT_CAP
+            && !Path::new("/sys/fs/cgroup/system.slice").join(UNIT).exists(),
+        "epoch 296 retry lost its codec, holder extension or original partial custody"
+    );
+    Ok(())
+}
+
+pub(super) fn active(n: &mut Native, holder: &AuxiliaryOwner, unit: &str) -> Result<Active> {
+    let (state, version, retry) = match unit {
+        UNIT => (Path::new(STATE), 1, false),
+        RETRY_UNIT => (Path::new(RETRY_STATE), 2, true),
+        _ => bail!("foreign epoch 296 assembly unit {unit}"),
+    };
     let destination = state.join("output/epoch-296.jet");
     let launch_path = state.join("launch.json");
     trusted_parents(&launch_path)?;
@@ -54,9 +111,16 @@ pub(super) fn active(n: &mut Native, holder: &AuxiliaryOwner) -> Result<Active> 
     let image = binding(&booking["image"])?;
     image.artifact()?;
 
-    let owner = n.show_fields(UNIT, OWNER_FIELDS)?;
+    let owner = n.show_fields(unit, OWNER_FIELDS)?;
     let invocation = text(&owner, "InvocationID")?;
-    let memory = live::finite_owner(&owner, UNIT, invocation, MEMORY)?;
+    let memory = live::finite_owner(&owner, unit, invocation, MEMORY)?;
+    if retry {
+        validate_retry(&booking, &record, holder, state)?;
+        ensure!(
+            n.show_fields(unit, "RuntimeMaxUSec")?["RuntimeMaxUSec"] == "6h",
+            "epoch 296 retry runtime limit changed"
+        );
+    }
     let pid = text(&owner, "MainPID")?.parse()?;
     let ticks = process_ticks(pid)?;
     let process = PathBuf::from(format!("/proc/{pid}"));
@@ -70,7 +134,7 @@ pub(super) fn active(n: &mut Native, holder: &AuxiliaryOwner) -> Result<Active> 
     ];
     let holder_iid = text(&holder.owner, "InvocationID")?;
     ensure!(
-        record["schema"] == "foundation-epoch296-v4-private-assembly-launch-v1"
+        record["schema"] == format!("foundation-epoch296-v4-private-assembly-launch-v{version}")
             && record["process_start_ticks"] == ticks
             && record["publication_authorized"] == false
             && record["image"] == booking["image"]
@@ -88,8 +152,9 @@ pub(super) fn active(n: &mut Native, holder: &AuxiliaryOwner) -> Result<Active> 
             .into_iter()
             .all(|key| owner[key] == record["owner"][key])
             && admission.path == state.join("admission.json")
-            && booking["schema"] == "foundation-epoch296-v4-private-assembly-admission-v1"
-            && booking["unit"] == UNIT
+            && booking["schema"]
+                == format!("foundation-epoch296-v4-private-assembly-admission-v{version}")
+            && booking["unit"] == unit
             && booking["assembly_admitted"] == true
             && booking["publication_authorized"] == false
             && booking["output_bytes"] == OUTPUT_CAP
@@ -98,7 +163,7 @@ pub(super) fn active(n: &mut Native, holder: &AuxiliaryOwner) -> Result<Active> 
             && booking["cpus"] == json!([18, 19, 20, 21])
             && booking["holder"] == json!(holder.launch)
             && holder.owner["Id"] == holder::RETRY_RESTORE_UNIT
-            && preparation.path == state.join("preparation.json")
+            && preparation.path == Path::new(STATE).join("preparation.json")
             && prepared["schema"] == "foundation-epoch296-v4-assembly-preparation-v1"
             && prepared["epoch"] == 296
             && prepared["first"] == 127_872_000

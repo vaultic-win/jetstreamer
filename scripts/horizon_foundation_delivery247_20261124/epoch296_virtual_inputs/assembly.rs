@@ -400,6 +400,8 @@ pub(super) fn prepare(path: &str, sha256: &str) -> Result<()> {
 
 const ASSEMBLY_UNIT: &str = "foundation-296-v4-private-assembly-v1.service";
 const DIRECTORY: &str = "/var/lib/jetstreamer/horizon296-v4-private-assembly-v1";
+const RETRY_UNIT: &str = "foundation-296-v4-private-assembly-v2.service";
+const RETRY_DIRECTORY: &str = "/var/lib/jetstreamer/horizon296-v4-private-assembly-v2";
 const OUTPUT_BYTES: u64 = 256 << 30;
 const MEM_BYTES: u64 = 16 << 30;
 
@@ -448,8 +450,24 @@ fn available(file: &File) -> io::Result<u64> {
     Ok(info.f_bavail.saturating_mul(info.f_frsize))
 }
 
-fn validate_fit(admission: &Value) -> Result<u64> {
-    let cgroup = format!("/system.slice/{ASSEMBLY_UNIT}");
+pub(super) fn retry_config(admission: &Value) -> Result<ArchiveWriterConfig> {
+    ensure!(
+        admission["compression"] == json!({"algorithm": "zstd", "level": 3}),
+        "unexpected retry compression",
+    )?;
+    Ok(ArchiveWriterConfig {
+        zstd_level: 3,
+        ..ArchiveWriterConfig::default()
+    })
+}
+
+fn validate_fit(admission: &Value, retry: bool) -> Result<u64> {
+    let (unit, version) = if retry {
+        (RETRY_UNIT, 2)
+    } else {
+        (ASSEMBLY_UNIT, 1)
+    };
+    let cgroup = format!("/system.slice/{unit}");
     let group = Path::new("/sys/fs/cgroup").join(cgroup.trim_start_matches('/'));
     let recorded = integer(admission, "recorded_unix_seconds")?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
@@ -459,8 +477,11 @@ fn validate_fit(admission: &Value) -> Result<u64> {
     let disk_live = integer(budget, "required_disk_bytes")?;
     let minimum_free = integer(admission, "minimum_free_bytes")?;
     ensure(
-        admission["schema"] == "foundation-epoch296-v4-private-assembly-admission-v1"
-            && admission["unit"] == ASSEMBLY_UNIT
+        admission["schema"]
+            == format!("foundation-epoch296-v4-private-assembly-admission-v{version}")
+            && admission["unit"] == unit
+            && (!retry
+                || std::fs::read_to_string(group.join("cpuset.cpus.effective"))?.trim() == "18-21")
             && admission["output_bytes"] == OUTPUT_BYTES
             && admission["memory_bytes"] == MEM_BYTES
             && admission["publication_authorized"] == false
@@ -488,14 +509,25 @@ fn validate_fit(admission: &Value) -> Result<u64> {
 }
 
 pub(super) fn assemble(path: &str, sha256: &str) -> Result<()> {
-    let directory = Path::new(DIRECTORY);
+    let retry_dir = Path::new(RETRY_DIRECTORY);
+    let retry = Path::new(path) == retry_dir.join("admission.json");
+    let directory = if retry {
+        retry_dir
+    } else {
+        Path::new(DIRECTORY)
+    };
     ensure(
         Path::new(path) == directory.join("admission.json"),
         "foreign assembly admission",
     )?;
     let admission_ref = json!({"path":path, "sha256":sha256});
     let admission = bound(&admission_ref)?;
-    let floor = validate_fit(&admission)?;
+    let floor = validate_fit(&admission, retry)?;
+    let config = if retry {
+        retry_config(&admission)?
+    } else {
+        ArchiveWriterConfig::default()
+    };
     let preparation = bound(&admission["preparation"])?;
     let expected = &preparation["selector_drain"];
     let prepared = prepare_plan(field(expected, "path")?, field(expected, "sha256")?)?;
@@ -602,12 +634,8 @@ pub(super) fn assemble(path: &str, sha256: &str) -> Result<()> {
         sha256: Sha256::new(),
         last_report: Instant::now(),
     };
-    let (sink, stats) = merge_checkpoint_restart_segments(
-        inputs,
-        sink,
-        ArchiveWriterConfig::default(),
-        &prepared.provenance,
-    )?;
+    let (sink, stats) =
+        merge_checkpoint_restart_segments(inputs, sink, config, &prepared.provenance)?;
     ensure(
         stats.slots_merged == LAST - FIRST + 1
             && stats.source_archives == 21
@@ -631,10 +659,9 @@ pub(super) fn assemble(path: &str, sha256: &str) -> Result<()> {
     }
     sink.file.sync_all()?;
     File::open(parent)?.sync_all()?;
-    println!(
-        "{}",
-        json!({
-            "schema":"foundation-epoch296-v4-private-assembly-completion-v1","epoch":296,
+    let version = if retry { 2 } else { 1 };
+    let mut completion = json!({
+            "schema":format!("foundation-epoch296-v4-private-assembly-completion-v{version}"),"epoch":296,
             "invocation_id":std::env::var("INVOCATION_ID")?,"admission":admission_ref,
             "preparation":admission["preparation"],"start":FIRST,"end":LAST,"slots":stats.slots_merged,
             "archive":{"path":output,"bytes":sink.written,"identity":stamp(&sink.file.metadata()?),
@@ -642,7 +669,11 @@ pub(super) fn assemble(path: &str, sha256: &str) -> Result<()> {
             "source_archives":stats.source_archives,"account_updates_rebased":stats.account_updates_rebased,
             "provenance_sha256":prepared.plan["provenance_sha256"],
             "current_reader_verification_pending":true,"publication_authorized":false
-        })
-    );
+    });
+    if retry {
+        completion["compression"] = admission["compression"].clone();
+        completion["prior_attempt"] = admission["prior_attempt"].clone();
+    }
+    println!("{completion}");
     Ok(())
 }
