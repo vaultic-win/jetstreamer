@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile missed epoch 231 receipts and temporary fit constraints
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=45s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

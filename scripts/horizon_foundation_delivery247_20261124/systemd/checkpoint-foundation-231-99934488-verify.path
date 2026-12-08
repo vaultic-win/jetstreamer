@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch for the epoch 231 terminal and its private verification receipts
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/terminal.json
+PathChanged=/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/verification-run-v1/completion.json
+PathChanged=/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/strict-overlap-run-v1/completion.json
+
+[Install]
+WantedBy=multi-user.target

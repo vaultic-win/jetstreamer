@@ -1,0 +1,14 @@
+[Unit]
+Description=Advance the guarded epoch 231 checkpoint through PoH and overlap
+ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/terminal.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/strict-overlap-run-v1/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/verification-halted.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-verification-tools-v1/epoch231_99934488_verify.py reconcile
+TimeoutStartSec=180
+UMask=0077
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=64
