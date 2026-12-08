@@ -7194,6 +7194,7 @@ impl Focused {
         let bootstrap_verification =
             binding(&layout["small_inputs"]["bootstrap_verification"])?.sealed()?;
         let seam = binding(&prospect["seam_terminal"])?.sealed()?;
+        let seam_exit = binding(&source["predecessor_producer_exit"])?.sealed()?;
         let overlap = binding(&prospect["overlap"]["verified_drain"])?.sealed()?;
         let verification = binding(&overlap["completion"])?.sealed()?;
         let snapshot_stamp = &layout["snapshot"]["identity"];
@@ -7278,7 +7279,15 @@ impl Focused {
                 && source["predecessor_verified_drain"] == prospect["overlap"]["verified_drain"]
                 && source["checkpoint"] == seam["private_output"]["terminal_checkpoint"]
                 && source["checkpoint"]["slot"] == 99_926_737_u64
-                && seam["producer_drained"] == true
+                && seam_exit["schema"] == "foundation-epoch231-hourly-pid1-exit-v1"
+                && seam_exit["launch"] == seam["launch"]
+                && seam_exit["producer_invocation"] == seam["invocation_id"]
+                && seam_exit["properties"] == seam["producer"]
+                && seam["producer"]["ActiveState"] == "inactive"
+                && seam["producer"]["MainPID"] == "0"
+                && seam["producer"]["ControlGroup"] == ""
+                && seam["producer"]["Result"] == "success"
+                && seam["producer"]["ExecMainStatus"] == "0"
                 && seam["guard_drained"] == true
                 && seam["failure"].is_null()
                 && verification["terminal"] == prospect["seam_terminal"]
