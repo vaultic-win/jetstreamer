@@ -42,7 +42,7 @@ CPU_MASK, DISPATCH_CPU = "32-35", "14"
 DISPATCH_RAM, EVIDENCE = 1 << 30, 64 << 20
 ROUTES = {
     "poh": ("foundation-266-through-115114663-full-poh-v1.service", 8 << 30, 900),
-    "overlap": ("qa-foundation-266-115114663-private-overlap-v1.service", 16 << 30, 1050),
+    "overlap": ("qa-foundation-266-115114663-private-overlap-v1.service", 24 << 30, 3600),
 }
 
 
@@ -229,13 +229,26 @@ def folder(phase):
     return STATE if phase == "poh" else STATE / "overlap"
 
 
+OVERLAP_ROSTER_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/overlap266_115114663.rs"
+
+
+def admit_window(helper, phase, remaining, minimum):
+    if phase == "poh" and remaining <= ROUTES[phase][2] + minimum:
+        raise helper["RetryFit"]("bounded PoH needs a full window before the next standing sample")
+
+
 def take_census(helper, phase):
     manager = helper["props"](helper["CADENCE"], helper["CADENCE_FIELDS"])
     if (manager["ActiveState"], manager["Job"], manager["Result"]) != ("inactive", "", "success"):
         raise helper["RetryFit"]("standing cadence is still closing")
-    if helper["time_to_cadence"]() <= ROUTES[phase][2] + 90:
-        raise helper["RetryFit"]("bounded stage needs a full window before the next standing sample")
+    admit_window(helper, phase, helper["time_to_cadence"](), 90)
     install, release_ref, release = helper["live_release"](manager)
+    if phase == "overlap":
+        bound = helper["bound"]
+        build = bound(bound(release["build_drain"])["build"])
+        assert build["artifacts"]["horizon-native262-foundation-roster"] == release["roster"]
+        if OVERLAP_ROSTER_SOURCE not in build["compiled_sources"]:
+            raise helper["RetryFit"]("standing roster has not enrolled the epoch 266 overlap")
     output = BASE / f"horizon262-foundation-roster-266-115114663-{phase}-{time.time_ns()}"
     proc = subprocess.run([release["roster"]["path"], str(output), "--active-census"], capture_output=True, text=True, timeout=75)
     if proc.returncode and any(reason in proc.stderr for reason in ("Foundation cadence lock is busy", "stale/future evidence")):
@@ -250,8 +263,9 @@ def decide_fit(helper, phase, closed, dispatch, snapshot):
     props, ref = (helper[k] for k in ("props", "reference"))
     unit, ram, timeout = ROUTES[phase]
     manager, install, release, census = snapshot
-    if props(helper["CADENCE"], helper["CADENCE_FIELDS"]) != manager or helper["time_to_cadence"]() <= timeout + 40:
+    if props(helper["CADENCE"], helper["CADENCE_FIELDS"]) != manager:
         raise helper["RetryFit"]("standing custody changed after the native census")
+    admit_window(helper, phase, helper["time_to_cadence"](), 40)
     assert ref(install["path"]) == install and ref(release["path"]) == release
     native = helper["bound"](census)
     shared = helper["support_tools"]()
@@ -396,7 +410,9 @@ def verify(helper, inputs, phase, digest):
             argv = [plan["argv"][0], f"/proc/self/fd/{stream.fileno()}", *plan["argv"][2:]]
         else:
             argv = [image["path"], "compare-266-115114663-retained-overlap", closed["terminal"]["sha256"], booking["prior_poh"]["proof"]["sha256"]]
-        launch_ref = publish(directory / "launch.json", dict(admission=admission, owner=owner, argv=argv, publication_authorized=False))
+        fields = Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()
+        launch_ref = publish(directory / "launch.json", dict(admission=admission, owner=owner, argv=argv,
+                             process_start_ticks=int(fields[19]), publication_authorized=False))
         if phase == "poh":
             assert hashlib.file_digest(stream, "sha256").hexdigest() == closed["archive"]["sha256"]
         with stdout.open("xb") as out, stderr.open("xb") as err:
