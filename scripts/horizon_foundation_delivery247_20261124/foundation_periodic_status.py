@@ -216,6 +216,11 @@ def replay_task(claim, observer, sample, now):
     profile = bound(launch["profile"])
     first = profile.get("first_slot", profile.get("first_replay_slot"))
     through = profile.get("last_slot", profile.get("terminal_slot"))
+    if profile.get("schema") == "foundation-epoch229-hourly-demotion-profile-v1":
+        first, through = profile["range"]
+        assert epoch == profile["epoch"] == 229 and profile["unit"] == owner["Id"]
+        assert (first, through) == (launch["first_replay_slot"], launch["terminal_slot"])
+    assert type(first) is int and type(through) is int, "unbound replay slot range"
     work, delta = sample_work(claim, observer, sample)
     root = (epoch + 1) * 432_000 - 1
     assert 0 <= first <= through <= root and epoch * 432_000 <= through
