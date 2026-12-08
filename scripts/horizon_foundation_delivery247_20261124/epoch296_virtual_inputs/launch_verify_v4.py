@@ -19,7 +19,7 @@ from verify_v4 import (
     ASSEMBLY_RETRY, EVIDENCE_BYTES as EVIDENCE, MEMORY_BYTES as RAM, READER, STATE, UNIT, archive_bytes, prepare_plan,
 )
 
-RUNTIME = 10_800
+RUNTIME = 28_800
 DISPATCH_UNIT = "qa-foundation-296-v4-verification-dispatch-v1.service"
 DISPATCH_MEMORY = 1 << 30
 DISPATCH_EVIDENCE = 64 << 20

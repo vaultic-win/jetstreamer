@@ -24,6 +24,7 @@ SLOTS = LAST - FIRST + 1
 STACK_BYTES = 64 << 20
 MEMORY_BYTES = 32 << 30
 EVIDENCE_BYTES = 256 << 20
+THREADS = 4
 
 
 def identity(metadata):
@@ -104,11 +105,12 @@ def prepare_plan():
         assert reference(binding["path"]) == binding
     assert readers["revision"] and len(readers["compiled_sources"]) == 77
 
-    full_argv = [artifacts["verify_archive"]["path"], str(archive), "--full", "--anchor",
-                 str(anchor["slot"]), anchor["blockhash"], "--expected-terminal", str(terminal["slot"]),
-                 terminal["blockhash"], "--expected-provenance-sha256", provenance, "--threads", "4"]
+    full_argv = [artifacts["verify_archive"]["path"], str(archive), "--full", "--threads", str(THREADS),
+                 "--anchor", str(anchor["slot"]), anchor["blockhash"], "--expected-terminal",
+                 str(terminal["slot"]), terminal["blockhash"], "--expected-provenance-sha256", provenance]
     plugin_argv = [artifacts["horizon_pipeline"]["path"], str(EPOCH), str(archive.parent),
-                   "--verify-only", "--threads", "1", "--verification-report", str(STATE / "plugin-report.json")]
+                   "--verify-only", "--threads", str(THREADS), "--verification-report",
+                   str(STATE / "plugin-report.json")]
     return {"schema": "foundation-epoch296-v4-private-verification-plan-v1", "epoch": EPOCH,
             "assembly": drain_ref, "boundary": boundary_ref, "reader": reader_ref,
             "archive": result["archive"], "artifacts": artifacts, "blocks": blocks,
@@ -131,7 +133,7 @@ def verify_plugin_report(report, argv, blocks):
     assert (report["expected_first_slot"], report["expected_last_slot"]) == (FIRST, LAST)
     row = report["report"]
     assert (row["epoch"], row["worker_count"], row["slots"], row["first_slot"], row["last_slot"]) == (
-        EPOCH, 1, SLOTS, FIRST, LAST,
+        EPOCH, THREADS, SLOTS, FIRST, LAST,
     )
     assert (row["blocks"], row["skipped"]) == (blocks, SLOTS - blocks)
     digest = row["stream_digest"]

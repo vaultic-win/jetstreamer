@@ -24,6 +24,7 @@ mod operator_equivalence205;
 pub mod recovery205;
 #[path = "current_reader/staged172.rs"]
 mod staged172;
+mod foundation296;
 #[path = "current_reader/staged258.rs"]
 mod staged258;
 mod staged263;
@@ -833,6 +834,7 @@ impl Gate {
         length: u64,
         digest: &str,
         retained: Option<staged247::Retained>,
+        foundation_296_verification: Option<String>,
     ) -> Result<Self> {
         ensure!(
             unsafe { libc::geteuid() } == 0,
@@ -895,20 +897,37 @@ impl Gate {
             archive.file_name().and_then(|n| n.to_str()) == Some(&format!("epoch-{epoch}.jet")),
             "noncanonical local archive name"
         );
-        let args = full_args;
-        gate.command(&gate.plan.full_verifier, &args)?;
-        gate.local_playback = gate.playback(
-            archive
-                .parent()
-                .and_then(Path::to_str)
-                .context("archive parent")?,
-            "local",
-            None,
-        )?;
-        write_json(
-            &gate.directory.join("local-acceptance.json"),
-            &json!({"schema":"horizon-current-reader-local-acceptance-v1","fetched_branch_commit":current,"source_equivalence":source_equivalence,"reader_plan":gate.plan_binding,"local_playback":gate.local_playback,"full_verifier":gate.plan.full_verifier,"full_invocation":args,"full_exit_code":0,"minimum_thread_stack_bytes":gate.minimum_thread_stack_bytes}),
-        )?;
+        let mut acceptance = json!({
+            "schema": "horizon-current-reader-local-acceptance-v1",
+            "fetched_branch_commit": current,
+            "source_equivalence": source_equivalence,
+            "reader_plan": gate.plan_binding,
+            "full_verifier": gate.plan.full_verifier,
+            "full_exit_code": 0,
+            "minimum_thread_stack_bytes": gate.minimum_thread_stack_bytes
+        });
+        if let Some(sha256) = foundation_296_verification {
+            let drain = Bound {
+                path: PathBuf::from(foundation296::DRAIN),
+                sha256,
+            };
+            gate.local_playback = foundation296::reuse(&gate, archive, &expectation, &drain)?;
+            acceptance["full_invocation"] = gate.local_playback["verified_full_invocation"].clone();
+            acceptance["verification_drain"] = json!(drain);
+        } else {
+            gate.command(&gate.plan.full_verifier, &full_args)?;
+            gate.local_playback = gate.playback(
+                archive
+                    .parent()
+                    .and_then(Path::to_str)
+                    .context("archive parent")?,
+                "local",
+                None,
+            )?;
+            acceptance["full_invocation"] = json!(full_args);
+        }
+        acceptance["local_playback"] = gate.local_playback.clone();
+        write_json(&gate.directory.join("local-acceptance.json"), &acceptance)?;
         Ok(gate)
     }
 

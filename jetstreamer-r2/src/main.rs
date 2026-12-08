@@ -129,6 +129,7 @@ struct Config {
     latest_status_publication_receipt: bool,
     current_reader_plan: Option<PathBuf>,
     current_reader_plan_sha256: Option<String>,
+    foundation_296_verification_sha256: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -278,6 +279,7 @@ fn usage() -> ! {
         "[--repair-orphaned-archive] [--recover-staged-247] ",
         "[--staged-archive-etag ETAG --staged-archive-bytes N [--recover-staged-172 | --recover-staged-258 | --recover-staged-263 | --recover-staged-271]] ",
         "[--current-reader-plan FILE --current-reader-plan-sha256 HEX] ",
+        "[--foundation-296-verification-sha256 HEX] ",
         "[--concurrency N] [--observer-receipt FILE] [--observer-sha256 HEX] ",
         "[--expected-controller-invocation-id ID] [--expected-producer-invocation-id ID] ",
         "[--elapsed-execution-millis N] [--estimated-remaining-millis N] [--phase PHASE] ",
@@ -335,6 +337,7 @@ fn parse_args() -> Result<Config> {
     let mut latest_status_publication_receipt = false;
     let mut current_reader_plan = None;
     let mut current_reader_plan_sha256 = None;
+    let mut foundation_296_verification_sha256 = None;
     while let Some(argument) = args.next() {
         let argument = argument
             .into_string()
@@ -357,6 +360,9 @@ fn parse_args() -> Result<Config> {
             "--legacy-etag-only" => legacy_etag_only = true,
             "--current-reader-plan" => current_reader_plan = Some(PathBuf::from(value()?)),
             "--current-reader-plan-sha256" => current_reader_plan_sha256 = Some(value()?),
+            "--foundation-296-verification-sha256" => {
+                foundation_296_verification_sha256 = Some(value()?);
+            }
             "--recover-staged-247" => recover_staged247 = true,
             "--recover-staged-172" => recover_staged172 = true,
             "--recover-staged-258" => recover_staged258 = true,
@@ -617,6 +623,24 @@ fn parse_args() -> Result<Config> {
         (None, None) => None,
         _ => bail!("--staged-archive-etag and --staged-archive-bytes must be supplied together"),
     };
+    if let Some(digest) = &foundation_296_verification_sha256 {
+        ensure!(
+            is_lower_hex(digest, 64)
+                && command == Command::Sync
+                && epochs.as_ref() == Some(&BTreeSet::from([296]))
+                && !overwrite_existing
+                && !repair_orphaned_archive
+                && !recover_staged247
+                && !recover_staged172
+                && !recover_staged258
+                && !recover_staged263
+                && !recover_staged271
+                && staged_archive.is_none()
+                && !delete_local
+                && !legacy_etag_only,
+            "retained Foundation 296 verification requires ordinary sync of explicit epoch 296 and a SHA-256 digest"
+        );
+    }
     let epochs = match (command, epochs) {
         (Command::Inventory, None) => bail!("inventory requires --epochs START-END"),
         (Command::PublicVerify, None) => bail!("public-verify requires --epochs START-END"),
@@ -679,6 +703,7 @@ fn parse_args() -> Result<Config> {
         latest_status_publication_receipt,
         current_reader_plan,
         current_reader_plan_sha256,
+        foundation_296_verification_sha256,
     };
     if config.recover_staged247 {
         ensure!(
@@ -3518,6 +3543,7 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     let reader_digest = local.sha256_hex.clone();
     let reader_length = local.length;
     let reader_retained = retained.clone();
+    let foundation_296_verification = config.foundation_296_verification_sha256.clone();
     let resume = if reuse_playback {
         let observed = existing
             .as_ref()
@@ -3551,6 +3577,7 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
                 reader_length,
                 &reader_digest,
                 reader_retained,
+                foundation_296_verification,
             )
         }
     })
