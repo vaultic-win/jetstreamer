@@ -1,0 +1,116 @@
+--- a/gent_dashboard_live_delivery_retained_227.py
++++ b/gent_dashboard_live_delivery_retained_227.py
+@@ -3723,6 +3723,98 @@
+     return row
+ 
+ 
++def retained_296_selector_lane(eta):
++    state = PUBLISHER_STATE.parent / "horizon296-retained-prefix-selection-v3"
++    launch_path = state / "launch.json"
++    open_path = state / "opened.json"
++    if not launch_path.is_file() or not open_path.is_file():
++        return None
++    launch_ref, opened_ref = map(receipt_ref, (launch_path, open_path))
++    launch, opened = map(bound, (launch_ref, opened_ref))
++    admission = bound(launch["admission"])
++    owner = launch["owner"]
++    iid = owner["InvocationID"]
++    if (owner["Id"] != admission["unit"] or owner["Id"] != "foundation-296-retained-prefix-selection-v3.service"
++            or admission["schema"] != "foundation-epoch296-long-prefix-selection-admission-v1"
++            or opened["schema"] != "foundation-epoch296-long-prefix-selection-open-v1"
++            or opened["launch"] != launch_ref or opened["restored"] != admission["restored"]
++            or opened["verification_invocation"] != iid or opened["holder_invocation"] != admission["holder_invocation"]
++            or any(row["publication_authorized"] for row in (launch, opened, admission))):
++        return None
++    first, last = 127_872_000, 128_102_033
++    total = last - first + 1
++    row = {"epoch": 296, "state": "Stalled", "work": "Retained prefix verification",
++           "executing_replay": False, "slot": None, "through": last, "eta": eta}
++    if (state / "drain.json").is_file():
++        drain = bound(receipt_ref(state / "drain.json"))
++        result = bound(drain["completion"])
++        selected = result["virtual_prefix"]
++        if (drain["launch"] == launch_ref and drain["opened"] == opened_ref
++                and drain["verification_invocation"] == iid and drain["pid1_success_cursor"]
++                and not drain["assembly_admitted"] and not drain["publication_authorized"]
++                and (selected["first"], selected["last"]) == (first, last)):
++            return row | {"work": "Private assembly preparation", "slot": last,
++                          "attention": f"Selected prefix passed all {total:,} positions. Private assembly admission is next."}
++        return None
++    process = live_owner(launch)
++    if process is None:
++        return row | {"attention": "The selector exited. Its verification result and PID 1 closeout are pending."}
++    path = Path(admission["image"]["path"])
++    archive = Path(bound(admission["restored"])["archive"]["host_view"])
++    descriptor = process / "fd" / str(opened["source_fd"])
++    if not (process / "exe").samefile(path) or not descriptor.samefile(archive):
++        return None
++    flags = next(line.split()[1] for line in (process / "fdinfo" / descriptor.name).read_text().splitlines()
++                 if line.startswith("flags:"))
++    if int(flags, 8) & os.O_ACCMODE != os.O_RDONLY:
++        return None
++    events = subprocess.check_output(["/usr/bin/journalctl", "-b", "--no-pager", "-o", "json", "-n", "80",
++        "_SYSTEMD_INVOCATION_ID=" + iid, "_PID=" + owner["MainPID"]], text=True, timeout=10)
++    now = datetime.now(UTC)
++    counters = []
++    for line in events.splitlines():
++        event = json.loads(line)
++        match = re.fullmatch(r"selected verification slots=(\d+) last_slot=(\d+)", event.get("MESSAGE", ""))
++        if match:
++            done, slot = map(int, match.groups())
++            when = datetime.fromtimestamp(int(event["__REALTIME_TIMESTAMP"]) / 1e6, UTC)
++            if 0 < done <= total and slot == first + done - 1 and when <= now:
++                counters.append((done, when))
++    read_counter = lambda: int(next(line.split()[1] for line in (process / "io").read_text().splitlines()
++                                    if line.startswith("rchar:")))
++    before = read_counter()
++    time.sleep(0.35)
++    read_delta = read_counter() - before
++    if live_owner(launch) != process or not descriptor.samefile(archive):
++        return None
++    delta = 0
++    done, slot = None, None
++    if counters:
++        done, when = counters[-1]
++        slot = first + done - 1
++        if len(counters) > 1:
++            prior, earlier = counters[-2]
++            seconds = (when - earlier).total_seconds()
++            age = (now - when).total_seconds()
++            if done > prior and seconds > 0 and age <= max(300, 2 * seconds):
++                delta = done - prior
++                eta = (when + timedelta(seconds=(total - done) * seconds / delta)).isoformat()
++        if not eta and done < total:
++            elapsed = (when - datetime.fromtimestamp(opened["opened_unix_seconds"], UTC)).total_seconds()
++            if elapsed > 0:
++                eta = (when + timedelta(seconds=(total - done) * elapsed / done)).isoformat()
++    if eta and datetime.fromisoformat(eta) <= now:
++        eta = None
++    lane = verification_lane(296, row["work"], slot, None, None, delta or max(0, read_delta), launch, now, eta)
++    lane.update(through=last, completed_slots=done, total_slots=total,
++                verification_delta_unit="slots" if delta else "read_bytes")
++    if done is not None:
++        lane["attention"] = f"Independently verified {done:,} of {total:,} selected positions."
++    elif read_delta > 0:
++        lane["attention"] = "The selector is reading and hashing the pinned prefix."
++    return lane
++
++
+ def lane_rows(fleet, observer, sample, forecasts):
+     rows = []
+     etas = {row["epoch"]: row["eta"] for row in forecasts
+@@ -3755,7 +3847,13 @@
+     if overlap_231 is not None:
+         rows.append(overlap_231)
+     if not any(row["epoch"] == 296 for row in active_rows):
+-        if handoff := checkpoint_296_handoff(sample, etas.get(296)):
++        try:
++            selected = retained_296_selector_lane(etas.get(296))
++        except (OSError, subprocess.SubprocessError, ValueError, KeyError):
++            selected = None
++        if selected is not None:
++            rows.append(selected)
++        elif handoff := checkpoint_296_handoff(sample, etas.get(296)):
+             rows.append(handoff)
+         else:
+             codec_state = Path("/var/lib/jetstreamer/horizon296-codec-window-128109410-v1")
