@@ -13,11 +13,38 @@ KIT = BASE / "horizon227-98233224-retained-poh-prep-v1"
 STATE = BASE / "horizon227-checkpoint-98233224-retained-production-v1"
 RUN = STATE / "strict-overlap-run-v1"
 COLLECTOR_BUILD = BASE / "horizon266-115114663-linked-controls-v2"
-DISPATCH = "checkpoint-foundation-227-98233224-strict-overlap-v1.service"
+RECOVERY_RELEASE = BASE / "horizon-foundation-v858-native-recovery-v1/acceptance.json"
+PREVIOUS_RELEASE = BASE / "horizon229-98977566-trace-fleet-v1/acceptance.json"
+DISPATCH = "checkpoint-foundation-227-98233224-strict-overlap-v2.service"
 UNIT = "qa-foundation-227-98233224-strict-overlap-v1.service"
 RAM = 16 << 30
 HOME = 128 << 20
 FIELDS = "Id,ActiveState,InvocationID,MainPID,ControlGroup,AllowedCPUs,MemoryMax,MemorySwapMax"
+
+
+def release_for(command, predecessor, ref, bound):
+    recovery_entry = BASE / "horizon-seven-publication-controller-v222/foundation_v858_native_recovery.py"
+    if str(recovery_entry) + " run ;" not in command:
+        return predecessor["release_for"](command, ref, bound)
+    reference = ref(RECOVERY_RELEASE)
+    release = bound(reference)
+    assert release["schema"] == "foundation-v858-native-recovery-release-v1"
+    assert release["admission_authorized"] is release["publication_authorized"] is False
+    assert release["binding"] == release["cadence_entry"] == ref(recovery_entry)
+    assert release["previous_release"] == ref(PREVIOUS_RELEASE)
+    previous = bound(release["previous_release"])
+    assert release["previous_binding"] == previous["binding"] and release["previous_fleet"] == previous["fleet"]
+    assert release["file_cache"] == previous["file_cache"] == ref(release["file_cache"]["path"])
+    evidence = bound(release["qualification"])
+    assert evidence["schema"] == "foundation-v858-native-recovery-qualification-v1"
+    assert evidence["same_cutoff_recovered"] is True
+    assert evidence["admission_issued"] is evidence["publication_authorized"] is False
+    for key in ("roster", "fleet", "build_drain"):
+        assert evidence[key] == release[key] == ref(release[key]["path"])
+    fleet = bound(evidence["accepted_fleet"], sealed=False)
+    assert (fleet["first_epoch"], fleet["last_epoch"]) == (201, 300)
+    assert fleet["observer_sha256"] == evidence["observer"]["sha256"]
+    return reference, release
 
 
 def launch(ops, predecessor, inputs):
@@ -25,7 +52,7 @@ def launch(ops, predecessor, inputs):
     window = predecessor["current_window"](ops, 145)
     if window is None:
         return None
-    binding, release = predecessor["release_for"](window[0]["ExecStart"], ref, bound)
+    binding, release = release_for(window[0]["ExecStart"], predecessor, ref, bound)
     request = BASE / f"horizon262-foundation-roster-227-98233224-strict-{time.time_ns()}"
     query = subprocess.run([release["roster"]["path"],str(request),"--active-census"],text=True,capture_output=True,timeout=75)
     if query.returncode:
@@ -66,6 +93,7 @@ def launch(ops, predecessor, inputs):
         }
         for unit in live - owners.keys() - guards.keys() - {DISPATCH}:
             if unit not in known:
+                print(f"waiting for strict overlap roster ownership of {unit}", flush=True)
                 return None
             receipt, memory, disk = known[unit]
             recorded = ref(receipt)
