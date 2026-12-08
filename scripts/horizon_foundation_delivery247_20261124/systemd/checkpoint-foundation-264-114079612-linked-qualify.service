@@ -1,0 +1,17 @@
+[Unit]
+Description=Qualify retained epoch 264 controls after verified compilation
+After=checkpoint-foundation-264-114079612-linked-build-v2.service foundation-publication-cadence-v222.service gent-foundation-dashboard.service
+ConditionPathExists=/var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/build-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/qualified-controls.json
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh -ec 'echo "85482b4bea4a51ef65cd68e52719aff3d1c894950fa0ed8fb8e3b6a47d12594b  /var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/qualify.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/qualify.py
+AllowedCPUs=46-47
+CPUAffinity=46-47
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=128
+TimeoutStartSec=320
+UMask=0077

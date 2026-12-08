@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for verified compiler drain for epoch 264
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/build-drain.json
+
+[Install]
+WantedBy=multi-user.target
