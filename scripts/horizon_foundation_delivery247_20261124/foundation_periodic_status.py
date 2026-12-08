@@ -628,6 +628,73 @@ def verification_task(now):
                 lambda: live_owner(owner))
 
 
+def publication_296_task(claim, sample):
+    state = BASE / "horizon296-v4-publication-v1"
+    unit = "horizon-upload-296-current-reader-v1.service"
+    if claim["phase"] != "upload-readback" or claim.get("unit", {}).get("Id") != unit:
+        return None
+    launch_ref, launch = provenance(state / "launch.json")
+    assert launch["schema"] == "foundation-epoch296-publication-launch-v1"
+    assert launch["admission"]["path"] == str(state / "admission.json")
+    admission = bound(launch["admission"])
+    assert admission["epoch"] == 296 and admission["ordinary_sync_admitted"] is True and admission["unit"] == unit
+    owner = live_owner(launch["owner"])
+    assert owner["InvocationID"] == claim["unit"]["InvocationID"] and owner["MainPID"] == claim["unit"]["MainPID"]
+    proc = Path("/proc") / owner["MainPID"]
+    assert proc_ticks(proc)[0] == launch["process_start_ticks"]
+    assert (proc / "exe").samefile(admission["artifact"]["path"])
+    archive = admission["archive"]
+    size = archive["bytes"]
+    assert size == Path(archive["path"]).stat().st_size and SHA.fullmatch(archive["sha256"])
+    journal = subprocess.check_output([
+        "/usr/bin/journalctl", "-b", "-n", "48", "--no-pager", "-o", "json",
+        r"--grep=^\{.*r2-(upload-progress|readback-start|readback-progress|readback-verified)",
+        f"_SYSTEMD_INVOCATION_ID={owner['InvocationID']}", f"_PID={owner['MainPID']}",
+    ], timeout=10, text=True)
+    stages = {key: STAGES[key] for key in ("upload", "authenticated_readback", "public_playback", "sidecar_commit")}
+    phase, points, playback = "upload", [], None
+    for line in journal.splitlines():
+        row = json.loads(line)
+        pulse = json.loads(row["MESSAGE"])
+        if pulse.get("key") != "epoch-296.jet" or pulse.get("total_bytes") != size:
+            continue
+        event = pulse["event"]
+        at = datetime.fromtimestamp(int(row["__REALTIME_TIMESTAMP"]) / 1_000_000, UTC)
+        if event.startswith("r2-readback-") and phase == "upload":
+            phase, points = "readback", []
+        if event == "r2-readback-verified" and pulse["whole_file_sha256_verified"] is True:
+            assert pulse["hashed_bytes"] == size
+            phase, playback = "verification", at
+            continue
+        if event in ("r2-upload-progress", "r2-readback-progress"):
+            field = "acknowledged_bytes" if phase == "upload" else "hashed_bytes"
+            done = pulse[field]
+            assert type(done) is int and 0 <= done <= size
+            points.append((at, pulse["elapsed_millis"], done))
+    now = datetime.now(UTC)
+    facts = {"phase": "public playback" if phase == "verification" else f"R2 {phase}",
+             "owner": progress_at(owner, now), "launch": launch_ref, "admission": launch["admission"],
+             "archive_bytes": size}
+    if phase != "upload":
+        stages.pop("upload")
+    if phase == "verification":
+        stages.pop("authenticated_readback")
+        stages["public_playback"] = max(120, stages["public_playback"] - (now - playback).total_seconds())
+        facts["readback_verified_at_utc"] = playback.isoformat()
+    elif len(points) >= 2:
+        recent = [point for point in points if sample - timedelta(minutes=5) <= point[0] <= now]
+        if len(recent) >= 2:
+            first, last = recent[0], recent[-1]
+            if last[1] > first[1] and last[2] > first[2]:
+                rate = (last[2] - first[2]) * 1000 / (last[1] - first[1])
+                stages["upload" if phase == "upload" else "authenticated_readback"] = max(30, (size-last[2])/rate)
+                facts.update(completed_bytes=last[2], byte_delta=last[2]-first[2],
+                             first_counter_sampled_at_utc=first[0].isoformat(),
+                             last_counter_sampled_at_utc=last[0].isoformat(), bytes_per_second=rate)
+    return task(296, phase, size, owner_start(owner, now), now, now, stages, facts,
+                lambda: live_owner(owner))
+
+
 def native_task_epochs(fleet):
     # The ordinary/native writer already owns these exact claimed task classes.
     phases = {"replay", "upload-readback", "publication", "verification"}
@@ -686,6 +753,14 @@ def plan_tasks(fleet, observer, inventory, statuses, sample, now):
                 tasks[266] = checkpoint
         except (AssertionError, KeyError, OSError, subprocess.SubprocessError) as error:
             notes[266] = f"private checkpoint verification evidence gate: {error}"
+    if 296 in native and 296 not in sidecars:
+        try:
+            owner = next((claim for claim in fleet["active"] if claim["epoch"] == 296), None)
+            if owner and (publication := publication_296_task(owner, sample)):
+                tasks[296] = publication
+                native.remove(296)
+        except (AssertionError, KeyError, OwnerChanged, OSError, subprocess.SubprocessError) as error:
+            notes[296] = f"uploader progress evidence gate: {error}"
     if 296 not in excluded and 296 not in tasks:
         for projector in (lambda: verification_task(now), lambda: assembly_task(sample, now)):
             try:
