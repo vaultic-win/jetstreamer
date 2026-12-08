@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for the epoch 231 private network retry readmission scope
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/network-readmission.json
+
+[Install]
+WantedBy=multi-user.target

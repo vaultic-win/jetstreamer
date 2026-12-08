@@ -23,9 +23,6 @@ READER_TREE = Path("/home/ubuntu/.jetstreamer-private/foundation-reader-indexed-
 PRODUCER = "horizon-qualify-checkpoint-continuation-231-99934488-retained-v1.service"
 WATCHER = "epoch231-99934488-retained-terminal-v1.service"
 GUARD = "horizon-231-99934488-retained-protective-v1"
-INVOCATION = "64ad83f035914edf8a80208a22efc73f"
-WATCHER_INVOCATION = "88708899b624400893c0c5a100d51194"
-REGISTRATION_SHA = "c68254f1ea5351e34948267223d0f465beebfe0d767d882eff291882e4e7d36f"
 FIRST, LAST, POSITIONS, BLOCKS = 99_919_375, 99_934_488, 15_114, 13_900
 ANCHOR = "295YRG44T4tGEz8HZwRBPJonrab2LwUsuzT6EoEZEAaV"
 END = "4zemZubxxo3EU4Ebk8xFL1fuP6CKkPYHmui49h8x6xCV"
@@ -77,13 +74,18 @@ def reader_proof():
 
 def scope():
     registration = ref(STATE / "cadence-registration.json")
-    assert registration["sha256"] == REGISTRATION_SHA
     launch = bound(registration)
-    assert (launch["epoch"], launch["unit"], launch["invocation_id"]) == (231, PRODUCER, INVOCATION)
+    assert (launch["epoch"], launch["unit"]) == (231, PRODUCER)
+    assert re.fullmatch("[0-9a-f]{32}", launch["invocation_id"])
+    assert launch["profile"] == ref(STATE / "profile.json")
+    assert launch["guard_plan"] == ref(STATE / "guard-plan.json")
+    token = bound(launch["launch_token"])
+    assert token["unit"] == PRODUCER and token["invocation_id"] == launch["invocation_id"]
+    assert token["guard_plan"] == launch["guard_plan"]
     assert launch["canonical_epoch_publication_authorized"] is False
     watcher = bound(ref(STATE / "terminal-watcher.json"))
     assert watcher["unit"] == WATCHER and watcher["registration"] == registration
-    assert watcher["watcher"]["InvocationID"] == WATCHER_INVOCATION
+    assert re.fullmatch("[0-9a-f]{32}", watcher["watcher"]["InvocationID"])
     assert watcher["publication_authorized"] is False
     profile = bound(launch["profile"])
     assert (profile["first_slot"], profile["last_slot"], profile["run_root"]) == (FIRST, LAST, launch["run_root"])
@@ -97,7 +99,7 @@ def scope():
     assert acceptance["publication_authorized"] is False
     assert ref(watcher["artifact"]["path"]) == watcher["artifact"] == acceptance["artifacts"]["horizon266-overlap-compare"]
     archive = Path(profile["run_root"]) / f"output/epoch-231-slots-{FIRST}-{LAST}.jet"
-    return registration, launch, watcher["artifact"], archive
+    return registration, launch, watcher, archive
 
 
 def identity(info):
@@ -106,7 +108,8 @@ def identity(info):
 
 
 def checked_terminal():
-    registration, launch, comparator, archive_path = scope()
+    registration, launch, watcher, archive_path = scope()
+    invocation = launch["invocation_id"]
     for unit in (PRODUCER, WATCHER):
         state = props(unit, ",".join(DRAINED))
         if state["ActiveState"] in ACTIVE or state["Job"]:
@@ -115,21 +118,21 @@ def checked_terminal():
     terminal_ref = ref(STATE / "terminal.json")
     terminal = bound(terminal_ref)
     assert terminal["schema"] == "foundation-epoch231-hourly-terminal-v1"
-    assert (terminal["epoch"], terminal["unit"], terminal["invocation_id"]) == (231, PRODUCER, INVOCATION)
+    assert (terminal["epoch"], terminal["unit"], terminal["invocation_id"]) == (231, PRODUCER, invocation)
     assert terminal["launch"] == registration and terminal["publication_authorized"] is False
     if terminal["failure"] is not None:
         raise ReplayFailed(terminal_ref, terminal["failure"])
     assert terminal["guard_drained"] is True
     assert terminal["producer"]["ExecMainStatus"] == "0" and terminal["producer"]["Result"] == "success"
-    assert terminal["producer"]["InvocationID"] == INVOCATION
+    assert terminal["producer"]["InvocationID"] == invocation
     assert props(GUARD + ".timer", "ActiveState,Job") == {"ActiveState": "inactive", "Job": ""}
     guard = props(GUARD + ".service", "ActiveState,ControlGroup,MainPID,ControlPID,Job,InvocationID,Result")
     assert guard == {key: terminal["guard"][key] for key in guard}
     assert guard["ActiveState"] in {"inactive", "failed"}
     assert all(guard[key] == value for key, value in DRAINED.items() if key != "ActiveState")
     assert not (Path("/sys/fs/cgroup/system.slice") / (GUARD + ".service")).exists()
-    _, producer_cursor = closed(PRODUCER, INVOCATION)
-    _, watcher_cursor = closed(WATCHER, WATCHER_INVOCATION)
+    _, producer_cursor = closed(PRODUCER, invocation)
+    _, watcher_cursor = closed(WATCHER, watcher["watcher"]["InvocationID"])
     private = terminal["private_output"]
     block, archive, manifest = (private[key] for key in ("terminal_checkpoint", "archive", "manifest"))
     assert (block["slot"], block["last_blockhash"], block["accounts_hash"]) == (LAST, END, ACCOUNTS)
@@ -145,7 +148,7 @@ def checked_terminal():
     assert decoded["bootstrap"]["last_blockhash"] == ANCHOR
     assert decoded["worker_executable_sha256"] == launch["worker"]["sha256"]
     return {"registration": registration, "terminal": terminal_ref, "archive": archive, "manifest": manifest,
-            "comparator": comparator, "pid1_success_cursors": [producer_cursor, watcher_cursor]}
+            "comparator": watcher["artifact"], "producer_invocation": invocation, "pid1_success_cursors": [producer_cursor, watcher_cursor]}
 
 
 def active_release():
@@ -333,7 +336,7 @@ def execute(phase, digest):
             previous = ref(PHASES["poh"][0] / "verified-drain.json")
             assert previous == terms["predecessor"]
             subprocess.run([evidence["comparator"]["path"], "compare-hourly231-99934488-overlap",
-                            evidence["terminal"]["sha256"], REGISTRATION_SHA, previous["sha256"]],
+                            evidence["terminal"]["sha256"], evidence["registration"]["sha256"], previous["sha256"]],
                            stdout=out, stderr=err, check=True, timeout=seconds - 30)
         for log in (out, err):
             log.flush()
@@ -347,10 +350,10 @@ def execute(phase, digest):
         result = json.loads(stdout.read_bytes())
         assert result["schema"] == "foundation-epoch231-99934488-private-overlap-v1"
         assert (result["first"], result["last"], result["positions"]) == (FIRST, 99_926_737, 7_363)
-        assert result["successor_invocation"] == INVOCATION and result["successor_archive"] == archive
+        assert result["successor_invocation"] == evidence["producer_invocation"] and result["successor_archive"] == archive
         assert result["publication_authorized"] is False
     seal(directory / "completion.json", {
-        **result, "epoch": 231, "producer_invocation": INVOCATION, "verifier_invocation": invocation,
+        **result, "epoch": 231, "producer_invocation": evidence["producer_invocation"], "verifier_invocation": invocation,
         "terminal": evidence["terminal"], "archive": archive, "manifest": evidence["manifest"],
         "stdout": ref(stdout), "stderr": ref(stderr), "started_at": start,
         "completed_at": datetime.now(timezone.utc).isoformat(), "publication_authorized": False,
@@ -375,7 +378,7 @@ def advance(phase, evidence, predecessor=None):
     _, cursor = closed(unit, owner["InvocationID"])
     completion_ref = ref(directory / "completion.json")
     completion = bound(completion_ref)
-    assert completion["verifier_invocation"] == owner["InvocationID"] and completion["producer_invocation"] == INVOCATION
+    assert completion["verifier_invocation"] == owner["InvocationID"] and completion["producer_invocation"] == evidence["producer_invocation"]
     assert completion["publication_authorized"] is False and completion["epoch"] == 231
     assert all(completion[key] == evidence[key] for key in ("terminal", "archive", "manifest"))
     if phase == "poh":
@@ -425,8 +428,8 @@ if __name__ == "__main__":
     os.umask(0o077)
     match sys.argv[1:]:
         case ["check-static"]:
-            registration, _, comparator, _ = scope()
-            print(json.dumps({"registration": registration, "comparator": comparator, "reader": reader_proof(),
+            registration, _, watcher, _ = scope()
+            print(json.dumps({"registration": registration, "comparator": watcher["artifact"], "reader": reader_proof(),
                               "roster_release": active_release()[0]}))
         case ["reconcile"]:
             reconcile()

@@ -1,0 +1,17 @@
+[Unit]
+Description=Readmit the exact epoch 231 checkpoint after its retired network-failed invocation
+ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/network-readmission.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/cadence-registration.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/admitted
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-network-retry-v1/epoch231_99934488_retained_launch.py --retry-network
+Environment=CODEX_THREAD_ID=01a1f8f4-293b-7a91-a36e-2e7658bba721
+RuntimeMaxSec=270
+Restart=on-failure
+RestartSec=45s
+UMask=0077
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=96

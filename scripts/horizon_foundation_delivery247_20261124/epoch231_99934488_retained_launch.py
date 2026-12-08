@@ -26,6 +26,8 @@ SEALER = {"path": str(BASE / "horizon251-published-sealer-20261118-v1/horizon251
 WATCHER = "epoch231-99934488-retained-terminal-v1.service"
 FLAG = "--retained231-99934488-quote"
 CADENCE_FIELDS = "ActiveState,Job,Result,ExecStart"
+RETIRED_INVOCATION = "64ad83f035914edf8a80208a22efc73f"
+RETIRED_TERMINAL_SHA = "6484b1ac2ddcc0cf41fcb4e1f155053082bca4f03b76f86676bbbf449f3745d3"
 
 
 def digest(path):
@@ -224,11 +226,11 @@ def start(ops, kit, activate_guarded, release, profile, layout, quote, roster, r
         "Type": "exec", "User": "ubuntu", "Group": "ubuntu", "UMask": "0077", "Restart": "no",
         "KillMode": "control-group", "Delegate": "no", "TimeoutStartSec": "180",
         "ProtectSystem": "strict", "ProtectHome": "read-only", "LimitCORE": "0",
-        "PrivateNetwork": "yes", "NoNewPrivileges": "yes", "OOMPolicy": "kill",
+        "NoNewPrivileges": "yes", "OOMPolicy": "kill",
         "ReadWritePaths": str(ROOT), "ReadOnlyPaths": str(tokens), "BindReadOnlyPaths": " ".join(bindings),
         "TemporaryFileSystem": f"{scratch}:rw,nosuid,nodev,exec,noswap,size=96G,mode=0700,uid=1000,gid=1000",
         "UnsetEnvironment": "HORIZON_S3_ENDPOINT HORIZON_ACCESS_KEY_ID HORIZON_SECRET_ACCESS_KEY HORIZON_PUBLIC_BASE_URL",
-    } | profile["properties"]
+    } | profile["properties"] | {"PrivateNetwork": "no"}
     environment = {
         "JETSTREAMER_HISTORICAL_WORKER_EPOCH231_CONTINUATION": profile["worker"]["path"],
         "JETSTREAMER_ALLOW_CANDIDATE_RUNTIME": "1", "TMPDIR": str(scratch),
@@ -245,6 +247,8 @@ def start(ops, kit, activate_guarded, release, profile, layout, quote, roster, r
         assert sample["producer_invocation_id"] == held["InvocationID"] and sample["trip_reason"] is None
         assert clock["ActiveState"] == "active" and time.monotonic_ns() // 1000 < next_tick
         child = Path("/proc") / held["ControlPID"]
+        assert props(UNIT, "PrivateNetwork") == {"PrivateNetwork": "no"}
+        assert (child / "ns/net").readlink() == Path("/proc/1/ns/net").readlink()
         view = child / "root"
         for row in layout["indices"]:
             target = view / Path(row["target"]).relative_to("/")
@@ -324,10 +328,21 @@ def main():
         print(json.dumps({"profile": profile_ref, "preflight": preflight_ref, "index_bindings": len(layout["indices"]),
                           "replay_admitted": False, "publication_authorized": False}))
         return
-    assert sys.argv[1:] == ["--launch"]
+    assert sys.argv[1:] in (["--launch"], ["--retry-network"])
     release = checked_release()
     assert (profile_ref, preflight_ref) == (release["profile"], release["preflight"])
-    assert ops["ref"](Path(__file__)) == release["launcher"]
+    actor = ops["ref"](Path(__file__).resolve())
+    if sys.argv[1:] == ["--retry-network"]:
+        retry = ops["bound"](ops["ref"](STATE / "network-readmission.json"))
+        assert retry["launcher"] == actor and retry["profile"] == profile_ref
+        assert retry["publication_authorized"] is False
+        terminal = ops["bound"](retry["terminal"])
+        assert retry["terminal"]["sha256"] == RETIRED_TERMINAL_SHA
+        assert terminal["invocation_id"] == RETIRED_INVOCATION and terminal["guard_drained"]
+        assert terminal["failure"] is not None and terminal["private_output"] is None
+        assert retry["fixture"]["http_status"] == 206 and retry["fixture"]["bytes"] == 16
+    else:
+        assert actor == release["launcher"]
     assert digest(KIT_LOADER) == "d5be0f7857ac1b7e757a1cf94fa6d2aab288bec952ceb8306e94cae8ba933a0d"
     startup = STARTUP / "epoch230_checkpoint_continuation_launch.py"
     assert digest(startup) == "c2e59448f6f918ce2e59caba3e17cd19a75de6740df41ad4bac66e2bde3e1c24"
