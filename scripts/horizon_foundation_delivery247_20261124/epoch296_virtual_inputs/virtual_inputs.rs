@@ -166,6 +166,11 @@ fn main() -> Result<()> {
     {
         return assembly::prepare(drain, sha256);
     }
+    if let [mode, admission, sha256] = args.as_slice()
+        && mode == "assemble-v4"
+    {
+        return assembly::assemble(admission, sha256);
+    }
     if args == ["verify-restored-prefix"] {
         return restored_prefix::run();
     }

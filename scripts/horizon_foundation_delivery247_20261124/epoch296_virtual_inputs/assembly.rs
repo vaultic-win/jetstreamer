@@ -8,17 +8,20 @@ use crate::{
 };
 use jetstreamer_horizon::archive::{
     AccountsHashKind, ArchiveProvenance, ArchiveProvenanceV2, ArchiveProvenanceV3,
-    ArchiveProvenanceV4, ArchiveReader, BootstrapStateKind, RuntimeHandoffProvenance,
-    RuntimeSegmentProvenance, RuntimeStateCheckpoint, StateCommitment, StateCommitmentKind,
-    WriteVersionNormalization, encode_archive_provenance,
+    ArchiveProvenanceV4, ArchiveReader, ArchiveWriterConfig, BootstrapStateKind,
+    RuntimeHandoffProvenance, RuntimeSegmentProvenance, RuntimeSegmentSource,
+    RuntimeStateCheckpoint, StateCommitment, StateCommitmentKind, WriteVersionNormalization,
+    encode_archive_provenance, merge_checkpoint_restart_segments,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
-    io::{Read, Seek},
+    io::{self, Read, Seek, Write},
+    os::fd::AsRawFd,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const FIRST: u64 = 127_872_000;
@@ -161,7 +164,15 @@ fn check_selection(selection: &Value, first: u64, last: u64, source: &str) -> Re
     Ok(())
 }
 
-pub(super) fn prepare(path: &str, sha256: &str) -> Result<()> {
+struct Prepared {
+    provenance: ArchiveProvenanceV4,
+    plan: Value,
+    holder: Value,
+    mount: Value,
+    holder_invocation: String,
+}
+
+fn prepare_plan(path: &str, sha256: &str) -> Result<Prepared> {
     ensure(path == STATE, "expected the exact selector drain")?;
     let drain_ref = json!({"path":path,"sha256":sha256});
     let drain = bound(&drain_ref)?;
@@ -359,21 +370,278 @@ pub(super) fn prepare(path: &str, sha256: &str) -> Result<()> {
             handoffs,
         },
     };
-    let encoded = encode_archive_provenance(&ArchiveProvenance::V4(provenance))?;
+    let encoded = encode_archive_provenance(&ArchiveProvenance::V4(provenance.clone()))?;
     ensure(
         live_holder(&holder, &mount, holder_iid)? == host
             && stamp(&prefix_file.metadata()?) == prefix_stamp
             && stamp(&source_path.symlink_metadata()?) == prefix_stamp,
         "retained source identity changed during preparation",
     )?;
+    let plan = json!({
+        "schema":"foundation-epoch296-v4-assembly-preparation-v1","epoch":296,
+        "first":FIRST,"last":LAST,"selector_drain":drain_ref,"catalog":catalog_ref,"first_seam":seam_ref,
+        "sources":sources,"final_blockhash":tail["last_blockhash"],
+        "provenance_sha256":hex(&Sha256::digest(&encoded)),"provenance_hex":hex(&encoded),
+        "archive_bodies_rehashed":false,"assembly_admitted":false,"publication_authorized":false,
+    });
+    Ok(Prepared {
+        provenance,
+        plan,
+        holder,
+        mount,
+        holder_invocation: holder_iid.to_owned(),
+    })
+}
+
+pub(super) fn prepare(path: &str, sha256: &str) -> Result<()> {
+    println!("{}", prepare_plan(path, sha256)?.plan);
+    Ok(())
+}
+
+const ASSEMBLY_UNIT: &str = "foundation-296-v4-private-assembly-v1.service";
+const DIRECTORY: &str = "/var/lib/jetstreamer/horizon296-v4-private-assembly-v1";
+const OUTPUT_BYTES: u64 = 256 << 30;
+const MEM_BYTES: u64 = 16 << 30;
+
+trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
+struct BoundedOutput {
+    file: File,
+    written: u64,
+    minimum_free: u64,
+    sha256: Sha256,
+    last_report: Instant,
+}
+
+impl Write for BoundedOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let count = bytes.len() as u64;
+        if count > OUTPUT_BYTES.saturating_sub(self.written)
+            || available(&self.file)?.saturating_sub(count) < self.minimum_free
+        {
+            return Err(io::Error::other(
+                "epoch 296 assembly reached its admitted disk bound",
+            ));
+        }
+        let written = self.file.write(bytes)?;
+        self.written += written as u64;
+        self.sha256.update(&bytes[..written]);
+        if self.last_report.elapsed() >= Duration::from_secs(30) {
+            eprintln!("epoch 296 V4 assembly wrote {} bytes", self.written);
+            self.last_report = Instant::now();
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+fn available(file: &File) -> io::Result<u64> {
+    let mut info = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    if unsafe { libc::fstatvfs(file.as_raw_fd(), info.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let info = unsafe { info.assume_init() };
+    Ok(info.f_bavail.saturating_mul(info.f_frsize))
+}
+
+fn validate_fit(admission: &Value) -> Result<u64> {
+    let cgroup = format!("/system.slice/{ASSEMBLY_UNIT}");
+    let group = Path::new("/sys/fs/cgroup").join(cgroup.trim_start_matches('/'));
+    let recorded = integer(admission, "recorded_unix_seconds")?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let census = bound(&admission["census"])?;
+    let budget = &census["capacity"];
+    let free = integer(budget, "available_disk_bytes")?;
+    let disk_live = integer(budget, "required_disk_bytes")?;
+    let minimum_free = integer(admission, "minimum_free_bytes")?;
+    ensure(
+        admission["schema"] == "foundation-epoch296-v4-private-assembly-admission-v1"
+            && admission["unit"] == ASSEMBLY_UNIT
+            && admission["output_bytes"] == OUTPUT_BYTES
+            && admission["memory_bytes"] == MEM_BYTES
+            && admission["publication_authorized"] == false
+            && admission["assembly_admitted"] == true
+            && recorded <= now
+            && now - recorded <= 120
+            && std::fs::read_to_string("/proc/self/cgroup")?.trim() == format!("0::{cgroup}")
+            && std::fs::read_to_string(group.join("memory.max"))?.trim() == MEM_BYTES.to_string()
+            && std::fs::read_to_string(group.join("memory.swap.max"))?.trim() == "0"
+            && census["schema"] == "foundation-active-capacity-census-v1"
+            && census["admission_issued"] == false
+            && budget["fits"] == true
+            && budget["protected_226_suffix_state"] == "verified-closed"
+            && free.saturating_sub(minimum_free) >= OUTPUT_BYTES
+            && minimum_free >= disk_live
+            && integer(budget, "available_memory_bytes")?
+                .saturating_sub(integer(budget, "required_remaining_memory_bytes")?)
+                >= MEM_BYTES
+            && integer(budget, "host_total_memory_bytes")?
+                .saturating_sub(integer(budget, "required_hard_memory_bytes")?)
+                >= MEM_BYTES,
+        "epoch 296 assembly lacks its fresh full-roster fit or exact systemd scope",
+    )?;
+    Ok(minimum_free)
+}
+
+pub(super) fn assemble(path: &str, sha256: &str) -> Result<()> {
+    let directory = Path::new(DIRECTORY);
+    ensure(
+        Path::new(path) == directory.join("admission.json"),
+        "foreign assembly admission",
+    )?;
+    let admission_ref = json!({"path":path, "sha256":sha256});
+    let admission = bound(&admission_ref)?;
+    let floor = validate_fit(&admission)?;
+    let preparation = bound(&admission["preparation"])?;
+    let expected = &preparation["selector_drain"];
+    let prepared = prepare_plan(field(expected, "path")?, field(expected, "sha256")?)?;
+    ensure(
+        prepared.plan == preparation,
+        "assembly preparation no longer matches the admitted inputs",
+    )?;
+    let host = live_holder(
+        &prepared.holder,
+        &prepared.mount,
+        &prepared.holder_invocation,
+    )?;
+    let sequence = prepared.plan["sources"]
+        .as_array()
+        .ok_or_else(|| invalid("missing assembly rows"))?;
+    let prefix_row = &sequence[0];
+    let tail_row = &sequence[sequence.len() - 1];
+    let prefix_path = host.join("epoch-296-retained-prefix.jet");
+    let prefix = open(&prefix_path)?;
+    let prefix_stamp = stamp(&prefix.metadata()?);
+    ensure(
+        prefix_stamp == prefix_row["raw_archive"]["identity"],
+        "held archive identity differs",
+    )?;
+    let extent = original_view::RetainedExtent {
+        epoch: 296,
+        first: FIRST,
+        declared: LAST - FIRST + 1,
+        width: 128,
+        buckets: 1_849,
+        bytes: integer(&prefix_row["raw_archive"], "length")?,
+    };
+    let index = original_view::derive_for(&prefix, &extent)?;
+    let mut original = original_view::open_for(&prefix, &index, extent.bytes)?;
+    let prefix_layout = layout(&mut original, CUT)?;
+    let tail_path = Path::new(field(&tail_row["raw_archive"], "path")?);
+    let mut tail = open(tail_path)?;
+    let tail_identity = source_identity(&tail.metadata()?);
+    ensure(
+        tail_identity == tail_row["raw_archive"]["identity"],
+        "tail identity differs",
+    )?;
+    let mut whole_tail = Sha256::new();
+    io::copy(&mut tail, &mut whole_tail)?;
+    ensure(
+        hex(&whole_tail.finalize()) == field(&tail_row["raw_archive"], "sha256")?,
+        "canonical tail source SHA-256 differs",
+    )?;
+    let tail_layout = layout(&mut tail, LAST)?;
+
+    let mut opened_intermediate = Vec::new();
+    let mut inputs: Vec<RuntimeSegmentSource<Box<dyn ReadSeek>>> = Vec::new();
+    inputs.push(RuntimeSegmentSource::new(
+        Box::new(Selected::new(original, &prefix_layout)),
+        digest(field(&prefix_row["selection"], "virtual_sha256")?)?,
+        field(&prefix_row["selection"], "last_blockhash")?.parse()?,
+    ));
+    for (index, row) in sequence[1..sequence.len() - 1].iter().enumerate() {
+        let archive = &row["raw_archive"];
+        let path = Path::new(field(archive, "path")?);
+        let file = open(path)?;
+        ensure(
+            source_identity(&file.metadata()?) == archive["identity"],
+            "an admitted intermediate source changed",
+        )?;
+        opened_intermediate.push((path, &archive["identity"]));
+        inputs.push(RuntimeSegmentSource::new(
+            Box::new(file),
+            digest(field(archive, "sha256")?)?,
+            prepared.provenance.base.handoffs[index + 1]
+                .predecessor
+                .last_blockhash,
+        ));
+    }
+    inputs.push(RuntimeSegmentSource::new(
+        Box::new(Selected::new(&mut tail, &tail_layout)),
+        digest(field(&tail_row["selection"], "virtual_sha256")?)?,
+        field(&tail_row["selection"], "last_blockhash")?.parse()?,
+    ));
+
+    let output = directory.join("output/epoch-296.jet");
+    let parent = output
+        .parent()
+        .ok_or_else(|| invalid("missing assembly output parent"))?;
+    let md = parent.symlink_metadata()?;
+    ensure(
+        parent.canonicalize()? == parent
+            && md.is_dir()
+            && md.uid() == 0
+            && md.mode() & 0o077 == 0
+            && available(&File::open(parent)?)?.saturating_sub(floor) >= OUTPUT_BYTES,
+        "epoch 296 private output directory or capacity changed",
+    )?;
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&output)?;
+    let sink = BoundedOutput {
+        file,
+        written: 0,
+        minimum_free: floor,
+        sha256: Sha256::new(),
+        last_report: Instant::now(),
+    };
+    let (sink, stats) = merge_checkpoint_restart_segments(
+        inputs,
+        sink,
+        ArchiveWriterConfig::default(),
+        &prepared.provenance,
+    )?;
+    ensure(
+        stats.slots_merged == LAST - FIRST + 1
+            && stats.source_archives == 21
+            && sink.written == sink.file.metadata()?.len()
+            && live_holder(
+                &prepared.holder,
+                &prepared.mount,
+                &prepared.holder_invocation,
+            )? == host
+            && stamp(&prefix.metadata()?) == prefix_stamp
+            && stamp(&prefix_path.symlink_metadata()?) == prefix_stamp
+            && source_identity(&tail.metadata()?) == tail_identity
+            && source_identity(&tail_path.symlink_metadata()?) == tail_identity,
+        "assembly result or exact source identity changed",
+    )?;
+    for (path, identity) in opened_intermediate {
+        ensure(
+            source_identity(&path.symlink_metadata()?) == *identity,
+            "an admitted intermediate source changed during assembly",
+        )?;
+    }
+    sink.file.sync_all()?;
+    File::open(parent)?.sync_all()?;
     println!(
         "{}",
         json!({
-            "schema":"foundation-epoch296-v4-assembly-preparation-v1","epoch":296,
-            "first":FIRST,"last":LAST,"selector_drain":drain_ref,"catalog":catalog_ref,"first_seam":seam_ref,
-            "sources":sources,"final_blockhash":tail["last_blockhash"],
-            "provenance_sha256":hex(&Sha256::digest(&encoded)),"provenance_hex":hex(&encoded),
-            "archive_bodies_rehashed":false,"assembly_admitted":false,"publication_authorized":false,
+            "schema":"foundation-epoch296-v4-private-assembly-completion-v1","epoch":296,
+            "invocation_id":std::env::var("INVOCATION_ID")?,"admission":admission_ref,
+            "preparation":admission["preparation"],"start":FIRST,"end":LAST,"slots":stats.slots_merged,
+            "archive":{"path":output,"bytes":sink.written,"identity":stamp(&sink.file.metadata()?),
+                       "sha256":hex(&sink.sha256.finalize())},
+            "source_archives":stats.source_archives,"account_updates_rebased":stats.account_updates_rebased,
+            "provenance_sha256":prepared.plan["provenance_sha256"],
+            "current_reader_verification_pending":true,"publication_authorized":false
         })
     );
     Ok(())
