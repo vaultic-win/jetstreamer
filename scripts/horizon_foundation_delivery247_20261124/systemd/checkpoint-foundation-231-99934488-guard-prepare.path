@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch the qualified epoch 231 replay namespace
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon231-99934488-retained-namespace-v1/completion.json
+
+[Install]
+WantedBy=multi-user.target

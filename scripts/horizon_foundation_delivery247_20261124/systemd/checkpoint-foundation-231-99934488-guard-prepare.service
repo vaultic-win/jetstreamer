@@ -1,0 +1,15 @@
+[Unit]
+Description=Validate the static guard plan for the retained epoch 231 replay
+After=checkpoint-foundation-231-99934488-namespace.service
+ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-namespace-v1/completion.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-guard-preparation-v1/static-guard-preparation.json
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh -ec 'echo "66905265f6977aefc8281403e6b3e5ff596fd2ee831800937dbfc3e3b450627e  /var/lib/jetstreamer/horizon231-99934488-retained-guard-preparation-v1/prepare.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-guard-preparation-v1/prepare.py
+MemoryMax=128M
+MemorySwapMax=0
+TasksMax=24
+TimeoutStartSec=45
+UMask=0077
