@@ -70,6 +70,9 @@ def render_cycle(previous, raw):
 def main():
     assert __debug__
     sys.path.insert(0,str(BASE/'horizon249-delivery-v214-tools'))
+    import cadence_file_cache
+
+    cadence_file_cache.install()
     release=checked_release()
     if sys.argv[1:]==['run']:
         import epoch230_99579782_retry_status_cadence as active230

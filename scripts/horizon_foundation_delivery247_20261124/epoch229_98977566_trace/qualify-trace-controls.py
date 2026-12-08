@@ -47,9 +47,9 @@ def upstream_sources(build, scope):
                  'qualification-runner.py','epoch229_98977566_trace_cadence.py','epoch229_98977566_registration.py'):
         files[name]=KIT/name
     for name,path in files.items():
-        committed=subprocess.check_output([*command,'show',f'{revision}:{SOURCES/name}'],timeout=15)
+        committed=subprocess.check_output([*command,'show',f'{upstream}:{SOURCES/name}'],timeout=15)
         assert hashlib.sha256(committed).hexdigest()==REF(path)['sha256'],path
-    return dict(branch='account-updates',upstream=upstream,revision=revision,worker_source=worker,node_source=node,
+    return dict(branch='account-updates',upstream=upstream,revision=revision,control_revision=upstream,worker_source=worker,node_source=node,
                 deployed={name:REF(path) for name,path in files.items()})
 
 
