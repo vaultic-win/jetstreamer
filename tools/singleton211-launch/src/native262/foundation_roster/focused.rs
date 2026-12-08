@@ -3916,6 +3916,18 @@ mod tests {
     }
 
     #[test]
+    fn retained_99934488_scope_reserves_its_actual_window_and_roles() {
+        let scope = by_unit(RETAINED_99934488_231.unit).unwrap();
+        assert!(scope.is_hourly_231() && scope.is_adjacent_231());
+        assert_eq!((scope.first, scope.last), (99_919_375, 99_934_488));
+        assert_eq!(scope.last - scope.first + 1, 15_114);
+        assert_eq!(scope.cpus, "0-5");
+        assert_eq!(scope.scratch_cap + scope.receipt_disk, (8 << 30) + (128 << 20));
+        assert_eq!(scope.producer_memory + scope.control_memory() + (1 << 30), 195 << 30);
+        assert_ne!(scope.state, DIRECT_99926737_231.state);
+    }
+
+    #[test]
     fn adjacent_230_split_reserves_home_separately_from_noswap_scratch() {
         let scope = by_unit(ADJACENT_99587581_230.unit).unwrap();
         let hourly = first_hourly(scope.unit).unwrap();
