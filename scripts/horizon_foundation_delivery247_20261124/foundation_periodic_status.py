@@ -295,8 +295,16 @@ def checkpoint_230_task(now):
         admission = bound(launch["admission"])
         assert admission["publication_authorized"] is False
         terminal_ref = admission["terminal"] if state == OVERLAP_230 else admission["closure"]["terminal"]
-        assert terminal_ref["path"] == str(producer / "terminal.json")
+        original_path = producer / "terminal.json"
+        recovered_path = producer / "terminal-manifest-recovery.json"
+        assert terminal_ref["path"] in (str(original_path), str(recovered_path))
         terminal = bound(terminal_ref)
+        if terminal_ref["path"] == str(recovered_path):
+            original_ref, original = provenance(original_path)
+            assert terminal["supersedes_terminal"] == original_ref
+            assert original["state"] == "failed-needs-repair" and original["publication_authorized"] is False
+            assert terminal["invocation_id"] == original["invocation_id"]
+            assert terminal["launch"] == original["launch"] and terminal["pid1_exit"] == original["pid1_exit"]
         assert terminal["epoch"] == 230 and terminal["last_slot"] == 99_633_916
         assert terminal["state"] == "checkpoint-verified" and terminal["guard_drained"] is True
         assert terminal["publication_authorized"] is False and terminal["producer_drained"] is True
@@ -317,6 +325,57 @@ def checkpoint_230_task(now):
                     "terminal": terminal_ref, "archive": archive,
                     "estimate_basis": "current admitted verification scope and 72-hour replay planning pace"}
         return task(230, "verification", archive["identity"]["bytes"], start, now, now, stages,
+                    evidence, lambda: live_owner(owner))
+    return None
+
+
+def checkpoint_266_task(now):
+    root = BASE / "horizon266-through-115114663-full-poh-v1"
+    scopes = (
+        (root / "overlap", "qa-foundation-266-115114663-private-overlap-v1.service", "overlap", 3_600),
+        (root, "foundation-266-through-115114663-full-poh-v1.service", "poh", 900),
+    )
+    for state, unit, phase, allowance in scopes:
+        try:
+            launch_ref, launch = provenance(state / "launch.json")
+            assert launch["publication_authorized"] is False and launch["owner"]["Id"] == unit
+            owner = live_owner(launch["owner"])
+        except (FileNotFoundError, OwnerChanged):
+            continue
+        assert launch["admission"]["path"] == str(state / "admission.json")
+        admitted = bound(launch["admission"])
+        assert admitted["phase"] == phase and admitted["publication_authorized"] is False
+        closed = admitted["closure"]
+        terminal = bound(closed["terminal"])
+        native = bound(closed["native_terminal"])
+        assert terminal["epoch"] == native["epoch"] == 266 and native["last_slot"] == 115_114_663
+        assert terminal["state"] == "local-segment-committed"
+        assert terminal["guard_drained"] is True and terminal["publication_authorized"] is False
+        assert terminal["native_terminal"] == closed["native_terminal"]
+        assert native["invocation_id"] == terminal["invocation_id"]
+        archive = closed["archive"]
+        assert archive == native["archive"] and native["native_manifest_complete_verified"] is True
+        identity = archive_identity(Path(archive["path"]).lstat())
+        identity["bytes"] = identity.pop("length")
+        assert identity == archive["identity"]
+        if phase == "overlap":
+            prior = admitted["prior_poh"]
+            assert prior["drain"]["path"] == str(root / "verified-drain.json")
+            drain = bound(prior["drain"])
+            assert drain["result"] == prior["proof"] and drain["terminal"] == closed["terminal"]
+            assert drain["phase"] == "poh" and drain["publication_authorized"] is False
+            proof = bound(prior["proof"])
+            assert proof["archive"] == archive and proof["positions"] == native["slot_count"]
+        started = owner_start(owner, now)
+        unchecked = (267 * 432_000 - 1) - native["last_slot"]
+        stages = {
+            "private_checkpoint_verification": max(120, allowance - (now - started).total_seconds()),
+            "later_intervals": unchecked / (432_000 / (72 * 3600)),
+            "later_checkpoint_and_retry": unchecked / (432_000 / (72 * 3600)) / 4,
+        } | STAGES
+        evidence = {"phase": phase, "owner": progress_at(owner, now), "launch": launch_ref,
+                    "terminal": closed["terminal"], "archive": archive}
+        return task(266, "verification", archive["identity"]["bytes"], started, now, now, stages,
                     evidence, lambda: live_owner(owner))
     return None
 
@@ -523,6 +582,12 @@ def plan_tasks(fleet, observer, inventory, statuses, sample, now):
                 notes.pop(230, None)
         except (AssertionError, KeyError, OSError, subprocess.SubprocessError) as error:
             notes[230] = f"private checkpoint verification evidence gate: {error}"
+    if 266 not in excluded and 266 not in tasks:
+        try:
+            if checkpoint := checkpoint_266_task(now):
+                tasks[266] = checkpoint
+        except (AssertionError, KeyError, OSError, subprocess.SubprocessError) as error:
+            notes[266] = f"private checkpoint verification evidence gate: {error}"
     if 296 not in excluded and 296 not in tasks:
         for projector in (lambda: verification_task(now), lambda: assembly_task(sample, now)):
             try:
