@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the epoch 229 trace verified PoH drain
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon229-98977566-trace-verification-v1/verified-drain.json
+Unit=qa-foundation-229-98977566-trace-overlap-dispatch-v1.service
+
+[Install]
+WantedBy=multi-user.target

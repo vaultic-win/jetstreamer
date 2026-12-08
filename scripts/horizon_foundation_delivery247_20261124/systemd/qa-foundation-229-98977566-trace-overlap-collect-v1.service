@@ -1,0 +1,18 @@
+[Unit]
+Description=Seal the successful private epoch 229 overlap comparison
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98977566-trace-overlap-v1/dispatch.py collect
+TimeoutStartSec=90
+AllowedCPUs=9
+CPUAffinity=9
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=64
+UMask=0077
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer/horizon229-98977566-trace-overlap-v1
+NoNewPrivileges=yes

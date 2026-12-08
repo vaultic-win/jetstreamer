@@ -1,0 +1,21 @@
+[Unit]
+Description=Admit the epoch 229 trace comparison after its PoH drain
+ConditionPathExists=!/var/lib/jetstreamer/horizon229-98977566-trace-overlap-v1/verified-drain.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98977566-trace-overlap-v1/dispatch.py dispatch
+RestartForceExitStatus=75
+RestartSec=90
+RuntimeMaxSec=180
+AllowedCPUs=9
+CPUAffinity=9
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=64
+UMask=0077
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer
+NoNewPrivileges=yes
