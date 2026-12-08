@@ -1,0 +1,21 @@
+[Unit]
+Description=Compare epoch 229's drained private Bank trace with its signed witnesses
+ConditionPathExists=/var/lib/jetstreamer/horizon229-98977566-trace-runtime-v1/terminal.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon229-98977566-trace-runtime-v1/signed-bank-comparison.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98977566-trace-verification-v1/compare-bank-boundary.py
+TimeoutStartSec=60
+AllowedCPUs=9
+CPUAffinity=9
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=32
+LimitFSIZE=4M
+UMask=0077
+PrivateNetwork=yes
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/var/lib/jetstreamer/horizon229-98977566-trace-runtime-v1
+NoNewPrivileges=yes
