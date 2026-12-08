@@ -81,7 +81,7 @@ def launch():
             assert not (STATE / name).exists(), name
         owners, support, margins = geometry(roster, plan["archive"])
         assert owners == running()
-        image = reference(STATE / "verify_v4.py")
+        image = reference(Path(__file__).resolve().with_name("verify_v4.py"))
         admission = publish(STATE / "admission.json", {
             "schema": "foundation-epoch296-v4-private-verification-admission-v1", "unit": UNIT,
             "plan": plan_ref, "census": census, "roster_release": release_ref, "reader_source_match": reader,

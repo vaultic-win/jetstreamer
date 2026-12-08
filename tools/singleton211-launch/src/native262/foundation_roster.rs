@@ -3,6 +3,7 @@ use super::*;
 mod allocation;
 pub mod assembly226;
 mod assembly296;
+mod verification296;
 mod boundary263;
 mod bootstrap296;
 mod capture266;
@@ -3090,6 +3091,14 @@ fn measure(
             let holder = active_prefix_restore_296.as_ref().context("epoch 296 assembly lacks a live holder")?;
             assembly296::active(n, holder)
         }).transpose()?;
+    let active_verifier_296 = before.contains(verification296::UNIT)
+        .then(|| {
+            ensure!(
+                active_prefix_selection_296.is_none() && active_assembly_296.is_none(),
+                "epoch 296 final verification overlaps production"
+            );
+            verification296::active(n)
+        }).transpose()?;
     let active_keeper_266 = before.contains(keeper266::UNIT)
         .then(|| keeper266::active(n)).transpose()?;
     let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
@@ -3106,6 +3115,7 @@ fn measure(
         (restore_unit, active_prefix_restore_296.as_ref()),
         (holding296_prefix_selection::UNIT, active_prefix_selection_296.as_ref().map(|(owner, _)| owner)),
         (assembly296::UNIT, active_assembly_296.as_ref().map(|assembly| &assembly.owner)),
+        (verification296::UNIT, active_verifier_296.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
         (holding288::stream::UNIT, active_stream_288.as_ref()),
@@ -4205,11 +4215,13 @@ fn measure(
         replay296::verify_cpu_group(holding296_prefix_selection::CPUS, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps the epoch 296 prefix selector");
     }
-    let assembly_296_cores = active_assembly_296.as_ref().map(|_| -> Result<_> {
+    let active_post_replay_296 = active_assembly_296.as_ref()
+        .map(|assembly| &assembly.owner).or(active_verifier_296.as_ref());
+    let assembly_296_cores = active_post_replay_296.map(|_| -> Result<_> {
         let cores = units::parse_cpu_list(assembly296::EXCLUSIVE)?;
         replay296::verify_cpu_group(assembly296::CPUS, &cores)?;
-        ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps the epoch 296 private assembly");
-        ensure!(!live_replays.contains_key(&296), "epoch 296 replay and private assembly overlap");
+        ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 296 private assembly or verification");
+        ensure!(!live_replays.contains_key(&296), "epoch 296 replay overlaps private assembly or verification");
         Ok(cores)
     }).transpose()?;
     if active_bootstrap_296.is_some() {
@@ -4530,9 +4542,9 @@ fn measure(
     {
         guards.insert(230, vote_boundary::guard(n, diagnostic, device)?);
     }
-    if let Some(cores) = &assembly_296_cores {
+    if let (Some(cores), Some(post_replay)) = (&assembly_296_cores, active_post_replay_296) {
         for (unit, (owner, _, _)) in &recorded {
-            if unit != assembly296::UNIT {
+            if unit != text(&post_replay.owner, "Id")? {
                 require_disjoint_cpus(296, cores, unit, owner)?;
             }
         }
@@ -4770,7 +4782,10 @@ fn measure(
         active_holding_296.as_ref().map_or(0, |_| holding_296_reserve),
         capacity::add(
             active_prefix_296.as_ref().or(active_prefix_restore_296.as_ref()).map_or(0, |_| holding296_prefix_poh::DISK),
-            capacity::add(active_prefix_selection_296.as_ref().map_or(0, |_| holding296_prefix_selection::DISK), assembly_296_disk)?,
+            capacity::add(
+                active_prefix_selection_296.as_ref().map_or(0, |_| holding296_prefix_selection::DISK),
+                capacity::add(assembly_296_disk, active_verifier_296.as_ref().map_or(0, |_| verification296::EVIDENCE))?,
+            )?,
         )?,
     )?;
     // Keep the complete phase reserve through the ciphertext-to-readback
@@ -5334,6 +5349,11 @@ fn measure(
         evidence["active_assembly_296_launch"] = json!(&assembly.owner.launch);
         evidence["active_assembly_296_output_allocation"] = json!(assembly_296_output);
         evidence["capacity"]["active_assembly_296_remaining_disk_bytes"] = json!(assembly_296_disk);
+    }
+    if let Some(verifier) = active_verifier_296.as_ref() {
+        evidence["active_verification_296_launch"] = json!(&verifier.launch);
+        evidence["active_verification_296_progress"] = verification296::progress(verifier)?;
+        evidence["capacity"]["active_verification_296_evidence_bytes"] = json!(verification296::EVIDENCE);
     }
     evidence["active_archive_restore_266_disk_bytes"] = json!(archive_restore_266_disk);
     if active_archive_restore_266.is_some() {

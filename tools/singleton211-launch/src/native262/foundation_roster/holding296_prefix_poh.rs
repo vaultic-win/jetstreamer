@@ -121,6 +121,26 @@ pub(super) fn active_restore(n: &mut Native, unit: &str) -> Result<AuxiliaryOwne
     let process = PathBuf::from(format!("/proc/{pid}"));
     let host_mount = process.join("root").join(&mount_path[1..]);
     let observed_mount = fs::metadata(&host_mount)?;
+    let runtime = text(&owner, "RuntimeMaxUSec")?;
+    if runtime != "8h" {
+        ensure!(
+            unit == RETRY_RESTORE_UNIT && runtime == "16h",
+            "foreign epoch 296 prefix holder runtime"
+        );
+        let extension_path = root.join("runtime-extension.json");
+        let extension = Bound::new(&extension_path, hash(&extension_path)?).sealed()?;
+        ensure!(
+            extension["schema"] == "foundation-epoch296-prefix-holder-runtime-extension-v1"
+                && extension["holder"] == json!(launch)
+                && extension["invocation_id"] == iid
+                && extension["process_start_ticks"] == ticks
+                && extension["mount"] == json!(witness)
+                && extension["prior_runtime_seconds"] == 28_800
+                && extension["runtime_seconds"] == 57_600
+                && extension["publication_authorized"] == false,
+            "epoch 296 holder runtime extension changed its exact invocation"
+        );
+    }
     let expected = [
         image
             .path
@@ -155,7 +175,6 @@ pub(super) fn active_restore(n: &mut Native, unit: &str) -> Result<AuxiliaryOwne
             && fit["cpus"] == CPUS
             && owner["AllowedCPUs"] == CPUS
             && owner["LimitFSIZE"] == RESTORE_BYTES.to_string()
-            && owner["RuntimeMaxUSec"] == "8h"
             && record["process_start_ticks"] == ticks
             && [
                 "Id",
