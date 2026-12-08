@@ -9,6 +9,7 @@ mod boundary263;
 mod bootstrap296;
 mod capture266;
 mod overlap266_115114663;
+mod poh266_115114663;
 mod overlap230_99633916;
 mod cohort_drain;
 mod delivery226;
@@ -3023,6 +3024,8 @@ fn measure(
         .contains(capture266::UNIT)
         .then(|| capture266::active(n))
         .transpose()?;
+    let active_verifier_266 = before.contains(poh266_115114663::UNIT)
+        .then(|| poh266_115114663::active(n)).transpose()?;
     let mut overlap_units = [
         window266_next::EXTENSION_OVERLAP_UNIT,
         window266_next::NEXT_EXTENSION_OVERLAP_UNIT,
@@ -3165,6 +3168,7 @@ fn measure(
         (bootstrap296::UNIT, active_bootstrap_296.as_ref()),
         (capture266::UNIT, active_capture_266.as_ref()),
         (overlap_266_unit, active_overlap_266.as_ref()),
+        (poh266_115114663::UNIT, active_verifier_266.as_ref()),
     ];
     let active_interval_141 = interval141::enrolled(n, &before)?;
     let private_141 = match &quote {
@@ -4276,6 +4280,13 @@ fn measure(
         replay296::verify_cpu_group(bootstrap296::CPUS, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 296 bootstrap intake");
     }
+    if active_verifier_266.is_some() {
+        let cores = units::parse_cpu_list(poh266_115114663::EXCLUSIVE)?;
+        replay296::verify_cpu_group(poh266_115114663::CPUS, &cores)?;
+        ensure!(exclusive.is_disjoint(&cores) && active_overlap_266.is_none()
+            && !live_replays.contains_key(&266),
+            "epoch {epoch} overlaps the retained epoch 266 PoH verifier");
+    }
     if active_overlap_266.is_some() {
         let (cpus, cores) = match overlap_266_unit {
             window266_next::RETAINED_OVERLAP_UNIT => (window266_next::RETAINED_OVERLAP_CPUS,
@@ -4893,6 +4904,7 @@ fn measure(
         overlap266_115114663::UNIT => overlap266_115114663::DISK,
         _ => window266_next::OVERLAP_RECEIPTS,
     });
+    let verifier_266_disk = active_verifier_266.as_ref().map_or(0, |_| poh266_115114663::DISK);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
     let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266 || tail_bootstrap_288 || tail_replay_288
         || matches!(&quote, Some(Quote::Split227(_) | Quote::Checkpoint227(..) | Quote::Demotion229(..) | Quote::Restore263(_) | Quote::Extension266Preview(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))
@@ -4937,7 +4949,8 @@ fn measure(
                     capacity::add(capacity::add(delivery_260_disk, delivery_271_disk)?, capacity::add(delivery_261_disk, capacity::add(delivery_262_disk, delivery_263_disk)?)?)?,
                 )?,
                 capacity::add(
-                    capacity::add(capacity::add(replay_disk, all_restore_266_disk)?, overlap_266_disk)?,
+                    capacity::add(capacity::add(replay_disk, all_restore_266_disk)?,
+                        capacity::add(overlap_266_disk, verifier_266_disk)?)?,
                     capacity::add(
                         capacity::add(capacity::add(holding_296_disk, bootstrap_296_disk)?, interval_141_disk)?,
                         capacity::add(
@@ -5204,6 +5217,7 @@ fn measure(
         "active_holding_288_disk_bytes":holding_288_disk,
         "active_restore_266_receipt_bytes":restore_266_disk,
         "active_overlap_266_receipt_bytes":overlap_266_disk,
+        "active_verification_266_receipt_bytes":verifier_266_disk,
         "active_overlap_212_receipt_bytes":overlap_212_disk,
         "active_verification_227_receipt_bytes":verification_227_disk,
         "active_verification_231_receipt_bytes":verification_231_disk,
@@ -5359,6 +5373,7 @@ fn measure(
         "active_verification_226_launch":active_verifier_226.as_ref().map(|r| &r.launch),
         "active_verification_227_launch":active_verifier_227.as_ref().map(|r| &r.launch),
         "active_verification_231_launch":active_overlap_231.as_ref().map(|r| &r.launch),
+        "active_verification_266_launch":active_verifier_266.as_ref().map(|r| &r.launch),
         "active_holding_226_launch":active_holding_226.as_ref().map(|r| &r.launch),
         "active_assembly_226_registration":live_replays.get(&226).filter(|r| r.unit == assembly226::UNIT).map(|r| &r.reference),
         "accepted_suffix_226_transition":suffix_226_transition,

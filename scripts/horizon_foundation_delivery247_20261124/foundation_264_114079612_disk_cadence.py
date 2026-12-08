@@ -14,7 +14,10 @@ VERSION = "retained-264-114079612-disk-v1"
 KIND = "epoch264-private-114079612-disk-window"
 NATIVE_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/disk264.rs"
 OVERLAP_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/overlap266_115114663.rs"
-OVERLAP_SHA = "ed39a5b596bb0ae15d2682f36d712ff8db976b77ec08618e819bf7d305b0a1af"
+OVERLAP_SHA = "741b7dc673a731e56e314ed11a6cb1891ec6be638d3431451e54342132e9097c"
+RECOVERED_230_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/overlap230_99633916.rs"
+RECOVERED_230_SHA = "64a2e81f34fd6accc76c9f3912244c6e6315fd2b0e6c7bd9fee9e65d79c80673"
+VERIFIER_266_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/poh266_115114663.rs"
 
 
 def install_meter(meter):
@@ -118,11 +121,13 @@ def checked_release():
         assert built["artifacts"][name] == release[field], field
     assert NATIVE_SOURCE in built["compiled_sources"]
     assert built["compiled_sources"][OVERLAP_SOURCE] == OVERLAP_SHA
+    assert built["compiled_sources"][RECOVERED_230_SOURCE] == RECOVERED_230_SHA
+    assert VERIFIER_266_SOURCE in built["compiled_sources"]
     assert bound(built["recipe"])["previous_release"] == release["previous_release"]
     incumbent = bound(bound(parent["build_drain"])["build"])["compiled_sources"]
     roster_modules = (
         "checkpoint227/retained98233224", "demotion229", "trace_overlap229",
-        "overlap230_99633916", "assembly296", "verification296", "publication296",
+        "assembly296", "verification296", "publication296",
     )
     native = "tools/singleton211-launch/src/native262/foundation_roster/"
     for path in [*(f"{native}{name}.rs" for name in roster_modules), "jetstreamer-r2/src/fleet/demotion229.rs"]:

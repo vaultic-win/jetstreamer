@@ -91,6 +91,8 @@ def qualified(ops, parent, reference):
     assert build["invocation_id"] == drain["invocation_id"]
     assert bound(build["recipe"])["previous_release"] == PRIOR_RELEASE
     assert build["compiled_sources"][adapter.OVERLAP_SOURCE] == adapter.OVERLAP_SHA
+    assert build["compiled_sources"][adapter.RECOVERED_230_SOURCE] == adapter.RECOVERED_230_SHA
+    assert adapter.VERIFIER_266_SOURCE in build["compiled_sources"]
     assert adapter.NATIVE_SOURCE in build["compiled_sources"]
     for key, name in (("roster", "horizon-native262-foundation-roster"), ("fleet", "jetstreamer-r2"),
                       ("collector", "horizon266-overlap-compare")):
