@@ -1,0 +1,21 @@
+[Unit]
+Description=Admit the epoch 227 retained comparison after PoH verification
+ConditionPathExists=!/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-production-v1/strict-overlap-run-v1/verified-drain.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98241655-private-verification-v1/overlap.py dispatch
+RestartForceExitStatus=75
+RestartSec=90
+RuntimeMaxSec=180
+AllowedCPUs=8
+CPUAffinity=8
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=64
+UMask=0077
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer
+NoNewPrivileges=yes
