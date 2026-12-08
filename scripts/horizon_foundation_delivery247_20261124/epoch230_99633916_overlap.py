@@ -13,14 +13,15 @@ import time
 BASE = Path("/var/lib/jetstreamer")
 POH = BASE / "horizon230-99633916-private-verification-v1"
 STATE = BASE / "horizon230-99633916-private-overlap-v1"
-BUILD = BASE / "horizon230-99633916-private-overlap-build-v1"
-BUILD_SHA = "9468d094ad99d5763286be9465fa760373071725dd89399a31d72fb589af9008"
+BUILD = BASE / "horizon230-99633916-private-overlap-build-v2"
 ACTOR = Path(__file__).resolve()
-VERIFY = POH / "dispatch.py"
-VERIFY_SHA = "db4573737f70dbad074668339cf9dd8366dba029dabadd1caeddef0e685374c2"
+DISPATCH_IMAGE = STATE / "dispatch-manifest-recovery.py"
+VERIFY = POH / "dispatch-manifest-recovery.py"
+VERIFY_SHA = "31a29cd03b461025b8034a78d401b4da778dd9a6ca9f5299c8355bebddb947e2"
 SOURCE = "scripts/horizon_foundation_delivery247_20261124/epoch230_99633916_overlap.py"
 ROSTER_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/overlap230_99633916.rs"
 COMPARATOR_SOURCE = "tools/horizon266-overlap-compare/src/terminal/hourly230_99633916.rs"
+COMPARATOR_SHA = "64350fb3d70cf944d3188ad68954d26f63d94985468d8c40960fdd3752df73b0"
 PREFIX = "foundation-epoch230-99633916-private-overlap"
 COMMAND = "compare-hourly230-99633916-retained-overlap"
 UNIT = "qa-foundation-230-99633916-private-overlap-v1.service"
@@ -51,9 +52,8 @@ def file_sha(data):
 def qualify_binary(common, require_installed):
     ref, bound, git = (common[name] for name in ("reference", "bound", "git"))
     drain_ref = ref(BUILD / "verified-drain.json")
-    assert drain_ref["sha256"] == BUILD_SHA
     drain = bound(drain_ref)
-    assert drain["schema"] == "foundation-epoch230-99633916-overlap-build-drain-v1"
+    assert drain["schema"] == "foundation-epoch230-99633916-overlap-build-drain-v2"
     assert drain["build"] == ref(BUILD / "output/build.json")
     build = bound(drain["build"])
     artifact = drain["artifact"]
@@ -65,11 +65,11 @@ def qualify_binary(common, require_installed):
     revision = build["revision"]
     git("merge-base", "--is-ancestor", revision, tip)
     sources = build["compiled_sources"]
-    assert COMPARATOR_SOURCE in sources
+    assert sources[COMPARATOR_SOURCE] == COMPARATOR_SHA
     for name, digest in sources.items():
         assert file_sha(git("show", f"{revision}:{name}")) == digest, name
     if require_installed:
-        assert ACTOR == STATE / "dispatch.py"
+        assert ACTOR == DISPATCH_IMAGE
         assert file_sha(git("show", f"{tip}:{SOURCE}")) == ref(ACTOR)["sha256"]
     return artifact, drain_ref
 
@@ -95,10 +95,12 @@ def validate_poh(poh, closure, drain, launch, result, admission):
 def closed_inputs(poh, common):
     ref, bound = (common[name] for name in ("reference", "bound"))
     plan, _, profile, anchor = poh["ready_plan"](common)
-    closure = poh["closed_inputs"](common, plan, profile, anchor, ref(poh["TERMINAL"]))
     drain_ref = ref(POH / "verified-drain.json")
-    assert drain_ref["sha256"] == BUILD_SHA
     drain = bound(drain_ref)
+    terminal_ref = drain["producer_terminal"]
+    assert terminal_ref["path"] in (str(poh["TERMINAL"]), str(poh["RECOVERED"]))
+    assert terminal_ref == ref(terminal_ref["path"])
+    closure = poh["closed_inputs"](common, plan, profile, anchor, terminal_ref)
     assert drain["launch"] == ref(POH / "launch.json")
     assert drain["completion"] == ref(POH / "completion.json")
     launch = bound(drain["launch"])

@@ -16,6 +16,212 @@ const POSITIONS: u64 = 22_820;
 const BLOCKS: u64 = 21_200;
 const TOTAL_POSITIONS: u64 = 30_833;
 const TOTAL_BLOCKS: u64 = 28_800;
+pub(super) const RECOVERED_TERMINAL: &str = "terminal-manifest-recovery.json";
+pub(super) const ORIGINAL_FAILURE: &str =
+    "hourly replay manifest does not bind the recorded extent, bootstrap, worker and checkpoint";
+pub(super) const UPSTREAM_REVISION: &str = "77bdb45d4af61fc687161ec06cc0178ff79726d5";
+const FAILURE_SHA: &str = "88867f9a0d36065c658f8b1d0de7fca6694cc75594c33123e94c79fe5928a780";
+const LAUNCH_SHA: &str = "642051033ea49a5208795f861068699183b95487a465d4b6c5a37528d854e7ca";
+const DIAGNOSIS_SHA: &str = "479aec6229f362c1782947deeaa3d5a1ad6b40275b1ae7e50f25e797839f73a8";
+const MANIFEST_SHA: &str = "ab5e44f77b084ade24350cf13df066734c1948d1b51cb857c03aeaa670366a4a";
+const ARCHIVE_SHA: &str = "69e46868db071dd6d0371920d3ebf85da30b425e686a052a9b24b6c9a267f029";
+const ARCHIVE_BYTES: u64 = 9_943_667_064;
+const RECIPE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon230-99633916-retained-worker-preparation-v1/recipe.json",
+    "fefcb00bdbe5bd253bd16366750c54c014c32d3a5b999ab757fb47e9f2fd3ac1",
+);
+const SOURCE_MANIFEST: &str =
+    "/var/lib/jetstreamer/horizon230-99633916-retained-worker-preparation-v1/source.SHA256SUMS";
+const ENVELOPE: &str = "historical-runtime/v1_6_20/qualification-envelope.json";
+const ENVELOPE_SHA: &str = "18386026f0cabb1c1edd17510cc322999f1d592a6b8ccf7fffb8e82284968268";
+
+fn original() -> Reference {
+    Reference::new(
+        Path::new(EPOCH230_99633916_DISK.state).join("terminal.json"),
+        FAILURE_SHA,
+    )
+}
+
+pub(super) fn diagnosis_binding() -> Reference {
+    Reference::new(
+        Path::new(EPOCH230_99633916_DISK.state).join("manifest-revision-diagnosis.json"),
+        DIAGNOSIS_SHA,
+    )
+}
+
+fn launch_binding() -> Reference {
+    Reference::new(
+        Path::new(EPOCH230_99633916_DISK.state).join("cadence-registration.json"),
+        LAUNCH_SHA,
+    )
+}
+
+pub(super) fn validate_runtime_provenance(
+    scope: &Hourly,
+    manifest: &HistoricalSegmentManifest,
+) -> Result<()> {
+    ensure!(
+        manifest.runtime.generation_profile
+            == format!(
+                "jetstreamer-node/0.9.0/old-faithful-to-horizon-v2@{}",
+                scope.revision
+            ),
+        "epoch 230 disk manifest has a foreign generating checkout"
+    );
+    Ok(())
+}
+
+pub(super) fn validate_exact_output(
+    manifest: &HistoricalSegmentManifest,
+    bytes: &[u8],
+    archive_bytes: u64,
+) -> Result<()> {
+    ensure!(
+        digest(bytes) == MANIFEST_SHA
+            && sha256_hex_string(&manifest.archive_sha256) == ARCHIVE_SHA
+            && archive_bytes == ARCHIVE_BYTES,
+        "epoch 230 disk manifest or exact retained archive identity changed"
+    );
+    Ok(())
+}
+
+fn read_build_document(record: &Value, root_owned: bool) -> Result<Value> {
+    let reference: Reference = serde_json::from_value(record.clone())?;
+    Ok(serde_json::from_slice(&bound_bytes(
+        &reference.path,
+        &reference.sha256,
+        JSON_LIMIT,
+        root_owned,
+    )?)?)
+}
+
+fn validate_diagnosis() -> Result<()> {
+    let scope = &EPOCH230_99633916_DISK;
+    let diagnosis = diagnosis_binding().read()?;
+    ensure!(
+        diagnosis["schema"] == "foundation-epoch230-99633916-manifest-revision-diagnosis-v1"
+            && diagnosis["terminal"] == json!(original())
+            && diagnosis["collector_expected_checkout_revision"] == scope.revision
+            && diagnosis["pinned_upstream_runtime_revision"] == UPSTREAM_REVISION
+            && diagnosis["archive_output_retained"] == true
+            && diagnosis["running_producer"] == false
+            && diagnosis["publication_authorized"] == false,
+        "foreign epoch 230 manifest diagnosis"
+    );
+    let build = read_build_document(&diagnosis["worker_build"], false)?;
+    let parent = read_build_document(&diagnosis["parent_build"], true)?;
+    let recipe = Reference::new(RECIPE.0, RECIPE.1).read()?;
+    ensure!(
+        build["schema"] == "foundation-epoch230-99633916-retained-worker-build-v1"
+            && build["source"] == scope.revision
+            && build["worker_sha256"] == scope.worker_sha
+            && build["native_tests_passed"] == 3
+            && build["recipe_sha256"] == RECIPE.1
+            && build["source_manifest_sha256"] == recipe["files"]["source.SHA256SUMS"]
+            && build["publication_authorized"] == false
+            && recipe["revision"] == scope.revision
+            && recipe["publication_authorized"] == false
+            && parent["source"] == scope.revision
+            && parent["node"] == diagnosis["parent"]
+            && parent["worker"]["sha256"] == diagnosis["worker"]["sha256"]
+            && diagnosis["worker"]["sha256"] == scope.worker_sha
+            && parent["publication_authorized"] == false,
+        "epoch 230 worker or generating checkout no longer binds its drained build"
+    );
+    let source_manifest_sha = string(&build, "source_manifest_sha256")?;
+    let files = bound_bytes(
+        Path::new(SOURCE_MANIFEST),
+        source_manifest_sha,
+        JSON_LIMIT,
+        true,
+    )?;
+    ensure!(
+        std::str::from_utf8(&files)?
+            .lines()
+            .any(|line| line == format!("{ENVELOPE_SHA}  {ENVELOPE}")),
+        "epoch 230 qualification envelope is absent from the sealed worker sources"
+    );
+    let envelope = Path::new(string(&recipe, "tree")?).join(ENVELOPE);
+    let upstream: Value =
+        serde_json::from_slice(&bound_bytes(&envelope, ENVELOPE_SHA, JSON_LIMIT, false)?)?;
+    ensure!(
+        upstream["upstream"]["commit"] == UPSTREAM_REVISION
+            && upstream["candidate"] == "solana-v1.6.20",
+        "epoch 230 worker source envelope has a foreign upstream revision"
+    );
+    Ok(())
+}
+
+fn validate_recovery_lineage(terminal: &Value, rejected: &Value) -> Result<()> {
+    ensure!(
+        rejected["state"] == "failed-needs-repair"
+            && rejected["failure"] == ORIGINAL_FAILURE
+            && rejected["private_output"].is_null()
+            && terminal["state"] == "checkpoint-verified"
+            && terminal["failure"].is_null()
+            && terminal["supersedes_terminal"] == json!(original())
+            && terminal["launch"] == json!(launch_binding())
+            && terminal["invocation_id"] == INVOCATION
+            && terminal["producer"]["ExecMainStatus"] == "0"
+            && terminal["producer"]["Result"] == "success"
+            && terminal["guard_drained"] == true
+            && terminal["producer_drained"] == true
+            && terminal["publication_authorized"] == false,
+        "epoch 230 manifest recovery does not supersede its exact clean drained failure"
+    );
+    for field in [
+        "schema",
+        "epoch",
+        "unit",
+        "invocation_id",
+        "launch",
+        "pid1_exit",
+        "producer",
+        "producer_pid",
+        "boot_id",
+        "bootstrap_slot",
+        "first_slot",
+        "first_recorded_slot",
+        "last_slot",
+        "recorded_positions",
+        "guard_drained",
+        "producer_drained",
+        "publication_authorized",
+    ] {
+        ensure!(
+            terminal[field] == rejected[field],
+            "epoch 230 manifest recovery changed {field}"
+        );
+    }
+    let output = &terminal["private_output"];
+    ensure!(
+        output["native_manifest_complete_verified"] == true
+            && output["independent_full_poh_verified"] == false
+            && output["manifest"]["sha256"] == MANIFEST_SHA
+            && output["archive"]["sha256"] == ARCHIVE_SHA
+            && output["archive"]["identity"]["bytes"] == ARCHIVE_BYTES,
+        "epoch 230 manifest recovery lacks its exact retained archive"
+    );
+    Ok(())
+}
+
+pub(super) fn validate_recovered(terminal: &Value) -> Result<()> {
+    validate_recovery_lineage(terminal, &original().read()?)
+}
+
+pub(in crate::terminal) fn recover_epoch230_99633916_manifest(
+    launch: &str,
+    rejection: &str,
+    diagnosis: &str,
+) -> Result<Value> {
+    require_root()?;
+    ensure!(
+        launch == LAUNCH_SHA && rejection == FAILURE_SHA && diagnosis == DIAGNOSIS_SHA,
+        "foreign epoch 230 manifest recovery identity"
+    );
+    validate_diagnosis()?;
+    monitor_terminal(&EPOCH230_99633916_DISK, launch, Some(original()))
+}
 
 fn member(row: &Value, key: &str, path: &Path) -> Result<Reference> {
     let reference: Reference = serde_json::from_value(row[key].clone())?;
@@ -73,12 +279,27 @@ fn successor_inputs(
     let scope = &EPOCH230_99633916_DISK;
     let root = Path::new(VERIFICATION);
     let drain = drain_ref.read()?;
-    let terminal_ref = member(
-        &drain,
-        "producer_terminal",
-        &Path::new(scope.state).join("terminal.json"),
-    )?;
+    let terminal_ref: Reference = serde_json::from_value(drain["producer_terminal"].clone())?;
+    let state = Path::new(scope.state);
+    ensure!(
+        terminal_ref.path == state.join("terminal.json")
+            || terminal_ref.path == state.join(RECOVERED_TERMINAL),
+        "foreign epoch 230 producer terminal receipt"
+    );
     let terminal = terminal_ref.read()?;
+    if terminal_ref.path == state.join(RECOVERED_TERMINAL) {
+        ensure!(
+            terminal["manifest_revision_diagnosis"] == json!(diagnosis_binding()),
+            "epoch 230 overlap has a foreign manifest diagnosis"
+        );
+        validate_recovered(&terminal)?;
+    } else {
+        ensure!(
+            terminal["supersedes_terminal"].is_null()
+                && terminal["manifest_revision_diagnosis"].is_null(),
+            "ordinary epoch 230 closure has recovery-only bindings"
+        );
+    }
     let proof = member(&drain, "completion", &root.join("completion.json"))?;
     let completed = proof.read()?;
     let launch_ref = member(&drain, "launch", &root.join("launch.json"))?;

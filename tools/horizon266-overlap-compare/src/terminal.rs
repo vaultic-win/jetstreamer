@@ -1109,6 +1109,14 @@ pub(crate) fn monitor_hourly230_99633916_disk_terminal(launch_sha: &str) -> Resu
     hourly::monitor(&hourly::EPOCH230_99633916_DISK, launch_sha)
 }
 
+pub(crate) fn recover_hourly230_99633916_manifest(
+    launch_sha: &str,
+    failure_sha: &str,
+    diagnosis_sha: &str,
+) -> Result<Value> {
+    hourly::recover_epoch230_99633916_manifest(launch_sha, failure_sha, diagnosis_sha)
+}
+
 pub(crate) fn monitor_hourly224_96813270_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH224_96813270, launch_sha)
 }

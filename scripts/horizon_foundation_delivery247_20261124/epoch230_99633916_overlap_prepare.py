@@ -150,7 +150,10 @@ def verified_inputs(helper):
         return {"state": "waiting", "receipt": str(path), "publication_authorized": False}
     drain_ref = ref(path)
     drain = bound(drain_ref)
-    terminal = member(helper, drain, "producer_terminal", RUNTIME / "terminal.json")
+    terminal_ref = drain["producer_terminal"]
+    terminal = bound(terminal_ref)
+    verification = runpy.run_path(str(Path(__file__).with_name("epoch230_99633916_verify.py")))
+    verification["selected_terminal"](helper, terminal_ref, terminal, plan)
     result = member(helper, drain, "completion", VERIFICATION / "completion.json")
     launch = member(helper, drain, "launch", VERIFICATION / "launch.json")
     assert terminal["invocation_id"] == result["producer_invocation"] == INVOCATION

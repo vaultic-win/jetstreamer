@@ -16,6 +16,20 @@ BASE = Path("/var/lib/jetstreamer")
 RUNTIME = BASE / "horizon230-99633916-disk-production-v1"
 STATE = BASE / "horizon230-99633916-private-verification-v1"
 TERMINAL = RUNTIME / "terminal.json"
+RECOVERED = RUNTIME / "terminal-manifest-recovery.json"
+REJECTION = {
+    "path": str(TERMINAL),
+    "sha256": "88867f9a0d36065c658f8b1d0de7fca6694cc75594c33123e94c79fe5928a780",
+}
+DIAGNOSIS = {
+    "path": str(RUNTIME / "manifest-revision-diagnosis.json"),
+    "sha256": "479aec6229f362c1782947deeaa3d5a1ad6b40275b1ae7e50f25e797839f73a8",
+}
+PRIOR_COMPARISON = {
+    "path": str(BASE / "horizon230-99625903-retained-overlap-prospect-v1/comparison-v2/verified-drain.json"),
+    "sha256": "1e1cff2190c0b2bfe0975948f2269c01fa12af2b83197f01516e64b4e674858f",
+}
+DISPATCH_IMAGE = STATE / "dispatch-manifest-recovery.py"
 PLAN = {
     "path": str(BASE / "horizon230-99633916-post-exit-verification-preparation-v1/verify-segment-plan.json"),
     "sha256": "cc3d0f2f5be8b8e3fe922d955721bca31487eaeb2cf8a02b162cc99d8d1eeadd",
@@ -166,11 +180,53 @@ def check_manifest(manifest, data, profile):
     assert manifest["bootstrap"] == data["bootstrap_checkpoint"] and manifest["terminal"] == data["terminal_checkpoint"]
     assert manifest["archive_sha256"] == data["archive"]["sha256"]
     assert manifest["worker_executable_sha256"] == profile["worker"]["sha256"]
+    if data["manifest"]["sha256"] == "ab5e44f77b084ade24350cf13df066734c1948d1b51cb857c03aeaa670366a4a":
+        runtime = manifest["runtime"]
+        assert runtime["runtime_revision"] == "77bdb45d4af61fc687161ec06cc0178ff79726d5"
+        assert runtime["generation_profile"] == (
+            "jetstreamer-node/0.9.0/old-faithful-to-horizon-v2@afbb84baaf053dfd77fc5b54ac9cc7cf34fd8eec"
+        )
+
+
+def validate_recovery(terminal, original, diagnosis):
+    assert terminal["supersedes_terminal"] == REJECTION and terminal["manifest_revision_diagnosis"] == DIAGNOSIS
+    assert original["state"] == "failed-needs-repair" and original["private_output"] is None
+    assert original["failure"] == "hourly replay manifest does not bind the recorded extent, bootstrap, worker and checkpoint"
+    assert diagnosis["schema"] == "foundation-epoch230-99633916-manifest-revision-diagnosis-v1"
+    assert diagnosis["terminal"] == REJECTION and diagnosis["publication_authorized"] is False
+    assert diagnosis["pinned_upstream_runtime_revision"] == "77bdb45d4af61fc687161ec06cc0178ff79726d5"
+    assert diagnosis["collector_expected_checkout_revision"] == "afbb84baaf053dfd77fc5b54ac9cc7cf34fd8eec"
+    fields = ("schema", "epoch", "unit", "invocation_id", "launch", "pid1_exit", "producer", "producer_pid",
+              "boot_id", "bootstrap_slot", "first_slot", "first_recorded_slot", "last_slot", "recorded_positions",
+              "producer_drained", "guard_drained", "publication_authorized")
+    assert all(original[key] == terminal[key] for key in fields)
+    private = terminal["private_output"]
+    assert private["archive"]["sha256"] == "69e46868db071dd6d0371920d3ebf85da30b425e686a052a9b24b6c9a267f029"
+    assert private["archive"]["identity"]["bytes"] == 9_943_667_064
+    assert private["manifest"]["sha256"] == "ab5e44f77b084ade24350cf13df066734c1948d1b51cb857c03aeaa670366a4a"
+
+
+def selected_terminal(helper, reference, terminal, plan=None):
+    bound = helper["bound"]
+    if reference["path"] == str(TERMINAL):
+        assert terminal.get("supersedes_terminal") is terminal.get("manifest_revision_diagnosis") is None
+        return
+    assert reference["path"] == str(RECOVERED)
+    validate_recovery(terminal, bound(REJECTION), bound(DIAGNOSIS))
+    plan = plan if plan is not None else bound(PLAN)
+    prior = bound(PRIOR_COMPARISON)
+    assert prior["pid1_success_cursor"] and prior["publication_authorized"] is False
+    report = bound(prior["completion"])
+    verified = bound(plan["predecessor_verified"])
+    assert report["schema"] == "foundation-epoch230-99625903-private-overlap-v1"
+    assert report["successor"] == bound(verified["completion"])["terminal"] and report["successor_verification"] == verified["completion"]
+    assert report["publication_authorized"] is False and (report["positions"], report["blocks"]) == (15_351, 14_200)
 
 
 def closed_inputs(helper, plan, profile, anchor, terminal_ref):
     bound, props, run, ref, ident = (helper[k] for k in ("bound", "props", "run", "reference", "ident"))
     terminal = bound(terminal_ref)
+    selected_terminal(helper, terminal_ref, terminal, plan)
     data = check_terminal(plan, terminal, anchor)
     captured = bound(terminal["pid1_exit"])
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip().replace("-", "")
@@ -210,7 +266,7 @@ def closed_inputs(helper, plan, profile, anchor, terminal_ref):
     assert not Path(plan["archive"]).with_suffix(".jet.sha256").exists()
     manifest = {key: data["manifest"][key] for key in ("path", "sha256")}
     check_manifest(bound(manifest, sealed=False), data, profile)
-    assert ref(TERMINAL) == terminal_ref
+    assert ref(terminal_ref["path"]) == terminal_ref
     return dict(terminal=terminal_ref, archive=data["archive"], manifest=data["manifest"], pid1_success=success, boot=boot)
 
 
@@ -284,7 +340,7 @@ def dispatch(helper, plan, profile, anchor):
     ref, bound, publish, props = (helper[k] for k in ("reference", "bound", "publish", "props"))
     if not TERMINAL.is_file():
         return {"waiting": "terminal receipt pending"}
-    terminal_ref = ref(TERMINAL)
+    terminal_ref = ref(RECOVERED if RECOVERED.is_file() else TERMINAL)
     terminal = bound(terminal_ref)
     check_terminal_identity(plan, terminal)
     if terminal["state"] == "failed-needs-repair":
@@ -301,7 +357,7 @@ def dispatch(helper, plan, profile, anchor):
         assert not (STATE / "admission.json").exists(), "existing admission requires exact reconciliation"
         helper["drained"](UNIT)
         fit = decide_fit(helper, closed, dispatch_ref, snapshot)
-        assert ref(TERMINAL) == closed["terminal"]
+        assert ref(closed["terminal"]["path"]) == closed["terminal"]
         admission = publish(STATE / "admission.json", dict(plan=PLAN, actor=ref(ACTOR), closure=closed,
                             reader=reader, fit=fit, publication_authorized=False))
         settings = ("AllowedCPUs=26-27", "CPUAffinity=26-27", "MemoryMax=5G", "MemorySwapMax=0", "TasksMax=64",
@@ -336,7 +392,8 @@ def verify(helper, plan, digest):
     assert admission["publication_authorized"] is False and min(admission["fit"]["margins"].values()) >= 0
     assert ref(plan["reader"]["path"]) == plan["reader"] == admission["reader"]["reader"]
     closure = admission["closure"]
-    assert ref(TERMINAL) == closure["terminal"]
+    assert ref(closure["terminal"]["path"]) == closure["terminal"]
+    selected_terminal(helper, closure["terminal"], bound(closure["terminal"]), plan)
     manifest = Path(closure["manifest"]["path"])
     manifest_ref = {key: closure["manifest"][key] for key in ("path", "sha256")}
     assert ident(manifest.lstat()) == closure["manifest"]["identity"] and ref(manifest, sealed=False) == manifest_ref
@@ -359,7 +416,7 @@ def verify(helper, plan, digest):
         check_transcript(helper, stdout.read_text())
         assert stamp == ident(os.fstat(stream.fileno())) == ident(path.lstat())
     assert ident(manifest.lstat()) == closure["manifest"]["identity"] and ref(manifest, sealed=False) == manifest_ref
-    assert ref(TERMINAL) == closure["terminal"]
+    assert ref(closure["terminal"]["path"]) == closure["terminal"]
     return publish(STATE / "completion.json", dict(
         schema=RESULT_SCHEMA, epoch=230, launch=launch, preparation=PLAN, verifier=plan["reader"],
         terminal=closure["terminal"], archive=closure["archive"], manifest=closure["manifest"],
@@ -377,7 +434,8 @@ def collect(helper):
     assert admission["plan"] == PLAN and result["launch"] == launch and result["verifier_invocation"] == actor["owner"]["InvocationID"]
     closure = admission["closure"]
     assert result["schema"] == RESULT_SCHEMA and result["epoch"] == 230
-    assert ref(TERMINAL) == closure["terminal"]
+    assert ref(closure["terminal"]["path"]) == closure["terminal"]
+    selected_terminal(helper, closure["terminal"], bound(closure["terminal"]))
     assert all(result[key] == closure[key] for key in ("terminal", "archive", "manifest"))
     assert result["producer_invocation"] == INVOCATION and (result["positions"], result["blocks"]) == (POSITIONS, BLOCKS)
     assert result["full_poh_verified"] is result["verified"] is True and result["publication_authorized"] is False
@@ -417,10 +475,10 @@ def main():
             case ["qualify"]:
                 result = qualify_live(helper, plan, launch)
             case ["dispatch"]:
-                assert ACTOR == STATE / "dispatch.py"
+                assert ACTOR == DISPATCH_IMAGE
                 result = dispatch(helper, plan, profile, anchor)
             case ["verify", digest]:
-                assert ACTOR == STATE / "dispatch.py"
+                assert ACTOR == DISPATCH_IMAGE
                 result = verify(helper, plan, digest)
             case ["collect"]:
                 assert ACTOR == STATE / "dispatch.py"

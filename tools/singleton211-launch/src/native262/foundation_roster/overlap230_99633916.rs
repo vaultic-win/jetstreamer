@@ -9,12 +9,18 @@ const MEMORY: u64 = 16 << 30;
 const RUNTIME_SECONDS: u64 = 55 * 60;
 const STATE: &str = "/var/lib/jetstreamer/horizon230-99633916-private-overlap-v1";
 const TERMINAL: &str = "/var/lib/jetstreamer/horizon230-99633916-disk-production-v1/terminal.json";
+const RECOVERED: &str =
+    "/var/lib/jetstreamer/horizon230-99633916-disk-production-v1/terminal-manifest-recovery.json";
+const REJECTION_SHA: &str = "88867f9a0d36065c658f8b1d0de7fca6694cc75594c33123e94c79fe5928a780";
+const DIAGNOSIS: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon230-99633916-disk-production-v1/manifest-revision-diagnosis.json",
+    "479aec6229f362c1782947deeaa3d5a1ad6b40275b1ae7e50f25e797839f73a8",
+);
 const VERIFICATION: &str = "/var/lib/jetstreamer/horizon230-99633916-private-verification-v1";
 const VERIFIER: &str = "qa-foundation-230-99633916-private-verification-v1.service";
 const PRODUCER: &str = "horizon-qualify-230-retained-99633916-disk-v1.service";
 const INVOCATION: &str = "3774ef6c9dec4343a37029ac01e29af4";
-const BUILD_SHA: &str = "9468d094ad99d5763286be9465fa760373071725dd89399a31d72fb589af9008";
-const BUILD_ROOT: &str = "/var/lib/jetstreamer/horizon230-99633916-private-overlap-build-v1";
+const BUILD_ROOT: &str = "/var/lib/jetstreamer/horizon230-99633916-private-overlap-build-v2";
 const CONTROLLER: &str = "qa-230-retained-99633916-disk-controller-v1.service";
 const WATCHER: &str = "epoch230-retained-99633916-disk-terminal-v1.service";
 const GUARD: &str = "horizon-230-retained-99633916-disk-protective-v1.service";
@@ -25,6 +31,7 @@ const PLAN: (&str, &str) = (
 );
 const COMPARATOR_SOURCE: &str =
     "tools/horizon266-overlap-compare/src/terminal/hourly230_99633916.rs";
+const COMPARATOR_SHA: &str = "64350fb3d70cf944d3188ad68954d26f63d94985468d8c40960fdd3752df73b0";
 const COMMAND: &str = "compare-hourly230-99633916-retained-overlap";
 const ADMISSION: &str = "foundation-epoch230-99633916-private-overlap-admission-v1";
 const LAUNCH: &str = "foundation-epoch230-99633916-private-overlap-launch-v1";
@@ -141,11 +148,38 @@ fn validate_proof(
 fn verification_gate(terminal: &Bound, verifier_drain: &Bound) -> Result<()> {
     let root = Path::new(VERIFICATION);
     ensure!(
-        terminal.path == Path::new(TERMINAL)
+        [TERMINAL, RECOVERED]
+            .iter()
+            .any(|path| terminal.path == Path::new(path))
             && verifier_drain.path == root.join("verified-drain.json"),
         "foreign epoch 230 terminal or verifier drain"
     );
     let closed = terminal.sealed()?;
+    if terminal.path == Path::new(RECOVERED) {
+        let rejected = Bound::new(TERMINAL, REJECTION_SHA);
+        let diagnosis = Bound::new(DIAGNOSIS.0, DIAGNOSIS.1);
+        let original = rejected.sealed()?;
+        let evidence = diagnosis.sealed()?;
+        ensure!(
+            closed["supersedes_terminal"] == json!(rejected)
+                && closed["manifest_revision_diagnosis"] == json!(diagnosis)
+                && original["state"] == "failed-needs-repair"
+                && original["private_output"].is_null()
+                && original["invocation_id"] == closed["invocation_id"]
+                && original["pid1_exit"] == closed["pid1_exit"]
+                && original["launch"] == closed["launch"]
+                && original["producer"] == closed["producer"]
+                && evidence["terminal"] == json!(rejected)
+                && evidence["publication_authorized"] == false,
+            "epoch 230 overlap lacks its original manifest rejection or diagnosis"
+        );
+    } else {
+        ensure!(
+            closed["supersedes_terminal"].is_null()
+                && closed["manifest_revision_diagnosis"].is_null(),
+            "ordinary epoch 230 overlap has recovery-only bindings"
+        );
+    }
     let drain = verifier_drain.sealed()?;
     let completion = member(root, &drain["completion"], "completion.json")?.sealed()?;
     let launch = member(root, &drain["launch"], "launch.json")?.sealed()?;
@@ -164,10 +198,6 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     let census = binding(&booked["roster"])?.sealed()?;
     let build_root = Path::new(BUILD_ROOT);
     let build_ref = member(build_root, &booked["build_drain"], "verified-drain.json")?;
-    ensure!(
-        build_ref.sha256 == BUILD_SHA,
-        "foreign epoch 230 overlap build drain"
-    );
     let build = build_ref.sealed()?;
     let image = member(
         build_root,
@@ -176,21 +206,18 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     )?;
     let provenance = member(build_root, &build["build"], "output/build.json")?.sealed()?;
     ensure!(
-        build["schema"] == "foundation-epoch230-99633916-overlap-build-drain-v1"
+        build["schema"] == "foundation-epoch230-99633916-overlap-build-drain-v2"
             && build["publication_authorized"] == false
             && !text(&build, "pid1_success_cursor")?.is_empty()
             && build["invocation_id"] == provenance["invocation_id"]
             && provenance["publication_authorized"] == false
             && provenance["artifacts"]["horizon266-overlap-compare"] == json!(image)
-            && hex(
-                text(&provenance["compiled_sources"], COMPARATOR_SOURCE)?,
-                64
-            )
+            && provenance["compiled_sources"][COMPARATOR_SOURCE] == COMPARATOR_SHA
             && booked["binary"] == json!(image),
         "foreign epoch 230 overlap image"
     );
     image.artifact()?;
-    member(root, &booked["actor"], "dispatch.py")?.artifact()?;
+    member(root, &booked["actor"], "dispatch-manifest-recovery.py")?.artifact()?;
     let terminal = binding(&booked["terminal"])?;
     let verifier_drain = binding(&booked["verification"])?;
     verification_gate(&terminal, &verifier_drain)?;

@@ -2,7 +2,9 @@
 use super::*;
 #[path = "hourly230_99633916.rs"]
 mod epoch230_99633916;
-pub(super) use epoch230_99633916::compare_epoch230_99633916_overlap;
+pub(super) use epoch230_99633916::{
+    compare_epoch230_99633916_overlap, recover_epoch230_99633916_manifest,
+};
 use std::io::BufRead;
 use std::{
     thread,
@@ -1729,6 +1731,12 @@ pub(super) fn check_296_recovered_predecessor(profile_sha: &str) -> Result<Value
 }
 
 fn authorize_manifest(scope: &Hourly, manifest: &HistoricalSegmentManifest) -> Result<()> {
+    let revision = if scope.unit == EPOCH230_99633916_DISK.unit {
+        epoch230_99633916::validate_runtime_provenance(scope, manifest)?;
+        epoch230_99633916::UPSTREAM_REVISION
+    } else {
+        scope.revision
+    };
     ensure!(
         manifest.epoch == scope.epoch
             && manifest.output_slot_start == scope.first_record
@@ -1742,7 +1750,7 @@ fn authorize_manifest(scope: &Hourly, manifest: &HistoricalSegmentManifest) -> R
             && manifest.terminal.last_blockhash == scope.terminal_block
             && manifest.terminal.slot_complete
             && manifest.runtime.runtime_profile == scope.runtime
-            && manifest.runtime.runtime_revision == scope.revision
+            && manifest.runtime.runtime_revision == revision
             && manifest.runtime.runtime_admission == SegmentRuntimeAdmission::Candidate
             && manifest.runtime.genesis_hash == GENESIS
             && sha256_hex_string(&manifest.worker_executable_sha256) == scope.worker_sha,
@@ -1836,6 +1844,9 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
+    if scope.unit == EPOCH230_99633916_DISK.unit {
+        epoch230_99633916::validate_exact_output(&manifest, &manifest_bytes, archive_id.bytes)?;
+    }
     if [EPOCH296_128273877_DIRECT_SPLIT.unit, EPOCH296_128287189_DIRECT_SPLIT.unit, EPOCH296_128301969_DIRECT_SPLIT.unit, EPOCH296_128311552_DIRECT_SPLIT.unit, EPOCH296_128311552_DIRECT_SPLIT_RETRY.unit]
         .contains(&scope.unit)
     {
@@ -2599,8 +2610,13 @@ pub(super) fn recover_296_cursor(launch_sha: &str, failure_sha: &str) -> Result<
 fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference>) -> Result<Value> {
     require_root()?;
     let state = Path::new(scope.state);
+    let manifest_recovery = recovery.is_some() && scope.unit == EPOCH230_99633916_DISK.unit;
     let completion = state.join(if recovery.is_some() {
-        "terminal-cursor-recovery.json"
+        if manifest_recovery {
+            epoch230_99633916::RECOVERED_TERMINAL
+        } else {
+            "terminal-cursor-recovery.json"
+        }
     } else {
         "terminal.json"
     });
@@ -2621,11 +2637,15 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
                 && rejected["launch"] == json!(launch_ref)
                 && rejected["invocation_id"] == invocation
                 && rejected["state"] == "failed-needs-repair"
-                && rejected["failure"] == "restored epoch 296 bootstrap Bank differs from the verified predecessor"
+                && rejected["failure"] == if manifest_recovery {
+                    epoch230_99633916::ORIGINAL_FAILURE
+                } else {
+                    "restored epoch 296 bootstrap Bank differs from the verified predecessor"
+                }
                 && rejected["guard_drained"] == true
                 && rejected["producer_drained"] == true
                 && rejected["publication_authorized"] == false,
-            "cursor recovery requires the original drained terminal rejection",
+            "terminal recovery requires the original drained rejection",
         );
     }
     if completion.try_exists()? {
@@ -2636,9 +2656,14 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
                 && done["invocation_id"] == invocation
                 && done["guard_drained"] == true
                 && done["supersedes_terminal"] == json!(recovery)
+                && (!manifest_recovery
+                    || done["manifest_revision_diagnosis"] == json!(epoch230_99633916::diagnosis_binding()))
                 && done["publication_authorized"] == false,
             "foreign hourly replay terminal receipt"
         );
+        if manifest_recovery {
+            epoch230_99633916::validate_recovered(&done)?;
+        }
         return Ok(json!({"terminal": reference}));
     }
 
@@ -2647,6 +2672,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
         .replace('-', "");
     let exit_dir = state.join("exit");
     if !exit_dir.try_exists()? {
+        ensure!(recovery.is_none(), "terminal recovery requires the saved PID 1 exit");
         exit::capture_registered(
             &producer,
             &launch_ref,
@@ -2726,7 +2752,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
         check_owner()?;
         let active = check_timer(scope, &predecessor::timer_state(scope.timer)?, timer_iid)?;
         ensure!(recovery.is_none() || (!active && intent.try_exists()?),
-            "cursor recovery requires the existing terminal drain");
+            "terminal recovery requires the existing guard drain");
         if intent.try_exists()? {
             ensure!(
                 predecessor::sealed_document(&intent)?.1 == intent_body,
@@ -2803,6 +2829,10 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
     });
     if let Some(failure) = recovery {
         body["supersedes_terminal"] = json!(failure);
+    }
+    if manifest_recovery {
+        epoch230_99633916::validate_recovered(&body)?;
+        body["manifest_revision_diagnosis"] = json!(epoch230_99633916::diagnosis_binding());
     }
     let terminal = predecessor::seal_in_state(&completion, &body)?;
     Ok(json!({"terminal": terminal}))
@@ -2899,6 +2929,19 @@ mod tests {
             "emitted_raw_write_versions": {"start": 1, "end": 2}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn disk_epoch230_manifest_distinguishes_upstream_from_generating_checkout() {
+        let scope = &EPOCH230_99633916_DISK;
+        let mut manifest = fixture_manifest(scope);
+        manifest.runtime.generation_profile =
+            format!("jetstreamer-node/0.9.0/old-faithful-to-horizon-v2@{}", scope.revision);
+        assert!(authorize_manifest(scope, &manifest).is_err());
+        manifest.runtime.runtime_revision = epoch230_99633916::UPSTREAM_REVISION.to_owned();
+        assert!(authorize_manifest(scope, &manifest).is_ok());
+        manifest.runtime.generation_profile.push_str("-foreign");
+        assert!(authorize_manifest(scope, &manifest).is_err());
     }
 
     #[test]

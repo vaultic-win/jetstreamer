@@ -85,6 +85,51 @@ class ReceiptFixture(unittest.TestCase):
         self.assertEqual(self.bound(actor.dispatch(helper, self.plan, {}, self.anchor))["terminal"], terminal)
         self.assertFalse((self.state / "admission.json").exists())
 
+    def test_recovered_terminal_binds_original_rejection_and_previous_comparison(self):
+        rejected = self.good | {
+            "state": "failed-needs-repair", "private_output": None, "pid1_exit": "original-exit",
+            "producer_pid": 17, "boot_id": "boot",
+            "failure": "hourly replay manifest does not bind the recorded extent, bootstrap, worker and checkpoint",
+        }
+        diagnosis = {
+            "schema": "foundation-epoch230-99633916-manifest-revision-diagnosis-v1",
+            "terminal": actor.REJECTION, "publication_authorized": False,
+            "pinned_upstream_runtime_revision": "77bdb45d4af61fc687161ec06cc0178ff79726d5",
+            "collector_expected_checkout_revision": "afbb84baaf053dfd77fc5b54ac9cc7cf34fd8eec",
+        }
+        output = self.output | {
+            "archive": {"sha256": "69e46868db071dd6d0371920d3ebf85da30b425e686a052a9b24b6c9a267f029",
+                        "identity": {"bytes": 9_943_667_064}},
+            "manifest": {"sha256": "ab5e44f77b084ade24350cf13df066734c1948d1b51cb857c03aeaa670366a4a"},
+        }
+        recovered = rejected | {
+            "state": "checkpoint-verified", "failure": None, "private_output": output,
+            "supersedes_terminal": actor.REJECTION, "manifest_revision_diagnosis": actor.DIAGNOSIS,
+        }
+        plan = {"predecessor_verified": {"path": "prior-verification"}}
+        prior_poh = {"path": "prior-poh"}
+        prior_report = {
+            "schema": "foundation-epoch230-99625903-private-overlap-v1", "successor": "prior-terminal",
+            "successor_verification": prior_poh, "publication_authorized": False, "positions": 15_351, "blocks": 14_200,
+        }
+        fake = {actor.REJECTION["path"]: rejected, actor.DIAGNOSIS["path"]: diagnosis,
+                actor.PRIOR_COMPARISON["path"]: {"completion": {"path": "prior-comparison"},
+                                               "pid1_success_cursor": "cursor", "publication_authorized": False},
+                "prior-comparison": prior_report, "prior-verification": {"completion": prior_poh},
+                "prior-poh": {"terminal": "prior-terminal"}}
+        helper = {"bound": lambda reference: fake[reference["path"]]}
+        source = {"path": str(actor.RECOVERED)}
+        actor.selected_terminal(helper, source, recovered, plan)
+        for changed in ({"pid1_exit": "other"}, {"supersedes_terminal": {}},
+                        {"manifest_revision_diagnosis": {}}, {"recorded_positions": actor.POSITIONS - 1}):
+            with self.subTest(changed=changed), self.assertRaises(AssertionError):
+                actor.selected_terminal(helper, source, recovered | changed, plan)
+        with self.assertRaises(AssertionError):
+            actor.selected_terminal(helper, {"path": str(actor.TERMINAL)}, recovered, plan)
+        with patch.dict(prior_report, successor="foreign"):
+            with self.assertRaises(AssertionError):
+                actor.selected_terminal(helper, source, recovered, plan)
+
     def test_census_precedes_cycle_lock_and_verifier_requests_collector(self):
         terminal = self.publish(self.terminal, self.good)
         helper = self.helpers()

@@ -711,6 +711,11 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly230-99633916-disk-terminal" => {
             terminal::monitor_hourly230_99633916_disk_terminal(digest)?
         }
+        [command, launch, failure, diagnosis]
+            if command == "recover-hourly230-99633916-manifest-terminal" =>
+        {
+            terminal::recover_hourly230_99633916_manifest(launch, failure, diagnosis)?
+        }
         [command, digest] if command == "monitor-hourly224-96813270-terminal" => {
             terminal::monitor_hourly224_96813270_terminal(digest)?
         }
