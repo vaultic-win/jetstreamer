@@ -1,9 +1,9 @@
-"""Enroll the private ext4 epoch 264 production scope after the Foundation Token trial."""
+"""Enroll the private ext4 epoch 264 production scope after the Foundation Token trial status repair."""
 
 from pathlib import Path
 import sys
 
-import foundation_229_98977565_token_trial_cadence as previous
+import foundation_229_token_trial_native_status_cadence as previous
 from foundation_230_99633916_overlap_cadence import render_cycle as rebind_native_entry
 from epoch264_114079612_disk_launch import PREFLIGHT, PROFILE, RELEASE
 from epoch264_114079612_disk_prepare import BASE, ROOT, STATE, UNIT
@@ -13,6 +13,8 @@ CYCLE = CONTROL / "cycle-foundation-264-114079612-disk-v1.py"
 VERSION = "retained-264-114079612-disk-v1"
 KIND = "epoch264-private-114079612-disk-window"
 NATIVE_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/disk264.rs"
+OVERLAP_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/overlap266_115114663.rs"
+OVERLAP_SHA = "ed39a5b596bb0ae15d2682f36d712ff8db976b77ec08618e819bf7d305b0a1af"
 
 
 def install_meter(meter):
@@ -57,7 +59,7 @@ def render_cycle(parent, raw, entry):
     assert source.count(cohort) == 1
     hooks = (
         "    import foundation_264_114079612_disk_cadence as disk264\n"
-        "    release264 = disk264.checked_release()\n"
+        "    release264 = disk264.cycle_release()\n"
         "    assert publication_handoff.checked_image(release264['previous_fleet']) == str(fleet_image)\n"
         "    fleet_image = Path(publication_handoff.checked_image(release264['fleet']))\n"
         "    if disk264.VERSION in diagnostic296_meter.ATTEMPTS:\n"
@@ -69,14 +71,23 @@ def render_cycle(parent, raw, entry):
     return output.encode()
 
 
+def cycle_release():
+    from epoch258_retry_cadence import sealed
+    from ordinary249.delivery248 import bound
+
+    release = bound(sealed(RELEASE))
+    assert release["schema"] == "foundation-epoch264-114079612-disk-fleet-release-v1"
+    assert release["cycle"] == sealed(CYCLE)
+    return release
+
+
 def checked_release():
     from epoch258_retry_cadence import sealed
     from ordinary249.delivery248 import bound
 
     parent = previous.checked_release()
-    release = bound(sealed(RELEASE))
+    release = cycle_release()
     entry = Path(__file__).resolve()
-    assert release["schema"] == "foundation-epoch264-114079612-disk-fleet-release-v1"
     assert release["previous_release"] == sealed(previous.RELEASE)
     assert release["previous_binding"] == parent["cadence_entry"]
     assert release["previous_roster"] == parent["roster"]
@@ -90,7 +101,6 @@ def checked_release():
     assert release["preflight"] == PREFLIGHT == sealed(Path(PREFLIGHT["path"]))
     for key in ("roster", "collector", "fleet", "cycle", "build_drain"):
         assert release[key] == sealed(Path(release[key]["path"])), key
-    assert release["cycle"] == sealed(CYCLE)
     assert CYCLE.read_bytes() == render_cycle(parent, Path(parent["cycle"]["path"]).read_bytes(), entry)
     proof = bound(release["qualification"])
     assert proof["schema"] == "foundation-epoch264-114079612-disk-fleet-qualification-v1"
@@ -107,11 +117,12 @@ def checked_release():
     ):
         assert built["artifacts"][name] == release[field], field
     assert NATIVE_SOURCE in built["compiled_sources"]
+    assert built["compiled_sources"][OVERLAP_SOURCE] == OVERLAP_SHA
     assert bound(built["recipe"])["previous_release"] == release["previous_release"]
     incumbent = bound(bound(parent["build_drain"])["build"])["compiled_sources"]
     roster_modules = (
         "checkpoint227/retained98233224", "demotion229", "trace_overlap229",
-        "overlap230_99633916", "overlap266_115114663", "assembly296", "verification296", "publication296",
+        "overlap230_99633916", "assembly296", "verification296", "publication296",
     )
     native = "tools/singleton211-launch/src/native262/foundation_roster/"
     for path in [*(f"{native}{name}.rs" for name in roster_modules), "jetstreamer-r2/src/fleet/demotion229.rs"]:

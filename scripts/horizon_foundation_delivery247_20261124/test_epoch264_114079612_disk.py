@@ -79,6 +79,8 @@ class Disk264(unittest.TestCase):
         self.assertIn("from foundation_r2_status_retirement_cadence import reconcile", text)
         self.assertIn("token_release = token229_binding.cycle_release()", text)
         self.assertIn("token_closed = token229_98977565.register(plan)", text)
+        self.assertIn("release264 = disk264.cycle_release()", text)
+        self.assertIn("import foundation_229_98977565_token_trial_cadence as token229_binding", text)
         self.assertNotIn("foundation_229_98977565_token_trial_cadence.py',\n           \"--run-native-binding\"", text)
         self.assertIn("foundation_264_114079612_disk_cadence.py',\n           \"--run-native-binding\"", text)
         with self.assertRaises(AssertionError):

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import stat
 import sys
@@ -49,6 +50,24 @@ OWNERS_230 = (
 STARTUP_SECONDS = 90
 FIRST_WORKER_TIMEOUT = 50
 STARTUP_SCOPE = "foundation264-114079612-disk-startup-v1.scope"
+TOKEN_CONTROLLER = "qa-229-hourly-98977565-token-trial-controller-v1.service"
+VERIFICATION_SUPPORT = (
+    ("qa-foundation-212-91635541-verification-dispatch-v1.service",
+     "qa-foundation-212-91635541-private-verification-v1.service",
+     BASE / "horizon212-91635541-private-verification-v1"),
+    ("checkpoint-foundation-227-98241655-private-verification.service",
+     "qa-foundation-227-98241655-private-verification-v1.service",
+     BASE / "horizon227-98241655-private-verification-v1"),
+    ("qa-foundation-230-99633916-verification-dispatch-v1.service",
+     "qa-foundation-230-99633916-private-verification-v1.service",
+     BASE / "horizon230-99633916-private-verification-v1"),
+    ("qa-foundation-230-99633916-overlap-dispatch-v1.service",
+     "qa-foundation-230-99633916-private-overlap-v1.service",
+     BASE / "horizon230-99633916-private-overlap-v1"),
+    ("qa-foundation-266-115114663-verification-dispatch-v1.service",
+     "foundation-266-through-115114663-full-poh-v1.service",
+     BASE / "horizon266-through-115114663-full-poh-v1"),
+)
 
 
 def wait(check, timeout, reason):
@@ -130,12 +149,26 @@ def standing(ops):
     return manager, installed, release_ref, release, profile, fixture
 
 
+def verification_support(running):
+    rows = {TOKEN_CONTROLLER: (BASE / "horizon229-98977565-token-trial-fleet-v1/controller-launch.json",
+                              "owner", 128 << 20)}
+    for dispatcher, verifier, directory in VERIFICATION_SUPPORT:
+        if dispatcher in running:
+            invocation = running[dispatcher]["InvocationID"]
+            assert re.fullmatch("[0-9a-f]{32}", invocation), dispatcher
+            rows[dispatcher] = (directory / f"dispatch-{invocation}.json", "owner", 0)
+        rows[verifier] = (directory / "launch.json", "owner", 64 << 20)
+    return rows
+
+
 def match_live(ops, quote, fixture):
     support = ops["support_tools"]()
     actor = fixture["runner"]
     assert ops["reference"](actor["path"]) == actor
     fixture_tools = runpy.run_path(actor["path"])
-    extra = fixture_tools["build_support"](ops, support["running"]().keys() - quote["owners"].keys())
+    running = support["running"]()
+    extra = fixture_tools["build_support"](ops, running.keys() - quote["owners"].keys())
+    extra.update(verification_support(running))
     # The focused quote carries the same sealed owner and guard rows as a census.
     # Reuse only the support-accounting shape here. The fit below uses the actual
     # focused capacity, which already includes the full candidate reservation.
@@ -164,7 +197,7 @@ def match_live(ops, quote, fixture):
     }
     assert min(margins.values()) >= 0, margins
     support["assert_same_running"](owners, quote)
-    return {"support": supplemental, "margins": margins}
+    return {"owners": owners, "guard_units": sorted(guards), "support": supplemental, "margins": margins}
 
 
 def write_plan(path, value):
@@ -387,8 +420,9 @@ def main():
     protected_floor(quote, profile)
     turnover, release_296 = require_turnover(ops, quote)
     if sys.argv[1:] == ["quote"]:
+        fit = match_live(ops, quote, fixture)
         print(json.dumps({"quote": quote_ref, "release": release_ref, "turnover_230": turnover, "turnover_296_prefix_release": release_296,
-                          "production_admitted": False}, sort_keys=True))
+                          "fit": fit, "production_admitted": False}, sort_keys=True))
         return
     with ops["cycle_lock"]():
         assert standing(ops)[:3] == (manager, install, release_ref)
