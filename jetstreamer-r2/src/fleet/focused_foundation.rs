@@ -2619,7 +2619,9 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
             && plan["receipt_directory"] == format!("/var/lib/jetstreamer/{}/guard-receipts", scope.state)
             && plan["maximum_root_physical_bytes"] == scope.cap
             && plan["minimum_free_bytes"].as_u64().is_some_and(|floor| {
-                if scope.unit == CHECKPOINT_264_114079612_OOM_RETRY_UNIT {
+                if matches!(scope.unit, HOURLY_212_91635541_UNIT | HOURLY_212_91635541_RETRY_UNIT) {
+                    floor > 0
+                } else if scope.unit == CHECKPOINT_264_114079612_OOM_RETRY_UNIT {
                     floor >= 128 << 20
                 } else {
                     floor >= 3_770_104_987_645
@@ -2724,6 +2726,25 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         let release = evidence(launch, "guard_release_fit")?;
         let roster = evidence(&admission, "roster")?;
         let token = evidence(launch, "launch_token")?;
+        let guard_floor_matches = if matches!(scope.unit, HOURLY_212_91635541_UNIT | HOURLY_212_91635541_RETRY_UNIT) {
+            let native_floor = roster["focused_212_quote"]["minimum_free_bytes"]
+                .as_u64()
+                .context("epoch 212 admitted guard floor missing")?;
+            let supplemental = admission["fit"]["additional_support_disk_bytes"]
+                .as_u64()
+                .context("epoch 212 supplemental disk charge missing")?;
+            native_floor.checked_add(supplemental).is_some_and(|floor| {
+                admission["minimum_free_bytes"] == floor
+                    && release["fit"]["additional_support_disk_bytes"] == supplemental
+                    && release["fit"]["support"] == admission["fit"]["support"]
+            })
+        } else {
+            roster["capacity"][if scope.unit == CHECKPOINT_264_114079612_OOM_RETRY_UNIT {
+                "checkpoint_264_worker_guard_floor_bytes"
+            } else {
+                "guard_floor_bytes"
+            }] == admission["minimum_free_bytes"]
+        };
         let split = has_split_startup(scope.unit);
         let profile_matches = if split {
             let startup = evidence(&release, "startup_release")?;
@@ -2838,11 +2859,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                         HOURLY_224_96804790_UNIT | HOURLY_224_96804790_RETRY_UNIT | HOURLY_224_96813270_UNIT | HOURLY_224_96821478_UNIT => 230_u64 << 30,
                         _ => 134_u64 << 30,
                     }
-                && roster["capacity"][if scope.unit == CHECKPOINT_264_114079612_OOM_RETRY_UNIT {
-                    "checkpoint_264_worker_guard_floor_bytes"
-                } else {
-                    "guard_floor_bytes"
-                }] == admission["minimum_free_bytes"]
+                && guard_floor_matches
                 && token["unit"] == claim.unit
                 && token["invocation_id"] == launch["invocation_id"]
                 && token["guard_plan"] == launch["guard_plan"]
