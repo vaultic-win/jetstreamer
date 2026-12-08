@@ -1,0 +1,19 @@
+[Unit]
+Description=Seal the private epoch 212 retained comparison and terminal drain
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon212-91635541-private-overlap-tools-v1/epoch212_91635541_overlap.py collect
+TimeoutStartSec=90
+AllowedCPUs=40
+CPUAffinity=40
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=16
+UMask=0077
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer/horizon212-91635541-private-overlap-v1
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE

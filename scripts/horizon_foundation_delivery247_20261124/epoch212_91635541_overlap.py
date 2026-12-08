@@ -241,7 +241,9 @@ def live_fit(ops, geometry, census):
 
 
 def owner_enrollment(ops, release):
-    enrollment = release["overlap212_91635541_owner_build"]
+    enrollment = release.get("overlap212_91635541_owner_build")
+    if enrollment is None:
+        enrollment = ops["reference"](STATE / "owner-enrollment.json")
     build = ops["bound"](enrollment)
     assert build["schema"] == "foundation-epoch212-91635541-overlap-owner-build-v1"
     assert build["roster"] == release["roster"] and build["publication_authorized"] is False
@@ -301,7 +303,8 @@ def admit(ops, tip, execute):
     manager = props(service, fields)
     assert (manager["ActiveState"], manager["Job"], manager["Result"]) == ("inactive", "", "success")
     install, release_ref, release = ops["live_release"](manager)
-    enrollment = owner_enrollment(ops, release) if execute or "overlap212_91635541_owner_build" in release else None
+    enrolled = "overlap212_91635541_owner_build" in release or (STATE / "owner-enrollment.json").is_file()
+    enrollment = owner_enrollment(ops, release) if execute or enrolled else None
     folder = BASE / f"horizon262-foundation-roster-212-overlap-run-{time.time_ns()}"
     command = [release["roster"]["path"], str(folder), "--active-census-ready-226"]
     native = json.loads(subprocess.check_output(command, text=True, timeout=75))
