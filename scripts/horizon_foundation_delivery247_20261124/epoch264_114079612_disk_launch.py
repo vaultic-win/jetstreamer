@@ -15,6 +15,7 @@ from epoch264_114079612_disk_prepare import (
 )
 
 RELEASE = BASE / "horizon264-114079612-retained-disk-fleet-v1/acceptance.json"
+COLLECTOR = RELEASE.with_name("horizon266-overlap-compare")
 PROFILE = {
     "path": str(STATE / "profile.json"),
     "sha256": "8b7a75a527e6b7387491be67e58e2fe5256f02595ce6ab4ac04c69bf297b7ea3",
@@ -280,9 +281,20 @@ def exact_worker(ops, plan, profile, pid, invocation):
     return None
 
 
+
+def trusted_collector(ops, release):
+    image = ops["reference"](COLLECTOR)
+    assert image["sha256"] == release["collector"]["sha256"]
+    assert COLLECTOR.lstat().st_nlink == 1
+    for directory in COLLECTOR.parents:
+        metadata = directory.lstat()
+        assert stat.S_ISDIR(metadata.st_mode) and metadata.st_uid == 0 and not metadata.st_mode & 0o022
+    return image
+
 def start(ops, release, profile, quote_ref, quote, fit):
     ref, bound, publish, props, run = (ops[key] for key in ("reference", "bound", "publish", "props", "run"))
     floor = protected_floor(quote, profile)
+    collector = trusted_collector(ops, release)
     turnover, release_296 = require_turnover(ops, quote)
     for name in (UNIT, GUARD + ".service", GUARD + ".timer", TERMINAL):
         assert props(name, "LoadState,ActiveState,Job") == {
@@ -369,7 +381,6 @@ def start(ops, release, profile, quote_ref, quote, fit):
                                      "restarts": int(runner["NRestarts"]), "result": runner["Result"]}]},
             "remote_mutations": False, "r2_mutations": False,
         })
-        collector = release["collector"]
         run("systemd-run", "--quiet", f"--unit={TERMINAL}", "--property=Type=exec",
             "--property=AllowedCPUs=47", "--property=CPUAffinity=47", "--property=MemoryMax=2G",
             "--property=MemorySwapMax=0", "--property=RuntimeMaxSec=21840", "--property=NoNewPrivileges=yes",

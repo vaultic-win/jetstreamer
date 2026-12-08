@@ -159,6 +159,11 @@ def install(ops, before, parent, reference, proof, quote, live):
             **{key: proof[key] for key in ("roster", "fleet", "collector", "profile", "preflight", "build_drain")},
         )
         adapter.RELEASE.parent.mkdir(mode=0o755, exist_ok=True)
+        collector = Path(release["collector"]["path"])
+        image = collector.read_bytes()
+        assert production.sha(image) == release["collector"]["sha256"]
+        create(launch.COLLECTOR, image, 0o500)
+        launch.trusted_collector(ops, release)
         accepted = publish(adapter.RELEASE, release)
         checked = run("/usr/bin/python3", "-B", "-c",
                       f"import sys; sys.path[:0] = {[str(adapter.CONTROL), str(adapter.BASE / 'horizon249-delivery-v214-tools')]!r}; "
