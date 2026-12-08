@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for verified completion of the epoch 231 Node build
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v2/verified-drain.json
+
+[Install]
+WantedBy=multi-user.target
