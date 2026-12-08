@@ -266,10 +266,12 @@ struct FullReplayQuote {
 }
 
 const CENSUS_FLAG: &str = "--active-census";
+const CENSUS_READY_226_FLAG: &str = "--active-census-ready-226";
 const CENSUS_SCHEMA: &str = "foundation-active-capacity-census-v1";
 
 enum Quote {
     Census,
+    CensusReady226,
     Verify231(Value),
     FullReplay(FullReplayQuote),
     Interval141(u8),
@@ -2534,7 +2536,7 @@ fn measure(
     controller: Option<Controller<'_>>,
     quote: Option<Quote>,
 ) -> Result<Value> {
-    let census = matches!(&quote, Some(Quote::Census));
+    let census = matches!(&quote, Some(Quote::Census | Quote::CensusReady226));
     let first_7871_candidate = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == FIRST_7871_230.unit);
     let successor_230_replay =
         matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == SUCCESSOR_REPLAY_230.unit);
@@ -3220,7 +3222,7 @@ fn measure(
         }
     }
     let epoch = match &quote {
-        Some(Quote::Census) => 0,
+        Some(Quote::Census | Quote::CensusReady226) => 0,
         Some(Quote::Interval141(_)) => 141,
         Some(Quote::FullReplay(full)) => full.epoch,
         Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_) | Quote::Holding226(..)) => 226,
@@ -4904,6 +4906,18 @@ fn measure(
         });
     let suffix_quote = matches!(&quote, Some(Quote::Suffix226(_) | Quote::Suffix226Preview));
     let suffix_active = live_replays.get(&226).is_some_and(|lane| lane.unit == suffix226::UNIT);
+    let census_ready_226 = matches!(&quote, Some(Quote::CensusReady226)) && !shares_suffix;
+    if census_ready_226 {
+        ensure!(
+            ![EXTRACT_226, BROKER_226, GUARD_226].into_iter().any(|unit| before.contains(unit))
+                && !live_replays.contains_key(&226)
+                && !active_deliveries.contains_key(&226)
+                && active_verifier_226.is_none()
+                && active_holding_226.is_none()
+                && suffix226::ready_pair_in_fleet(&fleet),
+            "active census lacks an authenticated ready epoch 226 pair with no live 226 work"
+        );
+    }
     let (pending_suffix_disk, pending_suffix_memory) = if suffix226::reserve_for_overlap(shares_suffix, suffix_quote, suffix_active) {
         ensure!(before.contains(EXTRACT_226) || extraction_drain.is_some(),
             "epoch 226 extraction or exact drain is required for the protected suffix");
@@ -4938,7 +4952,7 @@ fn measure(
         )?)?,
     )?;
     let (candidate_disk, candidate) = match &quote {
-        Some(Quote::Census) => (0, 0),
+        Some(Quote::Census | Quote::CensusReady226) => (0, 0),
         Some(Quote::Verify231(scope)) => (num(scope, "disk_bytes")?, num(scope, "memory_bytes")?),
         Some(Quote::Demotion229(route, _)) => (route.disk(), route.memory()),
         Some(Quote::Checkpoint227(route, _)) => (route.disk(), route.memory()),
@@ -5191,7 +5205,7 @@ fn measure(
         "active_diagnostic_230_receipt_disk_bytes":live_replays.get(&230).map_or(0, |lane| lane.receipt_disk),
         "active_replay_262_receipt_disk_bytes":live_replays.get(&262).map_or(0, |lane| lane.receipt_disk),
         "active_replay_296_receipt_disk_bytes":live_replays.get(&296).map_or(0, |lane| lane.receipt_disk),
-        "protected_226_suffix_state":if !shares_suffix {"outside-quote"} else if suffix_quote {"candidate"}
+        "protected_226_suffix_state":if !shares_suffix && !census_ready_226 {"outside-quote"} else if suffix_quote {"candidate"}
             else if suffix_active {"live"} else if pending_suffix_disk > 0 {"pending"} else {"verified-closed"},
         "pending_suffix226_disk_bytes":0,"pending_suffix226_memory_bytes":pending_suffix_memory,
         "remaining_guard_growth_bytes":growth,"protected_existing_disk_bytes":protected,
@@ -6474,7 +6488,7 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == holding266::FLAG || flag == holding271_tail::FLAG => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
         Some(flag) if matches!(flag.to_str(), Some(overlap227::CHECK | overlap227::DISPATCH | overlap227::FINISH)) => None,
-        Some(flag) if flag == CENSUS_FLAG || flag == overlap229::DISPATCH || flag == overlap229::FINISH || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == overlap231::THROUGH_FLAG || flag == overlap231::WINDOW_99841973_FLAG || flag == overlap231::REPAIR_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
+        Some(flag) if flag == CENSUS_FLAG || flag == CENSUS_READY_226_FLAG || flag == overlap229::DISPATCH || flag == overlap229::FINISH || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == overlap231::THROUGH_FLAG || flag == overlap231::WINDOW_99841973_FLAG || flag == overlap231::REPAIR_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
         Some(flag)
             if matches!(
                 flag.to_str(),
@@ -6873,6 +6887,7 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == "--split227-replay-quote" => split227::inputs()
             .and_then(|inputs| measure(&mut native, None, Some(Quote::Split227(inputs)))),
         Some(flag) if flag == CENSUS_FLAG => measure(&mut native, None, Some(Quote::Census)),
+        Some(flag) if flag == CENSUS_READY_226_FLAG => measure(&mut native, None, Some(Quote::CensusReady226)),
         Some(flag) if flag == overlap231::FLAG => overlap231::prepare(&mut native, overlap231::UNIT)
             .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
         Some(flag) if flag == overlap231::FOLLOWING_FLAG => overlap231::prepare(&mut native, overlap231::FOLLOWING_UNIT)

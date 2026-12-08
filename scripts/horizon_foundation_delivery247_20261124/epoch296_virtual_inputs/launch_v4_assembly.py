@@ -175,11 +175,11 @@ def assert_same_running(owners, roster):
     assert before == current, sorted(before.keys() ^ current.keys())
 
 
-def live_scope(roster, support_bindings=None):
+def live_scope(roster, support_bindings=None, *, owners=None):
     assert 0 <= time.time() - roster["recorded_unix_seconds"] <= 90
     assert roster["schema"] == "foundation-active-capacity-census-v1"
     assert roster["publication_authorized"] is roster["admission_issued"] is False
-    owners = running()
+    owners = running() if owners is None else owners
     native = roster["owners"]
     for unit, row in native.items():
         assert owners[unit] == {key: row["systemd"][key] for key in owners[unit]}, unit

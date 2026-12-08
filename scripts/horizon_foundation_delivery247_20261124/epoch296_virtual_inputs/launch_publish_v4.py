@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from launch_v4_assembly import CADENCE, CONTROL, CPUS, OWNER, cpu_scope, live_scope, props, run
+from launch_v4_assembly import CADENCE, CONTROL, CPUS, OWNER, checked_guard_timers, cpu_scope, live_scope, props, run, running
 from launch_v4_retry import SUCCEEDED, manager_cursor
 from prepare_v4_on_drain import BASE, bound, publish, reference
 from verify_v4 import ASSEMBLY_RETRY, STATE as VERIFICATION, UNIT as VERIFIER, archive_bytes
@@ -32,6 +32,8 @@ READER_PLAN = STATE / "reader-plan.json"
 READER_PLAN_SHA = "f2f0107ac6cb3456925a65c0f2320a48beada2e71a67f04a8c6f5027c59bead2"
 VERIFICATION_DRAIN = VERIFICATION / "verified-drain.json"
 ROSTER_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/publication296.rs"
+READY_226_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/suffix226.rs"
+READY_226_SHA = "a1ce32a2c14f8c7a53e13f6c8c090a181ad39a17f4aa8036bcac9865be016739"
 ROSTER_LINEAGE = {
     "path": str(BASE / "horizon212-91635541-private-verification-v1/dispatch.py"),
     "sha256": "dd87bca8ef1e9c2e717903b9b4e27c57ab5b887724bca7cb07b61d1869af03b4",
@@ -46,6 +48,25 @@ RUNTIME = 86_400
 DISPATCH_CPU = "63"
 DISPATCH_RAM = 1 << 30
 DISPATCH_DISK = 64 << 20
+TOKEN_CONTROLLER = "qa-229-hourly-98977565-token-trial-controller-v1.service"
+TOKEN_CONTROLLER_LAUNCH = BASE / "horizon229-98977565-token-trial-fleet-v1/controller-launch.json"
+CLOSED_CHECKPOINT_PEERS = (
+    ("qa-foundation-212-91635541-verification-dispatch-v1.service",
+     "qa-foundation-212-91635541-private-verification-v1.service",
+     BASE / "horizon212-91635541-private-verification-v1"),
+    ("checkpoint-foundation-227-98241655-private-verification.service",
+     "qa-foundation-227-98241655-private-verification-v1.service",
+     BASE / "horizon227-98241655-private-verification-v1"),
+    ("qa-foundation-227-98241655-overlap-dispatch-v1.service",
+     "qa-foundation-227-98241655-strict-overlap-v1.service",
+     BASE / "horizon227-checkpoint-98241655-retained-production-v1/strict-overlap-run-v1"),
+    ("qa-foundation-230-99633916-overlap-dispatch-v1.service",
+     "qa-foundation-230-99633916-private-overlap-v1.service",
+     BASE / "horizon230-99633916-private-overlap-v1"),
+    ("qa-foundation-266-115114663-verification-dispatch-v1.service",
+     "foundation-266-through-115114663-full-poh-v1.service",
+     BASE / "horizon266-through-115114663-full-poh-v1"),
+)
 CADENCE_FIELDS = "ActiveState,InvocationID,Job,Result,ExecStart,OnSuccess"
 LAST = 128_303_999
 BLOCKS = 418_343
@@ -216,14 +237,24 @@ def runner_binding():
     return {DISPATCH_UNIT: (Path(actor["path"]), "owner", DISPATCH_DISK)}
 
 
+def native_census_flag(release):
+    drain = release.get("build_drain")
+    if drain:
+        build = bound(bound(drain)["build"])
+        if build["compiled_sources"].get(READY_226_SOURCE) == READY_226_SHA:
+            return "--active-census-ready-226"
+    return "--active-census"
+
+
 def native_census(release):
     folder = BASE / f"horizon262-foundation-roster-296-publish-{time.time_ns()}"
     result = subprocess.run(
-        [release["roster"]["path"], str(folder), "--active-census"],
+        [release["roster"]["path"], str(folder), native_census_flag(release)],
         text=True, capture_output=True, timeout=60, check=False,
     )
     if result.returncode and any(
-        gate in result.stderr for gate in ("Foundation cadence lock is busy", "stale/future evidence")
+        gate in result.stderr for gate in ("Foundation cadence lock is busy", "stale/future evidence",
+                                            "lacks an authenticated ready epoch 226 pair")
     ):
         raise RetryLater(result.stderr.strip())
     result.check_returncode()
@@ -232,10 +263,44 @@ def native_census(release):
     return receipt
 
 
+def checkpoint_peers(actor):
+    owners = running()
+    bindings = dict(actor or {})
+    bindings[TOKEN_CONTROLLER] = (TOKEN_CONTROLLER_LAUNCH, "owner", 128 << 20)
+    delayed = {}
+    for dispatcher, verifier, state in CLOSED_CHECKPOINT_PEERS:
+        bindings[verifier] = (state / "launch.json", "owner", 64 << 20)
+        owner = owners.get(dispatcher)
+        if owner is None:
+            continue
+        invocation = owner["InvocationID"]
+        assert re.fullmatch(r"[0-9a-f]{32}", invocation), dispatcher
+        if owner["ActiveState"] == "activating" and owner["MainPID"] == "0" and not owner["ControlGroup"]:
+            before = props(dispatcher, "ActiveState,SubState,MainPID,ControlPID,ControlGroup,Job,InvocationID")
+            if before == {"ActiveState": "activating", "SubState": "auto-restart", "MainPID": "0",
+                          "ControlPID": "0", "ControlGroup": "", "Job": "", "InvocationID": invocation}:
+                assert not (Path("/sys/fs/cgroup/system.slice") / dispatcher).exists(), dispatcher
+                delayed[dispatcher] = before
+                del owners[dispatcher]
+                continue
+        bindings[dispatcher] = (state / f"dispatch-{invocation}.json", "owner", 0)
+    return owners, bindings, delayed
+
+
 def capacity(roster, archive, reader, actor=None):
-    owners, guards, support, support_disk, support_ram = live_scope(roster, actor)
-    assert ASSEMBLER not in owners and VERIFIER not in owners and UNIT not in owners
-    cpu_scope(owners, guards)
+    try:
+        peers, bindings, delayed = checkpoint_peers(actor)
+        owners, guards, support, support_disk, support_ram = live_scope(roster, bindings, owners=peers)
+        assert {ASSEMBLER, VERIFIER, UNIT}.isdisjoint(owners), "epoch 296 prior stage still owns a unit"
+        cpu_scope(owners, guards)
+        current, _, after_delayed = checkpoint_peers(actor)
+        assert checked_guard_timers(roster) == guards
+        assert {unit: row for unit, row in owners.items() if unit not in guards} == {
+            unit: row for unit, row in current.items() if unit not in guards
+        }, "Foundation owners changed during epoch 296 publication fit"
+        assert delayed == after_delayed, "a delayed checkpoint dispatcher changed during the fit"
+    except (AssertionError, FileNotFoundError, KeyError) as error:
+        raise RetryLater(f"epoch 296 publication owner fit: {error!r}") from error
     available_ram = next(int(line.split()[1]) << 10 for line in Path("/proc/meminfo").read_text().splitlines()
                          if line.startswith("MemAvailable:"))
     stamp = archive_bytes(archive)
@@ -244,7 +309,10 @@ def capacity(roster, archive, reader, actor=None):
     assert (Path(reader["repository"]) / ".git").stat().st_dev == stamp["device"]
     fs = os.statvfs(STATE)
     cap = roster["capacity"]
-    assert cap["fits"] and cap["protected_226_suffix_state"] == "verified-closed"
+    if cap["protected_226_suffix_state"] != "verified-closed":
+        raise RetryLater(f"epoch 296 publication census does not prove closed epoch 226 readiness: "
+                         f"{cap['protected_226_suffix_state']}")
+    assert cap["fits"], "epoch 296 native roster reports a capacity shortfall"
     assert cap["inherited_non_guard_disk_bytes"] == 0
     margins = {
         "home": min(fs.f_bavail * fs.f_frsize, cap["available_disk_bytes"])
@@ -255,7 +323,7 @@ def capacity(roster, archive, reader, actor=None):
     }
     if min(margins.values()) < 0:
         raise RetryLater(f"epoch 296 delivery capacity: {margins}")
-    return owners, support, margins
+    return owners, support, delayed, margins
 
 
 def private_directory(path):
@@ -379,7 +447,7 @@ def dispatch(registry, preview=False):
         except BlockingIOError as exc:
             raise RetryLater("Foundation cadence lock changed during delivery fit") from exc
         assert (release, manager) == route(registry)
-        owners, support, margins = capacity(bound(census), archive, reader, actor)
+        owners, support, delayed, margins = capacity(bound(census), archive, reader, actor)
         if preview:
             return {"admission_issued": False, "census": census, "margins": margins,
                     "archive": archive, "copy_bytes": 0, "verification": verification, "build": build}
@@ -404,7 +472,8 @@ def dispatch(registry, preview=False):
             "build_launch": build_launch, "build_pid1_success_cursor": build_exit, "reader_plan": reader_ref,
             "sidecar": sidecar, "mount_target": placeholder["path"], "archive_copy_bytes": 0,
             "ram_bytes": RAM, "home_bytes": CAPACITY, "cpus": sorted(CPUS), "runtime_seconds": RUNTIME,
-            "argv": argv, "owners": owners, "supplemental": support, "margins": margins,
+            "argv": argv, "owners": owners, "supplemental": support, "delayed_dispatches": delayed,
+            "margins": margins,
             "recorded_unix_seconds": int(time.time()), "ordinary_sync_admitted": True,
         })
         assert archive_bytes(archive) == archive["identity"]

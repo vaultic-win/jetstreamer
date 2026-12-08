@@ -89,6 +89,25 @@ pub(super) fn reserve_for_overlap(shares_suffix: bool, suffix_quote: bool, suffi
     shares_suffix && !suffix_quote && !suffix_active
 }
 
+pub(super) fn ready_pair_in_fleet(fleet: &Value) -> bool {
+    let Some(entries) = fleet["inventory"]["entries"].as_array() else {
+        return false;
+    };
+    let mut epoch = entries.iter().filter(|entry| entry["epoch"] == 226);
+    let Some(pair) = epoch.next() else {
+        return false;
+    };
+    epoch.next().is_none()
+        && pair["state"] == "ready-pair"
+        && pair["archive_length"]
+            .as_u64()
+            .is_some_and(|bytes| bytes > 0)
+        && pair["sidecar_sha256"]
+            .as_str()
+            .is_some_and(|sha| hex(sha, 64))
+        && pair["sidecar_sha256"] == pair["archive_metadata_sha256"]
+}
+
 /// Bind a newly guarded suffix to the accepted sample that funded its launch.
 pub(super) fn launched_since_sample(
     replay: &LiveReplay,
@@ -179,5 +198,21 @@ mod overlap_tests {
         assert!(!reserve_for_overlap(false, false, false));
         assert_eq!(SUFFIX_226_CAP + DISK_RECEIPTS, 172_067_127_296);
         assert_eq!(SUFFIX_226_CAP + CONTROLLER_MEMORY + (1 << 30), 173_140_869_120);
+    }
+
+    #[test]
+    fn active_ready_226_census_requires_one_authenticated_pair() {
+        let sha = "a".repeat(64);
+        let pair = json!({"epoch":226,"state":"ready-pair","archive_length":1,
+            "sidecar_sha256":sha,"archive_metadata_sha256":sha});
+        let mut fleet = json!({"inventory":{"entries":[pair]}});
+        assert!(ready_pair_in_fleet(&fleet));
+        fleet["inventory"]["entries"][0]["archive_metadata_sha256"] = json!("b".repeat(64));
+        assert!(!ready_pair_in_fleet(&fleet));
+        fleet["inventory"]["entries"][0]["archive_metadata_sha256"] = json!(sha);
+        fleet["inventory"]["entries"][0]["archive_length"] = json!(0);
+        assert!(!ready_pair_in_fleet(&fleet));
+        fleet["inventory"]["entries"] = json!([pair.clone(), pair]);
+        assert!(!ready_pair_in_fleet(&fleet));
     }
 }
