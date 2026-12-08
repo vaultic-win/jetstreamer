@@ -29,7 +29,10 @@ DISPATCH = "qa-foundation-230-99633916-overlap-dispatch-v1.service"
 COLLECT = "qa-foundation-230-99633916-overlap-collect-v1.service"
 CPUS, SIBLINGS = {26, 27}, {90, 91}
 RAM, DISK, TIMEOUT = 16 << 30, 64 << 20, 55 * 60
-SUPPORT_CPU, SUPPORT_RAM = "9", 1 << 30
+SUPPORT_CPU, SUPPORT_RAM = "63", 1 << 30
+SUPPORT_SIBLING = 127
+TOKEN_CONTROLLER = "qa-229-hourly-98977565-token-trial-controller-v1.service"
+TOKEN_CONTROLLER_LAUNCH = BASE / "horizon229-98977565-token-trial-fleet-v1/controller-launch.json"
 OWNER_FIELDS = "Id,ActiveState,InvocationID,MainPID,ControlGroup,AllowedCPUs,MemoryMax,MemorySwapMax"
 PRIOR_COMPARISON = {
     "path": str(BASE / "horizon230-99625903-retained-overlap-prospect-v1/comparison-v2/verified-drain.json"),
@@ -160,24 +163,36 @@ def admit(poh, common, closure, verification, binary, build_drain, dispatch, sna
     roster = bound(census)
     support_tools = common["support_tools"]()
     try:
-        owners, guards, support, extra_disk, extra_ram = support_tools["live_scope"](
-            roster, {DISPATCH: (Path(dispatch["path"]), "owner", 0)},
-        )
+        owners, guards, support, extra_disk, extra_ram = support_tools["live_scope"](roster, {
+            DISPATCH: (Path(dispatch["path"]), "owner", 0),
+            TOKEN_CONTROLLER: (TOKEN_CONTROLLER_LAUNCH, "owner", 128 << 20),
+        })
         closed = {poh[key] for key in ("PRODUCER", "WATCHER", "CONTROLLER", "GUARD", "UNIT")} | {UNIT}
         assert closed.isdisjoint(owners.keys() | guards)
         cpulist = support_tools["cpus"]
-        excluded = CPUS | SIBLINGS
+        support_cpu = int(SUPPORT_CPU)
+        support_physical = {support_cpu, SUPPORT_SIBLING}
+        excluded = CPUS | SIBLINGS | support_physical
         for unit, owner in owners.items():
             mask = cpulist(owner["AllowedCPUs"])
-            assert mask and not mask & excluded, unit
+            if unit == DISPATCH:
+                assert mask == {support_cpu}, unit
+            else:
+                assert mask and not mask & excluded, unit
         for unit in guards:
             assert not cpulist(props(unit, "AllowedCPUs")["AllowedCPUs"]) & excluded, unit
         for cpu in CPUS:
             topology = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
             assert cpulist(topology.read_text()) == {cpu, cpu + 64}
+        topology = Path(f"/sys/devices/system/cpu/cpu{support_cpu}/topology/thread_siblings_list")
+        assert cpulist(topology.read_text()) == support_physical
+        dispatch_pid = owners[DISPATCH]["MainPID"]
         for task in Path("/proc").glob("[0-9]*/task/[0-9]*"):
             try:
                 mask = os.sched_getaffinity(int(task.name))
+                if task.parents[1].name == dispatch_pid:
+                    assert mask == {support_cpu}, task
+                    continue
                 assert len(mask) == os.cpu_count() or not mask & excluded or not (task / "cmdline").read_bytes(), task
             except (FileNotFoundError, ProcessLookupError):
                 continue
