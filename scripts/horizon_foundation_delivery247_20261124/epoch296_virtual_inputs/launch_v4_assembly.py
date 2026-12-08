@@ -39,6 +39,10 @@ SUPPORT = {
         BASE / "horizon230-99633916-disk-production-v1/terminal-watcher.json",
         "watcher", 128 << 20,
     ),
+    "qa-227-checkpoint-98241655-retained-controller-v1.service": (
+        BASE / "horizon227-checkpoint-98241655-retained-production-v1/controller-launch.json",
+        "owner", 16 << 20,
+    ),
     "qa-229-hourly-98977566-disk-trace-controller-v1.service": (
         BASE / "horizon229-98977566-trace-fleet-v1/controller-launch.json",
         "owner", 128 << 20,
@@ -175,7 +179,8 @@ def live_scope(roster, support_bindings=None):
         path, key, disk = known_support[unit]
         receipt = reference(path)
         proof = bound(receipt)
-        assert proof["publication_authorized"] is False and proof[key] == owners[unit]
+        assert proof["publication_authorized"] is False
+        assert owners[unit] == {field: proof[key][field] for field in OWNER.split(",")}
         assert owners[unit]["MemorySwapMax"] == "0"
         supplemental[unit] = receipt
         supplemental_disk += disk

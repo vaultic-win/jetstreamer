@@ -191,7 +191,7 @@ def dispatch():
     owner = props(DISPATCH_UNIT, OWNER)
     iid = os.environ["INVOCATION_ID"]
     assert owner["InvocationID"] == iid and int(owner["MainPID"]) == os.getpid()
-    assert owner["ActiveState"] == "active" and owner["AllowedCPUs"] == "23"
+    assert owner["ActiveState"] == "active" and owner["AllowedCPUs"] == "63"
     assert owner["MemoryMax"] == str(DISPATCH_MEMORY) and owner["MemorySwapMax"] == "0"
     assert owner["ControlGroup"] == f"/system.slice/{DISPATCH_UNIT}"
     assert Path("/proc/self/cgroup").read_text().strip() == f"0::{owner['ControlGroup']}"

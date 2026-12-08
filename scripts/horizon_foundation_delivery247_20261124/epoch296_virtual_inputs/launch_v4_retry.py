@@ -232,6 +232,7 @@ def start(registry):
             f"RuntimeMaxSec={RUNTIME}", "PrivateNetwork=yes", "NoNewPrivileges=yes",
             "ProtectHome=read-only", "ProtectSystem=strict", f"ReadWritePaths={OUTPUT.parent}",
             "KillMode=control-group", "Restart=no", "UMask=0077", f"StandardOutput=append:{RESULT}",
+            "OnSuccess=qa-foundation-296-v4-assembly-collect-v2.service",
         )
         command = [entry["image"]["path"], "assemble-v4", receipt["path"], receipt["sha256"]]
         run("systemd-run", "--quiet", "--service-type=exec", f"--unit={UNIT}",
