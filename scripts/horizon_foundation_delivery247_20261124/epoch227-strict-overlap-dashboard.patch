@@ -1,6 +1,6 @@
 --- a/gent_dashboard_live_delivery_retained_227.py
 +++ b/gent_dashboard_live_delivery_retained_227.py
-@@ -3662,6 +3662,59 @@
+@@ -3662,6 +3662,65 @@
                        if read_delta else "The overlap verifier is processing buffered archive data."),
          "verification_delta_unit": "read_bytes" if read_delta else "cpu_ticks",
      }
@@ -47,20 +47,26 @@
 +    def read_returned():
 +        return int((process / "io").read_text().splitlines()[0].removeprefix("rchar: "))
 +    before = read_returned()
++    before_cpu = process_cpu_ticks(process)
 +    time.sleep(0.35)
 +    after = read_returned()
++    cpu_delta = process_cpu_ticks(process) - before_cpu
 +    if live_owner(scope) != process or not (process / "exe").samefile(binary):
 +        return None
++    read_delta = after - before
 +    row = verification_lane(227, "Strict archive overlap verification", 98_233_224, None, None,
-+                            max(0, after - before), launch, datetime.now(UTC), eta)
-+    if after > before:
-+        row.update(verification_delta_unit="read_bytes",
-+                   attention=f"The private verifier read {after - before:,} bytes while checking the retained overlap.")
++                            max(0, read_delta, cpu_delta), launch, datetime.now(UTC), eta)
++    if read_delta > 0:
++        row.update(verification_delta=read_delta, verification_delta_unit="read_bytes",
++                   attention=f"The private verifier read {read_delta:,} bytes while checking the retained overlap.")
++    elif cpu_delta > 0:
++        row.update(verification_delta_unit="cpu_ticks",
++                   attention="The private verifier is processing buffered archive data.")
 +    return row
  
  
  def lane_rows(fleet, observer, sample, forecasts):
-@@ -4066,7 +4119,8 @@
+@@ -4066,7 +4125,8 @@
                                           for row in fleet["epochs"]):
          rows[:] = [row for row in rows if row["epoch"] != 227]
          rows.append(direct_227)
