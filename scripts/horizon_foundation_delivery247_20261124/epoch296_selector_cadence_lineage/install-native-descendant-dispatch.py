@@ -21,8 +21,9 @@ CADENCE = 'foundation-publication-cadence-v222.service'
 TIMER = 'foundation-publication-cadence-v222.timer'
 RELEASE = BASE / 'horizon-foundation-v856-native-recovery-v2/acceptance.json'
 RELEASE_SHA = '3f179d8e1e103721cf9cd334886624235425d1344b04a5c27ef3a4241172ca13'
-SCRIPT_SHA = '8ca4bc2febd4bc7c19d11de5f9da42ac83f525378adddb42596e170e0f588d96'
-TARGET = STATE / 'select-cadence-lineage-v2.py'
+NATIVE266 = BASE / 'horizon266-window-115114663-retained-fleet-v1/acceptance.json'
+SCRIPT_SHA = '6eebee18bc2674f35e18681d974ddcb945b57567b8a1868790f04019823a8327'
+TARGET = STATE / 'select-cadence-native-descendants-v2.py'
 UNIT_DIR = Path('/etc/systemd/system')
 FRAGMENT = UNIT_DIR / UNIT
 DROPIN_DIR = UNIT_DIR / (UNIT + '.d')
@@ -97,7 +98,10 @@ def main():
     for pin in (previous['script'],previous['dropin'],previous['static_with_live_holder']['original_build']['original_image']):
         assert ref(Path(pin['path'])) == pin
     cadence = cadence_snapshot()
-    binding=json.loads(RELEASE.read_bytes())['binding']['path']
+    static = json.loads(run('/usr/bin/python3','-IB',str(candidate),'static'))
+    release = Path(static['release']['path'])
+    assert release in (RELEASE, NATIVE266) and static['release'] == ref(release)
+    binding = json.loads(release.read_bytes())['binding']['path']
     assert cadence['ExecStart'] == [f'/usr/bin/python3 -B {binding} run'] and (cadence['ActiveState'],cadence['Job'],cadence['Result']) == (
         'inactive','','success')
     holder_fields='ActiveState,InvocationID,MainPID,ControlGroup,AllowedCPUs,MemoryMax,MemorySwapMax'
@@ -111,7 +115,7 @@ def main():
     assert f"{previous['script']['path']} dispatch ;" in before
     quote_path = BASE / f"horizon262-foundation-roster-296-select-v3-native-lineage-{time.time_ns()}"
     quote = json.loads(run('/usr/bin/python3','-IB',str(candidate),'quote',str(quote_path),timeout=75))
-    assert quote['fits'] and quote['release'] == ref(RELEASE) and not quote['admitted']
+    assert quote['fits'] and quote['release'] == ref(release) and not quote['admitted']
     assert quote['holder'] == ref(HOLDER_STATE/'launch.json')
     restore = quote['restored']
     if restore is not None:
@@ -127,7 +131,7 @@ def main():
         assert TARGET.stat().st_uid==0 and TARGET.stat().st_mode & 0o777==0o400
         assert new['sha256']==SCRIPT_SHA
         result=json.loads(run('/usr/bin/python3','-I',str(TARGET),'static'))
-        assert result['release']==ref(RELEASE) and result['restored'] == restore and result['admitted'] is False
+        assert result['release']==ref(release) and result['restored'] == restore and result['admitted'] is False
         assert result['holder']==ref(HOLDER_STATE/'launch.json')
         assert previous['holder']=={key:holder[key] for key in previous['holder']}
         DROPIN_DIR.mkdir(mode=0o755,exist_ok=True)
@@ -155,7 +159,7 @@ def main():
             raise
         receipt={'schema':'foundation-epoch296-selector-cadence-lineage-install-v2',
                  'script':new,'old_script':previous['script'],'event_install':ref(EVENT),'dropin':dropin,
-                 'cadence':ref(RELEASE),'holder':holder,'watcher':watcher,'timer':timer,'timer_boundary':timer_boundary,
+                 'cadence':ref(release),'holder':holder,'watcher':watcher,'timer':timer,'timer_boundary':timer_boundary,
                  'read_only_quote':quote,'old_exec_start':before,'new_exec_start':after,'static_with_live_holder':result,
                  'selector_started':False,'verified_restore':restore,'initial_dispatch':old_dispatch,
                  'callback_pending':restore is not None,'publication_authorized':False}
