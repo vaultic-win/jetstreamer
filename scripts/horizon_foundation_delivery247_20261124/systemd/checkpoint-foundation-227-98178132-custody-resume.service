@@ -1,0 +1,17 @@
+[Unit]
+Description=Complete the authenticated readback of the existing epoch 227 private object
+ConditionPathExists=|/var/lib/jetstreamer/horizon227-98178132-archive-custody-v1/timeout-v5.json
+ConditionPathExists=|/var/lib/jetstreamer/horizon227-98178132-archive-custody-v1/launch.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon227-98178132-archive-custody-v1/verified-custody-drain.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98178132-readback-retry-link-v6/admit.py --await
+UMask=0077
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=64
+RuntimeMaxSec=3h
+
+[Install]
+WantedBy=multi-user.target
