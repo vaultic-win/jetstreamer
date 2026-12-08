@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the sealed epoch 296 assembly drain for prefix release
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon296-v4-private-assembly-v2/completion.json
+Unit=qa-foundation-296-prefix-release-after-assembly-v1.service
+
+[Install]
+WantedBy=multi-user.target
