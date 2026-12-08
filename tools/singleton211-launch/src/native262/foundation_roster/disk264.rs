@@ -60,7 +60,7 @@ pub(super) fn preflight() -> Result<Bound> {
             && profile["producer_ram_bytes"] == MEMORY
             && profile["startup_controller_ram_bytes"] == STARTUP_MEMORY
             && profile["guard_ram_bytes"] == 1 << 30
-            && profile["terminal_ram_bytes"] == 2 << 30
+            && profile["terminal_ram_bytes"] == 2u64 << 30
             && profile["guard_cpu"] == 46
             && profile["terminal_cpu"] == 47
             && profile["tmpfs_bytes"] == 0
@@ -113,7 +113,10 @@ pub(super) fn preflight() -> Result<Bound> {
         "epoch 264 disk input count differs"
     );
     let fixture_scope = binding(&fixture["fixture_scope"])?.sealed()?;
-    let fixture_root = Path::new(text(&fixture_scope["workerless_preflight"], "fixture")?);
+    let fixture_root = Path::new(text(
+        &fixture_scope["workerless_preflight"]["fixture"],
+        "fixture root",
+    )?);
     for (row, mount) in rows.iter().zip(mounts) {
         let (device, inode, size) = disk230::held_input(row)?;
         for field in ["device", "inode", "size", "ctime_ns", "mtime_ns"] {
@@ -255,6 +258,13 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the sealed Foundation production fixture"]
+    fn recorded_264_fixture_passes_preflight() {
+        preflight().expect("the exact staged ext4 fixture must pass native admission checks");
+    }
+
     #[test]
     fn recovered_230_terminal_must_match_the_original_drained_invocation() {
         let original_ref = Bound::new("/terminal.json", "a".repeat(64));
