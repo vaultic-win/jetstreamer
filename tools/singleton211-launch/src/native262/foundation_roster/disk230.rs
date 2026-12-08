@@ -292,7 +292,8 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
             && guard["plan_sha256"] == plan_ref.sha256
             && guard["producer_invocation_id"] == invocation
             && guard["producer"]["pid"] == pid
-            && owner["AllowedCPUs"] == PRODUCER_CPUS
+            && units::parse_cpu_list(text(&owner, "AllowedCPUs")?)?
+                == units::parse_cpu_list(PRODUCER_CPUS)?
             && owner["MemorySwapMax"] == "0"
             && (mapped.dev(), mapped.ino()) == (sealed.dev(), sealed.ino())
             && (scratch.dev(), scratch.ino()) == (backing.dev(), backing.ino())
@@ -323,6 +324,7 @@ mod tests {
         let all = units::parse_cpu_list(ALL_CPUS)?;
         let producer = units::parse_cpu_list(PRODUCER_CPUS)?;
         let cpus = units::parse_cpu_list(EXCLUSIVE)?;
+        assert_eq!(producer, units::parse_cpu_list("26-27 56-57 59-62")?);
         assert_eq!(producer.len(), 8);
         assert_eq!(all.len(), 11);
         assert_eq!(cpus.len(), 22);
