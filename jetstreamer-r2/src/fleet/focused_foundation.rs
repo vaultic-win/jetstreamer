@@ -2625,7 +2625,7 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
         (mode == 0o444
             && (exact_custody || (matches!(key, "node_plan" | "admission")
                 && bound.path == Path::new(&format!("/var/lib/jetstreamer/{}/{key}.json", scope.admitted)))))
-            || (exact_custody && [ADJACENT_115069270.unit, RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit, RETAINED_115093827.unit, RETAINED_115100605.unit, RETAINED_115107409.unit, RETRY_RETAINED_115107409.unit].contains(&scope.unit) && mode == 0o440 && meta.gid() == 1000)
+            || (exact_custody && [ADJACENT_115069270.unit, RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit, RETAINED_115093827.unit, RETAINED_115100605.unit, RETAINED_115107409.unit, RETRY_RETAINED_115107409.unit, RETAINED_115114663.unit].contains(&scope.unit) && mode == 0o440 && meta.gid() == 1000)
     });
     ensure!(
         bound.path.canonicalize()? == bound.path
