@@ -141,9 +141,12 @@ def fit(roster, preview=False):
     owners, guards, supplemental, extra_disk, extra_ram = live_scope(roster)
     assert HOLDER in roster["owners"] and UNIT not in owners
     prior = owners.get(PRIOR_UNIT)
+    draining_ram = 0
     if preview:
         assert prior == bound(roster["active_assembly_296_launch"])["owner"]
         assert prior["Id"] == PRIOR_UNIT and prior["ControlGroup"] == f"/system.slice/{PRIOR_UNIT}"
+        assert roster["owners"][PRIOR_UNIT]["systemd"]["MemoryMax"] == prior["MemoryMax"] == str(RAM)
+        draining_ram = RAM
         cpu_scope({unit: owner for unit, owner in owners.items() if unit != PRIOR_UNIT},
                   guards, draining_cgroup=prior["ControlGroup"])
     else:
@@ -159,7 +162,9 @@ def fit(roster, preview=False):
     floor = cap["required_disk_bytes"] + extra_disk + EVIDENCE
     margins = {
         "home": min(info.f_bavail * info.f_frsize, cap["available_disk_bytes"]) - floor - OUTPUT_LIMIT,
-        "hard_ram": mem["MemTotal"] - cap["required_hard_memory_bytes"] - extra_ram - RAM,
+        # Preview the sequential replacement. A new census after drain is
+        # still required to authorize its launch.
+        "hard_ram": mem["MemTotal"] - cap["required_hard_memory_bytes"] - extra_ram - RAM + draining_ram,
         "live_ram": min(mem["MemAvailable"], cap["available_memory_bytes"])
             - cap["required_remaining_memory_bytes"] - extra_ram - RAM,
     }
@@ -184,7 +189,8 @@ def preview_fit(registry):
             "schema": "foundation-epoch296-v4-private-assembly-retry-preview-v1",
             "census": census, "prior_owner": owners[PRIOR_UNIT], "margins": margins,
             "holder_extension": extension, "holder_seconds_remaining": remaining,
-            "runtime_seconds": RUNTIME, "compression": COMPRESSION, "admission_issued": False,
+            "runtime_seconds": RUNTIME, "compression": COMPRESSION,
+            "predecessor_hard_ram_released_before_launch": RAM, "admission_issued": False,
             "publication_authorized": False,
         }
 
