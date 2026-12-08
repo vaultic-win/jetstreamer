@@ -12,7 +12,7 @@ STATE = BASE / "horizon266-window-115063170-115114663-retained-runtime-v1"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115114663-retained-v1")
 CYCLE = CONTROL / "cycle-epoch266-115114663-retained-v1.py"
 SCHEMA = "foundation-epoch266-window-115114663-retained-fleet-release-v1"
-PREVIOUS = BASE / "horizon227-98233224-retained-fleet-v1/acceptance.json"
+PREVIOUS = BASE / "horizon227-98233224-retained-cadence-repair-v2/acceptance.json"
 UNIT = f"horizon-qualify-{ROOT.name}.service"
 VERSION = "window-115114663-retained"
 
@@ -20,7 +20,7 @@ VERSION = "window-115114663-retained"
 def checked_release():
     from epoch258_retry_cadence import sealed
     from ordinary249.delivery248 import bound
-    import epoch227_98233224_retained_cadence as previous
+    import epoch227_98233224_retained_cadence_v2 as previous
 
     before = previous.checked_release()
     release = bound(sealed(RELEASE))
