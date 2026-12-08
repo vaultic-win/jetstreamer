@@ -12,8 +12,8 @@ import time
 
 BASE = Path("/var/lib/jetstreamer")
 STATE = BASE / "horizon264-114079612-retained-disk-preparation-v1-fixture"
-UNIT = "qa-foundation-264-114079612-ext4-workerless-fixture-v1.service"
-GUARD_UNIT = "qa-foundation-264-114079612-ext4-workerless-guard-v1.service"
+UNIT = "horizon-qualify-264-114079612-ext4-workerless-fixture-v2.service"
+GUARD_UNIT = "qa-foundation-264-114079612-ext4-workerless-guard-v2.service"
 SOURCE = "scripts/horizon_foundation_delivery247_20261124/epoch264_114079612_disk_fixture.py"
 DRAFT = Path("/home/ubuntu/.jetstreamer-private/epoch264-114079612-ext4-draft.json")
 DRAFT_SHA = "2a944b8089f7b95dc35ed608f871745faf7e84a8f4f41a0607817866af188a2f"
@@ -291,6 +291,8 @@ def qualify():
                 "receipt_directory": str(samples),
             })
             artifact = draft["guard"]
+            run(artifact["path"], plan["path"], "--plan-sha256", plan["sha256"],
+                "--self-sha256", artifact["sha256"], "--validate-plan-only", timeout=10)
             started.add(GUARD_UNIT)
             run("systemd-run", "--quiet", "--wait", f"--unit={GUARD_UNIT}", "--property=Type=exec",
                 f"--property=AllowedCPUs={GUARD_CPU}", f"--property=CPUAffinity={GUARD_CPU}",
