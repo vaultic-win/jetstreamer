@@ -78,12 +78,28 @@ NATIVE_DESCENDANTS = (
         "cycle": CONTROL / "cycle-epoch266-115114663-retained-v1.py",
         "schema": "foundation-epoch266-window-115114663-retained-fleet-release-v1",
         "installation_schema": "foundation-epoch266-115114663-installation-v1",
-        "entry_sha": "31abcd57dcc66f5227e69a4fd7e70f87a048d646afcd3fda5bfa3971eda326b7",
+        "entry_sha": "2c49fab463a2b07f9ce5d7d21030eb1e807fcf3f6f90d1d5026b8aa86e64faf0",
+        "acceptance_sha": "cf6c1a531333fef26c8cc290da26de416b7d9d0757fd17a397f3aa167ca50c74",
+        "installation_sha": "6511506cf7784cbe3168b794844affb104ba5d9a380724076a0d56c863d3de66",
         "build_root": BASE / "horizon266-115114663-linked-controls-v2",
         "build_schema": "foundation-epoch266-115114663-linked-controls-result-v1",
         "build_revision": "5fc4c639b49ab59f1c7d43e61c50c25f80316878",
         "builder": "qa-foundation-266-115114663-linked-controls-v2.service",
         "qualifier": "qa-foundation-266-115114663-same-cutoff-v2.service",
+    },
+    {
+        "root": BASE / "horizon229-98977566-trace-fleet-v1",
+        "entry": CONTROL / "epoch229_98977566_trace_cadence.py",
+        "cycle": CONTROL / "cycle-epoch229-98977566-trace-v1.py",
+        "schema": "foundation-epoch229-98977566-trace-fleet-release-v1",
+        "entry_sha": "7a16fcca356079537b2e0e7ce922591b223ebc26b36b54c3730aa32fda06f31e",
+        "acceptance_sha": "af924ea6d04f0f9ab937af8214750c987ba888493e14584df5cde668406e848b",
+        "installation_sha": "0fff5b75b886bc943aa792c76cc3f228a4658724be8153c781cad93032ab434b",
+        "build_root": BASE / "horizon229-98977566-trace-linked-controls-v2",
+        "build_schema": "foundation-epoch229-98977566-trace-linked-controls-result-v1",
+        "build_revision": "eca0a3de63ab5cc5b3dac109f13f0c4b856f8e5c",
+        "builder": "qa-foundation-229-98977566-trace-linked-controls-v2.service",
+        "qualifier": "qa-foundation-229-98977566-trace-same-cutoff-v2.service",
     },
 )
 PREFIX_COMPILED_SOURCES = {
@@ -301,7 +317,29 @@ def release_dropin(reference, entry):
             "installed native cadence command differs")
 
 
-def validate_native_cutoff(ops, spec, qualification, release, parent_ref):
+def qualified_censuses(censuses, observer_sha):
+    left, right = (read_bound(censuses[role]) for role in ("baseline", "candidate"))
+    require(all(left[key] == right[key] for key in ("completion", "observer", "fleet"))
+            and {key: row["systemd"] for key, row in left["owners"].items()}
+                == {key: row["systemd"] for key, row in right["owners"].items()}
+            and right["observer"]["sha256"] == observer_sha
+            and right["owners"][HOLDER]["systemd"]["InvocationID"] == HOLDER_IID
+            and right["capacity"]["protected_226_suffix_state"] == "verified-closed",
+            "native census lacks exact holder, matching cutoff or protected 226 state")
+    return left, right
+
+
+def equivalent_fleet_pair(qualification):
+    before = exact_json(qualification["baseline"])
+    after = exact_json(qualification["candidate"])
+    require(all(before[key] == after[key] for key in ("observer_sha256", "sampled_at_utc", "inventory", "active"))
+            and all((row["first_epoch"], row["last_epoch"]) == (201, 300) for row in (before, after))
+            and after["producer_mutations"] is after["remote_mutations"] is after["publication_authorized"] is False,
+            "native fleet comparison crossed observations or owner state")
+    return after["observer_sha256"]
+
+
+def validate_native_cutoff(ops, spec, qualification, release, parent_ref, parent):
     if spec["schema"] == NATIVE_DESCENDANTS[0]["schema"]:
         require(qualification["schema"] == "foundation-v856-native-recovery-qualification-v1"
                 and qualification["same_cutoff_recovered"] is True,
@@ -317,27 +355,32 @@ def validate_native_cutoff(ops, spec, qualification, release, parent_ref):
                 and (fleet["first_epoch"],fleet["last_epoch"]) == (201, 300),
                 "recovered v856 plan, observer or fleet crossed cutoffs")
         invocation = qualification["reconciler_invocation"]
-    else:
+    elif spec["schema"] == NATIVE_DESCENDANTS[1]["schema"]:
         require(qualification["schema"] == "foundation-epoch266-115114663-linked-qualification-v1"
                 and qualification["same_cutoff_equivalent"] is True and qualification["previous_release"] == parent_ref
                 and all(qualification[key] == release[key] for key in ("profile", "preflight", "collector")),
                 "266 candidate lacks equivalent same-cutoff native state")
-        before = exact_json(qualification["baseline"])
-        after = exact_json(qualification["candidate"])
-        require(all(before[key] == after[key] for key in (
-            "observer_sha256", "sampled_at_utc", "inventory", "active"))
-            and all((row["first_epoch"], row["last_epoch"]) == (201, 300) for row in (before, after))
-            and after["producer_mutations"] is after["remote_mutations"] is after["publication_authorized"] is False,
-            "266 fleet comparison crossed observations or owner state")
-        left, right = (read_bound(qualification["censuses"][role]) for role in ("baseline", "candidate"))
-        require(all(left[key] == right[key] for key in ("completion", "observer", "fleet", "periodic_guards"))
-                and {key: row["systemd"] for key, row in left["owners"].items()}
-                    == {key: row["systemd"] for key, row in right["owners"].items()}
-                and right["observer"]["sha256"] == after["observer_sha256"]
-                and right["owners"][HOLDER]["systemd"]["InvocationID"] == HOLDER_IID
-                and right["capacity"]["protected_226_suffix_state"] == "verified-closed",
-                "266 native census lacks exact holder or protected 226 state")
+        left, right = qualified_censuses(qualification["censuses"], equivalent_fleet_pair(qualification))
+        require(left["periodic_guards"] == right["periodic_guards"], "266 guard census crossed cutoffs")
         invocation = qualification["invocation_id"]
+    else:
+        require(qualification["schema"] == "foundation-epoch229-98977566-trace-same-cutoff-v1"
+                and qualification["same_cutoff_equivalent"] is True and qualification["previous_release"] == parent_ref
+                and all(qualification[key] == release[key] for key in ("profile", "scope")),
+                "229 candidate lacks equivalent same-cutoff native state")
+        require(all(parent[key] == qualification["protected_predecessor"][key] for key in (
+                "roster", "fleet", "build_drain", "collector", "profile", "file_cache"))
+                and all(parent[key] == release[key] for key in ("collector", "file_cache")),
+                "229 candidate does not retain the qualified 266 predecessor")
+        admission = read_bound(qualification["admission"])
+        require(admission["previous_release"] == parent_ref and admission["publication_authorized"] is False,
+                "229 same-cutoff admission crosses predecessor")
+        plan = exact_json(admission["source_plan"])
+        observer_sha = equivalent_fleet_pair(qualification)
+        qualified_censuses(admission["censuses"], observer_sha)
+        require(plan["observer"]["sha256"] == observer_sha,
+                "229 qualification did not use the admitted observer")
+        invocation = qualification["qualification_invocation_id"]
     require(ops["closed"](spec["qualifier"], invocation)[1] == qualification["pid1_success_cursor"],
             "native same-cutoff qualifier lacks its exact PID 1 drain")
 
@@ -353,15 +396,17 @@ def validate_native_descendant(ops, spec, parent_ref, parent, timer):
     require(release["binding"] == release["cadence_entry"] == entry
             and release["cycle"]["path"] == str(spec["cycle"]),
             "native cadence entry or generated cycle differs")
-    for key in ("cycle", "roster", "fleet"):
-        row = release[key]
-        evidence(Path(row["path"]), row["sha256"], binary=True)
+    for key in ("cycle", "roster", "fleet", "file_cache"):
+        if key != "file_cache" or key in release:
+            row = release[key]
+            evidence(Path(row["path"]), row["sha256"], binary=True)
     build_root = spec["build_root"]
     drain, drain_body = evidence(build_root / "verified-drain.json", release["build_drain"]["sha256"])
     build_ref, build = evidence(build_root / "output/build.json", drain_body["build"]["sha256"])
     launch_ref, launch = evidence(build_root / "launch.json", drain_body["launch"]["sha256"])
     require(release["build_drain"] == drain and drain_body["build"] == build_ref and drain_body["launch"] == launch_ref
-            and drain_body["publication_authorized"] is drain_body["admission_issued"] is False
+            and drain_body["publication_authorized"] is False
+            and drain_body.get("admission_issued", drain_body.get("replay_admitted")) is False
             and build["schema"] == spec["build_schema"] and build["revision"] == spec["build_revision"]
             and build["publication_authorized"] is build["replay_admitted"] is False
             and build["invocation_id"] == launch["owner"]["InvocationID"] and launch["owner"]["Id"] == spec["builder"]
@@ -375,12 +420,21 @@ def validate_native_descendant(ops, spec, parent_ref, parent, timer):
     require(all(qualification[key] == release[key] for key in ("roster", "fleet", "build_drain"))
             and qualification["admission_issued"] is qualification["publication_authorized"] is False,
             "native qualification differs from the installed images")
-    validate_native_cutoff(ops, spec, qualification, release, parent_ref)
+    validate_native_cutoff(ops, spec, qualification, release, parent_ref, parent)
     install_ref, installed = evidence(spec["root"] / "installed.json", spec.get("installation_sha"))
-    require(installed["schema"] == spec["installation_schema"] and installed["acceptance"] == release_ref
-            and installed["timer"] == timer and installed["exact_incumbents"][HOLDER] == HOLDER_IID
+    require(installed["acceptance"] == release_ref and installed["timer"] == timer
             and installed["publication_authorized"] is False,
-            "native descendant lacks matching installation and holder binding")
+            "native descendant lacks matching installation")
+    if "installation_schema" in spec:
+        require(installed["schema"] == spec["installation_schema"]
+                and installed["exact_incumbents"][HOLDER] == HOLDER_IID,
+                "native installation lacks the exact holder")
+    else:
+        quote = read_bound(installed["native_quote"])
+        require(installed["production_started"] is False
+                and quote["owners"][HOLDER]["systemd"]["InvocationID"] == HOLDER_IID
+                and quote["capacity"]["protected_226_suffix_state"] == "verified-closed",
+                "229 installation lacks the exact holder or protected 226 state")
     release_dropin(installed["dropin"], spec["entry"])
     return release_ref, release | {key:parent[key] for key in ("selector", "keeper_build_drain")}, install_ref
 
@@ -415,14 +469,15 @@ def release_scope(reuse, ops):
     if native_index is not None or recovery_repair:
         candidate_ref, candidate, installed = validate_native_descendant(
             ops, NATIVE_DESCENDANTS[0], candidate_ref, candidate, timer)
-        if recovery_repair or native_index == 1:
+        if recovery_repair or native_index > 0:
             repair_ref, repair, installed = validate_cadence_repair(
                 RECOVERY_CYCLE_REPAIR, candidate_ref, candidate, timer)
             candidate_ref = repair_ref
             candidate |= {key: repair[key] for key in ("binding", "cadence_entry", "cycle", "schema")}
-        if native_index == 1:
-            candidate_ref, candidate, installed = validate_native_descendant(
-                ops, NATIVE_DESCENDANTS[1], candidate_ref, candidate, timer)
+        if native_index is not None:
+            for spec in NATIVE_DESCENDANTS[1:native_index + 1]:
+                candidate_ref, candidate, installed = validate_native_descendant(
+                    ops, spec, candidate_ref, candidate, timer)
     require(ops["props"](ops["CADENCE"], "ExecStart")["ExecStart"] == command
             and ops["props"](ops["TIMER"], "ActiveState,InvocationID,Unit") == timer,
             "standing cadence changed while validating the 227 child")

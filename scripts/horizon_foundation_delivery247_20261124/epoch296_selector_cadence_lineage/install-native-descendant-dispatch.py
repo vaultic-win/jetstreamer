@@ -12,7 +12,7 @@ BASE = Path('/var/lib/jetstreamer')
 STATE = BASE / 'horizon296-retained-prefix-selection-v3'
 HOLDER_STATE = BASE / 'horizon296-retained-prefix-restore-v2'
 CONTROL = BASE / 'horizon-seven-publication-controller-v222'
-EVENT = STATE / 'cadence-lineage-install.json'
+EVENT = STATE / 'cadence-lineage-install-v2.json'
 UNIT = 'checkpoint-foundation-296-select-v3.service'
 WATCHER = 'checkpoint-foundation-296-select-v3.path'
 HOLDER = 'foundation-296-retained-prefix-restore-v2.service'
@@ -22,12 +22,13 @@ TIMER = 'foundation-publication-cadence-v222.timer'
 RELEASE = BASE / 'horizon-foundation-v856-native-recovery-v2/acceptance.json'
 RELEASE_SHA = '3f179d8e1e103721cf9cd334886624235425d1344b04a5c27ef3a4241172ca13'
 NATIVE266 = BASE / 'horizon266-window-115114663-retained-fleet-v1/acceptance.json'
-SCRIPT_SHA = '6eebee18bc2674f35e18681d974ddcb945b57567b8a1868790f04019823a8327'
-TARGET = STATE / 'select-cadence-native-descendants-v2.py'
+NATIVE229 = BASE / 'horizon229-98977566-trace-fleet-v1/acceptance.json'
+SCRIPT_SHA = 'f82a852e24d1202621606f9d28607434fa7f5b37204c0feb77a32c7d62c60075'
+TARGET = STATE / 'select-cadence-native-descendants-v3.py'
 UNIT_DIR = Path('/etc/systemd/system')
 FRAGMENT = UNIT_DIR / UNIT
 DROPIN_DIR = UNIT_DIR / (UNIT + '.d')
-DROPIN = DROPIN_DIR / '91-native-cadence-lineage.conf'
+DROPIN = DROPIN_DIR / '92-native-cadence-lineage.conf'
 COMMAND = f'/usr/bin/python3 -B {TARGET} dispatch'
 DROPIN_BODY = f'[Service]\nExecStart=\nExecStart={COMMAND}\n'.encode()
 
@@ -92,7 +93,7 @@ def main():
     source = candidate.read_bytes()
     assert hashlib.sha256(source).hexdigest()==SCRIPT_SHA and ref(RELEASE)['sha256']==RELEASE_SHA
     prior_ref = ref(EVENT)
-    assert prior_ref['sha256'] == 'b2aa68315545772068295820c3b4ec6be62ad1e59bd229a9c081e03a5b6d6bee'
+    assert prior_ref['sha256'] == 'b568a79dfc7eb524a868f0f6bac3acf4095a4c8785543ef265d7454158ecab86'
     previous = json.loads(EVENT.read_bytes())
     assert previous['selector_started'] is previous['publication_authorized'] is False
     for pin in (previous['script'],previous['dropin'],previous['static_with_live_holder']['original_build']['original_image']):
@@ -100,7 +101,7 @@ def main():
     cadence = cadence_snapshot()
     static = json.loads(run('/usr/bin/python3','-IB',str(candidate),'static'))
     release = Path(static['release']['path'])
-    assert release in (RELEASE, NATIVE266) and static['release'] == ref(release)
+    assert release in (RELEASE, NATIVE266, NATIVE229) and static['release'] == ref(release)
     binding = json.loads(release.read_bytes())['binding']['path']
     assert cadence['ExecStart'] == [f'/usr/bin/python3 -B {binding} run'] and (cadence['ActiveState'],cadence['Job'],cadence['Result']) == (
         'inactive','','success')
@@ -157,13 +158,13 @@ def main():
             DROPIN.unlink()
             run('systemctl','daemon-reload')
             raise
-        receipt={'schema':'foundation-epoch296-selector-cadence-lineage-install-v2',
+        receipt={'schema':'foundation-epoch296-selector-cadence-lineage-install-v3',
                  'script':new,'old_script':previous['script'],'event_install':ref(EVENT),'dropin':dropin,
                  'cadence':ref(release),'holder':holder,'watcher':watcher,'timer':timer,'timer_boundary':timer_boundary,
                  'read_only_quote':quote,'old_exec_start':before,'new_exec_start':after,'static_with_live_holder':result,
                  'selector_started':False,'verified_restore':restore,'initial_dispatch':old_dispatch,
                  'callback_pending':restore is not None,'publication_authorized':False}
-        print(json.dumps(publish(STATE/'cadence-lineage-install-v2.json',
+        print(json.dumps(publish(STATE/'cadence-lineage-install-v3.json',
               (json.dumps(receipt,sort_keys=True,indent=2)+'\n').encode(),0o400),sort_keys=True))
 
 
