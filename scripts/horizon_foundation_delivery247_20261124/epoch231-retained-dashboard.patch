@@ -1,0 +1,41 @@
+--- a/gent_dashboard_live_delivery.py
++++ b/gent_dashboard_live_delivery.py
+@@ -387,15 +387,20 @@
+         if (launch.get("epoch"), launch.get("unit"), launch.get("invocation_id"), str(launch.get("main_pid"))) == (
+                 active["epoch"], producer["Id"], producer["InvocationID"], producer["MainPID"]):
+             first, last = launch.get("first_replay_slot"), launch.get("terminal_slot")
+-            profile_schema = {
+-                "epoch230-private-retained-99618434-split-window": "foundation-epoch230-99618434-retained-qualified-profile-v1",
+-                "epoch231-private-hourly-checkpoint": "foundation-epoch231-hourly-runtime-profile-v1",
+-                "epoch266-private-hourly-window": "foundation-epoch266-private-window-runtime-profile-v1",
++            profile_schemas = {
++                "epoch230-private-retained-99618434-split-window": (
++                    "foundation-epoch230-99618434-retained-qualified-profile-v1",
++                ),
++                "epoch231-private-hourly-checkpoint": (
++                    "foundation-epoch231-hourly-runtime-profile-v1",
++                    "foundation-epoch231-adjacent-runtime-profile-v1",
++                ),
++                "epoch266-private-hourly-window": ("foundation-epoch266-private-window-runtime-profile-v1",),
+             }.get(launch.get("kind"))
+-            if profile_schema:
++            if profile_schemas:
+                 profile = bound(launch["profile"])
+-                if (profile.get("schema"), profile.get("epoch"), profile.get("unit")) == (
+-                        profile_schema, active["epoch"], producer["Id"]):
++                if (profile.get("schema") in profile_schemas and profile.get("epoch") == active["epoch"]
++                        and profile.get("unit") == producer["Id"]):
+                     first, last = profile.get("first_slot"), profile.get("last_slot")
+             if (type(first) is int and type(last) is int and first <= last
+                     and (terminal is None or terminal == last)):
+@@ -3966,7 +3971,9 @@
+             unit = "horizon-qualify-checkpoint-continuation-231-99926737-direct-v1.service"
+             watcher_path = direct231 / "terminal-watcher.json"
+             watcher = bound({"path": str(watcher_path), "sha256": sha(watcher_path.read_bytes())})
+-            if (registration["unit"] == unit and registration["epoch"] == 231
++            if ((replay_231 is None or (replay_231["Id"], replay_231["InvocationID"]) ==
++                    (unit, registration["invocation_id"]))
++                    and registration["unit"] == unit and registration["epoch"] == 231
+                     and registration["profile"]["sha256"] ==
+                         "c91ead0e03209e51ac9dedfea44a4a866bfd6f8596d530a9ebfc4c780826a769"
+                     and registration["canonical_epoch_publication_authorized"] is False
