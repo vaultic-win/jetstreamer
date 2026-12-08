@@ -1191,6 +1191,32 @@ pub(super) const EPOCH264_CHECKPOINT_ADJACENT: Hourly = Hourly {
     ..EPOCH264_CHECKPOINT_SCRATCH384
 };
 
+pub(super) const EPOCH264_CHECKPOINT_RETAINED: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon264-114072666-retained-split-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-264-114072666-retained-split-v1",
+    unit: "horizon-qualify-264-114072666-retained-split-v1.service",
+    guard: "horizon-264-114072666-retained-split-protective-v1.service",
+    timer: "horizon-264-114072666-retained-split-protective-v1.timer",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH264_114072666_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH264_114072666_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    last: 114_072_666,
+    intermediate: &[(114_065_309, concat!(
+        "historical checkpoint slot=114065309 bank_hash=2qCdmK3WXvaUySpmD7aaKNf4gWZB5YeyMMz3nA5uDcsJ ",
+        "accounts_hash=3ug3CzFMMJ8fgGQKr5q4YNyeAQZWWrmTCTtQcQ1Ephu3 ",
+        "last_blockhash=5hM5fp7bmgGATN56tLym6mA9qeEX66MpxNWYiSFwsVQW capitalization=512422052556381575 ",
+        "transactions=48619507425 tick_height=7300179840 complete=true writes=1635 next_write_version=182599553587",
+    ))],
+    terminal_accounts: "4GqivJWceSfrAFMgW4jYeNBFjsZRNPRAjAxt1kmhxXAF",
+    terminal_block: "EvYH157W2SAnYsEouugQYKab54UXKU7e43Q8Tf9xExB1",
+    exit_schema: "foundation-epoch264-114072666-split-pid1-exit-v1",
+    terminal_schema: "foundation-epoch264-114072666-split-terminal-v1",
+    release_schema: "foundation-epoch264-114072666-split-guard-release-fit-v1",
+    kind: "epoch264-private-114072666-split-window",
+    archive: "output/epoch-264-slots-114058311-114072666.jet",
+    cap: 8 << 30,
+    ..EPOCH264_CHECKPOINT_ADJACENT
+};
+
 fn bind_adjacent_296_predecessor(scope: &Hourly, profile: &Value) -> Result<()> {
     let (prior_positions, prior_blocks) = if scope.unit == EPOCH296_128237150_ADJACENT.unit {
         (7_768, 7_600)
@@ -1465,7 +1491,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
             "direct epoch 296 replay lacks the exact prior Bank and full PoH proof",
         );
     }
-    if [EPOCH264_CHECKPOINT.unit, EPOCH264_CHECKPOINT_RETRY.unit, EPOCH264_CHECKPOINT_LARGER.unit, EPOCH264_CHECKPOINT_SCRATCH384.unit, EPOCH264_CHECKPOINT_ADJACENT.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH230_99618434_RETAINED.unit, EPOCH230_99625903_RETAINED.unit, EPOCH296_128245311_RETAINED_SPLIT.unit, EPOCH296_128258593_RETAINED_SPLIT.unit, EPOCH296_128273877_DIRECT_SPLIT.unit, EPOCH296_128287189_DIRECT_SPLIT.unit, EPOCH296_128301969_DIRECT_SPLIT.unit, EPOCH296_128311552_DIRECT_SPLIT.unit, EPOCH296_128311552_DIRECT_SPLIT_RETRY.unit].contains(&scope.unit) {
+    if [EPOCH264_CHECKPOINT.unit, EPOCH264_CHECKPOINT_RETRY.unit, EPOCH264_CHECKPOINT_LARGER.unit, EPOCH264_CHECKPOINT_SCRATCH384.unit, EPOCH264_CHECKPOINT_ADJACENT.unit, EPOCH264_CHECKPOINT_RETAINED.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH230_99618434_RETAINED.unit, EPOCH230_99625903_RETAINED.unit, EPOCH296_128245311_RETAINED_SPLIT.unit, EPOCH296_128258593_RETAINED_SPLIT.unit, EPOCH296_128273877_DIRECT_SPLIT.unit, EPOCH296_128287189_DIRECT_SPLIT.unit, EPOCH296_128301969_DIRECT_SPLIT.unit, EPOCH296_128311552_DIRECT_SPLIT.unit, EPOCH296_128311552_DIRECT_SPLIT_RETRY.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let startup_sample_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -1491,7 +1517,9 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
                 && startup_sample["epoch227_startup"]["main_pid"] == row["main_pid"]
                 && plan["filesystem"] == "/home/ubuntu"
                 && plan["epoch227_split_storage"]["maximum_scratch_used_bytes"] ==
-                    if [EPOCH264_CHECKPOINT_SCRATCH384.unit, EPOCH264_CHECKPOINT_ADJACENT.unit].contains(&scope.unit) {
+                    if scope.unit == EPOCH264_CHECKPOINT_RETAINED.unit {
+                        (288_u64 << 30) - (64 << 20)
+                    } else if [EPOCH264_CHECKPOINT_SCRATCH384.unit, EPOCH264_CHECKPOINT_ADJACENT.unit].contains(&scope.unit) {
                         (384_u64 << 30) - (64 << 20)
                     } else if scope.unit == EPOCH264_CHECKPOINT_LARGER.unit {
                         (256_u64 << 30) - (64 << 20)
@@ -2363,7 +2391,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             scope.exit_schema,
             if scope.unit == EPOCH212_91621382.unit {
                 18_050_000
-            } else if [EPOCH212_91628579.unit, EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit, EPOCH230_99579782_RETRY.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH230_99618434_RETAINED.unit, EPOCH230_99625903_RETAINED.unit].contains(&scope.unit) {
+            } else if [EPOCH264_CHECKPOINT_RETAINED.unit, EPOCH212_91628579.unit, EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit, EPOCH230_99579782_RETRY.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH230_99618434_RETAINED.unit, EPOCH230_99625903_RETAINED.unit].contains(&scope.unit) {
                 21_650_000
             } else {
                 CAPTURE_MS
