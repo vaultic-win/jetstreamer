@@ -16,6 +16,7 @@ CADENCE = "foundation-publication-cadence-v222.service"
 RETAINED_212 = (
     (BASE / "horizon212-91635541-retained-fleet-v1", "v1", "retained"),
     (BASE / "horizon212-91635541-retained-fleet-v2", "v2", "four-cpu"),
+    (BASE / "horizon212-91635541-retained-fleet-v3", "v3", "live-floor"),
 )
 HOLDER = "foundation-296-retained-prefix-restore-v2.service"
 HOLDER_LAUNCH = BASE / "horizon296-retained-prefix-restore-v2/launch.json"
