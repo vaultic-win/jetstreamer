@@ -11,7 +11,7 @@ import sys
 KIT = Path(__file__).resolve().parent
 OUTPUT = KIT / "output"
 SCRATCH = Path("/tmp")
-UNIT = "qa-foundation-229-98977566-trace-linked-controls-v1.service"
+UNIT = "qa-foundation-229-98977566-trace-linked-controls-v2.service"
 SCHEMA = "foundation-epoch229-98977566-trace-linked-controls"
 ARTIFACTS = ("horizon-native262-foundation-roster", "jetstreamer-r2")
 CPU_SET = {24, 25}
@@ -42,6 +42,11 @@ def validate_recipe(recipe, profile):
     assert recipe["publication_authorized"] is recipe["replay_admitted"] is False
     assert recipe["qualified_profile"] is not None
     assert recipe["env"][recipe["profile_env"]] == recipe["qualified_profile"]["sha256"]
+    predecessor = recipe["successor_to_266"]
+    assert recipe["env"]["JETSTREAMER_EPOCH266_115114663_PROFILE_SHA256"] == predecessor["profile"]["sha256"]
+    assert ref(predecessor["profile"]["path"]) == predecessor["profile"]
+    for role in ("roster", "fleet", "build_drain"):
+        assert ref(predecessor[role]["path"]) == predecessor[role]
     assert profile["schema"] == "foundation-epoch229-98977566-disk-trace-runtime-preparation-v1"
     assert profile["publication_authorized"] is False
     assert profile["runner_plan_candidate"]["unit"] == "horizon-qualify-229-hourly-98978468-bank98977566-trace-v1.service"

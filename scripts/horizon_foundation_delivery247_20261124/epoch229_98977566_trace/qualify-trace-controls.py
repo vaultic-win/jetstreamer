@@ -13,11 +13,11 @@ import time
 
 BASE=Path('/var/lib/jetstreamer')
 KIT=BASE/'horizon229-98977566-trace-fleet-v1'
-BUILD=BASE/'horizon229-98977566-trace-linked-controls-v1'
+BUILD=BASE/'horizon229-98977566-trace-linked-controls-v2'
 STATE=BASE/'horizon229-98977566-trace-runtime-v1'
 OPS=runpy.run_path(str(BASE/'horizon229-98977566-trace-compiler-v1/controls/compiler-control.py'))
 REF,BOUND,RUN,SHOW,SEAL=(OPS[k] for k in ('ref','bound','run','show','seal'))
-UNIT='qa-foundation-229-98977566-trace-same-cutoff-v1.service'
+UNIT='qa-foundation-229-98977566-trace-same-cutoff-v2.service'
 SCOPE=BASE/'horizon229-98977566-trace-compiler-v1/disk-trace-runtime-preparation-v2.json'
 SHADOW=BASE/'horizon266-keeper-retirement-linked-build-v1/qualify-close-aware/qualify.py'
 COMMON=BASE/'horizon224-231-retained-overlap-actors-v1/overlap-v16.py'
@@ -83,6 +83,8 @@ def main():
     assert BOUND(profile)['source']==scope
     drain=REF(BUILD/'verified-drain.json');build=BOUND(BOUND(drain)['build']);items=build['artifacts']
     assert build['qualified_profile']==scope
+    predecessor=BOUND(build['recipe'])['successor_to_266']
+    assert all(prior[role]==predecessor[role] for role in ('roster','fleet')), 'install the qualified epoch 266 predecessor first'
     provenance=upstream_sources(build,scope)
     roster_image=items['horizon-native262-foundation-roster'];fleet_image=items['jetstreamer-r2']
     before=OPS['window'](prior,220)

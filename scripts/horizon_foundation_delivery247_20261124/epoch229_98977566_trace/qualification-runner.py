@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 KIT = Path("/var/lib/jetstreamer/horizon229-98977566-trace-fleet-v1")
-UNIT = "qa-foundation-229-98977566-trace-same-cutoff-v1.service"
+UNIT = "qa-foundation-229-98977566-trace-same-cutoff-v2.service"
 
 def digest(path):
     with Path(path).open("rb") as stream:

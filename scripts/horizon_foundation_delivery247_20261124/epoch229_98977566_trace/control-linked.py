@@ -9,11 +9,11 @@ import sys
 import time
 
 BASE = Path('/var/lib/jetstreamer')
-KIT = BASE/'horizon229-98977566-trace-linked-controls-v1'
+KIT = BASE/'horizon229-98977566-trace-linked-controls-v2'
 FEEDBACK = BASE/'horizon229-98977566-trace-compiler-v1/controls/compiler-control.py'
 OPS = runpy.run_path(str(FEEDBACK))
 REF, BOUND, RUN, SHOW, SEAL = (OPS[k] for k in ('ref','bound','run','show','seal'))
-UNIT = 'qa-foundation-229-98977566-trace-linked-controls-v1.service'
+UNIT = 'qa-foundation-229-98977566-trace-linked-controls-v2.service'
 SCHEMA = 'foundation-epoch229-98977566-trace-linked-controls'
 RUNTIME = 305
 
