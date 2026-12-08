@@ -439,6 +439,8 @@ fn main() -> Result<()> {
                 | "--retire-duplicate-index-230"
                 | "--check-duplicate-index-230-second"
                 | "--retire-duplicate-index-230-second"
+                | "--check-duplicate-index-230-99571829"
+                | "--retire-duplicate-index-230-99571829"
         )
     ) {
         ensure!(
@@ -453,6 +455,8 @@ fn main() -> Result<()> {
         );
         let replay = if args[1].ends_with("-second") {
             &index230::SECOND
+        } else if args[1].ends_with("-99571829") {
+            &index230::RETAINED_99571829
         } else {
             &index230::FIRST
         };
