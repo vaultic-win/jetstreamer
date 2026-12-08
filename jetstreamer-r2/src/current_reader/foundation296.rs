@@ -5,8 +5,8 @@ pub(super) const DRAIN: &str =
     "/var/lib/jetstreamer/horizon296-v4-private-verification-v1/verified-drain.json";
 const STATE: &str = "/var/lib/jetstreamer/horizon296-v4-private-verification-v1";
 const UNIT: &str = "foundation-296-v4-private-verification-v1.service";
-const IMAGE: &str = "/var/lib/jetstreamer/horizon296-v4-private-verification-tools-v4/verify_v4.py";
-const IMAGE_SHA: &str = "a89e65d8ad7f97b1ade82e885e67bac6765e6649b3286feb5a3b6eef3677e147";
+const IMAGE: &str = "/var/lib/jetstreamer/horizon296-v4-private-verification-tools-v5/verify_v4.py";
+const IMAGE_SHA: &str = "9c15bfe98049fc555ad83d56d7283386669337fbe0969f4133362e0913e11bbd";
 const FIRST: u64 = 127_872_000;
 const LAST: u64 = 128_303_999;
 const BLOCKS: u64 = 418_343;

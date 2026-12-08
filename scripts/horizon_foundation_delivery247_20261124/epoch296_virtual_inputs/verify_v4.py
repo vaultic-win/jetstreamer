@@ -27,19 +27,23 @@ EVIDENCE_BYTES = 256 << 20
 THREADS = 4
 
 
-def identity(metadata):
+def identity(metadata, assembly_retry=False):
     assert stat.S_ISREG(metadata.st_mode) and metadata.st_uid == 0 and metadata.st_nlink == 1
-    return {
+    stamp = {
         "device": metadata.st_dev, "inode": metadata.st_ino, "length": metadata.st_size,
         "mtime_ns": metadata.st_mtime_ns, "ctime_ns": metadata.st_ctime_ns,
     }
+    if assembly_retry:
+        stamp.update(uid=metadata.st_uid, gid=metadata.st_gid, links=metadata.st_nlink,
+                     mode=stat.S_IMODE(metadata.st_mode))
+    return stamp
 
 
 def archive_bytes(expected):
     archive = Path(expected["path"])
     assert archive in {root / "output/epoch-296.jet" for root in ASSEMBLY_ATTEMPTS}
     assert archive.resolve() == archive
-    stamp = identity(archive.lstat())
+    stamp = identity(archive.lstat(), archive.parent.parent == ASSEMBLY_RETRY)
     assert expected["identity"] == stamp and expected["bytes"] == stamp["length"] > 0
     assert re.fullmatch("[0-9a-f]{64}", expected["sha256"])
     return stamp
@@ -194,9 +198,10 @@ def verify(admission_ref):
     plugin_report = reference(plugin_path)
 
     with os.fdopen(os.open(archive_path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
-        assert identity(os.fstat(stream.fileno())) == archive["identity"]
+        assembly_retry = archive_path.parent.parent == ASSEMBLY_RETRY
+        assert identity(os.fstat(stream.fileno()), assembly_retry) == archive["identity"]
         assert hashlib.file_digest(stream, "sha256").hexdigest() == archive["sha256"]
-        assert identity(os.fstat(stream.fileno())) == archive["identity"]
+        assert identity(os.fstat(stream.fileno()), assembly_retry) == archive["identity"]
     assert archive_bytes(archive) == archive["identity"]
     assert reference(plan["assembly"]["path"]) == plan["assembly"]
     return publish(STATE / "completion.json", {
