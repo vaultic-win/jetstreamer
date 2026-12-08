@@ -11,7 +11,7 @@ import sys
 
 BASE = Path("/var/lib/jetstreamer")
 TEMPLATE = BASE / "horizon231-99934488-retained-linked-controls-v3"
-KIT = BASE / "horizon264-114079612-retained-linked-controls-v1"
+KIT = BASE / "horizon264-114079612-retained-linked-controls-v2"
 STATE = BASE / "horizon264-114079612-retained-split-v1"
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
 SCOPE = "264-114079612"
@@ -67,10 +67,10 @@ def main(tree):
         with Path(path).open("rb") as stream:
             assert file_digest(stream, "sha256").hexdigest() == digest
 
-    build = (TEMPLATE / "compile.py").read_text().replace("231-99934488", SCOPE).replace("controls-v3", "controls-v1")
+    build = (TEMPLATE / "compile.py").read_text().replace("231-99934488", SCOPE).replace("controls-v3", "controls-v2")
     build = build.replace("EPOCH231_99934488", "EPOCH264_114079612").replace(inputs["revision"], revision)
     build = build.replace("retained epoch 231", "retained epoch 264")
-    admit = (TEMPLATE / "admit.py").read_text().replace("231-99934488", SCOPE).replace("controls-v3", "controls-v1")
+    admit = (TEMPLATE / "admit.py").read_text().replace("231-99934488", SCOPE).replace("controls-v3", "controls-v2")
     admit = admit.replace("retained epoch 231", "retained epoch 264")
     admit = replace_once(admit, 'ROSTER_RELEASE=BASE/"horizon264-114072666-retained-split-fleet-v1/acceptance.json"',
                          'ROSTER_RELEASE=BASE/"horizon231-99934488-retained-fleet-v1/acceptance.json"')
