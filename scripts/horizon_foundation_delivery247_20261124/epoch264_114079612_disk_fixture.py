@@ -19,8 +19,11 @@ DRAFT = Path("/home/ubuntu/.jetstreamer-private/epoch264-114079612-ext4-draft.js
 DRAFT_SHA = "2a944b8089f7b95dc35ed608f871745faf7e84a8f4f41a0607817866af188a2f"
 COMMON = BASE / "horizon212-91635541-private-verification-v1/dispatch-v2.py"
 COMMON_SHA = "c07d3c22dc345023817301fe3870811d303984231039c4374187496dd542e1ba"
-COMPILER = "qa-foundation-229-98977565-candidate-worker-build-v1.service"
-BUILD_LAUNCH = BASE / "horizon229-98977565-candidate-worker-build-v1/launch.json"
+BUILD_STATE = BASE / "horizon229-98977565-candidate-worker-build-v1"
+BUILD_SUPPORT = {
+    "qa-foundation-229-98977565-candidate-worker-build-v1.service": BUILD_STATE / "launch.json",
+    "qa-foundation-229-98977565-candidate-parent-build-v1.service": BUILD_STATE / "parent-launch.json",
+}
 CPU, GUARD_CPU = 31, 30
 RAM, GUARD_RAM = 2 << 30, 1 << 30
 HOME_LIMIT = 64 << 20
@@ -141,6 +144,20 @@ def probe(scope_path, scope_sha):
     assert not any((root / "output").iterdir())
 
 
+def build_support(common, active):
+    ref, bound = (common[k] for k in ("reference", "bound"))
+    supported = {}
+    for unit in active & BUILD_SUPPORT.keys():
+        path = BUILD_SUPPORT[unit]
+        launch = bound(ref(path))
+        admission = bound(launch["admission"])
+        assert launch["owner"]["Id"] == unit and launch["owner"]["MemoryMax"] == str(24 << 30)
+        assert admission["memory_bytes"] == 24 << 30 and admission["cpus"] == [24, 25]
+        assert admission["home_bytes"] == 64 << 20
+        supported[unit] = (path, "owner", admission["home_bytes"])
+    return supported
+
+
 def fit(common, fixture):
     props, ref, bound = (common[k] for k in ("props", "reference", "bound"))
     cadence, fields = common["CADENCE"], common["CADENCE_FIELDS"]
@@ -156,14 +173,7 @@ def fit(common, fixture):
 
     assert props(cadence, fields) == before and common["time_to_cadence"]() > TIMEOUT + 30
     assert ref(install["path"]) == install and ref(release_ref["path"]) == release_ref
-    other = {}
-    if COMPILER in support["running"]() and COMPILER not in native["owners"]:
-        launch = bound(ref(BUILD_LAUNCH))
-        admission = bound(launch["admission"])
-        assert launch["owner"]["Id"] == COMPILER and launch["owner"]["MemoryMax"] == str(24 << 30)
-        assert admission["memory_bytes"] == 24 << 30
-        assert admission["home_bytes"] == 64 << 20 and admission["cpus"] == [24, 25]
-        other[COMPILER] = (BUILD_LAUNCH, "owner", admission["home_bytes"])
+    other = build_support(common, support["running"]().keys() - native["owners"].keys())
     owners, guards, supplemental, support_disk, support_ram = support["live_scope"](native, other)
     siblings = {CPU, CPU + 64, GUARD_CPU, GUARD_CPU + 64}
     for cpu in (CPU, GUARD_CPU):
@@ -219,10 +229,9 @@ def qualify():
         native = bound(quoted["census"])
         support = common["support_tools"]()
         assert 0 <= time.time() - native["recorded_unix_seconds"] < 90
-        supplemental = {}
-        if COMPILER in quoted["supplemental"]:
-            supplemental[COMPILER] = (BUILD_LAUNCH, "owner", 64 << 20)
-        support["live_scope"](native, supplemental)
+        supplemental = build_support(common, set(quoted["supplemental"]))
+        _, _, current_support, _, _ = support["live_scope"](native, supplemental)
+        assert current_support == quoted["supplemental"]
         assert common["time_to_cadence"]() > TIMEOUT + 15
         live = common["live_release"](props(common["CADENCE"], common["CADENCE_FIELDS"]))
         assert live[1] == quoted["release"]
