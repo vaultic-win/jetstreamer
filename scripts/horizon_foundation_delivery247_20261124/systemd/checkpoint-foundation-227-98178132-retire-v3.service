@@ -1,0 +1,18 @@
+[Unit]
+Description=Check and retire the exact epoch 227 local archive after verified private custody
+ConditionPathExists=/var/lib/jetstreamer/horizon227-98178132-archive-custody-v1/verified-custody-drain.json
+ConditionPathExists=/var/lib/jetstreamer/horizon227-98178132-archive-custody-v1/live-key-identity.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon227-98178132-retirement-v7/measured-retirement.json
+
+[Service]
+Type=exec
+ExecStartPre=/bin/sh -ec 'echo "4b43b220bc8cf293a9d0bf391c7d41a7b51365a7ffb255bcc2a43dacefa1234c  /var/lib/jetstreamer/horizon227-98178132-readback-retry-link-v6/retire-after-custody-v3.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98178132-readback-retry-link-v6/retire-after-custody-v3.py
+UMask=0077
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=256
+RuntimeMaxSec=3h
+
+[Install]
+WantedBy=multi-user.target

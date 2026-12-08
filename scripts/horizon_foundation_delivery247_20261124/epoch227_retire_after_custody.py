@@ -25,13 +25,13 @@ def run_with_cadence_retry(command, *, timeout, phase_directory=None):
 
 base=Path("/var/lib/jetstreamer")
 kit=Path(__file__).resolve().parent
-state=base/"horizon227-98178132-retirement-v6"
+state=base/"horizon227-98178132-retirement-v7"
 park=base/"horizon227-98178132-archive-custody-v1"
 ops=runpy.run_path(str(base/"horizon224-231-retained-overlap-actors-v1/overlap-v16.py"))
 ref,bound,run,props,seal=(ops[k] for k in ("ref","bound","run","props","seal"))
 assert os.geteuid()==0 and __debug__
 os.umask(0o077)
-assert ref(kit/"retire.py")["sha256"]=='5ef96936b8ba7a8ce106d8cd5a8095f345e2c7df6596a15f36c119253bce0a8a'
+assert ref(kit/"retire-actor-v7.py")["sha256"]=='c5fee8c8c166b0a097970b406a182e4b5cf56b31dc09752c680a8d36a60cbf9c'
 receipt=bound(ref(park/"verified-custody-drain.json"))
 assert receipt["pid1_success_cursor"] and not receipt["retirement_authorized"] and not receipt["publication_authorized"]
 custody=bound(receipt["custody"])
@@ -53,7 +53,7 @@ for phase, runtime in (("check",180),("apply",360)):
         else:
             raise TimeoutError(f"No protected {phase} window for the epoch 227 retirement")
         result = json.loads(run_with_cadence_retry(
-            ["/usr/bin/python3", "-IB", str(kit/"retire.py"), phase],
+            ["/usr/bin/python3", "-IB", str(kit/"retire-actor-v7.py"), phase],
             timeout=110, phase_directory=result_path.parent,
         ))
         assert result==ref(result_path)
