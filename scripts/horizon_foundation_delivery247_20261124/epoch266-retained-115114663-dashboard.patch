@@ -1,0 +1,31 @@
+--- a/gent_dashboard_live_delivery_retained_227.py
++++ b/gent_dashboard_live_delivery_retained_227.py
+@@ -2550,6 +2550,8 @@
+     invocation = registration["invocation_id"]
+     pid = str(registration["main_pid"])
+     route = {
++        "horizon-qualify-checkpoint-continuation-266-window-115114663-retained-v1.service":
++            (115_063_170, 115_114_663, "horizon-266-window-115114663-retained-protective-v1.timer"),
+         "horizon-qualify-checkpoint-continuation-266-window-115107409-retained-v2.service":
+             (115_063_170, 115_107_409, "horizon-266-window-115107409-retained-protective-v2.timer"),
+         "horizon-qualify-296-direct-128273877-split-v1.service":
+@@ -3798,6 +3800,7 @@
+         if at_endpoint:
+             lane.update(work="Replay finalization", attention="Replay endpoint reached. Awaiting verification evidence.")
+         elif ((epoch, producer["Id"]) in (
++                (266, "horizon-qualify-checkpoint-continuation-266-window-115114663-retained-v1.service"),
+                 (296, "horizon-qualify-296-direct-128273877-split-v1.service"),
+                 (296, "horizon-qualify-296-direct-128287189-split-v1.service"),
+                 (231, "horizon-qualify-checkpoint-continuation-231-99926737-retained-v1.service"))):
+@@ -4050,8 +4053,9 @@
+         verification266 = checkpoint_266_115107409_verification(etas.get(266))
+     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+         verification266 = None
+-    if verification266 is not None and not any(row["epoch"] == 266 and row["state"] == "remote-ready"
+-                                               for row in fleet["epochs"]):
++    if (verification266 is not None
++            and not any(row["epoch"] == 266 and row["state"] == "remote-ready" for row in fleet["epochs"])
++            and not any(row["epoch"] == 266 and row["executing_replay"] for row in rows)):
+         rows[:] = [row for row in rows if row["epoch"] != 266]
+         rows.append(verification266)
+     try:
