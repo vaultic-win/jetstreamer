@@ -1,0 +1,22 @@
+[Unit]
+Description=Seal private epoch 264 ext4 PoH success after the verifier drains
+ConditionPathExists=/var/lib/jetstreamer/horizon264-114086812-retained-disk-poh-v1/completion.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon264-114086812-retained-disk-poh-v1/verified-drain.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon264-114086812-retained-disk-poh-v1/verify.py collect
+TimeoutStartSec=75
+AllowedCPUs=15
+CPUAffinity=15
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=32
+UMask=0077
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer/horizon264-114086812-retained-disk-poh-v1
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+AmbientCapabilities=CAP_DAC_OVERRIDE
