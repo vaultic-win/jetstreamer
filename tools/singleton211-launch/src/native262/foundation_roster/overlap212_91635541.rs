@@ -2,6 +2,14 @@
 use super::*;
 
 pub(super) const UNIT: &str = "qa-foundation-212-91635541-private-overlap-v1.service";
+pub(super) const WITNESS_UNIT: &str = "foundation-212-91635541-boundary-witness-v1.service";
+const WITNESS_STATE: &str = "/var/lib/jetstreamer/horizon212-91635541-boundary-witness-v1";
+const WITNESS_BUILD: &str =
+    "/var/lib/jetstreamer/horizon264-114079612-overlap-development-build-v1/output/build.json";
+const WITNESS_BUILD_SHA: &str = "f2ca606fbaeea3b2a541bf568b4da9e7bcc22ff0d4f41446589c56cb54c9b9aa";
+const WITNESS_BINARY: &str = "/var/lib/jetstreamer/horizon264-114079612-overlap-development-build-v1/output/horizon266-overlap-compare";
+const WITNESS_COMMAND: &str = "compare-hourly212-91635541-boundary";
+const FAILURE_SHA: &str = "bb207da2002adcac5ad9b50fd4e9125c1bc940613a7800105cb22b9116da6259";
 pub(super) const CPUS: &str = "40-43";
 pub(super) const EXCLUSIVE: &str = "40-43,104-107";
 const MEMORY: u64 = 32 << 30;
@@ -20,12 +28,20 @@ const SOURCE_SHA: &str = "7fd9b8a2af70be8865a377547296cad2e4644a346917372c6dedc3
 const ADMISSION: &str = "foundation-epoch212-91635541-private-overlap-admission-v1";
 const LAUNCH: &str = "foundation-epoch212-91635541-private-overlap-launch-v1";
 
-fn validate_booking(book: &Value, census: &Value) -> Result<()> {
+fn command(unit: &str) -> &[&str] {
+    if unit == WITNESS_UNIT {
+        &[WITNESS_BINARY, WITNESS_COMMAND, DRAIN.1, FAILURE_SHA]
+    } else {
+        &[BINARY, COMMAND, DRAIN.1]
+    }
+}
+
+fn validate_booking(book: &Value, census: &Value, unit: &str) -> Result<()> {
     let capacity = &census["capacity"];
     ensure!(
         book["schema"] == ADMISSION
-            && book["unit"] == UNIT
-            && book["argv"] == json!([BINARY, COMMAND, DRAIN.1])
+            && book["unit"] == unit
+            && book["argv"] == json!(command(unit))
             && book["cpus"] == json!([40, 41, 42, 43])
             && book["ram_bytes"] == MEMORY
             && book["home_bytes"] == overlap212::DISK
@@ -54,6 +70,7 @@ fn validate_booking(book: &Value, census: &Value) -> Result<()> {
     }
     for unit in [
         UNIT,
+        WITNESS_UNIT,
         overlap212::UNIT,
         overlap212::BOUNDARY_UNIT,
         "horizon-qualify-212-hourly-91635541-v2.service",
@@ -108,16 +125,18 @@ fn validate_build(
     Ok(())
 }
 
-pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
-    let root = Path::new(STATE);
+pub(super) fn active(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
+    let witness = unit == WITNESS_UNIT;
+    ensure!(witness || unit == UNIT, "foreign epoch 212 comparison unit");
+    let root = Path::new(if witness { WITNESS_STATE } else { STATE });
     let launch_path = root.join("launch.json");
     trusted_parents(&launch_path)?;
     let launch = Bound::new(&launch_path, hash(&launch_path)?);
     let registered = launch.sealed()?;
     let book = exact_member(&registered["admission"], &root.join("admission.json"))?.sealed()?;
     let census = binding(&book["census"])?.sealed()?;
-    validate_booking(&book, &census)?;
-    let scope = Bound::new(root.join("scope.json"), SCOPE_SHA);
+    validate_booking(&book, &census, unit)?;
+    let scope = Bound::new(Path::new(STATE).join("scope.json"), SCOPE_SHA);
     let verified_drain = Bound::new(DRAIN.0, DRAIN.1);
     ensure!(
         book["scope"] == json!(scope) && book["verification_drain"] == json!(verified_drain),
@@ -125,38 +144,60 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     );
     scope.sealed()?;
     verified_drain.sealed()?;
-    let build_root = Path::new(BUILD);
-    let build_closed = exact_member(
-        &book["build_drain"],
-        &build_root.join("verified-drain.json"),
-    )?
-    .sealed()?;
-    let build = exact_member(
-        &build_closed["result"],
-        &build_root.join("output/build.json"),
-    )?
-    .sealed()?;
-    let qualified = exact_member(
-        &build["qualification"],
-        &build_root.join("output/qualification.json"),
-    )?
-    .sealed()?;
-    let image = exact_member(&book["comparator"], Path::new(BINARY))?;
-    validate_build(&build, &build_closed, &qualified, &image, &verified_drain)?;
+    let image = if witness {
+        let failure = Bound::new(Path::new(STATE).join("failed-drain.json"), FAILURE_SHA);
+        let failed = failure.sealed()?;
+        let build = Bound::new(WITNESS_BUILD, WITNESS_BUILD_SHA);
+        let compiled = build.sealed()?;
+        let image = exact_member(&book["comparator"], Path::new(WITNESS_BINARY))?;
+        ensure!(
+            book["strict_failure"] == json!(failure)
+                && failed["scope"] == json!(scope)
+                && failed["verification_drain"] == json!(verified_drain)
+                && failed["first_mismatch_slot"] == 91_584_001
+                && failed["strict_overlap_accepted"] == false
+                && failed["publication_authorized"] == false
+                && book["build"] == json!(build)
+                && compiled["artifact"] == json!(image)
+                && compiled["publication_authorized"] == false,
+            "epoch 212 boundary witness lacks its exact build and strict failure"
+        );
+        image
+    } else {
+        let build_root = Path::new(BUILD);
+        let build_closed = exact_member(
+            &book["build_drain"],
+            &build_root.join("verified-drain.json"),
+        )?
+        .sealed()?;
+        let build = exact_member(
+            &build_closed["result"],
+            &build_root.join("output/build.json"),
+        )?
+        .sealed()?;
+        let qualified = exact_member(
+            &build["qualification"],
+            &build_root.join("output/qualification.json"),
+        )?
+        .sealed()?;
+        let image = exact_member(&book["comparator"], Path::new(BINARY))?;
+        validate_build(&build, &build_closed, &qualified, &image, &verified_drain)?;
+        image
+    };
     image.artifact()?;
 
     let owner = n.show_fields(
-        UNIT,
+        unit,
         &format!(
             "{OWNER_FIELDS},LimitFSIZE,PrivateNetwork,ProtectHome,ProtectSystem,RuntimeMaxUSec"
         ),
     )?;
     let invocation = text(&owner, "InvocationID")?;
-    let memory = live::finite_owner(&owner, UNIT, invocation, MEMORY)?;
+    let memory = live::finite_owner(&owner, unit, invocation, MEMORY)?;
     let pid = text(&owner, "MainPID")?.parse()?;
     let ticks = process_ticks(pid)?;
     let process = PathBuf::from(format!("/proc/{pid}"));
-    let argv = [BINARY, COMMAND, DRAIN.1]
+    let argv = command(unit)
         .iter()
         .flat_map(|arg| arg.bytes().chain([0]))
         .collect::<Vec<_>>();
@@ -203,7 +244,12 @@ mod tests {
             "candidate_disk_bytes":0,"candidate_total_memory_bytes":0,"inherited_non_guard_disk_bytes":0,
             "disk_margin_bytes":overlap212::DISK,"host_total_memory_bytes":MEMORY+1,"required_hard_memory_bytes":1,
             "available_memory_bytes":MEMORY+2,"required_remaining_memory_bytes":2}});
-        validate_booking(&book, &fit).unwrap();
+        validate_booking(&book, &fit, UNIT).unwrap();
+        let mut witness = book.clone();
+        witness["unit"] = json!(WITNESS_UNIT);
+        assert!(validate_booking(&witness, &fit, WITNESS_UNIT).is_err());
+        witness["argv"] = json!(command(WITNESS_UNIT));
+        validate_booking(&witness, &fit, WITNESS_UNIT).unwrap();
         for (field, value) in [
             ("runtime_seconds", json!(3599)),
             ("cpus", json!([40, 41])),
@@ -211,14 +257,14 @@ mod tests {
         ] {
             let mut other = book.clone();
             other[field] = value;
-            assert!(validate_booking(&other, &fit).is_err());
+            assert!(validate_booking(&other, &fit, UNIT).is_err());
         }
         let mut other = fit.clone();
         other["capacity"]["protected_226_suffix_state"] = json!("outside-quote");
-        assert!(validate_booking(&book, &other).is_err());
+        assert!(validate_booking(&book, &other, UNIT).is_err());
         let mut other = fit;
         other["owners"][overlap212::BOUNDARY_UNIT] = json!({"active":true});
-        assert!(validate_booking(&book, &other).is_err());
+        assert!(validate_booking(&book, &other, UNIT).is_err());
     }
 
     #[test]
