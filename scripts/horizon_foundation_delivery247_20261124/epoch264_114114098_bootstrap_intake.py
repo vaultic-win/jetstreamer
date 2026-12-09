@@ -125,7 +125,13 @@ def main():
             "--destination", str(local), "--expected-size", str(size), "--expected-crc32c", identity["crc32c_hash"],
             "--expected-md5", identity["md5_hash"], "--receipt", str(receipt), "--filesystem", "/",
             "--minimum-free-bytes", str(floor))
-        owner = ops["verify_owner"](UNIT, "28-29", RAM)
+        owner = props(UNIT, ops["OWNER"])
+        expected_group = f"/system.slice/{UNIT}"
+        assert owner["Id"] == UNIT and owner["ActiveState"] == "active"
+        assert len(owner["InvocationID"]) == 32 and int(owner["MainPID"]) > 1
+        assert owner["AllowedCPUs"] == "28-29" and owner["MemoryMax"] == str(RAM) and owner["MemorySwapMax"] == "0"
+        assert owner["ControlGroup"] == expected_group
+        assert Path(f"/proc/{owner['MainPID']}/cgroup").read_text().strip() == f"0::{expected_group}"
         print(json.dumps(publish(STATE / "launch.json", {"admission": admission, "owner": owner})))
 
 
