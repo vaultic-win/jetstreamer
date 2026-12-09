@@ -3816,6 +3816,7 @@ fn measure(
         263 if matches!(&quote, Some(Quote::Restore263(_))) => restore263::CPUS,
         263 if delivery_263 => delivery263::CPUS,
         263 => BOOTSTRAP_263_CPU,
+        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == disk266::UNIT) => disk266::CPUS,
         266 if matches!(&quote, Some(Quote::Holding266(_))) => holding266::CPUS,
         266 if verify_266_overlap => window266_next::OVERLAP_CPU,
         266 if next_266 => NEXT_266_CPU,
