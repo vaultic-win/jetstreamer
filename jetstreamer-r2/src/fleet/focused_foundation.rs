@@ -3510,9 +3510,14 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
         }
         ensure!(fs::read(format!("/proc/{pid}/cmdline"))? == expected,
             "ext4 producer arguments differ from its admitted profile");
+        let startup = if claim.unit == DISK_99641735_230_UNIT {
+            "assets/disk_startup_v2.py"
+        } else {
+            "assets/disk_startup.py"
+        };
         format!(
             "{{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -IB {} --run {} {} ; ignore_errors=no ; ",
-            state.join("assets/disk_startup.py").display(), plan.path.display(), plan.sha256,
+            state.join(startup).display(), plan.path.display(), plan.sha256,
         )
     } else if has_split_startup(&claim.unit) {
         let mut expected = Vec::new();
