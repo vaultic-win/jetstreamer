@@ -848,6 +848,37 @@ pub(super) const EPOCH230_99641735_STOCK_DISK: Hourly = Hourly {
     ..EPOCH230_99633916_DISK
 };
 
+pub(super) const EPOCH266_115121901_STANDALONE_DISK: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon266-115121901-standalone-disk-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-266-115121901-standalone-v1",
+    unit: "horizon-qualify-266-115121901-standalone-disk-v1.service",
+    guard: "horizon-266-115121901-standalone-disk-protective-v1.service",
+    timer: "horizon-266-115121901-standalone-disk-protective-v1.timer",
+    kind: "epoch266-private-115121901-standalone-disk-window",
+    epoch: 266,
+    node: "/var/lib/jetstreamer/horizon-contiguous-266-266-current-46b4b4a-v1/jetstreamer-node",
+    worker: "/var/lib/jetstreamer/horizon266-capped-worker-package-v199-a1/jetstreamer-historical-worker-v1-8-11",
+    worker_sha: "763f1aff1f752f0d9886f0f2324a73c9c66a154269d28931575744316bb2f220",
+    profile_sha: "c4f235b6daece19bb278e32b61121bbca6cb051c10723fe520728d628f306b3b",
+    preflight_sha: "9c92f7ab9d11384ac28227d1e4edf56458136078b282ecfcffadb5c9028ce73e",
+    bootstrap: 115_114_663,
+    first_record: 115_114_664,
+    last: 115_121_901,
+    bootstrap_accounts: "FMwq43eoQ74Ypx6fnMvjiR5cafxeiQWU2pzZgtEsNMPd",
+    bootstrap_block: "7Wdon3qSjz7Ln6WHTY6s1hpLYqShdAGeYtiHoTMrhTkm",
+    intermediate: &[],
+    terminal_accounts: "5xuxdkNBAZmVRHcTy8txsLpQkTWo7rVgJDCvLf2qbgJp",
+    terminal_block: "2LvZKLGYLPt1hBQeNArAhmdt2SPrVjPtKs89EyA5KF6H",
+    runtime: "solana-v1.8.11",
+    revision: "423a4d65461e36fefb371a2f164c20c4e7ed5afa",
+    admission_schema: "foundation-epoch266-focused-admission-v1",
+    exit_schema: "foundation-epoch266-115121901-standalone-disk-pid1-exit-v1",
+    terminal_schema: "foundation-epoch266-115121901-standalone-disk-terminal-v1",
+    release_schema: "foundation-epoch266-115121901-disk-guard-release-fit-v1",
+    archive: "output/epoch-266-slots-115114664-115121901.jet",
+    ..EPOCH230_99641735_STOCK_DISK
+};
+
 const EPOCH296_128186873_PREPARATION: &str =
     "/var/lib/jetstreamer/horizon296-128186873-held-runtime-preparation-v1/preparation.json";
 const EPOCH296_128186873_PREPARATION_SHA: &str =
@@ -1735,7 +1766,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         );
     }
 
-    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let held_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -1920,16 +1951,20 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
-    if scope.unit == EPOCH230_99641735_STOCK_DISK.unit {
+    if [EPOCH230_99641735_STOCK_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
         let profile: Reference = serde_json::from_value(launch["profile"].clone())?;
         let witness: Reference = serde_json::from_value(profile.read()?["bootstrap_bank_witness"].clone())?;
         let proof = witness.read()?;
         ensure!(
-            proof["consensus_match"] == true
+            (if scope.epoch == 266 {
+                proof["result"]["comparison"]["consensus_match"] == true
+            } else {
+                proof["consensus_match"] == true
+            })
                 && proof["producer_drained"] == true && proof["guard_drained"] == true
                 && proof["publication_authorized"] == false
                 && serde_json::to_value(&manifest.bootstrap)? == proof["result"]["checkpoint"],
-            "epoch 230 stock output does not begin at the independently verified restored Bank cursor"
+            "stock ext4 output does not begin at the independently verified restored Bank cursor"
         );
     }
 
@@ -2805,7 +2840,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_STOCK_DISK.unit].contains(&scope.unit) {
+            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
                 21_650_000
             } else if scope.unit == EPOCH230_99633916_DISK.unit {
                 28_850_000
