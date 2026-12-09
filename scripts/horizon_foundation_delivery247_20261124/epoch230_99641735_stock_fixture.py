@@ -1,4 +1,4 @@
-"""Qualify the held epoch 264 ext4 namespace without starting a historical worker."""
+"""Qualify the stock epoch 230 ext4 namespace without starting a historical worker."""
 
 import hashlib
 import json
@@ -15,8 +15,8 @@ STATE = BASE / "horizon230-99641735-stock-workerless-v1"
 UNIT = "horizon-qualify-230-99641735-stock-workerless-v1.service"
 GUARD_UNIT = "qa-foundation-230-99641735-stock-workerless-guard-v1.service"
 SOURCE = "scripts/horizon_foundation_delivery247_20261124/epoch230_99641735_stock_fixture.py"
-DRAFT = Path("/home/ubuntu/.jetstreamer-private/epoch230-99641735-ext4.4FdtWwxn/draft.json")
-SOURCE_TREE = Path("/home/ubuntu/.jetstreamer-private/epoch230-99641735-ext4.4FdtWwxn/tree")
+DRAFT = Path("/home/ubuntu/.jetstreamer-private/epoch230-99641735-stock-fixture.jCon2S9I/draft.json")
+SOURCE_TREE = Path("/home/ubuntu/.jetstreamer-private/epoch230-99641735-stock-fixture.jCon2S9I/tree")
 DRAFT_SHA = "c302ceed6e9d4df878b821ab22e87adf53a7e25cc5a2d7dc39354810d6422557"
 COMMON = BASE / "horizon212-91635541-private-verification-v1/dispatch-v2.py"
 COMMON_SHA = "c07d3c22dc345023817301fe3870811d303984231039c4374187496dd542e1ba"
@@ -164,7 +164,7 @@ def fit(common, fixture):
     assert (before["ActiveState"], before["Job"], before["Result"]) == ("inactive", "", "success")
     assert common["time_to_cadence"]() > TIMEOUT + 45
     install, release_ref, release = common["live_release"](before)
-    folder = BASE / f"horizon262-foundation-roster-264-ext4-fixture-{time.time_ns()}"
+    folder = BASE / f"horizon262-foundation-roster-230-stock-fixture-{time.time_ns()}"
     census_ref = json.loads(common["run"](release["roster"]["path"], str(folder), "--active-census-ready-226", timeout=65))
     assert census_ref == ref(folder / "roster.json")
     native = bound(census_ref)
