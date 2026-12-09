@@ -5285,7 +5285,7 @@ fn measure(
             _ => unreachable!("a verification quote is present"),
         },
         141 => private_schema.as_deref().context("private 141 schema")?,
-        212 | 224 | 230 | 264 | 296 if first_hourly_quote.is_some() => first_hourly_quote.unwrap().roster_schema,
+        212 | 224 | 230 | 264 | 266 | 296 if first_hourly_quote.is_some() => first_hourly_quote.unwrap().roster_schema,
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::SCHEMA,
         226 if matches!(&quote, Some(Quote::Assembly226(_))) => assembly226::ROSTER_SCHEMA,
         226 if matches!(&quote, Some(Quote::Verify226(_))) => assembly226::VERIFY_SCHEMA,
