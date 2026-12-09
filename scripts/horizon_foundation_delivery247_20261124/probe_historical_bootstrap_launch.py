@@ -118,8 +118,8 @@ def fresh_fit(common, support, supplemental, scope):
         assert not cpus(props(guard, "AllowedCPUs")["AllowedCPUs"]) & excluded, guard
     for task in Path("/proc").glob("[0-9]*/task/[0-9]*"):
         try:
-            mask = os.sched_getaffinity(int(task.name))
-            assert len(mask) == os.cpu_count() or not mask & excluded or not (task / "cmdline").read_bytes(), task
+            affinity = os.sched_getaffinity(int(task.name))
+            assert len(affinity) == os.cpu_count() or not affinity & excluded or not (task / "cmdline").read_bytes(), task
         except (FileNotFoundError, ProcessLookupError):
             continue
     cap = roster["capacity"]
