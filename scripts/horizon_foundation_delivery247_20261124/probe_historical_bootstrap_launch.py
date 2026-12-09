@@ -273,8 +273,13 @@ def run(path, digest, revision):
                 assert props(unit, "MainPID,ControlGroup,Job") == {"MainPID": "0", "ControlGroup": "", "Job": ""}
                 assert not (Path("/sys/fs/cgroup/system.slice") / unit).exists()
             if armed:
-                runner("systemctl", "stop", guard_name + ".timer", guard_name + ".service", timeout=30)
-        for name in (unit, guard_name + ".service", guard_name + ".timer"):
+                timer_unit = guard_name + ".timer"
+                guard_unit = guard_name + ".service"
+                runner("systemctl", "stop", timer_unit, timeout=30)
+                if props(guard_unit, "ActiveState")["ActiveState"] not in ("inactive", "failed"):
+                    runner("systemctl", "stop", guard_unit, timeout=30)
+                assert props(timer_unit, "ActiveState,Job") == {"ActiveState": "inactive", "Job": ""}
+        for name in (unit, guard_name + ".service"):
             assert props(name, "MainPID,ControlGroup,Job") == {"MainPID": "0", "ControlGroup": "", "Job": ""}
             assert not (Path("/sys/fs/cgroup/system.slice") / name).exists()
         assert not list(Path(scope["scratch"]).iterdir()), "restore scratch still holds worker state"
