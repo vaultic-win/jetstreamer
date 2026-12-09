@@ -819,6 +819,35 @@ pub(super) const EPOCH230_99633916_DISK: Hourly = Hourly {
     ..EPOCH230_99625903_RETAINED
 };
 
+pub(super) const EPOCH230_99641735_STOCK_DISK: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon230-99641735-stock-disk-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-99641735-stock-v1",
+    unit: "horizon-qualify-230-99641735-stock-disk-v1.service",
+    guard: "horizon-230-99641735-stock-disk-protective-v1.service",
+    timer: "horizon-230-99641735-stock-disk-protective-v1.timer",
+    kind: "epoch230-private-99641735-stock-disk-window",
+    node: "/var/lib/jetstreamer/horizon-contiguous-228-230-current-46b4b4a-v1/jetstreamer-node",
+    worker: "/var/lib/jetstreamer/horizon-contiguous-228-230-current-46b4b4a-v1/jetstreamer-historical-worker-v1-6-20",
+    worker_sha: "f39140b9a9659e7c6e8207076a2d0c560a6b69df42cc92e19a421cf46c2b761c",
+    profile_sha: "4b2d1e7b51ce2cf71754c3f361f847ae2cded4b884c8b90836126dd0b70f8446",
+    preflight_sha: "7d3005a8f2316c21cae6c0c212cd694bbf18915a4290ed5b6f9e263578486c27",
+    bootstrap: 99_633_916,
+    first_record: 99_633_917,
+    last: 99_641_735,
+    bootstrap_accounts: "8NFJpEqj2JyfjuUj94KheJgL7vHunVEX6KhZezF38p3F",
+    bootstrap_block: "2YD7KLvR792VeJpkxhcLrjnNFViYkGgT212RYmaE74Fe",
+    intermediate: &[],
+    terminal_accounts: "CTdEjkNvkFLXmqmyenxcURgMKw79pHcUbCcV2etWLeVC",
+    terminal_block: "FBiuBK93wD2ZjjEXNfu96GsPW87Q1E1UptLfwDFnk5hz",
+    runtime: "solana-v1.6.20",
+    revision: "77bdb45d4af61fc687161ec06cc0178ff79726d5",
+    exit_schema: "foundation-epoch230-99641735-stock-disk-pid1-exit-v1",
+    terminal_schema: "foundation-epoch230-99641735-stock-disk-terminal-v1",
+    release_schema: "foundation-epoch230-99641735-disk-guard-release-fit-v1",
+    archive: "output/epoch-230-slots-99633917-99641735.jet",
+    ..EPOCH230_99633916_DISK
+};
+
 const EPOCH296_128186873_PREPARATION: &str =
     "/var/lib/jetstreamer/horizon296-128186873-held-runtime-preparation-v1/preparation.json";
 const EPOCH296_128186873_PREPARATION_SHA: &str =
@@ -1706,7 +1735,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         );
     }
 
-    if [EPOCH230_99633916_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let held_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -1891,6 +1920,19 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
+    if scope.unit == EPOCH230_99641735_STOCK_DISK.unit {
+        let profile: Reference = serde_json::from_value(launch["profile"].clone())?;
+        let witness: Reference = serde_json::from_value(profile.read()?["bootstrap_bank_witness"].clone())?;
+        let proof = witness.read()?;
+        ensure!(
+            proof["consensus_match"] == true
+                && proof["producer_drained"] == true && proof["guard_drained"] == true
+                && proof["publication_authorized"] == false
+                && serde_json::to_value(&manifest.bootstrap)? == proof["result"]["checkpoint"],
+            "epoch 230 stock output does not begin at the independently verified restored Bank cursor"
+        );
+    }
+
     if scope.unit == EPOCH230_99633916_DISK.unit {
         epoch230_99633916::validate_exact_output(&manifest, &manifest_bytes, archive_id.bytes)?;
     }
@@ -2763,7 +2805,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit].contains(&scope.unit) {
+            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_STOCK_DISK.unit].contains(&scope.unit) {
                 21_650_000
             } else if scope.unit == EPOCH230_99633916_DISK.unit {
                 28_850_000

@@ -197,6 +197,104 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     )
 }
 
+pub(super) mod stock {
+    use super::*;
+
+    pub(in crate::native262::foundation_roster) const FLAG: &str = "--stock230-99641735-disk-quote";
+    pub(in crate::native262::foundation_roster) const UNIT: &str = "horizon-qualify-230-99641735-stock-disk-v1.service";
+    pub(in crate::native262::foundation_roster) const GUARD: &str = "horizon-230-99641735-stock-disk-protective-v1";
+    pub(in crate::native262::foundation_roster) const TERMINAL: &str = "epoch230-99641735-stock-disk-terminal-v1.service";
+    pub(in crate::native262::foundation_roster) const MONITOR: &str = "monitor-hourly230-99641735-stock-disk-terminal";
+    pub(in crate::native262::foundation_roster) const ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-230-99641735-stock-v1";
+    pub(in crate::native262::foundation_roster) const STATE: &str = "/var/lib/jetstreamer/horizon230-99641735-stock-disk-v1";
+    pub(in crate::native262::foundation_roster) const KIND: &str = "epoch230-private-99641735-stock-disk-window";
+    pub(in crate::native262::foundation_roster) const FIRST: u64 = 99_633_917;
+    pub(in crate::native262::foundation_roster) const LAST: u64 = 99_641_735;
+    pub(in crate::native262::foundation_roster) const CPUS: &str = "16-21";
+    pub(in crate::native262::foundation_roster) const ALL_CPUS: &str = "16-23";
+    pub(in crate::native262::foundation_roster) const EXCLUSIVE: &str = "16-23,80-87";
+    pub(in crate::native262::foundation_roster) const RAM: u64 = 144 << 30;
+    pub(in crate::native262::foundation_roster) const ROSTER_SCHEMA: &str = "foundation-epoch230-99641735-stock-disk-roster-v1";
+    pub(in crate::native262::foundation_roster) const PROFILE_SHA: &str =
+        "4b2d1e7b51ce2cf71754c3f361f847ae2cded4b884c8b90836126dd0b70f8446";
+    pub(in crate::native262::foundation_roster) const PREFLIGHT_SHA: &str =
+        "7d3005a8f2316c21cae6c0c212cd694bbf18915a4290ed5b6f9e263578486c27";
+
+    pub(in crate::native262::foundation_roster) fn preflight() -> Result<Bound> {
+        let scope = &focused::STOCK_DISK_230;
+        let profile_ref = scope.profile();
+        let profile = profile_ref.sealed()?;
+        let proof_ref = Bound::new(Path::new(STATE).join("preflight.json"), PREFLIGHT_SHA);
+        let proof = proof_ref.sealed()?;
+        let fixture = binding(&profile["exact_disk_namespace_fixture"])?.sealed()?;
+        let bank = binding(&profile["bootstrap_bank_witness"])?.sealed()?;
+        let source = binding(&profile["prepared_source"])?.sealed()?;
+        let custody = binding(&profile["bootstrap_custody"])?.sealed()?;
+        let terminal = binding(&profile["predecessor_terminal"])?.sealed()?;
+        let poh = binding(&profile["predecessor_poh_drain"])?.sealed()?;
+        let overlap = binding(&profile["predecessor_overlap"])?.sealed()?;
+        ensure!(
+            proof["schema"] == scope.preflight_schema
+                && proof["profile"] == json!(profile_ref)
+                && proof["native_mount_and_cli_preflight_passed"] == true
+                && proof["worker_started"] == false
+                && proof["bootstrapped_from"] == profile["bootstrap_custody"]
+                && proof["restored_bank"] == profile["bootstrap_bank_witness"]
+                && proof["exact_disk_namespace_fixture"] == profile["exact_disk_namespace_fixture"]
+                && fixture["fixture_drained"] == true && fixture["worker_started"] == false
+                && profile["schema"] == "foundation-epoch230-99641735-stock-disk-runtime-profile-v1"
+                && profile["unit"] == UNIT && profile["run_root"] == ROOT
+                && profile["slots"] == json!([FIRST, LAST])
+                && profile["expected_positions"] == LAST - FIRST + 1
+                && profile["expected_poh_blocks"] == 7_400
+                && profile["properties"]["AllowedCPUs"] == CPUS
+                && profile["producer_ram_bytes"] == RAM
+                && profile["guard_cpu"] == 22 && profile["terminal_cpu"] == 23
+                && profile["guard_ram_bytes"] == 1_u64 << 30
+                && profile["terminal_ram_bytes"] == TERMINAL_MEMORY
+                && profile["startup_controller_ram_bytes"] == CONTROLLER_MEMORY
+                && profile["disk_bytes_whole_tree"] == TREE
+                && profile["filesystem_guard_sampling_allowance_bytes"] == SAMPLING
+                && profile["placement_home_bytes"] == TREE + SAMPLING + RECEIPTS
+                && profile["scratch_fstype"] == "ext4"
+                && profile["tmpfs_bytes"] == 0 && profile["swap_bytes"] == 0
+                && profile["production_admitted"] == false && proof["production_admitted"] == false
+                && bank["consensus_match"] == true && bank["result"]["replay_entries_processed"] == 0
+                && bank["producer_drained"] == true && bank["guard_drained"] == true
+                && bank["result"]["checkpoint"]["next_write_version"] == profile["expected_restored_write_cursor"]
+                && bank["result"]["reference"] == source["bootstrap_checkpoint"]
+                && bank["result"]["reference"]["next_write_version"] == profile["retained_predecessor_write_cursor"]
+                && source["terminal"] == profile["predecessor_terminal"]
+                && source["verified_drain"] == profile["predecessor_poh_drain"]
+                && source["strict_overlap_drain"] == profile["predecessor_overlap"]
+                && terminal["state"] == "checkpoint-verified" && terminal["last_slot"] == FIRST - 1
+                && terminal["producer_drained"] == true && terminal["guard_drained"] == true
+                && ["copy_drained", "whole_file_sha256_verified_by_restore"].iter().all(|key| custody[key] == true)
+                && custody["source"] == profile["prepared_source"]
+                && [profile.clone(), proof.clone(), bank, fixture, source, custody, terminal, poh, overlap]
+                    .iter().all(|value| value["publication_authorized"] == false),
+            "epoch 230 stock preflight does not bind the exact drained Bank and input lineage"
+        );
+        for field in ["node", "worker", "guard"] {
+            binding(&profile[field])?.artifact()?;
+        }
+        let inputs = profile["readonly_bindings"].as_array().context("epoch 230 stock mounts")?;
+        let observed = proof["fixture_inputs"].as_array().context("epoch 230 stock fixture mounts")?;
+        ensure!(inputs.len() == 4 && inputs.len() == observed.len(), "stock input census changed");
+        for (input, observed) in inputs.iter().zip(observed) {
+            held_input(input)?;
+            for field in ["device", "inode", "size", "ctime_ns", "mtime_ns"] {
+                ensure!(input[field] == observed["identity"][field], "stock mount identity changed");
+            }
+        }
+        Ok(proof_ref)
+    }
+
+    pub(in crate::native262::foundation_roster) fn live(n: &mut Native) -> Result<LiveReplay> {
+        live_ext4(n, &focused::STOCK_DISK_230, preflight()?, SAMPLING, CONTROLLER_MEMORY)
+    }
+}
+
 pub(super) fn live_ext4(
     n: &mut Native,
     scope: &focused::Focused,
