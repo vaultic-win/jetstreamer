@@ -12,11 +12,46 @@ POH = BASE / "horizon264-114086812-retained-disk-poh-v1"
 SOURCE_212 = BASE / "horizon212-91642648-prospective-source-v1/prepared.json"
 INTAKE_212 = BASE / "horizon212-91635541-successor-bootstrap-intake-v1/custody.json"
 TERMINAL_264 = BASE / "horizon264-114086812-retained-disk-v1/terminal.json"
+INTAKE_264 = BASE / "horizon264-114086812-successor-bootstrap-intake-v1/custody.json"
 
 
 def props(unit, fields):
     data = subprocess.check_output(["/usr/bin/systemctl", "show", unit, "-p", fields], text=True, timeout=5)
     return dict(line.split("=", 1) for line in data.splitlines())
+
+
+def stock_failure(dashboard, launch_ref, launch):
+    terminal_path = STOCK / "terminal.json"
+    if not terminal_path.exists():
+        return None
+    terminal = dashboard.bound(dashboard.receipt_ref(terminal_path))
+    producer = terminal["producer"]
+    unit, invocation = launch["unit"], launch["invocation_id"]
+    if (terminal["schema"] != "foundation-epoch230-99641735-stock-disk-terminal-v1"
+            or terminal["state"] != "failed-needs-repair" or terminal["launch"] != launch_ref
+            or terminal["unit"] != unit or terminal["invocation_id"] != invocation
+            or terminal["epoch"] != 230 or terminal["publication_authorized"] is not False
+            or not terminal["producer_drained"] or not terminal["guard_drained"]
+            or producer["InvocationID"] != invocation or producer["MainPID"] != "0"
+            or producer["ActiveState"] != "failed" or producer["Result"] != "exit-code"):
+        return None
+    fields = "ActiveState,InvocationID,MainPID,Result"
+    if props(unit, fields) != {key: producer[key] for key in fields.split(",")}:
+        return None
+    logs = subprocess.run(
+        ["/usr/bin/journalctl", "--no-pager", "-o", "cat", "-n", "1",
+         f"_SYSTEMD_INVOCATION_ID={invocation}", f"_SYSTEMD_UNIT={unit}",
+         "--grep=historical execution mismatch at slot [0-9]+"],
+        check=False, text=True, capture_output=True, timeout=5,
+    )
+    mismatch = re.search(r"historical execution mismatch at slot (\d+)", logs.stdout)
+    if (logs.returncode != 0 or not mismatch
+            or not launch["first_replay_slot"] <= int(mismatch[1]) <= launch["target_slot"]):
+        return None
+    slot = int(mismatch[1])
+    return {"epoch": 230, "state": "Repairing", "work": "Replay repair",
+            "executing_replay": False, "slot": slot, "eta": None,
+            "attention": f"Replay exited after a historical execution mismatch at slot {slot:,}. The producer and guard drained."}
 
 
 def stock_replay(fleet, dashboard):
@@ -25,6 +60,9 @@ def stock_replay(fleet, dashboard):
     launch = dashboard.bound(launch_ref)
     assert launch["entry_replay_requested"] and launch["canonical_epoch_publication_authorized"] is False
     assert (launch["epoch"], launch["first_replay_slot"], launch["target_slot"]) == (230, 99_633_917, 99_641_735)
+    failure = stock_failure(dashboard, launch_ref, launch)
+    if failure is not None:
+        return failure
     unit, invocation, pid = launch["unit"], launch["invocation_id"], str(launch["main_pid"])
     if not any(claim["live"] and claim["unit"]["Id"] == unit and claim["launch_invocation_id"] == invocation
                and claim["launch_receipt_sha256"] == launch_ref["sha256"] for claim in fleet["diagnostics"]):
@@ -78,7 +116,13 @@ def checkpoint_poh(dashboard):
     if (POH / "verified-drain.json").exists():
         proof = dashboard.bound(dashboard.receipt_ref(POH / "verified-drain.json"))
         assert proof["publication_authorized"] is False
-        return pending | {"attention": "Full PoH verification passed. The archive join is next."}
+        attention = "Full PoH verification passed. The successor bootstrap is awaiting verified custody."
+        if INTAKE_264.exists():
+            custody = dashboard.bound(dashboard.receipt_ref(INTAKE_264))
+            assert (custody["publication_authorized"] is False and custody["copy_drained"]
+                    and custody["whole_file_sha256_verified_by_restore"] and custody["bootstrap_slot"] == 114_086_812)
+            attention = "Full PoH verification passed and the successor bootstrap is in verified custody. The Bank seam check is next."
+        return pending | {"attention": attention}
     if not (POH / "launch.json").exists():
         return pending
     launch = dashboard.bound(dashboard.receipt_ref(POH / "launch.json"))
@@ -134,5 +178,5 @@ def apply(rows, fleet, dashboard):
             continue
         if patch is not None:
             previous = lanes.get(epoch, {})
-            lanes[epoch] = patch | ({"eta": previous["eta"]} if previous.get("eta") else {})
+            lanes[epoch] = ({"eta": previous["eta"]} if previous.get("eta") else {}) | patch
     return list(lanes.values())
