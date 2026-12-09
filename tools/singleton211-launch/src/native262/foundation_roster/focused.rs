@@ -13,9 +13,9 @@ pub(super) struct Focused {
     pub(super) first: u64,
     pub(super) last: u64,
     pub(super) kind: &'static str,
-    preflight_schema: &'static str,
+    pub(super) preflight_schema: &'static str,
     pub(super) state: &'static str,
-    preflight_sha: &'static str,
+    pub(super) preflight_sha: &'static str,
     profile_sha: &'static str,
 }
 
@@ -522,6 +522,12 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         guard_cpu: 46, terminal_cpu: 47, terminal_cores: "47,111", first_recorded: disk264::FIRST,
         terminal_unit: disk264::TERMINAL, roster_schema: disk264::ROSTER_SCHEMA,
         monitor_command: disk264::MONITOR, custody_field: "bootstrap_custody",
+    },
+    FirstHourly {
+        replay: &RETAINED_DISK_264_SUCCESSOR, all_cpus: disk264::ALL_CPUS, exclusive: disk264::EXCLUSIVE,
+        guard_cpu: 46, terminal_cpu: 47, terminal_cores: "47,111", first_recorded: disk264::successor::FIRST,
+        terminal_unit: disk264::successor::TERMINAL, roster_schema: disk264::successor::ROSTER_SCHEMA,
+        monitor_command: disk264::successor::MONITOR, custody_field: "bootstrap_custody",
     },
     FirstHourly {
         replay: &RETAINED_DISK_230, all_cpus: disk230::ALL_CPUS, exclusive: disk230::EXCLUSIVE,
@@ -1454,6 +1460,14 @@ pub(super) const RETAINED_DISK_264: Focused = Focused {
     scratch_cap: disk264::TREE, receipt_disk: disk264::RECEIPTS, producer_memory: disk264::MEMORY,
     preflight_schema: "foundation-epoch264-114079612-disk-preflight-v1",
     preflight_sha: disk264::PREFLIGHT_SHA, profile_sha: disk264::PROFILE_SHA,
+};
+
+pub(super) const RETAINED_DISK_264_SUCCESSOR: Focused = Focused {
+    epoch: 264, unit: disk264::successor::UNIT, guard: disk264::successor::GUARD, root: disk264::successor::ROOT, state: disk264::successor::STATE,
+    kind: "epoch264-private-114086812-disk-window", first: disk264::successor::FIRST, last: disk264::successor::LAST, cpus: disk264::CPUS,
+    scratch_cap: disk264::TREE, receipt_disk: disk264::RECEIPTS, producer_memory: disk264::MEMORY,
+    preflight_schema: "foundation-epoch264-114086812-disk-preflight-v1",
+    preflight_sha: disk264::successor::PREFLIGHT_SHA, profile_sha: disk264::successor::PROFILE_SHA,
 };
 
 pub(super) const RETAINED_DISK_230: Focused = Focused {
@@ -2808,6 +2822,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &RETAINED_99625903_230,
     &RETAINED_DISK_230,
     &RETAINED_DISK_264,
+    &RETAINED_DISK_264_SUCCESSOR,
     &V1627_230,
     &ADJACENT_230,
     &NEXT_V1627_230,
@@ -3960,8 +3975,8 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 "foundation-epoch296-128237150-adjacent-pid1-exit-v1".to_owned()
             } else if scope.unit == RETAINED_128245311_296.unit {
                 "foundation-epoch296-128245311-retained-split-pid1-exit-v1".to_owned()
-            } else if scope.unit == disk264::UNIT {
-                "foundation-epoch264-114079612-disk-pid1-exit-v1".to_owned()
+            } else if [disk264::UNIT, disk264::successor::UNIT].contains(&scope.unit) {
+                format!("foundation-epoch264-{}-disk-pid1-exit-v1", scope.last)
             } else if scope.is_checkpoint264() {
                 format!("foundation-epoch264-{}-split-pid1-exit-v1", scope.last)
             } else if scope.unit == DIRECT_128287189_296.unit {
@@ -4002,8 +4017,8 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 "foundation-epoch296-128237150-adjacent-terminal-v1".to_owned()
             } else if scope.unit == RETAINED_128245311_296.unit {
                 "foundation-epoch296-128245311-retained-split-terminal-v1".to_owned()
-            } else if scope.unit == disk264::UNIT {
-                "foundation-epoch264-114079612-disk-terminal-v1".to_owned()
+            } else if [disk264::UNIT, disk264::successor::UNIT].contains(&scope.unit) {
+                format!("foundation-epoch264-{}-disk-terminal-v1", scope.last)
             } else if scope.is_checkpoint264() {
                 format!("foundation-epoch264-{}-split-terminal-v1", scope.last)
             } else if scope.unit == DIRECT_128287189_296.unit {
@@ -4028,7 +4043,7 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
             && terminal["last_slot"] == scope.last
             && terminal["guard_drained"] == true
             && (![HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit, CHECKPOINT_264.unit, CHECKPOINT_264_RETRY.unit, CHECKPOINT_264_LARGER.unit, CHECKPOINT_264_SCRATCH384.unit, CHECKPOINT_264_ADJACENT.unit, CHECKPOINT_264_RETAINED.unit, CHECKPOINT_264_114079612.unit, CHECKPOINT_264_114079612_OOM_RETRY.unit].contains(&scope.unit) || terminal["producer_drained"] == true)
-            && (scope.unit != disk264::UNIT || terminal["producer_drained"] == true)
+            && (![disk264::UNIT, disk264::successor::UNIT].contains(&scope.unit) || terminal["producer_drained"] == true)
             && terminal["publication_authorized"] == false
             && closed,
         "first-hourly replay terminal does not close the sampled private replay"
@@ -5566,7 +5581,7 @@ impl Focused {
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if self.unit == disk230::UNIT || self.unit == disk264::UNIT {
+        if [disk230::UNIT, disk264::UNIT, disk264::successor::UNIT].contains(&self.unit) {
             return disk230::TERMINAL_MEMORY;
         }
         if self.is_checkpoint264() {
@@ -7679,6 +7694,9 @@ impl Focused {
         if self.unit == disk264::UNIT {
             return disk264::preflight();
         }
+        if self.unit == disk264::successor::UNIT {
+            return disk264::successor::preflight();
+        }
         let state = Path::new(self.state);
         let name = if [RETAINED_99618434_230.unit, RETAINED_99625903_230.unit].contains(&self.unit) {
             "exact-namespace-preflight.json"
@@ -8313,6 +8331,9 @@ impl Focused {
         }
         if self.unit == disk264::UNIT {
             return disk264::live(n);
+        }
+        if self.unit == disk264::successor::UNIT {
+            return disk264::successor::live(n);
         }
         let preflight = self.preflight()?;
         let state = Path::new(self.state);

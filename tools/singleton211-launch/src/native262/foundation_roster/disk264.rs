@@ -35,24 +35,91 @@ const FIXTURE_PID1: (&str, &str) = (
 );
 
 pub(super) fn preflight() -> Result<Bound> {
-    let profile_ref = focused::RETAINED_DISK_264.profile();
+    validate_preflight(&focused::RETAINED_DISK_264, 20_000, FIXTURE, FIXTURE_PID1)
+}
+
+pub(super) mod successor {
+    use super::*;
+
+    pub(in crate::native262::foundation_roster) const FLAG: &str = "--checkpoint264-114086812-retained-disk-quote";
+    pub(in crate::native262::foundation_roster) const UNIT: &str = "horizon-qualify-264-114086812-retained-disk-v1.service";
+    pub(in crate::native262::foundation_roster) const GUARD: &str = "horizon-264-114086812-retained-disk-protective-v1";
+    pub(in crate::native262::foundation_roster) const ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-264-114086812-retained-disk-v1";
+    pub(in crate::native262::foundation_roster) const STATE: &str = "/var/lib/jetstreamer/horizon264-114086812-retained-disk-v1";
+    pub(in crate::native262::foundation_roster) const FIRST: u64 = 114_079_613;
+    pub(in crate::native262::foundation_roster) const LAST: u64 = 114_086_812;
+    pub(in crate::native262::foundation_roster) const TERMINAL: &str = "epoch264-114086812-retained-disk-terminal-v1.service";
+    pub(in crate::native262::foundation_roster) const MONITOR: &str = "monitor-hourly264-114086812-disk-terminal";
+    pub(in crate::native262::foundation_roster) const ROSTER_SCHEMA: &str = "foundation-epoch264-114086812-disk-roster-v1";
+    pub(in crate::native262::foundation_roster) const PROFILE_SHA: &str =
+        match option_env!("JETSTREAMER_EPOCH264_114086812_DISK_PROFILE_SHA256") { Some(sha) => sha, None => "" };
+    pub(in crate::native262::foundation_roster) const PREFLIGHT_SHA: &str =
+        match option_env!("JETSTREAMER_EPOCH264_114086812_DISK_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" };
+
+    pub(in crate::native262::foundation_roster) fn preflight() -> Result<Bound> {
+        let scope = &focused::RETAINED_DISK_264_SUCCESSOR;
+        let profile = scope.profile().sealed()?;
+        let fixture_ref = binding(&profile["exact_disk_namespace_fixture"])?;
+        let pid1_ref = binding(&profile["fixture_pid1_drain"])?;
+        let fixture_path = "/var/lib/jetstreamer/horizon264-114086812-retained-disk-preparation-v1-fixture";
+        ensure!(
+            fixture_ref.path == Path::new(fixture_path).join("verified-drain.json")
+                && pid1_ref.path == Path::new(fixture_path).join("pid1-drain-proof.json"),
+            "epoch 264 successor fixture paths changed"
+        );
+        let terminal_ref = binding(&profile["predecessor_terminal"])?;
+        let poh = binding(&profile["predecessor_poh_drain"])?.sealed()?;
+        let terminal = terminal_ref.sealed()?;
+        let source = binding(&profile["prepared_source"])?.sealed()?;
+        let intake = binding(&profile["bootstrap_custody"])?.sealed()?;
+        ensure!(
+            terminal_ref.path == Path::new(super::STATE).join("terminal.json")
+                && terminal["unit"] == super::UNIT && terminal["state"] == "checkpoint-verified"
+                && terminal["last_slot"] == FIRST - 1 && terminal["producer_drained"] == true
+                && terminal["guard_drained"] == true && terminal["publication_authorized"] == false
+                && poh["terminal"] == json!(terminal_ref) && poh["publication_authorized"] == false
+                && source["verified_predecessor"]["terminal"] == json!(terminal_ref)
+                && source["verified_predecessor"]["poh"] == profile["predecessor_poh_drain"]
+                && source["source"] == profile["source"]
+                && intake["source"] == profile["prepared_source"]
+                && intake["bootstrap_slot"] == FIRST - 1
+                && intake["copy_drained"] == true && intake["whole_file_sha256_verified_by_restore"] == true
+                && intake["publication_authorized"] == false,
+            "epoch 264 successor lacks its verified drained predecessor or exact bootstrap"
+        );
+        validate_preflight(scope, 6_700, (fixture_ref.path.to_str().context("fixture path")?, &fixture_ref.sha256),
+            (pid1_ref.path.to_str().context("fixture PID 1 path")?, &pid1_ref.sha256))
+    }
+
+    pub(in crate::native262::foundation_roster) fn live(n: &mut Native) -> Result<LiveReplay> {
+        disk230::live_ext4(n, &focused::RETAINED_DISK_264_SUCCESSOR, preflight()?, SAMPLING, STARTUP_MEMORY)
+    }
+}
+
+fn validate_preflight(
+    scope: &focused::Focused,
+    expected_blocks: u64,
+    fixture: (&str, &str),
+    pid1: (&str, &str),
+) -> Result<Bound> {
+    let profile_ref = scope.profile();
     let profile = profile_ref.sealed()?;
-    let reference = Bound::new(Path::new(STATE).join("preflight.json"), PREFLIGHT_SHA);
+    let reference = Bound::new(Path::new(scope.state).join("preflight.json"), scope.preflight_sha);
     let ready = reference.sealed()?;
-    let fixture_ref = Bound::new(FIXTURE.0, FIXTURE.1);
+    let fixture_ref = Bound::new(fixture.0, fixture.1);
     let fixture = fixture_ref.sealed()?;
-    let pid1_ref = Bound::new(FIXTURE_PID1.0, FIXTURE_PID1.1);
+    let pid1_ref = Bound::new(pid1.0, pid1.1);
     let pid1 = pid1_ref.sealed()?;
     let observed = binding(&fixture["stdout"])?.sealed()?;
     ensure!(
-        profile["schema"] == "foundation-epoch264-114079612-disk-runtime-profile-v1"
-            && profile["unit"] == UNIT
-            && profile["run_root"] == ROOT
-            && profile["first_slot"] == FIRST
-            && profile["last_slot"] == LAST
-            && profile["bootstrap_slot"] == FIRST - 1
-            && profile["expected_positions"] == LAST - FIRST + 1
-            && profile["expected_poh_blocks"] == 20_000
+        profile["schema"] == format!("foundation-epoch264-{}-disk-runtime-profile-v1", scope.last)
+            && profile["unit"] == scope.unit
+            && profile["run_root"] == scope.root
+            && profile["first_slot"] == scope.first
+            && profile["last_slot"] == scope.last
+            && profile["bootstrap_slot"] == scope.first - 1
+            && profile["expected_positions"] == scope.last - scope.first + 1
+            && profile["expected_poh_blocks"] == expected_blocks
             && profile["disk_bytes_whole_tree"] == TREE
             && profile["filesystem_guard_sampling_allowance_bytes"] == SAMPLING
             && profile["disk_bytes_evidence"] == RECEIPTS
@@ -72,12 +139,12 @@ pub(super) fn preflight() -> Result<Bound> {
             && profile["exact_disk_namespace_fixture"] == json!(fixture_ref)
             && profile["fixture_pid1_drain"] == json!(pid1_ref)
             && profile["guard"]["path"] == disk230::GUARD_IMAGE
-            && ready["schema"] == "foundation-epoch264-114079612-disk-preflight-v1"
+            && ready["schema"] == scope.preflight_schema
             && ready["profile"] == json!(profile_ref)
             && ready["exact_disk_namespace_fixture"] == json!(fixture_ref)
             && ready["fixture_pid1_drain"] == json!(pid1_ref)
-            && ready["first_slot"] == FIRST
-            && ready["last_slot"] == LAST
+            && ready["first_slot"] == scope.first
+            && ready["last_slot"] == scope.last
             && ready["bootstrapped_from"] == profile["bootstrap_custody"]
             && ready["native_mount_and_cli_preflight_passed"] == true
             && ready["worker_started"] == false
@@ -122,7 +189,7 @@ pub(super) fn preflight() -> Result<Bound> {
                 "epoch 264 fixture identity changed"
             );
         }
-        let destination = Path::new(text(row, "destination")?).strip_prefix(ROOT)?;
+        let destination = Path::new(text(row, "destination")?).strip_prefix(scope.root)?;
         ensure!(
             mount["destination"] == json!(fixture_root.join(destination))
                 && num(&mount["identity"], "device")? == device
@@ -255,6 +322,12 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the sealed Foundation successor fixture"]
+    fn recorded_264_successor_fixture_passes_preflight() {
+        successor::preflight().expect("the exact successor fixture and predecessor must pass native admission checks");
+    }
 
     #[test]
     #[ignore = "requires the sealed Foundation production fixture"]

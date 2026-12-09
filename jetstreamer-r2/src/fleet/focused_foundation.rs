@@ -84,6 +84,12 @@ const DISK_114079612_264_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualifi
 const DISK_114079612_264_PROFILE: &str = "/var/lib/jetstreamer/horizon264-114079612-retained-disk-v1/profile.json";
 const DISK_114079612_264_PROFILE_SHA: &str = "8b7a75a527e6b7387491be67e58e2fe5256f02595ce6ab4ac04c69bf297b7ea3";
 const DISK_114079612_264_PREFLIGHT_SHA: &str = "bfcccaf9ed06d82135dbf30746ba3cd8d8d3be40d0fbee1b2478fb48699939fd";
+const DISK_114086812_264_UNIT: &str = "horizon-qualify-264-114086812-retained-disk-v1.service";
+const DISK_114086812_264_STATE: &str = "horizon264-114086812-retained-disk-v1";
+const DISK_114086812_264_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-264-114086812-retained-disk-v1";
+const DISK_114086812_264_PROFILE: &str = "/var/lib/jetstreamer/horizon264-114086812-retained-disk-v1/profile.json";
+const DISK_114086812_264_PROFILE_SHA: &str = match option_env!("JETSTREAMER_EPOCH264_114086812_DISK_PROFILE_SHA256") { Some(sha) => sha, None => "" };
+const DISK_114086812_264_PREFLIGHT_SHA: &str = match option_env!("JETSTREAMER_EPOCH264_114086812_DISK_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" };
 const DISK_114079612_264_CAP: u64 = 424 << 30;
 
 
@@ -2443,6 +2449,10 @@ const SCOPES: &[Scope] = &[
         state: DISK_114079612_264_STATE, kind: "epoch264-private-114079612-disk-window",
     },
     Scope {
+        epoch: 264, unit: DISK_114086812_264_UNIT, attempt: "114086812-retained-disk-v1",
+        state: DISK_114086812_264_STATE, kind: "epoch264-private-114086812-disk-window",
+    },
+    Scope {
         epoch: 264,
         unit: CHECKPOINT_264_114079612_OOM_RETRY_UNIT,
         attempt: "114079612-retained-split-v2",
@@ -2576,16 +2586,21 @@ fn has_split_startup(unit: &str) -> bool {
 }
 
 pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<bool> {
-    if unit == DISK_114079612_264_UNIT {
+    let disk264_root = match unit {
+        DISK_114079612_264_UNIT => Some((DISK_114079612_264_ROOT, DISK_114079612_264_STATE)),
+        DISK_114086812_264_UNIT => Some((DISK_114086812_264_ROOT, DISK_114086812_264_STATE)),
+        _ => None,
+    };
+    if let Some((root, state)) = disk264_root {
         return Some(
             plan["schema"] == "jetstreamer-horizon-standalone-guard-plan-v1"
                 && plan["unit"] == unit
                 && plan["filesystem"] == "/home/ubuntu"
-                && plan["worker_root"] == DISK_114079612_264_ROOT
+                && plan["worker_root"] == root
                 && plan["maximum_root_physical_bytes"] == DISK_114079612_264_CAP
                 && plan["maximum_worker_vmas"] == 3_500_000
                 && plan["epoch227_split_storage"].is_null()
-                && plan["receipt_directory"] == format!("/var/lib/jetstreamer/{DISK_114079612_264_STATE}/guard-receipts")
+                && plan["receipt_directory"] == format!("/var/lib/jetstreamer/{state}/guard-receipts")
                 && plan["minimum_free_bytes"].as_u64().is_some_and(|floor| floor > 0),
         );
     }
@@ -2680,10 +2695,14 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
             && bound.path == Path::new("/var/lib/jetstreamer").join(scope.state).join("runner-plan.json")
             && meta.mode() & 0o777 == 0o444
     });
-    let disk264_profile = registration["unit"] == DISK_114079612_264_UNIT
-        && key == "profile"
-        && bound.path == Path::new(DISK_114079612_264_PROFILE)
-        && bound.sha256 == DISK_114079612_264_PROFILE_SHA
+    let disk264_profile = key == "profile"
+        && match registration["unit"].as_str() {
+            Some(DISK_114079612_264_UNIT) => bound.path == Path::new(DISK_114079612_264_PROFILE)
+                && bound.sha256 == DISK_114079612_264_PROFILE_SHA,
+            Some(DISK_114086812_264_UNIT) => bound.path == Path::new(DISK_114086812_264_PROFILE)
+                && bound.sha256 == DISK_114086812_264_PROFILE_SHA,
+            _ => false,
+        }
         && meta.mode() & 0o777 == 0o440
         && meta.gid() == 1000;
     let window_evidence = registration["unit"].as_str().and_then(window_scope).is_some_and(|scope| {
@@ -2752,7 +2771,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     );
     if claim.unit == DISK_99633916_230_UNIT {
         check_disk230_bindings(claim, launch, &profile, &admission, &plan)?;
-    } else if claim.unit == DISK_114079612_264_UNIT {
+    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT].contains(&claim.unit.as_str()) {
         check_disk264_bindings(claim, launch, &profile, &admission, &plan)?;
     }
     if let Some(scope) = first_hourly(&claim.unit) {
@@ -3226,34 +3245,58 @@ fn check_disk264_bindings(
     let release = evidence(launch, "guard_release_fit")?;
     let startup = evidence(&release, "startup_release")?;
     let binding = &quote["focused_264_quote"];
-    let turnover = evidence(admission, "turnover_230")?;
+    let successor = claim.unit == DISK_114086812_264_UNIT;
+    let (profile_path, profile_sha, preflight_sha, first, last) = if successor {
+        let turnover = evidence(admission, "predecessor_terminal")?;
+        let poh = evidence(profile, "predecessor_poh_drain")?;
+        ensure!(
+            admission["predecessor_terminal"] == binding["predecessor_terminal"]
+                && admission["predecessor_terminal"] == profile["predecessor_terminal"]
+                && binding["predecessor_poh_drain"] == profile["predecessor_poh_drain"]
+                && poh["terminal"] == profile["predecessor_terminal"]
+                && turnover["unit"] == DISK_114079612_264_UNIT
+                && turnover["last_slot"] == 114_079_612
+                && turnover["state"] == "checkpoint-verified"
+                && turnover["producer_drained"] == true && turnover["guard_drained"] == true
+                && !DISK_114086812_264_PROFILE_SHA.is_empty() && !DISK_114086812_264_PREFLIGHT_SHA.is_empty(),
+            "epoch 264 successor predecessor evidence does not match its admission"
+        );
+        (DISK_114086812_264_PROFILE, DISK_114086812_264_PROFILE_SHA, DISK_114086812_264_PREFLIGHT_SHA, 114_079_613u64, 114_086_812u64)
+    } else {
+        let turnover = evidence(admission, "turnover_230")?;
+        ensure!(
+            admission["turnover_230"] == binding["turnover_230"]
+                && turnover["unit"] == DISK_99633916_230_UNIT
+                && turnover["state"] == "checkpoint-verified"
+                && turnover["producer_drained"] == true && turnover["guard_drained"] == true,
+            "epoch 264 retained ext4 turnover changed"
+        );
+        (DISK_114079612_264_PROFILE, DISK_114079612_264_PROFILE_SHA, DISK_114079612_264_PREFLIGHT_SHA, 114_058_311u64, 114_079_612u64)
+    };
+    let preflight_path = Path::new(profile_path).with_file_name("preflight.json");
     let floor = binding["minimum_free_bytes"].as_u64().context("epoch 264 disk guard floor missing")?;
     ensure!(
-        launch["profile"]["path"] == DISK_114079612_264_PROFILE
-            && launch["profile"]["sha256"] == DISK_114079612_264_PROFILE_SHA
-            && profile["schema"] == "foundation-epoch264-114079612-disk-runtime-profile-v1"
+        launch["profile"]["path"] == profile_path
+            && launch["profile"]["sha256"] == profile_sha
+            && profile["schema"] == format!("foundation-epoch264-{last}-disk-runtime-profile-v1")
             && profile["tmpfs_bytes"] == 0 && profile["swap_bytes"] == 0
             && profile["guard_cpu"] == 46 && profile["terminal_cpu"] == 47
-            && launch["bootstrap_slot"] == 114_058_310 && launch["first_replay_slot"] == 114_058_311
-            && launch["target_slot"] == 114_079_612 && launch["terminal_slot"] == 114_079_612
+            && launch["bootstrap_slot"] == first - 1 && launch["first_replay_slot"] == first
+            && launch["target_slot"] == last && launch["terminal_slot"] == last
             && launch["bootstrap_custody"] == profile["bootstrap_custody"]
             && admission["schema"] == "foundation-epoch264-focused-admission-v1"
-            && admission["first_slot"] == 114_058_311 && admission["last_slot"] == 114_079_612
-            && admission["preflight"]["path"] == "/var/lib/jetstreamer/horizon264-114079612-retained-disk-v1/preflight.json"
-            && admission["preflight"]["sha256"] == DISK_114079612_264_PREFLIGHT_SHA
+            && admission["first_slot"] == first && admission["last_slot"] == last
+            && admission["preflight"]["path"] == json!(preflight_path)
+            && admission["preflight"]["sha256"] == preflight_sha
             && admission["bootstrap_custody"] == launch["bootstrap_custody"]
-            && admission["turnover_230"] == binding["turnover_230"]
-            && turnover["unit"] == DISK_99633916_230_UNIT
-            && turnover["state"] == "checkpoint-verified"
-            && turnover["producer_drained"] == true && turnover["guard_drained"] == true
-            && quote["schema"] == "foundation-epoch264-114079612-disk-roster-v1"
+            && quote["schema"] == format!("foundation-epoch264-{last}-disk-roster-v1")
             && quote["capacity"]["fits"] == true && quote["capacity"]["protected_226_suffix_state"] == "verified-closed"
             && quote["capacity"]["candidate_disk_bytes"] == DISK_114079612_264_CAP + (10 << 30) + (128 << 20)
             && quote["capacity"]["candidate_total_memory_bytes"] == (147_u64 << 30) + (512 << 20)
             && binding["preflight"] == admission["preflight"]
             && first_hourly_guard_matches(&claim.unit, plan) == Some(true)
             && plan["minimum_free_bytes"] == floor && admission["minimum_free_bytes"] == floor
-            && release["schema"] == "foundation-epoch264-114079612-disk-guard-release-fit-v1"
+            && release["schema"] == format!("foundation-epoch264-{last}-disk-guard-release-fit-v1")
             && release["invocation_id"] == launch["invocation_id"] && release["roster"] == admission["roster"]
             && release["guard_plan"] == launch["guard_plan"] && release["publication_authorized"] == false
             && startup["guard_plan"] == launch["guard_plan"]
@@ -3416,6 +3459,7 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
     let disk_state = match claim.unit.as_str() {
         DISK_99633916_230_UNIT => Some(DISK_99633916_230_STATE),
         DISK_114079612_264_UNIT => Some(DISK_114079612_264_STATE),
+        DISK_114086812_264_UNIT => Some(DISK_114086812_264_STATE),
         _ => None,
     };
     let command = if let Some(disk_state) = disk_state {

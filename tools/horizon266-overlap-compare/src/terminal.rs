@@ -1021,6 +1021,10 @@ pub(super) fn monitor_hourly264_114079612_disk_terminal(launch_sha: &str) -> Res
     hourly::monitor(&hourly::EPOCH264_CHECKPOINT_RETAINED_114079612_DISK, launch_sha)
 }
 
+pub(super) fn monitor_hourly264_114086812_disk_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH264_CHECKPOINT_RETAINED_114086812_DISK, launch_sha)
+}
+
 pub(super) fn monitor_hourly264_114072666_split_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH264_CHECKPOINT_RETAINED, launch_sha)
 }

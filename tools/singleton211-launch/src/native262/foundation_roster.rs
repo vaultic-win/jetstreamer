@@ -2363,7 +2363,7 @@ fn guard_binding(
             SCRATCH_RETRY_V4_99610874_230_GUARD
         } else if guard == RETAINED_99618434_230.guard {
             RETAINED_99618434_230_GUARD
-        } else if guard == disk230::GUARD || guard == disk264::GUARD {
+        } else if [disk230::GUARD, disk264::GUARD, disk264::successor::GUARD].contains(&guard) {
             disk230::GUARD_IMAGE
         } else if guard == RETAINED_99625903_230.guard {
             RETAINED_99625903_230_GUARD
@@ -3851,7 +3851,7 @@ fn measure(
         else if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
         else if retained_231 || extension_231 { 8 }
         else if hourly_231 { 7 }
-        else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || scope.replay.unit == disk264::UNIT || focused::corrected_212(scope.replay.unit)) { 4 }
+        else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit)) { 4 }
         else if checkpoint_227_candidate.is_some() { 10 }
         else if verify_231_overlap { units::parse_cpu_list(verify_231_cpus)?.len() }
         else if matches!(&quote, Some(Quote::Verify227(..))) { 2 }
@@ -4027,7 +4027,7 @@ fn measure(
             let placement = units::parse_cpu_list(scope.all_cpus)?;
             let width = if scope.replay.unit == disk230::UNIT {
                 11
-            } else if scope.replay.is_checkpoint264() || scope.replay.unit == disk264::UNIT || focused::corrected_212(scope.replay.unit) {
+            } else if scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit) {
                 6
             } else {
                 10
@@ -5123,7 +5123,7 @@ fn measure(
             disk230::TREE + disk230::SAMPLING + disk230::RECEIPTS,
             disk230::PRODUCER_MEMORY + (1 << 30) + disk230::TERMINAL_MEMORY + disk230::CONTROLLER_MEMORY,
         ),
-        Some(Quote::Focused(spec, _)) if spec.unit == disk264::UNIT => (
+        Some(Quote::Focused(spec, _)) if [disk264::UNIT, disk264::successor::UNIT].contains(&spec.unit) => (
             disk264::TREE + disk264::SAMPLING + disk264::RECEIPTS,
             disk264::MEMORY + (1 << 30) + spec.control_memory() + disk264::STARTUP_MEMORY,
         ),
@@ -5725,12 +5725,17 @@ fn measure(
             binding["workspace_filesystem"] = json!("ext4");
             binding["kernel_filesystem_quota"] = json!(false);
         }
-        if spec.unit == disk264::UNIT {
+        if [disk264::UNIT, disk264::successor::UNIT].contains(&spec.unit) {
             let binding = &mut evidence[spec.quote_key()];
             binding["profile"] = json!(spec.profile());
-            let (terminal_230, release_296) = disk_264_turnover.context("epoch 264 disk turnover proof")?;
-            binding["turnover_230"] = json!(terminal_230);
-            binding["turnover_296_prefix_release"] = json!(release_296);
+            if let Some((terminal_230, release_296)) = disk_264_turnover {
+                binding["turnover_230"] = json!(terminal_230);
+                binding["turnover_296_prefix_release"] = json!(release_296);
+            } else {
+                let profile = spec.profile().sealed()?;
+                binding["predecessor_terminal"] = profile["predecessor_terminal"].clone();
+                binding["predecessor_poh_drain"] = profile["predecessor_poh_drain"].clone();
+            }
             binding["sampled_tree_cap_bytes"] = json!(disk264::TREE);
             binding["filesystem_guard_sampling_allowance_bytes"] = json!(disk264::SAMPLING);
             binding["minimum_free_bytes"] = json!(disk230::worker_floor(protected, disk_floor)?);
@@ -6659,7 +6664,7 @@ pub fn run() -> Result<()> {
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk264::FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk264::FLAG | disk264::successor::FLAG
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
@@ -7108,7 +7113,7 @@ pub fn run() -> Result<()> {
                         | "--retry-next-v1627-230-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk264::FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk264::FLAG | disk264::successor::FLAG
                         | "--focused258-quote"
                         | "--focused260-quote"
                         | "--overlap266-quote"
@@ -7218,6 +7223,7 @@ pub fn run() -> Result<()> {
                 Some(RETAINED_99625903_230_FLAG) => &RETAINED_99625903_230,
                 Some(disk230::FLAG) => &focused::RETAINED_DISK_230,
                 Some(disk264::FLAG) => &focused::RETAINED_DISK_264,
+                Some(disk264::successor::FLAG) => &focused::RETAINED_DISK_264_SUCCESSOR,
                 Some(FOLLOWING_99556007_230_FLAG) => &FOLLOWING_99556007_230,
                 Some("--focused258-quote") => &RESTORE_258,
                 Some("--focused260-quote") => &RESTORE_260,
