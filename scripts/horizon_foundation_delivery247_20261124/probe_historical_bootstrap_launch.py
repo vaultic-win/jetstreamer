@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import stat
 import sys
 import time
@@ -150,9 +151,9 @@ def run(path, digest, revision):
     namespace = bound(scope["workerless"])
     assert namespace["fixture_drained"] and namespace["namespace_preflight_passed"]
     old = bound(namespace["fixture_scope"])["profile"]
-    assert old["worker"] == dict(path=scope["worker"], sha256=scope["worker_sha256"])
+    assert old["worker"] == dict(path=scope["worker_source"], sha256=scope["worker_sha256"])
     assert old["restored_bank_reference"] == scope["reference"]
-    assert sha(scope["worker"]) == scope["worker_sha256"]
+    assert sha(scope["worker_source"]) == scope["worker_sha256"]
     for binding in scope["bindings"]:
         assert identity(binding["path"]) == {k: binding[k] for k in BIND_FIELDS}
     before = props(common["CADENCE"], common["CADENCE_FIELDS"])
@@ -178,6 +179,14 @@ def run(path, digest, revision):
             os.chown(item, 1000, 1000)
         for binding in scope["bindings"]:
             Path(binding["destination"]).touch(exist_ok=False, mode=0o400)
+        executable = root / "historical-worker"
+        assert scope["worker"] == str(executable)
+        with Path(scope["worker_source"]).open("rb") as source, executable.open("xb") as target:
+            shutil.copyfileobj(source, target)
+            os.fchmod(target.fileno(), 0o555)
+            target.flush()
+            os.fsync(target.fileno())
+        assert sha(executable) == scope["worker_sha256"]
         guard_dir = state / "guard"
         guard_dir.mkdir(mode=0o700)
         stdout, stderr = state / "probe.stdout", state / "probe.stderr"
@@ -188,7 +197,7 @@ def run(path, digest, revision):
             f"MemoryMax={RAM}", "MemorySwapMax=0", "TasksMax=256", f"RuntimeMaxSec={TIMEOUT}",
             "Type=exec", "RemainAfterExit=yes", "KillMode=control-group", "OOMPolicy=kill",
             "PrivateNetwork=yes", "PrivateTmp=yes", "NoNewPrivileges=yes", "ProtectSystem=strict",
-            "ProtectHome=read-only", f"ReadWritePaths={root}", "ReadOnlyPaths=/tmp /var/tmp",
+            "ProtectHome=read-only", f"ReadWritePaths={root}", f"ReadOnlyPaths=/tmp /var/tmp {executable}",
             "BindReadOnlyPaths=" + " ".join(f"{row['path']}:{row['destination']}" for row in scope["bindings"]),
             f"StandardOutput=append:{stdout}", f"StandardError=append:{stderr}", "UMask=0077", "Restart=no",
         )
@@ -258,7 +267,11 @@ def run(path, digest, revision):
             assert result["replay_entries_processed"] == 0 and result["publication_authorized"] is False
         finally:
             if started:
-                runner("systemctl", "stop", unit, timeout=30)
+                current = props(unit, "LoadState,ActiveState,MainPID,ControlGroup,Job")
+                if current["LoadState"] != "not-found":
+                    runner("systemctl", "stop", unit, timeout=30)
+                assert props(unit, "MainPID,ControlGroup,Job") == {"MainPID": "0", "ControlGroup": "", "Job": ""}
+                assert not (Path("/sys/fs/cgroup/system.slice") / unit).exists()
             if armed:
                 runner("systemctl", "stop", guard_name + ".timer", guard_name + ".service", timeout=30)
         for name in (unit, guard_name + ".service", guard_name + ".timer"):
