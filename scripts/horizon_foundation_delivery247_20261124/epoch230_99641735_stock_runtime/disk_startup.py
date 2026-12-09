@@ -27,7 +27,7 @@ GUARD = "/var/lib/jetstreamer/horizon229-98947168-scratch96-guard-v1/guard"
 GUARD_SHA = "12ac337d91cc66e53c1b1038a48205cf161adf21aa7c2734316afdc18bc98da9"
 PROFILE = Path("/var/lib/jetstreamer/horizon230-99641735-stock-disk-v1/profile.json")
 PROFILE_SHA = "4b2d1e7b51ce2cf71754c3f361f847ae2cded4b884c8b90836126dd0b70f8446"
-GUARD_TIMER = "horizon-230-99641735-stock-disk-protective-v1"
+GUARD_TIMER = "horizon-230-99641735-stock-disk-protective-v1.timer"
 STARTUP_SECONDS = 90
 HOME_CAP = 464 << 30
 

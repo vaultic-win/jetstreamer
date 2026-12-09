@@ -17,7 +17,7 @@ GUARD = 'horizon-230-99641735-stock-disk-protective-v1'
 TERMINAL = 'epoch230-99641735-stock-disk-terminal-v1.service'
 PROFILE = {'path': '/var/lib/jetstreamer/horizon230-99641735-stock-disk-v1/profile.json', 'sha256': '4b2d1e7b51ce2cf71754c3f361f847ae2cded4b884c8b90836126dd0b70f8446'}
 PREFLIGHT = {'path': '/var/lib/jetstreamer/horizon230-99641735-stock-disk-v1/preflight.json', 'sha256': '7d3005a8f2316c21cae6c0c212cd694bbf18915a4290ed5b6f9e263578486c27'}
-STARTUP = {'path': '/var/lib/jetstreamer/horizon230-99641735-stock-disk-v1/assets/disk_startup.py', 'sha256': 'bdb3e07aa938ef930cc7d671fbe439a7c9369bde659175157bd79c40b470f90e'}
+STARTUP = {'path': '/var/lib/jetstreamer/horizon230-99641735-stock-disk-v1/assets/disk_startup_v2.py', 'sha256': 'dcc842b75628195e8648499e0a09dc451a4027b8ad384a8b3dca4a8c9a0861ef'}
 STARTUP_SECONDS = 90
 FIRST_WORKER_TIMEOUT = 50
 STARTUP_SCOPE = "foundation230-99641735-stock-disk-startup-v1.scope"
@@ -64,6 +64,9 @@ VERIFICATION_SUPPORT = (
     ("qa-foundation-230-99633916-overlap-dispatch-v1.service",
      "qa-foundation-230-99633916-private-overlap-v1.service",
      BASE / "horizon230-99633916-private-overlap-v1"),
+    ("qa-foundation-264-114086812-disk-poh-dispatch-v1.service",
+     "qa-foundation-264-114086812-disk-poh-v1.service",
+     BASE / "horizon264-114086812-retained-disk-poh-v1"),
     ("qa-foundation-266-115114663-verification-dispatch-v1.service",
      "foundation-266-through-115114663-full-poh-v1.service",
      BASE / "horizon266-through-115114663-full-poh-v1"),
@@ -401,7 +404,7 @@ def start(ops, release, profile, quote_ref, quote, fit):
         registration_path = STATE / "cadence-registration.json"
         if registration_path.is_file():
             registration_path.rename(STATE / "failed-cadence-registration.json")
-        publish(STATE / "failed-startup.json", {"reason": str(error), "publication_authorized": False})
+        publish(STATE / "failed-startup.json", {"reason": repr(error), "publication_authorized": False})
         raise
 
 def require_startup_scope():
