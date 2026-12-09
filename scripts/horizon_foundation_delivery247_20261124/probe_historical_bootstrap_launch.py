@@ -18,7 +18,9 @@ COMMON_HASH = "c07d3c22dc345023817301fe3870811d303984231039c4374187496dd542e1ba"
 RAM, GUARD_RAM = 144 << 30, 1 << 30
 CAP, EVIDENCE = 464 << 30, 64 << 20
 TIMEOUT = 900
-CPUS, MASK, GUARD_CPU = set(range(32, 38)), "32-37", 38
+DEFAULT_PLACEMENT = (set(range(32, 38)), "32-37", 38)
+EPOCH264_UNIT = "horizon-qualify-264-114114098-bootstrap-bank-v1.service"
+EPOCH264_FIXTURE = BASE / "horizon264-114114098-standalone-fixture-v1/verified-drain.json"
 BIND_FIELDS = ("device", "inode", "size", "ctime_ns", "mtime_ns")
 
 
@@ -43,18 +45,26 @@ def bound(binding):
     return read(binding["path"])
 
 
+def placement(scope):
+    if scope["unit"] == EPOCH264_UNIT:
+        assert scope["reference"]["slot"] == 114_086_812
+        assert Path(scope["workerless"]["path"]) == EPOCH264_FIXTURE
+        return {46, 47}, "46-47", 45
+    return DEFAULT_PLACEMENT
+
+
 def load_scope(path, digest):
     assert sha(path) == digest
     scope = read(path)
     assert scope["schema"] == "foundation-historical-bootstrap-bank-scope-v1"
     assert scope["publication_authorized"] is False and scope["replay_authorized"] is False
-    assert scope["threads"] == len(CPUS)
+    assert scope["threads"] == len(placement(scope)[0])
     return scope
 
 
 def worker(path, digest):
-    assert os.getuid() == 1000 and os.sched_getaffinity(0) == CPUS
     scope = load_scope(path, digest)
+    assert os.getuid() == 1000 and os.sched_getaffinity(0) == placement(scope)[0]
     state, root = Path(path).parent, Path(scope["root"])
     layout = runpy.run_path(scope["mount_helper"]["path"])
     mounts = layout["mounts"](Path("/proc/self"))
@@ -95,7 +105,8 @@ def fresh_fit(common, support, supplemental, scope):
     assert ref(install["path"]) == install and ref(release["path"]) == release
     extra = supplemental(common, support["running"]().keys() - roster["owners"].keys())
     owners, guards, proofs, extra_disk, extra_ram = support["live_scope"](roster, extra)
-    reserved = CPUS | {GUARD_CPU}
+    worker_cpus, mask, guard_cpu = placement(scope)
+    reserved = worker_cpus | {guard_cpu}
     excluded = reserved | {cpu + 64 for cpu in reserved}
     cpus = support["cpus"]
     for cpu in reserved:
@@ -107,8 +118,8 @@ def fresh_fit(common, support, supplemental, scope):
         assert not cpus(props(guard, "AllowedCPUs")["AllowedCPUs"]) & excluded, guard
     for task in Path("/proc").glob("[0-9]*/task/[0-9]*"):
         try:
-            mask = os.sched_getaffinity(int(task.name))
-            assert len(mask) == os.cpu_count() or not mask & excluded or not (task / "cmdline").read_bytes(), task
+            affinity = os.sched_getaffinity(int(task.name))
+            assert len(affinity) == os.cpu_count() or not affinity & excluded or not (task / "cmdline").read_bytes(), task
         except (FileNotFoundError, ProcessLookupError):
             continue
     cap = roster["capacity"]
@@ -128,7 +139,7 @@ def fresh_fit(common, support, supplemental, scope):
     assert min(margins.values()) >= 0, margins
     support["assert_same_running"](owners, roster)
     return dict(census=native_ref, release=release, supplemental=proofs, margins=margins,
-                minimum_free_bytes=floor, expected_cpu_mask=MASK, guard_cpu=GUARD_CPU,
+                minimum_free_bytes=floor, expected_cpu_mask=mask, guard_cpu=guard_cpu,
                 worker_ram=RAM, guard_ram=GUARD_RAM, whole_tree_cap=CAP, publication_authorized=False)
 
 
@@ -156,16 +167,22 @@ def run(path, digest, revision):
     assert sha(scope["worker_source"]) == scope["worker_sha256"]
     for binding in scope["bindings"]:
         assert identity(binding["path"]) == {k: binding[k] for k in BIND_FIELDS}
+    worker_cpus, mask, guard_cpu = placement(scope)
+    support_for = tools["build_support"]
+    if scope["unit"] == EPOCH264_UNIT:
+        fixture_runner = namespace["runner"]
+        assert sha(fixture_runner["path"]) == fixture_runner["sha256"]
+        support_for = runpy.run_path(fixture_runner["path"])["build_support"]
     before = props(common["CADENCE"], common["CADENCE_FIELDS"])
     support = common["support_tools"]()
-    fit = fresh_fit(common, support, tools["build_support"], scope)
+    fit = fresh_fit(common, support, support_for, scope)
     with common["cycle_lock"]():
         assert props(common["CADENCE"], common["CADENCE_FIELDS"]) == before
         assert common["time_to_cadence"]() > TIMEOUT + 100
         roster = bound(fit["census"])
         assert 0 <= time.time() - roster["recorded_unix_seconds"] < 90
         _, _, extra, _, _ = support["live_scope"](
-            roster, tools["build_support"](common, support["running"]().keys() - roster["owners"].keys()))
+            roster, support_for(common, support["running"]().keys() - roster["owners"].keys()))
         assert extra == fit["supplemental"]
         unit, guard_name = scope["unit"], scope["unit"].removesuffix(".service") + "-guard"
         assert not root.exists()
@@ -193,7 +210,7 @@ def run(path, digest, revision):
         for file in (stdout, stderr):
             file.touch(exist_ok=False, mode=0o600)
         settings = (
-            "User=1000", "Group=1000", f"AllowedCPUs={MASK}", f"CPUAffinity={MASK}",
+            "User=1000", "Group=1000", f"AllowedCPUs={mask}", f"CPUAffinity={mask}",
             f"MemoryMax={RAM}", "MemorySwapMax=0", "TasksMax=256", f"RuntimeMaxSec={TIMEOUT}",
             "Type=exec", "RemainAfterExit=yes", "KillMode=control-group", "OOMPolicy=kill",
             "PrivateNetwork=yes", "PrivateTmp=yes", "NoNewPrivileges=yes", "ProtectSystem=strict",
@@ -214,10 +231,10 @@ def run(path, digest, revision):
             owner = props(unit, common["OWNER"])
             cgroup = f"/system.slice/{unit}"
             assert owner == dict(Id=unit, ActiveState="active", InvocationID=ready["invocation_id"],
-                                 MainPID=str(ready["pid"]), ControlGroup=cgroup, AllowedCPUs=MASK,
+                                 MainPID=str(ready["pid"]), ControlGroup=cgroup, AllowedCPUs=mask,
                                  MemoryMax=str(RAM), MemorySwapMax="0")
             assert Path(f"/proc/{ready['pid']}/cgroup").read_text().strip() == f"0::{cgroup}"
-            assert os.sched_getaffinity(ready["pid"]) == CPUS
+            assert os.sched_getaffinity(ready["pid"]) == worker_cpus
             guard = scope["guard"]
             assert sha(guard["path"]) == guard["sha256"]
             plan = publish(state / "guard-plan.json", {
@@ -232,8 +249,8 @@ def run(path, digest, revision):
             runner("systemd-run", "--quiet", f"--unit={guard_name}", "--on-active=150ms",
                    "--on-unit-inactive=5s", "--timer-property=AccuracySec=100ms",
                    "--timer-property=RemainAfterElapse=no", "--property=Type=oneshot",
-                   "--property=StartLimitIntervalSec=0", f"--property=AllowedCPUs={GUARD_CPU}",
-                   f"--property=CPUAffinity={GUARD_CPU}", f"--property=MemoryMax={GUARD_RAM}",
+                   "--property=StartLimitIntervalSec=0", f"--property=AllowedCPUs={guard_cpu}",
+                   f"--property=CPUAffinity={guard_cpu}", f"--property=MemoryMax={GUARD_RAM}",
                    "--property=MemorySwapMax=0", "--property=TimeoutStartSec=20s", *command, timeout=15)
             armed = True
             def approved_sample():
