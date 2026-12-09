@@ -202,8 +202,13 @@ def run(path, digest, revision):
             ready_path = root / "ready.json"
             ready = tools["wait_for"](lambda: read(ready_path) if ready_path.is_file() and ready_path.stat().st_size else None,
                                       time.monotonic() + 15, "restore namespace did not bind its inputs")
-            owner = common["verify_owner"](unit, MASK, RAM)
-            assert owner["InvocationID"] == ready["invocation_id"] and int(owner["MainPID"]) == ready["pid"]
+            owner = props(unit, common["OWNER"])
+            cgroup = f"/system.slice/{unit}"
+            assert owner == dict(Id=unit, ActiveState="active", InvocationID=ready["invocation_id"],
+                                 MainPID=str(ready["pid"]), ControlGroup=cgroup, AllowedCPUs=MASK,
+                                 MemoryMax=str(RAM), MemorySwapMax="0")
+            assert Path(f"/proc/{ready['pid']}/cgroup").read_text().strip() == f"0::{cgroup}"
+            assert os.sched_getaffinity(ready["pid"]) == CPUS
             guard = scope["guard"]
             assert sha(guard["path"]) == guard["sha256"]
             plan = publish(state / "guard-plan.json", {
