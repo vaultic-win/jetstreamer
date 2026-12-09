@@ -1162,9 +1162,14 @@ mod tests {
         assert!(gate.require_natural_close(clean.clone()).is_err());
         #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
         {
-            checkpoint.next_write_version = 117_087_048_792;
+            checkpoint.next_write_version =
+                if cfg!(feature = "epoch230-hourly-99641735-qualification") {
+                    117_191_783_242
+                } else {
+                    117_087_048_792
+                };
             assert!(gate.checkpoint(&checkpoint).is_err());
-            checkpoint.next_write_version = 117_090_537_410;
+            checkpoint.next_write_version = BOOT_WRITE_VERSION;
         }
         gate.checkpoint(&checkpoint).unwrap();
         #[cfg(any(feature = "epoch229-hourly-transaction-demotion-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]

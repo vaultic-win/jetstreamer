@@ -51,6 +51,7 @@ epoch230-called-program-demotion-qualification = []
 # Private epoch 230 later vote boundary through its independently pinned hourly root.
 epoch230-vote-boundary-demotion-qualification = []
 epoch230-hourly-transaction-demotion-qualification = []
+epoch230-hourly-99641735-qualification = ["epoch230-hourly-transaction-demotion-qualification"]
 # Private upstream runtime comparison between two pinned epoch 230 snapshots.
 epoch230-v1-6-27-diagnostic = []
 # Private epoch 231 predecessor Bank comparison through its pinned hourly root.

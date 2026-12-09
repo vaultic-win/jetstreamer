@@ -91,9 +91,17 @@ pub const SIGNED_MESSAGES: &[(u64, &[u8], usize)] = &[
 compile_error!("epoch 229 and 230 scoped transaction demotion are mutually exclusive");
 
 #[cfg(feature = "epoch230-hourly-transaction-demotion")]
-pub const EPOCH230_SLOT: u64 = 99_605_380;
+pub const EPOCH230_SLOT: u64 = if cfg!(feature = "epoch230-hourly-99641735") {
+    99_635_808
+} else {
+    99_605_380
+};
 #[cfg(feature = "epoch230-hourly-transaction-demotion")]
-pub const EPOCH230_WIRE: &[u8; 625] = include_bytes!("../../../../fixtures/epoch230-99605380-tx1275.bin");
+pub const EPOCH230_WIRE: &[u8; 625] = if cfg!(feature = "epoch230-hourly-99641735") {
+    include_bytes!("../../../../fixtures/epoch230-99635808-tx1370.bin")
+} else {
+    include_bytes!("../../../../fixtures/epoch230-99605380-tx1275.bin")
+};
 
 #[cfg(all(feature = "epoch230-hourly-transaction-demotion", not(feature = "epoch229-hourly-transaction-demotion")))]
 pub const SIGNED_MESSAGES: &[(u64, &[u8], usize)] = &[(EPOCH230_SLOT, EPOCH230_WIRE, 8)];

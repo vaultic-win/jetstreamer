@@ -21,10 +21,16 @@ pub(crate) const END_EXCLUSIVE: u64 = 99_437_434;
 pub(crate) const BACKEND_ID: &str = "solana-v1.6.20-epoch230-vote-boundary-demotion-candidate";
 
 #[cfg(feature = "epoch230-hourly-transaction-demotion")]
-pub(crate) const BOOTSTRAP_SLOT: u64 = 99_603_083;
+pub(crate) const BOOTSTRAP_SLOT: u64 = if cfg!(feature = "epoch230-hourly-99641735") {
+    99_633_916
+} else {
+    99_603_083
+};
 #[cfg(feature = "epoch230-hourly-transaction-demotion")]
 pub(crate) const END_EXCLUSIVE: u64 =
-    if option_env!("JETSTREAMER_EPOCH230_99633916_RETAINED").is_some() {
+    if cfg!(feature = "epoch230-hourly-99641735") {
+        99_641_736
+    } else if option_env!("JETSTREAMER_EPOCH230_99633916_RETAINED").is_some() {
         99_633_917
     } else if option_env!("JETSTREAMER_EPOCH230_99625903_RETAINED").is_some() {
         99_625_904
@@ -34,7 +40,11 @@ pub(crate) const END_EXCLUSIVE: u64 =
         99_610_875
     };
 #[cfg(feature = "epoch230-hourly-transaction-demotion")]
-pub(crate) const BACKEND_ID: &str = "solana-v1.6.20-epoch230-hourly-transaction-demotion-candidate";
+pub(crate) const BACKEND_ID: &str = if cfg!(feature = "epoch230-hourly-99641735") {
+    "solana-v1.6.20-epoch230-hourly-99641735-candidate"
+} else {
+    "solana-v1.6.20-epoch230-hourly-transaction-demotion-candidate"
+};
 
 pub(crate) fn validate_snapshot(slot: u64) -> Result<(), String> {
     if slot != BOOTSTRAP_SLOT {
