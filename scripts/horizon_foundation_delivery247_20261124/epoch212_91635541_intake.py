@@ -111,7 +111,28 @@ with (ops["CONTROL"]/"cycle.lock").open("rb") as lock:
             ("horizon230-99610874-trace-runtime-v1", "11"),
     }
     repaired229="qa-229-hourly-98978313-token-trial-controller-v1.service"
-    sup=ops["supplemental"](running-{watcher,compare,controller,parent,repaired229}-auxiliary_watchers.keys(),owners,guards)
+    poh_state=base/"horizon264-114086812-retained-disk-poh-v1"
+    poh_dispatch="qa-foundation-264-114086812-disk-poh-dispatch-v1.service"
+    poh_worker="qa-foundation-264-114086812-disk-poh-v1.service"
+    poh_peers={poh_dispatch,poh_worker}
+    sup=ops["supplemental"](
+        running-{watcher,compare,controller,parent,repaired229}-auxiliary_watchers.keys()-poh_peers,
+        owners,guards)
+    for name in running.intersection(poh_peers) - owners.keys():
+        actor=props(name)
+        manager=props(name,"SubState,ControlPID,Job")
+        if name==poh_dispatch and actor["ActiveState"]=="activating" and manager["SubState"]=="auto-restart":
+            assert (actor["MainPID"],actor["ControlGroup"],manager["ControlPID"],manager["Job"]) == ("0","","0","")
+            assert not (Path("/sys/fs/cgroup/system.slice")/name).exists()
+            continue
+        dispatching=name==poh_dispatch
+        receipt=ref(poh_state/(f"dispatch-{actor['InvocationID']}.json" if dispatching else "launch.json"))
+        binding=bound(receipt)
+        assert binding["publication_authorized"] is False
+        assert all(value==binding["owner"][key] for key,value in actor.items()), name
+        assert actor["AllowedCPUs"]==("15" if dispatching else "46-47")
+        assert actor["MemoryMax"]==str((1 if dispatching else 8)<<30) and actor["MemorySwapMax"]=="0"
+        sup[name]={"owner":actor,"disk_bytes":0 if dispatching else 64<<20,"receipt":receipt}
     if repaired229 in running and repaired229 not in owners:
         owner_proof=ref(base/"horizon229-98978313-token-trial-fleet-v1/controller-launch.json")
         ownership=bound(owner_proof)
