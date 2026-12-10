@@ -1,6 +1,17 @@
 //! Price the exact prepared epoch 256 singleton against the shared live roster.
 use super::*;
+#[path = "full_singleton_dispatch.rs"]
 pub(super) mod dispatch;
+
+const STATE: &str = "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1";
+const DEPLOY: &str = "/var/lib/jetstreamer/horizon256-singleton-dispatch-v1";
+const RUNNER: &str =
+    "/var/lib/jetstreamer/horizon256-singleton-dispatch-v1/horizon-epoch256-singleton";
+const GUARD_SERVICE: &str = "horizon-256-singleton-protective-v1.service";
+const TIMER: &str = "horizon-256-singleton-protective-v1.timer";
+const GUARD_CPU_PROPERTY: &str = "AllowedCPUs=48";
+const RELEASE_SCHEMA: &str = "foundation-epoch256-guard-release-v1";
+const ADMISSION_SCHEMA: &str = "foundation-epoch256-full-replay-admission-v1";
 
 pub(super) const CPUS: &str = "48-55";
 pub(super) const EXCLUSIVE: &str = "48-55,112-119";
@@ -151,6 +162,22 @@ pub(super) fn guard_floor(protected_bytes: u64, incumbent_floor: u64) -> Result<
         .checked_sub(incumbent_floor)
         .and_then(|writes| writes.checked_add(DISK_RECEIPTS))
         .context("epoch 256 guard floor exceeds the measured capacity")
+}
+
+fn check_previous_run() -> Result<()> {
+    let previous=Path::new(ROOT).join("state/destination-e87d3309e8955a50c10dd582a942fdf1f28aee684707a7df42252f420c3d9c42/work/root-cohort-256-256");
+    let preflight = "run-2570997-1795766123794412704";
+    let roots = fs::read_dir(&previous)?
+        .map(|entry| entry.map(|d| d.file_name()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    ensure!(
+        roots.len() == 1
+            && roots[0] == preflight
+            && hash(&previous.join(preflight).join("cohort-state.json"))?
+                == "5b5db479b167627527ff06662b7aa0180c4770b66b6b9d40d7d919a1d1f5e39f",
+        "epoch 256 has an unreconciled run"
+    );
+    Ok(())
 }
 
 #[cfg(test)]

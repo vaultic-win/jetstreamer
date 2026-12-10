@@ -36,6 +36,7 @@ mod restore266;
 mod keeper266;
 mod retired261;
 mod interval141;
+mod replay253;
 mod replay256;
 mod reaped230;
 mod replay258;
@@ -151,10 +152,11 @@ const HANDOFF_UPLOAD_257: (&str, &str) = (
 const OWNER_FIELDS: &str = "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,NRestarts,Result,Job,Restart,KillMode,Delegate,ControlGroup,MemoryMax,MemorySwapMax,ExecStart,AllowedCPUs";
 const GUARD_FIELDS: &str =
     "Id,LoadState,ActiveState,SubState,InvocationID,Unit,MemoryMax,ExecStart";
-const KNOWN_GUARDS: [(u64, &str); 12] = [
+const KNOWN_GUARDS: [(u64, &str); 13] = [
     (226, "horizon-guard-226-checkpoint-continuation-extract-v3"),
     (230, "horizon-230-middle-protective-v1"),
     (252, "horizon-252-regional-singleton-protective-v1"),
+    (253, replay253::GUARD),
     (256, replay256::GUARD),
     (258, replay258::GUARD),
     (260, replay260::GUARD),
@@ -230,7 +232,8 @@ const CLAIM_261: (&str, &str) = (
 );
 const UPLOAD_261_MEMORY: u64 = 64 << 30;
 const UPLOAD_261_DISK: u64 = 1 << 30;
-const REGISTERED_REPLAYS: [ReplayRegistration; 8] = [
+const REGISTERED_REPLAYS: [ReplayRegistration; 9] = [
+    replay253::REGISTRATION,
     replay256::REGISTRATION,
     replay258::REGISTRATION,
     replay260::REGISTRATION,
@@ -1290,12 +1293,12 @@ fn live_replay(n: &mut Native, spec: &ReplayRegistration) -> Result<LiveReplay> 
     } else {
         let inputs_ref = binding(&profile["inputs"])?;
         match epoch {
-            256 => ensure!(
-                profile_ref.sha256 == replay256::PROFILE_SHA
-                    && admitted_fit["schema"] == replay256::ROSTER_SCHEMA
+            253 | 256 => ensure!(
+                profile_ref.sha256 == (if epoch == 253 { replay253::PROFILE_SHA } else { replay256::PROFILE_SHA })
+                    && admitted_fit["schema"] == (if epoch == 253 { replay253::ROSTER_SCHEMA } else { replay256::ROSTER_SCHEMA })
                     && admitted_fit["full_replay_quote"]["inputs"] == json!(inputs_ref)
                     && registered["profile"] == admission["profile"],
-                "epoch 256 registered profile or quote differs"
+                "epoch {epoch} registered profile or quote differs"
             ),
             replay258::EPOCH => replay258::check_live_binding(
                 &registered,
@@ -1345,7 +1348,7 @@ fn live_replay(n: &mut Native, spec: &ReplayRegistration) -> Result<LiveReplay> 
     let sample = sample_ref.json()?;
     let guard_plan_ref = Bound::new(text(&sample, "plan")?, text(&sample, "plan_sha256")?);
     let guard_plan = guard_plan_ref.sealed()?;
-    if matches!(unit, replay256::UNIT | replay263::UNIT | replay296::UNIT | replay296::CODEC_UNIT) {
+    if matches!(unit, replay253::UNIT | replay256::UNIT | replay263::UNIT | replay296::UNIT | replay296::CODEC_UNIT) {
         let cg = Path::new("/sys/fs/cgroup/system.slice").join(unit);
         ensure!(
             units::parse_cpu_list(&fs::read_to_string(cg.join("cpuset.cpus.effective"))?)?
@@ -1382,7 +1385,7 @@ fn live_replay(n: &mut Native, spec: &ReplayRegistration) -> Result<LiveReplay> 
             && admission["schema"] == format!("foundation-epoch{epoch}-full-replay-admission-v1")
             && admission["epoch"] == epoch
             && admission["publication_authorized"] == false
-            && (if epoch == 256 {
+            && (if matches!(epoch, 253 | 256) {
                 &admitted_fit["full_replay_quote"]["guard_minimum_free_bytes"]
             } else {
                 &admitted_fit["capacity"]["guard_floor_bytes"]
@@ -3839,6 +3842,7 @@ fn measure(
         231 if extension_231 => RETAINED_99896114_231_CPUS,
         231 if retained_231 => RETAINED_99888826_231_CPUS,
         231 if hourly_231 => HOURLY_231_ALL_CPUS,
+        253 => replay253::CPUS,
         256 => replay256::CPUS,
         258 if matches!(&quote, Some(Quote::FullReplay(_))) => replay258::CPUS,
         258 if delivery_258 => delivery258::CPUS,
@@ -3929,9 +3933,13 @@ fn measure(
     let retained_115114663_group = units::parse_cpu_list(RETAINED_115114663_EXCLUSIVE)?;
     let retained_115075012_group = units::parse_cpu_list(RETAINED_115075012_EXCLUSIVE)?;
     let next_hourly_266_exclusive = units::parse_cpu_list(NEXT_HOURLY_266_EXCLUSIVE)?;
-    let full_256_cores = matches!(&quote, Some(Quote::FullReplay(full)) if full.epoch == 256)
-        .then(|| units::parse_cpu_list(replay256::EXCLUSIVE))
-        .transpose()?;
+    let guarded_singleton = match &quote {
+        Some(Quote::FullReplay(full)) if full.epoch == 253 => Some((253, replay253::CPUS, replay253::EXCLUSIVE)),
+        Some(Quote::FullReplay(full)) if full.epoch == 256 => Some((256, replay256::CPUS, replay256::EXCLUSIVE)),
+        _ => None,
+    };
+    let singleton_placement = guarded_singleton.map(|(epoch, cpu, exclusive)|
+        units::parse_cpu_list(exclusive).map(|cores| (epoch, cpu, cores))).transpose()?;
     let first_hourly_quote_group = first_hourly_quote
         .map(|scope| units::parse_cpu_list(scope.exclusive)).transpose()?;
     let hourly_231_group = units::parse_cpu_list(HOURLY_231_EXCLUSIVE)?;
@@ -3958,8 +3966,8 @@ fn measure(
             (units::parse_cpu_list("32-39,96-103")?, 96)
         };
     let exclusive = match &quote {
-        Some(Quote::FullReplay(_)) if let Some(cores) = &full_256_cores => {
-            replay296::verify_cpu_group(replay256::CPUS, cores)?;
+        Some(Quote::FullReplay(_)) if let Some((_, cpu, cores)) = &singleton_placement => {
+            replay296::verify_cpu_group(cpu, cores)?;
             cores
         }
         Some(Quote::Demotion229(route, _)) => {
@@ -4677,11 +4685,11 @@ fn measure(
             require_disjoint_cpus(296, cores, unit, &owner)?;
         }
     }
-    if let Some(cores) = &full_256_cores {
+    if let Some((singleton_epoch, _, cores)) = &singleton_placement {
         for guard in guards.values() {
             let unit = text(guard, "unit")?;
             let actual = n.show_fields(unit, "AllowedCPUs")?;
-            require_disjoint_cpus(256, cores, unit, &actual)?;
+            require_disjoint_cpus(*singleton_epoch, cores, unit, &actual)?;
         }
     }
     let live_guard_floor = guards.values().try_fold(0, |floor, guard| {
@@ -5392,6 +5400,7 @@ fn measure(
         230 if next_v1627_candidate => "foundation-epoch230-next-v1627-roster-binding-v1",
         230 => "foundation-epoch230-short-gap-roster-binding-v1",
         252 => "foundation-epoch252-delivery-roster-binding-v1",
+        253 => replay253::ROSTER_SCHEMA,
         256 => replay256::ROSTER_SCHEMA,
         258 if matches!(&quote, Some(Quote::FullReplay(_))) => replay258::ROSTER_SCHEMA,
         258 => "foundation-epoch258-native-restore-roster-binding-v1",
@@ -5710,7 +5719,7 @@ fn measure(
             "receipt_disk_bytes":DISK_RECEIPTS,"control_memory_bytes":CONTROLLER_MEMORY,
             "guard_memory_bytes":1u64 << 30,"closed_audit":closed_audit,
             "reserved_audit_memory_bytes":0,"closed_replay":closed_replay});
-        if let Some(cores) = &full_256_cores {
+        if let Some((_, _, cores)) = &singleton_placement {
             evidence["full_replay_quote"]["exclusive_online_cpus"] = json!(cores);
             evidence["full_replay_quote"]["guard_minimum_free_bytes"] =
                 json!(replay256::guard_floor(protected, disk_floor)?);
@@ -6665,7 +6674,7 @@ pub fn run() -> Result<()> {
                         | demotion229::BANK98965860_FLAG
                         | demotion229::BANK98966282_FLAG | demotion229::RETAINED98978468_FLAG | demotion229::REPAIR98971814_FLAG | demotion229::REPAIR98972164_FLAG | demotion229::REPAIR98975264_FLAG | demotion229::TRACE98977566_FLAG | demotion229::TOKEN98977565_FLAG | demotion229::TOKEN98978313_FLAG
                         | "--full-replay-quote"
-                        | "--full256-quote"
+                        | "--full253-quote" | "--full256-quote"
                         | "--full258-quote"
                         | "--full260-quote"
                         | "--full263-quote"
@@ -6804,7 +6813,7 @@ pub fn run() -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("invalid controller name"))?,
         ),
         Some(_) => bail!(
-            "use --as-controller UNIT, --full-replay-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --staged-delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --replay296-codec-quote, --hourly212-91593602-quote, --hourly224-96779826-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --codec-window296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
+            "use --as-controller UNIT, --full-replay-quote, --full253-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --staged-delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --replay296-codec-quote, --hourly212-91593602-quote, --hourly224-96779826-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --codec-window296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
         ),
     };
     let checkpoint_227_route = command.as_deref().and_then(|flag| flag.to_str()).and_then(checkpoint227::by_flag);
@@ -7054,6 +7063,8 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == overlap231::REPAIR_FLAG => overlap231::prepare(&mut native, overlap231::REPAIR_UNIT)
             .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
         Some(flag) if flag == "--full-replay-quote" => full_replay_quote()
+            .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),
+        Some(flag) if flag == "--full253-quote" => replay253::quote()
             .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),
         Some(flag) if flag == "--full256-quote" => replay256::quote()
             .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),
@@ -7502,4 +7513,9 @@ pub fn run() -> Result<()> {
 /// Run the epoch 256 dispatcher, using the existing native admission lock and roster.
 pub fn epoch256_singleton() -> Result<()> {
     replay256::dispatch::run()
+}
+
+/// Run the epoch 253 singleton under the shared native admission lock.
+pub fn epoch253_singleton() -> Result<()> {
+    replay253::dispatch::run()
 }

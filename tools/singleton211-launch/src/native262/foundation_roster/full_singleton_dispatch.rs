@@ -1,13 +1,7 @@
-//! Release the singleton only after its exact held owner has a protective reading.
+//! Shared guarded dispatch. Each enrolled singleton supplies its sealed constants and prior-run check.
 use super::*;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-const STATE: &str = "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1";
-const DEPLOY: &str = "/var/lib/jetstreamer/horizon256-singleton-dispatch-v1";
-const RUNNER: &str =
-    "/var/lib/jetstreamer/horizon256-singleton-dispatch-v1/horizon-epoch256-singleton";
-const GUARD_SERVICE: &str = "horizon-256-singleton-protective-v1.service";
-const TIMER: &str = "horizon-256-singleton-protective-v1.timer";
 const FIELDS: &str = "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,NRestarts,Result,Job,ExecMainStatus";
 const BOOT: &str = "/proc/sys/kernel/random/boot_id";
 
@@ -31,7 +25,7 @@ fn profile() -> Result<(Bound, Value)> {
 
 fn guard_token(v: &Value, id: &str) -> bool {
     iid(id)
-        && v["schema"] == "foundation-epoch256-guard-release-v1"
+        && v["schema"] == RELEASE_SCHEMA
         && v["unit"] == UNIT
         && v["invocation_id"] == id
         && ["admission", "guard_plan", "first_guard"]
@@ -97,7 +91,7 @@ fn mounts(p: &Value) -> Result<Vec<String>> {
         );
         result.push(format!("{}:{}", src.display(), dst.display()));
     }
-    ensure!(result.len() == 4, "epoch 256 input count");
+    ensure!(result.len() == 4, "epoch {EPOCH} input count");
     Ok(result)
 }
 
@@ -183,7 +177,7 @@ fn admit(p: &Value, fit: &Value) -> Result<()> {
             && c["candidate_disk_bytes"] == CAP + DISK_RECEIPTS
             && c["candidate_total_memory_bytes"] == MEMORY + (1u64 << 30) + CONTROLLER_MEMORY
             && q["exclusive_online_cpus"] == json!(units::parse_cpu_list(EXCLUSIVE)?),
-        "256 full roster fit differs"
+        "epoch {EPOCH} full roster fit differs"
     );
     fresh(num(fit, "recorded_unix_seconds")?, now()?, 90)?;
     let (total, ram, disk) = live::resources_at(Path::new(ROOT))?;
@@ -191,7 +185,7 @@ fn admit(p: &Value, fit: &Value) -> Result<()> {
         total >= num(c, "required_hard_memory_bytes")?
             && ram >= num(c, "required_remaining_memory_bytes")?
             && disk >= num(c, "required_disk_bytes")?,
-        "256 live capacity fell below admission"
+        "epoch {EPOCH} live capacity fell below admission"
     );
     let inventory = binding(&fit["fleet"])?.json()?;
     let row = inventory["inventory"]["entries"]
@@ -204,7 +198,7 @@ fn admit(p: &Value, fit: &Value) -> Result<()> {
         row["state"] == "missing"
             && row["archive_etag"].is_null()
             && row["sidecar_sha256"].is_null(),
-        "256 archive or sidecar already present"
+        "epoch {EPOCH} archive or sidecar already present"
     );
     Ok(())
 }
@@ -237,7 +231,7 @@ fn main_owner(n: &mut Native, pre: bool) -> Result<Option<Value>> {
     }
     ensure!(
         row["ActiveState"] != "failed",
-        "epoch 256 producer failed before guard confirmation"
+        "epoch {EPOCH} producer failed before guard confirmation"
     );
     Ok(None)
 }
@@ -250,7 +244,7 @@ fn wait<T>(seconds: u64, mut check: impl FnMut() -> Result<Option<T>>) -> Result
         }
         ensure!(
             Instant::now() < end,
-            "epoch 256 guard/owner transition timed out"
+            "epoch {EPOCH} guard/owner transition timed out"
         );
         std::thread::sleep(Duration::from_millis(400));
     }
@@ -272,7 +266,7 @@ fn arm_guard(n: &mut Native, plan: &Bound, guard: &Bound, receipts: &Path) -> Re
         "Restart=no",
         "MemoryMax=1G",
         "MemorySwapMax=0",
-        "AllowedCPUs=48",
+        GUARD_CPU_PROPERTY,
         "CPUQuota=100%",
         "TasksMax=256",
         "TimeoutStartSec=90",
@@ -505,25 +499,17 @@ fn apply(n: &mut Native, pr: &Bound, p: &Value) -> Result<Bound> {
         let u = n.show_fields(unit, "LoadState,ActiveState,Job")?;
         ensure!(
             u["LoadState"] == "not-found" && u["ActiveState"] == "inactive" && u["Job"] == "",
-            "epoch 256 already owns {unit}"
+            "epoch {EPOCH} already owns {unit}"
         );
     }
     absent(&state("cadence-registration.json"))?;
-    for leaf in ["output/epoch-256.jet", "output/epoch-256.jet.sha256"] {
+    for leaf in [
+        format!("output/epoch-{EPOCH}.jet"),
+        format!("output/epoch-{EPOCH}.jet.sha256"),
+    ] {
         absent(&Path::new(ROOT).join(leaf))?;
     }
-    let previous=Path::new(ROOT).join("state/destination-e87d3309e8955a50c10dd582a942fdf1f28aee684707a7df42252f420c3d9c42/work/root-cohort-256-256");
-    let preflight = "run-2570997-1795766123794412704";
-    let roots = fs::read_dir(&previous)?
-        .map(|entry| entry.map(|d| d.file_name()))
-        .collect::<std::io::Result<Vec<_>>>()?;
-    ensure!(
-        roots.len() == 1
-            && roots[0] == preflight
-            && hash(&previous.join(preflight).join("cohort-state.json"))?
-                == "5b5db479b167627527ff06662b7aa0180c4770b66b6b9d40d7d919a1d1f5e39f",
-        "epoch 256 has an unreconciled run"
-    );
+    check_previous_run()?;
     let inputs = quote()?;
     let fit = measure(n, None, Some(Quote::FullReplay(inputs)))?;
     admit(p, &fit)?;
@@ -533,7 +519,7 @@ fn apply(n: &mut Native, pr: &Bound, p: &Value) -> Result<Bound> {
     let admission = save_json(
         &n.root,
         "admission.json",
-        &json!({"schema":"foundation-epoch256-full-replay-admission-v1","epoch":EPOCH,"profile":pr,"roster":roster,"guard_minimum_free_bytes":floor,"publication_authorized":false,"boot_id":fs::read_to_string(BOOT)?.trim()}),
+        &json!({"schema":ADMISSION_SCHEMA,"epoch":EPOCH,"profile":pr,"roster":roster,"guard_minimum_free_bytes":floor,"publication_authorized":false,"boot_id":fs::read_to_string(BOOT)?.trim()}),
     )?;
     n.deadline = Some(capacity::add(mono()?, 210_000_000)?);
     let props = producer_args(p)?;
@@ -563,7 +549,7 @@ fn apply(n: &mut Native, pr: &Bound, p: &Value) -> Result<Bound> {
         );
         admit(p, &fit)?;
         recheck_peers(n, &fit, true)?;
-        let token_body = json!({"schema":"foundation-epoch256-guard-release-v1","unit":UNIT,"invocation_id":id,
+        let token_body = json!({"schema":RELEASE_SCHEMA,"unit":UNIT,"invocation_id":id,
             "admission":admission,"guard_plan":plan,"first_guard":first,"guard_timer_invocation":timer_id});
         let handoff = save_json(
             &n.root,
@@ -591,7 +577,7 @@ pub(crate) fn run() -> Result<()> {
     }
     ensure!(
         unsafe { libc::geteuid() } == 0,
-        "epoch 256 dispatch requires the Foundation operator"
+        "epoch {EPOCH} dispatch requires the Foundation operator"
     );
     let action = args
         .first()
@@ -602,11 +588,11 @@ pub(crate) fn run() -> Result<()> {
     );
     ensure!(
         args.len() == if action == "--collect" { 3 } else { 1 },
-        "unexpected epoch 256 arguments"
+        "unexpected epoch {EPOCH} arguments"
     );
     ensure!(
         std::env::current_exe()? == Path::new(RUNNER),
-        "use the sealed epoch 256 launcher"
+        "use the sealed epoch {EPOCH} launcher"
     );
     let release_ref = bound(&Path::new(DEPLOY).join("release.json"))?;
     let deploy = release_ref.sealed()?;
@@ -662,7 +648,7 @@ mod tests {
     fn release_binds_actual_invocation_and_all_three_proofs() {
         let id = "2".repeat(32);
         let proof = json!({"sha256":"a".repeat(64)});
-        let v = json!({"schema":"foundation-epoch256-guard-release-v1","unit":UNIT,"invocation_id":id,
+        let v = json!({"schema":RELEASE_SCHEMA,"unit":UNIT,"invocation_id":id,
             "admission":proof,"guard_plan":proof,"first_guard":proof});
         assert!(guard_token(&v, &id));
         assert!(!guard_token(&v, &"0".repeat(32)));
