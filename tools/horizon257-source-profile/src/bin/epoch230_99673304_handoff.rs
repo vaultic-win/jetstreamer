@@ -129,6 +129,33 @@ fn identity(p: &Path) -> Result<Value> {
         json!({"device":m.dev(),"inode":m.ino(),"size":m.len(),"ctime_ns":m.ctime() as i128*1_000_000_000+m.ctime_nsec() as i128,"mtime_ns":m.mtime() as i128*1_000_000_000+m.mtime_nsec() as i128}),
     )
 }
+fn closed_output_custody(
+    key: &str,
+    path: &Path,
+    uid: u32,
+    gid: u32,
+    mode: u32,
+    links: u64,
+) -> Result<()> {
+    let base = "/home/ubuntu/.jetstreamer-private/qualification-230-99665644-stock-v1/output/epoch-230-slots-99657574-99665644.jet";
+    let expected = match key {
+        "archive" => base.to_owned(),
+        "manifest" => format!("{base}.segment.json"),
+        _ => anyhow::bail!("foreign closed output role"),
+    };
+    // The accepted terminal and full-PoH verifier retain owner-private 0600
+    // outputs. Their complete device/inode/size/mtime/ctime identity is checked
+    // below after genuine producer/guard/verifier closure; do not chmod them.
+    ensure!(
+        path == Path::new(&expected)
+            && uid == 1000
+            && gid == 1000
+            && mode & 0o7777 == 0o600
+            && links == 1,
+        "closed output custody"
+    );
+    Ok(())
+}
 fn custody_shape(v: &Value, s: &Value, sr: &Value) -> Result<()> {
     let m = &s["input_metadata"]["bootstrap"];
     ensure!(
@@ -212,13 +239,10 @@ fn run(digest: &str) -> Result<()> {
         let path = Path::new(value["path"].as_str().context("closed output path")?);
         let m = path.symlink_metadata()?;
         ensure!(
-            path.canonicalize()? == path
-                && m.is_file()
-                && [0, 1000].contains(&m.uid())
-                && m.mode() & 0o222 == 0
-                && m.nlink() == 1,
-            "closed output custody"
+            path.canonicalize()? == path && m.is_file(),
+            "closed output path"
         );
+        closed_output_custody(key, path, m.uid(), m.gid(), m.mode(), m.nlink())?;
         let observed = json!({"device":m.dev(),"inode":m.ino(),"bytes":m.len(),
             "ctime_ns":m.ctime() as i128*1_000_000_000+m.ctime_nsec() as i128,
             "mtime_ns":m.mtime() as i128*1_000_000_000+m.mtime_nsec() as i128});
@@ -311,6 +335,57 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore]
+    fn actual_closed_terminal_poh_and_output_identities_match() {
+        let (tr, t) = bind(&Path::new(PRIOR).join("terminal.json")).unwrap();
+        let (_, d) = bind(&Path::new(VERIFY).join("verified-drain.json")).unwrap();
+        let cr = d["completion"].clone();
+        let c = bound(&cr).unwrap();
+        closed(&t, &c, &d, &tr, &cr).unwrap();
+        for key in ["archive", "manifest"] {
+            let value = &t["private_output"][key];
+            let path = Path::new(value["path"].as_str().unwrap());
+            let m = path.symlink_metadata().unwrap();
+            assert_eq!(path.canonicalize().unwrap(), path);
+            closed_output_custody(key, path, m.uid(), m.gid(), m.mode(), m.nlink()).unwrap();
+            let actual = json!({"device":m.dev(),"inode":m.ino(),"bytes":m.len(),
+                "ctime_ns":m.ctime() as i128*1_000_000_000+m.ctime_nsec() as i128,
+                "mtime_ns":m.mtime() as i128*1_000_000_000+m.mtime_nsec() as i128});
+            assert_eq!(actual, value["identity"]);
+            for field in ["device", "inode", "bytes", "ctime_ns", "mtime_ns"] {
+                let mut wrong = actual.clone();
+                wrong[field] = json!(0);
+                assert_ne!(wrong, value["identity"]);
+            }
+        }
+    }
+    #[test]
+    fn accepted_owner_private_outputs_require_exact_paths_permissions_and_links() {
+        let base = "/home/ubuntu/.jetstreamer-private/qualification-230-99665644-stock-v1/output/epoch-230-slots-99657574-99665644.jet";
+        for (key, name) in [
+            ("archive", base.to_owned()),
+            ("manifest", format!("{base}.segment.json")),
+        ] {
+            let path = Path::new(&name);
+            closed_output_custody(key, path, 1000, 1000, 0o100600, 1).unwrap();
+            for (uid, gid, mode, links) in [
+                (0, 1000, 0o600, 1),
+                (1000, 0, 0o600, 1),
+                (1000, 1000, 0o640, 1),
+                (1000, 1000, 0o660, 1),
+                (1000, 1000, 0o600, 2),
+                (1000, 1000, 0o4600, 1),
+            ] {
+                assert!(closed_output_custody(key, path, uid, gid, mode, links).is_err());
+            }
+            assert!(
+                closed_output_custody(key, Path::new("/tmp/foreign"), 1000, 1000, 0o600, 1)
+                    .is_err()
+            );
+            assert!(closed_output_custody("foreign", path, 1000, 1000, 0o600, 1).is_err());
+        }
+    }
     fn closure() -> (Value, Value, Value, Value, Value) {
         let tr = json!({"path":"terminal","sha256":"t"});
         let cr = json!({"path":"completion","sha256":"c"});
