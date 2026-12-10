@@ -4,6 +4,8 @@
 use super::*;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
+mod periodic296;
+
 const PLAN_SCHEMA: &str = "jetstreamer-r2-fallback-ready-status-plan-v1";
 const ANZA_PLAN_SCHEMA: &str = "jetstreamer-r2-anza-cadence-ready-status-plan-v1";
 const EPOCH170_CADENCE_BYTES: u64 = 128 * 1024;
@@ -382,7 +384,8 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
         Path::new("/home/sol/.jetstreamer-private")
     } else {
         ensure!(
-            plan.schema == PLAN_SCHEMA && (201..=300).contains(&plan.epoch),
+            (plan.schema == PLAN_SCHEMA && (201..=300).contains(&plan.epoch))
+                || (plan.schema == periodic296::SCHEMA && plan.epoch == 296),
             "invalid Foundation fallback status deletion plan"
         );
         Path::new("/home/ubuntu/.jetstreamer-private")
@@ -408,6 +411,8 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
     let object_etag = if anza {
         let completion = serde_json::from_slice(&completion_raw)?;
         validate_anza_completion(&completion, plan.epoch, &sha(&raw_status), &status)?
+    } else if plan.schema == periodic296::SCHEMA {
+        periodic296::validate(plan, &completion_raw, &raw_status, &status)?
     } else if plan.operator_intent.is_some() || plan.operator_before.is_some() {
         let operator_intent = plan
             .operator_intent
@@ -463,6 +468,17 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
             archive.archive_length,
             &archive.archive_sha256,
         )?;
+        validate_anza_playback(&archive)?;
+    }
+    if plan.schema == periodic296::SCHEMA {
+        ensure!(
+            archive.remote_sha256_readback
+                && archive.archive_length == 232_098_498_443
+                && archive.archive_sha256
+                    == "c2c61f7d2ae004d16522e90d11ff5ceaaca69dca8f3633e9e7eb6fec9671672d"
+                && status.jet_size_bytes == archive.archive_length,
+            "periodic epoch 296 status differs from its verified archive"
+        );
         validate_anza_playback(&archive)?;
     }
     let intent = DeleteIntent {
