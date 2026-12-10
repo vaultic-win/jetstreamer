@@ -1540,6 +1540,18 @@ pub(super) const EPOCH264_114114098_STANDALONE_DISK: Hourly = Hourly {
     ..EPOCH264_CHECKPOINT_RETAINED_114086812_DISK
 };
 
+pub(super) const EPOCH264_114114098_RETRY_DISK: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon264-114114098-standalone-disk-v2",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-264-114114098-standalone-v2",
+    unit: "horizon-qualify-264-114114098-standalone-disk-v2.service",
+    guard: "horizon-264-114114098-standalone-disk-protective-v2.service",
+    timer: "horizon-264-114114098-standalone-disk-protective-v2.timer",
+    profile_sha: "56c84f3e6ce7f0a043c5418cb5358de2224dfa063cfd29658d8ae6e4d4f42cc8",
+    preflight_sha: "6bee70f4d6cacd58c6cf5c5ff5e7f03e98d89317c808f2054efb6543324fc034",
+    cap: 768 << 30,
+    ..EPOCH264_114114098_STANDALONE_DISK
+};
+
 fn bind_adjacent_296_predecessor(scope: &Hourly, profile: &Value) -> Result<()> {
     let (prior_positions, prior_blocks) = if scope.unit == EPOCH296_128237150_ADJACENT.unit {
         (7_768, 7_600)
@@ -1864,7 +1876,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         );
     }
 
-    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let held_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -2049,7 +2061,7 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
-    if [EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit].contains(&scope.unit) {
         let profile: Reference = serde_json::from_value(launch["profile"].clone())?;
         let witness: Reference = serde_json::from_value(profile.read()?["bootstrap_bank_witness"].clone())?;
         let proof = witness.read()?;
@@ -2950,7 +2962,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit].contains(&scope.unit) {
+            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit].contains(&scope.unit) {
                 21_650_000
             } else if scope.unit == EPOCH230_99633916_DISK.unit {
                 28_850_000
@@ -3143,6 +3155,26 @@ mod tests {
         assert_eq!(scope.last - scope.bootstrap, 6_551);
         assert_eq!(scope.bootstrap_accounts, EPOCH296_128193392_ADJACENT.terminal_accounts);
         assert_eq!(scope.bootstrap_block, EPOCH296_128193392_ADJACENT.terminal_block);
+    }
+
+    #[test]
+    fn standalone_264_retry_preserves_checkpoints_in_a_disjoint_768_gib_tree() {
+        let original = &EPOCH264_114114098_STANDALONE_DISK;
+        let retry = &EPOCH264_114114098_RETRY_DISK;
+        assert_ne!(retry.root, original.root);
+        assert_ne!(retry.state, original.state);
+        assert_ne!(retry.unit, original.unit);
+        assert_ne!(retry.guard, original.guard);
+        assert_ne!(retry.timer, original.timer);
+        assert_eq!(retry.cap, 768 << 30);
+        assert_eq!(retry.worker_sha, original.worker_sha);
+        assert_eq!((retry.bootstrap, retry.first_record, retry.last), (114_086_812, 114_086_813, 114_114_098));
+        assert_eq!(retry.bootstrap_accounts, original.bootstrap_accounts);
+        assert_eq!(retry.terminal_accounts, original.terminal_accounts);
+        let mut manifest = fixture_manifest(retry);
+        authorize_manifest(retry, &manifest).unwrap();
+        manifest.terminal.slot -= 1;
+        assert!(authorize_manifest(retry, &manifest).is_err());
     }
 
     #[test]

@@ -27,10 +27,19 @@ pub(super) const PROFILE_SHA: &str =
 pub(super) const PREFLIGHT_SHA: &str =
     "8ac4c8c04b8562d126ac4a9fa9a34a26401c63c0121ca60927679fd0a951bdfc";
 
-pub(super) fn preflight() -> Result<Bound> {
-    let profile_ref = focused::STANDALONE_DISK_264.profile();
+pub(super) const RETRY_FLAG: &str = "--standalone264-114114098-retry-disk-quote";
+pub(super) const RETRY_UNIT: &str = "horizon-qualify-264-114114098-standalone-disk-v2.service";
+pub(super) const RETRY_GUARD: &str = "horizon-264-114114098-standalone-disk-protective-v2";
+pub(super) const RETRY_TERMINAL: &str = "epoch264-114114098-standalone-disk-terminal-v2.service";
+pub(super) const RETRY_MONITOR: &str = "monitor-hourly264-114114098-standalone-disk-retry-terminal";
+pub(super) const RETRY_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-264-114114098-standalone-v2";
+pub(super) const RETRY_STATE: &str = "/var/lib/jetstreamer/horizon264-114114098-standalone-disk-v2";
+pub(super) const RETRY_TREE: u64 = 768 << 30;
+
+pub(super) fn preflight(scope: &focused::Focused) -> Result<Bound> {
+    let profile_ref = scope.profile();
     let profile = profile_ref.sealed()?;
-    let proof_ref = Bound::new(Path::new(STATE).join("preflight.json"), PREFLIGHT_SHA);
+    let proof_ref = Bound::new(Path::new(scope.state).join("preflight.json"), scope.preflight_sha);
     let proof = proof_ref.sealed()?;
     let fixture = binding(&proof["exact_disk_namespace_fixture"])?.sealed()?;
     let fixture_scope = binding(&fixture["fixture_scope"])?.sealed()?;
@@ -55,8 +64,8 @@ pub(super) fn preflight() -> Result<Bound> {
             && fixture_scope["profile"]["worker"] == profile["worker"]
             && fixture_scope["profile"]["checkpoint_names"] == profile["checkpoint_names"]
             && fixture_scope["profile"]["slot_ranges"] == profile["slot_ranges"]
-            && profile["unit"] == UNIT
-            && profile["run_root"] == ROOT
+            && profile["unit"] == scope.unit
+            && profile["run_root"] == scope.root
             && profile["slots"] == json!([FIRST, LAST])
             && profile["expected_positions"] == LAST - FIRST + 1
             && profile["expected_poh_blocks"] == 25_600
@@ -67,9 +76,9 @@ pub(super) fn preflight() -> Result<Bound> {
             && profile["guard_ram_bytes"] == 1_u64 << 30
             && profile["terminal_ram_bytes"] == disk230::TERMINAL_MEMORY
             && profile["startup_controller_ram_bytes"] == disk230::CONTROLLER_MEMORY
-            && profile["disk_bytes_whole_tree"] == TREE
+            && profile["disk_bytes_whole_tree"] == scope.scratch_cap
             && profile["filesystem_guard_sampling_allowance_bytes"] == SAMPLING
-            && profile["placement_home_bytes"] == TREE + SAMPLING + RECEIPTS
+            && profile["placement_home_bytes"] == scope.scratch_cap + SAMPLING + RECEIPTS
             && profile["scratch_fstype"] == "ext4"
             && profile["tmpfs_bytes"] == 0
             && profile["swap_bytes"] == 0
@@ -116,6 +125,20 @@ pub(super) fn preflight() -> Result<Bound> {
             .all(|value| value["publication_authorized"] == false),
         "epoch 264 standalone bootstrap Bank or adjacent predecessor changed"
     );
+    if scope.unit == RETRY_UNIT {
+        let failed_ref = binding(&profile["previous_failed_attempt"])?;
+        let failed = failed_ref.sealed()?;
+        ensure!(
+            failed_ref == binding(&proof["prior_failed_terminal"])?
+                && failed["unit"] == UNIT
+                && failed["invocation_id"] == "dbd60b4f72464d4cbea34fce979c2dec"
+                && failed["state"] == "failed-needs-repair"
+                && failed["producer_drained"] == true && failed["guard_drained"] == true
+                && failed["private_output"].is_null()
+                && fixture_scope["profile"]["disk_bytes_whole_tree"] == RETRY_TREE,
+            "epoch 264 retry must bind the stopped first attempt and the larger ext4 fixture"
+        );
+    }
     for field in ["node", "worker", "guard"] {
         binding(&profile[field])?.artifact()?;
     }
@@ -141,11 +164,11 @@ pub(super) fn preflight() -> Result<Bound> {
     Ok(proof_ref)
 }
 
-pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
+pub(super) fn live(n: &mut Native, scope: &focused::Focused) -> Result<LiveReplay> {
     disk230::live_ext4(
         n,
-        &focused::STANDALONE_DISK_264,
-        preflight()?,
+        scope,
+        preflight(scope)?,
         SAMPLING,
         disk230::CONTROLLER_MEMORY,
     )
@@ -156,6 +179,7 @@ mod tests {
     #[test]
     #[ignore = "requires the sealed Foundation Bank restore and workerless fixture"]
     fn recorded_264_standalone_ext4_fixture_passes_preflight() {
-        super::preflight().expect("epoch 264 standalone ext4 preflight");
+        super::preflight(&super::focused::STANDALONE_DISK_264).expect("original ext4 preflight");
+        super::preflight(&super::focused::RETRY_DISK_264).expect("768 GiB ext4 preflight");
     }
 }
