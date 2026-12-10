@@ -111,6 +111,13 @@ const DISK_99649822_230_PROFILE: &str = "/var/lib/jetstreamer/horizon230-9964982
 const DISK_99649822_230_PROFILE_SHA: &str = "a26e46cb3d0fb001ed8f2c9edcafa863b005cbfa8491a3b5f96eba906a1ce91a";
 const DISK_99649822_230_PREFLIGHT_SHA: &str = "f91ad0e0bed126e0be58a2b7035cce7247e9099a3170915c5667595a60f59409";
 const DISK_99649822_230_CAP: u64 = 192 << 30;
+const RECORDER_115127248_266_CAP: u64 = 192 << 30;
+const RECORDER_115127248_266_UNIT: &str = "horizon-qualify-266-115127248-recorder-disk-v1.service";
+const RECORDER_115127248_266_STATE: &str = "horizon266-115127248-recorder-disk-v1";
+const RECORDER_115127248_266_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-266-115127248-recorder-v1";
+const RECORDER_115127248_266_PROFILE: &str = "/var/lib/jetstreamer/horizon266-115127248-recorder-disk-v1/profile.json";
+const RECORDER_115127248_266_PROFILE_SHA: &str = "f1d07147b633927c90cc758abbfefa09863dc38afc703b4b1c01e9b1edf77976";
+const RECORDER_115127248_266_PREFLIGHT_SHA: &str = "675f66d5fe064406a68ca9070720ea8edd45f93010539eee398325589707caee";
 const DISK_99641735_230_UNIT: &str = "horizon-qualify-230-99641735-stock-disk-v1.service";
 const DISK_99641735_230_STATE: &str = "horizon230-99641735-stock-disk-v1";
 const DISK_99641735_230_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-230-99641735-stock-v1";
@@ -2533,6 +2540,10 @@ const SCOPES: &[Scope] = &[
         state: DISK_99649822_230_STATE, kind: "epoch230-private-99649822-stock-disk-window",
     },
     Scope {
+        epoch: 266, unit: RECORDER_115127248_266_UNIT, attempt: "115127248-recorder-disk-v1",
+        state: RECORDER_115127248_266_STATE, kind: "epoch266-private-115127248-recorder-disk-window",
+    },
+    Scope {
         epoch: 230, unit: DISK_99641735_230_UNIT, attempt: "99641735-stock-disk-v1",
         state: DISK_99641735_230_STATE, kind: "epoch230-private-99641735-stock-disk-window",
     },
@@ -2624,6 +2635,8 @@ fn run_root(scope: &Scope) -> String {
         RECORDER_115121901_266_ROOT.into()
     } else if scope.unit == DISK_99649822_230_UNIT {
         DISK_99649822_230_ROOT.into()
+    } else if scope.unit == RECORDER_115127248_266_UNIT {
+        RECORDER_115127248_266_ROOT.into()
     } else if scope.unit == DISK_99641735_230_UNIT {
         DISK_99641735_230_ROOT.into()
     } else if scope.unit == CORRECTED_99641735_230_UNIT {
@@ -2708,6 +2721,7 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
         DISK_115121901_266_UNIT => Some((DISK_115121901_266_ROOT, DISK_115121901_266_STATE, DISK_99633916_230_CAP)),
         RECORDER_115121901_266_UNIT => Some((RECORDER_115121901_266_ROOT, RECORDER_115121901_266_STATE, RECORDER_115121901_266_CAP)),
         DISK_99649822_230_UNIT => Some((DISK_99649822_230_ROOT, DISK_99649822_230_STATE, DISK_99649822_230_CAP)),
+        RECORDER_115127248_266_UNIT => Some((RECORDER_115127248_266_ROOT, RECORDER_115127248_266_STATE, RECORDER_115127248_266_CAP)),
         DISK_99641735_230_UNIT => Some((DISK_99641735_230_ROOT, DISK_99641735_230_STATE, DISK_99633916_230_CAP)),
         CORRECTED_99641735_230_UNIT => Some((CORRECTED_99641735_230_ROOT, CORRECTED_99641735_230_STATE, CORRECTED_99641735_230_CAP)),
         DISK_98986209_229_UNIT => Some((DISK_98986209_229_ROOT, DISK_98986209_229_STATE, DISK_98986209_229_CAP)),
@@ -2834,6 +2848,8 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
                 && bound.sha256 == RECORDER_115121901_266_PROFILE_SHA,
             Some(DISK_99649822_230_UNIT) => bound.path == Path::new(DISK_99649822_230_PROFILE)
                 && bound.sha256 == DISK_99649822_230_PROFILE_SHA,
+            Some(RECORDER_115127248_266_UNIT) => bound.path == Path::new(RECORDER_115127248_266_PROFILE)
+                && bound.sha256 == RECORDER_115127248_266_PROFILE_SHA,
             Some(DISK_99641735_230_UNIT) => bound.path == Path::new(DISK_99641735_230_PROFILE)
                 && bound.sha256 == DISK_99641735_230_PROFILE_SHA,
             Some(CORRECTED_99641735_230_UNIT) => bound.path == Path::new(CORRECTED_99641735_230_PROFILE)
@@ -2912,7 +2928,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     );
     if claim.unit == DISK_99633916_230_UNIT {
         check_disk230_bindings(claim, launch, &profile, &admission, &plan)?;
-    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99649822_230_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, RETRY_114114098_264_UNIT, DISK_115121901_266_UNIT, RECORDER_115121901_266_UNIT, DISK_98986209_229_UNIT, TRACE_98986209_229_UNIT].contains(&claim.unit.as_str()) {
+    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99649822_230_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, RETRY_114114098_264_UNIT, DISK_115121901_266_UNIT, RECORDER_115121901_266_UNIT, RECORDER_115127248_266_UNIT, DISK_98986209_229_UNIT, TRACE_98986209_229_UNIT].contains(&claim.unit.as_str()) {
         check_disk_ext4_bindings(claim, launch, &profile, &admission, &plan)?;
     }
     if let Some(scope) = first_hourly(&claim.unit) {
@@ -3211,7 +3227,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         );
     }
     // The recorder retry has an ext4 admission and invocation-bound release checked above.
-    if claim.epoch == 266 && claim.unit != RECORDER_115121901_266_UNIT {
+    if claim.epoch == 266 && ![RECORDER_115121901_266_UNIT, RECORDER_115127248_266_UNIT].contains(&claim.unit.as_str()) {
         let window = window_scope(&claim.unit);
         let release = evidence(launch, "guard_release_fit")?;
         let release_schema = if claim.unit == PREDECESSOR_266_UNIT {
@@ -3473,6 +3489,40 @@ fn check_trace229_profile(profile: &Value) -> Result<()> {
     Ok(())
 }
 
+fn check_adjacent_266_recorder(profile: &Value, predecessor: &Value, bank: &Value, continuity: &Value) -> Result<()> {
+    let build = evidence(profile, "compiled_source")?;
+    let fixture = evidence(profile, "exact_disk_namespace_fixture")?;
+    let drain = evidence(profile, "predecessor_poh_drain")?;
+    let completion = evidence(&drain, "completion")?;
+    let warm = &predecessor["private_output"]["terminal_checkpoint"];
+    let cold = &bank["result"]["checkpoint"];
+    ensure!(
+        profile["unit"] == RECORDER_115127248_266_UNIT
+            && profile["node"]["sha256"] == build["parent"]["sha256"]
+            && profile["worker"]["sha256"] == build["worker"]["sha256"]
+            && fixture["parent"]["sha256"] == build["parent"]["sha256"]
+            && fixture["worker"]["sha256"] == build["worker"]["sha256"]
+            && build["tests_passed"] == true && build["effective_node_features"] == json!([])
+            && build["revision"] == profile["source_revision"]
+            && fixture["fixture_drained"] == true && fixture["worker_started"] == false
+            && predecessor["unit"] == RECORDER_115121901_266_UNIT
+            && predecessor["state"] == "checkpoint-verified"
+            && predecessor["producer_drained"] == true && predecessor["guard_drained"] == true
+            && completion["terminal"] == profile["predecessor_terminal"]
+            && completion["producer_invocation"] == predecessor["invocation_id"]
+            && completion["verifier_invocation"] == drain["verifier_invocation"]
+            && completion["full_poh_verified"] == true && completion["positions"] == 7_238
+            && completion["blocks"] == 6_700 && completion["skipped_slots"] == 538
+            && warm == &bank["result"]["reference"] && warm == &continuity["bootstrap_checkpoint"]
+            && cold == &continuity["worker_restored_checkpoint"] && cold["slot"] == 115_121_901
+            && warm["next_write_version"] == 188_134_174_978_u64 && cold["next_write_version"] == 188_138_669_098_u64
+            && continuity["normalized_archive_join_required"] == true && continuity["normalized_archive_join_verified"] == false
+            && [profile, predecessor, bank, continuity, &drain, &completion].iter().all(|doc| doc["publication_authorized"] == false),
+        "epoch 266 adjacent recorder, verified predecessor or restored Bank differs"
+    );
+    Ok(())
+}
+
 fn trace229_environment_matches(environment: &[u8]) -> bool {
     let mut values = environment.split(|byte| *byte == 0)
         .filter(|entry| entry.starts_with(b"JETSTREAMER_HISTORICAL_TRACE="));
@@ -3489,7 +3539,8 @@ fn check_disk_ext4_bindings(
     let stock = claim.unit == DISK_99641735_230_UNIT;
     let stock_successor = claim.unit == DISK_99649822_230_UNIT;
     let corrected = claim.unit == CORRECTED_99641735_230_UNIT;
-    let recorder = claim.unit == RECORDER_115121901_266_UNIT;
+    let adjacent_recorder = claim.unit == RECORDER_115127248_266_UNIT;
+    let recorder = claim.unit == RECORDER_115121901_266_UNIT || adjacent_recorder;
     let standalone266 = claim.unit == DISK_115121901_266_UNIT;
     let retry264 = claim.unit == RETRY_114114098_264_UNIT;
     let standalone264 = claim.unit == DISK_114114098_264_UNIT || retry264;
@@ -3505,7 +3556,8 @@ fn check_disk_ext4_bindings(
         let cap = if trace229 { TRACE_98986209_229_CAP } else { DISK_98986209_229_CAP };
         (229, &quote["focused_229_quote"], cap, 24, 25, "standalone-disk")
     } else if recorder {
-        (266, &quote["focused_266_quote"], RECORDER_115121901_266_CAP, 62, 63, "recorder-disk")
+        let cap = if adjacent_recorder { RECORDER_115127248_266_CAP } else { RECORDER_115121901_266_CAP };
+        (266, &quote["focused_266_quote"], cap, 62, 63, "recorder-disk")
     } else if standalone266 {
         (266, &quote["focused_266_quote"], DISK_99633916_230_CAP, 38, 39, "standalone-disk")
     } else if corrected {
@@ -3595,6 +3647,10 @@ fn check_disk_ext4_bindings(
             } else {
                 (DISK_114114098_264_PROFILE, DISK_114114098_264_PROFILE_SHA, DISK_114114098_264_PREFLIGHT_SHA, 114_086_813u64, 114_114_098u64)
             }
+        } else if adjacent_recorder {
+            check_adjacent_266_recorder(profile, &predecessor, &bank, &continuity)?;
+            (RECORDER_115127248_266_PROFILE, RECORDER_115127248_266_PROFILE_SHA,
+             RECORDER_115127248_266_PREFLIGHT_SHA, 115_121_902u64, 115_127_248u64)
         } else {
             ensure!(
                 predecessor["state"] == "local-segment-committed"
@@ -3903,6 +3959,7 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
         DISK_115121901_266_UNIT => Some(DISK_115121901_266_STATE),
         RECORDER_115121901_266_UNIT => Some(RECORDER_115121901_266_STATE),
         DISK_99649822_230_UNIT => Some(DISK_99649822_230_STATE),
+        RECORDER_115127248_266_UNIT => Some(RECORDER_115127248_266_STATE),
         DISK_99641735_230_UNIT => Some(DISK_99641735_230_STATE),
         CORRECTED_99641735_230_UNIT => Some(CORRECTED_99641735_230_STATE),
         DISK_98986209_229_UNIT => Some(DISK_98986209_229_STATE),
@@ -4108,6 +4165,20 @@ mod tests {
         claim.unit = DISK_115121901_266_UNIT.to_owned();
         assert_eq!(launch_matches(&claim, &wrong), Some(false));
         assert!(super::super::checked_diagnostic_launch(&claim).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires the adjacent recorder profile and independent predecessor PoH on Foundation"]
+    fn adjacent_recorder_266_binds_the_measured_bank_and_rejects_another_cold_cursor() {
+        let claim = json!({"unit":RECORDER_115127248_266_UNIT,"profile":{
+            "path":RECORDER_115127248_266_PROFILE, "sha256":RECORDER_115127248_266_PROFILE_SHA}});
+        let profile = evidence(&claim, "profile").unwrap();
+        let previous = evidence(&profile, "predecessor_terminal").unwrap();
+        let mut bank = evidence(&profile, "bootstrap_bank_witness").unwrap();
+        let continuity = evidence(&profile, "continuity").unwrap();
+        check_adjacent_266_recorder(&profile, &previous, &bank, &continuity).unwrap();
+        bank["result"]["checkpoint"]["next_write_version"] = json!(188_134_174_978_u64);
+        assert!(check_adjacent_266_recorder(&profile, &previous, &bank, &continuity).is_err());
     }
 
     #[test]

@@ -72,6 +72,21 @@ const SCOPES: &[Scope] = &[
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: true,
     },
+    Scope {
+        state: "horizon266-115127248-recorder-private-verification-v1",
+        runtime: "horizon266-115127248-recorder-disk-v1",
+        units: [
+            "foundation-266-115127248-recorder-verification-dispatch-v1.service",
+            "qa-foundation-266-115127248-recorder-private-verification-v1.service",
+            "foundation-266-115127248-recorder-verification-collect-v1.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115127248_recorder/verify_private.py"
+        ),
+        admin_cores: ("63", "63,127"),
+        verify_cores: ("56-57", "56-57,120-121"),
+        digest_admission: true,
+    },
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -116,6 +131,15 @@ fn sealed(path: PathBuf) -> Result<(Bound, Value)> {
 }
 
 impl Scope {
+    fn actor_path(&self) -> PathBuf {
+        let base = Path::new("/var/lib/jetstreamer");
+        if self.runtime == "horizon266-115127248-recorder-disk-v1" {
+            base.join(self.runtime).join("control-assets/verify-private.py")
+        } else {
+            base.join(self.state).join("verify-private.py")
+        }
+    }
+
     fn active_arguments<'a>(
         &self,
         raw: &'a [u8],
@@ -156,7 +180,7 @@ impl Scope {
         let state = Path::new("/var/lib/jetstreamer").join(self.state);
         let runtime = Path::new("/var/lib/jetstreamer").join(self.runtime);
         let (scope_ref, scope) = sealed(state.join("dispatch-scope.json"))?;
-        let actor = Bound::new(state.join("verify-private.py"), digest(self.actor));
+        let actor = Bound::new(self.actor_path(), digest(self.actor));
         actor.artifact()?;
         ensure!(
             binding(&scope["actor"])? == actor
@@ -279,9 +303,7 @@ mod tests {
                 let unit = scope.units[stage.index()];
                 assert_eq!(route(unit).unwrap().1, stage);
                 assert!(route(&unit.replace("v1.service", "v2.service")).is_none());
-                let path = Path::new("/var/lib/jetstreamer")
-                    .join(scope.state)
-                    .join("verify-private.py");
+                let path = scope.actor_path();
                 let mut argv = format!(
                     "/usr/bin/python3\0-IB\0{}\0{}\0",
                     path.display(),
