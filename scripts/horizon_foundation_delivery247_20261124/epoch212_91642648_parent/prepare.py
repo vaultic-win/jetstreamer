@@ -9,7 +9,7 @@ def member(name):return dict(name=name,source=str(HERE/name),sha256=ref(HERE/nam
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('native-release','report-completion','donor-drain','released-custody'):p.add_argument('--'+n,nargs=2,required=True)
-    p.add_argument('--maximum-seconds',type=int,choices=[1500],required=True);args=p.parse_args()
+    p.add_argument('--maximum-seconds',type=int,choices=[1200],required=True);args=p.parse_args()
     assert __debug__ and os.geteuid()==0
     def g(*cmd):return subprocess.check_output(['git','-c','safe.directory='+str(OPERATOR_REPO),'-C',str(OPERATOR_REPO),*cmd])
     assert not g('status','--porcelain');head=g('rev-parse','HEAD').decode().strip()

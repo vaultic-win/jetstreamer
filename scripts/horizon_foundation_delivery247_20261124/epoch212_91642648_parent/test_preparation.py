@@ -80,10 +80,15 @@ class Preparation(unittest.TestCase):
         for name in ('no_consumers','mount_can_expose_image','is_image_stat','metadata'):
             self.assertEqual(body(HERE/'custody.py',name),body(prior/'custody.py',name))
     def test_window_covers_compiler_and_independent_verification(self):
-        b=dict(maximum_seconds=1500,next_routine_not_before_utc='2026-12-11T00:38:31+00:00');deadline=datetime.datetime.fromisoformat(b['next_routine_not_before_utc']).timestamp()
-        M['check_window'](b,deadline-1681)
-        for now in (deadline-1680,deadline-1500,deadline):
+        self.assertEqual(M['MAXIMUM'],1200)
+        self.assertEqual(M['CUSTODY_ALLOWANCE'],180)
+        self.assertEqual(self.recipe['proposal']['wall_seconds'],1200)
+        b=dict(maximum_seconds=1200,next_routine_not_before_utc='2026-12-11T00:38:31+00:00');deadline=datetime.datetime.fromisoformat(b['next_routine_not_before_utc']).timestamp()
+        M['check_window'](b,deadline-1381)
+        for now in (deadline-1380,deadline-1200,deadline):
             with self.assertRaises(AssertionError):M['check_window'](b,now)
+        b['maximum_seconds']=1500
+        with self.assertRaises(AssertionError):M['check_window'](b,deadline-1800)
     def test_control_paths_parse_without_runtime_access(self):
         for p in HERE.glob('*.py'):ast.parse(p.read_text(),filename=str(p))
         launch=runpy.run_path(str(HERE/'launch.py'));prep=runpy.run_path(str(HERE/'prepare.py'))

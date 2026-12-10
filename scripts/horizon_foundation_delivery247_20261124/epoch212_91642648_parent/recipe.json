@@ -77,7 +77,7 @@
     "root_timing_and_admission_required": true,
     "swap_bytes": 0,
     "tmpfs_within_memory_bytes": 8589934592,
-    "wall_seconds": 1500
+    "wall_seconds": 1200
   },
   "resolved_features": [],
   "schema": "foundation-212-91642648-parent-cargo-recipe-v1",

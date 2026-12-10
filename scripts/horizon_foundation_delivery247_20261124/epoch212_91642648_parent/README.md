@@ -25,11 +25,19 @@ That check does not substitute for the later kernel noexec namespace fixture.
 
 The proposed envelope is CPUs30–31 (physical siblings94–95 excluded), 28GiB
 MemoryMax, no swap, 8GiB private noswap tmpfs within that RAM, the existing 12GiB
-ext4 target image, and 256MiB output/evidence. The hard maximum is1500 seconds;
+ext4 target image, and 256MiB output/evidence. The hard maximum is1200 seconds;
 180 additional seconds must fit strictly before the next accepted routine cut
 for independent artifact readback and physical drain. Root must assign timing
 and preserve other automatic admissions. No resources are reserved by preparing
 these files.
+
+Root authorized the 1200-second limit against the accepted 469.612-second donor
+measurement. It leaves 420 seconds per 30-minute cycle for reporting and fresh
+admission after retaining the full 180-second verification allowance. This is a
+hard timeout, not a claim that the new build will finish within it. Any timeout
+must retain its failed attempt and drain evidence; no automatic retry or larger
+limit is permitted. All integrity checks, native tests and resource limits remain
+unchanged.
 
 The cache remains owned by epoch229 until its compiler and independent verifier
 have drained. Its old receipt is historical. This package accepts only an explicit
@@ -54,7 +62,7 @@ has never invoked it.
 Then bind exact future receipts and seal metadata:
 
 ```sh
-sudo -n /usr/bin/python3 -IB scripts/horizon_foundation_delivery247_20261124/epoch212_91642648_parent/prepare.py --native-release NATIVE_PATH NATIVE_SHA --report-completion CUT_PATH CUT_SHA --donor-drain DONOR_DRAIN_PATH DONOR_DRAIN_SHA --released-custody RELEASE_CUSTODY_PATH RELEASE_CUSTODY_SHA --maximum-seconds 1500
+sudo -n /usr/bin/python3 -IB scripts/horizon_foundation_delivery247_20261124/epoch212_91642648_parent/prepare.py --native-release NATIVE_PATH NATIVE_SHA --report-completion CUT_PATH CUT_SHA --donor-drain DONOR_DRAIN_PATH DONOR_DRAIN_SHA --released-custody RELEASE_CUSTODY_PATH RELEASE_CUSTODY_SHA --maximum-seconds 1200
 ```
 
 The metadata preparer verifies published source and controls, current native
