@@ -90,6 +90,23 @@ pub(super) const ROUTES: &[Route] = &[
         cap: 64 << 30,
     },
     Route {
+        epoch: 230,
+        unit: "horizon-qualify-230-99665644-stock-frozen-bank-dec10-v1.service",
+        guard: "horizon-qualify-230-99665644-stock-frozen-bank-dec10-v1-guard",
+        state: "horizon230-99665644-stock-frozen-bank-dec10-v1",
+        root: "qualification-230-99665644-stock-frozen-bank-dec10-v1",
+        slot: 99_657_573,
+        actor: (
+            "probe-230.py",
+            "250435a0cf9b1f1654bdbf80ee10b2f78c4a7975eb22394e2d1b9be65959bcee",
+        ),
+        worker: "f39140b9a9659e7c6e8207076a2d0c560a6b69df42cc92e19a421cf46c2b761c",
+        cpu: "32-37",
+        siblings: "32-37,96-101",
+        guard_cpu: "38",
+        cap: 64 << 30,
+    },
+    Route {
         epoch: 264,
         unit: "horizon-qualify-264-114121424-frozen-bank-dec10-v1.service",
         guard: "horizon-qualify-264-114121424-frozen-bank-dec10-v1-guard",
@@ -268,6 +285,32 @@ pub(super) fn protected_space(base: u64, banks: &[Active<'_>], allocation: &Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires the sealed 230 Bank scope and native admission"]
+    fn registered_230_bank_matches_the_measured_99657573_scope() {
+        let route = ROUTES.iter().find(|r| {
+            r.unit == "horizon-qualify-230-99665644-stock-frozen-bank-dec10-v1.service"
+        }).unwrap();
+        let actor = Bound::new(route.state().join(route.actor.0), route.actor.1);
+        actor.artifact().unwrap();
+        let scope = Bound::new(route.state().join("scope.json"),
+            "c823c7a387f63567157eae5da87aedd7883659549ed82697d0c72f80fc5d5da9").sealed().unwrap();
+        let admission = Bound::new(route.state().join("admission.json"),
+            "81e47c59bc5710efb3fb27d58d97f550080471124ed44dbe9b139cc25f69dcf1").sealed().unwrap();
+        route.validate_scope(&scope, &admission, &actor).unwrap();
+        assert_eq!(route.epoch, 230);
+        assert_eq!(route.siblings, "32-37,96-101");
+        assert_eq!(route.guard, "horizon-qualify-230-99665644-stock-frozen-bank-dec10-v1-guard");
+        for other in ROUTES.iter().filter(|r| r.unit != route.unit) {
+            assert!(other.validate_scope(&scope, &admission, &actor).is_err());
+        }
+        let mut wrong = scope.clone();
+        wrong["reference"]["slot"] = json!(99_665_644);
+        assert!(route.validate_scope(&wrong, &admission, &actor).is_err());
+        let mut wrong = admission;
+        wrong["fit"]["guard_cpu"] = json!(39);
+        assert!(route.validate_scope(&scope, &wrong, &actor).is_err());
+    }
     #[test]
     fn frozen_bank_has_exact_scope_and_envelope() {
         for r in ROUTES {
