@@ -4268,7 +4268,7 @@ mod tests {
     fn causal_229_rejects_old_runtime_semantics_unaccounted_trace_and_limits() {
         let profile = json!({
     "diagnostic_only": false,
-    "disk_bytes_whole_tree": 274877906944,
+    "disk_bytes_whole_tree": 274877906944u64,
     "environment": {
         "CLOUDSDK_CONFIG": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98979572-disk-v1/scratch/empty-gcloud",
         "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
@@ -4298,7 +4298,7 @@ mod tests {
     },
     "epoch": 229,
     "expected_old_failure_is_success": false,
-    "filesystem_guard_sampling_allowance_bytes": 10737418240,
+    "filesystem_guard_sampling_allowance_bytes": 10737418240u64,
     "first_slot": 98978469,
     "guard_cpu": 24,
     "guard_ram_bytes": 1073741824,
@@ -4307,8 +4307,8 @@ mod tests {
         "path": "/var/lib/jetstreamer/horizon229-98979572-causal-namespace-dec10-v2/jetstreamer-node",
         "sha256": "1e0b18db83dbd89103674313fcb51c8fbf7e3ce3ebeef69101866673ca3b6546"
     },
-    "placement_home_bytes": 285749542912,
-    "producer_ram_bytes": 154618822656,
+    "placement_home_bytes": 285749542912u64,
+    "producer_ram_bytes": 154618822656u64,
     "properties": {
         "AllowedCPUs": "20-23",
         "CPUAffinity": "20-23",
@@ -4331,7 +4331,7 @@ mod tests {
     "startup_controller_ram_bytes": 536870912,
     "swap_bytes": 0,
     "terminal_cpu": 25,
-    "terminal_ram_bytes": 2147483648,
+    "terminal_ram_bytes": 2147483648u64,
     "tmpfs_bytes": 0,
     "trace_backing": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98979572-disk-v1/trace",
     "trace_bytes_included_in_whole_tree": true,
