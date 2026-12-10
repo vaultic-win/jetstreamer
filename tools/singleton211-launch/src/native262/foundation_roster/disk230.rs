@@ -347,6 +347,12 @@ pub(super) fn live_ext4(
         scope.receipt_disk == RECEIPTS,
         "unknown ext4 guard evidence allowance"
     );
+    let (admission_schema, release_schema) = if scope.unit == disk230_corrected::UNIT {
+        (disk230_corrected::ADMISSION_SCHEMA.to_owned(), disk230_corrected::RELEASE_SCHEMA.to_owned())
+    } else {
+        (format!("foundation-epoch{}-focused-admission-v1", scope.epoch),
+         format!("foundation-epoch{}-{}-disk-guard-release-fit-v1", scope.epoch, scope.last))
+    };
     let floor = worker_floor(
         num(&quote["capacity"], "protected_existing_disk_bytes")?,
         num(&quote["capacity"], "guard_floor_bytes")?,
@@ -368,8 +374,7 @@ pub(super) fn live_ext4(
             && launch["profile"] == json!(profile_ref)
             && launch["worker"] == profile["worker"]
             && launch["bootstrap_custody"] == profile["bootstrap_custody"]
-            && admission["schema"]
-                == format!("foundation-epoch{}-focused-admission-v1", scope.epoch)
+            && admission["schema"] == admission_schema
             && admission["admitted"] == true
             && admission["publication_authorized"] == false
             && admission["profile"] == launch["profile"]
@@ -394,11 +399,7 @@ pub(super) fn live_ext4(
             && plan["maximum_root_physical_bytes"] == scope.scratch_cap
             && plan["minimum_free_bytes"] == floor
             && plan["receipt_directory"] == json!(state.join("guard-receipts"))
-            && release["schema"]
-                == format!(
-                    "foundation-epoch{}-{}-disk-guard-release-fit-v1",
-                    scope.epoch, scope.last
-                )
+            && release["schema"] == release_schema
             && release["roster"] == admission["roster"]
             && release["guard_plan"] == launch["guard_plan"]
             && release["invocation_id"] == invocation
