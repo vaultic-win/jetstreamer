@@ -387,7 +387,7 @@ fn fleet_clear(
     Ok(())
 }
 
-fn target_unit(name: &str, epoch: u64) -> bool {
+pub(super) fn target_unit(name: &str, epoch: u64) -> bool {
     if name
         .split(|c: char| !c.is_ascii_digit())
         .any(|part| part.parse::<u64>() == Ok(epoch))
@@ -618,7 +618,7 @@ fn private_directory(path: &Path) -> Result<&Path> {
     Ok(parent)
 }
 
-fn lock_cadence() -> Result<File> {
+pub(super) fn lock_cadence() -> Result<File> {
     let path = Path::new(LOCK);
     let metadata = fs::symlink_metadata(path)?;
     ensure!(
