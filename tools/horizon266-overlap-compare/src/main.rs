@@ -739,6 +739,9 @@ fn main() -> Result<()> {
             terminal::monitor_hourly264_114114098_standalone_disk_terminal(digest)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, digest] if command == "monitor-hourly266-115127248-recorder-disk-terminal" => {
+            terminal::monitor_hourly266_115127248_recorder_disk_terminal(digest)?
+        }
         [command, digest] if command == "monitor-hourly266-115121901-recorder-disk-terminal" => {
             terminal::monitor_hourly266_115121901_recorder_disk_terminal(digest)?
         }
