@@ -124,6 +124,23 @@ pub(super) const ROUTES: &[Route] = &[
         cap: 64 << 30,
     },
     Route {
+        epoch: 230,
+        unit: "horizon-qualify-230-99673304-stock-frozen-bank-dec10-v1.service",
+        guard: "horizon-qualify-230-99673304-stock-frozen-bank-dec10-v1-guard",
+        state: "horizon230-99673304-stock-frozen-bank-dec10-v1",
+        root: "qualification-230-99673304-stock-frozen-bank-dec10-v1",
+        slot: 99_665_644,
+        actor: (
+            "probe-230.py",
+            "429e9e635eacc0adcf166753a3a29d9c627a0074aaaf4eff5d9b6ac4d2bb228f",
+        ),
+        worker: "f39140b9a9659e7c6e8207076a2d0c560a6b69df42cc92e19a421cf46c2b761c",
+        cpu: "32-37",
+        siblings: "32-37,96-101",
+        guard_cpu: "38",
+        cap: 64 << 30,
+    },
+    Route {
         epoch: 264,
         unit: "horizon-qualify-264-114121424-frozen-bank-dec10-v1.service",
         guard: "horizon-qualify-264-114121424-frozen-bank-dec10-v1-guard",

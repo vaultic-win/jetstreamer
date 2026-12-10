@@ -6,6 +6,7 @@ mod assembly296;
 mod verification296;
 mod verification_handoff;
 mod bank_handoff230;
+mod following230;
 mod bank_handoff264;
 mod frozen_bank;
 mod publication296;
@@ -3279,6 +3280,10 @@ fn measure(
             ensure!(verification_handoffs.insert(unit.to_owned(), bank_handoff230::active(n, unit)?).is_none(),
                     "duplicate epoch 230 Bank handoff owner");
         }
+    }
+    if before.contains(following230::UNIT) {
+        ensure!(verification_handoffs.insert(following230::UNIT.to_owned(), following230::active(n)?).is_none(),
+            "following epoch 230 prerequisite owner booked twice");
     }
     if before.contains(bank_handoff264::UNIT) {
         ensure!(verification_handoffs.insert(bank_handoff264::UNIT.to_owned(), bank_handoff264::active(n)?).is_none(),

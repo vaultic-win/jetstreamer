@@ -154,7 +154,7 @@ def compare(result, scope, prior_result, invocation):
 OLD_ACTOR = V / "horizon266-115133733-frozen-bank-dec10-v1/probe.py"
 OLD_SHA = "70066560943fac8ab5ab0898f12c57d6e8790d88680a66e66e1770b4fefbf916"
 ACTOR_SHA = "bd86f65868eb990d016a2336d35115a70f4b194f398455916ba0ecf28fdbc37a"
-FROZEN_BANK_SOURCE_SHA = "1447b18156ed3c4887227f6eb625f1a13a760b1e30fa4188be65c904e5b7aa2d"
+FROZEN_BANK_SOURCE_SHA = "2dad98df4b5d2cc9eb358f548a1e3f80b22edbd24a1a80aee74d2d09b47fc0be"
 
 
 def file_ref(path):
