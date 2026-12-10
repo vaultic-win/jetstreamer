@@ -15,7 +15,7 @@ import tempfile
 
 V = Path("/var/lib/jetstreamer")
 RUNTIME = V / "horizon266-115121901-recorder-disk-v1"
-STATE = V / "horizon266-115121901-recorder-private-verification-v2"
+STATE = V / "horizon266-115121901-recorder-private-verification-v3"
 PRODUCER = "horizon-qualify-266-115121901-recorder-disk-v1.service"
 WATCHER = "epoch266-115121901-recorder-disk-terminal-v1.service"
 GUARD = "horizon-266-115121901-recorder-disk-protective-v1"
@@ -286,6 +286,22 @@ def admission_census(h, roster_bin):
         yield reply, census
 
 
+VERIFICATION_ROSTER = V / "horizon230-266-guarded-verification-roster-dec10-v1/native-roster-release.json"
+
+def verification_roster(release_ref):
+    assert release_ref["path"] == str(VERIFICATION_ROSTER)
+    release = bound(release_ref)
+    assert release["schema"] == "foundation-private-verification-roster-release-v1"
+    assert release["publication_authorized"] is False
+    build = bound(release["build"])
+    assert build["tests_passed"] is True and build["source_revision"] == release["source_revision"]
+    assert build["artifact"] == release["roster"] == ref(release["roster"]["path"])
+    assert release["build"]["path"] == str(VERIFICATION_ROSTER.parent / "output/build.json")
+    assert release["roster"]["path"] == str(VERIFICATION_ROSTER.parent / "output/horizon-native262-foundation-roster")
+    tip = git("rev-parse", "origin/account-updates").decode().strip()
+    git("merge-base", "--is-ancestor", release["source_revision"], tip)
+    return release["roster"]
+
 def dispatch(scope_sha):
     h=helper()
     actor=h["reference"](Path(__file__).resolve())
@@ -300,7 +316,7 @@ def dispatch(scope_sha):
     assert release["schema"]=="foundation-epoch266-115121901-recorder-dispatch-release-v1"
     assert release["boot_id"]==Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     assert release["publication_authorized"] is False and release["recorder266_115121901"]["profile"]==scope["guarded_replay_profile"]
-    roster_bin=release["roster"];assert h["reference"](roster_bin["path"])==roster_bin
+    roster_bin=verification_roster(scope["verification_roster"])
     assert scope["collection_unit"]==COLLECTION
     assert scope["handback_unit"]==DISPATCH
     # Bind the actor bytes to the controlling release before it can request verification.
@@ -331,7 +347,8 @@ def dispatch(scope_sha):
         if (STATE/"admission.json").exists():
             raise RuntimeError("verifier entered its admitted invocation and has not yet recorded its launch")
         h["drained"](UNIT)
-        owners,guards,extra,disk,ram=shared["live_scope"](census,{DISPATCH:(Path(dispatch_ref["path"]),"owner",4<<20)})
+        assert census["verification_handoffs"][DISPATCH] == dispatch_ref
+        owners,guards,extra,disk,ram=shared["live_scope"](census)
         assert {PRODUCER,WATCHER,UNIT,GUARD+".service"}.isdisjoint(owners)
         cpu={56,57};excluded={56,57,120,121}
         for core in cpu:
@@ -352,7 +369,7 @@ def dispatch(scope_sha):
         assert min(margins.values())>=0,margins
         shared["assert_same_running"](owners,census)
         assert h["reference"](RUNTIME/"terminal.json")==closed["terminal"] and h["reference"](release_ref["path"])==release_ref
-        fit=dict(census=reply,roster_release=release_ref,margins=margins,owners=owners,supplemental=extra,cpus=sorted(cpu),siblings=[120,121],memory_bytes=5<<30,evidence_bytes=EVIDENCE)
+        fit=dict(census=reply,roster_release=release_ref,verification_roster=scope["verification_roster"],margins=margins,owners=owners,supplemental=extra,cpus=sorted(cpu),siblings=[120,121],memory_bytes=5<<30,evidence_bytes=EVIDENCE)
         body=dict(actor=actor,terminal=closed["terminal"],closure=closed,verifier=s["reader"],
                   dispatch=dispatch_ref,scope=h["reference"](scope_file),fit=fit,publication_authorized=False)
         digest=hashlib.sha256((json.dumps(body,sort_keys=True,indent=2)+"\n").encode()).hexdigest()

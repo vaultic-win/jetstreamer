@@ -9,7 +9,7 @@ import stat
 import subprocess
 
 RUNTIME=Path("/var/lib/jetstreamer/horizon266-115121901-recorder-disk-v1")
-STATE=Path("/var/lib/jetstreamer/horizon266-115121901-recorder-private-verification-v2")
+STATE=Path("/var/lib/jetstreamer/horizon266-115121901-recorder-private-verification-v3")
 REPO="/home/ubuntu/workspace/jetstreamer"
 SOURCE="scripts/horizon_foundation_delivery247_20261124/epoch266_115121901_recorder/verify_private.py"
 DISPATCH="foundation-266-115121901-recorder-verification-dispatch-v1.service"
@@ -50,7 +50,7 @@ def create(path,data,mode):
     assert path.resolve()==path and st.st_uid==0 and stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode)==mode and path.read_bytes()==data
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("release_sha");p.add_argument("actor_revision");a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("release_sha");p.add_argument("actor_revision");p.add_argument("verification_roster_sha");a=p.parse_args()
     assert not os.geteuid() and re.fullmatch("[0-9a-f]{64}",a.release_sha) and re.fullmatch("[0-9a-f]{40}",a.actor_revision)
     tip=git("rev-parse","origin/account-updates").decode().strip();git("merge-base","--is-ancestor",a.actor_revision,tip)
     actor_data=git("show",f"{a.actor_revision}:{SOURCE}")
@@ -62,10 +62,12 @@ def main():
     v=runpy.run_path(str(actor));h=v["helper"]()
     release_ref={"path":str(RUNTIME/f"dispatch-release-{a.release_sha}.json"),"sha256":a.release_sha}
     r=h["bound"](release_ref);assert r["schema"]=="foundation-epoch266-115121901-recorder-dispatch-release-v1"
+    roster_ref={"path":str(v["VERIFICATION_ROSTER"]),"sha256":a.verification_roster_sha}
+    v["verification_roster"](roster_ref)
     p=v["plan"]()
     receipt=h["publish"](STATE/"dispatch-scope.json",dict(schema="foundation-epoch266-115121901-private-verification-scope-v1",
         actor=h["reference"](actor),actor_source=SOURCE,actor_revision=a.actor_revision,producer=v["PRODUCER"],reader=p["reader"],
-        guarded_replay_profile=h["reference"](RUNTIME/"profile.json"),roster_release=release_ref,verifier_cpus=[56,57],
+        guarded_replay_profile=h["reference"](RUNTIME/"profile.json"),roster_release=release_ref,verification_roster=roster_ref,verifier_cpus=[56,57],
         handback_unit=v["DISPATCH"],collection_unit=v["COLLECTION"],publication_authorized=False))
     rendered=render(receipt["sha256"])
     for name,body in rendered.items():create(STATE/name,body.encode(),0o444)

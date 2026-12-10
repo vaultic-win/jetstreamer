@@ -1,0 +1,287 @@
+//! Price bounded private post-replay actors in the same census as their peers.
+use super::*;
+
+pub(super) struct Scope {
+    state: &'static str,
+    runtime: &'static str,
+    units: [&'static str; 3],
+    actor: &'static [u8],
+    admin_cores: (&'static str, &'static str),
+    verify_cores: (&'static str, &'static str),
+    digest_admission: bool,
+}
+
+const SCOPES: &[Scope] = &[
+    Scope {
+        state: "horizon230-99641735-corrected-private-verification-v4",
+        runtime: "horizon230-99641735-corrected-disk-v1",
+        units: [
+            "foundation-230-99641735-corrected-verification-dispatch-v1.service",
+            "qa-foundation-230-99641735-corrected-private-verification-v1.service",
+            "foundation-230-99641735-corrected-verification-collect-v1.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99641735_corrected/verify_private.py"
+        ),
+        admin_cores: ("39", "39,103"),
+        verify_cores: ("32-33", "32-33,96-97"),
+        digest_admission: false,
+    },
+    Scope {
+        state: "horizon266-115121901-recorder-private-verification-v3",
+        runtime: "horizon266-115121901-recorder-disk-v1",
+        units: [
+            "foundation-266-115121901-recorder-verification-dispatch-v1.service",
+            "qa-foundation-266-115121901-recorder-private-verification-v1.service",
+            "foundation-266-115121901-recorder-verification-collect-v1.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115121901_recorder/verify_private.py"
+        ),
+        admin_cores: ("63", "63,127"),
+        verify_cores: ("56-57", "56-57,120-121"),
+        digest_admission: true,
+    },
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Stage {
+    Dispatch,
+    Verify,
+    Collect,
+}
+
+impl Stage {
+    fn index(self) -> usize {
+        match self {
+            Self::Dispatch => 0,
+            Self::Verify => 1,
+            Self::Collect => 2,
+        }
+    }
+
+    fn op(self) -> &'static str {
+        match self {
+            Self::Dispatch => "dispatch",
+            Self::Verify => "verify",
+            Self::Collect => "collect",
+        }
+    }
+}
+
+pub(super) fn route(unit: &str) -> Option<(&'static Scope, Stage)> {
+    SCOPES.iter().find_map(|scope| {
+        [Stage::Dispatch, Stage::Verify, Stage::Collect]
+            .into_iter()
+            .find(|stage| scope.units[stage.index()] == unit)
+            .map(|stage| (scope, stage))
+    })
+}
+
+fn sealed(path: PathBuf) -> Result<(Bound, Value)> {
+    trusted_parents(&path)?;
+    let binding = Bound::new(&path, hash(&path)?);
+    let document = binding.sealed()?;
+    Ok((binding, document))
+}
+
+impl Scope {
+    fn active_arguments<'a>(
+        &self,
+        raw: &'a [u8],
+        stage: Stage,
+        actor: &Path,
+    ) -> Result<Option<&'a str>> {
+        let args = std::str::from_utf8(raw)?
+            .strip_suffix('\0')
+            .context("verifier argv terminator")?
+            .split('\0')
+            .collect::<Vec<_>>();
+        let argc = if stage == Stage::Collect { 4 } else { 5 };
+        ensure!(
+            args.len() == argc
+                && args[..4]
+                    == [
+                        "/usr/bin/python3",
+                        "-IB",
+                        actor.to_str().context("verifier actor path")?,
+                        stage.op()
+                    ],
+            "foreign verification process or action"
+        );
+        let hash = args.get(4).copied();
+        ensure!(
+            hash.is_none_or(|s| hex(s, 64)),
+            "invalid verification action digest"
+        );
+        Ok(hash)
+    }
+
+    pub(super) fn active(
+        &self,
+        n: &mut Native,
+        stage: Stage,
+    ) -> Result<(AuxiliaryOwner, BTreeSet<u64>, u64)> {
+        let unit = self.units[stage.index()];
+        let state = Path::new("/var/lib/jetstreamer").join(self.state);
+        let runtime = Path::new("/var/lib/jetstreamer").join(self.runtime);
+        let (scope_ref, scope) = sealed(state.join("dispatch-scope.json"))?;
+        let actor = Bound::new(state.join("verify-private.py"), digest(self.actor));
+        actor.artifact()?;
+        ensure!(
+            binding(&scope["actor"])? == actor
+                && scope["publication_authorized"] == false
+                && scope["handback_unit"] == self.units[0]
+                && scope["collection_unit"] == self.units[2],
+            "foreign verification scope"
+        );
+        let owner = n.show_fields(unit, OWNER_FIELDS)?;
+        let invocation = text(&owner, "InvocationID")?;
+        let (cap, evidence, (cpu, siblings)) = if stage == Stage::Verify {
+            (5 << 30, 64 << 20, self.verify_cores)
+        } else {
+            (1 << 30, 4 << 20, self.admin_cores)
+        };
+        ensure!(
+            owner["AllowedCPUs"] == cpu && hex(invocation, 32),
+            "foreign verifier unit or CPUs"
+        );
+        let physical = units::parse_cpu_list(siblings)?;
+        replay296::verify_cpu_group(cpu, &physical)?;
+        let memory = live::finite_owner(&owner, unit, invocation, cap)?;
+        let pid = text(&owner, "MainPID")?.parse()?;
+        let ticks = process_ticks(pid)?;
+        let process = PathBuf::from(format!("/proc/{pid}"));
+        ensure!(
+            metadata_identity(&fs::metadata(process.join("exe"))?)
+                == metadata_identity(&fs::metadata("/usr/bin/python3")?),
+            "foreign verifier executable"
+        );
+        let raw = fs::read(process.join("cmdline"))?;
+        let argument = self.active_arguments(&raw, stage, &actor.path)?;
+        let terminal = sealed(runtime.join("terminal.json"))?.0;
+        let proof = match stage {
+            Stage::Dispatch => {
+                let (reference, doc) = sealed(state.join(format!("dispatch-{invocation}.json")))?;
+                ensure!(
+                    argument == Some(scope_ref.sha256.as_str())
+                        && binding(&doc["scope"])? == scope_ref
+                        && binding(&doc["actor"])? == actor
+                        && binding(&doc["closure"]["terminal"])? == terminal
+                        && doc["publication_authorized"] == false
+                        && [
+                            "Id",
+                            "MainPID",
+                            "ControlGroup",
+                            "InvocationID",
+                            "AllowedCPUs",
+                            "MemoryMax",
+                            "MemorySwapMax",
+                            "ActiveState"
+                        ]
+                        .iter()
+                        .all(|&k| doc["owner"][k] == owner[k]),
+                    "foreign verifier dispatch receipt"
+                );
+                reference
+            }
+            Stage::Verify => {
+                let sha = argument.context("expected verifier admission")?;
+                let name = if self.digest_admission {
+                    format!("admission-{sha}.json")
+                } else {
+                    "admission.json".into()
+                };
+                let (reference, doc) = sealed(state.join(name))?;
+                ensure!(
+                    reference.sha256 == sha
+                        && binding(&doc["scope"])? == scope_ref
+                        && binding(&doc["actor"])? == actor
+                        && binding(&doc["terminal"])? == terminal
+                        && binding(&doc["verifier"])? == binding(&scope["reader"])?
+                        && doc["fit"]["memory_bytes"] == cap
+                        && doc["fit"]["evidence_bytes"] == evidence
+                        && doc["publication_authorized"] == false,
+                    "foreign private verification admission"
+                );
+                reference
+            }
+            Stage::Collect => {
+                let (reference, doc) = sealed(state.join("completion.json"))?;
+                let (launch, launched) = sealed(state.join("launch.json"))?;
+                ensure!(
+                    doc["full_poh_verified"] == true
+                        && doc["publication_authorized"] == false
+                        && binding(&doc["terminal"])? == terminal
+                        && binding(&doc["launch"])? == launch
+                        && doc["verifier_invocation"] == launched["owner"]["InvocationID"]
+                        && launched["owner"]["Id"] == self.units[1],
+                    "foreign private verification completion"
+                );
+                reference
+            }
+        };
+        ensure!(
+            process_ticks(pid)? == ticks,
+            "private verification owner changed"
+        );
+        Ok((
+            AuxiliaryOwner {
+                launch: proof,
+                owner,
+                memory,
+                ticks,
+            },
+            physical,
+            evidence,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_binds_both_handlers_and_the_real_qa_worker() {
+        for scope in SCOPES {
+            for stage in [Stage::Dispatch, Stage::Verify, Stage::Collect] {
+                let unit = scope.units[stage.index()];
+                assert_eq!(route(unit).unwrap().1, stage);
+                assert!(route(&unit.replace("v1.service", "v2.service")).is_none());
+                let path = Path::new("/var/lib/jetstreamer")
+                    .join(scope.state)
+                    .join("verify-private.py");
+                let mut argv = format!(
+                    "/usr/bin/python3\0-IB\0{}\0{}\0",
+                    path.display(),
+                    stage.op()
+                );
+                if stage != Stage::Collect {
+                    argv.push_str(&"a".repeat(64));
+                    argv.push('\0');
+                }
+                assert!(
+                    scope
+                        .active_arguments(argv.as_bytes(), stage, &path)
+                        .is_ok()
+                );
+                assert!(
+                    scope
+                        .active_arguments(argv.replace("-IB", "-O").as_bytes(), stage, &path)
+                        .is_err()
+                );
+                assert!(
+                    scope
+                        .active_arguments(argv.as_bytes(), stage, Path::new("/tmp/actor"))
+                        .is_err()
+                );
+                assert!(
+                    scope
+                        .active_arguments((argv + "extra\0").as_bytes(), stage, &path)
+                        .is_err()
+                );
+            }
+        }
+    }
+}

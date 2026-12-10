@@ -4,6 +4,7 @@ mod allocation;
 pub mod assembly226;
 mod assembly296;
 mod verification296;
+mod verification_handoff;
 mod publication296;
 mod boundary263;
 mod bootstrap296;
@@ -2287,7 +2288,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
         .lines()
         .filter_map(|line| {
             let unit = line.split_whitespace().next()?;
-            let scoped = matches!(unit, overlap212::UNIT | overlap212::BOUNDARY_UNIT | overlap212_91635541::UNIT | overlap212_91635541::WITNESS_UNIT | overlap230_99633916::UNIT | overlap231::REPAIR_UNIT | window266_next::RETAINED_OVERLAP_UNIT | overlap266_115114663::UNIT)
+            let scoped = verification_handoff::route(unit).is_some() || matches!(unit, overlap212::UNIT | overlap212::BOUNDARY_UNIT | overlap212_91635541::UNIT | overlap212_91635541::WITNESS_UNIT | overlap230_99633916::UNIT | overlap231::REPAIR_UNIT | window266_next::RETAINED_OVERLAP_UNIT | overlap266_115114663::UNIT)
                 || FIRST_HOURLY.iter().any(|scope| scope.terminal_unit == unit)
                 || ["horizon-", "foundation-", "archive-", "jetstreamer-"]
                     .iter()
@@ -3253,6 +3254,11 @@ fn measure(
         (overlap_266_unit, active_overlap_266.as_ref()),
         (poh266_115114663::UNIT, active_verifier_266.as_ref()),
     ];
+    let verification_handoffs = before.iter().filter_map(|unit| {
+        verification_handoff::route(unit).map(|(scope, stage)| {
+            Ok((unit.clone(), scope.active(n, stage)?))
+        })
+    }).collect::<Result<BTreeMap<_, _>>>()?;
     let active_interval_141 = interval141::enrolled(n, &before)?;
     let private_141 = match &quote {
         Some(Quote::Interval141(ordinal)) => Some(interval141::candidate(*ordinal, &before)?),
@@ -3740,6 +3746,9 @@ fn measure(
         released_units.insert(AUXILIARY[1]);
     }
     let mut expected = booked.clone();
+    for unit in verification_handoffs.keys() {
+        ensure!(expected.insert(unit.clone()), "verifier handoff {unit} already booked");
+    }
     for unit in &released_units {
         ensure!(
             expected.remove(*unit),
@@ -4203,6 +4212,10 @@ fn measure(
         _ => private_exclusive.as_ref().unwrap_or(&selected),
     };
     let mut recorded = BTreeMap::new();
+    for (unit, (aux, physical, _)) in &verification_handoffs {
+        ensure!(exclusive.is_disjoint(physical), "epoch {epoch} overlaps verifier handoff {unit}");
+        recorded.insert(unit.clone(), (aux.owner.clone(), aux.memory, aux.ticks));
+    }
     for scope in FIRST_HOURLY {
         if let Some(control) = hourly_controls.get(scope.terminal_unit) {
             let group = units::parse_cpu_list(scope.terminal_cores)?;
@@ -5059,9 +5072,11 @@ fn measure(
     } else {
         (0, 0)
     };
+    let verification_handoff_disk = verification_handoffs.values()
+        .try_fold(0, |sum, (_, _, disk)| capacity::add(sum, *disk))?;
     let protected = capacity::add(
         capacity::add(
-            disk_floor,
+            capacity::add(disk_floor, verification_handoff_disk)?,
             capacity::add(
                 capacity::add(
                     capacity::add(capacity::add(delivery_226_disk, delivery_252_disk)?, delivery_258_disk)?,
@@ -5366,6 +5381,7 @@ fn measure(
         "active_verification_231_receipt_bytes":verification_231_disk,
         "active_restore_266_additional_memory_bytes":restore_allowance,
         "active_interval_141_disk_bytes":interval_141_disk,
+        "verification_handoff_disk_bytes":verification_handoff_disk,
         "active_diagnostic_230_receipt_disk_bytes":live_replays.get(&230).map_or(0, |lane| lane.receipt_disk),
         "active_replay_262_receipt_disk_bytes":live_replays.get(&262).map_or(0, |lane| lane.receipt_disk),
         "active_replay_296_receipt_disk_bytes":live_replays.get(&296).map_or(0, |lane| lane.receipt_disk),
@@ -5557,6 +5573,7 @@ fn measure(
         "active_window_115002263_bridge_registration":live_replays.get(&266).filter(|replay| replay.unit == BRIDGE_115002263.unit).map(|replay| &replay.reference),
         "active_window_115008107_extension_registration":live_replays.get(&266).filter(|replay| replay.unit == EXTENSION_115008107.unit).map(|replay| &replay.reference),
         "active_following_window_266_registration":live_replays.get(&266).filter(|replay| [FOLLOWING_WINDOW_266.unit, FOLLOWING_WINDOW_266_RETRY.unit].contains(&replay.unit)).map(|replay| &replay.reference),
+        "verification_handoffs":verification_handoffs.iter().map(|(unit,(aux,_,_))| (unit,&aux.launch)).collect::<BTreeMap<_,_>>(),
         "active_interval_141_launch":active_interval_141.iter().find(|interval| interval.ordinal() <= 3).map(|interval| &interval.launch),
         "active_interval_141_fourth_launch":active_interval_141.iter().find(|interval| interval.ordinal() == 4).map(|interval| &interval.launch),
         "active_interval_141_fifth_launch":active_interval_141.iter().find(|interval| interval.ordinal() == 5).map(|interval| &interval.launch),
