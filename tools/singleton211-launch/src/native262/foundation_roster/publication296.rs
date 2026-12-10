@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) const UNIT: &str = "horizon-upload-296-current-reader-v1.service";
 pub(super) const RESUME_UNIT: &str = "horizon-upload-296-multipart-resume-v1.service";
+pub(super) const RESUME_RETRY_UNIT: &str = "horizon-upload-296-multipart-resume-v2.service";
 pub(super) const RESUME_CPUS: &str = "16-19";
 pub(super) const RESUME_EXCLUSIVE: &str = "16-19,80-83";
 pub(super) const EVIDENCE: u64 = 1 << 30;
@@ -176,17 +177,43 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     })
 }
 
-pub(super) fn active_resume(n: &mut Native) -> Result<AuxiliaryOwner> {
-    let state = Path::new("/var/lib/jetstreamer/horizon296-multipart-resume-live-v1");
-    let launch = Bound::new(
-        state.join("launch.json"),
-        "9917331a0c6d001fe4a46581cb51ca291ef516ef0c8a6c4a95242c523ee025f7",
-    );
+pub(super) fn active_resume(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
+    let (state, launch_sha256) = match unit {
+        RESUME_UNIT => (
+            Path::new("/var/lib/jetstreamer/horizon296-multipart-resume-live-v1"),
+            "9917331a0c6d001fe4a46581cb51ca291ef516ef0c8a6c4a95242c523ee025f7".into(),
+        ),
+        RESUME_RETRY_UNIT => {
+            let state = Path::new("/var/lib/jetstreamer/horizon296-multipart-resume-live-v2");
+            let path = state.join("launch.json");
+            trusted_parents(&path)?;
+            (state, hash(&path)?)
+        }
+        _ => anyhow::bail!("unrecognized epoch 296 multipart resume owner"),
+    };
+    let launch = Bound::new(state.join("launch.json"), launch_sha256);
     let record = launch.sealed()?;
     let admission = Bound::new(state.join("admission.json"), text(&record, "admission_sha256")?);
     let booked = admission.sealed()?;
     let image = binding(&booked["actor"])?;
     image.artifact()?;
+    if unit == RESUME_RETRY_UNIT {
+        let build_root = Path::new("/var/lib/jetstreamer/horizon296-prior-boot-resume-build-v1");
+        let drain = binding(&booked["build_drain"])?;
+        let built = drain.sealed()?;
+        let build = binding(&built["build"])?;
+        let result = build.sealed()?;
+        ensure!(
+            drain.path == build_root.join("verified-drain.json")
+                && build.path == build_root.join("output/build.json")
+                && image.path == build_root.join("output/jetstreamer-r2")
+                && built["schema"] == "foundation-296-prior-boot-publisher-build-drain-v1"
+                && built["artifact"] == booked["actor"]
+                && result["artifact"] == booked["actor"]
+                && !text(&built, "pid1_success_cursor")?.is_empty(),
+            "epoch 296 resume retry lacks its exact qualified compiler drain"
+        );
+    }
     let reader = binding(&booked["reader_plan"])?;
     let plan = reader.sealed()?;
     let verification = binding(&booked["verification"])?;
@@ -196,12 +223,13 @@ pub(super) fn active_resume(n: &mut Native) -> Result<AuxiliaryOwner> {
         text(&booked, "resume_plan_sha256")?,
     );
     let parts = resume.sealed()?;
-    let owner = n.show_fields(RESUME_UNIT, &format!("{OWNER_FIELDS},RuntimeMaxUSec"))?;
+    let owner = n.show_fields(unit, &format!("{OWNER_FIELDS},RuntimeMaxUSec"))?;
     let invocation = text(&record["owner"], "InvocationID")?;
-    let memory = live::finite_owner(&owner, RESUME_UNIT, invocation, MEMORY)?;
+    let memory = live::finite_owner(&owner, unit, invocation, MEMORY)?;
     let pid = text(&owner, "MainPID")?.parse()?;
     let ticks = process_ticks(pid)?;
     let process = PathBuf::from(format!("/proc/{pid}"));
+    let receipts = state.join("receipts");
     let argv = [
         image.path.to_str().context("resume publisher executable")?,
         "sync",
@@ -213,7 +241,7 @@ pub(super) fn active_resume(n: &mut Native) -> Result<AuxiliaryOwner> {
         "--current-reader-plan-sha256",
         reader.sha256.as_str(),
         "--receipt-directory",
-        "/var/lib/jetstreamer/horizon296-multipart-resume-live-v1/receipts",
+        receipts.to_str().context("resume receipt directory")?,
         "--concurrency",
         "1",
         "--foundation-296-verification-sha256",
@@ -224,8 +252,8 @@ pub(super) fn active_resume(n: &mut Native) -> Result<AuxiliaryOwner> {
         resume.sha256.as_str(),
     ];
     ensure!(
-        record["epoch"] == 296 && record["unit"] == RESUME_UNIT
-            && booked["epoch"] == 296 && booked["unit"] == RESUME_UNIT
+        record["epoch"] == 296 && record["unit"] == unit
+            && booked["epoch"] == 296 && booked["unit"] == unit
             && booked["boot_id"] == fs::read_to_string("/proc/sys/kernel/random/boot_id")?.trim()
             && booked["ram_cap"] == MEMORY && booked["disk_incremental"] == EVIDENCE
             && booked["allowed_cpus"] == json!([16, 17, 18, 19])
@@ -267,7 +295,7 @@ pub(super) fn reconcile_fleet(fleet: &mut Value, active: Option<&AuxiliaryOwner>
         row["expected_invocation_id"] == publisher.owner["InvocationID"]
             && row["ordinary_replay_claim"] == false
             && row["unit"]["Id"] == publisher.owner["Id"]
-            && matches!(row["unit"]["Id"].as_str(), Some(UNIT | RESUME_UNIT))
+            && matches!(row["unit"]["Id"].as_str(), Some(UNIT | RESUME_UNIT | RESUME_RETRY_UNIT))
             && rows.iter().filter(|row| row["epoch"] == 296).count() == 1,
         "epoch 296 sampled publisher identity or ownership differs"
     );

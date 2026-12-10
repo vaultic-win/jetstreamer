@@ -3154,12 +3154,12 @@ fn measure(
             );
             verification296::active(n)
         }).transpose()?;
-    let resume_296 = before.contains(publication296::RESUME_UNIT);
-    let publication_296_unit = if resume_296 {
-        publication296::RESUME_UNIT
-    } else {
-        publication296::UNIT
-    };
+    let mut resume_units = [publication296::RESUME_UNIT, publication296::RESUME_RETRY_UNIT]
+        .into_iter().filter(|unit| before.contains(*unit));
+    let resume_unit = resume_units.next();
+    ensure!(resume_units.next().is_none(), "epoch 296 multipart resume owners overlap");
+    let resume_296 = resume_unit.is_some();
+    let publication_296_unit = resume_unit.unwrap_or(publication296::UNIT);
     let active_publication_296 = before.contains(publication_296_unit)
         .then(|| {
             ensure!(
@@ -3169,7 +3169,7 @@ fn measure(
                 "epoch 296 delivery overlaps assembly, verification or another publisher"
             );
             if resume_296 {
-                publication296::active_resume(n)
+                publication296::active_resume(n, publication_296_unit)
             } else {
                 publication296::active(n)
             }
