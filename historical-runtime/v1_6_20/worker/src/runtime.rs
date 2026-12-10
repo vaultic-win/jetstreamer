@@ -1781,7 +1781,13 @@ mod tests {
 
     #[test]
     fn candidate_range_is_closed_at_both_ends() {
-        if cfg!(feature = "epoch229-hourly-transaction-demotion") {
+        if cfg!(feature = "epoch229-hourly-window-98986209-bank98979572") {
+            assert!(validate_candidate_snapshot_slot(98_978_468).is_ok());
+            assert!(validate_candidate_snapshot_slot(98_939_266).is_err());
+            assert!(validate_candidate_snapshot_slot(98_978_467).is_err());
+            assert!(validate_candidate_snapshot_slot(98_978_469).is_err());
+            assert_eq!(effective_min_supported_entry_slot(), 98_978_469);
+        } else if cfg!(feature = "epoch229-hourly-transaction-demotion") {
             assert!(validate_candidate_snapshot_slot(98_939_266).is_ok());
             assert!(validate_candidate_snapshot_slot(98_939_265).is_err());
             assert!(validate_candidate_snapshot_slot(98_939_267).is_err());
@@ -1889,7 +1895,7 @@ mod tests {
         assert!(validate_candidate_entry_slot(entry_end).is_err());
         assert_eq!(
             entry_end,
-            if cfg!(feature = "epoch229-hourly-window-98986209-retained") {
+            if cfg!(any(feature = "epoch229-hourly-window-98986209-retained", feature = "epoch229-hourly-window-98986209-bank98979572")) {
                 assert!(validate_candidate_entry_slot(98_978_469).is_ok());
                 98_986_210
             } else if cfg!(feature = "epoch229-hourly-window-98978468-retained") {

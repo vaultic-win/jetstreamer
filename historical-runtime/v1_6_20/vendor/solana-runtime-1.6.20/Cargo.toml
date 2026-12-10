@@ -61,6 +61,7 @@ name = "solana_runtime"
 # Read-only snapshot metadata decoder; not enabled by ordinary workers.
 snapshot-hard-fork-metadata = []
 epoch229-bank-trace = []
+epoch229-bank-98979572-trace = ["epoch229-bank-trace"]
 epoch230-bank-trace = []
 
 [dev-dependencies]

@@ -9,6 +9,8 @@ build = "build.rs"
 [features]
 # Private bank hash and account-delta capture for the epoch 229 parent comparison.
 epoch229-bank-trace = ["solana-runtime/epoch229-bank-trace"]
+# Observe the two voted Banks on the stock backend without enabling lock corrections.
+epoch229-cold-98979572-trace = ["solana-runtime/epoch229-bank-98979572-trace"]
 # Test-only escape hatch used to exercise sha2 0.9.9's portable backend on
 # SHA-NI hosts. Production builds leave this disabled and runtime-dispatch.
 poh-force-soft = ["sha2-fast/force-soft"]
@@ -62,6 +64,8 @@ epoch229-hourly-window-98978468-bank98975264 = ["epoch229-hourly-window-98978468
 epoch229-hourly-window-98978468-bank98977565 = ["epoch229-hourly-window-98978468-bank98975264", "solana-program/epoch229-bank-98977565"]
 epoch229-hourly-window-98978468-bank98978313 = ["epoch229-hourly-window-98978468-bank98977565", "solana-program/epoch229-bank-98978313"]
 epoch229-hourly-window-98986209-retained = ["epoch229-hourly-window-98978468-bank98975264"]
+# Standalone cold checkpoint at 98978468 using the ordinary uncapped storage path.
+epoch229-hourly-window-98986209-bank98979572 = ["epoch229-hourly-transaction-demotion", "solana-program/epoch229-bank-98979572", "epoch229-cold-98979572-trace"]
 # Private epoch 230 replay through its independently verified hourly root.
 epoch230-called-program-demotion = ["solana-program/epoch230-called-program-demotion"]
 # Repeat the later vote-boundary failure with the same activation-gated rule.

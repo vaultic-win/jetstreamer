@@ -1,4 +1,9 @@
 //! Each private epoch 229 worker has one authenticated bootstrap and terminal checkpoint.
+#[cfg(all(
+    feature = "epoch229-hourly-window-98986209-bank98979572",
+    feature = "epoch229-hourly-window-98947808"
+))]
+compile_error!("the cold 98978468 bootstrap cannot use the retained 98939266 profile");
 pub(crate) const ENABLED: bool = cfg!(any(
     feature = "epoch229-called-program-demotion",
     feature = "epoch229-hourly-transaction-demotion",
@@ -9,12 +14,20 @@ pub(crate) const BOOTSTRAP_SLOT: u64 = 98_927_417;
 pub(crate) const END_EXCLUSIVE: u64 = 98_939_267;
 
 #[cfg(feature = "epoch229-hourly-transaction-demotion")]
-pub(crate) const BOOTSTRAP_SLOT: u64 = 98_939_266;
+pub(crate) const BOOTSTRAP_SLOT: u64 = if cfg!(feature = "epoch229-hourly-window-98986209-bank98979572") {
+    98_978_468
+} else {
+    98_939_266
+};
 #[cfg(all(
     feature = "epoch229-hourly-transaction-demotion",
     not(feature = "epoch229-hourly-window-98947808")
 ))]
-pub(crate) const END_EXCLUSIVE: u64 = 98_940_236;
+pub(crate) const END_EXCLUSIVE: u64 = if cfg!(feature = "epoch229-hourly-window-98986209-bank98979572") {
+    98_986_210
+} else {
+    98_940_236
+};
 #[cfg(feature = "epoch229-hourly-window-98947808")]
 pub(crate) const END_EXCLUSIVE: u64 = if cfg!(feature = "epoch229-hourly-window-98986209-retained") {
     98_986_210

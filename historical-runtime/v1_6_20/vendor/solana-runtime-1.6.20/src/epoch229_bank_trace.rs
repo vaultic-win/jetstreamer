@@ -9,6 +9,9 @@ use std::{
 
 pub(crate) fn directory(slot: Slot) -> Option<PathBuf> {
     match slot {
+        _ if cold_98979572_trace(slot) => {
+            env::var_os("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").map(PathBuf::from)
+        }
         98_931_631 | 98_931_633 => {
             env::var_os("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").map(PathBuf::from)
         }
@@ -63,8 +66,15 @@ fn trace_following_vote() -> bool {
         == Some(std::ffi::OsStr::new("1"))
 }
 
+fn cold_98979572_trace(slot: Slot) -> bool {
+    cfg!(feature = "epoch229-bank-98979572-trace")
+        && matches!(slot, 98_979_571 | 98_979_572)
+        && trace_following_vote()
+}
+
 pub(crate) fn bank_hash_enabled(slot: Slot) -> bool {
     directory(slot).is_some()
+        || cold_98979572_trace(slot)
         || (matches!(
             slot,
             LAST_MATCHED_VOTE_SLOT | MISMATCH_VOTE_PARENT | FOLLOWUP_PRIOR | FOLLOWUP_PARENT
@@ -78,6 +88,8 @@ pub(crate) fn bank_hash_enabled(slot: Slot) -> bool {
 
 pub(crate) fn record_slot_hashes(slot: Slot, slot_hashes: &SlotHashes) {
     let (prior, parent) = match slot {
+        #[cfg(feature = "epoch229-bank-98979572-trace")]
+        98_979_573 => (98_979_571, 98_979_572),
         MISMATCH_VOTE_SLOT => (LAST_MATCHED_VOTE_SLOT, MISMATCH_VOTE_PARENT),
         FOLLOWUP_VOTE => (FOLLOWUP_PRIOR, FOLLOWUP_PARENT),
         FOURTH_VOTE => (FOURTH_PRIOR, FOURTH_PARENT),
