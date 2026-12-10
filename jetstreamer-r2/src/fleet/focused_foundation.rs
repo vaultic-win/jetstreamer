@@ -2869,6 +2869,26 @@ fn predecessor_profile(bound: &BoundFile) -> bool {
     bound.path == Path::new(PREDECESSOR_266_PROFILE) && bound.sha256 == PREDECESSOR_266_PROFILE_SHA
 }
 
+// These shared receipts are sealed by the accepted causal namespace and runtime.
+// Keep their exact custody separate from older group-owned replay profiles.
+const CAUSAL229_SHARED_EVIDENCE: &[(&str, &str, &str, u32, u32)] = &[
+    ("profile", CAUSAL_98986209_229_PROFILE, CAUSAL_98986209_229_PROFILE_SHA, 0o444, 0),
+    ("fixture_plan", "/var/lib/jetstreamer/horizon229-98979572-causal-namespace-dec10-v2/fixture-plan.json",
+     "87bca6068748fb7404ae23066ed7f080115fd63fb62947df0e7f99b41681ea8b", 0o444, 0),
+    ("exact_disk_namespace_fixture", "/var/lib/jetstreamer/horizon229-98979572-causal-fixture-receipts-dec10-v2/verified-drain.json",
+     "ab5653aff631208b03360340ccc9b3080e57021e31a5884e408026dec0e70c07", 0o440, 1000),
+    ("fixture_retirement", "/var/lib/jetstreamer/horizon229-98979572-causal-fixture-receipts-dec10-v2/retired.json",
+     "637c86da42448dc10fde5b1941f84568118b387c0b70909402fc156ebed82a4b", 0o440, 1000),
+    ("fixture_output", "/var/lib/jetstreamer/horizon229-98979572-causal-fixture-receipts-dec10-v2/sealed-result.json",
+     "57028c7172e5b61b091c02e3558dbdc86857c7b0e121bd6a79af11e233a547d1", 0o440, 1000),
+];
+fn causal229_shared_custody(key: &str, bound: &BoundFile, mode: u32, gid: u32) -> bool {
+    CAUSAL229_SHARED_EVIDENCE.iter().any(|&(field, path, sha, expected_mode, expected_gid)| {
+        key == field && bound.path == Path::new(path) && bound.sha256 == sha
+            && mode & 0o777 == expected_mode && gid == expected_gid
+    })
+}
+
 fn evidence(registration: &Value, key: &str) -> Result<Value> {
     let bound: BoundFile = serde_json::from_value(registration[key].clone())?;
     let meta = fs::symlink_metadata(&bound.path)?;
@@ -2938,8 +2958,6 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
                 && bound.sha256 == DISK_98986209_229_PROFILE_SHA,
             Some(TRACE_98986209_229_UNIT) => bound.path == Path::new(TRACE_98986209_229_PROFILE)
                 && bound.sha256 == TRACE_98986209_229_PROFILE_SHA,
-            Some(CAUSAL_98986209_229_UNIT) => bound.path == Path::new(CAUSAL_98986209_229_PROFILE)
-                && bound.sha256 == CAUSAL_98986209_229_PROFILE_SHA,
             _ => false,
         }
         && meta.mode() & 0o777 == 0o440
@@ -2965,6 +2983,7 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
                 || adjacent_266_continuity
                 || standalone_114121424_profile || stock_99665644_profile || stock_99657573_profile || disk264_profile
                 || split_runner_plan
+                || causal229_shared_custody(key, &bound, meta.mode(), meta.gid())
                 || (key == "profile"
                     && predecessor_profile(&bound)
                     && meta.mode() & 0o777 == 0o444)),
@@ -4264,6 +4283,21 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn causal_229_shared_receipts_require_exact_key_path_digest_mode_and_group() {
+        for &(key, path, sha, mode, gid) in CAUSAL229_SHARED_EVIDENCE {
+            let bound = BoundFile {path: PathBuf::from(path), sha256: sha.to_owned()};
+            assert!(causal229_shared_custody(key, &bound, mode, gid));
+            assert!(!causal229_shared_custody("foreign", &bound, mode, gid));
+            assert!(!causal229_shared_custody(key, &bound, mode | 0o200, gid));
+            assert!(!causal229_shared_custody(key, &bound, mode, gid + 1));
+            let foreign = BoundFile {path: Path::new(path).with_file_name("foreign.json"), sha256: sha.to_owned()};
+            assert!(!causal229_shared_custody(key, &foreign, mode, gid));
+            let wrong = BoundFile {path: PathBuf::from(path), sha256: "0".repeat(64)};
+            assert!(!causal229_shared_custody(key, &wrong, mode, gid));
+        }
+    }
+
     #[test]
     fn causal_229_rejects_old_runtime_semantics_unaccounted_trace_and_limits() {
         let profile = json!({
