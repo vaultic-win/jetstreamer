@@ -1169,6 +1169,10 @@ pub(crate) fn monitor_hourly264_114121424_standalone_disk_terminal(launch_sha: &
     hourly::monitor(&hourly::EPOCH264_114121424_STANDALONE_DISK, launch_sha)
 }
 
+pub(crate) fn monitor_hourly230_99665644_stock_disk_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH230_99665644_STOCK_DISK, launch_sha)
+}
+
 pub(crate) fn monitor_hourly230_99657573_stock_disk_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH230_99657573_STOCK_DISK, launch_sha)
 }

@@ -111,6 +111,13 @@ const DISK_114121424_264_PROFILE: &str = "/var/lib/jetstreamer/horizon264-114121
 const DISK_114121424_264_PROFILE_SHA: &str = "b7d2b8355bfa3c673fa2d2d01b95b9d05514726d4d3a44d5bce58b98bbcd2854";
 const DISK_114121424_264_PREFLIGHT_SHA: &str = "4f1ddf34675c2836c609d04fdb17773ce7a483b07324b4c5c9dd1436b0a6bc78";
 const DISK_114121424_264_CAP: u64 = 384 << 30;
+const DISK_99665644_230_UNIT: &str = "horizon-qualify-230-99665644-stock-disk-v1.service";
+const DISK_99665644_230_STATE: &str = "horizon230-99665644-stock-disk-v1";
+const DISK_99665644_230_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-230-99665644-stock-v1";
+const DISK_99665644_230_PROFILE: &str = "/var/lib/jetstreamer/horizon230-99665644-stock-disk-v1/profile.json";
+const DISK_99665644_230_PROFILE_SHA: &str = "17ee8c99b46dbfa305f7e63303da3b6c3d21697c0a6bf61f62154b2e18cad80b";
+const DISK_99665644_230_PREFLIGHT_SHA: &str = "81af9abbba9a06f94d7e85a66a23300c92a722fd90f9b722c4d2e1614bd7f35e";
+const DISK_99665644_230_CAP: u64 = 192 << 30;
 const DISK_99657573_230_UNIT: &str = "horizon-qualify-230-99657573-stock-disk-v1.service";
 const DISK_99657573_230_STATE: &str = "horizon230-99657573-stock-disk-v1";
 const DISK_99657573_230_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-230-99657573-stock-v1";
@@ -2554,6 +2561,10 @@ const SCOPES: &[Scope] = &[
         state: DISK_114121424_264_STATE, kind: "epoch264-private-114121424-standalone-disk-window",
     },
     Scope {
+        epoch: 230, unit: DISK_99665644_230_UNIT, attempt: "99665644-stock-disk-v1",
+        state: DISK_99665644_230_STATE, kind: "epoch230-private-99665644-stock-disk-window",
+    },
+    Scope {
         epoch: 230, unit: DISK_99657573_230_UNIT, attempt: "99657573-stock-disk-v1",
         state: DISK_99657573_230_STATE, kind: "epoch230-private-99657573-stock-disk-window",
     },
@@ -2657,6 +2668,8 @@ fn run_root(scope: &Scope) -> String {
         RECORDER_115121901_266_ROOT.into()
     } else if scope.unit == DISK_114121424_264_UNIT {
         DISK_114121424_264_ROOT.into()
+    } else if scope.unit == DISK_99665644_230_UNIT {
+        DISK_99665644_230_ROOT.into()
     } else if scope.unit == DISK_99657573_230_UNIT {
         DISK_99657573_230_ROOT.into()
     } else if scope.unit == DISK_99649822_230_UNIT {
@@ -2747,6 +2760,7 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
         DISK_115121901_266_UNIT => Some((DISK_115121901_266_ROOT, DISK_115121901_266_STATE, DISK_99633916_230_CAP)),
         RECORDER_115121901_266_UNIT => Some((RECORDER_115121901_266_ROOT, RECORDER_115121901_266_STATE, RECORDER_115121901_266_CAP)),
         DISK_114121424_264_UNIT => Some((DISK_114121424_264_ROOT, DISK_114121424_264_STATE, DISK_114121424_264_CAP)),
+        DISK_99665644_230_UNIT => Some((DISK_99665644_230_ROOT, DISK_99665644_230_STATE, DISK_99665644_230_CAP)),
         DISK_99657573_230_UNIT => Some((DISK_99657573_230_ROOT, DISK_99657573_230_STATE, DISK_99657573_230_CAP)),
         DISK_99649822_230_UNIT => Some((DISK_99649822_230_ROOT, DISK_99649822_230_STATE, DISK_99649822_230_CAP)),
         RECORDER_115127248_266_UNIT => Some((RECORDER_115127248_266_ROOT, RECORDER_115127248_266_STATE, RECORDER_115127248_266_CAP)),
@@ -2872,6 +2886,12 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
         && bound.sha256 == DISK_114121424_264_PROFILE_SHA
         && meta.mode() & 0o777 == 0o444
         && meta.gid() == 0;
+    let stock_99665644_profile = key == "profile"
+        && registration["unit"] == DISK_99665644_230_UNIT
+        && bound.path == Path::new(DISK_99665644_230_PROFILE)
+        && bound.sha256 == DISK_99665644_230_PROFILE_SHA
+        && meta.mode() & 0o777 == 0o444
+        && meta.gid() == 0;
     let stock_99657573_profile = key == "profile"
         && registration["unit"] == DISK_99657573_230_UNIT
         && bound.path == Path::new(DISK_99657573_230_PROFILE)
@@ -2927,7 +2947,7 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
                 || window_evidence
                 || hourly_231_evidence
                 || adjacent_266_continuity
-                || standalone_114121424_profile || stock_99657573_profile || disk264_profile
+                || standalone_114121424_profile || stock_99665644_profile || stock_99657573_profile || disk264_profile
                 || split_runner_plan
                 || (key == "profile"
                     && predecessor_profile(&bound)
@@ -2975,7 +2995,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     );
     if claim.unit == DISK_99633916_230_UNIT {
         check_disk230_bindings(claim, launch, &profile, &admission, &plan)?;
-    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99649822_230_UNIT, DISK_99657573_230_UNIT, DISK_114121424_264_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, RETRY_114114098_264_UNIT, DISK_115121901_266_UNIT, RECORDER_115121901_266_UNIT, RECORDER_115127248_266_UNIT, DISK_98986209_229_UNIT, TRACE_98986209_229_UNIT].contains(&claim.unit.as_str()) {
+    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99649822_230_UNIT, DISK_99657573_230_UNIT, DISK_99665644_230_UNIT, DISK_114121424_264_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, RETRY_114114098_264_UNIT, DISK_115121901_266_UNIT, RECORDER_115121901_266_UNIT, RECORDER_115127248_266_UNIT, DISK_98986209_229_UNIT, TRACE_98986209_229_UNIT].contains(&claim.unit.as_str()) {
         check_disk_ext4_bindings(claim, launch, &profile, &admission, &plan)?;
     }
     if let Some(scope) = first_hourly(&claim.unit) {
@@ -3586,6 +3606,7 @@ fn check_disk_ext4_bindings(
     let stock = claim.unit == DISK_99641735_230_UNIT;
     let stock_successor = claim.unit == DISK_99649822_230_UNIT;
     let standalone_114121424 = claim.unit == DISK_114121424_264_UNIT;
+    let stock_99665644 = claim.unit == DISK_99665644_230_UNIT;
     let stock_99657573 = claim.unit == DISK_99657573_230_UNIT;
     let corrected = claim.unit == CORRECTED_99641735_230_UNIT;
     let adjacent_recorder = claim.unit == RECORDER_115127248_266_UNIT;
@@ -3613,6 +3634,8 @@ fn check_disk_ext4_bindings(
         (230, &quote["focused_230_quote"], CORRECTED_99641735_230_CAP, 38, 39, "corrected-disk")
     } else if standalone_114121424 {
         (264, &quote["focused_264_quote"], DISK_114121424_264_CAP, 46, 47, "standalone-disk")
+    } else if stock_99665644 {
+        (230, &quote["focused_230_quote"], DISK_99665644_230_CAP, 38, 39, "stock-disk")
     } else if stock_99657573 {
         (230, &quote["focused_230_quote"], DISK_99657573_230_CAP, 38, 39, "stock-disk")
     } else if stock_successor {
@@ -3777,6 +3800,27 @@ fn check_disk_ext4_bindings(
             && bank["result"]["checkpoint"]["next_write_version"] == 182_865_656_811u64 && bank["result"]["checkpoint"]["write_count"] == 0,
             "standalone epoch 264 successor does not match its frozen Bank and verified predecessor");
         (DISK_114121424_264_PROFILE, DISK_114121424_264_PROFILE_SHA, DISK_114121424_264_PREFLIGHT_SHA, 114_114_099u64, 114_121_424u64)
+    } else if stock_99665644 {
+        let predecessor = evidence(admission, "predecessor_terminal")?;
+        let bank = evidence(profile, "bootstrap_bank_witness")?;
+        let drain = evidence(profile, "predecessor_poh_drain")?;
+        let completion = evidence(&drain, "completion")?;
+        ensure!(profile["predecessor_terminal"] == admission["predecessor_terminal"]
+            && binding["predecessor_terminal"] == profile["predecessor_terminal"]
+            && binding["predecessor_poh_drain"] == profile["predecessor_poh_drain"]
+            && binding["bootstrap_bank_witness"] == profile["bootstrap_bank_witness"]
+            && predecessor["unit"] == DISK_99657573_230_UNIT
+            && predecessor["last_slot"] == 99_657_573 && predecessor["state"] == "checkpoint-verified"
+            && predecessor["producer_drained"] == true && predecessor["guard_drained"] == true
+            && completion["full_poh_verified"] == true && completion["terminal"] == profile["predecessor_terminal"]
+            && bank["result"]["reference"] == predecessor["private_output"]["terminal_checkpoint"]
+            && bank["result"]["comparison"]["consensus_match"] == true && bank["producer_drained"] == true && bank["guard_drained"] == true
+            && bank["result"]["worker_handshake"]["backend_id"] == "solana-v1.6.20"
+            && bank["result"]["reference"]["write_count"] == 217
+            && bank["result"]["reference"]["next_write_version"] == 117_291_822_503u64
+            && bank["result"]["checkpoint"]["next_write_version"] == 117_295_234_955u64 && bank["result"]["checkpoint"]["write_count"] == 0,
+            "stock epoch 230 successor does not match its frozen Bank and verified predecessor");
+        (DISK_99665644_230_PROFILE, DISK_99665644_230_PROFILE_SHA, DISK_99665644_230_PREFLIGHT_SHA, 99_657_574u64, 99_665_644u64)
     } else if stock_99657573 {
         let predecessor = evidence(admission, "predecessor_terminal")?;
         let bank = evidence(profile, "bootstrap_bank_witness")?;
@@ -4054,6 +4098,7 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
         DISK_115121901_266_UNIT => Some(DISK_115121901_266_STATE),
         RECORDER_115121901_266_UNIT => Some(RECORDER_115121901_266_STATE),
         DISK_114121424_264_UNIT => Some(DISK_114121424_264_STATE),
+        DISK_99665644_230_UNIT => Some(DISK_99665644_230_STATE),
         DISK_99657573_230_UNIT => Some(DISK_99657573_230_STATE),
         DISK_99649822_230_UNIT => Some(DISK_99649822_230_STATE),
         RECORDER_115127248_266_UNIT => Some(RECORDER_115127248_266_STATE),
@@ -4254,6 +4299,29 @@ mod tests {
         assert!(evidence(&foreign, "profile").is_err());
         foreign["unit"] = registration["unit"].clone();
         foreign["profile"]["path"] = json!(RETRY_114114098_264_PROFILE);
+        assert!(evidence(&foreign, "profile").is_err());
+    }
+
+    #[test]
+    #[ignore = "requires the sealed Foundation 99665644 profile and namespace"]
+    fn stock_230_99665644_binds_the_ext4_bootstrap_and_rejects_the_previous_profile() {
+        let registration = json!({"unit": DISK_99665644_230_UNIT, "profile": {
+            "path": DISK_99665644_230_PROFILE, "sha256": DISK_99665644_230_PROFILE_SHA
+        }});
+        let profile = evidence(&registration, "profile").unwrap();
+        let preflight = bound_json(&BoundFile {
+            path: Path::new(DISK_99665644_230_PROFILE).with_file_name("preflight.json"),
+            sha256: DISK_99665644_230_PREFLIGHT_SHA.into(),
+        }).unwrap();
+        assert_eq!(preflight["profile"], registration["profile"]);
+        assert_eq!(profile["slots"], json!([99_657_574, 99_665_644]));
+        assert_eq!(profile["expected_recorded_poh_blocks"], 7700);
+        assert_eq!(profile["expected_restored_write_cursor"], 117_295_234_955u64);
+        let mut foreign = registration.clone();
+        foreign["unit"] = json!(DISK_99657573_230_UNIT);
+        assert!(evidence(&foreign, "profile").is_err());
+        foreign["unit"] = registration["unit"].clone();
+        foreign["profile"]["path"] = json!(DISK_99657573_230_PROFILE);
         assert!(evidence(&foreign, "profile").is_err());
     }
 
