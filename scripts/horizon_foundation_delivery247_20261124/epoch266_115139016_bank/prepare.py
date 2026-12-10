@@ -39,13 +39,17 @@ def check_ref(ref):
     require(digest == ref["sha256"] and (st.st_dev,st.st_ino,st.st_ctime_ns,st.st_size) == (after.st_dev,after.st_ino,after.st_ctime_ns,after.st_size), str(p))
     return ref
 
-def scope(prerequisites=None):
+def scope(prerequisites=None, native_release=None):
     if prerequisites is None:
-        prerequisites = json.loads((KIT / "prerequisite-binding.json").read_bytes())
+        prerequisite_binding = json.loads((KIT / "prerequisite-binding.json").read_bytes())
+        prerequisites = prerequisite_binding["prerequisites"]
+        native_release = prerequisite_binding["native_release"]
     require(Path(prerequisites["path"]) == PREREQUISITES, "prerequisite path")
     p = json.loads(Path(check_ref(prerequisites)["path"]).read_bytes())
     refs = {key: {"path": str(V / p), "sha256": sha} for key, (p, sha) in SHAS.items()}
-    refs.update(prerequisites=prerequisites, source=p["source"], intake=p["custody"])
+    require(native_release is not None, "new Bank-aware native qualification required")
+    native_qualification(native_release)
+    refs.update(prerequisites=prerequisites, source=p["source"], intake=p["custody"], native_release=native_release)
     require(Path(refs["source"]["path"]) == SOURCE_PATH and Path(refs["intake"]["path"]) == CUSTODY_PATH, "exact source and custody paths")
     docs = {key: json.loads(Path(check_ref(ref)["path"]).read_bytes()) for key, ref in refs.items()}
     t, c, d = (docs[k] for k in ("terminal", "completion", "drain"))
@@ -169,6 +173,22 @@ def validate_prerequisites(p, refs, reference, held, terminal):
         require(p[name] is False, "prerequisite overclaims " + name)
 
 
+ROUTE_TEST = "native262::foundation_roster::frozen_bank::tests::following_266_bank_pins_its_actual_actor_and_new_bootstrap"
+BINDER_TEST = "native262::foundation_roster::following266::tests::following_binder_rejects_foreign_owner_source_and_command"
+
+def native_qualification(release_ref):
+    require(Path(release_ref["path"]).is_relative_to(V) and bool(re.fullmatch("[0-9a-f]{64}", release_ref["sha256"])), "native release reference")
+    release = json.loads(Path(check_ref(release_ref)["path"]).read_bytes())
+    build = json.loads(Path(check_ref(release["build"])["path"]).read_bytes())
+    check_ref(release["roster"])
+    require(build["tests_passed"] is True and build["artifact"] == release["roster"] and
+            build["source_revision"] == release["source_revision"], "native qualified artifact")
+    for selector in (ROUTE_TEST, BINDER_TEST):
+        log = build["additional_exact_tests"][selector]
+        require("test " + selector + " ... ok" in log and "1 passed; 0 failed; 0 ignored" in log, "native exact route acceptance")
+    return release
+
+
 def file_ref(path):
     return {"path":str(path), "sha256":hashlib.sha256(Path(path).read_bytes()).hexdigest()}
 
@@ -195,7 +215,7 @@ def write_bound(path, data, mode):
         os.unlink(temp)
     return file_ref(path)
 
-def install(revision, prerequisites):
+def install(revision, prerequisites, native_release):
     git=["git","-c","safe.directory="+REPO,"-C",REPO]
     require(bool(re.fullmatch("[0-9a-f]{40}", revision)), "full source commit")
     subprocess.run([*git,"merge-base","--is-ancestor",revision,"origin/account-updates"],check=True)
@@ -208,19 +228,20 @@ def install(revision, prerequisites):
     require(source == Path(__file__).read_bytes(), "operator source differs")
     image=blob("actor.py")
     require(hashlib.sha256(image).hexdigest()==ACTOR_SHA,"probe actor")
-    scope(prerequisites)  # Refuse absent or invalid custody before creating deployment.
+    scope(prerequisites, native_release)  # Refuse absent custody or unqualified native before deployment.
+    binding = dict(prerequisites=prerequisites, native_release=native_release)
     if KIT.exists():
         require((KIT/"prepare_scope.py").read_bytes()==source and (KIT/"probe.py").read_bytes()==image, "immutable deployed controls")
-        require(json.loads((KIT/"prerequisite-binding.json").read_bytes()) == prerequisites, "immutable prerequisites")
+        require(json.loads((KIT/"prerequisite-binding.json").read_bytes()) == binding, "immutable prerequisites")
         return check_ref(file_ref(KIT/"source-binding.json"))
     import tempfile
     prepared=Path(tempfile.mkdtemp(prefix="horizon266-bank-controls-",dir=HOME_PRIVATE))
     os.chmod(prepared,0o700)
     files={"prepare_scope.py":source,"probe.py":image,
-           "prerequisite-binding.json":(json.dumps(prerequisites,sort_keys=True)+"\n").encode(),
+           "prerequisite-binding.json":(json.dumps(binding,sort_keys=True)+"\n").encode(),
            "source-binding.json":(json.dumps(dict(revision=revision,source=SOURCE,
                preparer_sha256=hashlib.sha256(source).hexdigest(),actor_sha256=ACTOR_SHA,
-               prerequisites=prerequisites),sort_keys=True)+"\n").encode()}
+               prerequisites=prerequisites,native_release=native_release),sort_keys=True)+"\n").encode()}
     for name,data in files.items():
         write_bound(prepared/name,data,0o444)
     plan=dict(schema="jetstreamer-sealed-deployment-plan-v1",destination=str(KIT),
@@ -241,10 +262,13 @@ def main():
     p.add_argument("observation",type=Path)
     p.add_argument("observation_sha256")
     p.add_argument("prerequisites_sha256")
+    p.add_argument("native_release", type=Path)
+    p.add_argument("native_release_sha256")
     args=p.parse_args()
     require(__debug__ and os.getuid()==0,"run in standard root interpreter")
     require(bool(re.fullmatch("[0-9a-f]{64}",args.prerequisites_sha256)), "prerequisite digest")
-    install(args.revision, {"path":str(PREREQUISITES),"sha256":args.prerequisites_sha256})
+    install(args.revision, {"path":str(PREREQUISITES),"sha256":args.prerequisites_sha256},
+            {"path":str(args.native_release),"sha256":args.native_release_sha256})
     plan=deployment_scope({"path":str(args.observation),"sha256":args.observation_sha256})
     data=(json.dumps(plan,indent=2,sort_keys=True)+"\n").encode()
     if args.operation=="inputs":
