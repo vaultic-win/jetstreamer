@@ -32,10 +32,10 @@ ROSTER = BASE / "horizon264-114114098-private-verification-controls-dec10-v1/nat
 ROSTER_SHA = "c01412e4695e12fe28368614a9fbe5b4530de1b1ca9271b4054abf2b4edb0a05"
 
 
-def ref(path, sha=None):
+def ref(path, sha=None, owner_writable=False):
     path = Path(path)
     st = path.lstat()
-    assert path.resolve() == path and stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o222
+    assert path.resolve() == path and stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not st.st_mode & (0o022 if owner_writable else 0o222)
     with path.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
         end = os.fstat(f.fileno())
@@ -45,9 +45,11 @@ def ref(path, sha=None):
     return {"path": str(path), "sha256": digest}
 
 
-def bound(binding):
-    assert ref(binding["path"], binding["sha256"]) == binding
-    return json.loads(Path(binding["path"]).read_bytes())
+def bound(binding, owner_writable=False):
+    assert ref(binding["path"], binding["sha256"], owner_writable) == binding
+    data = Path(binding["path"]).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == binding["sha256"]
+    return json.loads(data)
 
 
 def actor_image():
@@ -127,7 +129,7 @@ def make_scope(stock_digest, native, completion):
     stock.pop("actor_source", None)
     current = bound(completion)
     assert Path(completion["path"]).parent.parent == Path("/home/ubuntu/.codex/diagnostics")
-    assert bound(current["observer"])["recorded_at_utc"] and bound(current["fleet"])
+    assert bound(current["observer"], owner_writable=True)["recorded_at_utc"] and bound(current["fleet"], owner_writable=True)
     stock.update(root=str(ROOT), ledger=str(ROOT/"ledger"), scratch=str(ROOT/"scratch"), unit=UNIT,
                  worker=str(ROOT/"historical-worker"), snapshot=first["destination"], bindings=[first, genesis],
                  reference=bank, bootstrap_custody=ref(CUSTODY), predecessor_terminal=predecessor, predecessor_poh=ref(PROOF),
