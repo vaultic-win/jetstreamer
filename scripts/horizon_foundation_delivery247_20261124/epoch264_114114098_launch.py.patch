@@ -1,0 +1,205 @@
+--- a/launch.py
++++ b/launch.py
+@@ -1 +1 @@
+-"""Launch the stock epoch 266 private successor after standing admission."""
++"""Launch the stock epoch 264 private successor after standing admission."""
+@@ -13,8 +13,8 @@
+-ROOT = Path('/home/ubuntu/.jetstreamer-private/qualification-266-115121901-standalone-v1')
+-STATE = Path('/var/lib/jetstreamer/horizon266-115121901-standalone-disk-v1')
+-UNIT = 'horizon-qualify-266-115121901-standalone-disk-v1.service'
+-GUARD = 'horizon-266-115121901-standalone-disk-protective-v1'
+-TERMINAL = 'epoch266-115121901-standalone-disk-terminal-v1.service'
+-PROFILE = {'path': '/var/lib/jetstreamer/horizon266-115121901-standalone-disk-v1/profile.json', 'sha256': 'c4f235b6daece19bb278e32b61121bbca6cb051c10723fe520728d628f306b3b'}
+-PREFLIGHT = {'path': '/var/lib/jetstreamer/horizon266-115121901-standalone-disk-v1/preflight.json', 'sha256': '9c92f7ab9d11384ac28227d1e4edf56458136078b282ecfcffadb5c9028ce73e'}
+-STARTUP = {'path': '/var/lib/jetstreamer/horizon266-115121901-standalone-disk-v1/assets/disk_startup.py', 'sha256': '6f78e33c295b8981e44bcfa480273fabfa6364333488ba62e09ca9ccb6b62c28'}
++ROOT = Path('/home/ubuntu/.jetstreamer-private/qualification-264-114114098-standalone-v1')
++STATE = Path('/var/lib/jetstreamer/horizon264-114114098-standalone-disk-v1')
++UNIT = 'horizon-qualify-264-114114098-standalone-disk-v1.service'
++GUARD = 'horizon-264-114114098-standalone-disk-protective-v1'
++TERMINAL = 'epoch264-114114098-standalone-disk-terminal-v1.service'
++PROFILE = {'path': '/var/lib/jetstreamer/horizon264-114114098-standalone-disk-v1/profile.json', 'sha256': '6a6bb7496bb0713410c57224d40aed1a665825056949c443844aea23e3cddbcc'}
++PREFLIGHT = {'path': '/var/lib/jetstreamer/horizon264-114114098-standalone-disk-v1/preflight.json', 'sha256': '8ac4c8c04b8562d126ac4a9fa9a34a26401c63c0121ca60927679fd0a951bdfc'}
++STARTUP = {'path': '/var/lib/jetstreamer/horizon264-114114098-standalone-disk-v1/assets/disk_startup.py', 'sha256': '6f605becca37580b8d3c257effc1cfdaff7c57048296d188946e63b86b135571'}
+@@ -23 +23 @@
+-STARTUP_SCOPE = "foundation266-115121901-standalone-disk-startup-v1.scope"
++STARTUP_SCOPE = "foundation264-114114098-standalone-disk-startup-v1.scope"
+@@ -41,8 +41,8 @@
+-FLAG = "--standalone266-115121901-disk-quote"
+-MONITOR = "monitor-hourly266-115121901-standalone-disk-terminal"
+-PHYSICAL = {*range(32, 40), *range(96, 104)}
+-PREDECESSOR = Path('/var/lib/jetstreamer/horizon266-window-115063170-115114663-retained-runtime-v1/terminal.json')
+-PREDECESSOR_POH = Path('/var/lib/jetstreamer/horizon266-through-115114663-full-poh-v1/verified-drain.json')
+-PREDECESSOR_UNIT = "horizon-qualify-checkpoint-continuation-266-window-115114663-retained-v1.service"
+-PREDECESSOR_GUARD = "horizon-266-window-115114663-retained-protective-v1"
+-PREDECESSOR_WATCHER = "horizon-qualify-checkpoint-continuation-266-window-115114663-retained-terminal-v1.service"
++FLAG = "--standalone264-114114098-disk-quote"
++MONITOR = "monitor-hourly264-114114098-standalone-disk-terminal"
++PHYSICAL = {*range(42, 48), *range(106, 112)}
++PREDECESSOR = Path('/var/lib/jetstreamer/horizon264-114086812-retained-disk-v1/terminal.json')
++PREDECESSOR_POH = Path('/var/lib/jetstreamer/horizon264-114086812-retained-disk-poh-v1/verified-drain.json')
++PREDECESSOR_UNIT = "horizon-qualify-264-114086812-retained-disk-v1.service"
++PREDECESSOR_GUARD = "horizon-264-114086812-retained-disk-protective-v1"
++PREDECESSOR_WATCHER = "epoch264-114086812-retained-disk-terminal-v1.service"
+@@ -88,2 +88,2 @@
+-    scope = quote["focused_266_quote"]
+-    assert quote["schema"] == "foundation-epoch266-115121901-standalone-disk-roster-v1"
++    scope = quote["focused_264_quote"]
++    assert quote["schema"] == "foundation-epoch264-114114098-standalone-disk-roster-v1"
+@@ -109 +109 @@
+-    scope = quote["focused_266_quote"]
++    scope = quote["focused_264_quote"]
+@@ -115,4 +115,2 @@
+-    assert terminal["unit"] == PREDECESSOR_UNIT and terminal["state"] == "local-segment-committed"
+-    assert terminal["guard_drained"] and terminal["producer"]["MainPID"] == "0"
+-    native_terminal = bound(terminal["native_terminal"])
+-    assert native_terminal["epoch"] == 266 and native_terminal["last_slot"] == 115_114_663
++    assert terminal["unit"] == PREDECESSOR_UNIT and terminal["state"] == "checkpoint-verified"
++    assert terminal["last_slot"] == 114_086_812 and terminal["producer_drained"] and terminal["guard_drained"]
+@@ -120,7 +118,5 @@
+-    assert poh["phase"] == "poh"
+-    coverage = bound(poh["result"])
+-    assert coverage["last_slot"] == 115_114_663 and coverage["producer_invocation"] == terminal["invocation_id"]
+-    assert coverage["native_terminal"] == terminal["native_terminal"]
+-    overlap = bound(bound(PROFILE)["predecessor_overlap"])
+-    assert overlap["phase"] == "overlap" and overlap["publication_authorized"] is False
+-    assert bound(overlap["result"])["successor_invocation"] == terminal["invocation_id"]
++    assert poh["terminal"] == terminal_ref
++    coverage = bound(poh["completion"])
++    assert coverage["full_poh_verified"] and coverage["closure"]["terminal"] == terminal_ref
++    assert coverage["expected"]["last_slot"] == 114_086_812
++    assert coverage["closure"]["archive"] == terminal["private_output"]["archive"]
+@@ -136,7 +132,9 @@
+-def standing(ops):
+-    ref, bound, props = (ops[k] for k in ("reference", "bound", "props"))
+-    manager = props(ops["CADENCE"], ops["CADENCE_FIELDS"])
+-    assert (manager["ActiveState"], manager["Job"], manager["Result"]) == ("inactive", "", "success")
+-    installed, release_ref, release = ops["live_release"](manager)
+-    assert release["schema"] == "foundation-epoch266-115121901-standalone-roster-release-v1"
+-    enrolled = release["standalone266_115121901"]
++def standing(ops, release_digest):
++    ref, bound = ops["reference"], ops["bound"]
++    assert re.fullmatch(r"[0-9a-f]{64}", release_digest)
++    release_ref = {"path": str(STATE / f"dispatch-release-{release_digest}.json"), "sha256": release_digest}
++    release = bound(release_ref)
++    assert release["schema"] == "foundation-epoch264-114114098-standalone-dispatch-release-v1"
++    assert release["boot_id"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip()
++    assert release["admission_issued"] is release["publication_authorized"] is False
++    enrolled = release["standalone264_114114098"]
+@@ -144,7 +142,13 @@
+-    assert enrolled["launcher"] == ref(Path(__file__))
+-    assert release["admission_authorized"] is release["publication_authorized"] is False
+-    for key in ("roster", "fleet"):
+-        assert ref(release[key]["path"]) == release[key]
+-    assert ref(enrolled["collector"]["path"]) == enrolled["collector"]
+-    assert ref(STARTUP["path"]) == STARTUP
+-    preflight = bound(PREFLIGHT)
++    assert enrolled["launcher"] == ref(Path(__file__)) and enrolled["startup"] == STARTUP
++    siblings = {
++        "disk_layout.py": "844e0de64832a271200cd73caa1110f3263625a3375dcadf61f7c72e4f937c1b",
++        "epoch227_split_startup.py": "c6e2738e244055bfb095a8cc2c710f1402009c7cf87524d90e53c7b2f126ccb5",
++        "epoch229_demotion_startup.py": "6a8ce44b084c2efdd3b6972b453bb63daac8333a30f4d26aa69610eed66c17bf",
++    }
++    for name, digest in siblings.items():
++        assert ref(STATE / "assets" / name)["sha256"] == digest
++    assert not (STATE / "assets/__pycache__").exists()
++    for artifact in (release["roster"], release["fleet"], enrolled["collector"], STARTUP):
++        assert ref(artifact["path"]) == artifact
++    assert ref(STATE / "profile.json") == PROFILE and ref(STATE / "preflight.json") == PREFLIGHT
++    profile, preflight = bound(PROFILE), bound(PREFLIGHT)
+@@ -152 +155,0 @@
+-    profile = bound(PROFILE)
+@@ -156 +159,2 @@
+-    return manager, installed, release_ref, release, profile, fixture
++    trusted_collector(ops, release)
++    return release_ref, release, profile, fixture
+@@ -201,0 +206 @@
++    assert 0 <= time.time() - quote["recorded_unix_seconds"] <= 90
+@@ -251 +256 @@
+-    assert len(binds) == 5
++    assert len(binds) == len(profile["readonly_bindings"]) == 7
+@@ -281 +286 @@
+-    COLLECTOR = Path(release["standalone266_115121901"]["collector"]["path"])
++    COLLECTOR = Path(release["standalone264_114114098"]["collector"]["path"])
+@@ -283 +288 @@
+-    assert image["sha256"] == release["standalone266_115121901"]["collector"]["sha256"]
++    assert image["sha256"] == release["standalone264_114114098"]["collector"]["sha256"]
+@@ -301 +306 @@
+-        "schema": "foundation-epoch266-focused-admission-v1", "epoch": 266, "profile": PROFILE,
++        "schema": "foundation-epoch264-focused-admission-v1", "epoch": 264, "profile": PROFILE,
+@@ -303 +308 @@
+-        "first_slot": 115_114_664, "first_recorded_slot": 115_114_664, "last_slot": 115_121_901,
++        "first_slot": 114_086_813, "first_recorded_slot": 114_086_813, "last_slot": 114_114_098,
+@@ -308 +313 @@
+-        "schema": "foundation-epoch266-115121901-standalone-disk-startup-v1", "unit": UNIT, "profile": PROFILE,
++        "schema": "foundation-epoch264-114114098-standalone-disk-startup-v1", "unit": UNIT, "profile": PROFILE,
+@@ -328 +333 @@
+-        wait(lambda: ready if ready.is_file() else None, 15, "epoch 266 inert startup produced no readiness")
++        wait(lambda: ready if ready.is_file() else None, 15, "epoch 264 inert startup produced no readiness")
+@@ -342,2 +347,2 @@
+-            "--timer-property=AccuracySec=100ms", "--property=Type=oneshot", "--property=AllowedCPUs=38",
+-            "--property=CPUAffinity=38", "--property=MemoryMax=1G", "--property=MemorySwapMax=0",
++            "--timer-property=AccuracySec=100ms", "--property=Type=oneshot", "--property=AllowedCPUs=46",
++            "--property=CPUAffinity=46", "--property=MemoryMax=1G", "--property=MemorySwapMax=0",
+@@ -357 +362 @@
+-            "schema": "foundation-epoch266-115121901-disk-guard-release-fit-v1", "roster": quote_ref,
++            "schema": "foundation-epoch264-114114098-disk-guard-release-fit-v1", "roster": quote_ref,
+@@ -370 +375 @@
+-            "kind": "epoch266-private-115121901-standalone-disk-window", "epoch": 266, "unit": UNIT,
++            "kind": "epoch264-private-114114098-standalone-disk-window", "epoch": 264, "unit": UNIT,
+@@ -372,2 +377,2 @@
+-            "process_start_ticks": identity["main_pid_start_ticks"], "bootstrap_slot": 115_114_663,
+-            "first_replay_slot": 115_114_664, "target_slot": 115_121_901, "terminal_slot": 115_121_901,
++            "process_start_ticks": identity["main_pid_start_ticks"], "bootstrap_slot": 114_086_812,
++            "first_replay_slot": 114_086_813, "target_slot": 114_114_098, "terminal_slot": 114_114_098,
+@@ -384 +389 @@
+-            "--property=AllowedCPUs=39", "--property=CPUAffinity=39", "--property=MemoryMax=2G",
++            "--property=AllowedCPUs=47", "--property=CPUAffinity=47", "--property=MemoryMax=2G",
+@@ -389 +394 @@
+-        assert owner["ActiveState"] == "active" and owner["AllowedCPUs"] == "39"
++        assert owner["ActiveState"] == "active" and owner["AllowedCPUs"] == "47"
+@@ -391 +396 @@
+-            "schema": "foundation-epoch266-hourly-terminal-watcher-v1", "unit": TERMINAL,
++            "schema": "foundation-epoch264-hourly-terminal-watcher-v1", "unit": TERMINAL,
+@@ -422 +427 @@
+-    assert __debug__ and os.geteuid() == 0 and sys.argv[1:] in (["quote"], ["launch"])
++    assert __debug__ and os.geteuid() == 0 and len(sys.argv) == 3 and sys.argv[1] in ("check", "quote", "launch")
+@@ -424 +429 @@
+-    if sys.argv[1:] == ["launch"]:
++    if sys.argv[1] == "launch":
+@@ -427,2 +432,24 @@
+-    manager, install, release_ref, release, profile, fixture = standing(ops)
+-    folder = BASE / f"horizon262-foundation-roster-266-115121901-ext4-{time.time_ns()}"
++    release_ref, release, profile, fixture = standing(ops, sys.argv[2])
++    if sys.argv[1] == "check":
++        assert not ROOT.exists() and not (STATE / "admission.json").exists()
++        plan = {
++            "schema": "foundation-epoch264-114114098-standalone-disk-startup-v1",
++            "unit": UNIT, "profile": PROFILE, "run_root": str(ROOT), "guard": profile["guard"],
++            "maximum_root_physical_bytes": profile["disk_bytes_whole_tree"],
++            "node_sha256": profile["node"]["sha256"], "argv": profile["argv"],
++            "guard_plan_path": str(STATE / "guard-plan.json"), "minimum_free_bytes": 1,
++            "release_root": str(STATE / "startup"), "disk_layout_sha256": profile["ext4_layout_helper"]["sha256"],
++        }
++        startup = runpy.run_path(STARTUP["path"])
++        startup["scope"](plan)
++        try:
++            startup["scope"](plan | {"unit": PREDECESSOR_UNIT})
++        except AssertionError:
++            pass
++        else:
++            raise ValueError("startup accepted a foreign producer")
++        require_turnover(ops, {"focused_264_quote": profile})
++        print(json.dumps({"startup_scope_verified": True, "predecessor_drained": True,
++                          "mounts": len(profile["readonly_bindings"]), "worker_started": False}))
++        return
++    folder = BASE / f"horizon262-foundation-roster-264-114114098-ext4-{time.time_ns()}"
+@@ -434 +461 @@
+-    if sys.argv[1:] == ["quote"]:
++    if sys.argv[1] == "quote":
+@@ -440,2 +467 @@
+-        assert standing(ops)[:3] == (manager, install, release_ref)
+-        assert ops["time_to_cadence"]() > STARTUP_SECONDS + FIRST_WORKER_TIMEOUT + 40
++        assert standing(ops, sys.argv[2])[0] == release_ref
+@@ -445 +471 @@
+-        os.sched_setaffinity(0, {38})
++        os.sched_setaffinity(0, {46})

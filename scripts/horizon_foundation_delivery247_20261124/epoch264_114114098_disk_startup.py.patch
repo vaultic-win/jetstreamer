@@ -1,0 +1,48 @@
+--- a/disk_startup.py
++++ b/disk_startup.py
+@@ -1 +1 @@
+-"""Bind the epoch 266 disk-backed namespace to the invocation’s startup guard."""
++"""Bind the epoch 264 disk-backed namespace to the invocation’s startup guard."""
+@@ -23,3 +23,3 @@
+-UNIT = "horizon-qualify-266-115121901-standalone-disk-v1.service"
+-ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-266-115121901-standalone-v1")
+-STATE = Path("/var/lib/jetstreamer/horizon266-115121901-standalone-disk-v1")
++UNIT = "horizon-qualify-264-114114098-standalone-disk-v1.service"
++ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-264-114114098-standalone-v1")
++STATE = Path("/var/lib/jetstreamer/horizon264-114114098-standalone-disk-v1")
+@@ -28,3 +28,3 @@
+-PROFILE = Path("/var/lib/jetstreamer/horizon266-115121901-standalone-disk-v1/profile.json")
+-PROFILE_SHA = "c4f235b6daece19bb278e32b61121bbca6cb051c10723fe520728d628f306b3b"
+-GUARD_TIMER = "horizon-266-115121901-standalone-disk-protective-v1.timer"
++PROFILE = Path("/var/lib/jetstreamer/horizon264-114114098-standalone-disk-v1/profile.json")
++PROFILE_SHA = "6a6bb7496bb0713410c57224d40aed1a665825056949c443844aea23e3cddbcc"
++GUARD_TIMER = "horizon-264-114114098-standalone-disk-protective-v1.timer"
+@@ -34 +34 @@
+-NODE = Path("/var/lib/jetstreamer/horizon-contiguous-266-266-current-46b4b4a-v1/jetstreamer-node")
++NODE = Path("/var/lib/jetstreamer/horizon296-codec-full-retry-preparation-v3/node/jetstreamer-node")
+@@ -38 +38 @@
+-    assert plan["schema"] == "foundation-epoch266-115121901-standalone-disk-startup-v1"
++    assert plan["schema"] == "foundation-epoch264-114114098-standalone-disk-startup-v1"
+@@ -44 +44 @@
+-    assert profile["schema"] == "foundation-epoch266-115121901-standalone-disk-runtime-profile-v1"
++    assert profile["schema"] == "foundation-epoch264-114114098-standalone-disk-runtime-profile-v1"
+@@ -47 +47 @@
+-    assert profile["slots"] == [115114664, 115121901]
++    assert profile["slots"] == [114086813, 114114098]
+@@ -106,0 +107,4 @@
++    owner = layout["owner"]
++    assert disk_layout.cpu_set(owner["AllowedCPUs"]) == set(range(42, 46))
++    assert os.sched_getaffinity(int(owner["MainPID"])) == set(range(42, 46))
++    assert int(owner["MemoryMax"]) == profile["producer_ram_bytes"] and owner["MemorySwapMax"] == "0"
+@@ -112 +116 @@
+-    assert ready["schema"] == "foundation-epoch266-115121901-standalone-disk-startup-ready-v1"
++    assert ready["schema"] == "foundation-epoch264-114114098-standalone-disk-startup-ready-v1"
+@@ -145 +149 @@
+-    raise RuntimeError("epoch 266 startup lease expired before a healthy whole-tree sample")
++    raise RuntimeError("epoch 264 startup lease expired before a healthy whole-tree sample")
+@@ -166 +170 @@
+-        "schema": "foundation-epoch266-115121901-standalone-disk-startup-ready-v1",
++        "schema": "foundation-epoch264-114114098-standalone-disk-startup-ready-v1",
+@@ -188 +192 @@
+-    raise RuntimeError("epoch 266 startup guard did not release the worker")
++    raise RuntimeError("epoch 264 startup guard did not release the worker")
