@@ -22,6 +22,23 @@ pub(super) struct Route {
 }
 pub(super) const ROUTES: &[Route] = &[
     Route {
+        epoch: 266,
+        unit: "horizon-qualify-266-115139016-frozen-bank-dec10-v1.service",
+        guard: "horizon-qualify-266-115139016-frozen-bank-dec10-v1-guard",
+        state: "horizon266-115139016-frozen-bank-dec10-v1",
+        root: "qualification-266-115139016-frozen-bank-dec10-v1",
+        slot: 115_133_733,
+        actor: (
+            "probe.py",
+            "000288ddf4fa97055bf267deaa9dea1efb9fe1ad760b3e6d8eae1a53848a0618",
+        ),
+        worker: "763f1aff1f752f0d9886f0f2324a73c9c66a154269d28931575744316bb2f220",
+        cpu: "56-59",
+        siblings: "56-59,120-123",
+        guard_cpu: "62",
+        cap: 80 << 30,
+    },
+    Route {
         epoch: 230,
         unit: "horizon-qualify-230-99649822-stock-frozen-bank-dec10-v1.service",
         guard: "horizon-qualify-230-99649822-stock-frozen-bank-dec10-v1-guard",
@@ -333,6 +350,31 @@ pub(super) fn protected_space(base: u64, banks: &[Active<'_>], allocation: &Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn following_266_bank_pins_its_actual_actor_and_new_bootstrap() {
+        let route = ROUTES.iter().find(|r| r.unit ==
+            "horizon-qualify-266-115139016-frozen-bank-dec10-v1.service").unwrap();
+        let image = include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115139016_bank/actor.py");
+        assert_eq!(route.actor.1, digest(image));
+        assert_eq!(route.slot, 115_133_733);
+        assert_eq!(route.cpu, "56-59");
+        assert_eq!(route.guard_cpu, "62");
+        let actor = Bound::new(route.state().join(route.actor.0), route.actor.1);
+        let scope = json!({"unit":route.unit,"root":route.root(),"reference":{"slot":route.slot},
+            "worker_sha256":route.worker,"publication_authorized":false,"replay_authorized":false,
+            "actor":actor,"probe":Bound::new(PROBE,PROBE_SHA),"guard":Bound::new(GUARD,GUARD_SHA)});
+        let admission = json!({"publication_authorized":false,"fit":{"cpu_mask":route.cpu,
+            "guard_cpu":62,"worker_ram":144u64<<30,"guard_ram":GUARD_MEMORY,"whole_tree_cap":route.cap}});
+        route.validate_scope(&scope, &admission, &actor).unwrap();
+        for prior in ROUTES.iter().filter(|r| r.unit != route.unit) {
+            assert!(prior.validate_scope(&scope, &admission, &actor).is_err());
+        }
+        let mut wrong=scope.clone();wrong["reference"]["slot"]=json!(115_127_248);
+        assert!(route.validate_scope(&wrong,&admission,&actor).is_err());
+        let wrong_actor=Bound::new(route.state().join("probe.py"), "70066560943fac8ab5ab0898f12c57d6e8790d88680a66e66e1770b4fefbf916");
+        assert!(route.validate_scope(&scope,&admission,&wrong_actor).is_err());
+    }
+
     #[test]
     #[ignore = "requires the sealed 230 Bank scope and native admission"]
     fn registered_230_bank_matches_the_measured_99657573_scope() {
