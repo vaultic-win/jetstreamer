@@ -292,6 +292,10 @@ impl Owner {
         let work = self.mount.join("work");
         ensure!(
             ready["scope_sha256"] == scope
+                && number(&ready, "network_namespace_inode")?
+                    == fs::metadata(format!("/proc/{pid}/ns/net"))?.ino()
+                && number(&ready, "network_namespace_inode")?
+                    != fs::metadata("/proc/self/ns/net")?.ino()
                 && number(&ready, "mount_namespace_inode")?
                     == fs::metadata(format!("/proc/{pid}/ns/mnt"))?.ino()
                 && number(&ready, "work_device")? == work.metadata()?.dev()
