@@ -31,6 +31,7 @@ epoch229-called-program-demotion-qualification = []
 # Private 969-position hourly window, with demotion confined to one signed Token transaction.
 epoch229-hourly-transaction-demotion-qualification = []
 epoch229-hourly-window-98986209-bank98979572-qualification = ["epoch229-hourly-transaction-demotion-qualification"]
+epoch229-hourly-window-98986209-bank98981869-qualification = ["epoch229-hourly-window-98986209-bank98979572-qualification"]
 epoch229-hourly-window-98947808-qualification = ["epoch229-hourly-transaction-demotion-qualification"]
 epoch229-hourly-window-98947808-scratch96-qualification = ["epoch229-hourly-window-98947808-qualification"]
 epoch229-hourly-window-98955115-retained-qualification = ["epoch229-hourly-window-98947808-qualification"]
