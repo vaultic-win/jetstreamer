@@ -608,6 +608,14 @@ pub(super) const SCOPES: &[Scope] = &[
     TOKEN98978313,
 ];
 
+/// First-hourly controls are sampled by the shared per-invocation guard loop.
+pub(super) fn distinct_guard(unit: &str) -> Result<Option<&'static str>> {
+    if focused::first_hourly(unit).is_some_and(|scope| scope.replay.epoch == 229) {
+        return Ok(None);
+    }
+    Ok(Some(by_unit(unit).context("unknown epoch 229 guard")?.guard))
+}
+
 pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
     SCOPES.iter().find(|scope| scope.unit == unit)
 }
@@ -1684,6 +1692,14 @@ pub(super) fn active_controller(n: &mut Native, route: &Scope) -> Result<Option<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn guard_routes_exclude_only_registered_229_first_hourly_units() {
+        assert_eq!(super::distinct_guard(super::disk229_standalone::UNIT).unwrap(), None);
+        assert_eq!(super::distinct_guard(super::PRIOR.unit).unwrap(), Some(super::PRIOR.guard));
+        assert!(super::distinct_guard(super::disk266::UNIT).is_err());
+        assert!(super::distinct_guard("horizon-qualify-229-unrecognized.service").is_err());
+    }
+
     use super::*;
 
     #[test]

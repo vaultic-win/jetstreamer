@@ -4678,10 +4678,11 @@ fn measure(
         let guard = checkpoint227::by_unit(replay.unit).map_or(split227::GUARD, |route| route.guard);
         guards.insert(227, guard_binding(n, 227, guard, &replay.guard_booking, &replay.owner, device)?);
     }
-    if let Some(replay) = live_replays.get(&229).filter(|replay| focused::first_hourly(replay.unit).is_none()) {
-        let route = demotion229::by_unit(replay.unit).context("unknown epoch 229 guard")?;
-        guards.insert(229, guard_binding(n, 229, route.guard,
-            &replay.guard_booking, &replay.owner, device)?);
+    if let Some(replay) = live_replays.get(&229) {
+        if let Some(guard) = demotion229::distinct_guard(replay.unit)? {
+            guards.insert(229, guard_binding(n, 229, guard,
+                &replay.guard_booking, &replay.owner, device)?);
+        }
     }
     for (epoch, replay) in &live_replays {
         if let Some(scope) = focused::first_hourly(replay.unit) {
