@@ -67,9 +67,13 @@ fn archive_projection(gate: &Gate, local: &Path, archive: &Value) -> Result<Path
 
 fn pid1_success(invocation: &str, cursor: &Value) -> Result<()> {
     ensure!(hex(invocation, 32), "invalid epoch 296 verifier invocation");
+    let machine_id = fs::read_to_string("/etc/machine-id")?;
+    let machine_id = machine_id.trim();
+    ensure!(hex(machine_id, 32), "invalid local machine ID");
+    // A sealed verification may predate the uploader's boot. The machine,
+    // unit, invocation and immutable drain cursor identify the original exit.
     let journal = Command::new("/usr/bin/journalctl")
         .args([
-            "-b",
             "-n",
             "1",
             "--no-pager",
@@ -77,6 +81,7 @@ fn pid1_success(invocation: &str, cursor: &Value) -> Result<()> {
             "json",
             "_PID=1",
             "_UID=0",
+            &format!("_MACHINE_ID={machine_id}"),
             &format!("UNIT={UNIT}"),
             &format!("INVOCATION_ID={invocation}"),
             "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
@@ -86,9 +91,11 @@ fn pid1_success(invocation: &str, cursor: &Value) -> Result<()> {
         journal.status.success(),
         "independent epoch 296 verifier journal query failed"
     );
-    let event: Value = serde_json::from_slice(&journal.stdout)?;
+    let event: Value = serde_json::from_slice(&journal.stdout)
+        .context("epoch 296 verifier success event is unavailable in the local journal")?;
     ensure!(
-        event["UNIT"] == UNIT
+        event["_MACHINE_ID"] == machine_id
+            && event["UNIT"] == UNIT
             && event["INVOCATION_ID"] == invocation
             && event["__CURSOR"] == *cursor
             && !Path::new("/sys/fs/cgroup/system.slice").join(UNIT).exists(),
