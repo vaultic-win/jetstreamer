@@ -71,7 +71,9 @@ def render(state, prospective_sha, fixture_sha, freeze_sha):
     assert custody["epoch"]==264 and custody["slot"]==FIRST-1 and str(custody["generation"])==meta["bootstrap"]["generation"]
     assert int(meta["bootstrap"]["size"])==custody["bytes"]==15514603581
     assert custody["crc32c_base64"]==meta["bootstrap"]["crc32c_hash"] and custody["md5_base64"]==meta["bootstrap"]["md5_hash"]
-    assert custody["source"] == plan["source"] and custody["sha256"] == "73a4a026dfd2e16adc3e88c4376ce9d60bfa545b703aca52940609d7f57e3837"
+    assert custody["source"]["sha256"] == plan["source"]["sha256"]
+    assert document(custody["source"]) == source
+    assert custody["sha256"] == "73a4a026dfd2e16adc3e88c4376ce9d60bfa545b703aca52940609d7f57e3837"
     assert custody["producer_drained"] and custody["readback_drained"] and custody["single_copy"] and not custody["mounts_created"]
     assert custody["readback_pid1_success"].startswith("s=")
     assert reference(BASE / "horizon264-114121424-direct-bootstrap-intake-dec10-v1/custody.json", "e7a394748c07d49f432a7643cdb969876856bb05e0362d854788a49b8806f4d1") == plan["bootstrap_custody"]
