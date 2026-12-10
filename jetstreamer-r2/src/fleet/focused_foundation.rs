@@ -104,6 +104,13 @@ const RECORDER_115121901_266_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qua
 const RECORDER_115121901_266_PROFILE: &str = "/var/lib/jetstreamer/horizon266-115121901-recorder-disk-v1/profile.json";
 const RECORDER_115121901_266_PROFILE_SHA: &str = "5b9722d98e084636f255f0a5f7f2195bdcd37db8a45ba285e5b3b61b70930771";
 const RECORDER_115121901_266_PREFLIGHT_SHA: &str = "91aaf02ff29feaa701380ad50716ffb245242069612582301da5b7ab8912a003";
+const DISK_99649822_230_UNIT: &str = "horizon-qualify-230-99649822-stock-disk-v1.service";
+const DISK_99649822_230_STATE: &str = "horizon230-99649822-stock-disk-v1";
+const DISK_99649822_230_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-230-99649822-stock-v1";
+const DISK_99649822_230_PROFILE: &str = "/var/lib/jetstreamer/horizon230-99649822-stock-disk-v1/profile.json";
+const DISK_99649822_230_PROFILE_SHA: &str = "a26e46cb3d0fb001ed8f2c9edcafa863b005cbfa8491a3b5f96eba906a1ce91a";
+const DISK_99649822_230_PREFLIGHT_SHA: &str = "f91ad0e0bed126e0be58a2b7035cce7247e9099a3170915c5667595a60f59409";
+const DISK_99649822_230_CAP: u64 = 192 << 30;
 const DISK_99641735_230_UNIT: &str = "horizon-qualify-230-99641735-stock-disk-v1.service";
 const DISK_99641735_230_STATE: &str = "horizon230-99641735-stock-disk-v1";
 const DISK_99641735_230_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-230-99641735-stock-v1";
@@ -2515,6 +2522,10 @@ const SCOPES: &[Scope] = &[
         state: RECORDER_115121901_266_STATE, kind: "epoch266-private-115121901-recorder-disk-window",
     },
     Scope {
+        epoch: 230, unit: DISK_99649822_230_UNIT, attempt: "99649822-stock-disk-v1",
+        state: DISK_99649822_230_STATE, kind: "epoch230-private-99649822-stock-disk-window",
+    },
+    Scope {
         epoch: 230, unit: DISK_99641735_230_UNIT, attempt: "99641735-stock-disk-v1",
         state: DISK_99641735_230_STATE, kind: "epoch230-private-99641735-stock-disk-window",
     },
@@ -2598,6 +2609,8 @@ fn run_root(scope: &Scope) -> String {
         DISK_115121901_266_ROOT.into()
     } else if scope.unit == RECORDER_115121901_266_UNIT {
         RECORDER_115121901_266_ROOT.into()
+    } else if scope.unit == DISK_99649822_230_UNIT {
+        DISK_99649822_230_ROOT.into()
     } else if scope.unit == DISK_99641735_230_UNIT {
         DISK_99641735_230_ROOT.into()
     } else if scope.unit == CORRECTED_99641735_230_UNIT {
@@ -2681,6 +2694,7 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
         RETRY_114114098_264_UNIT => Some((RETRY_114114098_264_ROOT, RETRY_114114098_264_STATE, RETRY_114114098_264_CAP)),
         DISK_115121901_266_UNIT => Some((DISK_115121901_266_ROOT, DISK_115121901_266_STATE, DISK_99633916_230_CAP)),
         RECORDER_115121901_266_UNIT => Some((RECORDER_115121901_266_ROOT, RECORDER_115121901_266_STATE, RECORDER_115121901_266_CAP)),
+        DISK_99649822_230_UNIT => Some((DISK_99649822_230_ROOT, DISK_99649822_230_STATE, DISK_99649822_230_CAP)),
         DISK_99641735_230_UNIT => Some((DISK_99641735_230_ROOT, DISK_99641735_230_STATE, DISK_99633916_230_CAP)),
         CORRECTED_99641735_230_UNIT => Some((CORRECTED_99641735_230_ROOT, CORRECTED_99641735_230_STATE, CORRECTED_99641735_230_CAP)),
         DISK_98986209_229_UNIT => Some((DISK_98986209_229_ROOT, DISK_98986209_229_STATE, DISK_98986209_229_CAP)),
@@ -2804,6 +2818,8 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
                 && bound.sha256 == DISK_115121901_266_PROFILE_SHA,
             Some(RECORDER_115121901_266_UNIT) => bound.path == Path::new(RECORDER_115121901_266_PROFILE)
                 && bound.sha256 == RECORDER_115121901_266_PROFILE_SHA,
+            Some(DISK_99649822_230_UNIT) => bound.path == Path::new(DISK_99649822_230_PROFILE)
+                && bound.sha256 == DISK_99649822_230_PROFILE_SHA,
             Some(DISK_99641735_230_UNIT) => bound.path == Path::new(DISK_99641735_230_PROFILE)
                 && bound.sha256 == DISK_99641735_230_PROFILE_SHA,
             Some(CORRECTED_99641735_230_UNIT) => bound.path == Path::new(CORRECTED_99641735_230_PROFILE)
@@ -2880,7 +2896,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     );
     if claim.unit == DISK_99633916_230_UNIT {
         check_disk230_bindings(claim, launch, &profile, &admission, &plan)?;
-    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, RETRY_114114098_264_UNIT, DISK_115121901_266_UNIT, RECORDER_115121901_266_UNIT, DISK_98986209_229_UNIT].contains(&claim.unit.as_str()) {
+    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99649822_230_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, RETRY_114114098_264_UNIT, DISK_115121901_266_UNIT, RECORDER_115121901_266_UNIT, DISK_98986209_229_UNIT].contains(&claim.unit.as_str()) {
         check_disk_ext4_bindings(claim, launch, &profile, &admission, &plan)?;
     }
     if let Some(scope) = first_hourly(&claim.unit) {
@@ -3407,6 +3423,7 @@ fn check_disk_ext4_bindings(
     let release = evidence(launch, "guard_release_fit")?;
     let startup = evidence(&release, "startup_release")?;
     let stock = claim.unit == DISK_99641735_230_UNIT;
+    let stock_successor = claim.unit == DISK_99649822_230_UNIT;
     let corrected = claim.unit == CORRECTED_99641735_230_UNIT;
     let recorder = claim.unit == RECORDER_115121901_266_UNIT;
     let standalone266 = claim.unit == DISK_115121901_266_UNIT;
@@ -3424,6 +3441,8 @@ fn check_disk_ext4_bindings(
         (266, &quote["focused_266_quote"], DISK_99633916_230_CAP, 38, 39, "standalone-disk")
     } else if corrected {
         (230, &quote["focused_230_quote"], CORRECTED_99641735_230_CAP, 38, 39, "corrected-disk")
+    } else if stock_successor {
+        (230, &quote["focused_230_quote"], DISK_99649822_230_CAP, 38, 39, "stock-disk")
     } else if stock {
         (230, &quote["focused_230_quote"], DISK_99633916_230_CAP, 22, 23, "stock-disk")
     } else {
@@ -3555,6 +3574,25 @@ fn check_disk_ext4_bindings(
             "corrected epoch 230 did not match the private predecessor and frozen worker evidence"
         );
         (CORRECTED_99641735_230_PROFILE, CORRECTED_99641735_230_PROFILE_SHA, CORRECTED_99641735_230_PREFLIGHT_SHA, 99_633_917u64, 99_641_735u64)
+    } else if stock_successor {
+        let predecessor = evidence(admission, "predecessor_terminal")?;
+        let bank = evidence(profile, "bootstrap_bank_witness")?;
+        let drain = evidence(profile, "predecessor_poh_drain")?;
+        let completion = evidence(&drain, "completion")?;
+        ensure!(profile["predecessor_terminal"] == admission["predecessor_terminal"]
+            && binding["predecessor_terminal"] == profile["predecessor_terminal"]
+            && binding["predecessor_poh_drain"] == profile["predecessor_poh_drain"]
+            && binding["bootstrap_bank_witness"] == profile["bootstrap_bank_witness"]
+            && predecessor["unit"] == CORRECTED_99641735_230_UNIT
+            && predecessor["last_slot"] == 99_641_735 && predecessor["state"] == "checkpoint-verified"
+            && predecessor["producer_drained"] == true && predecessor["guard_drained"] == true
+            && completion["full_poh_verified"] == true && completion["terminal"] == profile["predecessor_terminal"]
+            && bank["result"]["reference"] == predecessor["private_output"]["terminal_checkpoint"]
+            && bank["result"]["comparison"]["consensus_match"] == true && bank["producer_drained"] == true && bank["guard_drained"] == true
+            && bank["result"]["worker_handshake"]["backend_id"] == "solana-v1.6.20"
+            && bank["result"]["checkpoint"]["next_write_version"] == 117_235_736_795u64 && bank["result"]["checkpoint"]["write_count"] == 0,
+            "stock epoch 230 successor does not match its frozen Bank and verified predecessor");
+        (DISK_99649822_230_PROFILE, DISK_99649822_230_PROFILE_SHA, DISK_99649822_230_PREFLIGHT_SHA, 99_641_736u64, 99_649_822u64)
     } else if stock {
         let predecessor = evidence(admission, "predecessor_terminal")?;
         let bank = evidence(profile, "bootstrap_bank_witness")?;
@@ -3784,6 +3822,7 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
         RETRY_114114098_264_UNIT => Some(RETRY_114114098_264_STATE),
         DISK_115121901_266_UNIT => Some(DISK_115121901_266_STATE),
         RECORDER_115121901_266_UNIT => Some(RECORDER_115121901_266_STATE),
+        DISK_99649822_230_UNIT => Some(DISK_99649822_230_STATE),
         DISK_99641735_230_UNIT => Some(DISK_99641735_230_STATE),
         CORRECTED_99641735_230_UNIT => Some(CORRECTED_99641735_230_STATE),
         DISK_98986209_229_UNIT => Some(DISK_98986209_229_STATE),
