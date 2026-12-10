@@ -125,6 +125,11 @@ events=runner('/usr/bin/journalctl','-b','--no-pager','-u',unit,'-n','15','-o','
 success=[row for line in events.splitlines() if (row:=json.loads(line)).get('_PID')=='1'
          and row.get('INVOCATION_ID')==result['invocation_id'] and 'Deactivated successfully' in row.get('MESSAGE','')]
 assert len(success)==1
+for name in ('fixture.stdout', 'fixture.stderr'):
+    log = S/name
+    os.chmod(log,0o400)
+    with log.open('rb') as stream:
+        os.fsync(stream.fileno())
 print(json.dumps(put(S/'mounts-verified-drain.json',{'schema':'foundation-epoch229-98986209-workerless-drain-v1',
    'source_profile':ref(profile_path),'scope':scoped,'probe':ref(S/'fixture.stdout'),'success_cursor':success[0]['__CURSOR'],
    'invocation_id':result['invocation_id'],'namespace_verified':True,'fixture_drained':True,'worker_started':False,
