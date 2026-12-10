@@ -21,6 +21,11 @@ TERMINAL = 'epoch230-99641735-corrected-disk-terminal-v1.service'
 PROFILE = {'path': '/var/lib/jetstreamer/horizon230-99641735-corrected-disk-v1/profile.json', 'sha256': '56d837fd85d8d78534b98e821f90ad3e2eca74d83bc5067b84988d2749c6d4d3'}
 PREFLIGHT = {'path': '/var/lib/jetstreamer/horizon230-99641735-corrected-disk-v1/preflight.json', 'sha256': '4cab9f39ddd7187f49208b69ae7f2a5f0491e8ba96968b699d682305c1bd468e'}
 STARTUP = {'path': '/var/lib/jetstreamer/horizon230-99641735-corrected-disk-v1/assets/disk_startup.py', 'sha256': '786efe3e834095e779c222ce0c4eed5928f6552ffcc9919b1d77fe753dc5c26e'}
+VERIFIER = "foundation-230-99641735-corrected-verification-dispatch-v1.service"
+VERIFIER_INSTALL = {
+    "path": "/var/lib/jetstreamer/horizon230-99641735-corrected-private-verification-v1/installation.json",
+    "sha256": "f75de11a3626b614729148967987066eb84087cd60bb5c09003c1a4d3048ec99",
+}
 FIRST_WORKER_TIMEOUT = 240
 STARTUP_SCOPE = "foundation230-99641735-corrected-disk-startup-v1.scope"
 
@@ -190,6 +195,11 @@ def standing(ops, release_digest):
     compiled = bound(profile["compiled_source"])
     assert compiled["revision"] == profile["source_revision"]
     assert compiled["parent"]["sha256"] == profile["node"]["sha256"] and compiled["worker"]["sha256"] == profile["worker"]["sha256"]
+    verifier = bound(VERIFIER_INSTALL)
+    assert ref(verifier["actor"]["path"]) == verifier["actor"]
+    assert ops["props"](VERIFIER, "LoadState,ActiveState,Job") == {
+        "LoadState": "loaded", "ActiveState": "inactive", "Job": "",
+    }
     trusted_collector(ops, release)
     return release_ref, release, profile
 
@@ -424,16 +434,17 @@ def start(ops, release, profile, quote_ref, quote, fit):
                                      "sub_state": runner["SubState"], "restarts": int(runner["NRestarts"]), "result": runner["Result"]}]},
             "remote_mutations": False, "r2_mutations": False,
         })
-        run("systemd-run", "--quiet", f"--unit={TERMINAL}", "--property=Type=exec",
+        run("systemd-run", "--quiet", f"--unit={TERMINAL}", "--property=Type=exec", f"--property=OnSuccess={VERIFIER}",
             "--property=AllowedCPUs=39", "--property=CPUAffinity=39", "--property=MemoryMax=2G",
             "--property=MemorySwapMax=0", "--property=RuntimeMaxSec=21840", "--property=NoNewPrivileges=yes",
             "--property=KillMode=control-group", "--property=TimeoutStopSec=10", "--property=Restart=no",
             "--property=UMask=0077", collector["path"], MONITOR, registration["sha256"], timeout=15)
-        owner = props(TERMINAL, "ActiveState,InvocationID,MainPID,AllowedCPUs,MemoryMax,MemorySwapMax")
-        assert owner["ActiveState"] == "active" and owner["AllowedCPUs"] == "39"
+        owner = props(TERMINAL, "ActiveState,InvocationID,MainPID,AllowedCPUs,MemoryMax,MemorySwapMax,OnSuccess")
+        assert owner["ActiveState"] == "active" and owner["AllowedCPUs"] == "39" and owner["OnSuccess"] == VERIFIER
         watcher = publish(STATE / "terminal-watcher.json", {
             "schema": "foundation-epoch230-hourly-terminal-watcher-v1", "unit": TERMINAL,
-            "registration": registration, "artifact": collector, "watcher": owner, "publication_authorized": False,
+            "registration": registration, "artifact": collector, "watcher": owner,
+            "private_verification_installed": VERIFIER_INSTALL, "publication_authorized": False,
         })
         return {"launch": registration, "first_live_guard": sample, "watcher": watcher}
     except Exception as error:
