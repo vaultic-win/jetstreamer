@@ -38,10 +38,12 @@ METADATA={
  'completion':{'path':str(VERIFY/'completion.json'),'sha256':'ed8869f6c27acafd58e760de890cbb613bc02e5b6e70d16796109484e9d6a4d0'},
  'drain':{'path':str(VERIFY/'verified-drain.json'),'sha256':'39a5d2c313b0d5b11cdca6408b925f6f0d89eafe3414d2aa902993ab6a865ff3'}}
 PRIOR_UNITS=('horizon-qualify-266-115133733-recorder-disk-v1.service',
+ 'horizon-266-115133733-recorder-disk-protective-v1.service',
  'epoch266-115133733-recorder-disk-terminal-v1.service',
  'foundation-266-115133733-recorder-verification-dispatch-v1.service',
  'foundation-266-115133733-recorder-verification-collect-v1.service',
  'qa-foundation-266-115133733-recorder-private-verification-v1.service')
+PRIOR_TIMER='horizon-266-115133733-recorder-disk-protective-v1.timer'
 
 def require(ok,message):
     if not ok: raise ValueError(message)
@@ -158,6 +160,7 @@ def admit(revision,release):
     with LOCK.open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         for unit in PRIOR_UNITS:drained(unit)
+        require(props(PRIOR_TIMER,'ActiveState,Job')==dict(ActiveState='inactive',Job=''),'predecessor guard can still resume')
         fit=fitter['live'](bound(census),Path('/home/ubuntu/.jetstreamer-private'),{30},RAM,DISK)
         require(props(UNIT,'LoadState,ActiveState,Job')==dict(LoadState='not-found',ActiveState='inactive',Job=''),'binder unit already used')
         require(not (KIT/'bank-prerequisites.json').exists(),'binder already completed')
