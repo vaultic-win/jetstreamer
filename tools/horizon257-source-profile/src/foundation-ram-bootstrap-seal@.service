@@ -1,0 +1,18 @@
+[Unit]
+Description=Verify and seal Foundation epoch %i volatile GCS bootstrap custody
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+ExecStart=/var/lib/jetstreamer/horizon-foundation-ram-bootstrap-receiver-dec10-v1/foundation_ram_bootstrap_fit seal %i
+AllowedCPUs=30
+CPUAffinity=30
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=32
+TimeoutStartSec=600
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
