@@ -27,16 +27,23 @@ evidence allowance. The donor took 805.508 seconds. This preparation changes its
 old 3,600-second maximum to a proposed 1,200 seconds; that scheduling choice must
 be reviewed by root before sealing or use. Both before and after fresh admission,
 `launch.py` requires the hard maximum plus 180 seconds for verification to fit
-strictly before the accepted cut's next routine observation. It cannot run under
-the current v925 window at 23:08:09. Preserve the actual 264 automatic verifier
-admission around 23:14; CPU disjointness alone does not make an unregistered
-compiler compatible with the verifier's fresh census.
+strictly before the accepted cut's next routine observation. Bind a fresh completed
+reporting cut before admission. Preserve automatic verifier admissions; CPU
+disjointness alone does not make an unregistered compiler compatible with a
+verifier's fresh census.
+
+The retained v1 attempt stopped before admission because its mount scan tried to
+resolve an unrelated credential tmpfs. Generation v2 filters mount records by the
+image's backing device before resolving mount points. Same-device file binds,
+loop attachments, process descriptors and mapped image identities remain checked;
+unresolved relevant mounts still reject admission. The failed v1 package and
+evidence remain unchanged.
 
 After root seals a qualified package, the exact commands are:
 
 ```sh
-sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98981869-parent-build-dec10-v1/controls/launch.py run
-sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98981869-parent-build-dec10-v1/controls/verify-drain.py
+sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98981869-parent-build-dec10-v2/controls/launch.py run
+sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98981869-parent-build-dec10-v2/controls/verify-drain.py
 ```
 
 These are future commands; the canonical parent package does not yet exist.

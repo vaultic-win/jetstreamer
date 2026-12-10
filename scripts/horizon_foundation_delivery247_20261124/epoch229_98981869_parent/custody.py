@@ -12,6 +12,9 @@ def metadata(path):
     return dict(path=str(path),device=s.st_dev,inode=s.st_ino,mode=s.st_mode,uid=s.st_uid,gid=s.st_gid,links=s.st_nlink,
         bytes=s.st_size,allocated_bytes=s.st_blocks*512,mtime_ns=s.st_mtime_ns,ctime_ns=s.st_ctime_ns)
 def is_image_stat(st,identity):return st.st_dev==identity['device'] and st.st_ino==identity['inode']
+def mount_can_expose_image(fields,identity):
+    assert len(fields)>=6 and re.fullmatch(r'[0-9]+:[0-9]+',fields[2]), 'invalid mount device'
+    return tuple(int(x) for x in fields[2].split(':')) == (os.major(identity['device']),os.minor(identity['device']))
 def no_consumers(identity):
     # Resolve every attached loop backing object by identity, including alternate hardlink/bind names.
     assert not run('losetup','-j',IMAGE)
@@ -42,7 +45,11 @@ def no_consumers(identity):
             if ns not in namespaces:
                 namespaces.add(ns)
                 for line in (proc/'mountinfo').read_text().splitlines():
-                    fields=line.split();target=re.sub(r"\\([0-7]{3})",lambda m:chr(int(m[1],8)),fields[4])
+                    fields=line.split()
+                    # File bind aliases retain the backing file's device. Unrelated
+                    # credential/tmpfs mounts cannot expose this ext4 image inode.
+                    if not mount_can_expose_image(fields,identity):continue
+                    target=re.sub(r"\\([0-7]{3})",lambda m:chr(int(m[1],8)),fields[4])
                     # A bind mounted through an unrelated name still exposes the same inode.
                     try:assert not is_image_stat((proc/'root'/target.lstrip('/')).stat(),identity),('bound image consumer',proc,target)
                     except FileNotFoundError:
