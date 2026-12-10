@@ -177,6 +177,15 @@ def verification_support(running):
     return rows
 
 
+def held_receiver_ram(owners):
+    path = Path("/var/lib/jetstreamer/horizon229-98979572-parent-compiler-controls-dec10-v2/price-aux.py")
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == "4cc7a5270da267975e7a938479dba63d4589fede5acfa975938088821b35033c"
+    mounts = runpy.run_path(str(path))["receivers"]()
+    charge = sum(row["application_ram_bytes"] for name, row in mounts.items()
+                 if not row["active"] or name not in owners)
+    return mounts, charge
+
+
 def match_live(ops, quote, fixture):
     support = ops["support_tools"]()
     running = support["running"]()
@@ -186,6 +195,8 @@ def match_live(ops, quote, fixture):
     # focused capacity, which already includes the full candidate reservation.
     owner_snapshot = quote | {"schema": "foundation-active-capacity-census-v1"}
     owners, guards, supplemental, extra_disk, extra_ram = support["live_scope"](owner_snapshot, extra)
+    mounts, mount_ram = held_receiver_ram(owners)
+    extra_ram += mount_ram
     for owner in owners.values():
         assert owner["AllowedCPUs"] and not support["cpus"](owner["AllowedCPUs"]) & PHYSICAL, owner["Id"]
     for name in guards:
@@ -210,7 +221,7 @@ def match_live(ops, quote, fixture):
     assert min(margins.values()) >= 0, margins
     assert 0 <= time.time() - quote["recorded_unix_seconds"] <= 90
     support["assert_same_running"](owners, quote)
-    return {"owners": owners, "guard_units": sorted(guards), "support": supplemental, "margins": margins}
+    return {"ram_custody": mounts, "additional_mount_ram_bytes": mount_ram, "owners": owners, "guard_units": sorted(guards), "support": supplemental, "margins": margins}
 
 
 def write_plan(path, value):
