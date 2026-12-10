@@ -19,10 +19,10 @@ PREPARATION = BASE / "horizon230-99649822-stock-replay-preparation-dec10-v1/pros
 FREEZE = BASE / "horizon230-99649822-stock-frozen-bank-dec10-v1/verified-drain.json"
 ROSTER = BASE / "horizon-frozen-bank-probe-roster-dec10-v1/native-roster-release.json"
 COMMON = BASE / "horizon230-99641735-corrected-workerless-dec10-v1/fixture.py"
-KIT = BASE / "horizon230-99649822-stock-workerless-dec10-v1"
+KIT = BASE / "horizon230-99649822-stock-workerless-dec10-v2"
 PRODUCTION = Path("/home/ubuntu/.jetstreamer-private/qualification-230-99649822-stock-v1")
-FIXTURE = PRODUCTION.with_name(PRODUCTION.name + "-fixture")
-UNIT = "horizon-qualify-230-99649822-stock-workerless-dec10-v1.service"
+FIXTURE = PRODUCTION.with_name(PRODUCTION.name + "-fixture-v2")
+UNIT = "horizon-qualify-230-99649822-stock-workerless-dec10-v2.service"
 GUARD_UNIT = UNIT.removesuffix(".service") + "-guard.service"
 CPU, GUARD_CPU = 32, 38
 LIMIT = 16 << 20
@@ -107,7 +107,9 @@ def inside(expected):
         assert {"noexec", "rw"} <= flags(p) and cmd(["findmnt", "-T", p, "-n", "-o", "FSTYPE"]) == "ext4"
     assert "ro" in flags(FIXTURE / "ledger" / "compact-indexes")
     assert d["environment"]["JETSTREAMER_HISTORICAL_WORKER_V1_6_20"] == d["worker"]["path"]
-    assert {"ro", "noexec"} <= flags(d["worker"]["path"]) and ref(d["worker"]["path"]) == d["worker"]
+    worker_flags = flags(d["worker"]["path"])
+    assert {"ro", "noexec"} <= worker_flags, worker_flags
+    assert ref(d["worker"]["path"]) == d["worker"]
     assert ref(d["argv"][0]) == d["node"] and ref(d["checkpoint_names"]["path"]) == d["checkpoint_names"]
     ready = {
         "invocation": os.environ["INVOCATION_ID"],
@@ -218,7 +220,7 @@ def launch():
             f"ReadWritePaths={FIXTURE}",
             f"ReadOnlyPaths={index}",
             f"NoExecPaths={FIXTURE} {d['worker']['path']} /tmp /var/tmp",
-            f"BindReadOnlyPaths={binds}",
+            f"BindReadOnlyPaths={binds} {d['worker']['path']}:{d['worker']['path']}",
             "LimitFSIZE=16M",
             "UMask=0077",
             "Restart=no",
