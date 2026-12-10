@@ -101,6 +101,11 @@ fn closed(t: &Value, c: &Value, d: &Value, tr: &Value, cr: &Value) -> Result<()>
     ensure!(
         d["completion"] == *cr
             && d["guarded_producer_closed"] == true
+            && c["verifier_invocation"]
+                .as_str()
+                .is_some_and(|s| s.len() == 32
+                    && s.bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
             && d["verifier_invocation"] == c["verifier_invocation"]
             && d["pid1_success_cursor"]
                 .as_str()
@@ -154,6 +159,33 @@ fn closed_output_custody(
             && links == 1,
         "closed output custody"
     );
+    Ok(())
+}
+fn closed_output_identity(observed: &Value, expected: &Value) -> Result<()> {
+    ensure!(
+        ["device", "inode", "bytes", "ctime_ns", "mtime_ns"]
+            .iter()
+            .all(|key| observed[key].is_number() && expected[key].is_number())
+            && observed == expected,
+        "closed output inode changed"
+    );
+    Ok(())
+}
+fn closed_outputs(t: &Value) -> Result<()> {
+    for key in ["archive", "manifest"] {
+        let value = &t["private_output"][key];
+        let path = Path::new(value["path"].as_str().context("closed output path")?);
+        let m = path.symlink_metadata()?;
+        ensure!(
+            path.canonicalize()? == path && m.is_file(),
+            "closed output path"
+        );
+        closed_output_custody(key, path, m.uid(), m.gid(), m.mode(), m.nlink())?;
+        let observed = json!({"device":m.dev(),"inode":m.ino(),"bytes":m.len(),
+            "ctime_ns":m.ctime() as i128*1_000_000_000+m.ctime_nsec() as i128,
+            "mtime_ns":m.mtime() as i128*1_000_000_000+m.mtime_nsec() as i128});
+        closed_output_identity(&observed, &value["identity"])?;
+    }
     Ok(())
 }
 fn custody_shape(v: &Value, s: &Value, sr: &Value) -> Result<()> {
@@ -234,20 +266,7 @@ fn run(digest: &str) -> Result<()> {
     let cr = json!({"path":format!("{VERIFY}/completion.json"),"sha256":d["completion"]["sha256"]});
     let c = bound(&cr)?;
     closed(&t, &c, &d, &tr, &cr)?;
-    for key in ["archive", "manifest"] {
-        let value = &t["private_output"][key];
-        let path = Path::new(value["path"].as_str().context("closed output path")?);
-        let m = path.symlink_metadata()?;
-        ensure!(
-            path.canonicalize()? == path && m.is_file(),
-            "closed output path"
-        );
-        closed_output_custody(key, path, m.uid(), m.gid(), m.mode(), m.nlink())?;
-        let observed = json!({"device":m.dev(),"inode":m.ino(),"bytes":m.len(),
-            "ctime_ns":m.ctime() as i128*1_000_000_000+m.ctime_nsec() as i128,
-            "mtime_ns":m.mtime() as i128*1_000_000_000+m.mtime_nsec() as i128});
-        ensure!(observed == value["identity"], "closed output inode changed");
-    }
+    closed_outputs(&t)?;
 
     let (rr, r) = bind(&Path::new(PRIOR).join("cadence-registration.json"))?;
     ensure!(
@@ -308,6 +327,13 @@ fn run(digest: &str) -> Result<()> {
     let receipt = json!({"schema":"foundation-230-99673304-bank-prerequisites-v1","source":plan["source"],"registration":rr,"predecessor_terminal":tr,"predecessor_poh":dr,"predecessor_completion":cr,"custody":ir,"snapshot_identity":id,"bank_reference":bank,"cold_bank_witness_required":true,"noexec_namespace_is_not_bank_witness":true,"cold_bank_witness_verified":false,"namespace_verified":false,"intake_admitted":false,"replay_admitted":false,"publication_authorized":false});
     let mut bytes = serde_json::to_vec_pretty(&receipt)?;
     bytes.push(b'\n');
+    // Owner-private outputs remain writable: rebind genuine closure receipts and
+    // restat both exact outputs immediately before publishing prerequisites.
+    let final_t = bound(&tr)?;
+    let final_c = bound(&cr)?;
+    let final_d = bound(&dr)?;
+    closed(&final_t, &final_c, &final_d, &tr, &cr)?;
+    closed_outputs(&final_t)?;
     let out = kit.join("bank-prerequisites.json");
     if out.exists() {
         ensure!(
@@ -352,11 +378,11 @@ mod tests {
             let actual = json!({"device":m.dev(),"inode":m.ino(),"bytes":m.len(),
                 "ctime_ns":m.ctime() as i128*1_000_000_000+m.ctime_nsec() as i128,
                 "mtime_ns":m.mtime() as i128*1_000_000_000+m.mtime_nsec() as i128});
-            assert_eq!(actual, value["identity"]);
+            closed_output_identity(&actual, &value["identity"]).unwrap();
             for field in ["device", "inode", "bytes", "ctime_ns", "mtime_ns"] {
                 let mut wrong = actual.clone();
                 wrong[field] = json!(0);
-                assert_ne!(wrong, value["identity"]);
+                assert!(closed_output_identity(&wrong, &value["identity"]).is_err());
             }
         }
     }
@@ -390,8 +416,8 @@ mod tests {
         let tr = json!({"path":"terminal","sha256":"t"});
         let cr = json!({"path":"completion","sha256":"c"});
         let t = json!({"schema":"foundation-epoch230-99665644-stock-disk-terminal-v1","state":"checkpoint-verified","failure":null,"producer_drained":true,"guard_drained":true,"unit":"horizon-qualify-230-99665644-stock-disk-v1.service","invocation_id":IID,"last_slot":99665644,"producer":{"Result":"success","ExecMainStatus":"0"},"private_output":{"native_manifest_complete_verified":true,"archive":{"sha256":"a"},"manifest":{"sha256":"m"}},"publication_authorized":false});
-        let c = json!({"producer_invocation":IID,"full_poh_verified":true,"positions":8071,"blocks":7700,"skipped_slots":371,"terminal":tr,"archive":{"sha256":"a"},"manifest":{"sha256":"m"},"verifier_invocation":"v","publication_authorized":false});
-        let d = json!({"completion":cr,"guarded_producer_closed":true,"verifier_invocation":"v","pid1_success_cursor":"s=success","publication_authorized":false});
+        let c = json!({"producer_invocation":IID,"full_poh_verified":true,"positions":8071,"blocks":7700,"skipped_slots":371,"terminal":tr,"archive":{"sha256":"a"},"manifest":{"sha256":"m"},"verifier_invocation":"25ee80ae3b734b7ea7ec3a1057ac4388","publication_authorized":false});
+        let d = json!({"completion":cr,"guarded_producer_closed":true,"verifier_invocation":"25ee80ae3b734b7ea7ec3a1057ac4388","pid1_success_cursor":"s=success","publication_authorized":false});
         (t, c, d, tr, cr)
     }
     #[test]
@@ -421,6 +447,52 @@ mod tests {
             x[k] = v;
             assert!(closed(&t, &x, &d, &tr, &cr).is_err());
         }
+    }
+    #[test]
+    fn verifier_invocation_requires_present_exact_lowercase_hex_pair() {
+        let (t, c, d, tr, cr) = closure();
+        closed(&t, &c, &d, &tr, &cr).unwrap();
+        for invalid in [
+            Value::Null,
+            json!(""),
+            json!("v"),
+            json!("25EE80ae3b734b7ea7ec3a1057ac4388"),
+            json!("zg000000000000000000000000000000"),
+            json!(42),
+        ] {
+            let mut cc = c.clone();
+            let mut dd = d.clone();
+            cc["verifier_invocation"] = invalid.clone();
+            dd["verifier_invocation"] = invalid;
+            assert!(closed(&t, &cc, &dd, &tr, &cr).is_err());
+        }
+        for side in 0..3 {
+            let mut cc = c.clone();
+            let mut dd = d.clone();
+            if side != 1 {
+                cc.as_object_mut().unwrap().remove("verifier_invocation");
+            }
+            if side != 0 {
+                dd.as_object_mut().unwrap().remove("verifier_invocation");
+            }
+            assert!(closed(&t, &cc, &dd, &tr, &cr).is_err());
+        }
+        let mut wrong = d.clone();
+        wrong["verifier_invocation"] = json!("00000000000000000000000000000000");
+        assert!(closed(&t, &c, &wrong, &tr, &cr).is_err());
+    }
+    #[test]
+    fn production_identity_predicate_rejects_all_five_drifts() {
+        let expected = json!({"device":1,"inode":2,"bytes":3,"ctime_ns":4,"mtime_ns":5});
+        closed_output_identity(&expected, &expected).unwrap();
+        for field in ["device", "inode", "bytes", "ctime_ns", "mtime_ns"] {
+            let mut wrong = expected.clone();
+            wrong[field] = json!(99);
+            assert!(closed_output_identity(&wrong, &expected).is_err());
+            wrong.as_object_mut().unwrap().remove(field);
+            assert!(closed_output_identity(&wrong, &expected).is_err());
+        }
+        assert!(closed_output_identity(&Value::Null, &Value::Null).is_err());
     }
     #[test]
     fn custody_requires_independent_generation_pinned_single_copy() {
