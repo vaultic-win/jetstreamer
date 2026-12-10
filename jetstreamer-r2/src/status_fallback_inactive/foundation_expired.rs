@@ -492,7 +492,7 @@ fn verify_loaded_cleared_228(owner: &Value, profile: Profile) -> Result<()> {
 }
 
 fn unit_census(fleet: &Value, profile: Profile) -> Result<Value> {
-    let current = claim_census(fleet)?;
+    let current = claim_census(fleet, None)?;
     let mut target = serde_json::Map::new();
     let possible_owners = current.as_object().context("missing manager census")?;
     for name in possible_owners
