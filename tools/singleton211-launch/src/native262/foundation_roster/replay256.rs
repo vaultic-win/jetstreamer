@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) const CPUS: &str = "48-55";
+pub(super) const EXCLUSIVE: &str = "48-55,112-119";
 pub(super) const ROSTER_SCHEMA: &str = "foundation-epoch256-full-replay-roster-binding-v1";
 const EPOCH: u64 = 256;
 const UNIT: &str = "horizon-qualify-256-singleton-v1.service";
@@ -126,4 +127,42 @@ pub(super) fn quote() -> Result<FullReplayQuote> {
         working_disk: CAP,
         producer_memory: MEMORY,
     })
+}
+
+/// Charge the remaining writes of the live peers and this run's receipts.
+/// Each peer already enforces its own free-space threshold.
+pub(super) fn guard_floor(protected_bytes: u64, incumbent_floor: u64) -> Result<u64> {
+    protected_bytes
+        .checked_sub(incumbent_floor)
+        .and_then(|writes| writes.checked_add(DISK_RECEIPTS))
+        .context("epoch 256 guard floor exceeds the measured capacity")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn physical_placement_rejects_a_sibling_owned_by_a_guard() {
+        let cores = units::parse_cpu_list(EXCLUSIVE).unwrap();
+        let guard = |cpus| json!({"AllowedCPUs": cpus});
+        assert!(require_disjoint_cpus(EPOCH, &cores, "guard", &guard("112")).is_err());
+        assert!(require_disjoint_cpus(EPOCH, &cores, "guard", &guard("111")).is_ok());
+    }
+
+    #[test]
+    fn guard_floor_follows_live_writes_and_receipts() {
+        let prior_floor = 3_770_104_987_645;
+        assert_eq!(guard_floor(0, 0).unwrap(), DISK_RECEIPTS);
+        assert_eq!(
+            guard_floor(prior_floor, prior_floor).unwrap(),
+            DISK_RECEIPTS
+        );
+        assert_eq!(
+            guard_floor(prior_floor + 71, prior_floor).unwrap(),
+            DISK_RECEIPTS + 71
+        );
+        assert!(guard_floor(1, 2).is_err());
+        assert!(guard_floor(u64::MAX, 0).is_err());
+    }
 }

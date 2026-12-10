@@ -3895,6 +3895,9 @@ fn measure(
     let retained_115114663_group = units::parse_cpu_list(RETAINED_115114663_EXCLUSIVE)?;
     let retained_115075012_group = units::parse_cpu_list(RETAINED_115075012_EXCLUSIVE)?;
     let next_hourly_266_exclusive = units::parse_cpu_list(NEXT_HOURLY_266_EXCLUSIVE)?;
+    let full_256_cores = matches!(&quote, Some(Quote::FullReplay(full)) if full.epoch == 256)
+        .then(|| units::parse_cpu_list(replay256::EXCLUSIVE))
+        .transpose()?;
     let first_hourly_quote_group = first_hourly_quote
         .map(|scope| units::parse_cpu_list(scope.exclusive)).transpose()?;
     let hourly_231_group = units::parse_cpu_list(HOURLY_231_EXCLUSIVE)?;
@@ -3921,6 +3924,10 @@ fn measure(
             (units::parse_cpu_list("32-39,96-103")?, 96)
         };
     let exclusive = match &quote {
+        Some(Quote::FullReplay(_)) if let Some(cores) = &full_256_cores => {
+            replay296::verify_cpu_group(replay256::CPUS, cores)?;
+            cores
+        }
         Some(Quote::Demotion229(route, _)) => {
             replay296::verify_cpu_group(route.cpu_group().0, &demotion_229_exclusive)?;
             &demotion_229_exclusive
@@ -4629,6 +4636,13 @@ fn measure(
             let unit = text(guard, "unit")?;
             let owner = n.show_fields(unit, "AllowedCPUs")?;
             require_disjoint_cpus(296, cores, unit, &owner)?;
+        }
+    }
+    if let Some(cores) = &full_256_cores {
+        for guard in guards.values() {
+            let unit = text(guard, "unit")?;
+            let actual = n.show_fields(unit, "AllowedCPUs")?;
+            require_disjoint_cpus(256, cores, unit, &actual)?;
         }
     }
     let live_guard_floor = guards.values().try_fold(0, |floor, guard| {
@@ -5653,6 +5667,11 @@ fn measure(
             "receipt_disk_bytes":DISK_RECEIPTS,"control_memory_bytes":CONTROLLER_MEMORY,
             "guard_memory_bytes":1u64 << 30,"closed_audit":closed_audit,
             "reserved_audit_memory_bytes":0,"closed_replay":closed_replay});
+        if let Some(cores) = &full_256_cores {
+            evidence["full_replay_quote"]["exclusive_online_cpus"] = json!(cores);
+            evidence["full_replay_quote"]["guard_minimum_free_bytes"] =
+                json!(replay256::guard_floor(protected, disk_floor)?);
+        }
         if quote.epoch == 263 {
             evidence["full_replay_quote"]["bootstrap_restore"] = json!(replay263::restore_receipt());
         }
