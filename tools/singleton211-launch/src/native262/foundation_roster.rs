@@ -3074,7 +3074,7 @@ fn measure(
             _ => overlap212::active(n, overlap_212_unit),
         })
         .transpose()?;
-    let mut overlap_229_units = [overlap229::UNIT, trace_overlap229::UNIT]
+    let mut overlap_229_units = [overlap229::UNIT, trace_overlap229::UNIT, trace_overlap229::token_trial::UNIT]
         .into_iter().filter(|unit| before.contains(*unit));
     let overlap_229_unit = overlap_229_units.next().unwrap_or("");
     ensure!(overlap_229_units.next().is_none(), "epoch 229 comparisons overlap");
@@ -3085,6 +3085,11 @@ fn measure(
                 && !before.contains(demotion229::TOKEN98977565.unit)
                 && !before.contains(demotion229::TOKEN98978313.unit), "epoch 229 trace replay and comparison overlap");
             Some(trace_overlap229::active(n)?)
+        }
+        trace_overlap229::token_trial::UNIT => {
+            ensure!(!before.contains(demotion229::TOKEN98978313.unit),
+                "epoch 229 token trial and its retained comparison overlap");
+            Some(trace_overlap229::token_trial::active(n)?)
         }
         _ => None,
     };
@@ -4261,10 +4266,10 @@ fn measure(
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 231 comparison physical cores");
     }
     if active_overlap_229.is_some() {
-        let (cpus, siblings) = if overlap_229_unit == trace_overlap229::UNIT {
-            (trace_overlap229::CPUS, trace_overlap229::EXCLUSIVE)
-        } else {
-            (overlap229::CPUS, overlap229::EXCLUSIVE)
+        let (cpus, siblings) = match overlap_229_unit {
+            trace_overlap229::UNIT => (trace_overlap229::CPUS, trace_overlap229::EXCLUSIVE),
+            trace_overlap229::token_trial::UNIT => (trace_overlap229::token_trial::CPUS, trace_overlap229::token_trial::EXCLUSIVE),
+            _ => (overlap229::CPUS, overlap229::EXCLUSIVE),
         };
         let cores = units::parse_cpu_list(siblings)?;
         replay296::verify_cpu_group(cpus, &cores)?;
@@ -4928,7 +4933,7 @@ fn measure(
     });
     let overlap_212_disk = active_overlap_212.as_ref().map_or(0, |_| overlap212::DISK);
     let verification_229_disk = active_overlap_229.as_ref().map_or(0, |_| {
-        if overlap_229_unit == trace_overlap229::UNIT {
+        if matches!(overlap_229_unit, trace_overlap229::UNIT | trace_overlap229::token_trial::UNIT) {
             trace_overlap229::DISK
         } else {
             overlap229::DISK

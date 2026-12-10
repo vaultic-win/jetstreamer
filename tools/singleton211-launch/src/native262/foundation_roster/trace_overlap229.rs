@@ -1,5 +1,6 @@
 //! Book the retained epoch 229 trace comparison while the cadence observes it.
 use super::*;
+pub(super) mod token_trial;
 
 pub(super) const UNIT: &str = "qa-foundation-229-98977566-trace-overlap-v1.service";
 pub(super) const CPUS: &str = "4-5";
