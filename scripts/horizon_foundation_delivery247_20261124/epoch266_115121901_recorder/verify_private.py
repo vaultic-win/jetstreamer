@@ -144,6 +144,15 @@ def valid_terminal(digest):
     manifest=bound(data["manifest"])
     assert manifest["epoch"]==266 and manifest["output_slot_start"]==FIRST
     assert manifest["archive_sha256"]==data["archive"]["sha256"]
+    assert manifest["worker_executable_sha256"]=="763f1aff1f752f0d9886f0f2324a73c9c66a154269d28931575744316bb2f220"
+    runtime=manifest["runtime"]
+    assert runtime["runtime_profile"]=="solana-v1.8.11" and runtime["runtime_admission"]=="candidate"
+    assert runtime["runtime_revision"]=="423a4d65461e36fefb371a2f164c20c4e7ed5afa"
+    assert runtime["generation_profile"]=="jetstreamer-node/0.9.0/old-faithful-to-horizon-v2@6763de72d34a2fbb146401b6cca330d8e19f657a"
+    assert runtime["genesis_hash"]=="5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
+    assert manifest["bootstrap"].get("next_write_version")==188099809422
+    assert manifest["emitted_raw_write_versions"]=={"start":188099809422,"end":manifest["terminal"]["next_write_version"]}
+    assert manifest["terminal"]["next_write_version"] > 188099809422
     assert manifest["bootstrap"]==data["bootstrap_checkpoint"]==pinned(BANK,BANK_SHA)["result"]["checkpoint"]
     assert manifest["terminal"]==data["terminal_checkpoint"] and manifest["output_slot_count"]==POSITIONS
     assert (manifest["terminal"]["slot"],manifest["terminal"]["accounts_hash"],manifest["terminal"]["last_blockhash"])==(END,ACCOUNTS,LAST_HASH)
