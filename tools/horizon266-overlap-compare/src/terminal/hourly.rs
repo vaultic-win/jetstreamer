@@ -872,6 +872,35 @@ pub(super) const EPOCH230_99641735_STOCK_DISK: Hourly = Hourly {
     ..EPOCH230_99633916_DISK
 };
 
+pub(super) const EPOCH229_98986209_STANDALONE_DISK: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v2",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-standalone-v2",
+    unit: "horizon-qualify-229-98986209-standalone-disk-v1.service",
+    guard: "horizon-229-98986209-standalone-disk-protective-v1.service",
+    timer: "horizon-229-98986209-standalone-disk-protective-v1.timer",
+    kind: "epoch229-private-98986209-standalone-disk-window",
+    epoch: 229,
+    node: "/var/lib/jetstreamer/horizon-supported-228-229-target1-46b4b4a-v1/jetstreamer-node",
+    worker: "/var/lib/jetstreamer/horizon-supported-228-229-target1-46b4b4a-v1/jetstreamer-historical-worker-v1-6-20",
+    profile_sha: "8e23713299e492225fae1bfdb2332e16fd36ae9ad1f4b646561da11259d2efae",
+    preflight_sha: "9da47b0cabd4a131218a7855933df53e7ab6c73a709e3096f9c03658291150fd",
+    bootstrap: 98_978_468,
+    first_record: 98_978_469,
+    last: 98_986_209,
+    bootstrap_accounts: "45jwrZwMPRPuTS3KLE9wLn8tj5Cf3mTskzu5qAoxALGU",
+    bootstrap_block: "Adgo4RsPymVJnqGyRhZZXTrgE2gqt3AkpVjo66XizrGZ",
+    terminal_accounts: "GbbpUwzwUvhiSFymZ6LzywzktrxTSLAag63iWntGq6AW",
+    terminal_block: "7q5hf76unpBW2nkUVY4Nf6T33urzkbPQ1oH5BHs1sfcJ",
+    admission_schema: "foundation-epoch229-focused-admission-v1",
+    exit_schema: "foundation-epoch229-98986209-standalone-disk-pid1-exit-v1",
+    terminal_schema: "foundation-epoch229-98986209-standalone-disk-terminal-v1",
+    release_schema: "foundation-epoch229-98986209-disk-guard-release-fit-v1",
+    archive: "output/epoch-229-slots-98978469-98986209.jet",
+    custody_field: "bootstrap_custody",
+    cap: 256 << 30,
+    ..EPOCH230_99641735_STOCK_DISK
+};
+
 pub(super) const EPOCH266_115121901_STANDALONE_DISK: Hourly = Hourly {
     state: "/var/lib/jetstreamer/horizon266-115121901-standalone-disk-v1",
     root: "/home/ubuntu/.jetstreamer-private/qualification-266-115121901-standalone-v1",
@@ -1814,7 +1843,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         );
     }
 
-    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let held_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -1999,7 +2028,7 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
-    if [EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
         let profile: Reference = serde_json::from_value(launch["profile"].clone())?;
         let witness: Reference = serde_json::from_value(profile.read()?["bootstrap_bank_witness"].clone())?;
         let proof = witness.read()?;
@@ -2897,7 +2926,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
+            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
                 21_650_000
             } else if scope.unit == EPOCH230_99633916_DISK.unit {
                 28_850_000
@@ -3062,6 +3091,25 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_229_rejects_foreign_and_truncated_manifests() {
+        let scope = &EPOCH229_98986209_STANDALONE_DISK;
+        authorize_manifest(scope, &fixture_manifest(scope)).unwrap();
+        assert!(authorize_manifest(scope, &fixture_manifest(&EPOCH230_99641735_STOCK_DISK)).is_err());
+
+        let mut changed = fixture_manifest(scope);
+        changed.terminal.slot -= 1;
+        assert!(authorize_manifest(scope, &changed).is_err());
+
+        let mut changed = fixture_manifest(scope);
+        changed.bootstrap.slot -= 1;
+        assert!(authorize_manifest(scope, &changed).is_err());
+
+        let mut changed = fixture_manifest(scope);
+        changed.runtime.runtime_profile = "solana-v1.8.11".to_owned();
+        assert!(authorize_manifest(scope, &changed).is_err());
+    }
 
     #[test]
     fn epoch296_128199943_uses_the_verified_predecessor_checkpoint() {
