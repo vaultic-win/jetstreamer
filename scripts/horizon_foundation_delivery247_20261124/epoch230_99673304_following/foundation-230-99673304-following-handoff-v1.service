@@ -1,0 +1,29 @@
+[Unit]
+Description=Bind closed epoch 230 successor Bank prerequisites
+After=foundation-230-99665644-stock-verification-collect-v1.service epoch230-99665644-stock-disk-terminal-v1.service qa-foundation-230-99665644-independent-input-readback-dec10-v1.service
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99665644-stock-disk-v1/terminal.json
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99665644-stock-private-verification-v1/verified-drain.json
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99665644-direct-bootstrap-intake-dec10-v1/custody.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99673304-following-handoff-dec10-v1/bank-prerequisites.json
+
+[Service]
+Type=exec
+ExecStart=/var/lib/jetstreamer/horizon230-99673304-following-handoff-dec10-v1/handoff 5dfe60bd670b3f71909b822afdb7f91d3132fdee8b0d29c31dee4acbcdfb0f1d
+AllowedCPUs=39
+CPUAffinity=39
+MemoryMax=128M
+MemorySwapMax=0
+TasksMax=8
+RuntimeMaxSec=60
+TimeoutStopSec=10
+Restart=no
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer/horizon230-99673304-following-handoff-dec10-v1
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+UMask=0077

@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch exact epoch 230 closure and custody receipts
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon230-99665644-stock-disk-v1/terminal.json
+PathChanged=/var/lib/jetstreamer/horizon230-99665644-stock-private-verification-v1/verified-drain.json
+PathChanged=/var/lib/jetstreamer/horizon230-99665644-direct-bootstrap-intake-dec10-v1/custody.json
+Unit=foundation-230-99673304-following-handoff-v1.service
+
+[Install]
+WantedBy=multi-user.target
