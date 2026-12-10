@@ -2,6 +2,9 @@
 use super::*;
 
 pub(super) const UNIT: &str = "horizon-upload-296-current-reader-v1.service";
+pub(super) const RESUME_UNIT: &str = "horizon-upload-296-multipart-resume-v1.service";
+pub(super) const RESUME_CPUS: &str = "16-19";
+pub(super) const RESUME_EXCLUSIVE: &str = "16-19,80-83";
 pub(super) const EVIDENCE: u64 = 1 << 30;
 const MEMORY: u64 = 32 << 30;
 const STATE: &str = "/var/lib/jetstreamer/horizon296-v4-publication-v1";
@@ -173,6 +176,82 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     })
 }
 
+pub(super) fn active_resume(n: &mut Native) -> Result<AuxiliaryOwner> {
+    let state = Path::new("/var/lib/jetstreamer/horizon296-multipart-resume-live-v1");
+    let launch = Bound::new(
+        state.join("launch.json"),
+        "9917331a0c6d001fe4a46581cb51ca291ef516ef0c8a6c4a95242c523ee025f7",
+    );
+    let record = launch.sealed()?;
+    let admission = Bound::new(state.join("admission.json"), text(&record, "admission_sha256")?);
+    let booked = admission.sealed()?;
+    let image = binding(&booked["actor"])?;
+    image.artifact()?;
+    let reader = binding(&booked["reader_plan"])?;
+    let plan = reader.sealed()?;
+    let verification = binding(&booked["verification"])?;
+    let verified = verification.sealed()?;
+    let resume = Bound::new(
+        "/var/lib/jetstreamer/horizon296-multipart-resume-build-v1/resume-plan.json",
+        text(&booked, "resume_plan_sha256")?,
+    );
+    let parts = resume.sealed()?;
+    let owner = n.show_fields(RESUME_UNIT, &format!("{OWNER_FIELDS},RuntimeMaxUSec"))?;
+    let invocation = text(&record["owner"], "InvocationID")?;
+    let memory = live::finite_owner(&owner, RESUME_UNIT, invocation, MEMORY)?;
+    let pid = text(&owner, "MainPID")?.parse()?;
+    let ticks = process_ticks(pid)?;
+    let process = PathBuf::from(format!("/proc/{pid}"));
+    let argv = [
+        image.path.to_str().context("resume publisher executable")?,
+        "sync",
+        concat!("/var/lib/jetstreamer/horizon296-v4-publication-v1", "/view"),
+        "--epochs",
+        "296-296",
+        "--current-reader-plan",
+        reader.path.to_str().context("reader plan path")?,
+        "--current-reader-plan-sha256",
+        reader.sha256.as_str(),
+        "--receipt-directory",
+        "/var/lib/jetstreamer/horizon296-multipart-resume-live-v1/receipts",
+        "--concurrency",
+        "1",
+        "--foundation-296-verification-sha256",
+        verification.sha256.as_str(),
+        "--foundation-296-multipart-resume-plan",
+        resume.path.to_str().context("multipart resume plan path")?,
+        "--foundation-296-multipart-resume-sha256",
+        resume.sha256.as_str(),
+    ];
+    ensure!(
+        record["epoch"] == 296 && record["unit"] == RESUME_UNIT
+            && booked["epoch"] == 296 && booked["unit"] == RESUME_UNIT
+            && booked["boot_id"] == fs::read_to_string("/proc/sys/kernel/random/boot_id")?.trim()
+            && booked["ram_cap"] == MEMORY && booked["disk_incremental"] == EVIDENCE
+            && booked["allowed_cpus"] == json!([16, 17, 18, 19])
+            && owner["AllowedCPUs"] == RESUME_CPUS && owner["RuntimeMaxUSec"] == "1d"
+            && ["ActiveState", "MainPID", "ControlGroup", "MemoryMax", "MemorySwapMax"]
+                .into_iter().all(|key| owner[key] == record["owner"][key])
+            && reader.path == Path::new(STATE).join("reader-plan.json")
+            && plan["threads"] == 4 && verification.path == Path::new(VERIFY_DRAIN)
+            && verified["schema"] == "foundation-epoch296-v4-private-verification-drain-v1"
+            && verified["archive"] == booked["archive"] && verified["publication_authorized"] == false
+            && !text(&verified, "pid1_success_cursor")?.is_empty()
+            && parts["schema"] == "foundation-epoch296-multipart-resume-v1"
+            && parts["bucket"] == "solana-archive-with-accounts-data" && parts["key"] == "epoch-296.jet"
+            && parts["sha256"] == booked["archive"]["sha256"] && parts["length"] == booked["archive"]["bytes"]
+            && parts["minimum_prefix_parts"] == 2379
+            && booked["argv"] == json!(argv)
+            && fs::read_link(process.join("exe"))? == image.path
+            && metadata_identity(&fs::metadata(process.join("exe"))?) == identity(&image.path)?
+            && fs::read(process.join("cmdline"))? == (argv.join("\0") + "\0").as_bytes(),
+        "epoch 296 resume publisher changed its exact invocation, inputs or capacity scope"
+    );
+    check_projection(&process, &booked["archive"])?;
+    ensure!(process_ticks(pid)? == ticks, "epoch 296 resume publisher changed during census");
+    Ok(AuxiliaryOwner { launch, owner, memory, ticks })
+}
+
 /// Validate the sampled delivery against the independently bound auxiliary owner.
 /// Its disk and memory already enter the census through that owner's booking.
 pub(super) fn reconcile_fleet(fleet: &mut Value, active: Option<&AuxiliaryOwner>) -> Result<()> {
@@ -187,7 +266,8 @@ pub(super) fn reconcile_fleet(fleet: &mut Value, active: Option<&AuxiliaryOwner>
     ensure!(
         row["expected_invocation_id"] == publisher.owner["InvocationID"]
             && row["ordinary_replay_claim"] == false
-            && row["unit"]["Id"] == UNIT
+            && row["unit"]["Id"] == publisher.owner["Id"]
+            && matches!(row["unit"]["Id"].as_str(), Some(UNIT | RESUME_UNIT))
             && rows.iter().filter(|row| row["epoch"] == 296).count() == 1,
         "epoch 296 sampled publisher identity or ownership differs"
     );
@@ -208,7 +288,7 @@ mod tests {
             "ControlGroup":"/system.slice/epoch296",
             "ExecStart":"{ path=/uploader ; argv[]=/uploader 296 ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=296 ; code=(null) ; status=0/0 }",
         });
-        let publisher = AuxiliaryOwner {
+        let mut publisher = AuxiliaryOwner {
             launch: Bound::new("/test/296.json", "test"),
             owner: owner.clone(), memory: MEMORY, ticks: 296,
         };
@@ -223,8 +303,15 @@ mod tests {
         let mut duplicate = sample.clone();
         duplicate["active"].as_array_mut().unwrap().push(row);
         assert!(reconcile_fleet(&mut duplicate, Some(&publisher)).is_err());
-        let mut exact = sample;
+        let mut exact = sample.clone();
         reconcile_fleet(&mut exact, Some(&publisher)).unwrap();
         assert_eq!(exact["active"], json!([sibling]));
+
+        publisher.owner["Id"] = json!(RESUME_UNIT);
+        assert!(reconcile_fleet(&mut sample.clone(), Some(&publisher)).is_err());
+        let mut resumed = sample;
+        resumed["active"][0]["unit"]["Id"] = json!(RESUME_UNIT);
+        reconcile_fleet(&mut resumed, Some(&publisher)).unwrap();
+        assert_eq!(resumed["active"], json!([sibling]));
     }
 }

@@ -3136,14 +3136,25 @@ fn measure(
             );
             verification296::active(n)
         }).transpose()?;
-    let active_publication_296 = before.contains(publication296::UNIT)
+    let resume_296 = before.contains(publication296::RESUME_UNIT);
+    let publication_296_unit = if resume_296 {
+        publication296::RESUME_UNIT
+    } else {
+        publication296::UNIT
+    };
+    let active_publication_296 = before.contains(publication_296_unit)
         .then(|| {
             ensure!(
                 active_prefix_selection_296.is_none() && active_assembly_296.is_none()
-                    && active_verifier_296.is_none(),
-                "epoch 296 delivery overlaps its assembly or verification"
+                    && active_verifier_296.is_none()
+                    && !(resume_296 && before.contains(publication296::UNIT)),
+                "epoch 296 delivery overlaps assembly, verification or another publisher"
             );
-            publication296::active(n)
+            if resume_296 {
+                publication296::active_resume(n)
+            } else {
+                publication296::active(n)
+            }
         }).transpose()?;
     let active_keeper_266 = before.contains(keeper266::UNIT)
         .then(|| keeper266::active(n)).transpose()?;
@@ -3162,7 +3173,7 @@ fn measure(
         (holding296_prefix_selection::UNIT, active_prefix_selection_296.as_ref().map(|(owner, _)| owner)),
         (assembly_296_unit, active_assembly_296.as_ref().map(|assembly| &assembly.owner)),
         (verification296::UNIT, active_verifier_296.as_ref()),
-        (publication296::UNIT, active_publication_296.as_ref()),
+        (publication_296_unit, active_publication_296.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
         (holding288::stream::UNIT, active_stream_288.as_ref()),
@@ -4297,8 +4308,13 @@ fn measure(
         .map(|assembly| &assembly.owner).or(active_verifier_296.as_ref())
         .or(active_publication_296.as_ref());
     let assembly_296_cores = active_post_replay_296.map(|_| -> Result<_> {
-        let cores = units::parse_cpu_list(assembly296::EXCLUSIVE)?;
-        replay296::verify_cpu_group(assembly296::CPUS, &cores)?;
+        let (cpus, siblings) = if resume_296 {
+            (publication296::RESUME_CPUS, publication296::RESUME_EXCLUSIVE)
+        } else {
+            (assembly296::CPUS, assembly296::EXCLUSIVE)
+        };
+        let cores = units::parse_cpu_list(siblings)?;
+        replay296::verify_cpu_group(cpus, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps an epoch 296 assembly, verification or delivery owner");
         ensure!(!live_replays.contains_key(&296), "epoch 296 replay overlaps assembly, verification or delivery");
         Ok(cores)
