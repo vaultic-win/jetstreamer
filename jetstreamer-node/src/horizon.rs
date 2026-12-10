@@ -1254,6 +1254,199 @@ mod tests {
         }
     }
 
+    /// Reproduce the producer's conversion at slot 115114667, transaction 1777.
+    /// The single-entry frame isolates its signed transaction from the rest of the block.
+    #[test]
+    fn epoch266_recorder_roundtrips_signed_200_instruction_transaction() {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024 * 1024)
+            .spawn(epoch266_signed_transaction_body)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn epoch266_signed_transaction_body() {
+        use base64::Engine;
+        use bincode::Options;
+        use jetstreamer_horizon::transactions::VersionedMessage as ArchiveMessage;
+        use sha2::{Digest, Sha256};
+        use solana_message::compiled_instruction::CompiledInstruction;
+        use solana_message::{MessageHeader, VersionedMessage, legacy::Message};
+
+        const SLOT: u64 = 115_114_667;
+        const SIGNATURE: &str = "4n1v68ajJr8DyLE9bhCpRYxaaTTuoG4HPZWKp7XcR8qTARrPX6sA4MNTjxxmytgKk5VQJYV6G8Md3vuyxPdVoU4U";
+        let response: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../tests/fixtures/epoch266-slot115114667-transaction.json"
+        ))
+        .unwrap();
+        let result = &response["result"];
+        assert_eq!(result["slot"], SLOT);
+        assert_eq!(result["transactionIndex"], 1777);
+        assert_eq!(result["version"], "legacy");
+        assert_eq!(result["transaction"][1], "base64");
+        let wire = base64::engine::general_purpose::STANDARD
+            .decode(result["transaction"][0].as_str().unwrap())
+            .unwrap();
+        assert_eq!(wire.len(), 967);
+        assert_eq!(
+            format!("{:x}", Sha256::digest(&wire)),
+            "c45dcfa8d8c40c02018eaea06e0d7f8eac4fca655dc272169625ea77f8ab13a0"
+        );
+        let original: VersionedTransaction = bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .reject_trailing_bytes()
+            .deserialize(&wire)
+            .unwrap();
+        original.sanitize().unwrap();
+        original.verify_and_hash_message().unwrap();
+        assert_eq!(original.signatures.len(), 1);
+        assert_eq!(original.signatures[0].to_string(), SIGNATURE);
+        assert_eq!(
+            format!("{:x}", Sha256::digest(original.message.serialize())),
+            "fe2010cd1eb2b277c8c4d95aeb11cb031835d3d107b50075b54b4dea3163b051"
+        );
+        assert_eq!(original.message.instructions().len(), 200);
+
+        let meta = &result["meta"];
+        assert_eq!(meta["err"], serde_json::Value::Null);
+        assert_eq!(meta["status"], serde_json::json!({"Ok": null}));
+        for field in [
+            "innerInstructions",
+            "preTokenBalances",
+            "postTokenBalances",
+            "rewards",
+        ] {
+            assert_eq!(meta[field], serde_json::json!([]), "{field}");
+        }
+        assert_eq!(
+            meta["loadedAddresses"],
+            serde_json::json!({"writable": [], "readonly": []})
+        );
+        let original_meta = TransactionStatusMeta {
+            status: Ok(()),
+            fee: meta["fee"].as_u64().unwrap(),
+            pre_balances: serde_json::from_value(meta["preBalances"].clone()).unwrap(),
+            post_balances: serde_json::from_value(meta["postBalances"].clone()).unwrap(),
+            inner_instructions: Some(vec![]),
+            log_messages: Some(serde_json::from_value(meta["logMessages"].clone()).unwrap()),
+            pre_token_balances: Some(vec![]),
+            post_token_balances: Some(vec![]),
+            rewards: Some(vec![]),
+            ..Default::default()
+        };
+
+        struct Readback<'a> {
+            wire: &'a [u8],
+            meta: &'a TransactionStatusMeta,
+            seen: bool,
+        }
+        impl SlotVisitor for Readback<'_> {
+            fn on_transaction(&mut self, slot: Slot, index: u32, archive: &Transaction) {
+                assert_eq!((slot, index), (SLOT, 0));
+                assert!(!self.seen);
+                assert!(archive.status.is_ok());
+                assert_eq!(archive.fee, self.meta.fee);
+                assert_eq!(
+                    archive.pre_balances.as_slice(),
+                    self.meta.pre_balances.as_slice()
+                );
+                assert_eq!(
+                    archive.post_balances.as_slice(),
+                    self.meta.post_balances.as_slice()
+                );
+                let logs = self.meta.log_messages.as_ref().unwrap();
+                assert_eq!(logs.len(), 146);
+                assert!(
+                    archive
+                        .log_messages
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .eq(logs.iter().map(|line| line.as_bytes()))
+                );
+                let ArchiveMessage::Legacy(message) = &archive.message else {
+                    panic!("epoch 266 fixture lost its legacy message");
+                };
+                assert_eq!(message.instructions.len(), 200);
+                // Rebuild solely from the decoded archive. Matching the entire signed
+                // packet covers the header, account-key ordering, all instruction
+                // program indices, account indices and data, and the original signature.
+                let rebuilt = VersionedTransaction {
+                    signatures: archive.signatures.as_slice().to_vec(),
+                    message: VersionedMessage::Legacy(Message {
+                        header: MessageHeader {
+                            num_required_signatures: message.header.num_required_signatures,
+                            num_readonly_signed_accounts: message
+                                .header
+                                .num_readonly_signed_accounts,
+                            num_readonly_unsigned_accounts: message
+                                .header
+                                .num_readonly_unsigned_accounts,
+                        },
+                        account_keys: message
+                            .account_keys
+                            .iter()
+                            .map(|key| Pubkey::new_from_array(key.to_bytes()))
+                            .collect(),
+                        recent_blockhash: Hash::new_from_array(message.recent_blockhash.to_bytes()),
+                        instructions: message
+                            .instructions
+                            .iter()
+                            .map(|ix| CompiledInstruction {
+                                program_id_index: ix.program_id_index,
+                                accounts: ix.accounts.to_vec(),
+                                data: ix.data.to_vec(),
+                            })
+                            .collect(),
+                    }),
+                };
+                rebuilt.verify_and_hash_message().unwrap();
+                assert_eq!(bincode::serialize(&rebuilt).unwrap(), self.wire);
+                self.seen = true;
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("private.jet");
+        let recorder = HorizonRecorder::create(
+            &path,
+            266,
+            SLOT,
+            1,
+            presence_map(SLOT, &[SlotPresenceState::Present]),
+            None,
+            None,
+        )
+        .unwrap();
+        recorder.record_block_meta(
+            SLOT,
+            SLOT - 1,
+            &Hash::new_unique().to_string(),
+            &Hash::new_unique().to_string(),
+            &KeyedRewardsAndNumPartitions {
+                keyed_rewards: vec![],
+                num_partitions: None,
+            },
+            None,
+            None,
+            1,
+            1,
+        );
+        recorder.record_committed_entry(SLOT, 0, 1, vec![(original, original_meta.clone())]);
+        let stats = recorder.finish().unwrap();
+        assert_eq!((stats.slots, stats.blocks, stats.transactions), (1, 1, 1));
+        let mut reader =
+            ArchiveReader::open(std::io::BufReader::new(File::open(path).unwrap())).unwrap();
+        let mut check = Readback {
+            wire: &wire,
+            meta: &original_meta,
+            seen: false,
+        };
+        assert_eq!(reader.read_slots(SLOT, 1, &mut check).unwrap(), 1);
+        assert!(check.seen);
+    }
+
     /// Drives the recorder through a realistic two-block scenario (in true
     /// replay event order) and verifies the archive reads back exactly.
     #[test]
