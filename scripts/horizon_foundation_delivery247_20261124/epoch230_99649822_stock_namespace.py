@@ -1,13 +1,13 @@
-"""Mount the four held 230 inputs and exercise the stock CLI up to its bounded snapshot copy."""
+"""Mount the four held 230 inputs and exercise the stock CLI through its kernel-denied worker exec."""
 
 import datetime
 import fcntl
 import hashlib
 import json
 import os
+import re
 import resource
 import runpy
-import signal
 import socket
 import subprocess
 import sys
@@ -19,10 +19,10 @@ PREPARATION = BASE / "horizon230-99649822-stock-replay-preparation-dec10-v1/pros
 FREEZE = BASE / "horizon230-99649822-stock-frozen-bank-dec10-v1/verified-drain.json"
 ROSTER = BASE / "horizon-frozen-bank-probe-roster-dec10-v1/native-roster-release.json"
 COMMON = BASE / "horizon230-99641735-corrected-workerless-dec10-v1/fixture.py"
-KIT = BASE / "horizon230-99649822-stock-workerless-dec10-v1"
+KIT = BASE / "horizon230-99649822-stock-workerless-dec10-v3"
 PRODUCTION = Path("/home/ubuntu/.jetstreamer-private/qualification-230-99649822-stock-v1")
-FIXTURE = PRODUCTION.with_name(PRODUCTION.name + "-fixture")
-UNIT = "horizon-qualify-230-99649822-stock-workerless-dec10-v1.service"
+FIXTURE = PRODUCTION.with_name(PRODUCTION.name + "-fixture-v3")
+UNIT = "horizon-qualify-230-99649822-stock-workerless-dec10-v3.service"
 GUARD_UNIT = UNIT.removesuffix(".service") + "-guard.service"
 CPU, GUARD_CPU = 32, 38
 LIMIT = 16 << 20
@@ -86,6 +86,29 @@ def scope():
     }
 
 
+def denied_worker_exec(log, trace, root):
+    """Require the terminal diagnostic and the one kernel exec attempt to name the same path."""
+    pattern = (
+        re.escape(str(root)) + r"/jetstreamer-historical-parent-[a-zA-Z0-9_-]+/bound-worker/historical-worker"
+    )
+    [error] = [line for line in log.splitlines() if line.startswith("error:")]
+    match = re.fullmatch(
+        r"error: historical worker startup failed: failed to spawn historical worker ("
+        + pattern
+        + r"): Permission denied \(os error 13\)",
+        error,
+    )
+    assert match and error == log.rstrip().splitlines()[-1], error
+    executable = match.group(1)
+    [attempt] = [
+        line for line in trace.splitlines() if 'execve("' in line and '/bound-worker/historical-worker"' in line
+    ]
+    assert 'execve("' + executable + '",' in attempt and attempt.endswith("= -1 EACCES (Permission denied)"), (
+        attempt
+    )
+    return executable
+
+
 def inside(expected):
     d = checked(KIT / "scope.json", expected)
     assert (
@@ -107,7 +130,9 @@ def inside(expected):
         assert {"noexec", "rw"} <= flags(p) and cmd(["findmnt", "-T", p, "-n", "-o", "FSTYPE"]) == "ext4"
     assert "ro" in flags(FIXTURE / "ledger" / "compact-indexes")
     assert d["environment"]["JETSTREAMER_HISTORICAL_WORKER_V1_6_20"] == d["worker"]["path"]
-    assert {"ro", "noexec"} <= flags(d["worker"]["path"]) and ref(d["worker"]["path"]) == d["worker"]
+    worker_flags = flags(d["worker"]["path"])
+    assert {"ro", "noexec"} <= worker_flags, worker_flags
+    assert ref(d["worker"]["path"]) == d["worker"]
     assert ref(d["argv"][0]) == d["node"] and ref(d["checkpoint_names"]["path"]) == d["checkpoint_names"]
     ready = {
         "invocation": os.environ["INVOCATION_ID"],
@@ -119,10 +144,12 @@ def inside(expected):
     until(lambda: (KIT / "release.json").exists(), 35)
     assert json.loads((KIT / "release.json").read_bytes())["ready"] == ready
     env = dict(d["environment"], PATH="/usr/bin:/bin", HOME=str(FIXTURE / "scratch"))
-    cli = subprocess.run(d["argv"], check=False, capture_output=True, timeout=40, env=env, text=True)
+    trace = FIXTURE / "receipts/exec.trace"
+    tracer = ["/usr/bin/strace", "-f", "-qq", "-e", "trace=execve", "-s", "512", "-o", str(trace), "--"]
+    cli = subprocess.run(tracer + d["argv"], check=False, capture_output=True, timeout=40, env=env, text=True)
     log = cli.stdout + cli.stderr
     save(FIXTURE / "receipts/node.json", {"returncode": cli.returncode, "log": log}, 0o400)
-    assert cli.returncode == -signal.SIGXFSZ, (cli.returncode, log[-1800:])
+    assert cli.returncode == 1, (cli.returncode, log[-1800:])
     for marker in (
         "bootstrap 99641735",
         "99641736..=99649822",
@@ -132,19 +159,10 @@ def inside(expected):
         "starting isolated solana-v1.6.20 worker " + d["worker"]["path"],
     ):
         assert marker in log, marker
-    [work] = list((FIXTURE / "scratch/.historical-runtime").glob("jetstreamer-historical-parent-*"))
-    copy = work / "bound-worker/historical-worker"
-    [prefix] = list((work / "bound-bootstrap").iterdir())
-    assert sha(copy) == d["worker"]["sha256"] and "noexec" in flags(copy)
-    original = Path(next(r["destination"] for r in d["bindings"] if r["kind"] == "bootstrap"))
-    assert (
-        prefix.name == original.name
-        and prefix.stat().st_size == LIMIT
-        and not list((FIXTURE / "output").iterdir())
-    )
-    with original.open("rb") as f:
-        original_prefix = hashlib.sha256(f.read(LIMIT)).hexdigest()
-    assert sha(prefix) == original_prefix
+    exec_root = FIXTURE / "scratch/.historical-runtime"
+    denied_path = denied_worker_exec(log, trace.read_text(), exec_root)
+    assert not list((FIXTURE / "output").iterdir()) and not list(exec_root.iterdir())
+    assert ref(d["worker"]["path"]) == d["worker"] and "noexec" in flags(exec_root)
     print(
         json.dumps(
             {
@@ -152,10 +170,11 @@ def inside(expected):
                 "node_log": log,
                 "returncode": cli.returncode,
                 "readonly_inputs": len(d["bindings"]),
-                "bound_worker_sha256": sha(copy),
+                "worker_source_sha256": d["worker"]["sha256"],
+                "kernel_worker_execve_errno": "EACCES",
+                "denied_bound_executable": denied_path,
                 "bound_worker_noexec": True,
-                "snapshot_prefix_bytes": LIMIT,
-                "snapshot_prefix_sha256": original_prefix,
+                "exec_trace_sha256": sha(trace),
                 "worker_started": False,
             }
         ),
@@ -218,7 +237,7 @@ def launch():
             f"ReadWritePaths={FIXTURE}",
             f"ReadOnlyPaths={index}",
             f"NoExecPaths={FIXTURE} {d['worker']['path']} /tmp /var/tmp",
-            f"BindReadOnlyPaths={binds}",
+            f"BindReadOnlyPaths={binds} {d['worker']['path']}:{d['worker']['path']}",
             "LimitFSIZE=16M",
             "UMask=0077",
             "Restart=no",
