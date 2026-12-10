@@ -138,9 +138,9 @@ def transcript(text):
     assert re.findall(r"^full PoH verify: epoch=264 slot_start=114121425 slot_count=7112 buckets=\d+ threads=2$",text,re.M)
     assert re.findall(r"^  skipped slots:\s+([0-9,]+)$",text,re.M)==["412"]
     assert f"chain anchor:        slot={BOOT} blockhash={ANCHOR}" in text
-    assert re.search(rf"first block:\s+slot={FIRST} parent_slot={BOOT} parent_blockhash={ANCHOR} blockhash=Z4E5tukaUPj1aae4ZYA5K6d7urWenuKBsJLj1coNbpW$",text,re.M)
-    assert re.search(rf"last block:\s+slot={END} parent_slot=114121423 parent_blockhash=DBRDnDpP4yk3hj9HuYEqzWTtdS39Xd1kaJ7GJi9xoJwV blockhash={LAST_HASH}$",text,re.M)
-    assert re.search(r"^  blockhash chain intact across all 7,000 blocks$",text,re.M)
+    assert re.search(rf"first block:\s+slot={FIRST} parent_slot={BOOT} parent_blockhash={ANCHOR} blockhash=CpRDwx9YuLxbVfM1stGkeBAzRnqugarZwrg6gPuf4jHx$",text,re.M)
+    assert re.search(rf"last block:\s+slot={END} parent_slot=114128535 parent_blockhash=4UV9pXdYS8jLvbAkJHBMKNmU3XLm5tq1cnEje3KhbFWX blockhash={LAST_HASH}$",text,re.M)
+    assert re.search(r"^  blockhash chain intact across all 6,700 blocks$",text,re.M)
 
 def immutable(path,doc):
     data=(json.dumps(doc,indent=2)+"\n").encode()
