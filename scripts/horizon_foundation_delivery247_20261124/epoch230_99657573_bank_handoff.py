@@ -11,7 +11,7 @@ import sys
 import time
 
 BASE = Path("/var/lib/jetstreamer")
-STATE = BASE / "horizon230-99657573-stock-frozen-bank-dec10-v1"
+STATE = BASE / "horizon230-99657573-stock-frozen-bank-dec10-v2"
 PREP = STATE / "prepare-230.py"
 ACTOR = STATE / "probe-230.py"
 OBS = Path("/home/ubuntu/.codex/diagnostics")

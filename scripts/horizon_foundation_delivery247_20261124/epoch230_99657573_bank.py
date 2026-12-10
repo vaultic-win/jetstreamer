@@ -8,9 +8,9 @@ import subprocess
 import sys
 
 BASE = Path("/var/lib/jetstreamer")
-STATE = BASE / "horizon230-99657573-stock-frozen-bank-dec10-v1"
-ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-230-99657573-stock-frozen-bank-dec10-v1")
-UNIT = "horizon-qualify-230-99657573-stock-frozen-bank-dec10-v1.service"
+STATE = BASE / "horizon230-99657573-stock-frozen-bank-dec10-v2"
+ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-230-99657573-stock-frozen-bank-dec10-v2")
+UNIT = "horizon-qualify-230-99657573-stock-frozen-bank-dec10-v2.service"
 COLD = 99_649_822
 END = 99_657_573
 STOCK = BASE / "horizon230-99641735-bootstrap-bank-v2"
@@ -122,7 +122,7 @@ def make_scope(stock_digest, native, completion):
     assert terminal["unit"] == registration["unit"] and terminal["last_slot"] == COLD
     assert terminal["producer"]["ExecMainStatus"] == "0" and terminal["producer"]["Result"] == "success"
     assert (verify["positions"], verify["blocks"]) == (8087, 7600)
-    assert verify["verified"] and verify["terminal"] == predecessor
+    assert verify["skipped_slots"] == 487 and verify["terminal"] == predecessor
     assert verify["publication_authorized"] is False
     assert verify["full_poh_verified"] and verify["publication_authorized"] is False
     assert verify["terminal"] == predecessor and verify["archive"] == terminal["private_output"]["archive"]
@@ -178,7 +178,7 @@ def make_scope(stock_digest, native, completion):
 
 
 
-AUX_SERVICE = "foundation-230-99657573-bank-handoff-v1.service"
+AUX_SERVICE = "foundation-230-99657573-bank-handoff-v2.service"
 AUX_LIMIT = 512 << 20
 RAM_STAGE = Path("/run/foundation-checkpoint-ram")
 

@@ -7,4 +7,4 @@ PathChanged=/run/foundation-checkpoint-ram/264/custody.json
 PathChanged=/var/lib/jetstreamer/horizon266-115127248-recorder-private-verification-v1/verified-drain.json
 PathChanged=/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v908/completion.json
 PathChanged=/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v909/completion.json
-Unit=foundation-230-99657573-bank-handoff-v1.service
+Unit=foundation-230-99657573-bank-handoff-v2.service
