@@ -8,7 +8,7 @@ import subprocess
 import time
 
 V = Path("/var/lib/jetstreamer")
-KIT = V/"horizon229-98981869-parent-build-dec10-v1/controls"
+KIT = V/"horizon229-98981869-parent-build-dec10-v2/controls"
 UNIT = "qa-foundation-264-114128536-consumer-native-build-dec10-v1.service"
 RELEASE = V/"horizon229-98986209-automatic-poh-native-build-dec10-v2/native-roster-release.json"
 LOCK=V/"horizon-seven-publication-controller-v222/cycle.lock"

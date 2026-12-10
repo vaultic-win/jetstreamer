@@ -78,6 +78,14 @@ class Metadata(unittest.TestCase):
             row=c['metadata'](a)
             self.assertTrue(c['is_image_stat'](b.stat(),row))
             row['inode']+=1;self.assertFalse(c['is_image_stat'](b.stat(),row))
+    def test_mount_device_filter_retains_all_same_filesystem_aliases(self):
+        c=runpy.run_path(str(HERE/'custody.py'))
+        identity={'device':os.makedev(259,1),'inode':6275088}
+        for root,target in [('/','/'),('/private/target.raw','/unrelated/name'),('/private/target.raw','/hidden')]:
+            self.assertTrue(c['mount_can_expose_image'](['1','0','259:1',root,target,'rw'],identity))
+        self.assertFalse(c['mount_can_expose_image'](['1','0','0:202','/','/run/credentials/systemd-networkd.service','ro'],identity))
+        for device in ('bad','259',':1','259:x'):
+            with self.assertRaises(AssertionError):c['mount_can_expose_image'](['1','0',device,'/','/x','ro'],identity)
     def test_source_group_exact_git_bytes_and_blobs(self):
         group=json.loads((HERE/'parent-sources.json').read_bytes());self.assertEqual(len(group['parent_sources']),428)
         for row in group['parent_sources']:

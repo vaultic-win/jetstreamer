@@ -2,8 +2,8 @@
 from pathlib import Path
 import datetime,hashlib,json,os,subprocess,runpy
 V=Path('/var/lib/jetstreamer')
-KIT=V/'horizon229-98981869-parent-build-dec10-v1'
-CONTROLS=V/'horizon229-98981869-parent-build-dec10-v1/controls'
+KIT=V/'horizon229-98981869-parent-build-dec10-v2'
+CONTROLS=V/'horizon229-98981869-parent-build-dec10-v2/controls'
 def read(path):return json.loads(Path(path).read_bytes())
 def ref(p):
     p=Path(p)
@@ -18,7 +18,7 @@ def debugfs(path,image):
 def validate():
     assert os.geteuid()==0 and Path(__file__).resolve().parent==CONTROLS
     launch=read(KIT/'launch.json'); admission=read(bound(launch['admission'])); iid=launch['owner']['InvocationID'];unit=admission['unit']
-    assert unit=='qa-foundation-229-98981869-parent-build-dec10-v1.service' and not (Path('/sys/fs/cgroup/system.slice')/unit).exists()
+    assert unit=='qa-foundation-229-98981869-parent-build-dec10-v2.service' and not (Path('/sys/fs/cgroup/system.slice')/unit).exists()
     props=dict(line.split('=',1) for line in run('systemctl','show','-p','ActiveState,Job,MainPID,ControlGroup,Result',unit).splitlines())
     assert all(props[k]==v for k,v in dict(ActiveState='inactive',Job='',MainPID='0',ControlGroup='').items()),props
     journal=[json.loads(l) for l in run('journalctl','-b','-u',unit,'-o','json','--no-pager').splitlines()]

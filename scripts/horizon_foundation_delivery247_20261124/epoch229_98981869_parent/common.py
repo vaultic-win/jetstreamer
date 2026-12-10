@@ -2,9 +2,9 @@
 import datetime, hashlib, json, os, re, subprocess
 from pathlib import Path
 V=Path('/var/lib/jetstreamer')
-KIT=V/'horizon229-98981869-parent-build-dec10-v1'
+KIT=V/'horizon229-98981869-parent-build-dec10-v2'
 CONTROL=KIT/'controls'
-UNIT='qa-foundation-229-98981869-parent-build-dec10-v1.service'
+UNIT='qa-foundation-229-98981869-parent-build-dec10-v2.service'
 REPO=Path('/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10')
 REV='f4d114d157fcfc38cf71c288e168914413ce6916'
 WORKER_KIT=V/'horizon229-98981869-worker-build-dec10-v1'
