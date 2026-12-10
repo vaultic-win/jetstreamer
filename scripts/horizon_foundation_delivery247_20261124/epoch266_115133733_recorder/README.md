@@ -42,28 +42,35 @@ The resulting profile retains CPUs 56–61, guard 62, terminal 63, 144 GiB worke
 RAM and a 192 GiB ext4 tree. The native quote must charge startup, guard, terminal,
 sampling and evidence allowances and all executing peers before production.
 
-## Shared control enrollment still required
+## Shared control enrollment
 
-Once the actual profile/preflight hashes exist, qualify these additions together:
+The native admission, terminal collector, fleet scope, and automatic verification
+handoff now include this exact interval. Existing routes remain registered. The
+new real-profile qualification selectors are:
 
-1. Add `recorder266_115133733.rs` beside the retained native route. Bind the new
-   profile, preflight, scope and receipt hashes; the actual cold cursor; top-level
-   direct custody; source and exact coverage. Preserve every existing route.
-2. Enroll that route in `foundation_roster.rs`, `focused.rs` and `disk230.rs`.
-   Include its producer, periodic guard, terminal watcher, startup and verifier
-   dispatch/collect owners. `frozen_bank.rs` already registers this Bank actor.
-3. Add the new `HourlyScope`/terminal collector route and exact real-profile test.
-   Locate its shared declarative table through `115127248` in
-   `tools/horizon266-overlap-compare/src/terminal/hourly.rs` and `terminal.rs`.
-4. Extend `jetstreamer-r2/src/fleet/focused_foundation.rs` for the exact new unit,
-   profile, preflight, cap, slot range, registered guard and verifier identities.
-   Carry the previous recorder and all 230/253/256 routes and their tests forward.
-5. Adapt the retained `disk_startup.py`, `launch.py`, `verify_private.py` and
-   `prepare_verification.py` using the actual hashes. Register automatic independent
-   PoH verification before replay starts, including the new native release.
+- `native262::foundation_roster::recorder266_115133733::tests::next_266_accepts_the_verified_predecessor_and_workerless_fixture`
+- `terminal::hourly::tests::next266_accepts_local_cursor_translation_only_at_the_verified_bank`
+- `fleet::focused_foundation::tests::next_recorder_266_binds_the_measured_bank_and_rejects_foreign_profile_and_cold_cursor`
 
-The predecessor production launcher contains hard-coded hashes and expectations;
-it must not be used against this interval unchanged. Qualify the combined native,
-collector and fleet tools under a controller-assigned compiler window, then seal
-the standing release and reprice at actual replay admission. No prepared file or
-passing static test is an admission receipt.
+The actual profile SHA-256 is `4116ae78586ad8185d28b46007d0e1be2806017f69dec001eb67d07b1b03571e`;
+preflight is `156ad108b157448fa336b8b4b9ab3b02adf87939cc409140885a184e85819340`.
+To break the profile-hash/static-asset ordering dependency, generate the four
+profile documents into private staging while retaining their canonical runtime
+references, then use the Rust deployment sealer to publish those exact bytes.
+Seal startup dependencies under `assets` and controllers under `control-assets`.
+
+`connect_controls.py REVISION NATIVE_ACCEPTANCE FLEET_ACCEPTANCE COLLECTOR_ACCEPTANCE`
+consumes the three accepted build receipts after the shared compiler has drained.
+It binds their actual PID 1 successes, source hashes and new exact tests, creates
+the dispatch release, and installs the separately admitted verifier and collector
+handoff. It does not take a census or start replay. The launcher requires that
+installation and a fresh full roster, including exact live guards and retained
+RAM, before it permits worker execution.
+
+Root retains final production timing. Invoke the installed `launch.py launch`
+through `foundation266-115133733-recorder-disk-startup-v1.scope` with `MemoryMax=512M`
+and `MemorySwapMax=0`, passing the actual dispatch release digest. The launcher
+rechecks all prerequisites, reserves worker/guard/terminal/startup capacity, arms
+protection before worker release, and sets automatic terminal-to-full-PoH handoff.
+Normalized archive joining remains unverified even after local private PoH passes.
+No prepared file or passing static test is an admission receipt.

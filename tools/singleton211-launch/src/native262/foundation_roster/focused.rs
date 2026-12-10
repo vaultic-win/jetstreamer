@@ -602,6 +602,12 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         monitor_command: recorder266_115127248::MONITOR, custody_field: "bootstrap_custody",
     },
     FirstHourly {
+        replay: &NEXT_RECORDER_266, all_cpus: recorder266_115133733::ALL_CPUS, exclusive: recorder266_115133733::EXCLUSIVE,
+        guard_cpu: 62, terminal_cpu: 63, terminal_cores: "63,127", first_recorded: recorder266_115133733::FIRST,
+        terminal_unit: recorder266_115133733::TERMINAL, roster_schema: recorder266_115133733::ROSTER_SCHEMA,
+        monitor_command: recorder266_115133733::MONITOR, custody_field: "bootstrap_custody",
+    },
+    FirstHourly {
         replay: &STOCK_DISK_230, all_cpus: disk230::stock::ALL_CPUS, exclusive: disk230::stock::EXCLUSIVE,
         guard_cpu: 22, terminal_cpu: 23, terminal_cores: "23,87", first_recorded: disk230::stock::FIRST,
         terminal_unit: disk230::stock::TERMINAL, roster_schema: disk230::stock::ROSTER_SCHEMA,
@@ -1645,6 +1651,14 @@ pub(super) const ADJACENT_RECORDER_266: Focused = Focused {
     scratch_cap: recorder266_115127248::TREE, receipt_disk: disk266::RECEIPTS, producer_memory: disk266::RAM,
     preflight_schema: "foundation-epoch266-115127248-recorder-disk-preflight-v1",
     preflight_sha: recorder266_115127248::PREFLIGHT_SHA, profile_sha: recorder266_115127248::PROFILE_SHA,
+};
+
+pub(super) const NEXT_RECORDER_266: Focused = Focused {
+    epoch: 266, unit: recorder266_115133733::UNIT, guard: recorder266_115133733::GUARD, root: recorder266_115133733::ROOT, state: recorder266_115133733::STATE,
+    kind: recorder266_115133733::KIND, first: recorder266_115133733::FIRST, last: recorder266_115133733::LAST, cpus: recorder266_115133733::CPUS,
+    scratch_cap: recorder266_115133733::TREE, receipt_disk: disk266::RECEIPTS, producer_memory: disk266::RAM,
+    preflight_schema: "foundation-epoch266-115133733-recorder-disk-preflight-v1",
+    preflight_sha: recorder266_115133733::PREFLIGHT_SHA, profile_sha: recorder266_115133733::PROFILE_SHA,
 };
 
 pub(super) const STOCK_DISK_230: Focused = Focused {
@@ -3028,6 +3042,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &STANDALONE_DISK_266,
     &RECORDER_DISK_266,
     &ADJACENT_RECORDER_266,
+    &NEXT_RECORDER_266,
     &STOCK_DISK_230,
     &RETAINED_DISK_264,
     &RETAINED_DISK_264_SUCCESSOR,
@@ -4187,7 +4202,7 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 format!("foundation-epoch264-{}-disk-pid1-exit-v1", scope.last)
             } else if [disk266::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, disk229_standalone::UNIT, disk229_trace::UNIT].contains(&scope.unit) {
                 format!("foundation-epoch{}-{}-standalone-disk-pid1-exit-v1", scope.epoch, scope.last)
-            } else if [disk266::recorder::UNIT, recorder266_115127248::UNIT].contains(&scope.unit) {
+            } else if [disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT].contains(&scope.unit) {
                 format!("foundation-epoch266-{}-recorder-disk-pid1-exit-v1", scope.last)
             } else if scope.unit == disk230_corrected::UNIT {
                 format!("foundation-epoch230-{}-corrected-disk-pid1-exit-v1", scope.last)
@@ -4237,7 +4252,7 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 format!("foundation-epoch264-{}-disk-terminal-v1", scope.last)
             } else if [disk266::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, disk229_standalone::UNIT, disk229_trace::UNIT].contains(&scope.unit) {
                 format!("foundation-epoch{}-{}-standalone-disk-terminal-v1", scope.epoch, scope.last)
-            } else if [disk266::recorder::UNIT, recorder266_115127248::UNIT].contains(&scope.unit) {
+            } else if [disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT].contains(&scope.unit) {
                 format!("foundation-epoch266-{}-recorder-disk-terminal-v1", scope.last)
             } else if scope.unit == disk230_corrected::UNIT {
                 format!("foundation-epoch230-{}-corrected-disk-terminal-v1", scope.last)
@@ -4267,7 +4282,7 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
             && terminal["last_slot"] == scope.last
             && terminal["guard_drained"] == true
             && (![HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit, CHECKPOINT_264.unit, CHECKPOINT_264_RETRY.unit, CHECKPOINT_264_LARGER.unit, CHECKPOINT_264_SCRATCH384.unit, CHECKPOINT_264_ADJACENT.unit, CHECKPOINT_264_RETAINED.unit, CHECKPOINT_264_114079612.unit, CHECKPOINT_264_114079612_OOM_RETRY.unit].contains(&scope.unit) || terminal["producer_drained"] == true)
-            && (![disk264::UNIT, disk264::successor::UNIT, disk230::stock::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, disk266::UNIT, disk266::recorder::UNIT, recorder266_115127248::UNIT, disk229_standalone::UNIT, disk229_trace::UNIT, disk230_corrected::UNIT, stock230_99649822::UNIT, stock230_99657573::UNIT, stock230_99665644::UNIT].contains(&scope.unit) || terminal["producer_drained"] == true)
+            && (![disk264::UNIT, disk264::successor::UNIT, disk230::stock::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, disk266::UNIT, disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT, disk229_standalone::UNIT, disk229_trace::UNIT, disk230_corrected::UNIT, stock230_99649822::UNIT, stock230_99657573::UNIT, stock230_99665644::UNIT].contains(&scope.unit) || terminal["producer_drained"] == true)
             && terminal["publication_authorized"] == false
             && closed,
         "first-hourly replay terminal does not close the sampled private replay"
@@ -5805,7 +5820,7 @@ impl Focused {
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if [disk230::UNIT, disk230::stock::UNIT, disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, disk266::UNIT, disk266::recorder::UNIT, recorder266_115127248::UNIT, disk229_standalone::UNIT, disk229_trace::UNIT, disk230_corrected::UNIT, stock230_99649822::UNIT, stock230_99657573::UNIT, stock230_99665644::UNIT].contains(&self.unit) {
+        if [disk230::UNIT, disk230::stock::UNIT, disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, disk266::UNIT, disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT, disk229_standalone::UNIT, disk229_trace::UNIT, disk230_corrected::UNIT, stock230_99649822::UNIT, stock230_99657573::UNIT, stock230_99665644::UNIT].contains(&self.unit) {
             return disk230::TERMINAL_MEMORY;
         }
         if self.is_checkpoint264() {
@@ -7948,6 +7963,9 @@ impl Focused {
         if self.unit == recorder266_115127248::UNIT {
             return recorder266_115127248::preflight();
         }
+        if self.unit == recorder266_115133733::UNIT {
+            return recorder266_115133733::preflight();
+        }
         if self.unit == disk230::stock::UNIT {
             return disk230::stock::preflight();
         }
@@ -8621,6 +8639,9 @@ impl Focused {
         }
         if self.unit == recorder266_115127248::UNIT {
             return recorder266_115127248::live(n);
+        }
+        if self.unit == recorder266_115133733::UNIT {
+            return recorder266_115133733::live(n);
         }
         if self.unit == disk230::stock::UNIT {
             return disk230::stock::live(n);
