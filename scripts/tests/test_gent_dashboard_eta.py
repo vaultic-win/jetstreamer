@@ -1203,7 +1203,8 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                     "executing_replay": False}
         plan = {"host": "Example", "first_epoch": 270, "last_epoch": 272,
                 "expected_lanes": 3, "sampled_at": self.sample.isoformat(),
-                "r2_pairs": [], "disk": {"used": 1, "available": 1, "reserved": 0}}
+                "r2_pairs": [], "forecast_epochs": [],
+                "disk": {"used": 1, "available": 1, "reserved": 0}}
         for field in ("delivery_delta", "verification_delta"):
             with self.subTest(field=field):
                 html = RENDERER.render(plan | {"lanes": [replay, upload | {field: 100}, readback]})
