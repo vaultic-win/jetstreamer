@@ -4286,14 +4286,14 @@ mod tests {
     #[test]
     fn causal_229_shared_receipts_require_exact_key_path_digest_mode_and_group() {
         for &(key, path, sha, mode, gid) in CAUSAL229_SHARED_EVIDENCE {
-            let bound = BoundFile {path: PathBuf::from(path), sha256: sha.to_owned()};
+            let bound = BoundFile {path: Path::new(path).to_path_buf(), sha256: sha.to_owned()};
             assert!(causal229_shared_custody(key, &bound, mode, gid));
             assert!(!causal229_shared_custody("foreign", &bound, mode, gid));
             assert!(!causal229_shared_custody(key, &bound, mode | 0o200, gid));
             assert!(!causal229_shared_custody(key, &bound, mode, gid + 1));
             let foreign = BoundFile {path: Path::new(path).with_file_name("foreign.json"), sha256: sha.to_owned()};
             assert!(!causal229_shared_custody(key, &foreign, mode, gid));
-            let wrong = BoundFile {path: PathBuf::from(path), sha256: "0".repeat(64)};
+            let wrong = BoundFile {path: Path::new(path).to_path_buf(), sha256: "0".repeat(64)};
             assert!(!causal229_shared_custody(key, &wrong, mode, gid));
         }
     }
