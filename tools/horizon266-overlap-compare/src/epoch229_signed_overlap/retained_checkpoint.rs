@@ -46,6 +46,17 @@ const TRACE: RetainedReplay = RetainedReplay {
     result_schema: "foundation-epoch229-98977566-trace-private-retained-overlap-v1",
     signed_vote: None,
 };
+const TOKEN_TRIAL: RetainedReplay = RetainedReplay {
+    state: "/var/lib/jetstreamer/horizon229-98978313-token-trial-runtime-v1",
+    unit: "horizon-qualify-229-hourly-98978468-bank98978313-token-trial-v1.service",
+    invocation: "c63ad7f9d1fa452d87c5e395585705e4",
+    launch_sha: "67467dd8d0aa33ff8626afa91cc99f445b11367179a7e7126305f2c96d98179f",
+    archive: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98978313-v1/output/epoch-229-98939267-98978468.jet",
+    result_schema: "foundation-epoch229-98978313-token-private-retained-overlap-v1",
+    signed_vote: None,
+};
+const TOKEN_VERIFICATION: &str = "/var/lib/jetstreamer/horizon229-98978313-segment-verification-v1";
+const TOKEN_VERIFIER: &str = "foundation-229-98978313-full-poh-v1.service";
 const TRACE_VERIFICATION: &str = "/var/lib/jetstreamer/horizon229-98977566-trace-verification-v1";
 const TRACE_VERIFIER: &str = "qa-foundation-229-98977566-private-verification-v1.service";
 
@@ -138,7 +149,7 @@ fn trace_receipt(state: &str, receipt: &Value, name: &str) -> Result<Value> {
 
 pub(crate) fn compare_98977566_trace(terminal_sha: &str, drain_sha: &str) -> Result<Value> {
     let replay = &TRACE;
-    let terminal = closed_terminal(replay, terminal_sha)?;
+    let terminal = closed_terminal(replay, terminal_sha, 2 << 20)?;
     let terminal_ref =
         json!({"path":format!("{}/terminal.json", replay.state),"sha256":terminal_sha});
     let drain_path = format!("{TRACE_VERIFICATION}/verified-drain.json");
@@ -161,6 +172,81 @@ pub(crate) fn compare_98977566_trace(terminal_sha: &str, drain_sha: &str) -> Res
     result["successor_verifier_drain"] = json!({"path":drain_path,"sha256":drain_sha});
     result["vote_boundary_trace"] = trace.clone();
     Ok(result)
+}
+
+/// Compare the complete retained prefix after independent PoH and PID 1 closure.
+pub(crate) fn compare_98978313_token(terminal_sha: &str, drain_sha: &str) -> Result<Value> {
+    let replay = &TOKEN_TRIAL;
+    let terminal = closed_terminal(replay, terminal_sha, 4 << 20)?;
+    let terminal_ref =
+        json!({"path":format!("{}/terminal.json", replay.state),"sha256":terminal_sha});
+    let drain_path = format!("{TOKEN_VERIFICATION}/verified-drain.json");
+    let drain = bound_json(&drain_path, drain_sha)?;
+    let completion = trace_receipt(TOKEN_VERIFICATION, &drain["completion"], "completion.json")?;
+    let launch = trace_receipt(TOKEN_VERIFICATION, &drain["launch"], "launch.json")?;
+    let admission = trace_receipt(TOKEN_VERIFICATION, &launch["admission"], "admission.json")?;
+    let scope = trace_receipt(
+        TOKEN_VERIFICATION,
+        &admission["scope"],
+        "qualified-scope.json",
+    )?;
+    check_token_verification(
+        &terminal_ref,
+        &terminal,
+        &drain,
+        &completion,
+        &launch,
+        &admission,
+        &scope,
+    )?;
+    require_pid1_success(
+        &drain["pid1"],
+        &format!("{TOKEN_VERIFICATION}/verifier-pid1.jsonl"),
+        TOKEN_VERIFIER,
+        launch["invocation_id"]
+            .as_str()
+            .context("missing verifier invocation")?,
+    )?;
+    let mut result = compare_archives(replay, terminal_sha, &terminal)?;
+    result["successor_verification"] = drain["completion"].clone();
+    result["successor_verifier_drain"] = json!({"path":drain_path,"sha256":drain_sha});
+    Ok(result)
+}
+
+fn check_token_verification(
+    terminal_ref: &Value,
+    terminal: &Value,
+    drain: &Value,
+    completion: &Value,
+    launch: &Value,
+    admission: &Value,
+    scope: &Value,
+) -> Result<()> {
+    let archive = &terminal["private_output"];
+    ensure!(
+        launch["unit"] == TOKEN_VERIFIER
+            && launch["owner"]["Id"] == TOKEN_VERIFIER
+            && launch["invocation_id"].as_str().is_some_and(|s| hex(s, 32))
+            && launch["invocation_id"] == launch["owner"]["InvocationID"]
+            && scope["epoch"] == EPOCH
+            && scope["first_slot"] == FIRST
+            && scope["last_slot"] == LAST
+            && scope["terminal"] == *terminal_ref
+            && scope["archive"] == *archive
+            && launch["scope"] == admission["scope"]
+            && drain["producer_terminal"] == *terminal_ref
+            && drain["launch"] == completion["launch"]
+            && completion["invocation_id"] == launch["invocation_id"]
+            && completion["archive"] == *archive
+            && completion["positions"] == LAST - FIRST + 1
+            && completion["full_poh_verified"] == true
+            && drain["full_poh_verified"] == true
+            && [drain, completion, launch, admission, scope]
+                .iter()
+                .all(|x| x["publication_authorized"] == false),
+        "epoch 229 token trial lacks a matching private full PoH receipt"
+    );
+    Ok(())
 }
 
 fn check_trace_verification(
@@ -201,7 +287,11 @@ fn check_trace_verification(
     Ok(())
 }
 
-fn closed_terminal(replay: &RetainedReplay, terminal_sha: &str) -> Result<Value> {
+fn closed_terminal(
+    replay: &RetainedReplay,
+    terminal_sha: &str,
+    journal_limit: u64,
+) -> Result<Value> {
     let terminal_path = format!("{}/terminal.json", replay.state);
     let launch_path = format!("{}/cadence-registration.json", replay.state);
     let terminal = bound_json(&terminal_path, terminal_sha)?;
@@ -217,13 +307,13 @@ fn closed_terminal(replay: &RetainedReplay, terminal_sha: &str) -> Result<Value>
         replay,
         &terminal["terminal_journal_tail"],
         "worker.journal",
-        2 << 20,
+        journal_limit,
     )?)?;
     Ok(terminal)
 }
 
 fn compare_retained(replay: &RetainedReplay, terminal_sha: &str) -> Result<Value> {
-    let terminal = closed_terminal(replay, terminal_sha)?;
+    let terminal = closed_terminal(replay, terminal_sha, 2 << 20)?;
     let boundary = sealed_journal(
         replay,
         &terminal["protected_repair_boundary"],
@@ -341,6 +431,48 @@ mod tests {
         let mut changed = terminal.clone();
         changed["private_output"]["sha256"] = json!("different archive");
         assert!(check(&changed, &completion, &drain).is_err());
+    }
+
+    #[test]
+    fn token_comparison_requires_the_same_private_verifier_and_successor_bytes() {
+        let terminal_ref = json!({"path":"terminal","sha256":"receipt"});
+        let archive = json!({"path":TOKEN_TRIAL.archive,"sha256":"archive"});
+        let terminal = json!({"private_output":archive});
+        let id = "a228d642c79c4582a0cfbb9e61eadcc1";
+        let scope_ref = json!({"path":"scope","sha256":"scope"});
+        let launch_ref = json!({"path":"launch","sha256":"launch"});
+        let launch = json!({"unit":TOKEN_VERIFIER,"owner":{"Id":TOKEN_VERIFIER,"InvocationID":id},
+            "invocation_id":id,"scope":scope_ref,"publication_authorized":false});
+        let admission = json!({"scope":scope_ref,"publication_authorized":false});
+        let scope = json!({"epoch":EPOCH,"first_slot":FIRST,"last_slot":LAST,
+            "terminal":terminal_ref,"archive":archive,"publication_authorized":false});
+        let drain = json!({"producer_terminal":terminal_ref,"launch":launch_ref,
+            "full_poh_verified":true,"publication_authorized":false});
+        let mut completion = json!({"launch":launch_ref,"invocation_id":id,"archive":archive,
+            "positions":LAST-FIRST+1,"full_poh_verified":true,"publication_authorized":false});
+        let check = |candidate: &Value| {
+            check_token_verification(
+                &terminal_ref,
+                &terminal,
+                &drain,
+                candidate,
+                &launch,
+                &admission,
+                &scope,
+            )
+        };
+        assert!(check(&completion).is_ok());
+        for (field, bad) in [
+            ("archive", json!({"path":"elsewhere","sha256":"archive"})),
+            ("positions", json!(LAST - FIRST)),
+            ("invocation_id", json!("another")),
+            ("publication_authorized", json!(true)),
+        ] {
+            let good = completion[field].take();
+            completion[field] = bad;
+            assert!(check(&completion).is_err(), "{field}");
+            completion[field] = good;
+        }
     }
 
     #[test]

@@ -842,6 +842,9 @@ fn main() -> Result<()> {
         [command, terminal, boundary] if command == "compare-229-98970796-fourth-repair-overlap" => {
             epoch229_signed_overlap::compare_fourth_repair(terminal, boundary)?
         }
+        [command, terminal, drain] if command == "compare-229-98978313-token-retained-overlap" => {
+            epoch229_signed_overlap::compare_98978313_token(terminal, drain)?
+        }
         [command, terminal, drain] if command == "compare-229-98977566-trace-retained-overlap" => {
             epoch229_signed_overlap::compare_98977566_trace(terminal, drain)?
         }
