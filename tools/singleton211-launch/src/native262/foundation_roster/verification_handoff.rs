@@ -207,6 +207,22 @@ const SCOPES: &[Scope] = &[
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: true,
     },
+
+    Scope {
+        state: "horizon266-115139016-recorder-private-verification-v1",
+        runtime: "horizon266-115139016-recorder-disk-v1",
+        units: [
+            "foundation-266-115139016-recorder-verification-dispatch-v1.service",
+            "qa-foundation-266-115139016-recorder-private-verification-v1.service",
+            "foundation-266-115139016-recorder-verification-collect-v1.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115139016_recorder/verify_private.py"
+        ),
+        admin_cores: ("63", "63,127"),
+        verify_cores: ("56-57", "56-57,120-121"),
+        digest_admission: true,
+    },
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -253,7 +269,7 @@ fn sealed(path: PathBuf) -> Result<(Bound, Value)> {
 impl Scope {
     fn actor_path(&self) -> PathBuf {
         let base = Path::new("/var/lib/jetstreamer");
-        if ["horizon266-115127248-recorder-disk-v1", "horizon266-115133733-recorder-disk-v1"].contains(&self.runtime) {
+        if ["horizon266-115127248-recorder-disk-v1", "horizon266-115133733-recorder-disk-v1", "horizon266-115139016-recorder-disk-v1"].contains(&self.runtime) {
             base.join(self.runtime).join("control-assets/verify-private.py")
         } else {
             base.join(self.state).join("verify-private.py")
