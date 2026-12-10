@@ -3162,7 +3162,8 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
             "epoch 230 v1.6.27 continuation bindings differ"
         );
     }
-    if claim.epoch == 266 {
+    // The recorder retry has an ext4 admission and invocation-bound release checked above.
+    if claim.epoch == 266 && claim.unit != RECORDER_115121901_266_UNIT {
         let window = window_scope(&claim.unit);
         let release = evidence(launch, "guard_release_fit")?;
         let release_schema = if claim.unit == PREDECESSOR_266_UNIT {
@@ -3791,6 +3792,36 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "requires the live Foundation epoch 266 recorder"]
+    fn live_recorder_266_validates_the_complete_diagnostic_claim() {
+        let path = Path::new(RECORDER_115121901_266_PROFILE).with_file_name("cadence-registration.json");
+        let raw = fs::read(&path).unwrap();
+        let launch: Value = serde_json::from_slice(&raw).unwrap();
+        let mut claim = DiagnosticClaim {
+            epoch: 266, unit: RECORDER_115121901_266_UNIT.to_owned(),
+            invocation_id: launch["invocation_id"].as_str().unwrap().to_owned(),
+            scratch_path: RECORDER_115121901_266_ROOT.into(),
+            launch_receipt: BoundFile { path, sha256: { use sha2::Digest; format!("{:x}", sha2::Sha256::digest(raw)) } },
+        };
+        super::super::checked_diagnostic_launch(&claim).expect("full recorder claim and guard release");
+        let stdout = std::process::Command::new("systemctl").args(["show", &claim.unit, "-p",
+            "MainPID,ControlGroup,ExecStart,InvocationID,ActiveState"]).output().unwrap();
+        assert!(stdout.status.success());
+        let mut current = json!({});
+        for line in std::str::from_utf8(&stdout.stdout).unwrap().lines() {
+            let (key, value) = line.split_once('=').unwrap();
+            current[key] = json!(value);
+        }
+        assert_eq!(current["ActiveState"], "active");
+        assert_eq!(current["InvocationID"], claim.invocation_id);
+        check_live(&claim, &current).expect("actual producer executable and PID 1 command");
+        let wrong = launch.clone();
+        claim.unit = DISK_115121901_266_UNIT.to_owned();
+        assert_eq!(launch_matches(&claim, &wrong), Some(false));
+        assert!(super::super::checked_diagnostic_launch(&claim).is_err());
+    }
+
     #[test]
     #[ignore = "requires the sealed Foundation recorder profile and retained input evidence"]
     fn recorder_266_requires_the_exact_source_worker_and_private_workspace() {
