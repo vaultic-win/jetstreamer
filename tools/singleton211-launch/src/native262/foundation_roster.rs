@@ -37,6 +37,7 @@ mod keeper266;
 mod retired261;
 mod interval141;
 mod replay256;
+mod reaped230;
 mod replay258;
 mod replay260;
 mod replay263;
@@ -97,6 +98,7 @@ mod split227;
 mod demotion229;
 mod disk230;
 mod disk264;
+mod disk264_standalone;
 mod disk266;
 mod vote_boundary;
 mod capitalization271;
@@ -1513,7 +1515,7 @@ fn terminal_extract_226(n: &mut Native, booking: &Value, proof: &Bound) -> Resul
 fn terminal_replay_230(n: &mut Native, booking: &Value) -> Result<Option<Bound>> {
     let producer = n.show_fields(
         REPLAY_230,
-        "ActiveState,InvocationID,MainPID,ControlGroup,Job,NRestarts,Result,ExecMainStatus",
+        "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job,NRestarts,Result,ExecMainStatus",
     )?;
     if producer["ActiveState"] == "active" {
         return Ok(None);
@@ -1521,11 +1523,21 @@ fn terminal_replay_230(n: &mut Native, booking: &Value) -> Result<Option<Bound>>
     let proof = Bound::new(TERMINAL_230.0, TERMINAL_230.1);
     let closed = proof.sealed()?;
     let invocation = &booking["owners"][REPLAY_230]["InvocationID"];
-    let timer = n.show_fields("horizon-230-middle-protective-v1.timer", "ActiveState,Job")?;
+    let timer = n.show_fields("horizon-230-middle-protective-v1.timer", "Id,LoadState,ActiveState,SubState,InvocationID,Job")?;
     let guard = n.show_fields(
         "horizon-230-middle-protective-v1.service",
-        "ActiveState,MainPID,ControlGroup,Job",
+        "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job",
     )?;
+    let exact_failure = reaped230::failed(&producer, invocation);
+    let removed_after_reboot = if producer["LoadState"] == "not-found" {
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+        let system_slice = Path::new("/sys/fs/cgroup/system.slice");
+        reaped230::matches(&closed, invocation, &producer, &guard, &timer, boot.trim())
+            && !system_slice.join(REPLAY_230).try_exists()?
+            && !system_slice.join("horizon-230-middle-protective-v1.service").try_exists()?
+    } else {
+        false
+    };
     ensure!(
         closed["schema"] == "foundation-epoch230-middle-execution-mismatch-terminal-v1"
             && closed["epoch"] == 230
@@ -1534,14 +1546,7 @@ fn terminal_replay_230(n: &mut Native, booking: &Value) -> Result<Option<Bound>>
             && &closed["manager_event"]["INVOCATION_ID"] == invocation
             && closed["diagnostics_retained"] == true
             && closed["physical_reclamation_bytes"] == 0
-            && producer["ActiveState"] == "failed"
-            && &producer["InvocationID"] == invocation
-            && producer["Result"] == "exit-code"
-            && producer["ExecMainStatus"] == "1"
-            && producer["MainPID"] == "0"
-            && producer["ControlGroup"] == ""
-            && producer["Job"] == ""
-            && producer["NRestarts"] == "0"
+            && (exact_failure || removed_after_reboot)
             && timer["ActiveState"] == "inactive"
             && timer["Job"] == ""
             && matches!(guard["ActiveState"].as_str(), Some("inactive" | "failed"))
@@ -2364,7 +2369,7 @@ fn guard_binding(
             SCRATCH_RETRY_V4_99610874_230_GUARD
         } else if guard == RETAINED_99618434_230.guard {
             RETAINED_99618434_230_GUARD
-        } else if [disk230::GUARD, disk230::stock::GUARD, disk264::GUARD, disk264::successor::GUARD, disk266::GUARD].contains(&guard) {
+        } else if [disk230::GUARD, disk230::stock::GUARD, disk264::GUARD, disk264::successor::GUARD, disk264_standalone::GUARD, disk266::GUARD].contains(&guard) {
             disk230::GUARD_IMAGE
         } else if guard == RETAINED_99625903_230.guard {
             RETAINED_99625903_230_GUARD
@@ -3854,7 +3859,7 @@ fn measure(
         else if retained_231 || extension_231 { 8 }
         else if hourly_231 { 7 }
         else if first_hourly_quote.is_some_and(|scope| [disk230::stock::UNIT, disk266::UNIT].contains(&scope.replay.unit)) { 6 }
-        else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit)) { 4 }
+        else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit)) { 4 }
         else if checkpoint_227_candidate.is_some() { 10 }
         else if verify_231_overlap { units::parse_cpu_list(verify_231_cpus)?.len() }
         else if matches!(&quote, Some(Quote::Verify227(..))) { 2 }
@@ -4039,7 +4044,7 @@ fn measure(
                 11
             } else if [disk230::stock::UNIT, disk266::UNIT].contains(&scope.replay.unit) {
                 8
-            } else if scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit) {
+            } else if scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit) {
                 6
             } else {
                 10
@@ -5138,6 +5143,10 @@ fn measure(
             capacity::add(capitalization271::TAIL_REPLAY_DISK, capitalization271::TAIL_REPLAY_RECEIPTS)?,
             capitalization271::CANDIDATE_MEMORY,
         ),
+        Some(Quote::Focused(spec, _)) if spec.unit == disk264_standalone::UNIT => (
+            disk264_standalone::TREE + disk264_standalone::SAMPLING + disk264_standalone::RECEIPTS,
+            disk264_standalone::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
+        ),
         Some(Quote::Focused(spec, _)) if spec.unit == disk266::UNIT => (
             disk266::TREE + disk266::SAMPLING + disk266::RECEIPTS,
             disk266::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
@@ -5747,15 +5756,20 @@ fn measure(
             let worker_floor = disk_floor.max(capacity::add(protected - disk_floor, spec.receipt_disk)?);
             evidence[spec.quote_key()]["minimum_free_bytes"] = json!(worker_floor);
         }
-        if spec.unit == disk266::UNIT {
+        if [disk266::UNIT, disk264_standalone::UNIT].contains(&spec.unit) {
+            let (tree, sampling) = if spec.unit == disk266::UNIT {
+                (disk266::TREE, disk266::SAMPLING)
+            } else {
+                (disk264_standalone::TREE, disk264_standalone::SAMPLING)
+            };
             let profile = spec.profile().sealed()?;
             let binding = &mut evidence[spec.quote_key()];
             binding["profile"] = json!(spec.profile());
             binding["predecessor_terminal"] = profile["predecessor_terminal"].clone();
             binding["predecessor_poh_drain"] = profile["predecessor_poh_drain"].clone();
             binding["bootstrap_bank_witness"] = profile["bootstrap_bank_witness"].clone();
-            binding["sampled_tree_cap_bytes"] = json!(disk266::TREE);
-            binding["filesystem_guard_sampling_allowance_bytes"] = json!(disk266::SAMPLING);
+            binding["sampled_tree_cap_bytes"] = json!(tree);
+            binding["filesystem_guard_sampling_allowance_bytes"] = json!(sampling);
             binding["minimum_free_bytes"] = json!(disk230::worker_floor(protected, disk_floor)?);
             binding["workspace_filesystem"] = json!("ext4");
             binding["kernel_filesystem_quota"] = json!(false);
@@ -6722,7 +6736,7 @@ pub fn run() -> Result<()> {
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk266::FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::FLAG | disk266::FLAG
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
@@ -7171,7 +7185,7 @@ pub fn run() -> Result<()> {
                         | "--retry-next-v1627-230-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk266::FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::FLAG | disk266::FLAG
                         | "--focused258-quote"
                         | "--focused260-quote"
                         | "--overlap266-quote"
@@ -7284,6 +7298,7 @@ pub fn run() -> Result<()> {
                 Some(disk230::stock::FLAG) => &focused::STOCK_DISK_230,
                 Some(disk264::FLAG) => &focused::RETAINED_DISK_264,
                 Some(disk264::successor::FLAG) => &focused::RETAINED_DISK_264_SUCCESSOR,
+                Some(disk264_standalone::FLAG) => &focused::STANDALONE_DISK_264,
                 Some(FOLLOWING_99556007_230_FLAG) => &FOLLOWING_99556007_230,
                 Some("--focused258-quote") => &RESTORE_258,
                 Some("--focused260-quote") => &RESTORE_260,

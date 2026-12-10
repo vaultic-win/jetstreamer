@@ -1442,6 +1442,30 @@ pub(super) const EPOCH264_CHECKPOINT_RETAINED_114086812_DISK: Hourly = Hourly {
     ..EPOCH264_CHECKPOINT_RETAINED_114079612_DISK
 };
 
+pub(super) const EPOCH264_114114098_STANDALONE_DISK: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon264-114114098-standalone-disk-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-264-114114098-standalone-v1",
+    unit: "horizon-qualify-264-114114098-standalone-disk-v1.service",
+    guard: "horizon-264-114114098-standalone-disk-protective-v1.service",
+    timer: "horizon-264-114114098-standalone-disk-protective-v1.timer",
+    kind: "epoch264-private-114114098-standalone-disk-window",
+    profile_sha: "6a6bb7496bb0713410c57224d40aed1a665825056949c443844aea23e3cddbcc",
+    preflight_sha: "8ac4c8c04b8562d126ac4a9fa9a34a26401c63c0121ca60927679fd0a951bdfc",
+    bootstrap: 114_086_812,
+    first_record: 114_086_813,
+    last: 114_114_098,
+    bootstrap_accounts: EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.terminal_accounts,
+    bootstrap_block: EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.terminal_block,
+    terminal_accounts: "EGxfCZYyjhD7q7HZPmkcHc2E9fFf7XnQ9BJ135wLeD9s",
+    terminal_block: "ApL6Cx25zjP5uKZVRPwaK53z6CRKhGeAAqSFcR6BrUyB",
+    cap: 464 << 30,
+    exit_schema: "foundation-epoch264-114114098-standalone-disk-pid1-exit-v1",
+    terminal_schema: "foundation-epoch264-114114098-standalone-disk-terminal-v1",
+    release_schema: "foundation-epoch264-114114098-disk-guard-release-fit-v1",
+    archive: "output/epoch-264-slots-114086813-114114098.jet",
+    ..EPOCH264_CHECKPOINT_RETAINED_114086812_DISK
+};
+
 fn bind_adjacent_296_predecessor(scope: &Hourly, profile: &Value) -> Result<()> {
     let (prior_positions, prior_blocks) = if scope.unit == EPOCH296_128237150_ADJACENT.unit {
         (7_768, 7_600)
@@ -1766,7 +1790,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         );
     }
 
-    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let held_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -1951,12 +1975,12 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
-    if [EPOCH230_99641735_STOCK_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
         let profile: Reference = serde_json::from_value(launch["profile"].clone())?;
         let witness: Reference = serde_json::from_value(profile.read()?["bootstrap_bank_witness"].clone())?;
         let proof = witness.read()?;
         ensure!(
-            (if scope.epoch == 266 {
+            (if scope.unit != EPOCH230_99641735_STOCK_DISK.unit {
                 proof["result"]["comparison"]["consensus_match"] == true
             } else {
                 proof["consensus_match"] == true
@@ -2840,7 +2864,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
+            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
                 21_650_000
             } else if scope.unit == EPOCH230_99633916_DISK.unit {
                 28_850_000
@@ -3014,6 +3038,22 @@ mod tests {
         assert_eq!(scope.last - scope.bootstrap, 6_551);
         assert_eq!(scope.bootstrap_accounts, EPOCH296_128193392_ADJACENT.terminal_accounts);
         assert_eq!(scope.bootstrap_block, EPOCH296_128193392_ADJACENT.terminal_block);
+    }
+
+    #[test]
+    fn standalone_264_keeps_the_verified_boundary_and_output_extent() {
+        let scope = &EPOCH264_114114098_STANDALONE_DISK;
+        let predecessor = &EPOCH264_CHECKPOINT_RETAINED_114086812_DISK;
+        assert_eq!(scope.bootstrap, predecessor.last);
+        assert_eq!(scope.bootstrap_accounts, predecessor.terminal_accounts);
+        assert_eq!(scope.bootstrap_block, predecessor.terminal_block);
+        assert_eq!(scope.worker_sha, predecessor.worker_sha);
+        assert_eq!(scope.first_record, scope.bootstrap + 1);
+        assert_eq!(scope.last - scope.first_record + 1, 27_286);
+        let mut manifest = fixture_manifest(scope);
+        authorize_manifest(scope, &manifest).unwrap();
+        manifest.terminal.slot -= 1;
+        assert!(authorize_manifest(scope, &manifest).is_err());
     }
 
     #[test]
