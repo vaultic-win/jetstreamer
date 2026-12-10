@@ -1,5 +1,6 @@
 """Qualify inputs or run/collect a separately admitted private SHA-256 and full PoH check."""
 import argparse
+from contextlib import contextmanager
 import base64
 import hashlib
 import json
@@ -15,7 +16,7 @@ import tempfile
 V = Path("/var/lib/jetstreamer")
 RUNTIME = V / "horizon230-99641735-corrected-disk-v1"
 # Separate immutable generation binds the census that includes the new 266 producer.
-STATE = V / "horizon230-99641735-corrected-private-verification-v2"
+STATE = V / "horizon230-99641735-corrected-private-verification-v3"
 PRODUCER = "horizon-qualify-230-99641735-corrected-disk-v1.service"
 WATCHER = "epoch230-99641735-corrected-disk-terminal-v1.service"
 GUARD = "horizon-230-99641735-corrected-disk-protective-v1"
@@ -235,6 +236,18 @@ def drained_inputs():
         assert path.resolve()==path and stat.S_ISREG(st.st_mode) and st.st_uid==1000 and h["ident"](st)==item["identity"]
     return dict(terminal=t_ref,registration=t["launch"],watcher=h["reference"](RUNTIME/"terminal-watcher.json"),pid1_success=journal)
 
+@contextmanager
+def admission_census(h, roster_bin):
+    # The native census takes the same campaign lock. Reconcile its result under
+    # our subsequent lock before reserving resources or asking PID 1 to start.
+    folder=V/f"horizon262-foundation-roster-230-private-verify-{time.time_ns()}"
+    reply=json.loads(h["run"](roster_bin["path"],str(folder),"--active-census-ready-226",timeout=90))
+    assert reply==h["reference"](folder/"roster.json")
+    census=h["bound"](reply)
+    with h["cycle_lock"]():
+        yield reply, census
+
+
 def dispatch(scope_sha):
     h=helper()
     actor=h["reference"](Path(__file__).resolve())
@@ -268,7 +281,8 @@ def dispatch(scope_sha):
     dispatch_ref=h["publish"](STATE/f"dispatch-{owner['InvocationID']}.json",dict(owner=owner,closure=closed,actor=actor,scope=h["reference"](scope_file),publication_authorized=False))
     s=plan(); assert scope["reader"]==s["reader"]
     shared=h["support_tools"]()
-    with h["cycle_lock"]():
+    with admission_census(h, roster_bin) as (reply, census):
+        assert drained_inputs() == closed
         if (STATE/"admission.json").exists():
             admission=h["bound"](h["reference"](STATE/"admission.json"))
             assert admission["terminal"]==closed["terminal"] and admission["actor"]==actor
@@ -279,10 +293,6 @@ def dispatch(scope_sha):
                 return dict(active_launch=h["reference"](launch))
             raise RuntimeError("private verifier admission exists without a launch; reconcile PID 1 before another dispatch")
         h["drained"](UNIT)
-        folder=V/f"horizon262-foundation-roster-230-private-verify-{time.time_ns()}"
-        reply=json.loads(h["run"](roster_bin["path"],str(folder),"--active-census-ready-226",timeout=90))
-        assert reply==h["reference"](folder/"roster.json")
-        census=h["bound"](reply)
         owners,guards,extra,disk,ram=shared["live_scope"](census,{DISPATCH:(Path(dispatch_ref["path"]),"owner",4<<20)})
         assert {PRODUCER,WATCHER,UNIT,GUARD+".service"}.isdisjoint(owners)
         cpu={32,33};excluded={32,33,96,97}

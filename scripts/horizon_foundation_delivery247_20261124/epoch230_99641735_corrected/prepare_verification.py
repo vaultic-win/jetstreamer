@@ -9,7 +9,7 @@ import stat
 import subprocess
 
 RUNTIME=Path("/var/lib/jetstreamer/horizon230-99641735-corrected-disk-v1")
-STATE=Path("/var/lib/jetstreamer/horizon230-99641735-corrected-private-verification-v1")
+STATE=Path("/var/lib/jetstreamer/horizon230-99641735-corrected-private-verification-v3")
 REPO="/home/ubuntu/workspace/jetstreamer"
 SOURCE="scripts/horizon_foundation_delivery247_20261124/epoch230_99641735_corrected/verify_private.py"
 DISPATCH="foundation-230-99641735-corrected-verification-dispatch-v1.service"
