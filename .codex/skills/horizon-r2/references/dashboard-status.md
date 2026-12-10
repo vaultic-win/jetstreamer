@@ -7,7 +7,7 @@ Absence means no published live estimate; it never means the epoch is storage-co
 
 ## Per-server Gent dashboard
 
-Use the Gent board title for the host and assigned epoch range. Start the HTML body with the range metrics. Gent supplies the page header. Place the sample time beside Active lanes. Display observation times, starts, arrivals and ETAs in New York local time using a 12-hour clock with AM/PM and the date-specific EST or EDT abbreviation. Convert with `America/New_York` at display time. Keep offset-aware instants in inputs, receipts and HTML `datetime` attributes.
+Use the Gent board title for the host and assigned epoch range. Start the HTML body with the range metrics. Gent supplies the page header. Place the sample time beside Advancing epochs. Display observation times, starts, arrivals and ETAs in New York local time using a 12-hour clock with AM/PM and the date-specific EST or EDT abbreviation. Convert with `America/New_York` at display time. Keep offset-aware instants in inputs, receipts and HTML `datetime` attributes.
 Render one scriptless UTF-8 HTML document from the accepted fleet observation, authenticated
 ready-pair inventory and reconciled status reports. Filter every count, event and ETA to the
 assigned range. Use a local capacity sample for the filesystem holding the epoch working data.
@@ -26,7 +26,7 @@ The renderer accepts one UTF-8 JSON object on stdin and writes standalone UTF-8 
 
 | Input | Values to supply |
 | --- | --- |
-| `host`, `first_epoch`, `last_epoch`, `expected_lanes` | Local display name, inclusive assignment bounds and configured replay-lane target. |
+| `host`, `first_epoch`, `last_epoch`, `expected_lanes` | Local display name, inclusive assignment bounds and the operating target for advancing epochs. |
 | `sampled_at`, `epochs_per_day` | Accepted observation instant with UTC offset, and measured landing rate or `null`. |
 | `inventory_accepted_at` | Optional cutoff from the sealed authenticated inventory when recovery incorporates a verified landing after the replay observation. Preserve the original `sampled_at` and the object's actual landing time. |
 | `r2_pairs` | Records with integer `epoch` and verified `landed_at` instant. |
@@ -71,14 +71,15 @@ from the same filesystem observation. Publish the document rendered from the ser
   Keep pending epochs visible on the rail. Reestimate overdue, due-now or missing ETAs from
   the best available evidence, even between lane invocations. Use the revised arrival in the
   forecast curve. Multiple epochs at one timestamp each contribute one step.
-- **Active lanes.** Show the count of executing replay lanes over this host’s expected maximum
-  replay lanes. Keep the denominator visible during idle or capacity-constrained periods.
+- **Advancing epochs.** Count each epoch with measured replay or verification progress once.
+  Show that count against the host’s operating target, alongside the replay and verification
+  breakdown and the total number of tracked epochs. Keep the denominator visible during idle
+  or capacity-constrained periods.
   If current target calculation fails, carry forward the last valid target from authenticated
   fleet history and label it **Last valid target**. Show its sample time and the current
   calculation blocker. This display value carries no admission authority. For Foundation
-  (201–300), use the execution plan to track the separate operating target of at least three
-  distinct epochs with measured replay or verification progress. The dashboard lane count
-  measures replay only.
+  (201–300), the operating target is at least three distinct epochs with measured replay or
+  verification progress.
   Give every tracked epoch one state, using the shared badge markup and colors.
   - **Progressing** (green) means a generating or verifying worker is doing measured work.
     Use the positive `slot_delta` for replay or `verification_delta` in comparable work
@@ -98,8 +99,8 @@ from the same filesystem observation. Publish the document rendered from the ser
   - **Repairing** (yellow) means development work is actively underway to let the epoch
     resume. Describe the repair in `attention` and set `executing_replay` to false.
   Use current worker evidence and the execution plan to assign states. Keep waiting and
-  repairing epochs visible when they are part of the current plan. Only progressing replay
-  increments the active lane count. Treat a pending prerequisite as **Stalled** and name the
+  repairing epochs visible when they are part of the current plan. Count them in the tracked
+  total. Treat a pending prerequisite as **Stalled** and name the
   prerequisite or measurement finding. This includes a queued launch, a snapshot restore before
   the first slot advances, and a completed replay awaiting verification. Re-evaluate the phase
   and the worker binding after a handoff so a previous run's advance cannot carry the new phase.
@@ -250,7 +251,7 @@ from the same filesystem observation. Publish the document rendered from the ser
   Between replay invocations, carry forward the latest evidenced coverage and epoch age
   on the corresponding `forecast_epochs` record using the same fields. The arrival tick
   then shows overall progress on hover or focus, and a pace warning stays visible beside
-  the rail. Count the epoch as an active lane only with recent measured replay advance.
+  the rail. Count the epoch toward Advancing epochs only with recent measured replay or verification advance.
   Mark estimates that include private checkpoint coverage with `epoch_progress.checkpoint_based`.
   Full archive replay may repeat those slots. Archive completion requires its verified landing.
 - **Disk space.** Render a pie with labeled used, available and filesystem-reserved bytes. Use

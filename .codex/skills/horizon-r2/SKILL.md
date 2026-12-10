@@ -302,8 +302,8 @@ progress, and separate replay and verification bars. Use green **Progressing** f
 recent generation or verification on the same live invocation. During verification, use
 recent comparable activity from the exact worker when its coverage counter is unavailable.
 Use red **Stalled** for a pending prerequisite or a check without evidence of advance, and
-yellow **Repairing** while development is underway to resume. Count only replay with measured
-slot advance toward Active lanes. Give every tracked epoch a refreshed, labeled best guess
+yellow **Repairing** while development is underway to resume. Count distinct epochs with measured replay or verification advance toward Advancing
+epochs. Show waiting and repairing cards in the tracked total. Give every tracked epoch a refreshed, labeled best guess
 for progress and verified landing time at each sample, including during stalls and repairs.
 Use the latest counters or retained coverage, then use comparable timing or the planning
 baseline to fill gaps. If a phase has started, estimate coverage within its admitted scope

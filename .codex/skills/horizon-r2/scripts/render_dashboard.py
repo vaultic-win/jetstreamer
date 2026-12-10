@@ -654,7 +654,7 @@ style="--used:{used:.5f}%;--accessible:{accessible:.5f}%"></div>
 def lane_usage(active, host, expected, target_sample=None, target_gate=None):
     segments = "".join('<i class="filled"></i>' if index < active else '<i></i>'
                        for index in range(max(active, expected)))
-    tip = f"{active} active, {host} target {expected} replay lanes"
+    tip = f"{active} advancing, {host} target {expected} epochs in replay or verification"
     previous = ""
     if target_sample is not None:
         tip += f" (last valid, {stamp(target_sample):%Y-%m-%d %H:%M UTC}). {target_gate}"
@@ -775,7 +775,8 @@ def render(data):
     landed = {row["epoch"] for row in pairs}
     forecasts = {row["epoch"]: row for row in range_rows("forecast_epochs") if row["epoch"] not in landed}
     cards = []
-    active_lanes = 0
+    active_replays = 0
+    active_verifications = 0
     for lane in sorted(range_rows("lanes"), key=lambda row: row["epoch"]):
         epoch = lane["epoch"]
         if epoch in landed:
@@ -795,8 +796,9 @@ def render(data):
         executing = lane.get("executing_replay", status[0] == "Progressing" and not verifying)
         if type(executing) is not bool or (executing and verifying):
             raise ValueError(f"Invalid executing replay status for epoch {epoch}")
-        if executing and status[0] == "Progressing":
-            active_lanes += 1
+        if status[0] == "Progressing":
+            active_replays += int(executing)
+            active_verifications += int(verifying)
         cards.append(lane_card(lane, sample, status, estimate=(landing, basis)))
     for epoch, forecast in forecasts.items():
         if (forecast.get("eta_basis") and forecast.get("eta")
@@ -823,7 +825,7 @@ def render(data):
         local = finish.astimezone(NEW_YORK)
         eta = when(finish, day(local)) + f' <span>{clock(local)}</span>'
         if not measured:
-            eta = f'<span title="Planning estimate using 72 hours per epoch and the replay-lane target">≈ {eta}</span>'
+            eta = f'<span title="Planning estimate using 72 hours per epoch and the active-work target">≈ {eta}</span>'
         rate = f"{'' if measured else '≈ '}{pace:.2f} epochs/day · {total-ready} remaining"
     primary, separator, secondary = rate.partition(" · ")
     rate_html = escape(primary)
@@ -840,10 +842,11 @@ def render(data):
         percent=f"{ready*100/total:.0f}", ready=ready, total=total,
         range_eta=eta, pace=rate_html, disk=disk_chart(disk),
         curve=arrival_chart(pairs, estimates, inventory_at, total), arrivals=forecast_rail(estimates, sample),
-        lane_usage=lane_usage(active_lanes, host, expected,
+        lane_usage=lane_usage(active_replays + active_verifications, host, expected,
                              data.get("lane_target_sampled_at"), data.get("lane_target_gate")),
+        lane_breakdown=f"{active_replays} replay · {active_verifications} verification",
         lane_count=len(cards),
-        cards="".join(cards) or '<p class="empty">No active replay lanes.</p>',
+        cards="".join(cards) or '<p class="empty">No tracked epochs.</p>',
     )
 
 
