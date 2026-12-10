@@ -729,6 +729,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "compare-hourly230-99633916-retained-overlap" => {
             terminal::compare_hourly230_99633916_retained_overlap(digest)?
         }
+        [command, digest] if command == "monitor-hourly264-114114098-standalone-disk-terminal" => {
+            terminal::monitor_hourly264_114114098_standalone_disk_terminal(digest)?
+        }
         [command, digest] if command == "monitor-hourly266-115121901-standalone-disk-terminal" => {
             terminal::monitor_hourly266_115121901_standalone_disk_terminal(digest)?
         }

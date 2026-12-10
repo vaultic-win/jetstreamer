@@ -78,6 +78,12 @@ const DISK_99633916_230_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualific
 const DISK_99633916_230_PROFILE: &str = "/var/lib/jetstreamer/horizon230-99633916-disk-preparation-v1/runtime-profile.json";
 const DISK_99633916_230_PROFILE_SHA: &str = "73d67a29327c050bb1f98d06af6e62dcf2300c4d8985167c7a15d67b18d24b93";
 const DISK_99633916_230_CAP: u64 = 464 << 30;
+const DISK_114114098_264_UNIT: &str = "horizon-qualify-264-114114098-standalone-disk-v1.service";
+const DISK_114114098_264_STATE: &str = "horizon264-114114098-standalone-disk-v1";
+const DISK_114114098_264_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-264-114114098-standalone-v1";
+const DISK_114114098_264_PROFILE: &str = "/var/lib/jetstreamer/horizon264-114114098-standalone-disk-v1/profile.json";
+const DISK_114114098_264_PROFILE_SHA: &str = "6a6bb7496bb0713410c57224d40aed1a665825056949c443844aea23e3cddbcc";
+const DISK_114114098_264_PREFLIGHT_SHA: &str = "8ac4c8c04b8562d126ac4a9fa9a34a26401c63c0121ca60927679fd0a951bdfc";
 const DISK_115121901_266_UNIT: &str = "horizon-qualify-266-115121901-standalone-disk-v1.service";
 const DISK_115121901_266_STATE: &str = "horizon266-115121901-standalone-disk-v1";
 const DISK_115121901_266_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-266-115121901-standalone-v1";
@@ -2465,6 +2471,10 @@ const SCOPES: &[Scope] = &[
         state: DISK_114086812_264_STATE, kind: "epoch264-private-114086812-disk-window",
     },
     Scope {
+        epoch: 264, unit: DISK_114114098_264_UNIT, attempt: "114114098-standalone-disk-v1",
+        state: DISK_114114098_264_STATE, kind: "epoch264-private-114114098-standalone-disk-window",
+    },
+    Scope {
         epoch: 266, unit: DISK_115121901_266_UNIT, attempt: "115121901-standalone-disk-v1",
         state: DISK_115121901_266_STATE, kind: "epoch266-private-115121901-standalone-disk-window",
     },
@@ -2534,7 +2544,9 @@ pub(crate) fn resource_only(unit: &str) -> bool {
 }
 
 fn run_root(scope: &Scope) -> String {
-    if scope.unit == DISK_115121901_266_UNIT {
+    if scope.unit == DISK_114114098_264_UNIT {
+        DISK_114114098_264_ROOT.into()
+    } else if scope.unit == DISK_115121901_266_UNIT {
         DISK_115121901_266_ROOT.into()
     } else if scope.unit == DISK_99641735_230_UNIT {
         DISK_99641735_230_ROOT.into()
@@ -2613,6 +2625,7 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
     let disk_root = match unit {
         DISK_114079612_264_UNIT => Some((DISK_114079612_264_ROOT, DISK_114079612_264_STATE, DISK_114079612_264_CAP)),
         DISK_114086812_264_UNIT => Some((DISK_114086812_264_ROOT, DISK_114086812_264_STATE, DISK_114079612_264_CAP)),
+        DISK_114114098_264_UNIT => Some((DISK_114114098_264_ROOT, DISK_114114098_264_STATE, DISK_99633916_230_CAP)),
         DISK_115121901_266_UNIT => Some((DISK_115121901_266_ROOT, DISK_115121901_266_STATE, DISK_99633916_230_CAP)),
         DISK_99641735_230_UNIT => Some((DISK_99641735_230_ROOT, DISK_99641735_230_STATE, DISK_99633916_230_CAP)),
         _ => None,
@@ -2727,6 +2740,8 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
                 && bound.sha256 == DISK_114079612_264_PROFILE_SHA,
             Some(DISK_114086812_264_UNIT) => bound.path == Path::new(DISK_114086812_264_PROFILE)
                 && bound.sha256 == DISK_114086812_264_PROFILE_SHA,
+            Some(DISK_114114098_264_UNIT) => bound.path == Path::new(DISK_114114098_264_PROFILE)
+                && bound.sha256 == DISK_114114098_264_PROFILE_SHA,
             Some(DISK_115121901_266_UNIT) => bound.path == Path::new(DISK_115121901_266_PROFILE)
                 && bound.sha256 == DISK_115121901_266_PROFILE_SHA,
             Some(DISK_99641735_230_UNIT) => bound.path == Path::new(DISK_99641735_230_PROFILE)
@@ -2801,7 +2816,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     );
     if claim.unit == DISK_99633916_230_UNIT {
         check_disk230_bindings(claim, launch, &profile, &admission, &plan)?;
-    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99641735_230_UNIT, DISK_115121901_266_UNIT].contains(&claim.unit.as_str()) {
+    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99641735_230_UNIT, DISK_114114098_264_UNIT, DISK_115121901_266_UNIT].contains(&claim.unit.as_str()) {
         check_disk_ext4_bindings(claim, launch, &profile, &admission, &plan)?;
     }
     if let Some(scope) = first_hourly(&claim.unit) {
@@ -3275,8 +3290,11 @@ fn check_disk_ext4_bindings(
     let release = evidence(launch, "guard_release_fit")?;
     let startup = evidence(&release, "startup_release")?;
     let stock = claim.unit == DISK_99641735_230_UNIT;
-    let standalone = claim.unit == DISK_115121901_266_UNIT;
-    let (epoch, binding, cap, guard_cpu, terminal_cpu, suffix) = if standalone {
+    let standalone266 = claim.unit == DISK_115121901_266_UNIT;
+    let standalone264 = claim.unit == DISK_114114098_264_UNIT;
+    let (epoch, binding, cap, guard_cpu, terminal_cpu, suffix) = if standalone264 {
+        (264, &quote["focused_264_quote"], DISK_99633916_230_CAP, 46, 47, "standalone-disk")
+    } else if standalone266 {
         (266, &quote["focused_266_quote"], DISK_99633916_230_CAP, 38, 39, "standalone-disk")
     } else if stock {
         (230, &quote["focused_230_quote"], DISK_99633916_230_CAP, 22, 23, "stock-disk")
@@ -3284,7 +3302,7 @@ fn check_disk_ext4_bindings(
         (264, &quote["focused_264_quote"], DISK_114079612_264_CAP, 46, 47, "disk")
     };
     let successor = claim.unit == DISK_114086812_264_UNIT;
-    let (profile_path, profile_sha, preflight_sha, first, last) = if standalone {
+    let (profile_path, profile_sha, preflight_sha, first, last) = if standalone264 || standalone266 {
         let predecessor = evidence(admission, "predecessor_terminal")?;
         let bank = evidence(profile, "bootstrap_bank_witness")?;
         let continuity = evidence(profile, "continuity")?;
@@ -3293,17 +3311,36 @@ fn check_disk_ext4_bindings(
                 && admission["predecessor_terminal"] == profile["predecessor_terminal"]
                 && binding["predecessor_poh_drain"] == profile["predecessor_poh_drain"]
                 && binding["bootstrap_bank_witness"] == profile["bootstrap_bank_witness"]
-                && predecessor["state"] == "local-segment-committed"
                 && predecessor["guard_drained"] == true
                 && bank["result"]["comparison"]["consensus_match"] == true
-                && bank["result"]["checkpoint"]["slot"] == 115_114_663
                 && bank["result"]["replay_entries_processed"] == 0
                 && bank["guard_drained"] == true && bank["producer_drained"] == true
                 && bank["publication_authorized"] == false
                 && continuity["bank_restore_drain"] == profile["bootstrap_bank_witness"],
-            "epoch 266 predecessor or restored Bank does not match the ext4 admission"
+            "standalone predecessor or restored Bank does not match the ext4 admission"
         );
-        (DISK_115121901_266_PROFILE, DISK_115121901_266_PROFILE_SHA, DISK_115121901_266_PREFLIGHT_SHA, 115_114_664u64, 115_121_901u64)
+        if standalone264 {
+            let poh = evidence(profile, "predecessor_poh_drain")?;
+            ensure!(
+                predecessor["unit"] == DISK_114086812_264_UNIT
+                    && predecessor["state"] == "checkpoint-verified"
+                    && predecessor["last_slot"] == 114_086_812
+                    && predecessor["producer_drained"] == true
+                    && poh["terminal"] == admission["predecessor_terminal"]
+                    && bank["result"]["checkpoint"]["slot"] == 114_086_812
+                    && bank["result"]["comparison"]["write_version_cursor_match"] == false
+                    && continuity["normalized_archive_join_required"] == true,
+                "epoch 264 predecessor or standalone bootstrap continuity changed"
+            );
+            (DISK_114114098_264_PROFILE, DISK_114114098_264_PROFILE_SHA, DISK_114114098_264_PREFLIGHT_SHA, 114_086_813u64, 114_114_098u64)
+        } else {
+            ensure!(
+                predecessor["state"] == "local-segment-committed"
+                    && bank["result"]["checkpoint"]["slot"] == 115_114_663,
+                "epoch 266 predecessor or standalone Bank boundary changed"
+            );
+            (DISK_115121901_266_PROFILE, DISK_115121901_266_PROFILE_SHA, DISK_115121901_266_PREFLIGHT_SHA, 115_114_664u64, 115_121_901u64)
+        }
     } else if successor {
         let turnover = evidence(admission, "predecessor_terminal")?;
         let poh = evidence(profile, "predecessor_poh_drain")?;
@@ -3365,7 +3402,7 @@ fn check_disk_ext4_bindings(
             && admission["bootstrap_custody"] == launch["bootstrap_custody"]
             && quote["schema"] == format!("foundation-epoch{epoch}-{last}-{suffix}-roster-v1")
             && quote["capacity"]["fits"] == true && quote["capacity"]["protected_226_suffix_state"] == "verified-closed"
-            && quote["capacity"]["candidate_disk_bytes"] == cap + (if standalone { 8 << 30 } else { 10 << 30 }) + (128 << 20)
+            && quote["capacity"]["candidate_disk_bytes"] == cap + (if standalone266 { 8 << 30 } else { 10 << 30 }) + (128 << 20)
             && quote["capacity"]["candidate_total_memory_bytes"] == (147_u64 << 30) + (512 << 20)
             && binding["preflight"] == admission["preflight"]
             && first_hourly_guard_matches(&claim.unit, plan) == Some(true)
@@ -3532,6 +3569,7 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
     };
     let disk_state = match claim.unit.as_str() {
         DISK_99633916_230_UNIT => Some(DISK_99633916_230_STATE),
+        DISK_114114098_264_UNIT => Some(DISK_114114098_264_STATE),
         DISK_115121901_266_UNIT => Some(DISK_115121901_266_STATE),
         DISK_99641735_230_UNIT => Some(DISK_99641735_230_STATE),
         DISK_114079612_264_UNIT => Some(DISK_114079612_264_STATE),
@@ -3729,19 +3767,24 @@ mod tests {
 
     #[test]
     fn disk_epoch264_binds_the_guard_to_ext4_and_the_whole_tree() {
-        let mut plan = json!({
-            "schema":"jetstreamer-horizon-standalone-guard-plan-v1",
-            "unit":DISK_114079612_264_UNIT, "filesystem":"/home/ubuntu",
-            "worker_root":DISK_114079612_264_ROOT, "minimum_free_bytes":1,
-            "maximum_root_physical_bytes":DISK_114079612_264_CAP, "maximum_worker_vmas":3_500_000,
-            "receipt_directory":format!("/var/lib/jetstreamer/{DISK_114079612_264_STATE}/guard-receipts"),
-        });
-        assert_eq!(first_hourly_guard_matches(DISK_114079612_264_UNIT, &plan), Some(true));
-        plan["maximum_root_physical_bytes"] = json!(8_u64 << 30);
-        assert_eq!(first_hourly_guard_matches(DISK_114079612_264_UNIT, &plan), Some(false));
-        plan["maximum_root_physical_bytes"] = json!(DISK_114079612_264_CAP);
-        plan["epoch227_split_storage"] = json!({"maximum_scratch_used_bytes": 288_u64 << 30});
-        assert_eq!(first_hourly_guard_matches(DISK_114079612_264_UNIT, &plan), Some(false));
+        for (unit, root, state, cap) in [
+            (DISK_114079612_264_UNIT, DISK_114079612_264_ROOT, DISK_114079612_264_STATE, DISK_114079612_264_CAP),
+            (DISK_114114098_264_UNIT, DISK_114114098_264_ROOT, DISK_114114098_264_STATE, 464_u64 << 30),
+        ] {
+            let mut plan = json!({
+                "schema": "jetstreamer-horizon-standalone-guard-plan-v1",
+                "unit": unit, "filesystem": "/home/ubuntu",
+                "worker_root": root, "minimum_free_bytes": 1,
+                "maximum_root_physical_bytes": cap, "maximum_worker_vmas": 3_500_000,
+                "receipt_directory": format!("/var/lib/jetstreamer/{state}/guard-receipts"),
+            });
+            assert_eq!(first_hourly_guard_matches(unit, &plan), Some(true));
+            plan["maximum_root_physical_bytes"] = json!(8_u64 << 30);
+            assert_eq!(first_hourly_guard_matches(unit, &plan), Some(false));
+            plan["maximum_root_physical_bytes"] = json!(cap);
+            plan["epoch227_split_storage"] = json!({"maximum_scratch_used_bytes": 288_u64 << 30});
+            assert_eq!(first_hourly_guard_matches(unit, &plan), Some(false));
+        }
     }
 
     #[test]
