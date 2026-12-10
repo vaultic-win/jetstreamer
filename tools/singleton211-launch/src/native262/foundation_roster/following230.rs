@@ -2,7 +2,7 @@
 use super::*;
 pub(super) const UNIT: &str = "foundation-230-99673304-following-handoff-v1.service";
 const STATE: &str = "/var/lib/jetstreamer/horizon230-99673304-following-handoff-dec10-v1";
-const ARTIFACT: &str = "fabaeced064901122cc70c32044fae1d135d5fa4e2e8aedfc4c18d58abe7f398";
+const ARTIFACT: &str = "f89eac503885880e6aa7bcbbaf99f06b778356b6d77244e1c6cdf0ada6caf508";
 const SOURCE: &[u8] = include_bytes!("../../../../horizon257-source-profile/src/bin/epoch230_99673304_handoff.rs");
 const MEMORY: u64 = 128 << 20;
 fn validate(owner: &Value, argv: &[u8], actor: &Bound, plan_ref: &Bound, plan: &Value) -> Result<()> {
