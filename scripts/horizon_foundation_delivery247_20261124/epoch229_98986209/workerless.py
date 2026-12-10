@@ -1,6 +1,6 @@
 import json,os,runpy,subprocess,sys
 from pathlib import Path
-S=Path('/var/lib/jetstreamer/horizon229-98986209-standalone-preparation-v1')
+S=Path('/var/lib/jetstreamer/horizon229-98986209-standalone-preparation-v2')
 scope=json.loads((S/'fixture-plan.json').read_bytes())
 def stamp(p):
     st=p.lstat()
@@ -16,6 +16,7 @@ actual=[]
 for binding in scope['bindings']:
     dest=Path(binding['destination'])
     meta=stamp(dest)
+    assert not dest.stat().st_mode & 0o222
     assert all(meta[k]==binding[k] for k in meta)
     assert 'ro' in mounts[dest]['mode'] and 'rw' not in mounts[dest]['mode']
     actual.append(meta)

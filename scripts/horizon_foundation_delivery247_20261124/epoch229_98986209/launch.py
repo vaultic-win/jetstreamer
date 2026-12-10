@@ -10,14 +10,14 @@ import time
 from pathlib import Path
 
 BASE = Path("/var/lib/jetstreamer")
-ROOT = Path('/home/ubuntu/.jetstreamer-private/qualification-229-98986209-standalone-v1')
-STATE = Path('/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v1')
+ROOT = Path('/home/ubuntu/.jetstreamer-private/qualification-229-98986209-standalone-v2')
+STATE = Path('/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v2')
 UNIT = 'horizon-qualify-229-98986209-standalone-disk-v1.service'
 GUARD = 'horizon-229-98986209-standalone-disk-protective-v1'
 TERMINAL = 'epoch229-98986209-standalone-disk-terminal-v1.service'
-PROFILE = {'path': '/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v1/profile.json', 'sha256': '06aad3d0bfb723ee79c9a876d60c016dc574a9048bf1103f6a394fea463b0dac'}
-PREFLIGHT = {'path': '/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v1/preflight.json', 'sha256': '8e24643cf68aca1b036ff47562f197904443fe64e64aba7313d8037413ce55e6'}
-STARTUP = {'path': '/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v1/assets/disk_startup.py', 'sha256': '7a4d08409e0a7e5502526c6e28b4b55f8282c1155e7c782f165df31af6ae0918'}
+PROFILE = {'path': '/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v2/profile.json', 'sha256': '8e23713299e492225fae1bfdb2332e16fd36ae9ad1f4b646561da11259d2efae'}
+PREFLIGHT = {'path': '/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v2/preflight.json', 'sha256': '9da47b0cabd4a131218a7855933df53e7ab6c73a709e3096f9c03658291150fd'}
+STARTUP = {'path': '/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v2/assets/disk_startup.py', 'sha256': '4f550ffabd2471dc44de6d17def38973eef1b14ecc6bf4c5b741cd29a5d5746e'}
 STARTUP_SECONDS = 90
 FIRST_WORKER_TIMEOUT = 50
 STARTUP_SCOPE = "foundation229-98986209-standalone-disk-startup-v1.scope"

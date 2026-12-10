@@ -21,12 +21,12 @@ record = sibling("epoch229_demotion_startup").record
 disk_layout = sibling("disk_layout")
 
 UNIT = "horizon-qualify-229-98986209-standalone-disk-v1.service"
-ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-229-98986209-standalone-v1")
-STATE = Path("/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v1")
+ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-229-98986209-standalone-v2")
+STATE = Path("/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v2")
 GUARD = "/var/lib/jetstreamer/horizon229-98947168-scratch96-guard-v1/guard"
 GUARD_SHA = "12ac337d91cc66e53c1b1038a48205cf161adf21aa7c2734316afdc18bc98da9"
-PROFILE = Path("/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v1/profile.json")
-PROFILE_SHA = "06aad3d0bfb723ee79c9a876d60c016dc574a9048bf1103f6a394fea463b0dac"
+PROFILE = Path("/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v2/profile.json")
+PROFILE_SHA = "8e23713299e492225fae1bfdb2332e16fd36ae9ad1f4b646561da11259d2efae"
 GUARD_TIMER = "horizon-229-98986209-standalone-disk-protective-v1.timer"
 STARTUP_SECONDS = 90
 HOME_CAP = 256 << 30

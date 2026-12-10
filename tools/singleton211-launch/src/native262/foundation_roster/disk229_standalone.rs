@@ -7,8 +7,8 @@ pub(super) const GUARD: &str = "horizon-229-98986209-standalone-disk-protective-
 pub(super) const TERMINAL: &str = "epoch229-98986209-standalone-disk-terminal-v1.service";
 pub(super) const MONITOR: &str = "monitor-hourly229-98986209-standalone-disk-terminal";
 pub(super) const ROOT: &str =
-    "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-standalone-v1";
-pub(super) const STATE: &str = "/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v1";
+    "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-standalone-v2";
+pub(super) const STATE: &str = "/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v2";
 pub(super) const KIND: &str = "epoch229-private-98986209-standalone-disk-window";
 pub(super) const FIRST: u64 = 98_978_469;
 pub(super) const LAST: u64 = 98_986_209;
@@ -22,9 +22,9 @@ pub(super) const ROSTER_SCHEMA: &str = "foundation-epoch229-98986209-standalone-
 pub(super) const PREFLIGHT_SCHEMA: &str =
     "foundation-epoch229-98986209-standalone-disk-preflight-v1";
 pub(super) const PROFILE_SHA: &str =
-    "06aad3d0bfb723ee79c9a876d60c016dc574a9048bf1103f6a394fea463b0dac";
+    "8e23713299e492225fae1bfdb2332e16fd36ae9ad1f4b646561da11259d2efae";
 pub(super) const PREFLIGHT_SHA: &str =
-    "8e24643cf68aca1b036ff47562f197904443fe64e64aba7313d8037413ce55e6";
+    "9da47b0cabd4a131218a7855933df53e7ab6c73a709e3096f9c03658291150fd";
 
 pub(super) fn preflight() -> Result<Bound> {
     let profile_ref = focused::STANDALONE_DISK_229.profile();

@@ -1,10 +1,10 @@
 from pathlib import Path
 import hashlib,json,os,stat,sys
 B=Path('/var/lib/jetstreamer')
-S=B/'horizon229-98986209-standalone-preparation-v1'
+S=B/'horizon229-98986209-standalone-preparation-v2'
 P=Path('/home/ubuntu/.jetstreamer-private')
-later=P/'qualification-229-98986209-standalone-v1'
-q=Path(__file__).resolve().parent
+later=P/'qualification-229-98986209-standalone-v2'
+q=S
 def sha(path):
     with Path(path).open('rb') as f:
         before=os.fstat(f.fileno())
@@ -42,7 +42,7 @@ os.umask(0o077)
 assert os.geteuid()==0
 assert later.parent.stat().st_dev==B.stat().st_dev
 S.mkdir(mode=0o755,exist_ok=True)
-assert not list(S.iterdir())
+assert {item.name for item in S.iterdir()} == {'car-prefix.bin', 'workerless.py'}
 fixture_root=B/'horizon229-98986209-short-seam-startup-v1'
 candidate,qualified=checked(fixture_root/'qualification.json','f318fad59a808fb014aca64e7f8f9c63e70c770c21ca5191dd258442bdca5ccc')
 bank_ref,bank=checked(B/'horizon229-98978468-frozen-bank-v1/verified-drain.json','50728cd5de1ba06ef095697590e2056a6d7c701f1d52880fec230967d141acf0')
@@ -66,7 +66,15 @@ node={k:qualified['node'][k] for k in ('path','sha256')}
 worker={k:qualified['worker'][k] for k in ('path','sha256')}
 assert ref(node['path'])==node and ref(worker['path'])==worker
 genesis=B/'horizon-foundation-holding-probe-input-v1/genesis.tar.bz2'
-checkpoint=Path(qualified['checkpoint_list']['path'])
+original_checkpoint=Path(qualified['checkpoint_list']['path'])
+checkpoint=S/'epoch-hashes.txt'
+checkpoint_bytes=original_checkpoint.read_bytes()
+assert hashlib.sha256(checkpoint_bytes).hexdigest()==qualified['checkpoint_list']['sha256']
+with checkpoint.open('xb') as stream:
+    os.fchmod(stream.fileno(), 0o444)
+    stream.write(checkpoint_bytes)
+    stream.flush()
+    os.fsync(stream.fileno())
 snapshot=Path(custody['file']['path'])
 index_root=P/'epoch229-europe-root-1633256089054379-v1/archive-inputs'
 slot_index=Path(source['compact_slot_index']['path'])
@@ -80,7 +88,7 @@ read_only=[
    bind('checkpoint_names',checkpoint,later/'epoch-hashes.txt',qualified['checkpoint_list']['sha256']),
    bind('compact_slot_to_cid',slot_index,later/'ledger/compact-indexes/229'/slot_index.name,source['compact_slot_index']['sha256']),
    bind('compact_cid_to_offset',cid,later/'ledger/compact-indexes/229'/cid.name)]
-assert all(row['device']==S.stat().st_dev for row in read_only)
+assert all(row['device']==S.stat().st_dev and not row['mode'] & 0o222 for row in read_only)
 end=read_only[2]
 lines=Path(end['path']).read_text().splitlines()
 assert lines==[Path(qualified['bootstrap']['name']).name,Path(qualified['terminal']['name']).name]
