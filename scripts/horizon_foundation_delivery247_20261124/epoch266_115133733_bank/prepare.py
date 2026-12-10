@@ -22,7 +22,7 @@ SHAS = {
     "prior_scope": ("horizon266-115127248-frozen-bank-dec10-v1/scope.json", "fda7dc45cfc7e89099b77defb1bcda3fbed803fac564a55482418b04b95602e5"),
     "prior_bank": ("horizon266-115127248-frozen-bank-dec10-v1/verified-drain.json", "9c5e263a65150dc151f3c8856349b0362a405172b0ab419c0c62b41e262ca2d5"),
     "producer_profile": ("horizon266-115127248-recorder-disk-v1/profile.json", "f1d07147b633927c90cc758abbfefa09863dc38afc703b4b1c01e9b1edf77976"),
-    "native_release": ("horizon230-99665644-stock-bank-roster-fix-dec10-v1/native-roster-release.json", "7af3e78ba44c43e71aecee0ca08286f8c593ab8f10acb7755de097d08687a93a"),
+    "native_release": ("horizon230-99665644-stock-native-build-dec10-v2/native-roster-release.json", "f1336100ceb9e160d8414b01ae8b41aa27ad6fab47fdde5b7bad5dd63972dcd3"),
 }
 FIELDS = ("device", "inode", "size", "ctime_ns", "mtime_ns")
 
