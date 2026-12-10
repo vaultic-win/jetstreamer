@@ -8,9 +8,9 @@ import subprocess
 import sys
 
 BASE = Path("/var/lib/jetstreamer")
-STATE = BASE / "horizon230-99657573-stock-frozen-bank-dec10-v2"
-ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-230-99657573-stock-frozen-bank-dec10-v2")
-UNIT = "horizon-qualify-230-99657573-stock-frozen-bank-dec10-v2.service"
+STATE = BASE / "horizon230-99657573-stock-frozen-bank-dec10-v3"
+ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-230-99657573-stock-frozen-bank-dec10-v3")
+UNIT = "horizon-qualify-230-99657573-stock-frozen-bank-dec10-v3.service"
 COLD = 99_649_822
 END = 99_657_573
 STOCK = BASE / "horizon230-99641735-bootstrap-bank-v2"
@@ -28,8 +28,8 @@ OLD_ACTOR = BASE / "horizon230-99641735-corrected-bank-dec10-v1/probe-230.py"
 OLD_SHA = "aa2e72fccd7dfc5ce32f1e8d2f8edeff6c167bf19b7840c5b9d80b4ff07a622c"
 CONSENSUS = ("slot", "bank_hash", "accounts_hash", "last_blockhash", "capitalization",
              "transaction_count", "tick_height", "slot_complete")
-ROSTER = BASE / "horizon266-115127248-recorder-roster-dec10-v1/native-roster-release.json"
-ROSTER_SHA = "87a257f7be3d90d50ad4df3fc0e6133e6b77b80a950343da29d9403a7634f65d"
+ROSTER = STATE / "native-roster-release.json"
+ROSTER_SHA = None  # Pinned in the immutable operator package after the native build.
 
 
 def ref(path, sha=None, owner_writable=False):
@@ -76,7 +76,7 @@ def auxiliary_services(scope):
     return set(runpy.run_path(scope["scope_preparer"]["path"])["auxiliary_owners"]())
 
 def preparation_resources(scope, roster, owners, guards, excluded):
-    return runpy.run_path(scope["scope_preparer"]["path"])["charge_auxiliary"](excluded)
+    return runpy.run_path(scope["scope_preparer"]["path"])["charge_auxiliary"](excluded, set(owners))
 """
     s=s.replace("def fit_candidate(scope, native_ref):",resource_import+"\n\ndef fit_candidate(scope, native_ref):")
     timing='assert 0 <= age < 1800 - TIMEOUT - 150, "require the next accepted cut or native enrollment"'
@@ -102,8 +102,16 @@ def compare(result, terminal, prior_witness, invocation):
                                         write_version_cursor_match=(cold["next_write_version"] == expected["next_write_version"]))
 
 
+def validate_release(native, operator, release, build):
+    assert native == operator["native_release"]
+    assert build["tests_passed"] and build["artifact"] == release["roster"]
+    assert build["source_revision"] == release["source_revision"] == operator["revision"]
+
+
 def make_scope(stock_digest, native, completion):
     assert stock_digest == STOCK_DRAIN and native == ref(ROSTER, ROSTER_SHA)
+    release = bound(native)
+    validate_release(native, bound(ref(STATE / "operator-source.json")), release, bound(release["build"]))
     stock = bound(ref(STOCK / "scope.json", STOCK_SCOPE))
     old = ref(STOCK / "verified-drain.json", STOCK_DRAIN)
     old_result = bound(old)
@@ -178,7 +186,7 @@ def make_scope(stock_digest, native, completion):
 
 
 
-AUX_SERVICE = "foundation-230-99657573-bank-handoff-v2.service"
+AUX_SERVICE = "foundation-230-99657573-bank-handoff-v3.service"
 AUX_LIMIT = 512 << 20
 RAM_STAGE = Path("/run/foundation-checkpoint-ram")
 
@@ -201,12 +209,21 @@ def auxiliary_owners():
         assert int(transfer["MemoryMax"])==(19<<30)+(64<<20) and transfer["MemorySwapMax"]=="0"
         assert launch["source_sha256"]=="368e9c47a9be0ab10d97c5f27327352a1956bb65206614a6382bc8ce0062d373"
         result[next_input]=int(transfer["MemoryMax"])
+    units=subprocess.check_output(["systemctl","list-units","--type=service","--state=active,activating","--no-legend","--plain","qa-foundation-229-98979572-*"],text=True)
+    for line in units.splitlines():
+        name=line.split()[0]
+        assert name.startswith("qa-foundation-229-98979572-") and any(tag in name for tag in ("build","cargo","compiler"))
+        owner=properties(name)
+        if owner["ActiveState"] not in ("active","activating") or not int(owner["MainPID"]): continue
+        assert owner["MemorySwapMax"]=="0" and owner["AllowedCPUs"]=="20-21"
+        assert 0<int(owner["MemoryMax"])<=int(40.25*(1<<30)) and len(owner["InvocationID"])==32
+        result[name]=int(owner["MemoryMax"])
     return result
 
-def charge_auxiliary(excluded):
+def charge_auxiliary(excluded, already_priced=()):
     assert {32,33,34,35,36,37,38} <= excluded and not ({30,31,39,94,95,103} & excluded)
     aux=auxiliary_owners()
-    charge=sum(aux.values())
+    charge=sum(cap for name, cap in aux.items() if name not in already_priced)
     for epoch, cap in [(230,11<<30),(264,15<<30)]:
         base=RAM_STAGE/str(epoch)
         if not base.exists():
@@ -220,6 +237,13 @@ def charge_auxiliary(excluded):
         assert payload.parent==base/"payload" and payload.lstat().st_dev==held["device"] and payload.lstat().st_ino==held["inode"]
         assert payload.stat().st_size==held["bytes"] and not payload.stat().st_mode & 0o222
         charge+=cap
+    for payload in Path("/run").glob("foundation229-cold-worker-handoff-dec10-v*/payload"):
+        result=subprocess.run(["findmnt","--mountpoint",str(payload),"-n","-o","FSTYPE,OPTIONS"],text=True,capture_output=True)
+        if result.returncode==1: continue
+        assert result.returncode==0 and result.stdout.startswith("tmpfs ") and "noswap" in result.stdout
+        size=os.statvfs(payload).f_blocks*os.statvfs(payload).f_frsize
+        assert size==64<<20
+        charge+=size
     return charge
 
 def write_file(path, data, mode):
@@ -260,7 +284,7 @@ def main():
     assert STATE.resolve() == STATE and STATE.stat().st_uid == 0 and not STATE.stat().st_mode & 0o022
     write_file(STATE/"prepare-230.py", installed, 0o555)
     write_file(STATE/"probe-230.py", actor_image(), 0o555)
-    record(STATE/"operator-source.json", dict(revision=args.revision, source=source, previous_actor=ref(OLD_ACTOR)))
+    assert bound(ref(STATE/"operator-source.json"))["revision"] == args.revision
     scope = make_scope(STOCK_DRAIN, ref(ROSTER, ROSTER_SHA), ref(args.completion, args.completion_sha))
     if args.op == "prepare":
         print(json.dumps(dict(scope=scope, production_admitted=False)))

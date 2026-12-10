@@ -5,6 +5,7 @@ pub mod assembly226;
 mod assembly296;
 mod verification296;
 mod verification_handoff;
+mod bank_handoff230;
 mod frozen_bank;
 mod publication296;
 mod boundary263;
@@ -3264,11 +3265,15 @@ fn measure(
     let device = fs::metadata(FILESYSTEM)?.dev();
     let frozen_banks = frozen_bank::ROUTES.iter().filter(|route| before.contains(route.unit))
         .map(|route| route.active(n, device)).collect::<Result<Vec<_>>>()?;
-    let verification_handoffs = before.iter().filter_map(|unit| {
+    let mut verification_handoffs = before.iter().filter_map(|unit| {
         verification_handoff::route(unit).map(|(scope, stage)| {
             Ok((unit.clone(), scope.active(n, stage)?))
         })
     }).collect::<Result<BTreeMap<_, _>>>()?;
+    if before.contains(bank_handoff230::UNIT) {
+        ensure!(verification_handoffs.insert(bank_handoff230::UNIT.to_owned(), bank_handoff230::active(n)?).is_none(),
+            "Bank handoff controller booked twice");
+    }
     let active_interval_141 = interval141::enrolled(n, &before)?;
     let private_141 = match &quote {
         Some(Quote::Interval141(ordinal)) => Some(interval141::candidate(*ordinal, &before)?),
