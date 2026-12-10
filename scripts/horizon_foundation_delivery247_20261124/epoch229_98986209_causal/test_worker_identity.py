@@ -1,6 +1,8 @@
 """Metadata-only regressions for the guard's (PID, VMA-count) worker records."""
 import ast
 import hashlib
+import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -24,7 +26,7 @@ class WorkerIdentity(unittest.TestCase):
         fields = ["S"] + ["0"] * 18 + ["5802127"] + ["0"] * 20
         (self.proc / "stat").write_text("709295 (historical-worker) " + " ".join(fields))
         self.sha = hashlib.sha256(image.read_bytes()).hexdigest()
-        self.ns = dict(hashlib=hashlib, UNIT=self.unit, STATE=self.state,
+        self.ns = dict(hashlib=hashlib, json=json, os=os, UNIT=self.unit, STATE=self.state,
                        Path=lambda value: self.root / "proc" if str(value) == "/proc" else Path(value),
                        STARTUP={"path": "fixture-startup"}, GUARD="fixture-guard",
                        runpy=SimpleNamespace(run_path=lambda _: {"native": SimpleNamespace(completed_sample=lambda *args: True)}))
