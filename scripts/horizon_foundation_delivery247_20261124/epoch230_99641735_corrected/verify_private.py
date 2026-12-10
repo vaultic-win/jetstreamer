@@ -14,7 +14,8 @@ import tempfile
 
 V = Path("/var/lib/jetstreamer")
 RUNTIME = V / "horizon230-99641735-corrected-disk-v1"
-STATE = V / "horizon230-99641735-corrected-private-verification-v1"
+# Separate immutable generation binds the census that includes the new 266 producer.
+STATE = V / "horizon230-99641735-corrected-private-verification-v2"
 PRODUCER = "horizon-qualify-230-99641735-corrected-disk-v1.service"
 WATCHER = "epoch230-99641735-corrected-disk-terminal-v1.service"
 GUARD = "horizon-230-99641735-corrected-disk-protective-v1"
