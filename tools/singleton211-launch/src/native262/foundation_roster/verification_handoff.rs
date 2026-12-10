@@ -28,7 +28,7 @@ const SCOPES: &[Scope] = &[
         digest_admission: false,
     },
     Scope {
-        state: "horizon266-115121901-recorder-private-verification-v3",
+        state: "horizon266-115121901-recorder-private-verification-v4",
         runtime: "horizon266-115121901-recorder-disk-v1",
         units: [
             "foundation-266-115121901-recorder-verification-dispatch-v1.service",

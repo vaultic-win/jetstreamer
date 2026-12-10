@@ -15,7 +15,7 @@ import tempfile
 
 V = Path("/var/lib/jetstreamer")
 RUNTIME = V / "horizon266-115121901-recorder-disk-v1"
-STATE = V / "horizon266-115121901-recorder-private-verification-v3"
+STATE = V / "horizon266-115121901-recorder-private-verification-v4"
 PRODUCER = "horizon-qualify-266-115121901-recorder-disk-v1.service"
 WATCHER = "epoch266-115121901-recorder-disk-terminal-v1.service"
 GUARD = "horizon-266-115121901-recorder-disk-protective-v1"
@@ -286,7 +286,7 @@ def admission_census(h, roster_bin):
         yield reply, census
 
 
-VERIFICATION_ROSTER = V / "horizon230-266-guarded-verification-roster-dec10-v1/native-roster-release.json"
+VERIFICATION_ROSTER = V / "horizon266-verify-after264-roster-dec10-v1/native-roster-release.json"
 
 def verification_roster(release_ref):
     assert release_ref["path"] == str(VERIFICATION_ROSTER)
@@ -296,6 +296,11 @@ def verification_roster(release_ref):
     build = bound(release["build"])
     assert build["tests_passed"] is True and build["source_revision"] == release["source_revision"]
     assert build["artifact"] == release["roster"] == ref(release["roster"]["path"])
+    assert build["source_hashes"]["scripts/horizon_foundation_delivery247_20261124/epoch266_115121901_recorder/verify_private.py"] == ref(__file__)["sha256"]
+    assert build["registered_264_retry"] == {
+        "profile": ref(V / "horizon264-114114098-standalone-disk-v2/profile.json"),
+        "preflight": ref(V / "horizon264-114114098-standalone-disk-v2/preflight.json"),
+    }
     assert release["build"]["path"] == str(VERIFICATION_ROSTER.parent / "output/build.json")
     assert release["roster"]["path"] == str(VERIFICATION_ROSTER.parent / "output/horizon-native262-foundation-roster")
     tip = git("rev-parse", "origin/account-updates").decode().strip()
