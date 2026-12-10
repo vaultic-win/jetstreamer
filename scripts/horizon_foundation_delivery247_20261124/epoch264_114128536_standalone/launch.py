@@ -1,0 +1,553 @@
+"""Launch the stock epoch 264 private successor after standing admission."""
+import hashlib
+import json
+import os
+import re
+import runpy
+import stat
+import sys
+import time
+from pathlib import Path
+
+if not __debug__:
+    raise RuntimeError("This launcher requires Python assertions")
+
+BASE = Path("/var/lib/jetstreamer")
+ROOT = Path('/home/ubuntu/.jetstreamer-private/qualification-264-114128536-standalone-v1')
+STATE = Path('/var/lib/jetstreamer/horizon264-114128536-standalone-disk-v1')
+UNIT = 'horizon-qualify-264-114128536-standalone-disk-v1.service'
+GUARD = 'horizon-264-114128536-standalone-disk-protective-v1'
+TERMINAL = 'epoch264-114128536-standalone-disk-terminal-v1.service'
+PROFILE = {'path': '/var/lib/jetstreamer/horizon264-114128536-standalone-disk-v1/profile.json', 'sha256': '4a6f83dd39037a42af0e0103ebc6f5466a8b610d7941d2d87aaf4b57e16ad79f'}
+PREFLIGHT = {'path': '/var/lib/jetstreamer/horizon264-114128536-standalone-disk-v1/preflight.json', 'sha256': '803bc755bb85d9e24fece3cd843f77b3244c30d4afd721b9f8101cec1b6c6af5'}
+STARTUP = {'path': '/var/lib/jetstreamer/horizon264-114128536-standalone-disk-v1/assets/disk_startup.py', 'sha256': '082bed991a94641c5371692022dfcb07f711ccb8a5a7ec9d40e7a7ba83111495'}
+VERIFIER = "foundation-264-114128536-standalone-verification-dispatch-v1.service"
+VERIFIER_INSTALL_PATH = BASE / "horizon264-114128536-standalone-private-verification-v1/installation.json"
+FIRST_WORKER_TIMEOUT = 240
+STARTUP_SCOPE = "foundation264-114128536-standalone-disk-startup-v1.scope"
+
+COMMON = BASE / "horizon212-91635541-private-verification-v1/dispatch-v2.py"
+COMMON_SHA = "c07d3c22dc345023817301fe3870811d303984231039c4374187496dd542e1ba"
+
+
+def common():
+    assert hashlib.sha256(COMMON.read_bytes()).hexdigest() == COMMON_SHA
+    return runpy.run_path(str(COMMON))
+
+
+def encoded(body):
+    return (json.dumps(body, indent=2, sort_keys=True) + "\n").encode()
+
+
+def reference(path, raw):
+    return {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
+
+FLAG = "--standalone264-114128536-disk-quote"
+MONITOR = "monitor-hourly264-114128536-standalone-disk-terminal"
+PHYSICAL = {*range(42, 48), *range(106, 112)}
+PREDECESSOR = BASE / "horizon264-114121424-standalone-disk-v1/terminal.json"
+PREDECESSOR_POH = BASE / "horizon264-114121424-standalone-private-verification-v1/verified-drain.json"
+PREDECESSOR_UNIT = "horizon-qualify-264-114121424-standalone-disk-v1.service"
+PREDECESSOR_GUARD = "horizon-264-114121424-standalone-disk-protective-v1"
+BANK_UNIT = "horizon-qualify-264-114128536-frozen-bank-dec10-v1.service"
+
+VERIFICATION_SUPPORT = (
+    ("qa-foundation-212-91635541-verification-dispatch-v1.service",
+     "qa-foundation-212-91635541-private-verification-v1.service",
+     BASE / "horizon212-91635541-private-verification-v1"),
+    ("checkpoint-foundation-227-98241655-private-verification.service",
+     "qa-foundation-227-98241655-private-verification-v1.service",
+     BASE / "horizon227-98241655-private-verification-v1"),
+    ("qa-foundation-227-98241655-overlap-dispatch-v1.service",
+     "qa-foundation-227-98241655-strict-overlap-v1.service",
+     BASE / "horizon227-checkpoint-98241655-retained-production-v1/strict-overlap-run-v1"),
+    ("qa-foundation-230-99633916-verification-dispatch-v1.service",
+     "qa-foundation-230-99633916-private-verification-v1.service",
+     BASE / "horizon230-99633916-private-verification-v1"),
+    ("qa-foundation-230-99633916-overlap-dispatch-v1.service",
+     "qa-foundation-230-99633916-private-overlap-v1.service",
+     BASE / "horizon230-99633916-private-overlap-v1"),
+    ("qa-foundation-264-114086812-disk-poh-dispatch-v1.service",
+     "qa-foundation-264-114086812-disk-poh-v1.service",
+     BASE / "horizon264-114086812-retained-disk-poh-v1"),
+    ("qa-foundation-266-115114663-verification-dispatch-v1.service",
+     "foundation-266-through-115114663-full-poh-v1.service",
+     BASE / "horizon266-through-115114663-full-poh-v1"),
+)
+
+
+def wait(check, timeout, reason):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = check()
+        if result is not None:
+            return result
+        time.sleep(0.15)
+    raise TimeoutError(reason)
+
+
+def protected_floor(quote, profile):
+    capacity = quote["capacity"]
+    scope = quote["focused_264_quote"]
+    assert quote["schema"] == "foundation-epoch264-114128536-standalone-disk-roster-v1"
+    assert quote["admission_issued"] is False and capacity["fits"] is True
+    assert capacity["protected_226_suffix_state"] == "verified-closed"
+    assert scope["profile"] == PROFILE and scope["preflight"] == PREFLIGHT
+    assert set(scope["exclusive_online_cpus"]) == PHYSICAL
+    assert scope["workspace_filesystem"] == "ext4" and scope["kernel_filesystem_quota"] is False
+    assert scope["sampled_tree_cap_bytes"] == profile["disk_bytes_whole_tree"]
+    assert scope["filesystem_guard_sampling_allowance_bytes"] == profile["filesystem_guard_sampling_allowance_bytes"]
+    assert capacity["candidate_disk_bytes"] == profile["placement_home_bytes"]
+    assert capacity["candidate_total_memory_bytes"] == (147 << 30) + (512 << 20)
+    assert scope["predecessor_terminal"] == profile["predecessor_terminal"]
+    assert scope["predecessor_poh_drain"] == profile["predecessor_poh_drain"]
+    assert scope["bootstrap_bank_witness"] == profile["bootstrap_bank_witness"]
+    minimum = scope["minimum_free_bytes"]
+    assert minimum > 0 and minimum == capacity["protected_existing_disk_bytes"] - capacity["guard_floor_bytes"] + (128 << 20)
+    return minimum
+
+
+def require_turnover(ops, quote):
+    ref, bound, props = (ops[k] for k in ("reference", "bound", "props"))
+    scope = quote["focused_264_quote"]
+    terminal_ref = scope["predecessor_terminal"]
+    poh_ref = scope["predecessor_poh_drain"]
+    assert terminal_ref == ref(PREDECESSOR) and poh_ref == ref(PREDECESSOR_POH)
+    terminal = bound(terminal_ref)
+    poh = bound(poh_ref)
+    assert terminal["state"] == "checkpoint-verified" and terminal["last_slot"] == 114_121_424
+    assert terminal["guard_drained"] and terminal["producer_drained"]
+    assert terminal["private_output"]["native_manifest_complete_verified"]
+    assert terminal["publication_authorized"] is poh["publication_authorized"] is False
+    completion = bound(poh["completion"])
+    assert completion["terminal"] == terminal_ref and completion["full_poh_verified"] is True
+    assert completion["producer_invocation"] == terminal["invocation_id"]
+    assert completion["archive"] == terminal["private_output"]["archive"] and poh["guarded_producer_closed"]
+    witness = bound(scope["bootstrap_bank_witness"])
+    assert witness["producer_drained"] and witness["guard_drained"]
+    freeze = witness["result"]
+    assert freeze["comparison"]["consensus_match"] and not freeze["comparison"]["differing_consensus_fields"]
+    assert freeze["checkpoint"]["slot"] == 114_121_424 and freeze["checkpoint"]["next_write_version"] == 182905842316
+    assert freeze["reference"]["next_write_version"] == 182901971843 and freeze["replay_entries_processed"] == 0
+    assert freeze["worker_handshake"]["backend_id"] == "solana-v1.7.15"
+    assert freeze["reference"] == terminal["private_output"]["terminal_checkpoint"]
+    assert freeze["checkpoint"]["write_count"] == 0 and freeze["reference"]["write_count"] == 1032
+    for stem in (PREDECESSOR_GUARD, BANK_UNIT.removesuffix(".service") + "-guard"):
+        assert props(stem + ".timer", "ActiveState,Job") == {"ActiveState":"inactive","Job":""}
+    for unit in (PREDECESSOR_UNIT, "epoch264-114121424-standalone-disk-terminal-v1.service", "qa-foundation-264-114121424-standalone-private-verification-v1.service", PREDECESSOR_GUARD + ".service", BANK_UNIT, BANK_UNIT.removesuffix(".service") + "-guard.service"):
+        owner = props(unit, "ActiveState,MainPID,ControlPID,ControlGroup,Job")
+        assert owner["ActiveState"] in ("inactive", "failed")
+        assert [owner[k] for k in ("MainPID", "ControlPID", "ControlGroup", "Job")] == ["0", "0", "", ""]
+        assert not (Path("/sys/fs/cgroup/system.slice") / unit).exists()
+    return terminal_ref, poh_ref
+
+
+def standing(ops, release_digest):
+    ref, bound = ops["reference"], ops["bound"]
+    assert re.fullmatch(r"[0-9a-f]{64}", release_digest)
+    release_ref = {"path": str(STATE / f"dispatch-release-{release_digest}.json"), "sha256": release_digest}
+    release = bound(release_ref)
+    assert release["schema"] == "foundation-epoch264-114128536-standalone-dispatch-release-v1"
+    assert release["boot_id"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    assert release["admission_issued"] is release["publication_authorized"] is False
+    enrolled = release["standalone264_114128536"]
+    assert enrolled["profile"] == PROFILE and enrolled["preflight"] == PREFLIGHT
+    assert enrolled["launcher"] == ref(Path(__file__)) and enrolled["startup"] == STARTUP
+    revision = release["operator_revision"]
+    assert re.fullmatch(r"[0-9a-f]{40}", revision)
+    tip = ops["git"]("rev-parse", "origin/account-updates").decode().strip()
+    ops["git"]("merge-base", "--is-ancestor", revision, tip)
+    ops["git"]("merge-base", "--is-ancestor", "bcbee3ea18ade7a451ebd82fc6e1cd13baab43a8", revision)
+    tree = "scripts/horizon_foundation_delivery247_20261124/"
+    local = "epoch264_114128536_standalone/"
+    installed_sources = {
+        local + "launch.py": Path(__file__),
+        local + "seal_profile.py": STATE / "seal_profile.py",
+        local + "disk_startup.py": Path(STARTUP["path"]),
+        "epoch230_99633916_disk_runtime/disk_layout.py": STATE / "assets/disk_layout.py",
+        "epoch229_98977566_trace/epoch227_split_startup.py": STATE / "assets/epoch227_split_startup.py",
+        "epoch229_demotion_startup.py": STATE / "assets/epoch229_demotion_startup.py",
+    }
+    for source, installed in installed_sources.items():
+        expected = ref(installed)["sha256"]
+        for commit in (revision, tip):
+            assert hashlib.sha256(ops["git"]("show", f"{commit}:{tree}{source}")).hexdigest() == expected
+    for title, artifact in (("collector", enrolled["collector"]), ("roster", release["roster"]), ("fleet", release["fleet"])):
+        build = bound(release["native_builds"][title])
+        assert build["artifact"] == artifact and build["tests_passed"] is True
+        assert build["source_revision"] == revision or ops["git"](
+            "merge-base", "--is-ancestor", build["source_revision"], revision) == b""
+        assert build["source_hashes"]
+        for source, digest in build["source_hashes"].items():
+            assert hashlib.sha256(ops["git"]("show", f"{tip}:{source}")).hexdigest() == digest, source
+    assert not (STATE / "assets/__pycache__").exists()
+    for artifact in (release["roster"], release["fleet"], enrolled["collector"], STARTUP):
+        assert ref(artifact["path"]) == artifact
+    assert ref(STATE / "profile.json") == PROFILE and ref(STATE / "preflight.json") == PREFLIGHT
+    profile, preflight = bound(PROFILE), bound(PREFLIGHT)
+    assert preflight["native_mount_and_cli_preflight_passed"] and preflight["profile"] == PROFILE
+    assert ref(profile["bootstrap_bank_witness"]["path"]) == profile["bootstrap_bank_witness"]
+    assert profile["unit"] == UNIT and profile["run_root"] == str(ROOT)
+    fixture = bound(preflight["exact_disk_namespace_fixture"])
+    assert fixture["producer_drained"] and fixture["guard_drained"] and not fixture["worker_started"]
+    assert fixture["stdout"] == preflight["qualified_namespace_stdout"]
+    observed = bound(fixture["stdout"])
+    assert observed["invocation"] == fixture["invocation"] and observed["kernel_worker_execve_errno"] == "EACCES"
+    assert observed["bound_worker_noexec"] and observed["readonly_inputs"] == 7 and not observed["worker_started"]
+    prior_profile = bound(profile["previous_profile"])
+    assert prior_profile["node"] == profile["node"] and prior_profile["worker"] == profile["worker"]
+    assert profile["slot_ranges"] == preflight["slot_ranges"]
+    assert profile["slot_ranges"]["sha256"] == "1537f8aa6047c38e46d81091a68d311c0aa99e0c723f28b43d8c91a905326291"
+    assert ref(profile["slot_ranges"]["path"]) == profile["slot_ranges"]
+    install = bound(ref(VERIFIER_INSTALL_PATH))
+    scope = bound(install["scope"])
+    assert scope["roster_release"] == release_ref and scope["guarded_replay_profile"] == PROFILE
+    assert install["actor"] == scope["actor"] == ref(VERIFIER_INSTALL_PATH.parent / "verify-private.py")
+    assert scope["handback_unit"] == VERIFIER and not scope["publication_authorized"]
+    assert scope["verification_roster"] == release["native_builds"]["roster"]
+    assert install["admission_issued"] is False and install["publication_authorized"] is False
+    for name in (scope["handback_unit"], scope["collection_unit"]):
+        loaded = ops["props"](name, "LoadState,ActiveState,Job,FragmentPath,ExecStart")
+        assert loaded["LoadState"] == "loaded" and loaded["ActiveState"] == "inactive" and not loaded["Job"]
+        assert Path(loaded["FragmentPath"]).resolve() == VERIFIER_INSTALL_PATH.parent / name
+        assert str(scope["actor"]["path"]) in loaded["ExecStart"]
+        assert ref(VERIFIER_INSTALL_PATH.parent / name) == install["units"][name]
+    assert install["scope"]["sha256"] in ops["props"](VERIFIER,"ExecStart")["ExecStart"]
+    trusted_collector(ops, release)
+    return release_ref, release, profile
+
+
+def verification_support(running):
+    rows = {}
+    for dispatcher, verifier, directory in VERIFICATION_SUPPORT:
+        if dispatcher in running:
+            invocation = running[dispatcher]["InvocationID"]
+            assert re.fullmatch("[0-9a-f]{32}", invocation), dispatcher
+            rows[dispatcher] = (directory / f"dispatch-{invocation}.json", "owner", 0)
+        rows[verifier] = (directory / "launch.json", "owner", 64 << 20)
+    return rows
+
+
+
+def held_receiver_ram(owners):
+    path = Path("/var/lib/jetstreamer/horizon229-98979572-parent-compiler-controls-dec10-v2/price-aux.py")
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == "4cc7a5270da267975e7a938479dba63d4589fede5acfa975938088821b35033c"
+    mounts = runpy.run_path(str(path))["receivers"]()
+    charge = sum(row["application_ram_bytes"] for name, row in mounts.items()
+                 if not row["active"] or name not in owners)
+    return mounts, charge
+
+
+def match_live(ops, quote):
+    support = ops["support_tools"]()
+    running = support["running"]()
+    extra = verification_support(running)
+    # The focused quote carries the same sealed owner and guard rows as a census.
+    # Reuse only the support-accounting shape here. The fit below uses the actual
+    # focused capacity, which already includes the full candidate reservation.
+    owner_snapshot = quote | {"schema": "foundation-active-capacity-census-v1"}
+    owners, guards, supplemental, extra_disk, extra_ram = support["live_scope"](owner_snapshot, extra)
+    mounts, mount_ram = held_receiver_ram(owners)
+    extra_ram += mount_ram
+    for owner in owners.values():
+        assert owner["AllowedCPUs"] and not support["cpus"](owner["AllowedCPUs"]) & PHYSICAL, owner["Id"]
+    for name in guards:
+        assert not support["cpus"](ops["props"](name, "AllowedCPUs")["AllowedCPUs"]) & PHYSICAL, name
+    for task in Path("/proc").glob("[0-9]*/task/[0-9]*"):
+        try:
+            affinity = os.sched_getaffinity(int(task.name))
+            assert len(affinity) == os.cpu_count() or not affinity & PHYSICAL or not (task / "cmdline").read_bytes(), task
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    capacity = quote["capacity"]
+    storage = os.statvfs(ROOT.parent)
+    current_ram = next(int(line.split()[1]) << 10 for line in Path("/proc/meminfo").read_text().splitlines()
+                       if line.startswith("MemAvailable:"))
+    margins = {
+        "home": min(storage.f_bavail * storage.f_frsize, capacity["available_disk_bytes"]) -
+        capacity["required_disk_bytes"] - extra_disk,
+        "hard_ram": capacity["host_total_memory_bytes"] - capacity["required_hard_memory_bytes"] - extra_ram,
+        "live_ram": min(current_ram, capacity["available_memory_bytes"]) -
+        capacity["required_remaining_memory_bytes"] - extra_ram,
+    }
+    assert min(margins.values()) >= 0, margins
+    assert 0 <= time.time() - quote["recorded_unix_seconds"] <= 90
+    support["assert_same_running"](owners, quote)
+    return {"ram_custody": mounts, "additional_mount_ram_bytes": mount_ram, "owners": owners, "guard_units": sorted(guards), "support": supplemental, "margins": margins}
+
+
+def write_plan(path, value):
+    raw = encoded(value)
+    with path.open("xb") as stream:
+        os.fchown(stream.fileno(), 0, 1000)
+        os.fchmod(stream.fileno(), 0o440)
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return reference(path, raw)
+
+def project(profile):
+    assert not ROOT.exists() and ROOT.parent.stat().st_dev == STATE.stat().st_dev == profile["filesystem_device"]
+    ROOT.mkdir(mode=0o700)
+    os.chown(ROOT, 1000, 1000)
+    for name in ("input", "ledger", "output", "receipts", "scratch", "state"):
+        directory = ROOT / name
+        directory.mkdir(mode=0o700)
+        os.chown(directory, 1000, 1000)
+    for name, mode in (("startup", 0o755), ("tokens", 0o700), ("guard-receipts", 0o700)):
+        (STATE / name).mkdir(mode=mode)
+        os.chmod(STATE / name, mode)
+    binds = []
+    for row in profile["readonly_bindings"]:
+        source, target = Path(row["path"]), Path(row["destination"])
+        assert source.resolve() == source and target.is_relative_to(ROOT)
+        metadata = source.lstat()
+        assert stat.S_ISREG(metadata.st_mode)
+        assert (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_ctime_ns, metadata.st_mtime_ns) == tuple(
+            row[key] for key in ("device", "inode", "size", "ctime_ns", "mtime_ns"))
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+        for directory in target.parents:
+            if directory == ROOT:
+                break
+            meta = directory.lstat()
+            assert stat.S_ISDIR(meta.st_mode) and meta.st_uid in (0, 1000), directory
+            if meta.st_uid == 0:
+                directory.chmod(0o755)
+        with target.open("xb") as stream:
+            os.fchmod(stream.fileno(), 0o444)
+        binds.append(f"{source}:{target}")
+    assert len(binds) == len(profile["readonly_bindings"]) == 7
+    return binds
+
+def exact_worker(ops, plan, profile, pid, invocation):
+    for path in sorted((STATE / "guard-receipts").glob("sample-*.json")):
+        sample = json.loads(path.read_bytes())
+        if sample["producer_invocation_id"] != invocation or sample["workers"] == []:
+            continue
+        assert sample["plan_sha256"] == plan["sha256"] and sample["producer"]["pid"] == pid
+        assert sample["guard_sha256"] == profile["guard"]["sha256"]
+        assert sample["producer_stop_enabled"] and sample["trip_reason"] is None
+        assert len(sample["workers"]) == 1
+        proc = Path("/proc") / str(sample["workers"][0][0])
+        try:
+            executable = proc / "exe"
+            assert executable.readlink().name == "historical-worker"
+            assert (proc / "cgroup").read_text().strip() == f"0::/system.slice/{UNIT}"
+            with executable.open("rb") as stream:
+                assert hashlib.file_digest(stream, "sha256").hexdigest() == profile["worker"]["sha256"]
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if not runpy.run_path(STARTUP["path"])["native"].completed_sample(
+            GUARD + ".service", sample["guard_invocation_id"]
+        ):
+            continue
+        os.chmod(path, 0o400)
+        return ops["reference"](path)
+    return None
+
+def trusted_collector(ops, release):
+    COLLECTOR = Path(release["standalone264_114128536"]["collector"]["path"])
+    image = ops["reference"](COLLECTOR)
+    assert image["sha256"] == release["standalone264_114128536"]["collector"]["sha256"]
+    assert COLLECTOR.lstat().st_nlink == 1
+    for directory in COLLECTOR.parents:
+        metadata = directory.lstat()
+        assert stat.S_ISDIR(metadata.st_mode) and metadata.st_uid == 0 and not metadata.st_mode & 0o022
+    return image
+
+def runner_plan(profile, floor):
+    return {
+        "schema": "foundation-epoch264-114128536-standalone-disk-startup-v1", "unit": UNIT, "profile": PROFILE,
+        "run_root": str(ROOT), "guard": profile["guard"],
+        "maximum_root_physical_bytes": profile["disk_bytes_whole_tree"],
+        "node_sha256": profile["node"]["sha256"], "argv": profile["argv"],
+        "guard_plan_path": str(STATE / "guard-plan.json"), "minimum_free_bytes": floor,
+        "release_root": str(STATE / "startup"), "disk_layout_sha256": profile["ext4_layout_helper"]["sha256"],
+    }
+
+
+def start(ops, release, profile, quote_ref, quote, fit):
+    ref, bound, publish, props, run = (ops[key] for key in ("reference", "bound", "publish", "props", "run"))
+    floor = protected_floor(quote, profile)
+    collector = trusted_collector(ops, release)
+    turnover, _ = require_turnover(ops, quote)
+    for name in (UNIT, GUARD + ".service", GUARD + ".timer", TERMINAL):
+        assert props(name, "LoadState,ActiveState,Job") == {
+            "LoadState": "not-found", "ActiveState": "inactive", "Job": "",
+        }
+    binds = project(profile)
+    admission = publish(STATE / "admission.json", {
+        "schema": "foundation-epoch264-focused-admission-v1", "epoch": 264, "profile": PROFILE,
+        "preflight": PREFLIGHT, "bootstrap_custody": profile["bootstrap_custody"], "roster": quote_ref,
+        "first_slot": 114_121_425, "first_recorded_slot": 114_121_425, "last_slot": 114_128_536,
+        "minimum_free_bytes": floor, "bootstrap_bank_witness": profile["bootstrap_bank_witness"], "predecessor_terminal": turnover, "fit": fit,
+        "admitted": True, "publication_authorized": False,
+    })
+    plan = write_plan(STATE / "runner-plan.json", runner_plan(profile, floor))
+    startup = runpy.run_path(STARTUP["path"])
+    startup["scope"](bound(plan))
+    properties = dict(profile["properties"], CPUAffinity="42-45", MemoryMax=str(profile["producer_ram_bytes"]),
+                      NoNewPrivileges="yes", RuntimeMaxSec=str(profile["runtime_maximum_seconds"]))
+    settings = tuple(f"{k}={v}" for k, v in properties.items()) + (
+        "User=1000", "Group=1000", "Type=exec", "KillMode=control-group", "Restart=no",
+        "OOMPolicy=kill", "TimeoutStopSec=15", "UMask=0077", f"ReadWritePaths={ROOT}",
+        f"ReadOnlyPaths=/tmp /var/tmp {ROOT / 'ledger/compact-indexes'}",
+        f"BindReadOnlyPaths={' '.join(binds)}", "StandardOutput=journal", "StandardError=inherit",
+    )
+    try:
+        run("systemd-run", "--quiet", f"--unit={UNIT}", *(f"--property={item}" for item in settings),
+            *(f"--setenv={key}={value}" for key, value in profile["environment"].items()),
+            "/usr/bin/python3", "-IB", STARTUP["path"], "--run", plan["path"], plan["sha256"], timeout=15)
+        ready = ROOT / "receipts/startup-ready.json"
+        wait(lambda: ready if ready.is_file() else None, 15, "epoch 264 inert startup produced no readiness")
+        identity = startup["native"].producer_identity(UNIT)
+        invocation, pid = identity["producer_invocation_id"], identity["main_pid"]
+        guard = publish(STATE / "guard-plan.json", {
+            "schema": "jetstreamer-horizon-standalone-guard-plan-v1", "unit": UNIT,
+            "invocation_id": invocation, "filesystem": "/home/ubuntu", "worker_root": str(ROOT),
+            "minimum_free_bytes": floor, "maximum_root_physical_bytes": profile["disk_bytes_whole_tree"],
+            "maximum_worker_vmas": 3_500_000, "receipt_directory": str(STATE / "guard-receipts"),
+        })
+        image = profile["guard"]
+        assert ref(image["path"]) == image
+        guard_args = (image["path"], guard["path"], "--plan-sha256", guard["sha256"], "--self-sha256", image["sha256"])
+        run(*guard_args, "--validate-plan-only", timeout=10)
+        run("systemd-run", "--quiet", f"--unit={GUARD}", "--on-active=150ms", "--on-unit-inactive=5s",
+            "--timer-property=AccuracySec=100ms", "--property=Type=oneshot", "--property=AllowedCPUs=46",
+            "--property=CPUAffinity=46", "--property=MemoryMax=1G", "--property=MemorySwapMax=0",
+            "--property=TimeoutStartSec=20", "--property=StartLimitIntervalSec=0", *guard_args, timeout=15)
+        startup_root = STATE / "startup" / invocation
+        startup_root.mkdir(mode=0o755)
+        startup_root.chmod(0o755)
+        token_root = STATE / "tokens" / invocation
+        token_root.mkdir(mode=0o700)
+        held = startup["issue"](Path(plan["path"]), plan["sha256"])
+        startup_ref = publish(STATE / "startup-release.json", held)
+        token = publish(token_root / "guard-admission.json", {
+            "unit": UNIT, "invocation_id": invocation, "guard_plan": guard, "admission": admission,
+            "guard_timer_invocation": held["timer"]["InvocationID"],
+        })
+        accepted = publish(STATE / "guard-release-fit.json", {
+            "schema": "foundation-epoch264-114128536-disk-guard-release-fit-v1", "roster": quote_ref,
+            "guard_plan": guard, "startup_release": startup_ref, "invocation_id": invocation,
+            "publication_authorized": False,
+        })
+        sample = wait(lambda: exact_worker(ops, guard, profile, pid, invocation), FIRST_WORKER_TIMEOUT,
+                      "invocation-bound guard did not observe the historical worker")
+        runner = props(UNIT, "ActiveState,SubState,InvocationID,MainPID,NRestarts,LoadState,Result")
+        assert runner == {
+            "ActiveState": "active", "SubState": "running", "InvocationID": invocation,
+            "MainPID": str(pid), "NRestarts": "0", "LoadState": "loaded", "Result": "success",
+        }
+        registration = publish(STATE / "cadence-registration.json", {
+            "schema": "jetstreamer-historical-performance-launch-receipt-v1",
+            "kind": "epoch264-private-114128536-standalone-disk-window", "epoch": 264, "unit": UNIT,
+            "run_root": str(ROOT), "invocation_id": invocation, "main_pid": pid,
+            "process_start_ticks": identity["main_pid_start_ticks"], "bootstrap_slot": 114_121_424,
+            "first_replay_slot": 114_121_425, "target_slot": 114_128_536, "terminal_slot": 114_128_536,
+            "launched": True, "entry_replay_requested": True, "canonical_epoch_publication_authorized": False,
+            "node_path": profile["node"]["path"], "worker": profile["worker"], "profile": PROFILE,
+            "bootstrap_custody": profile["bootstrap_custody"], "admission": admission, "runner_plan": plan,
+            "launch_token": token, "guard_plan": guard, "active_guard": sample, "guard_release_fit": accepted,
+            "evidence": {"units": [{"unit": UNIT, "invocation_id": invocation, "main_pid": pid,
+                                     "load_state": runner["LoadState"], "active_state": runner["ActiveState"],
+                                     "sub_state": runner["SubState"], "restarts": int(runner["NRestarts"]), "result": runner["Result"]}]},
+            "remote_mutations": False, "r2_mutations": False,
+        })
+        run("systemd-run", "--quiet", f"--unit={TERMINAL}", "--property=Type=exec", f"--property=OnSuccess={VERIFIER}",
+            "--property=AllowedCPUs=47", "--property=CPUAffinity=47", "--property=MemoryMax=2G",
+            "--property=MemorySwapMax=0", "--property=RuntimeMaxSec=21840", "--property=NoNewPrivileges=yes",
+            "--property=KillMode=control-group", "--property=TimeoutStopSec=10", "--property=Restart=no",
+            "--property=UMask=0077", collector["path"], MONITOR, registration["sha256"], timeout=15)
+        owner = props(TERMINAL, "ActiveState,InvocationID,MainPID,AllowedCPUs,MemoryMax,MemorySwapMax,OnSuccess")
+        assert owner["ActiveState"] == "active" and owner["AllowedCPUs"] == "47" and owner["OnSuccess"] == VERIFIER
+        watcher = publish(STATE / "terminal-watcher.json", {
+            "schema": "foundation-epoch264-hourly-terminal-watcher-v1", "unit": TERMINAL,
+            "registration": registration, "artifact": collector, "watcher": owner,
+            "private_verification_installed": ref(VERIFIER_INSTALL_PATH), "publication_authorized": False,
+        })
+        return {"launch": registration, "first_live_guard": sample, "watcher": watcher}
+    except Exception as error:
+        # PID 1 must drain the exact producer before the protection timer is disarmed.
+        if props(UNIT, "LoadState")["LoadState"] != "not-found":
+            run("systemctl", "stop", UNIT, timeout=30)
+        producer = props(UNIT, "ActiveState,MainPID,ControlPID,ControlGroup,Job")
+        assert producer["ActiveState"] in ("inactive", "failed")
+        assert (producer["MainPID"], producer["ControlPID"], producer["ControlGroup"], producer["Job"]) == (
+            "0", "0", "", "",
+        )
+        assert not (Path("/sys/fs/cgroup/system.slice") / UNIT).exists()
+        for name in (GUARD + ".timer", GUARD + ".service", TERMINAL):
+            if props(name, "ActiveState")["ActiveState"] in ("active", "activating", "deactivating"):
+                run("systemctl", "stop", name, timeout=20)
+        registration_path = STATE / "cadence-registration.json"
+        if registration_path.is_file():
+            registration_path.rename(STATE / "failed-cadence-registration.json")
+        publish(STATE / "failed-startup.json", {"reason": repr(error), "publication_authorized": False})
+        raise
+
+def check_scope(ops, profile):
+    startup = runpy.run_path(STARTUP["path"])
+    plan = runner_plan(profile, 1)
+    startup["scope"](plan)
+    rejected = []
+    for key, value in (("unit", PREDECESSOR_UNIT), ("profile", PREFLIGHT), ("minimum_free_bytes", 0),
+                       ("maximum_root_physical_bytes", 1), ("node_sha256", "0" * 64),
+                       ("argv", [profile["node"]["path"]])):
+        try:
+            startup["scope"](plan | {key: value})
+        except AssertionError:
+            rejected.append(key)
+        else:
+            raise ValueError(f"startup accepted a foreign {key}")
+    terminal, poh = require_turnover(ops, {"focused_264_quote": profile})
+    return {"startup_scope_verified": True, "rejected_changed_inputs": rejected,
+            "predecessor_terminal": terminal, "predecessor_poh": poh, "frozen_bank": profile["bootstrap_bank_witness"],
+            "mounts": len(profile["readonly_bindings"]), "worker_started": False, "admission_issued": False}
+
+
+def require_startup_scope():
+    group = f"/system.slice/{STARTUP_SCOPE}"
+    assert Path("/proc/self/cgroup").read_text().strip() == f"0::{group}"
+    controls = Path("/sys/fs/cgroup") / group.lstrip("/")
+    assert (controls / "memory.max").read_text().strip() == str(512 << 20)
+    assert (controls / "memory.swap.max").read_text().strip() == "0"
+
+def main():
+    assert __debug__ and os.geteuid() == 0 and len(sys.argv) == 3 and sys.argv[1] in ("check", "quote", "launch")
+    os.umask(0o077)
+    if sys.argv[1] == "launch":
+        require_startup_scope()
+    ops = common()
+    release_ref, release, profile = standing(ops, sys.argv[2])
+    if sys.argv[1] == "check":
+        assert not ROOT.exists() and not (STATE / "admission.json").exists()
+        print(json.dumps(check_scope(ops, profile), sort_keys=True))
+        return
+    folder = BASE / f"horizon262-foundation-roster-264-114128536-ext4-{time.time_ns()}"
+    quote_ref = json.loads(ops["run"](release["roster"]["path"], str(folder), FLAG, timeout=70))
+    assert quote_ref == ops["reference"](folder / "roster.json")
+    quote = ops["bound"](quote_ref)
+    protected_floor(quote, profile)
+    turnover, predecessor_poh = require_turnover(ops, quote)
+    if sys.argv[1] == "quote":
+        fit = match_live(ops, quote)
+        print(json.dumps({"quote": quote_ref, "release": release_ref, "predecessor_terminal": turnover, "predecessor_poh_drain": predecessor_poh,
+                          "fit": fit, "production_admitted": False}, sort_keys=True))
+        return
+    with ops["cycle_lock"]():
+        assert standing(ops, sys.argv[2])[0] == release_ref
+        fit = match_live(ops, quote)
+        # Before this point the bounded operator must not hide a pin on the
+        # candidate's CPUs from the disjoint-placement check.
+        os.sched_setaffinity(0, {46})
+        print(json.dumps(start(ops, release, profile, quote_ref, quote, fit), sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
