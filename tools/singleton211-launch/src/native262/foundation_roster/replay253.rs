@@ -5,9 +5,9 @@ use super::*;
 pub(super) mod dispatch;
 
 const STATE: &str = "/var/lib/jetstreamer/horizon253-full-replay-runtime-v1";
-const DEPLOY: &str = "/var/lib/jetstreamer/horizon253-singleton-dispatch-v1";
+const DEPLOY: &str = "/var/lib/jetstreamer/horizon253-singleton-dispatch-v2";
 const RUNNER: &str =
-    "/var/lib/jetstreamer/horizon253-singleton-dispatch-v1/horizon-epoch253-singleton";
+    "/var/lib/jetstreamer/horizon253-singleton-dispatch-v2/horizon-epoch253-singleton";
 const GUARD_SERVICE: &str = "horizon-253-singleton-protective-v1.service";
 const TIMER: &str = "horizon-253-singleton-protective-v1.timer";
 const GUARD_CPU_PROPERTY: &str = "AllowedCPUs=8";
@@ -32,7 +32,7 @@ pub(super) const REGISTRATION: ReplayRegistration = ReplayRegistration {
     node_key: "node",
     receipt_disk: DISK_RECEIPTS,
 };
-const ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-253-singleton-v1";
+pub(super) const ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-253-singleton-v1";
 const HANDOFF: (&str, &str) = (
     "/var/lib/jetstreamer/horizon253-full-replay-runtime-v1/preparation.json",
     "a3812443e5aee3b066d6089606bf5acaa489b4728021bf46f91d9d6349ad0a84",

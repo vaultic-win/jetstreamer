@@ -1821,6 +1821,23 @@ fn terminal_delivery_257(n: &mut Native, booking: &Value, fleet: &Value) -> Resu
     Ok(Some(terminal))
 }
 
+/// The fleet records a guarded root-cohort singleton as a qualification while its
+/// node is warming or replaying. Both reported owners must be the actual node.
+fn sampled_singleton_qualification(row: &Value, epoch: u64, unit: &str, owner: &Value) -> Result<bool> {
+    let root = match (epoch, unit) {
+        (253, replay253::UNIT) => replay253::ROOT,
+        (256, replay256::UNIT) => replay256::ROOT,
+        _ => return Ok(false),
+    };
+    if row["phase"] != "qualification" {
+        return Ok(false);
+    }
+    ensure!(row["scratch_path"] == root, "singleton fleet scratch path differs");
+    live::same_owner(&row["controller"], owner)?;
+    live::same_owner(&row["producer"], owner)?;
+    Ok(true)
+}
+
 fn fleet_roster<'a>(
     fleet: &'a Value,
     booking: &Value,
@@ -1851,7 +1868,9 @@ fn fleet_roster<'a>(
             continue;
         }
         if let Some(replay) = live_replays.get(&epoch) {
-            let phase = if replay.unit == split227::UNIT {
+            let phase = if sampled_singleton_qualification(row, epoch, replay.unit, &replay.owner)? {
+                "qualification"
+            } else if replay.unit == split227::UNIT {
                 ensure!(
                     epoch == 227 && row["ordinary_replay_claim"] == false,
                     "split epoch 227 must remain a bounded private replay"
@@ -1977,6 +1996,25 @@ fn physical_stop_288(n: &mut Native, booking: &Value) -> Result<Option<Bound>> {
 
 #[cfg(test)]
 mod roster_tests {
+    #[test]
+    fn root_singleton_qualification_requires_both_matching_owners_and_scratch() {
+        use super::*;
+        let owner = json!({"Id":replay256::UNIT,"InvocationID":"b".repeat(32),"MainPID":"123",
+            "ControlGroup":format!("/system.slice/{}",replay256::UNIT),"NRestarts":"0","Result":"success",
+            "LoadState":"loaded","ActiveState":"active","SubState":"running",
+            "ExecStart":"{ path=/node ; argv[]=/node 256 ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=123 ; code=(null) ; status=0/0 }"});
+        let row = json!({"phase":"qualification","scratch_path":replay256::ROOT,"controller":owner,"producer":owner});
+        assert!(sampled_singleton_qualification(&row, 256, replay256::UNIT, &owner).unwrap());
+        for key in ["controller", "producer"] {
+            let mut changed = row.clone();
+            changed[key]["InvocationID"] = json!("c".repeat(32));
+            assert!(sampled_singleton_qualification(&changed, 256, replay256::UNIT, &owner).is_err());
+        }
+        let mut foreign = row.clone();
+        foreign["scratch_path"] = json!(replay253::ROOT);
+        assert!(sampled_singleton_qualification(&foreign, 256, replay256::UNIT, &owner).is_err());
+        assert!(!sampled_singleton_qualification(&row, 253, replay256::UNIT, &owner).unwrap());
+    }
     #[test]
     fn epoch_288_tail_charges_bootstrap_copy_and_tree_together() {
         use super::*;

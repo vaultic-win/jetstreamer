@@ -10,7 +10,7 @@ import sys
 BASE = Path("/var/lib/jetstreamer")
 STATIC = BASE / "horizon253-singleton-static-preflight-v1"
 STATE = BASE / "horizon253-full-replay-runtime-v1"
-DEPLOY = BASE / "horizon253-singleton-dispatch-v1"
+DEPLOY = BASE / "horizon253-singleton-dispatch-v2"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-253-singleton-v1")
 UNIT = "horizon-qualify-253-singleton-v1.service"
 GUARD = "horizon-253-singleton-protective-v1"

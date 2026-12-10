@@ -32,7 +32,7 @@ pub(super) const REGISTRATION: ReplayRegistration = ReplayRegistration {
     node_key: "node",
     receipt_disk: DISK_RECEIPTS,
 };
-const ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-256-singleton-v1";
+pub(super) const ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-256-singleton-v1";
 const HANDOFF: (&str, &str) = (
     "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/preparation.json",
     "8449e033363bc956a3ae15c3b213183acb5e3ff40abf2d7794871b978a21e4f7",
