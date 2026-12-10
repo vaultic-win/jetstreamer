@@ -494,3 +494,20 @@ fn assert_scoped_token_lock(slot: u64, fixture: &[u8], expected_signature: &str)
         &[Err(TransactionError::AccountInUse)]
     );
 }
+
+#[cfg(feature = "epoch229-hourly-window-98986209-bank98981869")]
+#[test]
+fn cold_98981869_preserves_every_other_native_lock() {
+    use solana_sdk::message::epoch229_hourly_demotion::{SLOT_98981869, WIRE_98981869};
+    let mut digest = Sha256::new();
+    digest.input(&WIRE_98981869[..]);
+    assert_eq!(
+        format!("{:x}", digest.result()),
+        "0332b7a0ec93a0bb34993241b27ebbcda5d25c226c77a431f6eb5ceb67af4e12"
+    );
+    assert_scoped_token_lock(
+        SLOT_98981869,
+        WIRE_98981869,
+        "3NbSeHSrWDcBt2z6uwbYcPmrqaKueTwTtMrbL71tvMmEdJFxfTLczJKPTjkxkD2GzRyZYFSst7hwT9jv9th2B2C5",
+    );
+}
