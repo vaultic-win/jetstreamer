@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+import runpy
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("causal_verify", Path(__file__).with_name("verify_private.py"))
@@ -59,6 +60,30 @@ class Verification(unittest.TestCase):
             v.transcript(Path("/sealed/transcript"))
             gate.assert_called_once_with("check-causal229-poh-transcript", "/sealed/transcript", "c" * 64)
         self.assertEqual(str(v.ARCHIVE), "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98979572-disk-v1/output/epoch-229-slots-98978469-98986209.jet")
+
+    def test_sequential_admin_core_requires_exact_watcher(self):
+        mod=runpy.run_path(str(Path(__file__).with_name('install_verification.py')))
+        unit=mod['WATCHER']
+        owner=dict(InvocationID='f52219c9017f40fc8e8f5ce0586ab23d',MainPID='727834',AllowedCPUs='25',
+            MemoryMax=str(2<<30),MemorySwapMax='0',ActiveState='active',ControlGroup='/system.slice/'+unit)
+        watcher=dict(unit=unit,watcher={k:value for k,value in owner.items() if k!='ControlGroup'})
+        self.assertEqual(mod['sequential_owner']({unit:owner},{},watcher),owner)
+        for key in ('InvocationID','MainPID','AllowedCPUs','MemoryMax','MemorySwapMax','ActiveState','ControlGroup'):
+            wrong=dict(owner);wrong[key]='wrong'
+            with self.assertRaises((AssertionError,ValueError)):mod['sequential_owner']({unit:wrong},{},watcher)
+        for cpu in ('25','89','24-25','88-89'):
+            with self.assertRaises(AssertionError):mod['sequential_owner']({unit:owner,'foreign':dict(AllowedCPUs=cpu)},{},watcher)
+            with self.assertRaises(AssertionError):mod['sequential_owner']({unit:owner},{'guard':dict(AllowedCPUs=cpu)},watcher)
+
+    def test_units_wait_for_successful_terminal_drain(self):
+        mod=runpy.run_path(str(Path(__file__).with_name('prepare_verification.py')))
+        rendered=mod['render']('a'*64)
+        self.assertIn('After='+mod['WATCHER'],rendered[mod['DISPATCH']])
+        self.assertEqual(rendered['terminal-onsuccess.conf'],'[Unit]\nOnSuccess='+mod['DISPATCH']+'\n')
+        for unit in (mod['DISPATCH'],mod['COLLECT']):
+            for expected in ('AllowedCPUs=25','CPUAffinity=25','MemoryMax=1G','MemorySwapMax=0','Restart=no'):
+                self.assertIn(expected,rendered[unit])
+        with self.assertRaises(AssertionError):mod['render']('a'*63)
 
 
 if __name__ == "__main__":
