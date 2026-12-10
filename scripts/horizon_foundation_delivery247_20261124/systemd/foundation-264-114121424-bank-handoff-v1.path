@@ -2,7 +2,7 @@
 Description=Advance the next epoch 264 Bank witness on verified custody, predecessor closure or fleet observation
 
 [Path]
-PathChanged=/var/lib/jetstreamer/horizon264-114114098-recovery-private-verification-v1/verified-drain.json
+PathChanged=/var/lib/jetstreamer/horizon264-114114098-recovery-private-verification-v2/verified-drain.json
 PathChanged=/run/foundation-checkpoint-ram/264/custody.json
 PathChanged=/var/lib/jetstreamer/horizon266-115127248-recorder-private-verification-v1/verified-drain.json
 PathChanged=/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v910/completion.json

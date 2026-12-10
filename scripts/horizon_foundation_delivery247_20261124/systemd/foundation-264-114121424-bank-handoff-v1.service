@@ -1,6 +1,6 @@
 [Unit]
 Description=Verify the stock Bank at the epoch 264 private checkpoint after its full PoH drain
-ConditionPathExists=/var/lib/jetstreamer/horizon264-114114098-recovery-private-verification-v1/verified-drain.json
+ConditionPathExists=/var/lib/jetstreamer/horizon264-114114098-recovery-private-verification-v2/verified-drain.json
 ConditionPathExists=/run/foundation-checkpoint-ram/264/custody.json
 ConditionPathExists=!/var/lib/jetstreamer/horizon264-114121424-frozen-bank-dec10-v1/verified-drain.json
 

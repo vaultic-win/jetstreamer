@@ -15,7 +15,7 @@ STATE = BASE / "horizon264-114121424-frozen-bank-dec10-v1"
 PREP = STATE / "prepare-264.py"
 ACTOR = STATE / "probe-264.py"
 OBS = Path("/home/ubuntu/.codex/diagnostics")
-PRIVATE_VERIFIER = BASE / "horizon264-114114098-recovery-private-verification-v1/verified-drain.json"
+PRIVATE_VERIFIER = BASE / "horizon264-114114098-recovery-private-verification-v2/verified-drain.json"
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
