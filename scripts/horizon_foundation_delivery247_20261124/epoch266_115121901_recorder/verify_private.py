@@ -179,7 +179,11 @@ def immutable(path,doc):
     return ref(path)
 
 def verify(admission_sha):
-    h=helper();admission=pinned(STATE/"admission.json",admission_sha);s=plan()
+    if not re.fullmatch(r"[0-9a-f]{64}", admission_sha):
+        raise ValueError("invalid admission digest")
+    h=helper()
+    admission=pinned(STATE/f"admission-{admission_sha}.json",admission_sha)
+    s=plan()
     assert admission["actor"]==ref(__file__) and admission["verifier"]==s["reader"]
     expected_terminal=admission["terminal"]
     assert expected_terminal["path"]==str(RUNTIME/"terminal.json")
@@ -187,6 +191,9 @@ def verify(admission_sha):
     assert admission["publication_authorized"] is False and min(admission["fit"]["margins"].values())>=0
     owner=h["verify_owner"](UNIT,"56-57",5<<30)
     assert os.sched_getaffinity(0)=={56,57} and os.environ["INVOCATION_ID"]==owner["InvocationID"]
+    # Claim the selected admission only once systemd has actually dispatched its verifier.
+    admitted=h["publish"](STATE/"admission.json",admission)
+    assert admitted["sha256"] == admission_sha
     archive=t["private_output"]["archive"]; ident=h["ident"]
     launch=immutable(STATE/"launch.json",dict(admission=ref(STATE/"admission.json"),terminal=expected_terminal,owner=owner))
     tag=owner["InvocationID"];stdout=STATE/f"{tag}.stdout";stderr=STATE/f"{tag}.stderr"
@@ -291,15 +298,15 @@ def dispatch(scope_sha):
     s=plan(); assert scope["reader"]==s["reader"]
     shared=h["support_tools"]()
     with h["cycle_lock"]():
-        if (STATE/"admission.json").exists():
-            admission=h["bound"](h["reference"](STATE/"admission.json"))
+        launch=STATE/"launch.json"
+        if launch.exists():
+            prior=h["bound"](h["reference"](launch))
+            admission=h["bound"](prior["admission"])
             assert admission["terminal"]==closed["terminal"] and admission["actor"]==actor
-            launch=STATE/"launch.json"
-            if launch.exists():
-                running=h["bound"](h["reference"](launch))["owner"]
-                assert h["props"](UNIT,h["OWNER"])==running
-                return dict(active_launch=h["reference"](launch))
-            raise RuntimeError("private verifier admission exists without a launch; reconcile PID 1 before another dispatch")
+            assert h["props"](UNIT,h["OWNER"])==prior["owner"], "previous verifier stopped before completion"
+            return dict(active_launch=h["reference"](launch))
+        if (STATE/"admission.json").exists():
+            raise RuntimeError("verifier entered its admitted invocation and has not yet recorded its launch")
         h["drained"](UNIT)
         folder=V/f"horizon262-foundation-roster-266-private-verify-{time.time_ns()}"
         reply=json.loads(h["run"](roster_bin["path"],str(folder),"--active-census-ready-226",timeout=90))
@@ -327,7 +334,11 @@ def dispatch(scope_sha):
         shared["assert_same_running"](owners,census)
         assert h["reference"](RUNTIME/"terminal.json")==closed["terminal"] and h["reference"](release_ref["path"])==release_ref
         fit=dict(census=reply,roster_release=release_ref,margins=margins,owners=owners,supplemental=extra,cpus=sorted(cpu),siblings=[120,121],memory_bytes=5<<30,evidence_bytes=EVIDENCE)
-        a=h["publish"](STATE/"admission.json",dict(actor=actor,terminal=closed["terminal"],closure=closed,verifier=s["reader"],dispatch=dispatch_ref,scope=h["reference"](scope_file),fit=fit,publication_authorized=False))
+        body=dict(actor=actor,terminal=closed["terminal"],closure=closed,verifier=s["reader"],
+                  dispatch=dispatch_ref,scope=h["reference"](scope_file),fit=fit,publication_authorized=False)
+        digest=hashlib.sha256((json.dumps(body,sort_keys=True,indent=2)+"\n").encode()).hexdigest()
+        a=h["publish"](STATE/f"admission-{digest}.json",body)
+        assert a["sha256"]==digest
         opts=("AllowedCPUs=56-57","CPUAffinity=56-57","MemoryMax=5G","MemorySwapMax=0","TasksMax=48","RuntimeMaxSec=850",
               "KillMode=control-group","OOMPolicy=kill","ProtectSystem=strict","ProtectHome=read-only","PrivateNetwork=yes","NoNewPrivileges=yes",
               "UMask=0077","LimitFSIZE=24M","Restart=no",f"OnSuccess={COLLECTION}",f"ReadWritePaths={STATE}",
