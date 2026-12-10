@@ -347,7 +347,9 @@ pub(super) fn live_ext4(
         scope.receipt_disk == RECEIPTS,
         "unknown ext4 guard evidence allowance"
     );
-    let (admission_schema, release_schema) = if scope.unit == disk230_corrected::UNIT {
+    let (admission_schema, release_schema) = if scope.unit == disk266::recorder::UNIT {
+        (disk266::recorder::ADMISSION_SCHEMA.to_owned(), disk266::recorder::RELEASE_SCHEMA.to_owned())
+    } else if scope.unit == disk230_corrected::UNIT {
         (disk230_corrected::ADMISSION_SCHEMA.to_owned(), disk230_corrected::RELEASE_SCHEMA.to_owned())
     } else {
         (format!("foundation-epoch{}-focused-admission-v1", scope.epoch),

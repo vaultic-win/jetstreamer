@@ -26,10 +26,13 @@ pub(super) const PREFLIGHT_SHA: &str =
     "9c92f7ab9d11384ac28227d1e4edf56458136078b282ecfcffadb5c9028ce73e";
 
 pub(super) fn preflight() -> Result<Bound> {
-    let scope = &focused::STANDALONE_DISK_266;
+    qualify(&focused::STANDALONE_DISK_266, 38, 39, 5)
+}
+
+fn qualify(scope: &focused::Focused, guard: u64, terminal_cpu: u64, input_count: usize) -> Result<Bound> {
     let profile_ref = scope.profile();
     let profile = profile_ref.sealed()?;
-    let proof_ref = Bound::new(Path::new(STATE).join("preflight.json"), PREFLIGHT_SHA);
+    let proof_ref = Bound::new(Path::new(scope.state).join("preflight.json"), scope.preflight_sha);
     let proof = proof_ref.sealed()?;
     let fixture = binding(&profile["exact_disk_namespace_fixture"])?.sealed()?;
     let bank = binding(&profile["bootstrap_bank_witness"])?.sealed()?;
@@ -51,22 +54,22 @@ pub(super) fn preflight() -> Result<Bound> {
             && fixture["namespace_preflight_passed"] == true
             && fixture["worker_started"] == false
             && profile["schema"]
-                == "foundation-epoch266-115121901-standalone-disk-runtime-profile-v1"
-            && profile["unit"] == UNIT
-            && profile["run_root"] == ROOT
+                == scope.preflight_schema.replace("-preflight-", "-runtime-profile-")
+            && profile["unit"] == scope.unit
+            && profile["run_root"] == scope.root
             && profile["slots"] == json!([FIRST, LAST])
             && profile["expected_positions"] == LAST - FIRST + 1
             && profile["expected_poh_blocks"] == 6_700
-            && profile["properties"]["AllowedCPUs"] == CPUS
+            && profile["properties"]["AllowedCPUs"] == scope.cpus
             && profile["producer_ram_bytes"] == RAM
-            && profile["guard_cpu"] == 38
-            && profile["terminal_cpu"] == 39
+            && profile["guard_cpu"] == guard
+            && profile["terminal_cpu"] == terminal_cpu
             && profile["guard_ram_bytes"] == 1_u64 << 30
             && profile["terminal_ram_bytes"] == disk230::TERMINAL_MEMORY
             && profile["startup_controller_ram_bytes"] == disk230::CONTROLLER_MEMORY
-            && profile["disk_bytes_whole_tree"] == TREE
+            && profile["disk_bytes_whole_tree"] == scope.scratch_cap
             && profile["filesystem_guard_sampling_allowance_bytes"] == SAMPLING
-            && profile["placement_home_bytes"] == TREE + SAMPLING + RECEIPTS
+            && profile["placement_home_bytes"] == scope.scratch_cap + SAMPLING + RECEIPTS
             && profile["scratch_fstype"] == "ext4"
             && profile["tmpfs_bytes"] == 0
             && profile["swap_bytes"] == 0
@@ -129,7 +132,7 @@ pub(super) fn preflight() -> Result<Bound> {
         .as_array()
         .context("epoch 266 fixture mounts")?;
     ensure!(
-        inputs.len() == 5 && inputs.len() == observed.len(),
+        inputs.len() == input_count && inputs.len() == observed.len(),
         "epoch 266 input count changed"
     );
     for (input, observed) in inputs.iter().zip(observed) {
@@ -140,6 +143,32 @@ pub(super) fn preflight() -> Result<Bound> {
                 "epoch 266 mount identity differs from fixture"
             );
         }
+    }
+    if scope.unit == recorder::UNIT {
+        let build = binding(&profile["compiled_source"])?.sealed()?;
+        let native = binding(&proof["qualified_namespace_stdout"])?.sealed()?;
+        let failed = binding(&proof["original_failed_terminal"])?.sealed()?;
+        ensure!(
+            proof["compiled_source"] == profile["compiled_source"]
+                && proof["qualified_namespace_stdout"] == fixture["stdout"]
+                && build["revision"] == profile["source_revision"]
+                && build["parent"]["sha256"] == profile["node"]["sha256"]
+                && build["worker"]["sha256"] == profile["worker"]["sha256"]
+                && build["effective_node_features"] == json!([])
+                && build["tests_passed"] == true
+                && build["tests"]["horizon::tests::epoch266_recorder_roundtrips_signed_200_instruction_transaction"]
+                    .as_str().is_some_and(|result| result.contains("1 passed; 0 failed"))
+                && build["cgroup_drained"] == true && build["mount_drained"] == true
+                && native["kernel_worker_execve_errno"] == "EACCES"
+                && native["worker_exec_mount_noexec"] == true && native["worker_started"] == false
+                && native["bound_worker_source_sha256"] == profile["worker"]["sha256"]
+                && bank["result"]["checkpoint"]["next_write_version"] == 188_099_809_422_u64
+                && bank["result"]["reference"]["next_write_version"] == 188_061_772_358_u64
+                && failed["unit"] == UNIT && failed["invocation_id"] == "759795c73a04465caa79a441bc6d9817"
+                && failed["state"] == "failed-needs-repair" && failed["producer_drained"] == true
+                && failed["guard_drained"] == true && failed["publication_authorized"] == false,
+            "epoch 266 recorder, kernel worker hold, Bank cursor or failed predecessor differs"
+        );
     }
     Ok(proof_ref)
 }
@@ -154,8 +183,49 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     )
 }
 
+pub(super) mod recorder {
+    use super::*;
+
+    pub(in super::super) const FLAG: &str = "--recorder266-115121901-disk-quote";
+    pub(in super::super) const UNIT: &str = "horizon-qualify-266-115121901-recorder-disk-v1.service";
+    pub(in super::super) const GUARD: &str = "horizon-266-115121901-recorder-disk-protective-v1";
+    pub(in super::super) const TERMINAL: &str = "epoch266-115121901-recorder-disk-terminal-v1.service";
+    pub(in super::super) const MONITOR: &str = "monitor-hourly266-115121901-recorder-disk-terminal";
+    pub(in super::super) const ROOT: &str =
+        "/home/ubuntu/.jetstreamer-private/qualification-266-115121901-recorder-v1";
+    pub(in super::super) const STATE: &str = "/var/lib/jetstreamer/horizon266-115121901-recorder-disk-v1";
+    pub(in super::super) const KIND: &str = "epoch266-private-115121901-recorder-disk-window";
+    pub(in super::super) const CPUS: &str = "56-61";
+    pub(in super::super) const ALL_CPUS: &str = "56-63";
+    pub(in super::super) const EXCLUSIVE: &str = "56-63,120-127";
+    pub(in super::super) const TREE: u64 = 256 << 30;
+    pub(in super::super) const ROSTER_SCHEMA: &str = "foundation-epoch266-115121901-recorder-disk-roster-v1";
+    pub(in super::super) const PROFILE_SHA: &str =
+        "5b9722d98e084636f255f0a5f7f2195bdcd37db8a45ba285e5b3b61b70930771";
+    pub(in super::super) const PREFLIGHT_SHA: &str =
+        "91aaf02ff29feaa701380ad50716ffb245242069612582301da5b7ab8912a003";
+    pub(in super::super) const ADMISSION_SCHEMA: &str = "foundation-epoch266-115121901-recorder-disk-admission-v1";
+    pub(in super::super) const RELEASE_SCHEMA: &str = "foundation-epoch266-115121901-recorder-disk-guard-release-fit-v1";
+
+    pub(in super::super) fn preflight() -> Result<Bound> {
+        qualify(&focused::RECORDER_DISK_266, 62, 63, 6)
+    }
+
+    pub(in super::super) fn live(n: &mut Native) -> Result<LiveReplay> {
+        disk230::live_ext4(n, &focused::RECORDER_DISK_266, preflight()?, SAMPLING, disk230::CONTROLLER_MEMORY)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "requires the sealed Foundation recorder and namespace"]
+    fn recorded_266_recorder_ext4_reuses_the_bank_and_qualifies_native_workerless_inputs() {
+        super::recorder::preflight().expect("recorder scope");
+        assert_ne!(super::PROFILE_SHA, super::recorder::PROFILE_SHA);
+        assert_ne!(super::UNIT, super::recorder::UNIT);
+    }
+
     #[test]
     #[ignore = "requires the sealed Foundation profile and predecessor receipts"]
     fn recorded_266_standalone_ext4_fixture_passes_preflight() {
