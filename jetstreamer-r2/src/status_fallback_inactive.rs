@@ -10,6 +10,8 @@ pub(super) async fn retire_foundation_expired() -> Result<()> {
     foundation_expired::run().await
 }
 
+mod periodic;
+
 const PLAN_SCHEMA: &str = "jetstreamer-r2-fallback-inactive-status-plan-v1";
 const RELEASE_SCHEMA: &str = "jetstreamer-horizon-fallback-status-owner-release-v1";
 const INTENT_SCHEMA: &str = "jetstreamer-r2-fallback-inactive-status-intent-v1";
@@ -32,6 +34,8 @@ struct Plan {
     authenticated_other_host_handoffs: Vec<Value>,
     no_archive_or_sidecar_mutations: bool,
     fleet: Bound,
+    #[serde(default)]
+    periodic_operator_publication: bool,
     fallback_plan: Bound,
     fallback_intent: Bound,
     fallback_before: Bound,
@@ -147,6 +151,9 @@ fn private_paths(plan: &Plan) -> Result<()> {
 }
 
 fn exact_fallback(plan: &Plan, raw: &[u8]) -> Result<(EpochStatus, String)> {
+    if plan.periodic_operator_publication {
+        return periodic::exact_publication(plan, raw);
+    }
     let key = format!("epoch-{}.epoch-status.json", plan.epoch);
     let status: EpochStatus = serde_json::from_slice(raw)?;
     validate_epoch_status(&status, plan.epoch)?;
@@ -224,6 +231,10 @@ fn validate_release(plan: &Plan, status: &EpochStatus) -> Result<OwnerRelease> {
         MAX_STATUS_BYTES,
         "operator release",
     )?)?;
+    if plan.periodic_operator_publication {
+        periodic::validate_release(&release, plan, status)?;
+        return Ok(release);
+    }
     validate_release_fields(&release, plan.epoch, &plan.fallback_completion, status)?;
     validate_operator_initial(plan, &release)?;
     Ok(release)
@@ -360,6 +371,7 @@ fn validate_fleet(
         etag,
         &release.next_repair_action,
         recovering_absence,
+        plan.periodic_operator_publication,
     )?;
     Ok(fleet)
 }
@@ -397,6 +409,7 @@ fn fleet_epoch_claims_clear(
     etag: &str,
     next_action: &str,
     recovering_absence: bool,
+    periodic_operator_publication: bool,
 ) -> Result<()> {
     let entry: Vec<_> = fleet["epochs"]
         .as_array()
@@ -413,7 +426,10 @@ fn fleet_epoch_claims_clear(
             && entry["status"]["etag"] == etag
     };
     ensure!(
-        entry["state"] == "failed-needs-repair"
+        (entry["state"] == "failed-needs-repair"
+            || (periodic_operator_publication
+                && periodic::supported(epoch)
+                && entry["state"] == "blocked-qualification"))
             && status_matches
             && entry["next_action"] == next_action
             && !fleet["active"]
@@ -445,7 +461,10 @@ fn fleet_epoch_claims_clear(
     Ok(())
 }
 
-fn claim_census(fleet: &Value) -> Result<Value> {
+fn claim_census(fleet: &Value, periodic_epoch: Option<u64>) -> Result<Value> {
+    if let Some(epoch) = periodic_epoch {
+        periodic::target_claims_clear(fleet, epoch)?;
+    }
     let bound = fleet["unit_census"]
         .as_object()
         .context("fleet unit census absent")?;
@@ -575,13 +594,22 @@ pub(super) async fn run() -> Result<()> {
     let plan: Plan = serde_json::from_slice(&bound_bytes(&plan_bound, MAX_STATUS_BYTES, "plan")?)?;
     ensure!(
         plan.schema == PLAN_SCHEMA
-            && matches!(plan.epoch, 208 | 211 | 223 | 226 | 227 | 265)
+            && if plan.periodic_operator_publication {
+                periodic::supported(plan.epoch)
+            } else {
+                matches!(plan.epoch, 208 | 211 | 223 | 226 | 227 | 265)
+            }
             && plan.exclusive_local_epoch_ownership
             && plan.authenticated_other_host_handoffs.is_empty()
             && plan.no_archive_or_sidecar_mutations,
         "unsupported fallback inactive deletion scope"
     );
     private_paths(&plan)?;
+    let _periodic_lock = if plan.periodic_operator_publication {
+        Some(foundation_expired::lock_cadence()?)
+    } else {
+        None
+    };
     let raw = bound_bytes(&plan.raw_status, MAX_STATUS_BYTES, "raw status")?;
     let (status, etag) = exact_fallback(&plan, &raw)?;
     let release = validate_release(&plan, &status)?;
@@ -598,7 +626,10 @@ pub(super) async fn run() -> Result<()> {
         same_status(current, &raw, &etag)?;
     }
     let fleet = validate_fleet(&plan, &status, &etag, &release, current.is_none())?;
-    let initial_census = claim_census(&fleet)?;
+    let initial_census = claim_census(
+        &fleet,
+        plan.periodic_operator_publication.then_some(plan.epoch),
+    )?;
     no_local_delivery(&plan)?;
     status_inactive::no_remote_delivery(&s3, &r2, plan.epoch).await?;
     let intent = DeleteIntent {
@@ -673,7 +704,10 @@ pub(super) async fn run() -> Result<()> {
     }
     if args.len() == 8 {
         ensure!(
-            claim_census(&fleet)? == initial_census,
+            claim_census(
+                &fleet,
+                plan.periodic_operator_publication.then_some(plan.epoch)
+            )? == initial_census,
             "claim census changed during preflight"
         );
         println!(
@@ -691,7 +725,10 @@ pub(super) async fn run() -> Result<()> {
     );
     validate_fleet(&plan, &intent.status, &etag, &release, current.is_none())?;
     ensure!(
-        claim_census(&fleet)? == initial_census,
+        claim_census(
+            &fleet,
+            plan.periodic_operator_publication.then_some(plan.epoch)
+        )? == initial_census,
         "claim census changed before deletion"
     );
     no_local_delivery(&plan)?;
@@ -712,7 +749,10 @@ pub(super) async fn run() -> Result<()> {
         "status remains after conditional deletion"
     );
     ensure!(
-        claim_census(&fleet)? == initial_census,
+        claim_census(
+            &fleet,
+            plan.periodic_operator_publication.then_some(plan.epoch)
+        )? == initial_census,
         "new claim appeared after deletion"
     );
     no_local_delivery(&plan)?;
@@ -732,7 +772,7 @@ pub(super) async fn run() -> Result<()> {
 mod tests {
     use super::*;
 
-    fn status() -> EpochStatus {
+    pub(super) fn status() -> EpochStatus {
         EpochStatus {
             epoch: 223,
             jet_size_bytes: 0,
@@ -743,7 +783,7 @@ mod tests {
         }
     }
 
-    fn release() -> OwnerRelease {
+    pub(super) fn release() -> OwnerRelease {
         OwnerRelease {
             schema: RELEASE_SCHEMA.into(),
             epoch: 223,
@@ -856,6 +896,7 @@ mod tests {
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "qualify input",
                 false,
+                false,
             )
         };
         assert!(check(&fleet).is_ok());
@@ -878,7 +919,8 @@ mod tests {
                 &status,
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "qualify input",
-                true
+                true,
+                false,
             )
             .is_ok()
         );
