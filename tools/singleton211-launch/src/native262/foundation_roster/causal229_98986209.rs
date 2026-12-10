@@ -217,7 +217,7 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     ensure!(
         backing.is_dir()
             && visible.is_dir()
-            && backing.dev() == DEVICE
+            && backing.dev() == fs::metadata(FILESYSTEM)?.dev()
             && (backing.dev(), backing.ino()) == (visible.dev(), visible.ino()),
         "causal trace escaped guarded whole tree"
     );
