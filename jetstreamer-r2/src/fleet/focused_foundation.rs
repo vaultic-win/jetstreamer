@@ -3369,7 +3369,10 @@ fn check_disk_ext4_bindings(
                 && continuity["restored_bank"]["sha256"] == profile["bootstrap_bank_witness"]["sha256"]
                 && continuity["predecessor_strict_overlap"]["sha256"] == profile["predecessor_overlap"]["sha256"]
                 && continuity["normalized_archive_join_required"] == true
-                && overlap["manager_pid1_success"] == true
+                && overlap["manager_pid1_success"].as_str().is_some_and(|cursor| cursor.starts_with("s="))
+                && overlap["manager"]["ActiveState"] == "inactive" && overlap["manager"]["MainPID"] == "0"
+                && overlap["result"]["successor_terminal"] == admission["predecessor_terminal"]
+                && overlap["result"]["successor_verifier_drain"] == profile["predecessor_poh_drain"]
                 && overlap["result"]["positions"] == 31_530,
             "epoch 229 predecessor, restored Bank or normalized-join evidence changed"
         );
