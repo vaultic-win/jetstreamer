@@ -465,21 +465,9 @@ pub(super) fn seal(route: &Route) -> Result<()> {
             "_PID=1",
             &format!("UNIT={name}"),
             &format!("INVOCATION_ID={iid}"),
-            "MESSAGE_ID=7ad2d189f7e94e70a38c78135492433",
         ],
     )?;
-    let success = logs
-        .lines()
-        .map(serde_json::from_str::<Value>)
-        .collect::<std::result::Result<Vec<_>, _>>()?
-        .into_iter()
-        .find(|v| {
-            v["INVOCATION_ID"] == iid
-                && v["MESSAGE"]
-                    .as_str()
-                    .is_some_and(|v| v.contains("Deactivated successfully"))
-        })
-        .context("missing invocation-bound PID 1 success")?;
+    let success = successful_exit(&logs, &name, iid)?;
     let payload = base.join("payload");
     let path = Path::new(text(&launch, "path")?);
     let restore = payload.join("gcs-restore.json");
@@ -590,4 +578,38 @@ pub(super) fn seal(route: &Route) -> Result<()> {
         json!({"path":cp,"sha256":digest(&fs::read(&cp)?),"payload_sha256":sha})
     );
     Ok(())
+}
+
+fn successful_exit(logs: &str, name: &str, iid: &str) -> Result<Value> {
+    let rows = logs
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let message = format!("{name}: Deactivated successfully.");
+    let mut matches = rows.into_iter().filter(|v| {
+        v["_PID"] == "1"
+            && v["UNIT"] == name
+            && v["INVOCATION_ID"] == iid
+            && v["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448"
+            && v["MESSAGE"] == message
+            && v["__CURSOR"].as_str().is_some_and(|s| !s.is_empty())
+    });
+    let row = matches
+        .next()
+        .context("missing invocation-bound PID 1 success")?;
+    ensure!(matches.next().is_none(), "duplicate PID 1 success");
+    Ok(row)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn closure_accepts_native_unit_success_and_rejects_other_invocations() {
+        let unit = "foundation-230-99649822-ram-snapshot-intake-v1.service";
+        let iid = "0a8cc5510fa947f08b6cc60617d9e15a";
+        let line=json!({"_PID":"1","UNIT":unit,"INVOCATION_ID":iid,"MESSAGE_ID":"7ad2d189f7e94e70a38c781354912448","MESSAGE":format!("{unit}: Deactivated successfully."),"__CURSOR":"s=fixture"}).to_string();
+        assert!(successful_exit(&line, unit, iid).is_ok());
+        assert!(successful_exit(&line, unit, "another").is_err());
+        assert!(successful_exit(&format!("{line}\n{line}"), unit, iid).is_err());
+    }
 }

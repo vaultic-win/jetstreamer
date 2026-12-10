@@ -5,7 +5,7 @@ StartLimitBurst=3
 
 [Service]
 Type=oneshot
-ExecStart=/var/lib/jetstreamer/horizon-foundation-ram-bootstrap-receiver-dec10-v1/foundation_ram_bootstrap_fit seal %i
+ExecStart=/var/lib/jetstreamer/horizon-foundation-ram-bootstrap-receiver-dec10-v2/foundation_ram_bootstrap_fit seal %i
 AllowedCPUs=30
 CPUAffinity=30
 MemoryMax=1G
