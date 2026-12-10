@@ -313,11 +313,13 @@ mod tests {
 
     #[test]
     fn registry_binds_both_handlers_and_the_real_qa_worker() {
+        let mut enrolled = BTreeSet::new();
         for scope in SCOPES {
             for stage in [Stage::Dispatch, Stage::Verify, Stage::Collect] {
                 let unit = scope.units[stage.index()];
+                assert!(enrolled.insert(unit), "duplicate verification unit");
                 assert_eq!(route(unit).unwrap().1, stage);
-                assert!(route(&unit.replace("v1.service", "v2.service")).is_none());
+                assert!(route(&unit.replace(".service", "-foreign.service")).is_none());
                 let path = scope.actor_path();
                 let mut argv = format!(
                     "/usr/bin/python3\0-IB\0{}\0{}\0",
