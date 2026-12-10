@@ -1,5 +1,7 @@
 //! Close Foundation's first-hourly private replays and its exact guard.
 use super::*;
+#[path = "hourly230_99641735_corrected.rs"]
+mod hourly230_99641735_corrected;
 #[path = "hourly212_91635541.rs"]
 mod epoch212_91635541;
 pub(in crate::terminal) use epoch212_91635541::compare_epoch212_91635541_overlap;
@@ -817,6 +819,28 @@ pub(super) const EPOCH230_99633916_DISK: Hourly = Hourly {
     release_schema: "foundation-epoch230-99633916-disk-guard-release-fit-v1",
     archive: "output/epoch-230-slots-99603084-99633916.jet",
     ..EPOCH230_99625903_RETAINED
+};
+
+pub(super) const EPOCH230_99641735_CORRECTED: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon230-99641735-corrected-disk-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-99641735-demotion-disk-v1",
+    unit: "horizon-qualify-230-99641735-corrected-disk-v1.service",
+    guard: "horizon-230-99641735-corrected-disk-protective-v1.service",
+    timer: "horizon-230-99641735-corrected-disk-protective-v1.timer",
+    kind: "epoch230-private-99641735-corrected-disk-window",
+    node: "/var/lib/jetstreamer/horizon230-99641735-corrected-workerless-dec10-v1/node",
+    worker: "/var/lib/jetstreamer/horizon230-99641735-corrected-workerless-dec10-v1/worker",
+    worker_sha: "cf40f86ce315a1a0731382669e02efbf9050a399478522985f70a4144c86cc5c",
+    profile_sha: "56d837fd85d8d78534b98e821f90ad3e2eca74d83bc5067b84988d2749c6d4d3",
+    preflight_sha: "4cab9f39ddd7187f49208b69ae7f2a5f0491e8ba96968b699d682305c1bd468e",
+    runtime: "solana-v1.6.20-epoch230-hourly-99641735-candidate",
+    exit_schema: "foundation-epoch230-99641735-corrected-disk-pid1-exit-v1",
+    terminal_schema: "foundation-epoch230-99641735-corrected-disk-terminal-v1",
+    admission_schema: "foundation-epoch230-99641735-corrected-disk-admission-v1",
+    release_schema: "foundation-epoch230-99641735-corrected-disk-guard-release-fit-v1",
+    custody_field: "bootstrap_custody",
+    cap: 256 << 30,
+    ..EPOCH230_99641735_STOCK_DISK
 };
 
 pub(super) const EPOCH230_99641735_STOCK_DISK: Hourly = Hourly {
@@ -1790,7 +1814,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         );
     }
 
-    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let held_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -1975,7 +1999,7 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
-    if [EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
         let profile: Reference = serde_json::from_value(launch["profile"].clone())?;
         let witness: Reference = serde_json::from_value(profile.read()?["bootstrap_bank_witness"].clone())?;
         let proof = witness.read()?;
@@ -2032,7 +2056,12 @@ fn output(
     verify_archive_terminal(&archive, &manifest)?;
     unchanged(&archive_path, &archive, archive_id)?;
     unchanged(&manifest_path, &manifest_file, manifest_id)?;
-    Ok(json!({
+    let corrected_evidence = if scope.unit == EPOCH230_99641735_CORRECTED.unit {
+        Some(hourly230_99641735_corrected::verify(&manifest, &archive_path, archive_id, producer, boot, &events)?)
+    } else {
+        None
+    };
+    let mut report = json!({
         "archive": {"path": archive_path, "sha256": sha256_hex_string(&manifest.archive_sha256), "identity": archive_id},
         "manifest": {"path": manifest_path, "sha256": digest(&manifest_bytes), "identity": manifest_id},
         "bootstrap_checkpoint": manifest.bootstrap,
@@ -2040,7 +2069,11 @@ fn output(
         "native_events": events,
         "native_manifest_complete_verified": true,
         "independent_full_poh_verified": false,
-    }))
+    });
+    if let Some(evidence) = corrected_evidence {
+        report["corrected_230_evidence"] = evidence;
+    }
+    Ok(report)
 }
 
 fn verify_direct_296_bootstrap(
@@ -2864,7 +2897,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
+            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit].contains(&scope.unit) {
                 21_650_000
             } else if scope.unit == EPOCH230_99633916_DISK.unit {
                 28_850_000
