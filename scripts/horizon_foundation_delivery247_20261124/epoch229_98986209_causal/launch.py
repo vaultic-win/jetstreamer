@@ -276,6 +276,25 @@ def project(profile):
     assert len(binds) == len(profile["readonly_bindings"]) == 6
     return binds
 
+def worker_start_ticks(proc):
+    return int((proc / "stat").read_text().rsplit(") ", 1)[1].split()[19])
+
+
+def checked_worker_identity(proc, expected_sha):
+    # Guard workers are (PID, VMA count). Bind PID reuse independently using
+    # stable process start ticks around the cgroup and executable observation.
+    before = worker_start_ticks(proc)
+    assert before > 0
+    executable = proc / "exe"
+    assert executable.readlink().name == "historical-worker"
+    assert (proc / "cgroup").read_text().strip() == f"0::/system.slice/{UNIT}"
+    with executable.open("rb") as stream:
+        assert hashlib.file_digest(stream, "sha256").hexdigest() == expected_sha
+    assert worker_start_ticks(proc) == before
+    assert (proc / "cgroup").read_text().strip() == f"0::/system.slice/{UNIT}"
+    return before
+
+
 def exact_worker(ops, plan, profile, pid, invocation):
     for path in sorted((STATE / "guard-receipts").glob("sample-*.json")):
         sample = json.loads(path.read_bytes())
@@ -287,12 +306,7 @@ def exact_worker(ops, plan, profile, pid, invocation):
         assert len(sample["workers"]) == 1
         proc = Path("/proc") / str(sample["workers"][0][0])
         try:
-            executable = proc / "exe"
-            assert executable.readlink().name == "historical-worker"
-            assert (proc / "cgroup").read_text().strip() == f"0::/system.slice/{UNIT}"
-            assert int((proc / "stat").read_text().rsplit(") ",1)[1].split()[19]) == sample["workers"][0][1]
-            with executable.open("rb") as stream:
-                assert hashlib.file_digest(stream, "sha256").hexdigest() == profile["worker"]["sha256"]
+            checked_worker_identity(proc, profile["worker"]["sha256"])
         except (FileNotFoundError, ProcessLookupError):
             continue
         if not runpy.run_path(STARTUP["path"])["native"].completed_sample(
