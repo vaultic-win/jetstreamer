@@ -61,3 +61,20 @@ bucket, key, owner identities, status payload, ETag and publication receipt.
 Absence without an exact prior intent fails closed. Preserve every intent and
 completion receipt, and keep the epoch in the open repair backlog until a
 qualified recovery reaches a verified R2 ready pair.
+
+Foundation's periodic operator publications for epochs 212, 227 and 266 have no
+native producer owner. Use `status-delete-fallback-inactive` with
+`periodic_operator_publication: true` for that receipt format. Bind
+`fallback_plan` to the original accepted fleet, `fallback_intent` and
+`fallback_completion` to the original periodic receipts, `fallback_before` to
+the original predecessor, and `raw_status` to the exact authenticated readback.
+The operator release must leave both native invocation IDs empty and positively
+confirm that repair work has ended and no replacement or handoff exists.
+
+This path checks the original conditional publication and repair evidence,
+authenticated bytes and ETag, fresh complete-range fleet, live target services
+and triggers, queued jobs, scoped and auxiliary claims, and absence of local or
+remote delivery. It holds the existing Foundation cadence lock and retains the
+same conditional-delete, durable intent, absence-readback and recovery gates.
+It accepts `blocked-qualification` as well as `failed-needs-repair` for these
+three operator-only profiles. It cannot retire an active repair's status.
