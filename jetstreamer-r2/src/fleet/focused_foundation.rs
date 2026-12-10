@@ -96,6 +96,12 @@ const DISK_99641735_230_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualific
 const DISK_99641735_230_PROFILE: &str = "/var/lib/jetstreamer/horizon230-99641735-stock-disk-v1/profile.json";
 const DISK_99641735_230_PROFILE_SHA: &str = "4b2d1e7b51ce2cf71754c3f361f847ae2cded4b884c8b90836126dd0b70f8446";
 const DISK_99641735_230_PREFLIGHT_SHA: &str = "7d3005a8f2316c21cae6c0c212cd694bbf18915a4290ed5b6f9e263578486c27";
+const CORRECTED_99641735_230_UNIT: &str = "horizon-qualify-230-99641735-corrected-disk-v1.service";
+const CORRECTED_99641735_230_STATE: &str = "horizon230-99641735-corrected-disk-v1";
+const CORRECTED_99641735_230_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-230-99641735-demotion-disk-v1";
+const CORRECTED_99641735_230_PROFILE: &str = "/var/lib/jetstreamer/horizon230-99641735-corrected-disk-v1/profile.json";
+const CORRECTED_99641735_230_PROFILE_SHA: &str = "56d837fd85d8d78534b98e821f90ad3e2eca74d83bc5067b84988d2749c6d4d3";
+const CORRECTED_99641735_230_PREFLIGHT_SHA: &str = "4cab9f39ddd7187f49208b69ae7f2a5f0491e8ba96968b699d682305c1bd468e";
 const DISK_114079612_264_UNIT: &str = "horizon-qualify-264-114079612-retained-disk-v1.service";
 const DISK_114079612_264_STATE: &str = "horizon264-114079612-retained-disk-v1";
 const DISK_114079612_264_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-264-114079612-retained-disk-v1";
@@ -2483,6 +2489,10 @@ const SCOPES: &[Scope] = &[
         state: DISK_99641735_230_STATE, kind: "epoch230-private-99641735-stock-disk-window",
     },
     Scope {
+        epoch: 230, unit: CORRECTED_99641735_230_UNIT, attempt: "99641735-corrected-disk-v1",
+        state: CORRECTED_99641735_230_STATE, kind: "epoch230-private-99641735-corrected-disk-window",
+    },
+    Scope {
         epoch: 264,
         unit: CHECKPOINT_264_114079612_OOM_RETRY_UNIT,
         attempt: "114079612-retained-split-v2",
@@ -2550,6 +2560,8 @@ fn run_root(scope: &Scope) -> String {
         DISK_115121901_266_ROOT.into()
     } else if scope.unit == DISK_99641735_230_UNIT {
         DISK_99641735_230_ROOT.into()
+    } else if scope.unit == CORRECTED_99641735_230_UNIT {
+        CORRECTED_99641735_230_ROOT.into()
     } else if scope.unit == DISK_99633916_230_UNIT {
         DISK_99633916_230_ROOT.into()
     } else if let Some(hourly) = first_hourly(scope.unit) {
@@ -2628,6 +2640,7 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
         DISK_114114098_264_UNIT => Some((DISK_114114098_264_ROOT, DISK_114114098_264_STATE, DISK_99633916_230_CAP)),
         DISK_115121901_266_UNIT => Some((DISK_115121901_266_ROOT, DISK_115121901_266_STATE, DISK_99633916_230_CAP)),
         DISK_99641735_230_UNIT => Some((DISK_99641735_230_ROOT, DISK_99641735_230_STATE, DISK_99633916_230_CAP)),
+        CORRECTED_99641735_230_UNIT => Some((CORRECTED_99641735_230_ROOT, CORRECTED_99641735_230_STATE, DISK_99633916_230_CAP)),
         _ => None,
     };
     if let Some((root, state, cap)) = disk_root {
@@ -2746,6 +2759,8 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
                 && bound.sha256 == DISK_115121901_266_PROFILE_SHA,
             Some(DISK_99641735_230_UNIT) => bound.path == Path::new(DISK_99641735_230_PROFILE)
                 && bound.sha256 == DISK_99641735_230_PROFILE_SHA,
+            Some(CORRECTED_99641735_230_UNIT) => bound.path == Path::new(CORRECTED_99641735_230_PROFILE)
+                && bound.sha256 == CORRECTED_99641735_230_PROFILE_SHA,
             _ => false,
         }
         && meta.mode() & 0o777 == 0o440
@@ -2816,7 +2831,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     );
     if claim.unit == DISK_99633916_230_UNIT {
         check_disk230_bindings(claim, launch, &profile, &admission, &plan)?;
-    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99641735_230_UNIT, DISK_114114098_264_UNIT, DISK_115121901_266_UNIT].contains(&claim.unit.as_str()) {
+    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, DISK_115121901_266_UNIT].contains(&claim.unit.as_str()) {
         check_disk_ext4_bindings(claim, launch, &profile, &admission, &plan)?;
     }
     if let Some(scope) = first_hourly(&claim.unit) {
@@ -3290,12 +3305,15 @@ fn check_disk_ext4_bindings(
     let release = evidence(launch, "guard_release_fit")?;
     let startup = evidence(&release, "startup_release")?;
     let stock = claim.unit == DISK_99641735_230_UNIT;
+    let corrected = claim.unit == CORRECTED_99641735_230_UNIT;
     let standalone266 = claim.unit == DISK_115121901_266_UNIT;
     let standalone264 = claim.unit == DISK_114114098_264_UNIT;
     let (epoch, binding, cap, guard_cpu, terminal_cpu, suffix) = if standalone264 {
         (264, &quote["focused_264_quote"], DISK_99633916_230_CAP, 46, 47, "standalone-disk")
     } else if standalone266 {
         (266, &quote["focused_266_quote"], DISK_99633916_230_CAP, 38, 39, "standalone-disk")
+    } else if corrected {
+        (230, &quote["focused_230_quote"], DISK_99633916_230_CAP, 38, 39, "corrected-disk")
     } else if stock {
         (230, &quote["focused_230_quote"], DISK_99633916_230_CAP, 22, 23, "stock-disk")
     } else {
@@ -3357,6 +3375,29 @@ fn check_disk_ext4_bindings(
             "epoch 264 successor predecessor evidence does not match its admission"
         );
         (DISK_114086812_264_PROFILE, DISK_114086812_264_PROFILE_SHA, DISK_114086812_264_PREFLIGHT_SHA, 114_079_613u64, 114_086_812u64)
+    } else if corrected {
+        let predecessor = evidence(admission, "predecessor_terminal")?;
+        let bank = evidence(profile, "bootstrap_bank_witness")?;
+        let poh = evidence(profile, "predecessor_poh_drain")?;
+        ensure!(
+            admission["predecessor_terminal"] == profile["predecessor_terminal"]
+                && binding["predecessor_terminal"] == admission["predecessor_terminal"]
+                && binding["predecessor_poh_drain"] == profile["predecessor_poh_drain"]
+                && poh["producer_terminal"] == admission["predecessor_terminal"]
+                && poh["full_poh_verified"] == true
+                && binding["bootstrap_bank_witness"] == profile["bootstrap_bank_witness"]
+                && predecessor["unit"] == DISK_99633916_230_UNIT
+                && predecessor["state"] == "checkpoint-verified" && predecessor["last_slot"] == 99_633_916
+                && predecessor["producer_drained"] == true && predecessor["guard_drained"] == true
+                && bank["guard_drained"] == true && bank["producer_drained"] == true
+                && bank["result"]["comparison"]["consensus_match"] == true
+                && bank["result"]["checkpoint"]["next_write_version"] == 117_206_087_111_u64
+                && bank["result"]["reference"]["next_write_version"] == 117_191_783_242_u64
+                && bank["result"]["worker_handshake"]["backend_id"] == "solana-v1.6.20-epoch230-hourly-99641735-candidate"
+                && bank["result"]["replay_entries_processed"] == 0 && bank["publication_authorized"] == false,
+            "corrected epoch 230 did not match the private predecessor and frozen worker evidence"
+        );
+        (CORRECTED_99641735_230_PROFILE, CORRECTED_99641735_230_PROFILE_SHA, CORRECTED_99641735_230_PREFLIGHT_SHA, 99_633_917u64, 99_641_735u64)
     } else if stock {
         let predecessor = evidence(admission, "predecessor_terminal")?;
         let bank = evidence(profile, "bootstrap_bank_witness")?;
@@ -3384,18 +3425,27 @@ fn check_disk_ext4_bindings(
         );
         (DISK_114079612_264_PROFILE, DISK_114079612_264_PROFILE_SHA, DISK_114079612_264_PREFLIGHT_SHA, 114_058_311u64, 114_079_612u64)
     };
+    let (profile_schema, admission_schema, release_schema) = if corrected {
+        (format!("foundation-epoch{epoch}-{last}-{suffix}-profile-v1"),
+         format!("foundation-epoch{epoch}-{last}-{suffix}-admission-v1"),
+         format!("foundation-epoch{epoch}-{last}-{suffix}-guard-release-fit-v1"))
+    } else {
+        (format!("foundation-epoch{epoch}-{last}-{suffix}-runtime-profile-v1"),
+         format!("foundation-epoch{epoch}-focused-admission-v1"),
+         format!("foundation-epoch{epoch}-{last}-disk-guard-release-fit-v1"))
+    };
     let preflight_path = Path::new(profile_path).with_file_name("preflight.json");
     let floor = binding["minimum_free_bytes"].as_u64().context("epoch 264 disk guard floor missing")?;
     ensure!(
         launch["profile"]["path"] == profile_path
             && launch["profile"]["sha256"] == profile_sha
-            && profile["schema"] == format!("foundation-epoch{epoch}-{last}-{suffix}-runtime-profile-v1")
+            && profile["schema"] == profile_schema
             && profile["tmpfs_bytes"] == 0 && profile["swap_bytes"] == 0
             && profile["guard_cpu"] == guard_cpu && profile["terminal_cpu"] == terminal_cpu
             && launch["bootstrap_slot"] == first - 1 && launch["first_replay_slot"] == first
             && launch["target_slot"] == last && launch["terminal_slot"] == last
             && launch["bootstrap_custody"] == profile["bootstrap_custody"]
-            && admission["schema"] == format!("foundation-epoch{epoch}-focused-admission-v1")
+            && admission["schema"] == admission_schema
             && admission["first_slot"] == first && admission["last_slot"] == last
             && admission["preflight"]["path"] == json!(preflight_path)
             && admission["preflight"]["sha256"] == preflight_sha
@@ -3407,7 +3457,7 @@ fn check_disk_ext4_bindings(
             && binding["preflight"] == admission["preflight"]
             && first_hourly_guard_matches(&claim.unit, plan) == Some(true)
             && plan["minimum_free_bytes"] == floor && admission["minimum_free_bytes"] == floor
-            && release["schema"] == format!("foundation-epoch{epoch}-{last}-disk-guard-release-fit-v1")
+            && release["schema"] == release_schema
             && release["invocation_id"] == launch["invocation_id"] && release["roster"] == admission["roster"]
             && release["guard_plan"] == launch["guard_plan"] && release["publication_authorized"] == false
             && startup["guard_plan"] == launch["guard_plan"]
@@ -3572,6 +3622,7 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
         DISK_114114098_264_UNIT => Some(DISK_114114098_264_STATE),
         DISK_115121901_266_UNIT => Some(DISK_115121901_266_STATE),
         DISK_99641735_230_UNIT => Some(DISK_99641735_230_STATE),
+        CORRECTED_99641735_230_UNIT => Some(CORRECTED_99641735_230_STATE),
         DISK_114079612_264_UNIT => Some(DISK_114079612_264_STATE),
         DISK_114086812_264_UNIT => Some(DISK_114086812_264_STATE),
         _ => None,
@@ -3624,6 +3675,24 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "requires the Foundation corrected epoch 230 private launch"]
+    fn corrected_230_registration_accepts_its_guard_and_refuses_the_stock_unit() {
+        let path = Path::new(CORRECTED_99641735_230_PROFILE).with_file_name("cadence-registration.json");
+        let raw = fs::read(&path).expect("read corrected launch");
+        let launch: Value = serde_json::from_slice(&raw).unwrap();
+        let mut claim = DiagnosticClaim {
+            epoch: 230, unit: CORRECTED_99641735_230_UNIT.to_owned(),
+            invocation_id: launch["invocation_id"].as_str().unwrap().to_owned(),
+            scratch_path: CORRECTED_99641735_230_ROOT.into(),
+            launch_receipt: BoundFile { path, sha256: { use sha2::Digest; format!("{:x}", sha2::Sha256::digest(raw)) } },
+        };
+        assert_eq!(launch_matches(&claim, &launch), Some(true));
+        check_bindings(&claim, &launch).expect("corrected bootstrap, profile and invocation guard");
+        claim.unit = DISK_99641735_230_UNIT.to_owned();
+        assert_eq!(launch_matches(&claim, &launch), Some(false));
+    }
+
     #[test]
     fn disk264_launch_correction_changes_only_the_missing_substate() {
         let original = json!({
