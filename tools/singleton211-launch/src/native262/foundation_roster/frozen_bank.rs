@@ -137,6 +137,20 @@ pub(super) const ROUTES: &[Route] = &[
         guard_cpu: "46",
         cap: 96 << 30,
     },
+    Route {
+        epoch: 264,
+        unit: "horizon-qualify-264-114128536-frozen-bank-dec10-v1.service",
+        guard: "horizon-qualify-264-114128536-frozen-bank-dec10-v1-guard",
+        state: "horizon264-114128536-frozen-bank-dec10-v1",
+        root: "qualification-264-114128536-frozen-bank-dec10-v1",
+        slot: 114_121_424,
+        actor: ("probe.py", "bd86f65868eb990d016a2336d35115a70f4b194f398455916ba0ecf28fdbc37a"),
+        worker: "88581898fb68efa52bbb2415eeb0c229c68d32cd36ee40d124c87761ba2b7486",
+        cpu: "42-45",
+        siblings: "42-45,106-109",
+        guard_cpu: "46",
+        cap: 96 << 30,
+    },
 ];
 pub(super) const GUARD_MEMORY: u64 = 1 << 30;
 pub(super) const EVIDENCE: u64 = 64 << 20;
