@@ -1170,7 +1170,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("Replay estimated from the bootstrap position", html)
         self.assertIn("Planning estimate from a 72-hour baseline", html)
 
-    def test_only_progressing_replay_counts_toward_active_lanes(self):
+    def test_only_progressing_replay_or_verification_counts_toward_active_lanes(self):
         replay = {"epoch": 270, "work": "Interval replay", "state": "Progressing",
                   "slot": 950, "slot_delta": 50, "executing_replay": True}
         verifying = {"epoch": 271, "work": "Verification", "state": "Progressing",
@@ -1184,14 +1184,35 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                                 "r2_pairs": [], "forecast_epochs": [],
                                 "lanes": [replay, verifying, stalled, repairing],
                                 "disk": {"used": 1, "available": 1, "reserved": 0}})
-        self.assertIn("1 / 5", html)
+        self.assertIn("2 / 5", html)
         self.assertEqual(html.count('class="state progressing">Progressing'), 2)
         self.assertIn('class="state stalled">Stalled', html)
         self.assertIn('class="state repairing">Repairing', html)
         self.assertIn("Waiting for scratch space", html)
         self.assertIn("Repairing a replay regression", html)
-        self.assertIn("Planning estimate using 72 hours per epoch and the replay-lane target", html)
+        self.assertIn("Planning estimate using 72 hours per epoch and the active-work target", html)
         self.assertNotIn("Runtime unmeasured", html)
+
+    def test_upload_progress_has_a_green_badge_without_counting_as_verification(self):
+        replay = {"epoch": 270, "work": "Interval replay", "state": "Progressing",
+                  "slot": 950, "slot_delta": 50, "executing_replay": True}
+        upload = {"epoch": 271, "work": "R2 upload", "state": "Progressing",
+                  "completed_bytes": 500, "total_bytes": 1000, "executing_replay": False}
+        readback = {"epoch": 272, "work": "R2 readback", "state": "Progressing",
+                    "verification_delta": 100, "completed_bytes": 500, "total_bytes": 1000,
+                    "executing_replay": False}
+        plan = {"host": "Example", "first_epoch": 270, "last_epoch": 272,
+                "expected_lanes": 3, "sampled_at": self.sample.isoformat(),
+                "r2_pairs": [], "disk": {"used": 1, "available": 1, "reserved": 0}}
+        for field in ("delivery_delta", "verification_delta"):
+            with self.subTest(field=field):
+                html = RENDERER.render(plan | {"lanes": [replay, upload | {field: 100}, readback]})
+                self.assertIn("2 / 3", html)
+                self.assertIn("1 replay · 1 verification", html)
+                self.assertEqual(html.count('class="state progressing">Progressing'), 3)
+        html = RENDERER.lane_card(upload | {"delivery_delta": 0}, self.sample)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertIn("No upload advance", html)
 
     def test_arrival_rail_and_lane_card_agree_on_estimate_and_basis(self):
         eta = "2026-12-01T15:17:11+00:00"

@@ -424,11 +424,15 @@ def lane_status(lane):
     if reported_state in ("No slot advance", "Awaiting slot evidence"):
         finding = reported_state
     if state == "Progressing":
-        verifying = "verification_delta" in lane
-        delta = lane.get("verification_delta") if verifying else advance
+        uploading = lane.get("work") == "R2 upload"
+        verifying = "verification_delta" in lane and not uploading
+        delta = lane.get("delivery_delta", lane.get("verification_delta")) if uploading else (
+            lane.get("verification_delta") if verifying else advance)
         if type(delta) is not int or delta <= 0:
             state = "Stalled"
-            if verifying:
+            if uploading:
+                finding = "No upload advance" if delta == 0 else "Awaiting upload evidence"
+            elif verifying:
                 finding = "No verification advance" if delta == 0 else "Awaiting verification evidence"
             else:
                 finding = "No slot advance" if delta == 0 else "Awaiting slot evidence"
@@ -792,9 +796,10 @@ def render(data):
         landing, basis = lane_eta(lane, sample, forecast)
         forecasts[epoch] = lane | {"eta": landing.isoformat(), "eta_basis": basis}
         status = lane_status(lane)
-        verifying = "verification_delta" in lane
-        executing = lane.get("executing_replay", status[0] == "Progressing" and not verifying)
-        if type(executing) is not bool or (executing and verifying):
+        uploading = lane.get("work") == "R2 upload"
+        verifying = "verification_delta" in lane and not uploading
+        executing = lane.get("executing_replay", status[0] == "Progressing" and not (uploading or verifying))
+        if type(executing) is not bool or (executing and (uploading or verifying)):
             raise ValueError(f"Invalid executing replay status for epoch {epoch}")
         if status[0] == "Progressing":
             active_replays += int(executing)

@@ -91,7 +91,11 @@ from the same filesystem observation. Publish the document rendered from the ser
     completion, use two fresh readings from the exact live playback child to assess
     activity. Show the read-byte delta, or CPU time used while the reader processes buffered
     data, and separately estimate decoded coverage. Set `executing_replay` to true for
-    productive generation or replay and false for verification.
+    productive generation or replay and false for verification. For an R2 upload,
+    report a positive `delivery_delta` from newly acknowledged bytes on the same
+    invocation before marking the card Progressing. Upload counts toward the tracked
+    total. Authenticated SHA-256 readback with advancing verified-byte counters
+    counts toward verification.
   - **Stalled** (red) means work is waiting on a prerequisite such as disk space, input,
     admission, or a handoff. Name the blocker in `attention`. When an executing worker
     lacks recent measured progress, identify missing evidence or zero advance and investigate
