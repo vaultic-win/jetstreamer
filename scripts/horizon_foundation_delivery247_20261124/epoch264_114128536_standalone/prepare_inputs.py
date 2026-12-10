@@ -26,7 +26,7 @@ def load(path, expected):
     return json.loads(data)
 
 
-def finalize(planning_path, bank_sha, preparer_sha):
+def finalize(planning_path, bank_sha, preparer_sha, slot_ranges_candidate):
     plan = load(planning_path, PLANNING_SHA)
     preparer = BANK / "prepare_scope.py"
     assert hashlib.sha256(preparer.read_bytes()).hexdigest() == preparer_sha
@@ -35,7 +35,7 @@ def finalize(planning_path, bank_sha, preparer_sha):
     helper = runpy.run_path(str(preparer))
     expected = helper["scope"]()
     bank_ref = {"path": str(BANK / "verified-drain.json"), "sha256": bank_sha}
-    bank = load(**dict(path=bank_ref["path"], expected=bank_sha))
+    bank = load(bank_ref["path"], bank_sha)
     assert bank["producer_drained"] and bank["guard_drained"] and bank["publication_authorized"] is False
     assert bank["scope"]["path"] == str(BANK / "scope.json")
     scope = load(bank["scope"]["path"], bank["scope"]["sha256"])
@@ -59,7 +59,8 @@ def finalize(planning_path, bank_sha, preparer_sha):
     for row in plan["read_only_source_bindings"]:
         assert helper["identity"](row["path"]) == {key:row[key] for key in helper["FIELDS"]}
     assert plan["slot_ranges"]["path"] == str(PREP / "slot-ranges-override.json")
-    load(plan["slot_ranges"]["path"], plan["slot_ranges"]["sha256"])
+    # Verify the immutable candidate before the sealer creates the final directory.
+    load(slot_ranges_candidate, plan["slot_ranges"]["sha256"])
     plan.update(schema="foundation-264-114128536-prospective-inputs-v1", bootstrap_bank_witness=bank_ref,
                 guarded_probe_launch=bank["launch"], previous_profile=protected["producer_profile"],
                 predecessor_full_poh_completion=protected["completion"], publication_authorized=False)
@@ -69,5 +70,5 @@ def finalize(planning_path, bank_sha, preparer_sha):
 
 
 if __name__ == "__main__":
-    assert __debug__ and len(sys.argv) == 4
+    assert __debug__ and len(sys.argv) == 5
     print(json.dumps(finalize(*sys.argv[1:]), sort_keys=True, indent=2))
