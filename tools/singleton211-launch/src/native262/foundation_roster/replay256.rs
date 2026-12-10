@@ -1,11 +1,26 @@
 //! Price the exact prepared epoch 256 singleton against the shared live roster.
 use super::*;
+pub(super) mod dispatch;
 
 pub(super) const CPUS: &str = "48-55";
 pub(super) const EXCLUSIVE: &str = "48-55,112-119";
 pub(super) const ROSTER_SCHEMA: &str = "foundation-epoch256-full-replay-roster-binding-v1";
 const EPOCH: u64 = 256;
-const UNIT: &str = "horizon-qualify-256-singleton-v1.service";
+pub(super) const UNIT: &str = "horizon-qualify-256-singleton-v1.service";
+pub(super) const GUARD: &str = "horizon-256-singleton-protective-v1";
+pub(super) const PROFILE_SHA: &str =
+    "6bea7df4fc9dd672d9f6938c9aeb180ebf7f3602c1c3cbbc59c07ae6ec706975";
+pub(super) const REGISTRATION: ReplayRegistration = ReplayRegistration {
+    epoch: EPOCH,
+    unit: UNIT,
+    receipt: (
+        "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/cadence-registration.json",
+        "",
+    ),
+    schema: "foundation-epoch256-replay-cadence-registration-v1",
+    node_key: "node",
+    receipt_disk: DISK_RECEIPTS,
+};
 const ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-256-singleton-v1";
 const HANDOFF: (&str, &str) = (
     "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/preparation.json",

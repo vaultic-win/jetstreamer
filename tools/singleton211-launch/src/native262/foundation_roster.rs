@@ -151,10 +151,11 @@ const HANDOFF_UPLOAD_257: (&str, &str) = (
 const OWNER_FIELDS: &str = "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,NRestarts,Result,Job,Restart,KillMode,Delegate,ControlGroup,MemoryMax,MemorySwapMax,ExecStart,AllowedCPUs";
 const GUARD_FIELDS: &str =
     "Id,LoadState,ActiveState,SubState,InvocationID,Unit,MemoryMax,ExecStart";
-const KNOWN_GUARDS: [(u64, &str); 11] = [
+const KNOWN_GUARDS: [(u64, &str); 12] = [
     (226, "horizon-guard-226-checkpoint-continuation-extract-v3"),
     (230, "horizon-230-middle-protective-v1"),
     (252, "horizon-252-regional-singleton-protective-v1"),
+    (256, replay256::GUARD),
     (258, replay258::GUARD),
     (260, replay260::GUARD),
     (261, "horizon-261-singleton-protective-v1"),
@@ -229,7 +230,8 @@ const CLAIM_261: (&str, &str) = (
 );
 const UPLOAD_261_MEMORY: u64 = 64 << 30;
 const UPLOAD_261_DISK: u64 = 1 << 30;
-const REGISTERED_REPLAYS: [ReplayRegistration; 7] = [
+const REGISTERED_REPLAYS: [ReplayRegistration; 8] = [
+    replay256::REGISTRATION,
     replay258::REGISTRATION,
     replay260::REGISTRATION,
     replay263::REGISTRATION,
@@ -1288,6 +1290,13 @@ fn live_replay(n: &mut Native, spec: &ReplayRegistration) -> Result<LiveReplay> 
     } else {
         let inputs_ref = binding(&profile["inputs"])?;
         match epoch {
+            256 => ensure!(
+                profile_ref.sha256 == replay256::PROFILE_SHA
+                    && admitted_fit["schema"] == replay256::ROSTER_SCHEMA
+                    && admitted_fit["full_replay_quote"]["inputs"] == json!(inputs_ref)
+                    && registered["profile"] == admission["profile"],
+                "epoch 256 registered profile or quote differs"
+            ),
             replay258::EPOCH => replay258::check_live_binding(
                 &registered,
                 &profile,
@@ -1336,7 +1345,7 @@ fn live_replay(n: &mut Native, spec: &ReplayRegistration) -> Result<LiveReplay> 
     let sample = sample_ref.json()?;
     let guard_plan_ref = Bound::new(text(&sample, "plan")?, text(&sample, "plan_sha256")?);
     let guard_plan = guard_plan_ref.sealed()?;
-    if matches!(unit, replay263::UNIT | replay296::UNIT | replay296::CODEC_UNIT) {
+    if matches!(unit, replay256::UNIT | replay263::UNIT | replay296::UNIT | replay296::CODEC_UNIT) {
         let cg = Path::new("/sys/fs/cgroup/system.slice").join(unit);
         ensure!(
             units::parse_cpu_list(&fs::read_to_string(cg.join("cpuset.cpus.effective"))?)?
@@ -1373,7 +1382,11 @@ fn live_replay(n: &mut Native, spec: &ReplayRegistration) -> Result<LiveReplay> 
             && admission["schema"] == format!("foundation-epoch{epoch}-full-replay-admission-v1")
             && admission["epoch"] == epoch
             && admission["publication_authorized"] == false
-            && admitted_fit["capacity"]["guard_floor_bytes"] == floor
+            && (if epoch == 256 {
+                &admitted_fit["full_replay_quote"]["guard_minimum_free_bytes"]
+            } else {
+                &admitted_fit["capacity"]["guard_floor_bytes"]
+            }) == &json!(floor)
             && admitted_fit["capacity"]["fits"] == true
             && admitted_fit["capacity"]["candidate_disk_bytes"]
                 == capacity::add(cap, receipt_disk)?
@@ -7483,4 +7496,10 @@ pub fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+
+/// Run the epoch 256 dispatcher, using the existing native admission lock and roster.
+pub fn epoch256_singleton() -> Result<()> {
+    replay256::dispatch::run()
 }
