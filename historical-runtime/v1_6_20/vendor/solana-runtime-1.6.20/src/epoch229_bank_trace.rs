@@ -115,6 +115,25 @@ pub(crate) fn record_slot_hashes(slot: Slot, slot_hashes: &SlotHashes) {
     }
 }
 
+/// The candidate omits this program from the dirty leaves. Its slot-specific hash lets
+/// the verifier independently reconstruct the stock Bank using that single extra leaf.
+#[cfg(feature = "epoch229-bank-98979572-trace")]
+pub(crate) fn record_cold_token_leaf(bank: &crate::bank::Bank) {
+    if bank.slot() != 98_979_572 || !trace_following_vote() {
+        return;
+    }
+    let token = crate::inline_spl_token_v2_0::id();
+    if let Some((account, modified_slot)) = bank.get_account_modified_slot(&token) {
+        let leaf = crate::accounts_db::AccountsDb::hash_account(
+            bank.slot(), &account, &token, &bank.cluster_type(),
+        );
+        eprintln!(
+            "epoch229_token_leaf slot={} account={} modified_slot={} hash={}",
+            bank.slot(), token, modified_slot, leaf,
+        );
+    }
+}
+
 fn write_once(path: &Path, bytes: &[u8]) -> io::Result<()> {
     match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(mut output) => {

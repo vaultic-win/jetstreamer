@@ -2102,6 +2102,8 @@ impl Bank {
             // freeze is a one-way trip, idempotent
             self.freeze_started.store(true, Relaxed);
             *hash = self.hash_internal_state();
+            #[cfg(feature = "epoch229-bank-98979572-trace")]
+            crate::epoch229_bank_trace::record_cold_token_leaf(self);
             #[cfg(feature = "epoch229-bank-trace")]
             if crate::epoch229_bank_trace::directory(self.slot()).is_some() {
                 crate::epoch229_bank_trace::capture_rewards(self.slot(), &self.rewards.read().unwrap())
