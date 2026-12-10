@@ -178,22 +178,52 @@ def build_support(common, active):
         supported[compiler] = (witness, "owner", admission["home_bytes"])
     return supported
 
+RECOVERY_RELEASE = {
+    "path": str(BASE / "horizon230-266-guarded-verification-roster-dec10-v1/native-roster-release.json"),
+    "sha256": "be7f57bd56e45bae3076c639183c67b13645404e67836fa6b1b0c32b69a0aa59",
+}
+
+
+def select_recovery():
+    global STATE, UNIT, GUARD_UNIT, DRAFT, DRAFT_SHA, SOURCE_TREE
+    STATE = BASE / "horizon264-114114098-standalone-fixture-v2"
+    UNIT = "horizon-qualify-264-114114098-ext4-workerless-fixture-v2.service"
+    GUARD_UNIT = "qa-foundation-264-114114098-ext4-workerless-guard-v2.service"
+    DRAFT = BASE / "horizon264-114114098-recovery-preparation-v2/scope.json"
+    DRAFT_SHA = "513144a1c95a9a7cfa66c254e7b81aca9727d935746638b5a2e20871db7c984c"
+    SOURCE_TREE = Path("/home/ubuntu/.jetstreamer-private/foundation-264-768g-recovery-dec10")
+
+
+def is_recovery():
+    return STATE.name == "horizon264-114114098-standalone-fixture-v2"
+
+
 def fit(common, fixture):
     props, ref, bound = (common[k] for k in ("props", "reference", "bound"))
     cadence, fields = common["CADENCE"], common["CADENCE_FIELDS"]
-    before = props(cadence, fields)
-    assert (before["ActiveState"], before["Job"], before["Result"]) == ("inactive", "", "success")
-    assert common["time_to_cadence"]() > TIMEOUT + 45
-    install, release_ref, release = common["live_release"](before)
+    if is_recovery():
+        release_ref = RECOVERY_RELEASE
+        release = bound(release_ref)
+        assert ref(release["roster"]["path"]) == release["roster"]
+        assert ref(release["build"]["path"]) == release["build"]
+    else:
+        before = props(cadence, fields)
+        assert (before["ActiveState"], before["Job"], before["Result"]) == ("inactive", "", "success")
+        assert common["time_to_cadence"]() > TIMEOUT + 45
+        install, release_ref, release = common["live_release"](before)
     folder = BASE / f"horizon262-foundation-roster-264-ext4-fixture-{time.time_ns()}"
     census_ref = json.loads(common["run"](release["roster"]["path"], str(folder), "--active-census-ready-226", timeout=65))
     assert census_ref == ref(folder / "roster.json")
     native = bound(census_ref)
     support = common["support_tools"]()
 
-    assert props(cadence, fields) == before and common["time_to_cadence"]() > TIMEOUT + 30
-    assert ref(install["path"]) == install and ref(release_ref["path"]) == release_ref
-    other = build_support(common, support["running"]().keys() - native["owners"].keys())
+    if is_recovery():
+        assert native["schema"] == "foundation-active-capacity-census-v1"
+        other = {}
+    else:
+        assert props(cadence, fields) == before and common["time_to_cadence"]() > TIMEOUT + 30
+        assert ref(install["path"]) == install and ref(release_ref["path"]) == release_ref
+        other = build_support(common, support["running"]().keys() - native["owners"].keys())
     owners, guards, supplemental, support_disk, support_ram = support["live_scope"](native, other)
     siblings = {CPU, CPU + 64, GUARD_CPU, GUARD_CPU + 64}
     for cpu in (CPU, GUARD_CPU):
@@ -251,12 +281,16 @@ def qualify():
         native = bound(quoted["census"])
         support = common["support_tools"]()
         assert 0 <= time.time() - native["recorded_unix_seconds"] < 90
-        supplemental = build_support(common, set(quoted["supplemental"]))
+        supplemental = {} if is_recovery() else build_support(common, set(quoted["supplemental"]))
         _, _, current_support, _, _ = support["live_scope"](native, supplemental)
         assert current_support == quoted["supplemental"]
-        assert common["time_to_cadence"]() > TIMEOUT + 15
-        live = common["live_release"](props(common["CADENCE"], common["CADENCE_FIELDS"]))
-        assert live[1] == quoted["release"]
+        if is_recovery():
+            assert ref(RECOVERY_RELEASE["path"]) == RECOVERY_RELEASE == quoted["release"]
+            assert ref(bound(RECOVERY_RELEASE)["roster"]["path"]) == bound(RECOVERY_RELEASE)["roster"]
+        else:
+            assert common["time_to_cadence"]() > TIMEOUT + 15
+            live = common["live_release"](props(common["CADENCE"], common["CADENCE_FIELDS"]))
+            assert live[1] == quoted["release"]
         assert not root.exists() and not STATE.exists()
         for name in (UNIT, GUARD_UNIT):
             assert props(name, "LoadState,ActiveState,Job") == {"LoadState": "not-found", "ActiveState": "inactive", "Job": ""}
@@ -366,6 +400,11 @@ def qualify():
 
 if __name__ == "__main__":
     assert __debug__
+    if sys.argv[1:2] == ["recovery"]:
+        select_recovery()
+        del sys.argv[1]
+    elif sys.argv[1:2] == ["probe"] and Path(sys.argv[2]).parent == BASE / "horizon264-114114098-standalone-fixture-v2":
+        select_recovery()
     if sys.argv[1:2] == ["probe"]:
         assert len(sys.argv) == 4
         probe(Path(sys.argv[2]), sys.argv[3])
