@@ -349,6 +349,8 @@ pub(super) fn live_ext4(
     );
     let (admission_schema, release_schema) = if scope.unit == disk266::recorder::UNIT {
         (disk266::recorder::ADMISSION_SCHEMA.to_owned(), disk266::recorder::RELEASE_SCHEMA.to_owned())
+    } else if scope.unit == recorder266_115127248::UNIT {
+        (recorder266_115127248::ADMISSION_SCHEMA.to_owned(), recorder266_115127248::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == disk230_corrected::UNIT {
         (disk230_corrected::ADMISSION_SCHEMA.to_owned(), disk230_corrected::RELEASE_SCHEMA.to_owned())
     } else {
