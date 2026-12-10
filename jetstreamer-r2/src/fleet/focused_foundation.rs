@@ -2832,6 +2832,12 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
             && bound.path == Path::new("/var/lib/jetstreamer").join(scope.state).join("runner-plan.json")
             && meta.mode() & 0o777 == 0o444
     });
+    let adjacent_266_continuity = key == "continuity"
+        && registration["unit"] == RECORDER_115127248_266_UNIT
+        && bound.path == Path::new(RECORDER_115127248_266_PROFILE).with_file_name("bootstrap-continuity.json")
+        && bound.sha256 == "7f025f2f8e5a3524c1cc1ca05e10679ee9df648b1e2e209e95b4a534af3a5280"
+        && meta.mode() & 0o777 == 0o440
+        && meta.gid() == 1000;
     let disk264_profile = key == "profile"
         && match registration["unit"].as_str() {
             Some(DISK_114079612_264_UNIT) => bound.path == Path::new(DISK_114079612_264_PROFILE)
@@ -2880,6 +2886,7 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
             && (meta.mode() & 0o077 == 0
                 || window_evidence
                 || hourly_231_evidence
+                || adjacent_266_continuity
                 || disk264_profile
                 || split_runner_plan
                 || (key == "profile"
