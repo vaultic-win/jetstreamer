@@ -83,12 +83,14 @@ def static_inputs():
 
 def finalize(bank_sha):
  p,ranges=static_inputs()
- preparer=BANK/'prepare_scope.py';st=preparer.lstat();assert st.st_uid==0 and not st.st_mode&0o022
- helper=runpy.run_path(str(preparer));expected=helper['scope']()
  bank_ref={'path':str(BANK/'verified-drain.json'),'sha256':bank_sha};b=load(bank_ref)
  assert b['producer_drained'] and b['guard_drained'] and b['publication_authorized'] is False
  assert b['scope']['path']==str(BANK/'scope.json') and b['launch']['path']==str(BANK/'launch.json')
  scope=load(b['scope']);launch=load(b['launch']);owner=launch['owner']
+ preparer=BANK/'prepare_scope.py';st=preparer.lstat()
+ assert preparer.resolve()==preparer and stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_nlink==1 and not st.st_mode&0o222
+ assert ref(preparer)==scope['scope_preparer']==scope['check_bank_output'], 'Bank preparer source binding'
+ helper=runpy.run_path(str(preparer));expected=helper['scope']()
  for k in ('root','unit','reference','bindings','worker_source','worker_sha256','protected_inputs'):assert scope[k]==expected[k],k
  assert owner['Id']==expected['unit'] and re.fullmatch('[0-9a-f]{32}',owner['InvocationID'])
  old=load(expected['protected_inputs']['prior_bank'])
