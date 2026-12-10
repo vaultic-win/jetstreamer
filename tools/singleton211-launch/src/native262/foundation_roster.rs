@@ -37,6 +37,7 @@ mod keeper266;
 mod retired261;
 mod interval141;
 mod replay256;
+mod reaped230;
 mod replay258;
 mod replay260;
 mod replay263;
@@ -1514,7 +1515,7 @@ fn terminal_extract_226(n: &mut Native, booking: &Value, proof: &Bound) -> Resul
 fn terminal_replay_230(n: &mut Native, booking: &Value) -> Result<Option<Bound>> {
     let producer = n.show_fields(
         REPLAY_230,
-        "ActiveState,InvocationID,MainPID,ControlGroup,Job,NRestarts,Result,ExecMainStatus",
+        "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job,NRestarts,Result,ExecMainStatus",
     )?;
     if producer["ActiveState"] == "active" {
         return Ok(None);
@@ -1522,11 +1523,21 @@ fn terminal_replay_230(n: &mut Native, booking: &Value) -> Result<Option<Bound>>
     let proof = Bound::new(TERMINAL_230.0, TERMINAL_230.1);
     let closed = proof.sealed()?;
     let invocation = &booking["owners"][REPLAY_230]["InvocationID"];
-    let timer = n.show_fields("horizon-230-middle-protective-v1.timer", "ActiveState,Job")?;
+    let timer = n.show_fields("horizon-230-middle-protective-v1.timer", "Id,LoadState,ActiveState,SubState,InvocationID,Job")?;
     let guard = n.show_fields(
         "horizon-230-middle-protective-v1.service",
-        "ActiveState,MainPID,ControlGroup,Job",
+        "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job",
     )?;
+    let exact_failure = reaped230::failed(&producer, invocation);
+    let removed_after_reboot = if producer["LoadState"] == "not-found" {
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+        let system_slice = Path::new("/sys/fs/cgroup/system.slice");
+        reaped230::matches(&closed, invocation, &producer, &guard, &timer, boot.trim())
+            && !system_slice.join(REPLAY_230).try_exists()?
+            && !system_slice.join("horizon-230-middle-protective-v1.service").try_exists()?
+    } else {
+        false
+    };
     ensure!(
         closed["schema"] == "foundation-epoch230-middle-execution-mismatch-terminal-v1"
             && closed["epoch"] == 230
@@ -1535,14 +1546,7 @@ fn terminal_replay_230(n: &mut Native, booking: &Value) -> Result<Option<Bound>>
             && &closed["manager_event"]["INVOCATION_ID"] == invocation
             && closed["diagnostics_retained"] == true
             && closed["physical_reclamation_bytes"] == 0
-            && producer["ActiveState"] == "failed"
-            && &producer["InvocationID"] == invocation
-            && producer["Result"] == "exit-code"
-            && producer["ExecMainStatus"] == "1"
-            && producer["MainPID"] == "0"
-            && producer["ControlGroup"] == ""
-            && producer["Job"] == ""
-            && producer["NRestarts"] == "0"
+            && (exact_failure || removed_after_reboot)
             && timer["ActiveState"] == "inactive"
             && timer["Job"] == ""
             && matches!(guard["ActiveState"].as_str(), Some("inactive" | "failed"))
