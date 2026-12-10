@@ -1,5 +1,7 @@
 //! Close Foundation's first-hourly private replays and its exact guard.
 use super::*;
+#[path = "hourly229_trace.rs"]
+mod hourly229_trace;
 #[path = "hourly266_115121901_recorder.rs"]
 mod hourly266_115121901_recorder;
 #[path = "hourly230_99641735_corrected.rs"]
@@ -900,6 +902,35 @@ pub(super) const EPOCH229_98986209_STANDALONE_DISK: Hourly = Hourly {
     archive: "output/epoch-229-slots-98978469-98986209.jet",
     custody_field: "bootstrap_custody",
     cap: 256 << 30,
+    ..EPOCH230_99641735_STOCK_DISK
+};
+
+pub(super) const EPOCH229_98986209_TRACE_DISK: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon229-98986209-trace-disk-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-trace-v1",
+    unit: "horizon-qualify-229-98986209-trace-disk-v1.service",
+    guard: "horizon-229-98986209-trace-disk-protective-v1.service",
+    timer: "horizon-229-98986209-trace-disk-protective-v1.timer",
+    kind: "epoch229-private-98986209-trace-disk-window",
+    epoch: 229,
+    node: "/var/lib/jetstreamer/horizon-supported-228-229-target1-46b4b4a-v1/jetstreamer-node",
+    worker: "/var/lib/jetstreamer/horizon-supported-228-229-target1-46b4b4a-v1/jetstreamer-historical-worker-v1-6-20",
+    profile_sha: "2df5d7e5c53df0a5fb46b2c46231b2525b0014915f214586a0791bb3f6194e13",
+    preflight_sha: "840ea15fa16759fa6423f8904af9a5178d99d371f43b0f2119713b84dc277de8",
+    bootstrap: 98_978_468,
+    first_record: 98_978_469,
+    last: 98_986_209,
+    bootstrap_accounts: "45jwrZwMPRPuTS3KLE9wLn8tj5Cf3mTskzu5qAoxALGU",
+    bootstrap_block: "Adgo4RsPymVJnqGyRhZZXTrgE2gqt3AkpVjo66XizrGZ",
+    terminal_accounts: "GbbpUwzwUvhiSFymZ6LzywzktrxTSLAag63iWntGq6AW",
+    terminal_block: "7q5hf76unpBW2nkUVY4Nf6T33urzkbPQ1oH5BHs1sfcJ",
+    admission_schema: "foundation-epoch229-focused-admission-v1",
+    exit_schema: "foundation-epoch229-98986209-standalone-disk-pid1-exit-v1",
+    terminal_schema: "foundation-epoch229-98986209-standalone-disk-terminal-v1",
+    release_schema: "foundation-epoch229-98986209-disk-guard-release-fit-v1",
+    archive: "output/epoch-229-slots-98978469-98986209.jet",
+    custody_field: "bootstrap_custody",
+    cap: 64 << 30,
     ..EPOCH230_99641735_STOCK_DISK
 };
 
@@ -1876,7 +1907,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         );
     }
 
-    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99633916_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH229_98986209_TRACE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let held_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -2061,7 +2092,7 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
-    if [EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH229_98986209_TRACE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit].contains(&scope.unit) {
         let profile: Reference = serde_json::from_value(launch["profile"].clone())?;
         let witness: Reference = serde_json::from_value(profile.read()?["bootstrap_bank_witness"].clone())?;
         let proof = witness.read()?;
@@ -2962,7 +2993,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit].contains(&scope.unit) {
+            if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH229_98986209_TRACE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit].contains(&scope.unit) {
                 21_650_000
             } else if scope.unit == EPOCH230_99633916_DISK.unit {
                 28_850_000
@@ -3002,6 +3033,8 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
         "latest hourly replay PID1 lifecycle differs"
     );
     let checked = (|| -> Result<Value> {
+        ensure!(scope.unit != EPOCH229_98986209_TRACE_DISK.unit,
+            "bounded vote diagnostic: retain trace evidence without accepting a replay checkpoint");
         clean_exit(
             &producer_state,
             Some(&captured),
@@ -3119,6 +3152,20 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
     if manifest_recovery {
         epoch230_99633916::validate_recovered(&body)?;
         body["manifest_revision_diagnosis"] = json!(epoch230_99633916::diagnosis_binding());
+    }
+    if scope.unit == EPOCH229_98986209_TRACE_DISK.unit {
+        let trace = match hourly229_trace::capture(scope.unit, invocation, &boot, &captured) {
+            Ok(evidence) => evidence,
+            Err(error) => json!({"outcome":"trace-capture-rejected","error":format!("{error:#}"),
+                "checkpoint_verified":false,"publication_authorized":false}),
+        };
+        body["diagnostic_trace"] = json!(predecessor::seal_in_state(
+            &state.join("diagnostic-trace.json"), &json!({
+                "schema":"foundation-epoch229-vote-diagnostic-trace-v1",
+                "launch":launch_ref,"pid1_exit":exit_ref,"profile":launch["profile"],
+                "trace":trace,"publication_authorized":false,"checkpoint_verified":false,
+            }))?);
+        body["next_action"] = json!("Compare the invocation-bound parent Bank and SlotHashes with the original signed vote.");
     }
     let terminal = predecessor::seal_in_state(&completion, &body)?;
     Ok(json!({"terminal": terminal}))

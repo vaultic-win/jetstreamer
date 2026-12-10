@@ -732,6 +732,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly229-98986209-standalone-disk-terminal" => {
             terminal::monitor_hourly229_98986209_standalone_disk_terminal(digest)?
         }
+        [command, digest] if command == "monitor-hourly229-98986209-trace-disk-terminal" => {
+            terminal::monitor_hourly229_98986209_trace_disk_terminal(digest)?
+        }
         [command, digest] if command == "monitor-hourly264-114114098-standalone-disk-retry-terminal" => {
             terminal::monitor_hourly264_114114098_retry_disk_terminal(digest)?
         }

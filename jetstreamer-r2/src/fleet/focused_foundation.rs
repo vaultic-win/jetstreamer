@@ -124,6 +124,13 @@ const DISK_98986209_229_PROFILE: &str = "/var/lib/jetstreamer/horizon229-9898620
 const DISK_98986209_229_PROFILE_SHA: &str = "8e23713299e492225fae1bfdb2332e16fd36ae9ad1f4b646561da11259d2efae";
 const DISK_98986209_229_PREFLIGHT_SHA: &str = "9da47b0cabd4a131218a7855933df53e7ab6c73a709e3096f9c03658291150fd";
 const DISK_98986209_229_CAP: u64 = 256 << 30;
+const TRACE_98986209_229_UNIT: &str = "horizon-qualify-229-98986209-trace-disk-v1.service";
+const TRACE_98986209_229_STATE: &str = "horizon229-98986209-trace-disk-v1";
+const TRACE_98986209_229_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-trace-v1";
+const TRACE_98986209_229_PROFILE: &str = "/var/lib/jetstreamer/horizon229-98986209-trace-disk-v1/profile.json";
+const TRACE_98986209_229_PROFILE_SHA: &str = "2df5d7e5c53df0a5fb46b2c46231b2525b0014915f214586a0791bb3f6194e13";
+const TRACE_98986209_229_PREFLIGHT_SHA: &str = "840ea15fa16759fa6423f8904af9a5178d99d371f43b0f2119713b84dc277de8";
+const TRACE_98986209_229_CAP: u64 = 64 << 30;
 const DISK_114079612_264_UNIT: &str = "horizon-qualify-264-114079612-retained-disk-v1.service";
 const DISK_114079612_264_STATE: &str = "horizon264-114079612-retained-disk-v1";
 const DISK_114079612_264_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-264-114079612-retained-disk-v1";
@@ -2527,6 +2534,10 @@ const SCOPES: &[Scope] = &[
         state: DISK_98986209_229_STATE, kind: "epoch229-private-98986209-standalone-disk-window",
     },
     Scope {
+        epoch: 229, unit: TRACE_98986209_229_UNIT, attempt: "98986209-trace-disk-v1",
+        state: TRACE_98986209_229_STATE, kind: "epoch229-private-98986209-trace-disk-window",
+    },
+    Scope {
         epoch: 264,
         unit: CHECKPOINT_264_114079612_OOM_RETRY_UNIT,
         attempt: "114079612-retained-split-v2",
@@ -2594,6 +2605,8 @@ fn run_root(scope: &Scope) -> String {
         DISK_114114098_264_ROOT.into()
     } else if scope.unit == DISK_98986209_229_UNIT {
         DISK_98986209_229_ROOT.into()
+    } else if scope.unit == TRACE_98986209_229_UNIT {
+        TRACE_98986209_229_ROOT.into()
     } else if scope.unit == DISK_115121901_266_UNIT {
         DISK_115121901_266_ROOT.into()
     } else if scope.unit == RECORDER_115121901_266_UNIT {
@@ -2684,6 +2697,7 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
         DISK_99641735_230_UNIT => Some((DISK_99641735_230_ROOT, DISK_99641735_230_STATE, DISK_99633916_230_CAP)),
         CORRECTED_99641735_230_UNIT => Some((CORRECTED_99641735_230_ROOT, CORRECTED_99641735_230_STATE, CORRECTED_99641735_230_CAP)),
         DISK_98986209_229_UNIT => Some((DISK_98986209_229_ROOT, DISK_98986209_229_STATE, DISK_98986209_229_CAP)),
+        TRACE_98986209_229_UNIT => Some((TRACE_98986209_229_ROOT, TRACE_98986209_229_STATE, TRACE_98986209_229_CAP)),
         _ => None,
     };
     if let Some((root, state, cap)) = disk_root {
@@ -2810,6 +2824,8 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
                 && bound.sha256 == CORRECTED_99641735_230_PROFILE_SHA,
             Some(DISK_98986209_229_UNIT) => bound.path == Path::new(DISK_98986209_229_PROFILE)
                 && bound.sha256 == DISK_98986209_229_PROFILE_SHA,
+            Some(TRACE_98986209_229_UNIT) => bound.path == Path::new(TRACE_98986209_229_PROFILE)
+                && bound.sha256 == TRACE_98986209_229_PROFILE_SHA,
             _ => false,
         }
         && meta.mode() & 0o777 == 0o440
@@ -2880,7 +2896,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     );
     if claim.unit == DISK_99633916_230_UNIT {
         check_disk230_bindings(claim, launch, &profile, &admission, &plan)?;
-    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, RETRY_114114098_264_UNIT, DISK_115121901_266_UNIT, RECORDER_115121901_266_UNIT, DISK_98986209_229_UNIT].contains(&claim.unit.as_str()) {
+    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, RETRY_114114098_264_UNIT, DISK_115121901_266_UNIT, RECORDER_115121901_266_UNIT, DISK_98986209_229_UNIT, TRACE_98986209_229_UNIT].contains(&claim.unit.as_str()) {
         check_disk_ext4_bindings(claim, launch, &profile, &admission, &plan)?;
     }
     if let Some(scope) = first_hourly(&claim.unit) {
@@ -3400,6 +3416,54 @@ fn check_retry_264_profile(profile: &Value) -> Result<()> {
     Ok(())
 }
 
+fn check_trace229_profile(profile: &Value) -> Result<()> {
+    ensure!(
+        profile["schema"] == "foundation-epoch229-98986209-standalone-disk-runtime-profile-v1"
+            && profile["epoch"] == 229
+            && profile["unit"] == TRACE_98986209_229_UNIT
+            && profile["run_root"] == TRACE_98986209_229_ROOT
+            && profile["slots"] == json!([98_978_469, 98_986_209])
+            && profile["first_slot"] == 98_978_469
+            && profile["last_slot"] == 98_986_209
+            && profile["expected_failure_slot"] == 98_979_573
+            && profile["diagnostic_only"] == true
+            && profile["semantic_worker_changes"] == false
+            && profile["publication_authorized"] == false
+            && profile["runtime_maximum_seconds"] == 1800
+            && profile["properties"]["RuntimeMaxSec"] == "1800"
+            && profile["properties"]["AllowedCPUs"] == "20-23"
+            && profile["properties"]["CPUAffinity"] == "20-23"
+            && profile["properties"]["MemoryMax"] == (144_u64 << 30).to_string()
+            && profile["properties"]["MemorySwapMax"] == "0"
+            && profile["environment"]["JETSTREAMER_HISTORICAL_TRACE"] == "1"
+            && profile["environment"]["JETSTREAMER_HISTORICAL_WORKER_V1_6_20"] == profile["worker"]["path"]
+            && profile["node"]["path"] == "/var/lib/jetstreamer/horizon-supported-228-229-target1-46b4b4a-v1/jetstreamer-node"
+            && profile["node"]["sha256"] == "362e928c778c171dff190c2efcf631a7fc9675b96be4f1b699e433993ac365a1"
+            && profile["worker"]["path"] == "/var/lib/jetstreamer/horizon-supported-228-229-target1-46b4b4a-v1/jetstreamer-historical-worker-v1-6-20"
+            && profile["worker"]["sha256"] == "f39140b9a9659e7c6e8207076a2d0c560a6b69df42cc92e19a421cf46c2b761c"
+            && profile["producer_ram_bytes"] == 144_u64 << 30
+            && profile["guard_ram_bytes"] == 1_u64 << 30
+            && profile["terminal_ram_bytes"] == 2_u64 << 30
+            && profile["startup_controller_ram_bytes"] == 512_u64 << 20
+            && profile["guard_cpu"] == 24
+            && profile["terminal_cpu"] == 25
+            && profile["disk_bytes_whole_tree"] == TRACE_98986209_229_CAP
+            && profile["filesystem_guard_sampling_allowance_bytes"] == 10_u64 << 30
+            && profile["placement_home_bytes"] == TRACE_98986209_229_CAP + (10_u64 << 30) + (128 << 20)
+            && profile["tmpfs_bytes"] == 0
+            && profile["swap_bytes"] == 0,
+        "epoch 229 trace profile changed its private identity, unchanged binaries, trace environment or bounded resources"
+    );
+    Ok(())
+}
+
+fn trace229_environment_matches(environment: &[u8]) -> bool {
+    let mut values = environment.split(|byte| *byte == 0)
+        .filter(|entry| entry.starts_with(b"JETSTREAMER_HISTORICAL_TRACE="));
+    values.next() == Some(b"JETSTREAMER_HISTORICAL_TRACE=1".as_slice())
+        && values.next().is_none()
+}
+
 fn check_disk_ext4_bindings(
     claim: &DiagnosticClaim, launch: &Value, profile: &Value, admission: &Value, plan: &Value,
 ) -> Result<()> {
@@ -3412,12 +3476,17 @@ fn check_disk_ext4_bindings(
     let standalone266 = claim.unit == DISK_115121901_266_UNIT;
     let retry264 = claim.unit == RETRY_114114098_264_UNIT;
     let standalone264 = claim.unit == DISK_114114098_264_UNIT || retry264;
-    let standalone229 = claim.unit == DISK_98986209_229_UNIT;
+    let trace229 = claim.unit == TRACE_98986209_229_UNIT;
+    let standalone229 = claim.unit == DISK_98986209_229_UNIT || trace229;
+    if trace229 {
+        check_trace229_profile(profile)?;
+    }
     let (epoch, binding, cap, guard_cpu, terminal_cpu, suffix) = if standalone264 {
         let cap = if retry264 { RETRY_114114098_264_CAP } else { DISK_99633916_230_CAP };
         (264, &quote["focused_264_quote"], cap, 46, 47, "standalone-disk")
     } else if standalone229 {
-        (229, &quote["focused_229_quote"], DISK_98986209_229_CAP, 24, 25, "standalone-disk")
+        let cap = if trace229 { TRACE_98986209_229_CAP } else { DISK_98986209_229_CAP };
+        (229, &quote["focused_229_quote"], cap, 24, 25, "standalone-disk")
     } else if recorder {
         (266, &quote["focused_266_quote"], RECORDER_115121901_266_CAP, 62, 63, "recorder-disk")
     } else if standalone266 {
@@ -3466,7 +3535,11 @@ fn check_disk_ext4_bindings(
                 && overlap["result"]["positions"] == 31_530,
             "epoch 229 predecessor, restored Bank or normalized-join evidence changed"
         );
-        (DISK_98986209_229_PROFILE, DISK_98986209_229_PROFILE_SHA, DISK_98986209_229_PREFLIGHT_SHA, 98_978_469u64, 98_986_209u64)
+        if trace229 {
+            (TRACE_98986209_229_PROFILE, TRACE_98986209_229_PROFILE_SHA, TRACE_98986209_229_PREFLIGHT_SHA, 98_978_469u64, 98_986_209u64)
+        } else {
+            (DISK_98986209_229_PROFILE, DISK_98986209_229_PROFILE_SHA, DISK_98986209_229_PREFLIGHT_SHA, 98_978_469u64, 98_986_209u64)
+        }
     } else if standalone264 || standalone266 || recorder {
         let predecessor = evidence(admission, "predecessor_terminal")?;
         let bank = evidence(profile, "bootstrap_bank_witness")?;
@@ -3757,6 +3830,13 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
     let node = launch["node_path"]
         .as_str()
         .context("focused Foundation node")?;
+    if claim.unit == TRACE_98986209_229_UNIT {
+        check_trace229_profile(&profile)?;
+        ensure!(
+            trace229_environment_matches(&fs::read(format!("/proc/{pid}/environ"))?),
+            "epoch 229 live producer is missing its exact trace environment"
+        );
+    }
     let argv = if let Some(hourly) = hourly231_scope(&claim.unit) {
         let plan: BoundFile = serde_json::from_value(launch["node_plan"].clone())?;
         format!(
@@ -3787,6 +3867,7 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
         DISK_99641735_230_UNIT => Some(DISK_99641735_230_STATE),
         CORRECTED_99641735_230_UNIT => Some(CORRECTED_99641735_230_STATE),
         DISK_98986209_229_UNIT => Some(DISK_98986209_229_STATE),
+        TRACE_98986209_229_UNIT => Some(TRACE_98986209_229_STATE),
         DISK_114079612_264_UNIT => Some(DISK_114079612_264_STATE),
         DISK_114086812_264_UNIT => Some(DISK_114086812_264_STATE),
         _ => None,
@@ -3839,6 +3920,102 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trace_229_and_original_launches_and_guards_keep_distinct_scopes() {
+        for (unit, state, root, cap, kind, foreign) in [
+            (TRACE_98986209_229_UNIT, TRACE_98986209_229_STATE, TRACE_98986209_229_ROOT,
+             TRACE_98986209_229_CAP, "epoch229-private-98986209-trace-disk-window", DISK_98986209_229_UNIT),
+            (DISK_98986209_229_UNIT, DISK_98986209_229_STATE, DISK_98986209_229_ROOT,
+             DISK_98986209_229_CAP, "epoch229-private-98986209-standalone-disk-window", TRACE_98986209_229_UNIT),
+        ] {
+            let mut claim = DiagnosticClaim {
+                epoch: 229, unit: unit.to_owned(), invocation_id: "1".repeat(32),
+                scratch_path: root.into(),
+                launch_receipt: BoundFile {
+                    path: Path::new("/var/lib/jetstreamer").join(state).join("cadence-registration.json"),
+                    sha256: "2".repeat(64),
+                },
+            };
+            let launch = json!({"schema":"jetstreamer-historical-performance-launch-receipt-v1",
+                "epoch":229,"unit":unit,"kind":kind,"run_root":root,
+                "invocation_id":claim.invocation_id,"canonical_epoch_publication_authorized":false});
+            assert!(contains(unit) && resource_only(unit));
+            assert_eq!(launch_matches(&claim, &launch), Some(true));
+            claim.unit = foreign.to_owned();
+            assert_eq!(launch_matches(&claim, &launch), Some(false));
+            let mut plan = json!({"schema":"jetstreamer-horizon-standalone-guard-plan-v1",
+                "unit":unit,"filesystem":"/home/ubuntu","worker_root":root,
+                "maximum_root_physical_bytes":cap,"maximum_worker_vmas":3_500_000,
+                "receipt_directory":format!("/var/lib/jetstreamer/{state}/guard-receipts"),
+                "minimum_free_bytes":1});
+            assert_eq!(first_hourly_guard_matches(unit, &plan), Some(true));
+            assert_eq!(first_hourly_guard_matches(foreign, &plan), Some(false));
+            plan["maximum_root_physical_bytes"] = json!(cap + 1);
+            assert_eq!(first_hourly_guard_matches(unit, &plan), Some(false));
+        }
+    }
+
+    #[test]
+    fn trace_229_live_environment_requires_one_exact_enabled_value() {
+        assert!(trace229_environment_matches(b"OTHER=ok\0JETSTREAMER_HISTORICAL_TRACE=1\0"));
+        for wrong in [
+            b"OTHER=ok\0".as_slice(),
+            b"JETSTREAMER_HISTORICAL_TRACE=0\0".as_slice(),
+            b"JETSTREAMER_HISTORICAL_TRACE=\0".as_slice(),
+            b"JETSTREAMER_HISTORICAL_TRACE=10\0".as_slice(),
+            b"JETSTREAMER_HISTORICAL_TRACE=1\0JETSTREAMER_HISTORICAL_TRACE=0\0".as_slice(),
+            b"JETSTREAMER_HISTORICAL_TRACE=1\0JETSTREAMER_HISTORICAL_TRACE=1\0".as_slice(),
+        ] {
+            assert!(!trace229_environment_matches(wrong));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires Foundation's sealed epoch 229 trace profile and workerless preflight"]
+    fn trace_229_sealed_profile_rejects_foreign_scope_environment_and_caps() {
+        let registration = json!({"unit":TRACE_98986209_229_UNIT,"profile":{
+            "path":TRACE_98986209_229_PROFILE,"sha256":TRACE_98986209_229_PROFILE_SHA}});
+        let profile = evidence(&registration, "profile").unwrap();
+        check_trace229_profile(&profile).unwrap();
+        let preflight = bound_json(&BoundFile {
+            path: Path::new(TRACE_98986209_229_PROFILE).with_file_name("preflight.json"),
+            sha256: TRACE_98986209_229_PREFLIGHT_SHA.to_owned(),
+        }).unwrap();
+        assert_eq!(preflight["profile"], registration["profile"]);
+        assert_eq!(preflight["native_mount_and_cli_preflight_passed"], true);
+        assert_eq!(preflight["source_profile"], profile["standalone_source_profile"]);
+        assert_eq!(preflight["exact_disk_namespace_fixture"], profile["exact_disk_namespace_fixture"]);
+        for (pointer, value) in [
+            ("/unit", json!(DISK_98986209_229_UNIT)),
+            ("/run_root", json!(DISK_98986209_229_ROOT)),
+            ("/environment/JETSTREAMER_HISTORICAL_TRACE", Value::Null),
+            ("/environment/JETSTREAMER_HISTORICAL_TRACE", json!("0")),
+            ("/disk_bytes_whole_tree", json!(DISK_98986209_229_CAP)),
+            ("/placement_home_bytes", json!(TRACE_98986209_229_CAP)),
+            ("/properties/RuntimeMaxSec", json!("9000")),
+            ("/runtime_maximum_seconds", json!(9000)),
+            ("/terminal_ram_bytes", json!(1_u64 << 30)),
+            ("/expected_failure_slot", json!(98_979_572)),
+            ("/last_slot", json!(98_979_573)),
+            ("/diagnostic_only", json!(false)),
+            ("/semantic_worker_changes", json!(true)),
+            ("/publication_authorized", json!(true)),
+            ("/node/sha256", json!(TRACE_98986209_229_PROFILE_SHA)),
+            ("/worker/sha256", json!(TRACE_98986209_229_PROFILE_SHA)),
+        ] {
+            let mut changed = profile.clone();
+            *changed.pointer_mut(pointer).unwrap() = value;
+            assert!(check_trace229_profile(&changed).is_err(), "accepted changed {pointer}");
+        }
+        let borrowed = json!({"unit":TRACE_98986209_229_UNIT,"profile":{
+            "path":DISK_98986209_229_PROFILE,"sha256":DISK_98986209_229_PROFILE_SHA}});
+        assert!(evidence(&borrowed, "profile").is_err());
+        let original = evidence(&json!({"unit":DISK_98986209_229_UNIT,"profile":{
+            "path":DISK_98986209_229_PROFILE,"sha256":DISK_98986209_229_PROFILE_SHA}}), "profile").unwrap();
+        assert_eq!(original["disk_bytes_whole_tree"], DISK_98986209_229_CAP);
+        assert!(check_trace229_profile(&original).is_err());
+    }
+
     #[test]
     #[ignore = "requires the sealed Foundation epoch 264 retry namespace and previous drain"]
     fn capped_264_retry_binds_real_profile_workerless_fixture_and_previous_stop() {
