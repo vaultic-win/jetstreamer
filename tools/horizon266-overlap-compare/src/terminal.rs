@@ -1861,3 +1861,7 @@ pub(super) fn collect(
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn monitor_hourly229_98986209_causal_disk_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH229_98986209_CAUSAL_DISK, launch_sha)
+}
