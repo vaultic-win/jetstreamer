@@ -159,7 +159,8 @@ fn main() {
                     !key.starts_with("CARGO_FEATURE_")
                         || key == feature
                         || key == "CARGO_FEATURE_DEFAULT"
-                        || (feature == EPOCH229_HOURLY && key == EPOCH229_HOURLY_98979572)
+                        || (feature == EPOCH229_HOURLY && (key == EPOCH229_HOURLY_98979572
+                            || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_98986209_BANK98981869_QUALIFICATION"))
                         || (feature == EPOCH230_HOURLY && key == EPOCH230_HOURLY_99641735)
                         || (feature == EPOCH227 && EPOCH227_WINDOWS.contains(&key.as_ref()))
                         || (feature == EPOCH231 && key == EPOCH231_HOURLY)
@@ -194,6 +195,7 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH229_98979572_WORKER_SHA256");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH229_98981869_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH230_99605380_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH230_99635808_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256");
