@@ -1,0 +1,40 @@
+//! Standalone epoch 229 comparison bounded by the two authenticated NY5 checkpoints.
+pub(crate) const EPOCH: u64 = 229;
+pub(crate) const BOOTSTRAP: u64 = 98_978_468;
+pub(super) const FIRST: u64 = BOOTSTRAP + 1;
+pub(super) const END: u64 = 98_986_209;
+pub(crate) const DIVERGENT_SLOT: u64 = 98_979_572;
+pub(crate) const BACKEND: &str = "solana-v1.6.20-epoch229-hourly-transaction-demotion-candidate";
+pub(super) const WORKER_ENV: &str = "JETSTREAMER_HISTORICAL_WORKER_EPOCH229_HOURLY_DEMOTION";
+pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH229_98979572_WORKER_SHA256");
+pub(super) const RUN_ROOT: &str =
+    "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98979572-disk-v1";
+pub(super) const OUTPUT: &str = "epoch-229-slots-98978469-98986209.jet";
+pub(super) const EPOCH_ARGS: [&str; 2] = ["229", "229-229"];
+pub(crate) const CAPABILITY_ARG: &str = "--epoch229-cold-98979572-capability";
+pub(super) const CAPABILITY_SCHEMA: &str = "foundation-epoch229-cold-98979572-parent-capability-v1";
+
+pub(super) const SNAPSHOT_SHA: &str =
+    "6cd5b80906f67f5c81d19859374f3756e517978e52a97dfff77063a4357570eb";
+pub(super) const SNAPSHOT_BYTES: u64 = 10_186_258_800;
+pub(super) const BOOT_ACCOUNTS: &str = "45jwrZwMPRPuTS3KLE9wLn8tj5Cf3mTskzu5qAoxALGU";
+pub(super) const BOOT_BANK: &str = "5jeraB8mDeYYYVp33DGUBWMMpqQEWvDfuH8b25be6Gp7";
+pub(super) const BOOT_POH: &str = "Adgo4RsPymVJnqGyRhZZXTrgE2gqt3AkpVjo66XizrGZ";
+pub(super) const BOOT_CAPITALIZATION: u64 = 505_326_609_708_191_865;
+pub(super) const BOOT_TRANSACTIONS: u64 = 30_450_432_023;
+pub(super) const BOOT_TICK_HEIGHT: u64 = 6_334_622_016;
+pub(super) const BOOT_WRITE_VERSION: u64 = 114_826_385_320;
+
+pub(super) const PRIOR_BANK: &str = "74j5eB1SL4UFQXRJy1KWXc51B8q217iGfNkX47YjcNKj";
+pub(super) const PRIOR_POH: &str = "A7pcrPBD9aMRcwX8cW24jFD4K7mJHGxajYmAQxefLXtW";
+pub(super) const DIVERGENT_BANK: &str = "GX4nuyd3Z1UXdYCpFD5dS6R5YWDq8P5tZyRFpsoGFoQ";
+pub(super) const DIVERGENT_POH: &str = "2NkfvQG8iPUp86soq7JSu78otSntw9zdJz8M9XUQ96HV";
+pub(super) const TERMINAL_ACCOUNTS: &str = "GbbpUwzwUvhiSFymZ6LzywzktrxTSLAag63iWntGq6AW";
+pub(super) const TERMINAL_POH: &str = "7q5hf76unpBW2nkUVY4Nf6T33urzkbPQ1oH5BHs1sfcJ";
+pub(super) const WIRE: &[u8] =
+    include_bytes!("../../../historical-runtime/fixtures/epoch229-98979572-tx1060.bin");
+pub(super) const TRANSACTION_INDEX: usize = 1060;
+pub(super) const VOTE_WIRE: &[u8] =
+    include_bytes!("../../../historical-runtime/fixtures/epoch229-98979573-tx38.bin");
+pub(super) const VOTE_ENTRY: usize = 42;
+pub(super) const VOTE_INDEX: usize = 38;

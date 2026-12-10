@@ -30,9 +30,22 @@ compile_error!("choose one called-program demotion qualification epoch");
 ))]
 compile_error!("epoch 231 requires its own called-program demotion qualification build");
 
+#[cfg(all(
+    feature = "epoch229-hourly-window-98986209-bank98979572-qualification",
+    feature = "epoch229-hourly-window-98947808-qualification"
+))]
+compile_error!("the cold 98978468 parent cannot use the retained 98939266 profile");
+
 #[cfg_attr(
-    feature = "epoch229-hourly-transaction-demotion-qualification",
+    all(
+        feature = "epoch229-hourly-transaction-demotion-qualification",
+        not(feature = "epoch229-hourly-window-98986209-bank98979572-qualification")
+    ),
     path = "called_program_demotion/epoch229_hourly.rs"
+)]
+#[cfg_attr(
+    feature = "epoch229-hourly-window-98986209-bank98979572-qualification",
+    path = "called_program_demotion/epoch229_cold_98979572.rs"
 )]
 #[cfg_attr(
     feature = "epoch229-called-program-demotion-qualification",
@@ -297,7 +310,7 @@ pub(crate) fn fresh_filesystem(ledger: &Path) -> Result<(), String> {
         ));
     }
     let indexes = ledger.join("compact-indexes");
-    let index_epochs = if VOTE_BOUNDARY || HOURLY_230 {
+    let index_epochs = if VOTE_BOUNDARY || HOURLY_230 || cfg!(feature = "epoch229-hourly-window-98986209-bank98979572-qualification") {
         EPOCH..=EPOCH
     } else if cfg!(feature = "epoch230-final-tail-demotion-qualification") {
         EPOCH..=EPOCH + 1
@@ -690,9 +703,9 @@ impl Verification {
                         "epoch {EPOCH} prior Bank {slot} is {bank}, expected {PRIOR_BANK}"
                     ));
                 }
-                #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+                #[cfg(any(feature = "epoch230-hourly-transaction-demotion-qualification", feature = "epoch229-hourly-window-98986209-bank98979572-qualification"))]
                 if Hash::new_from_array(checkpoint.last_blockhash).to_string() != PRIOR_POH {
-                    return Err("epoch 230 predecessor PoH differs from the finalized block".into());
+                    return Err(format!("epoch {EPOCH} predecessor PoH differs from the finalized block"));
                 }
                 self.advance(1, BEFORE_SIGNED_TRANSACTION)?;
             }
@@ -702,9 +715,9 @@ impl Verification {
                         "epoch {EPOCH} bank hash at {DIVERGENT_SLOT} is {bank}, expected {DIVERGENT_BANK}"
                     ));
                 }
-                #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+                #[cfg(any(feature = "epoch230-hourly-transaction-demotion-qualification", feature = "epoch229-hourly-window-98986209-bank98979572-qualification"))]
                 if Hash::new_from_array(checkpoint.last_blockhash).to_string() != DIVERGENT_POH {
-                    return Err("epoch 230 repaired Bank PoH differs from the finalized block".into());
+                    return Err(format!("epoch {EPOCH} repaired Bank PoH differs from the finalized block"));
                 }
                 self.advance(BEFORE_SIGNED_TRANSACTION + 1, AFTER_DIVERGENT_BANK)?;
             }
@@ -927,7 +940,7 @@ impl Verification {
                 self.advance(BEFORE_TERMINAL - 1, BEFORE_TERMINAL)?;
             }
             END => {
-                #[cfg(any(feature = "epoch229-hourly-window-98947808-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
+                #[cfg(any(feature = "epoch229-hourly-window-98947808-qualification", feature = "epoch230-hourly-transaction-demotion-qualification", feature = "epoch229-hourly-window-98986209-bank98979572-qualification"))]
                 if Hash::new_from_array(checkpoint.last_blockhash).to_string() != TERMINAL_POH {
                     return Err(format!("epoch {EPOCH} terminal PoH differs from the finalized block"));
                 }
@@ -1076,6 +1089,38 @@ mod tests {
         assert!(expectations(incomplete, q, snapshot, bootstrap).is_err());
     }
 
+    #[cfg(feature = "epoch229-hourly-window-98986209-bank98979572-qualification")]
+    #[test]
+    fn cold_98979572_requires_the_exact_checkpoint_pair() {
+        let snapshot = format!("snapshot-{BOOTSTRAP}-{BOOT_ACCOUNTS}.tar.zst");
+        let plan = QualificationPlan {
+            epoch: EPOCH,
+            bootstrap_slot: BOOTSTRAP,
+            replay_start: FIRST,
+            output_slot_start: FIRST,
+            end_inclusive: END,
+        };
+        let roots = [(BOOTSTRAP, BOOT_ACCOUNTS), (END, TERMINAL_ACCOUNTS)]
+            .into_iter()
+            .map(|(slot, hash)| (slot, BankHashExpectation::LegacyAccountsHash(hash.parse().unwrap())))
+            .collect::<BTreeMap<_, _>>();
+        let bootstrap = c::SOLANA_V1_6_20_RUNTIME.bootstrap;
+        assert!(expectations(roots.clone(), plan, Path::new(&snapshot), bootstrap).is_ok());
+        for slot in [BOOTSTRAP, END] {
+            let mut missing = roots.clone();
+            missing.remove(&slot);
+            assert!(expectations(missing, plan, Path::new(&snapshot), bootstrap).is_err());
+        }
+        let mut wrong = roots.clone();
+        wrong.insert(END, roots[&BOOTSTRAP]);
+        assert!(expectations(wrong, plan, Path::new(&snapshot), bootstrap).is_err());
+        let mut extra = roots.clone();
+        extra.insert(DIVERGENT_SLOT, roots[&END]);
+        assert!(expectations(extra, plan, Path::new(&snapshot), bootstrap).is_err());
+        assert!(!selected(&(FIRST - 1..END + 1)));
+        assert!(!selected(&(FIRST..END)));
+    }
+
     #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
     #[test]
     fn longer_epoch229_window_requires_the_exact_overlap_registry() {
@@ -1171,13 +1216,19 @@ mod tests {
             assert!(gate.checkpoint(&checkpoint).is_err());
             checkpoint.next_write_version = BOOT_WRITE_VERSION;
         }
+        #[cfg(feature = "epoch229-hourly-window-98986209-bank98979572-qualification")]
+        {
+            checkpoint.next_write_version = 114_805_666_667;
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.next_write_version = BOOT_WRITE_VERSION;
+        }
         gate.checkpoint(&checkpoint).unwrap();
         #[cfg(any(feature = "epoch229-hourly-transaction-demotion-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
         {
             checkpoint.slot = DIVERGENT_SLOT - 1;
             assert!(gate.checkpoint(&checkpoint).is_err());
             checkpoint.bank_hash = raw(PRIOR_BANK);
-            #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+            #[cfg(any(feature = "epoch230-hourly-transaction-demotion-qualification", feature = "epoch229-hourly-window-98986209-bank98979572-qualification"))]
             {
                 assert!(gate.checkpoint(&checkpoint).is_err());
                 checkpoint.last_blockhash = raw(PRIOR_POH);
@@ -1228,7 +1279,7 @@ mod tests {
         checkpoint.bank_hash = raw("8GjmZbxnM16oTkXDz3b3HpNiFbEi7hLusdBYCq5xQoyG");
         assert!(gate.checkpoint(&checkpoint).is_err());
         checkpoint.bank_hash = raw(DIVERGENT_BANK);
-        #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+        #[cfg(any(feature = "epoch230-hourly-transaction-demotion-qualification", feature = "epoch229-hourly-window-98986209-bank98979572-qualification"))]
         {
             assert!(gate.checkpoint(&checkpoint).is_err());
             checkpoint.last_blockhash = raw(DIVERGENT_POH);
@@ -1538,8 +1589,9 @@ mod tests {
         checkpoint.slot = END;
         assert!(gate.checkpoint(&checkpoint).is_err());
         checkpoint.accounts_hash = raw(TERMINAL_ACCOUNTS);
-        #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+        #[cfg(any(feature = "epoch230-hourly-transaction-demotion-qualification", feature = "epoch229-hourly-window-98986209-bank98979572-qualification"))]
         {
+            checkpoint.last_blockhash = raw(BOOT_POH);
             assert!(gate.checkpoint(&checkpoint).is_err());
             checkpoint.last_blockhash = raw(TERMINAL_POH);
         }
