@@ -1790,6 +1790,12 @@ mod tests {
             assert!(validate_candidate_snapshot_slot(98_927_417).is_ok());
             assert!(validate_candidate_snapshot_slot(98_927_416).is_err());
             assert!(validate_candidate_snapshot_slot(98_927_418).is_err());
+        } else if cfg!(feature = "epoch230-hourly-99641735") {
+            assert!(validate_candidate_snapshot_slot(99_633_916).is_ok());
+            assert!(validate_candidate_snapshot_slot(99_603_083).is_err());
+            assert!(validate_candidate_snapshot_slot(99_633_915).is_err());
+            assert!(validate_candidate_snapshot_slot(99_633_917).is_err());
+            assert_eq!(effective_min_supported_entry_slot(), 99_633_917);
         } else if cfg!(feature = "epoch230-hourly-transaction-demotion") {
             assert!(validate_candidate_snapshot_slot(99_603_083).is_ok());
             assert!(validate_candidate_snapshot_slot(99_603_082).is_err());
@@ -1905,6 +1911,8 @@ mod tests {
                 98_940_236
             } else if cfg!(feature = "epoch229-called-program-demotion") {
                 98_939_267
+            } else if cfg!(feature = "epoch230-hourly-99641735") {
+                99_641_736
             } else if cfg!(feature = "epoch230-hourly-transaction-demotion") {
                 if option_env!("JETSTREAMER_EPOCH230_99633916_RETAINED").is_some() {
                     assert!(validate_candidate_entry_slot(99_610_874).is_ok());

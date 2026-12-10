@@ -111,6 +111,7 @@ fn main() {
     const EPOCH230_VOTE_BOUNDARY: &str =
         "CARGO_FEATURE_EPOCH230_VOTE_BOUNDARY_DEMOTION_QUALIFICATION";
     const EPOCH230_HOURLY: &str = "CARGO_FEATURE_EPOCH230_HOURLY_TRANSACTION_DEMOTION_QUALIFICATION";
+    const EPOCH230_HOURLY_99641735: &str = "CARGO_FEATURE_EPOCH230_HOURLY_99641735_QUALIFICATION";
     for (feature, scope) in [
         (
             "CARGO_FEATURE_EPOCH141_HOURLY_ORIGINAL_QUALIFICATION",
@@ -156,6 +157,7 @@ fn main() {
                     !key.starts_with("CARGO_FEATURE_")
                         || key == feature
                         || key == "CARGO_FEATURE_DEFAULT"
+                        || (feature == EPOCH230_HOURLY && key == EPOCH230_HOURLY_99641735)
                         || (feature == EPOCH227 && EPOCH227_WINDOWS.contains(&key.as_ref()))
                         || (feature == EPOCH231 && key == EPOCH231_HOURLY)
                         || (feature == EPOCH231
@@ -189,6 +191,7 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH230_99605380_WORKER_SHA256");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH230_99635808_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99849803_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99857650_WORKER_SHA256");
