@@ -1,0 +1,8 @@
+[Unit]
+Description=Advance the next epoch 230 Bank witness on verified custody, predecessor closure or fleet observation
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon230-99657573-stock-private-verification-v1/verified-drain.json
+PathChanged=/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v913/completion.json
+PathChanged=/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v914/completion.json
+Unit=foundation-230-99665644-bank-handoff-v1.service

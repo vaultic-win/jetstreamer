@@ -3273,9 +3273,11 @@ fn measure(
             Ok((unit.clone(), scope.active(n, stage)?))
         })
     }).collect::<Result<BTreeMap<_, _>>>()?;
-    if before.contains(bank_handoff230::UNIT) {
-        ensure!(verification_handoffs.insert(bank_handoff230::UNIT.to_owned(), bank_handoff230::active(n)?).is_none(),
-            "Bank handoff controller booked twice");
+    for unit in [bank_handoff230::UNIT, bank_handoff230::NEXT_UNIT] {
+        if before.contains(unit) {
+            ensure!(verification_handoffs.insert(unit.to_owned(), bank_handoff230::active(n, unit)?).is_none(),
+                    "duplicate epoch 230 Bank handoff owner");
+        }
     }
     if before.contains(bank_handoff264::UNIT) {
         ensure!(verification_handoffs.insert(bank_handoff264::UNIT.to_owned(), bank_handoff264::active(n)?).is_none(),

@@ -1,0 +1,20 @@
+[Unit]
+Description=Verify the stock Bank at the epoch 230 private checkpoint after its full PoH drain
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99657573-stock-private-verification-v1/verified-drain.json
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99657573-direct-bootstrap-intake-dec10-v1/custody.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99665644-stock-frozen-bank-dec10-v1/verified-drain.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon230-99665644-stock-frozen-bank-dec10-v1/handoff.py
+AllowedCPUs=39
+CPUAffinity=39
+MemoryMax=512M
+MemorySwapMax=0
+TimeoutStartSec=30
+RuntimeMaxSec=1320
+KillMode=control-group
+OOMPolicy=kill
+TasksMax=256
+UMask=0077
+Restart=no
