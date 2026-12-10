@@ -18,12 +18,12 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-const KIT: &str = "/var/lib/jetstreamer/horizon229-98979572-causal-namespace-dec10-v1";
-const REC: &str = "/var/lib/jetstreamer/horizon229-98979572-causal-fixture-receipts-dec10-v1";
+const KIT: &str = "/var/lib/jetstreamer/horizon229-98979572-causal-namespace-dec10-v2";
+const REC: &str = "/var/lib/jetstreamer/horizon229-98979572-causal-fixture-receipts-dec10-v2";
 const ROOT: &str =
     "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98979572-disk-v1";
-const UNIT: &str = "horizon-qualify-229-98979572-causal-namespace-dec10-v1.service";
-const GUARD: &str = "horizon-qualify-229-98979572-causal-namespace-dec10-v1-guard.service";
+const UNIT: &str = "horizon-qualify-229-98979572-causal-namespace-dec10-v2.service";
+const GUARD: &str = "horizon-qualify-229-98979572-causal-namespace-dec10-v2-guard.service";
 const KINDS: [&str; 6] = [
     "historical_worker",
     "bootstrap",
@@ -436,15 +436,59 @@ fn readonly_dir(path: &Path, uid: u32, mode: u32) -> Result<()> {
     );
     Ok(())
 }
+// if_nameindex queries the caller's network namespace through the kernel.
+// /sys/class/net can belong to the host mount namespace even with PrivateNetwork=yes.
+fn validate_interfaces(interfaces: &[(u32, String)]) -> Result<()> {
+    ensure!(
+        interfaces.len() == 1 && interfaces[0].0 != 0 && interfaces[0].1 == "lo",
+        "unexpected network interfaces: {interfaces:?}"
+    );
+    Ok(())
+}
+fn loopback_network() -> Result<u64> {
+    use std::ffi::CStr;
+    let namespace = fs::metadata("/proc/self/ns/net")?.ino();
+    let list = unsafe { libc::if_nameindex() };
+    ensure!(
+        !list.is_null(),
+        "interface enumeration: {}",
+        std::io::Error::last_os_error()
+    );
+    struct Interfaces(*mut libc::if_nameindex);
+    impl Drop for Interfaces {
+        fn drop(&mut self) {
+            unsafe { libc::if_freenameindex(self.0) };
+        }
+    }
+    let list = Interfaces(list);
+    let mut interfaces = Vec::new();
+    let mut cursor = list.0;
+    loop {
+        let item = unsafe { &*cursor };
+        if item.if_index == 0 && item.if_name.is_null() {
+            break;
+        }
+        ensure!(
+            item.if_index != 0 && !item.if_name.is_null(),
+            "invalid interface entry"
+        );
+        let name = unsafe { CStr::from_ptr(item.if_name) }.to_str()?.to_owned();
+        interfaces.push((item.if_index, name));
+        cursor = unsafe { cursor.add(1) };
+    }
+    validate_interfaces(&interfaces)?;
+    ensure!(
+        fs::metadata("/proc/self/ns/net")?.ino() == namespace,
+        "network namespace changed"
+    );
+    Ok(namespace)
+}
 fn check_ns(p: &Value) -> Result<Value> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     cgroup(UNIT, 22, 4 * GIB, 1000)?;
     ensure!(unsafe { libc::getgid() } == 1000, "fixture group");
-    let net = fs::read_dir("/sys/class/net")?
-        .map(|e| e.map(|x| x.file_name()))
-        .collect::<std::io::Result<Vec<_>>>()?;
-    ensure!(net.len() == 1 && net[0] == "lo", "unexpected network");
+    loopback_network()?;
     let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
     ensure!(
         unsafe { libc::getrlimit(libc::RLIMIT_FSIZE, limit.as_mut_ptr()) } == 0,
@@ -520,7 +564,7 @@ fn observe(p: &Value, scope: &str) -> Result<()> {
     let iid = env::var("INVOCATION_ID")?;
     ensure!(hexadecimal(&iid, 32), "fixture iid");
     let root = Path::new(ROOT);
-    let ready = json!({"invocation":iid,"pid":std::process::id(),"scope_sha256":scope,"mount_namespace_inode":fs::metadata("/proc/self/ns/mnt")?.ino(),"work_device":root.metadata()?.dev()});
+    let ready = json!({"invocation":iid,"pid":std::process::id(),"scope_sha256":scope,"network_namespace_inode":loopback_network()?,"mount_namespace_inode":fs::metadata("/proc/self/ns/mnt")?.ino(),"work_device":root.metadata()?.dev()});
     put(&obs("ready.json"), &ready, false, false)?;
     let start = Instant::now();
     while !rec("release.json").try_exists()? {
@@ -667,6 +711,37 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn network_rejects_every_non_loopback_or_invalid_enumeration() {
+        validate_interfaces(&[(1, "lo".into())]).unwrap();
+        for bad in [
+            vec![],
+            vec![(0, "lo".into())],
+            vec![(1, "eth0".into())],
+            vec![(1, "lo".into()), (2, "eth0".into())],
+            vec![(1, "lo".into()), (2, "dummy0".into())],
+            vec![(1, "lo".into()), (1, "lo".into())],
+            vec![(1, "lo\0eth0".into())],
+        ] {
+            assert!(validate_interfaces(&bad).is_err(), "accepted {bad:?}");
+        }
+    }
+    #[test]
+    #[ignore = "requires explicit expected result in a real network namespace"]
+    fn kernel_network_namespace_probe() {
+        let expected = env::var("EPOCH229_EXPECT_LOOPBACK").unwrap();
+        assert!(matches!(expected.as_str(), "yes" | "no"));
+        let result = loopback_network();
+        println!(
+            "netns={:?}, sysfs={:?}, check={result:?}",
+            fs::metadata("/proc/self/ns/net").unwrap().ino(),
+            fs::read_dir("/sys/class/net")
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(result.is_ok(), expected == "yes");
+    }
     #[test]
     fn kernel_denial_requires_the_exact_worker() {
         let root = Path::new("/ns/scratch/.historical-runtime");
