@@ -6,6 +6,7 @@ mod assembly296;
 mod verification296;
 mod verification_handoff;
 mod bank_handoff230;
+mod bank_handoff264;
 mod frozen_bank;
 mod publication296;
 mod boundary263;
@@ -3272,6 +3273,10 @@ fn measure(
     }).collect::<Result<BTreeMap<_, _>>>()?;
     if before.contains(bank_handoff230::UNIT) {
         ensure!(verification_handoffs.insert(bank_handoff230::UNIT.to_owned(), bank_handoff230::active(n)?).is_none(),
+            "Bank handoff controller booked twice");
+    }
+    if before.contains(bank_handoff264::UNIT) {
+        ensure!(verification_handoffs.insert(bank_handoff264::UNIT.to_owned(), bank_handoff264::active(n)?).is_none(),
             "Bank handoff controller booked twice");
     }
     let active_interval_141 = interval141::enrolled(n, &before)?;
