@@ -8,6 +8,7 @@ mod verification_handoff;
 mod bank_handoff230;
 mod following230;
 mod following266;
+mod following264;
 mod bank_handoff264;
 mod frozen_bank;
 mod publication296;
@@ -3293,6 +3294,10 @@ fn measure(
     if before.contains(following266::UNIT) {
         ensure!(verification_handoffs.insert(following266::UNIT.to_owned(), following266::active(n)?).is_none(),
             "following epoch 266 prerequisite owner booked twice");
+    }
+    if before.contains(following264::UNIT) {
+        ensure!(verification_handoffs.insert(following264::UNIT.to_owned(), following264::active(n)?).is_none(),
+            "following epoch 264 prerequisite owner booked twice");
     }
     if before.contains(bank_handoff264::UNIT) {
         ensure!(verification_handoffs.insert(bank_handoff264::UNIT.to_owned(), bank_handoff264::active(n)?).is_none(),

@@ -22,6 +22,23 @@ pub(super) struct Route {
 }
 pub(super) const ROUTES: &[Route] = &[
     Route {
+        epoch: 264,
+        unit: "horizon-qualify-264-114135306-frozen-bank-dec10-v1.service",
+        guard: "horizon-qualify-264-114135306-frozen-bank-dec10-v1-guard",
+        state: "horizon264-114135306-frozen-bank-dec10-v1",
+        root: "qualification-264-114135306-frozen-bank-dec10-v1",
+        slot: 114_128_536,
+        actor: (
+            "probe.py",
+            "58d15bedd2b6ccf242fac9638b1bd481c7cebebb2e719691e580daec79f8762f",
+        ),
+        worker: "88581898fb68efa52bbb2415eeb0c229c68d32cd36ee40d124c87761ba2b7486",
+        cpu: "42-45",
+        siblings: "42-45,106-109",
+        guard_cpu: "46",
+        cap: 96 << 30,
+    },
+    Route {
         epoch: 266,
         unit: "horizon-qualify-266-115139016-frozen-bank-dec10-v1.service",
         guard: "horizon-qualify-266-115139016-frozen-bank-dec10-v1-guard",
@@ -372,6 +389,31 @@ mod tests {
         let mut wrong=scope.clone();wrong["reference"]["slot"]=json!(115_127_248);
         assert!(route.validate_scope(&wrong,&admission,&actor).is_err());
         let wrong_actor=Bound::new(route.state().join("probe.py"), "70066560943fac8ab5ab0898f12c57d6e8790d88680a66e66e1770b4fefbf916");
+        assert!(route.validate_scope(&scope,&admission,&wrong_actor).is_err());
+    }
+
+    #[test]
+    fn following_264_bank_pins_its_actual_actor_and_new_bootstrap() {
+        let route = ROUTES.iter().find(|r| r.unit ==
+            "horizon-qualify-264-114135306-frozen-bank-dec10-v1.service").unwrap();
+        let image = include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114135306_bank/actor.py");
+        assert_eq!(route.actor.1, digest(image));
+        assert_eq!(route.slot, 114_128_536);
+        assert_eq!(route.cpu, "42-45");
+        assert_eq!(route.guard_cpu, "46");
+        let actor = Bound::new(route.state().join(route.actor.0), route.actor.1);
+        let scope = json!({"unit":route.unit,"root":route.root(),"reference":{"slot":route.slot},
+            "worker_sha256":route.worker,"publication_authorized":false,"replay_authorized":false,
+            "actor":actor,"probe":Bound::new(PROBE,PROBE_SHA),"guard":Bound::new(GUARD,GUARD_SHA)});
+        let admission = json!({"publication_authorized":false,"fit":{"cpu_mask":route.cpu,
+            "guard_cpu":46,"worker_ram":144u64<<30,"guard_ram":GUARD_MEMORY,"whole_tree_cap":route.cap}});
+        route.validate_scope(&scope, &admission, &actor).unwrap();
+        for prior in ROUTES.iter().filter(|r| r.unit != route.unit) {
+            assert!(prior.validate_scope(&scope, &admission, &actor).is_err());
+        }
+        let mut wrong=scope.clone();wrong["reference"]["slot"]=json!(114_121_424);
+        assert!(route.validate_scope(&wrong,&admission,&actor).is_err());
+        let wrong_actor=Bound::new(route.state().join("probe.py"), "bd86f65868eb990d016a2336d35115a70f4b194f398455916ba0ecf28fdbc37a");
         assert!(route.validate_scope(&scope,&admission,&wrong_actor).is_err());
     }
 
