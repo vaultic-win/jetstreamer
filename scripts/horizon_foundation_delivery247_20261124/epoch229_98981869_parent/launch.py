@@ -13,6 +13,7 @@ def check():
     assert binding['parent_revision']==REV and binding['compiler_started'] is False
     assert set(binding['controls'])==MEMBERS and binding['maximum_seconds']==M['MAXIMUM']
     for name,r in binding['controls'].items():assert r['path']==str(CONTROL/name) and M['file'](r)
+    assert (CONTROL/'parent-link.py').stat().st_mode & 0o777 == 0o555, 'linker wrapper must be executable'
     assert set(binding['metadata_files'])=={'compiler-manifest.json','verified-worker-input.json'}
     for name,r in binding['metadata_files'].items():assert r['path']==str(CONTROL/name) and M['file'](r)
     release=bound(binding['release']);build=bound(release['build']);launch=bound(build['launch'])

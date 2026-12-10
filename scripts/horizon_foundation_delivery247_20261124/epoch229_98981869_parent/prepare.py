@@ -9,6 +9,10 @@ MEMBERS=runpy.run_path(str(HERE/'launch.py'))['MEMBERS']
 DONOR_MANIFEST=Path('/var/lib/jetstreamer/horizon229-98979572-compiler-preparation-dec10-v2/compiler-manifest.json')
 DONOR_MANIFEST_SHA='d0f0a1d5755a8a547378f352f55b0a8e9b79f2098f8b0bbd3c2fe1990ae209e6'
 
+def member(name):
+    return dict(name=name,source=str(HERE/name),sha256=ref(HERE/name)['sha256'],
+        mode=0o555 if name=='parent-link.py' else 0o444)
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--native-release',nargs=2,required=True)
@@ -74,7 +78,7 @@ def main():
         worker_drain=worker_ref,worker_binding=wb,metadata_files=dynamic,
         controls={n:dict(path=str(control/n),sha256=ref(HERE/n)['sha256']) for n in sorted(MEMBERS)},compiler_started=False)
     save(stage/'roster-binding.json',binding)
-    members=[dict(name=n,source=str(HERE/n),sha256=ref(HERE/n)['sha256'],mode=0o444) for n in sorted(MEMBERS)]
+    members=[member(n) for n in sorted(MEMBERS)]
     members += [dict(name=n,source=str(stage/n),sha256=ref(stage/n)['sha256'],mode=0o444) for n in ('compiler-manifest.json','verified-worker-input.json','roster-binding.json')]
     plan=save(stage/'deployment-plan.json',dict(schema='jetstreamer-sealed-deployment-plan-v1',destination=str(control),members=members))
     sealer=M['V']/'horizon-sealer-umask-fixed-candidate-v1/jetstreamer-seal-deployment'

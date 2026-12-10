@@ -88,5 +88,16 @@ class Metadata(unittest.TestCase):
         for p in HERE.glob('*.py'):ast.parse(p.read_text(),filename=str(p))
         launch=runpy.run_path(str(HERE/'launch.py'))
         self.assertEqual(launch['UNIT'],M['UNIT']);self.assertEqual(launch['CONTROL'],M['CONTROL'])
+    def test_deployed_linker_executes_and_rejects_foreign_compiler(self):
+        prep=runpy.run_path(str(HERE/'prepare.py'))
+        plan=prep['member']('parent-link.py')
+        with tempfile.TemporaryDirectory() as d:
+            wrapper=Path(d)/'parent-link.py';wrapper.write_bytes(Path(plan['source']).read_bytes())
+            wrapper.chmod(plan['mode'])
+            result=subprocess.run([str(wrapper),'/bin/false'],capture_output=True,text=True)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('AssertionError',result.stderr)
+            wrapper.chmod(0o444)
+            with self.assertRaises(PermissionError):subprocess.run([str(wrapper),'/bin/false'],capture_output=True)
 
 if __name__=='__main__':unittest.main()
