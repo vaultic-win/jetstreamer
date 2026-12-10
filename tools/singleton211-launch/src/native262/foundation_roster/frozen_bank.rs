@@ -1,0 +1,262 @@
+//! Recognize the zero-entry historical Bank probes at two privately verified seams.
+use super::*;
+
+const PROBE: &str = "/var/lib/jetstreamer/horizon-foundation-historical-bootstrap-bank-tools-v2/probe-historical-bootstrap";
+const PROBE_SHA: &str = "1fd051d81692a6a5a17261f3e78afaa639bedf2ec8a1d42f142cadff3238307c";
+pub(super) const GUARD: &str = "/var/lib/jetstreamer/horizon229-98947168-scratch96-guard-v1/guard";
+const GUARD_SHA: &str = "12ac337d91cc66e53c1b1038a48205cf161adf21aa7c2734316afdc18bc98da9";
+
+pub(super) struct Route {
+    pub(super) epoch: u64,
+    pub(super) unit: &'static str,
+    pub(super) guard: &'static str,
+    state: &'static str,
+    root: &'static str,
+    slot: u64,
+    actor: (&'static str, &'static str),
+    worker: &'static str,
+    cpu: &'static str,
+    siblings: &'static str,
+    guard_cpu: &'static str,
+    cap: u64,
+}
+pub(super) const ROUTES: &[Route] = &[
+    Route {
+        epoch: 230,
+        unit: "horizon-qualify-230-99649822-stock-frozen-bank-dec10-v1.service",
+        guard: "horizon-qualify-230-99649822-stock-frozen-bank-dec10-v1-guard",
+        state: "horizon230-99649822-stock-frozen-bank-dec10-v1",
+        root: "qualification-230-99649822-stock-frozen-bank-dec10-v1",
+        slot: 99_641_735,
+        actor: (
+            "probe-230.py",
+            "3ddbd4ed1fa9e309dda81e7eddc9a66228724dfd123ae42be4160eed38b16eca",
+        ),
+        worker: "f39140b9a9659e7c6e8207076a2d0c560a6b69df42cc92e19a421cf46c2b761c",
+        cpu: "32-37",
+        siblings: "32-37,96-101",
+        guard_cpu: "38",
+        cap: 64 << 30,
+    },
+    Route {
+        epoch: 266,
+        unit: "horizon-qualify-266-115127248-frozen-bank-dec10-v1.service",
+        guard: "horizon-qualify-266-115127248-frozen-bank-dec10-v1-guard",
+        state: "horizon266-115127248-frozen-bank-dec10-v1",
+        root: "qualification-266-115127248-frozen-bank-dec10-v1",
+        slot: 115_121_901,
+        actor: (
+            "probe.py",
+            "030cd4e408e25e0db3610eef4620a0c47a3a071e754e8ef105b0df5803104e54",
+        ),
+        worker: "763f1aff1f752f0d9886f0f2324a73c9c66a154269d28931575744316bb2f220",
+        cpu: "56-59",
+        siblings: "56-59,120-123",
+        guard_cpu: "62",
+        cap: 80 << 30,
+    },
+];
+pub(super) const GUARD_MEMORY: u64 = 1 << 30;
+pub(super) const EVIDENCE: u64 = 64 << 20;
+
+pub(super) fn guard_service(unit: &str) -> bool {
+    unit.strip_suffix(".service")
+        .is_some_and(|base| ROUTES.iter().any(|r| r.guard == base))
+}
+
+pub(super) struct Active<'a> {
+    pub route: &'a Route,
+    pub owner: AuxiliaryOwner,
+    pub physical: BTreeSet<u64>,
+    pub guard: Value,
+}
+
+impl Route {
+    fn state(&self) -> PathBuf {
+        Path::new("/var/lib/jetstreamer").join(self.state)
+    }
+    fn root(&self) -> PathBuf {
+        Path::new("/home/ubuntu/.jetstreamer-private").join(self.root)
+    }
+    fn validate_scope(&self, scope: &Value, admission: &Value, actor: &Bound) -> Result<()> {
+        ensure!(
+            scope["unit"] == self.unit
+                && Path::new(text(scope, "root")?) == self.root()
+                && scope["reference"]["slot"] == self.slot
+                && scope["worker_sha256"] == self.worker
+                && scope["publication_authorized"] == false
+                && scope["replay_authorized"] == false
+                && binding(&scope["actor"])? == *actor
+                && binding(&scope["probe"])? == Bound::new(PROBE, PROBE_SHA)
+                && binding(&scope["guard"])? == Bound::new(GUARD, GUARD_SHA)
+                && admission["publication_authorized"] == false
+                && admission["fit"]["cpu_mask"] == self.cpu
+                && admission["fit"]["guard_cpu"] == self.guard_cpu.parse::<u64>()?
+                && admission["fit"]["worker_ram"] == (144u64 << 30)
+                && admission["fit"]["guard_ram"] == GUARD_MEMORY
+                && admission["fit"]["whole_tree_cap"] == self.cap,
+            "foreign frozen Bank scope or resource envelope"
+        );
+        Ok(())
+    }
+    pub(super) fn active(&self, n: &mut Native, device: u64) -> Result<Active<'_>> {
+        let state = self.state();
+        let root = self.root();
+        let sealed = |name: &str| -> Result<(Bound, Value)> {
+            let path = state.join(name);
+            trusted_parents(&path)?;
+            let r = Bound::new(&path, hash(&path)?);
+            let v = r.sealed()?;
+            Ok((r, v))
+        };
+        let (scope_ref, scope) = sealed("scope.json")?;
+        let (admission_ref, admission) = sealed("admission.json")?;
+        let (launch, doc) = sealed("launch.json")?;
+        let (_, release) = sealed("release.json")?;
+        let (plan_ref, plan) = sealed("guard-plan.json")?;
+        let actor = Bound::new(state.join(self.actor.0), self.actor.1);
+        actor.artifact()?;
+        self.validate_scope(&scope, &admission, &actor)?;
+        let owner = n.show_fields(self.unit, OWNER_FIELDS)?;
+        let iid = text(&owner, "InvocationID")?;
+        let memory = live::finite_owner(&owner, self.unit, iid, 144 << 30)?;
+        let pid = text(&owner, "MainPID")?.parse::<u64>()?;
+        let ticks = process_ticks(pid)?;
+        let physical = units::parse_cpu_list(self.siblings)?;
+        replay296::verify_cpu_group(self.cpu, &physical)?;
+        ensure!(
+            binding(&admission["scope"])? == scope_ref
+                && binding(&doc["admission"])? == admission_ref
+                && binding(&release["launch"])? == launch
+                && release["ready"]["scope_sha256"] == scope_ref.sha256
+                && release["ready"]["invocation_id"] == iid
+                && release["ready"]["pid"] == pid
+                && doc["publication_authorized"] == false
+                && owner["AllowedCPUs"] == self.cpu
+                && [
+                    "Id",
+                    "ActiveState",
+                    "InvocationID",
+                    "MainPID",
+                    "ControlGroup",
+                    "AllowedCPUs",
+                    "MemoryMax",
+                    "MemorySwapMax"
+                ]
+                .iter()
+                .all(|&k| doc["owner"][k] == owner[k]),
+            "frozen Bank is not the admitted process"
+        );
+        let proc = PathBuf::from(format!("/proc/{pid}"));
+        let probe = Bound::new(PROBE, PROBE_SHA);
+        probe.artifact()?;
+        let cmd = fs::read(proc.join("cmdline"))?;
+        let expected = format!("{PROBE}\0{}\0", scope_ref.path.display());
+        ensure!(
+            cmd == expected.as_bytes()
+                && metadata_identity(&fs::metadata(proc.join("exe"))?)
+                    == metadata_identity(&fs::metadata(PROBE)?)
+                && plan["unit"] == self.unit
+                && plan["invocation_id"] == iid
+                && Path::new(text(&plan, "worker_root")?) == root
+                && plan["minimum_free_bytes"] == admission["fit"]["minimum_free_bytes"]
+                && plan["maximum_root_physical_bytes"] == self.cap,
+            "foreign probe executable, argv, or disk guard"
+        );
+        let guard_service = format!("{}.service", self.guard);
+        let envelope = n.show_fields(&guard_service, "AllowedCPUs,MemorySwapMax")?;
+        ensure!(
+            envelope["AllowedCPUs"] == self.guard_cpu && envelope["MemorySwapMax"] == "0",
+            "frozen Bank guard envelope"
+        );
+        let booked = json!({"sample":doc["guard"],"floor_bytes":plan["minimum_free_bytes"],"cap_bytes":self.cap});
+        let guard = guard_binding(n, self.epoch, self.guard, &booked, &owner, device)?;
+        ensure!(
+            binding(&guard["plan"])? == plan_ref
+                && guard["timer_invocation_id"] == doc["guard_timer"]["InvocationID"]
+                && process_ticks(pid)? == ticks,
+            "frozen Bank guard or process changed"
+        );
+        let mut physical = physical;
+        let guard_cpu = self.guard_cpu.parse::<u64>()?;
+        let guard_cores = BTreeSet::from([guard_cpu, guard_cpu + 64]);
+        replay296::verify_cpu_group(self.guard_cpu, &guard_cores)?;
+        physical.extend(guard_cores);
+        Ok(Active {
+            route: self,
+            owner: AuxiliaryOwner {
+                launch,
+                owner,
+                memory,
+                ticks,
+            },
+            physical,
+            guard,
+        })
+    }
+}
+
+/// Each probe floor already contains the incumbent roster's protected growth at admission.
+/// Apply that floor to the probe's future demand without adding the same peer growth twice.
+pub(super) fn protected_space(base: u64, banks: &[Active<'_>], allocation: &Value) -> Result<u64> {
+    let mut floor = 0u64;
+    let mut pending = 0u64;
+    for bank in banks {
+        floor = floor.max(num(&bank.guard, "minimum_free_bytes")?);
+        let tree = &allocation["roots"][bank.route.epoch.to_string()];
+        ensure!(
+            text(tree, "root")? == bank.route.root().to_str().context("probe root")?
+                && num(tree, "guard_cap_bytes")? == bank.route.cap,
+            "unexpected frozen Bank allocation"
+        );
+        pending = capacity::add(
+            pending,
+            capacity::add(num(tree, "remaining_upper_bound_bytes")?, EVIDENCE)?,
+        )?;
+    }
+    Ok(base.max(capacity::add(floor, pending)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn frozen_bank_has_exact_scope_and_envelope() {
+        for r in ROUTES {
+            let actor = Bound::new(r.state().join(r.actor.0), r.actor.1);
+            let scope = json!({"unit":r.unit,"root":r.root(),"reference":{"slot":r.slot},"worker_sha256":r.worker,
+                "publication_authorized":false,"replay_authorized":false,"actor":actor,
+                "probe":Bound::new(PROBE,PROBE_SHA),"guard":Bound::new(GUARD,GUARD_SHA)});
+            let admit = json!({"publication_authorized":false,"fit":{"cpu_mask":r.cpu,"guard_cpu":r.guard_cpu.parse::<u64>().unwrap(),"worker_ram":144u64<<30,"guard_ram":GUARD_MEMORY,"whole_tree_cap":r.cap}});
+            r.validate_scope(&scope, &admit, &actor).unwrap();
+            for field in [
+                "actor",
+                "probe",
+                "guard",
+                "unit",
+                "root",
+                "reference",
+                "worker_sha256",
+                "publication_authorized",
+                "replay_authorized",
+            ] {
+                let mut other = scope.clone();
+                other[field] = Value::Null;
+                assert!(r.validate_scope(&other, &admit, &actor).is_err());
+            }
+            for f in [
+                "cpu_mask",
+                "guard_cpu",
+                "worker_ram",
+                "guard_ram",
+                "whole_tree_cap",
+            ] {
+                let mut other = admit.clone();
+                other["fit"][f] = Value::Null;
+                assert!(r.validate_scope(&scope, &other, &actor).is_err());
+            }
+            assert!(guard_service(&format!("{}.service", r.guard)));
+            assert!(!guard_service(r.unit));
+        }
+    }
+}
