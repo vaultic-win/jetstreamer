@@ -13,6 +13,21 @@ pub(super) struct Scope {
 
 const SCOPES: &[Scope] = &[
     Scope {
+        state: "horizon229-98986209-causal-private-verification-v1",
+        runtime: "horizon229-98986209-bank98979572-disk-v1",
+        units: [
+            "foundation-229-98986209-causal-verification-dispatch-v1.service",
+            "qa-foundation-229-98986209-causal-private-verification-v1.service",
+            "foundation-229-98986209-causal-verification-collect-v1.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_causal/verify_private.py"
+        ),
+        admin_cores: ("25", "25,89"),
+        verify_cores: ("20-21", "20-21,84-85"),
+        digest_admission: false,
+    },
+    Scope {
         state: "horizon264-114114098-recovery-private-verification-v1",
         runtime: "horizon264-114114098-standalone-disk-v2",
         units: [
@@ -370,6 +385,24 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn causal229_verifier_is_separate_and_reuses_only_drained_replay_cores() {
+        let (scope, stage) = route("foundation-229-98986209-causal-verification-dispatch-v1.service").unwrap();
+        assert_eq!(stage, Stage::Dispatch);
+        assert_eq!(scope.runtime, "horizon229-98986209-bank98979572-disk-v1");
+        assert_eq!(scope.admin_cores, ("25", "25,89"));
+        assert_eq!(scope.verify_cores, ("20-21", "20-21,84-85"));
+        assert!(!scope.digest_admission);
+        let actor = std::str::from_utf8(scope.actor).unwrap();
+        for check in ["closed=drained_inputs()", "assert drained_inputs() == closed", "held_receiver_ram(owners)",
+            "verification-release.json", "check-causal229-poh-terminal", "check-causal229-poh-transcript",
+            "qualify-causal229-poh-source", "{PRODUCER,WATCHER,UNIT,GUARD+\".service\"}.isdisjoint(owners)"] {
+            assert!(actor.contains(check), "missing {check}");
+        }
+        assert!(route("horizon-qualify-229-98986209-bank98979572-disk-v1.service").is_none());
+        assert!(route("foundation-229-98986209-causal-verification-dispatch-v2.service").is_none());
+    }
 
     #[test]
     fn registry_binds_both_handlers_and_the_real_qa_worker() {

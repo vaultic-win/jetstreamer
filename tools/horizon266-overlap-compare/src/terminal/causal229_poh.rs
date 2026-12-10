@@ -1,0 +1,416 @@
+//! Independent full-segment verification gates for the repaired epoch 229 worker.
+use super::*;
+
+const STATE: &str = "/var/lib/jetstreamer/horizon229-98986209-bank98979572-disk-v1";
+const PROFILE: &str = "e3482e9f5636aebf298cbd9daa2cd85ca02338b698bd6d689d34befebc88c0cd";
+const REGISTRATION: &str = "a073b41edb74d6fa98a8503aefebb32c4ea61dd1dda499d67907bcd4a8d54400";
+const INVOCATION: &str = "3270818e33c347209013e851720142f3";
+const UNIT: &str = "horizon-qualify-229-98986209-bank98979572-disk-v1.service";
+const ARCHIVE: &str = "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98979572-disk-v1/output/epoch-229-slots-98978469-98986209.jet";
+const ANCHOR: &str = "Adgo4RsPymVJnqGyRhZZXTrgE2gqt3AkpVjo66XizrGZ";
+const LAST: &str = "7q5hf76unpBW2nkUVY4Nf6T33urzkbPQ1oH5BHs1sfcJ";
+const STOCK: &str = "7AwQ8hPEzxFxB5UURwMaCTF8WTo6DViB36kLFBXoGQw";
+
+fn evidence(reference: &Value, root: bool) -> Result<Value> {
+    let r: Reference = serde_json::from_value(reference.clone())?;
+    Ok(serde_json::from_slice(&bound_bytes(
+        &r.path, &r.sha256, JSON_LIMIT, root,
+    )?)?)
+}
+
+fn source_policy(profile: &Value, source: &Value, census: &Value, cold: &Value) -> Result<()> {
+    ensure!(
+        profile["epoch"] == 229
+            && profile["expected_positions"] == 7741
+            && profile["expected_poh_blocks"] == 7200
+            && profile["bootstrap_slot"] == 98978468
+            && profile["first_slot"] == 98978469
+            && profile["last_slot"] == 98986209
+            && profile["expected_terminal_blockhash"] == LAST,
+        "foreign causal PoH profile"
+    );
+    let slots = source["compact_present_slots"]
+        .as_array()
+        .context("compact slots")?;
+    let slots = slots
+        .iter()
+        .map(|v| v.as_u64().context("slot number"))
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        slots.len() == 7200
+            && slots.first() == Some(&98978469)
+            && slots.last() == Some(&98986209)
+            && slots.windows(2).all(|v| v[0] < v[1])
+            && source["positions"] == 7741
+            && source["first_parent_blockhash"] == ANCHOR
+            && source["terminal_blockhash"] == LAST,
+        "incomplete source interval"
+    );
+    ensure!(
+        census["commitment"] == "finalized"
+            && census["epoch"] == 229
+            && census["first"] == 98978469
+            && census["last"] == 98986209
+            && census["positions"] == 7741
+            && census["produced"] == 7200
+            && census["skipped"] == 541,
+        "foreign finalized census"
+    );
+    let bank = &cold["result"]["checkpoint"];
+    let retained = &profile["retained_bank_reference"];
+    for key in [
+        "slot",
+        "slot_complete",
+        "bank_hash",
+        "accounts_hash",
+        "last_blockhash",
+        "capitalization",
+        "transaction_count",
+        "tick_height",
+    ] {
+        ensure!(
+            !bank[key].is_null() && bank[key] == retained[key],
+            "cold Bank consensus {key}"
+        );
+    }
+    ensure!(
+        bank["slot"] == 98978468
+            && bank["slot_complete"] == true
+            && bank["last_blockhash"] == ANCHOR
+            && bank["next_write_version"] == 114826385320u64
+            && bank["write_count"] == 0
+            && retained["next_write_version"] == 114805666667u64
+            && retained["write_count"] == 2792
+            && cold["producer_drained"] == true
+            && cold["guard_drained"] == true,
+        "cold Bank cursor or drain changed"
+    );
+    Ok(())
+}
+
+pub(crate) fn source() -> Result<Value> {
+    let profile = Reference::new(Path::new(STATE).join("profile.json"), PROFILE).read()?;
+    let source = evidence(&profile["finalized_source"], false)?;
+    let census = evidence(&profile["finalized_census"], false)?;
+    let cold = evidence(&profile["bootstrap_bank_witness"], true)?;
+    source_policy(&profile, &source, &census, &cold)?;
+    let mut finalized = Vec::new();
+    for range in census["ranges"].as_array().context("finalized ranges")? {
+        let response = evidence(&range["response"], false)?;
+        finalized.extend(
+            response["result"]
+                .as_array()
+                .context("finalized response")?
+                .iter()
+                .cloned(),
+        );
+    }
+    ensure!(
+        Value::Array(finalized) == source["compact_present_slots"],
+        "finalized slots differ from compact source"
+    );
+    let first = evidence(&source["finalized_first"], false)?;
+    let last = evidence(&source["finalized_last"], false)?;
+    ensure!(
+        first["result"]["parentSlot"] == 98978468
+            && first["result"]["previousBlockhash"] == ANCHOR
+            && first["result"]["blockhash"] == "FbBG7F8f7by1x1oSoFNRtmxSGPbgCXhXtn52gr7jrMwb"
+            && last["result"]["parentSlot"] == 98986208
+            && last["result"]["blockhash"] == LAST
+            && last["result"]["previousBlockhash"]
+                == "BuAhK3tsA2QaBjuGJMBLfBnecxwacPYCSWr4pkxxh5BZ",
+        "authenticated edges differ"
+    );
+    Ok(
+        json!({"profile": {"path": format!("{STATE}/profile.json"), "sha256": PROFILE},
+        "source": profile["finalized_source"], "census": profile["finalized_census"],
+        "bank": profile["bootstrap_bank_witness"], "positions":7741,"blocks":7200,"skipped_slots":541,
+        "publication_authorized":false}),
+    )
+}
+
+fn terminal_policy(t: &Value) -> Result<()> {
+    ensure!(
+        t["schema"] == "foundation-epoch229-98986209-standalone-disk-terminal-v1"
+            && t["epoch"] == 229
+            && t["unit"] == UNIT
+            && t["invocation_id"] == INVOCATION
+            && t["state"] == "checkpoint-verified"
+            && t["failure"].is_null()
+            && t["producer_drained"] == true
+            && t["guard_drained"] == true
+            && t["bootstrap_slot"] == 98978468
+            && t["first_recorded_slot"] == 98978469
+            && t["last_slot"] == 98986209
+            && t["recorded_positions"] == 7741
+            && t["publication_authorized"] == false,
+        "unclosed or foreign causal terminal"
+    );
+    ensure!(
+        t["launch"]
+            == json!({"path":format!("{STATE}/cadence-registration.json"),"sha256":REGISTRATION})
+            && t["producer"]["Id"] == UNIT
+            && t["producer"]["InvocationID"] == INVOCATION
+            && t["producer"]["ExecMainStatus"] == "0"
+            && t["producer"]["Result"] == "success",
+        "foreign producer invocation or failure"
+    );
+    let data = &t["private_output"];
+    ensure!(
+        data["native_manifest_complete_verified"] == true
+            && data["independent_full_poh_verified"] == false
+            && data["archive"]["path"] == ARCHIVE
+            && data["manifest"]["path"] == format!("{ARCHIVE}.segment.json")
+            && data["terminal_checkpoint"]["slot"] == 98986209
+            && data["terminal_checkpoint"]["slot_complete"] == true
+            && data["terminal_checkpoint"]["last_blockhash"] == LAST
+            && data["terminal_checkpoint"]["accounts_hash"]
+                == "GbbpUwzwUvhiSFymZ6LzywzktrxTSLAag63iWntGq6AW",
+        "unverified causal archive endpoint"
+    );
+    let causal = &data["causal_229_evidence"];
+    ensure!(
+        causal["stock_after_one_leaf_reinsertion"] == STOCK
+            && causal["worker_pid"].as_u64().is_some_and(|p| p > 0)
+            && causal["banks"].as_array().is_some_and(|b| b.len() == 2)
+            && causal["signed_sources"]
+                .as_array()
+                .is_some_and(|b| b.len() == 2),
+        "missing causal signed and one-leaf reconstruction evidence"
+    );
+    for (i, slot, hash) in [
+        (0, 98979571, "74j5eB1SL4UFQXRJy1KWXc51B8q217iGfNkX47YjcNKj"),
+        (1, 98979572, "GX4nuyd3Z1UXdYCpFD5dS6R5YWDq8P5tZyRFpsoGFoQ"),
+    ] {
+        ensure!(
+            causal["banks"][i]["slot"] == slot && causal["banks"][i]["bank_hash"] == hash,
+            "changed causal Bank"
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn terminal(sha: &str) -> Result<Value> {
+    let t = Reference::new(Path::new(STATE).join("terminal.json"), sha).read()?;
+    terminal_policy(&t)?;
+    source()?;
+    let launch = evidence(&t["launch"], true)?;
+    ensure!(
+        launch["invocation_id"] == INVOCATION && launch["profile"]["sha256"] == PROFILE,
+        "changed causal registration"
+    );
+    let exit = evidence(&t["pid1_exit"], true)?;
+    ensure!(
+        exit["producer_invocation"] == INVOCATION && exit["launch"] == t["launch"],
+        "foreign PID1 exit"
+    );
+    let profile = Reference::new(Path::new(STATE).join("profile.json"), PROFILE).read()?;
+    let cold = evidence(&profile["bootstrap_bank_witness"], true)?;
+    let manifest = evidence(&t["private_output"]["manifest"], false)?;
+    ensure!(
+        manifest["epoch"] == 229
+            && manifest["output_slot_start"] == 98978469
+            && manifest["output_slot_count"] == 7741
+            && manifest["archive_sha256"] == t["private_output"]["archive"]["sha256"]
+            && manifest["bootstrap"] == cold["result"]["checkpoint"]
+            && manifest["bootstrap"] == t["private_output"]["bootstrap_checkpoint"]
+            && manifest["terminal"] == t["private_output"]["terminal_checkpoint"],
+        "foreign segment manifest"
+    );
+    Ok(t)
+}
+
+fn transcript_policy(text: &str) -> Result<()> {
+    let lines = text.lines().collect::<Vec<_>>();
+    let once = |expected: &str| -> Result<()> {
+        ensure!(
+            lines.iter().filter(|line| **line == expected).count() == 1,
+            "missing or repeated transcript line {expected}"
+        );
+        Ok(())
+    };
+    for (label, expected) in [
+        ("slots (blk+skipped)", 7741),
+        ("slot frames visited", 7741),
+        ("blocks", 7200),
+        ("skipped slots", 541),
+    ] {
+        let prefix = format!("  {label}:");
+        let values = lines
+            .iter()
+            .filter_map(|s| s.strip_prefix(&prefix))
+            .collect::<Vec<_>>();
+        ensure!(
+            values.len() == 1 && values[0].trim().replace(',', "").parse::<u64>()? == expected,
+            "wrong {label}"
+        );
+    }
+    let headers = lines
+        .iter()
+        .filter(|s| s.starts_with("full PoH verify:"))
+        .collect::<Vec<_>>();
+    ensure!(headers.len() == 1, "missing or duplicate PoH header");
+    let buckets = headers[0]
+        .strip_prefix("full PoH verify: epoch=229 slot_start=98978469 slot_count=7741 buckets=")
+        .and_then(|s| s.strip_suffix(" threads=2"))
+        .context("foreign PoH header")?;
+    ensure!(buckets.parse::<u64>()? > 0, "empty buckets");
+    once("  PoH recompute: 7,200 OK, 0 mismatched")?;
+    once("  blockhash chain intact across all 7,200 blocks")?;
+    once(
+        "RESULT: OK: every block's PoH recomputes to its stored blockhash and the chain links cleanly from the anchor.",
+    )?;
+    ensure!(
+        lines
+            .iter()
+            .filter(|s| s.trim_start()
+                == format!("chain anchor:        slot=98978468 blockhash={ANCHOR}"))
+            .count()
+            == 1,
+        "wrong chain anchor"
+    );
+    let canonical =
+        format!("CANONICAL TERMINAL OK: expected slot=98986209 blockhash={LAST}, actual=");
+    ensure!(
+        lines.iter().filter(|s| s.starts_with(&canonical)).count() == 1,
+        "wrong canonical terminal"
+    );
+    for (label, expected) in [
+        (
+            "first block:",
+            format!(
+                "slot=98978469 parent_slot=98978468 parent_blockhash={ANCHOR} blockhash=FbBG7F8f7by1x1oSoFNRtmxSGPbgCXhXtn52gr7jrMwb"
+            ),
+        ),
+        (
+            "last block:",
+            format!(
+                "slot=98986209 parent_slot=98986208 parent_blockhash=BuAhK3tsA2QaBjuGJMBLfBnecxwacPYCSWr4pkxxh5BZ blockhash={LAST}"
+            ),
+        ),
+    ] {
+        let found = lines
+            .iter()
+            .filter_map(|s| s.trim_start().strip_prefix(label))
+            .collect::<Vec<_>>();
+        ensure!(
+            found.len() == 1 && found[0].trim() == expected,
+            "foreign block edge"
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn transcript(path: &Path, sha: &str) -> Result<Value> {
+    let bytes = bound_bytes(path, sha, 24 << 20, true)?;
+    transcript_policy(std::str::from_utf8(&bytes)?)?;
+    Ok(
+        json!({"positions":7741,"blocks":7200,"skipped_slots":541,"transcript_verified":true,"publication_authorized":false}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn valid_transcript() -> String {
+        format!(
+            "full PoH verify: epoch=229 slot_start=98978469 slot_count=7741 buckets=12 threads=2\n  slots (blk+skipped): 7,741\n  slot frames visited: 7,741\n  blocks: 7,200\n  skipped slots: 541\n  PoH recompute: 7,200 OK, 0 mismatched\n  blockhash chain intact across all 7,200 blocks\nRESULT: OK: every block's PoH recomputes to its stored blockhash and the chain links cleanly from the anchor.\nchain anchor:        slot=98978468 blockhash={ANCHOR}\nCANONICAL TERMINAL OK: expected slot=98986209 blockhash={LAST}, actual=Some(expected)\nfirst block: slot=98978469 parent_slot=98978468 parent_blockhash={ANCHOR} blockhash=FbBG7F8f7by1x1oSoFNRtmxSGPbgCXhXtn52gr7jrMwb\nlast block: slot=98986209 parent_slot=98986208 parent_blockhash=BuAhK3tsA2QaBjuGJMBLfBnecxwacPYCSWr4pkxxh5BZ blockhash={LAST}\n"
+        )
+    }
+    #[test]
+    fn complete_poh_and_all_edges_required() {
+        let text = valid_transcript();
+        transcript_policy(&text).unwrap();
+        for (old, new) in [
+            ("7,741", "7,740"),
+            ("7,200", "7,199"),
+            ("541", "540"),
+            ("0 mismatched", "1 mismatched"),
+            ("threads=2", "threads=1"),
+            ("epoch=229", "epoch=230"),
+            ("parent_slot=98986208", "parent_slot=98986207"),
+            (ANCHOR, LAST),
+            ("RESULT: OK", "RESULT: FAILED"),
+        ] {
+            assert!(transcript_policy(&text.replace(old, new)).is_err(), "{old}");
+        }
+        assert!(transcript_policy(&(text.clone() + "  blocks: 7,200\n")).is_err());
+        for line in text.lines() {
+            assert!(
+                transcript_policy(&text.replacen(&format!("{line}\n"), "", 1)).is_err(),
+                "{line}"
+            );
+        }
+    }
+    #[test]
+    fn terminal_rejects_failed_foreign_and_unsigned_causal_evidence() {
+        let mut t = json!({"schema":"foundation-epoch229-98986209-standalone-disk-terminal-v1",
+            "epoch":229,"unit":UNIT,"invocation_id":INVOCATION,"state":"checkpoint-verified","failure":null,
+            "producer_drained":true,"guard_drained":true,"bootstrap_slot":98978468,"first_recorded_slot":98978469,
+            "last_slot":98986209,"recorded_positions":7741,"publication_authorized":false,
+            "launch":{"path":format!("{STATE}/cadence-registration.json"),"sha256":REGISTRATION},
+            "producer":{"Id":UNIT,"InvocationID":INVOCATION,"ExecMainStatus":"0","Result":"success"},
+            "private_output":{"native_manifest_complete_verified":true,"independent_full_poh_verified":false,
+                "archive":{"path":ARCHIVE},"manifest":{"path":format!("{ARCHIVE}.segment.json")},
+                "terminal_checkpoint":{"slot":98986209,"slot_complete":true,"last_blockhash":LAST,
+                    "accounts_hash":"GbbpUwzwUvhiSFymZ6LzywzktrxTSLAag63iWntGq6AW"},
+                "causal_229_evidence":{"stock_after_one_leaf_reinsertion":STOCK,"worker_pid":42,
+                    "banks":[{"slot":98979571,"bank_hash":"74j5eB1SL4UFQXRJy1KWXc51B8q217iGfNkX47YjcNKj"},
+                        {"slot":98979572,"bank_hash":"GX4nuyd3Z1UXdYCpFD5dS6R5YWDq8P5tZyRFpsoGFoQ"}],
+                    "signed_sources":[{},{}]}}});
+        terminal_policy(&t).unwrap();
+        for (pointer, value) in [
+            ("/invocation_id", json!("0cbdac0922de46889b5232f73285556e")),
+            ("/state", json!("failed-needs-repair")),
+            ("/failure", json!("Custom(2)")),
+            ("/producer_drained", json!(false)),
+            ("/guard_drained", json!(false)),
+            ("/recorded_positions", json!(7740)),
+            ("/publication_authorized", json!(true)),
+            ("/launch/sha256", json!("a".repeat(64))),
+            ("/producer/ExecMainStatus", json!("1")),
+            ("/private_output/independent_full_poh_verified", json!(true)),
+            (
+                "/private_output/causal_229_evidence/stock_after_one_leaf_reinsertion",
+                json!("foreign"),
+            ),
+            (
+                "/private_output/causal_229_evidence/banks/1/bank_hash",
+                json!(STOCK),
+            ),
+            (
+                "/private_output/causal_229_evidence/signed_sources",
+                json!([]),
+            ),
+        ] {
+            let old = t.pointer(pointer).unwrap().clone();
+            *t.pointer_mut(pointer).unwrap() = value;
+            assert!(terminal_policy(&t).is_err(), "{pointer}");
+            *t.pointer_mut(pointer).unwrap() = old;
+        }
+    }
+    #[test]
+    #[ignore = "requires exact sealed causal source inputs"]
+    fn real_causal_source_and_bank_are_bound() {
+        source().unwrap();
+        let p = Reference::new(Path::new(STATE).join("profile.json"), PROFILE)
+            .read()
+            .unwrap();
+        let s = evidence(&p["finalized_source"], false).unwrap();
+        let c = evidence(&p["finalized_census"], false).unwrap();
+        let b = evidence(&p["bootstrap_bank_witness"], true).unwrap();
+        for key in ["positions", "produced", "skipped"] {
+            let mut wrong = c.clone();
+            wrong[key] = json!(0);
+            assert!(source_policy(&p, &s, &wrong, &b).is_err());
+        }
+        for key in ["next_write_version", "write_count", "slot", "bank_hash"] {
+            let mut wrong = b.clone();
+            wrong["result"]["checkpoint"][key] = json!(1);
+            assert!(source_policy(&p, &s, &c, &wrong).is_err());
+        }
+        let mut wrong = s.clone();
+        wrong["compact_present_slots"][1] = wrong["compact_present_slots"][0].clone();
+        assert!(source_policy(&p, &wrong, &c, &b).is_err());
+    }
+}

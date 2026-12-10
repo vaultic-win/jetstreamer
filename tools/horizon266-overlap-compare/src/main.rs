@@ -481,6 +481,12 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let output = match args.as_slice() {
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command] if command == "qualify-causal229-poh-source" => terminal::causal229_poh::source()?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, sha] if command == "check-causal229-poh-terminal" => terminal::causal229_poh::terminal(sha)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, path, sha] if command == "check-causal229-poh-transcript" => terminal::causal229_poh::transcript(Path::new(path), sha)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest] if command == "monitor-hourly212-91593602-terminal" => {
             terminal::monitor_hourly212_91593602(digest)?
         }
