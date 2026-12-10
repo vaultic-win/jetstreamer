@@ -44,13 +44,17 @@ pub(super) fn worker_floor(protected: u64, incumbent_floor: u64) -> Result<u64> 
 }
 
 pub(super) fn held_input(input: &Value) -> Result<(u64, u64, u64)> {
+    held_input_on_device(input, DEVICE)
+}
+
+pub(super) fn held_input_on_device(input: &Value, device: u64) -> Result<(u64, u64, u64)> {
     let path = Path::new(text(input, "path")?);
     let meta = fs::symlink_metadata(path)?;
     let nanos = |seconds: i64, remainder: i64| seconds as i128 * 1_000_000_000 + remainder as i128;
     ensure!(
         path.canonicalize()? == path
             && meta.is_file()
-            && meta.dev() == DEVICE
+            && meta.dev() == device
             && meta.dev() == num(input, "device")?
             && meta.ino() == num(input, "inode")?
             && meta.len() == num(input, "size")?

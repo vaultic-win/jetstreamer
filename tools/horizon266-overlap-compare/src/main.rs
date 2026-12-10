@@ -755,6 +755,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly230-99641735-corrected-disk-terminal" => {
             terminal::monitor_hourly230_99641735_corrected_disk_terminal(digest)?
         }
+        [command, digest] if command == "monitor-hourly230-99657573-stock-disk-terminal" => {
+            terminal::monitor_hourly230_99657573_stock_disk_terminal(digest)?
+        }
         [command, digest] if command == "monitor-hourly230-99649822-stock-disk-terminal" => {
             terminal::monitor_hourly230_99649822_stock_disk_terminal(digest)?
         }
