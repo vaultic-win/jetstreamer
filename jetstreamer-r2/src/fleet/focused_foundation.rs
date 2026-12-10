@@ -96,6 +96,7 @@ const DISK_99641735_230_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualific
 const DISK_99641735_230_PROFILE: &str = "/var/lib/jetstreamer/horizon230-99641735-stock-disk-v1/profile.json";
 const DISK_99641735_230_PROFILE_SHA: &str = "4b2d1e7b51ce2cf71754c3f361f847ae2cded4b884c8b90836126dd0b70f8446";
 const DISK_99641735_230_PREFLIGHT_SHA: &str = "7d3005a8f2316c21cae6c0c212cd694bbf18915a4290ed5b6f9e263578486c27";
+const CORRECTED_99641735_230_CAP: u64 = 256 << 30;
 const CORRECTED_99641735_230_UNIT: &str = "horizon-qualify-230-99641735-corrected-disk-v1.service";
 const CORRECTED_99641735_230_STATE: &str = "horizon230-99641735-corrected-disk-v1";
 const CORRECTED_99641735_230_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-230-99641735-demotion-disk-v1";
@@ -2640,7 +2641,7 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
         DISK_114114098_264_UNIT => Some((DISK_114114098_264_ROOT, DISK_114114098_264_STATE, DISK_99633916_230_CAP)),
         DISK_115121901_266_UNIT => Some((DISK_115121901_266_ROOT, DISK_115121901_266_STATE, DISK_99633916_230_CAP)),
         DISK_99641735_230_UNIT => Some((DISK_99641735_230_ROOT, DISK_99641735_230_STATE, DISK_99633916_230_CAP)),
-        CORRECTED_99641735_230_UNIT => Some((CORRECTED_99641735_230_ROOT, CORRECTED_99641735_230_STATE, DISK_99633916_230_CAP)),
+        CORRECTED_99641735_230_UNIT => Some((CORRECTED_99641735_230_ROOT, CORRECTED_99641735_230_STATE, CORRECTED_99641735_230_CAP)),
         _ => None,
     };
     if let Some((root, state, cap)) = disk_root {
@@ -3313,7 +3314,7 @@ fn check_disk_ext4_bindings(
     } else if standalone266 {
         (266, &quote["focused_266_quote"], DISK_99633916_230_CAP, 38, 39, "standalone-disk")
     } else if corrected {
-        (230, &quote["focused_230_quote"], DISK_99633916_230_CAP, 38, 39, "corrected-disk")
+        (230, &quote["focused_230_quote"], CORRECTED_99641735_230_CAP, 38, 39, "corrected-disk")
     } else if stock {
         (230, &quote["focused_230_quote"], DISK_99633916_230_CAP, 22, 23, "stock-disk")
     } else {
