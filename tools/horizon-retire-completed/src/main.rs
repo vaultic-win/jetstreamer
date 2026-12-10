@@ -54,6 +54,8 @@ const HOME_ROOT: &str = if cfg!(any(
 } else {
     "/home/ubuntu"
 };
+mod interrupted296;
+
 const LIMIT: u64 = 16 << 20;
 const EPOCH205_TERMINAL: &str = "/var/lib/jetstreamer/horizon-terminal205-input-e94ae66-v1/snapshot-88991050-BAsq3Vn4KyLYuLqrevCL2dnE1fjLyA6NSX9qQjG7VCDp.tar.zst";
 const EPOCH205_TERMINAL_SHA: &str =
@@ -469,7 +471,9 @@ fn check_target(t: &Target) -> Result<()> {
         "invalid target authorization"
     );
     ensure!(
-        ordinary_private_path(&t.path) || external_bootstrap_sha(t.epoch, &t.path).is_some(),
+        ordinary_private_path(&t.path)
+            || external_bootstrap_sha(t.epoch, &t.path).is_some()
+            || interrupted296::selected(t),
         "target outside private data"
     );
     ensure!(
@@ -478,6 +482,9 @@ fn check_target(t: &Target) -> Result<()> {
         t.path.display()
     );
     ensure!(t.identity.len > 1 << 20, "retain compact metadata");
+    if interrupted296::selected(t) {
+        interrupted296::check(t)?;
+    }
     if external_bootstrap_sha(t.epoch, &t.path).is_some() {
         let binding = t
             .external_bootstrap_review
@@ -944,6 +951,9 @@ fn run() -> Result<()> {
         !p.targets.is_empty() && !p.proofs.is_empty(),
         "empty selection"
     );
+    if p.targets.iter().any(interrupted296::selected) {
+        interrupted296::check_plan(&p)?;
+    }
     let mut paths = BTreeSet::new();
     let mut epochs = BTreeSet::new();
     if hardlink_group {
