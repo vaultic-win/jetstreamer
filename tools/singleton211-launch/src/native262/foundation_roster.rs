@@ -5,6 +5,7 @@ pub mod assembly226;
 mod assembly296;
 mod verification296;
 mod verification_handoff;
+mod frozen_bank;
 mod publication296;
 mod boundary263;
 mod bootstrap296;
@@ -2295,6 +2296,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
                     .iter()
                     .any(|prefix| unit.starts_with(prefix));
             (scoped
+                && !frozen_bank::guard_service(unit)
                 && unit != restore263::GUARD_UNIT
                 && unit != vote_boundary::GUARD_SERVICE
                 && !checkpoint227::ROUTES.iter().any(|route| route.guard_service == unit)
@@ -2375,7 +2377,9 @@ fn guard_binding(
     let command = text(&service, "ExecStart")?;
     // Systemd appends changing execution timestamps after the stable argument framing.
     let guard_pin = Bound::new(
-        if guard == vote_boundary::GUARD {
+        if frozen_bank::ROUTES.iter().any(|scope| scope.guard == guard) {
+            frozen_bank::GUARD
+        } else if guard == vote_boundary::GUARD {
             vote_boundary::GUARD_BINARY
         } else if let Some(route) = checkpoint227::ROUTES.iter().find(|route| route.guard == guard) {
             route.guard_binary
@@ -3255,6 +3259,9 @@ fn measure(
         (overlap_266_unit, active_overlap_266.as_ref()),
         (poh266_115114663::UNIT, active_verifier_266.as_ref()),
     ];
+    let device = fs::metadata(FILESYSTEM)?.dev();
+    let frozen_banks = frozen_bank::ROUTES.iter().filter(|route| before.contains(route.unit))
+        .map(|route| route.active(n, device)).collect::<Result<Vec<_>>>()?;
     let verification_handoffs = before.iter().filter_map(|unit| {
         verification_handoff::route(unit).map(|(scope, stage)| {
             Ok((unit.clone(), scope.active(n, stage)?))
@@ -3747,6 +3754,9 @@ fn measure(
         released_units.insert(AUXILIARY[1]);
     }
     let mut expected = booked.clone();
+    for bank in &frozen_banks {
+        ensure!(expected.insert(bank.route.unit.to_owned()), "frozen Bank already booked");
+    }
     for unit in verification_handoffs.keys() {
         ensure!(expected.insert(unit.clone()), "verifier handoff {unit} already booked");
     }
@@ -3813,7 +3823,6 @@ fn measure(
         "unaccounted or missing Foundation owners: {:?}",
         before.symmetric_difference(&expected).collect::<Vec<_>>()
     );
-    let device = fs::metadata(FILESYSTEM)?.dev();
     ensure!(
         fs::metadata(text(&observer["filesystem"], "path")?)?.dev() == device,
         "Foundation filesystem changed"
@@ -4213,6 +4222,11 @@ fn measure(
         _ => private_exclusive.as_ref().unwrap_or(&selected),
     };
     let mut recorded = BTreeMap::new();
+    for bank in &frozen_banks {
+        ensure!(exclusive.is_disjoint(&bank.physical), "epoch {epoch} overlaps the frozen Bank probe or guard");
+        let aux = &bank.owner;
+        recorded.insert(bank.route.unit.to_owned(), (aux.owner.clone(), aux.memory, aux.ticks));
+    }
     for (unit, (aux, physical, _)) in &verification_handoffs {
         ensure!(exclusive.is_disjoint(physical), "epoch {epoch} overlaps verifier handoff {unit}");
         recorded.insert(unit.clone(), (aux.owner.clone(), aux.memory, aux.ticks));
@@ -4722,6 +4736,9 @@ fn measure(
             );
         }
     }
+    for bank in &frozen_banks {
+        ensure!(guards.insert(bank.route.epoch, bank.guard.clone()).is_none(), "duplicate epoch guard during frozen Bank");
+    }
     let allocation = allocation::measure(n, &guards, device)?;
     if let Some(diagnostic) = live_replays
         .get(&230)
@@ -4748,7 +4765,7 @@ fn measure(
             require_disjoint_cpus(*singleton_epoch, cores, unit, &actual)?;
         }
     }
-    let live_guard_floor = guards.values().try_fold(0, |floor, guard| {
+    let live_guard_floor = guards.iter().filter(|(epoch, _)| !frozen_banks.iter().any(|bank| bank.route.epoch == **epoch)).map(|(_, guard)| guard).try_fold(0, |floor, guard| {
         Ok::<_, anyhow::Error>(floor.max(num(guard, "minimum_free_bytes")?))
     })?;
     // Keep the floor required by the legacy 227 executable only when quoting
@@ -5077,7 +5094,7 @@ fn measure(
         .try_fold(0, |sum, (_, _, disk)| capacity::add(sum, *disk))?;
     let protected = capacity::add(
         capacity::add(
-            capacity::add(disk_floor, verification_handoff_disk)?,
+            capacity::add(capacity::add(disk_floor, verification_handoff_disk)?, frozen_banks.len() as u64 * frozen_bank::EVIDENCE)?,
             capacity::add(
                 capacity::add(
                     capacity::add(capacity::add(delivery_226_disk, delivery_252_disk)?, delivery_258_disk)?,
@@ -5102,6 +5119,7 @@ fn measure(
                 capacity::add(holding_227_disk, capacity::add(holding_260_disk, holding_266_disk)?)?)?,
         )?)?,
     )?;
+    let protected = frozen_bank::protected_space(protected, &frozen_banks, &allocation)?;
     let (candidate_disk, candidate) = match &quote {
         Some(Quote::Census | Quote::CensusReady226) => (0, 0),
         Some(Quote::Verify231(scope)) => (num(scope, "disk_bytes")?, num(scope, "memory_bytes")?),
@@ -5335,6 +5353,7 @@ fn measure(
         })?;
     let periodic_reserve = capacity::add(periodic_reserve,
         u64::from(disk_230_controller.is_some() && !disk_230_candidate) * disk230::CONTROLLER_MEMORY)?;
+    let periodic_reserve = capacity::add(periodic_reserve, frozen_banks.len() as u64 * frozen_bank::GUARD_MEMORY)?;
     let guard_141_memory = active_interval_141.len() as u64 * interval141::GUARD_MEMORY;
     let restore_allowance = active_restore_266.as_ref().map_or(0, |_| restore266::ADDITIONAL_MEMORY);
     let guarded_memory = capacity::add(guard_141_memory, restore_allowance)?;
@@ -5578,6 +5597,7 @@ fn measure(
         "active_window_115002263_bridge_registration":live_replays.get(&266).filter(|replay| replay.unit == BRIDGE_115002263.unit).map(|replay| &replay.reference),
         "active_window_115008107_extension_registration":live_replays.get(&266).filter(|replay| replay.unit == EXTENSION_115008107.unit).map(|replay| &replay.reference),
         "active_following_window_266_registration":live_replays.get(&266).filter(|replay| [FOLLOWING_WINDOW_266.unit, FOLLOWING_WINDOW_266_RETRY.unit].contains(&replay.unit)).map(|replay| &replay.reference),
+        "frozen_bank_probes":frozen_banks.iter().map(|bank| (bank.route.unit, &bank.owner.launch)).collect::<BTreeMap<_,_>>(),
         "verification_handoffs":verification_handoffs.iter().map(|(unit,(aux,_,_))| (unit,&aux.launch)).collect::<BTreeMap<_,_>>(),
         "active_interval_141_launch":active_interval_141.iter().find(|interval| interval.ordinal() <= 3).map(|interval| &interval.launch),
         "active_interval_141_fourth_launch":active_interval_141.iter().find(|interval| interval.ordinal() == 4).map(|interval| &interval.launch),
