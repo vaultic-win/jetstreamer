@@ -62,6 +62,7 @@ name = "solana_runtime"
 snapshot-hard-fork-metadata = []
 epoch229-bank-trace = []
 epoch229-bank-98979572-trace = ["epoch229-bank-trace"]
+epoch229-bank-98981869-trace = ["epoch229-bank-98979572-trace"]
 epoch230-bank-trace = []
 
 [dev-dependencies]

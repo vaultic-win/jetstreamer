@@ -9,7 +9,7 @@ use std::{
 
 pub(crate) fn directory(slot: Slot) -> Option<PathBuf> {
     match slot {
-        _ if cold_98979572_trace(slot) => {
+        _ if cold_98979572_trace(slot) || cold_98981869_trace(slot) => {
             env::var_os("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").map(PathBuf::from)
         }
         98_931_631 | 98_931_633 => {
@@ -72,6 +72,26 @@ fn cold_98979572_trace(slot: Slot) -> bool {
         && trace_following_vote()
 }
 
+fn cold_98981869_trace(slot: Slot) -> bool {
+    cold_98981869_slot(slot) && trace_following_vote()
+}
+
+fn cold_98981869_slot(slot: Slot) -> bool {
+    cfg!(feature = "epoch229-bank-98981869-trace")
+        && (98_981_866..=98_981_869).contains(&slot)
+}
+
+#[cfg(all(test, feature = "epoch229-bank-98981869-trace"))]
+#[test]
+fn cold_98981869_trace_is_bounded_to_the_observed_divergence_bracket() {
+    for slot in 98_981_866..=98_981_869 {
+        assert!(cold_98981869_slot(slot));
+    }
+    for slot in &[0, 98_979_572, 98_981_865, 98_981_870, 98_986_209, u64::MAX] {
+        assert!(!cold_98981869_slot(*slot));
+    }
+}
+
 pub(crate) fn bank_hash_enabled(slot: Slot) -> bool {
     directory(slot).is_some()
         || cold_98979572_trace(slot)
@@ -88,6 +108,8 @@ pub(crate) fn bank_hash_enabled(slot: Slot) -> bool {
 
 pub(crate) fn record_slot_hashes(slot: Slot, slot_hashes: &SlotHashes) {
     let (prior, parent) = match slot {
+        #[cfg(feature = "epoch229-bank-98981869-trace")]
+        98_981_870 => (98_981_866, 98_981_869),
         #[cfg(feature = "epoch229-bank-98979572-trace")]
         98_979_573 => (98_979_571, 98_979_572),
         MISMATCH_VOTE_SLOT => (LAST_MATCHED_VOTE_SLOT, MISMATCH_VOTE_PARENT),
@@ -119,7 +141,9 @@ pub(crate) fn record_slot_hashes(slot: Slot, slot_hashes: &SlotHashes) {
 /// the verifier independently reconstruct the stock Bank using that single extra leaf.
 #[cfg(feature = "epoch229-bank-98979572-trace")]
 pub(crate) fn record_cold_token_leaf(bank: &crate::bank::Bank) {
-    if bank.slot() != 98_979_572 || !trace_following_vote() {
+    let selected = bank.slot() == 98_979_572
+        || (cfg!(feature = "epoch229-bank-98981869-trace") && bank.slot() == 98_981_869);
+    if !selected || !trace_following_vote() {
         return;
     }
     let token = crate::inline_spl_token_v2_0::id();
