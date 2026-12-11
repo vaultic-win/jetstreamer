@@ -1,5 +1,7 @@
 """Source-only metadata tests. Synthetic positives are never operational receipts."""
 import ast,copy,json,runpy,unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 M=runpy.run_path(str(HERE/'common.py'));Q=runpy.run_path(str(HERE/'qualify.py'));F=runpy.run_path(str(HERE/'finalize.py'))
@@ -114,6 +116,33 @@ class Metadata(unittest.TestCase):
         def function(p,n):return ast.dump(next(x for x in ast.parse(p.read_text()).body if isinstance(x,ast.FunctionDef) and x.name==n),include_attributes=False)
         self.assertEqual(function(HERE/'fit.py','live'),function(donor,'live'))
         for n in ['auxiliary.py','prepare-230.py']:self.assertEqual((HERE/n).read_bytes(),(donor.parent/n).read_bytes())
+    def test_namespace_uses_the_qualified_ready_226_census_route(self):
+        tree=ast.parse((HERE/'qualify.py').read_text())
+        commands=[n.args[0] for n in ast.walk(tree) if isinstance(n,ast.Call)
+                  and isinstance(n.func,ast.Attribute) and n.func.attr=='run'
+                  and isinstance(n.func.value,ast.Name) and n.func.value.id=='subprocess'
+                  and n.args and isinstance(n.args[0],ast.List)]
+        self.assertEqual(len(commands),1)
+        self.assertEqual(ast.literal_eval(commands[0].elts[-1]),'--active-census-ready-226')
+        donor=HERE.parent/'epoch231_retained99941839_parent/launch.py'
+        self.assertIn("folder,'--active-census-ready-226'",donor.read_text())
+
+    def test_fitter_rejects_outside_quote_and_other_nonclosed_states(self):
+        fitter=runpy.run_path(str(HERE/'fit.py'))
+        class ReachedFilesystem(Exception):pass
+        class NoHostRead:
+            def stat(self):raise ReachedFilesystem()
+        census=dict(schema='foundation-active-capacity-census-v1',recorded_unix_seconds=100,filesystem_device=1,
+                    capacity=dict(fits=True,protected_226_suffix_state='verified-closed'))
+        with patch.dict(fitter['live'].__globals__,time=SimpleNamespace(time=lambda:101)):
+            with self.assertRaises(ReachedFilesystem):fitter['live'](census,NoHostRead(),{7},640<<20,128<<20)
+            for state in ['outside-quote','candidate','live','pending','unknown',None]:
+                changed=copy.deepcopy(census);changed['capacity']['protected_226_suffix_state']=state
+                with self.subTest(state=state),self.assertRaises(AssertionError):
+                    fitter['live'](changed,NoHostRead(),{7},640<<20,128<<20)
+            changed=copy.deepcopy(census);changed['capacity']['fits']=False
+            with self.assertRaises(AssertionError):fitter['live'](changed,NoHostRead(),{7},640<<20,128<<20)
+
     def test_only_parent_test_and_feature_contract(self):
         contract=runpy.run_path(str(HERE.parent/'epoch231_retained99941839_parent/contract.py'))
         self.assertEqual(M['TESTS'],contract['TESTS'])

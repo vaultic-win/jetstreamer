@@ -59,7 +59,7 @@ def main():
     d=M['load_parent'](r['parent_drain']);release=M['bound'](r['native_release']);M['artifact'](release['roster'])
     fit=runpy.run_path(str(HERE/'fit.py'))
     quote=M['V']/f'horizon262-foundation-roster-231-99941839-namespace-{time.time_ns()}'
-    result=subprocess.run([release['roster']['path'],str(quote),'--active-census'],check=True,capture_output=True,text=True,timeout=100)
+    result=subprocess.run([release['roster']['path'],str(quote),'--active-census-ready-226'],check=True,capture_output=True,text=True,timeout=100)
     qr=json.loads(result.stdout);assert qr==M['reference'](quote/'roster.json');census=M['bound'](qr)
     disk=(16<<20)+sum(Path(x['path']).stat().st_size for x in r['layout']['image_sources'].values());assert disk<128<<20
     with fit['LOCK'].open('rb') as lock:
