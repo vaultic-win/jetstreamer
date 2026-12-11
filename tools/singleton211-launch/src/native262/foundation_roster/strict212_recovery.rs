@@ -4,8 +4,8 @@ pub(super) const UNIT: &str = "foundation-212-91656907-strict-overlap-recovery-v
 pub(super) const COLLECT: &str =
     "foundation-212-91656907-strict-overlap-recovery-collect-v1.service";
 const STATE: &str = "/var/lib/jetstreamer/horizon212-91656907-strict-overlap-recovery-dec11-v1";
-// Root replaces only after the separate tiny actor build actually passes and drains.
-const ACTOR_SHA: &str = "UNQUALIFIED_ACTOR_REQUIRES_ACTUAL_BUILD_ACCEPTANCE";
+// Qualified by actual seven-test actor build 231c9be9 and physical compiler drain.
+const ACTOR_SHA: &str = "16e53169fb13ef3ef64494e50877db3672442b55521100421e34cd6c1e5577d1";
 const SOURCE: &[u8] =
     include_bytes!("../../../../horizon257-source-profile/src/bin/epoch212_strict_recovery.rs");
 const POLICY: &[u8] =
