@@ -1,0 +1,61 @@
+{
+  "actual_worker_acceptance": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v3/accepted-build.json",
+    "sha256": "01478526aca42f15d278f98f220d8d877127c2fbc9705c59504dd2e02b3cc834"
+  },
+  "actual_worker_artifact": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v3/output/jetstreamer-historical-worker-v1-6-25",
+    "sha256": "a546add6fc856fa1c5a17da4a58330c379833b2222327bb42fa3b3d7c6a675e7"
+  },
+  "actual_worker_invocation_id": "dda7d79c78a8424482119396e0a92621",
+  "actual_worker_sha256": "a546add6fc856fa1c5a17da4a58330c379833b2222327bb42fa3b3d7c6a675e7",
+  "checkpoint_slots": [
+    98217355,
+    98225281,
+    98233224,
+    98241655,
+    98249569
+  ],
+  "compiled": false,
+  "current_donor_reader_requires_schema_adaptation": true,
+  "cursor_normalization_authorized": false,
+  "exact_required_tests": [
+    "epoch212_presence::tests::only_the_bound_212_windows_enable_the_correction",
+    "epoch212_presence::tests::proven_collision_does_not_change_adjacent_presence",
+    "compatibility::tests::bounded_historical_envelopes_route_to_checkpoint_gated_exact_candidates",
+    "early_snapshot_tests::focused_qualification_filters_and_requires_canonical_checkpoints",
+    "epoch212_presence::tests::retained_following_window_requires_both_exact_collisions",
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91656907::retained_91656907_window_preserves_exact_collisions",
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_changed_bounds_and_claims",
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_checkpoint_cursor_or_prefix_drift",
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry",
+    "epoch227_checkpoint::tests::only_the_exact_private_window_is_accepted",
+    "epoch227_checkpoint::tests::retained_98241655_keeps_the_held_bootstrap_and_checks_both_prior_checkpoints",
+    "epoch227_checkpoint::retained_98249569::tests::retained_98249569_keeps_bootstrap_five_names_and_all_previous_checkpoints",
+    "epoch227_checkpoint::retained_98249569::tests::retained_98249569_rejects_every_prior_field_and_raw_cursor_mutation",
+    "epoch227_checkpoint::retained_98249569::tests::retained_98249569_rejects_predecessor_shortening_and_foreign_identity"
+  ],
+  "feature": "epoch227-v1-6-25-retained-98249569",
+  "full_poh_positions_required": 32214,
+  "ignored_tests": [
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry"
+  ],
+  "metadata_tests_passed": 4,
+  "method_donor": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/verified-drain.json",
+    "sha256": "b0d6c1466ea065f33e12ef7f9b06f09607cd483e597bad15de3a197cc4dda354"
+  },
+  "operator_package_ready": false,
+  "resolved_features": [
+    "epoch227-v1-6-25-checkpoint-98095759",
+    "epoch227-v1-6-25-retained-98249569"
+  ],
+  "runtime_inputs_sealed": false,
+  "schema": "foundation-227-98249569-parent-source-preparation-v1",
+  "source_published": false,
+  "strict_raw_overlap_positions_required": 24300,
+  "worker_digest_must_be_nonzero_and_actual": true,
+  "worker_environment": "JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256"
+}

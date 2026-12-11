@@ -16,8 +16,31 @@ use crate::{compatibility, historical, historical::HistoricalCheckpoint};
     feature = "epoch227-v1-6-25-retained-98186081",
     feature = "epoch227-v1-6-25-retained-98233224",
     feature = "epoch227-v1-6-25-retained-98241655",
+    feature = "epoch227-v1-6-25-retained-98249569",
 ))]
 pub(crate) mod adjacent;
+
+#[cfg(feature = "epoch227-v1-6-25-retained-98249569")]
+mod retained_98249569;
+
+#[cfg(all(feature = "epoch227-v1-6-25-retained-98249569", any(
+    feature = "epoch227-v1-6-25-checkpoint-98103492",
+    feature = "epoch227-v1-6-25-checkpoint-98103492-repair",
+    feature = "epoch227-v1-6-25-checkpoint-98111185",
+    feature = "epoch227-v1-6-25-checkpoint-98118328",
+    feature = "epoch227-v1-6-25-checkpoint-98125998",
+    feature = "epoch227-v1-6-25-checkpoint-98133478",
+    feature = "epoch227-v1-6-25-checkpoint-98140845",
+    feature = "epoch227-v1-6-25-adjacent-98148166",
+    feature = "epoch227-v1-6-25-adjacent-98155903",
+    feature = "epoch227-v1-6-25-adjacent-98163407",
+    feature = "epoch227-v1-6-25-retained-98170549",
+    feature = "epoch227-v1-6-25-retained-98178132",
+    feature = "epoch227-v1-6-25-retained-98186081",
+    feature = "epoch227-v1-6-25-retained-98233224",
+    feature = "epoch227-v1-6-25-retained-98241655",
+)))]
+compile_error!("epoch227 retained98249569 cannot be combined with another exact endpoint feature");
 
 const EXTENDED: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492");
 const BOUND_REPAIR: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492-repair");
@@ -33,12 +56,15 @@ const RETAINED_98178132: bool = cfg!(feature = "epoch227-v1-6-25-retained-981781
 const RETAINED_98186081: bool = cfg!(feature = "epoch227-v1-6-25-retained-98186081");
 const RETAINED_98233224: bool = cfg!(feature = "epoch227-v1-6-25-retained-98233224");
 const RETAINED_98241655: bool = cfg!(feature = "epoch227-v1-6-25-retained-98241655");
-const BOOTSTRAP_98217355: bool = RETAINED_98233224 || RETAINED_98241655;
+const RETAINED_98249569: bool = cfg!(feature = "epoch227-v1-6-25-retained-98249569");
+const BOOTSTRAP_98217355: bool = RETAINED_98233224 || RETAINED_98241655 || RETAINED_98249569;
 const ACCOUNTS_HASH_98233224: &str = "B7eSQFEBXvV4nFWLG3jGo4413P4BKayVjiRxz1Xd5tnc";
 const BLOCKHASH_98233224: &str = "AhZdV3aaCZAtWjjpNM3GEy3EmMjkfzSYHR35rPewrfXB";
 const BOOTSTRAP_98155903: bool = ADJACENT_98163407 || RETAINED_98170549 || RETAINED_98178132 || RETAINED_98186081;
-#[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655"))]
-const OVERLAP_SLOT: u64 = if RETAINED_98241655 {
+#[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655", feature = "epoch227-v1-6-25-retained-98249569"))]
+const OVERLAP_SLOT: u64 = if RETAINED_98249569 {
+    98_241_655
+} else if RETAINED_98241655 {
     98_233_224
 } else if RETAINED_98233224 {
     98_225_281
@@ -50,7 +76,9 @@ const OVERLAP_SLOT: u64 = if RETAINED_98241655 {
     98_163_407
 };
 const WINDOW_98140845: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98140845");
-pub(crate) const CAPABILITY_ARG: &str = if RETAINED_98241655 {
+pub(crate) const CAPABILITY_ARG: &str = if RETAINED_98249569 {
+    "--epoch227-98249569-retained-capability"
+} else if RETAINED_98241655 {
     "--epoch227-98241655-retained-capability"
 } else if RETAINED_98233224 {
     "--epoch227-98233224-retained-capability"
@@ -117,7 +145,9 @@ const PREVIOUS_BLOCKHASH: &str = "9CZypmwoMpuxQCM3z3bQHSnGparSs4dKBW1BHykcjxD3";
 const WINDOW_98133478_END: u64 = 98_133_478;
 const WINDOW_98133478_ACCOUNTS_HASH: &str = "3dKNe3J9L62WvNP5n99p1iUF4XYusHX14iNEkg7SMEKw";
 const WINDOW_98133478_BLOCKHASH: &str = "8CdRdVgEThoGb1krwjumGrKbBCu6N9MnK2DrWCju4F6E";
-const END: u64 = if RETAINED_98241655 {
+const END: u64 = if RETAINED_98249569 {
+    98_249_569
+} else if RETAINED_98241655 {
     98_241_655
 } else if RETAINED_98233224 {
     98_233_224
@@ -148,7 +178,9 @@ const END: u64 = if RETAINED_98241655 {
 } else {
     PRIOR_END
 };
-const ACCOUNTS_HASH: &str = if RETAINED_98241655 {
+const ACCOUNTS_HASH: &str = if RETAINED_98249569 {
+    "BGVNXimwHteg8gfuhQmLK3nDcx3364kpkEV2tTKYDnds"
+} else if RETAINED_98241655 {
     "13vB72uCUtzSN123HA2EGt9foP3Y8hMfd7YtUxL2bQuB"
 } else if RETAINED_98233224 {
     ACCOUNTS_HASH_98233224
@@ -179,7 +211,9 @@ const ACCOUNTS_HASH: &str = if RETAINED_98241655 {
 } else {
     PRIOR_ACCOUNTS_HASH
 };
-const BLOCKHASH: &str = if RETAINED_98241655 {
+const BLOCKHASH: &str = if RETAINED_98249569 {
+    "3BPcKjXbmZPqUN7F9kd8htd27XwxYZJmGena9mFU2nPT"
+} else if RETAINED_98241655 {
     "HJfPTKk9VGiecEovDuhY7KQ9HjwHKyLy2thwyWTMmzk7"
 } else if RETAINED_98233224 {
     BLOCKHASH_98233224
@@ -210,7 +244,9 @@ const BLOCKHASH: &str = if RETAINED_98241655 {
 } else {
     PRIOR_BLOCKHASH
 };
-const ROOT: &str = if RETAINED_98241655 {
+const ROOT: &str = if RETAINED_98249569 {
+    "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98249569-v1"
+} else if RETAINED_98241655 {
     "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1"
 } else if RETAINED_98233224 {
     "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98233224-v1"
@@ -277,7 +313,9 @@ const SNAPSHOT_BYTES: u64 = if BOOTSTRAP_98217355 {
 } else {
     10_261_480_487
 };
-const CHECKPOINTS: &str = if RETAINED_98241655 {
+const CHECKPOINTS: &str = if RETAINED_98249569 {
+    "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-runtime-inputs-v1/epoch-hashes.txt"
+} else if RETAINED_98241655 {
     "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-runtime-inputs-v1/epoch-hashes.txt"
 } else if RETAINED_98233224 {
     "/var/lib/jetstreamer/horizon227-checkpoint-98233224-retained-runtime-inputs-v1/epoch-hashes.txt"
@@ -366,16 +404,15 @@ pub(crate) fn validate_launch(args: &[String]) -> Result<(), String> {
         feature = "epoch227-v1-6-25-retained-98186081",
         feature = "epoch227-v1-6-25-retained-98233224",
         feature = "epoch227-v1-6-25-retained-98241655",
+        feature = "epoch227-v1-6-25-retained-98249569",
     ))]
     adjacent::predecessor_checkpoint()?;
-    #[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655"))]
+    #[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655", feature = "epoch227-v1-6-25-retained-98249569"))]
     adjacent::overlap_checkpoint()?;
     crate::epoch225_qualification::validate_filesystem(&Path::new(ROOT).join("ledger"))
 }
 
-fn verify_inputs() -> Result<(), String> {
-    let snapshot = Path::new(SNAPSHOT);
-    let checkpoints = Path::new(CHECKPOINTS);
+fn checkpoint_content() -> String {
     let mut checkpoint_content = if BOOTSTRAP_98217355 {
         concat!(
             "snapshot-98217355-GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx.tar.zst\n",
@@ -427,10 +464,13 @@ fn verify_inputs() -> Result<(), String> {
     } else {
         CHECKPOINT_CONTENT.to_owned()
     };
-    if RETAINED_98241655 {
+    if RETAINED_98241655 || RETAINED_98249569 {
         checkpoint_content.push_str(
             "snapshot-98241655-13vB72uCUtzSN123HA2EGt9foP3Y8hMfd7YtUxL2bQuB.tar.zst\n",
         );
+    }
+    if RETAINED_98249569 {
+        checkpoint_content.push_str("snapshot-98249569-BGVNXimwHteg8gfuhQmLK3nDcx3364kpkEV2tTKYDnds.tar.zst\n");
     }
     if RETAINED_98178132 || RETAINED_98186081 {
         checkpoint_content.push_str(
@@ -448,6 +488,13 @@ fn verify_inputs() -> Result<(), String> {
     if WINDOW_98140845 {
         checkpoint_content.push_str(CHECKPOINT_98140845);
     }
+    checkpoint_content
+}
+
+fn verify_inputs() -> Result<(), String> {
+    let snapshot = Path::new(SNAPSHOT);
+    let checkpoints = Path::new(CHECKPOINTS);
+    let checkpoint_content = checkpoint_content();
     for (path, length) in [
         (snapshot, SNAPSHOT_BYTES),
         (checkpoints, checkpoint_content.len() as u64),
@@ -473,7 +520,7 @@ fn verify_inputs() -> Result<(), String> {
 
 pub(crate) fn capability() -> Result<serde_json::Value, String> {
     verify_inputs()?;
-    #[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655"))]
+    #[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655", feature = "epoch227-v1-6-25-retained-98249569"))]
     let overlap = {
         adjacent::predecessor_checkpoint()?;
         adjacent::overlap_checkpoint()?
@@ -505,7 +552,7 @@ pub(crate) fn capability() -> Result<serde_json::Value, String> {
         "worker_path": executable, "worker_sha256": sha256_hex_string(&digest),
         "argv": arguments(), "worker_started": false, "publication_authorized": false,
     });
-    #[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655"))]
+    #[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655", feature = "epoch227-v1-6-25-retained-98249569"))]
     let capability = {
         let mut capability = capability;
         capability["overlap_checkpoint"] =
@@ -525,7 +572,9 @@ pub(crate) fn verify_worker(actual: [u8; 32]) -> Result<(), String> {
 fn expected_checkpoint(slot: u64) -> Option<(&'static str, &'static str)> {
     if slot == END {
         Some((ACCOUNTS_HASH, BLOCKHASH))
-    } else if RETAINED_98241655 && slot == 98_233_224 {
+    } else if RETAINED_98249569 && slot == 98_241_655 {
+        Some(("13vB72uCUtzSN123HA2EGt9foP3Y8hMfd7YtUxL2bQuB", "HJfPTKk9VGiecEovDuhY7KQ9HjwHKyLy2thwyWTMmzk7"))
+    } else if (RETAINED_98241655 || RETAINED_98249569) && slot == 98_233_224 {
         Some((ACCOUNTS_HASH_98233224, BLOCKHASH_98233224))
     } else if BOOTSTRAP_98217355 && slot == 98_225_281 {
         Some((
@@ -553,6 +602,8 @@ fn expected_checkpoint(slot: u64) -> Option<(&'static str, &'static str)> {
 }
 
 pub(crate) fn verify_checkpoint(checkpoint: &HistoricalCheckpoint) -> Result<(), String> {
+    #[cfg(feature = "epoch227-v1-6-25-retained-98249569")]
+    retained_98249569::verify_prior_checkpoint(checkpoint)?;
     #[cfg(any(
         feature = "epoch227-v1-6-25-adjacent-98148166",
         feature = "epoch227-v1-6-25-adjacent-98155903",
@@ -562,6 +613,7 @@ pub(crate) fn verify_checkpoint(checkpoint: &HistoricalCheckpoint) -> Result<(),
         feature = "epoch227-v1-6-25-retained-98186081",
         feature = "epoch227-v1-6-25-retained-98233224",
         feature = "epoch227-v1-6-25-retained-98241655",
+        feature = "epoch227-v1-6-25-retained-98249569",
     ))]
     if checkpoint.slot == BOOTSTRAP {
         let expected = adjacent::predecessor_checkpoint()?;
@@ -570,7 +622,7 @@ pub(crate) fn verify_checkpoint(checkpoint: &HistoricalCheckpoint) -> Result<(),
         );
         crate::checkpoint_continuation::checkpoint_matches(&expected, &actual)?;
     }
-    #[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655"))]
+    #[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655", feature = "epoch227-v1-6-25-retained-98249569"))]
     if checkpoint.slot == OVERLAP_SLOT {
         let expected = adjacent::overlap_checkpoint()?;
         let actual = crate::segment_checkpoint_summary(
@@ -626,15 +678,15 @@ mod tests {
         assert!(validate_arguments(&args).is_err());
     }
 
-    #[cfg(feature = "epoch227-v1-6-25-retained-98241655")]
+    #[cfg(any(feature = "epoch227-v1-6-25-retained-98241655", feature = "epoch227-v1-6-25-retained-98249569"))]
     #[test]
     fn retained_98241655_keeps_the_held_bootstrap_and_checks_both_prior_checkpoints() {
         assert_eq!(BOOTSTRAP, 98_217_355);
         assert_eq!(FIRST_ARCHIVE_SLOT, 98_217_356);
-        assert_eq!(OVERLAP_SLOT, 98_233_224);
-        assert_eq!(END, 98_241_655);
+        assert_eq!(OVERLAP_SLOT, if RETAINED_98249569 { 98_241_655 } else { 98_233_224 });
+        assert_eq!(END, if RETAINED_98249569 { 98_249_569 } else { 98_241_655 });
         assert_eq!(
-            expected_checkpoint(OVERLAP_SLOT),
+            expected_checkpoint(98_233_224),
             Some((ACCOUNTS_HASH_98233224, BLOCKHASH_98233224))
         );
         assert!(expected_checkpoint(98_225_281).is_some());
