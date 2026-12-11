@@ -1,0 +1,152 @@
+{
+  "actual_parent_donor": {
+    "path": "/var/lib/jetstreamer/horizon212-91649763-parent-build-dec11-v1/verified-drain.json",
+    "sha256": "2466faef622aa6e6d698f99c2495d8a05af2d8069c35863125698e603845e8fc"
+  },
+  "candidate_window": {
+    "blocks": 18700,
+    "bootstrap": 91635541,
+    "epoch": 212,
+    "first": 91635542,
+    "last": 91656907,
+    "new_blocks": 6200,
+    "new_first": 91649764,
+    "new_positions": 7144,
+    "new_skips": 944,
+    "positions": 21366,
+    "skips": 2666,
+    "strict_overlap_blocks": 12500,
+    "strict_overlap_positions": 14222,
+    "strict_overlap_skips": 1722
+  },
+  "cargo_argv": {
+    "release": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "build",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--message-format=json-render-diagnostics"
+    ],
+    "test": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--no-run",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--message-format=json-render-diagnostics"
+    ]
+  },
+  "checkpoint_names": {
+    "relative_path": "epoch-hashes.txt",
+    "sha256": "1cc7bac978d6ec43e742860c2071d15da96ac3c8fcfd6e13bda63c7f4d943a04",
+    "slots": [
+      91635541,
+      91642648,
+      91649763,
+      91656907
+    ]
+  },
+  "compiled_tests_passed": false,
+  "compiler_recipe_donor": {
+    "relative_path": "scripts/horizon_foundation_delivery247_20261124/epoch212_91649763_parent/recipe.json",
+    "sha256": "9b4f4a2644cac6db0a140747723e43d651bc0fc190b03bfc7f8b961562f73dc1"
+  },
+  "normalized_history_accepted": false,
+  "post_parent_sequence": [
+    "Rust runtime/source/Bank consumer with actual parent and unchanged genuine bootstrap witness",
+    "new exact workerless kernel-denial namespace fixture",
+    "new native/collector/fleet plus automatic full-PoH and strict-overlap routes",
+    "root fresh fit and guarded replay preserving all four account-hash checkpoints and exact prior Bank/cursors",
+    "genuine endpoint and independent full21366 positions18700blocks2666skips",
+    "strict all14222positions prefix comparison against actual predecessor40b0b0aa, with rawwrite92024232604..92055904684"
+  ],
+  "production_ready": false,
+  "proposed_envelope_not_reserved": {
+    "cpus": [
+      30,
+      31
+    ],
+    "evidence_bytes": 268435456,
+    "image_bytes": 12884901888,
+    "memory_bytes": 30064771072,
+    "postexit_seconds": 180,
+    "root_timing_and_admission_required": true,
+    "swap_bytes": 0,
+    "tmpfs_within_memory_bytes": 8589934592,
+    "wall_seconds": 1200
+  },
+  "publication_authorized": false,
+  "replay_admitted": false,
+  "required_exact_tests": [
+    "epoch212_presence::tests::only_the_bound_212_windows_enable_the_correction",
+    "epoch212_presence::tests::proven_collision_does_not_change_adjacent_presence",
+    "compatibility::tests::bounded_historical_envelopes_route_to_checkpoint_gated_exact_candidates",
+    "early_snapshot_tests::focused_qualification_filters_and_requires_canonical_checkpoints",
+    "epoch212_presence::tests::retained_following_window_requires_both_exact_collisions",
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91656907::retained_91656907_window_preserves_exact_collisions",
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_changed_bounds_and_claims",
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_checkpoint_cursor_or_prefix_drift",
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry"
+  ],
+  "required_future_bindings": [
+    "actual current native release and PID1-qualified roster",
+    "actual latest report completion and eligible full compiler/custody window",
+    "actual latest released Cargo cache donor plus exact no-consumer custody under inherited lock",
+    "actual remotely contained clean source and complete new source/watch manifests",
+    "actual source-packet Rust deployment seal",
+    "actual changed-parent result and independent Cargo artifact readback before namespace preparation"
+  ],
+  "required_ignored_tests": [
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry"
+  ],
+  "resolved_features": [],
+  "schema": "foundation-212-91656907-source-qualification-plan-v1",
+  "source_base_revision": "38a1c0e721b959317a64fd77aa32181ffbe98888",
+  "source_manifest_must_be_regenerated_after_final_source_publication": true,
+  "source_packet": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-retained-source-inputs-v1/source-prospect.json",
+    "sha256": "0ab225ce3d38d02d28e05bbb47f1f47bbe0ab47a0621792652373424e0d1bc07"
+  },
+  "source_packet_deployment_plan": {
+    "executed": false,
+    "relative_path": "prepared/deployment-plan.json",
+    "sha256": "9dad12854e255ca1b30eae2d8cd4c842442380dded341d3668f4488b6813aa08"
+  },
+  "source_revision": "ROOT_MUST_PUBLISH_REVIEWED_CLEAN_SOURCE",
+  "toolchain": {
+    "cargo": {
+      "bytes": 40688400,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "sha256": "ff3022fcbd13b08434ea7afde9a0ef9d5b3f5c17b5fc7a40031be3ee000a6a24"
+    },
+    "rustc": {
+      "bytes": 645016,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+    },
+    "rustdoc": {
+      "bytes": 12806952,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustdoc",
+      "sha256": "20cd7cc9f165bf75caa8d9e8dd06b0cfdad17550eb27a0cdfeba105e9bab618a"
+    }
+  },
+  "worker": {
+    "path": "/var/lib/jetstreamer/horizon-focused-212-complete-span-store8-ca2e38b-v1/jetstreamer-historical-worker-v1-6-16-store8",
+    "sha256": "3f5e8efec328b3e00dd9ce5ae396fc4067e6be6554e4da8831a13273186a748a"
+  },
+  "worker_rebuild_required_for_bounds": false
+}
