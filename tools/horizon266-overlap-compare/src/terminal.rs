@@ -8,7 +8,6 @@ pub(super) mod strict212_recovery;
 pub(super) mod strict231_recovery;
 mod hourly;
 pub(super) use hourly::retained212_poh;
-pub(super) use hourly::retained230_99681184_poh;
 pub(super) use hourly::retained212_91656907_poh;
 mod hourly231;
 #[path = "terminal/hourly231_retained_poh.rs"]
@@ -1224,9 +1223,6 @@ pub(crate) fn monitor_hourly212_91642648_recovered_disk_terminal(launch_sha: &st
     hourly::monitor(&hourly::EPOCH212_91642648_RECOVERED_DISK, launch_sha)
 }
 
-pub(crate) fn monitor_hourly230_99681184_retained_disk_terminal(launch_sha: &str) -> Result<Value> {
-    hourly::monitor(&hourly::EPOCH230_99681184_RETAINED_DISK, launch_sha)
-}
 pub(crate) fn monitor_hourly230_99673304_stock_disk_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH230_99673304_STOCK_DISK, launch_sha)
 }
