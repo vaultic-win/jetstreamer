@@ -76,6 +76,11 @@ pub const SLOT_98984299: u64 = 98_984_299;
 #[cfg(feature = "epoch229-bank-98984299")]
 pub const WIRE_98984299: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98984299-tx267.bin");
 
+#[cfg(feature = "epoch229-bank-98985338")]
+pub const SLOT_98985338: u64 = 98_985_338;
+#[cfg(feature = "epoch229-bank-98985338")]
+pub const WIRE_98985338: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98985338-tx481.bin");
+
 #[cfg(feature = "epoch229-hourly-transaction-demotion")]
 pub const SIGNED_MESSAGES: &[(u64, &[u8], usize)] = &[
     (SLOT, WIRE, 3),
@@ -106,6 +111,8 @@ pub const SIGNED_MESSAGES: &[(u64, &[u8], usize)] = &[
     (SLOT_98981869, WIRE_98981869, 3),
     #[cfg(feature = "epoch229-bank-98984299")]
     (SLOT_98984299, WIRE_98984299, 3),
+    #[cfg(feature = "epoch229-bank-98985338")]
+    (SLOT_98985338, WIRE_98985338, 3),
 ];
 
 #[cfg(all(feature = "epoch229-hourly-transaction-demotion", feature = "epoch230-hourly-transaction-demotion"))]

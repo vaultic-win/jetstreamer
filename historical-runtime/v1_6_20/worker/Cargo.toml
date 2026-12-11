@@ -69,6 +69,7 @@ epoch229-hourly-window-98986209-bank98979572 = ["epoch229-hourly-transaction-dem
 # Candidate experiment: retain all prior semantics; change one new signed Token lock.
 epoch229-hourly-window-98986209-bank98981869 = ["epoch229-hourly-window-98986209-bank98979572", "solana-program/epoch229-bank-98981869", "solana-runtime/epoch229-bank-98981869-trace"]
 epoch229-hourly-window-98986209-bank98984299 = ["epoch229-hourly-window-98986209-bank98981869", "solana-program/epoch229-bank-98984299", "solana-runtime/epoch229-bank-98984299-trace"]
+epoch229-hourly-window-98986209-bank98985338 = ["epoch229-hourly-window-98986209-bank98984299", "solana-program/epoch229-bank-98985338", "solana-runtime/epoch229-bank-98985338-trace"]
 # Private epoch 230 replay through its independently verified hourly root.
 epoch230-called-program-demotion = ["solana-program/epoch230-called-program-demotion"]
 # Repeat the later vote-boundary failure with the same activation-gated rule.

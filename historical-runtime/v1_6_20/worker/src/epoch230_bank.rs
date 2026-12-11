@@ -566,7 +566,7 @@ fn cold_98984299_retains_the_genuine_failed_vote_as_unmodified_control() {
 fn cold_98984299_retains_all_seventeen_prior_signed_bindings() {
     use crate::epoch229_profile::find_hourly_transaction;
     use solana_sdk::message::epoch229_hourly_demotion::{with_signed_message, SIGNED_MESSAGES};
-    assert_eq!(SIGNED_MESSAGES.len(), 18);
+    assert_eq!(SIGNED_MESSAGES.len(), if cfg!(feature = "epoch229-hourly-window-98986209-bank98985338") { 19 } else { 18 });
     let mut slots = std::collections::HashSet::new();
     for &(slot, wire, token_index) in SIGNED_MESSAGES {
         assert!(slots.insert(slot));
@@ -585,4 +585,79 @@ fn cold_98984299_retains_all_seventeen_prior_signed_bindings() {
         }
     }
     assert!(slots.contains(&98_981_869) && slots.contains(&98_984_299));
+}
+
+#[cfg(feature = "epoch229-hourly-window-98986209-bank98985338")]
+#[test]
+fn cold_98985338_preserves_every_other_native_lock() {
+    use solana_sdk::message::epoch229_hourly_demotion::{SLOT_98985338, WIRE_98985338};
+    let mut digest = Sha256::new();
+    digest.input(&WIRE_98985338[..]);
+    assert_eq!(
+        format!("{:x}", digest.result()),
+        "f76fe723155d05905a88b8901b3b117a1525020ef1d812da096c04e2b6872a4e"
+    );
+    assert_scoped_token_lock(
+        SLOT_98985338,
+        WIRE_98985338,
+        "65Pv1H9f4Yi6xPzEffqQxkg6NA7XjmjcAyU4vmhhKBHcJZbhT9KTznTmU1fU4yoQ3bwZyXHFF2sVGKA8aVhgxBEe",
+    );
+}
+
+#[cfg(all(
+    feature = "epoch229-hourly-window-98986209-bank98984299",
+    not(feature = "epoch229-hourly-window-98986209-bank98985338")
+))]
+#[test]
+fn prior_98984299_feature_does_not_select_later_signed_transaction() {
+    use crate::epoch229_profile::find_hourly_transaction;
+    use solana_sdk::message::epoch229_hourly_demotion::with_signed_message;
+    let wire = include_bytes!("../../../fixtures/epoch229-98985338-tx481.bin");
+    let tx: Transaction = bincode::deserialize(wire).unwrap();
+    tx.verify().unwrap();
+    assert_eq!(find_hourly_transaction(98_985_338, &[wire.to_vec()], &[tx.clone()]).unwrap(), None);
+    assert!(with_signed_message(98_985_338, wire, &tx.message, || unreachable!()).is_err());
+    assert!(tx.message.is_writable(3, true));
+}
+
+#[cfg(feature = "epoch229-hourly-window-98986209-bank98985338")]
+#[test]
+fn cold_98985338_retains_the_genuine_failed_vote_as_unmodified_control() {
+    use crate::epoch229_profile::find_hourly_transaction;
+    use solana_sdk::message::epoch229_hourly_demotion::with_signed_message;
+    let wire = include_bytes!("../../../fixtures/epoch229-98985339-tx272.bin");
+    let mut digest = Sha256::new();
+    digest.input(&wire[..]);
+    assert_eq!(format!("{:x}", digest.result()), "9f4f00d1d4bfcbc3a61212a237af2cabee81165af822985e3916f24f40ca9756");
+    let tx: Transaction = bincode::deserialize(wire).unwrap();
+    tx.verify().unwrap();
+    assert_eq!(tx.signatures[0].to_string(), "2EEoqwjPa4L7brNeQGMAERkTaGoPi6sYL3JAVHnhyL35GZt7G5DJo4yUjBW5EQUgNR3dTNGMSLsfVo7ctonb2Dkn");
+    assert_eq!(find_hourly_transaction(98_985_339, &[wire.to_vec()], &[tx.clone()]).unwrap(), None);
+    assert!(with_signed_message(98_985_338, wire, &tx.message, || unreachable!()).is_err());
+}
+
+#[cfg(feature = "epoch229-hourly-window-98986209-bank98985338")]
+#[test]
+fn cold_98985338_retains_all_eighteen_prior_signed_bindings() {
+    use crate::epoch229_profile::find_hourly_transaction;
+    use solana_sdk::message::epoch229_hourly_demotion::{with_signed_message, SIGNED_MESSAGES};
+    assert_eq!(SIGNED_MESSAGES.len(), 19);
+    let mut slots = std::collections::HashSet::new();
+    for &(slot, wire, token_index) in SIGNED_MESSAGES {
+        assert!(slots.insert(slot));
+        let tx: Transaction = bincode::deserialize(wire).unwrap();
+        tx.verify().unwrap();
+        assert_eq!(find_hourly_transaction(slot, &[wire.to_vec()], &[tx.clone()]).unwrap(), Some(0));
+        let original: Vec<_> = (0..tx.message.account_keys.len())
+            .map(|i| tx.message.is_writable(i, true)).collect();
+        with_signed_message(slot, wire, &tx.message, || {
+            for (i, writable) in original.iter().enumerate() {
+                assert_eq!(tx.message.is_writable(i, true), *writable && i != token_index);
+            }
+        }).unwrap();
+        for (i, writable) in original.iter().enumerate() {
+            assert_eq!(tx.message.is_writable(i, true), *writable);
+        }
+    }
+    assert!(slots.contains(&98_984_299) && slots.contains(&98_985_338));
 }

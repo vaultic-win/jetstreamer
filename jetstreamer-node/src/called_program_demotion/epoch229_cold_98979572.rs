@@ -10,29 +10,37 @@ pub(super) const WORKER_ENV: &str = "JETSTREAMER_HISTORICAL_WORKER_EPOCH229_HOUR
 pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH229_98979572_WORKER_SHA256");
 #[cfg(all(feature = "epoch229-hourly-window-98986209-bank98981869-qualification", not(feature = "epoch229-hourly-window-98986209-bank98984299-qualification")))]
 pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH229_98981869_WORKER_SHA256");
-#[cfg(feature = "epoch229-hourly-window-98986209-bank98984299-qualification")]
+#[cfg(all(feature = "epoch229-hourly-window-98986209-bank98984299-qualification", not(feature = "epoch229-hourly-window-98986209-bank98985338-qualification")))]
 pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH229_98984299_WORKER_SHA256");
+#[cfg(feature = "epoch229-hourly-window-98986209-bank98985338-qualification")]
+pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH229_98985338_WORKER_SHA256");
 #[cfg(not(feature = "epoch229-hourly-window-98986209-bank98981869-qualification"))]
 pub(super) const RUN_ROOT: &str =
     "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98979572-disk-v1";
 #[cfg(all(feature = "epoch229-hourly-window-98986209-bank98981869-qualification", not(feature = "epoch229-hourly-window-98986209-bank98984299-qualification")))]
 pub(super) const RUN_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98981869-disk-v1";
-#[cfg(feature = "epoch229-hourly-window-98986209-bank98984299-qualification")]
+#[cfg(all(feature = "epoch229-hourly-window-98986209-bank98984299-qualification", not(feature = "epoch229-hourly-window-98986209-bank98985338-qualification")))]
 pub(super) const RUN_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1";
+#[cfg(feature = "epoch229-hourly-window-98986209-bank98985338-qualification")]
+pub(super) const RUN_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98985338-disk-v1";
 pub(super) const OUTPUT: &str = "epoch-229-slots-98978469-98986209.jet";
 pub(super) const EPOCH_ARGS: [&str; 2] = ["229", "229-229"];
 #[cfg(not(feature = "epoch229-hourly-window-98986209-bank98981869-qualification"))]
 pub(crate) const CAPABILITY_ARG: &str = "--epoch229-cold-98979572-capability";
 #[cfg(all(feature = "epoch229-hourly-window-98986209-bank98981869-qualification", not(feature = "epoch229-hourly-window-98986209-bank98984299-qualification")))]
 pub(crate) const CAPABILITY_ARG: &str = "--epoch229-cold-98981869-capability";
-#[cfg(feature = "epoch229-hourly-window-98986209-bank98984299-qualification")]
+#[cfg(all(feature = "epoch229-hourly-window-98986209-bank98984299-qualification", not(feature = "epoch229-hourly-window-98986209-bank98985338-qualification")))]
 pub(crate) const CAPABILITY_ARG: &str = "--epoch229-cold-98984299-capability";
+#[cfg(feature = "epoch229-hourly-window-98986209-bank98985338-qualification")]
+pub(crate) const CAPABILITY_ARG: &str = "--epoch229-cold-98985338-capability";
 #[cfg(not(feature = "epoch229-hourly-window-98986209-bank98981869-qualification"))]
 pub(super) const CAPABILITY_SCHEMA: &str = "foundation-epoch229-cold-98979572-parent-capability-v1";
 #[cfg(all(feature = "epoch229-hourly-window-98986209-bank98981869-qualification", not(feature = "epoch229-hourly-window-98986209-bank98984299-qualification")))]
 pub(super) const CAPABILITY_SCHEMA: &str = "foundation-epoch229-cold-98981869-parent-capability-v1";
-#[cfg(feature = "epoch229-hourly-window-98986209-bank98984299-qualification")]
+#[cfg(all(feature = "epoch229-hourly-window-98986209-bank98984299-qualification", not(feature = "epoch229-hourly-window-98986209-bank98985338-qualification")))]
 pub(super) const CAPABILITY_SCHEMA: &str = "foundation-epoch229-cold-98984299-parent-capability-v1";
+#[cfg(feature = "epoch229-hourly-window-98986209-bank98985338-qualification")]
+pub(super) const CAPABILITY_SCHEMA: &str = "foundation-epoch229-cold-98985338-parent-capability-v1";
 
 pub(super) const SNAPSHOT_SHA: &str =
     "6cd5b80906f67f5c81d19859374f3756e517978e52a97dfff77063a4357570eb";

@@ -1,0 +1,9 @@
+# Epoch 229: candidate for the 98985338 Bank divergence
+
+The failed invocation c159f74db7824600923fce62a8cd1bd9 stopped on the unchanged vote at slot 98985339, entry 189, transaction 272. Parent progress 98985355 was buffered progress, not verified coverage. Signed successful votes agree through Bank 98985337 and first disagree at 98985338. The runtime reports FYz18hEYTvMf28Sw4ppndFAARb3NU1NNyYysYzdU6jEU; the signed votes name 4Hz6PbrWEpFsBCVo4VTy4XjULyD1QXSQWPK9RMkxvRnt.
+
+The three finalized blocks have one called-writable Token transaction, at slot 98985338 transaction 481. Its 415-byte signed wire is pinned by SHA-256 f76fe723155d05905a88b8901b3b117a1525020ef1d812da096c04e2b6872a4e, and its recorded execution succeeds with fee 5000. This candidate adds only that exact wire under a new feature. All prior 18 bindings remain; the old feature does not select this transaction. The failing vote remains unchanged.
+
+No native causation, compiled qualification, replay admission or archive validity is established by this source change. Qualification must run the real lock exclusion tests, preserve all previous native gates, reproduce canonical Bank 98985338, and independently reconstruct the failed Bank by reinserting only the measured Token leaf. It must then accept the unchanged vote, reach original endpoint 98986209, and pass independent full 7741-position PoH. The new parent uses an isolated root and separately bound worker digest. Bootstrap and endpoint invariants are unchanged.
+
+Worker feature: epoch229-hourly-window-98986209-bank98985338. Parent feature: epoch229-hourly-window-98986209-bank98985338-qualification. Both require fresh qualification; no existing sealed worker or producer is changed. The runtime trace selector and three new worker tests must run explicitly in addition to the retained suite. The previous-feature nonselection test must run with only bank98984299 enabled.

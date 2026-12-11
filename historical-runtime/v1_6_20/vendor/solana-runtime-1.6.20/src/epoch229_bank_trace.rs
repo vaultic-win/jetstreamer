@@ -9,7 +9,7 @@ use std::{
 
 pub(crate) fn directory(slot: Slot) -> Option<PathBuf> {
     match slot {
-        _ if cold_98979572_trace(slot) || cold_98981869_trace(slot) || cold_98984299_trace(slot) => {
+        _ if cold_98979572_trace(slot) || cold_98981869_trace(slot) || cold_98984299_trace(slot) || cold_98985338_trace(slot) => {
             env::var_os("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").map(PathBuf::from)
         }
         98_931_631 | 98_931_633 => {
@@ -100,6 +100,25 @@ fn cold_98984299_trace_is_bounded_to_signed_matching_parent_and_divergence() {
     }
 }
 
+fn cold_98985338_trace(slot: Slot) -> bool {
+    cold_98985338_slot(slot) && trace_following_vote()
+}
+
+fn cold_98985338_slot(slot: Slot) -> bool {
+    cfg!(feature = "epoch229-bank-98985338-trace")
+        && matches!(slot, 98_985_337 | 98_985_338)
+}
+
+#[cfg(all(test, feature = "epoch229-bank-98985338-trace"))]
+#[test]
+fn cold_98985338_trace_is_bounded_to_signed_matching_parent_and_divergence() {
+    assert!(cold_98985338_slot(98_985_337));
+    assert!(cold_98985338_slot(98_985_338));
+    for slot in &[0, 98_981_869, 98_985_336, 98_985_339, 98_986_209, u64::MAX] {
+        assert!(!cold_98985338_slot(*slot));
+    }
+}
+
 #[cfg(all(test, feature = "epoch229-bank-98981869-trace"))]
 #[test]
 fn cold_98981869_trace_is_bounded_to_the_observed_divergence_bracket() {
@@ -127,6 +146,8 @@ pub(crate) fn bank_hash_enabled(slot: Slot) -> bool {
 
 pub(crate) fn record_slot_hashes(slot: Slot, slot_hashes: &SlotHashes) {
     let (prior, parent) = match slot {
+        #[cfg(feature = "epoch229-bank-98985338-trace")]
+        98_985_339 => (98_985_337, 98_985_338),
         #[cfg(feature = "epoch229-bank-98984299-trace")]
         98_984_300 => (98_984_298, 98_984_299),
         #[cfg(feature = "epoch229-bank-98981869-trace")]
@@ -164,7 +185,8 @@ pub(crate) fn record_slot_hashes(slot: Slot, slot_hashes: &SlotHashes) {
 pub(crate) fn record_cold_token_leaf(bank: &crate::bank::Bank) {
     let selected = bank.slot() == 98_979_572
         || (cfg!(feature = "epoch229-bank-98981869-trace") && bank.slot() == 98_981_869)
-        || (cfg!(feature = "epoch229-bank-98984299-trace") && bank.slot() == 98_984_299);
+        || (cfg!(feature = "epoch229-bank-98984299-trace") && bank.slot() == 98_984_299)
+        || (cfg!(feature = "epoch229-bank-98985338-trace") && bank.slot() == 98_985_338);
     if !selected || !trace_following_vote() {
         return;
     }
