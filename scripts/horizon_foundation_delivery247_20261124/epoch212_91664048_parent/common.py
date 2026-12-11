@@ -28,6 +28,16 @@ DONOR_CONTRACT=json.loads((HERE/'cache-donor-contract.json').read_bytes())
 DONOR_FEATURES=DONOR_CONTRACT['features']
 DONOR_TESTS=DONOR_CONTRACT['tests']
 
+HELPER_SHA256={
+    'auxiliary.py':'4cc7a5270da267975e7a938479dba63d4589fede5acfa975938088821b35033c',
+    'prepare-230.py':'3a1f7daf31e85c835652791035b5ddc6d2d540b2bf8a2ecfa580d17e3b7e6609'}
+def helper_bytes(name,body):
+    assert name in HELPER_SHA256 and hashlib.sha256(body).hexdigest()==HELPER_SHA256[name],('qualified helper bytes changed',name)
+    return True
+def helper_contract(directory):
+    for name in HELPER_SHA256:helper_bytes(name,(Path(directory)/name).read_bytes())
+    return True
+
 def ref(p):
     p=Path(p)
     with p.open('rb') as f:

@@ -16,6 +16,7 @@ def main():
     cli.add_argument('--stage',type=Path,required=True,help='Fresh metadata-only stage, outside the clean checkout')
     cli.add_argument('--seal',action='store_true',help='Root final seal after all actual prerequisites exist')
     args=cli.parse_args();assert __debug__ and os.geteuid()==0
+    M['helper_contract'](HERE)
     def g(*a):return subprocess.check_output(['git','-c','safe.directory='+str(REPO),'-C',str(REPO),*a])
     assert not g('status','--porcelain','--untracked-files=all')
     head=g('rev-parse','HEAD').decode().strip();assert args.revision==head
