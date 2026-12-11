@@ -1,0 +1,12 @@
+{
+  "schema": "foundation-212-91649763-runtime-build-source-v1",
+  "source": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation212-retained-91649763-runtime-dec11/tools/horizon257-source-profile/src/bin/epoch212_91649763_runtime.rs",
+    "sha256": "e4511aa96373c422ca356b894d0d189e7b75a33d54901194fb6eb02c50c5fe6a"
+  },
+  "revision": "dba4e9961857b4affd85e7a504c685beb7b1f154",
+  "parent_verified_drain": {
+    "path": "/var/lib/jetstreamer/horizon212-91649763-parent-build-dec11-v1/verified-drain.json",
+    "sha256": "2466faef622aa6e6d698f99c2495d8a05af2d8069c35863125698e603845e8fc"
+  }
+}
