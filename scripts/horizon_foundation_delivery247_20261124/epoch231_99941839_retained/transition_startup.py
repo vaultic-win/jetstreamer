@@ -72,7 +72,8 @@ def unused(v,h):
         'foundation-231-99941839-retained-verification-collect-v1.service',
         'qa-foundation-231-99941839-retained-private-verification-v1.service']
     for unit in units:
-        expected=dict(ActiveState='inactive',ControlGroup='',Job='')
+        expected=dict(ActiveState='inactive',Job='')
+        if unit.endswith(('.service','.scope')):expected['ControlGroup']=''
         if unit.endswith('.service'):expected.update(MainPID='0',ControlPID='0')
         row=h['props'](unit,','.join(expected))
         assert row==expected,(unit,row)

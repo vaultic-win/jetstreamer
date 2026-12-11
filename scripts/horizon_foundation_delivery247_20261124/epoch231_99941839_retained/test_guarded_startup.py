@@ -124,7 +124,8 @@ class Protocol(unittest.TestCase):
   t=runpy.run_path(str(HERE/'transition_startup.py'));fn=t['unused'];glob=fn.__globals__
   profile={'guard_unit':'fixture-231-guard.service','adjacent_layout':{}}
   def props(unit,fields):
-   row=dict(ActiveState='inactive',ControlGroup='',Job='')
+   row=dict(ActiveState='inactive',Job='')
+   if unit.endswith(('.service','.scope')):row['ControlGroup']=''
    if unit.endswith('.service'):row.update(MainPID='0',ControlPID='0')
    return {key:row[key] for key in fields.split(',')}
   with tempfile.TemporaryDirectory() as directory:
@@ -132,8 +133,19 @@ class Protocol(unittest.TestCase):
    v=dict(UNIT='fixture-231-producer.service',WATCHER='fixture-231-watcher.service',STARTUP_SCOPE='fixture-231.scope',PROFILE={},project=lambda layout:None)
    h=dict(props=props,bound=lambda ref:profile if ref is v['PROFILE'] else {})
    units=fn(v,h);self.assertIn(v['STARTUP_SCOPE'],units)
-   bad=dict(h,props=lambda unit,fields:props(unit,fields)|{'Job':'queued'})
-   with self.assertRaises(AssertionError):fn(v,bad)
+   for suffix,field,value in [('.timer','Job','queued'),('.timer','ActiveState','active'),
+      ('.scope','ControlGroup','/system.slice/foreign.scope'),('.service','MainPID','123'),
+      ('.service','ControlPID','124'),('.service','ControlGroup','/system.slice/foreign.service')]:
+    def changed(unit,fields):
+     row=props(unit,fields)
+     if unit.endswith(suffix):row[field]=value
+     return row
+    with self.subTest(suffix=suffix,field=field),self.assertRaises(AssertionError):fn(v,dict(h,props=changed))
+   # Even a timer with no ControlGroup field must have no residual cgroup path.
+   original_exists=Path.exists
+   def residual(path):
+    return True if str(path)=='/sys/fs/cgroup/system.slice/fixture-231-guard.timer' else original_exists(path)
+   with patch.object(Path,'exists',residual),self.assertRaises(AssertionError):fn(v,h)
  def test_no_consumer_gate_rejects_fd_deleted_path_map_and_mount(self):
   check=runpy.run_path(str(HERE/'transition_startup.py'))['reject_verifier_consumers']
   with tempfile.TemporaryDirectory() as directory:
