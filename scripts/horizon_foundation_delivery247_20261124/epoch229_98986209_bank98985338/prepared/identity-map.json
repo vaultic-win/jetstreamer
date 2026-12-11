@@ -1,0 +1,108 @@
+{
+  "admission_issued": false,
+  "candidate": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-namespace-98985338-finalized-v1/fixture-qualified-candidate-profile.json",
+    "sha256": "2517cf73b62c9f341f69a24f3f3434f521c11d4b5686baedf8e2aef91c75b19b"
+  },
+  "compiled": false,
+  "launcher": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-bank98985338-controls-dec11/scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98985338/launch.py",
+    "sha256": "bab752aced85eb27f228b5cb6d081e0347247e31f37be769d20b26f01d66c36c"
+  },
+  "pairs": [
+    [
+      "epoch229_98986209_bank98984299",
+      "epoch229_98986209_bank98985338"
+    ],
+    [
+      "98986209-bank98984299",
+      "98986209-bank98985338"
+    ],
+    [
+      "98984299-causal-namespace-dec11",
+      "98985338-causal-namespace-dec11"
+    ],
+    [
+      "98984299-causal-fixture-receipts-dec11",
+      "98985338-causal-fixture-receipts-dec11"
+    ],
+    [
+      "98984299-worker-build-dec11-v4",
+      "98985338-worker-build-dec11-v1"
+    ],
+    [
+      "cold-98984299",
+      "cold-98985338"
+    ],
+    [
+      "third229",
+      "fourth229"
+    ],
+    [
+      "THIRD_CAUSAL",
+      "FOURTH_CAUSAL"
+    ],
+    [
+      "third_causal_229",
+      "fourth_causal_229"
+    ],
+    [
+      "hourly229_third_causal",
+      "hourly229_fourth_causal"
+    ],
+    [
+      "causal229_third_poh",
+      "causal229_fourth_poh"
+    ],
+    [
+      "third-causal",
+      "fourth-causal"
+    ],
+    [
+      "b2e064abb9a89a3a54943eac9c5d02171fe1bf1166225b79bbea7af96cdfc5f8",
+      "35eef3b93d817cd8f6dccd10eacde4b8a6f1f19160c2dc2bb813139932755b1f"
+    ],
+    [
+      "8e8c8b3a4ef27dbe41109089201b05764c8adfde348942bb3cc1850190129788",
+      "5c7dc13e3500fddfd2bec78db032c7e53dfe0a8e13f19a2e9487c24c723903a3"
+    ],
+    [
+      "4caec7726a1ebbe7819e75b5c46c751074f0dce550c4efb6a0a0897b2fda76cd",
+      "74e8bc5758630e50f3500648b4b85530f28837f276e5d043f3edf9b442cef4e5"
+    ],
+    [
+      "b40f7efd4bb319ecded3adc41c6d1f3212414d2090cb789c31ad06750aad6520",
+      "331b03bead9584e86cbd3eea6e56ecdc43a5899636d9e9b25c0bfb438877aea8"
+    ],
+    [
+      "ee3d29a322079ebdcf6b6b09cb42eca31c32b5eb995a9836f8b1b11e2dd4d2d6",
+      "856c18eec54038b3115cf6ab734aa9108eddfec5c7afa40d44ec1f38e5314dc3"
+    ],
+    [
+      "126395c5b30f68760db0c01079ea4c14c328f677d396dad5f775353da4b1e405",
+      "9262dd1262df14fdd185ebdfb5e3a3aa654b1ec24c79b3e5ad694a679b406daa"
+    ],
+    [
+      "ecb6e254d2bd64d1d492d66285f792aaf178ab68e1ddbdf0e48ee728914c7872",
+      "a7646a9907add389daae27f6739852224eea099a5f7ca02a9d23daf7cbfc90d4"
+    ],
+    [
+      "5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9",
+      "2df46606496105da1c9e6da995632724a04314c5"
+    ]
+  ],
+  "preflight": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-bank98985338-controls-dec11/scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98985338/prepared/preflight.json",
+    "sha256": "5c7dc13e3500fddfd2bec78db032c7e53dfe0a8e13f19a2e9487c24c723903a3"
+  },
+  "profile": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-bank98985338-controls-dec11/scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98985338/prepared/profile.json",
+    "sha256": "35eef3b93d817cd8f6dccd10eacde4b8a6f1f19160c2dc2bb813139932755b1f"
+  },
+  "schema": "foundation229-fourth-control-identity-map-v1",
+  "shared_registered": false,
+  "startup": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-bank98985338-controls-dec11/scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98985338/disk_startup.py",
+    "sha256": "dd82b09f5be22d64d32af052f10cdf6aaf75cf98e39c057d40452d16f88675d9"
+  }
+}
