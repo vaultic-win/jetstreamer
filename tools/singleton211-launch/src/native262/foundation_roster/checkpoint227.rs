@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) mod retained98233224;
 pub(super) mod retained98241655;
+pub(super) mod retained98249569;
 pub(super) mod verification;
 
 pub struct Scope {
@@ -377,13 +378,32 @@ pub const RETAINED_98241655: Scope = Scope {
     blockhash: "HJfPTKk9VGiecEovDuhY7KQ9HjwHKyLy2thwyWTMmzk7",
 };
 
+pub const RETAINED_98249569: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-retained-98249569-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98249569-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98249569-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98249569-roster-v1",
+    quote_flag: "--checkpoint227-98249569-retained-quote",
+    guard: "horizon-227-checkpoint-98249569-retained-protective-v1",
+    guard_service: "horizon-227-checkpoint-98249569-retained-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98249569-retained-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-guard-build-dec11-v2/output/guard",
+    controller: "qa-227-checkpoint-98249569-retained-controller-v1.service",
+    last: 98_249_569,
+    accounts_hash: "BGVNXimwHteg8gfuhQmLK3nDcx3364kpkEV2tTKYDnds",
+    blockhash: "3BPcKjXbmZPqUN7F9kd8htd27XwxYZJmGena9mFU2nPT",
+};
+
 impl Scope {
     pub(super) fn memory(&self) -> u64 {
         self.producer_memory() + GUARD_MEMORY + CONTROLLER_MEMORY
     }
 
     fn producer_memory(&self) -> u64 {
-        if self.unit == RETAINED_98241655.unit {
+        if self.unit == RETAINED_98249569.unit {
+            176 << 30
+        } else if self.unit == RETAINED_98241655.unit {
             148 << 30
         } else {
             PRODUCER_MEMORY
@@ -391,11 +411,13 @@ impl Scope {
     }
 
     pub(super) fn uses_live_floor(&self) -> bool {
-        [RETAINED_98233224.unit, RETAINED_98241655.unit].contains(&self.unit)
+        [RETAINED_98233224.unit, RETAINED_98241655.unit, RETAINED_98249569.unit].contains(&self.unit)
     }
 
     fn home_bytes(&self) -> u64 {
-        if self.unit == RETAINED_98241655.unit {
+        if self.unit == RETAINED_98249569.unit {
+            (16 << 30) + (80 << 20)
+        } else if self.unit == RETAINED_98241655.unit {
             (10 << 30) + (80 << 20)
         } else if [CHECKPOINT_98148166.unit, CHECKPOINT_98155903.unit, CHECKPOINT_98163407.unit].contains(&self.unit) {
             (6 << 30) + (80 << 20)
@@ -425,7 +447,9 @@ impl Scope {
     }
 
     fn producer_cpus(&self) -> &'static str {
-        if self.unit == RETAINED_98241655.unit {
+        if self.unit == RETAINED_98249569.unit {
+            "28-35"
+        } else if self.unit == RETAINED_98241655.unit {
             "12-13,16-17,22-23,28-29"
         } else if self.unit == RETAINED_98233224.unit {
             "16-23"
@@ -439,7 +463,9 @@ impl Scope {
     }
 
     pub(super) fn cpu_group(&self) -> (&'static str, &'static str) {
-        if self.unit == RETAINED_98241655.unit {
+        if self.unit == RETAINED_98249569.unit {
+            ("28-37", "28-37,92-101")
+        } else if self.unit == RETAINED_98241655.unit {
             ("8,10,12-13,16-17,22-23,28-29", "8,10,12-13,16-17,22-23,28-29,72,74,76-77,80-81,86-87,92-93")
         } else if self.unit == RETAINED_98233224.unit {
             ("8,10,16-23", "8,10,16-23,72,74,80-87")
@@ -450,6 +476,18 @@ impl Scope {
         } else {
             (CPUS, EXCLUSIVE)
         }
+    }
+
+    pub(super) fn guard_cpu(&self) -> u64 {
+        if self.unit == RETAINED_98249569.unit { 36 } else { GUARD_CPU }
+    }
+
+    pub(super) fn controller_cpu(&self) -> (&'static str, &'static str) {
+        if self.unit == RETAINED_98249569.unit { ("37", "37,101") } else { ("8", CONTROLLER_EXCLUSIVE) }
+    }
+
+    fn tmpfs_bytes(&self) -> u64 {
+        if self.unit == RETAINED_98249569.unit { 128 << 30 } else { TMPFS }
     }
 
     pub fn checkpoint_start(&self) -> (u64, u64, u64) {
@@ -483,6 +521,7 @@ impl Scope {
 }
 
 pub const ROUTES: &[&Scope] = &[
+    &RETAINED_98249569,
     &PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT, &FOLLOWING, &EXTENSION, &CHECKPOINT_98133478,
     &CHECKPOINT_98140845, &CHECKPOINT_98148166, &CHECKPOINT_98155903, &CHECKPOINT_98163407,
     &CHECKPOINT_98170549, &CHECKPOINT_98178132, &CHECKPOINT_98186081, &CHECKPOINT_98193743, &CHECKPOINT_98201772, &CHECKPOINT_98209556, &CHECKPOINT_98217355, &CHECKPOINT_98225281, &RETAINED_98233224, &RETAINED_98241655,
@@ -983,7 +1022,10 @@ fn verify_retained_overlap(checkpoint: &Scope, window: &Value, poh: &Bound, veri
 }
 
 fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)> {
-    let profile_sha = if route.unit == RETAINED_98241655.unit {
+    let profile_sha = if route.unit == RETAINED_98249569.unit {
+        option_env!("JETSTREAMER_EPOCH227_98249569_RETAINED_PROFILE_SHA256")
+            .context("compile the roster with the sealed epoch 227 98249569 retained profile")?
+    } else if route.unit == RETAINED_98241655.unit {
         option_env!("JETSTREAMER_EPOCH227_98241655_RETAINED_PROFILE_SHA256")
             .context("compile the roster with the sealed epoch 227 98241655 retained profile")?
     } else if route.unit == RETAINED_98233224.unit {
@@ -1045,7 +1087,7 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
     let profile = reference.sealed()?;
     let capability = binding(&profile["capability"])?.sealed()?;
     let fixture = binding(&profile["startup_fixture"])?.sealed()?;
-    let fixture_mount_count = if route.unit == RETAINED_98241655.unit {
+    let fixture_mount_count = if [RETAINED_98241655.unit, RETAINED_98249569.unit].contains(&route.unit) {
         7
     } else if route.unit == RETAINED_98233224.unit {
         6
@@ -1058,7 +1100,7 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
             && profile["run_root"] == route.run_root
             && profile["terminal_slot"] == route.last
             && profile["maximum_root_physical_bytes"] == route.home_bytes()
-            && profile["tmpfs_bytes"] == TMPFS
+            && profile["tmpfs_bytes"] == route.tmpfs_bytes()
             && profile["producer_uid_capability_verified"] == true
             && profile["publication_authorized"] == false
             && capability["terminal_slot"] == route.last
@@ -1075,7 +1117,9 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
         binding(&profile[field])?.artifact()?;
     }
     let launch = binding(&profile["predecessor_launch"])?;
-    let predecessor = if route.unit == RETAINED_98241655.unit {
+    let predecessor = if route.unit == RETAINED_98249569.unit {
+        retained98249569::check_profile(&profile, &capability, &fixture, &launch)?
+    } else if route.unit == RETAINED_98241655.unit {
         retained98241655::check_profile(&profile, &capability, &fixture, &launch)?
     } else if route.unit == RETAINED_98233224.unit {
         retained98233224::check_profile(&profile, &capability, &fixture, &launch)?
@@ -1243,10 +1287,10 @@ fn quote_evidence(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> 
         "inputs":prepared, "unit":route.unit, "run_root":route.run_root, "bootstrap_slot":bootstrap,
         "first_replay_slot":first_replay, "first_archive_slot":first_archive, "terminal_slot":route.last,
         "terminal_accounts_hash":route.accounts_hash, "terminal_blockhash":route.blockhash,
-        "producer_cpus":units::parse_cpu_list(route.producer_cpus())?, "guard_cpu":GUARD_CPU,
-        "controller_cpu":CONTROLLER_CPU, "exclusive_online_cpus":units::parse_cpu_list(route.cpu_group().1)?,
+        "producer_cpus":units::parse_cpu_list(route.producer_cpus())?, "guard_cpu":route.guard_cpu(),
+        "controller_cpu":route.controller_cpu().0.parse::<u64>()?, "exclusive_online_cpus":units::parse_cpu_list(route.cpu_group().1)?,
         "producer_memory_bytes":route.producer_memory(), "guard_memory_bytes":GUARD_MEMORY,
-        "controller_memory_bytes":CONTROLLER_MEMORY, "tmpfs_bytes_inside_producer_cgroup":TMPFS,
+        "controller_memory_bytes":CONTROLLER_MEMORY, "tmpfs_bytes_inside_producer_cgroup":route.tmpfs_bytes(),
         "maximum_swap_bytes":0, "home_tree_bytes":route.home_bytes(), "external_evidence_bytes":EVIDENCE_BYTES,
         "minimum_free_bytes":floor, "natural_completion":true, "publication_authorized":false,
         "entry_replay_authorized":false,
@@ -1482,7 +1526,7 @@ pub(super) fn active_controller(n: &mut Native, route: &Scope) -> Result<Option<
         return Ok(None);
     }
     ensure!(
-        controller["AllowedCPUs"] == CONTROLLER_CPU.to_string(),
+        controller["AllowedCPUs"] == route.controller_cpu().0,
         "epoch 227 checkpoint supervisor CPU changed"
     );
     live::finite_owner(

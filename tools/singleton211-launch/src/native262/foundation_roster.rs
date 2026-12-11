@@ -2389,9 +2389,9 @@ fn guard_binding(
                 && limits["MemorySwapMax"] == "0",
             "first-hourly guard CPU or swap limit changed");
     }
-    if checkpoint227::ROUTES.iter().any(|route| route.guard == guard) {
+    if let Some(route) = checkpoint227::ROUTES.iter().find(|route| route.guard == guard) {
         let limits = n.show_fields(&guard_unit, "AllowedCPUs,MemorySwapMax")?;
-        ensure!(limits["AllowedCPUs"] == "10" && limits["MemorySwapMax"] == "0",
+        ensure!(limits["AllowedCPUs"] == route.guard_cpu().to_string() && limits["MemorySwapMax"] == "0",
             "epoch 227 checkpoint guard CPU or swap limit changed");
     }
     if demotion229::SUPERVISED_DISK_ROUTES.iter().any(|route| route.guard == guard) {
@@ -4569,9 +4569,11 @@ fn measure(
         replay296::verify_cpu_group(cpus, &group)?;
         ensure!(exclusive.is_disjoint(&group), "epoch {epoch} overlaps the epoch 229 supervisor");
     }
-    if checkpoint_227_controllers.iter().any(|(_, live, candidate, controller)| !live && !candidate && controller.is_some()) {
-        let group = units::parse_cpu_list(checkpoint227::CONTROLLER_EXCLUSIVE)?;
-        replay296::verify_cpu_group("8", &group)?;
+    for (route, _, _, _) in checkpoint_227_controllers.iter()
+        .filter(|(_, live, candidate, controller)| !live && !candidate && controller.is_some()) {
+        let (cpus, siblings) = route.controller_cpu();
+        let group = units::parse_cpu_list(siblings)?;
+        replay296::verify_cpu_group(cpus, &group)?;
         ensure!(exclusive.is_disjoint(&group), "epoch {epoch} overlaps the checkpoint 227 supervisor");
     }
     for replay in live_replays.values() {
@@ -7271,7 +7273,9 @@ pub fn run() -> Result<()> {
             let route = checkpoint_227_route.context("missing epoch 227 checkpoint route")?;
             checkpoint227::inputs(route, &checkpoint_227_profile.context("missing epoch 227 checkpoint profile")?)
                 .and_then(|inputs| {
-                    if route.unit == checkpoint227::RETAINED_98241655.unit {
+                    if route.unit == checkpoint227::RETAINED_98249569.unit {
+                        checkpoint227::retained98249569::require_predecessor(&mut native, &inputs)?;
+                    } else if route.unit == checkpoint227::RETAINED_98241655.unit {
                         checkpoint227::retained98241655::require_predecessor(&mut native, &inputs)?;
                     } else if route.unit == checkpoint227::RETAINED_98233224.unit {
                         checkpoint227::retained98233224::require_predecessor(&mut native, &inputs)?;
