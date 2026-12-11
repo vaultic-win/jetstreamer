@@ -1,0 +1,191 @@
+{
+  "admission": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/admission.json",
+    "sha256": "6f81eb11e76859b09f4836dd2684eab61cf1e3d84185f1ed76a357c68c125dc0"
+  },
+  "argv": {
+    "release": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "build",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--features",
+      "epoch227-v1-6-25-checkpoint-98095759,epoch227-v1-6-25-retained-98249569",
+      "--message-format=json-render-diagnostics"
+    ],
+    "test": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--no-run",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--features",
+      "epoch227-v1-6-25-checkpoint-98095759,epoch227-v1-6-25-retained-98249569",
+      "--message-format=json-render-diagnostics"
+    ]
+  },
+  "artifact_readback": {
+    "all_declared_files_verified": true,
+    "harness_image_path": "target/release/deps/jetstreamer_node-8a678a155db1d697",
+    "parent_image_path": "target/release/jetstreamer-node",
+    "profile_alias_turnovers": [],
+    "release": {
+      "cargo_stream_sha256": "d3bcc2c73e5c6d9451e5504003ac98c55e13afe66fe4de90dd085a0a2d5f65ab",
+      "file_paths": 1840,
+      "fresh": 961,
+      "manifest": {
+        "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/release-artifacts.json",
+        "sha256": "e20c9cf54aaa02e260936db97c1d02690201b4db634d0b7cc18cf964f3df981f"
+      },
+      "packages": 997
+    },
+    "shared_paths": 1699,
+    "test": {
+      "cargo_stream_sha256": "632bc6f4f6b9d2532074de98bc19fc54707416d6bbe4cb7de368fa83f9c7e809",
+      "file_paths": 1840,
+      "fresh": 961,
+      "manifest": {
+        "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-artifacts.json",
+        "sha256": "bc9636bff49da198540fa049bbc96ac834912bc6e5916762fdef886f34cd8e04"
+      },
+      "packages": 997
+    },
+    "unique_final_paths": 1981
+  },
+  "build": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/build.json",
+    "sha256": "7a5aaef1ac75a8de7864f507b3aa18e0b718aea24604e92e71b669bac0dfbc50"
+  },
+  "donor": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/verified-drain.json",
+    "sha256": "4722970fcda5fafd3e9883137a9cf28f1568536fca33984fa60ed6faee159455"
+  },
+  "features": [
+    "epoch227-v1-6-25-checkpoint-98095759",
+    "epoch227-v1-6-25-retained-98249569"
+  ],
+  "ignored_tests": [
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry"
+  ],
+  "invocation": "6c0007e3160245da8b9a014a75207143",
+  "launch": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/launch.json",
+    "sha256": "35cf328705461ee2269e8aca13522c9dafb9bc9b6a2636752e3c21b63db7724e"
+  },
+  "original_target_custody": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/target-custody.json",
+    "sha256": "17864830857e1d4abe2b7dc979cd992affb937f8a6aefdef4b92578a92fd2a4b"
+  },
+  "parent": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/jetstreamer-node",
+    "sha256": "74e1f776264fcb0d08ffd928b44d14e1eb0c5c1d454fb097751093be3aba37e4"
+  },
+  "protocol_artifacts": {
+    "target/release/deps/libjetstreamer_historical_protocol_current-6981d2f778d550fa.rlib": "dc7a8f675da4ba5c2c24fe9dd96e7eeee3ef20810c5dd38eb84d40487b1eabfc",
+    "target/release/deps/libjetstreamer_historical_protocol_current-6981d2f778d550fa.rmeta": "6f90a21d4d92be4723208953099ef4214c0a1b9d4737c8972efd26bb82670d28"
+  },
+  "retained_protocol_dependency": null,
+  "schema": "foundation-212-parent-accepted227-cache-donor-v1",
+  "source": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/source.json",
+    "sha256": "09e7c7d28a6b83201c1987a115f11d6c2cb1645ed2b428e56c287e05f734c6f9"
+  },
+  "source_manifest": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/controls/parent-sources.json",
+    "sha256": "3889e5b6a6fe36d13b33e32aa207c51cdda45160213f0fb99aa560a30637abdf"
+  },
+  "source_revision": "0dc33911378f7e3126fcc2548e08e87a34aa4dd5",
+  "test_runs": {
+    "compatibility::tests::bounded_historical_envelopes_route_to_checkpoint_gated_exact_candidates": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-2.json",
+      "sha256": "4cfeefd444326c40b4f601c5c7ed4e2840bbb84903dc72fdaadbe22cd862d72c"
+    },
+    "early_snapshot_tests::focused_qualification_filters_and_requires_canonical_checkpoints": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-3.json",
+      "sha256": "7f2dccf00d9464c1c6808489183f0c8e04db3d1caf1fa7c3f6c4b203e302e2cd"
+    },
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-9.json",
+      "sha256": "fdcd3f3d260e7d51d163fd43587f33b2055b0615dc8feda2d43033ad8b49203a"
+    },
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_changed_bounds_and_claims": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-7.json",
+      "sha256": "8c607ca8be304ffd90eecd7d9fac42bb42a317f85afb995aa71ea61a088486e2"
+    },
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_checkpoint_cursor_or_prefix_drift": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-8.json",
+      "sha256": "516c28b4d446487f24b3cc8ea492b0b95b6f202386765110ea9900a9bd575e28"
+    },
+    "epoch212_presence::retained_91656907::retained_91656907_window_preserves_exact_collisions": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-6.json",
+      "sha256": "a14ea5f596fe9ffb9ede237c1a2181e84095d0ff482ea45bdfe4cc7439989634"
+    },
+    "epoch212_presence::tests::only_the_bound_212_windows_enable_the_correction": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-0.json",
+      "sha256": "6775513c734891836346dc712713f7dac11f6bb4930284ee8707231848705ccd"
+    },
+    "epoch212_presence::tests::proven_collision_does_not_change_adjacent_presence": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-1.json",
+      "sha256": "a79b561d97e7cbe8f2c328e8ff412c9def2f75d8b28cca4e69daeacb07b7bd8b"
+    },
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-5.json",
+      "sha256": "7ce97411a7630bdda0909142faf399d05f17d44821977d6889a441d28345750a"
+    },
+    "epoch212_presence::tests::retained_following_window_requires_both_exact_collisions": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-4.json",
+      "sha256": "9c489fbbe3b87f8a771fbfcc15d9b7441fcf78d07c08be482e33b0c1571a6de1"
+    },
+    "epoch227_checkpoint::retained_98249569::tests::retained_98249569_keeps_bootstrap_five_names_and_all_previous_checkpoints": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-12.json",
+      "sha256": "b4e2fa6d027618f17a3c79621820c9bb9a0d8b74333b947ad72666317f5cd1ae"
+    },
+    "epoch227_checkpoint::retained_98249569::tests::retained_98249569_rejects_every_prior_field_and_raw_cursor_mutation": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-13.json",
+      "sha256": "4eace51ecb29f9dc89b46b21d53e99707ef37596da093b8d0ad2e492c62a30c3"
+    },
+    "epoch227_checkpoint::retained_98249569::tests::retained_98249569_rejects_predecessor_shortening_and_foreign_identity": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-14.json",
+      "sha256": "4026f459ee9cd460c2cb9b93c3465fb6c863052dbcb25821aa0c54daf34be1ca"
+    },
+    "epoch227_checkpoint::tests::only_the_exact_private_window_is_accepted": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-10.json",
+      "sha256": "c5dae43dcd9f8c83f8e2f67a9831ce267a8158bfa4c31b1933c465892be1d6e2"
+    },
+    "epoch227_checkpoint::tests::retained_98241655_keeps_the_held_bootstrap_and_checks_both_prior_checkpoints": {
+      "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/output/test-11.json",
+      "sha256": "25012fcdd646f4f87e9ee6ea648c7a8b8341a5f1c40248c441861e2291da8308"
+    }
+  },
+  "tests": [
+    "compatibility::tests::bounded_historical_envelopes_route_to_checkpoint_gated_exact_candidates",
+    "early_snapshot_tests::focused_qualification_filters_and_requires_canonical_checkpoints",
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_changed_bounds_and_claims",
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_checkpoint_cursor_or_prefix_drift",
+    "epoch212_presence::retained_91656907::retained_91656907_window_preserves_exact_collisions",
+    "epoch212_presence::tests::only_the_bound_212_windows_enable_the_correction",
+    "epoch212_presence::tests::proven_collision_does_not_change_adjacent_presence",
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::tests::retained_following_window_requires_both_exact_collisions",
+    "epoch227_checkpoint::retained_98249569::tests::retained_98249569_keeps_bootstrap_five_names_and_all_previous_checkpoints",
+    "epoch227_checkpoint::retained_98249569::tests::retained_98249569_rejects_every_prior_field_and_raw_cursor_mutation",
+    "epoch227_checkpoint::retained_98249569::tests::retained_98249569_rejects_predecessor_shortening_and_foreign_identity",
+    "epoch227_checkpoint::tests::only_the_exact_private_window_is_accepted",
+    "epoch227_checkpoint::tests::retained_98241655_keeps_the_held_bootstrap_and_checks_both_prior_checkpoints"
+  ],
+  "unit": "qa-foundation-227-98249569-parent-build-dec11-v2.service"
+}
