@@ -94,6 +94,16 @@ fn source_policy(profile: &Value, src: &Value) -> Result<()> {
     Ok(())
 }
 
+fn finalized_page_end(request: &Value, next: u64) -> Result<u64> {
+    let end = request["params"][1].as_u64().context("finalized page end")?;
+    ensure!(request["method"] == "getBlocks"
+        && request["params"][0] == next
+        && next <= end && end <= END && end - next < 1000
+        && request["params"][2]["commitment"] == "finalized",
+        "foreign finalized page bounds");
+    Ok(end)
+}
+
 pub(crate) fn source() -> Result<Value> {
     let profile = profile_ref().read()?;
     ensure!(
@@ -115,14 +125,7 @@ pub(crate) fn source() -> Result<Value> {
     for page in src["pages"].as_array().context("finalized pages")? {
         let request = evidence(&page["request"], false)?;
         let response = evidence(&page["response"], false)?;
-        let end = std::cmp::min(next + 999, END);
-        ensure!(
-            request["method"] == "getBlocks"
-                && request["params"][0] == next
-                && request["params"][1] == end
-                && request["params"][2]["commitment"] == "finalized",
-            "foreign finalized page bounds"
-        );
+        let end = finalized_page_end(&request, next)?;
         let values = response["result"]
             .as_array()
             .context("finalized page result")?;
@@ -552,6 +555,29 @@ mod tests {
         bad = c.clone();
         bad["strict_overlap_verified"] = json!(false);
         assert!(completion_policy(&bad, &p, &o).is_err());
+    }
+
+    #[test]
+    fn retained212_finalized_pages_allow_bounded_contiguous_chunks() {
+        let next = OVERLAP_END + 1;
+        for width in [1, 500, 1000] {
+            let request = json!({"method":"getBlocks","params":[next,next+width-1,{"commitment":"finalized"}]});
+            assert_eq!(finalized_page_end(&request,next).unwrap(),next+width-1);
+        }
+        let request = json!({"method":"getBlocks","params":[END-114,END,{"commitment":"finalized"}]});
+        assert_eq!(finalized_page_end(&request,END-114).unwrap(),END);
+        for (start,end) in [(next+1,next+500),(next-1,next+500),(next,next-1),(next,next+1000),(END,END+1)] {
+            let request=json!({"method":"getBlocks","params":[start,end,{"commitment":"finalized"}]});
+            assert!(finalized_page_end(&request,if start==END {END} else {next}).is_err());
+        }
+        let mut request=json!({"method":"getBlocks","params":[next,next+499,{"commitment":"finalized"}]});
+        request["params"][2]["commitment"]=json!("confirmed");
+        assert!(finalized_page_end(&request,next).is_err());
+        request["params"][2]["commitment"]=json!("finalized");
+        request["method"]=json!("getBlock");
+        assert!(finalized_page_end(&request,next).is_err());
+        request["method"]=json!("getBlocks"); request["params"][1]=Value::Null;
+        assert!(finalized_page_end(&request,next).is_err());
     }
 
     #[test]
