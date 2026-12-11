@@ -24,4 +24,10 @@ class Preparation(unittest.TestCase):
   value=json.loads((HERE/'candidate-envelope.json').read_bytes());source=(HERE.parents[2]/'jetstreamer-utils/src/horizon_standalone_guard_split227.rs').read_text()
   del value['guard_memory_bytes']
   with self.assertRaises((KeyError,AssertionError)):M['envelope'](value,source)
+ def test_required_sparse_accounting_test_is_not_limited_by_file_length(self):
+  import ast
+  tree=ast.parse((HERE/'qualify.py').read_text())
+  literals=[n.value for n in ast.walk(tree) if isinstance(n,ast.Constant) and isinstance(n.value,str)]
+  self.assertFalse(any(v.startswith('LimitFSIZE=') for v in literals))
+  self.assertIn('TemporaryFileSystem=/tmp:size=512M,noswap,mode=1777',literals)
 if __name__=='__main__':unittest.main()

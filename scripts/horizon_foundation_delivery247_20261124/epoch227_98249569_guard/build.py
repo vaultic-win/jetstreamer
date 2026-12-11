@@ -1,8 +1,8 @@
 """Offline guard payload. Executed only by the admitted bounded systemd service."""
 import hashlib,json,os,re,subprocess
 from pathlib import Path
-KIT=Path('/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-guard-build-dec11-v1')
-UNIT='qa-foundation-227-98249569-retained-guard-build-dec11-v1.service'
+KIT=Path('/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-guard-build-dec11-v2')
+UNIT='qa-foundation-227-98249569-retained-guard-build-dec11-v2.service'
 CPUS={28,29}
 RAM=4<<30
 

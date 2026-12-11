@@ -1,8 +1,8 @@
 """Root-timed guard compilation. No operation occurs on import."""
 import argparse,fcntl,hashlib,json,os,re,runpy,subprocess,time
 from pathlib import Path
-KIT=Path('/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-guard-build-dec11-v1')
-UNIT='qa-foundation-227-98249569-retained-guard-build-dec11-v1.service'
+KIT=Path('/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-guard-build-dec11-v2')
+UNIT='qa-foundation-227-98249569-retained-guard-build-dec11-v2.service'
 RELEASE=Path('/var/lib/jetstreamer/horizon212-91656907-retained-controls-native-build-dec11-v1/native-roster-release.json')
 RELEASE_SHA='009ac42302cca23517a324c93da0d7524b4c8b4946f2fa230cd2127bd7d4a386'
 NATIVE_SHA='c0bb6a69285a84fd53cd11c4fac31c750e7d604857ece4665e9ed02ec44bfd21'
@@ -53,7 +53,7 @@ def launch():
   opts=['AllowedCPUs=28-29','CPUAffinity=28-29','MemoryMax=4G','MemorySwapMax=0','TasksMax=96',f'RuntimeMaxSec={DURATION}',
    'PrivateNetwork=yes','PrivateDevices=yes','NoNewPrivileges=yes','ProtectSystem=strict','ProtectHome=read-only',
    'CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE','Restart=no','KillMode=control-group','OOMPolicy=kill','UMask=0077',
-   'TemporaryFileSystem=/tmp:size=512M,noswap,mode=1777',f'ReadWritePaths={KIT}/output','LimitFSIZE=67108864','StandardOutput=journal','StandardError=journal']
+   'TemporaryFileSystem=/tmp:size=512M,noswap,mode=1777',f'ReadWritePaths={KIT}/output','StandardOutput=journal','StandardError=journal']
   argv=['systemd-run','--quiet','--service-type=exec','--unit='+UNIT,*('--property='+v for v in opts),'--','/usr/bin/python3','-IB',str(KIT/'build.py')]
   admission=write(KIT/'admission.json',dict(schema='foundation-227-98249569-guard-build-admission-v1',unit=UNIT,actor=ref(KIT/'build.py'),recipe=ref(KIT/'compiler-recipe.json'),
    roster_release=ref(RELEASE),census=census,fit=priced,duration_seconds=DURATION,private_tmpfs_bytes=TMP,tmpfs_included_in_ram=True,argv=argv,source_publication=ref(KIT/'source-publication.json'),publication_authorized=False))

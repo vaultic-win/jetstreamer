@@ -3,8 +3,8 @@ import argparse,hashlib,json,os,re,subprocess
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 METHOD=json.loads((HERE/'method-donor.json').read_bytes())
-KIT=Path('/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-guard-build-dec11-v1')
-UNIT='qa-foundation-227-98249569-retained-guard-build-dec11-v1.service'
+KIT=Path('/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-guard-build-dec11-v2')
+UNIT='qa-foundation-227-98249569-retained-guard-build-dec11-v2.service'
 SOURCES=['horizon_standalone_guard_bin.rs','horizon_standalone_guard_handoff.rs','horizon_standalone_guard_native227.rs','horizon_standalone_guard_root.rs','horizon_standalone_guard_split227.rs']
 def ref(p):
  p=Path(p)
