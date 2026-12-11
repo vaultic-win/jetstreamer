@@ -18,6 +18,15 @@ class Preparation(unittest.TestCase):
         self.build=dict(invocation_id='1'*32,source='4'*40,parent=self.d['parent'],tests={n:'running 1 test\ntest '+n+' ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;' for n in M['DONOR_TESTS']})
     def valid(self):M['donor_fields'](self.d,self.launch,self.admission,self.build)
     def test_future_donor_requires_exact_successful_epoch229_family(self):self.valid()
+    def test_actual_qualified_229_donor_metadata(self):
+        path=Path('/var/lib/jetstreamer/horizon229-98981869-parent-build-dec10-v2/verified-drain.json')
+        raw=path.read_bytes();self.assertEqual(hashlib.sha256(raw).hexdigest(),'e68dd8725f0ca4c886a169e07b247aef84c51607490017c8ddbef6bb474be49c')
+        d=json.loads(raw)
+        def bound(r):
+            body=Path(r['path']).read_bytes();self.assertEqual(hashlib.sha256(body).hexdigest(),r['sha256']);return json.loads(body)
+        M['donor_fields'](d,bound(d['launch']),bound(d['admission']),bound(d['build']))
+        self.assertEqual(d['invocation'],'b633715f0a8849bf92fb172cdae1298a')
+        self.assertEqual(d['target_image_postexit_allocated_bytes'],4695531520)
     def test_foreign_incomplete_or_mixed_donor_is_rejected(self):
         cases=[('d','schema','old'),('d','unit','qa-foundation-229-98979572-parent.service'),('d','invocation','0'*32),('d','cgroup_drained',False),
           ('d','mount_drained',False),('d','causal_bank_test_run',True),('d','publication_authorized',True),('d','image_filesystem_uuid','other'),

@@ -96,3 +96,14 @@ Bank91635541, workerless namespace, genuine profile, native/collector/fleet and
 automatic PoH enrollment, a fresh guarded replay admission, and independent final
 closure/PoH/join. Prior boundary account history remains proven;
 `strict_overlap_accepted=false` remains unchanged.
+
+The new independent verifier carries the qualified epoch229 watch classification
+into this prospective default-feature build. It requires all five directory/Git
+watches, complete tracked/index/blob directory coverage, exact detached worktree
+metadata, and the one protocol-schema include alias declared by source38f. It
+reads the actual node build-script event/output from the authenticated release
+Cargo stream and requires the six emitted watches and exact compiled revision.
+Every actual regular dependency is still manifest-bound and rehashed. Epoch229's
+198/203 counts and two demotion-fixture aliases are not reused. A second complete
+source/watch check runs immediately before the final receipt. No future depfile
+or build acceptance is claimed by the synthetic metadata tests.

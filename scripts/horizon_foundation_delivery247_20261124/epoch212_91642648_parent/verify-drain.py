@@ -66,12 +66,14 @@ def validate():
         proof=R['artifact_readback'](build,reader,iid)
         assert reader.sha(Path('sealed-native/librocksdb.a'))==recipe['static_rocksdb']['sha256']
         depfile=reader.invoke('cat',Path('target/release/jetstreamer-node.d'))
-        destination,dependencies=depfile.decode().split(': ',1);assert destination=='/work/target/release/jetstreamer-node'
-        scope={r['file']:r for r in read(CONTROL/'parent-sources.json')['parent_sources']};observed={}
-        for name in shlex.split(dependencies):
-            path=Path(os.path.normpath(name));relative=str(path.relative_to(TREE));assert relative in scope
-            assert ref(path)['sha256']==scope[relative]['sha256'],relative;observed[relative]=scope[relative]['sha256']
-        assert 'jetstreamer-node/src/epoch212_presence.rs' in observed and 'historical-runtime/protocol-schema/src/lib.rs' in observed
+        W=runpy.run_path(str(CONTROL/'source_watches.py'))
+        release_log=build['artifacts']['release'];raw=reader.invoke('cat',Path(release_log['cargo_stream_image_path']))
+        assert hashlib.sha256(raw).hexdigest()==release_log['cargo_stream_sha256']
+        output_path=W['output_path']([json.loads(line) for line in raw.splitlines()],TREE)
+        build_output=reader.invoke('cat',output_path)
+        scope={r['file']:r for r in read(CONTROL/'parent-sources.json')['parent_sources']}
+        watches=W['validate'](depfile,scope,TREE,REV,build_output)
+        observed=watches['native_registered_checkout_inputs']
     assert custody['metadata'](IMAGE)==before;custody['no_consumers'](before);M['success'](UNIT,iid,success[0]['__CURSOR'],boot)
     assert ref(KIT/'output/build.json')==build_ref and ref(parent)==build['parent']
     total=sum(p.stat().st_blocks*512 for p in (KIT/'output').iterdir() if p.is_file())+(KIT/'build.log').stat().st_blocks*512;assert total<M['EVIDENCE']
@@ -83,6 +85,9 @@ def validate():
         original_target_custody=a['target_custody'],image_filesystem_uuid=uuid,target_image_postexit_allocated_bytes=before['allocated_bytes'],
         output_and_log_allocated_bytes=total,clean_ext4_check=fsck,cgroup_drained=True,mount_drained=True,cold_bank_pending=True,
         exact_runtime_namespace_preflight_pending=True,replay_admitted=False,publication_authorized=False)
+    assert W['validate'](depfile,scope,TREE,REV,build_output)==watches
+    result.update(watches)
+    result['native_build_script_output_image_path']=str(output_path)
     print(json.dumps(M['save'](KIT/'verified-drain.json',result)))
 if __name__=='__main__':
     with M['LOCK'].open('rb') as lock:

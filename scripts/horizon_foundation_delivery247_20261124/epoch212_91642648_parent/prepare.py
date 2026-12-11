@@ -4,7 +4,7 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent;OPERATOR_REPO=HERE.parents[2]
 M=runpy.run_path(str(HERE/'common.py'))
 ref,bound,read,run,save=(M[k] for k in ('ref','bound','read','run','save'))
-MEMBERS={'common.py','custody.py','build.py','verify-drain.py','cargo_readback.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','parent-sources.json'}
+MEMBERS={'common.py','custody.py','build.py','verify-drain.py','cargo_readback.py','source_watches.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','parent-sources.json'}
 def member(name):return dict(name=name,source=str(HERE/name),sha256=ref(HERE/name)['sha256'],mode=0o555 if name=='parent-link.py' else 0o444)
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -36,7 +36,7 @@ def main():
         path=M['REPO']/row['file'];data=os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
         assert hashlib.sha256(data).hexdigest()==row['sha256'],path
     operator_sources={}
-    for name in sorted(MEMBERS|{'prepare.py','test_preparation.py','README.md'}):
+    for name in sorted(MEMBERS|{'prepare.py','test_preparation.py','test_source_watches.py','README.md'}):
         path=HERE/name;rel=str(path.relative_to(OPERATOR_REPO));data=path.read_bytes()
         assert g('show','origin/account-updates:'+rel)==data
         operator_sources[rel]=hashlib.sha256(data).hexdigest()
