@@ -285,6 +285,28 @@ pub(super) fn check_profile(
     Ok(proof)
 }
 
+fn predecessor_boot(drain: &Value) -> Result<&str> {
+    let boot = text(drain, "pid1_success_cursor")?
+        .split(';')
+        .find_map(|part| part.strip_prefix("b="))
+        .context("epoch 227 predecessor success cursor boot")?;
+    ensure!(hex(boot, 32), "invalid retained predecessor boot");
+    Ok(boot)
+}
+
+fn check_predecessor_success(event: &Value, drain: &Value, iid: &str) -> Result<()> {
+    ensure!(
+        hex(iid, 32)
+            && drain["verifier_invocation"] == iid
+            && event["INVOCATION_ID"] == iid
+            && event["UNIT"] == VERIFIER
+            && event["_BOOT_ID"] == predecessor_boot(drain)?
+            && event["__CURSOR"] == drain["pid1_success_cursor"],
+        "epoch 227 predecessor PID1 success differs from its retained drain"
+    );
+    Ok(())
+}
+
 pub(in super::super) fn require_predecessor(n: &mut Native, inputs: &Value) -> Result<()> {
     let proof = binding(&inputs["predecessor_full_poh"])?;
     ensure!(
@@ -303,12 +325,7 @@ pub(in super::super) fn require_predecessor(n: &mut Native, inputs: &Value) -> R
         hex(iid, 32) && drain["verifier_invocation"] == iid && drain["completion"] == json!(proof),
         "epoch 227 predecessor drain identity changed"
     );
-    let cursor = text(&drain, "pid1_success_cursor")?;
-    let boot = cursor
-        .split(';')
-        .find_map(|part| part.strip_prefix("b="))
-        .context("epoch 227 predecessor success cursor boot")?;
-    ensure!(hex(boot, 32), "invalid retained predecessor boot");
+    let boot = predecessor_boot(&drain)?;
     require_guard_drained(n, &RETAINED_98241655)?;
     for unit in [
         VERIFIER,
@@ -340,13 +357,7 @@ pub(in super::super) fn require_predecessor(n: &mut Native, inputs: &Value) -> R
     )?;
     let event: Value =
         serde_json::from_slice(&rows).context("retained epoch 227 verifier PID1 success")?;
-    ensure!(
-        event["INVOCATION_ID"] == iid
-            && event["UNIT"] == VERIFIER
-            && event["_BOOT_ID"] == boot
-            && event["__CURSOR"] == cursor,
-        "epoch 227 predecessor PID1 success differs from its retained drain"
-    );
+    check_predecessor_success(&event, &drain, iid)?;
     Ok(())
 }
 
@@ -498,6 +509,29 @@ mod tests {
                 check_semantics(&profile, &source, &changed, &manifest).is_err(),
                 "accepted missing {field}"
             );
+        }
+    }
+    #[test]
+    fn retained_98249569_predecessor_success_uses_the_recorded_boot_and_cursor() {
+        let iid = "a173037bc4d846d488482ee6b8318e48";
+        let boot = "3b17d0055c3a4a0e8841da097e0957b5";
+        let cursor = format!("s=retained;i=e57c55;b={boot};m=1baf90c3fc2");
+        let drain = json!({"verifier_invocation":iid,"pid1_success_cursor":cursor});
+        let event = json!({"INVOCATION_ID":iid,"UNIT":VERIFIER,"_BOOT_ID":boot,"__CURSOR":cursor});
+        assert_eq!(predecessor_boot(&drain).unwrap(), boot);
+        check_predecessor_success(&event, &drain, iid).unwrap();
+        for key in ["INVOCATION_ID", "UNIT", "_BOOT_ID", "__CURSOR"] {
+            let mut changed = event.clone();
+            changed[key] = json!("foreign");
+            assert!(
+                check_predecessor_success(&changed, &drain, iid).is_err(),
+                "accepted {key}"
+            );
+        }
+        for cursor in ["", "b=current", "b=", "i=e57c55"] {
+            let mut changed = drain.clone();
+            changed["pid1_success_cursor"] = json!(cursor);
+            assert!(predecessor_boot(&changed).is_err());
         }
     }
     #[test]
