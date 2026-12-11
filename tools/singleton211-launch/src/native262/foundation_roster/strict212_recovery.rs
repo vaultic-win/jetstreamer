@@ -13,6 +13,13 @@ const POLICY: &[u8] =
 const POH: &str = "b31c2634a547b5f13d45d2a58755e4810ce1acc9ce0908eb85ad791bc5b1991a";
 const FAILURE: &str = "a47d7d4259bcc52de646450edd28e6c624207026d92f7ab6a9335f624b3855fa";
 const OLD_IID: &str = "f7bd253c5e7c4c10a9a4a678efd3ffcd";
+fn sealed(path: PathBuf) -> Result<(Bound, Value)> {
+    trusted_parents(&path)?;
+    let binding = Bound::new(&path, hash(&path)?);
+    let document = binding.sealed()?;
+    Ok((binding, document))
+}
+
 pub(super) fn matches(unit: &str) -> bool {
     unit == UNIT || unit == COLLECT
 }
