@@ -1,8 +1,8 @@
 #![recursion_limit = "256"]
 //! Bind the newly qualified retained parent to the unchanged, genuinely restored Bank.
 //! This consumer produces namespace preparation only; it never grants replay or publication.
-use anyhow::{Context, Result, ensure};
-use serde_json::{Value, json};
+use anyhow::{ensure, Context, Result};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -862,11 +862,10 @@ fn prospective(input: &Value) -> Result<Value> {
         .map(|(k, v)| {
             Ok((
                 k.clone(),
-                json!(
-                    v.as_str()
-                        .context("environment value")?
-                        .replace(OLD_ROOT, ROOT)
-                ),
+                json!(v
+                    .as_str()
+                    .context("environment value")?
+                    .replace(OLD_ROOT, ROOT)),
             ))
         })
         .collect::<Result<serde_json::Map<_, _>>>()?;
@@ -891,6 +890,19 @@ fn prospective(input: &Value) -> Result<Value> {
 fn checkpoints() -> String {
     "snapshot-91635541-FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4.tar.zst\nsnapshot-91642648-6wNCfEE4AbYLwAC6wErPUJoG4X8UrCfsV45Kqc1TtSiV.tar.zst\nsnapshot-91649763-BTG5t8meqsasTXvbiM431oAUWh4Pew1sGWrhWbjD1YiE.tar.zst\nsnapshot-91656907-7E1tXvqcRziVUJ7RkodBHPgTvxkHg8AJkMjYBmJwp3RN.tar.zst\n".to_owned()
 }
+fn fit_helper_ref() -> Value {
+    reference(
+        format!("{V}/horizon212-91656907-runtime-build-dec11-v4/admit.py"),
+        "e94a342adf3164d22ddf34ea566397d588aaa10d7fd41f41e2884e51ad20ee6d",
+    )
+}
+fn fit_helper_fields(value: &Value) -> Result<()> {
+    ensure!(
+        value == &fit_helper_ref(),
+        "qualified retained231-aware namespace fitter"
+    );
+    Ok(())
+}
 fn namespace(input: &Value) -> Result<Value> {
     let op = bound(&input["operator"])?;
     ensure!(
@@ -899,14 +911,7 @@ fn namespace(input: &Value) -> Result<Value> {
     );
     let p = bound(&op["prospective_inputs"])?;
     let (_, native_drain) = native_release(&op["native_release"])?;
-    ensure!(
-        op["fit_helper"]
-            == reference(
-                format!("{V}/horizon212-91642648-bank-controls-native-build-dec11-v1/admit.py"),
-                "729da9f92feb9c9c170a2aa231ba329835028e157ec15f90d30f6bbf57c7d485"
-            ),
-        "namespace fitter"
-    );
+    fit_helper_fields(&op["fit_helper"])?;
     artifact(&op["fit_helper"])?;
     ensure!(
         p == prospective(&json!({"parent_verified_drain":p["parent_verified_drain"]}))?,
@@ -933,12 +938,10 @@ fn namespace(input: &Value) -> Result<Value> {
         .iter()
         .map(|v| {
             let mut r = v.clone();
-            r["destination"] = json!(
-                r["destination"]
-                    .as_str()
-                    .unwrap()
-                    .replacen(ROOT, &fixture, 1)
-            );
+            r["destination"] = json!(r["destination"]
+                .as_str()
+                .unwrap()
+                .replacen(ROOT, &fixture, 1));
             r
         })
         .collect::<Vec<_>>();
@@ -995,14 +998,7 @@ fn stage(input: &Value) -> Result<Value> {
             == Path::new(consumer["path"].as_str().context("self executable")?),
         "different stage consumer"
     );
-    ensure!(
-        input["fit_helper"]
-            == reference(
-                format!("{V}/horizon212-91642648-bank-controls-native-build-dec11-v1/admit.py"),
-                "729da9f92feb9c9c170a2aa231ba329835028e157ec15f90d30f6bbf57c7d485"
-            ),
-        "qualified inherited fit helper"
-    );
+    fit_helper_fields(&input["fit_helper"])?;
     artifact(&input["fit_helper"])?;
     native_release(&input["native_release"])?;
     fs::DirBuilder::new().mode(0o700).create(&dir)?;
@@ -1238,6 +1234,18 @@ mod tests {
     }
     #[test]
     fn native_release_rejects_mixed_artifact_revision_and_invocation() {
+        let good_fit = fit_helper_ref();
+        fit_helper_fields(&good_fit).unwrap();
+        for key in ["path", "sha256"] {
+            let mut wrong = good_fit.clone();
+            wrong[key] = Value::Null;
+            assert!(fit_helper_fields(&wrong).is_err(), "namespace fitter {key}");
+        }
+        assert!(fit_helper_fields(&reference(
+            format!("{V}/horizon212-91642648-bank-controls-native-build-dec11-v1/admit.py"),
+            "729da9f92feb9c9c170a2aa231ba329835028e157ec15f90d30f6bbf57c7d485",
+        ))
+        .is_err());
         let artifact = reference(
             "/var/lib/jetstreamer/example/output/roster",
             &"a".repeat(64),
@@ -1476,6 +1484,9 @@ mod tests {
     #[test]
     #[ignore = "genuine accepted parent/receipt metadata only, no repeat compiler, index or archive scan"]
     fn actual_new_parent_and_completed_prefix_are_bound() {
+        let actual_fit = fit_helper_ref();
+        fit_helper_fields(&actual_fit).unwrap();
+        artifact(&actual_fit).unwrap();
         verify_parent(&reference(
             format!("{PARENT_KIT}/verified-drain.json"),
             "b0d6c1466ea065f33e12ef7f9b06f09607cd483e597bad15de3a197cc4dda354",
