@@ -1,0 +1,119 @@
+{
+  "admission_preconditions": [
+    "root release",
+    "source published and remotely contained",
+    "exact current native release and complete current-owner fit",
+    "frozen source packet/command/dependency maps",
+    "PID1 actual compiler drain before helper acceptance"
+  ],
+  "commands": [
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-C",
+      "opt-level=1",
+      "-C",
+      "link-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+      "/home/ubuntu/.jetstreamer-private/foundation212-next-namespace-dec11/tools/horizon257-source-profile/src/bin/epoch212_91656907_runtime.rs",
+      "--test",
+      "--emit=link,dep-info",
+      "-o",
+      "/tmp/runtime-consumer-tests"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-C",
+      "opt-level=1",
+      "-C",
+      "link-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+      "/home/ubuntu/.jetstreamer-private/foundation212-next-namespace-dec11/tools/horizon257-source-profile/src/bin/epoch212_91656907_runtime.rs",
+      "--emit=link,dep-info",
+      "-o",
+      "/var/lib/jetstreamer/horizon212-91656907-runtime-build-dec11-v1/output/runtime-consumer"
+    ]
+  ],
+  "compiler_started": false,
+  "dependencies": {
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib": "90f06f773ac88133929fe4290dae13bcac1c7723018d3bb6134ed66efb731f6b",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib": "37a3e71a8345706eb51352810e7129289f8e06e3fc28ea851bef62c0282a3074",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib": "495dc81f6c49f9482401e64c2f54ae61ec7a6fb364125c934ea83e4d44515cb0"
+  },
+  "donor_accepted_build": {
+    "path": "/var/lib/jetstreamer/horizon212-91649763-runtime-build-dec11-v1/accepted-build.json",
+    "sha256": "e250bc515c269ee508db9afb8a5caf5672a4b0e361a31171e38f46c76e1bc92e"
+  },
+  "expected_ignored_tests_run_separately": 2,
+  "expected_normal_tests": 10,
+  "parent_or_worker_rebuild_required": false,
+  "parent_verified_drain": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/verified-drain.json",
+    "sha256": "b0d6c1466ea065f33e12ef7f9b06f09607cd483e597bad15de3a197cc4dda354"
+  },
+  "proposed_envelope": {
+    "cpus": [
+      30,
+      31
+    ],
+    "maximum_seconds": 120,
+    "memory_max_bytes": 1073741824,
+    "memory_swap_max_bytes": 0,
+    "persistent_bytes": 134217728,
+    "siblings": [
+      94,
+      95
+    ]
+  },
+  "publication_authorized": false,
+  "resource_census_taken": false,
+  "retained_payload_bytes_to_transfer": 0,
+  "rustc": {
+    "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+  },
+  "schema": "foundation-212-91656907-source-only-runtime-qualification-plan-v1",
+  "source": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation212-next-namespace-dec11/tools/horizon257-source-profile/src/bin/epoch212_91656907_runtime.rs",
+    "sha256": "da9be4d8955b6a246bdd0058a376953a903ca137d63be1282242aff2d6d0058c"
+  },
+  "source_packet": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation212-next-namespace-dec11/scripts/horizon_foundation_delivery247_20261124/epoch212_91656907_source/prepared/source-prospect.json",
+    "sha256": "0ab225ce3d38d02d28e05bbb47f1f47bbe0ab47a0621792652373424e0d1bc07"
+  },
+  "tests": [
+    [
+      "/tmp/runtime-consumer-tests",
+      "--test-threads=1"
+    ],
+    [
+      "/tmp/runtime-consumer-tests",
+      "--ignored",
+      "--exact",
+      "tests::actual_source_and_old_bank_reuse_metadata_are_exact",
+      "--test-threads=1"
+    ],
+    [
+      "/tmp/runtime-consumer-tests",
+      "--ignored",
+      "--exact",
+      "tests::actual_new_parent_and_completed_prefix_are_bound",
+      "--test-threads=1"
+    ]
+  ]
+}
