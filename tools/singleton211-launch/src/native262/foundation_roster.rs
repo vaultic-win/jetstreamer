@@ -7,6 +7,7 @@ mod verification296;
 mod verification_handoff;
 mod bank_handoff230;
 mod following230;
+mod strict212_recovery;
 mod following266;
 mod following264;
 mod bank_handoff264;
@@ -3299,6 +3300,12 @@ fn measure(
         if before.contains(unit) {
             ensure!(verification_handoffs.insert(unit.to_owned(), bank_handoff230::active(n, unit)?).is_none(),
                     "duplicate epoch 230 Bank handoff owner");
+        }
+    }
+    for unit in [strict212_recovery::UNIT, strict212_recovery::COLLECT] {
+        if before.contains(unit) {
+            ensure!(verification_handoffs.insert(unit.to_owned(), strict212_recovery::active(n, unit)?).is_none(),
+                "strict-only recovery owner booked twice");
         }
     }
     if before.contains(following230::UNIT) {

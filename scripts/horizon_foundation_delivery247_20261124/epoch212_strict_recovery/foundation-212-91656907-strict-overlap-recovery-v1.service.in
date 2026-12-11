@@ -1,0 +1,32 @@
+[Unit]
+Description=Exact epoch 212 strict-overlap run
+OnSuccess=foundation-212-91656907-strict-overlap-recovery-collect-v1.service
+
+[Service]
+Type=exec
+User=root
+Group=root
+ExecStart=/var/lib/jetstreamer/horizon212-91656907-strict-overlap-recovery-dec11-v1/recover run @PLAN_SHA@ @ADMISSION_SHA@
+AllowedCPUs=40-41
+CPUAffinity=40-41
+MemoryMax=5G
+MemorySwapMax=0
+RuntimeMaxSec=1980s
+TimeoutStopSec=15s
+KillMode=control-group
+Restart=no
+TasksMax=128
+LimitFSIZE=8388608
+UMask=0077
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer/horizon212-91656907-strict-overlap-recovery-dec11-v1
+ReadOnlyPaths=/var/lib/jetstreamer/horizon212-91656907-strict-overlap-recovery-dec11-v1/recover /var/lib/jetstreamer/horizon212-91656907-strict-overlap-recovery-dec11-v1/plan.json /var/lib/jetstreamer/horizon212-91656907-strict-overlap-recovery-dec11-v1/admission.json /var/lib/jetstreamer/horizon212-91656907-strict-overlap-recovery-dec11-v1/deployment-seal-receipt.json /var/lib/jetstreamer/horizon212-91656907-strict-overlap-recovery-dec11-v1/SHA256SUMS
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+Environment=RUST_MIN_STACK=67108864 MALLOC_ARENA_MAX=2
+StandardOutput=journal
+StandardError=journal

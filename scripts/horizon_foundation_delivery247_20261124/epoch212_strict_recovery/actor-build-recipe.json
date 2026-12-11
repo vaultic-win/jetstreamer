@@ -1,0 +1,114 @@
+{
+  "schema": "foundation-epoch212-strict-recovery-actor-build-recipe-v1",
+  "root_admission_required": true,
+  "executable_without_fresh_admission": false,
+  "worktree": "/home/ubuntu/.jetstreamer-private/foundation212-strict-recovery-dec11",
+  "source_files": {
+    "tools/horizon257-source-profile/src/bin/epoch212_strict_recovery.rs": "a8e509e9e9ade72c651a145d435a486e36c0639330c0209aac7bf607698d2d5d",
+    "tools/horizon257-source-profile/src/strict212_recovery_policy.rs": "040083e555d1c1570d1bc67c9ea839dc7592b3fb5e99e9219c9cb72178951683"
+  },
+  "rustc": {
+    "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+  },
+  "dependencies": {
+    "anyhow": {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+      "sha256": "90f06f773ac88133929fe4290dae13bcac1c7723018d3bb6134ed66efb731f6b"
+    },
+    "serde_json": {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+      "sha256": "37a3e71a8345706eb51352810e7129289f8e06e3fc28ea851bef62c0282a3074"
+    },
+    "sha2": {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+      "sha256": "495dc81f6c49f9482401e64c2f54ae61ec7a6fb364125c934ea83e4d44515cb0"
+    },
+    "libc": {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/release/deps/liblibc-1353d01eceea9c4e.rlib",
+      "sha256": "2b0a48e5c00b94ced601be883dfeb7f258ba193b94a502a5bfab02774e043936"
+    }
+  },
+  "commands": [
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-C",
+      "opt-level=1",
+      "-C",
+      "link-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+      "--extern",
+      "libc=/home/ubuntu/workspace/jetstreamer/target/release/deps/liblibc-1353d01eceea9c4e.rlib",
+      "/home/ubuntu/.jetstreamer-private/foundation212-strict-recovery-dec11/tools/horizon257-source-profile/src/bin/epoch212_strict_recovery.rs",
+      "-o",
+      "/var/lib/jetstreamer/horizon212-91656907-strict-overlap-actor-build-dec11-v1/output/recover"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-C",
+      "opt-level=1",
+      "-C",
+      "link-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+      "--extern",
+      "libc=/home/ubuntu/workspace/jetstreamer/target/release/deps/liblibc-1353d01eceea9c4e.rlib",
+      "--test",
+      "/home/ubuntu/.jetstreamer-private/foundation212-strict-recovery-dec11/tools/horizon257-source-profile/src/bin/epoch212_strict_recovery.rs",
+      "-o",
+      "/var/lib/jetstreamer/horizon212-91656907-strict-overlap-actor-build-dec11-v1/output/recover-tests"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon212-91656907-strict-overlap-actor-build-dec11-v1/output/recover-tests",
+      "--test-threads=1"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon212-91656907-strict-overlap-actor-build-dec11-v1/output/recover-tests",
+      "--ignored",
+      "--exact",
+      "tests::actual_retained_poh_failure_and_output_metadata_match",
+      "--test-threads=1"
+    ]
+  ],
+  "output_directory": "/var/lib/jetstreamer/horizon212-91656907-strict-overlap-actor-build-dec11-v1/output",
+  "candidate_envelope": {
+    "cpus": [
+      30,
+      31
+    ],
+    "siblings": [
+      94,
+      95
+    ],
+    "memory_bytes": 1073741824,
+    "memory_swap_bytes": 0,
+    "incremental_disk_bytes": 134217728,
+    "duration_seconds": 120
+  },
+  "normal_test_count": 6,
+  "ignored_actual_metadata_test_count": 1,
+  "archive_payload_scans": false,
+  "full_poh_repeated": false,
+  "acceptance_requires": [
+    "All source and compiler/dependency bytes equal published revision and sealed manifest",
+    "Fresh qualified native full fit plus exact PID1 envelope",
+    "Both rustc commands and all seven selected tests succeed",
+    "PID1 success journal bound to actual unit/invocation/boot; PID0 and cgroup physically gone",
+    "Root publishes immutable accepted-build with exact actor SHA and source maps before native pin substitution"
+  ]
+}
