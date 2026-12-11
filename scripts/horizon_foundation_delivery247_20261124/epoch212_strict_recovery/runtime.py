@@ -5,12 +5,12 @@ reuses the exact accepted native fitter and controller supplement. No PoH comman
 or legacy-state write is present. Each resource action is explicitly root-timed.
 """
 from pathlib import Path
-import fcntl, hashlib, json, os, runpy, stat, subprocess, sys, time
+import fcntl, hashlib, json, os, re, runpy, stat, subprocess, sys, time
 
 V = Path('/var/lib/jetstreamer')
 REPO = Path('/home/ubuntu/workspace/jetstreamer')
 AUDIT = Path('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g')
-STAGE = AUDIT/'212-strict-runtime-preparation-dec11-v2'
+STAGE = AUDIT/'212-strict-runtime-preparation-dec11-v3'
 STATE = V/'horizon212-91656907-strict-overlap-recovery-dec11-v1'
 OPERATOR = V/'horizon212-91656907-strict-overlap-operator-dec11-v1'
 SOURCE = 'scripts/horizon_foundation_delivery247_20261124/epoch212_strict_recovery/'
@@ -171,6 +171,37 @@ def admission_controller(h,phase):
     assert Path('/proc/self/cgroup').read_text()=='0::'+p['ControlGroup']+'\n'
     return dict(unit=unit,properties=p,pid=os.getpid(),memory_bytes=512<<20)
 
+def sandbox_policy(qualification,plan_ref,plan,receipts):
+    q=qualification
+    assert q['schema']=='foundation-strict212-sandbox-qualification-v1'
+    assert q['plan']==plan_ref and q['services_drained'] is True and q['admission_not_created'] is True
+    assert q['full_poh_repeated'] is False and q['publication_authorized'] is False
+    assert set(q['phases'])==set(receipts)=={'run','collect'}
+    for phase,cpu,ram in [('run','40-41',5<<30),('collect','45',1<<30)]:
+        row=q['phases'][phase];r=receipts[phase];unit=FIXTURE+phase+'-v1.service'
+        assert row['unit']==r['unit']==unit and row['cgroup_gone'] is True
+        assert row['receipt']['path']==str(STATE/('sandbox-'+phase+'.json'))
+        assert re.fullmatch('[0-9a-f]{64}',row['receipt']['sha256'])
+        assert row['pid1_success'].startswith('s=') and re.fullmatch('[0-9a-f]{32}',r['invocation'])
+        assert re.fullmatch('[0-9a-f]{32}',r['boot_id'])
+        assert r['schema']=='foundation-strict212-sandbox-proof-v1' and r['phase']==phase
+        assert r['plan']==plan_ref and r['actor']==plan['actor']
+        assert r['source_sha256']==plan['source_sha256'] and r['policy_sha256']==plan['policy_sha256']
+        assert r['capabilities']==6 and r['effective_uids']==r['effective_gids']==['0']*4
+        assert r['archive_payload_bytes_read']==0 and r['admission_absent'] is True
+        assert r['receipt_create_fsync_readback'] is True and r['publication_authorized'] is False
+        owner=r['owner']
+        assert owner['Id']==unit and owner['InvocationID']==r['invocation'] and int(owner['MainPID'])>0
+        assert owner['AllowedCPUs']==cpu and owner['MemoryMax']==str(ram) and owner['MemorySwapMax']=='0'
+        assert owner['ProtectSystem']=='strict' and owner['ProtectHome']=='read-only'
+        assert owner['PrivateNetwork']==owner['NoNewPrivileges']=='yes'
+        assert owner['ReadWritePaths']==str(STATE)
+        protected={str(STATE/n) for n in ('recover','plan.json','deployment-seal-receipt.json','SHA256SUMS')}
+        assert protected.issubset(owner['ReadOnlyPaths'].split())
+        opened={x['path']:x for x in r['opened']};assert len(opened)==len(r['opened']) and len(opened)>=14
+        assert protected.issubset(opened)
+        assert all(x['readonly_open'] is True and x['write_rejected_errno']==30 and x['payload_bytes_read']==0 for x in opened.values())
+
 def fixtures(h):
     controller=admission_controller(h,'sandbox')
     source_proof(h,True)
@@ -198,7 +229,7 @@ def fixtures(h):
             h['drained'](name)
             cursor=h['clean_success'](name,result['invocation'],result['boot_id'])
             results[phase]=dict(receipt=r,pid1_success=cursor,unit=name,cgroup_gone=True,argv=argv)
-        return save(h,STAGE/'sandbox-qualified.json',dict(fit=fitref,phases=results,plan=prepared['plan'],services_drained=True,
+        return save(h,STAGE/'sandbox-qualified.json',dict(schema='foundation-strict212-sandbox-qualification-v1',fit=fitref,phases=results,plan=prepared['plan'],services_drained=True,
           admission_not_created=True,full_poh_repeated=False,publication_authorized=False))
 
 def install_and_launch(h):
@@ -207,9 +238,14 @@ def install_and_launch(h):
     prepared=h['bound'](h['reference'](STAGE/'prepared.json'))
     for name,d in prepared['operator_files'].items(): assert digest(OPERATOR/name)==d
     q=h['bound'](h['reference'](STAGE/'sandbox-qualified.json'))
-    assert q['plan']==prepared['plan'] and q['services_drained']
+    plan=h['bound'](prepared['plan'])
+    receipts={phase:h['bound'](row['receipt']) for phase,row in q['phases'].items()}
+    sandbox_policy(q,prepared['plan'],plan,receipts)
+    h['bound'](q['fit'])
     for phase,x in q['phases'].items():
-        h['bound'](x['receipt']);h['drained'](x['unit'])
+        r=receipts[phase];h['drained'](x['unit'])
+        assert r['boot_id']==Path('/proc/sys/kernel/random/boot_id').read_text().strip().replace('-','')
+        assert h['clean_success'](x['unit'],r['invocation'],r['boot_id'])==x['pid1_success']
     for unit in (UNIT,COLLECT):
         assert h['props'](unit,'LoadState,ActiveState,Job')==dict(LoadState='not-found',ActiveState='inactive',Job='')
         assert not Path('/etc/systemd/system',unit).exists()

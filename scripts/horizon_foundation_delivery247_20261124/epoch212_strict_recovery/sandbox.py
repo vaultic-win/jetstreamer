@@ -62,11 +62,12 @@ def main():
     # This is a fixture receipt, never a recovery launch, admission or completion.
     p=STATE/('sandbox-'+phase+'.json')
     payload=(json.dumps(dict(schema='foundation-strict212-sandbox-proof-v1',phase=phase,unit=unit,invocation=iid,
+      plan={'path':str(plan_path),'sha256':plan_sha},actor=plan['actor'],source_sha256=plan['source_sha256'],policy_sha256=plan['policy_sha256'],
       boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip().replace('-',''),owner=props,
       effective_uids=status['Uid'].split(),effective_gids=status['Gid'].split(),capabilities=6,
       network_namespace=os.readlink('/proc/self/ns/net'),mount_namespace=os.readlink('/proc/self/ns/mnt'),interfaces=interfaces,
       opened=opened,actor_check=checked,environment_names=sorted(os.environ),archive_payload_bytes_read=0,
-      admission_absent=not (STATE/'admission.json').exists(),publication_authorized=False),sort_keys=True,indent=2)+'\n').encode()
+      admission_absent=not (STATE/'admission.json').exists(),receipt_create_fsync_readback=True,publication_authorized=False),sort_keys=True,indent=2)+'\n').encode()
     fd=os.open(p,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o400)
     try:os.write(fd,payload);os.fsync(fd)
     finally:os.close(fd)
