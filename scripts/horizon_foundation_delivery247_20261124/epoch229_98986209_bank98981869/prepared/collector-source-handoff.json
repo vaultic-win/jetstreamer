@@ -1,0 +1,45 @@
+{
+  "schema": "foundation-229-later-causal-collector-source-handoff-v1",
+  "module": "/home/ubuntu/.jetstreamer-private/foundation229-bank98981869-controls-dec11/tools/horizon266-overlap-compare/src/terminal/hourly229_later_causal.rs",
+  "sha256": "d98a67b11cbfb621cd1e8a1f83636800f137863713c6e7f31fd0d86b0e5b8676",
+  "normal_selectors": [
+    "terminal::hourly::hourly229_later_causal::tests::entry_ordinal_accounts_for_ticks_and_previous_transactions",
+    "terminal::hourly::hourly229_later_causal::tests::wrong_bank_poh_or_slot_fails",
+    "terminal::hourly::hourly229_later_causal::causal_negatives::merkle_rejects_leaf_order_duplicates_and_token_reinsertion",
+    "terminal::hourly::hourly229_later_causal::causal_negatives::bank_inputs_and_worker_identity_are_bound",
+    "terminal::hourly::hourly229_later_causal::signed_negatives::changed_signed_transaction_fee_status_and_entry_are_rejected",
+    "terminal::hourly::hourly229_later_causal::later_negatives::later_signed_wire_fee_status_index_and_entry_are_bound",
+    "terminal::hourly::hourly229_later_causal::later_negatives::later_reconstruction_rejects_every_bank_input_drift",
+    "terminal::hourly::hourly229_later_causal::later_negatives::later_single_leaf_requires_the_exact_unchanged_token_and_stock_bank",
+    "terminal::hourly::hourly229_later_causal::later_negatives::later_slot_hashes_and_dynamic_worker_image_are_exact",
+    "terminal::hourly::hourly229_later_causal::later_negatives::later_trace_parser_rejects_duplicates_missing_fields_and_wrong_order"
+  ],
+  "ignored_actual_source_selector": "terminal::hourly::hourly229_later_causal::later_negatives::later_causal_revalidates_the_retained_signed_source_and_wire_identities",
+  "tests_executed": false,
+  "rustfmt_parse_passed": true,
+  "required_runtime_copies": [
+    {
+      "name": "later-signed-divergence.json",
+      "source": "/home/ubuntu/.jetstreamer-private/epoch229-98981870-mismatch-dec10-v1/signed-divergence-v2.json",
+      "sha256": "5ff608b4e91f8530b3c9598f70cca4ae304d96cdacd6d3580177b0ebafda317c"
+    },
+    {
+      "name": "later-token-signed-wire.bin",
+      "source": "/home/ubuntu/.jetstreamer-private/epoch229-98981870-mismatch-dec10-v1/slot-98981869-tx116.bin",
+      "sha256": "0332b7a0ec93a0bb34993241b27ebbcda5d25c226c77a431f6eb5ceb67af4e12",
+      "bytes": 415
+    },
+    {
+      "name": "later-vote-signed-wire.bin",
+      "source": "/home/ubuntu/.jetstreamer-private/epoch229-98981870-mismatch-dec10-v1/failing-vote.bin",
+      "sha256": "9ddfabe2b3f7c8d1bb26d4470bd04a1690291d39724d0db5f8c49098666b35bd",
+      "bytes": 330
+    }
+  ],
+  "interface": "verify matches prior signature; returns flat prior differential fields (banks,signed_sources,stock_after_one_leaf_reinsertion,worker_pid), prior signed_markers/archive_witnesses, plus later_causal_discriminator banks4/signed_sources2/new stock proof",
+  "late_parent_markers_expected": false,
+  "worker_executable": "Exact same dynamically named ROOT/scratch/.historical-runtime/jetstreamer-historical-parent-<6alnum>/bound-worker/historical-worker across both proofs, actual worker guard PID and compiled f482 worker binding; node378 canonical namespace path.",
+  "vote_location": "global index151, entry180, ordinal0; captured failure tx_start151/tx_count1",
+  "missing_runtime_fields": [],
+  "source_only": true
+}
