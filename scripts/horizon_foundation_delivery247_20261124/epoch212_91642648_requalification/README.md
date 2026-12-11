@@ -59,3 +59,5 @@ closed image, with read-only debugfs/fsck calls inherited from the reviewed
 verifier. No previous image timestamps or success state are synthesized.
 `test_requalification.py` uses retained small metadata and synthetic subprocess
 results only; it never accesses the image or runs a retained executable.
+
+The second recovery generation distinguishes systemd’s empty mode-000 executable mask from original worker bytes. It requires an empty immutable placeholder and actual kernel EACCES before any retained parent test; the independent verifier rechecks this receipt. The failed first recovery remains immutable.

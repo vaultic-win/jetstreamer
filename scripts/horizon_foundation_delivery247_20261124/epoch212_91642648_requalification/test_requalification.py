@@ -68,7 +68,7 @@ class Recovery(unittest.TestCase):
    ast.parse(p.read_text(),str(p))
    if p.name!='test_requalification.py':self.assertNotIn("'reset-failed'",p.read_text())
   q=(HERE/'qualify.py').read_text();self.assertNotIn("['cargo'",q);self.assertNotIn('cargo build',q)
-  self.assertIn("except (FileNotFoundError,PermissionError):pass",q)
+  self.assertIn("mask=masked_worker",q)
  def test_strict_combined120_plus180_window(self):
   deadline=datetime.datetime.fromisoformat('2026-12-11T01:38:31+00:00').timestamp()
   b=dict(maximum_seconds=120,verification_seconds=180,next_routine_not_before_utc='2026-12-11T01:38:31Z')
@@ -78,4 +78,10 @@ class Recovery(unittest.TestCase):
  def test_original_receipt_snapshot_preserves_inodes_and_hashes(self):
   rows=C['original_snapshots'](self.origin);self.assertIn(C['FAILURE']['path'],rows)
   self.assertEqual(rows[C['FAILURE']['path']]['sha256'],C['FAILURE']['sha256']);self.assertGreater(len(rows),20)
+ def test_masked_worker_requires_empty_mode000_and_kernel_eacces(self):
+  import errno
+  path='/exact/worker';row=dict(path=path,regular=True,bytes=0,permission_bits=0,read_bytes=0,exec_errno=errno.EACCES,identity_unchanged=True)
+  self.assertTrue(C['masked_worker_contract'](row,path))
+  for key,value in [('path','/foreign'),('regular',False),('bytes',1),('permission_bits',0o500),('read_bytes',1),('exec_errno',errno.ENOEXEC),('identity_unchanged',False)]:
+   with self.subTest(key=key),self.assertRaises(AssertionError):C['masked_worker_contract'](row|{key:value},path)
 if __name__=='__main__':unittest.main()

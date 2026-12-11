@@ -1,5 +1,5 @@
 """Rerun exact native tests and corrected CLI probes from a read-only retained image."""
-import hashlib,json,os,runpy,shutil,socket,subprocess
+import errno,hashlib,json,os,runpy,shutil,socket,stat,subprocess
 from pathlib import Path
 HERE=Path(__file__).resolve().parent;C=runpy.run_path(str(HERE/'common.py'))
 class MountedReader:
@@ -21,6 +21,25 @@ def captured(executable,args,name,iid,env,cwd):
  receipt=C['save'](C['OUT']/(name+'.json'),row)
  return row,receipt
 
+def masked_worker(path):
+ p=Path(path);before=p.lstat()
+ # systemd masks the executable with its empty mode-000 regular file.
+ # CAP_DAC_READ_SEARCH permits opening that placeholder, never execution.
+ assert p.resolve()==p and stat.S_ISREG(before.st_mode)
+ assert before.st_size==0 and stat.S_IMODE(before.st_mode)==0
+ with p.open('rb') as f:
+  opened=os.fstat(f.fileno());assert (opened.st_dev,opened.st_ino)==(before.st_dev,before.st_ino)
+  content=f.read(1);assert content==b''
+ try:
+  subprocess.run([str(p)],check=False,timeout=5,capture_output=True)
+ except OSError as e:
+  denied=e.errno
+ else:raise AssertionError('masked worker execution was not denied')
+ after=p.lstat();same=all(getattr(before,k)==getattr(after,k) for k in ('st_dev','st_ino','st_size','st_mode','st_mtime_ns','st_ctime_ns'))
+ row=dict(path=str(p),regular=True,bytes=before.st_size,permission_bits=stat.S_IMODE(before.st_mode),read_bytes=len(content),exec_errno=denied,identity_unchanged=same,device=before.st_dev,inode=before.st_ino)
+ C['masked_worker_contract'](row,p)
+ return row
+
 def main():
  assert __debug__ and os.geteuid()==0 and HERE==C['CONTROL']
  b,origin,release=C['check_metadata']();a=C['bound'](C['ref'](C['KIT']/'admission.json'))
@@ -34,9 +53,7 @@ def main():
  assert custody['metadata'](M['IMAGE'])==a['image_before']==origin['image']
  dev=Path('/work').stat().st_dev;backing=Path(f'/sys/dev/block/{os.major(dev)}:{os.minor(dev)}/loop/backing_file').read_text().strip()
  assert Path('/'+backing.lstrip('/')).stat().st_ino==a['image_before']['inode']
- try:
-  with Path(M['WORKER']['path']).open('rb'):raise AssertionError('historical worker accessible')
- except (FileNotFoundError,PermissionError):pass
+ mask=masked_worker(M['WORKER']['path']);mask_ref=C['save'](C['OUT']/'worker-mask.json',mask)
  before=C['original_snapshots'](origin);assert before==a['original_metadata_snapshot']
  reader=MountedReader();retained=C['retained_build'](reader,origin)
  node=reader.path('target/release/jetstreamer-node');harness=reader.path(C['HARNESS'])
@@ -58,6 +75,6 @@ def main():
  with node.open('rb') as src,(C['OUT']/'jetstreamer-node').open('xb') as dst:
   os.fchmod(dst.fileno(),0o500);shutil.copyfileobj(src,dst);dst.flush();os.fsync(dst.fileno())
  assert C['ref'](C['OUT']/'jetstreamer-node')==retained['parent']
- result=dict(schema='foundation-212-parent-artifact-requalification-result-v1',qualification_invocation=iid,original_compilation_invocation=C['OLD_IID'],original_compiler_result='exit-code',cargo_rerun=False,original_failure=C['FAILURE'],private_probe_diagnosis=C['DIAGNOSIS'],source_revision=M['REV'],source=origin['refs']['source'],admission=C['ref'](C['KIT']/'admission.json'),retained_cargo=retained,tests=tests,probes=probes,private_parent_mode=0o700,snapshot_intentionally_absent=True,worker_inaccessible=True,image_unchanged=True,original_metadata_unchanged=True,replay_admitted=False,publication_authorized=False)
+ result=dict(schema='foundation-212-parent-artifact-requalification-result-v1',qualification_invocation=iid,original_compilation_invocation=C['OLD_IID'],original_compiler_result='exit-code',cargo_rerun=False,original_failure=C['FAILURE'],private_probe_diagnosis=C['DIAGNOSIS'],source_revision=M['REV'],source=origin['refs']['source'],admission=C['ref'](C['KIT']/'admission.json'),retained_cargo=retained,tests=tests,probes=probes,worker_mask=mask_ref,private_parent_mode=0o700,snapshot_intentionally_absent=True,worker_inaccessible=True,image_unchanged=True,original_metadata_unchanged=True,replay_admitted=False,publication_authorized=False)
  print(json.dumps(C['save'](C['OUT']/'qualification.json',result)))
 if __name__=='__main__':main()

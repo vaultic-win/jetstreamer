@@ -4,10 +4,10 @@ from pathlib import Path
 V=Path('/var/lib/jetstreamer')
 ORIGINAL=V/'horizon212-91642648-parent-build-dec10-v1'
 OLD=ORIGINAL/'controls'
-KIT=V/'horizon212-91642648-parent-requalification-dec11-v1'
+KIT=V/'horizon212-91642648-parent-requalification-dec11-v2'
 CONTROL=KIT/'controls';OUT=KIT/'output'
-UNIT='qa-foundation-212-91642648-parent-requalification-dec11-v1.service'
-VERIFY_SCOPE='qa-foundation-212-91642648-parent-independent-verifier-dec11-v1.scope'
+UNIT='qa-foundation-212-91642648-parent-requalification-dec11-v2.service'
+VERIFY_SCOPE='qa-foundation-212-91642648-parent-independent-verifier-dec11-v2.scope'
 OLD_UNIT='qa-foundation-212-91642648-parent-build-dec10-v1.service'
 OLD_IID='7454fd9d61914f82916931ab73ea1189'
 FAILURE={'path':str(ORIGINAL/'route-probe-failure.json'),'sha256':'391eebe1f3ce789ddf38ff868a30c4df5e2088e93c8d0b8bd779786b7740079c'}
@@ -124,3 +124,11 @@ def retained_build(reader,origin):
  for kind in ('release','test'):R['cargo_pass'](kind,d,reader,OLD_IID)
  assert reader.sha(Path('target/release/jetstreamer-node'))==PARENT_SHA and reader.sha(Path(HARNESS))==HARNESS_SHA
  return d
+
+
+def masked_worker_contract(row,path):
+ import errno
+ assert row['path']==str(path) and row['regular'] is True
+ assert row['bytes']==0 and row['permission_bits']==0 and row['read_bytes']==0
+ assert row['exec_errno']==errno.EACCES and row['identity_unchanged'] is True
+ return True
