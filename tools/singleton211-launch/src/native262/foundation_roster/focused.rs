@@ -4495,6 +4495,36 @@ mod tests {
     }
 
     #[test]
+    fn every_hourly_replay_has_one_global_scope_registration() {
+        for hourly in FIRST_HOURLY {
+            let matching: Vec<_> = SCOPES.iter()
+                .filter(|scope| scope.unit == hourly.replay.unit).collect();
+            assert_eq!(matching.len(), 1,
+                "hourly replay {} is missing or duplicated in global census", hourly.replay.unit);
+            let found = by_unit(hourly.replay.unit).expect("registered hourly replay");
+            assert_eq!(found.guard, hourly.replay.guard);
+            assert_eq!(found.root, hourly.replay.root);
+            assert_eq!(found.state, hourly.replay.state);
+            assert_eq!(found.profile_sha, hourly.replay.profile_sha);
+            assert_eq!(found.preflight_sha, hourly.replay.preflight_sha);
+            assert_eq!((found.epoch, found.first, found.last),
+                       (hourly.replay.epoch, hourly.replay.first, hourly.replay.last));
+        }
+    }
+
+    #[test]
+    fn third_causal229_is_discoverable_by_the_generic_roster() {
+        let scope = by_unit(third229_98986209::UNIT).expect("third causal229 registered");
+        let hourly = first_hourly(scope.unit).expect("third causal229 terminal");
+        assert_eq!(scope.kind, third229_98986209::KIND);
+        assert_eq!(scope.state, third229_98986209::STATE);
+        assert_eq!(scope.guard, third229_98986209::GUARD);
+        assert_eq!(hourly.terminal_unit, third229_98986209::TERMINAL);
+        assert_eq!(scope.profile_sha, third229_98986209::PROFILE_SHA);
+        assert_eq!(scope.preflight_sha, third229_98986209::PREFLIGHT_SHA);
+    }
+
+    #[test]
     fn retained_296_split_prices_home_and_scratch_in_separate_budgets() {
         let scope = by_unit(RETAINED_128245311_296.unit).unwrap();
         let hourly = first_hourly(scope.unit).unwrap();
