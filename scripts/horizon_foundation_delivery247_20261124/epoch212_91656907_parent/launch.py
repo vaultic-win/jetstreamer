@@ -1,0 +1,65 @@
+"""Admit a new 212 parent only after the exact next231 cache release and a fresh full fit."""
+import fcntl,hashlib,json,os,runpy,subprocess,sys,time
+from pathlib import Path
+M=runpy.run_path(str(Path(__file__).resolve().parent/'common.py'))
+V,KIT,CONTROL,UNIT,REPO,REV,LOCK,IMAGE=(M[k] for k in ('V','KIT','CONTROL','UNIT','REPO','REV','LOCK','IMAGE'))
+ref,bound,read,run,save,props=(M[k] for k in ('ref','bound','read','run','save','props'))
+MEMBERS={'common.py','custody.py','build.py','verify-drain.py','cargo_readback.py','source_watches.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','parent-sources.json','epoch-hashes.txt','retained_protocol.py','runtime-settings.json','contract.py','cache-donor-contract.json','protocol-cache-binding.json'}
+def check():
+    assert __debug__ and os.geteuid()==0 and Path(__file__).resolve()==CONTROL/'launch.py'
+    b=read(CONTROL/'roster-binding.json');assert b['schema']=='foundation-212-91656907-parent-compiler-binding-v1'
+    assert M['CONFIG']==dict(checkout=str(REPO),revision=REV,source_packet=M['SOURCE'])
+    assert b['parent_revision']==REV and b['compiler_started'] is False and b['maximum_seconds']==M['MAXIMUM']
+    assert set(b['controls'])==MEMBERS and set(b['metadata_files'])=={'verified-worker-input.json'}
+    for n,r in (b['controls']|b['metadata_files']).items():assert r['path']==str(CONTROL/n) and M['file'](r)
+    assert (CONTROL/'parent-link.py').stat().st_mode&0o777==0o555
+    release=bound(b['release']);native=bound(release['build']);nl=bound(native['launch'])
+    assert release['roster']==native['artifact']==ref(release['roster']['path']) and native['tests_passed'] is True and native['publication_authorized'] is False
+    assert native['source_revision']==release['source_revision'] and native['invocation_id']==nl['owner']['InvocationID']
+    M['success'](bound(nl['admission'])['unit'],native['invocation_id'],native['pid1_success'],Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+    git=['git','-c','safe.directory='+str(REPO),'-C',str(REPO)]
+    assert run(*git,'rev-parse','HEAD')==REV and not run(*git,'status','--porcelain')
+    run(*git,'merge-base','--is-ancestor',REV,'origin/account-updates')
+    for name,digest in (native['source_hashes']|b['operator_sources']).items():assert hashlib.sha256(subprocess.check_output([*git,'show','origin/account-updates:'+name])).hexdigest()==digest,name
+    recipe=read(CONTROL/'recipe.json');runpy.run_path(str(CONTROL/'contract.py'))['recipe_fields'](recipe);assert recipe['cwd']==str(REPO) and recipe['commit']==REV and recipe['resolved_features']==[] and recipe['proposal']['wall_seconds']==M['MAXIMUM']
+    for r in recipe['toolchain'].values():assert ref(r['path'])['sha256']==r['sha256']
+    for row in read(CONTROL/'parent-sources.json')['parent_sources']:
+        p=REPO/row['file'];data=os.readlink(p).encode() if p.is_symlink() else p.read_bytes();assert hashlib.sha256(data).hexdigest()==row['sha256'],p
+    assert M['worker_binding']()==b['worker_binding']==read(CONTROL/'verified-worker-input.json')
+    d=M['donor_binding'](b['donor_drain']);c=bound(b['released_custody']);M['released_fields'](c,b['donor_drain'],d)
+    assert c['capture_actor']['sha256']==ref(CONTROL/'custody.py')['sha256'] and c['capture_common']['sha256']==ref(CONTROL/'common.py')['sha256']
+    assert runpy.run_path(str(CONTROL/'retained_protocol.py'))['binding_from_receipts'](b['donor_drain'])==read(CONTROL/'protocol-cache-binding.json')
+    return b,release
+
+def main():
+    assert sys.argv[1:] in (['check'],['run']);b,release=check()
+    if sys.argv[1]=='check':print(json.dumps(dict(metadata_checks_passed=True,compiler_started=False,image_accessed=False)));return
+    M['check_window'](b,time.time());empty=dict(LoadState='not-found',ActiveState='inactive',Job='',MainPID='0')
+    assert props(UNIT,list(empty))==empty and not (KIT/'admission.json').exists() and not list((KIT/'output').iterdir())
+    folder=V/('horizon262-foundation-roster-212-91656907-parent-'+str(time.time_ns()))
+    census_ref=json.loads(run(release['roster']['path'],folder,'--active-census-ready-226'));census=bound(census_ref)
+    fitter=runpy.run_path(str(CONTROL/'fit.py'));custody=runpy.run_path(str(CONTROL/'custody.py'))
+    with LOCK.open('rb') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        c=custody['custody'](b);disk=M['IMAGE_BYTES']-c['image']['allocated_bytes']+M['EVIDENCE'];assert disk>0
+        fit=fitter['live'](census,KIT,{30,31},M['MEMORY'],disk);M['check_window'](b,time.time())
+        assert M['worker_binding']()==b['worker_binding']
+        assert custody['metadata'](IMAGE)=={k:v for k,v in c['image'].items() if k!='filesystem_uuid'}
+        custody['no_consumers'](c['image']);assert props(UNIT,list(empty))==empty
+        tc=save(KIT/'target-custody.json',c)
+        a=dict(schema='foundation-212-91656907-parent-compiler-admission-v1',actor=ref(CONTROL/'build.py'),unit=UNIT,revision=REV,
+            source_manifest=ref(CONTROL/'parent-sources.json'),target_custody=tc,worker=M['WORKER'],worker_capability=M['CAPABILITY'],
+            worker_binding=ref(CONTROL/'verified-worker-input.json'),cpus=[30,31],linker_wrapper=ref(CONTROL/'parent-link.py'),fit=fit,census=census_ref,
+            roster_release=b['release'],target_image=str(IMAGE),time_limit=M['MAXIMUM'],swap_bytes=0,hard_memory_bytes=M['MEMORY'],scratch_tmpfs_bytes=8<<30,
+            hard_image_bytes=M['IMAGE_BYTES'],executable_and_evidence_limit_bytes=M['EVIDENCE'],publication_authorized=False,replay_admitted=False,
+            boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+        ar=save(KIT/'admission.json',a)
+        opts=['AllowedCPUs=30-31','CPUAffinity=30-31','MemoryMax=28G','MemorySwapMax=0','TasksMax=160','RuntimeMaxSec='+str(M['MAXIMUM']),
+            'ProtectSystem=strict','ProtectHome=read-only','PrivateNetwork=yes','PrivateDevices=yes','NoNewPrivileges=yes','OOMPolicy=kill','Restart=no','KillMode=control-group','UMask=0077',
+            'TemporaryFileSystem=/tmp:size=8G,noswap,mode=1777',f'MountImages={IMAGE}:/work:nosuid,nodev','ReadWritePaths=/work','CapabilityBoundingSet=CAP_DAC_READ_SEARCH',
+            'RestrictSUIDSGID=yes',f'ReadWritePaths={KIT}/output',f'StandardOutput=append:{KIT}/build.log',f'StandardError=append:{KIT}/build.log']
+        run('systemd-run','--quiet','--service-type=exec','--unit='+UNIT,*['--property='+v for v in opts],'--','/usr/bin/python3','-IB',CONTROL/'build.py')
+        owner=props(UNIT,['MainPID','InvocationID','ControlGroup','AllowedCPUs','MemoryMax','MemorySwapMax'])
+        assert int(owner['MainPID'])>0 and owner['AllowedCPUs']=='30-31' and owner['MemoryMax']==str(M['MEMORY']) and owner['MemorySwapMax']=='0'
+        print(json.dumps(save(KIT/'launch.json',dict(admission=ar,owner=owner,command_properties=opts))))
+if __name__=='__main__':main()

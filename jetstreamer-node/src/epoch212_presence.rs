@@ -30,6 +30,9 @@ pub(super) fn correction(
         // names 91,647,487 as its direct parent. Both corrections remain bound
         // to the exact compact index and this explicit retained-input window.
         (212, 212, 91_635_542, 91_649_763) => Some(RETAINED_FOLLOWING_SKIPS),
+        // The next retained window adds no new collision: finalized metadata
+        // agrees at every new position. Preserve both proven prefix exclusions.
+        (212, 212, 91_635_542, 91_656_907) => Some(RETAINED_FOLLOWING_SKIPS),
         _ => None,
     }
 }
@@ -173,3 +176,7 @@ mod tests {
         assert_eq!(collisions.as_slice(), RETAINED_FOLLOWING_SKIPS);
     }
 }
+
+#[cfg(test)]
+#[path = "epoch212_presence_retained91656907.rs"]
+mod retained_91656907;
