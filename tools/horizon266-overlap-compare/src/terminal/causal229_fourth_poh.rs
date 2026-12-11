@@ -20,6 +20,49 @@ fn evidence(reference: &Value, root: bool) -> Result<Value> {
     )?)?)
 }
 
+// Terminal outputs carry a frozen file identity in addition to the content
+// reference. Keep ordinary evidence references strict and validate this exact
+// output envelope without discarding its extra integrity fields.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClosedOutputReference {
+    path: PathBuf,
+    sha256: String,
+    identity: FileIdentity,
+}
+
+fn closed_output_policy(
+    reference: &ClosedOutputReference,
+    actual: FileIdentity,
+    expected_path: &Path,
+) -> Result<()> {
+    ensure!(
+        reference.path == expected_path && hex(&reference.sha256, 64),
+        "foreign closed output reference"
+    );
+    ensure!(
+        reference.identity == actual && actual.bytes > 0,
+        "closed output identity changed"
+    );
+    Ok(())
+}
+
+fn closed_output(value: &Value, expected_path: &Path) -> Result<(ClosedOutputReference, File)> {
+    let reference: ClosedOutputReference = serde_json::from_value(value.clone())?;
+    ensure!(
+        reference.path == expected_path,
+        "foreign closed output path"
+    );
+    let (file, actual) = open(&reference.path)?;
+    closed_output_policy(&reference, actual, expected_path)?;
+    let meta = file.metadata()?;
+    ensure!(
+        meta.uid() == 1000 && meta.gid() == 1000 && meta.mode() & 0o7777 == 0o600,
+        "changed closed output custody"
+    );
+    Ok((reference, file))
+}
+
 fn source_policy(profile: &Value, source: &Value, census: &Value, cold: &Value) -> Result<()> {
     ensure!(
         profile["epoch"] == 229
@@ -289,7 +332,17 @@ pub(crate) fn terminal(sha: &str) -> Result<Value> {
     );
     let profile = Reference::new(Path::new(STATE).join("profile.json"), PROFILE).read()?;
     let cold = evidence(&profile["bootstrap_bank_witness"], true)?;
-    let manifest = evidence(&t["private_output"]["manifest"], false)?;
+    let (archive, archive_file) =
+        closed_output(&t["private_output"]["archive"], Path::new(ARCHIVE))?;
+    let manifest_path = PathBuf::from(format!("{ARCHIVE}.segment.json"));
+    let (manifest_ref, manifest_file) =
+        closed_output(&t["private_output"]["manifest"], &manifest_path)?;
+    let manifest: Value = serde_json::from_slice(&bound_bytes(
+        &manifest_ref.path,
+        &manifest_ref.sha256,
+        JSON_LIMIT,
+        false,
+    )?)?;
     ensure!(
         manifest["epoch"] == 229
             && manifest["output_slot_start"] == 98978469
@@ -300,6 +353,8 @@ pub(crate) fn terminal(sha: &str) -> Result<Value> {
             && manifest["terminal"] == t["private_output"]["terminal_checkpoint"],
         "foreign segment manifest"
     );
+    unchanged(&archive.path, &archive_file, archive.identity)?;
+    unchanged(&manifest_ref.path, &manifest_file, manifest_ref.identity)?;
     Ok(t)
 }
 
@@ -395,6 +450,69 @@ pub(crate) fn transcript(path: &Path, sha: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closed_output_reference_requires_exact_identity_and_shape() {
+        let actual = FileIdentity {
+            device: 66305,
+            inode: 1039241,
+            bytes: 2359191687,
+            mtime_ns: 1796985722224548840,
+            ctime_ns: 1796985722224548840,
+        };
+        let valid = json!({"path":ARCHIVE,"sha256":"a".repeat(64),"identity":actual});
+        let check = |value: Value| -> Result<()> {
+            let reference: ClosedOutputReference = serde_json::from_value(value)?;
+            closed_output_policy(&reference, actual, Path::new(ARCHIVE))
+        };
+        check(valid.clone()).unwrap();
+        // A richer output reference must not relax ordinary evidence parsing.
+        assert!(serde_json::from_value::<Reference>(valid.clone()).is_err());
+        for field in ["device", "inode", "bytes", "mtime_ns", "ctime_ns"] {
+            let mut changed = valid.clone();
+            changed["identity"][field] = json!(1);
+            assert!(check(changed).is_err(), "{field}");
+            let mut absent = valid.clone();
+            absent["identity"].as_object_mut().unwrap().remove(field);
+            assert!(check(absent).is_err(), "missing {field}");
+        }
+        for field in ["path", "sha256", "identity"] {
+            let mut absent = valid.clone();
+            absent.as_object_mut().unwrap().remove(field);
+            assert!(check(absent).is_err(), "missing {field}");
+        }
+        let mut foreign = valid.clone();
+        foreign["path"] = json!("/foreign/archive.jet");
+        assert!(check(foreign).is_err());
+        let mut bad_hash = valid.clone();
+        bad_hash["sha256"] = json!("not-a-sha256");
+        assert!(check(bad_hash).is_err());
+        let mut unknown = valid.clone();
+        unknown["unchecked"] = json!(true);
+        assert!(check(unknown).is_err());
+        let mut unknown_identity = valid;
+        unknown_identity["identity"]["unchecked"] = json!(true);
+        assert!(check(unknown_identity).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires the genuine corrected fourth229 terminal and retained outputs"]
+    fn real_corrected_terminal_includes_closed_output_identities() {
+        let sha = "70abee6b51b979be8d72df3ed2b02c4821cb2157d3551760e8f65258ff44c4ff";
+        let accepted = terminal(sha).unwrap();
+        assert_eq!(
+            accepted["invocation_id"],
+            "3e8d70912987480bb7e8efec980faea3"
+        );
+        assert_eq!(
+            accepted["private_output"]["archive"]["identity"]["inode"],
+            1039241
+        );
+        assert_eq!(
+            accepted["private_output"]["independent_full_poh_verified"],
+            false
+        );
+    }
+
     fn valid_transcript() -> String {
         format!(
             "full PoH verify: epoch=229 slot_start=98978469 slot_count=7741 buckets=12 threads=2\n  slots (blk+skipped): 7,741\n  slot frames visited: 7,741\n  blocks: 7,200\n  skipped slots: 541\n  PoH recompute: 7,200 OK, 0 mismatched\n  blockhash chain intact across all 7,200 blocks\nRESULT: OK: every block's PoH recomputes to its stored blockhash and the chain links cleanly from the anchor.\nchain anchor:        slot=98978468 blockhash={ANCHOR}\nCANONICAL TERMINAL OK: expected slot=98986209 blockhash={LAST}, actual=Some(expected)\nfirst block: slot=98978469 parent_slot=98978468 parent_blockhash={ANCHOR} blockhash=FbBG7F8f7by1x1oSoFNRtmxSGPbgCXhXtn52gr7jrMwb\nlast block: slot=98986209 parent_slot=98986208 parent_blockhash=BuAhK3tsA2QaBjuGJMBLfBnecxwacPYCSWr4pkxxh5BZ blockhash={LAST}\n"
