@@ -1,0 +1,632 @@
+//! Complete retained epoch 264 verification and strict replay-overlap acceptance.
+//! No account-history exemption or cursor normalization is authorized by this route.
+use super::*;
+
+const STATE: &str = "/var/lib/jetstreamer/horizon264-114141852-retained-disk-v1";
+const VERIFY: &str = "/var/lib/jetstreamer/horizon264-114141852-retained-private-verification-v1";
+const PROFILE: &str = "7070a6f9de0d6177fc30bd5d4078e6e0506f7e5d2759a7681b367d92290383f8";
+const SOURCE: &str = "/var/lib/jetstreamer/horizon264-114141852-retained-source-build-dec11-v1/output/source-candidate.json";
+const SOURCE_SHA: &str = "eeb986f6b1ef6b29bd132a1d9f1468f1363f78050247580c6feba62f2d00d733";
+const PRIOR_TERMINAL: &str = "b3eb2f08394cca24796c233f348e3dac25ce916f7e802474c47858c3bcc84128";
+const PRIOR_POH: &str = "831730b0b5082f757c62fa4d652936eeedc2a86f2211d877f4222016110fb6f8";
+const PRIOR_DRAIN: &str = "72aba5628f65c4701c8fa23e01f39aa1baa19ad07d5553a45ce3dc2439d9776a";
+const OLD_VERIFY: &str =
+    "/var/lib/jetstreamer/horizon264-114135306-standalone-private-verification-v1";
+const FIRST: u64 = 114_128_537;
+const END: u64 = 114_141_852;
+const OVERLAP_END: u64 = 114_135_306;
+const ANCHOR: &str = "77UZQxn3VSBPdcsfPmhML15PjotZcWx9KJzF6w5eMuxG";
+const LAST: &str = "A9crjHUQ842Aw4P6vVszhxtE6hUwZJdRVM7fejiGKkgM";
+const ACCOUNTS: &str = "LacY7qRov96jHS8ztPiskqJrq8AvTc7qzww83VpEHrd";
+const RAW_START: u64 = 182_944_945_730;
+const RAW_OVERLAP_END: u64 = 182_977_348_015;
+const CHECKPOINTS: &str = include_str!(
+    "../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114141852_retained/epoch-hashes.txt"
+);
+fn evidence(reference: &Value, root: bool) -> Result<Value> {
+    let r: Reference = serde_json::from_value(reference.clone())?;
+    Ok(serde_json::from_slice(&bound_bytes(
+        &r.path, &r.sha256, JSON_LIMIT, root,
+    )?)?)
+}
+fn profile_ref() -> Reference {
+    Reference::new(Path::new(STATE).join("profile.json"), PROFILE)
+}
+fn valid_iid(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|s| hex(s, 32) && s.bytes().any(|b| b != b'0'))
+}
+
+fn source_policy(profile: &Value, src: &Value) -> Result<()> {
+    ensure!(
+        profile["schema"] == "foundation-epoch264-114141852-retained-disk-runtime-profile-v1"
+            && profile["epoch"] == 264
+            && profile["first_slot"] == FIRST
+            && profile["last_slot"] == END
+            && profile["expected_positions"] == 13316
+            && profile["expected_poh_blocks"] == 12600
+            && profile["expected_terminal_blockhash"] == LAST
+            && profile["expected_terminal_accounts_hash"] == ACCOUNTS
+            && profile["normalized_history_accepted"] == false
+            && profile["publication_authorized"] == false,
+        "foreign retained epoch 264 profile"
+    );
+    let strict = &src["overlap"];
+    let new = &src["new_segment"];
+    ensure!(
+        src["schema"] == "foundation-264-114141852-retained-source-candidate-v1"
+            && src["source_inputs"]["sha256"]
+                == "f87b565ef7953b3102f7b9eaad7ecedb5ced6aa0c568cf37219cd3ea6cfe2d86"
+            && src["positions"] == 13316
+            && src["blocks"] == 12600
+            && src["skips"] == 716
+            && src["indexed_bytes"] == 14_630_977_057u64
+            && src["first_slot"] == FIRST
+            && src["last_slot"] == END
+            && strict["first"] == FIRST
+            && strict["last"] == OVERLAP_END
+            && strict["positions"] == 6770
+            && strict["blocks"] == 6300
+            && strict["skips"] == 470
+            && strict["strict_comparison_required"] == true
+            && strict["history_exception_allowed"] == false
+            && strict["all_ten_checkpoint_fields_required"] == true
+            && strict["raw_write_cursors_must_match"] == true
+            && profile["required_warm_seam"] == strict["checkpoint"]
+            && profile["strict_overlap_required"]["raw_write_start"] == RAW_START
+            && profile["strict_overlap_required"]["raw_write_end_exclusive"] == RAW_OVERLAP_END
+            && profile["bootstrap_bank_witness"] == src["cold_bank"]
+            && profile["predecessor_poh_drain"] == src["closed_predecessor"]["drain"]
+            && new["positions"] == 6546
+            && new["blocks"] == 6300
+            && new["skips"] == 246
+            && new["last"] == END
+            && new["first"] == OVERLAP_END + 1
+            && src["terminal_accounts_hash"] == ACCOUNTS
+            && src["terminal_blockhash"] == LAST
+            && src["fresh_terminal_metadata_authenticated"] == false
+            && src["terminal_object_custody_claimed"] == false,
+        "foreign retained source or seam"
+    );
+    Ok(())
+}
+pub(crate) fn source() -> Result<Value> {
+    let profile = profile_ref().read()?;
+    let sref = Reference::new(SOURCE, SOURCE_SHA);
+    ensure!(profile["source"] == json!(sref), "foreign source path");
+    let src = sref.read()?;
+    source_policy(&profile, &src)?;
+    let slots = src["finalized_slots"]
+        .as_array()
+        .context("finalized slots")?
+        .iter()
+        .map(|v| v.as_u64().context("slot number"))
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        slots.len() == 12600
+            && slots.first() == Some(&FIRST)
+            && slots.last() == Some(&END)
+            && slots.windows(2).all(|p| p[0] < p[1])
+            && slots.partition_point(|v| *v <= OVERLAP_END) == 6300
+            && src["edges"]["114135307"]["parentSlot"] == OVERLAP_END
+            && src["edges"]["114135307"]["previousBlockhash"]
+                == src["overlap"]["checkpoint"]["last_blockhash"],
+        "invalid finalized slot set or seam"
+    );
+    let names: Reference = serde_json::from_value(profile["checkpoint_names"].clone())?;
+    ensure!(
+        bound_bytes(&names.path, &names.sha256, 4096, true)? == CHECKPOINTS.as_bytes(),
+        "checkpoint names"
+    );
+    let bank = evidence(&src["cold_bank"], true)?;
+    let cold = &bank["result"]["checkpoint"];
+    let (_, prior, _, _, _) = prior_closure()?;
+    ensure!(
+        bank["result"]["comparison"]["consensus_match"] == true
+            && bank["guard_drained"] == true
+            && bank["producer_drained"] == true
+            && cold == &src["bootstrap_checkpoint"]
+            && cold == &prior["private_output"]["bootstrap_checkpoint"]
+            && cold["next_write_version"] == RAW_START
+            && cold["write_count"] == 0
+            && src["overlap"]["checkpoint"] == prior["private_output"]["terminal_checkpoint"]
+            && src["overlap"]["checkpoint"]["next_write_version"] == RAW_OVERLAP_END
+            && src["overlap"]["checkpoint"]["write_count"] == 1533,
+        "cold restore or warm seam changed"
+    );
+    Ok(
+        json!({"profile":profile_ref(),"source":sref,"positions":13316,"blocks":12600,"skipped_slots":716,
+          "overlap_positions":6770,"new_positions":6546,"checkpoint_names":names,"publication_authorized":false}),
+    )
+}
+
+fn terminal_policy(t: &Value, scope: &Hourly, count: u64) -> Result<()> {
+    ensure!(
+        t["schema"] == scope.terminal_schema
+            && t["epoch"] == 264
+            && t["unit"] == scope.unit
+            && valid_iid(&t["invocation_id"])
+            && t["state"] == "checkpoint-verified"
+            && t["failure"].is_null()
+            && t["producer_drained"] == true
+            && t["guard_drained"] == true
+            && t["bootstrap_slot"] == scope.bootstrap
+            && t["first_recorded_slot"] == scope.first_record
+            && t["last_slot"] == scope.last
+            && t["recorded_positions"] == count
+            && t["publication_authorized"] == false
+            && t["producer"]["Id"] == scope.unit
+            && t["producer"]["InvocationID"] == t["invocation_id"]
+            && t["producer"]["ExecMainStatus"] == "0"
+            && t["producer"]["Result"] == "success",
+        "unclosed or foreign retained terminal"
+    );
+    let p = &t["private_output"];
+    ensure!(
+        p["native_manifest_complete_verified"] == true
+            && p["archive"]["path"] == format!("{}/{}", scope.root, scope.archive)
+            && p["manifest"]["path"] == format!("{}/{}.segment.json", scope.root, scope.archive)
+            && p["terminal_checkpoint"]["slot"] == scope.last
+            && p["terminal_checkpoint"]["slot_complete"] == true
+            && p["terminal_checkpoint"]["last_blockhash"] == scope.terminal_block
+            && p["terminal_checkpoint"]["accounts_hash"] == scope.terminal_accounts,
+        "foreign retained output"
+    );
+    Ok(())
+}
+
+fn recheck_outputs(t: &Value) -> Result<()> {
+    for key in ["archive", "manifest"] {
+        let row = &t["private_output"][key];
+        let path = Path::new(string(row, "path")?);
+        let (f, id) = open_source(path)?;
+        let metadata = f.metadata()?;
+        ensure!(
+            metadata.uid() == 1000
+                && metadata.gid() == 1000
+                && metadata.mode() & 0o7777 == 0o600
+                && metadata.nlink() == 1,
+            "retained output custody changed"
+        );
+        ensure!(
+            json!(id) == row["identity"],
+            "retained output identity drift"
+        );
+        unchanged(path, &f, id)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn terminal(sha: &str) -> Result<Value> {
+    let scope = &EPOCH264_114141852_RETAINED_DISK;
+    let t = Reference::new(Path::new(STATE).join("terminal.json"), sha).read()?;
+    terminal_policy(&t, scope, 13316)?;
+    source()?;
+    let launch = evidence(&t["launch"], true)?;
+    ensure!(
+        launch["unit"] == scope.unit
+            && launch["invocation_id"] == t["invocation_id"]
+            && launch["profile"] == json!(profile_ref()),
+        "foreign retained registration"
+    );
+    let exit = evidence(&t["pid1_exit"], true)?;
+    ensure!(
+        exit["launch"] == t["launch"] && exit["producer_invocation"] == t["invocation_id"],
+        "foreign retained PID1 exit"
+    );
+    let input = open_hourly_overlap(scope, &t["private_output"])?;
+    let profile = profile_ref().read()?;
+    let bank = evidence(&profile["bootstrap_bank_witness"], true)?;
+    ensure!(
+        json!(input.manifest.bootstrap) == bank["result"]["checkpoint"],
+        "restored raw cursor changed"
+    );
+    recheck_outputs(&t)?;
+    Ok(t)
+}
+
+fn poh_policy(
+    tref: &Reference,
+    t: &Value,
+    poh: &Value,
+    positions: u64,
+    blocks: u64,
+    skips: u64,
+) -> Result<()> {
+    ensure!(
+        poh["terminal"] == json!(tref)
+            && poh["producer_invocation"] == t["invocation_id"]
+            && valid_iid(&poh["verifier_invocation"])
+            && poh["archive"] == t["private_output"]["archive"]
+            && poh["manifest"] == t["private_output"]["manifest"]
+            && poh["full_poh_verified"] == true
+            && poh["positions"] == positions
+            && poh["blocks"] == blocks
+            && poh["skipped_slots"] == skips
+            && poh["publication_authorized"] == false,
+        "incomplete or foreign full PoH"
+    );
+    Ok(())
+}
+fn prior_closure() -> Result<(Reference, Value, Reference, Value, Reference)> {
+    let scope = &EPOCH264_114135306_STANDALONE_DISK;
+    let t = Reference::new(Path::new(scope.state).join("terminal.json"), PRIOR_TERMINAL);
+    let p = Reference::new(Path::new(OLD_VERIFY).join("completion.json"), PRIOR_POH);
+    let d = Reference::new(
+        Path::new(OLD_VERIFY).join("verified-drain.json"),
+        PRIOR_DRAIN,
+    );
+    let terminal = t.read()?;
+    let poh = p.read()?;
+    let drain = d.read()?;
+    terminal_policy(&terminal, scope, 6770)?;
+    poh_policy(&t, &terminal, &poh, 6770, 6300, 470)?;
+    ensure!(
+        poh["schema"] == "foundation-epoch264-114135306-independent-private-poh-v1"
+            && terminal["invocation_id"] == "d0e62b8e4f134aa8bed8fe99b4ca70af"
+            && poh["verifier_invocation"] == "2f6bd3019e7b4be6b687dc9384fc6d14"
+            && drain["verifier_invocation"] == poh["verifier_invocation"]
+            && drain["completion"] == json!(p)
+            && drain["launch"] == poh["launch"]
+            && drain["guarded_producer_closed"] == true
+            && drain["pid1_success_cursor"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("s="))
+            && drain["publication_authorized"] == false,
+        "foreign closed predecessor"
+    );
+    recheck_outputs(&terminal)?;
+    Ok((t, terminal, p, poh, d))
+}
+
+pub(crate) fn overlap(terminal_sha: &str, poh_sha: &str) -> Result<Value> {
+    require_root()?;
+    let next_ref = Reference::new(Path::new(STATE).join("terminal.json"), terminal_sha);
+    let next = terminal(terminal_sha)?;
+    let full_ref = Reference::new(Path::new(VERIFY).join("poh-completion.json"), poh_sha);
+    let full = full_ref.read()?;
+    let verifier = evidence(&full["launch"], true)?;
+    ensure!(
+        verifier["owner"]["InvocationID"] == full["verifier_invocation"]
+            && valid_iid(&full["verifier_invocation"])
+            && verifier["terminal"] == json!(next_ref),
+        "foreign running verifier launch"
+    );
+    ensure!(
+        full["schema"] == "foundation-epoch264-114141852-independent-private-poh-v1",
+        "foreign current PoH schema"
+    );
+    poh_policy(&next_ref, &next, &full, 13316, 12600, 716)?;
+    let (old_ref, old, old_poh, _, old_drain) = prior_closure()?;
+    let prior = &EPOCH264_114135306_STANDALONE_DISK;
+    let successor = &EPOCH264_114141852_RETAINED_DISK;
+    // Same capture implementation as prior qualified overlap: hash exact archives, then
+    // compare every normalized slot/account/transaction/entry in the selected prefix.
+    // Raw boundaries must also match; no boundary history or reordered-leaf exception.
+    let src = Reference::new(SOURCE, SOURCE_SHA).read()?;
+    let old_input = open_hourly_overlap(prior, &old["private_output"])?;
+    let new_input = open_hourly_overlap(successor, &next["private_output"])?;
+    ensure!(
+        json!(old_input.manifest.bootstrap) == src["bootstrap_checkpoint"]
+            && json!(new_input.manifest.bootstrap) == src["bootstrap_checkpoint"]
+            && json!(old_input.manifest.terminal) == src["overlap"]["checkpoint"],
+        "foreign checkpoint"
+    );
+    let seam: SegmentCheckpointSummary =
+        serde_json::from_value(src["overlap"]["checkpoint"].clone())?;
+    let message = checkpoint_message(&seam);
+    ensure!(
+        successor.intermediate.len() == 1
+            && successor.intermediate[0].0 == OVERLAP_END
+            && successor.intermediate[0].1 == message,
+        "all ten seam checkpoint fields must be native gates"
+    );
+    for (scope, row, input) in [(prior, &old, &old_input), (successor, &next, &new_input)] {
+        ensure!(
+            row["schema"] == scope.terminal_schema
+                && row["epoch"] == 264
+                && row["unit"] == scope.unit
+                && row["first_recorded_slot"] == FIRST
+                && row["last_slot"] == scope.last
+                && row["recorded_positions"] == scope.last - FIRST + 1
+                && row["private_output"]["native_manifest_complete_verified"] == true,
+            "native terminal scope"
+        );
+        let captured: UnitState = serde_json::from_value(row["producer"].clone())?;
+        let invocation = string(row, "invocation_id")?;
+        let pid = u32::try_from(row["producer_pid"].as_u64().context("producer PID")?)?;
+        ensure!(
+            row["producer"]["InvocationID"] == invocation
+                && row["producer"]["ExecMainPID"] == pid.to_string(),
+            "captured producer"
+        );
+        let actor = exit::Producer {
+            unit: scope.unit,
+            invocation,
+            pid,
+            node: Path::new(scope.node),
+        };
+        check_native_events(
+            scope,
+            row["private_output"]["native_events"]
+                .as_array()
+                .context("native events")?,
+            &actor,
+            string(row, "boot_id")?,
+            &captured,
+            &input.manifest,
+            &input.manifest_path,
+        )?;
+    }
+    let (before, before_manifest) =
+        capture_bound_hourly_overlap(prior, prior, ANCHOR, old_input, None)?;
+    let (after, after_manifest) =
+        capture_bound_hourly_overlap(successor, prior, ANCHOR, new_input, None)?;
+    ensure!(
+        before_manifest.bootstrap == after_manifest.bootstrap
+            && before.versions.first_raw == Some(RAW_START)
+            && before.versions.next_raw == Some(RAW_OVERLAP_END)
+            && before.versions.first_raw == after.versions.first_raw
+            && before.versions.next_raw == after.versions.next_raw,
+        "retained overlap bootstrap or raw write-version boundaries changed"
+    );
+    let normalized =
+        normalized::compare("epoch264 retained 114135306 exact overlap", &before, &after)?;
+    ensure!(
+        next_ref.read()? == next && old_ref.read()? == old && full_ref.read()? == full,
+        "closure receipts changed during overlap"
+    );
+    recheck_outputs(&next)?;
+    recheck_outputs(&old)?;
+    Ok(
+        json!({"schema":"foundation-epoch264-114141852-strict-retained-overlap-v1","epoch":264,
+  "predecessor":old_ref,"predecessor_full_poh":old_poh,"predecessor_verified_drain":old_drain,
+  "successor":next_ref,"successor_full_poh":full_ref,"successor_invocation":next["invocation_id"],
+  "predecessor_archive":old["private_output"]["archive"],"successor_archive":next["private_output"]["archive"],
+  "first_slot":FIRST,"last_slot":OVERLAP_END,"positions":6770,"blocks":6300,"skipped_slots":470,
+  "raw_write_start":before.versions.first_raw,"raw_write_end_exclusive":before.versions.next_raw,
+  "normalized_sha256":sha256_hex_string(&normalized),"strict_overlap_accepted":true,"publication_authorized":false}),
+    )
+}
+
+fn transcript_policy(text: &str) -> Result<()> {
+    let lines = text.lines().collect::<Vec<_>>();
+    let once = |expected: &str| -> Result<()> {
+        ensure!(
+            lines.iter().filter(|line| **line == expected).count() == 1,
+            "missing or repeated transcript line {expected}"
+        );
+        Ok(())
+    };
+    for (label, expected) in [
+        ("slots (blk+skipped)", 13316),
+        ("slot frames visited", 13316),
+        ("blocks", 12600),
+        ("skipped slots", 716),
+    ] {
+        let prefix = format!("  {label}:");
+        let values = lines
+            .iter()
+            .filter_map(|s| s.strip_prefix(&prefix))
+            .collect::<Vec<_>>();
+        ensure!(
+            values.len() == 1 && values[0].trim().replace(',', "").parse::<u64>()? == expected,
+            "wrong {label}"
+        );
+    }
+    let headers = lines
+        .iter()
+        .filter(|s| s.starts_with("full PoH verify:"))
+        .collect::<Vec<_>>();
+    ensure!(headers.len() == 1, "missing or duplicate PoH header");
+    let buckets = headers[0]
+        .strip_prefix("full PoH verify: epoch=264 slot_start=114128537 slot_count=13316 buckets=")
+        .and_then(|s| s.strip_suffix(" threads=2"))
+        .context("foreign PoH header")?;
+    ensure!(buckets.parse::<u64>()? > 0, "empty buckets");
+    once("  PoH recompute: 12,600 OK, 0 mismatched")?;
+    once("  blockhash chain intact across all 12,600 blocks")?;
+    once(
+        "RESULT: OK: every block's PoH recomputes to its stored blockhash and the chain links cleanly from the anchor.",
+    )?;
+    ensure!(
+        lines
+            .iter()
+            .filter(|s| s.trim_start()
+                == format!("chain anchor:        slot=114128536 blockhash={ANCHOR}"))
+            .count()
+            == 1,
+        "wrong chain anchor"
+    );
+    once(&format!(
+        "CANONICAL TERMINAL OK: expected slot={END} blockhash={LAST}, actual=Some(ChainPoint {{ slot: {END}, blockhash: {LAST} }})"
+    ))?;
+    for (label, expected) in [
+        (
+            "first block:",
+            format!(
+                "slot=114128537 parent_slot=114128536 parent_blockhash={ANCHOR} blockhash=DriNgxdVTBhx29iKuCrwDfvjqdkArcqNj1medXCw1c9D"
+            ),
+        ),
+        (
+            "last block:",
+            format!(
+                "slot=114141852 parent_slot=114141851 parent_blockhash=2cyhBkKjd2PQkih6wqxd8TzTP7WFB9KNjSstqoitHP3t blockhash={LAST}"
+            ),
+        ),
+    ] {
+        let found = lines
+            .iter()
+            .filter_map(|s| s.trim_start().strip_prefix(label))
+            .collect::<Vec<_>>();
+        ensure!(
+            found.len() == 1 && found[0].trim() == expected,
+            "foreign block edge"
+        );
+    }
+    Ok(())
+}
+pub(crate) fn transcript(path: &Path, sha: &str) -> Result<Value> {
+    let bytes = bound_bytes(path, sha, 24 << 20, true)?;
+    transcript_policy(std::str::from_utf8(&bytes)?)?;
+    Ok(
+        json!({"positions":13316,"blocks":12600,"skipped_slots":716,"transcript_verified":true,"publication_authorized":false}),
+    )
+}
+fn completion_policy(c: &Value, poh: &Value, overlap: &Value) -> Result<()> {
+    ensure!(
+        c["schema"] == "foundation-epoch264-114141852-independent-private-full-and-overlap-v1"
+            && c["full_poh_verified"] == true
+            && c["strict_overlap_verified"] == true
+            && c["overlap_positions"] == 6770
+            && c["positions"] == 13316
+            && c["blocks"] == 12600
+            && c["skipped_slots"] == 716
+            && valid_iid(&c["producer_invocation"])
+            && valid_iid(&c["verifier_invocation"])
+            && c["publication_authorized"] == false,
+        "incomplete retained verification completion"
+    );
+    for key in [
+        "launch",
+        "terminal",
+        "verifier_invocation",
+        "producer_invocation",
+        "reader",
+        "archive",
+        "manifest",
+        "stdout",
+        "stderr",
+        "positions",
+        "blocks",
+        "skipped_slots",
+        "full_poh_verified",
+        "publication_authorized",
+    ] {
+        ensure!(
+            !c[key].is_null() && c[key] == poh[key],
+            "retained PoH completion changed: {key}"
+        );
+    }
+    ensure!(
+        overlap["schema"] == "foundation-epoch264-114141852-strict-retained-overlap-v1"
+            && overlap["epoch"] == 264
+            && overlap["successor"] == c["terminal"]
+            && overlap["successor_full_poh"] == c["full_poh"]
+            && overlap["successor_invocation"] == c["producer_invocation"]
+            && overlap["successor_archive"] == c["archive"]
+            && overlap["predecessor"]["sha256"] == PRIOR_TERMINAL
+            && overlap["predecessor_full_poh"]["sha256"] == PRIOR_POH
+            && overlap["predecessor_verified_drain"]["sha256"] == PRIOR_DRAIN
+            && overlap["first_slot"] == FIRST
+            && overlap["last_slot"] == OVERLAP_END
+            && overlap["positions"] == 6770
+            && overlap["blocks"] == 6300
+            && overlap["skipped_slots"] == 470
+            && overlap["strict_overlap_accepted"] == true
+            && overlap["normalized_sha256"]
+                .as_str()
+                .is_some_and(|v| hex(v, 64))
+            && overlap["raw_write_start"] == RAW_START
+            && overlap["raw_write_end_exclusive"] == RAW_OVERLAP_END
+            && overlap["publication_authorized"] == false,
+        "strict retained overlap missing or foreign"
+    );
+    Ok(())
+}
+
+pub(crate) fn completion(sha: &str) -> Result<Value> {
+    let reference = Reference::new(Path::new(VERIFY).join("completion.json"), sha);
+    let c = reference.read()?;
+    let full_ref: Reference = serde_json::from_value(c["full_poh"].clone())?;
+    let overlap_ref: Reference = serde_json::from_value(c["strict_overlap"].clone())?;
+    ensure!(
+        full_ref.path == Path::new(VERIFY).join("poh-completion.json")
+            && overlap_ref.path == Path::new(VERIFY).join("strict-overlap.json"),
+        "foreign retained proof locations"
+    );
+    let full = full_ref.read()?;
+    let overlap = overlap_ref.read()?;
+    completion_policy(&c, &full, &overlap)?;
+    let t = terminal(string(&c["terminal"], "sha256")?)?;
+    let terminal_ref: Reference = serde_json::from_value(c["terminal"].clone())?;
+    poh_policy(&terminal_ref, &t, &full, 13316, 12600, 716)?;
+    let out: Reference = serde_json::from_value(c["stdout"].clone())?;
+    transcript(&out.path, &out.sha256)?;
+    let (_, old, _, _, _) = prior_closure()?;
+    ensure!(
+        overlap["predecessor_archive"] == old["private_output"]["archive"],
+        "old retained archive changed"
+    );
+    recheck_outputs(&t)?;
+    recheck_outputs(&old)?;
+    Ok(
+        json!({"completion":reference,"full_poh":full_ref,"strict_overlap":overlap_ref,
+ "positions":13316,"overlap_positions":6770,"full_poh_verified":true,"strict_overlap_verified":true,"publication_authorized":false}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires sealed epoch 264 profile, actual source pages and completed predecessor"]
+    fn retained_264_validates_the_complete_source_and_previous_full_poh() {
+        let actual = source().unwrap();
+        assert_eq!(actual["positions"], 13316);
+        assert_eq!(actual["overlap_positions"], 6770);
+        let profile = profile_ref().read().unwrap();
+        let source = Reference::new(SOURCE, SOURCE_SHA).read().unwrap();
+        for field in [
+            "required_warm_seam",
+            "strict_overlap_required",
+            "bootstrap_bank_witness",
+            "predecessor_poh_drain",
+            "expected_terminal_accounts_hash",
+        ] {
+            let mut changed = profile.clone();
+            changed[field] = Value::Null;
+            assert!(source_policy(&changed, &source).is_err(), "{field}");
+        }
+        let (prior, terminal, _, poh, _) = prior_closure().unwrap();
+        for field in [
+            "archive",
+            "manifest",
+            "producer_invocation",
+            "verifier_invocation",
+            "terminal",
+            "full_poh_verified",
+            "positions",
+            "blocks",
+            "skipped_slots",
+        ] {
+            let mut changed = poh.clone();
+            changed[field] = Value::Null;
+            assert!(
+                poh_policy(&prior, &terminal, &changed, 6770, 6300, 470).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn retained_264_transcript_rejects_foreign_coverage_anchor_and_terminal() {
+        let transcript = format!(
+            "full PoH verify: epoch=264 slot_start=114128537 slot_count=13316 buckets=1 threads=2\n  slots (blk+skipped): 13,316\n  slot frames visited: 13,316\n  blocks: 12,600\n  skipped slots: 716\n  PoH recompute: 12,600 OK, 0 mismatched\n  blockhash chain intact across all 12,600 blocks\n  first block: slot=114128537 parent_slot=114128536 parent_blockhash={ANCHOR} blockhash=DriNgxdVTBhx29iKuCrwDfvjqdkArcqNj1medXCw1c9D\n  last block: slot=114141852 parent_slot=114141851 parent_blockhash=2cyhBkKjd2PQkih6wqxd8TzTP7WFB9KNjSstqoitHP3t blockhash={LAST}\n  chain anchor:        slot=114128536 blockhash={ANCHOR}\nRESULT: OK: every block's PoH recomputes to its stored blockhash and the chain links cleanly from the anchor.\nCANONICAL TERMINAL OK: expected slot={END} blockhash={LAST}, actual=Some(ChainPoint {{ slot: {END}, blockhash: {LAST} }})\n"
+        );
+        transcript_policy(&transcript).unwrap();
+        for (original, replacement) in [
+            ("actual=Some", "actual=None"),
+            ("slots (blk+skipped): 13,316", "slots (blk+skipped): 6,770"),
+            ("skipped slots: 716", "skipped slots: 841"),
+            ("parent_slot=114141851", "parent_slot=114141850"),
+            ("0 mismatched", "1 mismatched"),
+            ("threads=2", "threads=3"),
+            (ANCHOR, LAST),
+        ] {
+            assert!(transcript_policy(&transcript.replace(original, replacement)).is_err());
+        }
+    }
+}
