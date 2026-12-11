@@ -97,6 +97,19 @@ class Metadata(unittest.TestCase):
     def test_metadata_alias_paths_cannot_escape(self):
         for p in ['/var/lib/jetstreamer/x/../bad','/tmp/bad','relative','/var/lib/jetstreamer']:
             with self.subTest(p=p),self.assertRaises(AssertionError):M['metadata_aliases']({'x':ref(p)})
+    def test_all_rebound_metadata_paths_explicitly_noexec(self):
+        value=layout();properties=Q['options'](value)
+        denied=set(next(p for p in properties if p.startswith('NoExecPaths=')).split('=',1)[1].split())
+        aliases={r['original']['path'] for r in value['metadata_aliases']}
+        self.assertEqual(len(aliases),11)
+        self.assertTrue(aliases <= denied)
+        required={r['target'] for r in value['indices']} | {value['snapshot']['target']} | {r['path'] for r in value['images'].values()} | aliases
+        self.assertEqual(denied,required)
+        # Rebinding one metadata file must carry its new absolute target to NoExecPaths.
+        changed=copy.deepcopy(value);changed['metadata_aliases'][0]['original']['path']='/var/lib/jetstreamer/rebound/input.json'
+        next_denied=set(next(p for p in Q['options'](changed) if p.startswith('NoExecPaths=')).split('=',1)[1].split())
+        self.assertIn('/var/lib/jetstreamer/rebound/input.json',next_denied)
+
     def test_options_readonly_noexec_private_no_swap(self):
         l=layout();opts=Q['options'](l);self.assertIn('PrivateNetwork=yes',opts);self.assertIn('User=1000',opts);self.assertIn('MemorySwapMax=0',opts)
         mounts=next(x for x in opts if x.startswith('BindReadOnlyPaths=')).partition('=')[2].split()

@@ -41,6 +41,8 @@ def options(layout):
     mounts += [layout['small_inputs']['checkpoint_table']['path']]+[r['path'] for r in layout['images'].values()]
     mounts += [x['copy']['path']+':'+x['original']['path'] for x in layout['metadata_aliases']]
     denied=[row['target'] for row in layout['indices']]+[layout['snapshot']['target']]+[r['path'] for r in layout['images'].values()]
+    # A file bind replaces the overlay mount flags; mark each original alias explicitly.
+    denied += [row['original']['path'] for row in layout['metadata_aliases']]
     overlays=['TemporaryFileSystem='+p+':ro,size=1M,noswap,nosuid,nodev,noexec,mode=0755,uid=0,gid=0' for p in layout['metadata_overlay_roots']]
     return overlays+['User=1000','Group=1000','AllowedCPUs=7','CPUAffinity=7',f'MemoryMax={128<<20}','MemorySwapMax=0','RuntimeMaxSec=60','TasksMax=32','ProtectHome=read-only','ProtectSystem=strict','PrivateNetwork=yes','NoNewPrivileges=yes','Restart=no','UMask=0077',
         f'TemporaryFileSystem={M["ROOT"]}/scratch:rw,size=96G,noswap,nosuid,nodev,mode=0700,uid=1000,gid=1000',
