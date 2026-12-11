@@ -290,6 +290,7 @@
   "feature": "epoch229-hourly-window-98986209-bank98984299",
   "final_candidate_build_index": 2,
   "layout": "read-only source, registry and git caches, empty invocation-owned tmpfs target/temp/CARGO_HOME, private handback",
+  "materialized_runtime_subtree": "b374affd5bed37965d9be6a65e597c95d6a8d94d",
   "production_source_restored_before_command_index": 1,
   "proposal": {
     "cgroup_bytes": 25769803776,
@@ -339,5 +340,5 @@
       "sha256": "43d8562f595c9b3df944e5363d94b4a57830c52224d45ebdd0633d1b46f5b9f8"
     }
   },
-  "tree": "b374affd5bed37965d9be6a65e597c95d6a8d94d"
+  "tree": "0762bb1efc3f8f316f16cda1842860e5de55e151"
 }
