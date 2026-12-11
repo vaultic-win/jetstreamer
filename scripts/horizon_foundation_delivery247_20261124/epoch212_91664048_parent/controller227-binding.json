@@ -1,0 +1,87 @@
+{
+  "argv": [
+    "/usr/bin/python3",
+    "-IB",
+    "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-launch-tools-v1/launch.py",
+    "run",
+    "1b41661357ebf927eac79155804f72e81e13b46e0b19a8fbc5d9732f034c00f8"
+  ],
+  "boot_id": "6d947943ee2d44eaa0b5bf86f46c9f1f",
+  "captured_census": {
+    "path": "/var/lib/jetstreamer/horizon262-foundation-roster-212-strict-actor-compile-1797019002730182266/roster.json",
+    "sha256": "7186dc20e4c33c179c0810376bf579c86f5208926eb65853a75f48f572785798"
+  },
+  "compiled_source_hashes": {
+    "tools/singleton211-launch/src/native262/foundation_roster.rs": "222f73ee272018fba8d0cd8f680783242b893154e29cb618ce568db4b7bd2c1a",
+    "tools/singleton211-launch/src/native262/foundation_roster/checkpoint227.rs": "61500a06ef93438a06867110507626ec03bf2992356e4cc52a282b33f9f89520",
+    "tools/singleton211-launch/src/native262/foundation_roster/checkpoint227/retained98249569.rs": "1c99ac099f92d9196c330b6777a9ac27c3aab2732961710dc13a8dbabd809d0c"
+  },
+  "controller_launch": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-production-v1/controller-launch.json",
+    "sha256": "a3eb8f44b8455d830dd7bdf28da9397ddcb8455f04950ad36a628bae85b2e3b5"
+  },
+  "controller_memory_bytes": 536870912,
+  "controller_owner": {
+    "ActiveState": "active",
+    "AllowedCPUs": "37",
+    "ControlGroup": "/system.slice/qa-227-checkpoint-98249569-retained-controller-v1.service",
+    "InvocationID": "2580f48d7bcd40d19d21a33a72d6f8dc",
+    "MainPID": "1767571",
+    "MemoryMax": "536870912",
+    "MemorySwapMax": "0"
+  },
+  "controller_start_ticks": 14919862,
+  "controller_unit": "qa-227-checkpoint-98249569-retained-controller-v1.service",
+  "delivery_booking": {
+    "path": "/var/lib/jetstreamer/horizon257-current-reader-delivery-v2/booking.json",
+    "sha256": "fe90d6ab3c352bf4f6f903457b16edb48c8a10d1a836941df5c8aa9544f51d13"
+  },
+  "delivery_guard_memory_bytes": 8589934592,
+  "guard_keys": [
+    "227",
+    "253",
+    "256"
+  ],
+  "interpreter": {
+    "path": "/usr/bin/python3.14",
+    "sha256": "be9a2a5eada8c89c1c399fdfb8397179e877c20d8db0739c802f726d4d0e69fd"
+  },
+  "launch_plan": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-launch-tools-v1/launch-plan.json",
+    "sha256": "1b41661357ebf927eac79155804f72e81e13b46e0b19a8fbc5d9732f034c00f8"
+  },
+  "launcher": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-launch-tools-v1/launch.py",
+    "sha256": "4d84006f8da456fb88f0c7b3374735e143e6d1e383422bcb7dcc1c0fcae0d305"
+  },
+  "native_acceptance": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-controls-native-build-dec11-v1/accepted-build.json",
+    "sha256": "1527234d85d132a0fb5499e459e978acadf270374e9f922dddb25567f0dd0fea"
+  },
+  "native_release": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-controls-native-build-dec11-v1/native-roster-release.json",
+    "sha256": "bd06c77cf7b5cc5a6e58c5faf1e4fcd44b04636ad629a20be1490e2f90d32d8e"
+  },
+  "owner_names": [
+    "horizon-qualify-227-v1625-checkpoint-retained-98249569-v1.service",
+    "horizon-qualify-253-singleton-v1.service",
+    "horizon-qualify-256-singleton-v1.service"
+  ],
+  "producer_invocation": "d5adf5a7ad5343d680a435057bb8096a",
+  "producer_launch": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-production-v1/launch.json",
+    "sha256": "961eb5bc2d92e4a3dde3d320447e37aa249ee2102882b4b3d7b8aaff77cd9b58"
+  },
+  "producer_pid": 1768103,
+  "producer_start_ticks": 14922101,
+  "producer_unit": "horizon-qualify-227-v1625-checkpoint-retained-98249569-v1.service",
+  "refused_v1": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/212-91656907-strict-overlap-recovery-preparation-v1/controller227-fit-refusal-v1.json",
+    "sha256": "cf0be5212426eb66a9e7404be5e4b783e38d7564c44bb5af774c4d5925c5ebdf"
+  },
+  "roster": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-controls-native-build-dec11-v1/output/horizon-native262-foundation-roster",
+    "sha256": "db5b94c5906e5b70d23bc59f7a27d006bd0d55dccaf461af372405e8909b94e6"
+  },
+  "schema": "foundation-strict212-exact227-controller-supplement-v1"
+}
