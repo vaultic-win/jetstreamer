@@ -274,13 +274,17 @@ def run(digest):
         retention = publish(KIT/'output/retention.json', dict(intent=intent, original=p['failed_terminal'],
             retained=ref(RETAINED), before=before, after=identity(RETAINED), inode_preserved=True,
             contents_preserved=True, publication_authorized=False))
-        readonly = [r['reference']['path'] for r in p['evidence']['retained_gate_files'] if r['reference']['path'] != str(FAILED)]
-        readonly.append(str(RETAINED))
+        readonly = {r['reference']['path'] for r in p['evidence']['retained_gate_files'] if r['reference']['path'] != str(FAILED)}
+        # The canonical runtime directory is root0555. Match the qualified
+        # protected-binder contract: permit receipt creation while read-only
+        # binding every existing runtime member, including retained failure.
+        readonly.update(str(path) for path in STATE.iterdir())
+        assert str(RETAINED) in readonly and str(FAILED) not in readonly
         opts = ['AllowedCPUs=25', 'CPUAffinity=25', 'MemoryMax=2G', 'MemorySwapMax=0', 'TasksMax=96',
                 'RuntimeMaxSec=180', 'TimeoutStopSec=10', 'KillMode=control-group', 'OOMPolicy=kill', 'Restart=no',
                 'PrivateNetwork=yes', 'NoNewPrivileges=yes', 'ProtectSystem=strict', 'ProtectHome=read-only',
-                'CapabilityBoundingSet=CAP_DAC_READ_SEARCH', 'UMask=0077', 'LimitFSIZE=67108864',
-                f'ReadWritePaths={STATE} {KIT}/output', 'ReadOnlyPaths='+' '.join(readonly)]
+                'CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE', 'UMask=0077', 'LimitFSIZE=67108864',
+                f'ReadWritePaths={STATE} {KIT}/output', 'ReadOnlyPaths='+' '.join(sorted(readonly))]
         subprocess.run(['systemd-run', '--quiet', '--service-type=exec', '--unit='+UNIT,
             *('--property='+x for x in opts), '--', '/usr/bin/python3', '-IB', str(KIT/'worker.py'), digest], check=True)
         own = h['props'](UNIT, 'InvocationID,MainPID,AllowedCPUs,MemoryMax,MemorySwapMax,ControlGroup')
