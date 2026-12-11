@@ -526,7 +526,7 @@ mod tests {
         let p = json!({"launch":{"path":"launch","sha256":"launch"},"terminal":t,"producer_invocation":"1234567890abcdef1234567890abcdef","verifier_invocation":"abcdef1234567890abcdef1234567890","reader":{"sha256":"reader"},"archive":{"sha256":"archive"},"manifest":{"sha256":"manifest"},"stdout":{"path":"stdout","sha256":"out"},"stderr":{"path":"stderr","sha256":"err"},"positions":14222,"blocks":12500,"skipped_slots":1722,"full_poh_verified":true,"publication_authorized":false});
         let mut c = p.clone();
         c["schema"] = json!("foundation-epoch212-91649763-independent-private-full-and-overlap-v1");
-        c["full_poh"] = f;
+        c["full_poh"] = f.clone();
         c["strict_overlap_verified"] = json!(true);
         c["overlap_positions"] = json!(7107);
         let o = json!({"schema":"foundation-epoch212-91649763-strict-retained-overlap-v1","epoch":212,"successor":t,"successor_full_poh":f,"successor_invocation":p["producer_invocation"],"successor_archive":p["archive"],"predecessor":{"sha256":PRIOR_TERMINAL},"predecessor_full_poh":{"sha256":PRIOR_POH},"predecessor_verified_drain":{"sha256":PRIOR_DRAIN},"first_slot":FIRST,"last_slot":OVERLAP_END,"positions":7107,"blocks":6200,"skipped_slots":907,"strict_overlap_accepted":true,"normalized_sha256":"f".repeat(64),"raw_write_start":10,"raw_write_end_exclusive":20,"publication_authorized":false});
