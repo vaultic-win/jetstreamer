@@ -199,4 +199,30 @@ mod tests {
     fn retained_230_99681184_revalidates_the_observed_namespace_and_bank() {
         super::preflight().unwrap();
     }
+
+    #[test]
+    #[ignore = "requires the Foundation retained 230 runtime profile"]
+    fn retained_230_99681184_quote_emits_the_guard_floor_and_profile_lineage() {
+        use super::super::*;
+        let spec = &focused::RETAINED_99681184_230;
+        let profile = spec.profile().sealed().unwrap();
+        let mut evidence = json!({});
+        let key = spec.quote_key();
+        evidence[key.as_str()] = json!({"preflight": super::preflight().unwrap()});
+        let protected = 1_096_280_770_862;
+        let incumbent = 792_279_445_655;
+        bind_focused_ext4_quote(&mut evidence, spec, protected, incumbent).unwrap();
+        let quote = &evidence[key.as_str()];
+        assert_eq!(quote["minimum_free_bytes"], protected - incumbent + disk230::RECEIPTS);
+        assert_eq!(quote["profile"], json!(spec.profile()));
+        assert_eq!(quote["sampled_tree_cap_bytes"], super::TREE);
+        assert_eq!(quote["filesystem_guard_sampling_allowance_bytes"], super::SAMPLING);
+        assert_eq!(quote["workspace_filesystem"], "ext4");
+        assert_eq!(quote["kernel_filesystem_quota"], false);
+        for field in ["predecessor_terminal", "predecessor_poh_drain", "bootstrap_bank_witness"] {
+            assert_eq!(quote[field], profile[field]);
+            assert!(binding(&quote[field]).unwrap().sealed().is_ok());
+        }
+        assert!(bind_focused_ext4_quote(&mut evidence, spec, incumbent, protected).is_err());
+    }
 }

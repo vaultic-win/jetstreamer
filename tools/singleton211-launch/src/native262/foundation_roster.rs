@@ -6056,62 +6056,7 @@ fn measure(
             let worker_floor = disk_floor.max(capacity::add(protected - disk_floor, spec.receipt_disk)?);
             evidence[spec.quote_key()]["minimum_free_bytes"] = json!(worker_floor);
         }
-        if [disk266::UNIT, disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT, recorder266_115139016::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, disk229_trace::UNIT, disk230_corrected::UNIT, stock230_99649822::UNIT, stock230_99657573::UNIT, stock230_99665644::UNIT, stock230_99673304::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT].contains(&spec.unit) {
-            let (tree, sampling) = if spec.unit == recorder266_115139016::UNIT {
-                (recorder266_115139016::TREE, disk266::SAMPLING)
-            } else if spec.unit == recorder266_115133733::UNIT {
-                (recorder266_115133733::TREE, disk266::SAMPLING)
-            } else if spec.unit == recorder266_115127248::UNIT {
-                (recorder266_115127248::TREE, disk266::SAMPLING)
-            } else if spec.unit == disk266::recorder::UNIT {
-                (disk266::recorder::TREE, disk266::SAMPLING)
-            } else if spec.unit == disk266::UNIT {
-                (disk266::TREE, disk266::SAMPLING)
-            } else if spec.unit == retained212_91656907::UNIT {
-                (retained212_91656907::TREE, retained212_91656907::SAMPLING)
-            } else if spec.unit == retained212_91649763::UNIT {
-                (retained212_91649763::TREE, retained212_91649763::SAMPLING)
-            } else if spec.unit == recovered212_91642648::UNIT {
-                (recovered212_91642648::TREE, recovered212_91642648::SAMPLING)
-            } else if spec.unit == retained230_99681184::UNIT {
-                (retained230_99681184::TREE, retained230_99681184::SAMPLING)
-            } else if spec.unit == stock230_99673304::UNIT {
-                (stock230_99673304::TREE, stock230_99673304::SAMPLING)
-            } else if spec.unit == stock230_99665644::UNIT {
-                (stock230_99665644::TREE, stock230_99665644::SAMPLING)
-            } else if spec.unit == stock230_99657573::UNIT {
-                (stock230_99657573::TREE, stock230_99657573::SAMPLING)
-            } else if spec.unit == stock230_99649822::UNIT {
-                (stock230_99649822::TREE, stock230_99649822::SAMPLING)
-            } else if spec.unit == disk230_corrected::UNIT {
-                (disk230_corrected::TREE, disk230_corrected::SAMPLING)
-            } else if spec.unit == disk229_trace::UNIT {
-                (disk229_trace::TREE, disk229_trace::SAMPLING)
-            } else if spec.unit == disk229_standalone::UNIT {
-                (disk229_standalone::TREE, disk229_standalone::SAMPLING)
-            } else if spec.unit == later229_98986209::UNIT {
-                (later229_98986209::TREE, later229_98986209::SAMPLING)
-            } else if spec.unit == third229_98986209::UNIT {
-                (third229_98986209::TREE, third229_98986209::SAMPLING)
-            } else if spec.unit == fourth229_98986209::UNIT {
-                (fourth229_98986209::TREE, fourth229_98986209::SAMPLING)
-            } else if spec.unit == causal229_98986209::UNIT {
-                (causal229_98986209::TREE, causal229_98986209::SAMPLING)
-            } else {
-                (spec.scratch_cap, disk264_standalone::SAMPLING)
-            };
-            let profile = spec.profile().sealed()?;
-            let binding = &mut evidence[spec.quote_key()];
-            binding["profile"] = json!(spec.profile());
-            binding["predecessor_terminal"] = profile["predecessor_terminal"].clone();
-            binding["predecessor_poh_drain"] = profile["predecessor_poh_drain"].clone();
-            binding["bootstrap_bank_witness"] = profile["bootstrap_bank_witness"].clone();
-            binding["sampled_tree_cap_bytes"] = json!(tree);
-            binding["filesystem_guard_sampling_allowance_bytes"] = json!(sampling);
-            binding["minimum_free_bytes"] = json!(disk230::worker_floor(protected, disk_floor)?);
-            binding["workspace_filesystem"] = json!("ext4");
-            binding["kernel_filesystem_quota"] = json!(false);
-        }
+        bind_focused_ext4_quote(&mut evidence, spec, protected, disk_floor)?;
         if spec.unit == disk230::stock::UNIT {
             let profile = spec.profile().sealed()?;
             let binding = &mut evidence[spec.quote_key()];
@@ -6744,6 +6689,71 @@ fn measure(
     }
     deny_authority(&mut evidence);
     Ok(evidence)
+}
+
+fn bind_focused_ext4_quote(
+    evidence: &mut Value,
+    spec: &focused::Focused,
+    protected: u64,
+    disk_floor: u64,
+) -> Result<()> {
+    if [disk266::UNIT, disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT, recorder266_115139016::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, disk229_trace::UNIT, disk230_corrected::UNIT, stock230_99649822::UNIT, stock230_99657573::UNIT, stock230_99665644::UNIT, retained230_99681184::UNIT, stock230_99673304::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT].contains(&spec.unit) {
+        let (tree, sampling) = if spec.unit == recorder266_115139016::UNIT {
+            (recorder266_115139016::TREE, disk266::SAMPLING)
+        } else if spec.unit == recorder266_115133733::UNIT {
+            (recorder266_115133733::TREE, disk266::SAMPLING)
+        } else if spec.unit == recorder266_115127248::UNIT {
+            (recorder266_115127248::TREE, disk266::SAMPLING)
+        } else if spec.unit == disk266::recorder::UNIT {
+            (disk266::recorder::TREE, disk266::SAMPLING)
+        } else if spec.unit == disk266::UNIT {
+            (disk266::TREE, disk266::SAMPLING)
+        } else if spec.unit == retained212_91656907::UNIT {
+            (retained212_91656907::TREE, retained212_91656907::SAMPLING)
+        } else if spec.unit == retained212_91649763::UNIT {
+            (retained212_91649763::TREE, retained212_91649763::SAMPLING)
+        } else if spec.unit == recovered212_91642648::UNIT {
+            (recovered212_91642648::TREE, recovered212_91642648::SAMPLING)
+        } else if spec.unit == retained230_99681184::UNIT {
+            (retained230_99681184::TREE, retained230_99681184::SAMPLING)
+        } else if spec.unit == stock230_99673304::UNIT {
+            (stock230_99673304::TREE, stock230_99673304::SAMPLING)
+        } else if spec.unit == stock230_99665644::UNIT {
+            (stock230_99665644::TREE, stock230_99665644::SAMPLING)
+        } else if spec.unit == stock230_99657573::UNIT {
+            (stock230_99657573::TREE, stock230_99657573::SAMPLING)
+        } else if spec.unit == stock230_99649822::UNIT {
+            (stock230_99649822::TREE, stock230_99649822::SAMPLING)
+        } else if spec.unit == disk230_corrected::UNIT {
+            (disk230_corrected::TREE, disk230_corrected::SAMPLING)
+        } else if spec.unit == disk229_trace::UNIT {
+            (disk229_trace::TREE, disk229_trace::SAMPLING)
+        } else if spec.unit == disk229_standalone::UNIT {
+            (disk229_standalone::TREE, disk229_standalone::SAMPLING)
+        } else if spec.unit == later229_98986209::UNIT {
+            (later229_98986209::TREE, later229_98986209::SAMPLING)
+        } else if spec.unit == third229_98986209::UNIT {
+            (third229_98986209::TREE, third229_98986209::SAMPLING)
+        } else if spec.unit == fourth229_98986209::UNIT {
+            (fourth229_98986209::TREE, fourth229_98986209::SAMPLING)
+        } else if spec.unit == causal229_98986209::UNIT {
+            (causal229_98986209::TREE, causal229_98986209::SAMPLING)
+        } else {
+            (spec.scratch_cap, disk264_standalone::SAMPLING)
+        };
+        let profile = spec.profile().sealed()?;
+        let binding = &mut evidence[spec.quote_key()];
+        binding["profile"] = json!(spec.profile());
+        binding["predecessor_terminal"] = profile["predecessor_terminal"].clone();
+        binding["predecessor_poh_drain"] = profile["predecessor_poh_drain"].clone();
+        binding["bootstrap_bank_witness"] = profile["bootstrap_bank_witness"].clone();
+        binding["sampled_tree_cap_bytes"] = json!(tree);
+        binding["filesystem_guard_sampling_allowance_bytes"] = json!(sampling);
+        binding["minimum_free_bytes"] = json!(disk230::worker_floor(protected, disk_floor)?);
+        binding["workspace_filesystem"] = json!("ext4");
+        binding["kernel_filesystem_quota"] = json!(false);
+    }
+    Ok(())
 }
 
 /// Price the layered Foundation suffix while the caller holds the fleet cadence lock.
