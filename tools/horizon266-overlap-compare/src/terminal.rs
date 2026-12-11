@@ -7,6 +7,8 @@ mod exit;
 mod hourly;
 pub(super) use hourly::retained212_poh;
 mod hourly231;
+#[path = "terminal/hourly231_retained_poh.rs"]
+pub(super) mod retained231_poh;
 mod hourly271;
 mod predecessor;
 mod window230;
@@ -1902,4 +1904,8 @@ pub(crate) fn monitor_hourly229_98986209_third_causal_disk_terminal(launch_sha: 
 }
 pub(crate) fn monitor_hourly229_98986209_fourth_causal_disk_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH229_98986209_FOURTH_CAUSAL_DISK, launch_sha)
+}
+
+pub(super) fn monitor_hourly231_99941839_retained(launch_sha: &str) -> Result<Value> {
+    hourly231::monitor(&hourly231::RETAINED_99941839, launch_sha)
 }

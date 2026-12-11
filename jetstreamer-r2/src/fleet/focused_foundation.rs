@@ -1698,8 +1698,33 @@ const RETAINED_99934488_231: Hourly231 = Hourly231 {
     cap: 8 << 30,
 };
 
+const RETAINED_99941839_231: Hourly231 = Hourly231 {
+    unit: "horizon-qualify-checkpoint-continuation-231-99941839-retained-dec11-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99941839-retained-dec11-v1",
+    state: "/var/lib/jetstreamer/horizon231-99941839-retained-runtime-dec11-v1",
+    profile_sha: "8e5483b90cd1ae12e90c15ef53057bfd617bc094cc5a9f6aac23dd5f8cfd3cab",
+    preflight_sha: "9cdbad04140936626ba086717775503934ef3dc9a3e5cc48b2233b10b700f766",
+    last_slot: 99_941_839,
+    cap: 16 << 30,
+};
+
+fn retained_231_99941839_profile(p: &Value) -> Result<()> {
+    ensure!(p["epoch"]==231 && p["first_slot"]==99919375u64 && p["last_slot"]==99941839u64
+        && p["positions"]==22465 && p["blocks"]==20700 && p["skips"]==1765
+        && p["strict_overlap_required_positions"]==15114 && p["checkpoint_slots"]==serde_json::json!([99919374,99926737,99934488,99941839])
+        && p["unit"]==RETAINED_99941839_231.unit && p["run_root"]==RETAINED_99941839_231.root
+        && p["guarded_whole_tree_cap_bytes"]==(16u64<<30) && p["scratch_tmpfs_bytes"]==(96u64<<30)
+        && p["namespace"]["sha256"]=="e70f08d3c850087c519e2ca4a75cd93bc766d507740cc8fa9bb3de8fcd14ab93"
+        && p["node"]["sha256"]=="e184dd609af9b989fa214a5b0bd3bfb76da819fc91aaf4f5c13df213637102fa"
+        && p["worker"]["sha256"]=="2af55a131aab94e3e686ba342c422d6fcb35db27eec17502ea290a47172d4fc2"
+        && p["node_plan_inputs"]["predecessor_terminal"]["sha256"]=="a2ceb7de117f0d337cb810f273e9db3272e533e68c6cc45702b9c427e36d3269"
+        && p["publication_authorized"]==false && p["replay_admitted"]==false,
+        "retained231 profile extent, namespace, predecessor or authority changed");
+    Ok(())
+}
+
 fn hourly231_scope(unit: &str) -> Option<&'static Hourly231> {
-    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231, &ADJACENT_99865367_231, &ADJACENT_99873490_231, &ADJACENT_99881173_231, &RETAINED_99888826_231, &RETAINED_99888826_RETRY_231, &RETAINED_99896114_231, &RETAINED_99904088_231, &RETAINED_99911642_231, &RETAINED_99919374_231, &RETAINED_99919374_REPAIR_231, &RETAINED_99926737_231, &DIRECT_99926737_231, &RETAINED_99934488_231]
+    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231, &ADJACENT_99865367_231, &ADJACENT_99873490_231, &ADJACENT_99881173_231, &RETAINED_99888826_231, &RETAINED_99888826_RETRY_231, &RETAINED_99896114_231, &RETAINED_99904088_231, &RETAINED_99911642_231, &RETAINED_99919374_231, &RETAINED_99919374_REPAIR_231, &RETAINED_99926737_231, &DIRECT_99926737_231, &RETAINED_99934488_231, &RETAINED_99941839_231]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -1949,6 +1974,13 @@ const SCOPES: &[Scope] = &[
         unit: RETAINED_99934488_231.unit,
         attempt: "epoch231-99934488-retained-v1",
         state: "horizon231-99934488-retained-runtime-v1",
+        kind: "epoch231-private-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 231,
+        unit: RETAINED_99941839_231.unit,
+        attempt: "epoch231-99941839-retained-dec11-v1",
+        state: "horizon231-99941839-retained-runtime-dec11-v1",
         kind: "epoch231-private-hourly-checkpoint",
     },
     Scope {
@@ -3449,11 +3481,12 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         );
     }
     if let Some(hourly) = hourly231_scope(&claim.unit) {
+        if hourly.unit == RETAINED_99941839_231.unit { retained_231_99941839_profile(&profile)?; }
         let node_plan = evidence(launch, "node_plan")?;
         let release = evidence(launch, "guard_release_fit")?;
         let mut expected_plan = profile["node_plan_inputs"].clone();
         let adjacent_start = match hourly.unit {
-            unit if [DIRECT_99926737_231.unit, RETAINED_99934488_231.unit].contains(&unit) => {
+            unit if [DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit].contains(&unit) => {
                 Some(99_919_375)
             }
             unit if unit == ADJACENT_99857650_231.unit => Some(99_849_804),
@@ -5161,6 +5194,19 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore="requires root sealed actual retained231 profile, no payload scan"]
+    fn retained_231_99941839_binds_the_actual_profile_and_strict_overlap() {
+        let r=serde_json::json!({"unit":super::RETAINED_99941839_231.unit,"profile":{"path":format!("{}/profile.json",super::RETAINED_99941839_231.state),"sha256":super::RETAINED_99941839_231.profile_sha}});
+        let p=super::evidence(&r,"profile").unwrap();super::retained_231_99941839_profile(&p).unwrap();
+        for key in ["strict_overlap_required_positions","checkpoint_slots","positions","blocks","skips","namespace","node","worker","node_plan_inputs"] {
+            let mut changed=p.clone();changed[key]=serde_json::Value::Null;
+            assert!(super::retained_231_99941839_profile(&changed).is_err(),"{key}");
+        }
+        let mut foreign=r.clone();foreign["profile"]["path"]=serde_json::json!(format!("{}/profile.json",super::RETAINED_99934488_231.state));
+        assert!(super::evidence(&foreign,"profile").is_err());
+    }
+
     #[test]
     fn causal_229_shared_receipts_require_exact_key_path_digest_mode_and_group() {
         for &(key, path, sha, mode, gid) in CAUSAL229_SHARED_EVIDENCE {

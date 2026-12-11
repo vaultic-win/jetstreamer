@@ -1095,6 +1095,28 @@ pub(super) const RETAINED_99934488_231: Focused = Focused {
 };
 pub(super) const RETAINED_99934488_231_FLAG: &str = "--retained231-99934488-quote";
 
+pub(super) const RETAINED_99941839_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99941839-retained-dec11-v1.service",
+    guard: "horizon-231-99941839-retained-protective-dec11-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99941839-retained-dec11-v1",
+    state: "/var/lib/jetstreamer/horizon231-99941839-retained-runtime-dec11-v1",
+    last: 99_941_839,
+    scratch_cap: 16 << 30,
+    preflight_schema: "foundation-epoch231-99941839-retained-static-preflight-v1",
+    preflight_sha: "9cdbad04140936626ba086717775503934ef3dc9a3e5cc48b2233b10b700f766",
+    profile_sha: "8e5483b90cd1ae12e90c15ef53057bfd617bc094cc5a9f6aac23dd5f8cfd3cab",
+    ..DIRECT_99926737_231
+};
+pub(super) const RETAINED_99941839_231_FLAG: &str = "--retained231-99941839-quote";
+
+pub(super) const RETAINED_99941839_231_WATCHER: FirstHourly = FirstHourly {
+    replay: &RETAINED_99941839_231, all_cpus: "0-5,7,9", exclusive: "0-5,7,9,64-69,71,73",
+    guard_cpu: 7, terminal_cpu: 9, terminal_cores: "9,73", first_recorded: 99_919_375,
+    terminal_unit: "epoch231-99941839-retained-terminal-dec11-v1.service",
+    roster_schema: "foundation-epoch231-99941839-retained-replay-roster-binding-v1",
+    monitor_command: "monitor-hourly231-99941839-retained-terminal", custody_field: "source",
+};
+
 pub(super) const RETAINED_99919374_REPAIR_231: Focused = Focused {
     unit: "horizon-qualify-checkpoint-continuation-231-99919374-retained-repair-v1.service",
     guard: "horizon-231-99919374-retained-repair-protective-v1",
@@ -3141,6 +3163,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &RETAINED_99926737_231,
     &DIRECT_99926737_231,
     &RETAINED_99934488_231,
+    &RETAINED_99941839_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -4678,6 +4701,23 @@ mod tests {
     }
 
     #[test]
+    fn retained_99941839_scope_reserves_all_roles_and_new_paths() {
+        let scope=by_unit(RETAINED_99941839_231.unit).unwrap();
+        assert!(scope.is_hourly_231() && scope.is_adjacent_231());
+        assert_eq!((scope.first,scope.last),(99_919_375,99_941_839));
+        assert_eq!(scope.last-scope.first+1,22_465);
+        assert_eq!(scope.producer_memory+scope.control_memory()+(1<<30),195<<30);
+        assert_eq!(scope.scratch_cap+scope.receipt_disk,(16<<30)+(128<<20));
+        assert_eq!(RETAINED_99941839_231_WATCHER.replay.unit,scope.unit);
+        assert_eq!(RETAINED_99941839_231_WATCHER.terminal_cpu,9);
+        assert_eq!(RETAINED_99941839_231_WATCHER.guard_cpu,7);
+        assert_eq!(RETAINED_99941839_231_WATCHER.exclusive,RETAINED_99896114_231_EXCLUSIVE);
+        assert_ne!(scope.root,RETAINED_99934488_231.root);
+        assert_ne!(scope.guard,RETAINED_99934488_231.guard);
+        assert!(!scope.profile_sha.is_empty() && !scope.preflight_sha.is_empty());
+    }
+
+    #[test]
     fn retained_99934488_scope_reserves_its_actual_window_and_roles() {
         let scope = by_unit(RETAINED_99934488_231.unit).unwrap();
         assert!(scope.is_hourly_231() && scope.is_adjacent_231());
@@ -6021,7 +6061,7 @@ impl Focused {
     }
 
     fn is_adjacent_231(&self) -> bool {
-        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit]
+        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit]
             .contains(&self.unit)
     }
 
@@ -8236,6 +8276,10 @@ impl Focused {
         let profile = profile_ref.sealed()?;
         if self.unit == DIRECT_99926737_231.unit {
             self.direct_231_preflight(&profile_ref, &receipt, &profile)?;
+            return Ok(reference);
+        }
+        if self.unit == RETAINED_99941839_231.unit {
+            super::retained231_99941839::preflight(&reference, &receipt, &profile_ref, &profile)?;
             return Ok(reference);
         }
         if self.unit == RETAINED_99934488_231.unit {

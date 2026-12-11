@@ -481,6 +481,12 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let output = match args.as_slice() {
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, sha] if command == "check-retained231-full-overlap-completion" => terminal::retained231_poh::completion(sha)?,
+        [command] if command == "qualify-retained231-poh-source" => terminal::retained231_poh::source()?,
+        [command, sha] if command == "check-retained231-poh-terminal" => terminal::retained231_poh::terminal(sha)?,
+        [command, path, sha] if command == "check-retained231-poh-transcript" => terminal::retained231_poh::transcript(Path::new(path), sha)?,
+        [command, terminal_sha, poh_sha] if command == "compare-retained231-99941839-strict-overlap" => terminal::retained231_poh::overlap(terminal_sha, poh_sha)?,
+        [command, sha] if ["monitor-hourly231-99941839-retained-terminal", "monitor-retained231-99941839-terminal"].contains(&command.as_str()) => terminal::monitor_hourly231_99941839_retained(sha)?,
         [command, sha] if command == "check-retained212-full-overlap-completion" => terminal::retained212_poh::completion(sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command] if command == "qualify-retained212-poh-source" => terminal::retained212_poh::source()?,

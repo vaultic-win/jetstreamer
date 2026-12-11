@@ -13,6 +13,18 @@ pub(super) struct Scope {
 
 const SCOPES: &[Scope] = &[
     Scope {
+        state: "horizon231-99941839-retained-private-verification-v1",
+        runtime: "horizon231-99941839-retained-runtime-dec11-v1",
+        units: [
+            "foundation-231-99941839-retained-verification-dispatch-v1.service",
+            "qa-foundation-231-99941839-retained-private-verification-v1.service",
+            "foundation-231-99941839-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99941839_retained/verify_private.py"),
+        admin_cores: ("9", "9,73"), verify_cores: ("0-3", "0-3,64-67"), digest_admission: false,
+    },
+
+    Scope {
         state: "horizon229-98986209-causal-private-verification-v1",
         runtime: "horizon229-98986209-bank98979572-disk-v1",
         units: [
@@ -418,7 +430,9 @@ impl Scope {
         let owner = n.show_fields(unit, OWNER_FIELDS)?;
         let invocation = text(&owner, "InvocationID")?;
         let (cap, evidence, (cpu, siblings)) = if stage == Stage::Verify {
-            (5 << 30, 64 << 20, self.verify_cores)
+            if self.runtime == "horizon231-99941839-retained-runtime-dec11-v1" {
+                (16 << 30, 128 << 20, self.verify_cores)
+            } else { (5 << 30, 64 << 20, self.verify_cores) }
         } else {
             (1 << 30, 4 << 20, self.admin_cores)
         };
@@ -491,6 +505,7 @@ impl Scope {
                 let (launch, launched) = sealed(state.join("launch.json"))?;
                 ensure!(
                     doc["full_poh_verified"] == true
+                        && (self.runtime != "horizon231-99941839-retained-runtime-dec11-v1" || doc["strict_overlap_verified"] == true)
                         && doc["publication_authorized"] == false
                         && binding(&doc["terminal"])? == terminal
                         && binding(&doc["launch"])? == launch

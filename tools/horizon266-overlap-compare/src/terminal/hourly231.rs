@@ -3,15 +3,15 @@
 use super::*;
 
 pub(super) struct Window {
-    state: &'static str,
+    pub(super) state: &'static str,
     pub(super) unit: &'static str,
     pub(super) node: &'static str,
-    root: &'static str,
-    guard: &'static str,
-    timer: &'static str,
-    last: u64,
-    terminal_hash: &'static str,
-    terminal_blockhash: &'static str,
+    pub(super) root: &'static str,
+    pub(super) guard: &'static str,
+    pub(super) timer: &'static str,
+    pub(super) last: u64,
+    pub(super) terminal_hash: &'static str,
+    pub(super) terminal_blockhash: &'static str,
     pub(super) capture_ms: i32,
 }
 
@@ -283,6 +283,21 @@ pub(super) const RETAINED_99934488: Window = Window {
     ..DIRECT_99926737
 };
 
+pub(super) const RETAINED_99941839: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-99941839-retained-runtime-dec11-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99941839-retained-dec11-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-99941839-retained-namespace-dec11-v1/images/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99941839-retained-dec11-v1",
+    guard: "horizon-231-99941839-retained-protective-dec11-v1.service",
+    timer: "horizon-231-99941839-retained-protective-dec11-v1.timer",
+    last: 99_941_839,
+    terminal_hash: "6Hoq5EP2vkXwDc1HAUe8baaGvs1MgMzMWqknwssEusYi",
+    terminal_blockhash: "HS6b6fCeBYEktNDXCVm4RevpPJCEMg5gfLfb7kfn8WUf",
+    capture_ms: 32_520_000,
+};
+const RETAINED_99934488_TERMINAL: &str =
+    "a2ceb7de117f0d337cb810f273e9db3272e533e68c6cc45702b9c427e36d3269";
+
 const DIRECT_99926737_TERMINAL: &str =
     "d3536fedf8d8ba560b5a27ce20b0882f7c109da6b9d1cb4ef3961d2a44280214";
 
@@ -349,7 +364,7 @@ fn bootstrap(window: &Window) -> (u64, &'static str) {
 }
 
 fn uses_99919374_bootstrap(unit: &str) -> bool {
-    [DIRECT_99926737.unit, RETAINED_99934488.unit].contains(&unit)
+    [DIRECT_99926737.unit, RETAINED_99934488.unit, RETAINED_99941839.unit].contains(&unit)
 }
 
 fn uses_99873490_bootstrap(unit: &str) -> bool {
@@ -367,8 +382,11 @@ fn uses_99873490_bootstrap(unit: &str) -> bool {
     .contains(&unit)
 }
 
-fn worker_sha(window: &Window) -> &'static str {
+pub(super) fn worker_sha(window: &Window) -> &'static str {
     match window.unit {
+        unit if unit == RETAINED_99941839.unit => {
+            "2af55a131aab94e3e686ba342c422d6fcb35db27eec17502ea290a47172d4fc2"
+        }
         unit if unit == ADJACENT_99857650.unit => {
             "da5f7b46c36dcbfa55684d6a9e282bc8ffe731ef24a965aaf97940e51080e55e"
         }
@@ -591,7 +609,12 @@ fn output_with_intermediate(
     boot: &str,
 ) -> Result<Value> {
     let mut result = output(window, launch)?;
-    if window.unit == RETAINED_99934488.unit {
+    if window.unit == RETAINED_99941839.unit {
+        result["intermediate_checkpoints"] = json!([
+            intermediate_event(window, launch, status, boot, &DIRECT_99926737, DIRECT_99926737_TERMINAL)?,
+            intermediate_event(window, launch, status, boot, &RETAINED_99934488, RETAINED_99934488_TERMINAL)?,
+        ]);
+    } else if window.unit == RETAINED_99934488.unit {
         result["intermediate_checkpoints"] = json!([intermediate_event(
             window,
             launch,
@@ -633,7 +656,7 @@ fn output_with_intermediate(
     Ok(result)
 }
 
-fn capture_overlap(
+pub(super) fn capture_overlap(
     window: &Window,
     terminal_sha: &str,
     launch_sha: &str,
@@ -875,7 +898,7 @@ pub(super) fn compare_99934488_overlap(
     Ok(result)
 }
 
-fn verified_close(
+pub(super) fn verified_close(
     window: &Window,
     terminal_ref: &Reference,
     verification_drain_sha: &str,
@@ -1232,21 +1255,40 @@ pub(super) fn monitor(window: &Window, launch_sha: &str) -> Result<Value> {
             "Inspect the retained epoch 231 exit and private output before readmission.",
         ),
     };
-    let terminal = predecessor::seal_in_state(
-        &completion,
-        &json!({
-            "schema": "foundation-epoch231-hourly-terminal-v1",
-            "epoch": 231, "unit": window.unit, "invocation_id": invocation, "launch": launch_ref,
-            "pid1_exit": exit_ref, "producer": captured, "guard": guard, "timer": timer, "guard_drained": true,
-            "private_output": output, "failure": failure, "next_action": next, "publication_authorized": false,
-        }),
-    )?;
+    let mut body = json!({
+        "schema": "foundation-epoch231-hourly-terminal-v1",
+        "epoch": 231, "unit": window.unit, "invocation_id": invocation, "launch": launch_ref,
+        "pid1_exit": exit_ref, "producer": captured, "guard": guard, "timer": timer, "guard_drained": true,
+        "private_output": output, "failure": failure, "next_action": next, "publication_authorized": false,
+    });
+    if window.unit == RETAINED_99941839.unit {
+        body["state"] = json!(if failure.is_none() { "checkpoint-verified" } else { "failed" });
+        body["producer_drained"] = json!(true);
+        body["producer_pid"] = json!(pid);
+        body["boot_id"] = json!(boot);
+        body["bootstrap_slot"] = json!(bootstrap(window).0);
+        body["first_recorded_slot"] = json!(bootstrap(window).0 + 1);
+        body["last_slot"] = json!(window.last);
+        body["recorded_positions"] = json!(window.last - bootstrap(window).0);
+    }
+    let terminal = predecessor::seal_in_state(&completion, &body)?;
     Ok(json!({"terminal": terminal}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_99941839_keeps_original_bootstrap_and_extended_window() {
+        assert_eq!(bootstrap(&RETAINED_99941839), bootstrap(&RETAINED_99934488));
+        assert_eq!(bootstrap(&RETAINED_99941839).0, 99_919_374);
+        assert_eq!(RETAINED_99941839.last - bootstrap(&RETAINED_99941839).0, 22_465);
+        assert_eq!(RETAINED_99934488.last - bootstrap(&RETAINED_99941839).0, 15_114);
+        assert_eq!(worker_sha(&RETAINED_99941839), "2af55a131aab94e3e686ba342c422d6fcb35db27eec17502ea290a47172d4fc2");
+        assert_ne!(worker_sha(&RETAINED_99941839), worker_sha(&RETAINED_99934488));
+        assert_eq!(RETAINED_99941839.terminal_blockhash, "HS6b6fCeBYEktNDXCVm4RevpPJCEMg5gfLfb7kfn8WUf");
+    }
 
     #[test]
     fn adjacent_99865367_starts_from_the_completed_predecessor() {
