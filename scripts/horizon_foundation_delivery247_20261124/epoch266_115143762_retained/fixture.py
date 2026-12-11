@@ -4,10 +4,10 @@ from hashlib import file_digest
 import datetime, fcntl, json, os, runpy, shutil, socket, stat, subprocess, sys, time
 
 BASE=Path('/var/lib/jetstreamer')
-KIT=BASE/'horizon266-115143762-retained-workerless-dec11-v1'
+KIT=BASE/'horizon266-115143762-retained-workerless-dec11-v2'
 IMAGES=BASE/'horizon266-115121901-recorder-workerless-dec10-v1'
 RUN=Path('/home/ubuntu/.jetstreamer-private/qualification-266-115143762-retained-v1')
-UNIT='horizon-qualify-266-115143762-retained-namespace-dec11-v1.service'
+UNIT='horizon-qualify-266-115143762-retained-namespace-dec11-v2.service'
 GUARD=UNIT.replace('.service','-guard.service')
 PRIOR=BASE/'horizon266-115133733-recorder-disk-v1/profile.json'
 BUILD=BASE/'horizon266-115121901-generic-parent-cargo-dec10-v1/verified-drain.json'
@@ -101,9 +101,25 @@ def fit(proof,release):
     wrapper=helper.parent/'controller227.py'
     assert ref(wrapper)['sha256']=='4ee54cd92488be4c8fcab99d087c3e81b3abb1366c123ef5715da3e7c6bd07cf'
     supplemental=runpy.run_path(str(wrapper))
-    projected,witness=supplemental['projected'](c)
+    adapter=BASE/'horizon230-99681184-retained-disk-dec11-v1/account_controller.py'
+    assert ref(adapter)['sha256']=='49ea435d569eb2c8fad8e4595eb459b52b734198d1d594117809bf8466c832f5'
+    projected,witness=runpy.run_path(str(adapter))['projected'](c)
+    if witness is not None:
+        assert projected['capacity']==c['capacity']
+        assert not c['frozen_bank_probes'] and not c['verification_handoffs']
+        cap=c['capacity'];config=supplemental['configuration']()
+        assert cap['delivery_booking']==config['delivery_booking']
+        reserve=cap['host_total_memory_bytes']//10+config['delivery_guard_memory_bytes']+(len(c['periodic_guards'])<<30)+config['controller_memory_bytes']
+        limits=[int(v['systemd']['MemoryMax']) for v in c['owners'].values()]
+        used=[v['memory_current_bytes'] for v in c['owners'].values()]
+        assert all(0<=a<=b for a,b in zip(used,limits))
+        assert cap['combined_host_and_periodic_memory_reserve_bytes']==reserve
+        assert cap['candidate_total_memory_bytes']==cap['pending_suffix226_memory_bytes']==0
+        assert cap['required_hard_memory_bytes']==reserve+sum(limits)
+        assert cap['required_remaining_memory_bytes']==reserve+sum(limits)-sum(used)
     actual=runpy.run_path(str(helper))['live'](projected,KIT,{CPU,GUARD_CPU},3<<30,144<<20)
-    supplemental['recheck'](witness)
+    if witness is not None:
+        assert supplemental['capture'](config)==witness
     return dict(census=proof,release=release,margins=actual['margins'],held_ram_fit=actual,
                 supplemental_controller227=witness,minimum_free_bytes=projected['capacity']['required_disk_bytes'],
                 memory=3<<30,disk=144<<20)
