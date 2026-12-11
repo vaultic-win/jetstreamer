@@ -15,14 +15,14 @@ import time
 from pathlib import Path
 
 BASE = Path("/var/lib/jetstreamer")
-PREPARATION = BASE / "horizon212-91642648-replay-preparation-dec11-v1/prospective-inputs.json"
+PREPARATION = BASE / "horizon212-91642648-replay-preparation-dec11-v2/prospective-inputs.json"
 FREEZE = BASE / "horizon212-91642648-frozen-bank-dec11-v1/verified-drain.json"
-ROSTER = BASE / "horizon212-91642648-workerless-dec11-v1/native-roster-release.json"
+ROSTER = BASE / "horizon212-91642648-workerless-dec11-v2/native-roster-release.json"
 COMMON = BASE / "horizon230-99641735-corrected-workerless-dec10-v1/fixture.py"
-KIT = BASE / "horizon212-91642648-workerless-dec11-v1"
+KIT = BASE / "horizon212-91642648-workerless-dec11-v2"
 PRODUCTION = Path("/home/ubuntu/.jetstreamer-private/qualification-212-91642648-recovered-v1")
 FIXTURE = PRODUCTION.with_name(PRODUCTION.name + "-fixture-v1")
-UNIT = "horizon-qualify-212-91642648-workerless-dec11-v1.service"
+UNIT = "horizon-qualify-212-91642648-workerless-dec11-v2.service"
 GUARD_UNIT = UNIT.removesuffix(".service") + "-guard.service"
 CPU, GUARD_CPU = 40, 44
 LIMIT = 16 << 20
@@ -85,7 +85,8 @@ def scope():
     assert ref(bank_scope["worker_source"]) == plan["worker"]
     assert bank_scope["protected_inputs"]["parent_requalification"] == plan["parent_requalification"]
     recovered = bound(plan["parent_requalification"])
-    assert recovered["parent"] == plan["node"] and recovered["worker"] == plan["worker"]
+    assert recovered["parent"] == plan["recovered_parent"] and recovered["parent"]["sha256"] == plan["node"]["sha256"] and recovered["worker"] == plan["worker"]
+    assert plan["node"]["path"] == str(KIT / "node")
     assert recovered["schema"] == "foundation-212-91642648-parent-artifact-requalified-drain-v1"
     helper = Path(bank_scope["check_bank_output"]["path"])
     assert ref(helper) == bank_scope["check_bank_output"]
