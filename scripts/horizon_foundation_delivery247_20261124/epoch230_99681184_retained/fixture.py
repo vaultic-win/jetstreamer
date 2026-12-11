@@ -15,16 +15,16 @@ import time
 from pathlib import Path
 
 BASE = Path("/var/lib/jetstreamer")
-KIT = BASE / "horizon230-99681184-retained-workerless-dec11-v1"
+KIT = BASE / "horizon230-99681184-retained-workerless-dec11-v2"
 PREPARATION = KIT / "namespace-plan.json"
-PLAN_SHA = "383a5e71e5c2b434516149560e5ac07be7fb8f1cb275b823288763482b2eb1be"
+PLAN_SHA = "76e07e3dce7ad45c8d13fcf024d118e68266fb8001dac087bb47e85b37a4bbfb"
 ROSTER = BASE / "horizon231-99941839-strict-controls-native-build-dec11-v1/native-roster-release.json"
 COMMON = BASE / "horizon230-99641735-corrected-workerless-dec10-v1/fixture.py"
 PRODUCTION = Path("/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1")
-FIXTURE = PRODUCTION.with_name(PRODUCTION.name + "-fixture-v1")
-UNIT = "horizon-qualify-230-99681184-retained-workerless-dec11-v1.service"
+FIXTURE = PRODUCTION.with_name(PRODUCTION.name + "-fixture-v2")
+UNIT = "horizon-qualify-230-99681184-retained-workerless-dec11-v2.service"
 GUARD_UNIT = UNIT.removesuffix(".service") + "-guard.service"
-CPU, GUARD_CPU = 30, 31
+CPU, GUARD_CPU = 20, 21
 LIMIT = 16 << 20
 
 

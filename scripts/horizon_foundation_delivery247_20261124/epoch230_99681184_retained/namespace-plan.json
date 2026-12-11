@@ -2,18 +2,18 @@
   "argv": [
     "/var/lib/jetstreamer/horizon-contiguous-228-230-current-46b4b4a-v1/jetstreamer-node",
     "230",
-    "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/ledger",
+    "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/ledger",
     "--verify",
-    "--snapshot-archive=/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/input/snapshot-99665644-2RzhQHYnDqtmBU96L9AZWXyqQvueaKanehcNhYZNGJTZ.tar.zst",
-    "--epoch-hashes=/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/metadata/epoch-hashes.txt",
+    "--snapshot-archive=/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/input/snapshot-99665644-2RzhQHYnDqtmBU96L9AZWXyqQvueaKanehcNhYZNGJTZ.tar.zst",
+    "--epoch-hashes=/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/metadata/epoch-hashes.txt",
     "--qualification-end-slot=99681184",
-    "--horizon-output=/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/output/epoch-230-slots-99665645-99681184.jet",
-    "--replay-scratch=/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/scratch"
+    "--horizon-output=/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/output/epoch-230-slots-99665645-99681184.jet",
+    "--replay-scratch=/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/scratch"
   ],
   "bindings": [
     {
       "ctime_ns": 1796928143826911969,
-      "destination": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/input/snapshot-99665644-2RzhQHYnDqtmBU96L9AZWXyqQvueaKanehcNhYZNGJTZ.tar.zst",
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/input/snapshot-99665644-2RzhQHYnDqtmBU96L9AZWXyqQvueaKanehcNhYZNGJTZ.tar.zst",
       "device": 66305,
       "gid": 1000,
       "inode": 10036126,
@@ -27,7 +27,7 @@
     },
     {
       "ctime_ns": 1796464390505225918,
-      "destination": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/ledger/compact-indexes/230/epoch-230-bafyreiagquwjabddakpmoxczj7mrtn4rpddn3ybzz7zltpg2xpkrta5r7q-mainnet-slot-to-cid.index",
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/ledger/compact-indexes/230/epoch-230-bafyreiagquwjabddakpmoxczj7mrtn4rpddn3ybzz7zltpg2xpkrta5r7q-mainnet-slot-to-cid.index",
       "device": 66305,
       "gid": 1000,
       "inode": 5586360,
@@ -41,7 +41,7 @@
     },
     {
       "ctime_ns": 1795509732895938493,
-      "destination": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/ledger/compact-indexes/230/epoch-230-bafyreiagquwjabddakpmoxczj7mrtn4rpddn3ybzz7zltpg2xpkrta5r7q-mainnet-cid-to-offset-and-size.index",
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/ledger/compact-indexes/230/epoch-230-bafyreiagquwjabddakpmoxczj7mrtn4rpddn3ybzz7zltpg2xpkrta5r7q-mainnet-cid-to-offset-and-size.index",
       "device": 66305,
       "gid": 1000,
       "inode": 20606687,
@@ -55,7 +55,7 @@
     },
     {
       "ctime_ns": 1792815720824721280,
-      "destination": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/ledger/genesis.tar.bz2",
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/ledger/genesis.tar.bz2",
       "device": 66305,
       "gid": 0,
       "inode": 236832890,
@@ -69,7 +69,7 @@
     }
   ],
   "checkpoint_names": {
-    "path": "/var/lib/jetstreamer/horizon230-99681184-retained-workerless-dec11-v1/epoch-hashes.txt",
+    "path": "/var/lib/jetstreamer/horizon230-99681184-retained-workerless-dec11-v2/epoch-hashes.txt",
     "sha256": "d66005db5cc9a89181e6f68e94b307e05787b99b2b18e1310a5a2c016d2053d2"
   },
   "closed_producer": {
@@ -81,7 +81,7 @@
     "sha256": "4ee54cd92488be4c8fcab99d087c3e81b3abb1366c123ef5715da3e7c6bd07cf"
   },
   "environment": {
-    "CLOUDSDK_CONFIG": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/scratch/gcloud",
+    "CLOUDSDK_CONFIG": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/scratch/gcloud",
     "CLOUDSDK_CORE_DISABLE_FILE_LOGGING": "1",
     "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
     "JETSTREAMER_ALLOW_CANDIDATE_RUNTIME": "1",
@@ -91,7 +91,7 @@
     "JETSTREAMER_HISTORICAL_POH_THREADS": "6",
     "JETSTREAMER_HISTORICAL_WORKER_V1_6_20": "/var/lib/jetstreamer/horizon-contiguous-228-230-current-46b4b4a-v1/jetstreamer-historical-worker-v1-6-20",
     "JETSTREAMER_NETWORK": "mainnet",
-    "JETSTREAMER_PRIVATE_RUN_ROOT": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/state",
+    "JETSTREAMER_PRIVATE_RUN_ROOT": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/state",
     "JETSTREAMER_PRUNE_EPOCH_SNAPSHOTS": "0",
     "JETSTREAMER_REPLAY_THREADS": "6",
     "JETSTREAMER_RIPGET_THREADS": "1",
@@ -101,7 +101,7 @@
     "RUST_LOG": "info",
     "RUST_MIN_STACK": "134217728",
     "SOLANA_RAYON_THREADS": "6",
-    "TMPDIR": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/scratch",
+    "TMPDIR": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/scratch",
     "TOKIO_WORKER_THREADS": "6"
   },
   "fit_helper": {
@@ -112,12 +112,12 @@
     "path": "/var/lib/jetstreamer/horizon229-98947168-scratch96-guard-v1/guard",
     "sha256": "12ac337d91cc66e53c1b1038a48205cf161adf21aa7c2734316afdc18bc98da9"
   },
-  "guard_cpu": 31,
+  "guard_cpu": 21,
   "metadata_aliases": [
     {
-      "destination": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v1/metadata/epoch-hashes.txt",
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-230-99681184-retained-v1-fixture-v2/metadata/epoch-hashes.txt",
       "original": {
-        "path": "/var/lib/jetstreamer/horizon230-99681184-retained-workerless-dec11-v1/epoch-hashes.txt",
+        "path": "/var/lib/jetstreamer/horizon230-99681184-retained-workerless-dec11-v2/epoch-hashes.txt",
         "sha256": "d66005db5cc9a89181e6f68e94b307e05787b99b2b18e1310a5a2c016d2053d2"
       }
     }
@@ -150,7 +150,7 @@
   "publication_authorized": false,
   "schema": "foundation-230-99681184-retained-workerless-plan-v1",
   "source_prospect": {
-    "path": "/var/lib/jetstreamer/horizon230-99681184-retained-workerless-dec11-v1/source-prospect.json",
+    "path": "/var/lib/jetstreamer/horizon230-99681184-retained-workerless-dec11-v2/source-prospect.json",
     "sha256": "4de1499383079c9e817edc01d07e014d92599f3115a5fb4bcb7393d0affce72c"
   },
   "static_evidence": [
@@ -228,5 +228,5 @@
     "sha256": "f39140b9a9659e7c6e8207076a2d0c560a6b69df42cc92e19a421cf46c2b761c"
   },
   "worker_authorized": false,
-  "worker_cpu": 30
+  "worker_cpu": 20
 }
