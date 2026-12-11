@@ -94,6 +94,7 @@ fn main() {
     const EPOCH231_RETAINED_99904088: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99904088_DIAGNOSTIC";
     const EPOCH231_RETAINED_99919374: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99919374_DIAGNOSTIC";
     const EPOCH231_RETAINED_99934488: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99934488_DIAGNOSTIC";
+    const EPOCH231_RETAINED_99941839: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99941839_DIAGNOSTIC";
     assert!(
         [
             EPOCH231_RETAINED_99888826,
@@ -101,6 +102,7 @@ fn main() {
             EPOCH231_RETAINED_99904088,
             EPOCH231_RETAINED_99919374,
             EPOCH231_RETAINED_99934488,
+            EPOCH231_RETAINED_99941839,
         ]
         .into_iter()
         .filter(|key| env::var_os(key).is_some())
@@ -145,6 +147,7 @@ fn main() {
                                 EPOCH231_RETAINED_99904088,
                                 EPOCH231_RETAINED_99919374,
                                 EPOCH231_RETAINED_99934488,
+                                EPOCH231_RETAINED_99941839,
                                 "CARGO_FEATURE_DEFAULT",
                             ]
                             .contains(&key.as_ref())
@@ -214,6 +217,22 @@ fn main() {
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99919374_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99919374_SOURCE_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99934488_WORKER_SHA256");
+    for key in [
+        "JETSTREAMER_EPOCH231_99941839_WORKER_SHA256",
+        "JETSTREAMER_EPOCH231_99941839_SOURCE_SHA256",
+    ] {
+        println!("cargo:rerun-if-env-changed={key}");
+        if env::var_os(EPOCH231_RETAINED_99941839).is_some() {
+            let digest = env::var(key).unwrap_or_default();
+            assert!(
+                digest.len() == 64
+                    && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    && digest != "0".repeat(64),
+                "retained epoch 231 successor requires nonzero {key}"
+            );
+        }
+    }
+
     let standalone_entries = env::var_os("CARGO_FEATURE_EPOCH140_SUFFIX_RECORDING").is_some()
         || env::var_os("CARGO_FEATURE_EPOCH141_HOURLY_ORIGINAL_QUALIFICATION").is_some();
     println!("cargo:rustc-check-cfg=cfg(standalone_original_entries)");

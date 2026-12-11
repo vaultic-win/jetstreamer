@@ -1,0 +1,319 @@
+{
+  "actual_next_gate": "Root coordinates publication and current-native resource admission, then source and historical-worker builds; no sealed executable admission package supplied by this source-only blueprint.",
+  "base_revision": "9550811e4baf9f1a7efc18bb124879ccd0899c9e",
+  "compiler_run": false,
+  "following_gates": [
+    "Retain actual worker+parent PID1 successes and physical drains; source SHA must be real Rust output, worker SHA actual production artifact.",
+    "Preserve same held snapshot custody and original bootstrap Bank witness; qualify exact workerless namespace with all held inputs and kernel EACCES.",
+    "Real receipt-bound profile, native/collector/fleet source union and automatic terminal/fullPoH handoff before guarded replay.",
+    "Fresh full host fit with all healthy owners; retain all four checkpoint account hashes plus both exact intermediate Banks.",
+    "After replay: independent full22465-position PoH, strict15114-position overlap and exact newterminal; publication requires whole epoch and all existing uploader gates."
+  ],
+  "metadata_source": {
+    "budget": {
+      "cpu_count": 2,
+      "maximum_seconds": 120,
+      "memory_bytes": 1073741824,
+      "persistent_bytes": 134217728
+    },
+    "commands": [
+      [
+        "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+        "--edition=2024",
+        "-C",
+        "opt-level=1",
+        "-C",
+        "link-arg=-Wl,--threads=1",
+        "-L",
+        "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+        "--extern",
+        "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+        "--extern",
+        "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+        "--extern",
+        "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+        "/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-dec11/tools/horizon257-source-profile/src/bin/epoch231_99941839_retained_source.rs",
+        "--test",
+        "--emit=link,dep-info",
+        "-o",
+        "/tmp/epoch231-retained-source-tests"
+      ],
+      [
+        "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+        "--edition=2024",
+        "-C",
+        "opt-level=1",
+        "-C",
+        "link-arg=-Wl,--threads=1",
+        "-L",
+        "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+        "--extern",
+        "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+        "--extern",
+        "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+        "--extern",
+        "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+        "/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-dec11/tools/horizon257-source-profile/src/bin/epoch231_99941839_retained_source.rs",
+        "--emit=link,dep-info",
+        "-o",
+        "/var/lib/jetstreamer/horizon231-99941839-retained-source-build-dec11-v1/output/epoch231_99941839_retained_source"
+      ]
+    ],
+    "dependencies": {
+      "/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib": "90f06f773ac88133929fe4290dae13bcac1c7723018d3bb6134ed66efb731f6b",
+      "/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib": "37a3e71a8345706eb51352810e7129289f8e06e3fc28ea851bef62c0282a3074",
+      "/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib": "495dc81f6c49f9482401e64c2f54ae61ec7a6fb364125c934ea83e4d44515cb0"
+    },
+    "run_after_actual_tests_and_drain": [
+      "/var/lib/jetstreamer/horizon231-99941839-retained-source-build-dec11-v1/output/epoch231_99941839_retained_source",
+      "ROOT_SELECTED_NEW_ABSOLUTE_SOURCE_JSON"
+    ],
+    "seal_target": "/var/lib/jetstreamer/horizon231-99941839-retained-static-dec11-v1/source.json",
+    "source": {
+      "path": "/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-dec11/tools/horizon257-source-profile/src/bin/epoch231_99941839_retained_source.rs",
+      "sha256": "a04e2d2555ef4bd977c7087ca9f2ed1f3155306ee571725085a7ab0fc5763a39"
+    },
+    "tests": [
+      [
+        "/tmp/epoch231-retained-source-tests",
+        "--test-threads=1"
+      ],
+      [
+        "/tmp/epoch231-retained-source-tests",
+        "--ignored",
+        "--exact",
+        "tests::actual_metadata_and_predecessor_receipts_match",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "not_an_admission": true,
+  "parent": {
+    "budget": {
+      "cpu_count": 2,
+      "evidence_bytes": 268435456,
+      "incremental_image_growth_bytes": 12884901888,
+      "maximum_seconds": 1200,
+      "memory_bytes": 30064771072,
+      "private_tmpfs_within_memory_bytes": 8589934592
+    },
+    "cargo_vectors": {
+      "release": [
+        "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "build",
+        "--release",
+        "--frozen",
+        "-j2",
+        "-p",
+        "jetstreamer-node",
+        "--bin",
+        "jetstreamer-node",
+        "--no-default-features",
+        "--features",
+        "epoch231-retained-99941839-diagnostic",
+        "--message-format=json-render-diagnostics"
+      ],
+      "test": [
+        "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "test",
+        "--no-run",
+        "--release",
+        "--frozen",
+        "-j2",
+        "-p",
+        "jetstreamer-node",
+        "--bin",
+        "jetstreamer-node",
+        "--no-default-features",
+        "--features",
+        "epoch231-retained-99941839-diagnostic",
+        "--message-format=json-render-diagnostics"
+      ]
+    },
+    "current_cargo_recipe_donor": {
+      "path": "/var/lib/jetstreamer/horizon212-91649763-parent-build-dec11-v1/controls/recipe.json",
+      "sha256": "9b4f4a2644cac6db0a140747723e43d651bc0fc190b03bfc7f8b961562f73dc1"
+    },
+    "dependency_gate": "Old relink vectors name vanished /run donor dependencies; rehydrate by exact hash from proved custody or use current accepted Cargo-cache lifecycle with full feature-union/source/test qualification. No blind path substitution.",
+    "historical_donor_wall_seconds": 323.748,
+    "historical_timing_is_not_new_qualification": true,
+    "ignored_tests": [
+      "checkpoint_continuation231::adjacent::route::tests::retained_successor_actual_source_and_predecessor_match"
+    ],
+    "requested_feature": "epoch231-retained-99941839-diagnostic",
+    "require_actual_nonzero_receipt_digests": true,
+    "required_build_environment": [
+      "JETSTREAMER_EPOCH231_99941839_SOURCE_SHA256",
+      "JETSTREAMER_EPOCH231_99941839_WORKER_SHA256"
+    ],
+    "resolved_features": [
+      "epoch231-adjacent-99849803-diagnostic",
+      "epoch231-adjacent-99857650-diagnostic",
+      "epoch231-adjacent-99865367-diagnostic",
+      "epoch231-adjacent-99873490-diagnostic",
+      "epoch231-adjacent-99881173-diagnostic",
+      "epoch231-checkpoint-continuation-diagnostic",
+      "epoch231-hourly-checkpoint-diagnostic",
+      "epoch231-retained-99941839-diagnostic"
+    ],
+    "retained_donor": {
+      "path": "/var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v4/verified-drain.json",
+      "sha256": "a62ebb4004fc02bde3b9bb8b8d3235f4448b2c648d22fd262ebdd8fdb94e7698"
+    },
+    "retained_predecessor_feature": "epoch231-retained-99934488-diagnostic",
+    "retained_predecessor_route_tests": [
+      "checkpoint_continuation231::adjacent::route::tests::retained_route_binds_full_predecessor_verification",
+      "checkpoint_continuation231::adjacent::route::tests::retained_route_requires_bootstrap_seam_and_terminal"
+    ],
+    "retained_predecessor_test_handling": "Keep actual accepted predecessor receipt and byte-identical old route; its route selector names are replaced in successor feature by the strengthened new selectors above, while both generic adjacent tests remain exact. For independent predecessor rebuild use the old feature and its real accepted worker pin; never run old selectors against new feature and claim execution.",
+    "retained_recipe": {
+      "path": "/var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v4/recipe.json",
+      "sha256": "9c500ef570b6f904a29942da17d71db9e5b34f2c8d1c7160fa7cd2802c3994f0"
+    },
+    "tests": [
+      "checkpoint_continuation231::adjacent::route::tests::retained_successor_binds_predecessor_full_poh",
+      "checkpoint_continuation231::adjacent::route::tests::retained_successor_requires_all_four_checkpoints",
+      "checkpoint_continuation231::adjacent::route::tests::retained_successor_rejects_each_full_bank_drift",
+      "checkpoint_continuation231::adjacent::route::tests::retained_successor_rejects_wrong_source_scope",
+      "checkpoint_continuation231::adjacent::route::tests::retained_successor_rejects_unclosed_predecessor",
+      "checkpoint_continuation231::adjacent::route::tests::retained_successor_rejects_foreign_verifier_drain_and_overlap",
+      "checkpoint_continuation231::adjacent::route::tests::retained_successor_actual_source_and_predecessor_match",
+      "checkpoint_continuation231::adjacent::tests::adjacent_dispatch_requires_exact_scope",
+      "checkpoint_continuation231::adjacent::tests::adjacent_restart_keeps_the_terminal_checkpoint_pending_until_replay"
+    ]
+  },
+  "payload_bytes_read": 0,
+  "payload_transfer_bytes": 0,
+  "runtime_actions": 0,
+  "schema": "foundation-231-retained-99941839-source-only-build-blueprint-v1",
+  "source_push_performed": false,
+  "source_tree": "/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-dec11",
+  "worker": {
+    "budget": {
+      "cpu_count": 2,
+      "maximum_seconds": 1000,
+      "memory_bytes": 25769803776,
+      "persistent_bytes": 134217728,
+      "private_tmpfs_within_memory_bytes": 8589934592
+    },
+    "cargo_lock": {
+      "path": "/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-dec11/historical-runtime/v1_6_20/Cargo.lock",
+      "sha256": "d9038a43fe60e95b82fbf96535b15b23fb31dda6a7f04053fdbe514c5408843f"
+    },
+    "commands": [
+      [
+        "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--no-default-features",
+        "--jobs",
+        "2",
+        "--features",
+        "epoch231-retained-99934488",
+        "-p",
+        "jetstreamer-historical-worker-v1-6-20",
+        "--bin",
+        "jetstreamer-historical-worker-v1-6-20",
+        "runtime::tests::candidate_range_is_closed_at_both_ends",
+        "--",
+        "--exact",
+        "--test-threads=1"
+      ],
+      [
+        "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "build",
+        "--offline",
+        "--locked",
+        "--release",
+        "--no-default-features",
+        "--jobs",
+        "2",
+        "--features",
+        "epoch231-retained-99941839",
+        "-p",
+        "jetstreamer-historical-worker-v1-6-20",
+        "--bin",
+        "jetstreamer-historical-worker-v1-6-20"
+      ],
+      [
+        "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--no-default-features",
+        "--jobs",
+        "2",
+        "--features",
+        "epoch231-retained-99941839",
+        "-p",
+        "jetstreamer-historical-worker-v1-6-20",
+        "--bin",
+        "jetstreamer-historical-worker-v1-6-20",
+        "runtime::tests::prefix_shrink_caps_debt_without_changing_consensus_state_or_write_cursor",
+        "--",
+        "--exact",
+        "--test-threads=1"
+      ],
+      [
+        "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--no-default-features",
+        "--jobs",
+        "2",
+        "--features",
+        "epoch231-retained-99941839",
+        "-p",
+        "jetstreamer-historical-worker-v1-6-20",
+        "--bin",
+        "jetstreamer-historical-worker-v1-6-20",
+        "runtime::tests::candidate_range_is_closed_at_both_ends",
+        "--",
+        "--exact",
+        "--test-threads=1"
+      ],
+      [
+        "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--no-default-features",
+        "--jobs",
+        "2",
+        "--features",
+        "epoch231-retained-99941839",
+        "-p",
+        "jetstreamer-historical-worker-v1-6-20",
+        "--test",
+        "stdio",
+        "worker_remains_alive_across_framed_requests",
+        "--",
+        "--exact",
+        "--test-threads=1"
+      ]
+    ],
+    "cwd": "/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-dec11/historical-runtime/v1_6_20",
+    "donor_actor": {
+      "path": "/var/lib/jetstreamer/horizon231-99934488-retained-worker-preparation-v1/build.sh",
+      "sha256": "596db30adce71821f91b10075e07fdfb02e67ac1005fe92000cbbd4f615f36e3"
+    },
+    "fresh_recipe_sealing_and_source_custody_required": true,
+    "historical_donor_wall_seconds": 612.505,
+    "historical_timing_is_not_new_qualification": true,
+    "native_test_count": 3,
+    "requested_feature": "epoch231-retained-99941839",
+    "retained_donor": {
+      "path": "/var/lib/jetstreamer/horizon231-99934488-retained-worker-preparation-v1/verified-drain.json",
+      "sha256": "f1e1042dca53561c34c5c153d6b6b0161bf9a8d1236662f1903b30d7c12e2241"
+    },
+    "stdio_test_count": 1,
+    "test_count": 4,
+    "toolchain": "rustc 1.51.0 (2fd73fabe 2021-03-23)"
+  }
+}

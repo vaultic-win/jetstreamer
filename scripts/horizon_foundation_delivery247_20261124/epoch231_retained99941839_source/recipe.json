@@ -1,0 +1,79 @@
+{
+  "actual_selector": "tests::actual_metadata_and_predecessor_receipts_match",
+  "commands": [
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-C",
+      "opt-level=1",
+      "-C",
+      "link-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+      "/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-dec11/tools/horizon257-source-profile/src/bin/epoch231_99941839_retained_source.rs",
+      "--test",
+      "--emit=link,dep-info",
+      "-o",
+      "/tmp/epoch231-retained-source-tests"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-C",
+      "opt-level=1",
+      "-C",
+      "link-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+      "/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-dec11/tools/horizon257-source-profile/src/bin/epoch231_99941839_retained_source.rs",
+      "--emit=link,dep-info",
+      "-o",
+      "/var/lib/jetstreamer/horizon231-99941839-retained-source-build-dec11-v1/output/epoch231_99941839_retained_source"
+    ]
+  ],
+  "dependencies": {
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib": "90f06f773ac88133929fe4290dae13bcac1c7723018d3bb6134ed66efb731f6b",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib": "37a3e71a8345706eb51352810e7129289f8e06e3fc28ea851bef62c0282a3074",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib": "495dc81f6c49f9482401e64c2f54ae61ec7a6fb364125c934ea83e4d44515cb0"
+  },
+  "donor": {
+    "path": "/var/lib/jetstreamer/horizon264-114135306-source-build-dec10-v1/accepted-build.json",
+    "sha256": "c3a7939017556a6202badf5afcca2e5232b15dbdd80aee25a31283b5042fb57c"
+  },
+  "normal_selectors": [
+    "tests::census_rejects_nonfinalized_duplicate_and_foreign_slots",
+    "tests::all_five_file_identity_fields_are_required"
+  ],
+  "rustc": {
+    "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+  },
+  "schema": "foundation-231-retained-source-compiler-recipe-v1",
+  "source_path": "tools/horizon257-source-profile/src/bin/epoch231_99941839_retained_source.rs",
+  "source_sha256": "a04e2d2555ef4bd977c7087ca9f2ed1f3155306ee571725085a7ab0fc5763a39",
+  "tests": [
+    [
+      "/tmp/epoch231-retained-source-tests",
+      "--test-threads=1"
+    ],
+    [
+      "/tmp/epoch231-retained-source-tests",
+      "--ignored",
+      "--exact",
+      "tests::actual_metadata_and_predecessor_receipts_match",
+      "--test-threads=1"
+    ]
+  ]
+}
