@@ -32,32 +32,32 @@
     },
     "fleet": {
       "accepted-build.json": {
-        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v3/accepted-build.json",
-        "sha256": "ec9dc075ee6000354a3aae5609a665926a9bb0348bdfb9be37ede88215b34c3f"
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/accepted-build.json",
+        "sha256": "7e905bf1dd8a5fc09816e2ce40ca41dd35c7104572a307c9a270570adb021bad"
       },
       "admit.py": {
-        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v3/admit.py",
-        "sha256": "7386903958d596ebc500823ba276919c3280b903d5e4a3cc2fefc100db472854"
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/admit.py",
+        "sha256": "2146311c3e70d514858c6dd440090e2be274039ef296f31a93167e3c433b1bce"
       },
       "auxiliary.py": {
-        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v3/auxiliary.py",
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/auxiliary.py",
         "sha256": "4cc7a5270da267975e7a938479dba63d4589fede5acfa975938088821b35033c"
       },
       "build.py": {
-        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v3/build.py",
-        "sha256": "dace4b63c4d81702a12557252d1d0ac7107325ae2748006e352c718fe35a1723"
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/build.py",
+        "sha256": "bdf0aefe992bbb971dca29a81bf388aad262b90931f558196d6d1805a7fb908c"
       },
       "native-registry-tests.json": {
-        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v3/native-registry-tests.json",
-        "sha256": "758ff2ad73aae09d8db814cf74a637e808da99841b3360090489b58e8a2cc924"
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/native-registry-tests.json",
+        "sha256": "10d3e98d3813ee90b39be873b9ef2220891ca18a4ae5f1f1321660018f9772e4"
       },
       "prepare-230.py": {
-        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v3/prepare-230.py",
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/prepare-230.py",
         "sha256": "3a1f7daf31e85c835652791035b5ddc6d2d540b2bf8a2ecfa580d17e3b7e6609"
       },
       "sources.json": {
-        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v3/sources.json",
-        "sha256": "d6a613ea08a2d5c74f040db183ea8a0abd12ca3d4d930cac316d611b7ed41a60"
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/sources.json",
+        "sha256": "8bd26ca9a2b735d6703090968313e03ef5b1c317eaf75901f6644c668fa22a11"
       }
     },
     "native": {
@@ -85,6 +85,20 @@
         "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-native-build-dec11-v4/sources.json",
         "sha256": "6d1bad51e725dd734e189af8e106773cbc37b8c4439e6a937f1d55c143d6464a"
       }
+    }
+  },
+  "fleet_v4_transition_review": {
+    "command_vectors_equal_after_checkout_substitution": true,
+    "current_acceptance": {
+      "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/accepted-build.json",
+      "sha256": "7e905bf1dd8a5fc09816e2ce40ca41dd35c7104572a307c9a270570adb021bad"
+    },
+    "dependencies_equal": true,
+    "exact_test_and_registry_selector_union_equal": true,
+    "latest_source_publication_gate_retained": true,
+    "previous_acceptance": {
+      "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v3/accepted-build.json",
+      "sha256": "ec9dc075ee6000354a3aae5609a665926a9bb0348bdfb9be37ede88215b34c3f"
     }
   },
   "schema": "foundation-212-91656907-controls-build-recipe-v1",
