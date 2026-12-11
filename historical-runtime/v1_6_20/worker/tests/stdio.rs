@@ -9,15 +9,27 @@ use std::{
 
 #[test]
 fn worker_remains_alive_across_framed_requests() -> io::Result<()> {
-    // This historical Cargo predates the compile-time CARGO_BIN_EXE_* variable
-    // used by newer workspaces. Integration tests live in target/debug/deps;
-    // Cargo still builds the package binary next to that directory.
-    let mut executable = std::env::current_exe()?;
-    executable.pop();
-    if executable.ends_with("deps") {
-        executable.pop();
-    }
-    executable.push("jetstreamer-historical-worker-v1-6-20");
+    // Cargo may rebuild the package binary with integration-test dependency
+    // features. The 98984299 qualifier must exercise the retained production
+    // executable, whose digest the build controller checks before and after.
+    let executable = if cfg!(feature = "epoch229-hourly-window-98986209-bank98984299") {
+        let path = std::env::var_os("JETSTREAMER_WORKER_TEST_EXECUTABLE")
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing retained production worker"))?;
+        let path = std::path::PathBuf::from(path);
+        if !path.is_absolute() || path.canonicalize()? != path || !path.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid retained production worker path"));
+        }
+        path
+    } else {
+        // Historical Cargo predates the compile-time CARGO_BIN_EXE variable.
+        let mut path = std::env::current_exe()?;
+        path.pop();
+        if path.ends_with("deps") {
+            path.pop();
+        }
+        path.push("jetstreamer-historical-worker-v1-6-20");
+        path
+    };
     let mut child = Command::new(&executable)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
