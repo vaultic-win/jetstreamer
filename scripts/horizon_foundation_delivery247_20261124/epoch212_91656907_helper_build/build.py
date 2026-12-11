@@ -18,7 +18,13 @@ def main():
  gate=runpy.run_path(str(KIT/'source_gate.py'))['source_gate'];m,ids=gate(KIT)
  ad=json.loads((KIT/'admission.json').read_bytes());assert ad['unit']==UNIT and ad['actor']==ref(__file__) and ad['source']==ref(KIT/'sources.json')
  assert ad['fit']['cpus']==[30,31] and ad['fit']['ram_bytes']==1<<30 and ad['fit']['persistent_bytes']==128<<20
- for argv in m['commands']:subprocess.run(argv,check=True)
+ depinfo=[]
+ for index,argv in enumerate(m['commands']):
+  subprocess.run(argv,check=True)
+  emitted=Path(argv[-1]).with_suffix('.d');body=emitted.read_text()
+  declared=body.splitlines()[0].split(': ',1)[1].split()
+  assert set(declared)=={r['reference']['path'] for r in m['source_inputs']},declared
+  depinfo.append(save(KIT/'output'/('dep-info-'+str(index)+'.json'),dict(path=str(emitted),sha256=ref(emitted)['sha256'],text=body,source_paths=declared,command=argv)))
  def test(argv,label,expected,selectors):
   p=subprocess.run(argv,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
   r=save(KIT/'output'/label,dict(argv=argv,returncode=p.returncode,stdout=p.stdout,stderr=p.stderr))
@@ -33,6 +39,6 @@ def main():
  assert len(actual)==2
  exe=Path(m['artifact_path']);exe.chmod(0o555)
  assert gate(KIT)==(m,ids)
- result=dict(schema='foundation-212-91656907-runtime-consumer-build-v1',source=m['source'],source_revision=m['revision'],source_inputs=m['source_inputs'],source_identities=ids,artifact=ref(exe),commands=m['commands'],rustc=m['rustc'],dependencies=m['dependencies'],tests_passed=True,normal_tests_passed=10,normal_selectors=m['normal_selectors'],ignored_tests_passed=2,ignored_selectors=m['ignored_selectors'],test_output=nt,actual_test_outputs=outputs,normal_test_receipt=normal,actual_test_receipts=actual,admission=ref(KIT/'admission.json'),invocation_id=os.environ['INVOCATION_ID'],source_manifest=ref(KIT/'sources.json'),publication_authorized=False,parent_or_worker_rebuilt=False,namespace_executed=False)
+ result=dict(schema='foundation-212-91656907-runtime-consumer-build-v1',source=m['source'],source_revision=m['revision'],source_inputs=m['source_inputs'],source_identities=ids,artifact=ref(exe),commands=m['commands'],rustc=m['rustc'],dependencies=m['dependencies'],tests_passed=True,normal_tests_passed=10,normal_selectors=m['normal_selectors'],ignored_tests_passed=2,ignored_selectors=m['ignored_selectors'],test_output=nt,actual_test_outputs=outputs,normal_test_receipt=normal,actual_test_receipts=actual,admission=ref(KIT/'admission.json'),invocation_id=os.environ['INVOCATION_ID'],source_manifest=ref(KIT/'sources.json'),dep_info=depinfo,publication_authorized=False,parent_or_worker_rebuilt=False,namespace_executed=False)
  print(json.dumps(save(KIT/'output/build.json',result)),flush=True)
 if __name__=='__main__':main()

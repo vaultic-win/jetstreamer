@@ -16,6 +16,8 @@ def source_gate(kit):
  identities={}
  for row in m['source_inputs']:
   r,i=h(row['reference']['path'],tree,revision,row['reference'],row['identity']);identities[r['path']]=i
+  rel=Path(r['path']).relative_to(tree).as_posix()
+  assert subprocess.check_output([*g,'show','origin/account-updates:'+rel])==Path(r['path']).read_bytes()
  for row in [m['rustc'],*({'path':p,'sha256':s} for p,s in m['dependencies'].items())]:
   assert ref(row['path'])==row,row['path']
  operator_tree=Path(m['operator_tree'])

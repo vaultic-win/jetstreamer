@@ -19,6 +19,11 @@ def main():
  assert b['source']==m['source'] and b['source_revision']==m['revision']
  assert b['source_inputs']==m['source_inputs'] and b['source_identities']==ids
  assert b['artifact']==ref(m['artifact_path']) and b['rustc']==m['rustc'] and b['dependencies']==m['dependencies'] and b['commands']==m['commands']
+ assert len(b['dep_info'])==2
+ for index,r in enumerate(b['dep_info']):
+  d=bound(r);assert d['command']==m['commands'][index] and set(d['source_paths'])=={v['reference']['path'] for v in m['source_inputs']}
+  import hashlib
+  assert hashlib.sha256(d['text'].encode()).hexdigest()==d['sha256']
  assert b['tests_passed'] is True and b['normal_tests_passed']==10 and b['ignored_tests_passed']==2
  assert b['normal_selectors']==m['normal_selectors'] and b['ignored_selectors']==m['ignored_selectors']
  nr=bound(b['normal_test_receipt']);assert nr['argv']==m['tests'][0] and nr['returncode']==0 and nr['stdout']==b['test_output']
