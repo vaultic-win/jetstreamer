@@ -1,0 +1,3 @@
+Epoch 212 retained protocol verifier repair
+
+The successful 91649763 parent compiler reused the protocol artifact from the accepted 98984299 donor. This separately sealed verifier pins that exact donor, its two native artifacts, three source inputs and unique include alias. It retains the original compiler checks, both Cargo readbacks, six native tests, physical drain, source watches and immutable output schema. Unknown roots, aliases, duplicate dependencies, changed source or artifact bytes remain rejected. Original controls and refusal evidence are preserved. This does not rebuild or authorize replay.
