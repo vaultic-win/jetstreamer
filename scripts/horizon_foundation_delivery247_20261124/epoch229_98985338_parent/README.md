@@ -1,0 +1,9 @@
+# Epoch 229 Bank 98985338 parent compiler preparation
+
+The compiler source is frozen at `2df46606496105da1c9e6da995632724a04314c5`. This package inherits the accepted Bank 98984299 parent recipe. It binds native release `6d66ce387fb6a1c5483e7d19cde412bf6ea677a26b2b80c39455b176bb843b35`; source publication, exact compiled source maps, successful compiler drains, a fresh full census and a valid reporting window remain required.
+
+The actual root-owned worker invocation is `5f9b28e292ff4d2a88e2c0ef24a6c9a7`. Its Rust 1.51 recipe has 16 tests across 17 commands. Production is retained after command 4; the final stdio test checks that same executable at command 16. The runtime overlay applies only to commands 0 and 1, with original source restored before command 2. Its envelope remains CPUs 30–31, 24 GiB plus 64 MiB handback, a 1,000-second compiler bound and 180-second custody allowance. This package does not alter the worker.
+
+The parent consumes the actual successful worker drain and digest. It retains Rust 1.98, all three parent fixtures, the five-feature union, 28 GiB noswap, the shared 12 GiB ext4 image with incremental growth charged, 256 MiB evidence, and a 1,200-second compiler bound plus 180 seconds for verification. The current image custodian is the later 212 parent drain `2466faef`; a fresh no-consumer and filesystem check is required before reuse. The unchanged source-watch validator and narrow authenticated cached-protocol dependency handling remain mandatory.
+
+The controlling agent publishes this parent-only source, supplies the actual worker drain and next accepted report, and runs `prepare.py` with a fresh metadata stage. `--seal` explicitly enables Rust sealing. The emitted launch and verification commands remain separate root-owned actions. No placeholder worker receipt satisfies preparation. No compiler, census, service, mount, filesystem check or seal was run by this preparation task.

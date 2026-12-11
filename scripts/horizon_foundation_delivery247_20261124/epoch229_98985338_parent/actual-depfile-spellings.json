@@ -1,0 +1,34 @@
+[
+  {
+    "original": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/historical-runtime/protocol-current/../protocol-schema/src/lib.rs",
+    "normalized": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/historical-runtime/protocol-schema/src/lib.rs"
+  },
+  {
+    "original": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/jetstreamer-node/../.git/HEAD",
+    "normalized": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/.git/HEAD"
+  },
+  {
+    "original": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/jetstreamer-node/../.git/index",
+    "normalized": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/.git/index"
+  },
+  {
+    "original": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/jetstreamer-node/../Cargo.lock",
+    "normalized": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/Cargo.lock"
+  },
+  {
+    "original": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/jetstreamer-node/../historical-runtime",
+    "normalized": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/historical-runtime"
+  },
+  {
+    "original": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/jetstreamer-node/../vendor/solana-runtime-3.1.12",
+    "normalized": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/vendor/solana-runtime-3.1.12"
+  },
+  {
+    "original": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/jetstreamer-node/src/called_program_demotion/../../../historical-runtime/fixtures/epoch229-98979572-tx1060.bin",
+    "normalized": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/historical-runtime/fixtures/epoch229-98979572-tx1060.bin"
+  },
+  {
+    "original": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/jetstreamer-node/src/called_program_demotion/../../../historical-runtime/fixtures/epoch229-98979573-tx38.bin",
+    "normalized": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98981869-source-dec10/historical-runtime/fixtures/epoch229-98979573-tx38.bin"
+  }
+]
