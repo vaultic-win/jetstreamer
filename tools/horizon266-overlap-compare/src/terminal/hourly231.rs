@@ -568,11 +568,20 @@ fn intermediate_event(
     let pid = launch["main_pid"].as_u64().context("missing epoch 231 PID")?.to_string();
     let start = state_timestamp(status, "ExecMainStartTimestampMonotonic")?;
     let stop = state_timestamp(status, "ExecMainExitTimestampMonotonic")?;
-    let group = format!("/system.slice/{}", window.unit);
-    let expected = checkpoint_message(&checkpoint);
-    let rows = producer_events_with_intermediate(
-        window.unit, invocation, bootstrap(window).0, Some(checkpoint.slot), window.last,
+    let rows = producer_events_with_checkpoints_on_boot(
+        window.unit, invocation, bootstrap(window).0, &[checkpoint.slot], window.last, Some(boot),
     )?;
+    let event = retained_intermediate_event(&rows, window, invocation, &pid, start, stop, boot, &checkpoint)?;
+    Ok(json!({"predecessor_terminal": previous, "checkpoint": checkpoint, "native_event": event}))
+}
+
+fn retained_intermediate_event<'a>(
+    rows: &'a [Value], window: &Window, invocation: &str, pid: &str,
+    start: u64, stop: u64, boot: &str, checkpoint: &SegmentCheckpointSummary,
+) -> Result<&'a Value> {
+    journal_boot_option(Some(boot))?;
+    let group = format!("/system.slice/{}", window.unit);
+    let expected = checkpoint_message(checkpoint);
     let marker = format!("historical checkpoint slot={} ", checkpoint.slot);
     let events: Vec<_> = rows.iter().filter(|row| {
         row["MESSAGE"].as_str().is_some_and(|message| {
@@ -599,7 +608,7 @@ fn intermediate_event(
             && body == expected,
         "epoch 231 retained replay's native intermediate checkpoint differs"
     );
-    Ok(json!({"predecessor_terminal": previous, "checkpoint": checkpoint, "native_event": event}))
+    Ok(*event)
 }
 
 fn output_with_intermediate(
@@ -1278,6 +1287,48 @@ pub(super) fn monitor(window: &Window, launch_sha: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_journal_boot_query_requires_an_exact_recorded_identity() {
+        assert_eq!(journal_boot_option(None).unwrap(), "--boot=0");
+        assert_eq!(journal_boot_option(Some("3b17d0055c3a4a0e8841da097e0957b5")).unwrap(),
+            "--boot=3b17d0055c3a4a0e8841da097e0957b5");
+        for boot in ["", "0", "-1", "all", "3B17d0055c3a4a0e8841da097e0957b5", "3b17d0055c3a4a0e8841da097e0957b5 --all"] {
+            assert!(journal_boot_option(Some(boot)).is_err());
+        }
+    }
+
+    #[test]
+    fn retained_historical_checkpoint_rejects_foreign_or_missing_identity() {
+        let f: Value = serde_json::from_str(include_str!("hourly231_historical_boot_fixture.json")).unwrap();
+        let checkpoint: SegmentCheckpointSummary = serde_json::from_value(f["checkpoint"].clone()).unwrap();
+        let rows = f["rows"].as_array().unwrap();
+        let invocation = f["launch"]["invocation_id"].as_str().unwrap();
+        let pid = f["launch"]["main_pid"].as_u64().unwrap().to_string();
+        let boot = f["boot"].as_str().unwrap();
+        let start = f["start"].as_u64().unwrap();
+        let stop = f["stop"].as_u64().unwrap();
+        let check = |rows: &[Value], boot: &str, checkpoint: &SegmentCheckpointSummary| {
+            retained_intermediate_event(rows, &RETAINED_99934488, invocation, &pid,
+                start, stop, boot, checkpoint).map(|_| ())
+        };
+        assert_eq!(rows.len(), 4);
+        assert!(check(rows, boot, &checkpoint).is_ok());
+        assert!(check(rows, "6d947943ee2d44eaa0b5bf86f46c9f1f", &checkpoint).is_err());
+        let index = rows.iter().position(|r| r["MESSAGE"].as_str().unwrap().contains("historical checkpoint slot=99926737 ")).unwrap();
+        for key in ["_BOOT_ID", "_SYSTEMD_INVOCATION_ID", "_SYSTEMD_UNIT", "_SYSTEMD_CGROUP", "_PID", "_UID", "_EXE", "__MONOTONIC_TIMESTAMP", "MESSAGE"] {
+            let mut changed = rows.clone();
+            changed[index][key] = json!("foreign");
+            assert!(check(&changed, boot, &checkpoint).is_err(), "changed {key}");
+            let mut missing = rows.clone();
+            missing[index].as_object_mut().unwrap().remove(key);
+            assert!(check(&missing, boot, &checkpoint).is_err(), "missing {key}");
+        }
+        let mut duplicate = rows.clone(); duplicate.push(rows[index].clone());
+        assert!(check(&duplicate, boot, &checkpoint).is_err());
+        let mut changed = checkpoint.clone(); changed.next_write_version += 1;
+        assert!(check(rows, boot, &changed).is_err());
+    }
 
     #[test]
     fn retained_99941839_keeps_original_bootstrap_and_extended_window() {

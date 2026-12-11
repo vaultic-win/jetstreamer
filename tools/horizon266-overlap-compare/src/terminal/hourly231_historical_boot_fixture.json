@@ -1,0 +1,88 @@
+{
+  "boot": "3b17d0055c3a4a0e8841da097e0957b5",
+  "capture_sha256": "3b9242721942d851b13bfd205f0f1b3d894935944947a9800a068cf9343a67a3",
+  "checkpoint": {
+    "accounts_hash": "BdKECVt1egaQt6XwhrF5pjBfjY3UzGXtT57NufZWu1KU",
+    "bank_hash": "AccUCgCXt6kpWwpGbAQcNhEgGDwZ7Rkiy68bzuucXxTN",
+    "capitalization": 505735643532488064,
+    "last_blockhash": "ERCm6KXb48nEebJTAK2X7b1M9sG5tZ2pYpfSCXZ9CRqu",
+    "next_write_version": 118302776383,
+    "slot": 99926737,
+    "slot_complete": true,
+    "tick_height": 6395311232,
+    "transaction_count": 31423352909,
+    "write_count": 1092
+  },
+  "launch": {
+    "invocation_id": "e3ead194680a483497af7f9779cf7039",
+    "main_pid": 1566243
+  },
+  "predecessor_terminal": {
+    "path": "/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/terminal.json",
+    "sha256": "a2ceb7de117f0d337cb810f273e9db3272e533e68c6cc45702b9c427e36d3269"
+  },
+  "rows": [
+    {
+      "MESSAGE": "[2026-12-08T06:55:35.139808818Z INFO  jetstreamer_node] published verified historical segment evidence /home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99934488-retained-v1/output/epoch-231-slots-99919375-99934488.jet.segment.json",
+      "_BOOT_ID": "3b17d0055c3a4a0e8841da097e0957b5",
+      "_EXE": "/var/lib/jetstreamer/horizon231-99934488-retained-namespace-v1/images/jetstreamer-node",
+      "_PID": "1566243",
+      "_SYSTEMD_CGROUP": "/system.slice/horizon-qualify-checkpoint-continuation-231-99934488-retained-v1.service",
+      "_SYSTEMD_INVOCATION_ID": "e3ead194680a483497af7f9779cf7039",
+      "_SYSTEMD_UNIT": "horizon-qualify-checkpoint-continuation-231-99934488-retained-v1.service",
+      "_UID": "1000",
+      "__CURSOR": "s=d048fb8ccd4e4326a91b8c5edb351816;i=e306ef;b=3b17d0055c3a4a0e8841da097e0957b5;m=1b099ec2829;t=66219d4432b52;x=13caad36be86a34a",
+      "__MONOTONIC_TIMESTAMP": "1858008262697",
+      "__REALTIME_TIMESTAMP": "1796712935140178",
+      "__SEQNUM": "14878447",
+      "__SEQNUM_ID": "d048fb8ccd4e4326a91b8c5edb351816"
+    },
+    {
+      "MESSAGE": "[2026-12-08T06:55:00.222606441Z INFO  jetstreamer_node] snapshot verification complete",
+      "_BOOT_ID": "3b17d0055c3a4a0e8841da097e0957b5",
+      "_EXE": "/var/lib/jetstreamer/horizon231-99934488-retained-namespace-v1/images/jetstreamer-node",
+      "_PID": "1566243",
+      "_SYSTEMD_CGROUP": "/system.slice/horizon-qualify-checkpoint-continuation-231-99934488-retained-v1.service",
+      "_SYSTEMD_INVOCATION_ID": "e3ead194680a483497af7f9779cf7039",
+      "_SYSTEMD_UNIT": "horizon-qualify-checkpoint-continuation-231-99934488-retained-v1.service",
+      "_UID": "1000",
+      "__CURSOR": "s=d048fb8ccd4e4326a91b8c5edb351816;i=e3067b;b=3b17d0055c3a4a0e8841da097e0957b5;m=1b097d75b6a;t=66219d22e5e93;x=3331e13c0683f04c",
+      "__MONOTONIC_TIMESTAMP": "1857973345130",
+      "__REALTIME_TIMESTAMP": "1796712900222611",
+      "__SEQNUM": "14878331",
+      "__SEQNUM_ID": "d048fb8ccd4e4326a91b8c5edb351816"
+    },
+    {
+      "MESSAGE": "[2026-12-08T06:55:00.217956359Z INFO  jetstreamer_node::historical_replay] historical checkpoint slot=99934488 bank_hash=GigqSR6xwsVwFZXYtyLAvS7CmFk8ufsY7o8ASXnA1jwF accounts_hash=GgpRmDSRE13tvuN9eqVDDsEHPA9B5UZ3e96H8ueRc2PT last_blockhash=4zemZubxxo3EU4Ebk8xFL1fuP6CKkPYHmui49h8x6xCV capitalization=505735621001915554 transactions=31431018617 tick_height=6395807296 complete=true writes=1972 next_write_version=118327765463",
+      "_BOOT_ID": "3b17d0055c3a4a0e8841da097e0957b5",
+      "_EXE": "/var/lib/jetstreamer/horizon231-99934488-retained-namespace-v1/images/jetstreamer-node",
+      "_PID": "1566243",
+      "_SYSTEMD_CGROUP": "/system.slice/horizon-qualify-checkpoint-continuation-231-99934488-retained-v1.service",
+      "_SYSTEMD_INVOCATION_ID": "e3ead194680a483497af7f9779cf7039",
+      "_SYSTEMD_UNIT": "horizon-qualify-checkpoint-continuation-231-99934488-retained-v1.service",
+      "_UID": "1000",
+      "__CURSOR": "s=d048fb8ccd4e4326a91b8c5edb351816;i=e30678;b=3b17d0055c3a4a0e8841da097e0957b5;m=1b097d7494b;t=66219d22e4c73;x=4c02ef0c625c0beb",
+      "__MONOTONIC_TIMESTAMP": "1857973340491",
+      "__REALTIME_TIMESTAMP": "1796712900217971",
+      "__SEQNUM": "14878328",
+      "__SEQNUM_ID": "d048fb8ccd4e4326a91b8c5edb351816"
+    },
+    {
+      "MESSAGE": "[2026-12-08T05:37:05.946423989Z INFO  jetstreamer_node::historical_replay] historical checkpoint slot=99926737 bank_hash=AccUCgCXt6kpWwpGbAQcNhEgGDwZ7Rkiy68bzuucXxTN accounts_hash=BdKECVt1egaQt6XwhrF5pjBfjY3UzGXtT57NufZWu1KU last_blockhash=ERCm6KXb48nEebJTAK2X7b1M9sG5tZ2pYpfSCXZ9CRqu capitalization=505735643532488064 transactions=31423352909 tick_height=6395311232 complete=true writes=1092 next_write_version=118302776383",
+      "_BOOT_ID": "3b17d0055c3a4a0e8841da097e0957b5",
+      "_EXE": "/var/lib/jetstreamer/horizon231-99934488-retained-namespace-v1/images/jetstreamer-node",
+      "_PID": "1566243",
+      "_SYSTEMD_CGROUP": "/system.slice/horizon-qualify-checkpoint-continuation-231-99934488-retained-v1.service",
+      "_SYSTEMD_INVOCATION_ID": "e3ead194680a483497af7f9779cf7039",
+      "_SYSTEMD_UNIT": "horizon-qualify-checkpoint-continuation-231-99934488-retained-v1.service",
+      "_UID": "1000",
+      "__CURSOR": "s=d048fb8ccd4e4326a91b8c5edb351816;i=e2cf05;b=3b17d0055c3a4a0e8841da097e0957b5;m=1af813b901c;t=66218bb929344;x=694d282f5a0f4ecc",
+      "__MONOTONIC_TIMESTAMP": "1853299068956",
+      "__REALTIME_TIMESTAMP": "1796708225946436",
+      "__SEQNUM": "14864133",
+      "__SEQNUM_ID": "d048fb8ccd4e4326a91b8c5edb351816"
+    }
+  ],
+  "start": 1848218361889,
+  "stop": 1858008276381
+}

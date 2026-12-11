@@ -437,12 +437,23 @@ fn timestamp(event: &Value) -> Result<u64> {
 }
 
 fn journal_rows(args: &[&str]) -> Result<Vec<Value>> {
-    let mut options = vec![
-        "--no-pager",
-        "--quiet",
-        "--boot=0",
-        "--output=json",
-    ];
+    journal_rows_on_boot(args, None)
+}
+
+fn journal_boot_option(boot: Option<&str>) -> Result<String> {
+    match boot {
+        None => Ok("--boot=0".to_owned()),
+        Some(boot) => {
+            ensure!(boot.len() == 32 && boot.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "invalid recorded journal boot identity");
+            Ok(format!("--boot={boot}"))
+        }
+    }
+}
+
+fn journal_rows_on_boot(args: &[&str], boot: Option<&str>) -> Result<Vec<Value>> {
+    let boot_option = journal_boot_option(boot)?;
+    let mut options = vec!["--no-pager", "--quiet", boot_option.as_str(), "--output=json"];
     options.extend_from_slice(args);
     let bytes = command("/usr/bin/journalctl", &options)?;
     let mut rows = std::str::from_utf8(&bytes)?
@@ -558,6 +569,13 @@ fn producer_events_with_checkpoints(
     intermediate: &[u64],
     last: u64,
 ) -> Result<Vec<Value>> {
+    producer_events_with_checkpoints_on_boot(unit, invocation, bootstrap, intermediate, last, None)
+}
+
+fn producer_events_with_checkpoints_on_boot(
+    unit: &str, invocation: &str, bootstrap: u64, intermediate: &[u64], last: u64,
+    boot: Option<&str>,
+) -> Result<Vec<Value>> {
     let slots = std::iter::once(bootstrap)
         .chain(intermediate.iter().copied())
         .chain(std::iter::once(last))
@@ -566,7 +584,7 @@ fn producer_events_with_checkpoints(
         .join("|");
     let lines = format!("--lines={}", 5 + intermediate.len());
     // UID 1000 may log to the user's journal. Keep both exact source matches.
-    journal_rows(&[
+    journal_rows_on_boot(&[
         &lines,
         "--output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID,_SYSTEMD_UNIT,_SYSTEMD_CGROUP,_PID,_UID,_EXE,_BOOT_ID",
         &format!(
@@ -574,7 +592,7 @@ fn producer_events_with_checkpoints(
         ),
         &format!("_SYSTEMD_UNIT={unit}"),
         &format!("_SYSTEMD_INVOCATION_ID={invocation}"),
-    ])
+    ], boot)
 }
 
 fn verify_native_events(
