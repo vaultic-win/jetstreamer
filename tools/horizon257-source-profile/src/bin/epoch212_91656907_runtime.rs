@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 //! Bind the newly qualified retained parent to the unchanged, genuinely restored Bank.
 //! This consumer produces namespace preparation only; it never grants replay or publication.
 use anyhow::{Context, Result, ensure};
