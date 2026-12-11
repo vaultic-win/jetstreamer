@@ -226,6 +226,25 @@ fn source_proof(config: &Value) -> Result<Value> {
         o.status.success() && o.stdout == OWN_BYTES,
         "operator source not published unchanged"
     );
+    for (unit, template) in [(UNIT, RUN_TEMPLATE), (COLLECT, COLLECT_TEMPLATE)] {
+        let path = format!(
+            "scripts/horizon_foundation_delivery247_20261124/epoch231_strict_recovery/{unit}.in"
+        );
+        let o = Command::new("/usr/bin/git")
+            .args([
+                "-c",
+                "safe.directory=/home/ubuntu/workspace/jetstreamer",
+                "-C",
+                REPO,
+                "show",
+                &format!("{tip}:{path}"),
+            ])
+            .output()?;
+        ensure!(
+            o.status.success() && o.stdout == template.as_bytes(),
+            "current service template differs: {unit}"
+        );
+    }
     let mut paths = std::collections::BTreeMap::new();
     let mut proofs = serde_json::Map::new();
     for kind in ["native", "collector", "fleet"] {
@@ -1035,6 +1054,17 @@ fn launch() -> Result<Value> {
                 && rr["boot_id"] == boot()?,
             "sandbox receipt provenance"
         );
+        let expected = expected_input_paths(&plan)?
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect::<BTreeSet<_>>();
+        let observed = rr["opened"]
+            .as_array()
+            .context("opened paths")?
+            .iter()
+            .map(|v| s(v, "path").map(str::to_owned))
+            .collect::<Result<BTreeSet<_>>>()?;
+        ensure!(expected == observed, "foreign sandbox input set");
         drained(&fixture_unit(phase))?;
         ensure!(
             success(
