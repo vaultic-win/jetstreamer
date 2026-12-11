@@ -1,3 +1,5 @@
+Actual v2 fresh fit refused before admission because epoch253 owns8–15. Generationv3 assigns28–31 with identical four-CPU,28GiB/8GiBtmpfs/320MiB/500s envelope. V2 remains sealed with no compiler or output. Fresh fit is mandatory.
+
 Current-donor generation v2 (2026-12-11): the unchanged accepted generic live() fitter from custody-binder build v4 replaces the earlier supplemental231 observer. Native release009ac / artifactc0bb now binds both live212 and231 terminal in the ordinary owner census. Every owner, guard, CPU sibling, held RAM and disk claim remains checked. No legacy terminal supplement is invoked or charged. The older helper stays retained as source evidence. Before admission the exact native compiled source map is rechecked against origin/account-updates. All worker vectors and tests, source gates and parent obligations are unchanged. No availability claimed before actual fresh fit.
 
 # Epoch 227 retained worker qualification preparation
@@ -46,8 +48,8 @@ or admission receipt should preexist. `admit.py` creates its output directory
 only after the fresh fit under the shared cycle lock. Future root commands are:
 
 ```text
-sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v2/admit.py
-sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v2/verify-drain.py
+sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v3/admit.py
+sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v3/verify-drain.py
 ```
 
 The second command is for actual compiler completion, not a polling loop. It

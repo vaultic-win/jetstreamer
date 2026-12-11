@@ -46,7 +46,7 @@ class Contract(unittest.TestCase):
  def test_imported_candidate_paths_and_budget(self):
   a=runpy.run_path(str(HERE/'admit.py'))
   for key in ('KIT','UNIT','CPUS','RAM','DISK','DURATION'):self.assertEqual(a[key],C[key])
-  self.assertEqual(C['CPUS'],{12,13,28,29});self.assertEqual(C['TMPFS'],8<<30)
+  self.assertEqual(C['CPUS'],{28,29,30,31});self.assertEqual(C['TMPFS'],8<<30)
   self.assertEqual((C['RAM'],C['DISK'],C['DURATION']),(28<<30,320<<20,500))
   for name in ('build.py','verify-drain.py','source_gate.py','prepare.py','materialize.py'):ast.parse((HERE/name).read_text())
 

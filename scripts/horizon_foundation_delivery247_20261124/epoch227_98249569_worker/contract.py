@@ -2,12 +2,12 @@
 from pathlib import Path
 import hashlib,json,re,stat,subprocess
 
-KIT=Path('/var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v2')
-UNIT='qa-foundation-227-98249569-worker-build-dec11-v2.service'
+KIT=Path('/var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v3')
+UNIT='qa-foundation-227-98249569-worker-build-dec11-v3.service'
 FEATURE='epoch227-v1-6-25-retained-98249569'
 PACKAGE='jetstreamer-historical-worker-v1-6-25'
-CPUS={12,13,28,29}
-CPU_TEXT='12-13,28-29'
+CPUS={28,29,30,31}
+CPU_TEXT='28-31'
 RAM=28<<30
 TMPFS=8<<30
 DISK=320<<20
