@@ -10,7 +10,7 @@ import fcntl, hashlib, json, os, runpy, stat, subprocess, sys, time
 V = Path('/var/lib/jetstreamer')
 REPO = Path('/home/ubuntu/workspace/jetstreamer')
 AUDIT = Path('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g')
-STAGE = AUDIT/'212-strict-runtime-preparation-dec11-v1'
+STAGE = AUDIT/'212-strict-runtime-preparation-dec11-v2'
 STATE = V/'horizon212-91656907-strict-overlap-recovery-dec11-v1'
 OPERATOR = V/'horizon212-91656907-strict-overlap-operator-dec11-v1'
 SOURCE = 'scripts/horizon_foundation_delivery247_20261124/epoch212_strict_recovery/'
@@ -86,7 +86,7 @@ def source_proof(h, network):
         if p.endswith('/foundation_roster.rs'): continue
         assert mapping[p]==d
     if network:
-        for name in ('runtime.py','sandbox.py'):
+        for name in ('runtime.py','sandbox.py',UNIT+'.in',COLLECT+'.in'):
             assert hashlib.sha256(git('show',tip+':'+SOURCE+name)).hexdigest()==digest(Path(__file__).parent/name), name
     return dict(revision=tip,compiled_revision=REV,compiled_paths=len(mapping),builds=refs,
                 actor_acceptance=h['reference'](TINY/'accepted-build.json'),network_checked=network)
@@ -154,22 +154,32 @@ def locked_fit(h):
         supplement=runpy.run_path(str(TINY/'controller227.py'))
         projected,witness=supplement['projected'](census)
         fitter=runpy.run_path(str(TINY/'admit.py'))
-        fit=fitter['live'](projected,STATE,{40,41,45},6<<30,68<<20)
+        fit=fitter['live'](projected,STATE,{40,41,45},(6<<30)+(512<<20),68<<20)
         supplement['recheck'](witness)
         fit['supplemental_controller227']=witness
         fit['census']=cr;fit['roster_release']=h['reference'](RELEASE)
+        fit['admission_controller_memory_bytes']=512<<20
         return lock,fit
     except BaseException:
         lock.close();raise
 
+def admission_controller(h,phase):
+    unit='foundation212-strict-overlap-'+phase+'-startup-v1.scope'
+    p=h['props'](unit,'ActiveState,ControlGroup,MemoryMax,MemorySwapMax')
+    assert p['ActiveState']=='active' and p['MemoryMax']==str(512<<20) and p['MemorySwapMax']=='0'
+    assert p['ControlGroup']=='/system.slice/'+unit
+    assert Path('/proc/self/cgroup').read_text()=='0::'+p['ControlGroup']+'\n'
+    return dict(unit=unit,properties=p,pid=os.getpid(),memory_bytes=512<<20)
+
 def fixtures(h):
+    controller=admission_controller(h,'sandbox')
     source_proof(h,True)
     prepared=h['bound'](h['reference'](STAGE/'prepared.json'))
     assert h['bound'](h['reference'](STAGE/'sealed.json'))['prepared']==h['reference'](STAGE/'prepared.json')
     assert not (STATE/'admission.json').exists() and not (STATE/'launch.json').exists()
     lock,fit=locked_fit(h)
     with lock:
-        fitref=save(h,STAGE/'fixture-fit.json',fit)
+        fitref=save(h,STAGE/'fixture-fit.json',fit|dict(admission_controller=controller))
         results={}
         for phase,cpu,ram in [('run','40-41','5G'),('collect','45','1G')]:
             name=FIXTURE+phase+'-v1.service'
@@ -192,6 +202,7 @@ def fixtures(h):
           admission_not_created=True,full_poh_repeated=False,publication_authorized=False))
 
 def install_and_launch(h):
+    controller=admission_controller(h,'run')
     source=source_proof(h,True)
     prepared=h['bound'](h['reference'](STAGE/'prepared.json'))
     for name,d in prepared['operator_files'].items(): assert digest(OPERATOR/name)==d
@@ -210,7 +221,7 @@ def install_and_launch(h):
         admission=dict(schema='foundation-epoch212-strict-overlap-recovery-admission-v1',plan=prepared['plan'],
            **{k:p[k] for k in ('actor','terminal','full_poh','failure')},
            boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),admitted_unix_ms=int(time.time()*1000),
-           publication_authorized=False,source=source,sandbox=h['reference'](STAGE/'sandbox-qualified.json'),
+           publication_authorized=False,source=source,admission_controller=controller,sandbox=h['reference'](STAGE/'sandbox-qualified.json'),
            fit=fit|dict(memory_bytes=5<<30,evidence_bytes=64<<20,cpus=[40,41],siblings=[104,105],
                collection_memory_bytes=1<<30,collection_evidence_bytes=4<<20,collection_cpus=[45],collection_siblings=[109]))
         ar=save(h,STATE/'admission.json',admission)
