@@ -1114,6 +1114,42 @@ mod later_negatives {
     }
 
     #[test]
+    fn later_source_binds_the_retained_parent_links_without_inventing_block_67() {
+        let mut blocks = json!({});
+        for index in 2..LATE_BANKS.len() {
+            let (slot, _, poh) = LATE_BANKS[index];
+            blocks[slot.to_string()] = json!({
+                "blockhash": poh,
+                "parent_slot": slot - 1,
+                "previous_blockhash": LATE_BANKS[index - 1].2,
+            });
+        }
+        blocks["98981870"] = json!({
+            "parent_slot": 98_981_869_u64,
+            "previous_blockhash": LATE_BANKS[3].2,
+        });
+        assert!(blocks.get("98981867").is_none());
+        validate_later_source_blocks(&blocks).unwrap();
+        for (slot, fields) in [
+            ("98981868", &["blockhash", "parent_slot", "previous_blockhash"][..]),
+            ("98981869", &["blockhash", "parent_slot", "previous_blockhash"][..]),
+            ("98981870", &["parent_slot", "previous_blockhash"][..]),
+        ] {
+            for field in fields {
+                let mut changed = blocks.clone();
+                changed[slot][*field] = json!("changed");
+                assert!(validate_later_source_blocks(&changed).is_err(), "changed {slot}/{field}");
+                let mut missing = blocks.clone();
+                missing[slot].as_object_mut().unwrap().remove(*field);
+                assert!(validate_later_source_blocks(&missing).is_err(), "missing {slot}/{field}");
+            }
+            let mut missing = blocks.clone();
+            missing.as_object_mut().unwrap().remove(slot);
+            assert!(validate_later_source_blocks(&missing).is_err(), "missing block {slot}");
+        }
+    }
+
+    #[test]
     #[ignore = "requires the genuinely sealed signed source and wire files"]
     fn later_causal_revalidates_the_retained_signed_source_and_wire_identities() {
         let source = Reference::new(
@@ -1144,8 +1180,14 @@ mod later_negatives {
             "/failed_vote/index_in_block",
             "/failed_vote/wire/sha256",
             "/failed_vote/recorded_error",
-            "/blocks/98981867/blockhash",
+            "/blocks/98981868/previous_blockhash",
+            "/blocks/98981868/blockhash",
             "/blocks/98981868/parent_slot",
+            "/blocks/98981869/previous_blockhash",
+            "/blocks/98981869/blockhash",
+            "/blocks/98981869/parent_slot",
+            "/blocks/98981870/previous_blockhash",
+            "/blocks/98981870/parent_slot",
             "/native_leaf_cause_proven",
         ] {
             let mut bad = source.clone();
@@ -1229,13 +1271,30 @@ fn validate_later_source(source: &Value) -> Result<()> {
             && vote["voted_hash"] == LATE_BANKS[3].1,
         "later signed source changed or conflates prior diagnosis with causal proof"
     );
-    for (slot, _, poh) in &LATE_BANKS[1..] {
+    validate_later_source_blocks(&source["blocks"])
+}
+
+fn validate_later_source_blocks(blocks: &Value) -> Result<()> {
+    // The sealed diagnostic contains RPC blocks 68, 69 and 70. Block 67's
+    // PoH is authenticated by 68's previous_blockhash and parent_slot;
+    // requiring a nonexistent standalone block 67 would reject that receipt.
+    // These PoH links do not promote the unchanged 67/68 runtime Bank hashes
+    // to independently vote-certified claims.
+    for index in 2..LATE_BANKS.len() {
+        let (slot, _, poh) = LATE_BANKS[index];
+        let block = &blocks[slot.to_string()];
         ensure!(
-            source["blocks"][slot.to_string()]["blockhash"] == *poh
-                && source["blocks"][slot.to_string()]["parent_slot"] == *slot - 1,
+            block["blockhash"] == poh
+                && block["parent_slot"] == slot - 1
+                && block["previous_blockhash"] == LATE_BANKS[index - 1].2,
             "later source PoH or parent differs"
         );
     }
+    ensure!(
+        blocks["98981870"]["parent_slot"] == 98_981_869_u64
+            && blocks["98981870"]["previous_blockhash"] == LATE_BANKS[3].2,
+        "later vote block is not linked to its source parent"
+    );
     Ok(())
 }
 
