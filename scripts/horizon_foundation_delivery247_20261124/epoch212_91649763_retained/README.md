@@ -27,7 +27,9 @@ agree; zero entries were replayed. Warm92000597123 and cold92024232604 cursors
 remain different. `normalized_history_accepted` stays false.
 
 The four held input files are stat-checked without reading the snapshot or7.7GB
-CID-offset table. No new payload transfer or copied index is needed. The source,
+CID-offset table. Bootstrap is root:1000/0440 and genesis root:root/0444;
+existing index outputs remain1000:1000/0600, with exact known old-plan identities
+and readonly kernel binds. Do not chmod retained sources. No new payload transfer or copied index is needed. The source,
 old Bank, parent receipt and held identities are rechecked before emitting inputs.
 
 ## First post-parent action
@@ -36,7 +38,7 @@ Qualify the new standalone Rust consumer
 `tools/horizon257-source-profile/src/bin/epoch212_91649763_runtime.rs` with the
 existing reviewed source-helper compiler route and the exact retained anyhow,
 serde_json and sha2 dependency artifacts. This task did not compile it. Run its
-six normal tests and the explicit ignored real-metadata selector:
+seven normal tests and the explicit ignored real-metadata selector:
 
 ```
 tests::actual_source_and_old_bank_reuse_metadata_are_exact --exact --ignored --test-threads=1

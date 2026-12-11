@@ -51,7 +51,7 @@ class Preparation(unittest.TestCase):
     self.assertIn('12500',s);self.assertIn('14222',s)
  def test_no_payload_read_in_retained_identity_loop(self):
     s=RUST.read_text();body=s[s.index('let mut rows ='):s.index('let node =')]
-    self.assertIn('metadata(p, true)',body)
+    self.assertIn('held_metadata(r)',body)
     for forbidden in ['File::open','fs::read','artifact(']:self.assertNotIn(forbidden,body)
  def test_no_host_launch_or_network_in_integrity_consumer(self):
     s=RUST.read_text()

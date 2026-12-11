@@ -677,6 +677,33 @@ fn overlap() -> Result<Value> {
         json!({"terminal":tr,"completion":cr,"drain":dr,"first":91635542,"last":91642648,"positions":7107,"blocks":6200,"skips":907,"strict_overlap_comparison_pending":true}),
     )
 }
+fn held_custody(kind: &str, uid: u32, gid: u32, mode: u32) -> Result<()> {
+    match kind {
+        "bootstrap" => ensure!(
+            uid == 0 && gid == 1000 && mode == 0o440,
+            "bootstrap custody"
+        ),
+        "genesis" => ensure!(uid == 0 && gid == 0 && mode == 0o444, "genesis custody"),
+        "slot-to-cid" | "cid-to-offset-and-size" => ensure!(
+            uid == 1000 && gid == 1000 && mode == 0o600,
+            "retained index custody"
+        ),
+        _ => anyhow::bail!("unknown held kind"),
+    }
+    Ok(())
+}
+fn held_metadata(row: &Value) -> Result<fs::Metadata> {
+    // The exact old-plan rows pin these source paths and all five identity fields.
+    // Existing index outputs remain1000:1000/0600; the kernel fixture binds them ro.
+    let m = metadata(Path::new(row["path"].as_str().context("held path")?), false)?;
+    held_custody(
+        row["kind"].as_str().context("held kind")?,
+        m.uid(),
+        m.gid(),
+        m.mode() & 0o777,
+    )?;
+    Ok(m)
+}
 fn prospective(input: &Value) -> Result<Value> {
     let parent = verify_parent(&input["parent_verified_drain"])?;
     let source = bound(&source_ref())?;
@@ -707,14 +734,12 @@ fn prospective(input: &Value) -> Result<Value> {
         .clone();
     ensure!(rows.len() == 4, "four held inputs");
     for r in &mut rows {
-        let p = Path::new(r["path"].as_str().context("held path")?);
-        let m = metadata(p, true)?;
+        let m = held_metadata(r)?;
         for k in ["device", "inode", "ctime_ns", "mtime_ns"] {
             ensure!(id(&m)[k] == r[k], "held {k} changed");
         }
         ensure!(
-            m.len() == r["size"].as_u64().context("held size")?
-                && ((m.gid() == 1000 && m.mode() & 0o040 != 0) || m.mode() & 0o004 != 0),
+            m.len() == r["size"].as_u64().context("held size")?,
             "held size/readability"
         );
         let dest = r["destination"].as_str().context("held destination")?;
@@ -802,7 +827,7 @@ fn prospective(input: &Value) -> Result<Value> {
         "evidence changed before preparation"
     );
     for r in &rows {
-        let m = metadata(Path::new(r["path"].as_str().unwrap()), true)?;
+        let m = held_metadata(r)?;
         for k in ["device", "inode", "ctime_ns", "mtime_ns"] {
             ensure!(id(&m)[k] == r[k], "final held identity {k}");
         }
@@ -1133,6 +1158,23 @@ mod tests {
         let mut x = b;
         x["test_harness"]["sha256"] = d["parent"]["sha256"].clone();
         assert!(readback_fields(&d, &x, &recipe).is_err());
+    }
+    #[test]
+    fn retained_input_custody_accepts_only_the_actual_known_modes() {
+        for (kind, uid, gid, mode) in [
+            ("bootstrap", 0, 1000, 0o440),
+            ("genesis", 0, 0, 0o444),
+            ("slot-to-cid", 1000, 1000, 0o600),
+            ("cid-to-offset-and-size", 1000, 1000, 0o600),
+        ] {
+            held_custody(kind, uid, gid, mode).unwrap();
+            assert!(held_custody(kind, uid + 1, gid, mode).is_err());
+            assert!(held_custody(kind, uid, gid + 1, mode).is_err());
+            for wrong in [0o666, 0o777, 0o400, 0o640] {
+                assert!(held_custody(kind, uid, gid, wrong).is_err());
+            }
+        }
+        assert!(held_custody("foreign", 1000, 1000, 0o600).is_err());
     }
     #[test]
     fn identities_reject_missing_zero_and_uppercase() {
