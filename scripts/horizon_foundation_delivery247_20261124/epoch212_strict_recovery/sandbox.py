@@ -62,6 +62,7 @@ def main():
     # This is a fixture receipt, never a recovery launch, admission or completion.
     p=STATE/('sandbox-'+phase+'.json')
     payload=(json.dumps(dict(schema='foundation-strict212-sandbox-proof-v1',phase=phase,unit=unit,invocation=iid,
+      sandbox_script={'path':str(Path(__file__).resolve()),'sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest()},
       plan={'path':str(plan_path),'sha256':plan_sha},actor=plan['actor'],source_sha256=plan['source_sha256'],policy_sha256=plan['policy_sha256'],
       boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip().replace('-',''),owner=props,
       effective_uids=status['Uid'].split(),effective_gids=status['Gid'].split(),capabilities=6,

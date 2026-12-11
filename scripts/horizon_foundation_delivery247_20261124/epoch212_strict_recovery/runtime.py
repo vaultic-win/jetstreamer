@@ -5,12 +5,12 @@ reuses the exact accepted native fitter and controller supplement. No PoH comman
 or legacy-state write is present. Each resource action is explicitly root-timed.
 """
 from pathlib import Path
-import fcntl, hashlib, json, os, re, runpy, stat, subprocess, sys, time
+import fcntl, hashlib, json, os, re, runpy, shlex, stat, subprocess, sys, time
 
 V = Path('/var/lib/jetstreamer')
 REPO = Path('/home/ubuntu/workspace/jetstreamer')
 AUDIT = Path('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g')
-STAGE = AUDIT/'212-strict-runtime-preparation-dec11-v3'
+STAGE = AUDIT/'212-strict-runtime-preparation-dec11-v4'
 STATE = V/'horizon212-91656907-strict-overlap-recovery-dec11-v1'
 OPERATOR = V/'horizon212-91656907-strict-overlap-operator-dec11-v1'
 SOURCE = 'scripts/horizon_foundation_delivery247_20261124/epoch212_strict_recovery/'
@@ -171,11 +171,12 @@ def admission_controller(h,phase):
     assert Path('/proc/self/cgroup').read_text()=='0::'+p['ControlGroup']+'\n'
     return dict(unit=unit,properties=p,pid=os.getpid(),memory_bytes=512<<20)
 
-def sandbox_policy(qualification,plan_ref,plan,receipts):
+def sandbox_policy(qualification,plan_ref,plan,receipts,sandbox_ref):
     q=qualification
     assert q['schema']=='foundation-strict212-sandbox-qualification-v1'
     assert q['plan']==plan_ref and q['services_drained'] is True and q['admission_not_created'] is True
     assert q['full_poh_repeated'] is False and q['publication_authorized'] is False
+    assert q['sandbox_script']==sandbox_ref
     assert set(q['phases'])==set(receipts)=={'run','collect'}
     for phase,cpu,ram in [('run','40-41',5<<30),('collect','45',1<<30)]:
         row=q['phases'][phase];r=receipts[phase];unit=FIXTURE+phase+'-v1.service'
@@ -187,6 +188,7 @@ def sandbox_policy(qualification,plan_ref,plan,receipts):
         assert r['schema']=='foundation-strict212-sandbox-proof-v1' and r['phase']==phase
         assert r['plan']==plan_ref and r['actor']==plan['actor']
         assert r['source_sha256']==plan['source_sha256'] and r['policy_sha256']==plan['policy_sha256']
+        assert r['sandbox_script']==sandbox_ref
         assert r['capabilities']==6 and r['effective_uids']==r['effective_gids']==['0']*4
         assert r['archive_payload_bytes_read']==0 and r['admission_absent'] is True
         assert r['receipt_create_fsync_readback'] is True and r['publication_authorized'] is False
@@ -201,6 +203,37 @@ def sandbox_policy(qualification,plan_ref,plan,receipts):
         opened={x['path']:x for x in r['opened']};assert len(opened)==len(r['opened']) and len(opened)>=14
         assert protected.issubset(opened)
         assert all(x['readonly_open'] is True and x['write_rejected_errno']==30 and x['payload_bytes_read']==0 for x in opened.values())
+
+PRODUCTION_FIELDS='Id,LoadState,ActiveState,Transient,DropInPaths,NeedDaemonReload,FragmentPath,Type,User,Group,Slice,ExecStart,ExecStartPre,ExecStartPost,ExecCondition,OnSuccess,OnFailure,After,AllowedCPUs,CPUAffinity,MemoryMax,MemorySwapMax,RuntimeMaxUSec,TimeoutStopUSec,KillMode,Restart,TasksMax,LimitFSIZE,UMask,NoNewPrivileges,PrivateNetwork,PrivateTmp,ProtectSystem,ProtectHome,ReadWritePaths,ReadOnlyPaths,CapabilityBoundingSet,AmbientCapabilities,Environment,EnvironmentFiles,PassEnvironment,RootDirectory,RootImage'
+
+def production_policy(p,unit,plan_sha,admission_sha,fragment):
+    collect=unit==COLLECT;assert unit in (UNIT,COLLECT)
+    assert p['Id']==unit and p['LoadState']=='loaded' and p['ActiveState']=='inactive'
+    assert p['Transient']=='no' and not p['DropInPaths'] and p['NeedDaemonReload']=='no'
+    assert p['FragmentPath'] in (fragment,str(Path('/etc/systemd/system')/unit))
+    for key in ('ExecStartPre','ExecStartPost','ExecCondition','OnFailure','EnvironmentFiles','PassEnvironment','RootDirectory','RootImage'):
+        assert p[key]=='',key
+    assert p['Type']=='exec' and p['User']==p['Group']=='root' and p['Slice']=='system.slice'
+    argv=[str(STATE/'recover'),'collect' if collect else 'run',plan_sha]
+    if not collect:argv.append(admission_sha)
+    prefix='{ path='+str(STATE/'recover')+' ; argv[]='+' '.join(argv)+' ; ignore_errors=no ; '
+    assert p['ExecStart'].startswith(prefix) and p['ExecStart'].count('argv[]=')==p['ExecStart'].count('{')==1
+    assert p['OnSuccess']==('' if collect else COLLECT)
+    if collect:assert UNIT in p['After'].split()
+    assert p['AllowedCPUs']==('45' if collect else '40-41')
+    affinity=set()
+    for token in p['CPUAffinity'].replace(',',' ').split():
+        first,_,last=token.partition('-');affinity.update(range(int(first),int(last or first)+1))
+    assert affinity==({45} if collect else {40,41})
+    assert p['MemoryMax']==str((1 if collect else 5)<<30) and p['MemorySwapMax']=='0'
+    assert p['RuntimeMaxUSec']==('2min' if collect else '33min') and p['TimeoutStopUSec']=='15s'
+    assert p['KillMode']=='control-group' and p['Restart']=='no' and p['TasksMax']=='128' and p['LimitFSIZE']=='8388608'
+    assert p['UMask']=='0077' and p['NoNewPrivileges']==p['PrivateNetwork']==p['PrivateTmp']=='yes'
+    assert p['ProtectSystem']=='strict' and p['ProtectHome']=='read-only'
+    assert p['ReadWritePaths'].split()==[str(STATE)]
+    assert set(p['ReadOnlyPaths'].split())=={str(STATE/n) for n in ('recover','plan.json','admission.json','deployment-seal-receipt.json','SHA256SUMS')}
+    assert set(p['CapabilityBoundingSet'].split())==set(p['AmbientCapabilities'].split())=={'cap_dac_override','cap_dac_read_search'}
+    assert set(shlex.split(p['Environment']))=={'RUST_MIN_STACK=67108864','MALLOC_ARENA_MAX=2'}
 
 def fixtures(h):
     controller=admission_controller(h,'sandbox')
@@ -229,7 +262,7 @@ def fixtures(h):
             h['drained'](name)
             cursor=h['clean_success'](name,result['invocation'],result['boot_id'])
             results[phase]=dict(receipt=r,pid1_success=cursor,unit=name,cgroup_gone=True,argv=argv)
-        return save(h,STAGE/'sandbox-qualified.json',dict(schema='foundation-strict212-sandbox-qualification-v1',fit=fitref,phases=results,plan=prepared['plan'],services_drained=True,
+        return save(h,STAGE/'sandbox-qualified.json',dict(schema='foundation-strict212-sandbox-qualification-v1',fit=fitref,phases=results,plan=prepared['plan'],sandbox_script=h['reference'](OPERATOR/'sandbox.py'),services_drained=True,
           admission_not_created=True,full_poh_repeated=False,publication_authorized=False))
 
 def install_and_launch(h):
@@ -240,7 +273,7 @@ def install_and_launch(h):
     q=h['bound'](h['reference'](STAGE/'sandbox-qualified.json'))
     plan=h['bound'](prepared['plan'])
     receipts={phase:h['bound'](row['receipt']) for phase,row in q['phases'].items()}
-    sandbox_policy(q,prepared['plan'],plan,receipts)
+    sandbox_policy(q,prepared['plan'],plan,receipts,h['reference'](OPERATOR/'sandbox.py'))
     h['bound'](q['fit'])
     for phase,x in q['phases'].items():
         r=receipts[phase];h['drained'](x['unit'])
@@ -272,13 +305,15 @@ def install_and_launch(h):
         command('/usr/bin/systemd-analyze','verify',*(r['path'] for r in rendered.values()))
         for unit,r in rendered.items():os.symlink(r['path'],Path('/etc/systemd/system')/unit)
         command('/usr/bin/systemctl','daemon-reload')
+        loaded={}
         for unit in (UNIT,COLLECT):
-            pr=h['props'](unit,'ActiveState,FragmentPath,ReadOnlyPaths,ReadWritePaths')
-            assert pr['ActiveState']=='inactive'
+            pr=h['props'](unit,PRODUCTION_FIELDS)
+            production_policy(pr,unit,prepared['plan']['sha256'],ar['sha256'],rendered[unit]['path'])
             assert Path(pr['FragmentPath']).resolve()==Path(rendered[unit]['path'])
-            assert str(STATE/'admission.json') in pr['ReadOnlyPaths'].split() and pr['ReadWritePaths']==str(STATE)
+            assert h['reference'](rendered[unit]['path'])==rendered[unit]
+            loaded[unit]=pr
         assert 0<=int(time.time()*1000)-admission['admitted_unix_ms']<60000, 'Admission aged during installation; preserve and reconcile'
-        save(h,STAGE/'installation.json',dict(admission=ar,units=rendered,source=source,sandbox=q,publication_authorized=False))
+        save(h,STAGE/'installation.json',dict(admission=ar,units=rendered,effective_units=loaded,source=source,sandbox=q,publication_authorized=False))
         command('/usr/bin/systemctl','start',UNIT)
         deadline=time.monotonic()+15
         while not (STATE/'launch.json').exists():
