@@ -1,0 +1,23 @@
+"""Pure compiler-vector and actual donor metadata checks; no compiler or census."""
+import copy,json,runpy,unittest
+from pathlib import Path
+HERE=Path(__file__).resolve().parent;M=runpy.run_path(str(HERE/'prepare.py'))
+class Preparation(unittest.TestCase):
+ def test_accepted_donor_and_dependency_hashes(self):M['donor']()
+ def test_only_source_and_output_change(self):
+  actual=M['commands'](Path('/isolated/committed-checkout'))
+  for kind,cmd in actual.items():
+   old=M['METHOD']['templates'][kind]
+   changes=[(a,b) for a,b in zip(old,cmd) if a!=b]
+   self.assertEqual(len(changes),2);self.assertTrue(changes[0][0].endswith('/jetstreamer-utils/src/horizon_standalone_guard_bin.rs'))
+   self.assertEqual(cmd[1:8],old[1:8]);self.assertEqual(cmd[9:-1],old[9:-1])
+ def test_noncanonical_or_relative_checkout_rejected(self):
+  for name in ('relative','/isolated/../foreign'):
+   with self.assertRaises(AssertionError):M['commands'](Path(name))
+ def test_candidate_caps_are_explicit_and_unqualified(self):
+  value=json.loads((HERE/'candidate-envelope.json').read_bytes());source=(HERE.parents[2]/'jetstreamer-utils/src/horizon_standalone_guard_split227.rs').read_text()
+  M['envelope'](value,source)
+  for key,bad in [('scratch_bytes',96<<30),('home_cap_bytes',10<<30),('production_envelope_qualified',True),('bootstrap_charge_included_in_scratch',False),('producer_cpus',[8])]:
+   changed=copy.deepcopy(value);changed[key]=bad
+   with self.subTest(key=key),self.assertRaises(AssertionError):M['envelope'](changed,source)
+if __name__=='__main__':unittest.main()

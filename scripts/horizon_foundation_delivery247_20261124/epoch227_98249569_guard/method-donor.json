@@ -1,0 +1,189 @@
+{
+  "acceptance": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-guard-build-v1/acceptance.json",
+    "sha256": "67900edaad0bfe5642ea95efcc009e80e4473e41205a996ae1c0b677b91f0616"
+  },
+  "actual_donor_commands": [
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-Ccodegen-units=1",
+      "-Cdebuginfo=0",
+      "-Cstrip=debuginfo",
+      "-Clink-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps",
+      "/home/ubuntu/.jetstreamer-private/epoch227-98241655-production.Z2vJzHl2/tree/jetstreamer-utils/src/horizon_standalone_guard_bin.rs",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "--extern",
+      "libc=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/liblibc-fbf8bc28fcf89111.rlib",
+      "--extern",
+      "serde=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde-541e2db10b0e9548.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde_json-8c8777d9e161d5d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libsha2-71ab3698e33ef019.rlib",
+      "--extern",
+      "tempfile=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libtempfile-14a62d79de27a9bb.rlib",
+      "--cfg",
+      "feature=\"epoch227-split-layout-check\"",
+      "--cfg",
+      "feature=\"epoch227-split-periodic-guard\"",
+      "--test",
+      "-o",
+      "/tmp/guard-tests"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-Ccodegen-units=1",
+      "-Cdebuginfo=0",
+      "-Cstrip=debuginfo",
+      "-Clink-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps",
+      "/home/ubuntu/.jetstreamer-private/epoch227-98241655-production.Z2vJzHl2/tree/jetstreamer-utils/src/horizon_standalone_guard_bin.rs",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "--extern",
+      "libc=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/liblibc-fbf8bc28fcf89111.rlib",
+      "--extern",
+      "serde=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde-541e2db10b0e9548.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde_json-8c8777d9e161d5d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libsha2-71ab3698e33ef019.rlib",
+      "--extern",
+      "tempfile=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libtempfile-14a62d79de27a9bb.rlib",
+      "--cfg",
+      "feature=\"epoch227-split-layout-check\"",
+      "--cfg",
+      "feature=\"epoch227-split-periodic-guard\"",
+      "-o",
+      "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-guard-build-v1/output/guard"
+    ]
+  ],
+  "admission": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-guard-build-v1/admission.json",
+    "sha256": "25a286138c07635bddc1f6e1d6c799c29942f40c5eaa1465e64ae3ff84fffa95"
+  },
+  "all_tests_required": true,
+  "builder": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-guard-build-v1/build.py",
+    "sha256": "6677e4861e8c7144e6e6667fda44e35c7642316c4c82a1923c97113a54eea44b"
+  },
+  "compiler": {
+    "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+  },
+  "compiler_started": false,
+  "dependency_identities": [
+    {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "sha256": "37a5b2a5bde59d173270fd057511aa3f4b276ddddb0a050aa80b5bdde825f1f5"
+    },
+    {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/liblibc-fbf8bc28fcf89111.rlib",
+      "sha256": "cc735c8cf8ebd2877bae85a9a98e611897ccb405090a6a8cdb1b998d0bcfca33"
+    },
+    {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde-541e2db10b0e9548.rlib",
+      "sha256": "f0b7be13e63f11533600303ea54cc7e70be4e0a5064d54d1e4bdd6527deeb7e2"
+    },
+    {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde_json-8c8777d9e161d5d8.rlib",
+      "sha256": "055c3db4ddd98fbedba0908d5441c4100b69118583d01fe61d466ae2d7b6f57d"
+    },
+    {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libsha2-71ab3698e33ef019.rlib",
+      "sha256": "689434a4dbd9da45d188e35cb7af20638f0957a3bca54e895ec49437093dd04a"
+    },
+    {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libtempfile-14a62d79de27a9bb.rlib",
+      "sha256": "ad3f9003ebd7de4f9bbb7ed92622d0d461489e0cea1dc56adb814171596bdc3f"
+    }
+  ],
+  "full_test_arguments": [
+    "--test-threads=1"
+  ],
+  "guard": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-guard-build-v1/output/guard",
+    "sha256": "d77c3dd1ed37cf691965e363a3aab6340d97f366a807c4c64b556ecf7268e33f"
+  },
+  "invocation": "2c297c88fe2f4abe91cb46d6e8b56aa6",
+  "launch": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-guard-build-v1/launch.json",
+    "sha256": "daa199478f0af6dd2015352ee0d52dd6c729362bb340420386b2eacbe808cae7"
+  },
+  "original_tree": "/home/ubuntu/.jetstreamer-private/epoch227-98233224-roster-guard.HdZvk2P1/tree",
+  "pid1_success_cursor": "s=d048fb8ccd4e4326a91b8c5edb351816;i=e3ee3b;b=3b17d0055c3a4a0e8841da097e0957b5;m=1b52358ac45;t=6621e5dafaf6e;x=cd5de6fe3da8c432",
+  "schema": "foundation-227-98249569-guard-method-donor-v1",
+  "selected_tests": [
+    "split227::tests::epoch227_98241655_retained_checkpoint_uses_its_exact_mount_and_ceiling",
+    "split227::tests::epoch227_98249569_retained_checkpoint_uses_its_exact_mount_and_ceiling",
+    "split227::tests::epoch227_98249569_rejects_foreign_identity_storage_and_startup_bindings"
+  ],
+  "templates": {
+    "production": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-Ccodegen-units=1",
+      "-Cdebuginfo=0",
+      "-Cstrip=debuginfo",
+      "-Clink-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps",
+      "/home/ubuntu/.jetstreamer-private/epoch227-98233224-roster-guard.HdZvk2P1/tree/jetstreamer-utils/src/horizon_standalone_guard_bin.rs",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "--extern",
+      "libc=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/liblibc-fbf8bc28fcf89111.rlib",
+      "--extern",
+      "serde=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde-541e2db10b0e9548.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde_json-8c8777d9e161d5d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libsha2-71ab3698e33ef019.rlib",
+      "--extern",
+      "tempfile=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libtempfile-14a62d79de27a9bb.rlib",
+      "--cfg",
+      "feature=\"epoch227-split-layout-check\"",
+      "--cfg",
+      "feature=\"epoch227-split-periodic-guard\"",
+      "-o",
+      "/home/ubuntu/.jetstreamer-private/epoch227-98233224-roster-guard.HdZvk2P1/guard-production"
+    ],
+    "test": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-Ccodegen-units=1",
+      "-Cdebuginfo=0",
+      "-Cstrip=debuginfo",
+      "-Clink-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps",
+      "/home/ubuntu/.jetstreamer-private/epoch227-98233224-roster-guard.HdZvk2P1/tree/jetstreamer-utils/src/horizon_standalone_guard_bin.rs",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "--extern",
+      "libc=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/liblibc-fbf8bc28fcf89111.rlib",
+      "--extern",
+      "serde=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde-541e2db10b0e9548.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde_json-8c8777d9e161d5d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libsha2-71ab3698e33ef019.rlib",
+      "--extern",
+      "tempfile=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libtempfile-14a62d79de27a9bb.rlib",
+      "--cfg",
+      "feature=\"epoch227-split-layout-check\"",
+      "--cfg",
+      "feature=\"epoch227-split-periodic-guard\"",
+      "--test",
+      "-o",
+      "/home/ubuntu/.jetstreamer-private/epoch227-98233224-roster-guard.HdZvk2P1/guard-test-split"
+    ]
+  },
+  "tests_executed": false
+}
