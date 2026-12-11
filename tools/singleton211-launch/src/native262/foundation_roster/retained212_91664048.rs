@@ -431,7 +431,16 @@ fn valid_recovered_predecessor(profile: &Value) -> Result<()> {
     let d = binding(&c["recovery_drain"])?.sealed()?;
     let p = binding(&c["full_poh"])?.sealed()?;
     let strict = binding(&c["strict_overlap"])?.sealed()?;
-    let a = binding(&c["composite_acceptance"])?.sealed()?;
+    let composite = binding(&c["composite_acceptance"])?;
+    ensure!(
+        composite == Bound::new(
+            "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/212-strict-accepted-dec11-v1/composite-acceptance.json",
+            "dc6586198296216164877d22347027278d775a5cdf2c2f057a21be67db7c5583",
+        ),
+        "foreign epoch 212 recovery acceptance"
+    );
+    // The original recovery receipt lives in the private audit directory.
+    let a = serde_json::from_slice(&composite.bytes(true)?)?;
     ensure!(
         recovery_fields(c, &t, &done, &d, &p, &strict, &a),
         "recovered predecessor composite changed"
