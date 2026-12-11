@@ -104,6 +104,23 @@ class TransitionTests(unittest.TestCase):
                 bad=dict(good);bad[key]=value
                 with self.subTest(name=name,key=key),self.assertRaises(AssertionError):T['validate_loaded'](bad,name,body)
 
+    def test_omitted_exec_arrays_require_exact_bus_proof(self):
+        name=T['DISPATCH'];body=self.documents()['templates'][name]
+        command=next(line[len('ExecStart='):] for line in body.splitlines() if line.startswith('ExecStart='))
+        row=dict(LoadState='loaded',FragmentPath=str(T['S']/name),DropInPaths='',ExecStart=f'{{ path=/usr/bin/python3 ; argv[]={command} ; ignore_errors=no ; }}')
+        h={'props':lambda *_:dict(row)}
+        def query(argv):
+            if argv[1]=='call':return 'o "/org/freedesktop/systemd1/unit/exact"'
+            if argv[-1]=='Id':return 's "'+name+'"'
+            return 'a(sasbttttuii) 0'
+        got=T['loaded_properties'](h,name,query);T['validate_loaded'](got,name,body)
+        for field in ['ExecStartPre','ExecStartPost','ExecStop','ExecStopPost','Id']:
+            for value in ['', 'unknown', 'a(sasbttttuii) 1 "foreign"']:
+                def bad(argv,field=field,value=value):return value if argv[-1]==field else query(argv)
+                with self.subTest(field=field,value=value),self.assertRaises(AssertionError):T['loaded_properties'](h,name,bad)
+        foreign={'props':lambda *_:{k:v for k,v in row.items() if k!='ExecStart'}}
+        with self.assertRaises(AssertionError):T['loaded_properties'](foreign,name,query)
+
     def test_original_inventory_and_snapshot_identity(self):
         original=T['snapshot'](T['S'])
         self.assertEqual({name:row['sha256'] for name,row in original.items()},T['ORIGINAL_HASHES'])

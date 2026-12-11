@@ -199,6 +199,31 @@ def inactive_rows(rows):
 
 LOADED_FIELDS='LoadState,FragmentPath,DropInPaths,ExecStart,ExecStartPre,ExecStartPost,ExecStop,ExecStopPost'
 
+
+def loaded_properties(h,name,query=None):
+    if query is None:
+        query=lambda argv:subprocess.check_output(argv,text=True,timeout=30).strip()
+    row=h['props'](name,LOADED_FIELDS)
+    optional={'ExecStartPre','ExecStartPost','ExecStop','ExecStopPost'}
+    missing=set(LOADED_FIELDS.split(','))-set(row)
+    assert missing<=optional,missing
+    if missing:
+        reply=query(['busctl','call','org.freedesktop.systemd1','/org/freedesktop/systemd1',
+            'org.freedesktop.systemd1.Manager','GetUnit','s',name])
+        match=re.fullmatch(r'o "(/org/freedesktop/systemd1/unit/[A-Za-z0-9_]+)"',reply)
+        assert match,reply
+        object_path=match[1]
+        identity=query(['busctl','get-property','org.freedesktop.systemd1',object_path,
+            'org.freedesktop.systemd1.Unit','Id'])
+        assert identity=='s '+json.dumps(name),identity
+        for field in sorted(missing):
+            value=query(['busctl','get-property','org.freedesktop.systemd1',object_path,
+                'org.freedesktop.systemd1.Service',field])
+            assert value=='a(sasbttttuii) 0',(field,value)
+            row[field]=''
+    assert set(row)==set(LOADED_FIELDS.split(','))
+    return row
+
 def validate_loaded(row,name,body):
     expected=[line.removeprefix('ExecStart=') for line in body.splitlines() if line.startswith('ExecStart=')]
     assert len(expected)==1 and row['LoadState']=='loaded' and Path(row['FragmentPath']).resolve()==S/name
@@ -240,7 +265,7 @@ def untouched(h,prepared):
     for name in [DISPATCH,COLLECT]:
         link=Path('/run/systemd/system')/name
         assert link.is_symlink() and link.resolve()==S/name
-        validate_loaded(h['props'](name,LOADED_FIELDS),name,(S/name).read_text())
+        validate_loaded(loaded_properties(h,name),name,(S/name).read_text())
     return dict(owners=owners,unused_units=rows,no_consumers=consumers)
 
 
@@ -288,7 +313,7 @@ def apply(prepared_path,checksum):
         post={name:h['props'](name,'ActiveState,MainPID,ControlPID,InvocationID,ControlGroup,Job') for name in [DISPATCH,COLLECT,VERIFY]}
         inactive_rows(post)
         for name in [DISPATCH,COLLECT]:
-            validate_loaded(h['props'](name,LOADED_FIELDS),name,documents['templates'][name])
+            validate_loaded(loaded_properties(h,name),name,documents['templates'][name])
         for name,old in before['owners'].items():
             fields=','.join(k for k in old if k!='start_ticks')
             assert h['props'](name,fields)=={k:v for k,v in old.items() if k!='start_ticks'}
