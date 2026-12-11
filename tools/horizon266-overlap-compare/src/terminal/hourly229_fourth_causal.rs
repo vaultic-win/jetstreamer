@@ -100,10 +100,11 @@ fn validate_transactions(txs: &Transactions) -> Result<()> {
     ensure!(
         *first == (98_979_572, 1060, TOKEN.to_owned(), 5000, true)
             && vote.0 == 98_979_573
+            && vote.1 == 38
             && vote.2 == VOTE
             && vote.3 == 5000
             && vote.4
-            && txs.entries[1] == (98_979_573, 42, 38),
+            && txs.entries[1] == (98_979_573, 42, 0),
         "changed causal signature, fee, status or vote entry"
     );
     Ok(())
@@ -602,13 +603,22 @@ mod causal_negatives {
 mod signed_negatives {
     use super::*;
     #[test]
+    #[ignore = "requires the retained fourth replay archive"]
+    fn actual_fourth_archive_distinguishes_block_index_and_entry_offset() {
+        let path = Path::new("/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98985338-disk-v1/output/epoch-229-slots-98978469-98986209.jet");
+        let (_, identity) = open_source(path).unwrap();
+        let value = check_transactions(path, identity).unwrap();
+        assert_eq!(value["transactions"][1][1], 38);
+        assert_eq!(value["entry_and_ordinal_within_entry"][1], json!([98979573, 42, 0]));
+    }
+    #[test]
     fn changed_signed_transaction_fee_status_and_entry_are_rejected() {
         let make = || Transactions {
             matches: vec![
                 (98_979_572, 1060, TOKEN.into(), 5000, true),
-                (98_979_573, 200, VOTE.into(), 5000, true),
+                (98_979_573, 38, VOTE.into(), 5000, true),
             ],
-            entries: vec![(98_979_572, 10, 1), (98_979_573, 42, 38)],
+            entries: vec![(98_979_572, 931, 0), (98_979_573, 42, 0)],
         };
         validate_transactions(&make()).unwrap();
         for index in 0..2 {
@@ -626,7 +636,10 @@ mod signed_negatives {
         bad.entries[1].1 = 41;
         assert!(validate_transactions(&bad).is_err());
         let mut bad = make();
-        bad.entries[1].2 = 37;
+        bad.entries[1].2 = 38;
+        assert!(validate_transactions(&bad).is_err());
+        let mut bad = make();
+        bad.matches[1].1 = 200;
         assert!(validate_transactions(&bad).is_err());
         let mut bad = make();
         bad.matches.push(bad.matches[1].clone());
