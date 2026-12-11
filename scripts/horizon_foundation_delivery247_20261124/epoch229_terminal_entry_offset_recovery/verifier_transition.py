@@ -121,6 +121,7 @@ def activate(path, digest):
     with h['cycle_lock']():
         m['closed'](p, include_recovery=False)
         m['unchanged'](p, retained=True)
+        consumers = m['no_consumers'](p, targets=[str(STATE)])
         assert rows(m, STATE) == t['original_files'] and not OLD.exists()
         # Qualified binder generation transition: atomic exchange keeps the
         # canonical package present, followed by no-replace retention of old.
@@ -143,7 +144,8 @@ def activate(path, digest):
                 assert t['scope']['sha256'] in props['ExecStart']
         installed = m['publish'](HERE/'output/verifier-transition-installed.json', dict(transition=dict(path=str(path), sha256=digest),
             retained=str(OLD), old_file_inodes_preserved=True, actor_unchanged=True, new_scope=t['scope'],
-            new_release=t['release'], recovery=r, staged_seal=seal, dispatch_started=False, publication_authorized=False))
+            new_release=t['release'], recovery=r, staged_seal=seal, no_consumers=consumers,
+            dispatch_started=False, publication_authorized=False))
     print(json.dumps(installed), flush=True)
 
 

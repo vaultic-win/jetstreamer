@@ -169,10 +169,10 @@ def consumer_path(value, targets):
     return any(value == t or value.startswith(t+'/') for t in targets)
 
 
-def no_consumers(plan):
+def no_consumers(plan, targets=None):
     # Reused exhaustive /proc + mountnamespace + loop lifecycle from the
     # qualified failed-attempt retention operator; never read payload bytes.
-    targets = [str(ROOT), str(STATE)]
+    targets = [str(ROOT), str(STATE)] if targets is None else targets
     seen = set()
     checked = 0
     for process in Path('/proc').iterdir():
@@ -183,7 +183,7 @@ def no_consumers(plan):
             if ns not in seen:
                 for line in (process/'mountinfo').read_text().splitlines():
                     fields = line.split()
-                    assert not consumer_path(fields[4], targets), ('mount-consumer', process.name)
+                    assert not any(consumer_path(fields[i], targets) for i in (3,4)), ('mount-consumer', process.name)
                 seen.add(ns)
             for name in ('cwd', 'root', 'exe'):
                 assert not consumer_path(os.readlink(process/name), targets), ('process-consumer', process.name, name)
