@@ -17,7 +17,7 @@ import time
 OLD = Path('/var/lib/jetstreamer/horizon212-91656907-strict-overlap-operator-dec11-v1/runtime.py')
 OLD_SHA = 'ea133b76e4e7cd94a86ed16a56f8d4252607511367c47910543f829ba0f65b5d'
 OLD_ADMISSION_SHA = 'd630254e37cb60dacad572072dc938851967df923bb5e728e7bbec2aeeb5c7e3'
-STAGE = Path('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/212-strict-unused-admission-recovery-dec11-v1')
+STAGE = Path('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/212-strict-unused-admission-recovery-dec11-v2')
 SOURCE = 'scripts/horizon_foundation_delivery247_20261124/epoch212_strict_recovery/reconcile_unused.py'
 EMPTY_ARRAYS = {'ExecStartPre':'a(sasbttttuii) 0', 'ExecStartPost':'a(sasbttttuii) 0',
                 'ExecCondition':'a(sasbttttuii) 0', 'EnvironmentFiles':'a(sb) 0'}
@@ -39,6 +39,9 @@ def production_props(R, h, unit):
         value = R['command']('/usr/bin/busctl', 'get-property', 'org.freedesktop.systemd1', obj,
                              'org.freedesktop.systemd1.Service', key)
         row[key] = typed_empty(key, value)
+    # systemd emits dependency sets in arbitrary order across individual reads.
+    # Retain every member; only canonicalize order before exact comparisons.
+    row['After'] = ' '.join(sorted(row['After'].split()))
     return row
 
 def rename_noreplace(src, dst):
