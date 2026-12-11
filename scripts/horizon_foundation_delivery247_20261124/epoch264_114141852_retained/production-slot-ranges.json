@@ -1,0 +1,15 @@
+{
+  "entries": [
+    {
+      "epoch": 263,
+      "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114141852-retained-v1/index/epoch-263-slot-ranges.raw",
+      "sha256": "19fb21ba9f994c9e1f1759d856722d1745c82aa0e05d340c35542c7a831b9878"
+    },
+    {
+      "epoch": 264,
+      "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114141852-retained-v1/index/epoch-264-slot-ranges.raw",
+      "sha256": "c3f2979e58799fae329aa06e4aa93633f08143299b833bbd90df6b1851395511"
+    }
+  ],
+  "schema": "jetstreamer-local-slot-ranges-overrides-v1"
+}
