@@ -1,0 +1,151 @@
+{
+  "actual_worker_digest": null,
+  "cargo_lock": {
+    "bytes": 344121,
+    "path": "/home/ubuntu/.jetstreamer-private/foundation212-following-source-dec11/Cargo.lock",
+    "sha256": "3ea6eaa2020b2f1962a77ca77eb10f96772f66e5a15923fbda095eb75d9516b0"
+  },
+  "current_consumer_check_run": false,
+  "current_image_custody_qualified": false,
+  "current_image_stat_only": {
+    "allocated_bytes": 5244792832,
+    "bytes": 12884901888,
+    "ctime_ns": 1796992703192326288,
+    "device": 66305,
+    "gid": 0,
+    "inode": 6275088,
+    "mode": "0o600",
+    "mtime_ns": 1796992703192326288,
+    "nlink": 1,
+    "path": "/var/lib/jetstreamer/horizon230-99641735-parent-cargo-dec10-v1/target.raw",
+    "uid": 0
+  },
+  "donor_artifact_reuse_authorized": false,
+  "donor_current_feature_equivalence": false,
+  "donor_effective_features": [],
+  "donor_invocation": "1ba9d99af9af477987704f63517c692e",
+  "donor_native_tests": 10,
+  "donor_parent": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/jetstreamer-node",
+    "sha256": "bab8522ccfc8606867716dad359ccebcbcd49177821cb4a54aa9048f357e999f"
+  },
+  "image_content_checked": false,
+  "image_filesystem_uuid": "482cfde7-ae3e-4b37-944d-d392fc8819ed",
+  "link_wrapper": {
+    "bytes": 673,
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/parent-link.py",
+    "sha256": "573837b877f3e22d1a0c243ed14ca1769cf2f5b9eac9f7f0ba482fef178c891e"
+  },
+  "no_mount_no_image_read_no_network_no_service": true,
+  "original_parent_exact_tests": [
+    "epoch227_checkpoint::tests::only_the_exact_private_window_is_accepted",
+    "epoch227_checkpoint::tests::retained_98241655_keeps_the_held_bootstrap_and_checks_both_prior_checkpoints"
+  ],
+  "original_parent_features": [
+    "epoch227-v1-6-25-checkpoint-98095759",
+    "epoch227-v1-6-25-retained-98241655"
+  ],
+  "preparation_only": true,
+  "proposed_method": "Use current212 private ext4 Cargo image/cache lifecycle with fresh target custody, source/registry/Cargo-readback checks; rebuild actual227 feature graph and exact tests. Do not relink the old93 /run dependencies or transplant231/212 feature receipts.",
+  "qualified_method_donor": {
+    "controls/build.py": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/build.py",
+      "sha256": "4870591956c46df1bac320a014b80e9435134a293eab8992dd97342bf3936d7b"
+    },
+    "controls/cargo_readback.py": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/cargo_readback.py",
+      "sha256": "6f4b553b49deb6d960c769ec77b6116b6d007090921102ee3790b356678f7c06"
+    },
+    "controls/contract.py": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/contract.py",
+      "sha256": "deb9946a947e4f55976fb145bbaf4cf8c5db20b918df230eb1d943d2e751a6d5"
+    },
+    "controls/custody.py": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/custody.py",
+      "sha256": "70c985284a78c1d7443b33f3b07ae67640ae267d304a08192806542bce4f07cc"
+    },
+    "controls/launch.py": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/launch.py",
+      "sha256": "f18678c41ee9fc01949ea6f1689c48e8f543282930d6e617fe670559407461e6"
+    },
+    "controls/parent-link.py": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/parent-link.py",
+      "sha256": "573837b877f3e22d1a0c243ed14ca1769cf2f5b9eac9f7f0ba482fef178c891e"
+    },
+    "controls/recipe.json": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/recipe.json",
+      "sha256": "fbb2b1596aa90019c28a52d734be3dbbc115f72ae5952532261b6d8c69cb8242"
+    },
+    "controls/retained_protocol.py": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/retained_protocol.py",
+      "sha256": "7b6fc949d1feb6ded34a75372c1a44dc1e3145905f1c3df6d9259e378ce9a550"
+    },
+    "controls/source_watches.py": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/source_watches.py",
+      "sha256": "3dcf3643afd35ac6f6b2bb43bda73be28e575fd1eee9c5c2996f49ca0ecb7fc5"
+    },
+    "controls/verify-drain.py": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/verify-drain.py",
+      "sha256": "e799d8ba6b284e6520eab961c254c229acd333aab67074055f6ecc6801e65fb2"
+    },
+    "output/build.json": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/build.json",
+      "sha256": "bb340075d60477ce898f78b5a83e8828fae6fc156ff6aaa64f21d5a92a58fce8"
+    },
+    "target-custody.json": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/target-custody.json",
+      "sha256": "daced1060c3de8bfe90dda24592764fb934940ac66b2866201dec86b786854fd"
+    },
+    "verified-drain.json": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/verified-drain.json",
+      "sha256": "b0d6c1466ea065f33e12ef7f9b06f09607cd483e597bad15de3a197cc4dda354"
+    }
+  },
+  "remaining_gates": [
+    "Root assigns exclusive shared image custody and proves current no-consumer state before any mount.",
+    "Prepare/publish new227 parent feature/root/checkpoint/capability source; preserve resolved feature closure and donor test obligations.",
+    "Bind actual accepted new227 worker SHA; no old or placeholder SHA.",
+    "Seal bounded Cargo build/test kit with independent registry/source-watch/depfile/artifact readback and PID1/mount/cgroup drain.",
+    "Actual namespace, controls, replay, full32214 PoH and strict24300 raw overlap remain."
+  ],
+  "required_new_parent_features": [
+    "epoch227-v1-6-25-checkpoint-98095759",
+    "epoch227-v1-6-25-retained-98249569"
+  ],
+  "required_source_files": [
+    "jetstreamer-node/Cargo.toml",
+    "jetstreamer-node/src/epoch227_checkpoint.rs",
+    "jetstreamer-node/src/epoch227_checkpoint/adjacent.rs",
+    "jetstreamer-node/src/main.rs"
+  ],
+  "required_worker_environment": "JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256",
+  "schema": "foundation-227-parent-dependency-resolution-v1",
+  "stale_dependency_count": 93,
+  "stale_dependency_missing_count": 90,
+  "stale_recipe": {
+    "path": "/var/lib/jetstreamer/horizon227-98241655-retained-parent-preparation-v1/parent-recipe.json",
+    "sha256": "84a3950c82e29bf880d8aa895adde5c947e59a7141176be5bc09d84f95f8e6bf"
+  },
+  "static_rocksdb": {
+    "bytes": 40348668,
+    "path": "/home/ubuntu/workspace/jetstreamer/target/release/build/librocksdb-sys-a53c016568a6018c/out/librocksdb.a",
+    "sha256": "696578bf261a9d032604b98b6d86d134951b45c72b582c7cdc272d8bf69bfc00"
+  },
+  "toolchain": {
+    "cargo": {
+      "bytes": 40688400,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "sha256": "ff3022fcbd13b08434ea7afde9a0ef9d5b3f5c17b5fc7a40031be3ee000a6a24"
+    },
+    "rustc": {
+      "bytes": 645016,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+    },
+    "rustdoc": {
+      "bytes": 12806952,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustdoc",
+      "sha256": "20cd7cc9f165bf75caa8d9e8dd06b0cfdad17550eb27a0cdfeba105e9bab618a"
+    }
+  }
+}
