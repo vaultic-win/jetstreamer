@@ -1,5 +1,5 @@
 {
-  "build_root": "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v1/output",
+  "build_root": "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output",
   "commands": [
     [
       "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
@@ -23,7 +23,7 @@
       "/home/ubuntu/.jetstreamer-private/foundation229-post-parent-98981869-dec10/scripts/horizon_foundation_delivery247_20261124/epoch229_98981869_namespace/main.rs",
       "--emit=link,dep-info",
       "-o",
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v1/output/epoch229-namespace"
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/epoch229-namespace"
     ],
     [
       "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
@@ -48,27 +48,27 @@
       "--test",
       "--emit=link,dep-info",
       "-o",
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v1/output/native-tests"
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests"
     ],
     [
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v1/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
       "--exact",
       "tests::kernel_denial_requires_the_exact_worker"
     ],
     [
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v1/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
       "--exact",
       "tests::guard_requires_actual_healthy_current_backing_and_invocations"
     ],
     [
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v1/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
       "--exact",
       "tests::network_rejects_every_non_loopback_or_invalid_enumeration"
     ],
     [
       "/usr/bin/env",
       "EPOCH229_EXPECT_LOOPBACK=yes",
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v1/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
       "--exact",
       "tests::kernel_network_namespace_probe",
       "--ignored",
@@ -80,7 +80,7 @@
       "--",
       "/usr/bin/env",
       "EPOCH229_EXPECT_LOOPBACK=no",
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v1/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
       "--exact",
       "tests::kernel_network_namespace_probe",
       "--ignored",
@@ -94,24 +94,24 @@
       "-ec",
       "/usr/sbin/ip link add extra229 type dummy; exec /usr/bin/env EPOCH229_EXPECT_LOOPBACK=no \"$@\"",
       "epoch229-test",
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v1/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
       "--exact",
       "tests::kernel_network_namespace_probe",
       "--ignored",
       "--nocapture"
     ],
     [
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v1/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
       "--exact",
       "preparation::tests::parent_gate_rejects_old_incomplete_or_foreign_builds"
     ],
     [
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v1/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
       "--exact",
       "preparation::tests::remapping_preserves_donor_inputs_and_new_root_is_separate"
     ],
     [
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v1/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
       "--exact",
       "preparation::tests::namespace_gate_requires_denial_all_bindings_and_real_drain"
     ]

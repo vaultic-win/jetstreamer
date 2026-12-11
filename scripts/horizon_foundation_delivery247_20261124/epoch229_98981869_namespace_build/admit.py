@@ -8,8 +8,8 @@ import subprocess
 import time
 
 V = Path("/var/lib/jetstreamer")
-KIT = V/"horizon229-98981869-namespace-build-dec11-v1"
-UNIT = "qa-foundation-229-98981869-namespace-build-dec11-v1.service"
+KIT = V/"horizon229-98981869-namespace-build-dec11-v2"
+UNIT = "qa-foundation-229-98981869-namespace-build-dec11-v2.service"
 RELEASE = V/"horizon264-114135306-consumer-native-build-dec10-v1/native-roster-release.json"
 LOCK=V/"horizon-seven-publication-controller-v222/cycle.lock"
 CPUS={30,31}
