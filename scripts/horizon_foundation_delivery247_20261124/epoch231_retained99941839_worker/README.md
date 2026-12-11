@@ -19,13 +19,13 @@ The historical retained231 donor completed in 612.505 seconds. The predecessor f
 Root commands after coordinated source publication and an actual accepted report, using full absolute paths:
 
 ```sh
-sudo -n /usr/bin/python3 -IB /home/ubuntu/.jetstreamer-private/foundation231-retained99941839-dec11/scripts/horizon_foundation_delivery247_20261124/epoch231_retained99941839_worker/prepare.py \
+sudo -n /usr/bin/python3 -IB /home/ubuntu/.jetstreamer-private/foundation231-retained99941839-worker-v2-dec11/scripts/horizon_foundation_delivery247_20261124/epoch231_retained99941839_worker/prepare.py \
   --revision ACTUAL_PUBLISHED_FULL_REVISION \
-  --native-release /var/lib/jetstreamer/horizon212-91649763-retained-controls-native-build-dec11-v1/native-roster-release.json 6d66ce387fb6a1c5483e7d19cde412bf6ea677a26b2b80c39455b176bb843b35 \
+  --native-release /var/lib/jetstreamer/horizon229-98985338-controls-native-build-dec11-v1/native-roster-release.json 79c8dbe6fdb642f2a68fcdd3442139b22ba865d801efa302312f538015ca222a \
   --report-completion ACTUAL_REPORT_COMPLETION_PATH ACTUAL_SHA256 \
   --stage FRESH_ABSOLUTE_METADATA_DIRECTORY --seal
-sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99941839-retained-worker-build-dec11-v1/controls/launch.py run
-sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99941839-retained-worker-build-dec11-v1/controls/finish.py finish
+sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99941839-retained-worker-build-dec11-v2/controls/launch.py run
+sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99941839-retained-worker-build-dec11-v2/controls/finish.py finish
 ```
 
 Preparation seals metadata only and never runs the compiler. Omitting `--seal` emits the deployment plan for review. Root must execute the launch only in its assigned admission window and call `finish` after actual PID1 success and complete cgroup drain. `finish` takes a new native custody fit, Rust-seals the output, unmounts the exact handback tmpfs, and publishes `worker-drain.json` binding the real production executable, four tests, command vector, stdio evidence and physical drain.

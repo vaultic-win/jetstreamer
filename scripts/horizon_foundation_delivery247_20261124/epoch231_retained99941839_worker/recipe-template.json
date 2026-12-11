@@ -106,7 +106,7 @@
   },
   "cargo_lock": {
     "bytes": 80007,
-    "path": "/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-dec11/historical-runtime/v1_6_20/Cargo.lock",
+    "path": "/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-worker-v2-dec11/historical-runtime/v1_6_20/Cargo.lock",
     "sha256": "d9038a43fe60e95b82fbf96535b15b23fb31dda6a7f04053fdbe514c5408843f"
   },
   "command_scopes": [
