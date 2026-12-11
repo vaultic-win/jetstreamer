@@ -114,4 +114,62 @@ mod tests {
         }
         assert!(present(RETAINED_FOLLOWING_SKIPS, PREDECESSOR_SKIP, true).unwrap());
     }
+    #[test]
+    #[ignore = "requires the sealed Foundation finalized census and exact compact index"]
+    fn retained_following_actual_census_matches_every_corrected_index_entry() {
+        let packet = std::fs::read("/var/lib/jetstreamer/horizon212-91649763-retained-source-inputs-v1/source-prospect.json").expect("sealed source packet");
+        let digest = Sha256::digest(&packet)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        assert_eq!(
+            digest,
+            "aaf9da24123121f38d1c984c46dc6260712f0c365f504c9ef66586da72df8c9a"
+        );
+        let packet: serde_json::Value = serde_json::from_slice(&packet).expect("source JSON");
+        assert_eq!(packet["first"].as_u64(), Some(91_635_542));
+        assert_eq!(packet["last"].as_u64(), Some(91_649_763));
+        assert_eq!(packet["positions"].as_u64(), Some(14_222));
+        let expected = packet["finalized_slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(expected.len(), 12_500);
+        assert_eq!(
+            packet["finalized_slots"].as_array().unwrap().len(),
+            expected.len()
+        );
+        assert_eq!(
+            packet["new_first_block"]["parentSlot"].as_u64(),
+            Some(91_642_648)
+        );
+        assert_eq!(
+            packet["new_first_block"]["previousBlockhash"].as_str(),
+            Some("2pJVcMm9QfBatt3vyLZq8XqWBYaLRrd2kcHpA1P8EBdY")
+        );
+        assert_eq!(
+            packet["terminal_block"]["blockhash"].as_str(),
+            Some("9rkncL58KyV2MwPbEyFykjpd8EGCWGBS1F3Yadqso9pr")
+        );
+        let data = std::fs::read(packet["compact_index"]["path"].as_str().unwrap())
+            .expect("retained compact index");
+        verify_compact(&data).expect("exact compact digest");
+        let index = crate::LocalSlotIndex::from_bytes(data).expect("native compact parser");
+        let skipped = correction(212, 212, 91_635_542, 91_649_763).unwrap();
+        let mut collisions = Vec::new();
+        for slot in 91_635_542..=91_649_763 {
+            let legacy = index.contains_slot(slot).expect("native compact presence");
+            if legacy != expected.contains(&slot) {
+                collisions.push(slot);
+            }
+            assert_eq!(
+                present(skipped, slot, legacy).unwrap(),
+                expected.contains(&slot),
+                "slot {slot}"
+            );
+        }
+        assert_eq!(collisions.as_slice(), RETAINED_FOLLOWING_SKIPS);
+    }
 }
