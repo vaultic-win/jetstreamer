@@ -8,6 +8,7 @@ const FOLLOWING_SKIP: u64 = 91_647_491;
 const PREDECESSOR_SKIPS: &[u64] = &[PREDECESSOR_SKIP];
 const SUCCESSOR_SKIPS: &[u64] = &[SUCCESSOR_SKIP];
 const RETAINED_FOLLOWING_SKIPS: &[u64] = &[SUCCESSOR_SKIP, FOLLOWING_SKIP];
+const RETAINED_NEXT_SKIPS: &[u64] = &[SUCCESSOR_SKIP, FOLLOWING_SKIP, 91_659_980];
 const COMPACT_SHA256: [u8; 32] = [
     0x64, 0xe3, 0x8c, 0xb3, 0x6f, 0x20, 0xb1, 0xa3, 0x05, 0x65, 0x5b, 0xa2, 0x99, 0x52, 0x00, 0x93,
     0x80, 0xee, 0xd2, 0xb2, 0x3d, 0x43, 0xd6, 0x13, 0xb3, 0xb9, 0x3c, 0x5f, 0xda, 0x23, 0x13, 0xf9,
@@ -33,6 +34,9 @@ pub(super) fn correction(
         // The next retained window adds no new collision: finalized metadata
         // agrees at every new position. Preserve both proven prefix exclusions.
         (212, 212, 91_635_542, 91_656_907) => Some(RETAINED_FOLLOWING_SKIPS),
+        // Finalized 91,659,981 names 91,659,979 as its parent. The legacy
+        // false positive at 91,659,980 resolves to block 91,687,440.
+        (212, 212, 91_635_542, 91_664_048) => Some(RETAINED_NEXT_SKIPS),
         _ => None,
     }
 }
@@ -180,3 +184,7 @@ mod tests {
 #[cfg(test)]
 #[path = "epoch212_presence_retained91656907.rs"]
 mod retained_91656907;
+
+#[cfg(test)]
+#[path = "epoch212_presence_retained91664048.rs"]
+mod retained_91664048;
