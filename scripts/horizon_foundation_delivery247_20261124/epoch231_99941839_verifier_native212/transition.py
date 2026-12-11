@@ -200,26 +200,36 @@ def inactive_rows(rows):
 LOADED_FIELDS='LoadState,FragmentPath,DropInPaths,ExecStart,ExecStartPre,ExecStartPost,ExecStop,ExecStopPost'
 
 
-def loaded_properties(h,name,query=None):
-    if query is None:
-        query=lambda argv:subprocess.check_output(argv,text=True,timeout=30).strip()
+def read_omitted_exec_arrays(name,fields):
+    import dbus
+    bus=dbus.SystemBus(private=True)
+    manager=dbus.Interface(bus.get_object('org.freedesktop.systemd1','/org/freedesktop/systemd1'),'org.freedesktop.systemd1.Manager')
+    pinned=False
+    try:
+        path=manager.LoadUnit(name)
+        manager.RefUnit(name);pinned=True
+        props=dbus.Interface(bus.get_object('org.freedesktop.systemd1',path),'org.freedesktop.DBus.Properties')
+        unit_id=str(props.Get('org.freedesktop.systemd1.Unit','Id'))
+        rows={}
+        for field in sorted(fields):
+            value=props.Get('org.freedesktop.systemd1.Service',field)
+            assert isinstance(value,dbus.Array)
+            rows[field]=(str(value.signature),len(value))
+        return unit_id,rows
+    finally:
+        if pinned:manager.UnrefUnit(name)
+        bus.close()
+
+def loaded_properties(h,name,query=read_omitted_exec_arrays):
     row=h['props'](name,LOADED_FIELDS)
     optional={'ExecStartPre','ExecStartPost','ExecStop','ExecStopPost'}
     missing=set(LOADED_FIELDS.split(','))-set(row)
     assert missing<=optional,missing
     if missing:
-        reply=query(['busctl','call','org.freedesktop.systemd1','/org/freedesktop/systemd1',
-            'org.freedesktop.systemd1.Manager','GetUnit','s',name])
-        match=re.fullmatch(r'o "(/org/freedesktop/systemd1/unit/[A-Za-z0-9_]+)"',reply)
-        assert match,reply
-        object_path=match[1]
-        identity=query(['busctl','get-property','org.freedesktop.systemd1',object_path,
-            'org.freedesktop.systemd1.Unit','Id'])
-        assert identity=='s '+json.dumps(name),identity
+        unit_id,arrays=query(name,missing)
+        assert unit_id==name and set(arrays)==missing
         for field in sorted(missing):
-            value=query(['busctl','get-property','org.freedesktop.systemd1',object_path,
-                'org.freedesktop.systemd1.Service',field])
-            assert value=='a(sasbttttuii) 0',(field,value)
+            assert arrays[field]==('(sasbttttuii)',0),(field,arrays[field])
             row[field]=''
     assert set(row)==set(LOADED_FIELDS.split(','))
     return row

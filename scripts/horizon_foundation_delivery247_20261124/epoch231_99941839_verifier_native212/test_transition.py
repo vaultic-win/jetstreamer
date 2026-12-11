@@ -109,15 +109,15 @@ class TransitionTests(unittest.TestCase):
         command=next(line[len('ExecStart='):] for line in body.splitlines() if line.startswith('ExecStart='))
         row=dict(LoadState='loaded',FragmentPath=str(T['S']/name),DropInPaths='',ExecStart=f'{{ path=/usr/bin/python3 ; argv[]={command} ; ignore_errors=no ; }}')
         h={'props':lambda *_:dict(row)}
-        def query(argv):
-            if argv[1]=='call':return 'o "/org/freedesktop/systemd1/unit/exact"'
-            if argv[-1]=='Id':return 's "'+name+'"'
-            return 'a(sasbttttuii) 0'
+        def query(name,fields):return name,{f:('(sasbttttuii)',0) for f in fields}
         got=T['loaded_properties'](h,name,query);T['validate_loaded'](got,name,body)
-        for field in ['ExecStartPre','ExecStartPost','ExecStop','ExecStopPost','Id']:
-            for value in ['', 'unknown', 'a(sasbttttuii) 1 "foreign"']:
-                def bad(argv,field=field,value=value):return value if argv[-1]==field else query(argv)
+        for field in ['ExecStartPre','ExecStartPost','ExecStop','ExecStopPost']:
+            for value in [('',0),('(sasbttttuii)',1),('foreign',0)]:
+                def bad(name,fields,field=field,value=value):
+                    unit,rows=query(name,fields);rows[field]=value;return unit,rows
                 with self.subTest(field=field,value=value),self.assertRaises(AssertionError):T['loaded_properties'](h,name,bad)
+        with self.assertRaises(AssertionError):T['loaded_properties'](h,name,lambda n,fs:('foreign',query(n,fs)[1]))
+        with self.assertRaises(AssertionError):T['loaded_properties'](h,name,lambda n,fs:(n,{}))
         foreign={'props':lambda *_:{k:v for k,v in row.items() if k!='ExecStart'}}
         with self.assertRaises(AssertionError):T['loaded_properties'](foreign,name,query)
 
