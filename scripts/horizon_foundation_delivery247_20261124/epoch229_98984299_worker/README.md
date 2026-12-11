@@ -12,8 +12,8 @@ SHA-256 `2aae9121f4fbe63ded4aae42cb1982b199624b9baa0e2e36815cc0abe843330d`.
 
 Root runs `prepare.py --native-release PATH SHA --report-completion ACTUAL_PATH ACTUAL_SHA --stage FRESH_ABSOLUTE_METADATA_DIRECTORY --seal`. This performs only publication/donor metadata checks and Rust sealing. It emits the concrete commands:
 
-- `/usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98984299-worker-build-dec11-v3/controls/launch.py run`
-- After actual successful PID1 drain: `/usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98984299-worker-build-dec11-v3/controls/finish.py finish`
+- `/usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98984299-worker-build-dec11-v4/controls/launch.py run`
+- After actual successful PID1 drain: `/usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98984299-worker-build-dec11-v4/controls/finish.py finish`
 
 Both are root actions. Launch takes a fresh native census and fit under the shared lock. Finish independently proves actual compiler drain, checks all eleven test results and the retained candidate executable, takes a new custody fit, Rust-seals the handback and drains the exact output tmpfs. No parent may consume a worker before `worker-drain.json` exists and passes its full binding.
 

@@ -3,14 +3,14 @@ import hashlib,json,os,re,shutil,socket,subprocess,time
 from pathlib import Path
 CONTROL=Path(__file__).resolve().parent
 KIT=CONTROL.parent
-STATE=Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v3')
+STATE=Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v4')
 SCRATCH=Path('/work')
 SRC=SCRATCH/'source'
 OUT=STATE/'payload'
 TC=Path('/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin')
 REPO=Path('/home/ubuntu/.jetstreamer-private/foundation229-worker-stdio-custody-dec11')
 REV='5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9'
-UNIT='qa-foundation-229-98984299-worker-build-dec11-v3.service'
+UNIT='qa-foundation-229-98984299-worker-build-dec11-v4.service'
 def digest(f):
  with Path(f).open('rb') as inp:return hashlib.file_digest(inp,'sha256').hexdigest()
 def fs(p):return subprocess.check_output(['findmnt','-T',p,'-n','-o','FSTYPE,OPTIONS'],text=True).strip().split()

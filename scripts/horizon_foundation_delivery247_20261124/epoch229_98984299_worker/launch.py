@@ -11,10 +11,10 @@ import sys
 import time
 
 V = Path('/var/lib/jetstreamer')
-KIT = V/'horizon229-98984299-worker-build-dec11-v3'
+KIT = V/'horizon229-98984299-worker-build-dec11-v4'
 CONTROL = KIT/'controls'
-STATE = Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v3')
-UNIT = 'qa-foundation-229-98984299-worker-build-dec11-v3.service'
+STATE = Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v4')
+UNIT = 'qa-foundation-229-98984299-worker-build-dec11-v4.service'
 REPO = Path('/home/ubuntu/.jetstreamer-private/foundation229-worker-stdio-custody-dec11')
 REV = '5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9'
 LOCK = V/'horizon-seven-publication-controller-v222/cycle.lock'
