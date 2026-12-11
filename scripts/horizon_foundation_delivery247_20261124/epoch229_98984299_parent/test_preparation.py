@@ -10,15 +10,18 @@ class Metadata(unittest.TestCase):
         self.r=json.loads((HERE/'worker-recipe.json').read_bytes())
         tests=[v[v.index('--')-1] for v in self.r['argv'] if v[1]=='test']
         self.text='\n'.join('test '+n+' ... ok\ntest result: ok. 1 passed; 0 failed' for n in tests)
-        self.d=dict(schema='foundation-229-98984299-candidate-worker-drain-v1',producer_cgroup_drained=True,
+        self.d=dict(schema='foundation-229-98984299-candidate-worker-drain-v2',producer_cgroup_drained=True,
           compiler_private_work_tmpfs_drained=True,retained_output_tmpfs_drained=True,final_stdio_fixture_checked_retained_executable=True,
           publication_authorized=False,replay_admitted=False,invocation_id='1'*32,admission={'sha256':'2'*64},worker={'sha256':'3'*64},test_transcript={'sha256':'4'*64})
         self.rec=dict(invocation_id='1'*32,admission_sha256='2'*64,source=M['REV'],features=[M['WORKER_FEATURE']],
           worker_sha256='3'*64,native_tests_sha256='4'*64,native_tests_passed=11,backend='solana-v1.6.20-epoch229-hourly-transaction-demotion-candidate',
           publication_authorized=False,toolchain='rustc 1.51.0 (2fd73fabe 2021-03-23)')
-        self.rec.update(schema='foundation-epoch229-98984299-historical-worker-build-v1',native_test_selectors=self.r['test_selectors'], command_results=[dict(argv=a,scope=self.r['command_scopes'][i],index=i,exit_code=0) for i,a in enumerate(self.r['argv'])], candidate_build_sha256='3'*64,final_candidate_binary_unchanged=True,production_source_restored=True,dependency_test_overlay=self.r['dependency_test_overlay'])
+        self.rec.update(schema='foundation-epoch229-98984299-historical-worker-build-v2',native_test_selectors=self.r['test_selectors'], command_results=[dict(argv=a,scope=self.r['command_scopes'][i],index=i,exit_code=0) for i,a in enumerate(self.r['argv'])], candidate_build_sha256='3'*64,retained_production_binary_unchanged=True,production_source_restored=True,dependency_test_overlay=self.r['dependency_test_overlay'])
+        artifact_fixture=runpy.run_path(str(HERE.parent/'epoch229_98984299_worker/test_artifact_custody.py'))['fixture_receipt'](self.r)
+        self.rec.update(artifact_fixture)
+        self.d.update(retained_production_artifact=copy.deepcopy(self.rec['production_artifact']),stdio_artifact=copy.deepcopy(self.rec['stdio_artifact']),cargo_companion=copy.deepcopy(self.rec['cargo_companion']))
         self.launch=dict(owner=dict(InvocationID='1'*32,MemoryMax=str(24<<30),MemorySwapMax='0'),admission={'sha256':'2'*64})
-        self.admit=dict(source_revision=M['REV'],unit='qa-foundation-229-98984299-worker-build-dec11-v1.service')
+        self.admit=dict(source_revision=M['REV'],unit='qa-foundation-229-98984299-worker-build-dec11-v2.service')
     def valid(self):return M['worker_fields'](self.d,self.rec,self.launch,self.admit,self.r,self.text)
     def test_exact_eleven_test_future_worker_metadata(self):
         self.assertEqual(len(self.valid()),11)
@@ -27,7 +30,7 @@ class Metadata(unittest.TestCase):
           ('d','final_stdio_fixture_checked_retained_executable',False),('d','invocation_id','0'*32),('d','replay_admitted',True),
           ('d','schema','foundation-229-old-worker-drain-v1'),('rec','native_tests_passed',10),('rec','source','a'*40),
           ('rec','features',['epoch229-hourly-window-98986209-bank98979572']),('rec','worker_sha256','0'*64),
-          ('rec','production_source_restored',False),('rec','final_candidate_binary_unchanged',False),('rec','candidate_build_sha256','5'*64),('rec','schema','foreign-worker'),('rec','native_test_selectors',[]),('rec','command_results',[]),('rec','dependency_test_overlay',{}),('rec','toolchain','unknown'),('rec','native_tests_sha256','5'*64),('admit','unit','wrong.service')]
+          ('rec','production_source_restored',False),('rec','retained_production_binary_unchanged',False),('rec','candidate_build_sha256','5'*64),('rec','schema','foreign-worker'),('rec','native_test_selectors',[]),('rec','command_results',[]),('rec','dependency_test_overlay',{}),('rec','stdio_artifact',{}),('rec','production_artifact',{}),('rec','cargo_companion',{}),('d','stdio_artifact',{}),('rec','toolchain','unknown'),('rec','native_tests_sha256','5'*64),('admit','unit','wrong.service')]
         for which,key,value in cases:
             self.setUp();getattr(self,which)[key]=value
             with self.subTest(which=which,key=key),self.assertRaises((AssertionError,KeyError)):self.valid()

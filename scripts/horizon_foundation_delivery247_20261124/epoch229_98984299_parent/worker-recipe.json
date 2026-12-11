@@ -238,9 +238,16 @@
       "--test-threads=1"
     ]
   ],
+  "artifact_contract": {
+    "candidate_command_index": 2,
+    "cargo_companion_path": "/work/target/release/jetstreamer-historical-worker-v1-6-20",
+    "retained_path": "/work/candidate/jetstreamer-historical-worker-v1-6-20",
+    "stdio_command_index": 11,
+    "stdio_environment_key": "JETSTREAMER_WORKER_TEST_EXECUTABLE"
+  },
   "cargo_lock": {
     "bytes": 80007,
-    "path": "/home/ubuntu/.jetstreamer-private/foundation229-bank-98984299-source-dec11/historical-runtime/v1_6_20/Cargo.lock",
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-worker-stdio-custody-dec11/historical-runtime/v1_6_20/Cargo.lock",
     "sha256": "d9038a43fe60e95b82fbf96535b15b23fb31dda6a7f04053fdbe514c5408843f"
   },
   "command_scopes": [
@@ -257,7 +264,7 @@
     "candidate-test",
     "candidate-stdio"
   ],
-  "commit": "3c360020c1d0fcaa05cb3526dc0708186d40b377",
+  "commit": "5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9",
   "cwd_in_clean_worker_checkout": "historical-runtime/v1_6_20/worker",
   "dependency_test_overlay": {
     "Cargo.lock": {
@@ -290,7 +297,7 @@
   "feature": "epoch229-hourly-window-98986209-bank98984299",
   "final_candidate_build_index": 2,
   "layout": "read-only source, registry and git caches, empty invocation-owned tmpfs target/temp/CARGO_HOME, private handback",
-  "materialized_runtime_subtree": "b374affd5bed37965d9be6a65e597c95d6a8d94d",
+  "materialized_runtime_subtree": "ea4d30e197a9227d9cb26f11ecc17baa6d01e29b",
   "production_source_restored_before_command_index": 1,
   "proposal": {
     "cgroup_bytes": 25769803776,
@@ -319,10 +326,11 @@
   ],
   "timing": {
     "additional_feature_graphs_not_yet_measured": true,
-    "bound_reason": "Added runtime-library and predecessor-feature graphs; explicit 1200-second bound plus 180-second custody allowance must fit next actual report deadline.",
+    "bound_reason": "All eleven predecessor tests completed within1200s; retained production artifact plus explicit stdio environment repairs the final artifact gate. Full1200s+180s custody deadline remains required.",
     "donor_actual_seconds": 633.108,
     "hard_timeout_seconds": 1200,
-    "no_compiler_executed": true
+    "no_compiler_executed": true,
+    "predecessor_failed_artifact_gate_wall_seconds": 792.0
   },
   "toolchain": {
     "cargo": {
@@ -341,5 +349,5 @@
       "sha256": "43d8562f595c9b3df944e5363d94b4a57830c52224d45ebdd0633d1b46f5b9f8"
     }
   },
-  "tree": "0762bb1efc3f8f316f16cda1842860e5de55e151"
+  "tree": "501db80448dfa176314e2653c63ffb83f9121e46"
 }

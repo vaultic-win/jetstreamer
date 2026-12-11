@@ -9,7 +9,7 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-MEMBERS = ('test_contract.py','runtime-test-workspace.toml','runtime-test.Cargo.lock','build.py','source.py','recipe.json','worker-sources.json','fit.py','auxiliary.py','prepare-230.py','launch.py','finish.py')
+MEMBERS = ('artifact_custody.py','test_contract.py','runtime-test-workspace.toml','runtime-test.Cargo.lock','build.py','source.py','recipe.json','worker-sources.json','fit.py','auxiliary.py','prepare-230.py','launch.py','finish.py')
 
 def ref(p):
     p=Path(p)
@@ -58,7 +58,7 @@ def main():
     deadline=observer['cadence']['next_routine_observation_not_before_utc']
     kit=m['KIT'];control=kit/'controls';assert not kit.exists() and not m['STATE'].exists()
     source_bindings={}
-    for name in (*MEMBERS,'prepare.py','test_metadata.py'):
+    for name in (*MEMBERS,'prepare.py','test_metadata.py','test_artifact_custody.py'):
         p=HERE/name;relative=str(p.relative_to(REPO));data=p.read_bytes()
         assert g('show','origin/account-updates:'+relative)==data
         source_bindings[relative]=hashlib.sha256(data).hexdigest()

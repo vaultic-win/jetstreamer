@@ -11,12 +11,12 @@ import sys
 import time
 
 V = Path('/var/lib/jetstreamer')
-KIT = V/'horizon229-98984299-worker-build-dec11-v1'
+KIT = V/'horizon229-98984299-worker-build-dec11-v2'
 CONTROL = KIT/'controls'
-STATE = Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v1')
-UNIT = 'qa-foundation-229-98984299-worker-build-dec11-v1.service'
-REPO = Path('/home/ubuntu/.jetstreamer-private/foundation229-bank-98984299-source-dec11')
-REV = '3c360020c1d0fcaa05cb3526dc0708186d40b377'
+STATE = Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v2')
+UNIT = 'qa-foundation-229-98984299-worker-build-dec11-v2.service'
+REPO = Path('/home/ubuntu/.jetstreamer-private/foundation229-worker-stdio-custody-dec11')
+REV = '5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9'
 LOCK = V/'horizon-seven-publication-controller-v222/cycle.lock'
 COMMON = V/'horizon212-91635541-private-verification-v1/dispatch-v2.py'
 COMMON_SHA = 'c07d3c22dc345023817301fe3870811d303984231039c4374187496dd542e1ba'
@@ -64,7 +64,7 @@ def check():
     assert binding['worker_revision'] == REV and binding['compiler_started'] is False
     for name, item in binding['controls'].items():
         assert Path(item['path']) == CONTROL/name and ref(CONTROL/name) == item
-    expected = {'test_contract.py', 'runtime-test-workspace.toml', 'runtime-test.Cargo.lock', 'build.py', 'source.py', 'recipe.json', 'worker-sources.json', 'fit.py', 'auxiliary.py', 'prepare-230.py', 'launch.py', 'finish.py'}
+    expected = {'artifact_custody.py', 'test_contract.py', 'runtime-test-workspace.toml', 'runtime-test.Cargo.lock', 'build.py', 'source.py', 'recipe.json', 'worker-sources.json', 'fit.py', 'auxiliary.py', 'prepare-230.py', 'launch.py', 'finish.py'}
     assert set(binding['controls']) == expected
     assert binding['release'] == dict(path=str(V/'horizon212-91642648-recovered-controls-native-build-dec11-v1/native-roster-release.json'),sha256='2aae9121f4fbe63ded4aae42cb1982b199624b9baa0e2e36815cc0abe843330d')
     release = bound(binding['release'])

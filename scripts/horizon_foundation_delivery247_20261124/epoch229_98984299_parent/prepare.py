@@ -40,6 +40,7 @@ def main():
     observer=bound(completion['observer']);deadline=observer['cadence']['next_routine_observation_not_before_utc']
     worker_ref=dict(path=args.worker_drain[0],sha256=args.worker_drain[1])
     assert ref(M['WORKER_KIT']/'controls/recipe.json')['sha256']==ref(HERE/'worker-recipe.json')['sha256']
+    assert ref(M['WORKER_KIT']/'controls/artifact_custody.py')['sha256']==ref(HERE/'artifact_custody.py')['sha256']
     wb=M['worker_binding'](worker_ref,json.loads((HERE/'worker-recipe.json').read_bytes()))
     recipe=json.loads((HERE/'recipe.json').read_bytes());sources=json.loads((HERE/'parent-sources.json').read_bytes())
     assert recipe['commit']==sources['source_revision']==M['REV'] and recipe['resolved_features']==M['FEATURES']

@@ -10,7 +10,7 @@ import tomllib
 
 CONTROLS = Path(__file__).resolve().parent
 SITE = Path('/var/lib/jetstreamer')
-KIT = SITE/'horizon229-98984299-parent-build-dec11-v1'
+KIT = SITE/'horizon229-98984299-parent-build-dec11-v2'
 OUT = KIT/'output'
 WORK = Path('/work')
 def read(p): return json.loads(Path(p).read_bytes())

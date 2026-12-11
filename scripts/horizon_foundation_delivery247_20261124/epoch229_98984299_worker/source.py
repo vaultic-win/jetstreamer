@@ -5,7 +5,7 @@ def materialize(checkout,revision,scope_path,source,env):
     scope=json.loads(scope_path.read_bytes())
     listing=subprocess.check_output(['git','-C',checkout,'ls-tree','-r',revision,'--','.cargo/config.toml','historical-runtime/v1_6_20','historical-runtime/fixtures','historical-runtime/protocol-schema'],env=env,text=True)
     tree={p:(mode,oid) for line in listing.splitlines() for header,p in [line.split('\t',1)] for mode,kind,oid in [header.split()] if kind=='blob'}
-    assert len(tree)==len(scope)==283 and sum(s['bytes'] for s in scope)==4908109 and not list(source.iterdir())
+    assert len(tree)==len(scope)==283 and sum(s['bytes'] for s in scope)==4908765 and not list(source.iterdir())
     with subprocess.Popen(['git','-C',checkout,'cat-file','--batch'],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE) as git:
         for s in scope:
             path=Path(s['file'])

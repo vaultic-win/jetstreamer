@@ -1,13 +1,13 @@
 """Exact metadata binding for the inherited parent compiler; no admission on import."""
-import datetime, hashlib, json, os, re, subprocess
+import datetime, hashlib, json, os, re, subprocess, runpy
 from pathlib import Path
 V=Path('/var/lib/jetstreamer')
-KIT=V/'horizon229-98984299-parent-build-dec11-v1'
+KIT=V/'horizon229-98984299-parent-build-dec11-v2'
 CONTROL=KIT/'controls'
-UNIT='qa-foundation-229-98984299-parent-build-dec11-v1.service'
-REPO=Path('/home/ubuntu/.jetstreamer-private/foundation229-parent-98984299-source-dec11')
-REV='3c360020c1d0fcaa05cb3526dc0708186d40b377'
-WORKER_KIT=V/'horizon229-98984299-worker-build-dec11-v1'
+UNIT='qa-foundation-229-98984299-parent-build-dec11-v2.service'
+REPO=Path('/home/ubuntu/.jetstreamer-private/foundation229-parent-98984299-stdio-source-dec11')
+REV='5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9'
+WORKER_KIT=V/'horizon229-98984299-worker-build-dec11-v2'
 IMAGE=V/'horizon230-99641735-parent-cargo-dec10-v1/target.raw'
 DONOR=V/'horizon212-91642648-parent-requalification-dec11-v2'
 DONOR_IID='f7d41657571a400aae760b9c9bf16956'
@@ -60,7 +60,7 @@ def success(unit,iid,cursor,boot):
     return event
 
 def worker_fields(d,rec,launch,admit,recipe,text):
-    assert d['schema']=='foundation-229-98984299-candidate-worker-drain-v1'
+    assert d['schema']=='foundation-229-98984299-candidate-worker-drain-v2'
     for k in ('producer_cgroup_drained','compiler_private_work_tmpfs_drained','retained_output_tmpfs_drained','final_stdio_fixture_checked_retained_executable'):
         assert d[k] is True,k
     assert d['publication_authorized'] is d['replay_admitted'] is False
@@ -71,16 +71,17 @@ def worker_fields(d,rec,launch,admit,recipe,text):
     assert rec['features']==[recipe['feature']]==[WORKER_FEATURE]
     assert rec['worker_sha256']==d['worker']['sha256'] and re.fullmatch('[a-f0-9]{64}',rec['worker_sha256']) and rec['worker_sha256']!='0'*64
     assert rec['native_tests_sha256']==d['test_transcript']['sha256'] and rec['native_tests_passed']==11
-    assert rec['schema']=='foundation-epoch229-98984299-historical-worker-build-v1'
+    assert rec['schema']=='foundation-epoch229-98984299-historical-worker-build-v2'
     assert rec['native_test_selectors']==recipe['test_selectors'] and recipe['test_count']==11
     assert [r['argv'] for r in rec['command_results']]==recipe['argv']
     assert all(r['exit_code']==0 and r['index']==i and r['scope']==recipe['command_scopes'][i] for i,r in enumerate(rec['command_results']))
     assert rec['candidate_build_sha256']==rec['worker_sha256']
-    assert rec['final_candidate_binary_unchanged'] is rec['production_source_restored'] is True
+    assert runpy.run_path(str(Path(__file__).resolve().parent/'artifact_custody.py'))['validate_worker_receipt'](rec,recipe)
+    assert d['retained_production_artifact']==rec['production_artifact'] and d['stdio_artifact']==rec['stdio_artifact'] and d['cargo_companion']==rec['cargo_companion']
     assert rec['dependency_test_overlay']==recipe['dependency_test_overlay']
     assert rec['backend']=='solana-v1.6.20-epoch229-hourly-transaction-demotion-candidate'
     assert rec['publication_authorized'] is False and rec['toolchain']=='rustc 1.51.0 (2fd73fabe 2021-03-23)'
-    assert admit['unit']=='qa-foundation-229-98984299-worker-build-dec11-v1.service'
+    assert admit['unit']=='qa-foundation-229-98984299-worker-build-dec11-v2.service'
     assert launch['owner']['MemoryMax']==str(24<<30) and launch['owner']['MemorySwapMax']=='0'
     tests=[v[v.index('--')-1] for v in recipe['argv'] if v[1]=='test']
     assert tests==recipe['test_selectors']
@@ -99,7 +100,7 @@ def worker_binding(drain_ref,recipe=None):
     bound(d['sealed_custody']);bound(d['postexit_fit']);file(d['compiler_log'])
     boot=admit['boot_id'];assert boot==Path('/proc/sys/kernel/random/boot_id').read_text().strip()
     success(admit['unit'],d['invocation_id'],d['pid1_success_cursor'],boot)
-    assert not Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v1/payload').is_mount()
+    assert not Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v2/payload').is_mount()
     return dict(schema='foundation-229-98984299-parent-worker-binding-v1',worker=d['worker'],worker_drain=drain_ref,
         worker_receipt=d['receipt'],worker_admission=d['admission'],worker_launch=d['launch'],native_tests=tests,
         feature=WORKER_FEATURE,worker_revision=REV,unit=admit['unit'],worker_invocation=d['invocation_id'],

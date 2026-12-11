@@ -1974,10 +1974,10 @@
     "sha256": "f3ee0dd4c94d6ae8435ef01220d63809377e3d06cd76fdd6315652412f835488"
   },
   {
-    "bytes": 3565,
+    "bytes": 4221,
     "file": "historical-runtime/v1_6_20/worker/tests/stdio.rs",
-    "git": "3e8b62e98276d4b204c92ad163a0ee145ada75e6",
+    "git": "78c09418677190f695c56494eaf18e39b56824ec",
     "mode": "100644",
-    "sha256": "8892a4363d2821b96420dcdb591a87fdff1622aa8d1db5499286934c5b885b2d"
+    "sha256": "89b8b1315d398bb6f150384f97b6f8d8a576f378b35502858f954f93cb82f838"
   }
 ]

@@ -30,7 +30,7 @@ def main():
     recipe=json.loads((CONTROL/'recipe.json').read_bytes())
     assert receipt['native_test_selectors']==recipe['test_selectors']
     assert [r['argv'] for r in receipt['command_results']]==recipe['argv'] and all(r['exit_code']==0 for r in receipt['command_results'])
-    assert receipt['candidate_build_sha256']==receipt['worker_sha256'] and receipt['final_candidate_binary_unchanged'] is receipt['production_source_restored'] is True
+    assert runpy.run_path(str(CONTROL/'artifact_custody.py'))['validate_worker_receipt'](receipt,recipe)
     transcript=(out/'native-tests.txt').read_text()
     assert transcript.count('test result: ok. 1 passed; 0 failed')==11
     for name in recipe['test_selectors']:assert transcript.splitlines().count(f'test {name} ... ok')==1
@@ -65,13 +65,13 @@ def main():
         assert all(ref(kit/'handback'/name)['sha256'] == ref(p)['sha256'] for name,p in sources.items())
         run('umount', str(out)); assert not out.is_mount()
         h['drained'](unit)
-        proof = save(kit/'worker-drain.json', dict(schema='foundation-229-98984299-candidate-worker-drain-v1',
+        proof = save(kit/'worker-drain.json', dict(schema='foundation-229-98984299-candidate-worker-drain-v2',
             invocation_id=iid, launch=launch_ref, admission=ref(kit/'handback/admission.json'),
             worker=ref(kit/'handback'/worker.name), receipt=ref(kit/'handback/worker.json'),
             test_transcript=ref(kit/'handback/native-tests.txt'), compiler_log=ref(kit/'handback/build.log'),
             sealed_custody=ref(kit/'handback/deployment-seal-receipt.json'), postexit_fit=postexit,
             pid1_success_cursor=cursor, producer_cgroup_drained=True, compiler_private_work_tmpfs_drained=True,
-            retained_output_tmpfs_drained=True, final_stdio_fixture_checked_retained_executable=True,
+            retained_output_tmpfs_drained=True, final_stdio_fixture_checked_retained_executable=True, retained_production_artifact=receipt['production_artifact'], stdio_artifact=receipt['stdio_artifact'], cargo_companion=receipt['cargo_companion'],
             parent_started=False, replay_admitted=False, publication_authorized=False))
         print(json.dumps(proof))
 

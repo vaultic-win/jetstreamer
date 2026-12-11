@@ -27,6 +27,7 @@ def digest(data): return hashlib.sha256(data).hexdigest()
 def validate_recipe(recipe):
     cmds = recipe['argv']
     assert recipe['feature'] == CANDIDATE and len(cmds) == 12
+    assert recipe['artifact_contract'] == dict(retained_path='/work/candidate/jetstreamer-historical-worker-v1-6-20',cargo_companion_path='/work/target/release/jetstreamer-historical-worker-v1-6-20',stdio_environment_key='JETSTREAMER_WORKER_TEST_EXECUTABLE',candidate_command_index=2,stdio_command_index=11)
     assert recipe['test_count'] == 11 and recipe['test_selectors'] == SELECTORS
     assert recipe['command_scopes'] == ['runtime-library-test','predecessor-nonselection','candidate-build'] + ['candidate-test']*8 + ['candidate-stdio']
     assert recipe['final_candidate_build_index'] == 2 and recipe['production_source_restored_before_command_index'] == 1

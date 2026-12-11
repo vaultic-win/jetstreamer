@@ -4,7 +4,7 @@ from pathlib import Path
 M=runpy.run_path(str(Path(__file__).resolve().parent/'common.py'))
 V,KIT,CONTROL,UNIT,REPO,REV,LOCK,IMAGE=(M[k] for k in ('V','KIT','CONTROL','UNIT','REPO','REV','LOCK','IMAGE'))
 ref,bound,read,run,save,props=(M[k] for k in ('ref','bound','read','run','save','props'))
-MEMBERS={'common.py','custody.py','build.py','verify-drain.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','worker-recipe.json','parent-sources.json','source_watches.py'}
+MEMBERS={'artifact_custody.py','common.py','custody.py','build.py','verify-drain.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','worker-recipe.json','parent-sources.json','source_watches.py'}
 
 def check():
     assert __debug__ and os.geteuid()==0 and Path(__file__).resolve()==CONTROL/'launch.py'

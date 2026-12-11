@@ -3,14 +3,14 @@ import hashlib,json,os,re,shutil,socket,subprocess,time
 from pathlib import Path
 CONTROL=Path(__file__).resolve().parent
 KIT=CONTROL.parent
-STATE=Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v1')
+STATE=Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v2')
 SCRATCH=Path('/work')
 SRC=SCRATCH/'source'
 OUT=STATE/'payload'
 TC=Path('/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin')
-REPO=Path('/home/ubuntu/.jetstreamer-private/foundation229-bank-98984299-source-dec11')
-REV='3c360020c1d0fcaa05cb3526dc0708186d40b377'
-UNIT='qa-foundation-229-98984299-worker-build-dec11-v1.service'
+REPO=Path('/home/ubuntu/.jetstreamer-private/foundation229-worker-stdio-custody-dec11')
+REV='5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9'
+UNIT='qa-foundation-229-98984299-worker-build-dec11-v2.service'
 def digest(f):
  with Path(f).open('rb') as inp:return hashlib.file_digest(inp,'sha256').hexdigest()
 def fs(p):return subprocess.check_output(['findmnt','-T',p,'-n','-o','FSTYPE,OPTIONS'],text=True).strip().split()
@@ -33,9 +33,9 @@ for tool in recipe['toolchain'].values(): assert digest(tool['path'])==tool['sha
 assert os.environ['FOUNDATION_BUILD_ADMISSION_SHA256']==digest(STATE/'admission.json')
 admission=json.loads((STATE/'admission.json').read_bytes())
 assert digest(__file__)==admission['actor']['sha256']
-for name in ('source.py','recipe.json','worker-sources.json','test_contract.py','runtime-test-workspace.toml','runtime-test.Cargo.lock'):
+for name in ('source.py','recipe.json','worker-sources.json','test_contract.py','artifact_custody.py','runtime-test-workspace.toml','runtime-test.Cargo.lock'):
  assert digest(CONTROL/name)==admission['controls'][name]['sha256']
-for d in (SRC,SCRATCH/'target',SCRATCH/'tmp',SCRATCH/'cargo-home'):d.mkdir(mode=0o700)
+for d in (SRC,SCRATCH/'target',SCRATCH/'tmp',SCRATCH/'cargo-home',SCRATCH/'candidate'):d.mkdir(mode=0o700)
 for n in ('registry','git'):(SCRATCH/'cargo-home'/n).symlink_to(Path('/home/ubuntu/.cargo')/n,target_is_directory=True)
 env=dict(recipe['environment'],HOME=str(SCRATCH),TMPDIR=str(SCRATCH/'tmp'),CARGO_TARGET_DIR=str(SCRATCH/'target'),CARGO_HOME=str(SCRATCH/'cargo-home'),CARGO_TERM_COLOR='never')
 assert subprocess.check_output([TC/'rustc','--version'],env=env,text=True).strip()=='rustc 1.51.0 (2fd73fabe 2021-03-23)'
@@ -48,17 +48,26 @@ contract['validate_recipe'](recipe)
 workspace=SRC/'historical-runtime/v1_6_20'
 original={n:(workspace/n).read_bytes() for n in ('Cargo.toml','Cargo.lock')}
 overlay=contract['overlay_bytes'](CONTROL,recipe,original)
-transcript=[]; command_results=[]; candidate_build_sha=None
-worker=SCRATCH/'target/release/jetstreamer-historical-worker-v1-6-20'
+custody=runpy.run_path(str(CONTROL/'artifact_custody.py'))
+transcript=[]; command_results=[]; candidate_build_sha=None; production=None; stdio_artifact=None
+cargo_worker=SCRATCH/'target/release/jetstreamer-historical-worker-v1-6-20'
+worker=SCRATCH/'candidate/jetstreamer-historical-worker-v1-6-20'
+assert str(worker)==recipe['artifact_contract']['retained_path'] and str(cargo_worker)==recipe['artifact_contract']['cargo_companion_path']
 for i,argv in enumerate(recipe['argv']):
  if i==0:
   for n,data in overlay.items():contract['replace_materialized'](workspace/n,data)
+ command_env=dict(env)
+ assert custody['ENV_KEY'] not in command_env
+ if i==recipe['artifact_contract']['stdio_command_index']:
+  assert production is not None
+  command_env[custody['ENV_KEY']]=str(worker)
+  stdio_before=custody['observe_stdio'](production,command_env,worker)
  started=time.monotonic()
  print(json.dumps(dict(event='phase-start',utc=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),command_index=i,phase=recipe['command_scopes'][i],argv=argv)),flush=True)
  log=SCRATCH/f'command-{i}.log'
  try:
   with log.open('wb') as f:
-   run=subprocess.Popen(argv,cwd=cwd,env=env,stdout=f,stderr=subprocess.STDOUT)
+   run=subprocess.Popen(argv,cwd=cwd,env=command_env,stdout=f,stderr=subprocess.STDOUT)
    while True:
     try:
      run.wait(timeout=60);break
@@ -72,28 +81,35 @@ for i,argv in enumerate(recipe['argv']):
     assert digest(SRC/row['file'])==row['sha256'],row['file']
  if run.returncode:
   data=log.read_bytes()[-18000:];print(data.decode(errors='replace'),flush=True);raise SystemExit(run.returncode)
+ if i==recipe['artifact_contract']['stdio_command_index']:
+  stdio_after=custody['observe_stdio'](production,command_env,worker)
+  stdio_artifact=dict(command_index=i,environment_key=custody['ENV_KEY'],environment_value=command_env[custody['ENV_KEY']],before=stdio_before,after=stdio_after,exit_code=run.returncode)
  if argv[1]=='test':
   name=argv[argv.index('--')-1]; text=log.read_text()
   lines=text.splitlines(); assert lines.count(f'test {name} ... ok')==1 and 'test result: ok. 1 passed; 0 failed' in text,name
   testoutput=text.split('running 1 test',1)[1];assert len(testoutput)<65536
   transcript.append('running 1 test'+testoutput)
  else:
-  assert i==recipe['final_candidate_build_index'] and worker.is_file()
-  candidate_build_sha=digest(worker)
- command_results.append(dict(index=i,scope=recipe['command_scopes'][i],argv=argv,exit_code=run.returncode,log_sha256=digest(log)))
+  assert i==recipe['final_candidate_build_index'] and cargo_worker.is_file()
+  production=custody['retain_production'](cargo_worker,worker)
+  candidate_build_sha=production['retained']['sha256']
+ command_results.append(dict(index=i,scope=recipe['command_scopes'][i],argv=argv,exit_code=run.returncode,log_sha256=digest(log),stdio_environment={custody['ENV_KEY']:command_env[custody['ENV_KEY']]} if custody['ENV_KEY'] in command_env else {}))
 assert len(transcript)==recipe['test_count']==11
 assert 'worker_remains_alive_across_framed_requests' in recipe['argv'][-1]
-assert candidate_build_sha is not None and digest(worker)==candidate_build_sha
+assert production is not None and stdio_artifact is not None and candidate_build_sha is not None
+assert custody['check_retained'](production,worker)['sha256']==candidate_build_sha
+cargo_companion=custody['file_record'](cargo_worker)
 for row in json.loads((CONTROL/'worker-sources.json').read_bytes()):assert digest(SRC/row['file'])==row['sha256'],row['file']
-worker=SCRATCH/'target/release/jetstreamer-historical-worker-v1-6-20'
 assert worker.is_file() and 0<worker.stat().st_size<32<<20
 out=OUT/worker.name
 with worker.open('rb') as src,out.open('xb') as dst:
  os.fchmod(dst.fileno(),0o500);shutil.copyfileobj(src,dst);dst.flush();os.fsync(dst.fileno())
-assert digest(out)==digest(worker)
+assert custody['check_retained'](production,worker)['sha256']==digest(out)==candidate_build_sha
 tr=OUT/'native-tests.txt';write(tr,'\n'.join(transcript).encode())
-output(OUT/'worker.json',dict(schema='foundation-epoch229-98984299-historical-worker-build-v1',source=REV,features=[recipe['feature']],toolchain='rustc 1.51.0 (2fd73fabe 2021-03-23)',
+receipt=dict(schema='foundation-epoch229-98984299-historical-worker-build-v2',source=REV,features=[recipe['feature']],toolchain='rustc 1.51.0 (2fd73fabe 2021-03-23)',
  invocation_id=iid,admission_sha256=os.environ['FOUNDATION_BUILD_ADMISSION_SHA256'],backend='solana-v1.6.20-epoch229-hourly-transaction-demotion-candidate',
- worker_bytes=worker.stat().st_size,worker_sha256=digest(out),native_tests_passed=recipe['test_count'],native_tests_sha256=digest(tr),native_test_selectors=recipe['test_selectors'],command_results=command_results,candidate_build_sha256=candidate_build_sha,final_candidate_binary_unchanged=True,production_source_restored=True,dependency_test_overlay=recipe['dependency_test_overlay'],verified_source_files=source_count,publication_authorized=False))
+ worker_bytes=worker.stat().st_size,worker_sha256=digest(out),native_tests_passed=recipe['test_count'],native_tests_sha256=digest(tr),native_test_selectors=recipe['test_selectors'],command_results=command_results,candidate_build_sha256=candidate_build_sha,retained_production_binary_unchanged=True,production_artifact=production,stdio_artifact=stdio_artifact,cargo_companion=cargo_companion,cargo_companion_same_as_production=(cargo_companion['sha256']==candidate_build_sha),production_source_restored=True,dependency_test_overlay=recipe['dependency_test_overlay'],verified_source_files=source_count,publication_authorized=False)
+assert custody['validate_worker_receipt'](receipt,recipe)
+output(OUT/'worker.json',receipt)
 fd=os.open(OUT,os.O_DIRECTORY|os.O_RDONLY);os.fsync(fd);os.close(fd)
 print('verified output',out,digest(out),flush=True)

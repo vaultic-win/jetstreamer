@@ -72,11 +72,11 @@
   ],
   "cargo_lock": {
     "bytes": 344121,
-    "path": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98984299-source-dec11/Cargo.lock",
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98984299-stdio-source-dec11/Cargo.lock",
     "sha256": "3ea6eaa2020b2f1962a77ca77eb10f96772f66e5a15923fbda095eb75d9516b0"
   },
-  "commit": "3c360020c1d0fcaa05cb3526dc0708186d40b377",
-  "cwd": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98984299-source-dec11",
+  "commit": "5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9",
+  "cwd": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98984299-stdio-source-dec11",
   "environment": {
     "CARGO_BUILD_JOBS": "2",
     "CARGO_HOME": "/work/cargo-home",
@@ -98,7 +98,7 @@
   },
   "feature": "epoch229-hourly-window-98986209-bank98984299-qualification",
   "late_bound_environment": {
-    "JETSTREAMER_EPOCH229_98984299_WORKER_SHA256": "Exact successfully drained candidate worker digest; eleven native tests including explicit dependency-package and prior-feature tests; final retained executable stdio and immutable handback physical drain required."
+    "JETSTREAMER_EPOCH229_98984299_WORKER_SHA256": "Exact successfully drained v2 production worker digest; all eleven tests, explicit retained-production stdio executable/hash binding, immutable handback and full physical drain required."
   },
   "link_wrapper": {
     "bytes": 673,
@@ -165,5 +165,5 @@
       "sha256": "20cd7cc9f165bf75caa8d9e8dd06b0cfdad17550eb27a0cdfeba105e9bab618a"
     }
   },
-  "tree": "0762bb1efc3f8f316f16cda1842860e5de55e151"
+  "tree": "501db80448dfa176314e2653c63ffb83f9121e46"
 }

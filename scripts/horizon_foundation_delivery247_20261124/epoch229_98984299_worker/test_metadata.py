@@ -27,7 +27,9 @@ class Contract(unittest.TestCase):
           lambda r:r['argv'][2].remove('--offline'),lambda r:r['argv'][2].remove('--locked'),
           lambda r:r.update(final_candidate_build_index=0),lambda r:r['test_selectors'].pop(),
           lambda r:r['argv'][3].__setitem__(-1,'--test-threads=2'),
-          lambda r:r['command_scopes'].__setitem__(0,'candidate-test')]
+          lambda r:r['command_scopes'].__setitem__(0,'candidate-test'),
+          lambda r:r['artifact_contract'].update(retained_path='/work/target/release/jetstreamer-historical-worker-v1-6-20'),
+          lambda r:r['artifact_contract'].update(stdio_environment_key='FOREIGN_ENV')]
         for mutate in mutations:
             r=copy.deepcopy(R);mutate(r)
             with self.assertRaises((AssertionError,ValueError,IndexError)):M['validate_recipe'](r)
