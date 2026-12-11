@@ -1,0 +1,202 @@
+{
+  "invocation_id": "8d66c3aa7f5f40ab9c5ee3687c52af2d",
+  "parent": {
+    "path": "/var/lib/jetstreamer/horizon227-98241655-retained-namespace-v1/parent-verified-drain.json",
+    "sha256": "43a3d41e5d498d12272d6c6f7b9fa28888ca23e43e5d6a0e8a3b91e153f10e79"
+  },
+  "pid1_success_cursor": "s=d048fb8ccd4e4326a91b8c5edb351816;i=e3da13;b=3b17d0055c3a4a0e8841da097e0957b5;m=1b4e0360a13;t=6621e1a8d0d3c;x=4b5915272fc790b4",
+  "preflight": {
+    "admission_sha256": "d49966a37adc746df2badd7b2a050403be073520998e496e9ddcdda78826b2a4",
+    "archive_written": false,
+    "capability": {
+      "argv": [
+        "227",
+        "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/ledger",
+        "--verify",
+        "--qualification-end-slot=98241655",
+        "--snapshot-archive=/home/ubuntu/.jetstreamer-private/epoch227-98217355-single-copy-bootstrap-intake-v1/snapshot-98217355-GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx.tar.zst",
+        "--epoch-hashes=/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-runtime-inputs-v1/epoch-hashes.txt",
+        "--horizon-output=/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/output/epoch-227-through-98241655.jet",
+        "--replay-scratch=/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/scratch"
+      ],
+      "bootstrap_slot": 98217355,
+      "epoch": 227,
+      "first_archive_slot": 98217356,
+      "overlap_checkpoint": {
+        "accounts_hash": "B7eSQFEBXvV4nFWLG3jGo4413P4BKayVjiRxz1Xd5tnc",
+        "bank_hash": "6hpxSzHBwe4oqyndRTToFT6NBa4XQGvXZnLjYSyn8S4T",
+        "capitalization": 504916558796653275,
+        "last_blockhash": "AhZdV3aaCZAtWjjpNM3GEy3EmMjkfzSYHR35rPewrfXB",
+        "next_write_version": 112157978594,
+        "slot": 98233224,
+        "slot_complete": true,
+        "tick_height": 6286926400,
+        "transaction_count": 29689229861,
+        "write_count": 213
+      },
+      "publication_authorized": false,
+      "runtime": "solana-v1.6.25",
+      "schema": "jetstreamer-private-epoch227-98241655-capability-v1",
+      "terminal_accounts_hash": "13vB72uCUtzSN123HA2EGt9foP3Y8hMfd7YtUxL2bQuB",
+      "terminal_blockhash": "HJfPTKk9VGiecEovDuhY7KQ9HjwHKyLy2thwyWTMmzk7",
+      "terminal_slot": 98241655,
+      "worker_path": "/var/lib/jetstreamer/horizon227-98241655-retained-namespace-v1/jetstreamer-historical-worker-v1-6-25",
+      "worker_sha256": "10171d2d251fe26bd5fe3cff8379578ed83cde8d56a4692d75abe0fd0972d7a4",
+      "worker_started": false
+    },
+    "first_slot": 98217356,
+    "invocation_id": "8d66c3aa7f5f40ab9c5ee3687c52af2d",
+    "last_slot": 98241655,
+    "mounts": [
+      {
+        "destination": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/ledger/genesis.tar.bz2",
+        "identity": {
+          "bytes": 20144,
+          "ctime_ns": 1796128354025779434,
+          "device": 66305,
+          "gid": 0,
+          "inode": 177141943,
+          "links": 1,
+          "mode": 292,
+          "mtime_ns": 1796128354024515465,
+          "uid": 0
+        },
+        "read_basis": "rehash",
+        "role": "genesis",
+        "sha256": "133f7eaefcd59466f3b291aadd1b0d3522432072cf5b539445218c6c125ea945",
+        "source": "/var/lib/jetstreamer/horizon227-checkpoint-98095759-runtime-assets-v1/genesis.tar.bz2"
+      },
+      {
+        "destination": "/home/ubuntu/.jetstreamer-private/epoch227-98217355-single-copy-bootstrap-intake-v1/snapshot-98217355-GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx.tar.zst",
+        "identity": {
+          "bytes": 10215888051,
+          "ctime_ns": 1796665223349887256,
+          "device": 66305,
+          "gid": 1000,
+          "inode": 209036250,
+          "links": 1,
+          "mode": 288,
+          "mtime_ns": 1796665198422813705,
+          "uid": 0
+        },
+        "read_basis": "sealed-prior-whole-file-custody-and-footprint",
+        "role": "bootstrap",
+        "sha256": "a9e2a85c403eb15a7f7c334eaa5657e293f7b8a0be6e43b18a544a8bc2f6b949",
+        "source": "/home/ubuntu/.jetstreamer-private/epoch227-98217355-single-copy-bootstrap-intake-v1/snapshot-98217355-GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx.tar.zst"
+      },
+      {
+        "destination": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-runtime-inputs-v1/epoch-hashes.txt",
+        "identity": {
+          "bytes": 284,
+          "ctime_ns": 1796730477488295154,
+          "device": 66305,
+          "gid": 1000,
+          "inode": 215062307,
+          "links": 1,
+          "mode": 288,
+          "mtime_ns": 1796730477488295154,
+          "uid": 0
+        },
+        "read_basis": "rehash",
+        "role": "checkpoint_names",
+        "sha256": "cde59a9181256f040bfc6dbb59b42e661401335b619cf71ffb5d299bea24c613",
+        "source": "/var/lib/jetstreamer/horizon227-98241655-retained-namespace-v1/epoch-hashes.txt"
+      },
+      {
+        "destination": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/ledger/compact-indexes/226/epoch-226-bafyreiaa2colf7plaec6jvs7jciicjlb7dsnlcbx54lmtmatupa36zqwoy-mainnet-slot-to-cid.index",
+        "identity": {
+          "bytes": 15900490,
+          "ctime_ns": 1792922525891964539,
+          "device": 66305,
+          "gid": 1000,
+          "inode": 2279659,
+          "links": 1,
+          "mode": 384,
+          "mtime_ns": 1792922525886964558,
+          "uid": 1000
+        },
+        "read_basis": "rehash",
+        "role": "index",
+        "sha256": "e7782d92d752d420af33e6c1df8dfb1cd177eccd6a83f5e432cdb9a36cd4ae46",
+        "source": "/home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-d01adb19-selection-v2/ledger/compact-indexes/226/epoch-226-bafyreiaa2colf7plaec6jvs7jciicjlb7dsnlcbx54lmtmatupa36zqwoy-mainnet-slot-to-cid.index"
+      },
+      {
+        "destination": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-cid-to-offset-and-size.index",
+        "identity": {
+          "bytes": 10108939554,
+          "ctime_ns": 1792922548669877652,
+          "device": 66305,
+          "gid": 1000,
+          "inode": 2280914,
+          "links": 1,
+          "mode": 384,
+          "mtime_ns": 1792922546475886021,
+          "uid": 1000
+        },
+        "read_basis": "rehash",
+        "role": "index",
+        "sha256": "8a19f71004346c775cf520d632b1953ef1b96f3ae5310b8ff92658f9dddc0f66",
+        "source": "/home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-d01adb19-selection-v2/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-cid-to-offset-and-size.index"
+      },
+      {
+        "destination": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-slot-to-cid.index",
+        "identity": {
+          "bytes": 15715318,
+          "ctime_ns": 1792922528689953866,
+          "device": 66305,
+          "gid": 1000,
+          "inode": 2280496,
+          "links": 1,
+          "mode": 384,
+          "mtime_ns": 1792922528684953885,
+          "uid": 1000
+        },
+        "read_basis": "rehash",
+        "role": "index",
+        "sha256": "f700e3a4d0874b354501304d7e69c9f4dbb3f4c255af188936436be48a0377bc",
+        "source": "/home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-d01adb19-selection-v2/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-slot-to-cid.index"
+      },
+      {
+        "destination": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-runtime-inputs-v1/predecessor-segment.json",
+        "identity": {
+          "bytes": 1813,
+          "ctime_ns": 1796730477488583257,
+          "device": 66305,
+          "gid": 1000,
+          "inode": 215064043,
+          "links": 1,
+          "mode": 288,
+          "mtime_ns": 1796730477488583257,
+          "uid": 0
+        },
+        "read_basis": "rehash",
+        "role": "predecessor_manifest",
+        "sha256": "6bd2a4f661dd543b05f0f5daefd0e48701a8c231bfd193dd6da23367e76da1a6",
+        "source": "/var/lib/jetstreamer/horizon227-98241655-retained-namespace-v1/predecessor-segment.json"
+      }
+    ],
+    "node": {
+      "path": "/var/lib/jetstreamer/horizon227-98241655-retained-namespace-v1/jetstreamer-node",
+      "sha256": "09de77a6f7d591555ab699795a0215dff0265799dafb694d13406faa20ce0109"
+    },
+    "publication_authorized": false,
+    "recipe_sha256": "a0a038500a9da01128036273034a33969f51737e69e8615f0f2ed8560550711b",
+    "replay_admitted": false,
+    "schema": "foundation-epoch227-98241655-retained-readonly-preflight-v1",
+    "scratch_tmpfs_noswap": true,
+    "worker": {
+      "path": "/var/lib/jetstreamer/horizon227-98241655-retained-namespace-v1/jetstreamer-historical-worker-v1-6-25",
+      "sha256": "10171d2d251fe26bd5fe3cff8379578ed83cde8d56a4692d75abe0fd0972d7a4"
+    },
+    "worker_started": false,
+    "workerless_exit": 1,
+    "workerless_log": "jetstreamer logger installed (abort_on_error=true)\n[2026-12-08T12:01:32.084717398Z INFO  jetstreamer_node] focused qualification requested: epoch 227, bootstrap 98217355, replay 98217356..=98241655, output /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/output/epoch-227-through-98241655.jet\n[2026-12-08T12:01:32.084950869Z INFO  jetstreamer_node] acquired 1 epoch publication lease(s) for 227-227\n[2026-12-08T12:01:34.247495126Z WARN  jetstreamer_node] candidate historical runtimes enabled for differential replay; output remains non-canonical until every configured checkpoint passes\n[2026-12-08T12:01:34.247558762Z INFO  jetstreamer_node] epoch 227: selected execution profile solana-v1.6.25 (Candidate) from slots 98217356..98241656\n[2026-12-08T12:01:34.247569678Z INFO  jetstreamer_node] epoch 227: historical artifact revision=7de8a55b54d3e11058b82f9483bb405d143b455c rust=rustc 1.51.0 (2fd73fabe 2021-03-23) target=x86_64-unknown-linux-gnu genesis=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d\n[2026-12-08T12:01:34.247580865Z INFO  jetstreamer_node] epoch 227: compatibility segment 98217356..98241656 input=Protobuf missing-status=Reject status-validation=SourceExact execution=solana-v1.6.20-epochs-216-232-checkpoint-candidate output=HorizonV2\n[2026-12-08T12:01:34.247619493Z INFO  jetstreamer_node] ledger accounts state already clean in /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/scratch\nFound existing snapshot archive at /home/ubuntu/.jetstreamer-private/epoch227-98217355-single-copy-bootstrap-intake-v1/snapshot-98217355-GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx.tar.zst; skipping download\nSkipping ledger-root extraction (archive loader manages its own staging)\n[2026-12-08T12:01:34.247682047Z INFO  jetstreamer_node] snapshot verification: 4 snapshot hash(es) loaded from /var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-runtime-inputs-v1/epoch-hashes.txt\n[2026-12-08T12:01:34.247696178Z INFO  jetstreamer_node] snapshot verification enabled for 4 snapshot(s)\n[2026-12-08T12:01:34.247768788Z INFO  jetstreamer_node] runtime profile solana-v1.6.25 has 3 post-bootstrap checkpoint(s) in replay range\n[2026-12-08T12:01:34.247777971Z INFO  jetstreamer_node] slot registry selected execution profile solana-v1.6.25 (Candidate) for slots 98217356..98241656\n[2026-12-08T12:01:34.247829829Z INFO  jetstreamer_node] direct plugin notifier enabled\n[2026-12-08T12:01:34.247885824Z INFO  jetstreamer_node] bank root pruning interval: 1024\n[2026-12-08T12:01:34.247906374Z INFO  jetstreamer_node] starting isolated solana-v1.6.25 worker /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/worker-intentionally-absent\nerror: historical worker startup failed: failed to access /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/worker-intentionally-absent: No such file or directory (os error 2)\n"
+  },
+  "process": {
+    "path": "/var/lib/jetstreamer/horizon227-98241655-retained-namespace-v2/process-result.json",
+    "sha256": "14a325e8a4ef493e20a70d81587951222d5735ca64b3bfc0e93a850f737244c6"
+  },
+  "publication_authorized": false,
+  "replay_admitted": false,
+  "schema": "foundation-epoch227-98241655-retained-namespace-drain-v1"
+}
