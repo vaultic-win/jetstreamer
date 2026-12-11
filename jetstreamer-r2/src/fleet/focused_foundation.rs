@@ -6,6 +6,13 @@ const RETAINED_91649763_212_PROFILE: &str = "/var/lib/jetstreamer/horizon212-916
 const RETAINED_91649763_212_PROFILE_SHA: &str = "28efad02fc96ac8fb1f47c83a044eb6a765a42ee655c4275fa75c377105550a1";
 const RETAINED_91649763_212_PREFLIGHT_SHA: &str = "5089fef54ecc48df663719bc03ec2cba4f7ac26f65e55ba07c1e333eabcf82ee";
 const RETAINED_91649763_212_CAP: u64 = 320 << 30;
+const RETAINED_91664048_212_UNIT: &str = "horizon-qualify-212-91664048-retained-disk-v1.service";
+const RETAINED_91664048_212_STATE: &str = "horizon212-91664048-retained-disk-dec11-v1";
+const RETAINED_91664048_212_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-212-91664048-retained-v1";
+const RETAINED_91664048_212_PROFILE: &str = "/var/lib/jetstreamer/horizon212-91664048-retained-disk-dec11-v1/profile.json";
+const RETAINED_91664048_212_PROFILE_SHA: &str = "833e4d5dd584adae89c8f59811a2e4acc50709978a3309bddf95dae8aacf7ce8";
+const RETAINED_91664048_212_PREFLIGHT_SHA: &str = "cd5747bd7a7f13cb30c40c975886e5c0440658e0756ae812527eba759ad0986b";
+const RETAINED_91664048_212_CAP: u64 = 320 << 30;
 const RETAINED_91656907_212_UNIT: &str = "horizon-qualify-212-91656907-retained-disk-v1.service";
 const RETAINED_91656907_212_STATE: &str = "horizon212-91656907-retained-disk-dec11-v1";
 const RETAINED_91656907_212_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-212-91656907-retained-v1";
@@ -2703,6 +2710,10 @@ const SCOPES: &[Scope] = &[
         state: RETAINED_91649763_212_STATE, kind: "epoch212-private-91649763-retained-disk-window",
     },
     Scope {
+        epoch: 212, unit: RETAINED_91664048_212_UNIT, attempt: "91664048-retained-disk-dec11-v1",
+        state: RETAINED_91664048_212_STATE, kind: "epoch212-private-91664048-retained-disk-window",
+    },
+    Scope {
         epoch: 212, unit: RETAINED_91656907_212_UNIT, attempt: "91656907-retained-disk-dec11-v1",
         state: RETAINED_91656907_212_STATE, kind: "epoch212-private-91656907-retained-disk-window",
     },
@@ -2858,6 +2869,8 @@ fn run_root(scope: &Scope) -> String {
         DISK_114128536_264_ROOT.into()
     } else if scope.unit == DISK_114121424_264_UNIT {
         DISK_114121424_264_ROOT.into()
+    } else if scope.unit == RETAINED_91664048_212_UNIT {
+        RETAINED_91664048_212_ROOT.into()
     } else if scope.unit == RETAINED_91656907_212_UNIT {
         RETAINED_91656907_212_ROOT.into()
     } else if scope.unit == RETAINED_91649763_212_UNIT {
@@ -2968,6 +2981,7 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
         DISK_114121424_264_UNIT => Some((DISK_114121424_264_ROOT, DISK_114121424_264_STATE, DISK_114121424_264_CAP)),
         RECOVERED_91642648_212_UNIT => Some((RECOVERED_91642648_212_ROOT, RECOVERED_91642648_212_STATE, RECOVERED_91642648_212_CAP)),
         RETAINED_91649763_212_UNIT => Some((RETAINED_91649763_212_ROOT, RETAINED_91649763_212_STATE, RETAINED_91649763_212_CAP)),
+        RETAINED_91664048_212_UNIT => Some((RETAINED_91664048_212_ROOT, RETAINED_91664048_212_STATE, RETAINED_91664048_212_CAP)),
         RETAINED_91656907_212_UNIT => Some((RETAINED_91656907_212_ROOT, RETAINED_91656907_212_STATE, RETAINED_91656907_212_CAP)),
         DISK_99681184_230_UNIT => Some((DISK_99681184_230_ROOT, DISK_99681184_230_STATE, DISK_99681184_230_CAP)),
         DISK_99673304_230_UNIT => Some((DISK_99673304_230_ROOT, DISK_99673304_230_STATE, DISK_99673304_230_CAP)),
@@ -3220,6 +3234,17 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
         && bound.sha256 == RETAINED_91649763_212_PROFILE_SHA
         && meta.mode() & 0o777 == 0o444
         && meta.gid() == 0;
+    let retained_91664048_source = key == "source"
+        && registration["unit"] == RETAINED_91664048_212_UNIT
+        && bound.path == Path::new("/var/lib/jetstreamer/horizon212-91664048-retained-source-inputs-v1/source-prospect.json")
+        && bound.sha256 == "55beec7127bd357e0e1815fbfec2a5e972680ee7d387e0b2383db23e23699b88"
+        && meta.mode() & 0o777 == 0o444 && meta.gid() == 0;
+    let retained_91664048_profile = key == "profile"
+        && registration["unit"] == RETAINED_91664048_212_UNIT
+        && bound.path == Path::new(RETAINED_91664048_212_PROFILE)
+        && bound.sha256 == RETAINED_91664048_212_PROFILE_SHA
+        && meta.mode() & 0o777 == 0o444
+        && meta.gid() == 0;
     let retained_91656907_profile = key == "profile"
         && registration["unit"] == RETAINED_91656907_212_UNIT
         && bound.path == Path::new(RETAINED_91656907_212_PROFILE)
@@ -3299,7 +3324,7 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
                 || window_evidence
                 || hourly_231_evidence
                 || adjacent_266_continuity || next_266_sealed || following_266_sealed
-                || standalone_114135306_profile || standalone_114128536_profile || standalone_114121424_profile || recovered_91642648_profile || retained_91649763_profile || retained_91656907_profile || retained_99681184_profile || stock_99673304_profile || stock_99665644_profile || stock_99657573_profile || disk264_profile
+                || standalone_114135306_profile || standalone_114128536_profile || standalone_114121424_profile || recovered_91642648_profile || retained_91649763_profile || retained_91664048_source || retained_91664048_profile || retained_91656907_profile || retained_99681184_profile || stock_99673304_profile || stock_99665644_profile || stock_99657573_profile || disk264_profile
                 || split_runner_plan
                 || causal229_shared_custody(key, &bound, meta.mode(), meta.gid())
                 || later_causal229_shared_custody(key, &bound, meta.mode(), meta.gid())
@@ -3351,7 +3376,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     );
     if claim.unit == DISK_99633916_230_UNIT {
         check_disk230_bindings(claim, launch, &profile, &admission, &plan)?;
-    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99649822_230_UNIT, DISK_99657573_230_UNIT, DISK_99665644_230_UNIT, DISK_99681184_230_UNIT, DISK_99673304_230_UNIT, RECOVERED_91642648_212_UNIT, RETAINED_91649763_212_UNIT, RETAINED_91656907_212_UNIT, DISK_114121424_264_UNIT, DISK_114128536_264_UNIT, DISK_114135306_264_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, RETRY_114114098_264_UNIT, DISK_115121901_266_UNIT, RECORDER_115121901_266_UNIT, RECORDER_115127248_266_UNIT, RECORDER_115133733_266_UNIT, RECORDER_115139016_266_UNIT, DISK_98986209_229_UNIT, TRACE_98986209_229_UNIT, CAUSAL_98986209_229_UNIT, LATER_CAUSAL_98986209_229_UNIT, THIRD_CAUSAL_98986209_229_UNIT, FOURTH_CAUSAL_98986209_229_UNIT].contains(&claim.unit.as_str()) {
+    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99649822_230_UNIT, DISK_99657573_230_UNIT, DISK_99665644_230_UNIT, DISK_99681184_230_UNIT, DISK_99673304_230_UNIT, RECOVERED_91642648_212_UNIT, RETAINED_91649763_212_UNIT, RETAINED_91656907_212_UNIT, RETAINED_91664048_212_UNIT, DISK_114121424_264_UNIT, DISK_114128536_264_UNIT, DISK_114135306_264_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, RETRY_114114098_264_UNIT, DISK_115121901_266_UNIT, RECORDER_115121901_266_UNIT, RECORDER_115127248_266_UNIT, RECORDER_115133733_266_UNIT, RECORDER_115139016_266_UNIT, DISK_98986209_229_UNIT, TRACE_98986209_229_UNIT, CAUSAL_98986209_229_UNIT, LATER_CAUSAL_98986209_229_UNIT, THIRD_CAUSAL_98986209_229_UNIT, FOURTH_CAUSAL_98986209_229_UNIT].contains(&claim.unit.as_str()) {
         check_disk_ext4_bindings(claim, launch, &profile, &admission, &plan)?;
     }
     if let Some(scope) = first_hourly(&claim.unit) {
@@ -4500,6 +4525,205 @@ fn check_retained212_lineage(profile: &Value, predecessor: &Value, bank: &Value,
     }
     Ok(())
 }
+fn check_retained212_91664048_lineage(profile: &Value, predecessor: &Value, bank: &Value,
+    completion: &Value, recovery: &Value, custody: &Value) -> Result<()> {
+    let result = &bank["result"];
+    ensure!(profile["schema"] == "foundation-epoch212-91664048-retained-disk-runtime-profile-v1"
+        && profile["unit"] == RETAINED_91664048_212_UNIT
+        && profile["slots"] == json!([91_635_542, 91_664_048])
+        && profile["expected_recorded_positions"] == 28507
+        && profile["expected_recorded_poh_blocks"] == 24900
+        && profile["expected_restored_write_cursor"] == 92_024_232_604u64
+        && profile["normalized_history_accepted"] == false
+        && profile["original_compiler_success_claimed"] == true
+        && profile["node"]["sha256"] == "08b8c8e59bb680158640fdb6b9a5009b3452a769f12ca85d70b1343e550aa044"
+        && profile["worker"]["sha256"] == "3f5e8efec328b3e00dd9ce5ae396fc4067e6be6554e4da8831a13273186a748a"
+        && predecessor["unit"] == RETAINED_91656907_212_UNIT
+        && predecessor["last_slot"] == 91_656_907 && predecessor["state"] == "checkpoint-verified"
+        && predecessor["producer_drained"] == true && predecessor["guard_drained"] == true
+        && completion["full_poh_verified"] == true
+        && completion["terminal"] == profile["predecessor_terminal"]
+        && completion["archive"] == predecessor["private_output"]["archive"]
+        && result["comparison"]["consensus_match"] == true
+        && result["comparison"]["differing_consensus_fields"] == json!([])
+        && result["replay_entries_processed"] == 0
+        && bank["producer_drained"] == true && bank["guard_drained"] == true
+        && bank["cursor_comparison"]["verified_normalized_history"] == false
+        && result["worker_handshake"]["backend_id"] == "solana-v1.6.16"
+        && result["checkpoint"]["slot"] == 91_635_541
+        && result["checkpoint"]["next_write_version"] == 92_024_232_604u64
+        && result["checkpoint"]["write_count"] == 0
+        && result["reference"]["next_write_version"] == 92_000_597_123u64
+        && result["reference"]["write_count"] == 982
+        && recovery["schema"] == "foundation-212-91664048-parent-verified-drain-v1"
+        && recovery["tests_passed"] == true
+        && recovery["cargo_artifact_readback"]["all_declared_files_verified"] == true
+        && recovery["effective_node_features"] == json!([])
+        && recovery["parent"] == profile["recovered_parent"]
+        && recovery["worker"] == profile["worker"]
+        && profile["parent_verified_drain"]["sha256"] == "75db864c2bf6b274583cd7f759d755ae35ab330158eed6d2b798d18f0c7921c4"
+        && profile["predecessor_original_unit_succeeded"] == false
+        && completion["original_unit_succeeded"] == false
+        && profile["overlap_comparison_required"] == true
+        && profile["verified_overlap"]["positions"] == 21366
+        && profile["verified_overlap"]["last"] == 91_656_907
+        && profile["new_positions"] == 7141 && profile["new_blocks"] == 6200 && profile["new_skips"] == 941
+        && profile["parent_verified_drain"] == profile["parent_requalification"]
+        && profile["node"]["path"] == "/var/lib/jetstreamer/horizon212-91664048-workerless-dec11-v1/node"
+        && profile["exact_disk_namespace_fixture"]["path"] == "/var/lib/jetstreamer/horizon212-91664048-workerless-dec11-v1/verified-drain.json"
+        && profile["exact_disk_namespace_fixture"]["sha256"] == "09bf4138438afbf57d0c326fbb308d834d895656813cd1b23d13c448664fc7bf"
+        && profile["fixture_pid1_drain"] == profile["exact_disk_namespace_fixture"]
+        && profile["checkpoint_names"]["path"] == "/var/lib/jetstreamer/horizon212-91664048-replay-preparation-dec11-v1/epoch-hashes.txt"
+        && profile["checkpoint_names"]["sha256"] == "b83408bc8aa4fe839b07608c0459cba457b9508dbe9368b3e36829b4f1dd57da"
+        && profile["metadata_aliases"] == json!([{"original":profile["checkpoint_names"],"destination":format!("{RETAINED_91664048_212_ROOT}/metadata/epoch-hashes.txt")}])
+        && profile["argv"][5] == format!("--epoch-hashes={RETAINED_91664048_212_ROOT}/metadata/epoch-hashes.txt")
+        && profile["disk_bytes_whole_tree"] == RETAINED_91664048_212_CAP
+        && profile["runtime_maximum_seconds"] == 36000
+        && recovery["cgroup_drained"] == true && recovery["mount_drained"] == true
+        && custody["bootstrap_slot"] == 91_635_541 && custody["copy_drained"] == true
+        && custody["whole_file_sha256_verified_by_restore"] == true
+        && custody["input"]["sha256"] == "8bb6912db78f09d25c05184fefa0d80434a97c71cbc53450e3d6e01318990b10"
+        && custody["input"]["bytes"] == 8_615_654_334u64
+        && custody["input"]["generation"] == "1629232349262936",
+        "recovered epoch 212 Bank, recovered parent or legacy custody changed");
+    for key in ["slot", "bank_hash", "accounts_hash", "last_blockhash", "capitalization", "transaction_count", "tick_height", "slot_complete"] {
+        ensure!(!result["checkpoint"][key].is_null() && result["checkpoint"][key] == result["reference"][key], "recovered epoch 212 Bank field changed: {key}");
+    }
+    for key in ["slot", "bank_hash", "accounts_hash", "last_blockhash", "capitalization", "transaction_count", "tick_height", "slot_complete", "write_count", "next_write_version"] {
+        ensure!(result["checkpoint"][key] == profile["checkpoint_obligations"]["91635541"][key], "bootstrap checkpoint differs: {key}");
+    }
+    Ok(())
+}
+
+fn retained212_91664048_valid_iid(value: &Value) -> bool {
+    value.as_str().is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) && s.bytes().any(|b| b != b'0'))
+}
+fn retained212_91664048_recovery_fields(
+    c: &Value,
+    t: &Value,
+    done: &Value,
+    d: &Value,
+    p: &Value,
+    s: &Value,
+    a: &Value,
+) -> bool {
+    done["schema"] == "foundation-epoch212-91656907-recovered-full-and-overlap-v1"
+        && d["schema"] == "foundation-epoch212-91656907-recovered-verification-drain-v1"
+        && a["schema"] == "foundation-epoch212-91656907-recovery-acceptance-v1"
+        && retained212_91664048_valid_iid(&c["producer_invocation"])
+        && retained212_91664048_valid_iid(&c["full_poh_invocation"])
+        && retained212_91664048_valid_iid(&c["overlap_invocation"])
+        && c["full_poh_invocation"] != c["overlap_invocation"]
+        && t["invocation_id"] == c["producer_invocation"]
+        && p["producer_invocation"] == c["producer_invocation"]
+        && p["verifier_invocation"] == c["full_poh_invocation"]
+        && [done, d, a].iter().all(|x| {
+            x["full_poh_invocation"] == c["full_poh_invocation"]
+                && x["overlap_invocation"] == c["overlap_invocation"]
+                && x["original_unit_succeeded"] == false
+        })
+        && [done, a].iter().all(|x| {
+            x["full_poh"] == c["full_poh"]
+                && x["strict_overlap"] == c["strict_overlap"]
+                && x["full_poh_verified"] == true
+                && x["strict_overlap_verified"] == true
+        })
+        && a["positions"] == 21366
+        && a["overlap_positions"] == 14222
+        && done["overlap_positions"] == 14222
+        && a["completion"] == c["completion"]
+        && a["recovery_drain"] == c["recovery_drain"]
+        && d["completion"] == c["completion"]
+        && d["overlap_unit_succeeded"] == true
+        && d["producer_closed"] == true
+        && d["recovery_cgroup_gone"] == true
+        && d["pid1_success_cursor"]
+            .as_str()
+            .is_some_and(|x| !x.is_empty())
+        && t["state"] == "checkpoint-verified"
+        && t["producer_drained"] == true
+        && t["guard_drained"] == true
+        && done["terminal"] == c["terminal"]
+        && p["terminal"] == c["terminal"]
+        && s["successor"] == c["terminal"]
+        && [done, p].iter().all(|x| {
+            x["positions"] == 21366
+                && x["blocks"] == 18700
+                && x["skipped_slots"] == 2666
+                && x["archive"] == t["private_output"]["archive"]
+                && x["manifest"] == t["private_output"]["manifest"]
+        })
+        && p["full_poh_verified"] == true
+        && s["strict_overlap_accepted"] == true
+        && s["positions"] == 14222
+        && s["blocks"] == 12500
+        && s["skipped_slots"] == 1722
+        && s["raw_write_start"] == 92024232604_u64
+        && s["raw_write_end_exclusive"] == 92055904684_u64
+        && s["successor_archive"] == t["private_output"]["archive"]
+        && s["successor_full_poh"] == c["full_poh"]
+        && s["successor_invocation"] == c["producer_invocation"]
+        && [t, done, d, p, s, a]
+            .iter()
+            .all(|x| x["publication_authorized"] == false)
+}
+fn check_retained212_91664048_overlap(profile: &Value, source: &Value, terminal: &Value,
+    full: &Value, completion: &Value, drain: &Value, strict: &Value, composite: &Value) -> Result<()> {
+    let refs = &source["completed_predecessor"];
+    let verified = &profile["verified_overlap"];
+    ensure!(retained212_91664048_recovery_fields(refs, terminal, completion, drain, full, strict, composite),
+        "recovered 212 predecessor changed or original failed invocation mislabeled successful");
+    for (profile_key, source_key) in [("terminal","terminal"),("full_poh","full_poh"),("completion","completion"),("drain","recovery_drain"),("prior_strict_overlap","strict_overlap"),("composite_acceptance","composite_acceptance")] {
+        ensure!(!refs[source_key].is_null() && verified[profile_key] == refs[source_key], "foreign recovered reference {source_key}");
+    }
+    ensure!(terminal["unit"] == RETAINED_91656907_212_UNIT && terminal["last_slot"] == 91656907
+        && terminal["recorded_positions"] == 21366 && terminal["failure"].is_null()
+        && profile["predecessor_terminal"] == refs["terminal"]
+        && profile["predecessor_poh_drain"] == refs["recovery_drain"]
+        && profile["predecessor_composite"] == refs["composite_acceptance"]
+        && profile["predecessor_original_unit_succeeded"] == false
+        && verified["original_unit_succeeded"] == false
+        && verified["full_poh_invocation"] == refs["full_poh_invocation"]
+        && verified["overlap_invocation"] == refs["overlap_invocation"]
+        && profile["strict_overlap_required"] == source["required_new_strict_overlap"]
+        && profile["strict_overlap_required"]["archive"] == full["archive"]
+        && profile["strict_overlap_required"]["first"] == 91635542
+        && profile["strict_overlap_required"]["last"] == 91656907
+        && profile["strict_overlap_required"]["positions"] == 21366
+        && profile["strict_overlap_required"]["blocks"] == 18700
+        && profile["strict_overlap_required"]["skips"] == 2666
+        && profile["strict_overlap_required"]["raw_write_start"] == 92024232604u64
+        && profile["strict_overlap_required"]["raw_write_end_exclusive"] == 92071525255u64
+        && terminal["private_output"]["terminal_checkpoint"] == source["checkpoint_obligations"]["91656907"]
+        && strict["first_slot"] == 91635542 && strict["last_slot"] == 91649763
+        && drain["pid1_success_cursor"].as_str().is_some_and(|v|v.starts_with("s=")),
+        "retained 212 recovered prefix or raw cursor contract changed");
+    Ok(())
+}
+fn check_retained212_91664048_evidence(profile: &Value) -> Result<()> {
+    ensure!(profile["source"]["path"] == "/var/lib/jetstreamer/horizon212-91664048-retained-source-inputs-v1/source-prospect.json"
+        && profile["source"]["sha256"] == "55beec7127bd357e0e1815fbfec2a5e972680ee7d387e0b2383db23e23699b88", "foreign source packet");
+    let source = evidence(profile,"source")?;
+    let refs = &source["completed_predecessor"];
+    let terminal = evidence(refs,"terminal")?;
+    let full = evidence(refs,"full_poh")?;
+    let completion = evidence(refs,"completion")?;
+    let drain = evidence(refs,"recovery_drain")?;
+    let strict = evidence(refs,"strict_overlap")?;
+    let composite = evidence(refs,"composite_acceptance")?;
+    check_retained212_91664048_overlap(profile,&source,&terminal,&full,&completion,&drain,&strict,&composite)?;
+    let namespace = evidence(profile,"exact_disk_namespace_fixture")?;
+    ensure!(namespace["schema"] == "foundation-212-91664048-retained-namespace-drain-v1"
+        && namespace["producer_drained"] == true && namespace["guard_drained"] == true
+        && namespace["worker_started"] == false && namespace["production_admitted"] == false
+        && namespace["node"] == profile["node"] && namespace["worker"] == profile["worker"]
+        && namespace["scope"]["sha256"] == "0a6072313f3faa1fc7d5b460dc3b5c929b8afa9001fa73691335300be0b8e699"
+        && namespace["stdout"]["sha256"] == "de04ce098c0e74842b329d88a7d73eeba9a7f543d937406e960380ea1978d496"
+        && namespace["pid1_success_cursor"].as_str().is_some_and(|v|v.starts_with("s=")),
+        "retained 212 exact namespace proof changed");
+    Ok(())
+}
+
 fn check_retained212_91656907_lineage(profile: &Value, predecessor: &Value, bank: &Value,
     completion: &Value, recovery: &Value, custody: &Value) -> Result<()> {
     let result = &bank["result"];
@@ -4641,6 +4865,7 @@ fn check_disk_ext4_bindings(
     let standalone_114121424 = claim.unit == DISK_114121424_264_UNIT;
     let recovered212 = claim.unit == RECOVERED_91642648_212_UNIT;
     let retained212 = claim.unit == RETAINED_91649763_212_UNIT;
+    let retained212_91664048 = claim.unit == RETAINED_91664048_212_UNIT;
     let retained212_91656907 = claim.unit == RETAINED_91656907_212_UNIT;
     let retained_99681184 = claim.unit == DISK_99681184_230_UNIT;
     let stock_99673304 = claim.unit == DISK_99673304_230_UNIT;
@@ -4686,6 +4911,8 @@ fn check_disk_ext4_bindings(
         (264, &quote["focused_264_quote"], DISK_114128536_264_CAP, 46, 47, "standalone-disk")
     } else if standalone_114121424 {
         (264, &quote["focused_264_quote"], DISK_114121424_264_CAP, 46, 47, "standalone-disk")
+    } else if retained212_91664048 {
+        (212, &quote["focused_212_quote"], RETAINED_91664048_212_CAP, 44, 45, "retained-disk")
     } else if retained212_91656907 {
         (212, &quote["focused_212_quote"], RETAINED_91656907_212_CAP, 44, 45, "retained-disk")
     } else if retained212 {
@@ -4944,6 +5171,21 @@ fn check_disk_ext4_bindings(
             "recovered epoch 212 admission lineage changed");
         check_recovered212_lineage(profile, &predecessor, &bank, &completion, &recovery, &custody)?;
         (RECOVERED_91642648_212_PROFILE, RECOVERED_91642648_212_PROFILE_SHA, RECOVERED_91642648_212_PREFLIGHT_SHA, 91_635_542u64, 91_642_648u64)
+    } else if retained212_91664048 {
+        let predecessor = evidence(admission, "predecessor_terminal")?;
+        let bank = evidence(profile, "bootstrap_bank_witness")?;
+        let drain = evidence(profile, "predecessor_poh_drain")?;
+        let completion = evidence(&drain, "completion")?;
+        let recovery = evidence(profile, "parent_requalification")?;
+        let custody = evidence(profile, "bootstrap_custody")?;
+        ensure!(profile["predecessor_terminal"] == admission["predecessor_terminal"]
+            && binding["predecessor_terminal"] == profile["predecessor_terminal"]
+            && binding["predecessor_poh_drain"] == profile["predecessor_poh_drain"]
+            && binding["bootstrap_bank_witness"] == profile["bootstrap_bank_witness"],
+            "recovered epoch 212 admission lineage changed");
+        check_retained212_91664048_lineage(profile, &predecessor, &bank, &completion, &recovery, &custody)?;
+        check_retained212_91664048_evidence(profile)?;
+        (RETAINED_91664048_212_PROFILE, RETAINED_91664048_212_PROFILE_SHA, RETAINED_91664048_212_PREFLIGHT_SHA, 91_635_542u64, 91_664_048u64)
     } else if retained212_91656907 {
         let predecessor = evidence(admission, "predecessor_terminal")?;
         let bank = evidence(profile, "bootstrap_bank_witness")?;
@@ -5343,6 +5585,7 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
         DISK_114121424_264_UNIT => Some(DISK_114121424_264_STATE),
         RECOVERED_91642648_212_UNIT => Some(RECOVERED_91642648_212_STATE),
         RETAINED_91649763_212_UNIT => Some(RETAINED_91649763_212_STATE),
+        RETAINED_91664048_212_UNIT => Some(RETAINED_91664048_212_STATE),
         RETAINED_91656907_212_UNIT => Some(RETAINED_91656907_212_STATE),
         DISK_99681184_230_UNIT => Some(DISK_99681184_230_STATE),
         DISK_99673304_230_UNIT => Some(DISK_99673304_230_STATE),
@@ -5945,6 +6188,68 @@ mod tests {
         let mut foreign = registration.clone(); foreign["unit"] = json!(DISK_99673304_230_UNIT);
         assert!(evidence(&foreign, "profile").is_err());
     }
+    #[test]
+    fn retained212_91664048_recovery_rejects_false_original_success_and_identity_drift() {
+        let source:Value=serde_json::from_slice(include_bytes!("../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91664048_source/prepared/source-prospect.json")).unwrap();
+        let fixture:Value=serde_json::from_slice(include_bytes!("../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91664048_source/prepared/predecessor-evidence.json")).unwrap();
+        let check=|x:&Value| retained212_91664048_recovery_fields(&source["completed_predecessor"],&x["terminal"],&x["completion"],&x["drain"],&x["full_poh"],&x["strict_overlap"],&x["composite"]);
+        assert!(check(&fixture));
+        for (row, field) in [
+            ("completion", "original_unit_succeeded"), ("drain", "original_unit_succeeded"),
+            ("composite", "original_unit_succeeded"), ("full_poh", "verifier_invocation"),
+            ("completion", "full_poh_invocation"), ("drain", "overlap_invocation"),
+            ("terminal", "invocation_id"), ("terminal", "producer_drained"),
+            ("drain", "recovery_cgroup_gone"), ("completion", "strict_overlap"),
+            ("strict_overlap", "raw_write_end_exclusive"), ("strict_overlap", "successor_archive"),
+            ("completion", "manifest"), ("full_poh", "positions"),
+            ("composite", "recovery_drain"), ("drain", "pid1_success_cursor"),
+        ] {
+            let mut bad=fixture.clone(); bad[row][field]=Value::Null;
+            assert!(!check(&bad),"{row}/{field}");
+        }
+        let mut bad=fixture.clone();bad["completion"]["original_unit_succeeded"]=json!(true);
+        assert!(!check(&bad));
+        let mut bad_source=source.clone();bad_source["completed_predecessor"]["overlap_invocation"]=source["completed_predecessor"]["full_poh_invocation"].clone();
+        assert!(!retained212_91664048_recovery_fields(&bad_source["completed_predecessor"],&fixture["terminal"],&fixture["completion"],&fixture["drain"],&fixture["full_poh"],&fixture["strict_overlap"],&fixture["composite"]));
+    }
+    #[test]
+    #[ignore = "requires the sealed actual 212 91664048 profile, recovered prefix and namespace"]
+    fn retained_212_91664048_binds_recovered_prefix_and_rejects_fabricated_success() {
+        let registration = json!({"unit": RETAINED_91664048_212_UNIT, "profile": {"path":RETAINED_91664048_212_PROFILE,"sha256":RETAINED_91664048_212_PROFILE_SHA}});
+        let profile = evidence(&registration,"profile").unwrap();
+        let predecessor = evidence(&profile,"predecessor_terminal").unwrap();
+        let bank = evidence(&profile,"bootstrap_bank_witness").unwrap();
+        let drain = evidence(&profile,"predecessor_poh_drain").unwrap();
+        let completion = evidence(&drain,"completion").unwrap();
+        let parent = evidence(&profile,"parent_requalification").unwrap();
+        let custody = evidence(&profile,"bootstrap_custody").unwrap();
+        check_retained212_91664048_lineage(&profile,&predecessor,&bank,&completion,&parent,&custody).unwrap();
+        check_retained212_91664048_evidence(&profile).unwrap();
+        for key in ["tests_passed","cgroup_drained","mount_drained"] {
+            let mut bad=parent.clone();bad[key]=json!(false);
+            assert!(check_retained212_91664048_lineage(&profile,&predecessor,&bank,&completion,&bad,&custody).is_err());
+        }
+        let source=evidence(&profile,"source").unwrap();
+        let refs=&source["completed_predecessor"];
+        let full=evidence(refs,"full_poh").unwrap();
+        let strict=evidence(refs,"strict_overlap").unwrap();
+        let composite=evidence(refs,"composite_acceptance").unwrap();
+        for key in ["full_poh_verified","strict_overlap_verified","original_unit_succeeded","full_poh_invocation","overlap_invocation"] {
+            let mut bad=completion.clone();bad[key]=if key=="original_unit_succeeded" {json!(true)} else {Value::Null};
+            assert!(check_retained212_91664048_overlap(&profile,&source,&predecessor,&full,&bad,&drain,&strict,&composite).is_err(),"{key}");
+        }
+        for key in ["first","last","positions","blocks","skips","raw_write_start","raw_write_end_exclusive","archive"] {
+            let mut bad=profile.clone();bad["strict_overlap_required"][key]=Value::Null;
+            assert!(check_retained212_91664048_overlap(&bad,&source,&predecessor,&full,&completion,&drain,&strict,&composite).is_err(),"{key}");
+        }
+        for target in ["full_poh_invocation","overlap_invocation","original_unit_succeeded","completion","recovery_drain"] {
+            let mut bad=composite.clone();bad[target]=Value::Null;
+            assert!(check_retained212_91664048_overlap(&profile,&source,&predecessor,&full,&completion,&drain,&strict,&bad).is_err(),"{target}");
+        }
+        let mut foreign=registration.clone();foreign["unit"]=json!(RETAINED_91656907_212_UNIT);
+        assert!(evidence(&foreign,"profile").is_err());
+    }
+
     #[test]
     #[ignore = "requires the sealed recovered 212 profile, Bank and namespace"]
     fn retained_212_91656907_binds_legacy_custody_and_rejects_fabricated_success() {
