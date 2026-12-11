@@ -17,7 +17,11 @@ class Preparation(unittest.TestCase):
  def test_candidate_caps_are_explicit_and_unqualified(self):
   value=json.loads((HERE/'candidate-envelope.json').read_bytes());source=(HERE.parents[2]/'jetstreamer-utils/src/horizon_standalone_guard_split227.rs').read_text()
   M['envelope'](value,source)
-  for key,bad in [('scratch_bytes',96<<30),('home_cap_bytes',10<<30),('production_envelope_qualified',True),('bootstrap_charge_included_in_scratch',False),('producer_cpus',[8])]:
+  for key,bad in [('scratch_bytes',96<<30),('home_cap_bytes',10<<30),('production_envelope_qualified',True),('bootstrap_charge_included_in_scratch',False),('producer_cpus',[8]),('guard_memory_bytes',2<<30),('scratch_inodes',1),('maximum_worker_vmas',1),('production_receipts','/wrong'),('startup_receipts','/wrong')]:
    changed=copy.deepcopy(value);changed[key]=bad
    with self.subTest(key=key),self.assertRaises(AssertionError):M['envelope'](changed,source)
+ def test_missing_guard_memory_is_rejected(self):
+  value=json.loads((HERE/'candidate-envelope.json').read_bytes());source=(HERE.parents[2]/'jetstreamer-utils/src/horizon_standalone_guard_split227.rs').read_text()
+  del value['guard_memory_bytes']
+  with self.assertRaises((KeyError,AssertionError)):M['envelope'](value,source)
 if __name__=='__main__':unittest.main()

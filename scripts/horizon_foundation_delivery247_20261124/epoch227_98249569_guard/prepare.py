@@ -33,12 +33,17 @@ def envelope(value,source):
  assert value['schema']=='foundation-227-98249569-guard-candidate-envelope-v1'
  assert value['unit']=='horizon-qualify-227-v1625-checkpoint-retained-98249569-v1.service'
  assert value['run_root']=='/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98249569-v1'
- assert value['scratch_bytes']==112<<30 and value['scratch_trip_bytes']==(112<<30)-(64<<20)
+ assert value['scratch_bytes']==128<<30 and value['scratch_trip_bytes']==(128<<30)-(64<<20)
  assert value['archive_cap_bytes']==16<<30 and value['home_cap_bytes']==(16<<30)+(80<<20)
  assert value['bootstrap_bytes']==10215888051 and value['bootstrap_copy_in_scratch'] is value['bootstrap_charge_included_in_scratch'] is True
  assert value['production_envelope_qualified'] is value['current_resource_fit_performed'] is value['production_admitted'] is value['publication_authorized'] is False
- for field in ('producer_memory_bytes','producer_cpus','guard_cpus'):assert value[field] is None
- assert 'const EPOCH227_98249569_SCRATCH_BYTES: u64 = 112 << 30;' in source
+ assert value['producer_memory_bytes']==176<<30 and value['producer_cpus']==list(range(28,36)) and value['guard_cpus']==[36]
+ assert value['controller_cpus']==[37] and value['controller_memory_bytes']==512<<20
+ assert value['guard_memory_bytes']==1<<30
+ assert value['scratch_inodes']==1048576 and value['maximum_worker_vmas']==3500000
+ assert value['production_receipts']=='/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-production-v1/guard-receipts'
+ assert value['startup_receipts']=='/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-startup-fixture-v1/guard-receipts'
+ assert 'const EPOCH227_98249569_SCRATCH_BYTES: u64 = 128 << 30;' in source
  assert 'const EPOCH227_98249569_HOME_BYTES: u64 = (16 << 30) + (80 << 20);' in source
  return True
 

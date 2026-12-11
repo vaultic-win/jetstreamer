@@ -1,24 +1,53 @@
 {
   "archive_cap_bytes": 17179869184,
-  "basis": "Preparation-only candidate. Scratch retains the observed predecessor mount ceiling; HOME increases from 10 GiB to 16 GiB plus retained 80 MiB metadata allowance for the larger 32214-position replay. Neither is a measured sufficiency claim. Root must finalize envelope with actual footprint/profile and fresh fit before admission.",
+  "basis": "Root-selected candidate from 1575 accepted predecessor guard samples: peak scratch 82519093248 bytes over24300positions, actual closed archive7295915970bytes. Linear full32214-position estimates109393830037 scratch and9672042678archive;128GiBscratch and16GiBarchive preserve growth margin.176GiB producer adds16GiB to prior160GiB for the scratch increase112->128GiB. Bootstrap copy remains charged inside scratch. This is a bounded candidate, not measured future sufficiency, a resource reservation, or admission. Current exact fit remains mandatory.",
+  "basis_evidence": {
+    "candidate_positions": 32214,
+    "full_span_scaled_archive_bytes": 9672042678,
+    "full_span_scaled_scratch_bytes": 109393830037,
+    "guard_samples_checked": 1575,
+    "prior_archive_bytes": 7295915970,
+    "prior_peak_guard_sample": {
+      "path": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-production-v1/guard-receipts/sample-d73ede95d6ce4b53bf4d391ebc5976d2.json",
+      "sha256": "137a74b05ec39da7881f576a7507777432a6bbabb6ca1a9ef4830ea906757469"
+    },
+    "prior_peak_scratch_bytes": 82519093248,
+    "prior_positions": 24300
+  },
   "bootstrap_bytes": 10215888051,
   "bootstrap_charge_included_in_scratch": true,
   "bootstrap_copy_in_scratch": true,
+  "controller_cpus": [
+    37
+  ],
+  "controller_memory_bytes": 536870912,
   "current_resource_fit_performed": false,
-  "guard_cpus": null,
+  "guard_cpus": [
+    36
+  ],
+  "guard_memory_bytes": 1073741824,
   "home_cap_bytes": 17263755264,
   "maximum_worker_vmas": 3500000,
-  "producer_cpus": null,
-  "producer_memory_bytes": null,
+  "producer_cpus": [
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35
+  ],
+  "producer_memory_bytes": 188978561024,
   "production_admitted": false,
   "production_envelope_qualified": false,
   "production_receipts": "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-production-v1/guard-receipts",
   "publication_authorized": false,
   "run_root": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98249569-v1",
   "schema": "foundation-227-98249569-guard-candidate-envelope-v1",
-  "scratch_bytes": 120259084288,
+  "scratch_bytes": 137438953472,
   "scratch_inodes": 1048576,
-  "scratch_trip_bytes": 120191975424,
+  "scratch_trip_bytes": 137371844608,
   "startup_receipts": "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-startup-fixture-v1/guard-receipts",
   "unit": "horizon-qualify-227-v1625-checkpoint-retained-98249569-v1.service"
 }

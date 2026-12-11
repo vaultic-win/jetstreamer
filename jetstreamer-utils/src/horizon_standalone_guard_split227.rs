@@ -23,7 +23,7 @@ const EPOCH229_SCRATCH96_FIXTURE_UNIT: &str =
 const EPOCH229_SCRATCH96_TRIP_BYTES: u64 = 94 << 30;
 const EPOCH227_CHECKPOINT_SCRATCH_BYTES: u64 = 112 << 30;
 // Candidate endpoint envelope; admission still requires its separately qualified profile.
-const EPOCH227_98249569_SCRATCH_BYTES: u64 = 112 << 30;
+const EPOCH227_98249569_SCRATCH_BYTES: u64 = 128 << 30;
 const EPOCH230_ADJACENT_SCRATCH_BYTES: u64 = 128 << 30;
 const EPOCH264_SCRATCH_BYTES: u64 = 96 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
