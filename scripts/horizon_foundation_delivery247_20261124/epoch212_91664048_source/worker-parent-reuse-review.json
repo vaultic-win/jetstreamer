@@ -1,0 +1,49 @@
+{
+  "actual_parent_donor": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/verified-drain.json",
+    "sha256": "b0d6c1466ea065f33e12ef7f9b06f09607cd483e597bad15de3a197cc4dda354"
+  },
+  "bootstrap_bank": {
+    "path": "/var/lib/jetstreamer/horizon212-91642648-frozen-bank-dec11-v1/verified-drain.json",
+    "sha256": "8c2f57b12c76e2880aed92f54f37412697c31ad7f133e73dd017e5c7565d03b7"
+  },
+  "bootstrap_custody": {
+    "path": "/var/lib/jetstreamer/horizon212-91635541-successor-bootstrap-intake-v1/custody.json",
+    "sha256": "005a6e74a24acde7abf899cd697fa741e7bbf0fe9f65c362f3202a73ca8ac12b"
+  },
+  "candidate": [
+    91635542,
+    91664048
+  ],
+  "direct_91656907_bootstrap_not_held_by_this_task": true,
+  "direct_bootstrap_authentication_blocked": true,
+  "new_correction_required": 91659980,
+  "parent": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/jetstreamer-node",
+    "sha256": "bab8522ccfc8606867716dad359ccebcbcd49177821cb4a54aa9048f357e999f"
+  },
+  "parent_extension_required": true,
+  "parent_generic_cli_accepts_within_epoch_and_immediate_tail": true,
+  "parent_old_exact_presence_contract_ends": 91656907,
+  "parent_source_revision": "7ef20c27d223b0e5af15b449b9f864e6210a6eb8",
+  "payload_read": false,
+  "production_ready": false,
+  "redundant_worker_rebuild_required_for_bounds": false,
+  "resource_census_taken": false,
+  "retained_input_bytes_to_transfer": 0,
+  "root_fresh_fit_required": true,
+  "runtime_namespace_required": true,
+  "schema": "foundation-212-91664048-runtime-reuse-audit-v1",
+  "worker": {
+    "path": "/var/lib/jetstreamer/horizon-focused-212-complete-span-store8-ca2e38b-v1/jetstreamer-historical-worker-v1-6-16-store8",
+    "sha256": "3f5e8efec328b3e00dd9ce5ae396fc4067e6be6554e4da8831a13273186a748a"
+  },
+  "worker_compiled_source": {
+    "maximum_slot_exclusive": 92448000,
+    "minimum_entry_slot": 86831489,
+    "minimum_snapshot_slot": 86831488,
+    "path": "historical-runtime/v1_6_16/worker/src/runtime.rs",
+    "revision": "6a66ae69306852c3f39272f5c7b6da8ef0284e0d",
+    "sha256": "ce6a9c39e54a8e294ac8a71984faf1439ebef36931b6015065467a9cdc7b6458"
+  }
+}

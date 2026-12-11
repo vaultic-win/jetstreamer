@@ -1,0 +1,12 @@
+{
+  "destination": "/var/lib/jetstreamer/horizon212-91664048-retained-source-inputs-v1",
+  "members": [
+    {
+      "mode": 292,
+      "name": "source-prospect.json",
+      "sha256": "55beec7127bd357e0e1815fbfec2a5e972680ee7d387e0b2383db23e23699b88",
+      "source": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/212-next-91664048-finalized-source-v1/source-prospect.json"
+    }
+  ],
+  "schema": "jetstreamer-sealed-deployment-plan-v1"
+}
