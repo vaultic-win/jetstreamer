@@ -38,7 +38,7 @@ def receivers():
         assert int(cmd('findmnt','-T',mount,'-b','-n','-o','SIZE'))==gib*GIB
         live=props(unit,['ActiveState','InvocationID','MainPID','AllowedCPUs','MemoryMax','MemorySwapMax','ControlGroup','Job'])
         if live['ActiveState']=='active':
-            assert live['InvocationID']==launch['owner']['InvocationID'] and int(live['MainPID'])>0 and live['AllowedCPUs']=='38-39'
+            assert live['InvocationID']==launch['owner']['InvocationID'] and int(live['MainPID'])>0 and live['AllowedCPUs']=='30-31'
             assert int(live['MemoryMax'])==admission['total_receiver_ram_bytes'] and live['MemorySwapMax']=='0'
             results[unit]={'active':True,'application_ram_bytes':int(live['MemoryMax']),'admission':aref,'launch':lref,'owner':live}
             continue

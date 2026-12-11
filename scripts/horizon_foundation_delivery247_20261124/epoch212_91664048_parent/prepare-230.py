@@ -225,7 +225,7 @@ def direct_266_owners():
         launch = bound(ref(directory / receipt))
         owner = launch["owner"]
         assert all(live[k] == owner[k] for k in live) and owner["ControlGroup"] == "/system.slice/"+name
-        assert live["AllowedCPUs"] == "38-39" and live["MemorySwapMax"] == "0" and int(live["MemoryMax"]) == memory
+        assert live["AllowedCPUs"] == "30-31" and live["MemorySwapMax"] == "0" and int(live["MemoryMax"]) == memory
         admit = bound(launch["admission"])
         if receipt == "launch.json":
             assert launch["unit"] == name and int(launch["input"]["generation"]) == 1641767235435625
@@ -247,7 +247,7 @@ def auxiliary_owners():
     transfer=properties(next_input)
     if transfer["ActiveState"] in ("active","activating") and int(transfer["MainPID"]):
         launch=json.loads((RAM_STAGE/"264/launch.json").read_bytes())
-        assert transfer["InvocationID"] == launch["owner"]["InvocationID"] and transfer["AllowedCPUs"]=="38-39"
+        assert transfer["InvocationID"] == launch["owner"]["InvocationID"] and transfer["AllowedCPUs"]=="30-31"
         assert int(transfer["MemoryMax"])==(19<<30)+(64<<20) and transfer["MemorySwapMax"]=="0"
         assert launch["source_sha256"]=="368e9c47a9be0ab10d97c5f27327352a1956bb65206614a6382bc8ce0062d373"
         result[next_input]=int(transfer["MemoryMax"])
@@ -263,7 +263,7 @@ def auxiliary_owners():
     return result
 
 def charge_auxiliary(excluded, already_priced=()):
-    assert {32,33,34,35,36,37,38} <= excluded and not ({38,39,39,94,95,103} & excluded)
+    assert {32,33,34,35,36,37,38} <= excluded and not ({30,31,39,94,95,103} & excluded)
     aux=auxiliary_owners()
     charge=sum(cap for name, cap in aux.items() if name not in already_priced)
     for epoch, cap in [(230,11<<30),(264,15<<30)]:

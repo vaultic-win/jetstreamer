@@ -66,6 +66,41 @@ class Metadata(unittest.TestCase):
   for field,value in [('fresh',False),('features',['foreign']),('package',P['package'](Path('/foreign')))]:
    changed=copy.deepcopy(row);changed[field]=value
    with self.assertRaises(AssertionError):P['retained_artifacts'](changed,root,binding['artifacts'])
+ def test_exact_helpers_reject_receiver_cpu_rewrite(self):
+  M['helper_contract'](H)
+  for name in M['HELPER_SHA256']:
+   body=(H/name).read_bytes();M['helper_bytes'](name,body)
+   changed=body.replace(b'30-31',b'38-39').replace(b'{30,31,39,94,95,103}',b'{38,39,39,94,95,103}')
+   self.assertNotEqual(changed,body)
+   for altered in (changed,body+b'\n'):
+    with self.subTest(name=name),self.assertRaises(AssertionError):M['helper_bytes'](name,altered)
+  # Exercise production assertion ASTs directly without running any helper I/O.
+  cases=[('auxiliary.py','receivers','live',dict(live=dict(InvocationID='a'*32,MainPID='12',AllowedCPUs='30-31'),launch={'owner':{'InvocationID':'a'*32}})),
+   ('prepare-230.py','direct_266_owners','live',dict(live=dict(AllowedCPUs='30-31',MemorySwapMax='0',MemoryMax='123'),memory=123)),
+   ('prepare-230.py','auxiliary_owners','transfer',dict(transfer=dict(InvocationID='a'*32,AllowedCPUs='30-31'),launch={'owner':{'InvocationID':'a'*32}}))]
+  for name,func,key,values in cases:
+   tree=ast.parse((H/name).read_text());fn=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name==func)
+   predicates=[n.test for n in ast.walk(fn) if isinstance(n,ast.Assert) and any(isinstance(x,ast.Subscript) and isinstance(x.value,ast.Name) and x.value.id==key and isinstance(x.slice,ast.Constant) and x.slice.value=='AllowedCPUs' for x in ast.walk(n.test))]
+   self.assertEqual(len(predicates),1)
+   code=compile(ast.Expression(predicates[0]),name,'eval')
+   self.assertTrue(eval(code,{},values))
+   for cpu in ('38-39','30','30-32','94-95'):
+    changed=copy.deepcopy(values);changed[key]['AllowedCPUs']=cpu
+    with self.subTest(name=name,function=func,cpu=cpu):self.assertFalse(eval(code,{},changed))
+  self.assertEqual(M['CPUS'],{38,39})
+  self.assertEqual(json.loads((H/'recipe-template.json').read_text())['proposal']['cpus'],[38,39])
+  # The immutable control check runs the helper gate before the census-bearing main branch.
+  tree=ast.parse((H/'launch.py').read_text());fn=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='check')
+  self.assertTrue(any(isinstance(n,ast.Call) and isinstance(n.func,ast.Subscript) and isinstance(n.func.slice,ast.Constant) and n.func.slice.value=='helper_contract' for n in ast.walk(fn)))
+ def test_retention_preserves_each_member_identity(self):
+  R=runpy.run_path(str(H/'retain-unused.py'))
+  before={'.':{'st_dev':66305,'st_ino':11,'st_mode':0o40755,'st_ctime_ns':10},'controls/launch.py':{'st_dev':66305,'st_ino':12,'st_mode':0o100444,'st_ctime_ns':10,'sha256':'a'*64}}
+  after=copy.deepcopy(before);after['.']['st_ctime_ns']=20;R['compare_retained'](before,after)
+  for name,key,value in [('.','st_ino',22),('controls/launch.py','st_ino',23),('controls/launch.py','st_mode',0o100644),('controls/launch.py','st_ctime_ns',20),('controls/launch.py','sha256','b'*64)]:
+   changed=copy.deepcopy(after);changed[name][key]=value
+   with self.subTest(name=name,key=key),self.assertRaises(AssertionError):R['compare_retained'](before,changed)
+  changed=copy.deepcopy(after);changed['unexpected']={}
+  with self.assertRaises(AssertionError):R['compare_retained'](before,changed)
  def test_full_time_window(self):
   b={'maximum_seconds':1200,'next_routine_not_before_utc':'1970-01-01T01:00:00Z'}
   M['check_window'](b,2219)

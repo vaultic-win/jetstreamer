@@ -7,6 +7,7 @@ ref,bound,read,run,save,props=(M[k] for k in ('ref','bound','read','run','save',
 MEMBERS={'common.py','custody.py','build.py','verify-drain.py','cargo_readback.py','source_watches.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','parent-sources.json','epoch-hashes.txt','retained_protocol.py','runtime-settings.json','contract.py','cache-donor-contract.json','protocol-cache-binding.json','controller227.py','controller227-binding.json'}
 def check():
     assert __debug__ and os.geteuid()==0 and Path(__file__).resolve()==CONTROL/'launch.py'
+    M['helper_contract'](CONTROL)
     b=read(CONTROL/'roster-binding.json');assert b['schema']=='foundation-212-91664048-parent-compiler-binding-v1'
     assert M['CONFIG']==dict(checkout=str(REPO),revision=REV,source_packet=M['SOURCE'])
     assert b['parent_revision']==REV and b['compiler_started'] is False and b['maximum_seconds']==M['MAXIMUM']
