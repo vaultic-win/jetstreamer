@@ -1,0 +1,44 @@
+Independent read-only integration review: epoch229 Bank98981869 downstream controls
+
+Result: no blocking integration defect found in the inspected qualified-feature paths. This is source/metadata review, not compiled qualification. No source was edited; no compiler, census, service, mounts, payload scans, admission or publication ran.
+
+Confirmed:
+1. Native flag/Focused/FirstHourly/SCOPES/live/preflight/drain/resource-floor/guard binding branches include the distinct new unit while retaining the old causal route. The new native module uses visible sibling helpers/constants, including filesystem device comparison through the already-imported FILESYSTEM and MetadataExt path; it does not use private donor DEVICE.
+2. Actual source metadata rehashed: parent drain e68dd872 (IID b633715f, source f4d114d, parent378fbf18, workerf4821419); real fixture drain7ca6c565, retirementafb58d08, plane3252bf6. Actual modes/groups match fleet allowlist: compiler root0400, plan root0444, fixture/retirement root:1000 0440. New prepared profile4485f707/preflight3875add3 match every inspected source pin and deployment-spec digest.
+3. Fleet distinct scope/run-root/guard/custody/profile/evidence/live branches preserve exact CPU/RAM/tree/trace bounds. No inherited causal unit branch needed by the new ext4 path was found missing.
+4. Collector monitor route and Hourly scope include the new generation. Its flat prior proof fields and later_causal_discriminator match causal229_later_poh terminal_policy, including bank counts2+4 and signed_sources2+2. The three small signed metadata/wire copies required by the collector are present in deployment-spec. Original immutable prior vote/comparison references remain preserved.
+5. Future registration is dynamic: prepare_verification requires actual registrationSHA and producer-releaseSHA, validates new unit/profile and32hexIID, seals both into verification-release; verify_private rebinds those exact current files. No old actual registration/IID/release constants remain in non-test actors. Test-only placeholders are cfg(test).
+6. Native automatic-PoH enrollment uses the new actor source; dispatch/admin25 and verifier20-21 are distinct stage bindings. Installation requires exact current terminal watcher, sequential owner25/89, fresh fit and OnSuccess; no verifier is inferred admitted. Dispatcher requires genuine terminal/watcher/guard drain, fresh registered-owner fit and terminal archive identity before verification. New source/terminal/transcript CLI names match all Python call sites.
+7. Compiler acceptance connector requires current compiled source maps, actual PID1 success/drain, new ignored preflight and actual-source selectors. It checks the new collector module is included. Runtime/assets are Rust deployment-sealer inputs, not presumed installed/qualified.
+
+Nonblocking source consistency note:
+The three newly added later229 PoH match arms at main.rs493-ish are not individually cfg(feature=epoch226-checkpoint-continuation-diagnostic), although terminal module is gated. The existing file already has numerous ungated terminal arms, and the qualified donor builds enable that feature; this is not a blocker for the proposed vectors. Adding the same cfg attributes as their adjacent causal229 arms would preserve local intent if feature-disabled builds are later restored.
+
+Limits:
+Rust tests/actual-source ignored selectors remain unexecuted by this review. New replay/causal proof/full PoH remain future runtime gates; fixture success does not establish them. The collector module itself was authored by this reviewer; this review independently checked the parent's integration and receipt bindings, not a second independent authorship review of that module.
+
+Exact inspected source SHA-256 map:
+{
+  "tools/singleton211-launch/src/native262/foundation_roster/later229_98986209.rs": "bf98e3a291866ffe299cc3ea4bdaa9b2fa1c153545b76e1741eda7f962fd1b01",
+  "tools/singleton211-launch/src/native262/foundation_roster.rs": "1d718915283ed88ea36916f5d02f53c9999a4db5d8825f5e73a8564b2e0ee4c5",
+  "tools/singleton211-launch/src/native262/foundation_roster/focused.rs": "4c70dc5f181112d7666a9a863c18db2f4e80e7ce33fd3cace87506a6621f4b12",
+  "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff.rs": "fc7283cf10badd80830d5b92b7d68da1e138bb7363239f570715e9835b175d02",
+  "jetstreamer-r2/src/fleet/focused_foundation.rs": "718f6ace0ff228c171b92b97db78b19082451ab8251fba7951e893c003f55b48",
+  "tools/horizon266-overlap-compare/src/main.rs": "2dbd381ac842240c1d423af23ac62e383aef022f714a9af4c7d4f178bf0734c3",
+  "tools/horizon266-overlap-compare/src/terminal.rs": "a4746a737041c540a8b2cf2c97bf8f305cb1f4ab0ef2d03a601f82f39ddcc07b",
+  "tools/horizon266-overlap-compare/src/terminal/hourly.rs": "c9fdc3706b28b7af4133060253623d82571fd53bc24bddea1ba15dd744933520",
+  "tools/horizon266-overlap-compare/src/terminal/causal229_later_poh.rs": "4f66f21f599b8851680e2f5186d50e78125bb7fa55fdbf90bb108279df81192a",
+  "scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98981869/launch.py": "1db4923a4c15228c925b82791565f0b4ae901969e4979a62ece7c264493a07ef",
+  "scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98981869/disk_layout.py": "b4527056d60340e8c1ef7a27ef175e46be405f67329ef3e0085f27af4f698455",
+  "scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98981869/disk_startup.py": "1e047b99274cb6bbab08ee23c036c5b071c5be8ded35cf94acb0ed3e028cd7ce",
+  "scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98981869/seal_dispatch.py": "d5bfb94de27206989b7d0920cc12a0041d4b4fdee0e8a970c2a22a36aff39b58",
+  "scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98981869/prepare_verification.py": "bd15a4e0f4201955f1fedc51e5649e7d0a1b111755e8753a907332c445b24157",
+  "scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98981869/install_verification.py": "17ae9109532eed778133808650009a2858e0b3372c623159e271ac469849c16a",
+  "scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98981869/verify_private.py": "56aff0fb60ed8c6373c394c988b133cec1ecb67551fa1698cf2ec5dea3f23fd3",
+  "scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98981869/prepared/profile.json": "4485f707f9bf77e84314959f8436dba6c3885d18afc01842d7e8367c9318bdcf",
+  "scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98981869/prepared/preflight.json": "3875add330500959e3dd7582122822fa48a15660aadc6383fd990b74fc43fa0f",
+  "scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98981869/prepared/deployment-spec.json": "fa239ce218b708490b05663104569ba38b807e3f033cb1dafcf9e9811208a0aa",
+  "scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98981869/prepared/test-selectors.json": "a051847abe5be923b7a9cb1556de9e50fc66bb94b9b6e42b947b189fbb5834b3"
+}
+
+Resolution after this review: main.rs now applies the same epoch226-checkpoint-continuation-diagnostic cfg to all four new CLI arms. No other reviewed source changed.

@@ -1,0 +1,152 @@
+{
+  "actual_fixture_drain": {
+    "path": "/var/lib/jetstreamer/horizon229-98981869-causal-fixture-receipts-dec10-v1/verified-drain.json",
+    "sha256": "7ca6c565c32a192e53640aa980aa002965ee5e02b003b006d5b97e11619f47f7"
+  },
+  "command": {
+    "path": "/var/lib/jetstreamer/horizon229-98981869-causal-namespace-dec10-v1/candidate-systemd-command.json",
+    "sha256": "6315f236101929ac294a493eb7cc6ca55710bc7aefa169535df4504f7eaef141"
+  },
+  "controls": [
+    {
+      "gid": 0,
+      "mode": "0o444",
+      "name": "fixture-plan.json",
+      "size": 10270,
+      "uid": 0
+    },
+    {
+      "gid": 0,
+      "mode": "0o444",
+      "name": "candidate-systemd-command.json",
+      "size": 4685,
+      "uid": 0
+    },
+    {
+      "gid": 0,
+      "mode": "0o444",
+      "name": "runtime-proposal.json",
+      "size": 18414,
+      "uid": 0
+    },
+    {
+      "gid": 0,
+      "mode": "0o444",
+      "name": "deployment-seal-receipt.json",
+      "size": 2088,
+      "uid": 0
+    },
+    {
+      "gid": 0,
+      "mode": "0o555",
+      "name": "jetstreamer-node",
+      "size": 49609312,
+      "uid": 0
+    },
+    {
+      "gid": 0,
+      "mode": "0o555",
+      "name": "epoch229-namespace",
+      "size": 5309256,
+      "uid": 0
+    }
+  ],
+  "empty_capability_bounding_set": true,
+  "held_input_stat_comparisons": [
+    {
+      "gid": 1000,
+      "identity": {
+        "ctime_ns": 1796885411552773287,
+        "device": 66305,
+        "inode": 5020309,
+        "mtime_ns": 1796885268877363256,
+        "size": 10186258800
+      },
+      "kind": "bootstrap",
+      "mode": "0o440",
+      "uid": 0,
+      "uid1000_file_readable": true
+    },
+    {
+      "gid": 0,
+      "identity": {
+        "ctime_ns": 1792815720824721280,
+        "device": 66305,
+        "inode": 236832890,
+        "mtime_ns": 1792815720824721280,
+        "size": 20144
+      },
+      "kind": "genesis",
+      "mode": "0o444",
+      "uid": 0,
+      "uid1000_file_readable": true
+    },
+    {
+      "gid": 0,
+      "identity": {
+        "ctime_ns": 1796900103162630155,
+        "device": 66305,
+        "inode": 14855292,
+        "mtime_ns": 1796900103162630155,
+        "size": 142
+      },
+      "kind": "checkpoint_names",
+      "mode": "0o444",
+      "uid": 0,
+      "uid1000_file_readable": true
+    },
+    {
+      "gid": 1000,
+      "identity": {
+        "ctime_ns": 1795513429116773381,
+        "device": 66305,
+        "inode": 22340284,
+        "mtime_ns": 1795513429116046706,
+        "size": 15762430
+      },
+      "kind": "compact_slot_to_cid",
+      "mode": "0o400",
+      "uid": 1000,
+      "uid1000_file_readable": true
+    },
+    {
+      "gid": 1000,
+      "identity": {
+        "ctime_ns": 1795513552112023668,
+        "device": 66305,
+        "inode": 22340278,
+        "mtime_ns": 1795513511580339314,
+        "size": 10342414382
+      },
+      "kind": "compact_cid_to_offset",
+      "mode": "0o400",
+      "uid": 1000,
+      "uid1000_file_readable": true
+    },
+    {
+      "gid": 0,
+      "identity": {
+        "ctime_ns": 1796943667386778364,
+        "device": 66305,
+        "inode": 100603668,
+        "mtime_ns": 1796943667385778361,
+        "size": 9130696
+      },
+      "kind": "historical_worker",
+      "mode": "0o555",
+      "uid": 0,
+      "uid1000_file_readable": true
+    }
+  ],
+  "mounts_accessed": false,
+  "noexec_root_and_all_inputs": true,
+  "payload_bytes_read": 0,
+  "plan": {
+    "path": "/var/lib/jetstreamer/horizon229-98981869-causal-namespace-dec10-v1/fixture-plan.json",
+    "sha256": "e3252bf629274590071cc8553b78c366d666de12ba24e5c60d1d46f2f563ec26"
+  },
+  "private_network": true,
+  "publication_authorized": false,
+  "schema": "foundation-epoch229-bank98981869-namespace-access-review-v1",
+  "scope_invoked_by_this_review": false
+}

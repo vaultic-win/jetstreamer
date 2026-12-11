@@ -1,0 +1,38 @@
+{
+  "actual_candidate_sha256": "020371d4147875e9918c0ed6902f5e82c34d8d22064b282a28f114f623056a1b",
+  "actual_namespace_drain": {
+    "path": "/var/lib/jetstreamer/horizon229-98981869-causal-fixture-receipts-dec10-v1/verified-drain.json",
+    "sha256": "7ca6c565c32a192e53640aa980aa002965ee5e02b003b006d5b97e11619f47f7"
+  },
+  "census_or_service_started": false,
+  "deployment_members_rehashed": 13,
+  "feature_gate_note_resolved": true,
+  "parent": {
+    "path": "/var/lib/jetstreamer/horizon229-98981869-causal-namespace-dec10-v1/jetstreamer-node",
+    "sha256": "378fbf181c64a5336ce015fb77c78d678581d3adebb0b4bdf3ffffb7e440b2e5"
+  },
+  "preflight_sha256": "3875add330500959e3dd7582122822fa48a15660aadc6383fd990b74fc43fa0f",
+  "profile_only_change": "ext4_layout_helper from null to exact unchanged accepted helper at new assets path",
+  "profile_sha256": "4485f707f9bf77e84314959f8436dba6c3885d18afc01842d7e8367c9318bdcf",
+  "publication_authorized": false,
+  "python_ast_files": 10,
+  "python_metadata_tests_passed": 10,
+  "rust_parse_paths": [
+    "jetstreamer-r2/src/fleet/focused_foundation.rs",
+    "tools/horizon266-overlap-compare/src/main.rs",
+    "tools/horizon266-overlap-compare/src/terminal.rs",
+    "tools/horizon266-overlap-compare/src/terminal/hourly.rs",
+    "tools/singleton211-launch/src/native262/foundation_roster.rs",
+    "tools/singleton211-launch/src/native262/foundation_roster/focused.rs",
+    "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff.rs",
+    "tools/singleton211-launch/src/native262/foundation_roster/later229_98986209.rs",
+    "tools/horizon266-overlap-compare/src/terminal/causal229_later_poh.rs",
+    "tools/horizon266-overlap-compare/src/terminal/hourly229_later_causal.rs"
+  ],
+  "rust_tests_executed": false,
+  "schema": "foundation-epoch229-bank98981869-static-control-review-v1",
+  "worker": {
+    "path": "/var/lib/jetstreamer/horizon229-98981869-worker-build-dec10-v1/handback/jetstreamer-historical-worker-v1-6-20",
+    "sha256": "f4821419a32f2e07d2a615e4e485d1a9922b72de9f1622da82699c4673a9203e"
+  }
+}

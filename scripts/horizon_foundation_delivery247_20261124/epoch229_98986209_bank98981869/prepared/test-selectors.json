@@ -1,0 +1,32 @@
+{
+  "native": {
+    "normal": [
+      "native262::foundation_roster::later229_98986209::tests::later_causal_policy_rejects_stock_worker_failure_shortcut_and_unaccounted_trace",
+      "native262::foundation_roster::verification_handoff::tests::later229_verifier_is_separate_and_reuses_only_drained_replay_cores"
+    ],
+    "ignored": [
+      "native262::foundation_roster::later229_98986209::tests::recorded_229_later_causal_ext4_fixture_passes_preflight"
+    ]
+  },
+  "collector": {
+    "normal": [
+      "terminal::hourly::hourly229_later_causal::",
+      "terminal::causal229_later_poh::tests::complete_poh_and_all_edges_required",
+      "terminal::causal229_later_poh::tests::terminal_rejects_failed_foreign_and_unsigned_causal_evidence"
+    ],
+    "ignored": [
+      "terminal::hourly::hourly229_later_causal::later_negatives::later_causal_revalidates_the_retained_signed_source_and_wire_identities",
+      "terminal::causal229_later_poh::tests::real_causal_source_and_bank_are_bound"
+    ]
+  },
+  "fleet": {
+    "normal": [
+      "fleet::focused_foundation::tests::later_causal_229_shared_receipts_require_exact_key_path_digest_mode_and_group",
+      "fleet::focused_foundation::tests::later_causal_229_rejects_old_runtime_semantics_unaccounted_trace_and_limits",
+      "fleet::focused_foundation::tests::trace_229_and_original_launches_and_guards_keep_distinct_scopes"
+    ],
+    "ignored": [
+      "fleet::focused_foundation::tests::later_causal_229_sealed_fixture_and_repaired_worker_are_bound"
+    ]
+  }
+}
