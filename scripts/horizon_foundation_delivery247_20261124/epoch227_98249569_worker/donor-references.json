@@ -1,0 +1,34 @@
+{
+  "accepted-build.json": {
+    "path": "/var/lib/jetstreamer/horizon230-99673304-custody-binder-build-dec10-v4/accepted-build.json",
+    "sha256": "b6438b0904060990a46a73b40787267cd6919238a0236eeee04794b7d48f7659"
+  },
+  "admit.py": {
+    "path": "/var/lib/jetstreamer/horizon230-99673304-custody-binder-build-dec10-v4/admit.py",
+    "sha256": "294ba9cba99529b30f69a54675eee92b05c0abc7e601bd6969e9365c7805e1b7"
+  },
+  "auxiliary.py": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-runtime-build-dec11-v4/auxiliary.py",
+    "sha256": "4cc7a5270da267975e7a938479dba63d4589fede5acfa975938088821b35033c"
+  },
+  "launch.json": {
+    "path": "/var/lib/jetstreamer/horizon230-99673304-custody-binder-build-dec10-v4/launch.json",
+    "sha256": "6654234c79bf6de47419398df990b2b6385828d368c499451acf337608d71a3d"
+  },
+  "prepare-230.py": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-runtime-build-dec11-v4/prepare-230.py",
+    "sha256": "3a1f7daf31e85c835652791035b5ddc6d2d540b2bf8a2ecfa580d17e3b7e6609"
+  },
+  "terminal231.py": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-runtime-build-dec11-v4/terminal231.py",
+    "sha256": "e03ffb0c2a9666089b42af9a742c4b1396a856fe4f38fdfe3c538b767d2a537f"
+  },
+  "current-native-release.json": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-retained-controls-native-build-dec11-v1/native-roster-release.json",
+    "sha256": "009ac42302cca23517a324c93da0d7524b4c8b4946f2fa230cd2127bd7d4a386"
+  },
+  "current-native-accepted.json": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-retained-controls-native-build-dec11-v1/accepted-build.json",
+    "sha256": "f78ef1c7ade5200bcb9f7c4f997e333d18d0a1b8339e0dc95baff3b05b9f5bfb"
+  }
+}
