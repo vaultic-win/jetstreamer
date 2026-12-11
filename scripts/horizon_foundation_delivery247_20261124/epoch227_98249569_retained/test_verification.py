@@ -1,0 +1,162 @@
+"""Pure metadata regressions; no host observations, payload scans or service work."""
+import copy
+import json
+from pathlib import Path
+import runpy
+import stat
+from types import SimpleNamespace
+import unittest
+
+HERE=Path(__file__).resolve().parent
+A=runpy.run_path(str(HERE/'verify_private.py'))
+P=runpy.run_path(str(HERE/'prepare_verification.py'))
+I=runpy.run_path(str(HERE/'install_verification.py'))
+
+
+def checkpoint(slot=98217355,cursor=112109474228):
+    return dict(slot=slot,bank_hash='1'*32,accounts_hash='2'*32,last_blockhash='3'*32,capitalization=8,
+        transaction_count=4,tick_height=11,slot_complete=True,write_count=0,next_write_version=cursor)
+
+
+def terminal():
+    return dict(schema='foundation-epoch227-checkpoint-98249569-terminal-v1',epoch=227,unit=A['PRODUCER'],
+        invocation_id=A['INVOCATION'],launch=A['LAUNCH'],exit_status=0,producer_drained=True,guard_drained=True,
+        terminal_checkpoint_verified=True,protective_stop=None,publication_authorized=False,
+        terminal_accounts_hash=A['ACCOUNTS'],terminal_blockhash=A['LAST_HASH'],private_output=dict(path=str(A['ARCHIVE']),sha256='a'*64))
+
+
+def manifest():
+    start=checkpoint();end=checkpoint(A['LAST'],A['RAW_NEXT']+10)
+    end.update(accounts_hash=A['ACCOUNTS'],last_blockhash=A['LAST_HASH'],write_count=9)
+    return dict(epoch=227,output_slot_start=A['FIRST'],output_slot_count=A['POSITIONS'],archive_sha256='a'*64,
+        worker_executable_sha256='b'*64,bootstrap_archive_sha256=None,
+        runtime=dict(runtime_profile='solana-v1.6.25',runtime_admission='candidate',genesis_hash=A['GENESIS']),
+        bootstrap=start,terminal=end,emitted_raw_write_versions=dict(start=A['RAW_FIRST'],end=end['next_write_version']))
+
+
+class VerificationTests(unittest.TestCase):
+    def rejects(self,fn,*args):
+        with self.assertRaises((AssertionError,KeyError,TypeError,ValueError)):fn(*args)
+
+    def test_terminal_requires_exact_actual_producer_success(self):
+        good=terminal();A['validate_terminal'](good)
+        mutations={'invocation_id':'1'*32,'exit_status':1,'producer_drained':False,'guard_drained':False,
+            'terminal_checkpoint_verified':False,'protective_stop':{},'terminal_accounts_hash':'foreign',
+            'terminal_blockhash':'foreign','publication_authorized':True,'unit':'foreign.service'}
+        for key,value in mutations.items():
+            bad=copy.deepcopy(good);bad[key]=value
+            with self.subTest(key=key):self.rejects(A['validate_terminal'],bad)
+        bad=copy.deepcopy(good);bad['launch']['sha256']='d'*64
+        self.rejects(A['validate_terminal'],bad)
+
+    def test_manifest_preserves_raw_cursor_and_all_ten_bootstrap_fields(self):
+        good=manifest();profile={'worker':{'sha256':'b'*64}};prior={'bootstrap':copy.deepcopy(good['bootstrap'])}
+        A['validate_manifest'](good,terminal(),profile,prior)
+        for field in A['FIELDS']:
+            bad=copy.deepcopy(good);bad['bootstrap'].pop(field)
+            with self.subTest(missing=field):self.rejects(A['validate_manifest'],bad,terminal(),profile,prior)
+            bad=copy.deepcopy(good);value=bad['bootstrap'][field]
+            bad['bootstrap'][field]=False if isinstance(value,bool) else (value+1 if isinstance(value,int) else '4'*32)
+            with self.subTest(drift=field):self.rejects(A['validate_manifest'],bad,terminal(),profile,prior)
+        bad=copy.deepcopy(good);bad['emitted_raw_write_versions']['start']-=3158681
+        self.rejects(A['validate_manifest'],bad,terminal(),profile,prior)
+        bad=copy.deepcopy(good);bad['terminal']['next_write_version']-=3158681
+        self.rejects(A['validate_manifest'],bad,terminal(),profile,prior)
+        for field,value in [('output_slot_count',24300),('worker_executable_sha256','c'*64),('archive_sha256','d'*64)]:
+            bad=copy.deepcopy(good);bad[field]=value
+            self.rejects(A['validate_manifest'],bad,terminal(),profile,prior)
+
+    def test_all_five_identity_fields_use_production_predicate(self):
+        good=dict(device=1,inode=2,bytes=3,ctime_ns=4,mtime_ns=5)
+        A['same_identity'](good,good)
+        for field in good:
+            bad=dict(good);bad[field]+=1
+            self.rejects(A['same_identity'],bad,good)
+            bad=dict(good);del bad[field]
+            self.rejects(A['same_identity'],good,bad)
+
+    def test_real_output_contract_keeps_manifest_0600(self):
+        directory=SimpleNamespace(st_mode=stat.S_IFDIR|0o555,st_uid=0)
+        archive=SimpleNamespace(st_mode=stat.S_IFREG|0o400,st_uid=0,st_nlink=1,st_size=900)
+        meta=SimpleNamespace(st_mode=stat.S_IFREG|0o600,st_uid=1000,st_gid=1000,st_nlink=1)
+        A['output_custody'](directory,archive,meta)
+        for index,field,value in [(0,'st_mode',stat.S_IFDIR|0o755),(1,'st_uid',1000),(1,'st_nlink',2),
+                (1,'st_mode',stat.S_IFREG|0o600),(1,'st_size',A['ARCHIVE_CAP']+1),(2,'st_mode',stat.S_IFREG|0o644),
+                (2,'st_gid',0),(2,'st_uid',0),(2,'st_nlink',2)]:
+            rows=copy.deepcopy([directory,archive,meta]);setattr(rows[index],field,value)
+            self.rejects(A['output_custody'],*rows)
+
+    def test_poh_requires_complete_counts_and_one_canonical_terminal(self):
+        text=(f"  slots (blk+skipped): {A['POSITIONS']:,}\n  slot frames visited: {A['POSITIONS']:,}\n"
+              f"  blocks: {A['BLOCKS']:,}\n  PoH recompute: {A['BLOCKS']:,} OK, 0 mismatched\n"
+              "RESULT: OK: every block's PoH recomputes\n"
+              f"CANONICAL TERMINAL OK: expected slot={A['LAST']} blockhash={A['LAST_HASH']}\n")
+        A['exact_poh'](text)
+        for bad in (text.replace('32,214','24,300'),text.replace('30,300','22,800'),text.replace('0 mismatched','1 mismatched'),
+                    text+text,text.replace(A['LAST_HASH'],'foreign'),text.replace('98249569','98241655')):
+            self.rejects(A['exact_poh'],bad)
+
+    def test_pid1_requires_exact_recorded_boot_not_null_equality(self):
+        row=dict(_PID='1',_UID='0',UNIT=A['phase']('poh')['unit'],INVOCATION_ID='a'*32,_BOOT_ID='b'*32,
+            MESSAGE_ID=A['SUCCESS'],__CURSOR='recorded-cursor')
+        args=(row['UNIT'],'a'*32,'b'*32)
+        A['pid1_fields'](row,*args)
+        for field,value in [('_PID','99'),('_UID','1000'),('UNIT','foreign'),('INVOCATION_ID',None),
+                ('_BOOT_ID','c'*32),('MESSAGE_ID','39f53479d3a045ac8e11786248231fbf'),('__CURSOR','')]:
+            bad=dict(row);bad[field]=value;self.rejects(A['pid1_fields'],bad,*args)
+        self.rejects(A['pid1_fields'],row,row['UNIT'],'','')
+
+    def test_scope_and_units_have_only_exit_ordered_handoffs(self):
+        release=dict(accepted_controls={'native':dict(path='/native',sha256='a'*64)},reader=dict(path='/reader',sha256='b'*64),comparator=dict(path='/compare',sha256='c'*64))
+        for name in ('poh','strict'):
+            phase=A['phase'](name)
+            scope=P['make_scope'](phase,'d'*64,dict(path='/release',sha256='e'*64),release,'f'*32)
+            A['scope_fields'](scope,phase)
+            for field,value in [('normalization_authorized',True),('producer_boot_id',''),('verifier_cpus',[12,13]),
+                    ('controller_invocation','a'*32),('producer_launch',dict(path='/foreign',sha256='b'*64))]:
+                bad=copy.deepcopy(scope);bad[field]=value;self.rejects(A['scope_fields'],bad,phase)
+            units=P['render_units'](phase,'f'*64)
+            self.assertTrue(all('PathChanged=' not in text for text in units.values()))
+            self.assertTrue(all('AllowedCPUs=37\n' in text and 'MemorySwapMax=0' in text for text in units.values()))
+            if name=='poh':self.assertIn('OnSuccess='+A['phase']('strict')['dispatch'],units[phase['collect']])
+            else:self.assertNotIn('OnSuccess=',units[phase['collect']])
+            self.rejects(P['render_units'],phase,'bad')
+
+    def test_comparison_plan_requires_actual_complete_poh_drain(self):
+        closed=dict(terminal=dict(path=str(A['TERMINAL']),sha256='a'*64),boot_id='b'*32)
+        proof=dict(completion=dict(path=str(A['COMPLETION']),sha256='c'*64),drain=dict(path=str(A['POH']/'verified-drain.json'),sha256='d'*64))
+        plan=A['comparison_plan'](closed,proof)
+        self.assertEqual(plan['verification_drain_sha256'],'d'*64)
+        self.assertEqual(plan['producer_invocation'],A['INVOCATION'])
+        self.assertEqual(plan['launch_sha256'],A['LAUNCH']['sha256'])
+        self.assertFalse(plan['publication_authorized'])
+        self.rejects(A['comparison_plan'],closed,{'completion':proof['completion']})
+
+    def test_deferred_fit_preserves_charge_and_only_exact_current_predecessor(self):
+        owner=dict(Id=A['CONTROLLER'],ActiveState='active',Job='',InvocationID=A['CONTROLLER_IID'],MainPID='44',
+            ControlGroup='/system.slice/'+A['CONTROLLER'],AllowedCPUs='37',MemoryMax=str(512<<20),MemorySwapMax='0')
+        launch=dict(main_pid=33,process_start_ticks=55)
+        saved=dict(owner={k:v for k,v in owner.items() if k not in ('Id','Job')},process_start_ticks=66)
+        census=dict(active_diagnostic_227_registration=A['LAUNCH'],owners={A['PRODUCER']:dict(systemd=dict(InvocationID=A['INVOCATION'],MainPID='33',AllowedCPUs='28-35'),process_start_ticks=55)},
+            capacity=dict(checkpoint_227_controller_memory_bytes=512<<20,required_hard_memory_bytes=999999999),checkpoint_227_controllers=[owner])
+        got=I['controller_projection'](census,launch,saved,owner,66)
+        self.assertEqual(got['capacity'],census['capacity']);self.assertNotIn(A['CONTROLLER'],census['owners'])
+        def cpus(text):
+            result=set()
+            for part in text.split(','):
+                a,_,b=part.partition('-');result.update(range(int(a),int(b or a)+1))
+            return result
+        I['deferred_cpu_policy'](got['owners'],{},cpus)
+        for edit in ('wrong_iid','missing_charge','wrong_cpu','wrong_ticks','foreign_owner','smt_owner'):
+            bad=copy.deepcopy(census);now=copy.deepcopy(owner);ticks=66
+            if edit=='wrong_iid':now['InvocationID']='a'*32;bad['checkpoint_227_controllers']=[now]
+            elif edit=='missing_charge':bad['capacity']['checkpoint_227_controller_memory_bytes']=0
+            elif edit=='wrong_cpu':now['AllowedCPUs']='36';bad['checkpoint_227_controllers']=[now]
+            elif edit=='wrong_ticks':ticks+=1
+            else:
+                got2=copy.deepcopy(got);got2['owners']['foreign.service']=dict(systemd=dict(AllowedCPUs='28' if edit=='foreign_owner' else '101',InvocationID='c'*32))
+                self.rejects(I['deferred_cpu_policy'],got2['owners'],{},cpus);continue
+            self.rejects(I['controller_projection'],bad,launch,saved,now,ticks)
+
+
+if __name__=='__main__':unittest.main()

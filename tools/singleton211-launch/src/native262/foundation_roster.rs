@@ -5815,6 +5815,16 @@ fn measure(
     if let Some(terminal) = closed_227 {
         evidence["closed_diagnostic_227"] = json!(terminal);
     }
+    // Surface the already-priced checkpoint supervisor for exact deferred
+    // verification installation. This is evidence only: reserve accounting above
+    // and the ordinary owner map are unchanged.
+    evidence["checkpoint_227_controllers"] = json!(checkpoint_227_controllers.iter()
+        .filter_map(|(_, _, _, owner)| owner.as_ref())
+        .collect::<Vec<_>>());
+    evidence["capacity"]["checkpoint_227_controller_memory_bytes"] = json!(
+        if checkpoint_227_controllers.iter().any(|(_, live, candidate, controller)| !candidate && (*live || controller.is_some())) {
+            checkpoint227::CONTROLLER_MEMORY
+        } else { 0 });
     if let Some(terminal) = closed_checkpoint_227.last() {
         evidence["closed_epoch227_checkpoint"] = json!(terminal);
     }

@@ -13,6 +13,32 @@ pub(super) struct Scope {
 
 const SCOPES: &[Scope] = &[
     Scope {
+        state: "horizon227-98249569-private-verification-v1",
+        runtime: "horizon227-checkpoint-98249569-retained-production-v1",
+        units: [
+            "foundation-227-98249569-private-verification-dispatch-v1.service",
+            "qa-foundation-227-98249569-private-verification-v1.service",
+            "foundation-227-98249569-private-verification-collect-v1.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch227_98249569_retained/verify_private.py"),
+        admin_cores: ("37", "37,101"),
+        verify_cores: ("28-29", "28-29,92-93"),
+        digest_admission: false,
+    },
+    Scope {
+        state: "horizon227-98249569-private-overlap-v1",
+        runtime: "horizon227-checkpoint-98249569-retained-production-v1",
+        units: [
+            "foundation-227-98249569-private-overlap-dispatch-v1.service",
+            "qa-foundation-227-98249569-private-overlap-v1.service",
+            "foundation-227-98249569-private-overlap-collect-v1.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch227_98249569_retained/verify_private.py"),
+        admin_cores: ("37", "37,101"),
+        verify_cores: ("28-29", "28-29,92-93"),
+        digest_admission: false,
+    },
+    Scope {
         state: "horizon231-99941839-retained-private-verification-v1",
         runtime: "horizon231-99941839-retained-runtime-dec11-v1",
         units: [
@@ -384,6 +410,16 @@ fn sealed(path: PathBuf) -> Result<(Bound, Value)> {
 }
 
 impl Scope {
+    fn envelope(&self, stage: Stage) -> (u64, u64, (&'static str, &'static str)) {
+        if stage == Stage::Verify {
+            if ["horizon231-99941839-retained-runtime-dec11-v1", "horizon227-checkpoint-98249569-retained-production-v1"].contains(&self.runtime) {
+                (16 << 30, 128 << 20, self.verify_cores)
+            } else { (5 << 30, 64 << 20, self.verify_cores) }
+        } else {
+            (1 << 30, 4 << 20, self.admin_cores)
+        }
+    }
+
     fn actor_path(&self) -> PathBuf {
         let base = Path::new("/var/lib/jetstreamer");
         if ["horizon266-115127248-recorder-disk-v1", "horizon266-115133733-recorder-disk-v1", "horizon266-115139016-recorder-disk-v1"].contains(&self.runtime) {
@@ -444,13 +480,7 @@ impl Scope {
         );
         let owner = n.show_fields(unit, OWNER_FIELDS)?;
         let invocation = text(&owner, "InvocationID")?;
-        let (cap, evidence, (cpu, siblings)) = if stage == Stage::Verify {
-            if self.runtime == "horizon231-99941839-retained-runtime-dec11-v1" {
-                (16 << 30, 128 << 20, self.verify_cores)
-            } else { (5 << 30, 64 << 20, self.verify_cores) }
-        } else {
-            (1 << 30, 4 << 20, self.admin_cores)
-        };
+        let (cap, evidence, (cpu, siblings)) = self.envelope(stage);
         ensure!(
             owner["AllowedCPUs"] == cpu && hex(invocation, 32),
             "foreign verifier unit or CPUs"
@@ -521,6 +551,7 @@ impl Scope {
                 ensure!(
                     doc["full_poh_verified"] == true
                         && (self.runtime != "horizon231-99941839-retained-runtime-dec11-v1" || doc["strict_overlap_verified"] == true)
+                        && (self.state != "horizon227-98249569-private-overlap-v1" || doc["strict_overlap_verified"] == true)
                         && doc["publication_authorized"] == false
                         && binding(&doc["terminal"])? == terminal
                         && binding(&doc["launch"])? == launch
@@ -620,6 +651,36 @@ mod tests {
         }
         assert!(route("horizon-qualify-229-98986209-bank98985338-disk-v1.service").is_none());
         assert!(route("foundation-229-98986209-fourth-causal-verification-dispatch-v2.service").is_none());
+    }
+
+    #[test]
+    fn retained227_98249569_verification_and_strict_owners_are_sequential_and_exact() {
+        for (state, stem) in [
+            ("horizon227-98249569-private-verification-v1", "verification"),
+            ("horizon227-98249569-private-overlap-v1", "overlap"),
+        ] {
+            let unit = format!("qa-foundation-227-98249569-private-{stem}-v1.service");
+            let (scope, stage) = route(&unit).unwrap();
+            assert_eq!(stage, Stage::Verify);
+            assert_eq!(scope.state, state);
+            assert_eq!(scope.runtime, "horizon227-checkpoint-98249569-retained-production-v1");
+            assert_eq!(scope.admin_cores, ("37", "37,101"));
+            assert_eq!(scope.verify_cores, ("28-29", "28-29,92-93"));
+            assert!(!scope.digest_admission);
+            assert_eq!(scope.envelope(Stage::Verify), (16 << 30, 128 << 20, ("28-29", "28-29,92-93")));
+            assert_eq!(scope.envelope(Stage::Dispatch), (1 << 30, 4 << 20, ("37", "37,101")));
+            assert_eq!(scope.envelope(Stage::Collect), scope.envelope(Stage::Dispatch));
+            assert_eq!(scope.actor_path(), Path::new("/var/lib/jetstreamer").join(state).join("verify-private.py"));
+            let actor = std::str::from_utf8(scope.actor).unwrap();
+            for gate in ["RAW_FIRST, RAW_NEXT = 112109474228, 112184207586",
+                "assert closed_output(scope)==closed", "full_poh_closed(scope,closed)",
+                "fitter()['live'](census,p['state'],CPUS,RAM,EVIDENCE)",
+                "'write_count','next_write_version'", "scope['normalization_authorized'] is False"] {
+                assert!(actor.contains(gate), "missing {gate}");
+            }
+            assert!(route(&unit.replace("98249569", "98241655")).is_none());
+        }
+        assert!(route("horizon-qualify-227-v1625-checkpoint-retained-98249569-v1.service").is_none());
     }
 
     #[test]

@@ -1,0 +1,1135 @@
+//! Exact retained-prefix comparison for the admitted 98249569 replay.
+//! This route does not grant write-version translation or publication authority.
+use super::*;
+use std::collections::BTreeMap;
+
+const FIRST_SLOT: u64 = 98_217_356;
+const LAST_SLOT: u64 = 98_249_569;
+const PRIOR_LAST_SLOT: u64 = 98_241_655;
+const RAW_FIRST: u64 = 112_109_474_228;
+const RAW_NEXT: u64 = 112_184_207_586;
+const CURRENT_IID: &str = "d5adf5a7ad5343d680a435057bb8096a";
+const CURRENT_LAUNCH_SHA: &str = "961eb5bc2d92e4a3dde3d320447e37aa249ee2102882b4b3d7b8aaff77cd9b58";
+const CURRENT_PROFILE_SHA: &str =
+    "578c09181694c727a0de1064c09f7f30a504046b34f26984ce3f81e021c2ed63";
+const CURRENT_WORKER_SHA: &str = "a546add6fc856fa1c5a17da4a58330c379833b2222327bb42fa3b3d7c6a675e7";
+const CURRENT_NODE_SHA: &str = "74e1f776264fcb0d08ffd928b44d14e1eb0c5c1d454fb097751093be3aba37e4";
+const CURRENT_STATE: &str =
+    "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-production-v1";
+const CURRENT_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-retained-98249569-v1.service";
+const CURRENT_VERIFY: &str = "/var/lib/jetstreamer/horizon227-98249569-private-verification-v1";
+const CURRENT_VERIFY_UNIT: &str = "qa-foundation-227-98249569-private-verification-v1.service";
+const CURRENT_ARCHIVE: &str = "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98249569-v1/output/epoch-227-through-98249569.jet";
+const CURRENT_ACCOUNTS: &str = "BGVNXimwHteg8gfuhQmLK3nDcx3364kpkEV2tTKYDnds";
+const CURRENT_BLOCK: &str = "3BPcKjXbmZPqUN7F9kd8htd27XwxYZJmGena9mFU2nPT";
+const PRIOR_STATE: &str =
+    "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-production-v1";
+const PRIOR_VERIFY: &str = "/var/lib/jetstreamer/horizon227-98241655-private-verification-v1";
+const PRIOR_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-retained-98241655-v1.service";
+const PRIOR_ARCHIVE_PATH: &str = "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/output/epoch-227-through-98241655.jet";
+const PRIOR_TERMINAL_SHA: &str = "14ea65bf4c382d0358f27a07ee6a3311201543ba39153beebd2144275b41ab39";
+const PRIOR_PROOF_SHA: &str = "8823bfac02e0f53682310b55fceaebf2ad125d13f1d74d16424f514410d7bba8";
+const PRIOR_DRAIN_SHA: &str = "0a00ff16c4c93f35ec5d249fc787ff6791709e2fcfdf755618947acfe9dd39ef";
+const PRIOR_MANIFEST_SHA: &str = "782c62721edd9ef5deba039a6e1a4078b3dac15a309f014a4c144ef4ae695ac4";
+const PRIOR_ARCHIVE_SHA: &str = "d04ad8697da95f00ed928f72ee185d807e5414806b78c6beccd019577c2db831";
+const PRIOR_REPLAY_IID: &str = "a4071d4c9d0a4058909efd97c773ad4c";
+const PRIOR_VERIFIER_IID: &str = "a173037bc4d846d488482ee6b8318e48";
+const PRIOR_BOOT: &str = "3b17d0055c3a4a0e8841da097e0957b5";
+const ANCHOR_HASH: &str = "94ZrM3DhWKJxH7wKcEKFLbNLmWi6sJbrtRuscD1DY24F";
+const PRIOR_BLOCK: &str = "HJfPTKk9VGiecEovDuhY7KQ9HjwHKyLy2thwyWTMmzk7";
+const PLAN_SCHEMA: &str = "foundation-epoch227-98249569-retained-overlap-plan-v1";
+const LOG_LIMIT: u64 = 64 << 20;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Plan {
+    schema: String,
+    producer_invocation: String,
+    launch_sha256: String,
+    terminal_sha256: String,
+    verification_sha256: String,
+    verification_drain_sha256: String,
+    producer_boot_id: String,
+    publication_authorized: bool,
+}
+
+impl Plan {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.schema == PLAN_SCHEMA
+                && self.producer_invocation == CURRENT_IID
+                && self.launch_sha256 == CURRENT_LAUNCH_SHA
+                && hex(&self.terminal_sha256, 64)
+                && hex(&self.verification_sha256, 64)
+                && hex(&self.verification_drain_sha256, 64)
+                && hex(&self.producer_boot_id, 32)
+                && !self.publication_authorized,
+            "foreign or incomplete retained 98249569 comparison plan"
+        );
+        Ok(())
+    }
+}
+
+fn reference(path: &str, digest: &str) -> Value {
+    json!({"path":path,"sha256":digest})
+}
+
+fn checkpoints() -> Result<BTreeMap<u64, SegmentCheckpointSummary>> {
+    let expected: BTreeMap<u64, SegmentCheckpointSummary> = serde_json::from_str(include_str!(
+        "../../../../jetstreamer-node/src/epoch227_checkpoint/retained_98249569-checkpoints.json"
+    ))?;
+    ensure!(
+        expected.keys().copied().collect::<Vec<_>>()
+            == [98_217_355, 98_225_281, 98_233_224, 98_241_655],
+        "retained checkpoint source differs"
+    );
+    Ok(expected)
+}
+
+fn checkpoint_equal(
+    actual: &SegmentCheckpointSummary,
+    expected: &SegmentCheckpointSummary,
+) -> Result<()> {
+    // Typed equality includes all ten fields; neither cursor is translated.
+    ensure!(
+        actual == expected,
+        "retained checkpoint Bank/account/raw cursor differs at {}",
+        expected.slot
+    );
+    Ok(())
+}
+
+fn terminal_facts(value: &Value, current: bool, _plan: &Plan) -> Result<()> {
+    let (state, unit, iid, last, launch_sha, accounts, block, archive) = if current {
+        (
+            CURRENT_STATE,
+            CURRENT_UNIT,
+            CURRENT_IID,
+            LAST_SLOT,
+            CURRENT_LAUNCH_SHA,
+            CURRENT_ACCOUNTS,
+            CURRENT_BLOCK,
+            CURRENT_ARCHIVE,
+        )
+    } else {
+        (
+            PRIOR_STATE,
+            PRIOR_UNIT,
+            PRIOR_REPLAY_IID,
+            PRIOR_LAST_SLOT,
+            RETAINED_98241655.launch_sha,
+            RETAINED_98241655.accounts_hash,
+            PRIOR_BLOCK,
+            PRIOR_ARCHIVE_PATH,
+        )
+    };
+    ensure!(
+        value["schema"] == format!("foundation-epoch227-checkpoint-{last}-terminal-v1")
+            && value["epoch"] == 227
+            && value["unit"] == unit
+            && value["invocation_id"] == iid
+            && value["launch"] == reference(&format!("{state}/launch.json"), launch_sha)
+            && value["producer_drained"] == true
+            && value["guard_drained"] == true
+            && value["exit_status"] == 0
+            && value.get("protective_stop").is_some_and(Value::is_null)
+            && value["terminal_checkpoint_verified"] == true
+            && value["terminal_accounts_hash"] == accounts
+            && value["terminal_blockhash"] == block
+            && value["private_output"]["path"] == archive
+            && value["private_output"]["sha256"]
+                .as_str()
+                .is_some_and(|s| hex(s, 64))
+            && value["publication_authorized"] == false,
+        "retained 98249569 comparison lacks exact drained terminal"
+    );
+    if !current {
+        ensure!(
+            value["private_output"]["sha256"] == PRIOR_ARCHIVE_SHA,
+            "foreign predecessor archive"
+        );
+    }
+    Ok(())
+}
+
+fn proof_facts(proof: &Value, terminal: &Value, current: bool, plan: &Plan) -> Result<()> {
+    let (state, iid, digest, positions, blocks, block) = if current {
+        (
+            CURRENT_STATE,
+            CURRENT_IID,
+            plan.terminal_sha256.as_str(),
+            32_214,
+            30_300,
+            CURRENT_BLOCK,
+        )
+    } else {
+        (
+            PRIOR_STATE,
+            PRIOR_REPLAY_IID,
+            PRIOR_TERMINAL_SHA,
+            24_300,
+            22_800,
+            PRIOR_BLOCK,
+        )
+    };
+    ensure!(
+        proof["schema"] == "foundation-epoch227-adjacent-private-verification-completion-v1"
+            && proof["epoch"] == 227
+            && proof["producer_invocation"] == iid
+            && proof["terminal"] == reference(&format!("{state}/terminal.json"), digest)
+            && proof["full_poh_verified"] == true
+            && proof["verified"] == true
+            && proof["positions"] == positions
+            && proof["blocks"] == blocks
+            && proof["terminal_blockhash"] == block
+            && proof["archive"]["path"] == terminal["private_output"]["path"]
+            && proof["archive"]["sha256"] == terminal["private_output"]["sha256"]
+            && proof["verifier_invocation"]
+                .as_str()
+                .is_some_and(|s| hex(s, 32))
+            && proof["publication_authorized"] == false,
+        "both exact complete PoH proofs are required"
+    );
+    if current {
+        ensure!(
+            proof["skipped_slots"] == 1914,
+            "current full PoH skip count differs"
+        );
+    }
+    if !current {
+        ensure!(
+            proof["verifier_invocation"] == PRIOR_VERIFIER_IID,
+            "foreign prior verifier invocation"
+        );
+    }
+    Ok(())
+}
+
+fn drain_facts(drain: &Value, proof: &Value, current: bool, plan: &Plan) -> Result<()> {
+    let (state, digest, boot) = if current {
+        (
+            CURRENT_STATE,
+            plan.verification_sha256.as_str(),
+            plan.producer_boot_id.as_str(),
+        )
+    } else {
+        (PRIOR_STATE, PRIOR_PROOF_SHA, PRIOR_BOOT)
+    };
+    let cursor = drain["pid1_success_cursor"]
+        .as_str()
+        .context("missing verifier PID 1 cursor")?;
+    ensure!(
+        drain["completion"]
+            == reference(
+                &format!("{state}/verification-run-v1/completion.json"),
+                digest
+            )
+            && drain["launch"] == proof["launch"]
+            && drain["verifier_invocation"] == proof["verifier_invocation"]
+            && drain["verifier_invocation"]
+                .as_str()
+                .is_some_and(|s| hex(s, 32))
+            && cursor
+                .split(';')
+                .filter(|part| *part == format!("b={boot}"))
+                .count()
+                == 1
+            && drain["publication_authorized"] == false,
+        "foreign verifier drain, invocation, or recorded boot"
+    );
+    if current {
+        ensure!(
+            drain["verifier_drained"] == true
+                && drain["guarded_producer_closed"] == true
+                && drain["boot_id"] == boot,
+            "current verifier must have physically drained on its recorded boot"
+        );
+    }
+    Ok(())
+}
+
+fn verifier_launch_facts(proof: &Value, launch: &Value, current: bool) -> Result<()> {
+    let (state, unit) = if current {
+        (CURRENT_VERIFY, CURRENT_VERIFY_UNIT)
+    } else {
+        (
+            PRIOR_VERIFY,
+            "qa-foundation-227-98241655-private-verification-v1.service",
+        )
+    };
+    ensure!(
+        proof["launch"]["path"] == format!("{state}/launch.json")
+            && proof["launch"]["sha256"]
+                .as_str()
+                .is_some_and(|s| hex(s, 64))
+            && launch["owner"]["Id"] == unit
+            && launch["owner"]["ControlGroup"] == format!("/system.slice/{unit}")
+            && launch["owner"]["InvocationID"] == proof["verifier_invocation"]
+            && launch["publication_authorized"] == false,
+        "full PoH proof does not bind its exact admitted verifier"
+    );
+    Ok(())
+}
+
+fn pid1_events(
+    bytes: &[u8],
+    unit: &str,
+    invocation: &str,
+    boot: &str,
+    cursor: Option<&str>,
+) -> Result<()> {
+    ensure!(
+        hex(invocation, 32) && hex(boot, 32),
+        "invalid PID 1 invocation or boot"
+    );
+    let rows = std::str::from_utf8(bytes)?
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let events = rows
+        .iter()
+        .filter(|row| {
+            row["_PID"] == "1"
+                && row["_UID"] == "0"
+                && row["UNIT"] == unit
+                && row["INVOCATION_ID"] == invocation
+                && row["_BOOT_ID"] == boot
+                && row["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448"
+        })
+        .collect::<Vec<_>>();
+    ensure!(
+        events.len() == 1 && cursor.is_none_or(|c| events[0]["__CURSOR"] == c),
+        "missing, duplicate, or foreign recorded-boot PID 1 success"
+    );
+    Ok(())
+}
+
+fn bound_pid1(
+    reference: &Value,
+    path: &str,
+    unit: &str,
+    iid: &str,
+    boot: &str,
+    cursor: Option<&str>,
+) -> Result<()> {
+    ensure!(reference["path"] == path, "foreign PID 1 evidence path");
+    let digest = reference["sha256"]
+        .as_str()
+        .context("PID 1 evidence digest")?;
+    pid1_events(
+        &bound_bytes(Path::new(path), digest, JSON_LIMIT, true)?,
+        unit,
+        iid,
+        boot,
+        cursor,
+    )
+}
+
+fn manifest(path: &str, digest: &str) -> Result<(HistoricalSegmentManifest, FileIdentity)> {
+    let (file, identity) = open(Path::new(path))?;
+    let meta = file.metadata()?;
+    ensure!(
+        meta.uid() == 1000 && meta.gid() == 1000 && meta.mode() & 0o7777 == 0o600,
+        "manifest custody differs"
+    );
+    let parsed = serde_json::from_slice(&bound_bytes(Path::new(path), digest, JSON_LIMIT, false)?)?;
+    unchanged(Path::new(path), &file, identity)?;
+    Ok((parsed, identity))
+}
+
+fn manifests(
+    old: &HistoricalSegmentManifest,
+    new: &HistoricalSegmentManifest,
+    old_proof: &Value,
+    new_proof: &Value,
+) -> Result<()> {
+    old.validate()?;
+    new.validate()?;
+    let expected = checkpoints()?;
+    ensure!(
+        old.epoch == 227
+            && new.epoch == 227
+            && old.output_slot_start == FIRST_SLOT
+            && new.output_slot_start == FIRST_SLOT
+            && old.output_slot_count == 24_300
+            && new.output_slot_count == 32_214
+            && sha256_hex_string(&old.archive_sha256) == PRIOR_ARCHIVE_SHA
+            && sha256_hex_string(&new.archive_sha256)
+                == new_proof["archive"]["sha256"]
+                    .as_str()
+                    .context("new archive digest")?
+            && sha256_hex_string(&old.archive_sha256)
+                == old_proof["archive"]["sha256"]
+                    .as_str()
+                    .context("old archive digest")?
+            && sha256_hex_string(&new.worker_executable_sha256) == CURRENT_WORKER_SHA
+            && new.runtime.runtime_profile == "solana-v1.6.25"
+            && new.runtime.runtime_admission == SegmentRuntimeAdmission::Candidate
+            && new.runtime.runtime_target == "x86_64-unknown-linux-gnu"
+            && new.runtime.genesis_hash == "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
+            && old.bootstrap_archive_sha256.is_none()
+            && new.bootstrap_archive_sha256.is_none()
+            && old.emitted_raw_write_versions == (RAW_FIRST..RAW_NEXT)
+            && new.emitted_raw_write_versions.start == RAW_FIRST
+            && new.emitted_raw_write_versions.end > RAW_NEXT
+            && new.terminal.slot == LAST_SLOT
+            && new.terminal.slot_complete
+            && new.terminal.accounts_hash == CURRENT_ACCOUNTS
+            && new.terminal.last_blockhash == CURRENT_BLOCK
+            && new.terminal.next_write_version == new.emitted_raw_write_versions.end,
+        "retained manifests differ in scope, archive, worker, or raw range"
+    );
+    checkpoint_equal(&old.bootstrap, &expected[&98_217_355])?;
+    checkpoint_equal(&old.terminal, &expected[&PRIOR_LAST_SLOT])?;
+    checkpoint_equal(&new.bootstrap, &old.bootstrap)?;
+    Ok(())
+}
+
+fn parse_checkpoint(message: &str) -> Result<SegmentCheckpointSummary> {
+    let fields = message
+        .split_whitespace()
+        .map(|part| part.split_once('=').context("malformed checkpoint field"))
+        .collect::<Result<Vec<_>>>()?;
+    let row: BTreeMap<_, _> = fields.iter().copied().collect();
+    ensure!(
+        fields.len() == 10 && row.len() == 10,
+        "checkpoint fields duplicated or omitted"
+    );
+    let text = |key: &str| {
+        row.get(key)
+            .copied()
+            .with_context(|| format!("missing {key}"))
+    };
+    let number = |key: &str| -> Result<u64> { Ok(text(key)?.parse()?) };
+    Ok(SegmentCheckpointSummary {
+        slot: number("slot")?,
+        bank_hash: text("bank_hash")?.into(),
+        accounts_hash: text("accounts_hash")?.into(),
+        last_blockhash: text("last_blockhash")?.into(),
+        capitalization: number("capitalization")?,
+        transaction_count: number("transactions")?,
+        tick_height: number("tick_height")?,
+        slot_complete: text("complete")?.parse()?,
+        write_count: number("writes")?,
+        next_write_version: number("next_write_version")?,
+    })
+}
+
+fn replay_checkpoints(
+    bytes: &[u8],
+    terminal: &SegmentCheckpointSummary,
+) -> Result<BTreeMap<u64, SegmentCheckpointSummary>> {
+    let expected = checkpoints()?;
+    let mut observed = BTreeMap::new();
+    for line in std::str::from_utf8(bytes)?.lines() {
+        let Some((_, message)) = line.split_once("historical checkpoint ") else {
+            continue;
+        };
+        let checkpoint = parse_checkpoint(message)?;
+        if expected.contains_key(&checkpoint.slot) || checkpoint.slot == LAST_SLOT {
+            ensure!(
+                observed.insert(checkpoint.slot, checkpoint).is_none(),
+                "duplicate retained checkpoint observation"
+            );
+        }
+    }
+    ensure!(
+        observed.len() == 5,
+        "missing actual retained or final checkpoint observation"
+    );
+    for (slot, wanted) in &expected {
+        checkpoint_equal(
+            observed.get(slot).context("missing retained checkpoint")?,
+            wanted,
+        )?;
+    }
+    checkpoint_equal(
+        observed
+            .get(&LAST_SLOT)
+            .context("missing terminal checkpoint")?,
+        terminal,
+    )?;
+    Ok(observed)
+}
+
+fn raw_boundaries(
+    first: Option<u64>,
+    next: Option<u64>,
+    event: Option<u64>,
+    other_first: Option<u64>,
+    other_next: Option<u64>,
+    other_event: Option<u64>,
+) -> Result<()> {
+    ensure!(
+        first == Some(RAW_FIRST)
+            && next == Some(RAW_NEXT)
+            && other_first == first
+            && other_next == next
+            && event.is_some()
+            && event == other_event,
+        "strict retained prefix requires exact raw interval and first event; cursor translation is forbidden"
+    );
+    Ok(())
+}
+
+fn compare_captures(old: &Overlap, new: &Overlap) -> Result<[u8; 32]> {
+    ensure!(
+        old.range == (FIRST_SLOT..PRIOR_LAST_SLOT + 1)
+            && new.range == old.range
+            && old.blocks == 22_800
+            && new.blocks == 22_800,
+        "strict overlap must include all 24300 positions and 22800 blocks"
+    );
+    old.validate(PRIOR_LAST_SLOT - FIRST_SLOT + 1, true)?;
+    new.validate(PRIOR_LAST_SLOT - FIRST_SLOT + 1, true)?;
+    raw_boundaries(
+        old.versions.first_raw,
+        old.versions.next_raw,
+        old.versions.first_event,
+        new.versions.first_raw,
+        new.versions.next_raw,
+        new.versions.first_event,
+    )?;
+    Ok(normalized::compare(
+        "epoch 227 retained checkpoint through 98241655",
+        old,
+        new,
+    )?)
+}
+
+pub(crate) fn compare(plan_path: &Path, plan_sha: &str) -> Result<Value> {
+    terminal::require_root()?;
+    let plan_bytes = bound_bytes(plan_path, plan_sha, JSON_LIMIT, true)?;
+    let plan: Plan = serde_json::from_slice(&plan_bytes)?;
+    plan.validate()?;
+    let current_terminal_path = format!("{CURRENT_STATE}/terminal.json");
+    let current_proof_path = format!("{CURRENT_STATE}/verification-run-v1/completion.json");
+    let current_drain_path = format!("{CURRENT_VERIFY}/verified-drain.json");
+    let previous_terminal_path = format!("{PRIOR_STATE}/terminal.json");
+    let previous_proof_path = format!("{PRIOR_STATE}/verification-run-v1/completion.json");
+    let previous_drain_path = format!("{PRIOR_VERIFY}/verified-drain.json");
+    let refs = [
+        (format!("{CURRENT_STATE}/launch.json"), CURRENT_LAUNCH_SHA),
+        (format!("{CURRENT_STATE}/profile.json"), CURRENT_PROFILE_SHA),
+        (current_terminal_path.clone(), plan.terminal_sha256.as_str()),
+        (
+            current_proof_path.clone(),
+            plan.verification_sha256.as_str(),
+        ),
+        (
+            current_drain_path.clone(),
+            plan.verification_drain_sha256.as_str(),
+        ),
+        (previous_terminal_path.clone(), PRIOR_TERMINAL_SHA),
+        (previous_proof_path.clone(), PRIOR_PROOF_SHA),
+        (previous_drain_path.clone(), PRIOR_DRAIN_SHA),
+    ];
+    let documents = refs
+        .iter()
+        .map(|(path, digest)| bound_json(path, digest))
+        .collect::<Result<Vec<_>>>()?;
+    let [
+        launch,
+        profile,
+        current,
+        current_proof,
+        current_drain,
+        previous,
+        prior_proof,
+        prior_drain,
+    ] = documents.as_slice()
+    else {
+        unreachable!()
+    };
+    ensure!(
+        launch["schema"] == "foundation-epoch227-checkpoint-98249569-launch-v1"
+            && launch["invocation_id"] == CURRENT_IID
+            && launch["unit"] == CURRENT_UNIT
+            && launch["profile"]
+                == reference(
+                    &format!("{CURRENT_STATE}/profile.json"),
+                    CURRENT_PROFILE_SHA
+                )
+            && launch["executable"]["sha256"] == CURRENT_NODE_SHA
+            && launch["publication_authorized"] == false
+            && profile["worker"]["sha256"] == CURRENT_WORKER_SHA,
+        "foreign admitted replay or worker"
+    );
+    terminal_facts(current, true, &plan)?;
+    terminal_facts(previous, false, &plan)?;
+    proof_facts(current_proof, current, true, &plan)?;
+    proof_facts(prior_proof, previous, false, &plan)?;
+    drain_facts(current_drain, current_proof, true, &plan)?;
+    drain_facts(prior_drain, prior_proof, false, &plan)?;
+    bound_pid1(
+        &current["pid1"],
+        &format!("{CURRENT_STATE}/pid1.jsonl"),
+        CURRENT_UNIT,
+        CURRENT_IID,
+        &plan.producer_boot_id,
+        None,
+    )?;
+    bound_pid1(
+        &previous["pid1"],
+        &format!("{PRIOR_STATE}/pid1.jsonl"),
+        PRIOR_UNIT,
+        PRIOR_REPLAY_IID,
+        PRIOR_BOOT,
+        None,
+    )?;
+    bound_pid1(
+        &current_drain["pid1"],
+        &format!("{CURRENT_VERIFY}/pid1.jsonl"),
+        CURRENT_VERIFY_UNIT,
+        current_proof["verifier_invocation"]
+            .as_str()
+            .context("verifier IID")?,
+        &plan.producer_boot_id,
+        current_drain["pid1_success_cursor"].as_str(),
+    )?;
+    let verifier_refs = [
+        (
+            format!("{CURRENT_VERIFY}/launch.json"),
+            current_proof["launch"]["sha256"]
+                .as_str()
+                .context("current verifier launch digest")?,
+        ),
+        (
+            format!("{PRIOR_VERIFY}/launch.json"),
+            prior_proof["launch"]["sha256"]
+                .as_str()
+                .context("prior verifier launch digest")?,
+        ),
+    ];
+    let verifier_launches = verifier_refs
+        .iter()
+        .map(|(path, digest)| bound_json(path, digest))
+        .collect::<Result<Vec<_>>>()?;
+    verifier_launch_facts(current_proof, &verifier_launches[0], true)?;
+    verifier_launch_facts(prior_proof, &verifier_launches[1], false)?;
+    let current_manifest_path = format!("{CURRENT_ARCHIVE}.segment.json");
+    let previous_manifest_path = format!("{PRIOR_ARCHIVE_PATH}.segment.json");
+    let current_manifest_sha = current_proof["manifest"]["sha256"]
+        .as_str()
+        .context("current manifest digest")?;
+    ensure!(
+        current_proof["manifest"]["path"] == current_manifest_path
+            && prior_proof["manifest"] == reference(&previous_manifest_path, PRIOR_MANIFEST_SHA),
+        "foreign retained manifest path"
+    );
+    let (old_manifest, old_manifest_identity) =
+        manifest(&previous_manifest_path, PRIOR_MANIFEST_SHA)?;
+    let (new_manifest, new_manifest_identity) =
+        manifest(&current_manifest_path, current_manifest_sha)?;
+    manifests(&old_manifest, &new_manifest, prior_proof, current_proof)?;
+    let log_path = format!("{CURRENT_STATE}/replay.log");
+    ensure!(
+        current["replay_log"]["path"] == log_path && launch["append_log"]["path"] == log_path,
+        "foreign replay log"
+    );
+    let log_sha = current["replay_log"]["sha256"]
+        .as_str()
+        .context("replay log digest")?;
+    let (log_file, log_identity) = open(Path::new(&log_path))?;
+    ensure!(
+        launch["append_log"]["device"] == log_identity.device
+            && launch["append_log"]["inode"] == log_identity.inode,
+        "replaced replay log"
+    );
+    let observed = replay_checkpoints(
+        &bound_bytes(Path::new(&log_path), log_sha, LOG_LIMIT, true)?,
+        &new_manifest.terminal,
+    )?;
+    let prefix = Prefix {
+        epoch: 227,
+        first: FIRST_SLOT,
+        last: PRIOR_LAST_SLOT,
+        anchor: ANCHOR_HASH,
+        blockhash: PRIOR_BLOCK,
+        archive_cap: 16 << 30,
+    };
+    let (old, new) = std::thread::scope(|scope| -> Result<_> {
+        let old = scope.spawn(|| {
+            prefix.capture(
+                PRIOR_ARCHIVE_PATH,
+                &previous["private_output"],
+                PRIOR_LAST_SLOT,
+            )
+        });
+        let new = prefix.capture(CURRENT_ARCHIVE, &current["private_output"], LAST_SLOT);
+        Ok((
+            old.join()
+                .map_err(|_| anyhow::anyhow!("prior retained capture panicked"))??,
+            new?,
+        ))
+    })?;
+    let digest = compare_captures(&old, &new)?;
+    // Rebind all receipts, writable manifests, and exact output identities immediately before returning.
+    for ((path, sha), expected) in refs.iter().zip(&documents) {
+        ensure!(
+            bound_json(path, sha)? == *expected,
+            "receipt changed during comparison"
+        );
+    }
+    for ((path, digest), expected) in verifier_refs.iter().zip(&verifier_launches) {
+        ensure!(
+            bound_json(path, digest)? == *expected,
+            "verifier launch changed during comparison"
+        );
+    }
+    bound_pid1(
+        &current["pid1"],
+        &format!("{CURRENT_STATE}/pid1.jsonl"),
+        CURRENT_UNIT,
+        CURRENT_IID,
+        &plan.producer_boot_id,
+        None,
+    )?;
+    bound_pid1(
+        &previous["pid1"],
+        &format!("{PRIOR_STATE}/pid1.jsonl"),
+        PRIOR_UNIT,
+        PRIOR_REPLAY_IID,
+        PRIOR_BOOT,
+        None,
+    )?;
+    bound_pid1(
+        &current_drain["pid1"],
+        &format!("{CURRENT_VERIFY}/pid1.jsonl"),
+        CURRENT_VERIFY_UNIT,
+        current_proof["verifier_invocation"]
+            .as_str()
+            .context("verifier IID")?,
+        &plan.producer_boot_id,
+        current_drain["pid1_success_cursor"].as_str(),
+    )?;
+    ensure!(
+        bound_bytes(plan_path, plan_sha, JSON_LIMIT, true)? == plan_bytes,
+        "comparison plan changed"
+    );
+    ensure!(
+        manifest(&previous_manifest_path, PRIOR_MANIFEST_SHA)?.1 == old_manifest_identity
+            && manifest(&current_manifest_path, current_manifest_sha)?.1 == new_manifest_identity,
+        "manifest identity changed"
+    );
+    unchanged(Path::new(&log_path), &log_file, log_identity)?;
+    for (path, proof) in [
+        (PRIOR_ARCHIVE_PATH, prior_proof),
+        (CURRENT_ARCHIVE, current_proof),
+    ] {
+        let expected: FileIdentity = serde_json::from_value(proof["archive"]["identity"].clone())?;
+        ensure!(
+            open(Path::new(path))?.1 == expected,
+            "closed archive identity changed"
+        );
+    }
+    Ok(
+        json!({"schema":"foundation-epoch227-98249569-retained-overlap-v1","epoch":227,
+        "plan":reference(plan_path.to_str().context("plan path encoding")?,plan_sha),
+        "first_slot":FIRST_SLOT,"last_slot":PRIOR_LAST_SLOT,"positions":24300,"blocks":22800,"skips":1500,
+        "full_positions":32214,"full_blocks":30300,"full_skips":1914,
+        "raw_write_versions":{"start":RAW_FIRST,"end":RAW_NEXT},"normalization_authorized":false,
+        "retained_checkpoints":observed,"terminal_overlap_blockhash":PRIOR_BLOCK,"normalized_sha256":sha256_hex_string(&digest),
+        "predecessor_verification":reference(&previous_proof_path,PRIOR_PROOF_SHA),
+        "successor_verification":reference(&current_proof_path,&plan.verification_sha256),
+        "predecessor_drain":reference(&previous_drain_path,PRIOR_DRAIN_SHA),
+        "successor_drain":reference(&current_drain_path,&plan.verification_drain_sha256),
+        "predecessor_archive":previous["private_output"],"successor_archive":current["private_output"],
+        "successor_terminal":reference(&current_terminal_path,&plan.terminal_sha256),
+        "successor_invocation":CURRENT_IID,"strict_overlap_accepted":true,"publication_authorized":false}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan() -> Plan {
+        Plan {
+            schema: PLAN_SCHEMA.into(),
+            producer_invocation: CURRENT_IID.into(),
+            launch_sha256: CURRENT_LAUNCH_SHA.into(),
+            terminal_sha256: "1".repeat(64),
+            verification_sha256: "2".repeat(64),
+            verification_drain_sha256: "3".repeat(64),
+            producer_boot_id: "4".repeat(32),
+            publication_authorized: false,
+        }
+    }
+
+    #[test]
+    fn retained_98249569_plan_rejects_foreign_launch_and_incomplete_receipts() {
+        let good = plan();
+        good.validate().unwrap();
+        for field in [
+            "schema",
+            "producer_invocation",
+            "launch_sha256",
+            "terminal_sha256",
+            "verification_sha256",
+            "verification_drain_sha256",
+            "producer_boot_id",
+        ] {
+            for invalid in [Value::Null, json!(""), json!("A".repeat(64))] {
+                let mut bad = serde_json::to_value(&good).unwrap();
+                bad[field] = invalid;
+                assert!(
+                    serde_json::from_value::<Plan>(bad)
+                        .map(|p| p.validate().is_err())
+                        .unwrap_or(true),
+                    "{field}"
+                );
+            }
+        }
+        let mut bad = good.clone();
+        bad.publication_authorized = true;
+        assert!(bad.validate().is_err());
+        let mut extra = serde_json::to_value(good).unwrap();
+        extra["cursor_offset"] = json!(3158681);
+        assert!(serde_json::from_value::<Plan>(extra).is_err());
+    }
+
+    #[test]
+    fn retained_98249569_checks_every_checkpoint_field_and_rejects_missing_rows() {
+        let expected = checkpoints().unwrap();
+        for row in expected.values() {
+            checkpoint_equal(row, row).unwrap();
+            let encoded = serde_json::to_value(row).unwrap();
+            for key in encoded.as_object().unwrap().keys() {
+                let mut bad = encoded.clone();
+                bad[key] = match &encoded[key] {
+                    Value::Number(n) => json!(n.as_u64().unwrap() + 1),
+                    Value::Bool(v) => json!(!v),
+                    Value::String(s) => json!(format!("{s}x")),
+                    _ => panic!(),
+                };
+                assert!(
+                    checkpoint_equal(&serde_json::from_value(bad).unwrap(), row).is_err(),
+                    "{key}"
+                );
+            }
+        }
+        assert!(replay_checkpoints(b"", &expected[&PRIOR_LAST_SLOT]).is_err());
+    }
+
+    #[test]
+    fn retained_98249569_rejects_any_raw_boundary_or_event_translation() {
+        raw_boundaries(
+            Some(RAW_FIRST),
+            Some(RAW_NEXT),
+            Some(RAW_FIRST + 3),
+            Some(RAW_FIRST),
+            Some(RAW_NEXT),
+            Some(RAW_FIRST + 3),
+        )
+        .unwrap();
+        for (a, b, c, d, e, f) in [
+            (
+                None,
+                Some(RAW_NEXT),
+                Some(RAW_FIRST),
+                Some(RAW_FIRST),
+                Some(RAW_NEXT),
+                Some(RAW_FIRST),
+            ),
+            (
+                Some(RAW_FIRST + 3158681),
+                Some(RAW_NEXT + 3158681),
+                Some(RAW_FIRST + 3158681),
+                Some(RAW_FIRST + 3158681),
+                Some(RAW_NEXT + 3158681),
+                Some(RAW_FIRST + 3158681),
+            ),
+            (
+                Some(RAW_FIRST),
+                Some(RAW_NEXT),
+                Some(RAW_FIRST),
+                Some(RAW_FIRST),
+                Some(RAW_NEXT - 1),
+                Some(RAW_FIRST),
+            ),
+            (
+                Some(RAW_FIRST),
+                Some(RAW_NEXT),
+                Some(RAW_FIRST),
+                Some(RAW_FIRST),
+                Some(RAW_NEXT),
+                Some(RAW_FIRST + 1),
+            ),
+        ] {
+            assert!(raw_boundaries(a, b, c, d, e, f).is_err());
+        }
+    }
+
+    #[test]
+    fn retained_98249569_pid1_requires_recorded_boot_iid_and_unique_success() {
+        let event = json!({"_PID":"1","_UID":"0","UNIT":PRIOR_UNIT,"INVOCATION_ID":PRIOR_REPLAY_IID,
+            "_BOOT_ID":PRIOR_BOOT,"MESSAGE_ID":"7ad2d189f7e94e70a38c781354912448","__CURSOR":"cursor"});
+        let bytes = serde_json::to_vec(&event).unwrap();
+        pid1_events(
+            &bytes,
+            PRIOR_UNIT,
+            PRIOR_REPLAY_IID,
+            PRIOR_BOOT,
+            Some("cursor"),
+        )
+        .unwrap();
+        for key in [
+            "_PID",
+            "_UID",
+            "UNIT",
+            "INVOCATION_ID",
+            "_BOOT_ID",
+            "MESSAGE_ID",
+            "__CURSOR",
+        ] {
+            let mut bad = event.clone();
+            bad[key] = json!("foreign");
+            assert!(
+                pid1_events(
+                    &serde_json::to_vec(&bad).unwrap(),
+                    PRIOR_UNIT,
+                    PRIOR_REPLAY_IID,
+                    PRIOR_BOOT,
+                    Some("cursor")
+                )
+                .is_err(),
+                "{key}"
+            );
+        }
+        let repeated = format!(
+            "{}\n{}",
+            String::from_utf8(bytes.clone()).unwrap(),
+            String::from_utf8(bytes).unwrap()
+        );
+        assert!(
+            pid1_events(
+                repeated.as_bytes(),
+                PRIOR_UNIT,
+                PRIOR_REPLAY_IID,
+                PRIOR_BOOT,
+                None
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn retained_98249569_proof_drain_binds_exact_counts_invocations_and_cursor() {
+        let plan = plan();
+        let terminal = json!({"private_output":{"path":CURRENT_ARCHIVE,"sha256":"5".repeat(64)}});
+        let proof = json!({"schema":"foundation-epoch227-adjacent-private-verification-completion-v1","epoch":227,
+            "producer_invocation":CURRENT_IID,"terminal":reference(&format!("{CURRENT_STATE}/terminal.json"),&plan.terminal_sha256),
+            "full_poh_verified":true,"verified":true,"positions":32214,"blocks":30300,"skipped_slots":1914,"terminal_blockhash":CURRENT_BLOCK,
+            "archive":terminal["private_output"],"verifier_invocation":"6".repeat(32),"publication_authorized":false,
+            "launch":reference(&format!("{CURRENT_VERIFY}/launch.json"),&"7".repeat(64))});
+        proof_facts(&proof, &terminal, true, &plan).unwrap();
+        for (key, value) in [
+            ("positions", json!(24300)),
+            ("blocks", json!(22800)),
+            ("skipped_slots", json!(1500)),
+            ("verifier_invocation", Value::Null),
+            ("producer_invocation", json!(PRIOR_REPLAY_IID)),
+            ("full_poh_verified", json!(false)),
+            ("terminal", Value::Null),
+        ] {
+            let mut bad = proof.clone();
+            bad[key] = value;
+            assert!(proof_facts(&bad, &terminal, true, &plan).is_err(), "{key}");
+        }
+        let drain = json!({"completion":reference(&format!("{CURRENT_STATE}/verification-run-v1/completion.json"),&plan.verification_sha256),
+            "launch":proof["launch"],"verifier_invocation":proof["verifier_invocation"],"publication_authorized":false,
+            "pid1_success_cursor":format!("s=test;b={};i=1",plan.producer_boot_id),"boot_id":plan.producer_boot_id,"verifier_drained":true,"guarded_producer_closed":true});
+        drain_facts(&drain, &proof, true, &plan).unwrap();
+        for (key, value) in [
+            ("completion", Value::Null),
+            ("launch", Value::Null),
+            ("verifier_invocation", Value::Null),
+            ("boot_id", json!(PRIOR_BOOT)),
+            ("pid1_success_cursor", json!("missing-boot")),
+            ("verifier_drained", json!(false)),
+            ("guarded_producer_closed", json!(false)),
+        ] {
+            let mut bad = drain.clone();
+            bad[key] = value;
+            assert!(drain_facts(&bad, &proof, true, &plan).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn retained_98249569_terminal_and_verifier_owner_refuse_foreign_receipts() {
+        let plan = plan();
+        let good = json!({"schema":"foundation-epoch227-checkpoint-98249569-terminal-v1","epoch":227,
+            "unit":CURRENT_UNIT,"invocation_id":CURRENT_IID,"launch":reference(&format!("{CURRENT_STATE}/launch.json"),CURRENT_LAUNCH_SHA),
+            "producer_drained":true,"guard_drained":true,"exit_status":0,"protective_stop":null,
+            "terminal_checkpoint_verified":true,"terminal_accounts_hash":CURRENT_ACCOUNTS,"terminal_blockhash":CURRENT_BLOCK,
+            "private_output":{"path":CURRENT_ARCHIVE,"sha256":"5".repeat(64)},"publication_authorized":false});
+        terminal_facts(&good, true, &plan).unwrap();
+        for (key, value) in [
+            ("unit", json!(PRIOR_UNIT)),
+            ("invocation_id", json!(PRIOR_REPLAY_IID)),
+            ("launch", Value::Null),
+            ("producer_drained", json!(false)),
+            ("guard_drained", json!(false)),
+            ("exit_status", json!(1)),
+            ("protective_stop", json!({})),
+            ("terminal_checkpoint_verified", json!(false)),
+            ("terminal_accounts_hash", json!("foreign")),
+            ("terminal_blockhash", json!(PRIOR_BLOCK)),
+            ("publication_authorized", json!(true)),
+        ] {
+            let mut bad = good.clone();
+            bad[key] = value;
+            assert!(terminal_facts(&bad, true, &plan).is_err(), "{key}");
+        }
+        let iid = "6".repeat(32);
+        let proof = json!({"launch":reference(&format!("{CURRENT_VERIFY}/launch.json"),&"7".repeat(64)),"verifier_invocation":iid});
+        let launch = json!({"owner":{"Id":CURRENT_VERIFY_UNIT,"ControlGroup":format!("/system.slice/{CURRENT_VERIFY_UNIT}"),"InvocationID":iid},"publication_authorized":false});
+        verifier_launch_facts(&proof, &launch, true).unwrap();
+        for field in ["Id", "ControlGroup", "InvocationID"] {
+            let mut bad = launch.clone();
+            bad["owner"][field] = json!("foreign");
+            assert!(
+                verifier_launch_facts(&proof, &bad, true).is_err(),
+                "{field}"
+            );
+        }
+        let mut bad = proof;
+        bad["launch"]["path"] = json!(format!("{PRIOR_VERIFY}/launch.json"));
+        assert!(verifier_launch_facts(&bad, &launch, true).is_err());
+    }
+
+    fn checkpoint_line(row: &SegmentCheckpointSummary) -> String {
+        format!(
+            "historical checkpoint slot={} bank_hash={} accounts_hash={} last_blockhash={} capitalization={} transactions={} tick_height={} complete={} writes={} next_write_version={}\n",
+            row.slot,
+            row.bank_hash,
+            row.accounts_hash,
+            row.last_blockhash,
+            row.capitalization,
+            row.transaction_count,
+            row.tick_height,
+            row.slot_complete,
+            row.write_count,
+            row.next_write_version
+        )
+    }
+
+    #[test]
+    fn retained_98249569_log_requires_all_four_prior_checkpoints_and_exact_terminal() {
+        let expected = checkpoints().unwrap();
+        let mut terminal = expected[&PRIOR_LAST_SLOT].clone();
+        terminal.slot = LAST_SLOT;
+        terminal.accounts_hash = CURRENT_ACCOUNTS.into();
+        terminal.last_blockhash = CURRENT_BLOCK.into();
+        terminal.next_write_version += 100;
+        let prefix = expected.values().map(checkpoint_line).collect::<String>();
+        let text = format!("{prefix}{}", checkpoint_line(&terminal));
+        assert_eq!(
+            replay_checkpoints(text.as_bytes(), &terminal)
+                .unwrap()
+                .len(),
+            5
+        );
+        assert!(replay_checkpoints(prefix.as_bytes(), &terminal).is_err());
+        let repeated = format!("{text}{}", checkpoint_line(&terminal));
+        assert!(replay_checkpoints(repeated.as_bytes(), &terminal).is_err());
+        for row in expected.values() {
+            let mut changed = row.clone();
+            changed.next_write_version += 3158681;
+            let bad = text.replacen(&checkpoint_line(row), &checkpoint_line(&changed), 1);
+            assert!(replay_checkpoints(bad.as_bytes(), &terminal).is_err());
+        }
+        let bad = text.replacen("writes=0 ", "writes=0 writes=0 ", 1);
+        assert!(replay_checkpoints(bad.as_bytes(), &terminal).is_err());
+    }
+
+    #[test]
+    fn retained_98249569_manifests_keep_complete_prior_and_raw_cursor_lineage() {
+        let old:HistoricalSegmentManifest=serde_json::from_str(include_str!(
+            "../../../../jetstreamer-node/src/epoch227_checkpoint/retained_98249569-predecessor.json")).unwrap();
+        let mut value = serde_json::to_value(&old).unwrap();
+        value["output_slot_count"] = json!(32214);
+        value["worker_executable_sha256"] = json!(CURRENT_WORKER_SHA);
+        value["archive_sha256"] = json!("5".repeat(64));
+        value["terminal"]["slot"] = json!(LAST_SLOT);
+        value["terminal"]["accounts_hash"] = json!(CURRENT_ACCOUNTS);
+        value["terminal"]["last_blockhash"] = json!(CURRENT_BLOCK);
+        value["terminal"]["next_write_version"] = json!(RAW_NEXT + 100);
+        value["emitted_raw_write_versions"]["end"] = json!(RAW_NEXT + 100);
+        let new: HistoricalSegmentManifest = serde_json::from_value(value.clone()).unwrap();
+        let prior = json!({"archive":{"sha256":PRIOR_ARCHIVE_SHA}});
+        let proof = json!({"archive":{"sha256":"5".repeat(64)}});
+        manifests(&old, &new, &prior, &proof).unwrap();
+        for (path, changed) in [
+            ("/output_slot_count", json!(24300)),
+            ("/worker_executable_sha256", json!("0".repeat(64))),
+            (
+                "/emitted_raw_write_versions/start",
+                json!(RAW_FIRST + 3158681),
+            ),
+            ("/emitted_raw_write_versions/end", json!(RAW_NEXT)),
+            ("/bootstrap/next_write_version", json!(RAW_FIRST + 3158681)),
+            ("/terminal/slot", json!(PRIOR_LAST_SLOT)),
+            ("/terminal/next_write_version", json!(RAW_NEXT + 99)),
+        ] {
+            let mut bad = value.clone();
+            *bad.pointer_mut(path).unwrap() = changed;
+            assert!(
+                manifests(&old, &serde_json::from_value(bad).unwrap(), &prior, &proof).is_err(),
+                "{path}"
+            );
+        }
+        let mut shortened = old.clone();
+        shortened.output_slot_count = 15869;
+        assert!(manifests(&shortened, &new, &prior, &proof).is_err());
+    }
+
+    #[test]
+    fn retained_98249569_semantic_comparison_rejects_transaction_or_event_order_drift() {
+        use jetstreamer_horizon::{
+            account_updates::AccountUpdateView,
+            archive::{BlockNotification, SlotKind, SlotVisitor},
+            transactions::Transaction,
+        };
+        fn capture(fee: u64, reverse: bool) -> Overlap {
+            let mut visitor = Overlap::new(227, FIRST_SLOT..FIRST_SLOT + 1, ANCHOR_HASH, None);
+            visitor.on_slot_start(FIRST_SLOT, SlotKind::Skipped);
+            let mut tx = Transaction::new_boxed();
+            tx.fee = fee;
+            let mut updates = [(RAW_FIRST, [1]), (RAW_FIRST + 1, [2])];
+            if reverse {
+                updates.reverse();
+            }
+            for (raw, data) in &updates {
+                tx.push_account_update(&AccountUpdateView {
+                    pubkey: Default::default(),
+                    owner: Default::default(),
+                    lamports: 1,
+                    executable: false,
+                    rent_epoch: 0,
+                    write_version: *raw,
+                    data,
+                })
+                .unwrap();
+            }
+            visitor.on_transaction(FIRST_SLOT, 0, &tx);
+            let mut block = BlockNotification::new_boxed();
+            if let BlockNotification::Skipped(row) = block.as_mut() {
+                row.slot = FIRST_SLOT;
+            }
+            visitor.on_block(&block, &[]);
+            visitor
+        }
+        let good = capture(5000, false);
+        normalized::compare("synthetic event predicate", &good, &capture(5000, false)).unwrap();
+        assert!(
+            normalized::compare("synthetic event predicate", &good, &capture(5001, false)).is_err()
+        );
+        assert!(
+            normalized::compare("synthetic event predicate", &good, &capture(5000, true)).is_err()
+        );
+        // The same synthetic one-frame fixture cannot qualify the real strict route.
+        assert!(compare_captures(&good, &capture(5000, false)).is_err());
+    }
+}

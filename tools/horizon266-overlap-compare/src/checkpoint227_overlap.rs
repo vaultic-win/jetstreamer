@@ -1,6 +1,8 @@
 //! Compare the complete predecessor prefix with the guarded retained-bootstrap replay.
 use super::*;
 use retained_prefix::{Prefix, require_pid1_success};
+mod retained98249569;
+pub(super) use retained98249569::compare as compare_98249569;
 
 const EPOCH: u64 = 227;
 const FIRST: u64 = 98_064_000;
