@@ -1,0 +1,416 @@
+{
+  "boot_id": "6d947943-ee2d-44ea-a0b5-bf86f46c9f1f",
+  "cpus": [
+    30,
+    31
+  ],
+  "disk_bytes": 134217728,
+  "duration_seconds": 240,
+  "filesystem": "/home/ubuntu",
+  "filesystem_device": 66305,
+  "generic_census_accepted": false,
+  "host_reserve_bytes": 131951110553,
+  "kit": "/var/lib/jetstreamer/horizon229-registry-recovery-fleet-build-dec11-v1",
+  "kit_files": {
+    "admit.py": {
+      "path": "/var/lib/jetstreamer/horizon229-registry-recovery-fleet-build-dec11-v1/admit.py",
+      "sha256": "91a431d85ea1d575658d2ac4865665ed2526c4b543ba00f532ce3c50d09b39fa"
+    },
+    "auxiliary.py": {
+      "path": "/var/lib/jetstreamer/horizon229-registry-recovery-fleet-build-dec11-v1/auxiliary.py",
+      "sha256": "4cc7a5270da267975e7a938479dba63d4589fede5acfa975938088821b35033c"
+    },
+    "build.py": {
+      "path": "/var/lib/jetstreamer/horizon229-registry-recovery-fleet-build-dec11-v1/build.py",
+      "sha256": "f9791fc16e692aaa59cfc73211d57c34a0cbde7e71c298f12f6478d6dc387f48"
+    },
+    "native-registry-tests.json": {
+      "path": "/var/lib/jetstreamer/horizon229-registry-recovery-fleet-build-dec11-v1/native-registry-tests.json",
+      "sha256": "e5b1bf6c4a0d50c2311f74c9e16ab4fd0a020ea8c23a5f8a45a7b62de616c44e"
+    },
+    "prepare-230.py": {
+      "path": "/var/lib/jetstreamer/horizon229-registry-recovery-fleet-build-dec11-v1/prepare-230.py",
+      "sha256": "3a1f7daf31e85c835652791035b5ddc6d2d540b2bf8a2ecfa580d17e3b7e6609"
+    },
+    "sources.json": {
+      "path": "/var/lib/jetstreamer/horizon229-registry-recovery-fleet-build-dec11-v1/sources.json",
+      "sha256": "8e66ccf369baa2dacc1d49a0fbbad19877a90e3817972cfdd9f1d02db4d98ac9"
+    }
+  },
+  "memory_bytes": 6442450944,
+  "private_tmpfs_bytes": 1073741824,
+  "producers": [
+    {
+      "accepted_semantic_bindings": {
+        "admission": {
+          "path": "/var/lib/jetstreamer/horizon229-98986209-bank98984299-disk-v1/admission.json",
+          "sha256": "65fe1dde026c32bf08fd8b3cd77e94ccd9c4357d23b9a36978debf06093ab9f5"
+        },
+        "admission_preflight": {
+          "path": "/var/lib/jetstreamer/horizon229-98986209-bank98984299-disk-v1/preflight.json",
+          "sha256": "8e8c8b3a4ef27dbe41109089201b05764c8adfde348942bb3cc1850190129788"
+        },
+        "admission_roster": {
+          "path": "/var/lib/jetstreamer/horizon262-foundation-roster-229-98986209-ext4-1796971028961694368/roster.json",
+          "sha256": "a2eee1285f187d4090f9cb018caad8e250b13bde3fb4397965541cb71f9a4595"
+        },
+        "bootstrap_custody": {
+          "path": "/var/lib/jetstreamer/horizon229-98978468-successor-bootstrap-intake-v1/custody.json",
+          "sha256": "9be1e8eef71097c881d3b6642587a5bac84b9167898b9f81264a7ec9e17f7db0"
+        },
+        "guard_plan": {
+          "path": "/var/lib/jetstreamer/horizon229-98986209-bank98984299-disk-v1/guard-plan.json",
+          "sha256": "768baa33931818326ebfe412cf297989d668938243d53890f8f09ba06e855b50"
+        },
+        "guard_release_fit": {
+          "path": "/var/lib/jetstreamer/horizon229-98986209-bank98984299-disk-v1/guard-release-fit.json",
+          "sha256": "db2447790620b5806ec338fa9c36dceca2f10522a4bf19bf6be85e5f4b485824"
+        },
+        "launch_token": {
+          "path": "/var/lib/jetstreamer/horizon229-98986209-bank98984299-disk-v1/tokens/c159f74db7824600923fce62a8cd1bd9/guard-admission.json",
+          "sha256": "d7f47e4eee9b9d1c8b4fb4034afa9cb78d8a83e49ffe8dedf1924fd6e5bfa4b7"
+        },
+        "runner_plan": {
+          "path": "/var/lib/jetstreamer/horizon229-98986209-bank98984299-disk-v1/runner-plan.json",
+          "sha256": "9a7f8b2010d7cf7419c851b7556b56283c663d0e69d0143850ed473c975ff78d"
+        }
+      },
+      "epoch": 229,
+      "floor": 523951417495,
+      "guard": {
+        "path": "/var/lib/jetstreamer/horizon229-98947168-scratch96-guard-v1/guard",
+        "sha256": "12ac337d91cc66e53c1b1038a48205cf161adf21aa7c2734316afdc18bc98da9"
+      },
+      "guard_cpu": "24",
+      "guard_plan": {
+        "gid": 0,
+        "mode": 256,
+        "path": "/var/lib/jetstreamer/horizon229-98986209-bank98984299-disk-v1/guard-plan.json",
+        "sha256": "768baa33931818326ebfe412cf297989d668938243d53890f8f09ba06e855b50",
+        "size": 545,
+        "uid": 0
+      },
+      "guard_timer": "horizon-229-98986209-bank98984299-disk-protective-v1.timer",
+      "guard_timer_iid": "1363cf37bf8e430d9db95fe339d87944",
+      "guard_unit": "horizon-229-98986209-bank98984299-disk-protective-v1.service",
+      "maximum_guard_age_seconds": 120,
+      "maximum_worker_vmas": 3500000,
+      "node": {
+        "path": "/var/lib/jetstreamer/horizon229-98984299-causal-namespace-dec11-v1/jetstreamer-node",
+        "sha256": "4caec7726a1ebbe7819e75b5c46c751074f0dce550c4efb6a0a0897b2fda76cd"
+      },
+      "owner": {
+        "ActiveState": "active",
+        "AllowedCPUs": "20-23",
+        "ControlGroup": "/system.slice/horizon-qualify-229-98986209-bank98984299-disk-v1.service",
+        "Delegate": "no",
+        "Id": "horizon-qualify-229-98986209-bank98984299-disk-v1.service",
+        "InvocationID": "c159f74db7824600923fce62a8cd1bd9",
+        "Job": "",
+        "KillMode": "control-group",
+        "LoadState": "loaded",
+        "MainPID": "1143825",
+        "MemoryMax": "154618822656",
+        "MemorySwapMax": "0",
+        "NRestarts": "0",
+        "Restart": "no",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "profile": {
+        "gid": 0,
+        "mode": 292,
+        "path": "/var/lib/jetstreamer/horizon229-98986209-bank98984299-disk-v1/profile.json",
+        "sha256": "b2e064abb9a89a3a54943eac9c5d02171fe1bf1166225b79bbea7af96cdfc5f8",
+        "size": 21379,
+        "uid": 0
+      },
+      "receipt_bytes": 1073741824,
+      "registration": {
+        "gid": 0,
+        "mode": 256,
+        "path": "/var/lib/jetstreamer/horizon229-98986209-bank98984299-disk-v1/cadence-registration.json",
+        "sha256": "215bfb2300e0576390becdc49c27921f71c488892291edbbcc9ea8ea44a32427",
+        "size": 3103,
+        "uid": 0
+      },
+      "root": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1",
+      "sampling_bytes": 10737418240,
+      "start_ticks": 10165427,
+      "tree_cap": 274877906944,
+      "unit": "horizon-qualify-229-98986209-bank98984299-disk-v1.service",
+      "worker": {
+        "path": "/var/lib/jetstreamer/horizon229-98984299-worker-build-dec11-v4/handback/jetstreamer-historical-worker-v1-6-20",
+        "sha256": "b40f7efd4bb319ecded3adc41c6d1f3212414d2090cb789c31ad06750aad6520"
+      },
+      "worker_executable": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/scratch/.historical-runtime/jetstreamer-historical-parent-u5dkcz/bound-worker/historical-worker",
+      "worker_pid": 1143860,
+      "worker_start_ticks": 10166538
+    },
+    {
+      "accepted_semantic_bindings": {
+        "admission": {
+          "path": "/var/lib/jetstreamer/horizon253-full-replay-runtime-v1/capacity-witness-143154-14616012471/admission.json",
+          "sha256": "edbf707a2b088c070e0e69f9b3eaf5997ccaaf60be65f9fe0d6d35003ecd7a42"
+        },
+        "admission_roster": {
+          "path": "/var/lib/jetstreamer/horizon253-full-replay-runtime-v1/capacity-witness-143154-14616012471/roster.json",
+          "sha256": "958195ec59819663b78ba28b49f328e9db9d5903e087b23ab5eb92c3e6a62cff"
+        },
+        "handoff": {
+          "path": "/var/lib/jetstreamer/horizon253-full-replay-runtime-v1/capacity-witness-143154-14616012471/handoff.json",
+          "sha256": "01abdf2799e98ba42bd574e515ed06f577c552fdcb3a60aee8239ed4edcbddc4"
+        },
+        "inputs": {
+          "path": "/var/lib/jetstreamer/horizon253-full-replay-runtime-v1/replay-inputs.json",
+          "sha256": "215139655677175bb679d365d0b01cca92ddbe6ecb368354144f811f1fda775e"
+        }
+      },
+      "epoch": 253,
+      "floor": 792279445655,
+      "guard": {
+        "path": "/var/lib/jetstreamer/horizon251-published-guard-20261118-v1/horizon251-standalone-guard",
+        "sha256": "938889f9dcca0b4bf271cf8c2cbad985edc3d841f944d132f1e96c8fad81386d"
+      },
+      "guard_cpu": "8",
+      "guard_plan": {
+        "gid": 0,
+        "mode": 256,
+        "path": "/var/lib/jetstreamer/horizon253-full-replay-runtime-v1/capacity-witness-143154-14616012471/guard-plan.json",
+        "sha256": "b952e73cbddc2a672fd04d3caf8602bfffc5f7049685d059795923128035401a",
+        "size": 492,
+        "uid": 0
+      },
+      "guard_timer": "horizon-253-singleton-protective-v1.timer",
+      "guard_timer_iid": "7aa6999a69fc4eaaae43ab687ae9437a",
+      "guard_unit": "horizon-253-singleton-protective-v1.service",
+      "maximum_guard_age_seconds": 120,
+      "maximum_worker_vmas": 3500000,
+      "node": {
+        "path": "/var/lib/jetstreamer/horizon252-regional-node-v268/jetstreamer-node",
+        "sha256": "67691e853b6700d8e15f65a7c3ab8ea589f50597013707155561e7a1f29f56d0"
+      },
+      "owner": {
+        "ActiveState": "active",
+        "AllowedCPUs": "8-15",
+        "ControlGroup": "/system.slice/horizon-qualify-253-singleton-v1.service",
+        "Delegate": "no",
+        "Id": "horizon-qualify-253-singleton-v1.service",
+        "InvocationID": "00e28e2e5b2448018371d93079d949c9",
+        "Job": "",
+        "KillMode": "control-group",
+        "LoadState": "loaded",
+        "MainPID": "143455",
+        "MemoryMax": "128000000000",
+        "MemorySwapMax": "0",
+        "NRestarts": "0",
+        "Restart": "no",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "profile": {
+        "gid": 0,
+        "mode": 256,
+        "path": "/var/lib/jetstreamer/horizon253-full-replay-runtime-v1/profile.json",
+        "sha256": "7472f477c0838fe5afe28fe27bce0d99b9da7afc807a2d93aeab5e35fdc2dcfb",
+        "size": 6838,
+        "uid": 0
+      },
+      "receipt_bytes": 1073741824,
+      "registration": {
+        "gid": 0,
+        "mode": 256,
+        "path": "/var/lib/jetstreamer/horizon253-full-replay-runtime-v1/cadence-registration.json",
+        "sha256": "da0333b4a6b964c673eab2aff10009395356bff95931ca59d461fd96f574e030",
+        "size": 1433,
+        "uid": 0
+      },
+      "root": "/home/ubuntu/.jetstreamer-private/qualification-253-singleton-v1",
+      "sampling_bytes": 10737418240,
+      "start_ticks": 1462952,
+      "tree_cap": 506191984640,
+      "unit": "horizon-qualify-253-singleton-v1.service",
+      "worker": {
+        "path": "/var/lib/jetstreamer/horizon-supported235-shrink-debt-e3f15eb2-v1/jetstreamer-historical-worker-v1-7-15",
+        "sha256": "c3b2c33420bcf6b6809d7f0b43309e7d57d2791a88e2d4074d21d4f636c521e4"
+      },
+      "worker_executable": "/home/ubuntu/.jetstreamer-private/qualification-253-singleton-v1/state/destination-c8de3599a2519b9bae725aebea8278aff68598f0413eaad67e689f610751a118/work/root-cohort-253-253/run-143455-1796884017589766456/scratch/.historical-runtime/jetstreamer-historical-parent-yzw1Ni/bound-worker/historical-worker",
+      "worker_pid": 144596,
+      "worker_start_ticks": 1469700
+    },
+    {
+      "accepted_semantic_bindings": {
+        "admission": {
+          "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/capacity-witness-121816-12664501777/admission.json",
+          "sha256": "4f457c57a35e9804b27b88feef1460264cfb4735eaf88c4b281638cf76807f6a"
+        },
+        "admission_roster": {
+          "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/capacity-witness-121816-12664501777/roster.json",
+          "sha256": "26405a8165a5c0856089612ab09ceaff6eb806b38d44e70a7ead64dbc4e376b7"
+        },
+        "handoff": {
+          "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/capacity-witness-121816-12664501777/handoff.json",
+          "sha256": "fc29386b52f4e38b05103918fee3f30c3d2dde9b4e9fd82df57ad0cdbaf123ae"
+        },
+        "inputs": {
+          "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/replay-inputs.json",
+          "sha256": "1b6fd63ffb20e7fbf8c8525e2f3a8438726f3ab349b14b55f4bfe0232316e850"
+        }
+      },
+      "epoch": 256,
+      "floor": 460213682176,
+      "guard": {
+        "path": "/var/lib/jetstreamer/horizon251-published-guard-20261118-v1/horizon251-standalone-guard",
+        "sha256": "938889f9dcca0b4bf271cf8c2cbad985edc3d841f944d132f1e96c8fad81386d"
+      },
+      "guard_cpu": "48",
+      "guard_plan": {
+        "gid": 0,
+        "mode": 256,
+        "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/capacity-witness-121816-12664501777/guard-plan.json",
+        "sha256": "1c3d68645c8aeab6c35ec718dde6a9a6b6ab3a8e7e6c114f6f7c536eff430d0f",
+        "size": 492,
+        "uid": 0
+      },
+      "guard_timer": "horizon-256-singleton-protective-v1.timer",
+      "guard_timer_iid": "9b1685f1622d46d0b4d914748aa9438b",
+      "guard_unit": "horizon-256-singleton-protective-v1.service",
+      "maximum_guard_age_seconds": 120,
+      "maximum_worker_vmas": 3500000,
+      "node": {
+        "path": "/var/lib/jetstreamer/horizon252-regional-node-v268/jetstreamer-node",
+        "sha256": "67691e853b6700d8e15f65a7c3ab8ea589f50597013707155561e7a1f29f56d0"
+      },
+      "owner": {
+        "ActiveState": "active",
+        "AllowedCPUs": "48-55",
+        "ControlGroup": "/system.slice/horizon-qualify-256-singleton-v1.service",
+        "Delegate": "no",
+        "Id": "horizon-qualify-256-singleton-v1.service",
+        "InvocationID": "fe06200f82074fc38ef370999d6024dd",
+        "Job": "",
+        "KillMode": "control-group",
+        "LoadState": "loaded",
+        "MainPID": "122089",
+        "MemoryMax": "171798691840",
+        "MemorySwapMax": "0",
+        "NRestarts": "0",
+        "Restart": "no",
+        "Result": "success",
+        "SubState": "running"
+      },
+      "profile": {
+        "gid": 0,
+        "mode": 256,
+        "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/profile.json",
+        "sha256": "6bea7df4fc9dd672d9f6938c9aeb180ebf7f3602c1c3cbbc59c07ae6ec706975",
+        "size": 6878,
+        "uid": 0
+      },
+      "receipt_bytes": 1073741824,
+      "registration": {
+        "gid": 0,
+        "mode": 256,
+        "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/cadence-registration.json",
+        "sha256": "d985e9a9d561615a31c4445e8c25cbb391cf73e10e84bb7c9e300f750c539cc4",
+        "size": 1433,
+        "uid": 0
+      },
+      "root": "/home/ubuntu/.jetstreamer-private/qualification-256-singleton-v1",
+      "sampling_bytes": 10737418240,
+      "start_ticks": 1267163,
+      "tree_cap": 514359320727,
+      "unit": "horizon-qualify-256-singleton-v1.service",
+      "worker": {
+        "path": "/var/lib/jetstreamer/horizon-supported235-shrink-debt-e3f15eb2-v1/jetstreamer-historical-worker-v1-7-15",
+        "sha256": "c3b2c33420bcf6b6809d7f0b43309e7d57d2791a88e2d4074d21d4f636c521e4"
+      },
+      "worker_executable": "/home/ubuntu/.jetstreamer-private/qualification-256-singleton-v1/state/destination-e87d3309e8955a50c10dd582a942fdf1f28aee684707a7df42252f420c3d9c42/work/root-cohort-256-256/run-122089-1796882059685188131/scratch/.historical-runtime/jetstreamer-historical-parent-lqbkwd/bound-worker/historical-worker",
+      "worker_pid": 123594,
+      "worker_start_ticks": 1274152
+    }
+  ],
+  "references": {
+    "completion": {
+      "path": "/var/lib/jetstreamer/horizon229-registry-recovery-admission-dec11-v2/completion.json",
+      "sha256": "918f3aef23cbbd79c2e8d5325116872a09673de21ce712b80bbacfd83fcf4c83"
+    },
+    "fleet": {
+      "path": "/var/lib/jetstreamer/horizon229-registry-recovery-admission-dec11-v2/fleet.json",
+      "sha256": "1d93908013499533c87d175cbd36dc8bf51ea752cbb62a9d54f661d3b511125d"
+    },
+    "identity_baseline_quote": {
+      "gid": 0,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon262-foundation-roster-229-98986209-ext4-1796971028961694368/roster.json",
+      "sha256": "a2eee1285f187d4090f9cb018caad8e250b13bde3fb4397965541cb71f9a4595",
+      "size": 20792,
+      "uid": 0
+    },
+    "missing_registry_failure": {
+      "gid": 0,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon262-foundation-roster-229-private-verify-1796971121085287366/failure.json",
+      "sha256": "3a54d41155450a23e53afa7494faa58934d9c54b42290c0009f016aaac8f7dda",
+      "size": 151,
+      "uid": 0
+    },
+    "observer": {
+      "path": "/var/lib/jetstreamer/horizon229-registry-recovery-admission-dec11-v2/observer.json",
+      "sha256": "71da4d4304e8313aca16b784c8b4e2829e9e5c91101ec25b731ed6c0db27f990"
+    },
+    "startup_release": {
+      "gid": 0,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon229-98986209-bank98984299-disk-v1/startup-release.json",
+      "sha256": "1d043f4f2be4a7f5c898446b5fac4dd0cdf70d3b9d1e7f06fa7af923ab4c601b",
+      "size": 4442,
+      "uid": 0
+    }
+  },
+  "schema": "foundation-registry229-one-shot-recovery-plan-v1",
+  "siblings": [
+    94,
+    95
+  ],
+  "source_revision": "aef32d54eb6bd62320a47b51da3c66c8eea8ebef",
+  "unit": "qa-foundation-229-registry-recovery-fleet-build-dec11-v1.service",
+  "watcher": {
+    "argv": [
+      "/var/lib/jetstreamer/horizon229-98984299-controls-collector-build-dec11-v1/output/horizon266-overlap-compare",
+      "monitor-hourly229-98986209-bank98984299-disk-terminal",
+      "215bfb2300e0576390becdc49c27921f71c488892291edbbcc9ea8ea44a32427"
+    ],
+    "artifact": {
+      "path": "/var/lib/jetstreamer/horizon229-98984299-controls-collector-build-dec11-v1/output/horizon266-overlap-compare",
+      "sha256": "a93b94f884ac7cbfca81388015ec55b0f107d37d7e26be8a807c533de4ce09c0"
+    },
+    "owner": {
+      "ActiveState": "active",
+      "AllowedCPUs": "25",
+      "ControlGroup": "/system.slice/epoch229-98986209-bank98984299-disk-terminal-v1.service",
+      "Delegate": "no",
+      "Id": "epoch229-98986209-bank98984299-disk-terminal-v1.service",
+      "InvocationID": "078b50ba18e448dfbdeda85472389a65",
+      "Job": "",
+      "KillMode": "control-group",
+      "LoadState": "loaded",
+      "MainPID": "1143887",
+      "MemoryMax": "2147483648",
+      "MemorySwapMax": "0",
+      "NRestarts": "0",
+      "Restart": "no",
+      "Result": "success",
+      "SubState": "running"
+    },
+    "receipt": {
+      "gid": 0,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon229-98986209-bank98984299-disk-v1/terminal-watcher.json",
+      "sha256": "9d2207c941c860d6e64a005769ad8970c8e799143ae2afe6dece17300a0716aa",
+      "size": 816,
+      "uid": 0
+    },
+    "start_ticks": 10167047
+  }
+}
