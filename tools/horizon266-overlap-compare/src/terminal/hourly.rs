@@ -1,4 +1,6 @@
 //! Close Foundation's first-hourly private replays and its exact guard.
+#[path = "hourly264_114141852_retained.rs"]
+mod retained264_114141852;
 #[path = "hourly229_causal.rs"]
 mod hourly229_causal;
 #[path = "hourly229_later_causal.rs"]
