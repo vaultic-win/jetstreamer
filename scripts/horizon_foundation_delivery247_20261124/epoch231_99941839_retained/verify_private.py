@@ -83,7 +83,7 @@ def plan(release=None):
         release = bound(bound(ref(STATE/"dispatch-scope.json"))["roster_release"])
     checked = semantic("qualify-retained231-poh-source", release=release)
     assert checked["profile"] == ref(RUNTIME/"profile.json") == release["retained231_99941839"]["profile"]
-    assert checked["profile"]["sha256"] == "8e5483b90cd1ae12e90c15ef53057bfd617bc094cc5a9f6aac23dd5f8cfd3cab"
+    assert checked["profile"]["sha256"] == "008bbedcd906ac680fab03f2ed9cbb96422d441f37d3195e0089c0228de95151"
     return dict(reader=reader,build=ref(READER_BUILD),tip=tip,compiled_paths=len(build["compiled_sources"]),
                 scope_paths=scope["compared_paths"],source=checked["source"],source_gate=checked,
                 argv=[reader["path"],str(ARCHIVE),"--full","--threads","4","--anchor",str(BOOT),ANCHOR,"--expected-terminal",str(END),LAST_HASH])
