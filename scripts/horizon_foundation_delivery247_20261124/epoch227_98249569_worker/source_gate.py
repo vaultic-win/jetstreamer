@@ -27,6 +27,12 @@ def source_gate(kit):
  for name,r in donors.items():assert c['ref'](r['path'])==r
  for name in ('terminal231.py','auxiliary.py','prepare-230.py'):assert c['ref'](kit/name)['sha256']==donors[name]['sha256']
  donor=c['bound'](donors['accepted-build.json']);assert donor['tests_passed'] and donor['cgroup_drained'] and donor['pid1_success']
+ native_release=c['bound'](donors['current-native-release.json'])
+ native=c['bound'](donors['current-native-accepted.json'])
+ assert native_release['build']==donors['current-native-accepted.json']
+ assert native['tests_passed'] and native['artifact']==native_release['roster']==c['ref'](native_release['roster']['path'])
+ for path,digest in native['source_hashes'].items():
+  assert hashlib.sha256(c['git'](tree,'show','origin/account-updates:'+path)).hexdigest()==digest,path
  for r in m['toolchain'].values():assert c['ref'](r['path'])==r
  return m
 

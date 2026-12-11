@@ -2,8 +2,8 @@
 from pathlib import Path
 import hashlib,json,re,stat,subprocess
 
-KIT=Path('/var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v1')
-UNIT='qa-foundation-227-98249569-worker-build-dec11-v1.service'
+KIT=Path('/var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v2')
+UNIT='qa-foundation-227-98249569-worker-build-dec11-v2.service'
 FEATURE='epoch227-v1-6-25-retained-98249569'
 PACKAGE='jetstreamer-historical-worker-v1-6-25'
 CPUS={12,13,28,29}

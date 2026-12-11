@@ -8,9 +8,9 @@ import subprocess
 import time
 
 V = Path("/var/lib/jetstreamer")
-KIT = V/"horizon227-98249569-worker-build-dec11-v1"
-UNIT = "qa-foundation-227-98249569-worker-build-dec11-v1.service"
-RELEASE = V/"horizon231-99941839-retained-controls-native-build-dec11-v4/native-roster-release.json"
+KIT = V/"horizon227-98249569-worker-build-dec11-v2"
+UNIT = "qa-foundation-227-98249569-worker-build-dec11-v2.service"
+RELEASE = V/"horizon212-91656907-retained-controls-native-build-dec11-v1/native-roster-release.json"
 LOCK=V/"horizon-seven-publication-controller-v222/cycle.lock"
 CPUS={12,13,28,29}
 DURATION=500
@@ -70,11 +70,7 @@ def live(census,kit,cpu,ram,disk):
     aux = {name for name, info in held.items() if info["active"]}
     aux_charge = sum(row["application_ram_bytes"] for name,row in held.items()
                      if not row["active"] or name not in census["owners"])
-    terminal_reader=runpy.run_path(str(KIT/"terminal231.py"))["observe"]
-    terminals=terminal_reader(census)
-    assert running-guards == set(census["owners"]) | aux | set(terminals), (running-guards, set(census["owners"]), aux, set(terminals))
-    for row in terminals.values():
-        assert reserved.isdisjoint(mask(row["systemd"]["AllowedCPUs"]))
+    assert running-guards == set(census["owners"]) | aux, (running-guards, set(census["owners"]), aux)
     aux_envelopes = {name: props(name, ["ActiveState", "MainPID", "InvocationID", "AllowedCPUs", "MemoryMax", "MemorySwapMax"]) for name in aux}
     for row in aux_envelopes.values():
         assert reserved.isdisjoint(mask(row["AllowedCPUs"]))
@@ -98,8 +94,7 @@ def live(census,kit,cpu,ram,disk):
     assert get_direct()==direct
     for name,saved in aux_envelopes.items():
         assert props(name,list(saved))==saved,name
-    assert terminal_reader(census)==terminals
-    return dict(registered_terminal_231=terminals,margins=margins,owners=sorted(census["owners"]),guards=sorted(guards),cpus=sorted(cpu),siblings=sorted(reserved-cpu),
+    return dict(margins=margins,owners=sorted(census["owners"]),guards=sorted(guards),cpus=sorted(cpu),siblings=sorted(reserved-cpu),
                 ram_bytes=ram,persistent_bytes=disk,auxiliary=aux_envelopes,held_mounts=held,held_and_auxiliary_ram_bytes=aux_charge,extra_266_disk=direct_disk)
 
 def main():
@@ -107,7 +102,7 @@ def main():
     c=runpy.run_path(str(KIT/'contract.py'))
     assert (KIT,UNIT,CPUS,RAM,DISK,DURATION)==tuple(c[n] for n in ('KIT','UNIT','CPUS','RAM','DISK','DURATION'))
     source_gate=runpy.run_path(str(KIT/'source_gate.py'))['source_gate'];source_gate(KIT)
-    assert ref(RELEASE)['sha256']=='bb76c85fe81e6e35148befb62504bdaa31deebd5191869474e9f304c08768dd3'
+    assert ref(RELEASE)['sha256']=='009ac42302cca23517a324c93da0d7524b4c8b4946f2fa230cd2127bd7d4a386'
     release=json.loads(RELEASE.read_bytes());assert ref(release['roster']['path'])==release['roster']
     census_dir=V/('horizon262-foundation-roster-227-98249569-worker-'+str(time.time_ns()))
     binding=json.loads(run(release['roster']['path'],str(census_dir),'--active-census-ready-226'))

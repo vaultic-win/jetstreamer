@@ -59,6 +59,20 @@ class Contract(unittest.TestCase):
   for name in ('terminal231.py','auxiliary.py','prepare-230.py'):
    self.assertEqual(hashlib.sha256((HERE/name).read_bytes()).hexdigest(),refs[name]['sha256'])
 
+ def test_current_native_replaces_legacy_terminal_supplement(self):
+  a=runpy.run_path(str(HERE/'admit.py'))
+  self.assertEqual(str(a['RELEASE']),'/var/lib/jetstreamer/horizon212-91656907-retained-controls-native-build-dec11-v1/native-roster-release.json')
+  refs=json.loads((HERE/'donor-references.json').read_text())
+  self.assertEqual(refs['current-native-release.json']['sha256'],'009ac42302cca23517a324c93da0d7524b4c8b4946f2fa230cd2127bd7d4a386')
+  live=next(n for n in ast.parse((HERE/'admit.py').read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='live')
+  text=ast.unparse(live)
+  self.assertNotIn('terminal_reader',text)
+  self.assertNotIn('registered_terminal_231',text)
+  self.assertIn("set(census['owners']) | aux",text)
+  self.assertIn("cap['required_hard_memory_bytes']",text)
+  self.assertIn("cap['required_remaining_memory_bytes']",text)
+  self.assertIn("cap['required_disk_bytes']",text)
+
  def test_build_retains_exact_feature_and_readonly_source_scope(self):
   feature=tomllib.loads((ROOT/'historical-runtime/v1_6_25/worker/Cargo.toml').read_text())['features']
   self.assertEqual(feature[C['FEATURE']],['epoch227-v1-6-25-qualification'])
