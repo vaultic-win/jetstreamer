@@ -2,9 +2,9 @@
 import datetime, hashlib, json, os, re, subprocess, runpy
 from pathlib import Path
 V=Path('/var/lib/jetstreamer')
-KIT=V/'horizon227-98249569-parent-build-dec11-v1'
+KIT=V/'horizon227-98249569-parent-build-dec11-v2'
 CONTROL=KIT/'controls'
-UNIT='qa-foundation-227-98249569-parent-build-dec11-v1.service'
+UNIT='qa-foundation-227-98249569-parent-build-dec11-v2.service'
 HERE=Path(__file__).resolve().parent
 SETTINGS=HERE/'runtime-settings.json'
 CONFIG=json.loads(SETTINGS.read_bytes()) if SETTINGS.exists() else {}
@@ -158,12 +158,6 @@ def donor_binding(reference):
     return d
 
 def released_fields(c,donor_ref,d):
-    assert c['schema']=='foundation-227-parent-cache-release-custody-v1' and c['donor']==donor_ref
-    assert c['boot_id']==d['boot_id'] and c['donor_invocation']==d['invocation']
-    assert c['direct_consumers']==c['current_loop_devices']==0 and c['replay_admitted'] is False
-    image=c['image'];assert image['path']==str(IMAGE) and image['filesystem_uuid']==IMAGE_UUID
-    assert (image['device'],image['inode'],image['bytes'],image['mode'],image['uid'],image['gid'],image['links'])==(66305,6275088,IMAGE_BYTES,0o100600,0,0,1)
-    assert image['allocated_bytes']==d['target_image_postexit_allocated_bytes'] and image['mtime_ns']>0 and image['ctime_ns']>0
-    assert c['consumer_check']['matching_consumers']==c['consumer_check']['loops']==0 and c['unmounted_filesystem_check']
-    for name in ('capture_actor','capture_common'):
-        assert re.fullmatch('[0-9a-f]{64}',c[name]['sha256']) and c[name]['sha256']!='0'*64
+    recovery=runpy.run_path(str(HERE/'recovery.py'))
+    proof,previous=recovery['binding'](globals())
+    recovery['custody_fields'](c,donor_ref,d,proof,previous)

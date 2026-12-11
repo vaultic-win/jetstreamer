@@ -47,8 +47,8 @@ class TestController(unittest.TestCase):
  def test_control_members_and_path_bindings(self):
   L=runpy.run_path(str(HERE/'launch.py'));dynamic={'recipe.json','parent-sources.json','runtime-settings.json','protocol-cache-binding.json'}
   self.assertTrue(all((HERE/n).is_file() for n in L['MEMBERS']-dynamic))
-  self.assertEqual(str(M['KIT']),'/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v1')
-  self.assertEqual(M['UNIT'],'qa-foundation-227-98249569-parent-build-dec11-v1.service')
+  self.assertEqual(str(M['KIT']),'/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2')
+  self.assertEqual(M['UNIT'],'qa-foundation-227-98249569-parent-build-dec11-v2.service')
   self.assertEqual(C['TEMPLATE']['proposal']['cpus'],[28,29,30,31])
   self.assertEqual(C['TEMPLATE']['environment']['JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256'],M['WORKER']['sha256'])
   for name in ['build.py','launch.py','verify-drain.py']:

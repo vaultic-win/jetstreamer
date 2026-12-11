@@ -4,7 +4,7 @@ from pathlib import Path
 M=runpy.run_path(str(Path(__file__).resolve().parent/'common.py'))
 V,KIT,CONTROL,UNIT,REPO,REV,LOCK,IMAGE=(M[k] for k in ('V','KIT','CONTROL','UNIT','REPO','REV','LOCK','IMAGE'))
 ref,bound,read,run,save,props=(M[k] for k in ('ref','bound','read','run','save','props'))
-MEMBERS={'common.py','custody.py','build.py','verify-drain.py','cargo_readback.py','source_watches.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','parent-sources.json','epoch-hashes.txt','retained_protocol.py','runtime-settings.json','contract.py','cache-donor-contract.json','protocol-cache-binding.json','recipe-template.json','source-preparation.json'}
+MEMBERS={'common.py','custody.py','build.py','verify-drain.py','cargo_readback.py','source_watches.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','parent-sources.json','epoch-hashes.txt','retained_protocol.py','runtime-settings.json','contract.py','cache-donor-contract.json','protocol-cache-binding.json','recipe-template.json','source-preparation.json','recovery.py'}
 def check():
     assert __debug__ and os.geteuid()==0 and Path(__file__).resolve()==CONTROL/'launch.py'
     b=read(CONTROL/'roster-binding.json');assert b['schema']=='foundation-227-98249569-parent-compiler-binding-v1'
@@ -29,6 +29,7 @@ def check():
     assert M['worker_binding']()==b['worker_binding']==read(CONTROL/'verified-worker-input.json')
     d=M['donor_binding'](b['donor_drain']);c=bound(b['released_custody']);M['released_fields'](c,b['donor_drain'],d)
     assert c['capture_actor']['sha256']==ref(CONTROL/'custody.py')['sha256'] and c['capture_common']['sha256']==ref(CONTROL/'common.py')['sha256']
+    assert c['capture_recovery']['sha256']==ref(CONTROL/'recovery.py')['sha256']
     assert runpy.run_path(str(CONTROL/'retained_protocol.py'))['binding_from_receipts'](b['donor_drain'])==read(CONTROL/'protocol-cache-binding.json')
     return b,release
 

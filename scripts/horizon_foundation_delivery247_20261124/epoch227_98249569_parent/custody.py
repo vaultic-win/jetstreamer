@@ -59,16 +59,20 @@ def no_consumers(identity):
 def capture(donor_ref):
     d=M['donor_binding'](donor_ref); image=metadata(IMAGE)
     assert (image['device'],image['inode'],image['mode'],image['uid'],image['gid'],image['links'],image['bytes'])==(66305,6275088,0o100600,0,0,1,M['IMAGE_BYTES'])
-    assert image['allocated_bytes']==d['target_image_postexit_allocated_bytes']
+    recovery=runpy.run_path(str(Path(__file__).resolve().parent/'recovery.py'))
+    proof,previous=recovery['binding'](M)
+    assert 0<image['allocated_bytes']<=M['IMAGE_BYTES']
     consumers=no_consumers(image)
     uuid=run('blkid','-p','-s','UUID','-o','value',IMAGE);assert uuid==d['image_filesystem_uuid']==M['IMAGE_UUID']
     fsck=subprocess.check_output(['/usr/sbin/e2fsck','-fn',str(IMAGE)],stderr=subprocess.STDOUT).decode()
     assert metadata(IMAGE)==image
     no_consumers(image);M['donor_binding'](donor_ref)
-    c=dict(schema='foundation-227-parent-cache-release-custody-v1',donor=donor_ref,donor_invocation=d['invocation'],
+    c=dict(schema='foundation-227-parent-failed-cache-release-custody-v2',donor=donor_ref,donor_invocation=d['invocation'],
         image=image|dict(filesystem_uuid=uuid),boot_id=d['boot_id'],unmounted_filesystem_check=fsck,
         current_loop_devices=0,direct_consumers=0,consumer_check=consumers,replay_admitted=False,
-        capture_actor=ref(__file__),capture_common=ref(Path(__file__).resolve().parent/'common.py'))
+        capture_actor=ref(__file__),capture_common=ref(Path(__file__).resolve().parent/'common.py'),
+        capture_recovery=ref(Path(__file__).resolve().parent/'recovery.py'),recovery=proof,
+        cache_artifacts_trusted=False,requires_complete_cargo_readback=True)
     M['released_fields'](c,donor_ref,d);return c
 
 def custody(binding):

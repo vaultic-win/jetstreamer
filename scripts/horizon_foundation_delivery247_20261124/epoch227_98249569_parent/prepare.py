@@ -18,6 +18,7 @@ def main():
     args=cli.parse_args();assert __debug__ and os.geteuid()==0
     def g(*a):return subprocess.check_output(['git','-c','safe.directory='+str(REPO),'-C',str(REPO),*a])
     assert not g('status','--porcelain','--untracked-files=all')
+    subprocess.run(['/usr/bin/python3','-IB',str(HERE/'test_build_features.py')],check=True)
     head=g('rev-parse','HEAD').decode().strip();assert args.revision==head
     assert subprocess.run(['git','-c','safe.directory='+str(REPO),'-C',str(REPO),'symbolic-ref','-q','HEAD'],capture_output=True).returncode==1,'parent source watches require detached HEAD'
     remote=g('ls-remote','origin','refs/heads/account-updates').decode().split()[0]
@@ -35,6 +36,12 @@ def main():
     d=M['donor_binding'](refs['donor_drain']);c=bound(refs['released_custody']);M['released_fields'](c,refs['donor_drain'],d)
     g('merge-base','--is-ancestor',d['source_revision'],'origin/account-updates')
     assert c['capture_actor']['sha256']==ref(HERE/'custody.py')['sha256'] and c['capture_common']['sha256']==ref(HERE/'common.py')['sha256']
+    assert c['capture_recovery']['sha256']==ref(HERE/'recovery.py')['sha256']
+    failure_group=bound(bound(c['recovery']['failed_source'])['source_manifest'])
+    failed_revision=c['recovery']['failed_revision'];g('merge-base','--is-ancestor',failed_revision,'origin/account-updates')
+    assert failure_group['source_revision']==failed_revision
+    for row in failure_group['parent_sources']:
+        assert hashlib.sha256(g('show',failed_revision+':'+row['file'])).hexdigest()==row['sha256'],row['file']
     donor_group=bound(d['source_manifest'])
     assert donor_group['source_revision']==d['source_revision']
     for row in donor_group['parent_sources']:
