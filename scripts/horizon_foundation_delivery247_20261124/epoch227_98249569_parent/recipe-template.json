@@ -1,0 +1,171 @@
+{
+  "argv": {
+    "release": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "build",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--features",
+      "epoch227-v1-6-25-checkpoint-98095759,epoch227-v1-6-25-retained-98249569",
+      "--message-format=json-render-diagnostics"
+    ],
+    "test": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--no-run",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--features",
+      "epoch227-v1-6-25-checkpoint-98095759,epoch227-v1-6-25-retained-98249569",
+      "--message-format=json-render-diagnostics"
+    ]
+  },
+  "bootstrap_name": "snapshot-98217355-GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx.tar.zst",
+  "cargo_lock": {
+    "bytes": 344121,
+    "path": null,
+    "sha256": "3ea6eaa2020b2f1962a77ca77eb10f96772f66e5a15923fbda095eb75d9516b0"
+  },
+  "checkpoint_names": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-runtime-inputs-v1/epoch-hashes.txt",
+    "sha256": "717b156cd0faeef701d45680d4b958138e718a49a396a79b738e28908aca5d73"
+  },
+  "commit": null,
+  "cwd": null,
+  "environment": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_HOME": "/work/cargo-home",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_NET_OFFLINE": "true",
+    "CARGO_TARGET_DIR": "/work/target",
+    "GIT_OPTIONAL_LOCKS": "0",
+    "HOME": "/tmp",
+    "JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256": "a546add6fc856fa1c5a17da4a58330c379833b2222327bb42fa3b3d7c6a675e7",
+    "LANG": "C",
+    "LC_ALL": "C",
+    "LIBCLANG_PATH": "/usr/lib/llvm-21/lib",
+    "PATH": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin:/usr/bin:/bin",
+    "ROCKSDB_LIB_DIR": "/work/sealed-native",
+    "ROCKSDB_STATIC": "1",
+    "RUSTC": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "RUSTC_WRAPPER": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v1/controls/parent-link.py",
+    "RUST_MIN_STACK": "67108864",
+    "TMPDIR": "/tmp"
+  },
+  "expected_backend": "solana-v1.6.25",
+  "ignored_tests": [
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry"
+  ],
+  "link_wrapper": {
+    "bytes": 673,
+    "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v1/controls/parent-link.py",
+    "sha256": "573837b877f3e22d1a0c243ed14ca1769cf2f5b9eac9f7f0ba482fef178c891e"
+  },
+  "predecessor_segment": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-runtime-inputs-v1/predecessor-segment.json",
+    "sha256": "782c62721edd9ef5deba039a6e1a4078b3dac15a309f014a4c144ef4ae695ac4"
+  },
+  "proposal": {
+    "cpus": [
+      28,
+      29,
+      30,
+      31
+    ],
+    "evidence_bytes": 268435456,
+    "image_bytes": 12884901888,
+    "memory_bytes": 30064771072,
+    "postexit_seconds": 180,
+    "root_timing_and_admission_required": true,
+    "swap_bytes": 0,
+    "tmpfs_within_memory_bytes": 8589934592,
+    "wall_seconds": 1200
+  },
+  "resolved_features": [
+    "epoch227-v1-6-25-checkpoint-98095759",
+    "epoch227-v1-6-25-retained-98249569"
+  ],
+  "schema": "foundation-227-98249569-parent-cargo-recipe-v1",
+  "source_census": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v1/controls/source-preparation.json",
+    "sha256": "b81ac07c4dfe1f2821c5b392b618fbf43aaee452409a9778e643172f4b5d6b3d"
+  },
+  "static_rocksdb": {
+    "bytes": 40348668,
+    "path": "/home/ubuntu/workspace/jetstreamer/target/release/build/librocksdb-sys-a53c016568a6018c/out/librocksdb.a",
+    "sha256": "696578bf261a9d032604b98b6d86d134951b45c72b582c7cdc272d8bf69bfc00"
+  },
+  "tests": [
+    "epoch212_presence::tests::only_the_bound_212_windows_enable_the_correction",
+    "epoch212_presence::tests::proven_collision_does_not_change_adjacent_presence",
+    "compatibility::tests::bounded_historical_envelopes_route_to_checkpoint_gated_exact_candidates",
+    "early_snapshot_tests::focused_qualification_filters_and_requires_canonical_checkpoints",
+    "epoch212_presence::tests::retained_following_window_requires_both_exact_collisions",
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91656907::retained_91656907_window_preserves_exact_collisions",
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_changed_bounds_and_claims",
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_checkpoint_cursor_or_prefix_drift",
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry",
+    "epoch227_checkpoint::tests::only_the_exact_private_window_is_accepted",
+    "epoch227_checkpoint::tests::retained_98241655_keeps_the_held_bootstrap_and_checks_both_prior_checkpoints",
+    "epoch227_checkpoint::retained_98249569::tests::retained_98249569_keeps_bootstrap_five_names_and_all_previous_checkpoints",
+    "epoch227_checkpoint::retained_98249569::tests::retained_98249569_rejects_every_prior_field_and_raw_cursor_mutation",
+    "epoch227_checkpoint::retained_98249569::tests::retained_98249569_rejects_predecessor_shortening_and_foreign_identity"
+  ],
+  "toolchain": {
+    "cargo": {
+      "bytes": 40688400,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "sha256": "ff3022fcbd13b08434ea7afde9a0ef9d5b3f5c17b5fc7a40031be3ee000a6a24"
+    },
+    "rustc": {
+      "bytes": 645016,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+    },
+    "rustdoc": {
+      "bytes": 12806952,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustdoc",
+      "sha256": "20cd7cc9f165bf75caa8d9e8dd06b0cfdad17550eb27a0cdfeba105e9bab618a"
+    }
+  },
+  "tree": null,
+  "window": {
+    "blocks": 30300,
+    "bootstrap": 98217355,
+    "epoch": 227,
+    "first": 98217356,
+    "last": 98249569,
+    "new_blocks": 7500,
+    "new_first": 98241656,
+    "new_positions": 7914,
+    "new_skips": 414,
+    "positions": 32214,
+    "skips": 1914,
+    "strict_overlap_blocks": 22800,
+    "strict_overlap_positions": 24300,
+    "strict_overlap_skips": 1500
+  },
+  "worker": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v3/output/jetstreamer-historical-worker-v1-6-25",
+    "sha256": "a546add6fc856fa1c5a17da4a58330c379833b2222327bb42fa3b3d7c6a675e7"
+  },
+  "worker_acceptance": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v3/accepted-build.json",
+    "sha256": "01478526aca42f15d278f98f220d8d877127c2fbc9705c59504dd2e02b3cc834"
+  },
+  "worker_environment": "JETSTREAMER_HISTORICAL_WORKER_V1_6_25"
+}

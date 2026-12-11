@@ -1,0 +1,258 @@
+{
+  "admission": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/admission.json",
+    "sha256": "f24f43badce346329728d417ab0352c2921ecf536c929e2c3abf4ba4ab537cd7"
+  },
+  "argv": {
+    "release": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "build",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--message-format=json-render-diagnostics"
+    ],
+    "test": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--no-run",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--message-format=json-render-diagnostics"
+    ]
+  },
+  "artifact_readback": {
+    "all_declared_files_verified": true,
+    "harness_image_path": "target/release/deps/jetstreamer_node-8d028d5c94a235f2",
+    "parent_image_path": "target/release/jetstreamer-node",
+    "profile_alias_turnovers": [],
+    "release": {
+      "cargo_stream_sha256": "9825d5a08bdfe8e0616def2acd0238f5af4b09bbf41eb067c38b06b19d926103",
+      "file_paths": 1840,
+      "fresh": 994,
+      "manifest": {
+        "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/release-artifacts.json",
+        "sha256": "a579cc8cdd60ccabc756dd8e5ea88563e2f68b2bf285aa3540cb00e7717c7fce"
+      },
+      "packages": 997
+    },
+    "shared_paths": 1699,
+    "test": {
+      "cargo_stream_sha256": "400ee91e7d7ca091e849541555d55bef0dbd78e240215183250399a89b285442",
+      "file_paths": 1840,
+      "fresh": 995,
+      "manifest": {
+        "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/test-artifacts.json",
+        "sha256": "df71bdc67b2fb9af869d95e674fef2397289d059ed6255d7660e76cf36941c39"
+      },
+      "packages": 997
+    },
+    "unique_final_paths": 1981
+  },
+  "build": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/build.json",
+    "sha256": "bb340075d60477ce898f78b5a83e8828fae6fc156ff6aaa64f21d5a92a58fce8"
+  },
+  "donor": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/verified-drain.json",
+    "sha256": "b0d6c1466ea065f33e12ef7f9b06f09607cd483e597bad15de3a197cc4dda354"
+  },
+  "features": [],
+  "ignored_tests": [
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry"
+  ],
+  "invocation": "1ba9d99af9af477987704f63517c692e",
+  "launch": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/launch.json",
+    "sha256": "9ca121ce3038f95560fdb030726bf6e3eee4e4512149990940e612d074af3fa4"
+  },
+  "original_target_custody": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/target-custody.json",
+    "sha256": "daced1060c3de8bfe90dda24592764fb934940ac66b2866201dec86b786854fd"
+  },
+  "parent": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/jetstreamer-node",
+    "sha256": "bab8522ccfc8606867716dad359ccebcbcd49177821cb4a54aa9048f357e999f"
+  },
+  "retained_protocol_dependency": {
+    "artifacts": {
+      "target/release/deps/libjetstreamer_historical_protocol_current-6981d2f778d550fa.rlib": "a54d7c26ce267a1b819f4c2bfc867e99b7dc76a190a7b2360716b402b902c0b9",
+      "target/release/deps/libjetstreamer_historical_protocol_current-6981d2f778d550fa.rmeta": "2f5f6b53d2e170c7d8a84cc646757715a4d43569b5d94cdd07bc83ba45efbedc"
+    },
+    "binding": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/protocol-cache-binding.json",
+      "sha256": "cbeaed778217ed7878b2afae860f71623d16b7282676da30f9213b059184f354"
+    },
+    "canonical_source_path": "/home/ubuntu/.jetstreamer-private/foundation212-following-source-dec11/historical-runtime/protocol-schema/src/lib.rs",
+    "donor": {
+      "path": "/var/lib/jetstreamer/horizon231-99941839-retained-parent-build-dec11-v3/verified-drain.json",
+      "sha256": "e28a7978b6f4488d7ebe624025dbe950db4e23fad9e2834a5af76eef90a46d2d"
+    },
+    "new_artifact_fresh": true,
+    "normalized_depfile_sha256": "9a0d156ef170bb0736e3df4b067951ebd5ea4bbbfcd7fa5934a208b93ae915d5",
+    "original_include_path": "/home/ubuntu/.jetstreamer-private/foundation231-parent-single-harness-dec11/historical-runtime/protocol-current/../protocol-schema/src/lib.rs",
+    "raw_depfile_sha256": "10c031f38d66b41702a80b8a15bd61c95ddbec180f7337961f73d38be9804a33",
+    "source_hashes": {
+      "historical-runtime/protocol-current/Cargo.toml": "f71ac4643cbd2c15ff19d852b0d0dec900ecd8cd0ef76a270dc094812917a6b1",
+      "historical-runtime/protocol-current/src/lib.rs": "ebb1332fe284bb7ebe92dac622845d5e2cb2dd02cff30c08159e4b525daa048d",
+      "historical-runtime/protocol-schema/src/lib.rs": "fd7d627a45cbda300e9689396e6538da126f6e765af90400f77d6d516ef34ce1"
+    },
+    "source_identities": {
+      "/home/ubuntu/.jetstreamer-private/foundation212-following-source-dec11/historical-runtime/protocol-current/Cargo.toml": [
+        {
+          "path": "/home/ubuntu/.jetstreamer-private/foundation212-following-source-dec11/historical-runtime/protocol-current/Cargo.toml",
+          "sha256": "f71ac4643cbd2c15ff19d852b0d0dec900ecd8cd0ef76a270dc094812917a6b1"
+        },
+        {
+          "st_ctime_ns": 1796982904146218545,
+          "st_dev": 66305,
+          "st_ino": 12586053,
+          "st_mtime_ns": 1796982904146218545,
+          "st_size": 224
+        }
+      ],
+      "/home/ubuntu/.jetstreamer-private/foundation212-following-source-dec11/historical-runtime/protocol-current/src/lib.rs": [
+        {
+          "path": "/home/ubuntu/.jetstreamer-private/foundation212-following-source-dec11/historical-runtime/protocol-current/src/lib.rs",
+          "sha256": "ebb1332fe284bb7ebe92dac622845d5e2cb2dd02cff30c08159e4b525daa048d"
+        },
+        {
+          "st_ctime_ns": 1796982904146720789,
+          "st_dev": 66305,
+          "st_ino": 12586055,
+          "st_mtime_ns": 1796982904146720789,
+          "st_size": 204
+        }
+      ],
+      "/home/ubuntu/.jetstreamer-private/foundation212-following-source-dec11/historical-runtime/protocol-schema/src/lib.rs": [
+        {
+          "path": "/home/ubuntu/.jetstreamer-private/foundation212-following-source-dec11/historical-runtime/protocol-schema/src/lib.rs",
+          "sha256": "fd7d627a45cbda300e9689396e6538da126f6e765af90400f77d6d516ef34ce1"
+        },
+        {
+          "st_ctime_ns": 1796982904146771155,
+          "st_dev": 66305,
+          "st_ino": 12586058,
+          "st_mtime_ns": 1796982904146771155,
+          "st_size": 23330
+        }
+      ],
+      "/home/ubuntu/.jetstreamer-private/foundation231-parent-single-harness-dec11/historical-runtime/protocol-current/Cargo.toml": [
+        {
+          "path": "/home/ubuntu/.jetstreamer-private/foundation231-parent-single-harness-dec11/historical-runtime/protocol-current/Cargo.toml",
+          "sha256": "f71ac4643cbd2c15ff19d852b0d0dec900ecd8cd0ef76a270dc094812917a6b1"
+        },
+        {
+          "st_ctime_ns": 1796986547186637906,
+          "st_dev": 66305,
+          "st_ino": 9820383,
+          "st_mtime_ns": 1796986547186637906,
+          "st_size": 224
+        }
+      ],
+      "/home/ubuntu/.jetstreamer-private/foundation231-parent-single-harness-dec11/historical-runtime/protocol-current/src/lib.rs": [
+        {
+          "path": "/home/ubuntu/.jetstreamer-private/foundation231-parent-single-harness-dec11/historical-runtime/protocol-current/src/lib.rs",
+          "sha256": "ebb1332fe284bb7ebe92dac622845d5e2cb2dd02cff30c08159e4b525daa048d"
+        },
+        {
+          "st_ctime_ns": 1796986547187136866,
+          "st_dev": 66305,
+          "st_ino": 9820385,
+          "st_mtime_ns": 1796986547187136866,
+          "st_size": 204
+        }
+      ],
+      "/home/ubuntu/.jetstreamer-private/foundation231-parent-single-harness-dec11/historical-runtime/protocol-schema/src/lib.rs": [
+        {
+          "path": "/home/ubuntu/.jetstreamer-private/foundation231-parent-single-harness-dec11/historical-runtime/protocol-schema/src/lib.rs",
+          "sha256": "fd7d627a45cbda300e9689396e6538da126f6e765af90400f77d6d516ef34ce1"
+        },
+        {
+          "st_ctime_ns": 1796986547187167633,
+          "st_dev": 66305,
+          "st_ino": 9820388,
+          "st_mtime_ns": 1796986547187167633,
+          "st_size": 23330
+        }
+      ]
+    }
+  },
+  "schema": "foundation-227-parent-accepted212-cache-donor-v1",
+  "source": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/source.json",
+    "sha256": "4c73944a9e1952eed266f85be173a8365f914e306c873014c5fcf6279b01a435"
+  },
+  "source_manifest": {
+    "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/controls/parent-sources.json",
+    "sha256": "3c6fad0101961bd8ed5eb0385cbab3ccad0fd593329bfa6106c94c5febbd1d13"
+  },
+  "source_revision": "7ef20c27d223b0e5af15b449b9f864e6210a6eb8",
+  "test_runs": {
+    "compatibility::tests::bounded_historical_envelopes_route_to_checkpoint_gated_exact_candidates": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/test-2.json",
+      "sha256": "e53491d660e8d09fb64f9bf05deadb698b807adb476ed736f3a06e431bc9e1c8"
+    },
+    "early_snapshot_tests::focused_qualification_filters_and_requires_canonical_checkpoints": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/test-3.json",
+      "sha256": "971d63c3b5dd264a921c93f0866294240e1f80887cd40dddf1b2a0e98dafd380"
+    },
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/test-9.json",
+      "sha256": "25373eda5222538f1e3779ccf0fe36907f7ac22879fbef40933c74caae3cd288"
+    },
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_changed_bounds_and_claims": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/test-7.json",
+      "sha256": "73ad20765aeabc79b78e1b98f1b800a3cfe0b271a84aa1184772412d13767a9f"
+    },
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_checkpoint_cursor_or_prefix_drift": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/test-8.json",
+      "sha256": "80f9bbf8880a5057b847d32f8632426a13a8341e2fd4e45b5c715520708f72a3"
+    },
+    "epoch212_presence::retained_91656907::retained_91656907_window_preserves_exact_collisions": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/test-6.json",
+      "sha256": "5da97e86c93474e87d428779f2e4fc249fa01d7ba47cccb97affb7d2bd5a26a2"
+    },
+    "epoch212_presence::tests::only_the_bound_212_windows_enable_the_correction": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/test-0.json",
+      "sha256": "f68a44f782b581be867fffaaa8a2f9f837fb5e01a2cd918b40e5aa6315925e5a"
+    },
+    "epoch212_presence::tests::proven_collision_does_not_change_adjacent_presence": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/test-1.json",
+      "sha256": "c1306750080650cb2f0f5834afe57403ef7d4332596365e9a1f39cee510fb47e"
+    },
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/test-5.json",
+      "sha256": "9ac0c9990b9d7e0dfc7b1b755399810135496706bc3fc9c4d5cd749dbf3b34ab"
+    },
+    "epoch212_presence::tests::retained_following_window_requires_both_exact_collisions": {
+      "path": "/var/lib/jetstreamer/horizon212-91656907-parent-build-dec11-v1/output/test-4.json",
+      "sha256": "4ddc9627f46d1610d2e6a5cf9d6e06f9ea9e3865d820d1f6a074f03177c793ca"
+    }
+  },
+  "tests": [
+    "epoch212_presence::tests::only_the_bound_212_windows_enable_the_correction",
+    "epoch212_presence::tests::proven_collision_does_not_change_adjacent_presence",
+    "compatibility::tests::bounded_historical_envelopes_route_to_checkpoint_gated_exact_candidates",
+    "early_snapshot_tests::focused_qualification_filters_and_requires_canonical_checkpoints",
+    "epoch212_presence::tests::retained_following_window_requires_both_exact_collisions",
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91656907::retained_91656907_window_preserves_exact_collisions",
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_changed_bounds_and_claims",
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_checkpoint_cursor_or_prefix_drift",
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry"
+  ],
+  "unit": "qa-foundation-212-91656907-parent-build-dec11-v1.service"
+}
