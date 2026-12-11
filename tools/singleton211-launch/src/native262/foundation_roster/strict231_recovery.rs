@@ -4,8 +4,8 @@ pub(super) const UNIT: &str = "foundation-231-99941839-strict-overlap-recovery-v
 pub(super) const COLLECT: &str =
     "foundation-231-99941839-strict-overlap-recovery-collect-v1.service";
 const STATE: &str = "/var/lib/jetstreamer/horizon231-99941839-strict-overlap-recovery-dec11-v1";
-// Intentionally unqualified. Root must replace this after the actual actor build and drain.
-const ACTOR_SHA: &str = "UNQUALIFIED_STRICT231_ACTOR";
+// Qualified actor build 518d8fa6: seven policy tests plus actual metadata fixture and physical drain.
+const ACTOR_SHA: &str = "6d41b3fb75e208605e3f2d5bb877d7a58a2b8fdca4d10ff9d5ad61a90ebf9c83";
 const SOURCE: &[u8] =
     include_bytes!("../../../../horizon257-source-profile/src/bin/epoch231_strict_recovery.rs");
 const POLICY: &[u8] =
