@@ -56,7 +56,7 @@ def main():
     args=cli.parse_args()
     assert __debug__ and os.geteuid()==0 and re.fullmatch('[0-9a-f]{40}',args.revision)
     launcher=RUNTIME/'launch.py'
-    assert hashlib.sha256(launcher.read_bytes()).hexdigest()=='9317f822c57c2d5e7a2b6517c3d21b66625d3004993ce2ddadf732c0e085a982'
+    assert hashlib.sha256(launcher.read_bytes()).hexdigest()=='bab752aced85eb27f228b5cb6d081e0347247e31f37be769d20b26f01d66c36c'
     h=runpy.run_path(str(launcher))['common']()
     tip=h['git']('rev-parse','origin/account-updates').decode().strip()
     own_source='scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98985338/prepare_verification.py'

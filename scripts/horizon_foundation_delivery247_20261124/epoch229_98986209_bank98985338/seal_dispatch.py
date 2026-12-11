@@ -10,6 +10,41 @@ import runpy
 STATE=Path('/var/lib/jetstreamer/horizon229-98986209-bank98985338-disk-v1')
 PRIOR=Path('/var/lib/jetstreamer/horizon229-98986209-bank98985338-disk-v1/deployment-seal-receipt.json')
 
+REQUIRED_TESTS = {'collector': ['terminal::hourly::hourly229_fourth_causal::tests::entry_ordinal_accounts_for_ticks_and_previous_transactions',
+               'terminal::hourly::hourly229_fourth_causal::tests::wrong_bank_poh_or_slot_fails',
+               'terminal::hourly::hourly229_fourth_causal::causal_negatives::merkle_rejects_leaf_order_duplicates_and_token_reinsertion',
+               'terminal::hourly::hourly229_fourth_causal::causal_negatives::bank_inputs_and_worker_identity_are_bound',
+               'terminal::hourly::hourly229_fourth_causal::signed_negatives::changed_signed_transaction_fee_status_and_entry_are_rejected',
+               'terminal::hourly::hourly229_fourth_causal::later_negatives::later_signed_wire_fee_status_index_and_entry_are_bound',
+               'terminal::hourly::hourly229_fourth_causal::later_negatives::later_reconstruction_rejects_every_bank_input_drift',
+               'terminal::hourly::hourly229_fourth_causal::later_negatives::later_single_leaf_requires_the_exact_unchanged_token_and_stock_bank',
+               'terminal::hourly::hourly229_fourth_causal::later_negatives::later_slot_hashes_and_dynamic_worker_image_are_exact',
+               'terminal::hourly::hourly229_fourth_causal::later_negatives::later_trace_parser_rejects_duplicates_missing_fields_and_wrong_order',
+               'terminal::hourly::hourly229_fourth_causal::later_negatives::later_source_binds_the_retained_parent_links_without_inventing_block_67',
+               'terminal::hourly::hourly229_fourth_causal::later_negatives::later_causal_revalidates_the_retained_signed_source_and_wire_identities',
+               'terminal::hourly::hourly229_fourth_causal::third_discriminator::tests::third_transactions_require_exact_wire_fee_status_and_entry',
+               'terminal::hourly::hourly229_fourth_causal::third_discriminator::tests::third_trace_requires_two_banks_one_leaf_and_exact_slot_hashes',
+               'terminal::hourly::hourly229_fourth_causal::third_discriminator::tests::third_reconstruction_requires_one_unchanged_token_leaf',
+               'terminal::hourly::hourly229_fourth_causal::third_discriminator::tests::actual_third_diagnosis_is_bound_without_claiming_native_cause',
+               'terminal::hourly::hourly229_fourth_causal::fourth_discriminator::tests::fourth_source_and_plan_reject_foreign_or_promoted_diagnoses',
+               'terminal::hourly::hourly229_fourth_causal::fourth_discriminator::tests::fourth_transactions_require_exact_wire_fee_status_and_entry',
+               'terminal::hourly::hourly229_fourth_causal::fourth_discriminator::tests::fourth_trace_requires_two_banks_one_leaf_and_exact_slot_hashes',
+               'terminal::hourly::hourly229_fourth_causal::fourth_discriminator::tests::fourth_reconstruction_requires_one_unchanged_token_leaf',
+               'terminal::hourly::hourly229_fourth_causal::fourth_discriminator::tests::actual_fourth_diagnosis_is_bound_without_claiming_native_cause',
+               'terminal::causal229_fourth_poh::tests::complete_poh_and_all_edges_required',
+               'terminal::causal229_fourth_poh::tests::terminal_rejects_failed_foreign_and_unsigned_causal_evidence',
+               'terminal::causal229_fourth_poh::tests::real_causal_source_and_bank_are_bound'],
+ 'fleet': ['fleet::focused_foundation::tests::fourth_causal_229_shared_receipts_require_exact_key_path_digest_mode_and_group',
+           'fleet::focused_foundation::tests::fourth_causal_229_rejects_old_runtime_semantics_unaccounted_trace_and_limits',
+           'fleet::focused_foundation::tests::trace_229_and_original_launches_and_guards_keep_distinct_scopes',
+           'fleet::focused_foundation::tests::fourth_causal_229_sealed_fixture_and_repaired_worker_are_bound'],
+ 'roster': ['native262::foundation_roster::fourth229_98986209::tests::fourth_causal_policy_rejects_stock_worker_failure_shortcut_and_unaccounted_trace',
+            'native262::foundation_roster::fourth229_98986209::tests::recorded_229_fourth_causal_ext4_fixture_passes_preflight',
+            'native262::foundation_roster::focused::tests::fourth_causal229_is_discoverable_by_the_generic_roster',
+            'native262::foundation_roster::focused::tests::every_hourly_replay_is_registered_for_live_owner_accounting',
+            'native262::foundation_roster::focused::tests::every_hourly_replay_has_one_global_scope_registration',
+            'native262::foundation_roster::verification_handoff::tests::fourth229_verifier_is_separate_and_reuses_only_drained_replay_cores']}
+
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
     for item in ('roster','collector','fleet'):
@@ -36,11 +71,7 @@ def main():
         b=h['bound'](proof)
         assert b['tests_passed'] and b['publication_authorized'] is False and b['source_hashes']
         assert b['artifact']==h['reference'](b['artifact']['path'])
-        exact={'roster':['native262::foundation_roster::fourth229_98986209::tests::recorded_229_third_causal_ext4_fixture_passes_preflight'],
-            'collector':['terminal::causal229_fourth_poh::tests::real_causal_source_and_bank_are_bound',
-                'terminal::hourly::hourly229_fourth_causal::later_negatives::later_causal_revalidates_the_retained_signed_source_and_wire_identities',
-                'terminal::hourly::hourly229_fourth_causal::third_discriminator::tests::actual_third_diagnosis_is_bound_without_claiming_native_cause'],
-            'fleet':['fleet::focused_foundation::tests::fourth_causal_229_sealed_fixture_and_repaired_worker_are_bound']}[label]
+        exact=REQUIRED_TESTS[label]
         for test in exact:
             output=b['additional_exact_tests'][test]
             assert f'test {test} ... ok' in output and '1 passed; 0 failed; 0 ignored' in output,test
@@ -53,7 +84,8 @@ def main():
         assert required in b['source_hashes']
         if label=='collector':
             assert 'tools/horizon266-overlap-compare/src/terminal/hourly229_fourth_causal.rs' in b['source_hashes']
-            assert 'tools/horizon266-overlap-compare/src/terminal/hourly229_third_discriminator.rs' in b['source_hashes']
+            assert 'tools/horizon266-overlap-compare/src/terminal/hourly229_fourth_prior_discriminator.rs' in b['source_hashes']
+            assert 'tools/horizon266-overlap-compare/src/terminal/hourly229_fourth_discriminator.rs' in b['source_hashes']
             assert 'tools/horizon266-overlap-compare/src/terminal/causal229_fourth_poh.rs' in b['source_hashes']
         launch=h['bound'](b['launch']);unit=h['bound'](launch['admission'])['unit'];iid=launch['owner']['InvocationID']
         h['drained'](unit)

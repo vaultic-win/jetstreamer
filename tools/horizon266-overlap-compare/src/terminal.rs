@@ -2,6 +2,7 @@ use super::*;
 pub(super) mod causal229_poh;
 pub(super) mod causal229_later_poh;
 pub(super) mod causal229_third_poh;
+pub(super) mod causal229_fourth_poh;
 mod exit;
 mod hourly;
 pub(super) use hourly::retained212_poh;
@@ -1898,4 +1899,7 @@ pub(crate) fn monitor_hourly229_98986209_later_causal_disk_terminal(launch_sha: 
 }
 pub(crate) fn monitor_hourly229_98986209_third_causal_disk_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH229_98986209_THIRD_CAUSAL_DISK, launch_sha)
+}
+pub(crate) fn monitor_hourly229_98986209_fourth_causal_disk_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH229_98986209_FOURTH_CAUSAL_DISK, launch_sha)
 }
