@@ -5,7 +5,7 @@ KIT=Path('/var/lib/jetstreamer/horizon231-99941839-namespace-helper-build-dec11-
 TREE=Path('/home/ubuntu/.jetstreamer-private/foundation231-namespace-helper-qualification-dec11')
 REVISION='3c2dcc73570375070af1f186e2230a91fff6815d'
 UNIT='qa-foundation-231-99941839-namespace-helper-build-dec11-v1.service'
-RECOVERY=Path('/var/lib/jetstreamer/horizon231-99941839-helper-source-custody-dec11-v1')
+RECOVERY=Path('/var/lib/jetstreamer/horizon231-99941839-helper-source-custody-dec11-v2')
 assert Path(__file__).resolve()==RECOVERY/'verify-drain.py' and len(sys.argv)==2
 for sealed in (Path(__file__),RECOVERY/'checkout_source.py',RECOVERY/'recovery-plan.json'):
  assert sealed.resolve()==sealed and sealed.is_file() and sealed.stat().st_uid==0 and not sealed.stat().st_mode&0o222
@@ -27,7 +27,7 @@ inputs=bound(ref(KIT/'sources.json'));ad=bound(l['admission'])
 assert b['admission']==l['admission'] and b['invocation_id']==iid
 assert ad['actor']==ref(KIT/'build.py') and ad['source']==ref(KIT/'sources.json') and ad['unit']==UNIT
 assert b['source']==inputs['source'] and b['source_revision']==inputs['revision']==REVISION
-source_ref,source_identity=source_reference(inputs['source']['path'],TREE,REVISION,inputs['source'])
+source_ref,source_identity=source_reference(inputs['source']['path'],TREE,REVISION,inputs['source'],plan['source_identity'])
 assert b['artifact']==ref(KIT/'output/epoch231-runtime-helper')
 assert b['rustc']==inputs['rustc'] and b['dependencies']==inputs['dependencies']
 assert b['tests_passed'] is True and b['normal_tests_passed']==10 and b['exact_tests']==inputs['exact_tests']
@@ -37,7 +37,7 @@ assert b['publication_authorized'] is False
 git=['git','-c','safe.directory='+str(TREE),'-C',str(TREE)]
 assert subprocess.check_output([*git,'rev-parse','HEAD'],text=True).strip()==REVISION
 subprocess.run([*git,'merge-base','--is-ancestor',REVISION,'origin/account-updates'],check=True)
-assert source_reference(inputs['source']['path'],TREE,REVISION,inputs['source'])==(source_ref,source_identity)
+assert source_reference(inputs['source']['path'],TREE,REVISION,inputs['source'],plan['source_identity'])==(source_ref,source_identity)
 b.update(independent_validator=ref(__file__),source_custody_recovery=ref(RECOVERY/'recovery-plan.json'),source_identity=source_identity,original_validator=plan['original_validator'])
 acceptance=save(KIT/'accepted-build.json',dict(b,build=proof,launch=launch,pid1_success=cursor,cgroup_drained=True))
 print(json.dumps(acceptance),flush=True)
