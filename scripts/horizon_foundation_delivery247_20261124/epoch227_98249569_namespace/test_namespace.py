@@ -45,6 +45,17 @@ class NamespaceTests(unittest.TestCase):
   self.assertNotIn('file_digest',src);self.assertIn("--seal",src)
   text=(HERE/'fixture.py').read_text();self.assertIn('NoExecPaths={FIXTURE}',text);self.assertIn('snapshot verification: 5 snapshot hash(es)',text);self.assertIn('4 post-bootstrap checkpoint(s)',text)
   for p in HERE.glob('*.py'):ast.parse(p.read_bytes(),str(p))
+ def test_real_bind_assignment_has_no_empty_source_token(self):
+  rows=C['held_rows'](json.loads((HERE/'held-input-donor.json').read_bytes()),C['PARENT']['checkpoint_names'],C['PARENT']['predecessor_segment'])
+  d={'bindings':rows,'metadata_aliases':[],'worker':{'path':str(C['KIT']/'worker')}}
+  value=N['readonly_bind_assignment'](d)
+  self.assertEqual(len(value.split(' ')),8);self.assertNotIn('  ',value)
+  self.assertEqual(value.split(' '),[r['path']+':'+r['destination'] for r in rows]+[str(C['KIT']/'worker')+':'+str(C['KIT']/'worker')])
+  for changed in ['', 'relative', '/has space', '/bad:colon']:
+   bad=copy.deepcopy(d);bad['bindings'][0]['path']=changed
+   with self.subTest(changed=changed),self.assertRaises(AssertionError):N['readonly_bind_assignment'](bad)
+  bad=copy.deepcopy(d);bad['metadata_aliases']=[{}]
+  with self.assertRaises(AssertionError):N['readonly_bind_assignment'](bad)
  def test_full_copy_resource_contract_rejects_old_fixture_cap(self):
   C['resource_fields'](C['LIMITS'])
   for k,v in [('file_size_bytes',16<<20),('incremental_disk_bytes',144<<20),('root_physical_bytes',64<<20),('bootstrap_copy_bytes',0),('private_tmpfs_bytes',1<<30),('combined_memory_bytes',2<<30),('maximum_seconds',90)]:

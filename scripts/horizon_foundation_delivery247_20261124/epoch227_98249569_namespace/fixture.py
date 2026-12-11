@@ -100,6 +100,22 @@ def metadata_aliases(d):
     return []
 
 
+def readonly_bind_assignment(d):
+    # systemd-run's bind transport treats an empty source token as an error.
+    # Build only the eight exact declared binds, never interpolate an empty alias list.
+    assert d["metadata_aliases"] == []
+    pairs = [(r["path"], r["destination"]) for r in d["bindings"]]
+    pairs.append((d["worker"]["path"], d["worker"]["path"]))
+    assert len(pairs) == 8
+    for pair in pairs:
+        for path in pair:
+            assert isinstance(path, str) and Path(path).is_absolute()
+            assert not any(c.isspace() for c in path) and ":" not in path
+    value = " ".join(a + ":" + b for a, b in pairs)
+    assert value.split(" ") == [a + ":" + b for a, b in pairs]
+    return value
+
+
 def inside(expected):
     d = checked(KIT / "scope.json", expected)
     metadata_aliases(d)
@@ -235,8 +251,7 @@ def launch():
         guarddir = KIT / "guard"
         mkdir(guarddir, 0o700, 0, 0)
         sealed = save(KIT / "scope.json", d)
-        binds = " ".join(f"{r['path']}:{r['destination']}" for r in d["bindings"])
-        metadata_binds = " ".join(f"{r['original']['path']}:{r['destination']}" for r in d['metadata_aliases'])
+        binds = readonly_bind_assignment(d)
         metadata_noexec = " ".join(r["destination"] for r in d["bindings"])
         settings = [
             "Type=exec",
@@ -259,7 +274,7 @@ def launch():
             f"ReadWritePaths={FIXTURE}",
             f"ReadOnlyPaths={index}",
             f"NoExecPaths={FIXTURE} {d['worker']['path']} {metadata_noexec} /tmp /var/tmp",
-            f"BindReadOnlyPaths={binds} {metadata_binds} {d['worker']['path']}:{d['worker']['path']}",
+            f"BindReadOnlyPaths={binds}",
             f"LimitFSIZE={LIMIT}",
             "UMask=0077",
             "Restart=no",

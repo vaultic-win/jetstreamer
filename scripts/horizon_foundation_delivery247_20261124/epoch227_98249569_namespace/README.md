@@ -18,13 +18,15 @@ Publish the source commit and create a fresh clean checkout at `/home/ubuntu/.je
 
 ```sh
 sudo -n /usr/bin/python3 -IB /home/ubuntu/.jetstreamer-private/foundation227-namespace-dec11/scripts/horizon_foundation_delivery247_20261124/epoch227_98249569_namespace/prepare.py --revision PUBLISHED_REVISION --parent-drain /var/lib/jetstreamer/horizon227-98249569-parent-build-dec11-v2/verified-drain.json 4722970fcda5fafd3e9883137a9cf28f1568536fca33984fa60ed6faee159455 --stage /tmp/227-retained-namespace-stage-dec11-v1 --seal
-sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98249569-retained-workerless-dec11-v1/fixture.py qualify
+sudo -n /usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98249569-retained-workerless-dec11-v2/fixture.py qualify
 ```
 
 Omit `--seal` to produce only a reviewable deployment plan. Sealing uses the existing Rust sealer and starts no fixture. `qualify` obtains a new current native census and exact full fit under the cycle lock before service creation. It does not reuse the parent build's quote.
 
-The only successful namespace receipt is `/var/lib/jetstreamer/horizon227-98249569-retained-workerless-dec11-v1/verified-drain.json`. Consume its actual digest in subsequent startup/consumer preparation. The separate production split-storage guard, production resource envelope, startup profile, native/fleet qualification and post-replay full PoH/strict overlap remain independent gates; this fixture does not certify them.
+The only successful namespace receipt is `/var/lib/jetstreamer/horizon227-98249569-retained-workerless-dec11-v2/verified-drain.json`. Consume its actual digest in subsequent startup/consumer preparation. The separate production split-storage guard, production resource envelope, startup profile, native/fleet qualification and post-replay full PoH/strict overlap remain independent gates; this fixture does not certify them.
 
 ## Metadata checks
 
 Run `sudo -n /usr/bin/python3 -IB .../test_namespace.py`. Nine tests use the actual accepted parent metadata and production predicates. They reject old/missing parent evidence, wrong held identities, fake/duplicate/foreign kernel denial, the old underpriced resource contract, changed accepted execution source, all forty prior checkpoint-field mutations, shortening and cursor-normalization claims. They do not invoke parent/worker binaries, payload scans, a compiler, census or runtime fixture.
+
+V2 preserves the unused V1 deployment. It fixes the observed empty-source BindReadOnlyPaths transport token and keeps all eight logical binds, noexec gates and resource limits unchanged. The original compiled ROOT must first be retained after exact no-consumer validation; do not reuse or remove it blindly.

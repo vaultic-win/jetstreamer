@@ -5,9 +5,9 @@ HERE=Path(__file__).resolve().parent
 PARENT=json.loads((HERE/'parent-contract.json').read_bytes())
 assert hashlib.sha256((HERE/'source-preparation.json').read_bytes()).hexdigest()=='b81ac07c4dfe1f2821c5b392b618fbf43aaee452409a9778e643172f4b5d6b3d'
 SOURCE=json.loads((HERE/'source-preparation.json').read_bytes())
-KIT=Path('/var/lib/jetstreamer/horizon227-98249569-retained-workerless-dec11-v1')
+KIT=Path('/var/lib/jetstreamer/horizon227-98249569-retained-workerless-dec11-v2')
 ROOT=Path('/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98249569-v1')
-UNIT='horizon-qualify-227-98249569-retained-workerless-dec11-v1.service'
+UNIT='horizon-qualify-227-98249569-retained-workerless-dec11-v2.service'
 DONOR={'path':'/var/lib/jetstreamer/horizon227-98241655-retained-namespace-v2/verified-drain.json','sha256':'910d2ed6e53703473baa7a1988c3819fbb0c8d81b9280a9d7bdc25256a246dad'}
 NATIVE={'path':'/var/lib/jetstreamer/horizon212-91656907-retained-controls-native-build-dec11-v1/native-roster-release.json','sha256':'009ac42302cca23517a324c93da0d7524b4c8b4946f2fa230cd2127bd7d4a386'}
 GUARD={'path':'/var/lib/jetstreamer/horizon229-98947168-scratch96-guard-v1/guard','sha256':'12ac337d91cc66e53c1b1038a48205cf161adf21aa7c2734316afdc18bc98da9'}
