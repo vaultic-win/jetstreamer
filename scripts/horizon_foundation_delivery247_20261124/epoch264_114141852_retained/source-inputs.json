@@ -1,0 +1,133 @@
+{
+  "artifacts_stat_only": {
+    "node": {
+      "identity": {
+        "bytes": 49545864,
+        "ctime_ns": 1796349276709239522,
+        "device": 66305,
+        "gid": 0,
+        "inode": 34139041,
+        "mode": 365,
+        "mtime_ns": 1796349276709239522,
+        "nlink": 1,
+        "uid": 0
+      },
+      "reference": {
+        "path": "/var/lib/jetstreamer/horizon296-codec-full-retry-preparation-v3/node/jetstreamer-node",
+        "sha256": "4e33c2fc4564f08eed5631211527dc6de02ffc492e225806a5df3680df43eef0"
+      }
+    },
+    "worker": {
+      "identity": {
+        "bytes": 6511712,
+        "ctime_ns": 1792005390372871548,
+        "device": 66305,
+        "gid": 0,
+        "inode": 23082770,
+        "mode": 365,
+        "mtime_ns": 1792005390372871548,
+        "nlink": 1,
+        "uid": 0
+      },
+      "reference": {
+        "path": "/var/lib/jetstreamer/horizon-contiguous-261-264-current-46b4b4a-v1/jetstreamer-historical-worker-v1-7-15",
+        "sha256": "88581898fb68efa52bbb2415eeb0c229c68d32cd36ee40d124c87761ba2b7486"
+      }
+    }
+  },
+  "bootstrap": 114128536,
+  "cold_bank": {
+    "path": "/var/lib/jetstreamer/horizon264-114135306-frozen-bank-dec10-v1/verified-drain.json",
+    "sha256": "11ce6c2e0520f323b019766c2ea0ae2f65e27cb681ec02a3a49fe40271b11253"
+  },
+  "completion": {
+    "path": "/var/lib/jetstreamer/horizon264-114135306-standalone-private-verification-v1/completion.json",
+    "sha256": "831730b0b5082f757c62fa4d652936eeedc2a86f2211d877f4222016110fb6f8"
+  },
+  "custody": {
+    "path": "/var/lib/jetstreamer/horizon264-114128536-direct-bootstrap-intake-dec10-v1/custody.json",
+    "sha256": "03f83850bf0015d9fdbae62d1903c7a0fbffcb8b032507e54073eb460422ff90"
+  },
+  "drain": {
+    "path": "/var/lib/jetstreamer/horizon264-114135306-standalone-private-verification-v1/verified-drain.json",
+    "sha256": "72aba5628f65c4701c8fa23e01f39aa1baa19ad07d5553a45ce3dc2439d9776a"
+  },
+  "edges": {
+    "114135306": {
+      "request": {
+        "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-next-114141852/finalized-pages-dec11-v1/114135306-request.json",
+        "sha256": "8241b4324630826fc763345735d9c3a1cfe586c60c4ad1a29230a3139138eb75"
+      },
+      "response": {
+        "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-next-114141852/finalized-pages-dec11-v1/114135306-response.json",
+        "sha256": "d445024bc22400042b0374004c7a8765fb8213a4ea780998fa6ef2ff0b2b0260"
+      }
+    },
+    "114135307": {
+      "request": {
+        "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-next-114141852/finalized-pages-dec11-v1/114135307-request.json",
+        "sha256": "0b21c813230a366a9a57bff1fbbd1fd7585b5da0abcdcd89af6e694e22d3527b"
+      },
+      "response": {
+        "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-next-114141852/finalized-pages-dec11-v1/114135307-response.json",
+        "sha256": "8a77ff472b9c218b6c462cf7a7b838875bef4f7a3eec95043615bedc0047057c"
+      }
+    },
+    "114141852": {
+      "request": {
+        "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-next-114141852/finalized-pages-dec11-v1/114141852-request.json",
+        "sha256": "0ef6989eb038853e643fb118b9bf955581dfccc9e39acf33e7e394596068f32c"
+      },
+      "response": {
+        "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-next-114141852/finalized-pages-dec11-v1/114141852-response.json",
+        "sha256": "9a3da336099236fd964b5671d7b862a670d113ebbc87053eefb6f4bfd5d22254"
+      }
+    }
+  },
+  "epoch": 264,
+  "first": 114128537,
+  "historical_listing_describe_link": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-intermediate-ny5-generations.json",
+    "sha256": "1243085f329baf2d9425c20aff5d3d1336dc67ff93cba78b62549412a09443f6"
+  },
+  "last": 114141852,
+  "listing": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-ny5-hourly-metadata-frt.json",
+    "sha256": "61518b2ab20ea10dc2cd4b1573b45ce72b3d52ee08a7d111e4db1c3ccbdc5419"
+  },
+  "listing_provenance": {
+    "auth_response_or_command_receipt_retained": false,
+    "fresh_terminal_authentication_claimed": false,
+    "observed_time": "2026-12-10T09:59:54.284210+00:00",
+    "recorded_authentication_claim": "264-RECOVERY-TASK.md line13 and RESUME-COORDINATION.md line288 explicitly describe SHA61518b2a as authenticated listing",
+    "terminal_object_metadata_available": false
+  },
+  "new_census": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-next-114141852/finalized-pages-dec11-v1/index-finalized-comparison.json",
+    "sha256": "20a0fcb167b570dd52a3fccd12996b60907e8afca4a13f9fe7ece47846efdc7e"
+  },
+  "new_first": 114135307,
+  "offline_candidate": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-next-114141852/offline-source-candidate.json",
+    "sha256": "a32a9d990996418f490c15554aaac4210d09772b5020197a72a537acc129edaa"
+  },
+  "old_source": {
+    "path": "/var/lib/jetstreamer/horizon264-114135306-next-source-dec10-v1/source-proposal.json",
+    "sha256": "6e928cfb3a292ccfa6b1dccf825fc6636cb61553bf5295df13255a0e47f1c6f3"
+  },
+  "profile": {
+    "path": "/var/lib/jetstreamer/horizon264-114135306-standalone-disk-v1/profile.json",
+    "sha256": "3b8a33c0a6dd82891b8951b3fd93be19e4414813eacc102307bd859051884ba5"
+  },
+  "retained_candidate": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-next-114141852/retained-bootstrap-candidate-v1.json",
+    "sha256": "14554fd9787ec604ba3941786c24b518c8d5b8d311e59d736fa210e00aa846ca"
+  },
+  "schema": "foundation-264-114141852-retained-source-inputs-v1",
+  "seam": 114135306,
+  "snapshot_payload_bytes_to_transfer": 0,
+  "terminal": {
+    "path": "/var/lib/jetstreamer/horizon264-114135306-standalone-disk-v1/terminal.json",
+    "sha256": "b3eb2f08394cca24796c233f348e3dac25ce916f7e802474c47858c3bcc84128"
+  }
+}

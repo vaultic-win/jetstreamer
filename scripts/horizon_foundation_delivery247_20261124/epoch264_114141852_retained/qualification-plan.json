@@ -1,0 +1,36 @@
+{
+  "actual_source_command_template": [
+    "QUALIFIED_SOURCE_BINARY",
+    "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-next-114141852/retained-source-preparation-v1/source-inputs.json",
+    "NEW_IMMUTABLE_CANDIDATE_PATH"
+  ],
+  "build_or_fit_executed": false,
+  "cargo_collector_package": "tools/horizon266-overlap-compare/Cargo.toml",
+  "cargo_source_package": "tools/horizon257-source-profile/Cargo.toml",
+  "collector_compiled": false,
+  "collector_file": "tools/horizon266-overlap-compare/src/terminal/hourly264_114141852_retained.rs",
+  "collector_sha256": "07bce750a05c0ee7d98f799d1d65a56b9e5583316de434e1b306a0e00de96414",
+  "collector_tests": [
+    "terminal::hourly::retained264_114141852::tests::retained264_rejects_cursor_translation_and_missing_boundary",
+    "terminal::hourly::retained264_114141852::tests::retained264_rejects_missing_or_changed_checkpoint_fields",
+    "terminal::hourly::retained264_114141852::tests::retained264_rejects_partial_poh_foreign_invocation_or_unclosed_output"
+  ],
+  "retain_normalized_semantic_visitor_negative_tests": true,
+  "retain_previous_qualified_test_union": true,
+  "runtime_enrollment_complete": false,
+  "schema": "foundation-264-114141852-retained-source-qualification-plan-v1",
+  "source_compiled": false,
+  "source_file": "tools/horizon257-source-profile/src/bin/epoch264_114141852_retained_source.rs",
+  "source_packet_sha256": "f87b565ef7953b3102f7b9eaad7ecedb5ced6aa0c568cf37219cd3ea6cfe2d86",
+  "source_sha256": "d03a55b648371264cc122634f96c3f8956ea26f0b3a9798fdc78623061b3cb32",
+  "source_tests": [
+    "tests::checkpoint_rejects_every_missing_or_changed_seam_field",
+    "tests::identity_rejects_all_five_drifts_and_absence",
+    "tests::verifier_id_rejects_absent_short_uppercase_and_nonhex",
+    "tests::closure_rejects_foreign_or_partial_receipts",
+    "tests::page_rejects_wrong_scope_commitment_id_duplicates_and_order",
+    "tests::raw_table_rejects_extent_skip_and_boundary_corruption",
+    "tests::listing_rejects_conflicts_without_fabricating_object_metadata",
+    "tests::count_and_cursor_domains_remain_distinct"
+  ]
+}
