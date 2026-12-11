@@ -24,7 +24,7 @@ class Metadata(unittest.TestCase):
         self.assertEqual(C['feature_closure']((HERE.parents[2]/'jetstreamer-node/Cargo.toml').read_text()),C['FEATURES'])
         self.assertEqual(len(C['FEATURES']),8)
     def test_recipe_wrong_features_tools_ignored_and_limits_rejected(self):
-        mutations=[lambda r:r['resolved_features'].pop(),lambda r:r['argv'][0].__setitem__(0,'/vanished/run/cargo'),lambda r:r['argv'][7].remove('--ignored'),lambda r:r['proposal'].update(wall_seconds=800),lambda r:r['late_bound_environment'].pop('JETSTREAMER_EPOCH231_99941839_WORKER_SHA256'),lambda r:r.update(post_build={})]
+        mutations=[lambda r:r['resolved_features'].pop(),lambda r:r['argv'][0].__setitem__(0,'/vanished/run/cargo'),lambda r:r['ignored_tests'].clear(),lambda r:r['proposal'].update(wall_seconds=800),lambda r:r['late_bound_environment'].pop('JETSTREAMER_EPOCH231_99941839_WORKER_SHA256'),lambda r:r.update(post_build={})]
         for mutate in mutations:
             r=copy.deepcopy(R);mutate(r)
             with self.assertRaises((AssertionError,ValueError)):C['recipe_fields'](r,template=True)
@@ -49,9 +49,9 @@ class Metadata(unittest.TestCase):
             v=list(copy.deepcopy(worker_fixture()));mutate(v)
             with self.assertRaises((AssertionError,KeyError)):M['worker_fields'](*v)
     def test_time_window_retains_full_bound_and_custody_allowance(self):
-        binding=dict(next_routine_not_before_utc='1970-01-01T00:30:00Z',maximum_seconds=1200)
-        M['check_window'](binding,419)
-        with self.assertRaises(AssertionError):M['check_window'](binding,420)
+        binding=dict(next_routine_not_before_utc='1970-01-01T00:30:00Z',maximum_seconds=900)
+        M['check_window'](binding,719)
+        with self.assertRaises(AssertionError):M['check_window'](binding,720)
     def test_exact_donor_fitter_and_helpers(self):
         donor=HERE.parent/'epoch229_98985338_parent'
         def function(path,name):return ast.dump(next(n for n in ast.parse(path.read_text()).body if isinstance(n,ast.FunctionDef) and n.name==name),include_attributes=False)
@@ -59,10 +59,37 @@ class Metadata(unittest.TestCase):
         self.assertEqual(function(HERE/'custody.py','no_consumers'),function(donor/'custody.py','no_consumers'))
         for name in ['auxiliary.py','prepare-230.py','parent-link.py']:self.assertEqual((HERE/name).read_bytes(),(donor/name).read_bytes())
     def test_operator_paths_and_helper_hashes(self):
-        launch=runpy.run_path(str(HERE/'launch.py'));self.assertEqual(str(launch['KIT']),'/var/lib/jetstreamer/horizon231-99941839-retained-parent-build-dec11-v1')
+        launch=runpy.run_path(str(HERE/'launch.py'));self.assertEqual(str(launch['KIT']),'/var/lib/jetstreamer/horizon231-99941839-retained-parent-build-dec11-v2')
         self.assertEqual(launch['MEMBERS']-{'runtime-settings.json','recipe.json','worker-recipe.json','parent-sources.json'},set(n for n in launch['MEMBERS'] if (HERE/n).is_file()))
         verifier=runpy.run_path(str(HERE/'verify-drain.py'))
         self.assertEqual(verifier['WATCH_HELPER_SHA'],hashlib.sha256((HERE/'source_watches.py').read_bytes()).hexdigest())
         self.assertIn(repr(hashlib.sha256((HERE/'retained_protocol.py').read_bytes()).hexdigest()),(HERE/'verify-drain.py').read_text())
         for p in HERE.glob('*.py'):ast.parse(p.read_text())
+    def test_single_harness_contract_rejects_foreign_or_missing_executable(self):
+        row=dict(reason='compiler-artifact',package_id='node',executable='/work/target/release/deps/jetstreamer_node-example',target={'name':'jetstreamer-node'},profile={'test':True},features=C['FEATURES'],filenames=['/work/target/release/deps/jetstreamer_node-example'])
+        messages=[row,{'reason':'build-finished','success':True}]
+        self.assertEqual(str(C['harness_artifact'](messages,'node',C['FEATURES'])),row['executable'])
+        for mutation in [lambda r:r.update(executable='/tmp/foreign'),lambda r:r['profile'].update(test=False),lambda r:r.update(features=[]),lambda r:r.update(package_id='other'),lambda r:r.update(filenames=[])]:
+            wrong=copy.deepcopy(messages);mutation(wrong[0])
+            with self.assertRaises((AssertionError,ValueError)):C['harness_artifact'](wrong,'node',C['FEATURES'])
+        with self.assertRaises(AssertionError):C['harness_artifact']([row,row,messages[-1]],'node',C['FEATURES'])
+        self.assertEqual(len(C['commands']()),2)
+        self.assertIn('--no-run',C['commands']()[1])
+        for name in C['TESTS']:
+            cmd=C['test_command'](row['executable'],name)
+            self.assertEqual('--ignored' in cmd,name in C['IGNORED'])
+            self.assertNotIn('cargo',cmd[0])
+
+    def test_failed_cache_requires_exact_terminal_attempt_and_same_image(self):
+        custody=runpy.run_path(str(HERE/'custody.py'));current=copy.deepcopy(custody['EXPECTED']);old=copy.deepcopy(current)
+        cap={'schema':'foundation-231-parent-timeout-capture-v1','qualified_parent':False,'systemd':{'InvocationID':custody['FAILED_IID']}}
+        launch={'owner':{'InvocationID':custody['FAILED_IID']}}
+        admission={'unit':custody['FAILED_UNIT'],'target_image':str(custody['IMAGE']),'revision':'38a1c0e721b959317a64fd77aa32181ffbe98888','cpus':[30,31],'time_limit':1200,'hard_memory_bytes':28<<30}
+        props=dict(InvocationID=custody['FAILED_IID'],ActiveState='failed',Result='timeout',MainPID='0',ControlPID='0',ControlGroup='',Job='')
+        args=[cap,launch,admission,props,old,current]
+        self.assertTrue(custody['failed_build_fields'](*args))
+        for mutation in [lambda a:a[0].update(qualified_parent=True),lambda a:a[1]['owner'].update(InvocationID='a'*32),lambda a:a[2].update(unit='foreign.service'),lambda a:a[3].update(MainPID='1'),lambda a:a[3].update(Result='success'),lambda a:a[4].update(inode=0),lambda a:a[5].update(mtime_ns=0)]:
+            wrong=copy.deepcopy(args);mutation(wrong)
+            with self.assertRaises(AssertionError):custody['failed_build_fields'](*wrong)
+
 if __name__=='__main__':unittest.main()

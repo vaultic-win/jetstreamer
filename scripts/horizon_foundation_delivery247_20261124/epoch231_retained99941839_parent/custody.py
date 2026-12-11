@@ -1,10 +1,28 @@
-"""Reuse only the last successfully drained parent image after exact no-consumer custody."""
+"""Retain proven cache lineage across one exact timed-out build; all new artifacts require independent validation."""
 import json, os, re, runpy, subprocess
 from pathlib import Path
 M=runpy.run_path(str(Path(__file__).resolve().parent/'common.py'))
 IMAGE,DONOR,ref,bound,read,run=(M[k] for k in ('IMAGE','DONOR','ref','bound','read','run'))
 DONOR_SHA='a7646a9907add389daae27f6739852224eea099a5f7ca02a9d23daf7cbfc90d4'
-EXPECTED={'allocated_bytes': 5008945152, 'bytes': 12884901888, 'ctime_ns': 1796978536658236228, 'device': 66305, 'gid': 0, 'inode': 6275088, 'links': 1, 'mode': 33152, 'mtime_ns': 1796978536658236228, 'uid': 0}
+EXPECTED={'device': 66305, 'inode': 6275088, 'mode': 33152, 'uid': 0, 'gid': 0, 'links': 1, 'bytes': 12884901888, 'allocated_bytes': 5150265344, 'mtime_ns': 1796986111669698027, 'ctime_ns': 1796986111669698027}
+FAILED_KIT=Path('/var/lib/jetstreamer/horizon231-99941839-retained-parent-build-dec11-v1')
+FAILED_CAPTURE={'path':'/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/231-parent-timeout-dec11-v1/capture.json','sha256':'8b0641cb72dc636a0a268d69d1906104deb5947628981733ab204b4fe5af0e33'}
+FAILED_IID='b049089ea0f74fa5ab4b610eca2918eb'
+FAILED_UNIT='qa-foundation-231-99941839-retained-parent-build-dec11-v1.service'
+
+def failed_build_fields(capture,launch,admission,props,old_image,current):
+    assert capture['schema']=='foundation-231-parent-timeout-capture-v1' and capture['qualified_parent'] is False
+    assert capture['systemd']['InvocationID']==launch['owner']['InvocationID']==props['InvocationID']==FAILED_IID
+    assert admission['unit']==FAILED_UNIT and admission['target_image']==str(IMAGE)
+    assert admission['revision']=='38a1c0e721b959317a64fd77aa32181ffbe98888'
+    assert admission['cpus']==[30,31] and admission['time_limit']==1200 and admission['hard_memory_bytes']==28<<30
+    assert all(props[k]==v for k,v in dict(ActiveState='failed',Result='timeout',MainPID='0',ControlPID='0',ControlGroup='',Job='').items())
+    assert {k:current[k] for k in EXPECTED}==EXPECTED
+    for key in ('device','inode','bytes','mode','uid','gid','links'):assert current[key]==old_image[key],key
+    assert current['allocated_bytes']>=old_image['allocated_bytes']
+    return True
+
+
 
 def metadata(path):
     s=path.lstat();assert path.resolve(strict=True)==path and path.is_file()
@@ -70,8 +88,18 @@ def accepted_donor():
     assert d['parent']['sha256']=='74e8bc5758630e50f3500648b4b85530f28837f276e5d043f3edf9b442cef4e5'
     M['success'](d['unit'],d['invocation'],d['pid1_success_cursor'],d['boot_id'])
     current=metadata(IMAGE)
-    assert {k:current[k] for k in EXPECTED}==EXPECTED,current
-    assert d['target_image_postexit_allocated_bytes']==current['allocated_bytes']
+    capture=bound(FAILED_CAPTURE)
+    launch=bound(capture['launch']);assert capture['launch']==ref(FAILED_KIT/'launch.json')
+    admission=bound(launch['admission']);assert capture['admission']==launch['admission']==ref(FAILED_KIT/'admission.json')
+    old_image=bound(admission['target_custody'])['image']
+    props=M['props'](FAILED_UNIT,['ActiveState','Result','MainPID','ControlPID','ControlGroup','Job','InvocationID'])
+    failed_build_fields(capture,launch,admission,props,old_image,current)
+    assert not (Path('/sys/fs/cgroup/system.slice')/FAILED_UNIT).exists()
+    assert not (FAILED_KIT/'verified-drain.json').exists() and not (FAILED_KIT/'output/build.json').exists()
+    M['file'](capture['build_log']);M['file'](capture['journal'])
+    events=[json.loads(line) for line in run('journalctl','-b','-u',FAILED_UNIT,'-o','json','--no-pager').splitlines()]
+    timeout=[e for e in events if e.get('_PID')=='1' and e.get('INVOCATION_ID')==FAILED_IID and 'Service reached runtime time limit' in e.get('MESSAGE','')]
+    assert len(timeout)==1 and timeout[0]['_BOOT_ID']==d['boot_id'].replace('-','')
     old=bound(d['original_target_custody'])['image']
     for key in ('device','inode','bytes','mode','uid','gid','links'):assert current[key]==old[key],key
     return r,d,current
@@ -83,6 +111,6 @@ def custody():
     fsck=subprocess.check_output(['/usr/sbin/e2fsck','-fn',str(IMAGE)],stderr=subprocess.STDOUT).decode()
     assert metadata(IMAGE)==image
     no_consumers(image)
-    return dict(schema='foundation-231-99941839-parent-target-custody-v1',donor=donor,
+    return dict(schema='foundation-231-99941839-parent-target-custody-v2',donor=donor,intervening_failed_build=FAILED_CAPTURE,failed_build_is_qualification=False,
         image=image|dict(filesystem_uuid=uuid),boot_id=d['boot_id'],unmounted_filesystem_check=fsck,
         current_loop_devices=0,direct_consumers=0,consumer_check=consumers,replay_admitted=False)

@@ -11,7 +11,7 @@ import runpy
 
 CONTROLS = Path(__file__).resolve().parent
 SITE = Path('/var/lib/jetstreamer')
-KIT = SITE/'horizon231-99941839-retained-parent-build-dec11-v1'
+KIT = SITE/'horizon231-99941839-retained-parent-build-dec11-v2'
 OUT = KIT/'output'
 WORK = Path('/work')
 def read(p): return json.loads(Path(p).read_bytes())
@@ -32,7 +32,7 @@ def mount(path):return subprocess.check_output(['findmnt','-T',str(path),'-no','
 a=read(KIT/'admission.json')
 manifest=read(bound(a['manifest']))
 assert a['actor']==ref(__file__) and a['revision']==manifest['parent_remote_containment']['pinned_source']
-assert a['time_limit']==1200 and a['cpus']==[30,31] and a['hard_memory_bytes']==28<<30
+assert a['time_limit']==900 and a['cpus']==[30,31] and a['hard_memory_bytes']==28<<30
 cmds=manifest['exact_compiler_recipe']['parent']
 iid=os.environ['INVOCATION_ID']
 tree=Path(cmds['cwd'])
@@ -89,39 +89,55 @@ src=save('source.json',dict(invocation_id=iid,source=a['revision'],compiler_mani
     cargo_lock=ref(tree/'Cargo.lock'),worker=a['worker'],worker_drain=a['worker_drain'],source_packet=a['source_packet'],target_custody=a['target_custody'],registry_packages_verified=len(locked),
     registry_package_digests=save('registry-inputs.json',locked),original_native_rocksdb=ref(static),linker_wrapper=ref(linker),parent_source_group=manifest['checkout_source_groups']))
 node=WORK/'target/release/jetstreamer-node'
-build,*tests_cmd=cmds['argv']
+build,test_compile=cmds['argv']
 messages=WORK/('build-'+iid+'.jsonl')
 with messages.open('x') as log:
     subprocess.run(build,cwd=tree,env=env,stdout=log,check=True)
 assert node.is_file() and 0<node.stat().st_size<96<<20
 production_before=ref(node)
-tests={}
-for cmd in tests_cmd:
-    name=cmd[cmd.index('--')+1]
-    assert name not in tests and cmd[-2:]==['--exact','--test-threads=1']
-    txt=capture(cmd)
+harness_messages=WORK/('test-build-'+iid+'.jsonl')
+with harness_messages.open('x') as log:
+    subprocess.run(test_compile,cwd=tree,env=env,stdout=log,check=True)
+harness_stream=[json.loads(x) for x in harness_messages.read_bytes().splitlines()]
+contract=runpy.run_path(str(CONTROLS/'contract.py'))
+harness=contract['harness_artifact'](harness_stream,package,features)
+harness_ref=ref(harness);assert 0<harness.stat().st_size<128<<20
+tests={};test_runs={}
+for name in cmds['test_selectors']:
+    assert ref(harness)==harness_ref
+    cmd=contract['test_command'](harness,name)
+    result=subprocess.run(cmd,cwd=tree,env=env,text=True,capture_output=True)
+    test_runs[name]=save('native-test-'+str(len(tests))+'.json',dict(invocation_id=iid,argv=cmd,harness=harness_ref,exit_code=result.returncode,stdout=result.stdout,stderr=result.stderr))
+    assert result.returncode==0,test_runs[name]
+    txt=result.stdout+result.stderr
     assert f'test {name} ... ok' in txt and 'test result: ok. 1 passed; 0 failed' in txt,(name,txt[-2000:])
     tests[name]=txt
+    assert ref(harness)==harness_ref
 assert len(tests)==12 and list(tests)==cmds['test_selectors']
-runpy.run_path(str(CONTROLS/'contract.py'))['test_results'](cmds,tests)
+contract['test_results'](cmds,tests)
 assert ref(source_packet)==a['source_packet'] and ref(worker)==a['worker']
 clean()
 assert ref(node)==production_before,'production parent changed during tests'
 with node.open('rb') as initial,(OUT/'jetstreamer-node').open('xb') as disk:
     os.fchmod(disk.fileno(),0o500);shutil.copyfileobj(initial,disk);disk.flush();os.fsync(disk.fileno())
 parent=ref(OUT/'jetstreamer-node');assert parent['sha256']==ref(node)['sha256']
-data=[json.loads(x) for x in messages.read_bytes().splitlines()]
-assert data[-1]=={'reason':'build-finished','success':True}
-artifacts=[]
-for report in data:
-    if report['reason']!='compiler-artifact':continue
-    files=[]
-    for name in report['filenames']:
-        path=Path(name); relative=path.relative_to(WORK)
-        assert relative.parts[0]=='target' and path.is_file()
-        files.append({'image_relative_path':str(relative),'sha256':ref(path)['sha256']})
-    artifacts.append({'package':report['package_id'],'features':report['features'],'fresh':report['fresh'],'filenames':files})
-assert len(artifacts)>900 and sum(r['package']==package and sorted(r['features'])==sorted(features) for r in artifacts)>=1
+def artifact_manifest(data):
+    assert data[-1]=={'reason':'build-finished','success':True}
+    artifacts=[]
+    for report in data:
+        if report['reason']!='compiler-artifact':continue
+        files=[]
+        for name in report['filenames']:
+            path=Path(name);relative=path.relative_to(WORK)
+            assert relative.parts[0]=='target' and '..' not in relative.parts and path.is_file()
+            files.append({'image_relative_path':str(relative),'sha256':ref(path)['sha256']})
+        artifacts.append({'package':report['package_id'],'features':report['features'],'fresh':report['fresh'],'filenames':files})
+    assert len(artifacts)>900 and sum(r['package']==package and sorted(r['features'])==sorted(features) for r in artifacts)>=1
+    return artifacts
+artifacts=artifact_manifest([json.loads(x) for x in messages.read_bytes().splitlines()])
+test_artifacts=artifact_manifest(harness_stream)
+assert ref(harness)==harness_ref and ref(node)==production_before
 print(json.dumps(save('build.json',dict(invocation_id=iid,source_receipt=src,source=a['revision'],parent=parent,worker=a['worker'],worker_drain=a['worker_drain'],
-    cargo_argv=build,test_argv=tests_cmd,tests=tests,source_packet=a['source_packet'],runtime_probes_run=False,cargo_artifacts=save('cargo-artifacts.json',artifacts),
+    cargo_argv=build,test_compile_argv=test_compile,test_harness=harness_ref,test_runs=test_runs,tests=tests,source_packet=a['source_packet'],runtime_probes_run=False,
+    cargo_artifacts=save('cargo-artifacts.json',artifacts),test_cargo_artifacts=save('test-cargo-artifacts.json',test_artifacts),
     cargo_target_custody=a['target_custody'],replay_admitted=False,publication_authorized=False))),flush=True)

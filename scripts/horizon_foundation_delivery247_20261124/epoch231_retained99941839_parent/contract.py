@@ -13,9 +13,21 @@ REQUIRED_ENV={'JETSTREAMER_EPOCH231_99941839_SOURCE_SHA256','JETSTREAMER_EPOCH23
 
 def commands():
     common=['--release','--frozen','-j2','-p','jetstreamer-node','--bin','jetstreamer-node','--no-default-features','--features',FEATURE]
-    out=[[TC+'cargo','build',*common,'--message-format=json-render-diagnostics']]
-    for test in TESTS:out.append([TC+'cargo','test',*common,'--',test,*(['--ignored'] if test in IGNORED else []),'--exact','--test-threads=1'])
-    return out
+    return [[TC+'cargo','build',*common,'--message-format=json-render-diagnostics'],
+            [TC+'cargo','test','--no-run',*common,'--message-format=json-render-diagnostics']]
+
+def test_command(harness,name):
+    assert name in TESTS and Path(harness).is_absolute()
+    return [str(harness),name,*(['--ignored'] if name in IGNORED else []),'--exact','--test-threads=1']
+
+def harness_artifact(messages,package,features):
+    assert messages and messages[-1]=={'reason':'build-finished','success':True}
+    rows=[r for r in messages if r.get('reason')=='compiler-artifact' and r.get('package_id')==package and r.get('executable') and r.get('target',{}).get('name')=='jetstreamer-node']
+    assert len(rows)==1
+    row=rows[0];assert row['profile']['test'] is True and sorted(row['features'])==sorted(features)
+    path=Path(row['executable']);rel=path.relative_to('/work')
+    assert rel.parts[:3]==('target','release','deps') and '..' not in rel.parts and str(path) in row['filenames']
+    return path
 
 def recipe_fields(recipe,template=False):
     assert recipe['feature']==FEATURE and recipe['resolved_features']==FEATURES
@@ -23,7 +35,7 @@ def recipe_fields(recipe,template=False):
     assert set(recipe['late_bound_environment'])==REQUIRED_ENV
     assert 'post_build' not in recipe and recipe['environment']['RUSTC']==TC+'rustc'
     assert recipe['environment']['CARGO_NET_OFFLINE']=='true' and recipe['environment']['CARGO_TARGET_DIR']=='/work/target'
-    assert recipe['proposal']['wall_seconds']==1200 and recipe['proposal']['postexit_verification_allowance_seconds']==180
+    assert recipe['proposal']['wall_seconds']==900 and recipe['proposal']['postexit_verification_allowance_seconds']==180
     assert recipe['proposal']['cgroup_bytes']==28<<30 and recipe['proposal']['private_ext4_hard_cap']==12<<30
     assert recipe['proposal']['tmpfs_bytes_included']==8<<30 and recipe['proposal']['swap_bytes']==0
     assert recipe['cargo_lock']['sha256']=='3ea6eaa2020b2f1962a77ca77eb10f96772f66e5a15923fbda095eb75d9516b0'

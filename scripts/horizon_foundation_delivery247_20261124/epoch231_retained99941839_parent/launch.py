@@ -27,7 +27,7 @@ def check():
     for path,sha in (build['source_hashes']|binding['operator_sources']).items():
         assert hashlib.sha256(subprocess.check_output([*git,'show','origin/account-updates:'+path])).hexdigest()==sha,path
     recipe=read(CONTROL/'recipe.json');assert recipe['commit']==REV and recipe['resolved_features']==M['FEATURES']
-    assert recipe['proposal']['wall_seconds']==M['MAXIMUM'] and len(recipe['argv'])==13
+    assert recipe['proposal']['wall_seconds']==M['MAXIMUM'] and len(recipe['argv'])==2
     runpy.run_path(str(CONTROL/'contract.py'))['recipe_fields'](recipe)
     for r in recipe['toolchain'].values():assert ref(r['path'])['sha256']==r['sha256']
     for row in read(CONTROL/'parent-sources.json')['parent_sources']:

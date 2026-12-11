@@ -2,8 +2,8 @@
 from pathlib import Path
 import datetime,hashlib,json,os,subprocess,runpy
 V=Path('/var/lib/jetstreamer')
-KIT=V/'horizon231-99941839-retained-parent-build-dec11-v1'
-CONTROLS=V/'horizon231-99941839-retained-parent-build-dec11-v1/controls'
+KIT=V/'horizon231-99941839-retained-parent-build-dec11-v2'
+CONTROLS=V/'horizon231-99941839-retained-parent-build-dec11-v2/controls'
 VERIFIER=CONTROLS
 WATCH_HELPER_SHA='92a28009c18d8f89e7b61bbdb62a3a10596288c42c60cdb13d66d9f173db95f1'
 def read(path):return json.loads(Path(path).read_bytes())
@@ -26,7 +26,7 @@ def validate():
     assert ref(retained_helper)['sha256']=='a4cafc7d88baba060d54dd040c6364965bff0efd92228d360e945269ef44bd77'
     retained=runpy.run_path(str(retained_helper))
     launch=read(KIT/'launch.json'); admission=read(bound(launch['admission'])); iid=launch['owner']['InvocationID'];unit=admission['unit']
-    assert unit=='qa-foundation-231-99941839-retained-parent-build-dec11-v1.service' and not (Path('/sys/fs/cgroup/system.slice')/unit).exists()
+    assert unit=='qa-foundation-231-99941839-retained-parent-build-dec11-v2.service' and not (Path('/sys/fs/cgroup/system.slice')/unit).exists()
     props=dict(line.split('=',1) for line in run('systemctl','show','-p','ActiveState,Job,MainPID,ControlGroup,Result',unit).splitlines())
     assert all(props[k]==v for k,v in dict(ActiveState='inactive',Job='',MainPID='0',ControlGroup='').items()),props
     journal=[json.loads(l) for l in run('journalctl','-b','-u',unit,'-o','json','--no-pager').splitlines()]
@@ -51,8 +51,8 @@ def validate():
     assert source['compiler_manifest']==admission['manifest'] and len(read(bound(source['registry_package_digests'])))==source['registry_packages_verified']==1171
     assert build['worker']==source['worker']==admission['worker'] and bound(build['worker']) and bound(build['worker_drain'])
     assert build['parent']['path']==str(KIT/'output/jetstreamer-node') and bound(build['parent'])
-    assert build['cargo_argv']==cfg['argv'][0] and build['test_argv']==cfg['argv'][1:]
-    tests=[c[c.index('--')+1] for c in cfg['argv'][1:]]
+    assert build['cargo_argv']==cfg['argv'][0] and build['test_compile_argv']==cfg['argv'][1] and len(cfg['argv'])==2
+    tests=cfg['test_selectors']
     assert set(tests)==set(build['tests']) and len(tests)==12
     for test in tests:
         txt=build['tests'][test]
@@ -62,25 +62,37 @@ def validate():
     assert build['source_packet']==source['source_packet']==admission['source_packet']==binding['source_packet']
     common['file'](build['source_packet'])
     assert build['runtime_probes_run'] is False
-    manifest=read(bound(build['cargo_artifacts']))
-    raw=subprocess.check_output(debugfs(Path(f'build-{iid}.jsonl'),image),stderr=subprocess.DEVNULL)
-    msgs=[json.loads(l) for l in raw.splitlines()]
-    assert msgs[-1]=={'reason':'build-finished','success':True}
-    cargo=[d for d in msgs if d['reason']=='compiler-artifact']
-    assert len(cargo)==len(manifest)>900
-    files={}
-    for native,record in zip(cargo,manifest,strict=True):
-        assert [native['package_id'],native['features'],native['fresh']]==[record['package'],record['features'],record['fresh']]
-        names=[str(Path(n).relative_to('/work')) for n in native['filenames']]
-        assert names==[p['image_relative_path'] for p in record['filenames']]
-        for r in record['filenames']:
-            p=Path(r['image_relative_path'])
-            assert p.parts[0]=='target' and files.setdefault(p,r['sha256'])==r['sha256']
+    files={};streams={};manifests={}
+    for kind,name,key in [('release',f'build-{iid}.jsonl','cargo_artifacts'),('test',f'test-build-{iid}.jsonl','test_cargo_artifacts')]:
+        manifest=read(bound(build[key]));raw=subprocess.check_output(debugfs(Path(name),image),stderr=subprocess.DEVNULL)
+        msgs=[json.loads(l) for l in raw.splitlines()];assert msgs[-1]=={'reason':'build-finished','success':True}
+        cargo=[d for d in msgs if d['reason']=='compiler-artifact'];assert len(cargo)==len(manifest)>900
+        for native,record in zip(cargo,manifest,strict=True):
+            assert [native['package_id'],native['features'],native['fresh']]==[record['package'],record['features'],record['fresh']]
+            names=[str(Path(n).relative_to('/work')) for n in native['filenames']]
+            assert names==[p['image_relative_path'] for p in record['filenames']]
+            for r in record['filenames']:
+                p=Path(r['image_relative_path']);assert p.parts[0]=='target' and '..' not in p.parts and files.setdefault(p,r['sha256'])==r['sha256']
+        streams[kind]=(raw,msgs);manifests[kind]=manifest
+    test_stream=streams['test'][1]
+    packages={row['package_id'] for row in test_stream if row.get('reason')=='compiler-artifact' and row.get('target',{}).get('name')=='jetstreamer-node' and row.get('executable')}
+    assert len(packages)==1
+    contract=runpy.run_path(str(CONTROLS/'contract.py'))
+    harness=contract['harness_artifact'](test_stream,packages.pop(),cfg['resolved_features'])
+    assert build['test_harness']['path']==str(harness)
+    assert files[Path(str(harness)).relative_to('/work')]==build['test_harness']['sha256']
+    assert set(build['test_runs'])==set(tests)
+    for name in tests:
+        record=read(bound(build['test_runs'][name]))
+        assert record['invocation_id']==iid and record['harness']==build['test_harness'] and record['exit_code']==0
+        assert record['argv']==contract['test_command'](harness,name)
+        assert record['stdout']+record['stderr']==build['tests'][name]
     assert files.setdefault(Path('target/release/jetstreamer-node'),build['parent']['sha256'])==build['parent']['sha256']
     for p,digest in files.items():
         with subprocess.Popen(debugfs(p,image),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as cmd:
-            with cmd.stdout as f: value=hashlib.file_digest(f,'sha256').hexdigest()
+            with cmd.stdout as f:value=hashlib.file_digest(f,'sha256').hexdigest()
             assert cmd.wait()==0 and value==digest,(p,value,digest)
+    raw,msgs=streams['release'];manifest=manifests['release']
     # Compare the actual Cargo source dependency file, including transitive Rust include! paths.
     import shlex
     source_root=Path(cfg['cwd']);scope={v['file']:v for v in read(bound(m['checkout_source_groups']))['parent_sources']}
@@ -97,13 +109,14 @@ def validate():
     checkout_dependencies=watch_bindings['native_registered_checkout_inputs']
     total=sum(p.stat().st_blocks*512 for p in (KIT/'output').iterdir() if p.is_file())+(KIT/'build.log').stat().st_blocks*512
     assert total<256<<20
-    result=dict(schema='foundation-epoch231-retained-99941839-parent-verified-drain-v1',observed_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    result=dict(schema='foundation-epoch231-retained-99941839-parent-verified-drain-v2',observed_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
        retained_protocol_helper=ref(retained_helper),invocation=iid,unit=unit,systemd=props,source_revision=admission['revision'],boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),pid1_success_cursor=close[0]['__CURSOR'],
        admission=ref(KIT/'admission.json'),launch=ref(KIT/'launch.json'),build=ref(KIT/'output/build.json'),preparation=admission['manifest'],
        worker=build['worker'],parent=build['parent'],features=source['resolved_node_features'],passed_native_tests=tests,source_packet=build['source_packet'],runtime_probes_run=False,
        output_and_log_allocated_bytes=total,original_target_custody=admission['target_custody'],image_filesystem_uuid=tc['image']['filesystem_uuid'],
        target_image_postexit_allocated_bytes=image.stat().st_blocks*512,unique_cargo_files_rehashed_from_unmounted_ext4=len(files),cargo_build_stream_sha256=hashlib.sha256(raw).hexdigest(),
        cargo_source_depfile_sha256=hashlib.sha256(depfile).hexdigest(),native_registered_checkout_inputs=checkout_dependencies,
+       test_harness=build['test_harness'],test_runs=build['test_runs'],cargo_test_stream_sha256=hashlib.sha256(streams['test'][0]).hexdigest(),cargo_command_count=2,
        native_build_script_output_sha256=watch_bindings['native_build_script_output_sha256'],native_build_script_output_image_path=str(build_script_output_path),
        native_directory_watches=watch_bindings['native_directory_watches'],native_directory_source_coverage=watch_bindings['native_directory_source_coverage'],
        native_git_watches=watch_bindings['native_git_watches'],native_git_watch_identities=watch_bindings['native_git_watch_identities'],

@@ -2,9 +2,9 @@
 import datetime, hashlib, json, os, re, subprocess, runpy
 from pathlib import Path
 V=Path('/var/lib/jetstreamer')
-KIT=V/'horizon231-99941839-retained-parent-build-dec11-v1'
+KIT=V/'horizon231-99941839-retained-parent-build-dec11-v2'
 CONTROL=KIT/'controls'
-UNIT='qa-foundation-231-99941839-retained-parent-build-dec11-v1.service'
+UNIT='qa-foundation-231-99941839-retained-parent-build-dec11-v2.service'
 HERE=Path(__file__).resolve().parent
 SETTINGS=HERE/'runtime-settings.json'
 CONFIG=json.loads(SETTINGS.read_bytes()) if SETTINGS.exists() else {}
@@ -22,7 +22,7 @@ FEATURES=['epoch231-adjacent-99849803-diagnostic', 'epoch231-adjacent-99857650-d
 MEMORY=28<<30
 IMAGE_BYTES=12<<30
 EVIDENCE=256<<20
-MAXIMUM=1200
+MAXIMUM=900
 CUSTODY_ALLOWANCE=180
 
 def ref(p):
