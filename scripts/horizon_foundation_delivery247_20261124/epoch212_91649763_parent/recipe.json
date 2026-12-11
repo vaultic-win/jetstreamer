@@ -1,0 +1,135 @@
+{
+  "argv": {
+    "release": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "build",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--message-format=json-render-diagnostics"
+    ],
+    "test": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--no-run",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--message-format=json-render-diagnostics"
+    ]
+  },
+  "bootstrap_name": "snapshot-91635541-FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4.tar.zst",
+  "cargo_lock": {
+    "bytes": 344121,
+    "path": "/home/ubuntu/.jetstreamer-private/foundation212-retained-91649763-source-dec11/Cargo.lock",
+    "sha256": "3ea6eaa2020b2f1962a77ca77eb10f96772f66e5a15923fbda095eb75d9516b0"
+  },
+  "checkpoint_names": {
+    "path": "/var/lib/jetstreamer/horizon212-91649763-parent-build-dec11-v1/controls/epoch-hashes.txt",
+    "sha256": "75e3276716a3e9ed6ab2538c70c816016e2658989ce0125790abce289dca3c9d"
+  },
+  "commit": "54be2ded8a514dcf6bc66f0f352e85272276ce81",
+  "cwd": "/home/ubuntu/.jetstreamer-private/foundation212-retained-91649763-source-dec11",
+  "environment": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_HOME": "/work/cargo-home",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_NET_OFFLINE": "true",
+    "CARGO_TARGET_DIR": "/work/target",
+    "GIT_OPTIONAL_LOCKS": "0",
+    "HOME": "/tmp",
+    "LANG": "C",
+    "LC_ALL": "C",
+    "LIBCLANG_PATH": "/usr/lib/llvm-21/lib",
+    "PATH": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin:/usr/bin:/bin",
+    "ROCKSDB_LIB_DIR": "/work/sealed-native",
+    "ROCKSDB_STATIC": "1",
+    "RUSTC": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "RUSTC_WRAPPER": "/var/lib/jetstreamer/horizon212-91649763-parent-build-dec11-v1/controls/parent-link.py",
+    "RUST_MIN_STACK": "67108864",
+    "TMPDIR": "/tmp"
+  },
+  "expected_backend": "solana-v1.6.16-epochs-203-213-focused-qualification-candidate",
+  "ignored_tests": [
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry"
+  ],
+  "link_wrapper": {
+    "bytes": 673,
+    "path": "/var/lib/jetstreamer/horizon212-91649763-parent-build-dec11-v1/controls/parent-link.py",
+    "sha256": "573837b877f3e22d1a0c243ed14ca1769cf2f5b9eac9f7f0ba482fef178c891e"
+  },
+  "proposal": {
+    "cpus": [
+      30,
+      31
+    ],
+    "evidence_bytes": 268435456,
+    "image_bytes": 12884901888,
+    "memory_bytes": 30064771072,
+    "postexit_seconds": 180,
+    "root_timing_and_admission_required": true,
+    "swap_bytes": 0,
+    "tmpfs_within_memory_bytes": 8589934592,
+    "wall_seconds": 1200
+  },
+  "resolved_features": [],
+  "schema": "foundation-212-91649763-parent-cargo-recipe-v1",
+  "source_census": {
+    "path": "/var/lib/jetstreamer/horizon212-91649763-retained-source-inputs-v1/source-prospect.json",
+    "sha256": "aaf9da24123121f38d1c984c46dc6260712f0c365f504c9ef66586da72df8c9a"
+  },
+  "static_rocksdb": {
+    "bytes": 40348668,
+    "path": "/home/ubuntu/workspace/jetstreamer/target/release/build/librocksdb-sys-a53c016568a6018c/out/librocksdb.a",
+    "sha256": "696578bf261a9d032604b98b6d86d134951b45c72b582c7cdc272d8bf69bfc00"
+  },
+  "tests": [
+    "epoch212_presence::tests::only_the_bound_212_windows_enable_the_correction",
+    "epoch212_presence::tests::proven_collision_does_not_change_adjacent_presence",
+    "compatibility::tests::bounded_historical_envelopes_route_to_checkpoint_gated_exact_candidates",
+    "early_snapshot_tests::focused_qualification_filters_and_requires_canonical_checkpoints",
+    "epoch212_presence::tests::retained_following_window_requires_both_exact_collisions",
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry"
+  ],
+  "toolchain": {
+    "cargo": {
+      "bytes": 40688400,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "sha256": "ff3022fcbd13b08434ea7afde9a0ef9d5b3f5c17b5fc7a40031be3ee000a6a24"
+    },
+    "rustc": {
+      "bytes": 645016,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+    },
+    "rustdoc": {
+      "bytes": 12806952,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustdoc",
+      "sha256": "20cd7cc9f165bf75caa8d9e8dd06b0cfdad17550eb27a0cdfeba105e9bab618a"
+    }
+  },
+  "window": {
+    "blocks": 12500,
+    "bootstrap": 91635541,
+    "epoch": 212,
+    "first": 91635542,
+    "last": 91649763,
+    "positions": 14222,
+    "skips": 1722
+  },
+  "worker": {
+    "path": "/var/lib/jetstreamer/horizon-focused-212-complete-span-store8-ca2e38b-v1/jetstreamer-historical-worker-v1-6-16-store8",
+    "sha256": "3f5e8efec328b3e00dd9ce5ae396fc4067e6be6554e4da8831a13273186a748a"
+  },
+  "worker_environment": "JETSTREAMER_HISTORICAL_WORKER_V1_6_16"
+}
