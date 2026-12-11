@@ -56,7 +56,7 @@ The launcher requotes and holds the shared cycle lock through actual guard relea
 It charges producer 192 GiB, guard 1 GiB, watcher 2 GiB, bounded startup 512 MiB,
 all registered owners and retained receiver RAM. Scratch is private 96 GiB noswap
 inside producer RAM; the guarded ext4 tree cap is 16 GiB plus 128 MiB evidence.
-CPUs are producer 0–5, guard 7 and watcher 9, including their SMT siblings.
+CPUs are producer 0–5, guard 7 and watcher 6, including their SMT siblings.
 All 11 metadata aliases are exact readonly/noexec file binds over private overlays;
 indexes and snapshot are readonly/noexec, node and worker remain executable.
 The existing startup-hook method is bound to its actual missing/stale/matching token
@@ -68,5 +68,12 @@ published registration are retained separately from a successful launch.
 
 After terminal success, OnSuccess dispatches the exact installed verifier. Its
 sequential full-reader/strict-overlap service has CPUs 0–3, 16 GiB noswap,
-128 MiB evidence and a 1,800-second bound; admin CPU 9 is sequential after watcher.
+128 MiB evidence and a 1,800-second bound; admin CPU 6 is sequential after watcher.
 Only the combined successful result can be collected. Publication remains false.
+
+The admin-CPU repair preserves the actual namespace completion and its original
+request. That workerless fixture ran only on CPU7; watcher9 was an unexecuted
+proposal. The new runtime changes only watcher_cpu and exclusive_cpus to6 and
+0-7,64-71. Native, collector and fleet bind the new profile digest. The old
+runtime and idle verifier packages must be retained before canonical resealing;
+no parent, worker, namespace-helper or payload rebuild is needed.

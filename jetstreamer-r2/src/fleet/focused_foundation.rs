@@ -1702,8 +1702,8 @@ const RETAINED_99941839_231: Hourly231 = Hourly231 {
     unit: "horizon-qualify-checkpoint-continuation-231-99941839-retained-dec11-v1.service",
     root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99941839-retained-dec11-v1",
     state: "/var/lib/jetstreamer/horizon231-99941839-retained-runtime-dec11-v1",
-    profile_sha: "8e5483b90cd1ae12e90c15ef53057bfd617bc094cc5a9f6aac23dd5f8cfd3cab",
-    preflight_sha: "9cdbad04140936626ba086717775503934ef3dc9a3e5cc48b2233b10b700f766",
+    profile_sha: "008bbedcd906ac680fab03f2ed9cbb96422d441f37d3195e0089c0228de95151",
+    preflight_sha: "2d9c568a576bc81002f8bdef2ba9d64dcd0d7440aaa45c51343f05277eb9e47a",
     last_slot: 99_941_839,
     cap: 16 << 30,
 };
@@ -1713,6 +1713,7 @@ fn retained_231_99941839_profile(p: &Value) -> Result<()> {
         && p["positions"]==22465 && p["blocks"]==20700 && p["skips"]==1765
         && p["strict_overlap_required_positions"]==15114 && p["checkpoint_slots"]==serde_json::json!([99919374,99926737,99934488,99941839])
         && p["unit"]==RETAINED_99941839_231.unit && p["run_root"]==RETAINED_99941839_231.root
+        && p["producer_cpus"]=="0-5" && p["guard_cpu"]==7 && p["watcher_cpu"]==6 && p["exclusive_cpus"]=="0-7,64-71"
         && p["guarded_whole_tree_cap_bytes"]==(16u64<<30) && p["scratch_tmpfs_bytes"]==(96u64<<30)
         && p["namespace"]["sha256"]=="e70f08d3c850087c519e2ca4a75cd93bc766d507740cc8fa9bb3de8fcd14ab93"
         && p["node"]["sha256"]=="e184dd609af9b989fa214a5b0bd3bfb76da819fc91aaf4f5c13df213637102fa"
@@ -5199,7 +5200,7 @@ mod tests {
     fn retained_231_99941839_binds_the_actual_profile_and_strict_overlap() {
         let r=serde_json::json!({"unit":super::RETAINED_99941839_231.unit,"profile":{"path":format!("{}/profile.json",super::RETAINED_99941839_231.state),"sha256":super::RETAINED_99941839_231.profile_sha}});
         let p=super::evidence(&r,"profile").unwrap();super::retained_231_99941839_profile(&p).unwrap();
-        for key in ["strict_overlap_required_positions","checkpoint_slots","positions","blocks","skips","namespace","node","worker","node_plan_inputs"] {
+        for key in ["producer_cpus","guard_cpu","watcher_cpu","exclusive_cpus","strict_overlap_required_positions","checkpoint_slots","positions","blocks","skips","namespace","node","worker","node_plan_inputs"] {
             let mut changed=p.clone();changed[key]=serde_json::Value::Null;
             assert!(super::retained_231_99941839_profile(&changed).is_err(),"{key}");
         }

@@ -1103,15 +1103,15 @@ pub(super) const RETAINED_99941839_231: Focused = Focused {
     last: 99_941_839,
     scratch_cap: 16 << 30,
     preflight_schema: "foundation-epoch231-99941839-retained-static-preflight-v1",
-    preflight_sha: "9cdbad04140936626ba086717775503934ef3dc9a3e5cc48b2233b10b700f766",
-    profile_sha: "8e5483b90cd1ae12e90c15ef53057bfd617bc094cc5a9f6aac23dd5f8cfd3cab",
+    preflight_sha: "2d9c568a576bc81002f8bdef2ba9d64dcd0d7440aaa45c51343f05277eb9e47a",
+    profile_sha: "008bbedcd906ac680fab03f2ed9cbb96422d441f37d3195e0089c0228de95151",
     ..DIRECT_99926737_231
 };
 pub(super) const RETAINED_99941839_231_FLAG: &str = "--retained231-99941839-quote";
 
 pub(super) const RETAINED_99941839_231_WATCHER: FirstHourly = FirstHourly {
-    replay: &RETAINED_99941839_231, all_cpus: "0-5,7,9", exclusive: "0-5,7,9,64-69,71,73",
-    guard_cpu: 7, terminal_cpu: 9, terminal_cores: "9,73", first_recorded: 99_919_375,
+    replay: &RETAINED_99941839_231, all_cpus: "0-7", exclusive: "0-7,64-71",
+    guard_cpu: 7, terminal_cpu: 6, terminal_cores: "6,70", first_recorded: 99_919_375,
     terminal_unit: "epoch231-99941839-retained-terminal-dec11-v1.service",
     roster_schema: "foundation-epoch231-99941839-retained-replay-roster-binding-v1",
     monitor_command: "monitor-hourly231-99941839-retained-terminal", custody_field: "source",
@@ -4709,9 +4709,20 @@ mod tests {
         assert_eq!(scope.producer_memory+scope.control_memory()+(1<<30),195<<30);
         assert_eq!(scope.scratch_cap+scope.receipt_disk,(16<<30)+(128<<20));
         assert_eq!(RETAINED_99941839_231_WATCHER.replay.unit,scope.unit);
-        assert_eq!(RETAINED_99941839_231_WATCHER.terminal_cpu,9);
+        assert_eq!(RETAINED_99941839_231_WATCHER.terminal_cpu,6);
         assert_eq!(RETAINED_99941839_231_WATCHER.guard_cpu,7);
-        assert_eq!(RETAINED_99941839_231_WATCHER.exclusive,RETAINED_99896114_231_EXCLUSIVE);
+        assert_eq!(RETAINED_99941839_231_WATCHER.exclusive,"0-7,64-71");
+        let selected=units::parse_cpu_list(RETAINED_99941839_231_WATCHER.exclusive).unwrap();
+        assert_eq!(selected.len(),16);
+        for cpu in 0..8 { assert!(selected.contains(&cpu) && selected.contains(&(cpu+64))); }
+        for peer in ["8-15,72-79", "48-55,112-119"] {
+            require_disjoint_cpus(231,&selected,"preserved singleton",&json!({"AllowedCPUs":peer})).unwrap();
+        }
+        let old=units::parse_cpu_list(RETAINED_99896114_231_EXCLUSIVE).unwrap();
+        assert!(require_disjoint_cpus(231,&old,"253",&json!({"AllowedCPUs":"8-15"})).is_err());
+        for cpu in ["6","70","7","71"] {
+            assert!(require_disjoint_cpus(231,&selected,"occupied role",&json!({"AllowedCPUs":cpu})).is_err());
+        }
         assert_ne!(scope.root,RETAINED_99934488_231.root);
         assert_ne!(scope.guard,RETAINED_99934488_231.guard);
         assert!(!scope.profile_sha.is_empty() && !scope.preflight_sha.is_empty());

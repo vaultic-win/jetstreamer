@@ -3943,6 +3943,7 @@ fn measure(
             _ => GAP_230.cpus,
         },
         231 if verify_231_overlap => verify_231_cpus,
+        231 if matches!(&quote,Some(Quote::Focused(scope,_)) if scope.unit==RETAINED_99941839_231.unit) => focused::RETAINED_99941839_231_WATCHER.all_cpus,
         231 if extension_231 => RETAINED_99896114_231_CPUS,
         231 if retained_231 => RETAINED_99888826_231_CPUS,
         231 if hourly_231 => HOURLY_231_ALL_CPUS,
@@ -4051,6 +4052,7 @@ fn measure(
     let first_hourly_quote_group = first_hourly_quote
         .map(|scope| units::parse_cpu_list(scope.exclusive)).transpose()?;
     let hourly_231_group = units::parse_cpu_list(HOURLY_231_EXCLUSIVE)?;
+    let retained_99941839_group = units::parse_cpu_list(focused::RETAINED_99941839_231_WATCHER.exclusive)?;
     let extension_231_group = units::parse_cpu_list(RETAINED_99896114_231_EXCLUSIVE)?;
     let retained_231_group = units::parse_cpu_list(RETAINED_99888826_231_EXCLUSIVE)?;
     let bridge_group = units::parse_cpu_list("48-55,112-119")?;
@@ -4198,6 +4200,10 @@ fn measure(
             let group = first_hourly_quote_group.as_ref().context("first-hourly physical cores")?;
             replay296::verify_cpu_group(scope.all_cpus, group)?;
             group
+        }
+        Some(Quote::Focused(spec, _)) if spec.unit == RETAINED_99941839_231.unit => {
+            replay296::verify_cpu_group(focused::RETAINED_99941839_231_WATCHER.all_cpus, &retained_99941839_group)?;
+            &retained_99941839_group
         }
         Some(Quote::Focused(spec, _)) if [RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit].contains(&spec.unit) => {
             replay296::verify_cpu_group(RETAINED_99896114_231_CPUS, &extension_231_group)?;
@@ -4591,7 +4597,9 @@ fn measure(
                 "epoch {epoch} overlaps the epoch {} hourly replay physical cores", scope.replay.epoch);
         }
         if focused::by_unit(replay.unit).is_some_and(focused::Focused::is_hourly_231) {
-            let (cpus, group) = if [RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit].contains(&replay.unit) {
+            let (cpus, group) = if replay.unit == RETAINED_99941839_231.unit {
+                (focused::RETAINED_99941839_231_WATCHER.all_cpus, &retained_99941839_group)
+            } else if [RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit].contains(&replay.unit) {
                 (RETAINED_99896114_231_CPUS, &extension_231_group)
             } else if [RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit].contains(&replay.unit) {
                 (RETAINED_99888826_231_CPUS, &retained_231_group)

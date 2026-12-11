@@ -30,6 +30,21 @@ def validate_candidate(p,c):
  assert p['receipt_disk_bytes']==128<<20 and p['control_memory_bytes']==2<<30 and p['guard_ram_bytes']==1<<30
  assert p['guard']==GUARD
 
+def validate_cpu_reassignment(before,after):
+ assert set(before)==set(after)
+ assert (before['producer_cpus'],before['guard_cpu'],before['watcher_cpu'],before['exclusive_cpus'])==('0-5',7,9,'0-5,7,9,64-69,71,73')
+ assert (after['producer_cpus'],after['guard_cpu'],after['watcher_cpu'],after['exclusive_cpus'])==('0-5',7,6,'0-7,64-71')
+ assert {key for key in before if after[key]!=before[key]}=={'watcher_cpu','exclusive_cpus'}
+
+def runtime_cpu_profile(p):
+ # The genuine namespace candidate records the historical proposed watcher on9.
+ # Only the later out-of-namespace watcher/admin placement changes; the fixture
+ # on7, producer0-5, every executable/input/mount and all envelopes stay exact.
+ assert (p['producer_cpus'],p['guard_cpu'],p['watcher_cpu'],p['exclusive_cpus'])==('0-5',7,9,'0-5,7,9,64-69,71,73')
+ result=copy.deepcopy(p);result.update(watcher_cpu=6,exclusive_cpus='0-7,64-71')
+ validate_cpu_reassignment(p,result)
+ return result
+
 def main():
  a=argparse.ArgumentParser(description=__doc__);a.add_argument('candidate_ready');a.add_argument('candidate_ready_sha');a.add_argument('--stage',type=Path,required=True);a.add_argument('--metadata-only',action='store_true');args=a.parse_args()
  assert os.geteuid()==0 and __debug__
@@ -53,7 +68,7 @@ def main():
  vr=save('static-guard-validation.json',validation)
  prep=dict(schema='foundation-epoch231-99941839-retained-static-guard-preparation-v1',namespace=p['namespace'],layout=p['adjacent_layout'],guard=GUARD,guard_plan=planref,guard_validation=vr,capacity_floor_source=ad['fit'],home_output_cap_bytes=16<<30,scratch_no_swap_bytes=96<<30,profile_bound_to_invocation=False,replay_admitted=False,publication_authorized=False)
  pr=save('static-guard-preparation.json',prep)
- profile=copy.deepcopy(p);profile.update(runtime_guard=pr,static_guard_plan=planref,source_request=ready['request'],runtime_candidate=ready['candidate_profile'],candidate_ready=dict(path=args.candidate_ready,sha256=args.candidate_ready_sha),helper=request['helper'],helper_acceptance=request['helper_acceptance'],expected_terminal_blockhash=bound(p['source'])['blocks']['terminal']['blockhash'],expected_terminal_accounts_hash='6Hoq5EP2vkXwDc1HAUe8baaGvs1MgMzMWqknwssEusYi')
+ profile=runtime_cpu_profile(p);profile.update(runtime_guard=pr,static_guard_plan=planref,source_request=ready['request'],runtime_candidate=ready['candidate_profile'],candidate_ready=dict(path=args.candidate_ready,sha256=args.candidate_ready_sha),helper=request['helper'],helper_acceptance=request['helper_acceptance'],expected_terminal_blockhash=bound(p['source'])['blocks']['terminal']['blockhash'],expected_terminal_accounts_hash='6Hoq5EP2vkXwDc1HAUe8baaGvs1MgMzMWqknwssEusYi')
  profile_ref=save('profile.json',profile)
  preflight=dict(schema='foundation-epoch231-99941839-retained-static-preflight-v1',profile=profile_ref,namespace=p['namespace'],layout=p['adjacent_layout'],request=ready['request'],candidate_ready=dict(path=args.candidate_ready,sha256=args.candidate_ready_sha),guard_qualification=pr,epoch=231,first_slot=99919375,last_slot=99941839,positions=22465,blocks=20700,skips=1765,strict_overlap_required_positions=15114,worker_execution=False,production_admission=False,publication_authorized=False)
  preflight_ref=save('preflight.json',preflight)

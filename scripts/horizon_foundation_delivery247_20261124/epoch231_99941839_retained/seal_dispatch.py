@@ -11,6 +11,7 @@ STATE=Path('/var/lib/jetstreamer/horizon231-99941839-retained-runtime-dec11-v1')
 
 REQUIRED_TESTS = {
     'roster': (
+        'native262::foundation_roster::retained231_99941839::tests::retained_231_private_metadata_requires_exact_binding_and_custody',
         'native262::foundation_roster::focused::tests::retained_99941839_scope_reserves_all_roles_and_new_paths',
         'native262::foundation_roster::retained231_99941839::tests::retained_231_99941839_revalidates_actual_namespace_and_predecessor',
         'native262::foundation_roster::retained231_99941839::tests::retained_231_99941839_rejects_extent_and_predecessor_substitution',

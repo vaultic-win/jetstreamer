@@ -21,8 +21,8 @@ def render(scope_sha):
         raise ValueError("invalid verifier admission scope digest")
     common="""[Service]
 Type=exec
-AllowedCPUs=9
-CPUAffinity=9
+AllowedCPUs=6
+CPUAffinity=6
 MemoryMax=1G
 MemorySwapMax=0
 TasksMax=64
@@ -127,13 +127,13 @@ def main():
             assert target.resolve()==STATE/name
         # Newly linked units normally load on demand. Reload only if PID 1 retained
         # a prior not-found/foreign fragment cache, while all new units remain idle.
-        loaded=[h["props"](name,"LoadState,FragmentPath") for name in rendered]
-        if any(row["LoadState"]!="loaded" or row["FragmentPath"]!=str(STATE/name) for name,row in zip(rendered,loaded)):
+        loaded=[h["props"](name,"LoadState,FragmentPath,ExecStart,AllowedCPUs") for name in rendered]
+        if any(row["LoadState"]!="loaded" or row["FragmentPath"]!=str(STATE/name) or row["AllowedCPUs"]!="6" or str(actor) not in row["ExecStart"] or (name==DISPATCH and receipt["sha256"] not in row["ExecStart"]) for name,row in zip(rendered,loaded)):
             subprocess.run(["systemctl","daemon-reload"],check=True,timeout=60)
         for name in rendered:
             props=h["props"](name,"LoadState,FragmentPath,ExecStart,AllowedCPUs,MemoryMax,MemorySwapMax,ActiveState,Job")
             assert props["LoadState"]=="loaded" and Path(props["FragmentPath"]).resolve()==STATE/name
-            assert str(actor) in props["ExecStart"] and props["AllowedCPUs"]=="9"
+            assert str(actor) in props["ExecStart"] and props["AllowedCPUs"]=="6"
             assert props["MemoryMax"]==str(1<<30) and props["MemorySwapMax"]=="0"
             assert props["ActiveState"]=="inactive" and not props["Job"]
         assert receipt["sha256"] in h["props"](DISPATCH,"ExecStart")["ExecStart"]

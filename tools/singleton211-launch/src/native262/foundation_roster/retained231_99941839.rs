@@ -113,7 +113,7 @@ pub(super) fn preflight(proof: &Bound, r: &Value, profile_ref: &Bound, p: &Value
         && p["properties"]["AllowedCPUs"]=="0-5" && p["properties"]["RuntimeMaxSec"]=="32400"
         && p["scratch_tmpfs_bytes"]==(96u64<<30) && p["guarded_whole_tree_cap_bytes"]==scope.scratch_cap
         && p["receipt_disk_bytes"]==scope.receipt_disk && p["guard_ram_bytes"]==(1u64<<30) && p["control_memory_bytes"]==(2u64<<30)
-        && p["guard_cpu"]==7 && p["watcher_cpu"]==9 && p["readonly_bindings"]==l["indices"]
+        && p["guard_cpu"]==7 && p["watcher_cpu"]==6 && p["exclusive_cpus"]=="0-7,64-71" && p["readonly_bindings"]==l["indices"]
         && p["metadata_aliases"]==l["metadata_aliases"] && p["metadata_overlay_roots"]==l["metadata_overlay_roots"]
         && p["adjacent_layout"]==json!(layout_ref) && p["namespace"]==json!(nsref)
         && p["runtime_guard"]==r["guard_qualification"] && p["guard"]==guard_prep["guard"] && p["static_guard_plan"]==guard_prep["guard_plan"]

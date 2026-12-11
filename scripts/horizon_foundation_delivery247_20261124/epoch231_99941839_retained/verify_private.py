@@ -283,7 +283,7 @@ def dispatch(scope_sha):
     git("merge-base","--is-ancestor",merged,tip)
     assert hashlib.sha256(git("show",f"{merged}:{expected_path}")).hexdigest()==actor["sha256"]
     assert hashlib.sha256(git("show",f"{tip}:{expected_path}")).hexdigest()==actor["sha256"]
-    owner=h["verify_owner"](DISPATCH,"9",1<<30)
+    owner=h["verify_owner"](DISPATCH,"6",1<<30)
     closed=drained_inputs()
     if (STATE/"completion.json").is_file():
         return collect()

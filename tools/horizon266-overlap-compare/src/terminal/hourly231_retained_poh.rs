@@ -4,7 +4,7 @@ use super::*;
 
 const STATE: &str = "/var/lib/jetstreamer/horizon231-99941839-retained-runtime-dec11-v1";
 const VERIFY: &str = "/var/lib/jetstreamer/horizon231-99941839-retained-private-verification-v1";
-const PROFILE: &str = "8e5483b90cd1ae12e90c15ef53057bfd617bc094cc5a9f6aac23dd5f8cfd3cab";
+const PROFILE: &str = "008bbedcd906ac680fab03f2ed9cbb96422d441f37d3195e0089c0228de95151";
 const SOURCE: &str =
     "/var/lib/jetstreamer/horizon231-99941839-retained-static-dec11-v1/source.json";
 const SOURCE_SHA: &str = "8ba5173cefcde531e60ce5a3639afa5af750fe3e757702afd5f081364648be25";

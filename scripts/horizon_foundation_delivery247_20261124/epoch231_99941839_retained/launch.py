@@ -21,8 +21,8 @@ KIND='epoch231-private-hourly-checkpoint'
 ROOT=Path('/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99941839-retained-dec11-v1')
 STATE=BASE/'horizon231-99941839-retained-runtime-dec11-v1'
 UNIT='horizon-qualify-checkpoint-continuation-231-99941839-retained-dec11-v1.service'
-PROFILE={'path':str(STATE/'profile.json'),'sha256':'8e5483b90cd1ae12e90c15ef53057bfd617bc094cc5a9f6aac23dd5f8cfd3cab'}
-PREFLIGHT={'path':str(STATE/'preflight.json'),'sha256':'9cdbad04140936626ba086717775503934ef3dc9a3e5cc48b2233b10b700f766'}
+PROFILE={'path':str(STATE/'profile.json'),'sha256':'008bbedcd906ac680fab03f2ed9cbb96422d441f37d3195e0089c0228de95151'}
+PREFLIGHT={'path':str(STATE/'preflight.json'),'sha256':'2d9c568a576bc81002f8bdef2ba9d64dcd0d7440aaa45c51343f05277eb9e47a'}
 VERIFIER='foundation-231-99941839-retained-verification-dispatch-v1.service'
 VERIFIER_INSTALL_PATH=BASE/'horizon231-99941839-retained-private-verification-v1/installation.json'
 STARTUP_SCOPE='foundation231-99941839-retained-startup-dec11-v1.scope'
@@ -60,7 +60,8 @@ def asset_scope(ops):
     assert profile['checkpoint_slots']==[99919374,99926737,99934488,99941839]
     assert profile['unit']==UNIT and profile['run_root']==str(ROOT)
     assert profile['scratch_tmpfs_bytes']==96<<30 and profile['guarded_whole_tree_cap_bytes']==16<<30
-    assert (profile['producer_cpus'],profile['guard_cpu'],profile['watcher_cpu'])==('0-5',7,9)
+    assert (profile['producer_cpus'],profile['guard_cpu'],profile['watcher_cpu'])==('0-5',7,6)
+    assert profile['exclusive_cpus']=='0-7,64-71'
     namespace,layout=bound(profile['namespace']),bound(profile['adjacent_layout'])
     assert namespace['cgroup_drained'] and namespace['mount_drained'] and namespace['fixture']['kernel_exec_denials']=={'node':13,'worker':13}
     assert namespace['fixture']['images']==layout['images']=={'node':profile['node'],'worker':profile['worker']}
@@ -115,7 +116,7 @@ def check_fit(ops, roster, profile, release, held=False):
         assert capacity["pending_suffix226_disk_bytes"] == capacity["pending_suffix226_memory_bytes"] == 0
         assert all(roster[key] is None for key in ("active_delivery_226_claim", "active_suffix_226_registration",
             "active_assembly_226_registration", "active_verification_226_launch", "active_holding_226_launch"))
-    selected = {*range(6), 7, 9}
+    selected = set(range(8))
     physical = selected | {cpu + 64 for cpu in selected}
     assert cpus(capacity["cpus"]) == selected
     assert set(roster["focused_231_quote"]["candidate_cpus"]) == selected
@@ -322,7 +323,7 @@ def start(ops, kit, activate_guarded, release, profile, layout, quote, roster, r
             "remote_mutations": False, "r2_mutations": False,
         })
         run("systemd-run", "--quiet", "--service-type=exec", "--unit=" + WATCHER,
-            "--property=OnSuccess="+VERIFIER, "--property=AllowedCPUs=9", "--property=MemoryMax=2G", "--property=MemorySwapMax=0",
+            "--property=OnSuccess="+VERIFIER, "--property=AllowedCPUs=6", "--property=MemoryMax=2G", "--property=MemorySwapMax=0",
             "--property=RuntimeMaxSec=32700", "--property=Restart=no",
             "--property=StartLimitIntervalSec=600", "--property=StartLimitBurst=4", "--property=TasksMax=32",
             "--property=LimitCORE=0", "--property=UMask=0077", "--property=ProtectSystem=strict",

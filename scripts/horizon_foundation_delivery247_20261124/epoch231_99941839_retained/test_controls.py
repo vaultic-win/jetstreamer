@@ -14,6 +14,24 @@ class Controls(unittest.TestCase):
  def test_actual_candidate_preserves_genuine_namespace(self):
   P['validate_candidate'](self.p,self.c)
   self.assertEqual(self.p['namespace'],self.c['namespace'])
+ def test_admin6_reassignment_preserves_all_namespace_contract_fields(self):
+  repaired=P['runtime_cpu_profile'](self.p)
+  self.assertEqual({k for k in self.p if self.p[k]!=repaired[k]},{'watcher_cpu','exclusive_cpus'})
+  self.assertEqual((repaired['producer_cpus'],repaired['guard_cpu'],repaired['watcher_cpu']),('0-5',7,6))
+  self.assertEqual(repaired['exclusive_cpus'],'0-7,64-71')
+  P['validate_cpu_reassignment'](self.p,repaired)
+  for key,value in [('watcher_cpu',9),('producer_cpus','0-6'),('guard_cpu',6),('exclusive_cpus','0-7'),('node',None),('worker',None),('namespace',None),('adjacent_layout',None),('metadata_aliases',[]),('readonly_bindings',[]),('node_plan_inputs',{}),('properties',{}),('scratch_tmpfs_bytes',0)]:
+   changed=copy.deepcopy(repaired);changed[key]=value
+   with self.assertRaises(AssertionError,msg=key):P['validate_cpu_reassignment'](self.p,changed)
+  with self.assertRaises(AssertionError):P['validate_cpu_reassignment'](self.p,repaired|{'foreign':True})
+  for key,value in [('producer_cpus','0-6'),('guard_cpu',6),('watcher_cpu',8),('exclusive_cpus','0-5,7,9')]:
+   changed=copy.deepcopy(self.p);changed[key]=value
+   with self.assertRaises(AssertionError,msg=key):P['runtime_cpu_profile'](changed)
+ def test_verification_units_share_released_admin6(self):
+  v=runpy.run_path(str(HERE/'prepare_verification.py'))
+  for text in v['render']('a'*64).values():
+   self.assertIn('AllowedCPUs=6\nCPUAffinity=6\n',text)
+   self.assertNotIn('AllowedCPUs=9',text)
  def test_candidate_rejects_short_extent_or_authority(self):
   for key,value in [('positions',15114),('strict_overlap_required_positions',7363),('checkpoint_slots',[99919374,99934488,99941839]),('namespace_verified',False),('publication_authorized',True),('replay_admitted',True),('guard_qualified',True),('node',self.p['worker'])]:
    p=copy.deepcopy(self.p);p[key]=value

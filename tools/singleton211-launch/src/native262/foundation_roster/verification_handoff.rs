@@ -21,7 +21,7 @@ const SCOPES: &[Scope] = &[
             "foundation-231-99941839-retained-verification-collect-v1.service",
         ],
         actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99941839_retained/verify_private.py"),
-        admin_cores: ("9", "9,73"), verify_cores: ("0-3", "0-3,64-67"), digest_admission: false,
+        admin_cores: ("6", "6,70"), verify_cores: ("0-3", "0-3,64-67"), digest_admission: false,
     },
 
     Scope {
