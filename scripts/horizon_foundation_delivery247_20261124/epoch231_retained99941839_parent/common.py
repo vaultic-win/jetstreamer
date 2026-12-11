@@ -2,9 +2,9 @@
 import datetime, hashlib, json, os, re, subprocess, runpy
 from pathlib import Path
 V=Path('/var/lib/jetstreamer')
-KIT=V/'horizon231-99941839-retained-parent-build-dec11-v2'
+KIT=V/'horizon231-99941839-retained-parent-build-dec11-v3'
 CONTROL=KIT/'controls'
-UNIT='qa-foundation-231-99941839-retained-parent-build-dec11-v2.service'
+UNIT='qa-foundation-231-99941839-retained-parent-build-dec11-v3.service'
 HERE=Path(__file__).resolve().parent
 SETTINGS=HERE/'runtime-settings.json'
 CONFIG=json.loads(SETTINGS.read_bytes()) if SETTINGS.exists() else {}

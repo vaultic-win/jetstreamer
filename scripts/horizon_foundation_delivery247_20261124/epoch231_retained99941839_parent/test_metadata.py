@@ -59,7 +59,7 @@ class Metadata(unittest.TestCase):
         self.assertEqual(function(HERE/'custody.py','no_consumers'),function(donor/'custody.py','no_consumers'))
         for name in ['auxiliary.py','prepare-230.py','parent-link.py']:self.assertEqual((HERE/name).read_bytes(),(donor/name).read_bytes())
     def test_operator_paths_and_helper_hashes(self):
-        launch=runpy.run_path(str(HERE/'launch.py'));self.assertEqual(str(launch['KIT']),'/var/lib/jetstreamer/horizon231-99941839-retained-parent-build-dec11-v2')
+        launch=runpy.run_path(str(HERE/'launch.py'));self.assertEqual(str(launch['KIT']),'/var/lib/jetstreamer/horizon231-99941839-retained-parent-build-dec11-v3')
         self.assertEqual(launch['MEMBERS']-{'runtime-settings.json','recipe.json','worker-recipe.json','parent-sources.json'},set(n for n in launch['MEMBERS'] if (HERE/n).is_file()))
         verifier=runpy.run_path(str(HERE/'verify-drain.py'))
         self.assertEqual(verifier['WATCH_HELPER_SHA'],hashlib.sha256((HERE/'source_watches.py').read_bytes()).hexdigest())

@@ -2,8 +2,8 @@
 from pathlib import Path
 import datetime,hashlib,json,os,subprocess,runpy
 V=Path('/var/lib/jetstreamer')
-KIT=V/'horizon231-99941839-retained-parent-build-dec11-v2'
-CONTROLS=V/'horizon231-99941839-retained-parent-build-dec11-v2/controls'
+KIT=V/'horizon231-99941839-retained-parent-build-dec11-v3'
+CONTROLS=V/'horizon231-99941839-retained-parent-build-dec11-v3/controls'
 VERIFIER=CONTROLS
 WATCH_HELPER_SHA='92a28009c18d8f89e7b61bbdb62a3a10596288c42c60cdb13d66d9f173db95f1'
 def read(path):return json.loads(Path(path).read_bytes())
@@ -26,7 +26,7 @@ def validate():
     assert ref(retained_helper)['sha256']=='a4cafc7d88baba060d54dd040c6364965bff0efd92228d360e945269ef44bd77'
     retained=runpy.run_path(str(retained_helper))
     launch=read(KIT/'launch.json'); admission=read(bound(launch['admission'])); iid=launch['owner']['InvocationID'];unit=admission['unit']
-    assert unit=='qa-foundation-231-99941839-retained-parent-build-dec11-v2.service' and not (Path('/sys/fs/cgroup/system.slice')/unit).exists()
+    assert unit=='qa-foundation-231-99941839-retained-parent-build-dec11-v3.service' and not (Path('/sys/fs/cgroup/system.slice')/unit).exists()
     props=dict(line.split('=',1) for line in run('systemctl','show','-p','ActiveState,Job,MainPID,ControlGroup,Result',unit).splitlines())
     assert all(props[k]==v for k,v in dict(ActiveState='inactive',Job='',MainPID='0',ControlGroup='').items()),props
     journal=[json.loads(l) for l in run('journalctl','-b','-u',unit,'-o','json','--no-pager').splitlines()]

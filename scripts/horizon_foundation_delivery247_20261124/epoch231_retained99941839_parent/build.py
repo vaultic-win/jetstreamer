@@ -11,7 +11,7 @@ import runpy
 
 CONTROLS = Path(__file__).resolve().parent
 SITE = Path('/var/lib/jetstreamer')
-KIT = SITE/'horizon231-99941839-retained-parent-build-dec11-v2'
+KIT = SITE/'horizon231-99941839-retained-parent-build-dec11-v3'
 OUT = KIT/'output'
 WORK = Path('/work')
 def read(p): return json.loads(Path(p).read_bytes())
