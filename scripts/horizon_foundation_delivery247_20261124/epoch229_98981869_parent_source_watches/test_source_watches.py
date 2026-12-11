@@ -43,6 +43,24 @@ class Watches(unittest.TestCase):
             else:paths.append(str(ROOT/name))
         data=('/work/target/release/jetstreamer-node: '+' '.join(paths)+'\n').encode()
         self.assertEqual(set(W['depfile_paths'](data,ROOT,self.scope)),set(W['depfile_paths'](self.dep,ROOT,self.scope)))
+    def test_actual_include_aliases_preserve_every_regular_source_hash(self):
+        emitted=json.loads((HERE/'actual-depfile-spellings.json').read_bytes())
+        aliases={row['normalized']:row['original'] for row in emitted}
+        self.assertEqual(len(W['INCLUDE_ALIASES']),3)
+        for alias,canonical in W['INCLUDE_ALIASES'].items():
+            self.assertEqual(aliases[str(ROOT/canonical)],str(ROOT/alias))
+            self.assertIn(canonical,self.names)
+        paths=[aliases.get(str(ROOT/name),str(ROOT/name)) for name in self.names+sorted(W['WATCHES'])]
+        data=('/work/target/release/jetstreamer-node: '+' '.join(paths)+'\n').encode()
+        self.assertEqual(self.validate(dep=data)['native_registered_checkout_inputs'],self.validate()['native_registered_checkout_inputs'])
+    def test_unlisted_include_alias_variants_are_rejected(self):
+        for alias,canonical in W['INCLUDE_ALIASES'].items():
+            valid=self.dep.replace(str(ROOT/canonical).encode(),str(ROOT/alias).encode(),1)
+            W['depfile_paths'](valid,ROOT,self.scope)
+            variants=[alias.replace('../','./../',1),alias.replace('../','unused/../../',1),alias.replace('/','//',1)]
+            for variant in variants:
+                data=self.dep.replace(str(ROOT/canonical).encode(),(str(ROOT)+'/'+variant).encode(),1)
+                with self.subTest(alias=alias,variant=variant),self.assertRaises(AssertionError):W['depfile_paths'](data,ROOT,self.scope)
     def test_changed_registered_bytes_fail_the_production_hash_gate(self):
         scope=copy.deepcopy(self.scope);scope['historical-runtime/protocol-schema/src/lib.rs']['sha256']='0'*64
         with self.assertRaises(AssertionError):self.validate(scope=scope)

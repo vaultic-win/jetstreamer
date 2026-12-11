@@ -25,7 +25,11 @@ remain absent, resolves the actual linked-worktree Git directory through both Gi
 and its pointer/backlink, hashes its real HEAD/index and rechecks their identities.
 Unknown, duplicate, foreign and noncanonical dependencies are rejected; only the
 six exact Cargo build-script watch spellings also permit their known crate-relative
-form.
+form. Three additional exact include spellings observed in the actual depfile are
+allowlisted: the protocol-current include of protocol-schema, and the two signed
+98979572/98979573 fixtures included from called_program_demotion. Their canonical
+destinations remain registered regular files with unchanged full hash checks.
+Other spellings that normalize to the same file are rejected.
 
 At authorized execution the replacement selects the single actual node
 `build-script-executed` event from the already-read Cargo stream, validates its
@@ -36,7 +40,7 @@ read the image. The same complete source/watch validation repeats immediately
 before writing the final receipt. New fields preserve the original verifier and
 refusal references and add directory tree, tracked-coverage and Git-watch bindings.
 
-Ten source/metadata tests exercise real source-tree/Git metadata using a clearly
+Twelve source/metadata tests exercise real source-tree/Git metadata using a clearly
 synthetic198-path inventory plus mutation cases. They do not claim the actual
 Cargo depfile has been accepted. Production always reads and verifies its exact
 recorded c5b8e933 depfile during root-owned independent revalidation. No compiler,

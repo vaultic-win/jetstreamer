@@ -5,7 +5,7 @@ V=Path('/var/lib/jetstreamer')
 KIT=V/'horizon229-98981869-parent-build-dec10-v2'
 CONTROLS=V/'horizon229-98981869-parent-build-dec10-v2/controls'
 VERIFIER=V/'horizon229-98981869-parent-source-watch-verifier-dec11-v1'
-WATCH_HELPER_SHA='fe20b5a85f9753f99a2a5ad839aa3cdf87a4c3390abe474d23fe1579df4ce5b8'
+WATCH_HELPER_SHA='eaa08f4811926e3415e0e27b03cb76ad7b14f417b2b07e76f8548811f0a9b960'
 def read(path):return json.loads(Path(path).read_bytes())
 def ref(p):
     p=Path(p)

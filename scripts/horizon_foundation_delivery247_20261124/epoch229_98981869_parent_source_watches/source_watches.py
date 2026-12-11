@@ -5,6 +5,14 @@ DIRECTORIES={'historical-runtime','vendor/solana-runtime-3.1.12','jetstreamer-no
 GIT_WATCHES={'.git/HEAD','.git/index'}
 WATCHES=DIRECTORIES|GIT_WATCHES
 EMITTED={'src','../Cargo.lock','../vendor/solana-runtime-3.1.12','../historical-runtime','../.git/HEAD','../.git/index'}
+INCLUDE_ALIASES={
+    'historical-runtime/protocol-current/../protocol-schema/src/lib.rs':
+        'historical-runtime/protocol-schema/src/lib.rs',
+    'jetstreamer-node/src/called_program_demotion/../../../historical-runtime/fixtures/epoch229-98979572-tx1060.bin':
+        'historical-runtime/fixtures/epoch229-98979572-tx1060.bin',
+    'jetstreamer-node/src/called_program_demotion/../../../historical-runtime/fixtures/epoch229-98979573-tx38.bin':
+        'historical-runtime/fixtures/epoch229-98979573-tx38.bin',
+}
 
 def digest(data):return hashlib.sha256(data).hexdigest()
 def snapshot(path):
@@ -40,6 +48,9 @@ def depfile_paths(data,root,scope):
         if relative in WATCHES|{'Cargo.lock'}:
             emitted='src' if relative=='jetstreamer-node/src' else '../'+relative
             allowed.add(str(root/'jetstreamer-node')+'/'+emitted)
+        # Only these three spellings were emitted by the accepted b633 compiler.
+        # Each still resolves to a registered regular input and is fully hashed below.
+        allowed.update(str(root/alias) for alias,canonical in INCLUDE_ALIASES.items() if canonical==relative)
         assert name in allowed,('noncanonical dependency',name)
         assert relative in scope or relative in WATCHES,('unregistered dependency',relative)
         assert relative not in result,('duplicate dependency',relative)
