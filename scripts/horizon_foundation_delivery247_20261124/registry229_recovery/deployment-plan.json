@@ -1,0 +1,18 @@
+{
+  "destination": "/var/lib/jetstreamer/horizon229-registry-recovery-admission-dec11-v1",
+  "members": [
+    {
+      "mode": 292,
+      "name": "recovery.py",
+      "sha256": "b83ea37fc66dd52eaf2827e07b4ce9e265b07bb542234e0c1c24bad87c9fdb1d",
+      "source": "/home/ubuntu/.jetstreamer-private/foundation229-registry-recovery-ops-dec11/scripts/horizon_foundation_delivery247_20261124/registry229_recovery/recovery.py"
+    },
+    {
+      "mode": 292,
+      "name": "recovery-plan.json",
+      "sha256": "00038a8918d0374dc665646fcd9bb88f1dac253b7a566fafdbd4f2f8eab78b01",
+      "source": "/home/ubuntu/.jetstreamer-private/foundation229-registry-recovery-ops-dec11/scripts/horizon_foundation_delivery247_20261124/registry229_recovery/recovery-plan.json"
+    }
+  ],
+  "schema": "jetstreamer-sealed-deployment-plan-v1"
+}
