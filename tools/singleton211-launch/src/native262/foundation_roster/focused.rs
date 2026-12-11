@@ -3156,6 +3156,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &STANDALONE_DISK_229,
     &CAUSAL_DISK_229,
     &LATER_CAUSAL_DISK_229,
+    &THIRD_CAUSAL_DISK_229,
     &TRACE_DISK_229,
     &CORRECTED_DISK_230,
     &STANDALONE_114128536_264,
@@ -4472,6 +4473,26 @@ fn overlap_private_tmpfs(path: &str, mountinfo: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_hourly_replay_is_registered_for_live_owner_accounting() {
+        let mut units = std::collections::BTreeSet::new();
+        for scope in SCOPES {
+            assert!(units.insert(scope.unit), "duplicate replay registry unit: {}", scope.unit);
+        }
+        for hourly in FIRST_HOURLY {
+            let expected = hourly.replay;
+            let registered = by_unit(expected.unit)
+                .unwrap_or_else(|| panic!("hourly replay missing from live census: {}", expected.unit));
+            assert_eq!((registered.epoch, registered.root, registered.state),
+                (expected.epoch, expected.root, expected.state));
+            assert_eq!((registered.first, registered.last, registered.guard),
+                (expected.first, expected.last, expected.guard));
+            assert_eq!((registered.cpus, registered.producer_memory, registered.scratch_cap, registered.receipt_disk),
+                (expected.cpus, expected.producer_memory, expected.scratch_cap, expected.receipt_disk));
+        }
+        assert!(by_unit("horizon-qualify-unregistered.service").is_none());
+    }
 
     #[test]
     fn retained_296_split_prices_home_and_scratch_in_separate_budgets() {
