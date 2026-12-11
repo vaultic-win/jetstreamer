@@ -489,6 +489,8 @@ fn main() -> Result<()> {
         [command, sha] if ["monitor-hourly231-99941839-retained-terminal", "monitor-retained231-99941839-terminal"].contains(&command.as_str()) => terminal::monitor_hourly231_99941839_retained(sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, sha] if command == "check-retained212-91656907-recovered-full-overlap" => terminal::strict212_recovery::completion(sha)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, sha] if command == "check-retained231-99941839-recovered-full-overlap" => terminal::strict231_recovery::completion(sha)?,
         [command, sha] if command == "check-retained212-91656907-full-overlap-completion" => terminal::retained212_91656907_poh::completion(sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command] if command == "qualify-retained212-91656907-poh-source" => terminal::retained212_91656907_poh::source()?,

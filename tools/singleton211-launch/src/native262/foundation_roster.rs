@@ -8,6 +8,7 @@ mod verification_handoff;
 mod bank_handoff230;
 mod following230;
 mod strict212_recovery;
+mod strict231_recovery;
 mod following266;
 mod following264;
 mod bank_handoff264;
@@ -3305,6 +3306,12 @@ fn measure(
     for unit in [strict212_recovery::UNIT, strict212_recovery::COLLECT] {
         if before.contains(unit) {
             ensure!(verification_handoffs.insert(unit.to_owned(), strict212_recovery::active(n, unit)?).is_none(),
+                "strict-only recovery owner booked twice");
+        }
+    }
+    for unit in [strict231_recovery::UNIT, strict231_recovery::COLLECT] {
+        if before.contains(unit) {
+            ensure!(verification_handoffs.insert(unit.to_owned(), strict231_recovery::active(n, unit)?).is_none(),
                 "strict-only recovery owner booked twice");
         }
     }

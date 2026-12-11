@@ -5,6 +5,7 @@ pub(super) mod causal229_third_poh;
 pub(super) mod causal229_fourth_poh;
 mod exit;
 pub(super) mod strict212_recovery;
+pub(super) mod strict231_recovery;
 mod hourly;
 pub(super) use hourly::retained212_poh;
 pub(super) use hourly::retained212_91656907_poh;
