@@ -4,6 +4,7 @@ pub(super) mod causal229_later_poh;
 pub(super) mod causal229_third_poh;
 mod exit;
 mod hourly;
+pub(super) use hourly::retained212_poh;
 mod hourly231;
 mod hourly271;
 mod predecessor;
@@ -1184,6 +1185,10 @@ pub(crate) fn monitor_hourly264_114128536_standalone_disk_terminal(launch_sha: &
 
 pub(crate) fn monitor_hourly264_114121424_standalone_disk_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH264_114121424_STANDALONE_DISK, launch_sha)
+}
+
+pub(crate) fn monitor_hourly212_91649763_retained_disk_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH212_91649763_RETAINED_DISK, launch_sha)
 }
 
 pub(crate) fn monitor_hourly212_91642648_recovered_disk_terminal(launch_sha: &str) -> Result<Value> {

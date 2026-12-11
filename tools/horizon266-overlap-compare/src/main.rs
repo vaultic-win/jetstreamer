@@ -481,6 +481,18 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let output = match args.as_slice() {
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, sha] if command == "check-retained212-full-overlap-completion" => terminal::retained212_poh::completion(sha)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command] if command == "qualify-retained212-poh-source" => terminal::retained212_poh::source()?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, sha] if command == "check-retained212-poh-terminal" => terminal::retained212_poh::terminal(sha)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, path, sha] if command == "check-retained212-poh-transcript" => terminal::retained212_poh::transcript(Path::new(path), sha)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, terminal_sha, poh_sha] if command == "compare-retained212-91649763-strict-overlap" => terminal::retained212_poh::overlap(terminal_sha, poh_sha)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, digest] if command == "monitor-hourly212-91649763-retained-disk-terminal" => terminal::monitor_hourly212_91649763_retained_disk_terminal(digest)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command] if command == "qualify-causal229-poh-source" => terminal::causal229_poh::source()?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command] if command == "qualify-later229-poh-source" => terminal::causal229_later_poh::source()?,
