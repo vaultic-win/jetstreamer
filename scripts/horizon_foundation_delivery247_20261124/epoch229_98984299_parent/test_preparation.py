@@ -21,7 +21,7 @@ class Metadata(unittest.TestCase):
         self.rec.update(artifact_fixture)
         self.d.update(retained_production_artifact=copy.deepcopy(self.rec['production_artifact']),stdio_artifact=copy.deepcopy(self.rec['stdio_artifact']),cargo_companion=copy.deepcopy(self.rec['cargo_companion']))
         self.launch=dict(owner=dict(InvocationID='1'*32,MemoryMax=str(24<<30),MemorySwapMax='0'),admission={'sha256':'2'*64})
-        self.admit=dict(source_revision=M['REV'],unit='qa-foundation-229-98984299-worker-build-dec11-v2.service')
+        self.admit=dict(source_revision=M['REV'],unit='qa-foundation-229-98984299-worker-build-dec11-v3.service')
     def valid(self):return M['worker_fields'](self.d,self.rec,self.launch,self.admit,self.r,self.text)
     def test_exact_eleven_test_future_worker_metadata(self):
         self.assertEqual(len(self.valid()),11)

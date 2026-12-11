@@ -7,7 +7,7 @@ CONTROL=KIT/'controls'
 UNIT='qa-foundation-229-98984299-parent-build-dec11-v2.service'
 REPO=Path('/home/ubuntu/.jetstreamer-private/foundation229-parent-98984299-stdio-source-dec11')
 REV='5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9'
-WORKER_KIT=V/'horizon229-98984299-worker-build-dec11-v2'
+WORKER_KIT=V/'horizon229-98984299-worker-build-dec11-v3'
 IMAGE=V/'horizon230-99641735-parent-cargo-dec10-v1/target.raw'
 DONOR=V/'horizon212-91642648-parent-requalification-dec11-v2'
 DONOR_IID='f7d41657571a400aae760b9c9bf16956'
@@ -81,7 +81,7 @@ def worker_fields(d,rec,launch,admit,recipe,text):
     assert rec['dependency_test_overlay']==recipe['dependency_test_overlay']
     assert rec['backend']=='solana-v1.6.20-epoch229-hourly-transaction-demotion-candidate'
     assert rec['publication_authorized'] is False and rec['toolchain']=='rustc 1.51.0 (2fd73fabe 2021-03-23)'
-    assert admit['unit']=='qa-foundation-229-98984299-worker-build-dec11-v2.service'
+    assert admit['unit']=='qa-foundation-229-98984299-worker-build-dec11-v3.service'
     assert launch['owner']['MemoryMax']==str(24<<30) and launch['owner']['MemorySwapMax']=='0'
     tests=[v[v.index('--')-1] for v in recipe['argv'] if v[1]=='test']
     assert tests==recipe['test_selectors']
@@ -100,7 +100,7 @@ def worker_binding(drain_ref,recipe=None):
     bound(d['sealed_custody']);bound(d['postexit_fit']);file(d['compiler_log'])
     boot=admit['boot_id'];assert boot==Path('/proc/sys/kernel/random/boot_id').read_text().strip()
     success(admit['unit'],d['invocation_id'],d['pid1_success_cursor'],boot)
-    assert not Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v2/payload').is_mount()
+    assert not Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v3/payload').is_mount()
     return dict(schema='foundation-229-98984299-parent-worker-binding-v1',worker=d['worker'],worker_drain=drain_ref,
         worker_receipt=d['receipt'],worker_admission=d['admission'],worker_launch=d['launch'],native_tests=tests,
         feature=WORKER_FEATURE,worker_revision=REV,unit=admit['unit'],worker_invocation=d['invocation_id'],

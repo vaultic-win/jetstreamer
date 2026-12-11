@@ -59,8 +59,8 @@ class Contract(unittest.TestCase):
         launch=runpy.run_path(str(HERE/'launch.py'))
         deadline=datetime.datetime(2026,12,11,4,11,32,tzinfo=datetime.timezone.utc)
         binding={'next_routine_not_before_utc':deadline.isoformat()}
-        launch['check_window'](binding,deadline.timestamp()-1381)
-        for left in (1380,1200,900,180,0,-1):
+        launch['check_window'](binding,deadline.timestamp()-1181)
+        for left in (1180,1000,900,180,0,-1):
             with self.assertRaises(AssertionError):launch['check_window'](binding,deadline.timestamp()-left)
 
 if __name__=='__main__':unittest.main()

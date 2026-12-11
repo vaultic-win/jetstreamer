@@ -12,8 +12,8 @@ SHA-256 `2aae9121f4fbe63ded4aae42cb1982b199624b9baa0e2e36815cc0abe843330d`.
 
 Root runs `prepare.py --native-release PATH SHA --report-completion ACTUAL_PATH ACTUAL_SHA --stage FRESH_ABSOLUTE_METADATA_DIRECTORY --seal`. This performs only publication/donor metadata checks and Rust sealing. It emits the concrete commands:
 
-- `/usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98984299-worker-build-dec11-v2/controls/launch.py run`
-- After actual successful PID1 drain: `/usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98984299-worker-build-dec11-v2/controls/finish.py finish`
+- `/usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98984299-worker-build-dec11-v3/controls/launch.py run`
+- After actual successful PID1 drain: `/usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98984299-worker-build-dec11-v3/controls/finish.py finish`
 
 Both are root actions. Launch takes a fresh native census and fit under the shared lock. Finish independently proves actual compiler drain, checks all eleven test results and the retained candidate executable, takes a new custody fit, Rust-seals the handback and drains the exact output tmpfs. No parent may consume a worker before `worker-drain.json` exists and passes its full binding.
 
@@ -26,3 +26,5 @@ After that first test, the actor restores the original Git workspace manifest an
 `test_metadata.py` checks the command contract, failure mutations, test-only dependency changes, source roundtrip and deadline boundaries without executing a compiler or inspecting live resource state.
 
 Generationv1 is preserved as failed evidence: all eleven tests passed, but Cargo integration-test compilation replaced its companion and the final digest gate correctly refused. This v2 preparation does not accept that artifact or reuse its vanished tmpfs. Root must publish/seal against actualv936 or a later sufficient report window; v935 is expired. `test_artifact_custody.py` tests companion replacement, altered retained files, environment drift and receipt mutations without invoking Cargo or a worker. Rust test execution remains a separate authorized compiler action.
+
+V3 preserves the failed V2 kit and applies exact-path Git trust only to source reads. The new compiler maximum is 1000 seconds plus unchanged 180-second custody allowance: the completed V1 attempt took 792 seconds, leaving 208 seconds (26 percent) of compiler margin. This is a new bounded attempt, not an extension or weakened observation window.

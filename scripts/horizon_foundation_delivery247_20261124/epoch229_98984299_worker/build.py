@@ -3,14 +3,14 @@ import hashlib,json,os,re,shutil,socket,subprocess,time
 from pathlib import Path
 CONTROL=Path(__file__).resolve().parent
 KIT=CONTROL.parent
-STATE=Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v2')
+STATE=Path('/run/foundation229-cold-worker-handoff-98984299-dec11-v3')
 SCRATCH=Path('/work')
 SRC=SCRATCH/'source'
 OUT=STATE/'payload'
 TC=Path('/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin')
 REPO=Path('/home/ubuntu/.jetstreamer-private/foundation229-worker-stdio-custody-dec11')
 REV='5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9'
-UNIT='qa-foundation-229-98984299-worker-build-dec11-v2.service'
+UNIT='qa-foundation-229-98984299-worker-build-dec11-v3.service'
 def digest(f):
  with Path(f).open('rb') as inp:return hashlib.file_digest(inp,'sha256').hexdigest()
 def fs(p):return subprocess.check_output(['findmnt','-T',p,'-n','-o','FSTYPE,OPTIONS'],text=True).strip().split()
@@ -39,7 +39,7 @@ for d in (SRC,SCRATCH/'target',SCRATCH/'tmp',SCRATCH/'cargo-home',SCRATCH/'candi
 for n in ('registry','git'):(SCRATCH/'cargo-home'/n).symlink_to(Path('/home/ubuntu/.cargo')/n,target_is_directory=True)
 env=dict(recipe['environment'],HOME=str(SCRATCH),TMPDIR=str(SCRATCH/'tmp'),CARGO_TARGET_DIR=str(SCRATCH/'target'),CARGO_HOME=str(SCRATCH/'cargo-home'),CARGO_TERM_COLOR='never')
 assert subprocess.check_output([TC/'rustc','--version'],env=env,text=True).strip()=='rustc 1.51.0 (2fd73fabe 2021-03-23)'
-subprocess.run(['git','-C',REPO,'merge-base','--is-ancestor',REV,'origin/account-updates'],check=True,env=env)
+subprocess.run(['git','-c','safe.directory='+str(REPO),'-C',REPO,'merge-base','--is-ancestor',REV,'origin/account-updates'],check=True,env=env)
 import runpy
 source_count=runpy.run_path(str(CONTROL/'source.py'))['materialize'](REPO,REV,CONTROL/'worker-sources.json',SRC,env)
 cwd=SRC/'historical-runtime/v1_6_20/worker'
