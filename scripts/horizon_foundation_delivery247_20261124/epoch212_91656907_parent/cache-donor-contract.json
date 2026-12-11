@@ -32,6 +32,94 @@
       "--message-format=json-render-diagnostics"
     ]
   ],
+  "build": {
+    "path": "/var/lib/jetstreamer/horizon231-99941839-retained-parent-build-dec11-v3/output/build.json",
+    "sha256": "4e4822f66a36c80bf98c9eac4487ef37e0a868f4c768875c5e778f68f407c9c7"
+  },
+  "checkout_metadata": [
+    {
+      "identity": {
+        "st_ctime_ns": 1796986547163849345,
+        "st_dev": 66305,
+        "st_ino": 6551118,
+        "st_mtime_ns": 1796986547163849345,
+        "st_size": 100
+      },
+      "reference": {
+        "path": "/home/ubuntu/.jetstreamer-private/foundation231-parent-single-harness-dec11/.git",
+        "sha256": "5d6529ea3b74ed53d783091464bba2a0e6a71d024dac0dcd25ce557c4a8ef7e7"
+      }
+    },
+    {
+      "identity": {
+        "st_ctime_ns": 1796987778118577479,
+        "st_dev": 66305,
+        "st_ino": 40927849,
+        "st_mtime_ns": 1796987778117965072,
+        "st_size": 3651260
+      },
+      "reference": {
+        "path": "/home/ubuntu/workspace/jetstreamer/.git/worktrees/foundation231-parent-single-harness-dec11/index",
+        "sha256": "f525745890e799336de80128b845adb99b4003271307a8d42519059de5999ea9"
+      }
+    },
+    {
+      "identity": {
+        "st_ctime_ns": 1796986547163986191,
+        "st_dev": 66305,
+        "st_ino": 40927843,
+        "st_mtime_ns": 1796986547163940162,
+        "st_size": 58
+      },
+      "reference": {
+        "path": "/home/ubuntu/workspace/jetstreamer/.git/worktrees/foundation231-parent-single-harness-dec11/HEAD",
+        "sha256": "086ff32414793eaa0874d5ee503f23ccb7caed14bf054832c1d85a4d2eec1f09"
+      }
+    },
+    {
+      "identity": {
+        "st_ctime_ns": 1796986547163849345,
+        "st_dev": 66305,
+        "st_ino": 40927841,
+        "st_mtime_ns": 1796986547163849345,
+        "st_size": 6
+      },
+      "reference": {
+        "path": "/home/ubuntu/workspace/jetstreamer/.git/worktrees/foundation231-parent-single-harness-dec11/commondir",
+        "sha256": "340ddcb67a6204f742cd1e28e5b462622dde7daaa8ee36001897196aacdc6d47"
+      }
+    },
+    {
+      "identity": {
+        "st_ctime_ns": 1796986547163849345,
+        "st_dev": 66305,
+        "st_ino": 40927840,
+        "st_mtime_ns": 1796986547163849345,
+        "st_size": 81
+      },
+      "reference": {
+        "path": "/home/ubuntu/workspace/jetstreamer/.git/worktrees/foundation231-parent-single-harness-dec11/gitdir",
+        "sha256": "c665a695fba7407c9ae0c0aeeeb83d528e82b49ebe42170b509864b63943c383"
+      }
+    },
+    {
+      "identity": {
+        "st_ctime_ns": 1796987778119926782,
+        "st_dev": 66305,
+        "st_ino": 571095,
+        "st_mtime_ns": 1796987778119926782,
+        "st_size": 41
+      },
+      "reference": {
+        "path": "/home/ubuntu/workspace/jetstreamer/.git/refs/heads/foundation231-parent-single-harness-dec11",
+        "sha256": "3671be478bfce9bb3ec00b22a85ae5aaf51db8539505eec3c5881aa1015899c9"
+      }
+    }
+  ],
+  "donor": {
+    "path": "/var/lib/jetstreamer/horizon231-99941839-retained-parent-build-dec11-v3/verified-drain.json",
+    "sha256": "e28a7978b6f4488d7ebe624025dbe950db4e23fad9e2834a5af76eef90a46d2d"
+  },
   "features": [
     "epoch231-adjacent-99849803-diagnostic",
     "epoch231-adjacent-99857650-diagnostic",
@@ -45,10 +133,79 @@
   "ignored_tests": [
     "checkpoint_continuation231::adjacent::route::tests::retained_successor_actual_source_and_predecessor_match"
   ],
-  "schema": "foundation-212-next-cache-donor-contract-v2",
+  "independent_verifier": {
+    "path": "/var/lib/jetstreamer/horizon231-99941839-symbolic-head-custody-dec11-v1/verify-drain.py",
+    "sha256": "30c4941764e2b4ba24ed2664a416f9d04d375282e994bcc21e59f8d72f68075a"
+  },
+  "invocation": "bb23c056115c44d1be0167e4d3db6aa5",
+  "schema": "foundation-212-next-cache-donor-contract-v3",
   "source_packet": {
     "path": "/var/lib/jetstreamer/horizon231-99941839-retained-static-dec11-v1/source.json",
     "sha256": "8ba5173cefcde531e60ce5a3639afa5af750fe3e757702afd5f081364648be25"
+  },
+  "source_revision": "65f91139ce849329d3c931431378c6dd073f5289",
+  "source_watch_helper": {
+    "path": "/var/lib/jetstreamer/horizon231-99941839-symbolic-head-custody-dec11-v1/source_watches.py",
+    "sha256": "abcd147713ec57dabcbc622ce52687d5c3acd20178ca5b3e4bfdec3c3b1c3f00"
+  },
+  "symbolic_head": {
+    "backpointer": {
+      "identity": {
+        "st_ctime_ns": 1796986547163849345,
+        "st_dev": 66305,
+        "st_ino": 40927840,
+        "st_mtime_ns": 1796986547163849345,
+        "st_size": 81
+      },
+      "reference": {
+        "path": "/home/ubuntu/workspace/jetstreamer/.git/worktrees/foundation231-parent-single-harness-dec11/gitdir",
+        "sha256": "c665a695fba7407c9ae0c0aeeeb83d528e82b49ebe42170b509864b63943c383"
+      }
+    },
+    "common_dir": "/home/ubuntu/workspace/jetstreamer/.git",
+    "commondir": {
+      "identity": {
+        "st_ctime_ns": 1796986547163849345,
+        "st_dev": 66305,
+        "st_ino": 40927841,
+        "st_mtime_ns": 1796986547163849345,
+        "st_size": 6
+      },
+      "reference": {
+        "path": "/home/ubuntu/workspace/jetstreamer/.git/worktrees/foundation231-parent-single-harness-dec11/commondir",
+        "sha256": "340ddcb67a6204f742cd1e28e5b462622dde7daaa8ee36001897196aacdc6d47"
+      }
+    },
+    "gitdir": "/home/ubuntu/workspace/jetstreamer/.git/worktrees/foundation231-parent-single-harness-dec11",
+    "head": {
+      "identity": {
+        "st_ctime_ns": 1796986547163986191,
+        "st_dev": 66305,
+        "st_ino": 40927843,
+        "st_mtime_ns": 1796986547163940162,
+        "st_size": 58
+      },
+      "reference": {
+        "path": "/home/ubuntu/workspace/jetstreamer/.git/worktrees/foundation231-parent-single-harness-dec11/HEAD",
+        "sha256": "086ff32414793eaa0874d5ee503f23ccb7caed14bf054832c1d85a4d2eec1f09"
+      }
+    },
+    "revision": "65f91139ce849329d3c931431378c6dd073f5289",
+    "root": "/home/ubuntu/.jetstreamer-private/foundation231-parent-single-harness-dec11",
+    "symbolic_ref": "refs/heads/foundation231-parent-single-harness-dec11",
+    "target": {
+      "identity": {
+        "st_ctime_ns": 1796987778119926782,
+        "st_dev": 66305,
+        "st_ino": 571095,
+        "st_mtime_ns": 1796987778119926782,
+        "st_size": 41
+      },
+      "reference": {
+        "path": "/home/ubuntu/workspace/jetstreamer/.git/refs/heads/foundation231-parent-single-harness-dec11",
+        "sha256": "3671be478bfce9bb3ec00b22a85ae5aaf51db8539505eec3c5881aa1015899c9"
+      }
+    }
   },
   "tests": [
     "checkpoint_continuation231::adjacent::route::tests::retained_successor_binds_predecessor_full_poh",
@@ -65,8 +222,36 @@
     "checkpoint_continuation231::adjacent::route::tests::retained_successor_plan_requires_build_bound_worker_and_source_pins"
   ],
   "unit": "qa-foundation-231-99941839-retained-parent-build-dec11-v3.service",
-  "independent_verifier": {
-    "path": "/var/lib/jetstreamer/horizon231-99941839-retained-parent-build-dec11-v3/controls/verify-drain.py",
-    "sha256": "8c43b5d53af9875c7ff447851c775364de689e79fc6a303b82bee5c2706323d6"
+  "validator_recovery": {
+    "compiler_rerun": false,
+    "failed_validator_evidence": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/231-parent-symbolic-head-dec11-v1/capture.json",
+      "sha256": "6a30a99c900b54c81f4c2a83b31ade74ec8df10f56428b1e94535415a63690ec"
+    },
+    "original_binding": {
+      "path": "/var/lib/jetstreamer/horizon231-99941839-retained-parent-build-dec11-v3/controls/roster-binding.json",
+      "sha256": "f75d3a8218471bcb962e1610a4004df9a073cb4ab59b3cb94d767c87d0112eaf"
+    },
+    "original_controls_unchanged": true,
+    "original_validator": {
+      "path": "/var/lib/jetstreamer/horizon231-99941839-retained-parent-build-dec11-v3/controls/verify-drain.py",
+      "sha256": "8c43b5d53af9875c7ff447851c775364de689e79fc6a303b82bee5c2706323d6"
+    },
+    "original_watch_helper": {
+      "path": "/var/lib/jetstreamer/horizon231-99941839-retained-parent-build-dec11-v3/controls/source_watches.py",
+      "sha256": "92a28009c18d8f89e7b61bbdb62a3a10596288c42c60cdb13d66d9f173db95f1"
+    },
+    "plan": {
+      "path": "/var/lib/jetstreamer/horizon231-99941839-symbolic-head-custody-dec11-v1/recovery-plan.json",
+      "sha256": "b31d236d45271b231e5f07f9497c7392e967dec13c13526503bfa872a0f169e8"
+    },
+    "replacement_validator": {
+      "path": "/var/lib/jetstreamer/horizon231-99941839-symbolic-head-custody-dec11-v1/verify-drain.py",
+      "sha256": "30c4941764e2b4ba24ed2664a416f9d04d375282e994bcc21e59f8d72f68075a"
+    },
+    "replacement_watch_helper": {
+      "path": "/var/lib/jetstreamer/horizon231-99941839-symbolic-head-custody-dec11-v1/source_watches.py",
+      "sha256": "abcd147713ec57dabcbc622ce52687d5c3acd20178ca5b3e4bfdec3c3b1c3f00"
+    }
   }
 }

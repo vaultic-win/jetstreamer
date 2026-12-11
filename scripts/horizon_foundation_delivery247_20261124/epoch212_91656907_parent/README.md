@@ -48,8 +48,12 @@ none of them. Root first publishes the reviewed source and seals the exact
 source-prospect packet using the sibling source deployment plan. No old source
 packet or root600 compiler output may substitute for that immutable packet.
 
-After the next231 parent actually passes independent readback and drains, root
-captures fresh cache custody under the existing lock using this revision's actor:
+The actual next231 parent passed independent readback and drained. Its canonical
+`horizon231-99941839-retained-parent-build-dec11-v3/verified-drain.json` is
+`e28a7978b6f4488d7ebe624025dbe950db4e23fad9e2834a5af76eef90a46d2d`, invocation
+`bb23c056115c44d1be0167e4d3db6aa5`, compiled revision
+`65f91139ce849329d3c931431378c6dd073f5289`. Root must still capture fresh cache
+custody under the existing lock using this revision's actor and `common.py`:
 
 ```sh
 sudo -n /usr/bin/python3 -IB "$operator/custody.py" capture \
@@ -57,13 +61,27 @@ sudo -n /usr/bin/python3 -IB "$operator/custody.py" capture \
 ```
 
 The accepted donor family is exactly
-`foundation-epoch231-retained-99941839-parent-verified-drain-v2`. The exact v3 unit and sealed independent validator are pinned. Two Cargo vectors
+`foundation-epoch231-retained-99941839-parent-verified-drain-v2`. The exact v3 unit and separately sealed recovery validator are pinned. Two Cargo vectors
 produce a single hash-bound harness; all twelve per-selector receipts bind the
 actual invocation, command, exit status and transcript, including the ignored fixture.
 Both Cargo-stream digests must be present. The eight resolved features, source packet, worker,
 parent, source revision, cache identity, PID1 success and actual drain must agree.
 The prior212 acceptance remains recipe provenance, not current cache availability.
-Neither the future231 drain digest nor its invocation is invented here.
+
+The v3 donor contract accepts only that genuine recovered drain. It preserves the
+exact verifier equality, binding replacement verifier `30c49417` and source-watch
+helper `abcd1477` through recovery plan `b31d236d`. It separately binds original
+roster `f75d3a82`, original validator `8c43b5d5`, original helper `92a28009` and
+preserved failure `6a30a99c`; it never claims replacement membership in the old
+roster. The exact symbolic HEAD, branch target, common directory, backpointer and
+six Git metadata snapshots are pinned and rechecked through the qualified metadata
+helper. All artifact, tests, source, cache identity and PID1 checks remain.
+
+This changes `capture_common`. A custody receipt captured under the old common
+helper cannot silently be reused: capture a genuine new receipt after publication,
+using the final source and no-consumer checks. Preserve the old preparation handoff;
+the new source handoff is its immutable successor. No custody or compiler operation
+is authorized by these metadata tests.
 
 Using an exact clean remotely contained checkout, actual current report and
 native release, and a fresh stage outside that checkout:
@@ -101,6 +119,7 @@ Metadata-only development checks:
 sudo -n /usr/bin/python3 -IB "$operator/test_metadata.py"
 sudo -n /usr/bin/python3 -IB "$operator/test_source_watches.py"
 sudo -n /usr/bin/python3 -IB "$operator/test_protocol_cache.py"
+sudo -n /usr/bin/python3 -IB "$operator/test_recovery_donor.py"
 ```
 
 These tests do not compile Rust, access the cache image, mount filesystems, scan

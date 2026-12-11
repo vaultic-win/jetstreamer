@@ -11,22 +11,24 @@ class Metadata(unittest.TestCase):
     def setUp(self):
         self.recipe=doc(HERE/'recipe-template.json')
         self.d=dict(schema='foundation-epoch231-retained-99941839-parent-verified-drain-v2',unit=M['DONOR_CONTRACT']['unit'],
-            invocation='1'*32,admission={'path':'/synthetic/admission','sha256':'2'*64},source_revision='3'*40,parent={'path':'/synthetic/parent','sha256':'4'*64},
+            invocation=M['DONOR_CONTRACT']['invocation'],admission={'path':'/synthetic/admission','sha256':'2'*64},source_revision=M['DONOR_CONTRACT']['source_revision'],parent={'path':'/synthetic/parent','sha256':'4'*64},
             worker={'path':'/synthetic/worker','sha256':'5'*64},cgroup_drained=True,mount_drained=True,causal_bank_test_run=False,runtime_probes_run=False,
             publication_authorized=False,replay_admitted=False,image_filesystem_uuid=M['IMAGE_UUID'],original_target_custody={'path':'/synthetic/custody','sha256':'6'*64},
             features=M['DONOR_FEATURES'],passed_native_tests=M['DONOR_TESTS'],source_packet=M['DONOR_CONTRACT']['source_packet'],
             unique_cargo_files_rehashed_from_unmounted_ext4=1840,native_registry_packages=1171,target_image_postexit_allocated_bytes=5<<30,
             native_registered_checkout_inputs={'synthetic.rs':'7'*64},native_directory_watches={'src':'8'*40},native_git_watches={'HEAD':'9'*64},boot_id='synthetic-boot')
-        self.launch=dict(owner={'InvocationID':'1'*32},admission=self.d['admission'])
-        self.admission=dict(unit=self.d['unit'],target_image=str(M['IMAGE']),target_custody=self.d['original_target_custody'],revision='3'*40,
+        self.launch=dict(owner={'InvocationID':self.d['invocation']},admission=self.d['admission'])
+        self.admission=dict(unit=self.d['unit'],target_image=str(M['IMAGE']),target_custody=self.d['original_target_custody'],revision=self.d['source_revision'],
             source_packet=self.d['source_packet'],worker=self.d['worker'])
-        self.build=dict(invocation_id='1'*32,source='3'*40,parent=self.d['parent'],source_packet=self.d['source_packet'],worker=self.d['worker'],
+        self.build=dict(invocation_id=self.d['invocation'],source=self.d['source_revision'],parent=self.d['parent'],source_packet=self.d['source_packet'],worker=self.d['worker'],
             cargo_argv=M['DONOR_CONTRACT']['argv'][0],test_compile_argv=M['DONOR_CONTRACT']['argv'][1],
             tests={n:'running 1 test\ntest '+n+' ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;' for n in M['DONOR_TESTS']})
         harness={'path':'/work/target/release/deps/jetstreamer_node-0123456789abcdef','sha256':'a'*64}
         runs={n:{'path':'/synthetic/test-'+str(i),'sha256':hashlib.sha256(n.encode()).hexdigest()} for i,n in enumerate(M['DONOR_TESTS'])}
         self.build.update(test_harness=harness,test_runs=runs)
         self.d.update(test_harness=harness,test_runs=runs,cargo_command_count=2,cargo_build_stream_sha256='b'*64,cargo_test_stream_sha256='c'*64,independent_verifier=M['DONOR_CONTRACT']['independent_verifier'])
+        self.d.update({key:copy.deepcopy(M['DONOR_CONTRACT'][key]) for key in ('build','source_watch_helper','validator_recovery')})
+        self.d['native_symbolic_head_custody']=copy.deepcopy(M['DONOR_CONTRACT']['symbolic_head'])
     def donor(self):M['donor_fields'](self.d,self.launch,self.admission,self.build)
     def test_future_next231_donor_contract(self):self.donor()
     def test_foreign_failed_or_mixed_donor_is_rejected(self):
