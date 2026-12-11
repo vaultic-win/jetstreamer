@@ -1,0 +1,120 @@
+{
+  "admission_issued": false,
+  "candidate": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-namespace-98984299-finalized-v1/fixture-qualified-candidate-profile.json",
+    "sha256": "b6419a1bcfa735789de0268b0eba92a95a3b307920ec59accc0cc6350d286c63"
+  },
+  "compiled": false,
+  "launcher": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-bank98984299-controls-dec11/scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98984299/launch.py",
+    "sha256": "9317f822c57c2d5e7a2b6517c3d21b66625d3004993ce2ddadf732c0e085a982"
+  },
+  "pairs": [
+    [
+      "epoch229_98986209_bank98981869",
+      "epoch229_98986209_bank98984299"
+    ],
+    [
+      "98986209-bank98981869",
+      "98986209-bank98984299"
+    ],
+    [
+      "98981869-causal-namespace-dec10",
+      "98984299-causal-namespace-dec11"
+    ],
+    [
+      "98981869-causal-fixture-receipts-dec10",
+      "98984299-causal-fixture-receipts-dec11"
+    ],
+    [
+      "98981869-worker-build-dec10-v1",
+      "98984299-worker-build-dec11-v4"
+    ],
+    [
+      "cold-98981869",
+      "cold-98984299"
+    ],
+    [
+      "later229",
+      "third229"
+    ],
+    [
+      "LATER_CAUSAL",
+      "THIRD_CAUSAL"
+    ],
+    [
+      "later_causal_229",
+      "third_causal_229"
+    ],
+    [
+      "hourly229_later_causal",
+      "hourly229_third_causal"
+    ],
+    [
+      "causal229_later_poh",
+      "causal229_third_poh"
+    ],
+    [
+      "later-causal",
+      "third-causal"
+    ],
+    [
+      "4485f707f9bf77e84314959f8436dba6c3885d18afc01842d7e8367c9318bdcf",
+      "b2e064abb9a89a3a54943eac9c5d02171fe1bf1166225b79bbea7af96cdfc5f8"
+    ],
+    [
+      "3875add330500959e3dd7582122822fa48a15660aadc6383fd990b74fc43fa0f",
+      "8e8c8b3a4ef27dbe41109089201b05764c8adfde348942bb3cc1850190129788"
+    ],
+    [
+      "378fbf181c64a5336ce015fb77c78d678581d3adebb0b4bdf3ffffb7e440b2e5",
+      "4caec7726a1ebbe7819e75b5c46c751074f0dce550c4efb6a0a0897b2fda76cd"
+    ],
+    [
+      "f4821419a32f2e07d2a615e4e485d1a9922b72de9f1622da82699c4673a9203e",
+      "b40f7efd4bb319ecded3adc41c6d1f3212414d2090cb789c31ad06750aad6520"
+    ],
+    [
+      "e3252bf629274590071cc8553b78c366d666de12ba24e5c60d1d46f2f563ec26",
+      "ee3d29a322079ebdcf6b6b09cb42eca31c32b5eb995a9836f8b1b11e2dd4d2d6"
+    ],
+    [
+      "7ca6c565c32a192e53640aa980aa002965ee5e02b003b006d5b97e11619f47f7",
+      "126395c5b30f68760db0c01079ea4c14c328f677d396dad5f775353da4b1e405"
+    ],
+    [
+      "e68dd8725f0ca4c886a169e07b247aef84c51607490017c8ddbef6bb474be49c",
+      "ecb6e254d2bd64d1d492d66285f792aaf178ab68e1ddbdf0e48ee728914c7872"
+    ],
+    [
+      "f4d114d157fcfc38cf71c288e168914413ce6916",
+      "5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9"
+    ],
+    [
+      "b633715f0a8849bf92fb172cdae1298a",
+      "bc97f104684d499d95316e057e8868dc"
+    ],
+    [
+      "fefaa820b3580e893747671c09fad286e595bed3900579b4c4b10420ecf18cd6",
+      "aaa0b3b454eab78492220ba33708d10948d33525314adf46fe940e18b6373dc1"
+    ],
+    [
+      "afb58d089d0",
+      "afb58d089d0"
+    ]
+  ],
+  "preflight": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-bank98984299-controls-dec11/scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98984299/prepared/preflight.json",
+    "sha256": "8e8c8b3a4ef27dbe41109089201b05764c8adfde348942bb3cc1850190129788"
+  },
+  "profile": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-bank98984299-controls-dec11/scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98984299/prepared/profile.json",
+    "sha256": "b2e064abb9a89a3a54943eac9c5d02171fe1bf1166225b79bbea7af96cdfc5f8"
+  },
+  "schema": "foundation229-third-control-identity-map-v1",
+  "shared_registered": false,
+  "startup": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-bank98984299-controls-dec11/scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98984299/disk_startup.py",
+    "sha256": "5f42652f48071632b1316d826f3cee6ea1cd389310306f4dfd0b319bccb88784"
+  }
+}

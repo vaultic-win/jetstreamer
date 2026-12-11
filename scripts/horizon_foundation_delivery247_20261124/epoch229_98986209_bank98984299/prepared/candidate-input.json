@@ -1,0 +1,406 @@
+{
+  "archive": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/output/epoch-229-slots-98978469-98986209.jet",
+  "argv": [
+    "/var/lib/jetstreamer/horizon229-98984299-causal-namespace-dec11-v1/jetstreamer-node",
+    "229",
+    "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/ledger",
+    "--verify",
+    "--snapshot-archive=/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/ledger/snapshot-98978468-45jwrZwMPRPuTS3KLE9wLn8tj5Cf3mTskzu5qAoxALGU.tar.zst",
+    "--epoch-hashes=/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/epoch-hashes.txt",
+    "--qualification-end-slot=98986209",
+    "--horizon-output=/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/output/epoch-229-slots-98978469-98986209.jet",
+    "--replay-scratch=/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/scratch"
+  ],
+  "bootstrap_bank_witness": {
+    "path": "/var/lib/jetstreamer/horizon229-98978468-frozen-bank-v1/verified-drain.json",
+    "sha256": "50728cd5de1ba06ef095697590e2056a6d7c701f1d52880fec230967d141acf0"
+  },
+  "bootstrap_custody": {
+    "path": "/var/lib/jetstreamer/horizon229-98978468-successor-bootstrap-intake-v1/custody.json",
+    "sha256": "9be1e8eef71097c881d3b6642587a5bac84b9167898b9f81264a7ec9e17f7db0"
+  },
+  "bootstrap_slot": 98978468,
+  "car_prefix": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-short-production/car-prefix.bin",
+    "sha256": "ab76bae39cda550a3164c9f7e92b2a1ddb2c5a482377400dea17c5e9cd3bd33d"
+  },
+  "causal_checkpoint": {
+    "candidate_bank_98979572": "GX4nuyd3Z1UXdYCpFD5dS6R5YWDq8P5tZyRFpsoGFoQ",
+    "candidate_poh": "2NkfvQG8iPUp86soq7JSu78otSntw9zdJz8M9XUQ96HV",
+    "prior_bank_98979571": "74j5eB1SL4UFQXRJy1KWXc51B8q217iGfNkX47YjcNKj",
+    "prior_poh": "A7pcrPBD9aMRcwX8cW24jFD4K7mJHGxajYmAQxefLXtW",
+    "signed_tx_98979572_index": 1060,
+    "signed_vote_98979573_entry_tx": [
+      42,
+      38
+    ],
+    "terminal_accounts": "GbbpUwzwUvhiSFymZ6LzywzktrxTSLAag63iWntGq6AW",
+    "terminal_poh": "7q5hf76unpBW2nkUVY4Nf6T33urzkbPQ1oH5BHs1sfcJ"
+  },
+  "causal_checks": [
+    "Validate bootstrap accounts, Bank, PoH, capitalization, transaction count, tick height, write cursor, no writes and completed slot. Compare exact frozen witness.",
+    "Require the prior Bank/PoH at 98979571, exact signed tx1060 success and fee 5000 at 98979572 with canonical repaired Bank/PoH, and exact successful wire at slot98979573 entry42 tx38 and fee5000. Require the corresponding SlotHashes.",
+    "Retain IID-bound Bank/SlotHashes/token-leaf diagnostics and reconstruct stock Bank from measured account hashes and the omitted token leaf using the sealed prior mismatch. Record a precise divergence if it recurs.",
+    "Require endpoint accounts hash and last blockhash, completed slot, natural unforced worker shutdown and PID1/guard drain. Follow with independent full-segment verification for 7741 positions and 7200 blocks and private custody.",
+    "Require unchanged Bank98981866 BdwcZ6sDyLD5X85MKhD9S9oB1TebEwywzAM2fRLUyEgN, Bank98981867 9FE9Z35ViSsWn8p3ohWdfvo86BTDWYV8tz9Z7zYDKieF and Bank98981868 2Ebd5J8E3mhBj9wf1zPke9F9E4YV5UgPbWTnBYUJ7jnH; 67/68 are retained runtime comparisons, not independently signed canonical claims.",
+    "Require Bank98981869 7wvHgmR8zCgqMnws2mPKtiUEQfTWTyXmrjkTqUWRYWHD and exact signed tx116 success/fee5000; reconstruct the prior 73b8R9K35xwpgyJSHRpoJdjxCyPfKEVFrPB2s4FazdYF by reinserting exactly one measured Token leaf.",
+    "Require the exact signed vote at slot98981870 entry180 transaction151 succeeds with fee5000 and corresponding SlotHashes; retain invocation, parent, worker and source bindings.",
+    "Namespace EACCES, tests and these expected values are not causal runtime proof. Original endpoint98986209 plus independent full7741positions/7200blocks/541skips remain required.",
+    "Retain every prior bootstrap and causal check, including the original 98979571/72 and 98981866-70 witnesses.",
+    "Require unchanged signed Bank98984298 2VDv8uhwfpQ3yhXeqEwRPZWS1c5LEMLQEJEv5yAxhp2Z.",
+    "Require exact signed tx267 at98984299 success/fee5000 and canonical Bank J9MFGGfEu8iJ93FuaE2wV19rrAZhCsWfV6KVWnGd4m2s; independently reinsert exactly one measured Token leaf, holding all other inputs fixed, to reconstruct failed Bank BKsAXU1kZdeWcBP6sAqyfY8juiUazCJqU6yrhdaJQ3kv.",
+    "Require original unchanged signed vote98984300 entry3/tx1 success/fee5000 and matching SlotHashes; bind actual invocation, parent and worker.",
+    "Namespace EACCES and expected values grant no causal proof. Require natural endpoint98986209, original accounts and blockhash, physical drain and independent full7741positions/7200blocks/541skips."
+  ],
+  "causal_proof_complete": false,
+  "checkpoint_names": {
+    "path": "/var/lib/jetstreamer/horizon229-98986209-trace-preparation-v1/epoch-hashes.txt",
+    "sha256": "227dad1a3d61c1ecbc5976f3371023498e65ea186054805fa156cc716b5e4321"
+  },
+  "compiler_drain": {
+    "path": "/var/lib/jetstreamer/horizon229-98984299-parent-build-dec11-v2/verified-drain.json",
+    "sha256": "ecb6e254d2bd64d1d492d66285f792aaf178ab68e1ddbdf0e48ee728914c7872"
+  },
+  "continuity": {
+    "path": "/var/lib/jetstreamer/horizon229-98986209-standalone-preparation-v2/bootstrap-continuity.json",
+    "sha256": "f0ca9aa6c3e4e3d65dc205fa89fc1212b4ead3c19d4ec1b8966e8b93f7b28215"
+  },
+  "control_enrollment_qualified": false,
+  "cpu_selection": {
+    "producer": [
+      20,
+      21,
+      22,
+      23
+    ]
+  },
+  "diagnostic_only": false,
+  "disk_bytes_evidence": 134217728,
+  "disk_bytes_whole_tree": 274877906944,
+  "environment": {
+    "CLOUDSDK_CONFIG": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/scratch/empty-gcloud",
+    "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
+    "HOME": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/scratch",
+    "JETSTREAMER_ALLOW_CANDIDATE_RUNTIME": "1",
+    "JETSTREAMER_CLEAR_ACCOUNTS_ON_START": "1",
+    "JETSTREAMER_COMPACT_INDEX_BASE_URL": "https://files.old-faithful.net",
+    "JETSTREAMER_ENFORCE_ARCHIVE_HASH": "1",
+    "JETSTREAMER_EPOCH229_BANK_TRACE_DIR": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-evidence-v1",
+    "JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE": "1",
+    "JETSTREAMER_FORCE_LEGACY_INDEX": "1",
+    "JETSTREAMER_HISTORICAL_TRACE": "1",
+    "JETSTREAMER_HISTORICAL_WORKER_EPOCH229_HOURLY_DEMOTION": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/ledger/historical-worker",
+    "JETSTREAMER_NETWORK": "mainnet",
+    "JETSTREAMER_PRIVATE_RUN_ROOT": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/state",
+    "JETSTREAMER_PRUNE_EPOCH_SNAPSHOTS": "0",
+    "JETSTREAMER_REPLAY_THREADS": "4",
+    "JETSTREAMER_SKIP_SNAPSHOT_VERIFY": "0",
+    "JETSTREAMER_VERIFY_SNAPSHOTS": "1",
+    "PATH": "/usr/bin:/bin",
+    "RAYON_NUM_THREADS": "4",
+    "RUST_LOG": "info",
+    "RUST_MIN_STACK": "134217728",
+    "SOLANA_RAYON_THREADS": "4",
+    "TMPDIR": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/scratch",
+    "TOKIO_WORKER_THREADS": "2"
+  },
+  "epoch": 229,
+  "exact_disk_namespace_fixture": {
+    "path": "/var/lib/jetstreamer/horizon229-98984299-causal-fixture-receipts-dec11-v1/verified-drain.json",
+    "sha256": "126395c5b30f68760db0c01079ea4c14c328f677d396dad5f775353da4b1e405"
+  },
+  "exclusive_cpus": [
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    84,
+    85,
+    86,
+    87,
+    88,
+    89
+  ],
+  "expected_blocks": 7200,
+  "expected_old_failure_is_success": false,
+  "expected_poh_blocks": 7200,
+  "expected_positions": 7741,
+  "expected_recorded_poh_blocks": 7200,
+  "expected_recorded_positions": 7741,
+  "expected_restored_write_cursor": 114826385320,
+  "expected_terminal_accounts_hash": "GbbpUwzwUvhiSFymZ6LzywzktrxTSLAag63iWntGq6AW",
+  "expected_terminal_blockhash": "7q5hf76unpBW2nkUVY4Nf6T33urzkbPQ1oH5BHs1sfcJ",
+  "expected_warmup_blocks": 0,
+  "expected_warmup_positions": 0,
+  "expected_worker_restore_cursor": 114826385320,
+  "ext4_layout_helper": null,
+  "filesystem_device": 66305,
+  "filesystem_guard_sampling_allowance_bytes": 10737418240,
+  "finalized_census": {
+    "path": "/home/ubuntu/.jetstreamer-private/epoch229-segment-custody-20261210.9SC5ZjzA/successor-census/census.json",
+    "sha256": "a366ff690168c8baec1a0be8b727392f92aff879e23e4838e2caba5741e827cf"
+  },
+  "finalized_source": {
+    "path": "/home/ubuntu/.jetstreamer-private/epoch229-98986209-prospective-source-v1/source-preparation.json",
+    "sha256": "fd0b1e4b3bd2117056e4ff57ce968338efa60232dd5c543dbfd2c3a26321e503"
+  },
+  "first_slot": 98978469,
+  "fixture_plan": {
+    "path": "/var/lib/jetstreamer/horizon229-98984299-causal-namespace-dec11-v1/fixture-plan.json",
+    "sha256": "ee3d29a322079ebdcf6b6b09cb42eca31c32b5eb995a9836f8b1b11e2dd4d2d6"
+  },
+  "fixture_retirement": {
+    "path": "/var/lib/jetstreamer/horizon229-98984299-causal-fixture-receipts-dec11-v1/retired.json",
+    "sha256": "4339671e0165404867393355fbbd273d567d2715fda4c17dd0cdde3062542980"
+  },
+  "fixture_verified_drain": {
+    "path": "/var/lib/jetstreamer/horizon229-98984299-causal-fixture-receipts-dec11-v1/verified-drain.json",
+    "sha256": "126395c5b30f68760db0c01079ea4c14c328f677d396dad5f775353da4b1e405"
+  },
+  "guard": {
+    "path": "/var/lib/jetstreamer/horizon229-98947168-scratch96-guard-v1/guard",
+    "sha256": "12ac337d91cc66e53c1b1038a48205cf161adf21aa7c2734316afdc18bc98da9"
+  },
+  "guard_cpu": 24,
+  "guard_ram_bytes": 1073741824,
+  "guard_timer": "horizon-229-98986209-bank98984299-disk-protective-v1.timer",
+  "guard_unit": "horizon-229-98986209-bank98984299-disk-protective-v1",
+  "kernel_tree_quota": false,
+  "last_slot": 98986209,
+  "launchable": false,
+  "namespace_qualified": true,
+  "node": {
+    "path": "/var/lib/jetstreamer/horizon229-98984299-causal-namespace-dec11-v1/jetstreamer-node",
+    "sha256": "4caec7726a1ebbe7819e75b5c46c751074f0dce550c4efb6a0a0897b2fda76cd"
+  },
+  "parent_source_revision": "5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9",
+  "placement_home_bytes": 285749542912,
+  "predecessor_overlap": {
+    "path": "/var/lib/jetstreamer/horizon229-98978313-segment-verification-v1/overlap-kit/verified-drain.json",
+    "sha256": "c9585418f2a942e31c68aa754afbf9dbf095c83620df14172ee175878b6aacf0"
+  },
+  "predecessor_poh_drain": {
+    "path": "/var/lib/jetstreamer/horizon229-98978313-segment-verification-v1/verified-drain.json",
+    "sha256": "bc7f2670869f1e12e42fa0334ab57505337b3226034ac468dc62112aaefa48b7"
+  },
+  "predecessor_terminal": {
+    "path": "/var/lib/jetstreamer/horizon229-98978313-token-trial-runtime-v1/terminal.json",
+    "sha256": "884cbe6a75d00a7f8b4a67a3fb8b46737dc37e0c34eeeb6e2e61f912c455737c"
+  },
+  "prior_failed_attempt": {
+    "bytes": 871,
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-failure-98984300-dec11/capture.json",
+    "sha256": "340fb61fc855b5ff479f57c39a73999a908a3736d3073815c7916c08949de60a"
+  },
+  "prior_source_experiment": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-causal-replay-preparation/failure-98981870-v1/source-only-experiment-plan-v2.json",
+    "sha256": "9f14fe58c156f94982990d04f8ce58d0d5ff2f716edf0c326dd63562eb6b72b8"
+  },
+  "producer_ram_bytes": 154618822656,
+  "production_admitted": false,
+  "properties": {
+    "AllowedCPUs": "20-23",
+    "CPUAffinity": "20-23",
+    "MemoryMax": "154618822656",
+    "MemorySwapMax": "0",
+    "NoNewPrivileges": "yes",
+    "ProtectHome": "read-only",
+    "ProtectSystem": "strict",
+    "RuntimeMaxSec": "9000"
+  },
+  "publication_authorized": false,
+  "readonly_bindings": [
+    {
+      "ctime_ns": 1796885411552773287,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/ledger/snapshot-98978468-45jwrZwMPRPuTS3KLE9wLn8tj5Cf3mTskzu5qAoxALGU.tar.zst",
+      "device": 66305,
+      "gid": 1000,
+      "inode": 5020309,
+      "kind": "bootstrap",
+      "mode": 288,
+      "mtime_ns": 1796885268877363256,
+      "path": "/home/ubuntu/.jetstreamer-private/epoch229-98978468-successor-bootstrap-intake-v1/snapshot-98978468-45jwrZwMPRPuTS3KLE9wLn8tj5Cf3mTskzu5qAoxALGU.tar.zst",
+      "sha256": "6cd5b80906f67f5c81d19859374f3756e517978e52a97dfff77063a4357570eb",
+      "size": 10186258800,
+      "uid": 0
+    },
+    {
+      "ctime_ns": 1792815720824721280,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/ledger/genesis.tar.bz2",
+      "device": 66305,
+      "gid": 0,
+      "inode": 236832890,
+      "kind": "genesis",
+      "mode": 292,
+      "mtime_ns": 1792815720824721280,
+      "path": "/var/lib/jetstreamer/horizon-foundation-holding-probe-input-v1/genesis.tar.bz2",
+      "sha256": "133f7eaefcd59466f3b291aadd1b0d3522432072cf5b539445218c6c125ea945",
+      "size": 20144,
+      "uid": 0
+    },
+    {
+      "ctime_ns": 1796900103162630155,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/epoch-hashes.txt",
+      "device": 66305,
+      "gid": 0,
+      "inode": 14855292,
+      "kind": "checkpoint_names",
+      "mode": 292,
+      "mtime_ns": 1796900103162630155,
+      "path": "/var/lib/jetstreamer/horizon229-98986209-trace-preparation-v1/epoch-hashes.txt",
+      "sha256": "227dad1a3d61c1ecbc5976f3371023498e65ea186054805fa156cc716b5e4321",
+      "size": 142,
+      "uid": 0
+    },
+    {
+      "ctime_ns": 1795513429116773381,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/ledger/compact-indexes/229/epoch-229-bafyreifumtskv22fp62wgif6bw623rarpwq35nl2oi5wr5nvsqpcn6u2g4-mainnet-slot-to-cid.index",
+      "device": 66305,
+      "gid": 1000,
+      "inode": 22340284,
+      "kind": "compact_slot_to_cid",
+      "mode": 256,
+      "mtime_ns": 1795513429116046706,
+      "path": "/home/ubuntu/.jetstreamer-private/epoch229-europe-root-1633256089054379-v1/archive-inputs/compact/epoch-229-bafyreifumtskv22fp62wgif6bw623rarpwq35nl2oi5wr5nvsqpcn6u2g4-mainnet-slot-to-cid.index",
+      "sha256": "bafcab83f395901ae90679ca79e30d09c1d6ace25746a143061c2de9fc3697a1",
+      "size": 15762430,
+      "uid": 1000
+    },
+    {
+      "ctime_ns": 1795513552112023668,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/ledger/compact-indexes/229/epoch-229-bafyreifumtskv22fp62wgif6bw623rarpwq35nl2oi5wr5nvsqpcn6u2g4-mainnet-cid-to-offset-and-size.index",
+      "device": 66305,
+      "gid": 1000,
+      "inode": 22340278,
+      "kind": "compact_cid_to_offset",
+      "mode": 256,
+      "mtime_ns": 1795513511580339314,
+      "path": "/home/ubuntu/.jetstreamer-private/epoch229-europe-root-1633256089054379-v1/archive-inputs/compact/epoch-229-bafyreifumtskv22fp62wgif6bw623rarpwq35nl2oi5wr5nvsqpcn6u2g4-mainnet-cid-to-offset-and-size.index",
+      "sha256": "383bc337cfde7d84e155b523d0809a17dcce6bcb587acba5c9c2252a9c22455b",
+      "size": 10342414382,
+      "uid": 1000
+    },
+    {
+      "ctime_ns": 1796965120558547680,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/ledger/historical-worker",
+      "device": 66305,
+      "gid": 0,
+      "inode": 101391200,
+      "kind": "historical_worker",
+      "mode": 365,
+      "mtime_ns": 1796965120558547680,
+      "path": "/var/lib/jetstreamer/horizon229-98984299-worker-build-dec11-v4/handback/jetstreamer-historical-worker-v1-6-20",
+      "sha256": "b40f7efd4bb319ecded3adc41c6d1f3212414d2090cb789c31ad06750aad6520",
+      "size": 9133168,
+      "uid": 0
+    }
+  ],
+  "readonly_directories": [
+    "ledger/compact-indexes"
+  ],
+  "recorded_first_slot": 98978469,
+  "resource_envelope_provenance": {
+    "path": "/var/lib/jetstreamer/horizon229-98986209-standalone-disk-v2/profile.json",
+    "sha256": "8e23713299e492225fae1bfdb2332e16fd36ae9ad1f4b646561da11259d2efae"
+  },
+  "retained_bank_reference": {
+    "accounts_hash": "45jwrZwMPRPuTS3KLE9wLn8tj5Cf3mTskzu5qAoxALGU",
+    "bank_hash": "5jeraB8mDeYYYVp33DGUBWMMpqQEWvDfuH8b25be6Gp7",
+    "capitalization": 505326609708191865,
+    "last_blockhash": "Adgo4RsPymVJnqGyRhZZXTrgE2gqt3AkpVjo66XizrGZ",
+    "next_write_version": 114805666667,
+    "slot": 98978468,
+    "slot_complete": true,
+    "tick_height": 6334622016,
+    "transaction_count": 30450432023,
+    "write_count": 2792
+  },
+  "retained_predecessor_cursor": 114805666667,
+  "retained_predecessor_write_cursor": 114805666667,
+  "run_root": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1",
+  "runtime_maximum_seconds": 9000,
+  "schema": "foundation-epoch229-98986209-standalone-disk-runtime-profile-v1",
+  "scratch_fstype": "ext4",
+  "second_causal_discriminator": {
+    "bracket_hashes_independently_vote_certified": false,
+    "candidate_bank_98981869": "7wvHgmR8zCgqMnws2mPKtiUEQfTWTyXmrjkTqUWRYWHD",
+    "full_success_requires_original_98986209_accounts_poh_and_separate_full_verification": true,
+    "prior_causal_bank_98979572": "GX4nuyd3Z1UXdYCpFD5dS6R5YWDq8P5tZyRFpsoGFoQ",
+    "reinsert_single_token_leaf_must_reproduce_stock_bank": "73b8R9K35xwpgyJSHRpoJdjxCyPfKEVFrPB2s4FazdYF",
+    "require_exact_journal_worker_parent_and_source_bindings": true,
+    "signed_observed_bank_98981866": "BdwcZ6sDyLD5X85MKhD9S9oB1TebEwywzAM2fRLUyEgN",
+    "signed_vote_entry": 180,
+    "signed_vote_fee": 5000,
+    "signed_vote_slot": 98981870,
+    "signed_vote_status": null,
+    "signed_vote_transaction": 151,
+    "unchanged_runtime_bracket_hashes": {
+      "98981867": "9FE9Z35ViSsWn8p3ohWdfvo86BTDWYV8tz9Z7zYDKieF",
+      "98981868": "2Ebd5J8E3mhBj9wf1zPke9F9E4YV5UgPbWTnBYUJ7jnH"
+    }
+  },
+  "second_causal_vote_wire": {
+    "bytes": 330,
+    "path": "/home/ubuntu/.jetstreamer-private/epoch229-98981870-mismatch-dec10-v1/failing-vote.bin",
+    "sha256": "9ddfabe2b3f7c8d1bb26d4470bd04a1690291d39724d0db5f8c49098666b35bd"
+  },
+  "second_causal_wire": {
+    "bytes": 415,
+    "path": "/home/ubuntu/.jetstreamer-private/epoch229-98981870-mismatch-dec10-v1/slot-98981869-tx116.bin",
+    "sha256": "0332b7a0ec93a0bb34993241b27ebbcda5d25c226c77a431f6eb5ceb67af4e12"
+  },
+  "semantic_worker_changes": true,
+  "slots": [
+    98978469,
+    98986209
+  ],
+  "source_car_root": "bafyreifumtskv22fp62wgif6bw623rarpwq35nl2oi5wr5nvsqpcn6u2g4",
+  "source_experiment": {
+    "path": "/home/ubuntu/.jetstreamer-private/epoch229-98984300-mismatch-dec11-v1/source-only-experiment-plan.json",
+    "sha256": "e3a40b9686edd98966c24d6a827dadbf0003b6488760adb791bc552b60f60147"
+  },
+  "source_revision": "5d3f48f4f6bc2259063aa832e0a9f0cd6a173ef9",
+  "standalone_source_profile": {
+    "path": "/var/lib/jetstreamer/horizon229-98986209-standalone-preparation-v2/source-profile.json",
+    "sha256": "f40aa376ad0c0274fd3e2122b920756b772568c5142aff16b692db979711377a"
+  },
+  "startup_controller_ram_bytes": 536870912,
+  "state_root": "/var/lib/jetstreamer/horizon229-98986209-bank98984299-disk-v1",
+  "swap_bytes": 0,
+  "terminal_cpu": 25,
+  "terminal_ram_bytes": 2147483648,
+  "terminal_unit": "epoch229-98986209-bank98984299-disk-terminal-v1.service",
+  "third_causal_discriminator": [
+    "Retain all genuine bootstrap and previous causal gates",
+    "Unchanged signed Bank98984298",
+    "Exact tx267 successful/fee5000; canonical native Bank98984299 J9MFG...",
+    "Reinsert exactly measured Token leaf into candidate account-hash set and independently reconstruct failed BKsAX... Bank, holding all other inputs fixed",
+    "Exact unchanged vote98984300 entry3/tx1 succeeds/fee5000, both matching SlotHashes",
+    "Original endpoint98986209 accounts+PoH, natural worker+guard drain, independent full7741positions/7200blocks/541skips and custody"
+  ],
+  "third_causal_vote_wire": {
+    "path": "/home/ubuntu/.jetstreamer-private/epoch229-98984300-mismatch-dec11-v1/slot-98984300-tx1.bin",
+    "sha256": "7c309a2ea4e2f84132b4c7970664886e53e6c7cf371af1f80ab1cb79602d7ca4"
+  },
+  "third_causal_wire": {
+    "bytes": 415,
+    "path": "/home/ubuntu/.jetstreamer-private/epoch229-98984300-mismatch-dec11-v1/slot-98984299-tx267.bin",
+    "sha256": "7ad80d63e8e9322bb3348d6338f1891d57113a970023880467d77021cda42329"
+  },
+  "tmpfs_bytes": 0,
+  "total_candidate_hard_memory_bytes": 158376919040,
+  "trace_backing": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-disk-v1/trace",
+  "trace_bytes_included_in_whole_tree": true,
+  "trace_directory": "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98984299-evidence-v1",
+  "unit": "horizon-qualify-229-98986209-bank98984299-disk-v1.service",
+  "worker": {
+    "path": "/var/lib/jetstreamer/horizon229-98984299-worker-build-dec11-v4/handback/jetstreamer-historical-worker-v1-6-20",
+    "sha256": "b40f7efd4bb319ecded3adc41c6d1f3212414d2090cb789c31ad06750aad6520"
+  },
+  "worker_compiler_drain": {
+    "path": "/var/lib/jetstreamer/horizon229-98984299-worker-build-dec11-v4/worker-drain.json",
+    "sha256": "b2054d3065b34af2090dd7b760c586cf885462a2b454e4d30dfe4006d18dc1c8"
+  }
+}
