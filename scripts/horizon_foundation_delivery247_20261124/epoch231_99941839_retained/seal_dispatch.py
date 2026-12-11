@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import runpy
 
+HERE=Path(__file__).resolve().parent
 STATE=Path('/var/lib/jetstreamer/horizon231-99941839-retained-runtime-dec11-v1')
 
 REQUIRED_TESTS = {
@@ -52,12 +53,12 @@ def main():
     cli.add_argument('--revision',required=True)
     args=cli.parse_args()
     assert __debug__ and os.geteuid()==0
-    v=runpy.run_path(str(STATE/'launch.py'))
+    v=runpy.run_path(str(HERE/'launch.py'))
     h=v['common']()
     tip=h['git']('rev-parse','origin/account-updates').decode().strip()
     assert re.fullmatch('[0-9a-f]{40}',args.revision)
     h['git']('merge-base','--is-ancestor',args.revision,tip)
-    assert h['git']('show',args.revision+':scripts/horizon_foundation_delivery247_20261124/epoch231_99941839_retained/launch.py') == (STATE/'launch.py').read_bytes()
+    assert h['git']('show',args.revision+':scripts/horizon_foundation_delivery247_20261124/epoch231_99941839_retained/launch.py') == (HERE/'launch.py').read_bytes()
     assert not (STATE/'admitted').exists() and not (STATE/'cadence-registration.json').exists()
     images={};receipts={}
     for label,path in [('roster',args.roster),('collector',args.collector),('fleet',args.fleet)]:
@@ -83,7 +84,7 @@ def main():
     body=dict(schema='foundation-231-99941839-retained-dispatch-release-v1',operator_revision=args.revision,
         boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),publication_authorized=False,
         admission_issued=False,roster=images['roster'],fleet=images['fleet'],native_builds=receipts,
-        retained231_99941839=dict(collector=images['collector'],launcher=h['reference'](STATE/'launch.py'),
+        retained231_99941839=dict(collector=images['collector'],launcher=h['reference'](HERE/'launch.py'),guarded_startup=h['reference'](HERE/'guarded_startup.py'),
         profile=v['PROFILE'],preflight=v['PREFLIGHT']))
     sha=hashlib.sha256(v['encoded'](body)).hexdigest()
     proof=h['publish'](STATE/f'dispatch-release-{sha}.json',body)

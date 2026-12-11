@@ -1,6 +1,8 @@
 """Start the retained epoch 231 replay from its admitted native roster."""
 
 import fcntl
+import importlib.util
+from types import SimpleNamespace
 from hashlib import file_digest
 import json
 import os
@@ -35,8 +37,9 @@ def encoded(v):return (json.dumps(v,indent=2,sort_keys=True)+'\n').encode()
 
 
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
-STARTUP = BASE / "horizon231-99926737-direct-controls-build-v2"
-KIT_LOADER = BASE / "horizon296-meter-launcher-v3/epoch288_shrink_debt_comparison.py"
+OPERATOR = BASE / "horizon231-99941839-retained-operator-dec11-v2"
+GUARDED_STARTUP = OPERATOR / "guarded_startup.py"
+GUARDED_STARTUP_SHA = "e3612b4ddd20e684d3b1ae9e47cc4b5f70adc1a2de6f2fd7573a46611b5b445f"
 HOOK = {"path": str(BASE / "horizon230-final-tail-tokens-v1/pre-start.sh"),
         "sha256": "14c316bf3fc8ff28800c9b7bb673f42f95995a2a2b1ac0b9654c36c0a83832e0"}
 SEALER = {"path": str(BASE / "horizon-sealer-umask-fixed-candidate-v1/jetstreamer-seal-deployment"),
@@ -49,6 +52,18 @@ CADENCE_FIELDS = "ActiveState,Job,Result,ExecStart"
 def digest(path):
     with Path(path).open("rb") as stream:
         return file_digest(stream, "sha256").hexdigest()
+
+
+def startup_surface(ops):
+    assert digest(GUARDED_STARTUP) == GUARDED_STARTUP_SHA
+    info = GUARDED_STARTUP.lstat()
+    assert GUARDED_STARTUP.resolve() == GUARDED_STARTUP and stat.S_ISREG(info.st_mode)
+    assert info.st_uid == 0 and info.st_nlink == 1 and not info.st_mode & 0o222
+    spec = importlib.util.spec_from_file_location("epoch231_guarded_startup", GUARDED_STARTUP)
+    surface = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(surface)
+    surface.ops = surface.operations(ops)
+    return SimpleNamespace(ops=surface.ops, replay=surface, startup=surface), surface
 
 
 def asset_scope(ops):
@@ -435,8 +450,10 @@ def standing(h,sha):
     revision=r['operator_revision'];assert re.fullmatch('[0-9a-f]{40}',revision)
     tip=h['git']('rev-parse','origin/account-updates').decode().strip()
     h['git']('merge-base','--is-ancestor',revision,tip)
-    for name in ['launch.py','seal_dispatch.py','prepare_deployment.py','prepare_verification.py','finish_controls.py']:
-        data=(STATE/name).read_bytes();source='scripts/horizon_foundation_delivery247_20261124/epoch231_99941839_retained/'+name
+    assert enrolled['guarded_startup']==h['reference'](GUARDED_STARTUP)
+    for name in ['launch.py','guarded_startup.py','seal_dispatch.py','prepare_deployment.py','prepare_verification.py','finish_controls.py']:
+        directory=OPERATOR if name in ('launch.py','guarded_startup.py','seal_dispatch.py') else STATE
+        data=(directory/name).read_bytes();source='scripts/horizon_foundation_delivery247_20261124/epoch231_99941839_retained/'+name
         assert h['git']('show',revision+':'+source)==data==h['git']('show',tip+':'+source)
     for label,image in [('roster',r['roster']),('fleet',r['fleet']),('collector',enrolled['collector'])]:
         b=h['bound'](r['native_builds'][label]);assert b['artifact']==image==h['reference'](image['path']) and b['tests_passed']
@@ -495,6 +512,8 @@ def main():
     if sys.argv[1]=='launch':require_startup_scope()
     assert digest(HELPER)=='31ac82e5f96ad654a896247001e468921e248a45a7a30e171794613e169b5f0b'
     ops=runpy.run_path(str(HELPER));h=common()
+    kit,surface=startup_surface(ops)
+    surface.issuer_identity()
     profile_ref,preflight_ref,profile,layout=asset_scope(ops)
     release_ref,release=standing(h,sys.argv[2]);checked=project(layout)
     assert not (STATE/'cadence-registration.json').exists() and not (STATE/'admitted').exists()
@@ -507,17 +526,10 @@ def main():
     assert remote['state']=='missing'
     check_fit(ops,roster,profile,release)
     if sys.argv[1]=='quote':print(json.dumps({'quote':quote,'replay_admitted':False}));return
-    assert digest(KIT_LOADER)=='d5be0f7857ac1b7e757a1cf94fa6d2aab288bec952ceb8306e94cae8ba933a0d'
-    startup=STARTUP/'epoch230_checkpoint_continuation_launch.py'
-    assert digest(startup)=='c2e59448f6f918ce2e59caba3e17cd19a75de6740df41ad4bac66e2bde3e1c24'
-    sys.path[:0]=[str(STARTUP),str(CONTROL),str(KIT_LOADER.parent),str(BASE/'horizon249-delivery-v214-tools')]
-    from epoch288_shrink_debt_comparison import load_existing
-    from epoch230_checkpoint_continuation_launch import activate_guarded
-    kit=load_existing()
-    with kit.partition.take(),h['cycle_lock']():
+    with surface.partition_lock(),h['cycle_lock']():
         assert standing(h,sys.argv[2])[0]==release_ref
         asset_scope(ops);project(layout);check_fit(ops,roster,profile,release)
         create_control_paths()
-        print(json.dumps(start(ops,kit,activate_guarded,release,profile,layout,quote,roster,remote)),flush=True)
+        print(json.dumps(start(ops,kit,surface.activate_guarded,release,profile,layout,quote,roster,remote)),flush=True)
 
 if __name__=='__main__':main()
