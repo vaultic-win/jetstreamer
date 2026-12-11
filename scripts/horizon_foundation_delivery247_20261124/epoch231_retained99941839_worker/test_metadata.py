@@ -107,8 +107,8 @@ class Metadata(unittest.TestCase):
 
     def test_all_package_sources_parse_without_import_side_effects(self):
         for p in HERE.glob('*.py'):ast.parse(p.read_text(),filename=str(p))
-        self.assertEqual(LAUNCH['KIT'].name,'horizon231-99941839-retained-worker-build-dec11-v1')
-        self.assertEqual(LAUNCH['UNIT'],'qa-foundation-231-99941839-retained-worker-build-dec11-v1.service')
+        self.assertEqual(LAUNCH['KIT'].name,'horizon231-99941839-retained-worker-build-dec11-v2')
+        self.assertEqual(LAUNCH['UNIT'],'qa-foundation-231-99941839-retained-worker-build-dec11-v2.service')
         self.assertEqual(LAUNCH['REPO'],REPO)
         self.assertEqual(LAUNCH['MEMORY'],24<<30)
 

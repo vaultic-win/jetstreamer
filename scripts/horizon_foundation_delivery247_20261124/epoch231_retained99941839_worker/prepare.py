@@ -52,7 +52,7 @@ def main():
     contract['validate_sources'](REPO,'origin/account-updates',HERE/'worker-sources.json',recipe)
     for row in recipe['historical_donor'].values():
         assert ref(row['path'])==row
-    assert args.native_release==['/var/lib/jetstreamer/horizon212-91649763-retained-controls-native-build-dec11-v1/native-roster-release.json','6d66ce387fb6a1c5483e7d19cde412bf6ea677a26b2b80c39455b176bb843b35']
+    assert args.native_release==['/var/lib/jetstreamer/horizon229-98985338-controls-native-build-dec11-v1/native-roster-release.json','79c8dbe6fdb642f2a68fcdd3442139b22ba865d801efa302312f538015ca222a']
     release=bound(*args.native_release);build=bound(release['build']['path'],release['build']['sha256'])
     assert release['schema']=='foundation-private-verification-roster-release-v1'
     assert build['tests_passed'] is True and build['publication_authorized'] is False

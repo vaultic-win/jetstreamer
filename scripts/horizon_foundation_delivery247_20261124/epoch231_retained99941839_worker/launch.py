@@ -11,11 +11,11 @@ import sys
 import time
 
 V = Path('/var/lib/jetstreamer')
-KIT = V/'horizon231-99941839-retained-worker-build-dec11-v1'
+KIT = V/'horizon231-99941839-retained-worker-build-dec11-v2'
 CONTROL = KIT/'controls'
-STATE = Path('/run/foundation231-retained-worker-handoff-99941839-dec11-v1')
-UNIT = 'qa-foundation-231-99941839-retained-worker-build-dec11-v1.service'
-REPO = Path('/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-dec11')
+STATE = Path('/run/foundation231-retained-worker-handoff-99941839-dec11-v2')
+UNIT = 'qa-foundation-231-99941839-retained-worker-build-dec11-v2.service'
+REPO = Path('/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-worker-v2-dec11')
 SOURCE_BASE = 'bfe01988b61b792a70e717269de1f43cc8dd3cf6'
 LOCK = V/'horizon-seven-publication-controller-v222/cycle.lock'
 COMMON = V/'horizon212-91635541-private-verification-v1/dispatch-v2.py'
@@ -67,7 +67,7 @@ def check():
         assert Path(item['path']) == CONTROL/name and ref(CONTROL/name) == item
     expected = {'artifact_custody.py', 'test_contract.py', 'build.py', 'source.py', 'recipe.json', 'worker-sources.json', 'fit.py', 'auxiliary.py', 'prepare-230.py', 'launch.py', 'finish.py'}
     assert set(binding['controls']) == expected
-    assert binding['release'] == dict(path=str(V/'horizon212-91649763-retained-controls-native-build-dec11-v1/native-roster-release.json'),sha256='6d66ce387fb6a1c5483e7d19cde412bf6ea677a26b2b80c39455b176bb843b35')
+    assert binding['release'] == dict(path=str(V/'horizon229-98985338-controls-native-build-dec11-v1/native-roster-release.json'),sha256='79c8dbe6fdb642f2a68fcdd3442139b22ba865d801efa302312f538015ca222a')
     release = bound(binding['release'])
     build = bound(release['build'])
     launch = bound(build['launch'])
