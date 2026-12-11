@@ -361,8 +361,8 @@ pub(crate) fn overlap(terminal_sha: &str, poh_sha: &str) -> Result<Value> {
     )?;
     ensure!(
         before_manifest.bootstrap == after_manifest.bootstrap
-            && before.versions.first_raw == RAW_START
-            && before.versions.next_raw == RAW_OVERLAP_END
+            && before.versions.first_raw == Some(RAW_START)
+            && before.versions.next_raw == Some(RAW_OVERLAP_END)
             && before.versions.first_raw == after.versions.first_raw
             && before.versions.next_raw == after.versions.next_raw,
         "retained overlap bootstrap or raw write-version boundaries changed"
