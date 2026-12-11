@@ -1,5 +1,5 @@
 {
-  "build_root": "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output",
+  "build_root": "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3/output",
   "commands": [
     [
       "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
@@ -23,7 +23,7 @@
       "/home/ubuntu/.jetstreamer-private/foundation229-post-parent-98981869-dec10/scripts/horizon_foundation_delivery247_20261124/epoch229_98981869_namespace/main.rs",
       "--emit=link,dep-info",
       "-o",
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/epoch229-namespace"
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3/output/epoch229-namespace"
     ],
     [
       "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
@@ -48,27 +48,27 @@
       "--test",
       "--emit=link,dep-info",
       "-o",
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests"
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3/output/native-tests"
     ],
     [
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3/output/native-tests",
       "--exact",
       "tests::kernel_denial_requires_the_exact_worker"
     ],
     [
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3/output/native-tests",
       "--exact",
       "tests::guard_requires_actual_healthy_current_backing_and_invocations"
     ],
     [
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3/output/native-tests",
       "--exact",
       "tests::network_rejects_every_non_loopback_or_invalid_enumeration"
     ],
     [
       "/usr/bin/env",
       "EPOCH229_EXPECT_LOOPBACK=yes",
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3/output/native-tests",
       "--exact",
       "tests::kernel_network_namespace_probe",
       "--ignored",
@@ -80,7 +80,7 @@
       "--",
       "/usr/bin/env",
       "EPOCH229_EXPECT_LOOPBACK=no",
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3/output/native-tests",
       "--exact",
       "tests::kernel_network_namespace_probe",
       "--ignored",
@@ -94,24 +94,24 @@
       "-ec",
       "/usr/sbin/ip link add extra229 type dummy; exec /usr/bin/env EPOCH229_EXPECT_LOOPBACK=no \"$@\"",
       "epoch229-test",
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3/output/native-tests",
       "--exact",
       "tests::kernel_network_namespace_probe",
       "--ignored",
       "--nocapture"
     ],
     [
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3/output/native-tests",
       "--exact",
       "preparation::tests::parent_gate_rejects_old_incomplete_or_foreign_builds"
     ],
     [
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3/output/native-tests",
       "--exact",
       "preparation::tests::remapping_preserves_donor_inputs_and_new_root_is_separate"
     ],
     [
-      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2/output/native-tests",
+      "/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3/output/native-tests",
       "--exact",
       "preparation::tests::namespace_gate_requires_denial_all_bindings_and_real_drain"
     ]
@@ -153,7 +153,7 @@
   "sources": {
     "/home/ubuntu/.jetstreamer-private/foundation229-post-parent-98981869-dec10/scripts/horizon_foundation_delivery247_20261124/epoch229_98981869_namespace/main.rs": "1f522ec1e54beaf1cfe5cfc716bb7bb3b939c459219eb3326350810c7744388c",
     "/home/ubuntu/.jetstreamer-private/foundation229-post-parent-98981869-dec10/scripts/horizon_foundation_delivery247_20261124/epoch229_98981869_namespace/host.rs": "3ac2b42af6097b26e65a38c5d1a554a378f7f681750fa3cd013c1b06d7ec8ef0",
-    "/home/ubuntu/.jetstreamer-private/foundation229-post-parent-98981869-dec10/scripts/horizon_foundation_delivery247_20261124/epoch229_98981869_namespace/preparation.rs": "87537ce8fb7850d79c4cec32892ea7eed57b677cce9cd9071093dac2b395712b"
+    "/home/ubuntu/.jetstreamer-private/foundation229-post-parent-98981869-dec10/scripts/horizon_foundation_delivery247_20261124/epoch229_98981869_namespace/preparation.rs": "002702e0cc36b27ca64b44d5ff1138c7d1634c2f644b74c1dfbd083fcd7c2253"
   },
   "parent_build_not_consumed_until_prepare": true
 }

@@ -353,7 +353,7 @@ fn prepare(args: &[String]) -> Result<()> {
         "worker_verified_drain":{"path":format!("{WORKER_KIT}/worker-drain.json"),"sha256":WORKER_DRAIN_SHA},
         "fixture_plan":plan,"candidate_profile":candidate_ref,"deployment_plan":deployment_ref,"candidate_systemd_command":command_ref,"native_release":reference(Path::new(&args[3]))?,
         "helper":reference(&env::current_exe()?)?,"namespace_admitted":false,"production_admitted":false,"causal_proof_complete":false,
-        "publication_authorized":false,"deployment_seal_pending":true,"namespace_command_after_rust_seal":[format!("{KIT}/epoch229-namespace"),"qualify".into(),plan_sha]});
+        "publication_authorized":false,"deployment_seal_pending":true,"namespace_command_after_rust_seal":[format!("{KIT}/epoch229-namespace"),"qualify",plan_sha]});
     println!("{}", output(stage, "prepared.json", &report)?);
     Ok(())
 }

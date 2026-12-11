@@ -1,8 +1,8 @@
 from pathlib import Path
 import hashlib,json,os,subprocess
 here=Path(__file__).resolve().parent
-assert here==Path('/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v2') and os.geteuid()==0 and os.sched_getaffinity(0)=={30,31}
-unit='qa-foundation-229-98981869-namespace-build-dec11-v2.service'
+assert here==Path('/var/lib/jetstreamer/horizon229-98981869-namespace-build-dec11-v3') and os.geteuid()==0 and os.sched_getaffinity(0)=={30,31}
+unit='qa-foundation-229-98981869-namespace-build-dec11-v3.service'
 cgroup=Path('/sys/fs/cgroup/system.slice')/unit
 assert Path('/proc/self/cgroup').read_text().strip()=='0::/system.slice/'+unit
 assert (cgroup/'memory.max').read_text().strip()==str(1<<30) and (cgroup/'memory.swap.max').read_text().strip()=='0'
@@ -13,7 +13,7 @@ assert manifest['parent_verified_drain']['sha256']=='e68dd8725f0ca4c886a169e07b2
 assert hashlib.sha256(Path(manifest['parent_verified_drain']['path']).read_bytes()).hexdigest()==manifest['parent_verified_drain']['sha256']
 recipe=here/'native-build-recipe.json'
 sha=lambda p:hashlib.file_digest(open(p,'rb'),'sha256').hexdigest()
-assert sha(recipe)=='c82f2ab728f732152d87a2a22b47b2384ed9abdf0d016e6cb5503e26999f2d7f'
+assert sha(recipe)=='00931a97f3ecb16f8abad72f36686d9927e264e033b9905b8c2ec60163d85983'
 r=json.loads(recipe.read_bytes())
 refs={**r['sources'],**r['dependencies'],r['rustc']['path']:r['rustc']['sha256'],r['donor']['path']:r['donor']['sha256']}
 for p,digest in refs.items():assert sha(p)==digest,p

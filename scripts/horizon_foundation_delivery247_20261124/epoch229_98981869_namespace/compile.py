@@ -3,7 +3,7 @@ import hashlib,json,os,subprocess
 here=Path(__file__).resolve().parent
 recipe=here/'native-build-recipe.json'
 sha=lambda p:hashlib.file_digest(open(p,'rb'),'sha256').hexdigest()
-assert sha(recipe)=='a1038be665e606b7001e2ed06d0ff36e09c6bad03ced5cd1bccaa3aa1ca28609'
+assert sha(recipe)=='03406d18eb475ba9f294dcb3f4eca8da4cccb202b1bb8b43f16d731c71eb830f'
 r=json.loads(recipe.read_bytes())
 refs={**r['sources'],**r['dependencies'],r['rustc']['path']:r['rustc']['sha256'],r['donor']['path']:r['donor']['sha256']}
 for p,digest in refs.items():assert sha(p)==digest,p
