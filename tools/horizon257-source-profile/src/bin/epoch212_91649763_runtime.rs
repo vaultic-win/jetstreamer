@@ -315,7 +315,18 @@ fn verify_parent(r: &Value) -> Result<Value> {
         "registry proof"
     );
     for pass in ["release", "test"] {
-        bound(&b["artifacts"][pass]["manifest"])?;
+        let rows = bound(&b["artifacts"][pass]["manifest"])?;
+        let (target, expected) = if pass == "release" {
+            ("target/release/jetstreamer-node", &d["parent"]["sha256"])
+        } else {
+            (
+                b["test_harness"]["image_relative_path"]
+                    .as_str()
+                    .context("harness image")?,
+                &b["test_harness"]["sha256"],
+            )
+        };
+        manifest_files(&rows, &d["cargo_artifact_readback"][pass], target, expected)?;
     }
     let probe = bound(&d["probes"]["actual_bounded_candidate"]["transcript"])?;
     ensure!(
@@ -340,6 +351,45 @@ fn verify_parent(r: &Value) -> Result<Value> {
     artifact(&d["worker"])?;
     ensure!(bound(r)? == d, "parent receipt changed");
     Ok(d)
+}
+fn manifest_files(rows: &Value, proof: &Value, target: &str, expected: &Value) -> Result<()> {
+    let rows = rows.as_array().context("Cargo manifest array")?;
+    ensure!(
+        Some(rows.len() as u64) == proof["packages"].as_u64(),
+        "manifest package count"
+    );
+    let mut files = std::collections::BTreeMap::new();
+    let mut target_rows = 0;
+    for row in rows {
+        for f in row["files"].as_array().context("Cargo manifest files")? {
+            let path = f["image_path"].as_str().context("manifest image path")?;
+            ensure!(
+                path.starts_with("target/")
+                    && !Path::new(path)
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir))
+                    && digest(&f["sha256"]),
+                "manifest file path/digest"
+            );
+            let sha = f["sha256"].as_str().unwrap();
+            if path == target {
+                target_rows += 1;
+                ensure!(row["package"].as_str().is_some_and(|v|v.starts_with("path+file:///home/ubuntu/.jetstreamer-private/foundation212-retained-91649763-source-dec11/jetstreamer-node#"))&&row["features"]==json!([]),"artifact package/features");
+            }
+            if let Some(previous) = files.insert(path, sha) {
+                ensure!(previous == sha, "conflicting manifest alias");
+            }
+        }
+    }
+    ensure!(
+        Some(files.len() as u64) == proof["file_paths"].as_u64(),
+        "manifest file count"
+    );
+    ensure!(
+        target_rows == 1 && digest(expected) && files.get(target).copied() == expected.as_str(),
+        "exported artifact differs from Cargo manifest"
+    );
+    Ok(())
 }
 fn readback_fields(d: &Value, b: &Value, recipe: &Value) -> Result<()> {
     ensure!(
@@ -1175,6 +1225,42 @@ mod tests {
             }
         }
         assert!(held_custody("foreign", 1000, 1000, 0o600).is_err());
+    }
+    #[test]
+    fn manifest_hashes_bind_exported_parent_and_harness() {
+        let target = "target/release/jetstreamer-node";
+        let digest = json!("a".repeat(64));
+        let package = "path+file:///home/ubuntu/.jetstreamer-private/foundation212-retained-91649763-source-dec11/jetstreamer-node#0.1.0";
+        let rows = json!([{"package":package,"features":[],"files":[{"image_path":target,"sha256":digest}]}]);
+        let proof = json!({"packages":1,"file_paths":1});
+        manifest_files(&rows, &proof, target, &digest).unwrap();
+        assert!(manifest_files(&rows, &proof, target, &json!("b".repeat(64))).is_err());
+        assert!(manifest_files(&rows, &proof, "target/release/deps/foreign", &digest).is_err());
+        for k in ["packages", "file_paths"] {
+            let mut p = proof.clone();
+            p[k] = json!(2);
+            assert!(manifest_files(&rows, &p, target, &digest).is_err());
+        }
+        for (key, value) in [
+            ("image_path", json!("target/../foreign")),
+            ("sha256", Value::Null),
+        ] {
+            let mut r = rows.clone();
+            r[0]["files"][0][key] = value;
+            assert!(manifest_files(&r, &proof, target, &digest).is_err());
+        }
+        for (key, value) in [
+            ("package", json!("foreign")),
+            ("features", json!(["foreign-feature"])),
+        ] {
+            let mut r = rows.clone();
+            r[0][key] = value;
+            assert!(manifest_files(&r, &proof, target, &digest).is_err());
+        }
+        let duplicate = json!([{"package":package,"features":[],"files":[{"image_path":target,"sha256":digest},{"image_path":target,"sha256":digest}]}]);
+        assert!(manifest_files(&duplicate, &proof, target, &digest).is_err());
+        let conflict = json!([{"package":package,"features":[],"files":[{"image_path":target,"sha256":digest},{"image_path":target,"sha256":"b".repeat(64)}]}]);
+        assert!(manifest_files(&conflict, &proof, target, &digest).is_err());
     }
     #[test]
     fn identities_reject_missing_zero_and_uppercase() {

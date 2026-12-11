@@ -38,7 +38,7 @@ Qualify the new standalone Rust consumer
 `tools/horizon257-source-profile/src/bin/epoch212_91649763_runtime.rs` with the
 existing reviewed source-helper compiler route and the exact retained anyhow,
 serde_json and sha2 dependency artifacts. This task did not compile it. Run its
-seven normal tests and the explicit ignored real-metadata selector:
+eight normal tests and the explicit ignored real-metadata selector:
 
 ```
 tests::actual_source_and_old_bank_reuse_metadata_are_exact --exact --ignored --test-threads=1
