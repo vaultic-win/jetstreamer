@@ -57,8 +57,10 @@ sudo -n /usr/bin/python3 -IB "$operator/custody.py" capture \
 ```
 
 The accepted donor family is exactly
-`foundation-epoch231-retained-99941839-parent-verified-drain-v1`. Its twelve actual
-selectors, Cargo vectors, eight resolved features, source packet, worker,
+`foundation-epoch231-retained-99941839-parent-verified-drain-v2`. The exact v3 unit and sealed independent validator are pinned. Two Cargo vectors
+produce a single hash-bound harness; all twelve per-selector receipts bind the
+actual invocation, command, exit status and transcript, including the ignored fixture.
+Both Cargo-stream digests must be present. The eight resolved features, source packet, worker,
 parent, source revision, cache identity, PID1 success and actual drain must agree.
 The prior212 acceptance remains recipe provenance, not current cache availability.
 Neither the future231 drain digest nor its invocation is invented here.

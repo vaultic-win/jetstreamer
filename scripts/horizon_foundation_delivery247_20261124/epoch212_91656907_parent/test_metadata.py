@@ -10,7 +10,7 @@ def function(path,name):return ast.dump(next(n for n in ast.parse(path.read_text
 class Metadata(unittest.TestCase):
     def setUp(self):
         self.recipe=doc(HERE/'recipe-template.json')
-        self.d=dict(schema='foundation-epoch231-retained-99941839-parent-verified-drain-v1',unit='qa-foundation-231-99941839-retained-parent-build-dec11-v1.service',
+        self.d=dict(schema='foundation-epoch231-retained-99941839-parent-verified-drain-v2',unit=M['DONOR_CONTRACT']['unit'],
             invocation='1'*32,admission={'path':'/synthetic/admission','sha256':'2'*64},source_revision='3'*40,parent={'path':'/synthetic/parent','sha256':'4'*64},
             worker={'path':'/synthetic/worker','sha256':'5'*64},cgroup_drained=True,mount_drained=True,causal_bank_test_run=False,runtime_probes_run=False,
             publication_authorized=False,replay_admitted=False,image_filesystem_uuid=M['IMAGE_UUID'],original_target_custody={'path':'/synthetic/custody','sha256':'6'*64},
@@ -21,8 +21,12 @@ class Metadata(unittest.TestCase):
         self.admission=dict(unit=self.d['unit'],target_image=str(M['IMAGE']),target_custody=self.d['original_target_custody'],revision='3'*40,
             source_packet=self.d['source_packet'],worker=self.d['worker'])
         self.build=dict(invocation_id='1'*32,source='3'*40,parent=self.d['parent'],source_packet=self.d['source_packet'],worker=self.d['worker'],
-            cargo_argv=M['DONOR_CONTRACT']['argv'][0],test_argv=M['DONOR_CONTRACT']['argv'][1:],
+            cargo_argv=M['DONOR_CONTRACT']['argv'][0],test_compile_argv=M['DONOR_CONTRACT']['argv'][1],
             tests={n:'running 1 test\ntest '+n+' ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;' for n in M['DONOR_TESTS']})
+        harness={'path':'/work/target/release/deps/jetstreamer_node-0123456789abcdef','sha256':'a'*64}
+        runs={n:{'path':'/synthetic/test-'+str(i),'sha256':hashlib.sha256(n.encode()).hexdigest()} for i,n in enumerate(M['DONOR_TESTS'])}
+        self.build.update(test_harness=harness,test_runs=runs)
+        self.d.update(test_harness=harness,test_runs=runs,cargo_command_count=2,cargo_build_stream_sha256='b'*64,cargo_test_stream_sha256='c'*64,independent_verifier=M['DONOR_CONTRACT']['independent_verifier'])
     def donor(self):M['donor_fields'](self.d,self.launch,self.admission,self.build)
     def test_future_next231_donor_contract(self):self.donor()
     def test_foreign_failed_or_mixed_donor_is_rejected(self):
@@ -38,8 +42,20 @@ class Metadata(unittest.TestCase):
         for text in ('running 0 tests\ntest result: ok. 0 passed; 0 failed;', 'running 1 test\ntest result: FAILED. 0 passed; 1 failed;'):
             self.setUp();self.build['tests'][M['DONOR_TESTS'][0]]=text
             with self.assertRaises(AssertionError):self.donor()
-        self.setUp();self.build['test_argv']=self.build['test_argv'][:-1]
+        self.setUp();self.build['test_compile_argv']=self.build['test_compile_argv'][:-1]
         with self.assertRaises(AssertionError):self.donor()
+    def test_old_or_unbound_single_harness_donor_rejected(self):
+        for field,value in [('schema','foundation-epoch231-retained-99941839-parent-verified-drain-v1'),('cargo_command_count',13),('test_harness',{}),('test_runs',{}),('cargo_test_stream_sha256','0'*64),('independent_verifier',{})]:
+            self.setUp();self.d[field]=value
+            with self.subTest(field=field),self.assertRaises((AssertionError,KeyError)):self.donor()
+    def test_each_harness_run_binds_exact_selector_invocation_and_transcript(self):
+        for name in M['DONOR_TESTS']:
+            argv=[self.build['test_harness']['path'],name]+(['--ignored'] if name in M['DONOR_CONTRACT']['ignored_tests'] else [])+['--exact','--test-threads=1']
+            r=dict(invocation_id=self.build['invocation_id'],harness=self.build['test_harness'],exit_code=0,argv=argv,stdout=self.build['tests'][name],stderr='')
+            M['donor_test_run_fields'](name,r,self.build)
+            for key,value in [('invocation_id','2'*32),('harness',{}),('exit_code',1),('argv',argv[:-1]),('stdout','running 0 tests'),('stderr','changed')]:
+                bad=copy.deepcopy(r);bad[key]=value
+                with self.subTest(name=name,key=key),self.assertRaises(AssertionError):M['donor_test_run_fields'](name,bad,self.build)
     def test_future_cache_custody_rejects_identity_or_donor_drift(self):
         r={'path':'/synthetic/drain','sha256':'a'*64}
         c=dict(schema='foundation-212-parent-cache-release-custody-v1',donor=r,boot_id=self.d['boot_id'],donor_invocation=self.d['invocation'],

@@ -80,8 +80,8 @@ def worker_binding():
         worker_rebuilt=False,runtime_namespace_preflight_pending=True,cold_bank_pending=True,publication_authorized=False,replay_admitted=False)
 
 def donor_fields(d,launch,admission,build):
-    assert d['schema']=='foundation-epoch231-retained-99941839-parent-verified-drain-v1'
-    assert re.fullmatch(r'qa-foundation-231-99941839-retained-parent-build-dec11-v[1-9][0-9]*\.service',d['unit'])
+    assert d['schema']=='foundation-epoch231-retained-99941839-parent-verified-drain-v2'
+    assert d['unit']==DONOR_CONTRACT['unit']
     iid=d['invocation'];assert re.fullmatch('[0-9a-f]{32}',iid) and iid!='0'*32
     assert launch['owner']['InvocationID']==build['invocation_id']==iid
     assert launch['admission']==d['admission'] and admission['unit']==d['unit']
@@ -92,7 +92,15 @@ def donor_fields(d,launch,admission,build):
     revision=d['source_revision'];assert re.fullmatch('[0-9a-f]{40}',revision) and revision!='0'*40
     assert revision==admission['revision']==build['source'] and d['parent']==build['parent']
     assert sorted(d['features'])==sorted(DONOR_FEATURES) and set(d['passed_native_tests'])==set(build['tests'])==set(DONOR_TESTS)
-    assert build['cargo_argv']==DONOR_CONTRACT['argv'][0] and build['test_argv']==DONOR_CONTRACT['argv'][1:]
+    assert d['cargo_command_count']==2 and len(DONOR_CONTRACT['argv'])==2
+    assert build['cargo_argv']==DONOR_CONTRACT['argv'][0] and build['test_compile_argv']==DONOR_CONTRACT['argv'][1]
+    assert d['independent_verifier']==DONOR_CONTRACT['independent_verifier']
+    harness=build['test_harness']
+    assert d['test_harness']==harness and re.fullmatch(r'/work/target/release/deps/jetstreamer_node-[0-9a-f]{16}',harness['path'])
+    assert re.fullmatch('[0-9a-f]{64}',harness['sha256']) and harness['sha256']!='0'*64
+    assert d['test_runs']==build['test_runs'] and set(build['test_runs'])==set(DONOR_TESTS)
+    for key in ('cargo_build_stream_sha256','cargo_test_stream_sha256'):
+        assert re.fullmatch('[0-9a-f]{64}',d[key]) and d[key]!='0'*64
     assert d['source_packet']==build['source_packet']==admission['source_packet']==DONOR_CONTRACT['source_packet']
     assert d['worker']==build['worker']==admission['worker']
     for name,text in build['tests'].items():
@@ -102,9 +110,20 @@ def donor_fields(d,launch,admission,build):
     assert d['target_image_postexit_allocated_bytes']>0 and d['target_image_postexit_allocated_bytes']<IMAGE_BYTES
     assert d['native_registered_checkout_inputs'] and d['native_directory_watches'] and d['native_git_watches']
 
+def donor_test_run_fields(name,record,build):
+    assert name in DONOR_TESTS and record['invocation_id']==build['invocation_id']
+    assert record['harness']==build['test_harness'] and record['exit_code']==0
+    expected=[build['test_harness']['path'],name]
+    if name in DONOR_CONTRACT['ignored_tests']:expected.append('--ignored')
+    expected+=['--exact','--test-threads=1']
+    assert record['argv']==expected
+    assert record['stdout']+record['stderr']==build['tests'][name]
+
 def donor_binding(reference):
     d=bound(reference);launch=bound(d['launch']);admission=bound(d['admission']);build=bound(d['build'])
     donor_fields(d,launch,admission,build)
+    file(d['independent_verifier'])
+    for name,reference in build['test_runs'].items():donor_test_run_fields(name,bound(reference),build)
     file(d['parent']);bound(d['preparation']);bound(d['original_target_custody'])
     boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip();assert d['boot_id']==boot
     success(d['unit'],d['invocation'],d['pid1_success_cursor'],boot)

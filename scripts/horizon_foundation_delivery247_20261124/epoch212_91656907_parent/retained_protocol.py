@@ -32,7 +32,7 @@ def retained_artifacts(row,root,expected):
 
 def prepare_binding(donor_ref,donor,build,preparation,manifest,source_group):
     """Pure actual-receipt contract; caller authenticates all referenced metadata."""
-    assert donor['schema']=='foundation-epoch231-retained-99941839-parent-verified-drain-v1'
+    assert donor['schema']=='foundation-epoch231-retained-99941839-parent-verified-drain-v2'
     root=Path(preparation['exact_compiler_recipe']['parent']['cwd'])
     revision=donor['source_revision'];assert re.fullmatch('[0-9a-f]{40}',revision) and revision!='0'*40
     assert root.is_absolute() and '..' not in root.parts

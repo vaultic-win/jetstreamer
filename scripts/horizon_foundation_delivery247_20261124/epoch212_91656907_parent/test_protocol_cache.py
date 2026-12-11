@@ -8,7 +8,7 @@ class ProtocolCache(unittest.TestCase):
     def setUp(self):
         self.old=Path('/synthetic/donor231');self.root=Path('/synthetic/next212')
         self.reference={'path':'/synthetic/drain','sha256':'a'*64}
-        self.d=dict(schema='foundation-epoch231-retained-99941839-parent-verified-drain-v1',source_revision='1'*40,invocation='2'*32,
+        self.d=dict(schema='foundation-epoch231-retained-99941839-parent-verified-drain-v2',source_revision='1'*40,invocation='2'*32,
             cgroup_drained=True,mount_drained=True,build={'path':'/synthetic/build','sha256':'b'*64},preparation={'path':'/synthetic/prep','sha256':'c'*64},
             native_registered_checkout_inputs={P['SCHEMA']:P['SOURCE_HASHES'][P['SCHEMA']]},cargo_source_depfile_sha256='3'*64)
         self.b=dict(source='1'*40,invocation_id='2'*32,cargo_artifacts={'path':'/synthetic/artifacts','sha256':'d'*64})
