@@ -245,6 +245,30 @@ fn source_proof(config: &Value) -> Result<Value> {
             "current service template differs: {unit}"
         );
     }
+    let accepted_operator = bound(&config["operator_acceptance"])?;
+    ensure!(
+        accepted_operator["tests_passed"] == true
+            && accepted_operator["cgroup_drained"] == true
+            && accepted_operator["normal_test_count"] == 15
+            && accepted_operator["actual_metadata_test_count"] == 1
+            && accepted_operator["artifact"] == config["operator_artifact"]
+            && accepted_operator["source_hashes"][OWN_PATH] == hash(OWN_BYTES),
+        "operator qualification receipt"
+    );
+    let operator_launch = bound(&accepted_operator["launch"])?;
+    let operator_unit = s(&operator_launch["owner"], "ControlGroup")?
+        .strip_prefix("/system.slice/")
+        .context("operator compiler unit")?;
+    ensure!(!operator_unit.contains('/'), "operator compiler scope");
+    drained(operator_unit)?;
+    ensure!(
+        success(
+            operator_unit,
+            s(&operator_launch["owner"], "InvocationID")?,
+            &boot()?
+        )? == accepted_operator["pid1_success"],
+        "operator compiler PID1 success"
+    );
     let mut paths = std::collections::BTreeMap::new();
     let mut proofs = serde_json::Map::new();
     for kind in ["native", "collector", "fleet"] {
@@ -1182,6 +1206,7 @@ fn launch() -> Result<Value> {
     )
 }
 fn bind_controls(
+    operator_acceptance: &str,
     native_path: &str,
     collector_path: &str,
     fleet_path: &str,
@@ -1191,7 +1216,7 @@ fn bind_controls(
     let native = bound(&native_ref)?;
     let config = json!({"schema":"foundation-strict231-operator-bindings-v1",
         "source_revision":native["source_revision"],
-        "operator_artifact":r(std::env::current_exe()?)?,
+        "operator_artifact":r(std::env::current_exe()?)?,"operator_acceptance":r(operator_acceptance)?,
         "builds":{"native":native_ref,"collector":r(collector_path)?,"fleet":r(fleet_path)?},
         "native_release":r(release_path)?});
     source_proof(&config)?;
@@ -1205,8 +1230,8 @@ fn main() -> Result<()> {
     unsafe { libc::umask(0o077) };
     let a = std::env::args().skip(1).collect::<Vec<_>>();
     let v = match a.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["bind-controls", native, collector, fleet, release] => {
-            bind_controls(native, collector, fleet, release)?
+        ["bind-controls", accepted, native, collector, fleet, release] => {
+            bind_controls(accepted, native, collector, fleet, release)?
         }
         ["prepare", path, sha] => prepare(path, sha)?,
         ["seal"] => seal()?,
