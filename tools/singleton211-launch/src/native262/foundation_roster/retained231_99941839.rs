@@ -5,6 +5,41 @@ const NS: &str = "/var/lib/jetstreamer/horizon231-99941839-retained-namespace-de
 const NAMESPACE_SHA: &str = "e70f08d3c850087c519e2ca4a75cd93bc766d507740cc8fa9bb3de8fcd14ab93";
 const SOURCE_SHA: &str = "8ba5173cefcde531e60ce5a3639afa5af750fe3e757702afd5f081364648be25";
 const PARENT_DRAIN_SHA: &str = "e28a7978b6f4488d7ebe624025dbe950db4e23fad9e2834a5af76eef90a46d2d";
+const PRIVATE_METADATA: &str = "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/231-runtime-profile-actual-dec11-v1";
+const READY_SHA: &str = "ff9a303ea8991226c4a86cf35c17771686e02c3e6ff75fc6c0380d94ab445ff1";
+const CANDIDATE_SHA: &str = "a7a9e6ff75363c0c68f2431e25449e49188e66905fce7d9c491023519653bfa7";
+
+fn private_binding(reference: &Bound) -> Result<()> {
+    ensure!(
+        [("candidate-ready.json", READY_SHA), ("profile-candidate.json", CANDIDATE_SHA)]
+            .iter().any(|(name, sha)| reference.path == Path::new(PRIVATE_METADATA).join(name) && reference.sha256 == *sha),
+        "foreign retained231 private metadata binding"
+    );
+    Ok(())
+}
+fn private_custody(owner: u32, group: u32, mode: u32, links: u64,
+                   parent_owner: u32, parent_group: u32, parent_mode: u32) -> Result<()> {
+    ensure!(owner == 0 && group == 0 && mode & 0o7777 == 0o444 && links == 1
+        && parent_owner == 0 && parent_group == 0 && parent_mode & 0o7777 == 0o700,
+        "retained231 private metadata custody changed");
+    Ok(())
+}
+fn private_metadata(reference: &Bound) -> Result<Value> {
+    // These two genuine root-owned receipts predate the canonical runtime seal.
+    // Keep the generic /var-only sealed() contract unchanged for all other refs.
+    private_binding(reference)?;
+    let parent = Path::new(PRIVATE_METADATA);
+    let before_parent = fs::symlink_metadata(parent)?;
+    let before_file = fs::symlink_metadata(&reference.path)?;
+    ensure!(parent.canonicalize()? == parent && before_parent.is_dir(), "private metadata parent");
+    private_custody(before_file.uid(), before_file.gid(), before_file.mode(), before_file.nlink(),
+                    before_parent.uid(), before_parent.gid(), before_parent.mode())?;
+    let bytes = reference.bytes(true)?;
+    ensure!(metadata_identity(&fs::symlink_metadata(parent)?) == metadata_identity(&before_parent)
+        && metadata_identity(&fs::symlink_metadata(&reference.path)?) == metadata_identity(&before_file),
+        "retained231 private metadata or parent changed while read");
+    Ok(serde_json::from_slice(&bytes)?)
+}
 
 fn extent(p: &Value) -> Result<()> {
     ensure!(p["epoch"] == 231 && p["first_slot"] == 99_919_375u64 && p["last_slot"] == 99_941_839u64
@@ -38,8 +73,10 @@ pub(super) fn preflight(proof: &Bound, r: &Value, profile_ref: &Bound, p: &Value
     let nsref=binding(&r["namespace"])?; let ns=nsref.sealed()?;
     let layout_ref=binding(&r["layout"])?; let l=layout_ref.sealed()?;
     let request_ref=binding(&r["request"])?; let request=request_ref.sealed()?;
-    let ready=binding(&r["candidate_ready"])?.sealed()?;
-    let candidate=binding(&ready["candidate_profile"])?.sealed()?;
+    let ready_ref=binding(&r["candidate_ready"])?;
+    let ready=private_metadata(&ready_ref)?;
+    let candidate_ref=binding(&ready["candidate_profile"])?;
+    let candidate=private_metadata(&candidate_ref)?;
     extent(&candidate)?;
     let guard_prep=binding(&r["guard_qualification"])?.sealed()?;
     let guard=binding(&guard_prep["guard_validation"])?.sealed()?;
@@ -66,6 +103,7 @@ pub(super) fn preflight(proof: &Bound, r: &Value, profile_ref: &Bound, p: &Value
         && ns["fixture"]["interfaces"]==json!(["lo"]) && ns["fixture"]["worker_execution"]==false && ns["fixture"]["replay_started"]==false
         && ns["fixture"]["images"]==l["images"] && ns["fixture"]["scratch_no_swap_bytes"]==(96u64<<30)
         && ready["namespace"]==json!(nsref) && ready["request"]==json!(request_ref) && ready["namespace_verified"]==true
+        && p["candidate_ready"]==json!(ready_ref) && p["runtime_candidate"]==json!(candidate_ref)
         && ready["checked"]["verified"]==true && ready["checked"]["strict_overlap_positions"]==15114
         && ready["checked"]["source"]==p["source"] && ready["checked"]["parent"]==l["image_sources"]["node"]
         && helper["artifact"]==p["helper"] && helper["tests_passed"]==true && parent["parent"]==l["image_sources"]["node"],
@@ -108,6 +146,28 @@ pub(super) fn preflight(proof: &Bound, r: &Value, profile_ref: &Bound, p: &Value
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test]
+    fn retained_231_private_metadata_requires_exact_binding_and_custody() {
+        for (name, sha) in [("candidate-ready.json", READY_SHA), ("profile-candidate.json", CANDIDATE_SHA)] {
+            let good = Bound::new(Path::new(PRIVATE_METADATA).join(name), sha);
+            private_binding(&good).unwrap();
+            for bad in [Bound::new(good.path.with_file_name("foreign.json"), sha),
+                        Bound::new(Path::new("/tmp").join(name), sha),
+                        Bound::new(&good.path, "0".repeat(64)),
+                        Bound::new(&good.path, if sha == READY_SHA { CANDIDATE_SHA } else { READY_SHA })] {
+                assert!(private_binding(&bad).is_err());
+            }
+        }
+        private_custody(0,0,0o100444,1,0,0,0o40700).unwrap();
+        for (uid,gid,mode,nlink,puid,pgid,pmode) in [
+            (1000,0,0o444,1,0,0,0o700),(0,1000,0o444,1,0,0,0o700),
+            (0,0,0o644,1,0,0,0o700),(0,0,0o440,1,0,0,0o700),
+            (0,0,0o444,2,0,0,0o700),(0,0,0o444,1,1000,0,0o700),
+            (0,0,0o444,1,0,1000,0o700),(0,0,0o444,1,0,0,0o770),
+            (0,0,0o444,1,0,0,0o2700)] {
+            assert!(private_custody(uid,gid,mode,nlink,puid,pgid,pmode).is_err());
+        }
+    }
     #[test] #[ignore="requires root sealed actual231 runtime metadata, no payload scan"]
     fn retained_231_99941839_revalidates_actual_namespace_and_predecessor() {
         focused::RETAINED_99941839_231.preflight().unwrap();
