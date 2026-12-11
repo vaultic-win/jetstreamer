@@ -6,6 +6,7 @@ pub(super) mod causal229_fourth_poh;
 mod exit;
 mod hourly;
 pub(super) use hourly::retained212_poh;
+pub(super) use hourly::retained212_91656907_poh;
 mod hourly231;
 #[path = "terminal/hourly231_retained_poh.rs"]
 pub(super) mod retained231_poh;
@@ -1188,6 +1189,10 @@ pub(crate) fn monitor_hourly264_114128536_standalone_disk_terminal(launch_sha: &
 
 pub(crate) fn monitor_hourly264_114121424_standalone_disk_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH264_114121424_STANDALONE_DISK, launch_sha)
+}
+
+pub(crate) fn monitor_hourly212_91656907_retained_disk_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH212_91656907_RETAINED_DISK, launch_sha)
 }
 
 pub(crate) fn monitor_hourly212_91649763_retained_disk_terminal(launch_sha: &str) -> Result<Value> {

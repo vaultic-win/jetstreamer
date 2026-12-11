@@ -1,0 +1,113 @@
+{
+  "admission_native_release": {
+    "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-native-build-dec11-v4/native-roster-release.json",
+    "sha256": "bb76c85fe81e6e35148befb62504bdaa31deebd5191869474e9f304c08768dd3"
+  },
+  "donors": {
+    "collector": {
+      "accepted-build.json": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-collector-build-dec11-v3/accepted-build.json",
+        "sha256": "a2c1867776cf55e5df5c9383e9627c9343fbad4f42b91df60021ae589f454209"
+      },
+      "admit.py": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-collector-build-dec11-v3/admit.py",
+        "sha256": "72f4ee8d63acc699aec8b7a2bfbd583b015705117e66e08fed535b6a806cb6cb"
+      },
+      "auxiliary.py": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-collector-build-dec11-v3/auxiliary.py",
+        "sha256": "4cc7a5270da267975e7a938479dba63d4589fede5acfa975938088821b35033c"
+      },
+      "build.py": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-collector-build-dec11-v3/build.py",
+        "sha256": "94dfd4e1134520013dea8d3af83360f4772c312dbb531e6f847e1d4a8a5e88e4"
+      },
+      "prepare-230.py": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-collector-build-dec11-v3/prepare-230.py",
+        "sha256": "3a1f7daf31e85c835652791035b5ddc6d2d540b2bf8a2ecfa580d17e3b7e6609"
+      },
+      "sources.json": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-collector-build-dec11-v3/sources.json",
+        "sha256": "0075fdb65e732b2a83b32b166b8f5df2d05e5fbb49e36e417d67a8eaf44e91af"
+      }
+    },
+    "fleet": {
+      "accepted-build.json": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/accepted-build.json",
+        "sha256": "7e905bf1dd8a5fc09816e2ce40ca41dd35c7104572a307c9a270570adb021bad"
+      },
+      "admit.py": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/admit.py",
+        "sha256": "2146311c3e70d514858c6dd440090e2be274039ef296f31a93167e3c433b1bce"
+      },
+      "auxiliary.py": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/auxiliary.py",
+        "sha256": "4cc7a5270da267975e7a938479dba63d4589fede5acfa975938088821b35033c"
+      },
+      "build.py": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/build.py",
+        "sha256": "bdf0aefe992bbb971dca29a81bf388aad262b90931f558196d6d1805a7fb908c"
+      },
+      "native-registry-tests.json": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/native-registry-tests.json",
+        "sha256": "10d3e98d3813ee90b39be873b9ef2220891ca18a4ae5f1f1321660018f9772e4"
+      },
+      "prepare-230.py": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/prepare-230.py",
+        "sha256": "3a1f7daf31e85c835652791035b5ddc6d2d540b2bf8a2ecfa580d17e3b7e6609"
+      },
+      "sources.json": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/sources.json",
+        "sha256": "8bd26ca9a2b735d6703090968313e03ef5b1c317eaf75901f6644c668fa22a11"
+      }
+    },
+    "native": {
+      "accepted-build.json": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-native-build-dec11-v4/accepted-build.json",
+        "sha256": "9ea97a55a47ae1df0dcf77e2d4b6c4f8474164eaf54ffdd1204cf70a19adfbed"
+      },
+      "admit.py": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-native-build-dec11-v4/admit.py",
+        "sha256": "97021c0833f3bd49aaea27ae788f7ae3408d254c594dbfe2c5f950fbf56dd642"
+      },
+      "auxiliary.py": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-native-build-dec11-v4/auxiliary.py",
+        "sha256": "4cc7a5270da267975e7a938479dba63d4589fede5acfa975938088821b35033c"
+      },
+      "build.py": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-native-build-dec11-v4/build.py",
+        "sha256": "af390cec31e520fa5d1e496839388daf97d9de018db8df85d1605f27822d6201"
+      },
+      "prepare-230.py": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-native-build-dec11-v4/prepare-230.py",
+        "sha256": "3a1f7daf31e85c835652791035b5ddc6d2d540b2bf8a2ecfa580d17e3b7e6609"
+      },
+      "sources.json": {
+        "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-native-build-dec11-v4/sources.json",
+        "sha256": "6d1bad51e725dd734e189af8e106773cbc37b8c4439e6a937f1d55c143d6464a"
+      }
+    }
+  },
+  "fleet_v4_transition_review": {
+    "command_vectors_equal_after_checkout_substitution": true,
+    "current_acceptance": {
+      "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v4/accepted-build.json",
+      "sha256": "7e905bf1dd8a5fc09816e2ce40ca41dd35c7104572a307c9a270570adb021bad"
+    },
+    "dependencies_equal": true,
+    "exact_test_and_registry_selector_union_equal": true,
+    "latest_source_publication_gate_retained": true,
+    "previous_acceptance": {
+      "path": "/var/lib/jetstreamer/horizon231-99941839-retained-controls-fleet-build-dec11-v3/accepted-build.json",
+      "sha256": "ec9dc075ee6000354a3aae5609a665926a9bb0348bdfb9be37ede88215b34c3f"
+    }
+  },
+  "schema": "foundation-212-91656907-controls-build-recipe-v1",
+  "terminal_aware_admit": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation212-91656907-controls-dec11/scripts/horizon_foundation_delivery247_20261124/epoch212_91656907_helper_build_v4/admit.py",
+    "sha256": "e94a342adf3164d22ddf34ea566397d588aaa10d7fd41f41e2884e51ad20ee6d"
+  },
+  "terminal_aware_observer": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation212-91656907-controls-dec11/scripts/horizon_foundation_delivery247_20261124/epoch212_91656907_helper_build_v4/terminal231.py",
+    "sha256": "e03ffb0c2a9666089b42af9a742c4b1396a856fe4f38fdfe3c538b767d2a537f"
+  }
+}

@@ -86,3 +86,84 @@ CPU40–43/guard44/terminal45,36000 s is an inert candidate until root's fresh f
 Install automatic full-PoH and strict-overlap handoff before replay admission.
 The profile retains the older bootstrap witness separately from completed
 91649763 overlap evidence. There is no transfer, Bank-repeat or readiness claim.
+
+## Replay controls after helper v5 and the genuine namespace
+
+The new controls bind helper acceptance `319db8c1`, namespace drain `71a2610c`,
+profile `f1a15b27`, preflight `7af3db5c`, parent `bab8522c` and the unchanged
+worker `3f5e8efe`. The qualified Rust helper produced the four profile metadata
+files. No Python profile generator is deployed or treated as their producer.
+The launcher rechecks that helper's source, accepted artifact and actual namespace
+lineage. `installed_sources()` and `deployment_rows()` have an exact member
+coverage regression test.
+
+This is a retained-bootstrap replay of slots 91635542 through 91656907: 21,366
+positions, 18,700 blocks and 2,666 skips. The bootstrap Bank witness and its
+predecessor closure deliberately remain at 91635541. The independent overlap
+reference is the more recent, fully verified 91649763 terminal and its full PoH,
+strict overlap and physical-drain receipts. New full PoH and strict comparison
+are separate required gates: 14,222 overlap positions, 12,500 blocks, 1,722 skips,
+with exact raw cursor bounds 92024232604 through 92055904684. No normalized
+history authority is introduced.
+
+The unchanged profile requires one additional small checkpoint-names alias.
+Startup binds that exact file readonly/noexec, validates its inode/hash and UID
+1000 readability before readiness, and includes it in the unchanged layout
+helper's exact mount accounting. The four original data inputs remain unchanged;
+producer scratch remains executable.
+
+Native owner discovery now includes the existing retained231 terminal scope in
+its terminal-only union. Its existing 2 GiB fallback is suppressed when the
+watcher is already recorded, so the change records the real owner without adding
+a second memory charge. Current 253/256 and all existing routes remain present.
+
+### Root-owned preparation and qualification
+
+All commands below require the published, clean controls checkout at `REV`.
+`STAGE` must be a new absolute path. Preparation writes inert metadata only.
+The root coordinator owns every seal, fit, compiler invocation, observed drain,
+verification installation and replay admission.
+
+1. Run `prepare_deployment.py --revision REV --profile-dir
+   /home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/212-next-profile-after-namespace-v5-dec11-v1
+   --stage STAGE`. Execute its two exact Rust sealer commands under the existing
+   root workflow. The ignored actual-input tests need these canonical files.
+2. Run `prepare_shared_builds.py native --revision REV --stage NATIVE_STAGE`,
+   then the analogous `collector` command. Each creates a deployment plan for
+   `horizon212-91656907-retained-controls-KIND-build-dec11-v1`. Preserve all donor
+   tests/features/dependencies and all three, five and three compiler vectors.
+   These plans do not seal or launch anything.
+3. Once the native kit is sealed, the exact compiler admission entrypoint is
+   `sudo -n /usr/bin/python3 -IB
+   /var/lib/jetstreamer/horizon212-91656907-retained-controls-native-build-dec11-v1/admit.py`.
+   Collector and fleet use the same path with their kind. Each has a fresh,
+   exclusive fit; run serially and collect genuine PID1 success and physical
+   drain before accepting it. Candidate envelope: CPUs30–31/SMT94–95, 6 GiB
+   noswap, 128 MiB output and 1 GiB private tmpfs within memory; maximum180 s
+   native/collector and240 s fleet.
+4. Prepare the fleet kit only after the actual new native acceptance exists:
+   `prepare_shared_builds.py fleet --revision REV --stage FLEET_STAGE
+   --native-acceptance /var/lib/jetstreamer/horizon212-91656907-retained-controls-native-build-dec11-v1/accepted-build.json`.
+   It preserves the donor native-registry selector union and adds both new212
+   selectors, rechecking their actual successful transcripts and source maps.
+5. After all three actual acceptances/drains, run `finish_controls.py --revision
+   REV --roster NATIVE_ACCEPTED --collector COLLECTOR_ACCEPTED --fleet
+   FLEET_ACCEPTED --verification-stage NEW_STAGE`. It binds all source maps and
+   exact selectors, seals/installs the idle full-PoH/strict-overlap handlers,
+   checks startup, and prints the exact guarded replay command. This step is
+   intentionally left to root; it does not itself admit replay.
+
+All three compiler admitters use the accepted `bb76c85f` native plus the exact
+`e94a342a` terminal-aware helper fit for this generation. The supplemental
+retained231 policy must not be combined with the newly compiled flat-owner
+native: that would double-represent its watcher and correctly fail closed.
+The eventual replay and automatic verification use the newly qualified native.
+
+`controls-build-recipe.json` pins the actual donor build/admit/source manifests,
+acceptances and fitter. `seal_dispatch.py` lists the additive exact selectors;
+`prepare_shared_builds.py` inserts every one without removing existing tests.
+The actual source and prior-closure collector test and the fleet real-profile
+test are ignored Rust tests and are invoked explicitly with `--ignored`.
+
+Local checks are parser and metadata-only checks. No Rust compilation, census,
+services, seals, source push or replay occurred during source preparation.
