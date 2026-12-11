@@ -1,0 +1,205 @@
+{
+  "argv": [
+    [
+      "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--offline",
+      "--locked",
+      "--release",
+      "--no-default-features",
+      "--jobs",
+      "2",
+      "--features",
+      "epoch231-retained-99934488",
+      "-p",
+      "jetstreamer-historical-worker-v1-6-20",
+      "--bin",
+      "jetstreamer-historical-worker-v1-6-20",
+      "runtime::tests::candidate_range_is_closed_at_both_ends",
+      "--",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "build",
+      "--offline",
+      "--locked",
+      "--release",
+      "--no-default-features",
+      "--jobs",
+      "2",
+      "--features",
+      "epoch231-retained-99941839",
+      "-p",
+      "jetstreamer-historical-worker-v1-6-20",
+      "--bin",
+      "jetstreamer-historical-worker-v1-6-20"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--offline",
+      "--locked",
+      "--release",
+      "--no-default-features",
+      "--jobs",
+      "2",
+      "--features",
+      "epoch231-retained-99941839",
+      "-p",
+      "jetstreamer-historical-worker-v1-6-20",
+      "--bin",
+      "jetstreamer-historical-worker-v1-6-20",
+      "runtime::tests::prefix_shrink_caps_debt_without_changing_consensus_state_or_write_cursor",
+      "--",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--offline",
+      "--locked",
+      "--release",
+      "--no-default-features",
+      "--jobs",
+      "2",
+      "--features",
+      "epoch231-retained-99941839",
+      "-p",
+      "jetstreamer-historical-worker-v1-6-20",
+      "--bin",
+      "jetstreamer-historical-worker-v1-6-20",
+      "runtime::tests::candidate_range_is_closed_at_both_ends",
+      "--",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--offline",
+      "--locked",
+      "--release",
+      "--no-default-features",
+      "--jobs",
+      "2",
+      "--features",
+      "epoch231-retained-99941839",
+      "-p",
+      "jetstreamer-historical-worker-v1-6-20",
+      "--test",
+      "stdio",
+      "worker_remains_alive_across_framed_requests",
+      "--",
+      "--exact",
+      "--test-threads=1"
+    ]
+  ],
+  "artifact_contract": {
+    "candidate_command_index": 1,
+    "cargo_companion_path": "/work/target/release/jetstreamer-historical-worker-v1-6-20",
+    "retained_path": "/work/candidate/jetstreamer-historical-worker-v1-6-20",
+    "stdio_command_index": 4,
+    "stdio_environment_key": "JETSTREAMER_WORKER_TEST_EXECUTABLE"
+  },
+  "cargo_lock": {
+    "bytes": 80007,
+    "path": "/home/ubuntu/.jetstreamer-private/foundation231-retained99941839-dec11/historical-runtime/v1_6_20/Cargo.lock",
+    "sha256": "d9038a43fe60e95b82fbf96535b15b23fb31dda6a7f04053fdbe514c5408843f"
+  },
+  "command_scopes": [
+    "predecessor-boundary",
+    "candidate-build",
+    "candidate-test",
+    "candidate-test",
+    "candidate-stdio"
+  ],
+  "commit": null,
+  "cwd_in_clean_worker_checkout": "historical-runtime/v1_6_20",
+  "environment": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_NET_OFFLINE": "true",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_OPTIONAL_LOCKS": "0",
+    "LANG": "C",
+    "LC_ALL": "C",
+    "LIBCLANG_PATH": "/usr/lib/llvm-21/lib",
+    "PATH": "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin:/usr/bin:/bin",
+    "RAYON_NUM_THREADS": "2",
+    "RUSTC": "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "RUSTDOC": "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/rustdoc",
+    "RUST_MIN_STACK": "67108864",
+    "SOLANA_RAYON_THREADS": "2"
+  },
+  "feature": "epoch231-retained-99941839",
+  "final_candidate_build_index": 1,
+  "historical_donor": {
+    "donor_actor": {
+      "path": "/var/lib/jetstreamer/horizon231-99934488-retained-worker-preparation-v1/build.sh",
+      "sha256": "596db30adce71821f91b10075e07fdfb02e67ac1005fe92000cbbd4f615f36e3"
+    },
+    "recipe": {
+      "path": "/var/lib/jetstreamer/horizon231-99934488-retained-worker-preparation-v1/recipe.json",
+      "sha256": "4164b694090291ab46ced35395167e80ba2bbbd4fd1ae97a7bacd8233694277f"
+    },
+    "retained_donor": {
+      "path": "/var/lib/jetstreamer/horizon231-99934488-retained-worker-preparation-v1/verified-drain.json",
+      "sha256": "f1e1042dca53561c34c5c153d6b6b0161bf9a8d1236662f1903b30d7c12e2241"
+    }
+  },
+  "layout": "read-only source, registry and git caches, empty invocation-owned tmpfs target/temp/CARGO_HOME, private handback",
+  "materialized_runtime_subtree": "73dead6e86d8086424c8f3a5d0c17a43c2a012f6",
+  "proposal": {
+    "cgroup_bytes": 25769803776,
+    "home_handback_limit": 67108864,
+    "logical_cpus": 2,
+    "noswap_tmpfs_bytes_included": 8589934592,
+    "swap_bytes": 0,
+    "wall_seconds": 1000
+  },
+  "readonly_locked_git_sources": [
+    "git+https://github.com/solana-labs/solana.git?rev=77bdb45d4af61fc687161ec06cc0178ff79726d5#77bdb45d4af61fc687161ec06cc0178ff79726d5"
+  ],
+  "source_base_revision": "bfe01988b61b792a70e717269de1f43cc8dd3cf6",
+  "source_manifest": {
+    "bytes": 4915784,
+    "files": 285,
+    "sha256": "c00a80002365bbebd07e61d707e227712ac5d7acdc2b249d564f9f270a08c9be"
+  },
+  "test_count": 4,
+  "test_selectors": [
+    "runtime::tests::candidate_range_is_closed_at_both_ends",
+    "runtime::tests::prefix_shrink_caps_debt_without_changing_consensus_state_or_write_cursor",
+    "runtime::tests::candidate_range_is_closed_at_both_ends",
+    "worker_remains_alive_across_framed_requests"
+  ],
+  "timing": {
+    "additional_feature_graphs_not_yet_measured": true,
+    "bound_reason": "Retain 1000-second compiler cap plus separate 180-second custody window; predecessor boundary adds a distinct feature graph. Timeout is failure.",
+    "donor_actual_seconds": 612.505,
+    "hard_timeout_seconds": 1000,
+    "no_compiler_executed": true
+  },
+  "toolchain": {
+    "cargo": {
+      "bytes": 21892464,
+      "path": "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "sha256": "53158484d412ad73dfb4f5015f873908a92abbe499a3346de79caf56ce88850b"
+    },
+    "rustc": {
+      "bytes": 3073664,
+      "path": "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "sha256": "be71e4cdbc12300a96d811094600f1ebf8e71ce530c05219416a414513ecdb63"
+    },
+    "rustdoc": {
+      "bytes": 9026520,
+      "path": "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/rustdoc",
+      "sha256": "43d8562f595c9b3df944e5363d94b4a57830c52224d45ebdd0633d1b46f5b9f8"
+    }
+  },
+  "tree": null
+}

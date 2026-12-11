@@ -283,6 +283,52 @@ mod tests {
         }
     }
     #[test]
+    fn retained_successor_plan_requires_build_bound_worker_and_source_pins() {
+        // Exercise the same plan predicate as production. These constants come
+        // from the explicit build environment; no test worker digest is invented.
+        assert_ne!(sha(WORKER_SHA).unwrap(), [0; 32]);
+        assert_ne!(sha(SOURCE_SHA).unwrap(), [0; 32]);
+        let mut p = plan();
+        p.snapshot = evidence(&format!("/sealed/{SNAPSHOT_NAME}"), SNAPSHOT_SHA);
+        p.worker = evidence("/sealed/worker", WORKER_SHA);
+        p.genesis = evidence("/sealed/genesis.tar.bz2", GENESIS);
+        p.index_projection = evidence("/sealed/index-projection.json", INDEX_PROJECTION);
+        let args = Invocation {
+            destination: Path::new(RUN_ROOT).join("ledger"),
+            plan: evidence("/sealed/plan.json", &"3".repeat(64)),
+        };
+        super::super::validate_plan(&p, &args).unwrap();
+        for worker in [true, false] {
+            let expected = if worker { WORKER_SHA } else { SOURCE_SHA };
+            let mut foreign = expected.to_owned();
+            foreign.replace_range(..1, if expected.starts_with('0') { "1" } else { "0" });
+            for bad in [
+                String::new(),
+                "0".repeat(64),
+                "not-a-digest".into(),
+                foreign,
+            ] {
+                if worker {
+                    p.worker.sha256 = bad;
+                } else {
+                    p.hourly_source.sha256 = bad;
+                }
+                assert!(
+                    super::super::validate_plan(&p, &args).is_err(),
+                    "{} pin was not bound",
+                    if worker { "worker" } else { "source" }
+                );
+                if worker {
+                    p.worker.sha256 = expected.into();
+                } else {
+                    p.hourly_source.sha256 = expected.into();
+                }
+                super::super::validate_plan(&p, &args).unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn retained_successor_binds_predecessor_full_poh() {
         let mut p = plan();
         assert!(validate_paths(&p).is_ok());
