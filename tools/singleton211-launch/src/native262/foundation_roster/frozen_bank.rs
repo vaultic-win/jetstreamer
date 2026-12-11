@@ -22,6 +22,20 @@ pub(super) struct Route {
 }
 pub(super) const ROUTES: &[Route] = &[
     Route {
+        epoch: 212,
+        unit: "horizon-qualify-212-91642648-frozen-bank-dec11-v1.service",
+        guard: "horizon-qualify-212-91642648-frozen-bank-dec11-v1-guard",
+        state: "horizon212-91642648-frozen-bank-dec11-v1",
+        root: "qualification-212-91642648-frozen-bank-dec11-v1",
+        slot: 91_635_541,
+        actor: ("probe.py", "8a0512451a57e99ac0165b2853d6787264859be41acd90646046cce73d20639c"),
+        worker: "3f5e8efec328b3e00dd9ce5ae396fc4067e6be6554e4da8831a13273186a748a",
+        cpu: "40-43",
+        siblings: "40-43,104-107",
+        guard_cpu: "44",
+        cap: 104 << 30,
+    },
+    Route {
         epoch: 264,
         unit: "horizon-qualify-264-114135306-frozen-bank-dec10-v1.service",
         guard: "horizon-qualify-264-114135306-frozen-bank-dec10-v1-guard",
@@ -443,6 +457,38 @@ mod tests {
         wrong["fit"]["guard_cpu"] = json!(39);
         assert!(route.validate_scope(&scope, &wrong, &actor).is_err());
     }
+    #[test]
+    fn recovered_212_bank_binds_exact_new_parent_and_bootstrap() {
+        let route = ROUTES.iter().find(|r| r.epoch == 212).unwrap();
+        let image = include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91642648_bank/actor.py");
+        assert_eq!(route.actor.1, digest(image));
+        assert_eq!(route.slot, 91_635_541);
+        assert_eq!(route.cpu, "40-43");
+        assert_eq!(route.siblings, "40-43,104-107");
+        assert_eq!(route.guard_cpu, "44");
+        let actor = Bound::new(route.state().join(route.actor.0), route.actor.1);
+        let scope = json!({"unit":route.unit,"root":route.root(),"reference":{"slot":route.slot},
+            "worker_sha256":route.worker,"publication_authorized":false,"replay_authorized":false,
+            "actor":actor,"probe":Bound::new(PROBE,PROBE_SHA),"guard":Bound::new(GUARD,GUARD_SHA)});
+        let admission = json!({"publication_authorized":false,"fit":{"cpu_mask":route.cpu,
+            "guard_cpu":44,"worker_ram":144u64<<30,"guard_ram":GUARD_MEMORY,"whole_tree_cap":route.cap}});
+        route.validate_scope(&scope, &admission, &actor).unwrap();
+        for prior in ROUTES.iter().filter(|r| r.epoch != 212) {
+            assert!(prior.validate_scope(&scope, &admission, &actor).is_err());
+        }
+        for field in ["reference", "actor", "worker_sha256"] {
+            let mut wrong = scope.clone();
+            wrong[field] = Value::Null;
+            assert!(route.validate_scope(&wrong, &admission, &actor).is_err(), "{field}");
+        }
+        let mut wrong = scope.clone();
+        wrong["reference"]["slot"] = json!(91_642_648);
+        assert!(route.validate_scope(&wrong, &admission, &actor).is_err());
+        let mut wrong = admission;
+        wrong["fit"]["whole_tree_cap"] = json!(96u64 << 30);
+        assert!(route.validate_scope(&scope, &wrong, &actor).is_err());
+    }
+
     #[test]
     fn frozen_bank_has_exact_scope_and_envelope() {
         for r in ROUTES {
