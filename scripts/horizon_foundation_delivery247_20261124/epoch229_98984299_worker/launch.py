@@ -97,8 +97,8 @@ def check():
 
 def check_window(binding, now):
     deadline = datetime.datetime.fromisoformat(binding['next_routine_not_before_utc'].replace('Z', '+00:00')).timestamp()
-    # 900 seconds compiler maximum plus a separate 180 second custody allowance.
-    assert now + 1080 < deadline, 'insufficient window before next routine observation'
+    # 1200 seconds compiler maximum plus a separate 180 second custody allowance.
+    assert now + 1380 < deadline, 'insufficient window before next routine observation'
 
 def main():
     assert sys.argv[1:] in (['check'], ['run'])
@@ -129,9 +129,9 @@ def main():
             actor=binding['controls']['build.py'], controls=binding['controls'], source_revision=REV,
             binding=ref(CONTROL/'roster-binding.json'), native_census=census_ref, fit=fit,
             memory_max_bytes=MEMORY, handback_ram_additional_bytes=HANDBACK, evidence_bytes=EVIDENCE,
-            private_tmpfs_bytes_included=8<<30, maximum_seconds=900, no_swap=True, publication_authorized=False, replay_admitted=False), True)
+            private_tmpfs_bytes_included=8<<30, maximum_seconds=1200, no_swap=True, publication_authorized=False, replay_admitted=False), True)
         opts = ['User=ubuntu', 'Group=ubuntu', 'AllowedCPUs=30-31', 'CPUAffinity=30-31', 'MemoryMax=24G', 'MemorySwapMax=0',
-            'TasksMax=160', 'RuntimeMaxSec=900', 'UMask=0077', 'NoNewPrivileges=yes', 'ProtectSystem=strict',
+            'TasksMax=160', 'RuntimeMaxSec=1200', 'UMask=0077', 'NoNewPrivileges=yes', 'ProtectSystem=strict',
             'ProtectHome=read-only', 'PrivateNetwork=yes', 'PrivateDevices=yes', 'CapabilityBoundingSet=', 'Restart=no',
             'KillMode=control-group', 'OOMPolicy=kill', 'RestrictSUIDSGID=yes', 'LimitFSIZE=2147483648',
             'TemporaryFileSystem=/work:size=8G,noswap,nodev,nosuid,mode=0700,uid=1000,gid=1000',

@@ -1,5 +1,5 @@
 """Build the exact cold v1.6.20 worker in the admitted no-network Rust 1.51 namespace."""
-import hashlib,json,os,re,shutil,socket,subprocess
+import hashlib,json,os,re,shutil,socket,subprocess,time
 from pathlib import Path
 CONTROL=Path(__file__).resolve().parent
 KIT=CONTROL.parent
@@ -53,10 +53,18 @@ worker=SCRATCH/'target/release/jetstreamer-historical-worker-v1-6-20'
 for i,argv in enumerate(recipe['argv']):
  if i==0:
   for n,data in overlay.items():contract['replace_materialized'](workspace/n,data)
- print(recipe['command_scopes'][i], ' '.join(argv),flush=True)
+ started=time.monotonic()
+ print(json.dumps(dict(event='phase-start',utc=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),command_index=i,phase=recipe['command_scopes'][i],argv=argv)),flush=True)
  log=SCRATCH/f'command-{i}.log'
  try:
-  with log.open('wb') as f:run=subprocess.run(argv,cwd=cwd,env=env,stdout=f,stderr=subprocess.STDOUT)
+  with log.open('wb') as f:
+   run=subprocess.Popen(argv,cwd=cwd,env=env,stdout=f,stderr=subprocess.STDOUT)
+   while True:
+    try:
+     run.wait(timeout=60);break
+    except subprocess.TimeoutExpired:
+     print(json.dumps(dict(event='waiting',utc=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),command_index=i,phase=recipe['command_scopes'][i],elapsed_seconds=round(time.monotonic()-started,1),heartbeat_only=True)),flush=True)
+  print(json.dumps(dict(event='phase-exit',utc=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),command_index=i,phase=recipe['command_scopes'][i],elapsed_seconds=round(time.monotonic()-started,1),exit_code=run.returncode)),flush=True)
  finally:
   if i==0:
    for n,data in original.items():contract['replace_materialized'](workspace/n,data)

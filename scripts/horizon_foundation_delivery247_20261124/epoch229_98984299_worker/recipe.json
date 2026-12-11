@@ -298,7 +298,7 @@
     "logical_cpus": 2,
     "noswap_tmpfs_bytes_included": 8589934592,
     "swap_bytes": 0,
-    "wall_seconds": 900
+    "wall_seconds": 1200
   },
   "readonly_locked_git_sources": [
     "git+https://github.com/solana-labs/solana.git?rev=77bdb45d4af61fc687161ec06cc0178ff79726d5#77bdb45d4af61fc687161ec06cc0178ff79726d5"
@@ -319,8 +319,9 @@
   ],
   "timing": {
     "additional_feature_graphs_not_yet_measured": true,
+    "bound_reason": "Added runtime-library and predecessor-feature graphs; explicit 1200-second bound plus 180-second custody allowance must fit next actual report deadline.",
     "donor_actual_seconds": 633.108,
-    "hard_timeout_seconds": 900,
+    "hard_timeout_seconds": 1200,
     "no_compiler_executed": true
   },
   "toolchain": {
