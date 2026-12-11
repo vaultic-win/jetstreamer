@@ -1,0 +1,231 @@
+{
+  "cache_accessed": false,
+  "census_taken": false,
+  "compiler_started": false,
+  "network_reads": 0,
+  "next_gate": "Root prepares and seals an isolated exact-source worker compiler kit, then takes a fresh full-roster fit; no direct Cargo execution from this handoff.",
+  "parent": {
+    "actual_nonzero_worker_digest_required": true,
+    "compile_time_worker_variable": "JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256",
+    "distinct_root_required": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98249569-v1",
+    "donor_sha256": "09de77a6f7d591555ab699795a0215dff0265799dafb694d13406faa20ce0109",
+    "exact_new_feature_required": "epoch227-v1-6-25-retained-98249569",
+    "future_worker_acceptance": null,
+    "future_worker_sha256": null,
+    "no_placeholder_digest_or_old_worker_substitution": true,
+    "required_checkpoint_slots": [
+      98217355,
+      98225281,
+      98233224,
+      98241655,
+      98249569
+    ],
+    "required_full_checkpoint_fields": [
+      "slot",
+      "bank_hash",
+      "accounts_hash",
+      "last_blockhash",
+      "capitalization",
+      "transaction_count",
+      "tick_height",
+      "slot_complete",
+      "write_count",
+      "next_write_version"
+    ],
+    "required_future_full_poh_positions": 32214,
+    "required_future_strict_positions": 24300,
+    "required_predecessor_manifest": {
+      "path": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1/output/epoch-227-through-98241655.jet.segment.json",
+      "sha256": "782c62721edd9ef5deba039a6e1a4078b3dac15a309f014a4c144ef4ae695ac4"
+    },
+    "source_files_to_extend": [
+      "jetstreamer-node/Cargo.toml",
+      "jetstreamer-node/src/epoch227_checkpoint.rs",
+      "jetstreamer-node/src/epoch227_checkpoint/adjacent.rs",
+      "jetstreamer-node/src/main.rs"
+    ],
+    "source_prepared": false
+  },
+  "payload_bytes_read": 0,
+  "preparation_only": true,
+  "replay_admitted": false,
+  "schema": "foundation-epoch227-98249569-retained-qualification-plan-v1",
+  "service_started": false,
+  "source_packet_sha256": "b81ac07c4dfe1f2821c5b392b618fbf43aaee452409a9778e643172f4b5d6b3d",
+  "source_publication_authorized_here": false,
+  "subsequent_gates": [
+    "Actual parent native qualification from accepted worker; preserve all five checkpoint names and full prior objects",
+    "Real private namespace proof and immutable exact runtime inputs",
+    "Native, collector and fleet route enrollment with actual qualified artifacts and retained donor tests",
+    "Fresh full-roster replay admission and guards",
+    "Genuine endpoint 98249569 plus producer/guard physical drain",
+    "Independent full 32214-position/30300-block/1914-skip PoH",
+    "Strict 24300-position raw overlap against actual predecessor; no normalization authority"
+  ],
+  "worker": {
+    "commands": [
+      [
+        "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "build",
+        "--offline",
+        "--locked",
+        "--release",
+        "--no-default-features",
+        "--jobs",
+        "4",
+        "--features",
+        "epoch227-v1-6-25-retained-98249569",
+        "-p",
+        "jetstreamer-historical-worker-v1-6-25",
+        "--bin",
+        "jetstreamer-historical-worker-v1-6-25"
+      ],
+      [
+        "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--no-default-features",
+        "--jobs",
+        "4",
+        "--features",
+        "epoch227-v1-6-25-retained-98249569",
+        "-p",
+        "jetstreamer-historical-worker-v1-6-25",
+        "--bin",
+        "jetstreamer-historical-worker-v1-6-25",
+        "runtime::tests::candidate_range_is_closed_at_both_ends",
+        "--",
+        "--exact"
+      ],
+      [
+        "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--no-default-features",
+        "--jobs",
+        "4",
+        "--features",
+        "epoch227-v1-6-25-retained-98249569",
+        "-p",
+        "jetstreamer-historical-worker-v1-6-25",
+        "--bin",
+        "jetstreamer-historical-worker-v1-6-25",
+        "runtime::tests::boundary_snapshot_test_anchor_matches_the_strict_build_profile",
+        "--",
+        "--exact"
+      ],
+      [
+        "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--no-default-features",
+        "--jobs",
+        "4",
+        "--features",
+        "epoch227-v1-6-25-retained-98249569",
+        "-p",
+        "jetstreamer-historical-worker-v1-6-25",
+        "--bin",
+        "jetstreamer-historical-worker-v1-6-25",
+        "runtime::tests::epoch227_out_of_scope_batch_is_rejected_before_decode_or_bank_mutation",
+        "--",
+        "--exact"
+      ],
+      [
+        "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--no-default-features",
+        "--jobs",
+        "4",
+        "--features",
+        "epoch227-v1-6-25-retained-98249569",
+        "-p",
+        "jetstreamer-historical-worker-v1-6-25",
+        "--bin",
+        "jetstreamer-historical-worker-v1-6-25",
+        "runtime::tests::epoch227_retained_98249569_keeps_bootstrap_and_all_previous_checkpoints",
+        "--",
+        "--exact"
+      ],
+      [
+        "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--no-default-features",
+        "--jobs",
+        "4",
+        "--features",
+        "epoch227-v1-6-25-retained-98249569",
+        "-p",
+        "jetstreamer-historical-worker-v1-6-25",
+        "--bin",
+        "jetstreamer-historical-worker-v1-6-25",
+        "runtime::tests::epoch227_retained_98249569_rejects_mixed_batch_before_any_bank_mutation",
+        "--",
+        "--exact"
+      ]
+    ],
+    "donor_acceptance": {
+      "path": "/var/lib/jetstreamer/horizon227-98241655-retained-worker-preparation-v1/worker-acceptance.json",
+      "sha256": "c1376a6b4c78f557b69aae40d89009c54b867cf8d8d4616ebd69b5d3bbecf387"
+    },
+    "donor_action": {
+      "path": "/var/lib/jetstreamer/horizon227-98241655-retained-worker-preparation-v1/worker-build.sh",
+      "sha256": "02b5aeb5bfd79d1669da7e9e93c3ccac8323e4e463ff672fa088cb50e715c1a5"
+    },
+    "donor_old_envelope_is_not_an_admission": true,
+    "donor_recipe": {
+      "path": "/var/lib/jetstreamer/horizon227-98241655-retained-worker-preparation-v1/worker-recipe.json",
+      "sha256": "7c564f1e93a154a5fd2160308e87ee294e10d971fda2e021fc87576c6311d145"
+    },
+    "feature": "epoch227-v1-6-25-retained-98249569",
+    "memory_cpu_disk_timeout_assignment": null,
+    "required_actual_result": [
+      "PID1 success for actual invocation",
+      "all five exact native tests each execute once and pass",
+      "artifact independent custody SHA-256 from actual compiler output",
+      "source/feature/dependency manifest equality",
+      "all compiler/cgroup/mounts and private scratch drained"
+    ],
+    "required_exact_successes": 5,
+    "required_exact_tests": [
+      "runtime::tests::candidate_range_is_closed_at_both_ends",
+      "runtime::tests::boundary_snapshot_test_anchor_matches_the_strict_build_profile",
+      "runtime::tests::epoch227_out_of_scope_batch_is_rejected_before_decode_or_bank_mutation",
+      "runtime::tests::epoch227_retained_98249569_keeps_bootstrap_and_all_previous_checkpoints",
+      "runtime::tests::epoch227_retained_98249569_rejects_mixed_batch_before_any_bank_mutation"
+    ],
+    "solana": {
+      "checkout": "/home/ubuntu/.cargo/git/checkouts/solana-7a5d8113b7344779/7de8a55",
+      "revision": "7de8a55b54d3e11058b82f9483bb405d143b455c"
+    },
+    "target": "x86_64-unknown-linux-gnu",
+    "tests_run": false,
+    "toolchain": {
+      "cargo": {
+        "path": "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "sha256": "53158484d412ad73dfb4f5015f873908a92abbe499a3346de79caf56ce88850b"
+      },
+      "rustc": {
+        "path": "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/rustc",
+        "sha256": "be71e4cdbc12300a96d811094600f1ebf8e71ce530c05219416a414513ecdb63"
+      },
+      "rustdoc": {
+        "path": "/home/ubuntu/.rustup/toolchains/1.51.0-x86_64-unknown-linux-gnu/bin/rustdoc",
+        "sha256": "43d8562f595c9b3df944e5363d94b4a57830c52224d45ebdd0633d1b46f5b9f8"
+      }
+    },
+    "working_directory_within_future_source": "historical-runtime/v1_6_25"
+  }
+}
