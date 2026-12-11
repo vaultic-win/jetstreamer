@@ -133,6 +133,21 @@ const SCOPES: &[Scope] = &[
         digest_admission: false,
     },
     Scope {
+        state: "horizon212-91642648-recovered-private-verification-v1",
+        runtime: "horizon212-91642648-recovered-disk-dec11-v1",
+        units: [
+            "foundation-212-91642648-recovered-verification-dispatch-v1.service",
+            "qa-foundation-212-91642648-recovered-private-verification-v1.service",
+            "foundation-212-91642648-recovered-verification-collect-v1.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91642648_recovered/verify_private.py"
+        ),
+        admin_cores: ("45", "45,109"),
+        verify_cores: ("40-41", "40-41,104-105"),
+        digest_admission: false,
+    },
+    Scope {
         state: "horizon230-99673304-stock-private-verification-v1",
         runtime: "horizon230-99673304-stock-disk-v1",
         units: [

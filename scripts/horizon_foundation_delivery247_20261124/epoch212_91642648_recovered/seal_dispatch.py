@@ -1,0 +1,58 @@
+"""Bind the recovered epoch 212 checkpoint to the three actual shared build receipts."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+
+STATE=Path('/var/lib/jetstreamer/horizon212-91642648-recovered-disk-dec11-v1')
+
+def main():
+    cli=argparse.ArgumentParser(description=__doc__)
+    for item in ('roster','collector','fleet'):
+        cli.add_argument('--'+item,required=True,type=Path)
+    cli.add_argument('--revision',required=True)
+    args=cli.parse_args()
+    assert __debug__ and os.geteuid()==0
+    v=runpy.run_path(str(STATE/'launch.py'))
+    h=v['common']()
+    tip=h['git']('rev-parse','origin/account-updates').decode().strip()
+    assert re.fullmatch('[0-9a-f]{40}',args.revision)
+    h['git']('merge-base','--is-ancestor',args.revision,tip)
+    assert h['git']('show',args.revision+':scripts/horizon_foundation_delivery247_20261124/epoch212_91642648_recovered/launch.py') == (STATE/'launch.py').read_bytes()
+    assert not v['ROOT'].exists() and not (STATE/'admission.json').exists()
+    images={};receipts={}
+    for label,path in [('roster',args.roster),('collector',args.collector),('fleet',args.fleet)]:
+        proof=h['reference'](path)
+        b=h['bound'](proof)
+        assert b['tests_passed'] and b['publication_authorized'] is False and b['source_hashes']
+        assert b['artifact']==h['reference'](b['artifact']['path'])
+        launch=h['bound'](b['launch']);admission=h['bound'](launch['admission'])
+        unit=admission['unit'];iid=launch['owner']['InvocationID']
+        h['drained'](unit)
+        assert b['pid1_success']==h['clean_success'](unit,iid,Path('/proc/sys/kernel/random/boot_id').read_text().strip().replace('-',''))
+        h['git']('merge-base','--is-ancestor',b['source_revision'],args.revision)
+        for name,digest in b['source_hashes'].items():
+            assert hashlib.sha256(h['git']('show',f'{tip}:{name}')).hexdigest()==digest,name
+        required={'roster':'tools/singleton211-launch/src/native262/foundation_roster/recovered212_91642648.rs',
+                  'collector':'tools/horizon266-overlap-compare/src/terminal/hourly.rs',
+                  'fleet':'jetstreamer-r2/src/fleet/focused_foundation.rs'}[label]
+        assert required in b['source_hashes']
+        if label=='roster':
+            h['git']('merge-base','--is-ancestor','7e51c8ab01aadb928deeeafaa556a5a5b2777a8f',b['source_revision'])
+            assert 'scripts/horizon_foundation_delivery247_20261124/epoch212_91642648_recovered/verify_private.py' in b['source_hashes']
+        receipts[label]=proof;images[label]=b['artifact']
+    body=dict(schema='foundation-epoch212-91642648-recovered-dispatch-release-v1',operator_revision=args.revision,
+        boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),publication_authorized=False,
+        admission_issued=False,roster=images['roster'],fleet=images['fleet'],native_builds=receipts,
+        recovered212_91642648=dict(collector=images['collector'],launcher=h['reference'](STATE/'launch.py'),
+        profile=v['PROFILE'],preflight=v['PREFLIGHT'],startup=v['STARTUP']))
+    sha=hashlib.sha256(v['encoded'](body)).hexdigest()
+    proof=h['publish'](STATE/f'dispatch-release-{sha}.json',body)
+    assert proof['sha256']==sha
+    print(json.dumps(proof))
+
+if __name__=='__main__':
+    main()
