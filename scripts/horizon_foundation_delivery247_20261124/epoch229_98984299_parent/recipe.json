@@ -1,0 +1,169 @@
+{
+  "argv": [
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "build",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--features",
+      "epoch229-hourly-window-98986209-bank98984299-qualification",
+      "--message-format=json-render-diagnostics"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--features",
+      "epoch229-hourly-window-98986209-bank98984299-qualification",
+      "--",
+      "called_program_demotion::tests::cold_98979572_requires_the_exact_checkpoint_pair",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--features",
+      "epoch229-hourly-window-98986209-bank98984299-qualification",
+      "--",
+      "called_program_demotion::tests::rejects_foreign_cli_and_mismatched_work_paths",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--features",
+      "epoch229-hourly-window-98986209-bank98984299-qualification",
+      "--",
+      "called_program_demotion::tests::exact_transaction_and_real_root_are_required_before_natural_completion",
+      "--exact",
+      "--test-threads=1"
+    ]
+  ],
+  "cargo_lock": {
+    "bytes": 344121,
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98984299-source-dec11/Cargo.lock",
+    "sha256": "3ea6eaa2020b2f1962a77ca77eb10f96772f66e5a15923fbda095eb75d9516b0"
+  },
+  "commit": "3c360020c1d0fcaa05cb3526dc0708186d40b377",
+  "cwd": "/home/ubuntu/.jetstreamer-private/foundation229-parent-98984299-source-dec11",
+  "environment": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_HOME": "/work/cargo-home",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_NET_OFFLINE": "true",
+    "CARGO_TARGET_DIR": "/work/target",
+    "GIT_OPTIONAL_LOCKS": "0",
+    "HOME": "/tmp",
+    "LANG": "C",
+    "LC_ALL": "C",
+    "LIBCLANG_PATH": "/usr/lib/llvm-21/lib",
+    "PATH": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin:/usr/bin:/bin",
+    "ROCKSDB_LIB_DIR": "/work/sealed-native",
+    "ROCKSDB_STATIC": "1",
+    "RUSTC": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "RUSTC_WRAPPER": "/var/lib/jetstreamer/horizon230-99641735-parent-cargo-dec10-v2/parent-link.py",
+    "RUST_MIN_STACK": "67108864",
+    "TMPDIR": "/tmp"
+  },
+  "feature": "epoch229-hourly-window-98986209-bank98984299-qualification",
+  "late_bound_environment": {
+    "JETSTREAMER_EPOCH229_98984299_WORKER_SHA256": "Exact successfully drained candidate worker digest; eleven native tests including explicit dependency-package and prior-feature tests; final retained executable stdio and immutable handback physical drain required."
+  },
+  "link_wrapper": {
+    "bytes": 673,
+    "path": "/var/lib/jetstreamer/horizon230-99641735-parent-cargo-dec10-v2/parent-link.py",
+    "sha256": "573837b877f3e22d1a0c243ed14ca1769cf2f5b9eac9f7f0ba482fef178c891e"
+  },
+  "post_build": {
+    "capability_arg": "--epoch229-cold-98984299-capability",
+    "capability_schema": "foundation-epoch229-cold-98984299-parent-capability-v1",
+    "expected_backend": "solana-v1.6.20-epoch229-hourly-transaction-demotion-candidate",
+    "expected_slots": [
+      98978468,
+      98978469,
+      98979572,
+      98986209
+    ],
+    "foreign_epoch": "supply 230 /x --verify; require exit 2 and focused entrypoint rejection",
+    "valid_capture": "capture exact worker and parent paths/hashes plus capability schema, worker_spawned=false, publication_authorized=false, runtime_promotion_authorized=false",
+    "worker_environment": "JETSTREAMER_HISTORICAL_WORKER_EPOCH229_HOURLY_DEMOTION",
+    "wrong_worker": "supply node as runtime worker; require exit 2 and digest rejection"
+  },
+  "proposal": {
+    "actual_donor_elapsed_seconds": 805.508,
+    "candidate_timing_approval_pending": true,
+    "cgroup_bytes": 30064771072,
+    "donor_wall_seconds": 1200,
+    "home_handback_limit": 268435456,
+    "logical_cpu_ids": [
+      30,
+      31
+    ],
+    "logical_cpus": 2,
+    "postexit_verification_allowance_seconds": 180,
+    "private_ext4_hard_cap": 12884901888,
+    "swap_bytes": 0,
+    "tmpfs_bytes_included": 8589934592,
+    "wall_seconds": 1200
+  },
+  "resolved_features": [
+    "epoch229-hourly-transaction-demotion-qualification",
+    "epoch229-hourly-window-98986209-bank98979572-qualification",
+    "epoch229-hourly-window-98986209-bank98981869-qualification",
+    "epoch229-hourly-window-98986209-bank98984299-qualification"
+  ],
+  "static_rocksdb": {
+    "bytes": 40348668,
+    "path": "/home/ubuntu/workspace/jetstreamer/target/release/build/librocksdb-sys-a53c016568a6018c/out/librocksdb.a",
+    "sha256": "696578bf261a9d032604b98b6d86d134951b45c72b582c7cdc272d8bf69bfc00"
+  },
+  "toolchain": {
+    "cargo": {
+      "bytes": 40688400,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "sha256": "ff3022fcbd13b08434ea7afde9a0ef9d5b3f5c17b5fc7a40031be3ee000a6a24"
+    },
+    "rustc": {
+      "bytes": 645016,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+    },
+    "rustdoc": {
+      "bytes": 12806952,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustdoc",
+      "sha256": "20cd7cc9f165bf75caa8d9e8dd06b0cfdad17550eb27a0cdfeba105e9bab618a"
+    }
+  },
+  "tree": "0762bb1efc3f8f316f16cda1842860e5de55e151"
+}
