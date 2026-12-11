@@ -296,6 +296,13 @@ fn cold_bank(b: &Value) -> Result<()> {
     checkpoint(&b["result"]["reference"], &old_warm())?;
     Ok(())
 }
+const BOOTSTRAP_GENERATION: u64 = 1_641_767_236_403_795;
+
+fn matching_bootstrap_generations(source: &Value, custody: &Value) -> bool {
+    source.as_str() == Some(BOOTSTRAP_GENERATION.to_string().as_str())
+        && custody.as_u64() == Some(BOOTSTRAP_GENERATION)
+}
+
 fn held_files(p: &Value, profile: &Value, t: &Value, custody: &Value) -> Result<Vec<Value>> {
     ensure!(
         custody["epoch"] == 266
@@ -305,7 +312,7 @@ fn held_files(p: &Value, profile: &Value, t: &Value, custody: &Value) -> Result<
             && custody["readback_drained"] == true
             && custody["publication_authorized"] == false
             && custody["bytes"] == 16_462_310_613u64
-            && custody["generation"] == "1641767236403795"
+            && custody["generation"].as_u64() == Some(BOOTSTRAP_GENERATION)
             && custody["sha256"]
                 == "1ecf04147e8fa7515a2a280af63aeac567c45a8a57b8ab0771a07bb50749eea2",
         "flat bootstrap custody"
@@ -610,7 +617,10 @@ fn run(packet: &Path, out: &Path) -> Result<()> {
     );
     ensure!(
         old["edges"][SEAM.to_string()]["blockhash"] == seam()["last_blockhash"]
-            && old["input_metadata"]["bootstrap"]["generation"] == custody["generation"]
+            && matching_bootstrap_generations(
+                &old["input_metadata"]["bootstrap"]["generation"],
+                &custody["generation"]
+            )
             && old["input_metadata"]["bootstrap"]["accounts_hash"] == cold()["accounts_hash"],
         "old endpoint/bootstrap"
     );
@@ -865,6 +875,22 @@ mod tests {
         }
         assert!(cached_endpoint(&json!([row, row]), &p).is_err());
         assert!(cached_endpoint(&json!([]), &p).is_err());
+    }
+    #[test]
+    fn bootstrap_generation_matches_each_receipt_schema() {
+        let source = json!("1641767236403795");
+        let custody = json!(1641767236403795u64);
+        assert!(matching_bootstrap_generations(&source, &custody));
+        assert!(!matching_bootstrap_generations(&custody, &source));
+        assert!(!matching_bootstrap_generations(
+            &source,
+            &json!(1641767236403796u64)
+        ));
+        assert!(!matching_bootstrap_generations(
+            &json!("01641767236403795"),
+            &custody
+        ));
+        assert!(!matching_bootstrap_generations(&Value::Null, &Value::Null));
     }
     #[test]
     fn count_and_cursor_domains_remain_distinct() {
