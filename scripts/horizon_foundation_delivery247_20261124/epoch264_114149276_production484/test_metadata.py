@@ -55,6 +55,16 @@ def fixture_models():
         sample=dict(producer_invocation_id='d'*32,producer_stop_enabled=True,trip_reason=None,workers=[],root_physical_observation=dict(exceeds_budget=False),guard_sha256=scope['profile']['guard']['sha256'])
         for binding,obj in [(ref,drain),(drain['fixture_scope'],scope),(drain['stdout'],out),(drain['guard_sample'],sample),(drain['remount_proof'],proof)]:data[binding['path']]=obj
         data[scope['profile']['slot_ranges']['path']]=json.loads(t.kits[phase][1]['slot-ranges.json'])
+    v3=runpy.run_path(str(R.NS/'test_v3.py'))
+    for drain,scope,phase in [(negative,nscope,'workerless'),(eof,escope,'eof')]:
+        kit=R.I['NEGATIVE'] if phase=='workerless' else R.I['POSITIVE']
+        mirror,ready,guard_plan,sample=v3['guard_model'](kit,drain['fixture_scope']['sha256'],scope['profile'])
+        drain.update(guard_sample=mirror['original'],guard_copy=mirror,guard_plan=guard_plan,
+            guard_copy_helper=dict(path=str(kit/'guard_proof.py'),sha256=A.sha((R.NS/'guard_proof.py').read_bytes())),
+            prior_namespace_failure=v3['F']['FAILURE'])
+        data[mirror['original']['path']]=sample
+        data[mirror['readable']['path']]=sample
+        if phase=='eof':data[drain['remount_proof']['path']]['exec_child']=v3['exec_model'](scope['profile'])
     eout['worker_exec_proof']['guard_release']=eof['guard_sample']
     def read(row):
         if row['path'] in data:return copy.deepcopy(data[row['path']])
