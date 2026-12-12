@@ -41,7 +41,20 @@ def test_passed(accepted,selector):
     assert '1 passed; 0 failed; 0 ignored;' in text
 
 
-def accepted_control(reference,selectors):
+def combined_compiler(kind,reference,accepted,launch,iid,unit,drain):
+    """Bind the 264 combined control compiler to its own qualified artifact and drain."""
+    assert kind in ('native','collector','fleet')
+    kit=Path('/var/lib/jetstreamer')/f'horizon264-114149276-controls-dec12-v2-{kind}'
+    assert Path(reference['path'])==kit/'accepted-build.json'
+    assert unit==drain['unit']==f'qa-foundation-264-114149276-controls-dec12-v2-{kind}.service'
+    assert Path(accepted['launch']['path'])==kit/'launch.json' and accepted['launch']==drain['launch']
+    assert Path(launch['admission']['path'])==kit/'admission.json'
+    assert Path(accepted['native_build']['path'])==kit/'output/build.json' and accepted['native_build']==drain['build']
+    assert drain['invocation_id']==iid and drain['physically_drained'] is True
+    assert drain['pid1_success']==accepted['pid1_success'] and drain['publication_authorized'] is False
+
+
+def accepted_control(kind,reference,selectors):
     accepted=A['bound'](reference)
     assert accepted['tests_passed'] is True and accepted['publication_authorized'] is False
     assert re.fullmatch('[0-9a-f]{40}',accepted['source_revision'])
@@ -49,7 +62,10 @@ def accepted_control(reference,selectors):
     assert A['ref'](accepted['artifact']['path'])==accepted['artifact']
     launch=A['bound'](accepted['launch']);admission=A['bound'](launch['admission']);owner=launch['owner']
     unit=admission['unit'];iid=owner['InvocationID']
-    assert re.fullmatch('[0-9a-f]{32}',iid) and 'build' in unit and unit.endswith('.service')
+    assert re.fullmatch('[0-9a-f]{32}',iid) and unit.endswith('.service')
+    if Path(reference['path']).parent.name.startswith('horizon264-114149276-controls-dec12-v2-') or 'build' not in unit:
+        drain_ref=A['ref'](Path(reference['path']).with_name('verified-drain.json'))
+        combined_compiler(kind,reference,accepted,launch,iid,unit,A['bound'](drain_ref))
     assert owner['ControlGroup']=='/system.slice/'+unit and int(owner['MainPID'])>0
     if 'invocation_id' in accepted:assert accepted['invocation_id']==iid
     if 'admission' in accepted:assert accepted['admission']==launch['admission']
@@ -133,7 +149,7 @@ def main():
     refs=dict(native=native_release['build'],collector=dict(zip(('path','sha256'),args.collector)),fleet=dict(zip(('path','sha256'),args.fleet)))
     selectors=dict(native=[NATIVE_TEST],collector=COLLECTOR_TESTS,fleet=[args.fleet_selector])
     controls={};drains={}
-    for kind in refs:controls[kind],drains[kind]=accepted_control(refs[kind],selectors[kind])
+    for kind in refs:controls[kind],drains[kind]=accepted_control(kind,refs[kind],selectors[kind])
     assert native_release['roster']==controls['native']['artifact']
     actor_sha=A['file_sha'](HERE/'verify_private.py')
     for kind in ('native','fleet'):assert controls[kind]['source_hashes'][A['SOURCE']]==actor_sha

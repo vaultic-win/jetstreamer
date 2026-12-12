@@ -35,6 +35,26 @@ def manifest():
 
 
 class VerificationTests(unittest.TestCase):
+    def test_combined_controls_require_the_exact_unit_and_matching_drain(self):
+        check=P['combined_compiler']
+        for kind in ('native','collector','fleet'):
+            root='/var/lib/jetstreamer/horizon264-114149276-controls-dec12-v2-'+kind
+            unit='qa-foundation-264-114149276-controls-dec12-v2-'+kind+'.service'
+            def member(name):return dict(path=root+'/'+name,sha256='a'*64)
+            reference=member('accepted-build.json');iid='1'*32
+            launch=dict(admission=member('admission.json'))
+            accepted=dict(launch=member('launch.json'),native_build=member('output/build.json'),pid1_success='cursor')
+            drain=dict(unit=unit,launch=accepted['launch'],build=accepted['native_build'],invocation_id=iid,
+                       physically_drained=True,pid1_success='cursor',publication_authorized=False)
+            check(kind,reference,accepted,launch,iid,unit,drain)
+            for field,value in [('unit','other.service'),('launch',member('other.json')),('build',member('other/build.json')),
+                               ('invocation_id','2'*32),('physically_drained',False),('pid1_success','other'),('publication_authorized',True)]:
+                with self.subTest(kind=kind,field=field),self.assertRaises(AssertionError):
+                    check(kind,reference,accepted,launch,iid,unit,drain|{field:value})
+            with self.assertRaises(AssertionError):check(kind,member('other/accepted-build.json'),accepted,launch,iid,unit,drain)
+            with self.assertRaises(AssertionError):check('other',reference,accepted,launch,iid,unit,drain)
+            with self.assertRaises(AssertionError):check(kind,reference,accepted,launch,iid,unit.replace('controls','build'),drain)
+
     def rejects(self,fn,*args):
         with self.assertRaises((AssertionError,KeyError,TypeError,ValueError)):fn(*args)
 

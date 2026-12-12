@@ -25,6 +25,11 @@ class Successor(unittest.TestCase):
                 self.assertIn(n,new)
         for name in ('launch.py','disk_startup.py','seal_dispatch.py','verify_private.py','prepare_verification.py'):
             ast.parse(self.find(name))
+    def test_counts_do_not_rewrite_unrelated_paths(self):
+        path = "/var/lib/jetstreamer/horizon229-98947168-scratch96-guard-v1/guard"
+        self.assertEqual(C["substitutions"](f"716 {path}", {"716":"1040"}), f"1040 {path}")
+        self.assertIn(f'GUARD = "{path}"', self.find("disk_startup.py"))
+
     def test_matches_acceptance_and_placement(self):
         actor=self.find('launch.py')
         self.assertIn('114141852-retained-disk-v1/terminal.json',actor)
