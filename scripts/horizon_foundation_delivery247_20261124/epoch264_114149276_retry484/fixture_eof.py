@@ -89,14 +89,15 @@ def inside(scope_hash):
         check['validate_mount'](row,check['metadata'](p),flags(p))
         with p.open('rb') as readable:
             assert readable.fileno()>=0
+    cli_layout=check['cli_layout'](d)
     assert ref(KIT/'epoch-hashes.txt')==d['checkpoint_names']
-    for sub in ('scratch','output','state'):
+    for sub in ('ledger','scratch','output','state','observer'):
         assert {'rw','noexec'}<=flags(RUN/sub),(sub,flags(RUN/sub))
     w=RUN/'ledger/historical-worker'
     assert {'ro','noexec'}<=flags(w),flags(w)
     assert ref(w)['sha256']==d['worker']['sha256']
     assert ref(d['node']['path'])['sha256']==d['node']['sha256']
-    ready={'invocation':os.environ['INVOCATION_ID'],'scope_sha256':scope_hash,'pid':os.getpid(),'mount_namespace_inode':Path('/proc/self/ns/mnt').stat().st_ino,'remount_proof':proof_ref,'privileges_dropped':True}
+    ready={'invocation':os.environ['INVOCATION_ID'],'scope_sha256':scope_hash,'pid':os.getpid(),'mount_namespace_inode':Path('/proc/self/ns/mnt').stat().st_ino,'remount_proof':proof_ref,'privileges_dropped':True,'cli_layout':cli_layout}
     save(RUN/'observer/ready.json',ready,0o400)
     until(lambda:(KIT/'release.json').is_file(),35)
     release=json.loads((KIT/'release.json').read_bytes())
@@ -168,7 +169,7 @@ def launch(negative_sha=None):
         check=inputs()
         for row in [*d['readonly_bindings'],d['worker_binding']]:
             check['validate_identity'](row,check['metadata'](row['path']))
-        mkdir(RUN)
+        mkdir(RUN,0o700,1000,1000)
         for name in ['ledger','input','index','state','output','scratch','observer']:mkdir(RUN/name)
         mkdir(RUN/'scratch/worker-execution-proof')
         mkdir(index,0o555,0,0);mkdir(index/'263',0o555,0,0);mkdir(index/'264',0o555,0,0)
@@ -182,7 +183,7 @@ def launch(negative_sha=None):
         scope=save(KIT/'scope.json',{'schema':'foundation-264-114149276-eof-namespace-v1','profile':d,
                    'host_mount_namespace':host_namespace,'boot_id':Path('/proc/sys/kernel/random/boot_id').read_text().strip(),'negative_fixture':negative})
         binds=' '.join(f"{r['path']}:{r['destination']}" for r in d['readonly_bindings'])+' '+d['worker']['path']+':'+str(inst)
-        settings=['Type=exec','RemainAfterExit=yes','User=0','Group=0','PrivateMounts=yes','CapabilityBoundingSet='+helper['CAPABILITY_NAMES'],'AmbientCapabilities='+helper['CAPABILITY_NAMES'],f'AllowedCPUs={CPU}',f'CPUAffinity={CPU}','MemoryMax=2G','MemorySwapMax=0','TasksMax=48','RuntimeMaxSec=90','KillMode=control-group','OOMPolicy=kill','PrivateNetwork=yes','NoNewPrivileges=yes','ProtectSystem=strict','ProtectHome=read-only',f'ReadWritePaths={RUN}/state {RUN}/scratch {RUN}/output {RUN}/observer {KIT}/bootstrap-proof',f'NoExecPaths={RUN} {RUN}/state {RUN}/scratch {RUN}/output {RUN}/observer {inst} /tmp /var/tmp '+ ' '.join(r['destination'] for r in d['readonly_bindings']),'PrivateDevices=yes',f'BindReadOnlyPaths={binds}',f'ExecPaths={RUN}/scratch/worker-execution-proof','LimitFSIZE=16M','UMask=0077','Restart=no',f'StandardOutput=append:{KIT}/stdout',f'StandardError=append:{KIT}/stderr']
+        settings=['Type=exec','RemainAfterExit=yes','User=0','Group=0','PrivateMounts=yes','CapabilityBoundingSet='+helper['CAPABILITY_NAMES'],'AmbientCapabilities='+helper['CAPABILITY_NAMES'],f'AllowedCPUs={CPU}',f'CPUAffinity={CPU}','MemoryMax=2G','MemorySwapMax=0','TasksMax=48','RuntimeMaxSec=90','KillMode=control-group','OOMPolicy=kill','PrivateNetwork=yes','NoNewPrivileges=yes','ProtectSystem=strict','ProtectHome=read-only',f'ReadWritePaths={RUN} {RUN}/ledger {RUN}/state {RUN}/scratch {RUN}/output {RUN}/observer {KIT}/bootstrap-proof',f'NoExecPaths={RUN} {RUN}/ledger {RUN}/state {RUN}/scratch {RUN}/output {RUN}/observer {inst} /tmp /var/tmp '+ ' '.join(r['destination'] for r in d['readonly_bindings']),'PrivateDevices=yes',f'BindReadOnlyPaths={binds}',f'ExecPaths={RUN}/scratch/worker-execution-proof','LimitFSIZE=16M','UMask=0077','Restart=no',f'StandardOutput=append:{KIT}/stdout',f'StandardError=append:{KIT}/stderr']
         try:
             systemd(UNIT,settings,['/usr/bin/python3','-IB',__file__,'bootstrap',scope['sha256']])
             rpath=RUN/'observer/ready.json';ready=until(lambda:json.loads(rpath.read_bytes()) if rpath.is_file() else None,15)

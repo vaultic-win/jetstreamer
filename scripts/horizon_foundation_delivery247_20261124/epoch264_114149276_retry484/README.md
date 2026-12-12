@@ -1,7 +1,12 @@
 # Epoch 264 retry namespace and copied-worker EOF source
 
 This additive package prepares two separate, serial qualifications for the unchanged
-114128537–114149276 replay from bootstrap 114128536. Neither qualifies or launches
+114128537–114149276 replay from bootstrap 114128536. The root and ledger/state/scratch/output/observer directories are explicitly
+uid/gid1000 mode0700 on one backing device. The runtime checks these properties
+before its ready receipt and node execution, rejecting E230 failure f89723e2.
+ReadWritePaths and NoExecPaths co-locate on every writable parent/child; the
+original E264 successfully qualified whole-root writable layout is retained,
+while all eight input file mounts remain separately read-only. Neither qualifies or launches
 production. The original v1 evidence, failed scratch and retained inputs are untouched.
 The source acceptance is da65e9dc, candidate 41a5d74d, original plan 4e898236.
 All four checkpoint names, full-PoH and strict-overlap receipts, cold Bank witness,

@@ -29,6 +29,26 @@ def bound(r):
 def metadata(path):
     p=Path(path);s=p.lstat();assert p.resolve()==p and stat.S_ISREG(s.st_mode) and s.st_nlink==1
     return dict(device=s.st_dev,inode=s.st_ino,size=s.st_size,ctime_ns=s.st_ctime_ns,mtime_ns=s.st_mtime_ns,uid=s.st_uid,gid=s.st_gid,mode=stat.S_IMODE(s.st_mode))
+def validate_cli_layout(profile,directories):
+    run=Path(profile['run_root'])
+    assert profile['environment']['JETSTREAMER_PRIVATE_RUN_ROOT']==str(run/'state')
+    assert profile['argv'][2]==str(run/'ledger')
+    expected=[str(run),*[str(run/n) for n in ('ledger','state','scratch','output','observer')]]
+    assert set(directories)==set(expected)
+    for path in expected:
+        meta=directories[path]
+        assert meta['directory'] is True and meta['symlink'] is False
+        assert meta['uid']==meta['gid']==1000 and meta['mode']==0o700
+        assert meta['device']==directories[str(run)]['device']
+    return directories
+
+def cli_layout(profile):
+    run=Path(profile['run_root']);out={}
+    for path in [run,*[run/n for n in ('ledger','state','scratch','output','observer')]]:
+        meta=path.lstat();assert path.resolve()==path
+        out[str(path)]=dict(directory=stat.S_ISDIR(meta.st_mode),symlink=stat.S_ISLNK(meta.st_mode),uid=meta.st_uid,gid=meta.st_gid,mode=stat.S_IMODE(meta.st_mode),device=meta.st_dev,inode=meta.st_ino)
+    return validate_cli_layout(profile,out)
+
 def source_policy():return runpy.run_path(str(HERE/'source_policy.py'))
 def validate_identity(expected,actual):
     assert all(type(expected[k]) is int and expected[k]==actual[k] for k in FIELDS)

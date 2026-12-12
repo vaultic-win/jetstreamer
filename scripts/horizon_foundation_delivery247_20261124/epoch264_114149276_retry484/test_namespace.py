@@ -79,6 +79,28 @@ class NamespaceTests(unittest.TestCase):
                 altered[field]=('1'*64 if field=='sha256' else '/wrong' if field=='path' else row[field]+1)
                 # Updating both sides must still reject drift from the original provenance.
                 with self.subTest(path=row['path'],field=field),self.assertRaises(AssertionError):I['validate_identity'](altered,{k:altered[k] for k in I['FIELDS']})
+    def test_cli_owner_and_filesystem_policy_rejects_real_230_failure(self):
+        run=Path(self.profile['run_root']);paths=[run,*[run/n for n in ('ledger','state','scratch','output','observer')]]
+        good={str(p):dict(directory=True,symlink=False,uid=1000,gid=1000,mode=0o700,device=66305,inode=i+1) for i,p in enumerate(paths)}
+        I['validate_cli_layout'](self.profile,good)
+        for kind in ['real230','groupwrite','worldwrite','state_mode','state_owner','different_device','symlink','notdir','missing']:
+            changed=copy.deepcopy(good)
+            if kind=='real230':changed[str(run)].update(uid=0,mode=0o750)
+            if kind=='groupwrite':changed[str(run)]['mode']=0o720
+            if kind=='worldwrite':changed[str(run)]['mode']=0o702
+            if kind=='state_mode':changed[str(run/'state')]['mode']=0o750
+            if kind=='state_owner':changed[str(run/'state')]['uid']=0
+            if kind=='different_device':changed[str(run/'ledger')]['device']+=1
+            if kind=='symlink':changed[str(run/'scratch')]['symlink']=True
+            if kind=='notdir':changed[str(run/'ledger')]['directory']=False
+            if kind=='missing':changed.pop(str(run/'state'))
+            with self.subTest(kind=kind),self.assertRaises(AssertionError):I['validate_cli_layout'](self.profile,changed)
+        for phase in ('workerless','eof'):
+            raw=(HERE/('fixture_'+phase+'.py')).read_text()
+            self.assertIn('mkdir(RUN,0o700,1000,1000)',raw)
+            self.assertIn("f'ReadWritePaths={RUN} {RUN}/ledger {RUN}/state {RUN}/scratch {RUN}/output {RUN}/observer",raw)
+            self.assertIn("f'NoExecPaths={RUN} {RUN}/ledger {RUN}/state {RUN}/scratch {RUN}/output {RUN}/observer",raw)
+            self.assertIn("cli_layout=check['cli_layout'](d)",raw)
     def test_failed_attempt_policy_preserved(self):
         policy=runpy.run_path(str(HERE/'retry_policy.py'));docs={k:policy['read'](v) for k,v in policy['FAILED'].items()};policy['validate'](docs)
         for kind in ['cap','iid','intent','drain','output']:

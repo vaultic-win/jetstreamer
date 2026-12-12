@@ -89,14 +89,15 @@ def inside(scope_hash):
         check['validate_mount'](row,check['metadata'](p),flags(p))
         with p.open('rb') as readable:
             assert readable.fileno()>=0
+    cli_layout=check['cli_layout'](d)
     assert ref(KIT/'epoch-hashes.txt')==d['checkpoint_names']
-    for sub in ('scratch','output','state'):
+    for sub in ('ledger','scratch','output','state','observer'):
         assert {'rw','noexec'}<=flags(RUN/sub),(sub,flags(RUN/sub))
     w=RUN/'ledger/historical-worker'
     assert {'ro','noexec'}<=flags(w),flags(w)
     assert ref(w)['sha256']==d['worker']['sha256']
     assert ref(d['node']['path'])['sha256']==d['node']['sha256']
-    ready={'invocation':os.environ['INVOCATION_ID'],'scope_sha256':scope_hash,'pid':os.getpid(),'mount_namespace_inode':Path('/proc/self/ns/mnt').stat().st_ino,'remount_proof':proof_ref,'privileges_dropped':True}
+    ready={'invocation':os.environ['INVOCATION_ID'],'scope_sha256':scope_hash,'pid':os.getpid(),'mount_namespace_inode':Path('/proc/self/ns/mnt').stat().st_ino,'remount_proof':proof_ref,'privileges_dropped':True,'cli_layout':cli_layout}
     save(RUN/'observer/ready.json',ready,0o400)
     until(lambda:(KIT/'release.json').is_file(),35)
     release=json.loads((KIT/'release.json').read_bytes())
@@ -105,6 +106,7 @@ def inside(scope_hash):
     assert sample['producer_invocation_id']==ready['invocation']
     assert sample['producer_stop_enabled'] and sample['trip_reason'] is None and sample['workers']==[]
     assert not sample['root_physical_observation']['exceeds_budget']
+    assert check['cli_layout'](d)==cli_layout
     env=d['environment']; backend=d['backend']
     assert backend=='solana-v1.7.15' and d['node']['sha256']=='4e33c2fc4564f08eed5631211527dc6de02ffc492e225806a5df3680df43eef0'
     cap={'runtime_profile':backend,'worker_sha256':ref(w)['sha256'],'worker_executable':str(w)}
@@ -118,7 +120,7 @@ def inside(scope_hash):
     assert len(attempts)==1 and '= -1 EACCES' in attempts[0] and str(RUN/'scratch/.historical-runtime') in attempts[0],tr
     assert 'noexec' in flags(RUN/'scratch') and ref(w)['sha256']==d['worker']['sha256']
     print(json.dumps({'scope':scope_hash,'invocation':ready['invocation'],'exit':run.returncode,'capability':cap,'node_log':log,'worker_execve':attempts[0],
-          'bound_worker_source_sha256':ref(w)['sha256'],'worker_exec_mount_noexec':True,'kernel_worker_execve_errno':'EACCES','worker_started':False,'remount_proof':proof_ref,'privileges_dropped':True}),flush=True)
+          'bound_worker_source_sha256':ref(w)['sha256'],'worker_exec_mount_noexec':True,'kernel_worker_execve_errno':'EACCES','worker_started':False,'remount_proof':proof_ref,'privileges_dropped':True,'cli_layout':cli_layout}),flush=True)
 def mask(s):
     out=set()
     for v in s.split(','):
@@ -172,7 +174,7 @@ def launch(negative_sha=None):
         check=inputs()
         for row in [*d['readonly_bindings'],d['worker_binding']]:
             check['validate_identity'](row,check['metadata'](row['path']))
-        mkdir(RUN)
+        mkdir(RUN,0o700,1000,1000)
         for name in ['ledger','input','index','state','output','scratch','observer']:mkdir(RUN/name)
         mkdir(index,0o555,0,0);mkdir(index/'263',0o555,0,0);mkdir(index/'264',0o555,0,0)
         for row in d['readonly_bindings']:Path(row['destination']).touch(exist_ok=False,mode=0o400)
@@ -185,7 +187,7 @@ def launch(negative_sha=None):
         scope=save(KIT/'scope.json',{'schema':'foundation-264-114149276-workerless-namespace-v1','profile':d,
                    'host_mount_namespace':host_namespace,'boot_id':Path('/proc/sys/kernel/random/boot_id').read_text().strip(),'negative_fixture':negative})
         binds=' '.join(f"{r['path']}:{r['destination']}" for r in d['readonly_bindings'])+' '+d['worker']['path']+':'+str(inst)
-        settings=['Type=exec','RemainAfterExit=yes','User=0','Group=0','PrivateMounts=yes','CapabilityBoundingSet='+helper['CAPABILITY_NAMES'],'AmbientCapabilities='+helper['CAPABILITY_NAMES'],f'AllowedCPUs={CPU}',f'CPUAffinity={CPU}','MemoryMax=2G','MemorySwapMax=0','TasksMax=48','RuntimeMaxSec=90','KillMode=control-group','OOMPolicy=kill','PrivateNetwork=yes','NoNewPrivileges=yes','ProtectSystem=strict','ProtectHome=read-only',f'ReadWritePaths={RUN}/state {RUN}/scratch {RUN}/output {RUN}/observer {KIT}/bootstrap-proof',f'NoExecPaths={RUN} {RUN}/state {RUN}/scratch {RUN}/output {RUN}/observer {inst} /tmp /var/tmp '+ ' '.join(r['destination'] for r in d['readonly_bindings']),'PrivateDevices=yes',f'BindReadOnlyPaths={binds}','LimitFSIZE=16M','UMask=0077','Restart=no',f'StandardOutput=append:{KIT}/stdout',f'StandardError=append:{KIT}/stderr']
+        settings=['Type=exec','RemainAfterExit=yes','User=0','Group=0','PrivateMounts=yes','CapabilityBoundingSet='+helper['CAPABILITY_NAMES'],'AmbientCapabilities='+helper['CAPABILITY_NAMES'],f'AllowedCPUs={CPU}',f'CPUAffinity={CPU}','MemoryMax=2G','MemorySwapMax=0','TasksMax=48','RuntimeMaxSec=90','KillMode=control-group','OOMPolicy=kill','PrivateNetwork=yes','NoNewPrivileges=yes','ProtectSystem=strict','ProtectHome=read-only',f'ReadWritePaths={RUN} {RUN}/ledger {RUN}/state {RUN}/scratch {RUN}/output {RUN}/observer {KIT}/bootstrap-proof',f'NoExecPaths={RUN} {RUN}/ledger {RUN}/state {RUN}/scratch {RUN}/output {RUN}/observer {inst} /tmp /var/tmp '+ ' '.join(r['destination'] for r in d['readonly_bindings']),'PrivateDevices=yes',f'BindReadOnlyPaths={binds}','LimitFSIZE=16M','UMask=0077','Restart=no',f'StandardOutput=append:{KIT}/stdout',f'StandardError=append:{KIT}/stderr']
         try:
             systemd(UNIT,settings,['/usr/bin/python3','-IB',__file__,'bootstrap',scope['sha256']])
             rpath=RUN/'observer/ready.json';ready=until(lambda:json.loads(rpath.read_bytes()) if rpath.is_file() else None,15)
