@@ -68,7 +68,9 @@ def scope(digest):
               and admission['worker_sha256'] == C['WORKER_SHA'], 'admitted images')
     C['need'](s['production_namespace_qualification'] == admission['production_namespace_qualification'], 'production namespace admission')
     qualification = read(s['production_namespace_qualification'])
-    C['need'](qualification['profile'] == C['PROFILE'] and qualification['accepted'] is True
+    C['need'](qualification['schema'] == 'foundation-231-99958116-production-namespace-acceptance-v1'
+              and qualification['production_actor_qualified'] is True
+              and qualification['profile'] == C['PROFILE'] and qualification['accepted'] is True
               and qualification['producer_drained'] is True and qualification['guard_drained'] is True
               and qualification['mounts_drained'] is True and qualification['replay_started'] is False,
               'separate production namespace qualification required')
@@ -117,21 +119,9 @@ def bootstrap(digest):
     C['need'](os.geteuid() == 0, 'bootstrap must start privileged')
     reference, s, p, h = scope(digest)
     guard = token(s)
-    proof = h['bootstrap'](s, str(C['ROOT']))
-    node = s['node_exec_binding']
-    h['exact_metadata'](node)
-    # This removes noexec ONLY on the separately sealed parent view. Every
-    # fixture input stays readonly,nosuid,nodev,noexec in this private namespace.
-    flags = h['MS_BIND'] | h['MS_REMOUNT'] | h['MS_RDONLY'] | h['MS_NOSUID'] | h['MS_NODEV']
-    h['mount_call'](node['destination'], flags)
-    mounts = h['parse_mountinfo'](Path('/proc/self/mountinfo').read_text())
-    h['file_mounts'](s['profile']['file_bindings'], mounts, True)
-    selected = [r for r in mounts if r['target'] == node['destination']]
-    C['need'](len(selected) == 1, 'one executable parent mount')
-    N['validate_exec_mount'](node, selected[0])
-    h['exact_metadata'](node)
+    proof = N['bootstrap_views'](s, s['node_exec_binding'], h)
     proof.update(scope_sha256=digest, invocation=os.environ['INVOCATION_ID'], pid=os.getpid(),
-                 node_exec_binding=node, node_exec_mount=selected[0], guarded_token=guard)
+                 guarded_token=guard)
     write_proof(C['STATE'] / 'bootstrap-proof' / (os.environ['INVOCATION_ID'] + '.json'), proof)
     argv = h['drop_argv'](str(Path(__file__).resolve()), digest)
     os.execv(argv[0], argv)
@@ -145,15 +135,9 @@ def inside(digest):
     proof = read(C['ref'](path, hashlib.sha256(path.read_bytes()).hexdigest()))
     h['validate_proof'](proof, s, digest, os.environ['INVOCATION_ID'], os.getpid(), h['namespace_identity']())
     C['need'](proof['guarded_token'] == guard, 'guard token drift')
-    mounts = h['parse_mountinfo'](Path('/proc/self/mountinfo').read_text())
-    h['file_mounts'](s['profile']['file_bindings'], mounts, True)
-    for row in s['profile']['file_bindings']:
-        h['exact_metadata'](row)
     node = s['node_exec_binding']
-    h['exact_metadata'](node)
-    selected = [r for r in mounts if r['target'] == node['destination']]
-    C['need'](len(selected) == 1 and selected[0] == proof['node_exec_mount'], 'parent view changed')
-    N['validate_exec_mount'](node, selected[0])
+    selected = N['observe_views'](s, node, h)
+    C['need'](selected == proof['node_exec_mount'], 'parent view changed')
     with Path(node['destination']).open('rb') as f:
         C['need'](hashlib.file_digest(f, 'sha256').hexdigest() == C['NODE_SHA'], 'parent exec digest')
     C['need'](not list((C['ROOT'] / 'scratch').iterdir()), 'scratch must be empty before parent starts')

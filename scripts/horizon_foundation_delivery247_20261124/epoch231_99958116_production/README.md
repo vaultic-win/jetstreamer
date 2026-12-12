@@ -94,7 +94,7 @@ the parent cannot satisfy that check.
 The proposed production route therefore requires a **separately root-sealed
 parent image** at the candidate's `images/jetstreamer-node`, exact SHA-256
 `fbb854ac…`, 49,777,536 bytes, root:ubuntu mode 0555, with a distinct inode from
-all source views. Only this private parent view may be executable. `namespace.py`
+all source views. The private parent view starts noexec too; only the shared private remount helper may make it executable. `namespace.py`
 renders the exact mount properties; `startup.py` reuses the qualified private
 remount helper for all original views, separately remounts the one new parent
 view readonly/nosuid/nodev, drops all credentials/capabilities, verifies the
@@ -106,8 +106,11 @@ Root must independently qualify this additional parent view and production
 actor. A harmless rejected-argv parent invocation can prove exec before any
 replay: the compiled checkpoint parser rejects a one-argument probe with exit
 2 before the normal node initialization path. That prospective qualification
-must be source-compared, admitted, guarded and physically drained; no such
-fixture was run by this source preparation.
+must be source-compared, admitted, guarded and physically drained. The additive
+`../epoch231_99958116_exec_view` package supplies the probe source and pure result
+validators. No such fixture was run by this source preparation. Its rejected-argv
+verdict explicitly leaves `production_actor_qualified=false`; root must provide
+a separate complete production actor acceptance before `startup.py` permits replay.
 
 The source actor is deliberately **not a launcher**. It requires a sealed
 `admitted/startup.json`, production profile, root-owned guard token and separate

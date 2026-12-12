@@ -38,11 +38,11 @@ def properties(profile, node_binding, admitted_bindings):
                   ReadOnlyPaths=str(C['STATE'] / 'tokens') + ' ' + str(C['STATE'] / 'admitted'),
                   BindReadOnlyPaths=' '.join(r['path'] + ':' + r['destination'] for r in rows + [node_binding])
                                     + ' ' + str(C['STATE'] / 'admitted'),
-                  NoExecPaths=' '.join(r['destination'] for r in rows) + ' ' + str(C['STATE'] / 'tokens')
+                  NoExecPaths=' '.join(r['destination'] for r in rows + [node_binding]) + ' ' + str(C['STATE'] / 'tokens')
                               + ' ' + str(C['STATE'] / 'admitted'),
                   TemporaryFileSystem=' '.join(overlays),
                   UnsetEnvironment='HORIZON_S3_ENDPOINT HORIZON_ACCESS_KEY_ID HORIZON_SECRET_ACCESS_KEY HORIZON_PUBLIC_BASE_URL')
-    C['need'](profile['node']['path'] not in values['NoExecPaths'].split(), 'only new parent view executable')
+    C['need'](profile['node']['path'] in values['NoExecPaths'].split(), 'parent starts noexec until private remount')
     return values
 
 
@@ -51,3 +51,34 @@ def validate_exec_mount(binding, row):
     C['need']({'ro', 'nosuid', 'nodev'} <= set(row['flags']) and 'noexec' not in row['flags'], 'parent view mount flags')
     C['need'](not any(v.startswith(('shared:', 'master:', 'propagate_from:')) for v in row['optional']), 'parent view propagation')
     return row
+
+
+def observe_views(scope, binding, helper):
+    """Observe only this actor's private namespace; shared by probe and producer."""
+    mounts = helper['parse_mountinfo'](Path('/proc/self/mountinfo').read_text())
+    helper['assert_private_propagation'](mounts)
+    helper['file_mounts'](scope['profile']['file_bindings'], mounts, True)
+    for row in scope['profile']['file_bindings']:
+        helper['exact_metadata'](row)
+    helper['exact_metadata'](binding)
+    selected = [row for row in mounts if row['target'] == binding['destination']]
+    C['need'](len(selected) == 1, 'exactly one parent execution view')
+    validate_exec_mount(binding, selected[0])
+    return selected[0]
+
+
+def bootstrap_views(scope, binding, helper):
+    """Enable exec on only the distinct parent inode inside the private namespace."""
+    helper['exact_metadata'](binding)
+    before = helper['file_mounts']([binding], helper['parse_mountinfo'](
+        Path('/proc/self/mountinfo').read_text()), False)[0]
+    proof = helper['bootstrap'](scope, scope['profile']['run_root'])
+    helper['exact_metadata'](binding)
+    helper['mount_call'](binding['destination'], helper['MS_BIND'] | helper['MS_REMOUNT']
+                         | helper['MS_RDONLY'] | helper['MS_NOSUID'] | helper['MS_NODEV'])
+    after = observe_views(scope, binding, helper)
+    ignored = ('flags', 'optional')
+    C['need']({k:v for k,v in before.items() if k not in ignored} ==
+              {k:v for k,v in after.items() if k not in ignored}, 'parent mount identity changed')
+    proof.update(node_exec_binding=binding, node_exec_mount_before=before, node_exec_mount=after)
+    return proof

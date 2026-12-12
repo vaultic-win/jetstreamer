@@ -148,7 +148,7 @@ class ContractTests(unittest.TestCase):
                    kind='admitted',mode=0o444) for name in ('admission.json','node_plan.json')]
         props=N['properties'](p,node,rows)
         self.assertTrue(all(r['destination'] in props['NoExecPaths'].split() for r in p['readonly_bindings']))
-        self.assertNotIn(node['destination'],props['NoExecPaths'].split())
+        self.assertIn(node['destination'],props['NoExecPaths'].split())
         self.assertEqual(props['PrivateNetwork'],'no')
         self.assertIn('noswap',props['TemporaryFileSystem'])
         for flags in (['rw','nosuid','nodev'],['ro','nosuid'],['ro','nosuid','nodev','noexec']):
