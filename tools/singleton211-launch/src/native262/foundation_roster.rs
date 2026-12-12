@@ -5369,6 +5369,10 @@ fn measure(
             retained212_91656907::TREE + retained212_91656907::SAMPLING + disk230::RECEIPTS,
             retained212_91656907::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
         ),
+        Some(Quote::Focused(spec, _)) if spec.unit == retained212_91664048::UNIT => (
+            retained212_91664048::TREE + retained212_91664048::SAMPLING + disk230::RECEIPTS,
+            retained212_91664048::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
+        ),
         Some(Quote::Focused(spec, _)) if spec.unit == retained230_99681184::UNIT => (
             retained230_99681184::TREE + retained230_99681184::SAMPLING + disk230::RECEIPTS,
             retained230_99681184::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
