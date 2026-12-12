@@ -17,8 +17,9 @@ Root procedure:
 
 1. Merge this source, the E230/E229 sources and joint compiler operator before any
    overlay emission. Preserve all existing receipts and the failed E264 v1 root.
-2. Qualify the separate negative and copied-worker EOF namespace fixtures from
-   `epoch264_114149276_retry484_v3`, including its UID/GID 1000 mode0700 CLI check.
+2. Reuse the actual passed v3 negative `6736057a` unchanged. Qualify only the
+   new copied-worker EOF from `epoch264_114149276_retry484_eof_v4`, including its
+   UID/GID1000 mode0700 CLI check and effective execution-mount proof.
 3. In a clean private checkout, emit and commit E230, then E229. Keep the exact
    E229 emitted revision. The corrected `disk230.rs` from 89edde922 remains intact.
 4. Run the following in that private checkout, substituting genuine receipt hashes:
@@ -69,4 +70,6 @@ Tests use in-memory synthetic E264 fixture data only where explicitly marked,
 plus genuine prior source/Bank/strict and E229 closed metadata. Rust syntax parsing
 is separate from compilation; all native selector execution remains outstanding.
 
-The current renderer requires the repaired v3 guard mirror and exact EOF child mount; v2 fixture receipts are not accepted.
+The renderer requires the actual v3 negative and new v4 EOF with its exact distinct
+execution child and effective noexec parent. Failed v2/v3 EOF receipts cannot
+substitute for either acceptance. The production output paths and selectors are unchanged.
