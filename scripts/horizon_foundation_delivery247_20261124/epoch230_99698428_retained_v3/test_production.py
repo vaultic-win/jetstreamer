@@ -187,6 +187,68 @@ class Production(unittest.TestCase):
                     self.assertIn(G.ACTOR,result)
             self.rejects(Q.projected,d["source_hashes"],False,True)
 
+    def test_optional_264_compiler_sources(self):
+        self.assertEqual(len(O.E264_FILES),12)
+        for kind,count in (("native",319),("collector",138),("fleet",692)):
+            d=self.donors[kind]
+            plain=Q.projected(d["source_hashes"],True)
+            result=Q.projected(d["source_hashes"],True,True)
+            self.assertEqual(len(result),count)
+            self.assertEqual(result-plain,{O.E264_POH} if kind=="collector" else {O.E264_NATIVE,O.E264_ACTOR})
+            self.assertEqual(result,set().union(*(Q.projected(rows,True,True) for rows in d[Q.NAMES[kind]].values())))
+            if kind=="collector":
+                self.assertIn(O.H.split("epoch230_99698428_retained_v3")[0]+"epoch264_114149276_retained/epoch-hashes.txt",plain)
+
+    def test_optional_264_dependency_rejections(self):
+        entry=[O.E264_ACTOR, "mod retained264_114149276_retry;", "hourly264_114149276_retry.rs"]
+        policy=O.tree_git("show",O.DONOR+":"+O.C+"terminal/hourly264_114149276.rs").decode()
+        O.verify_retry_includes(*entry,policy)
+        for i in range(3):
+            self.rejects(O.verify_retry_includes,*changed(entry,(i,),"foreign"),policy)
+        for unknown in ("epoch264_114149276_retained_retry","foreign"):
+            self.rejects(O.verify_retry_includes,*entry,policy.replace("epoch264_114149276_retained",unknown))
+        self.rejects(O.verify_retry_includes,*entry,policy+'\ninclude_bytes!("extra")')
+
+    def test_optional_264_foreign_generations_and_topology(self):
+        self.assertEqual(O.E264_BUDGET,530562678784)
+        self.assertEqual(len(set(O.E264_CPUS)),16)
+        self.assertTrue(set(O.E264_CPUS).isdisjoint(A.CPUS+A.SIBLINGS))
+        # No successor fixture claims. Try both historical controls as
+        # invalid E264 metadata, then mutate each permission and budget flag.
+        for phase in ("workerless","worker-eof"):
+            for foreign in (self.packet["profile"],P.FAILED):
+                self.rejects(O.retry_fixture,foreign,phase)
+        body=dict(schema="foundation-264-114149276-retry-render-v1",
+            revision_before_retry=O.DONOR,control_ancestor=O.DONOR,
+            source_gate_sha256=O.digest((HERE/"source_gate.py").read_bytes()),
+            sampled_tree_bytes=484<<30,home_bytes=O.E264_BUDGET,exclusive_cpus=O.E264_CPUS,
+            compiled_tests_run=False,producer_admitted=False,publication_authorized=False)
+        paths={k:"M" for k in O.MODIFIED}|{k:"A" for k in O.E264_FILES}
+        # A correct envelope reaches the required source maps. Any unreviewed
+        # change must be rejected before looking up an actual source or drain.
+        with self.assertRaisesRegex(KeyError,"modified"):
+            O.check_retry_manifest(body,O.DONOR,paths)
+        for key,value in (("home_bytes",0),("sampled_tree_bytes",576<<30),("exclusive_cpus",O.E264_CPUS[:-1]),
+                          ("publication_authorized",True),("compiled_tests_run",True),("producer_admitted",True)):
+            with self.assertRaises(AssertionError):
+                O.check_retry_manifest(changed(body,(key,),value),O.DONOR,paths)
+        for name in paths:
+            with self.assertRaises(AssertionError):
+                O.check_retry_manifest(body,O.DONOR,{k:v for k,v in paths.items() if k!=name})
+
+    def test_required_suite_counts_and_existing_flags(self):
+        suite=read_json("control-selectors.json")
+        self.assertEqual(Q.checked_suite(O.SELECTORS,suite),suite)
+        for kind in Q.DONORS:
+            self.rejects(Q.checked_suite,O.SELECTORS,changed(suite,(kind,),suite[kind][1:]))
+            self.rejects(Q.checked_suite,O.SELECTORS,changed(suite,(kind,0,"ignored"),not suite[kind][0]["ignored"]))
+            self.rejects(Q.checked_suite,O.SELECTORS,changed(suite,(kind,),suite[kind]+suite[kind][:1]))
+            prior=self.donors[kind]["additional_exact_tests"]
+            self.assertEqual(Q.added_tests([suite],kind,prior),Q.combined([suite],kind))
+            shared=next(iter(prior))
+            self.assertFalse(Q.added_tests([{kind:[dict(selector=shared,ignored=False)]}],kind,prior))
+            self.rejects(Q.added_tests,[{kind:[dict(selector=shared,ignored=True)]}],kind,prior)
+
     def test_foreign_depfile_or_omitted_test(self):
         for kind,d in self.donors.items():
             key=Q.NAMES[kind]
