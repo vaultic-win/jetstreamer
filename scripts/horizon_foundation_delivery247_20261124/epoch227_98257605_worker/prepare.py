@@ -50,7 +50,7 @@ def prepare(tree,revision,stage):
  C['write'](stage/'deployment-plan.json',deployment)
  # Return staged metadata only: no installed output directory, service or fit.
  return dict(stage=str(stage),deployment_plan=C['ref'](stage/'deployment-plan.json'),source_manifest=source_manifest,revision=revision,
-             future_admit=['sudo','-n','/usr/bin/python3','-IB',str(C['KIT']/'admit.py')],future_accept=['sudo','-n','/usr/bin/python3','-IB',str(C['KIT']/'verify-drain.py')])
+             future_admit=['sudo','-n','/usr/bin/python3','-IB',str(C['KIT']/'admit.py'),'ACCEPTED_REPORT_COMPLETION_PATH','ACCEPTED_REPORT_COMPLETION_SHA256'],future_accept=['sudo','-n','/usr/bin/python3','-IB',str(C['KIT']/'verify-drain.py')])
 
 if __name__=='__main__':
  assert len(sys.argv)==4
