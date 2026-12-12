@@ -1,5 +1,5 @@
 """Offline metadata tests; never inspect cache bytes, binaries or live owners."""
-import ast,copy,hashlib,json,runpy,subprocess,unittest
+import ast,copy,hashlib,json,re,runpy,subprocess,unittest
 from pathlib import Path
 HERE=Path(__file__).resolve().parent;REPO=HERE.parents[2]
 C=runpy.run_path(str(HERE/'contract.py'));D=runpy.run_path(str(HERE/'donor.py'));P=runpy.run_path(str(HERE/'retained_protocol.py'));CL=runpy.run_path(str(HERE/'clone.py'));M=runpy.run_path(str(HERE/'common.py'));PS=runpy.run_path(str(HERE/'parent_source.py'))
@@ -81,6 +81,20 @@ class Contracts(unittest.TestCase):
         group=PS['manifest'](HERE/'parent-source-template.json');self.assertEqual(len(group['parent_sources']),3549)
         proof=PS['validate_published'](REPO,'HEAD',HERE/'parent-source-template.json',HERE/'parent-source-lineage.json')
         self.assertEqual(proof['restored_files'],5)
+    def test_actual_recovery_receipt_predicate_fields(self):
+        route=(REPO/'jetstreamer-node/src/checkpoint_continuation231/adjacent/retained_99958116.rs').read_text()
+        constants={m[1]:m[2] for m in re.finditer(r'(?:pub\(super\) )?const ([A-Z_]+): &str =\s*"([^"]*)";',route)}
+        actual={}
+        for symbol,name in [('t','PREDECESSOR_TERMINAL'),('c','PREDECESSOR_VERIFICATION'),('f','FULL_POH'),('d','RECOVERY_DRAIN'),('o','STRICT_OVERLAP')]:
+            actual[symbol]=metadata(dict(path=constants[name],sha256=constants[name+'_SHA']))
+        body=route.split('fn verified_predecessor',1)[1].split('pub(super) fn predecessor_checkpoint',1)[0]
+        checks=0
+        for m in re.finditer(r'([tcfdo])((?:\["[^"]+"\])+)==\s*(true|false|"[^"]*"|[0-9][0-9_]*)',body.replace('] ==',']==')):
+            value=actual[m[1]]
+            for key in re.findall(r'\["([^"]+)"\]',m[2]):value=value.get(key) if isinstance(value,dict) else None
+            rhs=m[3];expected=json.loads(rhs) if rhs in ('true','false') or rhs.startswith('"') else int(rhs.replace('_',''))
+            self.assertEqual(value,expected,m.group());checks+=1
+        self.assertGreaterEqual(checks,25)
     def test_private_core_parses(self):
         lineage=json.loads((HERE/'parent-source-lineage.json').read_bytes());paths=[HERE/'compiled-inputs'/n for n in lineage['restored'] if n.endswith('.rs')]
         paths.append(REPO/'jetstreamer-node/src/checkpoint_continuation231/adjacent/retained_99958116.rs')

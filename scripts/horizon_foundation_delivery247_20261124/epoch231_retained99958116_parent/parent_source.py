@@ -1,13 +1,13 @@
 """Prove exact private compiler input and restored published source bytes."""
 import hashlib,json,os,subprocess
 from pathlib import Path
-BUILD='0e1e745dac137340c5c41e9fe8e5db48c83456ac'
-MANIFEST_SHA='62def04114a41d44f8df8dcbcbef575cbedcbad2d2518c82f0c133bb1241d3f7'
+BUILD='54c4e0424910287e903488eb549609ed4367aca5'
+MANIFEST_SHA='aa746da87d954ab3cd8d060629aac86c578291d348d31e1537c81640f566cf0a'
 def git(root,*args):return subprocess.check_output(['git','--no-replace-objects','-c','safe.directory='+str(root),'-C',str(root),*args],env=os.environ|{'GIT_OPTIONAL_LOCKS':'0'})
 def manifest(path):
     raw=Path(path).read_bytes();assert hashlib.sha256(raw).hexdigest()==MANIFEST_SHA
     group=json.loads(raw);assert group['source_revision']==BUILD
-    rows=group['parent_sources'];assert len(rows)==3549 and sum(r['bytes'] for r in rows)==95235941
+    rows=group['parent_sources'];assert len(rows)==3549 and sum(r['bytes'] for r in rows)==95236089
     assert len({r['file'] for r in rows})==len(rows)
     return group
 def validate_compiler(root,revision,manifest_path):

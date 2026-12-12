@@ -2,10 +2,10 @@
 
 Source preparation only. No build, cache copy, namespace fixture or replay has run.
 Merge the complete descendant history of private parent BUILD
-`0e1e745dac137340c5c41e9fe8e5db48c83456ac`; never publish that BUILD alone.
+`54c4e0424910287e903488eb549609ed4367aca5`; never publish that BUILD alone.
 Five original canonical node source files are restored in the descendant, and their
 exact compiler bytes are held in `compiled-inputs/`. The new route is additive.
-The source manifest pins 3,549 files and 95,235,941 bytes. `parent_source.py` checks
+The source manifest pins 3,549 files and 95,236,089 bytes. `parent_source.py` checks
 both a clean detached BUILD checkout and all restored or copied published files.
 The descendant also contains the separately handed-off worker history.
 
@@ -71,7 +71,7 @@ WK="$V/horizon231-99958116-retained-worker-build-dec12-v1"
 PK="$V/horizon231-99958116-retained-parent-build-dec12-v1"
 CK="$V/horizon231-99958116-parent-cargo-clone-dec12-v1"
 sudo -n --preserve-env=SSH_AUTH_SOCK,GIT_SSH_COMMAND /usr/bin/python3 -IB "$OP/prepare.py" \
-  --revision 0e1e745dac137340c5c41e9fe8e5db48c83456ac --checkout "$COMPILE_TREE" \
+  --revision 54c4e0424910287e903488eb549609ed4367aca5 --checkout "$COMPILE_TREE" \
   --native-release "$V/horizon266-115161723-controls-cpuquote-v1004-dec12-v2-native/native-roster-release.json" 97a3460776bbe4b171455acdea6c797fa50338f2e807eb07d8b34b7be4f0def3 \
   --report-completion "$R" "$RH" --worker-drain "$WK/worker-drain.json" "$WD" \
   --worker "$WK/handback/jetstreamer-historical-worker-v1-6-20" "$WH" --worker-recipe "$WK/controls/recipe.json" "$WR" \

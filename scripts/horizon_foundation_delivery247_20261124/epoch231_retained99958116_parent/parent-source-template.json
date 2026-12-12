@@ -21995,11 +21995,11 @@
       "sha256": "fc6ab19b16b169d27a081289a17f7bebdb1109f96ee87e7494c8f47463e353fe"
     },
     {
-      "bytes": 21198,
+      "bytes": 21346,
       "file": "jetstreamer-node/src/checkpoint_continuation231/adjacent/retained_99958116.rs",
-      "git": "e0c7664ade14fd5b79975b330a2b04872fae582e",
+      "git": "4767f9923df6d4f91a0ea860cb92e4b6df184e19",
       "mode": "100644",
-      "sha256": "5b2bae4df6be8a9066dae62c54fe4a5e0137c8a17987a0a8c59cdacf9951bf13"
+      "sha256": "0c9afd5f6811429dfa667a5d060a8e439807d1476fd81658cbf66e6f923f9701"
     },
     {
       "bytes": 101898,
@@ -24845,5 +24845,5 @@
     }
   ],
   "schema": "foundation-231-99958116-parent-source-group-v1",
-  "source_revision": "0e1e745dac137340c5c41e9fe8e5db48c83456ac"
+  "source_revision": "54c4e0424910287e903488eb549609ed4367aca5"
 }

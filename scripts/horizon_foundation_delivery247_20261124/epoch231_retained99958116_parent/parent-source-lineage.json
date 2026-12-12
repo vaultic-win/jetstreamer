@@ -1,6 +1,6 @@
 {
   "base": "41023dfa15f3e8f8b7c1cfbf9702a886b16af764",
-  "private_build": "0e1e745dac137340c5c41e9fe8e5db48c83456ac",
+  "private_build": "54c4e0424910287e903488eb549609ed4367aca5",
   "restored": {
     "jetstreamer-node/Cargo.toml": {
       "compiled_copy": "scripts/horizon_foundation_delivery247_20261124/epoch231_retained99958116_parent/compiled-inputs/jetstreamer-node/Cargo.toml",
@@ -30,8 +30,8 @@
   },
   "schema": "foundation-231-99958116-parent-source-lineage-v1",
   "source_manifest": {
-    "bytes": 95235941,
+    "bytes": 95236089,
     "files": 3549,
-    "sha256": "62def04114a41d44f8df8dcbcbef575cbedcbad2d2518c82f0c133bb1241d3f7"
+    "sha256": "aa746da87d954ab3cd8d060629aac86c578291d348d31e1537c81640f566cf0a"
   }
 }
