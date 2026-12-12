@@ -72,6 +72,30 @@ class Controls(unittest.TestCase):
             self.assertEqual(proof['response']['result'],row['block'])
             self.assertEqual(proof['request']['params'][0],int(key))
 
+    def test_successor_cpu_placement_is_separate_from_namespace(self):
+        code=self.files[C['NEW']/'prepare_deployment.py']
+        namespace={'__file__':str(HERE/'prepare_deployment.py'),'__name__':'source_check'}
+        exec(compile(code,'prepare_deployment.py','exec'),namespace)
+        original=dict(producer_cpus='0-5',guard_cpu=7,watcher_cpu=6,exclusive_cpus='0-7,64-71',
+                      properties={'AllowedCPUs':'0-5','MemorySwapMax':'0'},namespace='verified')
+        runtime=namespace['runtime_cpu_profile']
+        result=runtime(original)
+        self.assertEqual((result['producer_cpus'],result['watcher_cpu'],result['guard_cpu'],result['exclusive_cpus']),
+                         ('38-43',44,45,'38-45,102-109'))
+        self.assertEqual(original['properties']['AllowedCPUs'],'0-5')
+        self.assertEqual(result['namespace'],original['namespace'])
+        self.assertIn("ns['fixture']['cpus']==[7]",code)
+        for field,value in [('guard_cpu',45),('producer_cpus','38-43'),('watcher_cpu',44),('exclusive_cpus','38-45,102-109')]:
+            with self.assertRaises(AssertionError):runtime(original|{field:value})
+        focused=self.files[C['ROSTER']/'focused.rs']
+        for fragment in ['cpus: "38-43", ..DIRECT_99926737_231','all_cpus: "38-45", exclusive: "38-45,102-109"',
+                         'guard_cpu: 45, terminal_cpu: 44','for cpu in 38..46']:
+            self.assertIn(fragment,focused)
+        self.assertIn('admin_cores: ("44", "44,108"), verify_cores: ("38-41", "38-41,102-105")',
+                      self.files[C['ROSTER']/'verification_handoff.rs'])
+        self.assertIn('selected = set(range(38,46))',self.files[C['NEW']/'launch.py'])
+        self.assertIn('["exclusive_cpus"]=="38-45,102-109"',self.files[C['FLEET']])
+
     def test_operator_paths_and_unchanged_authority(self):
         ver=self.files[C['NEW']/'verify_private.py']
         self.assertIn('compare-retained231-99950049-strict-overlap',ver)

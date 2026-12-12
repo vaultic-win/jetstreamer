@@ -48,9 +48,16 @@ def profile_source(ns_sha):
     s=s.replace('99934488,99950049]','99934488,99941839,99950049]').replace("p['watcher_cpu']==9","p['watcher_cpu']==6")
     s=N['replace_block'](s,'def validate_cpu_reassignment','def main()',"""def runtime_cpu_profile(p):
  assert (p['producer_cpus'],p['guard_cpu'],p['watcher_cpu'],p['exclusive_cpus'])==('0-5',7,6,'0-7,64-71')
- return dict(p)
+ assert p['properties']['AllowedCPUs']=='0-5'
+ result=copy.deepcopy(p)
+ result.update(producer_cpus='38-43',guard_cpu=45,watcher_cpu=44,exclusive_cpus='38-45,102-109')
+ result['properties']['AllowedCPUs']='38-43'
+ assert {k for k in p if p[k]!=result[k]}=={'producer_cpus','guard_cpu','watcher_cpu','exclusive_cpus','properties'}
+ assert {k for k in p['properties'] if p['properties'][k]!=result['properties'][k]}=={'AllowedCPUs'}
+ return result
 
 """)
+    s=s.replace("assert ns['cgroup_drained']", "assert ns['fixture']['cpus']==[7] and request['runtime_proposal']['fixture_cpu']==7\n assert ns['cgroup_drained']")
     s=s.replace("expected_terminal_blockhash=bound(p['source'])['blocks']['terminal']['blockhash']",f"expected_terminal_blockhash='{N['BLOCK']}'")
     return {NEW/'prepare_deployment.py':s}
 def measured(namespace_sha,ready_ref,profile_sha,preflight_sha):
@@ -81,6 +88,24 @@ def control_source(f,source,refs):
         '8ba5173cefcde531e60ce5a3639afa5af750fe3e757702afd5f081364648be25':N['SOURCE_SHA'],
         'a2ceb7de117f0d337cb810f273e9db3272e533e68c6cc45702b9c427e36d3269':refs['predecessor_terminal']['sha256'],
         'cce5b609bf1231058f9a1fdb87bffc866c8ac726d74a7a230f8d61dfc36c7d0b':refs['predecessor_verification']['sha256']}
+    # Applied only to newly emitted replay and verification scopes. The original
+    # namespace proposal and actual CPU7 fixture remain bound by profile_source.
+    mappings.update({
+        "('0-5',7,6)":"('38-43',45,44)", "'0-7,64-71'":"'38-45,102-109'",
+        "selected = set(range(8))":"selected = set(range(38,46))",
+        'AllowedCPUs=6':'AllowedCPUs=44','CPUAffinity=6':'CPUAffinity=44',
+        '["AllowedCPUs"]!="6"':'["AllowedCPUs"]!="44"','["AllowedCPUs"]=="6"':'["AllowedCPUs"]=="44"',
+        '(DISPATCH,"6",':'(DISPATCH,"44",','"0-3"':'"38-41"','[0,1,2,3]':'[38,39,40,41]',
+        '{0,1,2,3}':'{38,39,40,41}','{0,1,2,3,64,65,66,67}':'{38,39,40,41,102,103,104,105}',
+        '[64,65,66,67]':'[102,103,104,105]','AllowedCPUs=0-3':'AllowedCPUs=38-41','CPUAffinity=0-3':'CPUAffinity=38-41',
+        '..DIRECT_99926737_231':'cpus: "38-43", ..DIRECT_99926737_231',
+        'all_cpus: "0-7"':'all_cpus: "38-45"','"0-7,64-71"':'"38-45,102-109"',
+        'guard_cpu: 7, terminal_cpu: 6':'guard_cpu: 45, terminal_cpu: 44','"6,70"':'"44,108"',
+        'terminal_cpu,6':'terminal_cpu,44','guard_cpu,7':'guard_cpu,45','in 0..8':'in 38..46',
+        '["6","70","7","71"]':'["44","108","45","109"]','"0-5"':'"38-43"',
+        '["guard_cpu"]==7':'["guard_cpu"]==45','["watcher_cpu"]==6':'["watcher_cpu"]==44',
+        'admin_cores: ("6",':'admin_cores: ("44",','"0-3,64-67"':'"38-41,102-105"',
+    })
     def change(s):
         return re.sub(r'99934488,(\s*)99950049\]',r'99934488,\g<1>99941839,\g<1>99950049]',rewrite(s,mappings))
     out={};read=lambda p:(T/p).read_text()
