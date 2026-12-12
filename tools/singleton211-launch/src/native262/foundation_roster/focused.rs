@@ -4458,7 +4458,7 @@ fn verify_epoch230_99579782_retry(profile: &Value) -> Result<bool> {
         && sample["producer_stop_enabled"] == true)
 }
 
-pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &Value) -> Result<Bound> {
+fn first_hourly_terminal(hourly: &FirstHourly, row: &Value) -> Result<Bound> {
     let scope = hourly.replay;
     let state = Path::new(scope.state);
     let path = state.join("terminal.json");
@@ -4517,7 +4517,9 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 "foundation-epoch296-128245311-retained-split-pid1-exit-v1".to_owned()
             } else if [disk264::UNIT, disk264::successor::UNIT].contains(&scope.unit) {
                 format!("foundation-epoch264-{}-disk-pid1-exit-v1", scope.last)
-            } else if [disk266::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, disk229_trace::UNIT].contains(&scope.unit) {
+            } else if scope.unit == retained229_98994104::UNIT {
+                format!("foundation-epoch229-{}-retained-disk-pid1-exit-v1", scope.last)
+            } else if [disk266::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, disk229_trace::UNIT].contains(&scope.unit) {
                 format!("foundation-epoch{}-{}-standalone-disk-pid1-exit-v1", scope.epoch, scope.last)
             } else if [disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT, recorder266_115139016::UNIT].contains(&scope.unit) {
                 format!("foundation-epoch266-{}-recorder-disk-pid1-exit-v1", scope.last)
@@ -4583,7 +4585,9 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 "foundation-epoch296-128245311-retained-split-terminal-v1".to_owned()
             } else if [disk264::UNIT, disk264::successor::UNIT].contains(&scope.unit) {
                 format!("foundation-epoch264-{}-disk-terminal-v1", scope.last)
-            } else if [disk266::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, disk229_trace::UNIT].contains(&scope.unit) {
+            } else if scope.unit == retained229_98994104::UNIT {
+                format!("foundation-epoch229-{}-retained-disk-terminal-v1", scope.last)
+            } else if [disk266::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, disk229_trace::UNIT].contains(&scope.unit) {
                 format!("foundation-epoch{}-{}-standalone-disk-terminal-v1", scope.epoch, scope.last)
             } else if [disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT, recorder266_115139016::UNIT].contains(&scope.unit) {
                 format!("foundation-epoch266-{}-recorder-disk-terminal-v1", scope.last)
@@ -4636,6 +4640,13 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
             && closed,
         "first-hourly replay terminal does not close the sampled private replay"
     );
+    Ok(terminal_ref)
+}
+
+pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &Value) -> Result<Bound> {
+    let scope = hourly.replay;
+    let terminal_ref = first_hourly_terminal(hourly, row)?;
+    let invocation = text(&row["producer"], "InvocationID")?;
     let timer = n.show_fields(&format!("{}.timer", scope.guard), "ActiveState,Job")?;
     ensure!(
         timer["ActiveState"] == "inactive" && timer["Job"] == "",
@@ -4743,6 +4754,26 @@ mod tests {
         assert_eq!(scope.profile_sha, fourth229_98986209::PROFILE_SHA);
         assert_eq!(scope.preflight_sha, fourth229_98986209::PREFLIGHT_SHA);
     }
+    #[test]
+    #[ignore = "requires the sealed v983 sample and original retained 229 terminal"]
+    fn retained_229_terminal_closes_its_exact_sampled_owner() {
+        let fleet_path = Path::new("/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v983/fleet.json");
+        let fleet = Bound::new(fleet_path, "d327ecf991f02998ecd33a628a9a4cc40c5d109db13dae55b2df8d148670341e".to_string()).json().unwrap();
+        let sample = fleet["active"].as_array().unwrap().iter()
+            .find(|r| r["epoch"] == 229 && r["producer"]["Id"] == retained229_98994104::UNIT).unwrap();
+        let scope = first_hourly(retained229_98994104::UNIT).unwrap();
+        let terminal = first_hourly_terminal(scope, sample).unwrap();
+        assert_eq!(terminal.sha256, "285bdd2993da0d48643cde28bd44815500038f2cbc9673f6e9042adbb4a516fa");
+        let body = terminal.sealed().unwrap();
+        assert_eq!(body["state"], "failed-needs-repair");
+        assert!(body["private_output"].is_null());
+        for pointer in ["/producer/InvocationID", "/producer/MainPID", "/launch_receipt_sha256"] {
+            let mut foreign = sample.clone();
+            *foreign.pointer_mut(pointer).unwrap() = json!("0");
+            assert!(first_hourly_terminal(scope, &foreign).is_err());
+        }
+    }
+
     #[test]
     fn retained_causal229_is_discoverable_by_the_generic_roster() {
         let scope = by_unit(retained229_98994104::UNIT).expect("fourth causal229 registered");
