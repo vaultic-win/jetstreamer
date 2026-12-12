@@ -1,0 +1,870 @@
+{
+  "additional_exact_tests": {
+    "horizon-epoch256-commit-source": {
+      "command": [
+        "/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch256-commit-source-tests",
+        "--ignored",
+        "--exact",
+        "tests::actual_static_custody_rejects_changed_guard_admission_and_checkpoint",
+        "--test-threads=1"
+      ],
+      "must_pass": "tests::actual_static_custody_rejects_changed_guard_admission_and_checkpoint",
+      "requires": "16 E256 recorded control files only"
+    },
+    "horizon-epoch257-commit-source": {
+      "command": [
+        "/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch257-commit-source-tests",
+        "--ignored",
+        "--exact",
+        "hourly230::tests::first_7871_reads_the_accepted_source_and_predecessor",
+        "--test-threads=1"
+      ],
+      "must_pass": "hourly230::tests::first_7871_reads_the_accepted_source_and_predecessor",
+      "requires": "historical E230 evidence"
+    }
+  },
+  "checkout": "/home/ubuntu/.jetstreamer-private/foundation256-standalone-terminal-v999-dec12",
+  "command_provenance": "Explicit equivalent rustc vectors reconstructed from E263-v3 Cargo fingerprints, dep-info and rlibs. Original raw compiler argv were not recorded.",
+  "compiler": {
+    "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2",
+    "size": 645016
+  },
+  "compiler_commands": [
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--crate-name",
+      "horizon_epoch257_commit_source",
+      "--edition=2024",
+      "/home/ubuntu/.jetstreamer-private/foundation256-standalone-terminal-v999-dec12/tools/horizon-epoch257-commit-source/src/main.rs",
+      "--crate-type",
+      "bin",
+      "--emit=dep-info=/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch257-commit-source.d,link=/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch257-commit-source",
+      "-C",
+      "embed-bitcode=no",
+      "-C",
+      "debuginfo=2",
+      "--check-cfg",
+      "cfg(docsrs,test)",
+      "--check-cfg",
+      "cfg(feature, values())",
+      "-L",
+      "dependency=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "--extern",
+      "base64=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libbase64-ee100958bdc4c744.rlib",
+      "--extern",
+      "bs58=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libbs58-8458dfb76ca426f9.rlib",
+      "--extern",
+      "libc=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/liblibc-4c7c0b896c3df688.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libserde_json-c36e60f6107d63ed.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libsha2-71ab3698e33ef019.rlib"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--crate-name",
+      "horizon_epoch257_commit_source",
+      "--edition=2024",
+      "/home/ubuntu/.jetstreamer-private/foundation256-standalone-terminal-v999-dec12/tools/horizon-epoch257-commit-source/src/main.rs",
+      "--test",
+      "--emit=dep-info=/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch257-commit-source-tests.d,link=/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch257-commit-source-tests",
+      "-C",
+      "embed-bitcode=no",
+      "-C",
+      "debuginfo=2",
+      "--check-cfg",
+      "cfg(docsrs,test)",
+      "--check-cfg",
+      "cfg(feature, values())",
+      "-L",
+      "dependency=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "--extern",
+      "base64=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libbase64-ee100958bdc4c744.rlib",
+      "--extern",
+      "bs58=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libbs58-8458dfb76ca426f9.rlib",
+      "--extern",
+      "libc=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/liblibc-4c7c0b896c3df688.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libserde_json-c36e60f6107d63ed.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libsha2-71ab3698e33ef019.rlib"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--crate-name",
+      "horizon_epoch256_commit_source",
+      "--edition=2024",
+      "/home/ubuntu/.jetstreamer-private/foundation256-standalone-terminal-v999-dec12/tools/horizon-epoch256-commit-source/src/main.rs",
+      "--crate-type",
+      "bin",
+      "--emit=dep-info=/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch256-commit-source.d,link=/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch256-commit-source",
+      "-C",
+      "embed-bitcode=no",
+      "-C",
+      "debuginfo=2",
+      "--check-cfg",
+      "cfg(docsrs,test)",
+      "--check-cfg",
+      "cfg(feature, values())",
+      "-L",
+      "dependency=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "--extern",
+      "base64=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libbase64-ee100958bdc4c744.rlib",
+      "--extern",
+      "bs58=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libbs58-8458dfb76ca426f9.rlib",
+      "--extern",
+      "libc=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/liblibc-4c7c0b896c3df688.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libserde_json-c36e60f6107d63ed.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libsha2-71ab3698e33ef019.rlib"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--crate-name",
+      "horizon_epoch256_commit_source",
+      "--edition=2024",
+      "/home/ubuntu/.jetstreamer-private/foundation256-standalone-terminal-v999-dec12/tools/horizon-epoch256-commit-source/src/main.rs",
+      "--test",
+      "--emit=dep-info=/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch256-commit-source-tests.d,link=/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch256-commit-source-tests",
+      "-C",
+      "embed-bitcode=no",
+      "-C",
+      "debuginfo=2",
+      "--check-cfg",
+      "cfg(docsrs,test)",
+      "--check-cfg",
+      "cfg(feature, values())",
+      "-L",
+      "dependency=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "--extern",
+      "base64=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libbase64-ee100958bdc4c744.rlib",
+      "--extern",
+      "bs58=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libbs58-8458dfb76ca426f9.rlib",
+      "--extern",
+      "libc=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/liblibc-4c7c0b896c3df688.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libserde_json-c36e60f6107d63ed.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libsha2-71ab3698e33ef019.rlib"
+    ]
+  ],
+  "compiler_run": false,
+  "dependencies": [
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "sha256": "37a5b2a5bde59d173270fd057511aa3f4b276ddddb0a050aa80b5bdde825f1f5",
+      "size": 1571364
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libanyhow-57cee97fa7b587ba.rmeta",
+      "sha256": "e04a02f5ba7bbef9d480446bc7795ac496e70e925a479b1c20b9eaf3a07fb513",
+      "size": 441517
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libbase64-ee100958bdc4c744.rlib",
+      "sha256": "da868705c2b5268045def30a4709ce75bd867648f1de3588aeeeb8406f30d4df",
+      "size": 723140
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libbase64-ee100958bdc4c744.rmeta",
+      "sha256": "c10ec47f5b330b4d7611b39c96a8e630b80ffbfbfbca3559eba1264c493363fa",
+      "size": 310143
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libblock_buffer-6ad1f55fb2e9fee6.rlib",
+      "sha256": "d593543792cce1801c87986f3a3c812f91dae7003a2c4960f9f4426d67bbc7cd",
+      "size": 57382
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libblock_buffer-6ad1f55fb2e9fee6.rmeta",
+      "sha256": "b0e9772e6b27f93a9773d19a2874be83c1746a323b1d88df13b721b279f3e79d",
+      "size": 50742
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libbs58-8458dfb76ca426f9.rlib",
+      "sha256": "9d8c67ffeaad0d2d21d722c26d99e68de13ae9546d6213d53b678ff0858b5cb8",
+      "size": 294154
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libbs58-8458dfb76ca426f9.rmeta",
+      "sha256": "103933df46ce2c0b4d8863c41db7a9ecf7789f329f40da13eee84bf9e4eb2fc6",
+      "size": 125001
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libcfg_if-edbee4d4d71cdae6.rlib",
+      "sha256": "441e39cf0475dc6c0300ea3f719bbbe7d64bd45941dd8428a7b2603cc9e22aa7",
+      "size": 8066
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libcfg_if-edbee4d4d71cdae6.rmeta",
+      "sha256": "02a476f7361411f382c2c0d26dbdefed704c873e9ea25c18024edc4ab1e8e624",
+      "size": 5855
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libcpufeatures-37a1b36f4e479181.rlib",
+      "sha256": "e876888936ca88eb1b7e785b888757da0bd4589fae4a13a37b827fb5837e59c5",
+      "size": 41556
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libcpufeatures-37a1b36f4e479181.rmeta",
+      "sha256": "c9e783f850c1bb17fb942d4f3b7431f64918a78086ad2eaa6ec2f86c697a0df0",
+      "size": 39317
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libcrypto_common-90a9d89bf520230f.rlib",
+      "sha256": "f7a092c8e9f3f1515428e2ebb354177723b3832f239a778d8787fa27c455a8c2",
+      "size": 34586
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libcrypto_common-90a9d89bf520230f.rmeta",
+      "sha256": "7bf45c17a8ed54d1d873e84e07dc278d2cf6b94efbced284963c2457c96fdf77",
+      "size": 27887
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libdigest-0d13ca475301c648.rlib",
+      "sha256": "484e3482cab0471b74da8db1ef3c60c9ec8e6755442f698ea9e3ee2d889a3b5e",
+      "size": 180296
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libdigest-0d13ca475301c648.rmeta",
+      "sha256": "f3943a4398bc0f29b6aa26c0cc622f8f33acc0058bf4f5305522f2a9d2417563",
+      "size": 170691
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libgeneric_array-5e263a992634edfe.rlib",
+      "sha256": "59160d3bdef2d0d0e087d19b03cd4171d721a0c7b153d543320fcaa330981c63",
+      "size": 824600
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libgeneric_array-5e263a992634edfe.rmeta",
+      "sha256": "2db447078e07315e8e29992e9960bf3ad8f7204c1ce3da77fae31b0ceef3ea49",
+      "size": 811700
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libitoa-6b4abcbd317f4eeb.rlib",
+      "sha256": "cec71d37b201d51e782fb62c95e22e1acc0d11e718bb7598ed98e73167614549",
+      "size": 206844
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libitoa-6b4abcbd317f4eeb.rmeta",
+      "sha256": "dca18750f8a59df619959d136e1fe6f418037d6d450da65171afa8d5b075b4b0",
+      "size": 60858
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/liblibc-4c7c0b896c3df688.rlib",
+      "sha256": "d49ea904a4f7a8c1cc4e042d6fed9674d453208193ba9d894e06246a88416c64",
+      "size": 4390462
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/liblibc-4c7c0b896c3df688.rmeta",
+      "sha256": "c4347ced0a891134720c348f5b8c0bf435c57dffdb45fa276c6bac25ed6e094d",
+      "size": 4293241
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libmemchr-55c8f9bd116d57f0.rlib",
+      "sha256": "bd0bc29917084a117d7fb51929a66d9a195186db3c4e88d0d1e9adabc38b19d4",
+      "size": 2563172
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libmemchr-55c8f9bd116d57f0.rmeta",
+      "sha256": "2967c9c423580575c8fae29f5da515e098a568973c0c8a6943d8d94fd9e26ac4",
+      "size": 1296189
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libserde_core-0ad375ba38bca64b.rlib",
+      "sha256": "5750ebbfbe79dca75e7fe06506de3971c2a5114771bbe456938ca59d1ccbe861",
+      "size": 5255730
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libserde_core-0ad375ba38bca64b.rmeta",
+      "sha256": "48725ab3d6068ff4e4700fe6c2a55f8b96dd933db9bd5e5b1dfd79a073368b1b",
+      "size": 4757418
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libserde_json-c36e60f6107d63ed.rlib",
+      "sha256": "fcd7ddb20ee747778e7477f139370013c23ed211a4eb0a2cc96d492bd6956154",
+      "size": 4453220
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libserde_json-c36e60f6107d63ed.rmeta",
+      "sha256": "80fc9c9972b961887319aed3688973183a2b0d9a5d23c2ce7d6e858a85e442dc",
+      "size": 1436121
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libsha2-71ab3698e33ef019.rlib",
+      "sha256": "689434a4dbd9da45d188e35cb7af20638f0957a3bca54e895ec49437093dd04a",
+      "size": 1186938
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libsha2-71ab3698e33ef019.rmeta",
+      "sha256": "d100c7af7b8ae4e23ee251a1df6022bd9c69e8d312b2b237554e66635633c28f",
+      "size": 657331
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libtypenum-d62212fdb19e9670.rlib",
+      "sha256": "04079d2a959dd60a92265a87568eb7a907a7b49427a2e32f14677e2ff744d4f2",
+      "size": 2753270
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libtypenum-d62212fdb19e9670.rmeta",
+      "sha256": "3cb221621df5695f2c5f5c8fc995f09a7015f922193e6000e14d9cbcdf907564",
+      "size": 2723868
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libversion_check-f64cc0593202ec3d.rlib",
+      "sha256": "eeda01d76c106ed8f5c2a3683e55a51cde3521b0367c77d3ca51cbe58bb14365",
+      "size": 478460
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libversion_check-f64cc0593202ec3d.rmeta",
+      "sha256": "cc805e29ea1514e19b3c0cd28b69d6b4190dfbe7e044dda64ebaaa7319ac91e4",
+      "size": 75130
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libzmij-dac683281b28ed51.rlib",
+      "sha256": "08420c197c0eb9032780f886266eb138b52f2f1ae915411c70009ddd240fa73c",
+      "size": 665322
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/libzmij-dac683281b28ed51.rmeta",
+      "sha256": "e07ba8a75b42466772e971bc6af6c22d5183f76615680f2b6d32a05a9f624e2d",
+      "size": 419348
+    }
+  ],
+  "direct_dependencies": [
+    "anyhow",
+    "base64",
+    "bs58",
+    "libc",
+    "serde_json",
+    "sha2"
+  ],
+  "dormant_actions": [
+    "--epoch256",
+    "--reconcile-epoch256"
+  ],
+  "edition": "2024",
+  "features": [],
+  "locked_registry_packages": [
+    {
+      "checksum": "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470",
+      "name": "anyhow",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.0.104"
+    },
+    {
+      "checksum": "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6",
+      "name": "base64",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.22.1"
+    },
+    {
+      "checksum": "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71",
+      "dependencies": [
+        "generic-array"
+      ],
+      "name": "block-buffer",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.10.4"
+    },
+    {
+      "checksum": "bf88ba1141d185c399bee5288d850d63b8369520c1eafc32a0430b5b6c287bf4",
+      "dependencies": [
+        "tinyvec"
+      ],
+      "name": "bs58",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.5.1"
+    },
+    {
+      "checksum": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600",
+      "name": "cfg-if",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.0.5"
+    },
+    {
+      "checksum": "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280",
+      "dependencies": [
+        "libc"
+      ],
+      "name": "cpufeatures",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.2.17"
+    },
+    {
+      "checksum": "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a",
+      "dependencies": [
+        "generic-array",
+        "typenum"
+      ],
+      "name": "crypto-common",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.1.7"
+    },
+    {
+      "checksum": "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292",
+      "dependencies": [
+        "block-buffer",
+        "crypto-common"
+      ],
+      "name": "digest",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.10.7"
+    },
+    {
+      "checksum": "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a",
+      "dependencies": [
+        "typenum",
+        "version_check"
+      ],
+      "name": "generic-array",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.14.7"
+    },
+    {
+      "checksum": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+      "name": "itoa",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.0.19"
+    },
+    {
+      "checksum": "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a",
+      "name": "libc",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.2.191"
+    },
+    {
+      "checksum": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98",
+      "name": "memchr",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "2.8.3"
+    },
+    {
+      "checksum": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+      "dependencies": [
+        "unicode-ident"
+      ],
+      "name": "proc-macro2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.0.107"
+    },
+    {
+      "checksum": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+      "dependencies": [
+        "proc-macro2"
+      ],
+      "name": "quote",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.0.47"
+    },
+    {
+      "checksum": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+      "dependencies": [
+        "serde_core"
+      ],
+      "name": "serde",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.0.229"
+    },
+    {
+      "checksum": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+      "dependencies": [
+        "serde_derive"
+      ],
+      "name": "serde_core",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.0.229"
+    },
+    {
+      "checksum": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348",
+      "dependencies": [
+        "proc-macro2",
+        "quote",
+        "syn"
+      ],
+      "name": "serde_derive",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.0.229"
+    },
+    {
+      "checksum": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6",
+      "dependencies": [
+        "itoa",
+        "memchr",
+        "serde",
+        "serde_core",
+        "zmij"
+      ],
+      "name": "serde_json",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.0.154"
+    },
+    {
+      "checksum": "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283",
+      "dependencies": [
+        "cfg-if",
+        "cpufeatures",
+        "digest"
+      ],
+      "name": "sha2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.10.9"
+    },
+    {
+      "checksum": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79",
+      "dependencies": [
+        "proc-macro2",
+        "quote",
+        "unicode-ident"
+      ],
+      "name": "syn",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "3.0.10"
+    },
+    {
+      "checksum": "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee",
+      "name": "tinyvec",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.13.3"
+    },
+    {
+      "checksum": "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20",
+      "name": "typenum",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.20.1"
+    },
+    {
+      "checksum": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563",
+      "name": "unicode-ident",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.0.27"
+    },
+    {
+      "checksum": "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a",
+      "name": "version_check",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.9.5"
+    },
+    {
+      "checksum": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
+      "name": "zmij",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "1.0.23"
+    }
+  ],
+  "normal_tests": {
+    "horizon-epoch256-commit-source": {
+      "command": [
+        "/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch256-commit-source-tests",
+        "--test-threads=1"
+      ],
+      "must_pass": [
+        "tests::actions_are_explicit_and_never_hand_off_to_a_publisher",
+        "tests::clean_exit_rejects_failed_draining_foreign_and_reused_processes",
+        "tests::committed_batch_requires_single_original_member_and_canonical_context",
+        "tests::context_matches_node_struct_order_and_checkpoint_bounds",
+        "tests::duplicate_or_truncated_commit_never_qualifies",
+        "tests::every_committed_identity_field_is_bound_even_when_the_digest_matches",
+        "tests::exact_pid1_and_native_events_on_the_admitted_boot",
+        "tests::live_owner_is_only_a_pending_case",
+        "tests::original_timer_only_and_clean_unloaded_case",
+        "tests::postterminal_guard_failure_requires_physical_drain",
+        "tests::retained_handoff_rejects_foreign_or_incomplete_claims",
+        "tests::state_directory_uses_the_registered_destination_identity"
+      ]
+    },
+    "horizon-epoch257-commit-source": {
+      "command": [
+        "/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch257-commit-source-tests",
+        "--test-threads=1"
+      ],
+      "must_pass": [
+        "handoff252::tests::only_the_original_active_timer_can_be_stopped",
+        "hourly230::tests::first_7871_requires_a_clean_exit_and_matching_archive_bytes",
+        "hourly230::tests::first_7871_terminal_selects_the_dedicated_window_and_keeps_the_signed_bank",
+        "hourly230::tests::second_window_binds_the_bootstrap_snapshot_to_its_worker_checkpoint",
+        "hourly230::tests::terminal_evidence_binds_the_predecessor_and_both_canonical_identities",
+        "tests::commit_event_requires_complete_native_message",
+        "tests::published_checkpoint_must_match_embedded_transaction_context"
+      ]
+    }
+  },
+  "original_collector_revision": "01d618ae5638fffafcf7527d8312b4323fa55913",
+  "output_directory": "/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output",
+  "prior_cargo_profiles": [
+    {
+      "deps": [
+        [
+          6616501577376279788,
+          "bs58",
+          false,
+          6668809393599585266
+        ],
+        [
+          8160210889872729633,
+          "serde_json",
+          false,
+          12113597284103131088
+        ],
+        [
+          9857275760291862238,
+          "sha2",
+          false,
+          6058286997904087481
+        ],
+        [
+          10364619138950789809,
+          "anyhow",
+          false,
+          16158199875753771924
+        ],
+        [
+          13077212702700853852,
+          "base64",
+          false,
+          10384357185867359499
+        ],
+        [
+          18070707816531966863,
+          "libc",
+          false,
+          5837912381339721656
+        ]
+      ],
+      "profile": 8731458305071235362,
+      "sources": [
+        "src/main.rs",
+        "src/delivery260.rs",
+        "src/handoff252.rs",
+        "src/handoff252/delivery.rs",
+        "src/handoff262.rs",
+        "src/handoff262/delivery.rs",
+        "src/hourly230.rs"
+      ]
+    },
+    {
+      "deps": [
+        [
+          6616501577376279788,
+          "bs58",
+          false,
+          6668809393599585266
+        ],
+        [
+          8160210889872729633,
+          "serde_json",
+          false,
+          12113597284103131088
+        ],
+        [
+          9857275760291862238,
+          "sha2",
+          false,
+          6058286997904087481
+        ],
+        [
+          10364619138950789809,
+          "anyhow",
+          false,
+          16158199875753771924
+        ],
+        [
+          13077212702700853852,
+          "base64",
+          false,
+          10384357185867359499
+        ],
+        [
+          18070707816531966863,
+          "libc",
+          false,
+          5837912381339721656
+        ]
+      ],
+      "profile": 1722584277633009122,
+      "sources": [
+        "src/main.rs",
+        "src/delivery260.rs",
+        "src/handoff252.rs",
+        "src/handoff252/delivery.rs",
+        "src/handoff262.rs",
+        "src/handoff262/delivery.rs",
+        "src/hourly230.rs"
+      ]
+    }
+  ],
+  "prior_evidence": [
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/.rustc_info.json",
+      "sha256": "cfa0a7c6fa30e1672ad2de8c0ddbaa8adfb00460be5c436045a39a62f62466a4",
+      "size": 1268
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/.fingerprint/horizon-epoch257-commit-source-2ad18250df41791b/bin-horizon-epoch257-commit-source.json",
+      "sha256": "b513c1494061aa2e5e6f41da576afec0ee170cc13e1e72f8090c4c22f97a308a",
+      "size": 737
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/horizon_epoch257_commit_source-2ad18250df41791b.d",
+      "sha256": "f28c2a403e7669819fd32eb14992749f76f9f436b4daa42e56df0f3432ab9f65",
+      "size": 683
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/horizon_epoch257_commit_source-2ad18250df41791b",
+      "sha256": "f5c4ec79935c0270afbb1ab6a9a3fd1b06aefdc54d6d0828f9c613b3ddf9b088",
+      "size": 12729624
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/.fingerprint/horizon-epoch257-commit-source-f09945cbfb9fd7de/test-bin-horizon-epoch257-commit-source.json",
+      "sha256": "b57ae5158e3f292c8976313bc541837166b2035c0c02eaedc412b56e15afd0c8",
+      "size": 742
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/horizon_epoch257_commit_source-f09945cbfb9fd7de.d",
+      "sha256": "f556726c732967608827751be116fade2fcc7032a52f6ba324683020e18ce3e0",
+      "size": 683
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch263-commit-source-v2.HaCVvise/debug/deps/horizon_epoch257_commit_source-f09945cbfb9fd7de",
+      "sha256": "f6e5b126cf12d64e53b7d1b5a608cd8a0bbf35843bc3db7c7f32d9eac95e5b27",
+      "size": 13000400
+    }
+  ],
+  "publication_authorized": false,
+  "rustflags": [],
+  "schema": "foundation-epoch256-standalone-terminal-qualification-plan-v1",
+  "source_base": "9ca62b97de9a263f2ebc4acdbd1e5e61447ab4be",
+  "source_hashes": {
+    "tools/horizon-epoch256-commit-source/Cargo.lock": "2af0a502740572c80579e420dbafe328735ca5ae0fb03fc609124a9e1acfa77f",
+    "tools/horizon-epoch256-commit-source/Cargo.toml": "0a83ab54e4a6dd521e4c76bd63d459a6954c739ffdb32ee622c5088d8e7b8a9d",
+    "tools/horizon-epoch256-commit-source/src/custody.json": "12f232418905683cc2e40b461e5528e3196ccdd26b43085c0513155c96fc5b59",
+    "tools/horizon-epoch256-commit-source/src/custody.rs": "a878435d156131c95d010a55d2f7f63249174eb1f6a7357095abe6647ed0f097",
+    "tools/horizon-epoch256-commit-source/src/handoff.rs": "4cfa98197776653681c3dcacc2fa11dd2a2a3514c425866a854a2ba7eb144849",
+    "tools/horizon-epoch256-commit-source/src/main.rs": "30686171390b5a434baa0dd7852adf7b623846c1bb56abc93f01347afca36661",
+    "tools/horizon-epoch256-commit-source/src/manager.rs": "2599efdd21e89c5c7e395d2d697b4d8bf47cdfce536545f96e53ed4742e7e75f",
+    "tools/horizon-epoch256-commit-source/src/native.rs": "7f20b431f0068e9bf46a33ca54ee01813f3315c124e39648837360113098035c",
+    "tools/horizon-epoch256-commit-source/src/tests.rs": "dec6b8e41eb8500011f6bd1d4f69d9330a1569a44beb6bba242714e959472d44",
+    "tools/horizon-epoch257-commit-source/Cargo.lock": "c197e26989a75f81df8bdaa6fa3beffde1f2abf5ab11975c737d83884b153a58",
+    "tools/horizon-epoch257-commit-source/Cargo.toml": "e155f57e94ea161147bf44dc1a4de6ef1010ad58d206e5b1190535668c8e59c7",
+    "tools/horizon-epoch257-commit-source/src/delivery260.rs": "52255ce9d244bc3ba082dc360e0b6a343d302df1df5aa047e32869325da17486",
+    "tools/horizon-epoch257-commit-source/src/handoff252.rs": "12c8bcfb7341a3d57e7f85b180e19b9a0c22127f06423c2a228c6bb38a757aa7",
+    "tools/horizon-epoch257-commit-source/src/handoff252/delivery.rs": "e91a3fb0d242b5fe7296525c92873101320041322b7b0189461520951056ac48",
+    "tools/horizon-epoch257-commit-source/src/handoff262.rs": "dee7d9e405084ed7fea418a72cf1acbad3ad30981baedfadcfb810676b5618e3",
+    "tools/horizon-epoch257-commit-source/src/handoff262/delivery.rs": "2ec006a4cc3d26b0213c92d8808439a5a88fdf7c0e71095fc57e8ea00c488874",
+    "tools/horizon-epoch257-commit-source/src/hourly230.rs": "28bff15d30073d12bbe8cd9f060207bd007d1b8194e5e641a9873dd9eee11f38",
+    "tools/horizon-epoch257-commit-source/src/main.rs": "a1990453f63b7737d2f63c2d3c18c244ed47ff11f84965acf9bb74659e9cf7d8"
+  },
+  "static_command": [
+    "/var/lib/jetstreamer/horizon256-terminal-build-dec12-v1/output/horizon-epoch256-commit-source",
+    "--check-epoch256-custody"
+  ],
+  "static_inputs": {
+    "active_guard": {
+      "length": 1952,
+      "mode": 384,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/guard-receipts/sample-ac6462a474bd4e4abe6d672f75cc605a.json",
+      "sha256": "09b3d7cea41a7cc8ba0735f2efd3eee2837a552d6bcfaee1ddbc7f07f0e46cf6"
+    },
+    "admission": {
+      "length": 612,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/capacity-witness-121816-12664501777/admission.json",
+      "sha256": "4f457c57a35e9804b27b88feef1460264cfb4735eaf88c4b281638cf76807f6a"
+    },
+    "first_guard": {
+      "length": 1526,
+      "mode": 384,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/guard-receipts/sample-5cc6b6a826da43d7bcbdecb256335b83.json",
+      "sha256": "95a0238c655cc59335f9d1a7cdb2c2d5720015fd14223d36f17b9efd66b9723a"
+    },
+    "guard_plan": {
+      "length": 492,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/capacity-witness-121816-12664501777/guard-plan.json",
+      "sha256": "1c3d68645c8aeab6c35ec718dde6a9a6b6ab3a8e7e6c114f6f7c536eff430d0f"
+    },
+    "guard_validation": {
+      "length": 508,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/static-guard-validation.json",
+      "sha256": "bba0a1a6f050e67bb060692aa5ed1d49009735bfaf794392578657d156aedc95"
+    },
+    "handoff": {
+      "length": 798,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/capacity-witness-121816-12664501777/handoff.json",
+      "sha256": "fc29386b52f4e38b05103918fee3f30c3d2dde9b4e9fd82df57ad0cdbaf123ae"
+    },
+    "inputs": {
+      "length": 5733,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/replay-inputs.json",
+      "sha256": "1b6fd63ffb20e7fbf8c8525e2f3a8438726f3ab349b14b55f4bfe0232316e850"
+    },
+    "manifest": {
+      "length": 27691,
+      "mode": 292,
+      "path": "/var/lib/jetstreamer/horizon256-singleton-static-preflight-v1/cohort-manifest.json",
+      "sha256": "c45e88dbafd41f67174ceeddb4bf3a525616a786fd006e4aa3449b6ec6877838"
+    },
+    "namespace": {
+      "length": 1689,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/namespace.json",
+      "sha256": "aa8962f02a41eb3926dd753b087e772f149844bd7c292d9cfd8784cd24ecc2b1"
+    },
+    "preparation": {
+      "length": 1829,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/preparation.json",
+      "sha256": "8449e033363bc956a3ae15c3b213183acb5e3ff40abf2d7794871b978a21e4f7"
+    },
+    "profile": {
+      "length": 6878,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/profile.json",
+      "sha256": "6bea7df4fc9dd672d9f6938c9aeb180ebf7f3602c1c3cbbc59c07ae6ec706975"
+    },
+    "progress": {
+      "length": 2348,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/first-protected-progress.json",
+      "sha256": "43aaee3ad5e8cdd9c187c99a42b8af619cdcfe0af9969dfb3b242e180e23ed9d"
+    },
+    "registration": {
+      "length": 1433,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/cadence-registration.json",
+      "sha256": "d985e9a9d561615a31c4445e8c25cbb391cf73e10e84bb7c9e300f750c539cc4"
+    },
+    "roster": {
+      "length": 20039,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/capacity-witness-121816-12664501777/roster.json",
+      "sha256": "26405a8165a5c0856089612ab09ceaff6eb806b38d44e70a7ead64dbc4e376b7"
+    },
+    "static_guard_plan": {
+      "length": 494,
+      "mode": 256,
+      "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/static-guard-plan.json",
+      "sha256": "7c2ecda36f0ea4d072c5925b8437d71c8b85d043d2f288e9b516d038e03e46e9"
+    },
+    "token": {
+      "length": 912,
+      "mode": 292,
+      "path": "/var/lib/jetstreamer/horizon256-singleton-dispatch-v1/tokens/fe06200f82074fc38ef370999d6024dd",
+      "sha256": "f7bd558e5f0a09b65b26cc3a60643d9e5d07d6032ee75cfacee726b6399cd9d8"
+    }
+  },
+  "terminal_observed": false
+}
