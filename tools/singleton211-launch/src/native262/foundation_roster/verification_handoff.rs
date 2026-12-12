@@ -338,6 +338,21 @@ const SCOPES: &[Scope] = &[
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: false,
     },
+    Scope {
+        state: "horizon266-115161723-retained-private-verification-v1",
+        runtime: "horizon266-115161723-retained-disk-dec12-v1",
+        units: [
+            "foundation-266-115161723-retained-verification-dispatch-v1.service",
+            "qa-foundation-266-115161723-retained-private-verification-v1.service",
+            "foundation-266-115161723-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115161723_retained/verify_private.py"
+        ),
+        admin_cores: ("63", "63,127"),
+        verify_cores: ("56-57", "56-57,120-121"),
+        digest_admission: false,
+    },
 
     Scope {
         state: "horizon266-115150480-retained-private-verification-v1",
@@ -427,6 +442,21 @@ const SCOPES: &[Scope] = &[
         ),
         admin_cores: ("47", "47,111"),
         verify_cores: ("32-33", "32-33,96-97"),
+        digest_admission: false,
+    },
+    Scope {
+        state: "horizon230-99698428-retained-private-verification-v2",
+        runtime: "horizon230-99698428-retained-disk-dec12-v2",
+        units: [
+            "foundation-230-99698428-retained-verification-dispatch-v2.service",
+            "qa-foundation-230-99698428-retained-private-verification-v2.service",
+            "foundation-230-99698428-retained-verification-collect-v2.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99698428_retained_v3/verify_private.py"
+        ),
+        admin_cores: ("45", "45,109"),
+        verify_cores: ("38-39", "38-39,102-103"),
         digest_admission: false,
     },
     Scope {
@@ -959,6 +989,23 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retained266_next_lifecycle_preserves_212_230_and_delivery256_cpu_disjointness() {
+        let units=["foundation-266-115161723-retained-verification-dispatch-v1.service","qa-foundation-266-115161723-retained-private-verification-v1.service","foundation-266-115161723-retained-verification-collect-v1.service"];
+        for (i,unit) in units.iter().enumerate() {
+            let (scope,stage)=route(unit).unwrap(); assert_eq!(stage.index(),i);
+            assert_eq!(scope.state,"horizon266-115161723-retained-private-verification-v1");
+            assert_eq!(scope.admin_cores,("63","63,127"));assert_eq!(scope.verify_cores,("56-57","56-57,120-121"));
+            assert_eq!(scope.actor_path(),Path::new("/var/lib/jetstreamer/horizon266-115161723-retained-private-verification-v1/verify-private.py"));
+        }
+        for unit in ["qa-foundation-212-91677935-retained-private-verification-v1.service","qa-foundation-230-99689371-retained-private-verification-v2.service"] {
+            let (scope,stage)=route(unit).unwrap();assert_eq!(stage.index(),1);
+            let cores=units::parse_cpu_list(scope.verify_cores.1).unwrap();
+            assert!(cores.is_disjoint(&units::parse_cpu_list("56-63,120-127").unwrap()));
+        }
+        assert!(route("foundation-266-115161723-retained-verification-dispatch-v2.service").is_none());
+    }
+
 
     #[test]
     fn retained_212_91677935_verifier_prices_the_exact_chain() {
@@ -987,6 +1034,36 @@ mod tests {
                   "check-retained212-91677935-poh-transcript", "compare-retained212-91677935-strict-overlap",
                   "check-retained212-91677935-full-overlap-completion", "timeout=2400",
                   "timeout=3600", "RuntimeMaxSec=6600"] {
+            assert!(actor.contains(k), "{k}");
+        }
+    }
+    #[test]
+    fn retained_230_99698428_verifier_prices_the_exact_chain() {
+        let worker = "qa-foundation-230-99698428-retained-private-verification-v2.service";
+        let (scope, stage) = route(worker).unwrap();
+        assert_eq!(stage, Stage::Verify);
+        assert_eq!(scope.state, "horizon230-99698428-retained-private-verification-v2");
+        assert_eq!(scope.runtime, "horizon230-99698428-retained-disk-dec12-v2");
+        assert_eq!(scope.envelope(stage), (5 << 30, 64 << 20, ("38-39", "38-39,102-103")));
+        for (unit, expected) in [
+            ("foundation-230-99698428-retained-verification-dispatch-v2.service", Stage::Dispatch),
+            ("foundation-230-99698428-retained-verification-collect-v2.service", Stage::Collect),
+        ] {
+            let (s, got) = route(unit).unwrap();
+            assert_eq!(got, expected);
+            assert_eq!(s.state, scope.state);
+            assert_eq!(s.envelope(got), (1 << 30, 4 << 20, ("45", "45,109")));
+        }
+        let prior = route(&worker.replace("99698428", "99689371")).unwrap().0;
+        assert_ne!(scope.runtime, prior.runtime);
+        assert_ne!(scope.state, prior.state);
+        assert_ne!(scope.actor, prior.actor);
+        assert!(route(&worker.replace("v2.", "v1.")).is_none());
+        let actor = std::str::from_utf8(scope.actor).unwrap();
+        for k in ["qualify-retained230-99698428-poh-source", "check-retained230-99698428-poh-terminal",
+                  "check-retained230-99698428-poh-transcript", "compare-retained230-99698428-strict-overlap",
+                  "check-retained230-99698428-full-overlap-completion", "timeout=1800",
+                  "timeout=4350", "RuntimeMaxSec=6600"] {
             assert!(actor.contains(k), "{k}");
         }
     }
