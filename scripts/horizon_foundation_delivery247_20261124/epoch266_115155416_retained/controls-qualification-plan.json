@@ -12,10 +12,25 @@
     "Actual successful builds seal dispatch and automatic verification; fresh production admission remains separate."
   ],
   "compiler_preparation_only": true,
+  "compiler_scope": {
+    "collector_seconds": 180,
+    "cpus": [
+      32,
+      33,
+      34,
+      35
+    ],
+    "fleet_seconds": 240,
+    "maximum_disk_bytes": 134217728,
+    "memory_max_bytes": 6442450944,
+    "memory_swap_max_bytes": 0,
+    "native_seconds": 180,
+    "private_noswap_tmp_bytes": 1073741824
+  },
   "compiler_started": false,
   "current_native_release": {
-    "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-native/native-roster-release.json",
-    "sha256": "9cf744312d61411c613b9b4c05cbb29ee09f7e1f5e9074cca034e868cec6d7df"
+    "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-native/native-roster-release.json",
+    "sha256": "5237c85be84f25cae2711e01507b7425c689d80a9db2eb509914510dbe64666a"
   },
   "epoch": 266,
   "full_extent": {
@@ -34,7 +49,8 @@
   "publication_authorized": false,
   "required_new_source_paths": [
     "scripts/horizon_foundation_delivery247_20261124/epoch266_115155416_retained/worker_exec_probe.py",
-    "scripts/horizon_foundation_delivery247_20261124/epoch266_115155416_retained/test_worker_exec_probe.py"
+    "scripts/horizon_foundation_delivery247_20261124/epoch266_115155416_retained/test_worker_exec_probe.py",
+    "scripts/horizon_foundation_delivery247_20261124/epoch266_115155416_retained/prepare_compiler_kits.py"
   ],
   "resource_census_taken": false,
   "roles": {
@@ -68,16 +84,16 @@
         ]
       ],
       "donor_artifact": {
-        "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-collector/output/horizon266-overlap-compare",
-        "sha256": "4e82fda1b3d5c50d1c76da14fdb9a791e7de22b32f700b623f17bd9d6ee70ba2"
+        "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-collector/output/horizon266-overlap-compare",
+        "sha256": "67507706f5bdcd2e9a3406a2154f5c031da01d2619bb8d7f7ed7b65196160ec3"
       },
       "donor_build": {
-        "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-collector/accepted-build.json",
-        "sha256": "9ebb1cf0b3a7f22514b46bbe3e60a7665628089ff41bb018df24e391c7eeee65"
+        "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-collector/accepted-build.json",
+        "sha256": "9a1300293750a11b730548f13637e6e0c4f734c1822b8199793937243206e302"
       },
       "donor_build_script": {
-        "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-collector/build.py",
-        "sha256": "eb23f52ce18ad354fe8414e9c42a36d858fc3ceebce92b1a3334c11b8ebb8c69"
+        "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-collector/build.py",
+        "sha256": "3ae6da8bd48e91becb7571da7b05bf62f86eddca5e028e6671f32e3f954cbca2"
       },
       "donor_compiler": {
         "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
@@ -142,16 +158,16 @@
         "/home/ubuntu/workspace/jetstreamer/target/release/deps/liburl-aab30bab24c3367b.rlib": "cc3e20512f3b70557d98f5af3785a2e9f02af2ef2c34d4b7fc9a983fe4940d50"
       },
       "donor_source_manifest": {
-        "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-collector/sources.json",
-        "sha256": "1f84676b71993ce433c961a98d52b3765f7ff1c070dd01b7511764d0ede9d015"
+        "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-collector/sources.json",
+        "sha256": "69778e5a80a31ef266595ede8fd7a02708feabd3a7ac6a9aa13f836051941eed"
       },
       "exact_donor_commands": [
         [
           "/usr/bin/env",
           "CARGO=/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
           "CARGO_CRATE_NAME=jetstreamer_horizon",
-          "CARGO_MANIFEST_DIR=/home/ubuntu/.jetstreamer-private/foundation212-controls-e229-union-dec12/jetstreamer-horizon",
-          "CARGO_MANIFEST_PATH=/home/ubuntu/.jetstreamer-private/foundation212-controls-e229-union-dec12/jetstreamer-horizon/Cargo.toml",
+          "CARGO_MANIFEST_DIR=/home/ubuntu/.jetstreamer-private/foundation230-retry288-controls-dec12/jetstreamer-horizon",
+          "CARGO_MANIFEST_PATH=/home/ubuntu/.jetstreamer-private/foundation230-retry288-controls-dec12/jetstreamer-horizon/Cargo.toml",
           "CARGO_PKG_AUTHORS=sam0x17:anza-team",
           "CARGO_PKG_DESCRIPTION=",
           "CARGO_PKG_HOMEPAGE=",
@@ -296,7 +312,7 @@
           "native=/home/ubuntu/.jetstreamer-private/checkpoint-prefix-20261119-v1/production/target/release/build/blst-61e61eaf76668c94/out",
           "--extern",
           "sha2=/home/ubuntu/.jetstreamer-private/checkpoint-prefix-20261119-v1/production/target/release/deps/libsha2-e795bf657e758cfe.rlib",
-          "/home/ubuntu/.jetstreamer-private/foundation212-controls-e229-union-dec12/tools/horizon266-overlap-compare/build.rs",
+          "/home/ubuntu/.jetstreamer-private/foundation230-retry288-controls-dec12/tools/horizon266-overlap-compare/build.rs",
           "-o",
           "/tmp/generate-overlap-visitor"
         ],
@@ -365,7 +381,7 @@
           "log=/home/ubuntu/.jetstreamer-private/checkpoint-prefix-20261119-v1/production/target/release/deps/liblog-7c464705bf8c0e04.rlib",
           "--cfg",
           "feature=\"epoch226-checkpoint-continuation-diagnostic\"",
-          "/home/ubuntu/.jetstreamer-private/foundation212-controls-e229-union-dec12/tools/horizon266-overlap-compare/src/main.rs",
+          "/home/ubuntu/.jetstreamer-private/foundation230-retry288-controls-dec12/tools/horizon266-overlap-compare/src/main.rs",
           "-o",
           "/tmp/horizon266-overlap-compare"
         ],
@@ -431,7 +447,7 @@
           "log=/home/ubuntu/.jetstreamer-private/checkpoint-prefix-20261119-v1/production/target/release/deps/liblog-7c464705bf8c0e04.rlib",
           "--cfg",
           "feature=\"epoch226-checkpoint-continuation-diagnostic\"",
-          "/home/ubuntu/.jetstreamer-private/foundation212-controls-e229-union-dec12/tools/horizon266-overlap-compare/src/main.rs",
+          "/home/ubuntu/.jetstreamer-private/foundation230-retry288-controls-dec12/tools/horizon266-overlap-compare/src/main.rs",
           "-o",
           "/tmp/overlap-tests",
           "--test"
@@ -471,16 +487,16 @@
         ]
       ],
       "donor_artifact": {
-        "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-fleet/output/jetstreamer-r2",
-        "sha256": "35dc538d357c7658022218a20ec5b500753cc03636149445064f461c27492646"
+        "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-fleet/output/jetstreamer-r2",
+        "sha256": "06c893430489e694e9fcc139d068e8c0ebb7da6267390073d96687227f316c3c"
       },
       "donor_build": {
-        "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-fleet/accepted-build.json",
-        "sha256": "b88bad8d954e021e741203ce654fb29991a170e6e0745e9210af0cd80998e6d2"
+        "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-fleet/accepted-build.json",
+        "sha256": "26b18853cfe35ac59947511d7cf0831bba63306907bcdbae6062ed7fa1b12060"
       },
       "donor_build_script": {
-        "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-fleet/build.py",
-        "sha256": "f484f55e0577d473bd2f69ac2a312b6cea648cc7d2dee74ae60a93f345bf2bad"
+        "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-fleet/build.py",
+        "sha256": "1bd0605e60b44f6fb696982a01bff54ed7eabfaba3441a75e9e099e5fd8332db"
       },
       "donor_compiler": {
         "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
@@ -523,8 +539,8 @@
         "/home/ubuntu/workspace/jetstreamer/target/release/deps/liburl-aab30bab24c3367b.rlib": "cc3e20512f3b70557d98f5af3785a2e9f02af2ef2c34d4b7fc9a983fe4940d50"
       },
       "donor_source_manifest": {
-        "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-fleet/sources.json",
-        "sha256": "192e8b4a6773c07d4479d1b500fa682fc5a6ae17009ae8abbb38e0da4af336d1"
+        "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-fleet/sources.json",
+        "sha256": "b5f294b3c79db7c2e58b0eaa91bd9fb06474414595665bd87a9b5e301e27a5fc"
       },
       "exact_donor_commands": [
         [
@@ -552,7 +568,7 @@
           "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
           "--extern",
           "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
-          "/home/ubuntu/.jetstreamer-private/foundation212-controls-e229-union-dec12/tools/singleton211-launch/src/lib.rs",
+          "/home/ubuntu/.jetstreamer-private/foundation230-retry288-controls-dec12/tools/singleton211-launch/src/lib.rs",
           "-o",
           "/tmp/libhorizon_singleton211_launch.rlib"
         ],
@@ -611,7 +627,7 @@
           "tokio=/home/ubuntu/workspace/jetstreamer/target/release/deps/libtokio-309aad71f7138ec5.rlib",
           "--extern",
           "url=/home/ubuntu/workspace/jetstreamer/target/release/deps/liburl-aab30bab24c3367b.rlib",
-          "/home/ubuntu/.jetstreamer-private/foundation212-controls-e229-union-dec12/jetstreamer-r2/src/main.rs",
+          "/home/ubuntu/.jetstreamer-private/foundation230-retry288-controls-dec12/jetstreamer-r2/src/main.rs",
           "-o",
           "/tmp/reader-tests"
         ],
@@ -669,7 +685,7 @@
           "tokio=/home/ubuntu/workspace/jetstreamer/target/release/deps/libtokio-309aad71f7138ec5.rlib",
           "--extern",
           "url=/home/ubuntu/workspace/jetstreamer/target/release/deps/liburl-aab30bab24c3367b.rlib",
-          "/home/ubuntu/.jetstreamer-private/foundation212-controls-e229-union-dec12/jetstreamer-r2/src/main.rs",
+          "/home/ubuntu/.jetstreamer-private/foundation230-retry288-controls-dec12/jetstreamer-r2/src/main.rs",
           "-o",
           "/tmp/jetstreamer-r2"
         ]
@@ -729,16 +745,16 @@
         ]
       ],
       "donor_artifact": {
-        "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-native/output/horizon-native262-foundation-roster",
-        "sha256": "7e64695f9fc823480a76361d5d3798ac7081d34d6dedc7998f013d898203a633"
+        "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-native/output/horizon-native262-foundation-roster",
+        "sha256": "e5e49e19b898d2a860c5e19f09268fc2686df5ef973a123327020d70358a0b75"
       },
       "donor_build": {
-        "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-native/accepted-build.json",
-        "sha256": "791b22c4b520653730737b00055dd0c309ab3dc67e99992bed00678f71458adb"
+        "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-native/accepted-build.json",
+        "sha256": "3aa976b005d53211543e31918e8e8c9aeac01d5068181632e1e90a5c5f6d8d8f"
       },
       "donor_build_script": {
-        "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-native/build.py",
-        "sha256": "7c0ad42c6daa517f0374be0a1d5de2356f680aabf25858a6d1e57e29e2bd4fe1"
+        "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-native/build.py",
+        "sha256": "ca200659e52e67430fe2466c129575ee2d30792098465dc26d61339c2df27755"
       },
       "donor_compiler": {
         "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
@@ -781,8 +797,8 @@
         "/home/ubuntu/workspace/jetstreamer/target/release/deps/liburl-aab30bab24c3367b.rlib": "cc3e20512f3b70557d98f5af3785a2e9f02af2ef2c34d4b7fc9a983fe4940d50"
       },
       "donor_source_manifest": {
-        "path": "/var/lib/jetstreamer/horizon212-91671049-controls-dec12-v3-native/sources.json",
-        "sha256": "98e15a0c86c74005b48c5d5c90b8dbbbf93efa574b1bd0b05f31a16367b1aab1"
+        "path": "/var/lib/jetstreamer/horizon230-99689371-controls-retry288-dec12-v2-native/sources.json",
+        "sha256": "8301046ef3e16cfd586b19d292ea9e87453793f14ba6b2de149414b36a73f415"
       },
       "exact_donor_commands": [
         [
@@ -810,7 +826,7 @@
           "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
           "--extern",
           "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
-          "/home/ubuntu/.jetstreamer-private/foundation212-controls-e229-union-dec12/tools/singleton211-launch/src/lib.rs",
+          "/home/ubuntu/.jetstreamer-private/foundation230-retry288-controls-dec12/tools/singleton211-launch/src/lib.rs",
           "-o",
           "/tmp/libhorizon_singleton211_launch.rlib"
         ],
@@ -826,7 +842,7 @@
           "dependency=/tmp",
           "--extern",
           "horizon_singleton211_launch=/tmp/libhorizon_singleton211_launch.rlib",
-          "/home/ubuntu/.jetstreamer-private/foundation212-controls-e229-union-dec12/tools/singleton211-launch/src/bin/horizon-native262-foundation-roster.rs",
+          "/home/ubuntu/.jetstreamer-private/foundation230-retry288-controls-dec12/tools/singleton211-launch/src/bin/horizon-native262-foundation-roster.rs",
           "-o",
           "/tmp/horizon-native262-foundation-roster"
         ],
@@ -855,7 +871,7 @@
           "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
           "--extern",
           "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
-          "/home/ubuntu/.jetstreamer-private/foundation212-controls-e229-union-dec12/tools/singleton211-launch/src/lib.rs",
+          "/home/ubuntu/.jetstreamer-private/foundation230-retry288-controls-dec12/tools/singleton211-launch/src/lib.rs",
           "-o",
           "/tmp/roster-tests",
           "--test",
@@ -878,8 +894,8 @@
     }
   },
   "schema": "foundation-266-115155416-controls-source-qualification-plan-v1",
-  "source_base": "99ba36eaed3c185fc66c1770f5f228a8e8b1bdf8",
-  "source_checkout": "/home/ubuntu/.jetstreamer-private/foundation266-retained115155416-exec-proof-dec12",
+  "source_base": "48c56c16f",
+  "source_checkout": "/home/ubuntu/.jetstreamer-private/foundation266-controls-union-v989-dec12",
   "strict_overlap": {
     "blocks": 13200,
     "first": 115133734,
