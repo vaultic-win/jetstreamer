@@ -37,6 +37,8 @@ second total. The historical estimates cannot establish a live fit.
 Use the configured operator's clean, private detached checkout. Merge the
 generators and the coordinated shared compiler source before rendering.
 Keep the ancestry of the E230 v3 denial and v4 EOF fixture and any E229 or E264 sources.
+Include the E266 dispatch generator, both Rust templates, dispatcher and
+selector list before the first private commit if the joint dispatcher is needed.
 Use absolute, fresh staging directories under a trusted parent.
 
 ```sh
@@ -80,16 +82,45 @@ For a combined release run the E229 generator per its own README next and
 commit exactly its 7 changes and 23 additions as E229_EMIT.
 
 If the E264 retry is ready, start from the clean E229_EMIT commit with the
-E264 generator already present. Render E264 using the two genuine E264
-fixture receipts and commit only the seven modified files and twelve new
-ones. Its profile binds the retry's 484 GiB limit, 530,562,678,784 bytes of
+E264 generator already present. Render E264 using the genuine v3 workerless
+receipt `6736057a` and a successful v4 copied-worker EOF receipt. The v3 EOF
+failed before readiness. Preserve that failure separately. Commit only the
+seven modified files and twelve new ones. Its profile binds the retry's 484 GiB limit, 530,562,678,784 bytes of
 total disk, seven retained inputs and cores 28–35 with siblings 92–99.
 It shares the existing E264 checkpoint list. Its Rust additions include one
 native module, one verification actor and one collector module.
 
+To include the joint dispatcher for E266, record the current clean commit
+as PRE_266. This must be the E264 private commit if included, otherwise
+E229_EMIT. Run the following once as the checkout owner.
+
+```sh
+PRE_266=$(git rev-parse HEAD)
+/usr/bin/python3 -IB "$OP/../epoch266_115161723_joint/overlay.py" emit
+git diff --check
+```
+
+Commit only the modified `verification_handoff.rs` and new
+`epoch266_115161723_joint/emitted266.json` directly on PRE_266. This step
+leaves the original E266 actor and collector intact. The audit regenerates
+the registry and binds the dispatcher, selector list, generator and both
+Rust templates to the direct parent.
+
 Set BUILD to the last private commit. Keep a clean detached checkout there
 for compilation. In a separate detached checkout of BUILD, use exactly one
-of the following restoration commands. For all three epochs, run
+of the following restoration commands. For all four routes, run
+
+```sh
+/usr/bin/python3 -IB "$OP/overlay.py" restore --epoch230-emitted "${E230_EMIT:?}" --with-229 --epoch229-emitted "${E229_EMIT:?}" --epoch266-base "${PRE_266:?}"
+```
+
+For E230, E229 and the E266 dispatcher without the E264 retry, run
+
+```sh
+/usr/bin/python3 -IB "$OP/overlay.py" restore --epoch230-emitted "${E230_EMIT:?}" --with-229 --epoch266-base "${PRE_266:?}"
+```
+
+For E230, E229 and E264 without the additional E266 dispatcher, run
 
 ```sh
 /usr/bin/python3 -IB "$OP/overlay.py" restore --epoch230-emitted "${E230_EMIT:?}" --with-229 --epoch229-emitted "${E229_EMIT:?}"
@@ -137,10 +168,18 @@ maps and methods to verify actual acceptances. For the joint operator, see
 | --- | --- | --- | --- |
 | E230 and E229 | 317 / 137 / 690 | 148 / 300 / 57 | 109 |
 | E230, E229 and E264 | 319 / 138 / 692 | 153 / 304 / 58 | 114 |
+| E230, E229 and E266 dispatch | 318 / 137 / 691 | 149 / 300 / 57 | 110 |
+| E230, E229, E264 and E266 dispatch | 320 / 138 / 693 | 154 / 304 / 58 | 115 |
 
 E264 adds five native, four collector and one fleet test. Two native tests,
 one collector test and the fleet test require explicit ignored-test runs.
-All three runtimes must be sealed before qualifying the three-epoch build.
+The E266 dispatcher adds one nonignored native selector and one actor
+input to each native and fleet dependency map containing the verifier
+registry. Those same maps must retain the original worker and collector
+actor. All other dependency maps retain their previous inputs. Verify the
+E266 dispatcher transition separately before admitting owners that the
+original dispatcher cannot recognize. The build grants no installation
+or activation authority.
 
 ## Runtime and build boundary
 

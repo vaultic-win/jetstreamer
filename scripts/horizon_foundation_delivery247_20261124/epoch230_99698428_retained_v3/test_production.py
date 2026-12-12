@@ -223,6 +223,20 @@ class Production(unittest.TestCase):
             if kind=="collector":
                 self.assertIn(O.H.split("epoch230_99698428_retained_v3")[0]+"epoch264_114149276_retained/epoch-hashes.txt",plain)
 
+    def test_optional_264_requires_workerless_v3_and_eof_v4(self):
+        # Only the denial has a known digest here. The EOF digest is synthetic.
+        for phase,version,pin in (("workerless","v3",O.E264_DENIAL),("worker-eof","v4","1"*64)):
+            path=f"/var/lib/jetstreamer/horizon264-114149276-retained-{phase}-dec12-{version}/verified-drain.json"
+            ref=dict(path=path,sha256=pin)
+            O.retry_fixture(ref,phase)
+            for name in set(("v1","v2","v3","v4","v5"))-{version}:
+                self.rejects(O.retry_fixture,dict(ref,path=path.replace(version+"/",name+"/")),phase)
+            self.rejects(O.retry_fixture,dict(ref,sha256="1"*64 if phase=="workerless" else O.E264_DENIAL),phase)
+            self.rejects(O.retry_fixture,dict(ref,sha256=O.E264_FAILED_EOF),phase)
+            self.rejects(O.retry_fixture,ref,"workerless" if phase=="worker-eof" else "worker-eof")
+            self.rejects(O.retry_fixture,dict(ref,sha256="0"*64),phase)
+            self.rejects(O.retry_fixture,dict(ref,sha256="f"*63),phase)
+
     def test_optional_264_dependency_rejections(self):
         entry=[O.E264_ACTOR, "mod retained264_114149276_retry;", "hourly264_114149276_retry.rs"]
         policy=O.tree_git("show",O.DONOR+":"+O.C+"terminal/hourly264_114149276.rs").decode()
@@ -259,6 +273,96 @@ class Production(unittest.TestCase):
         for name in paths:
             with self.assertRaises(AssertionError):
                 O.check_retry_manifest(body,O.DONOR,{k:v for k,v in paths.items() if k!=name})
+
+    def test_dispatch_projections_with_and_without_retry(self):
+        self.assertEqual(O.digest(O.tree_git("show",O.DONOR+":"+O.E266_ORIGINAL)),
+            "ce82de7c6fc31409aa3414894ab61549461072cfc34901ae4189abfba4ca1816")
+        for kind,counts in (("native",(318,320)),("collector",(137,138)),("fleet",(691,693))):
+            d=self.donors[kind]
+            for retry,count in zip((False,True),counts):
+                paths=Q.projected(d["source_hashes"],True,retry,True)
+                self.assertEqual(len(paths),count)
+                self.assertEqual(paths-Q.projected(d["source_hashes"],True,retry),
+                                 set() if kind=="collector" else {O.E266_ACTOR})
+                union=set()
+                for rows in d[Q.NAMES[kind]].values():
+                    result=Q.projected(rows,True,retry,True)
+                    self.assertEqual(O.E266_ACTOR in result,O.V in rows)
+                    self.assertEqual(O.E266_ORIGINAL in result,O.V in rows)
+                    union.update(result)
+                    if O.V in rows:
+                        self.rejects(Q.projected,set(rows)-{O.E266_ORIGINAL},True,retry,True)
+                self.assertEqual(paths,union)
+        self.rejects(Q.projected,{},False,False,True)
+        self.rejects(Q.projected,{},True,False,1)
+
+    def test_dispatch_selector_only_enrolls_one_native_test(self):
+        suite=dict(native=[dict(selector=O.E266_TEST,ignored=False)],collector=[],fleet=[])
+        self.assertEqual(Q.checked_suite(O.E266_SELECTORS,suite),suite)
+        for kind,d in self.donors.items():
+            self.assertEqual(Q.added_tests([suite],kind,d["additional_exact_tests"]),suite[kind])
+        for keys,value in ((("native",0,"ignored"),True),(("native",0,"ignored"),0),
+                           (("native",0,"selector"),"foreign::test"),(("native",),[]),
+                           (("fleet",),suite["native"]),(("collector",),suite["native"])):
+            self.rejects(Q.checked_suite,O.E266_SELECTORS,changed(suite,keys,value))
+        self.rejects(Q.checked_suite,O.E266_SELECTORS,dict(suite,extra=[]))
+
+    def test_dispatch_requires_postimage_actor_and_unchanged_worker(self):
+        # Synthetic module text only. Never create an emitted revision or a successful build.
+        actor=b"dispatch\n"
+        suite=dict(native=[dict(selector=O.E266_TEST,ignored=False)],collector=[],fleet=[])
+        selectors=json.dumps(suite).encode()
+        original=O.E266_ORIGINAL
+        includes=''.join('include_bytes!("../../../../../'+name+'")\n' for name in (original,O.E266_ACTOR))
+        text=(includes+"#[test]\nfn "+O.E266_TEST.rsplit("::",1)[-1]+"() {}\n").encode()
+        meta=dict(schema="foundation-266-115161723-joint-dispatch-v1",control_ancestor=O.DONOR,
+                  modified={O.V:O.digest(text)},generated={},
+                  actor=dict(path=O.E266_ACTOR,sha256=O.digest(actor)),
+                  selectors=dict(path=O.E266_SELECTORS,sha256=O.digest(selectors)))
+        changes={O.V:"M",O.E266_MANIFEST:"A"}
+        args=(O.DONOR,changes,text,actor,selectors)
+        O.check_dispatch_manifest(meta,*args)
+        for keys,value in ((("actor","path"),original),(("actor","sha256"),"a"*64),
+                           (("selectors","path"),O.SELECTORS),(("selectors","sha256"),"b"*64),
+                           (("control_ancestor",),"0"*40),(("schema",),"other"),
+                           (("modified",O.V),O.PRIOR[O.V]),(("generated",),{O.N:"e"*64})):
+            self.rejects(O.check_dispatch_manifest,changed(meta,keys,value),*args)
+        self.rejects(O.check_dispatch_manifest,meta,O.DONOR,changes|{original:"M"},text,actor,selectors)
+        self.rejects(O.check_dispatch_manifest,meta,O.DONOR,{O.V:"M"},text,actor,selectors)
+        for old,new in ((original,"foreign"),(O.E266_ACTOR,"foreign"),("#[test]","#[ignore]\n#[test]"),
+                        ("#[test]","#[test]\n#[ignore]"),("include_bytes!","include_str!")):
+            bad=text.replace(old.encode(),new.encode())
+            self.rejects(O.check_dispatch_manifest,dict(meta,modified={O.V:O.digest(bad)}),
+                         O.DONOR,changes,bad,actor,selectors)
+        bad=json.dumps(changed(suite,("native",0,"ignored"),True)).encode()
+        self.rejects(O.check_dispatch_manifest,changed(meta,("selectors","sha256"),O.digest(bad)),
+                     O.DONOR,changes,text,actor,bad)
+
+    def test_dispatch_and_legacy_restoration_ledger(self):
+        self.rejects(O.selector_paths,False,False,True)
+        self.rejects(O.selector_paths,True,True,1)
+        for retry in (False,True):
+            for dispatch in (False,True):
+                names=O.selector_paths(True,retry,dispatch)
+                self.assertEqual(names,[O.SELECTORS,O.E229_SELECTORS]+([O.E264_SELECTORS] if retry else [])+
+                                 ([O.E266_SELECTORS] if dispatch else []))
+                body=dict(schema="foundation-230-99698428-source-relocations-v1",
+                    private_build="d"*40,epoch230_emitted="a"*40,joined_229=True,joined_264=retry,
+                    epoch229_emitted="b"*40 if retry else None,joined_266=dispatch,
+                    epoch266_base="c"*40 if dispatch else None,selectors=names,
+                    collector_entry=O.C+"main_retained230_next.rs",production_admitted=False,
+                    publication_authorized=False)
+                O.check_ledger(body)
+                for key,value in (("joined_266",not dispatch),("joined_264",not retry),("joined_229",False),
+                                  ("selectors",names[:-1]),("production_admitted",True),
+                                  ("publication_authorized",True),("collector_entry",O.C+"main.rs")):
+                    self.rejects(O.check_ledger,changed(body,(key,),value))
+                if dispatch:
+                    for value in ("",None,body["private_build"],body["epoch229_emitted"],body["epoch230_emitted"]):
+                        self.rejects(O.check_ledger,dict(body,epoch266_base=value))
+        # Never let the joint revision reuse the preceding generation or skip a parent.
+        self.rejects(O.check_dispatch_source,O.DONOR,O.DONOR)
+        self.rejects(O.check_dispatch_source,G.BASE,O.DONOR)
 
     def test_required_suite_counts_and_existing_flags(self):
         suite=read_json("control-selectors.json")
