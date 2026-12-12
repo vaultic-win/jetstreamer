@@ -36,6 +36,7 @@ epoch229-hourly-window-98986209-bank98984299-qualification = ["epoch229-hourly-w
 epoch229-hourly-window-98986209-bank98985338-qualification = ["epoch229-hourly-window-98986209-bank98984299-qualification"]
 epoch229-hourly-window-98994104-retained-qualification = ["epoch229-hourly-window-98986209-bank98985338-qualification"]
 epoch229-hourly-window-98994104-bank98989414-qualification = ["epoch229-hourly-window-98994104-retained-qualification"]
+epoch229-hourly-window-98994104-bank98989675-qualification = ["epoch229-hourly-window-98994104-bank98989414-qualification"]
 epoch229-hourly-window-98947808-qualification = ["epoch229-hourly-transaction-demotion-qualification"]
 epoch229-hourly-window-98947808-scratch96-qualification = ["epoch229-hourly-window-98947808-qualification"]
 epoch229-hourly-window-98955115-retained-qualification = ["epoch229-hourly-window-98947808-qualification"]

@@ -1,0 +1,420 @@
+{
+  "blocks": {
+    "98989674": {
+      "all_transaction_signatures_verified": true,
+      "blockhash": "GAgrS8SnCJYskBPMvjHv4LGy3WVLCkmXTf85pYg3kStw",
+      "parent_slot": 98989673,
+      "previous_blockhash": "C3h6n3ZdGbMXbDspzggARJLmbQrNtqRRbSPyYvjGZnjr",
+      "signatures": 1105,
+      "source": {
+        "bytes": 1144053,
+        "path": "/home/ubuntu/.jetstreamer-private/epoch229-98989676-mismatch-dec12-v1/getBlock-98989674-base64.json",
+        "sha256": "12eae1c0784b329c99954cd5ee5824646608971e0c2b80cf7a15a3c1847928e6"
+      },
+      "transactions": 1100
+    },
+    "98989675": {
+      "all_transaction_signatures_verified": true,
+      "blockhash": "C8i6MaXvDGPaPDYVMQGKfgLkSNaK8RA3TFt4EunzAS6d",
+      "parent_slot": 98989674,
+      "previous_blockhash": "GAgrS8SnCJYskBPMvjHv4LGy3WVLCkmXTf85pYg3kStw",
+      "signatures": 881,
+      "source": {
+        "bytes": 968528,
+        "path": "/home/ubuntu/.jetstreamer-private/epoch229-98989676-mismatch-dec12-v1/getBlock-98989675-base64.json",
+        "sha256": "a524f9351921334979701164c8ddac8b0319cba3bdd789f8e5b584281c7f5008"
+      },
+      "transactions": 875
+    },
+    "98989676": {
+      "all_transaction_signatures_verified": true,
+      "blockhash": "HEgtXSBtrsEvPyywxnqjF8VkVB4XHW1N6R1y8r4iXjHY",
+      "parent_slot": 98989675,
+      "previous_blockhash": "C8i6MaXvDGPaPDYVMQGKfgLkSNaK8RA3TFt4EunzAS6d",
+      "signatures": 1325,
+      "source": {
+        "bytes": 1350114,
+        "path": "/home/ubuntu/.jetstreamer-private/epoch229-98989676-mismatch-dec12-v1/getBlock-98989676-base64.json",
+        "sha256": "b3553222b069da0f8cd21ce7c3521ec717191925f61821f7cfa7367dffaec956"
+      },
+      "transactions": 1319
+    }
+  },
+  "boot_id": "6d947943ee2d44eaa0b5bf86f46c9f1f",
+  "called_writable_candidates": [
+    {
+      "error": null,
+      "fee": 5000,
+      "header": [
+        1,
+        0,
+        5
+      ],
+      "index": 469,
+      "instruction_accounts": [
+        [
+          0,
+          2,
+          4,
+          5,
+          3,
+          6,
+          7
+        ],
+        [
+          1,
+          2,
+          0
+        ]
+      ],
+      "instruction_data_hex": [
+        "",
+        "030039c90100000000"
+      ],
+      "payer": "26q1YtPDx2TsB7vMCYCtjuz8BcJGNFafZ86zHDKmZWkC",
+      "program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "program_index": 3,
+      "programs": [
+        "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+      ],
+      "signature": "5AWz7GaZrqJ3m45a5ivGAKnZnSwnhz61c7ZoTPDs1ziQB2jNSfGhtV1o8yRc4FGiZTAY7NCZ2xeS4ynSZwvcJt79",
+      "signatures_verified": 1,
+      "slot": 98989675,
+      "wire": {
+        "bytes": 415,
+        "file": "historical-runtime/fixtures/epoch229-98989675-tx469.bin",
+        "sha256": "a3026794c9625e90ddf3b7c38291481e19b7c64278c76a9e1e762e6698a07d87"
+      }
+    }
+  ],
+  "capture": {
+    "bytes": 50372,
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-98989676-failure-dec12-v1/capture.json",
+    "sha256": "b4f7f36742791fe1e75559c24bbb9e4daf76af8327f4184d3019403fe6c6e0b2"
+  },
+  "failed_vote": {
+    "entry": 3,
+    "fee": 5000,
+    "index": 0,
+    "matches_runtime": false,
+    "offset": 0,
+    "recorded_error": null,
+    "runtime_hash": "Bov8UZcG4BrSCDhxuudgchSjVHa4zFQzy8xmwsSRwJ2x",
+    "signature": "4PSbvbhzrUrJMNvDuomqj6sLSjupbK87w6PLarbDXpTZqYmQcYqutPF1c7rdn6B1hgYod5r73ZJrCnjExrFLq6rA",
+    "slot": 98989676,
+    "vote_account": "T3HspUFX2d3avFTNqbNPUqz9R2tVLfxVFwszQ8QpdMH",
+    "voted_hash": "DT4qp8nTipZ3spEZp3v5xnQUs2exWbYVhegRSGF8yqfh",
+    "voted_slot": 98989675,
+    "voted_slots": [
+      98989672,
+      98989673,
+      98989674,
+      98989675
+    ],
+    "wire": {
+      "bytes": 354,
+      "file": "historical-runtime/fixtures/epoch229-98989676-tx0.bin",
+      "sha256": "25bb7e51c9792631e58dd7d3d0603749e737fcbcc7fcc21db31d7d6f1f269697"
+    }
+  },
+  "first_mismatching_observed_bank": 98989675,
+  "invocation": "c5853b1f687442e3a5a812c4a9e09010",
+  "last_matching_signed_bank": 98989674,
+  "native_cause_proven": false,
+  "parent_pid": "2941189",
+  "prior_observed_bank": {
+    "observed_hash": "7NDLPp5zZ4He23UEmFYivFb5Ke5iYyzjJ9NNuxukjZGW",
+    "slot": 98989414
+  },
+  "publication_authorized": false,
+  "registration": {
+    "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-disk-v1/cadence-registration.json",
+    "sha256": "0660587026ff84102de350566e72c2ea91766444ab5376324f884a5f3350b6e8"
+  },
+  "replay_authorized": false,
+  "runtime_trace": {
+    "bytes": 89370,
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-98989676-failure-dec12-v1/worker-and-parent-filtered.jsonl",
+    "sha256": "249a569f3f1a20b4e8e21c25f34592a5333f9aafaa72dc4d5116916d1fed3a8f"
+  },
+  "schema": "foundation-229-98989676-source-diagnosis-v1",
+  "signed_votes": {
+    "98989674": [
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "Dz5ZvG7aXRXbYP6CKbe7c4QYYidJEic4tbNa1TXJsJXF",
+        "matches_runtime": true,
+        "runtime_hash": "Dz5ZvG7aXRXbYP6CKbe7c4QYYidJEic4tbNa1TXJsJXF",
+        "slot": 98989601
+      },
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "BEYSYfeKMQZCUhWizoNhPAmtPrzxTqkiVWDYUmdv5KKb",
+        "matches_runtime": true,
+        "runtime_hash": "BEYSYfeKMQZCUhWizoNhPAmtPrzxTqkiVWDYUmdv5KKb",
+        "slot": 98989650
+      },
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "RMnVw4PP1E3iDhWVrqHALH3VxP4wH4PzTskqSULzSRT",
+        "matches_runtime": true,
+        "runtime_hash": "RMnVw4PP1E3iDhWVrqHALH3VxP4wH4PzTskqSULzSRT",
+        "slot": 98989651
+      },
+      {
+        "count": 2,
+        "distinct_accounts": 2,
+        "hash": "4MEQ6Z9qkiKD1W7u4Hf2sA5KuzvyXJxCj53UWgiuVZPJ",
+        "matches_runtime": true,
+        "runtime_hash": "4MEQ6Z9qkiKD1W7u4Hf2sA5KuzvyXJxCj53UWgiuVZPJ",
+        "slot": 98989665
+      },
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "C1ZAChKkxgUe4eonGd4P7rw7ZqW3mW6hnP26QL7LJpFE",
+        "matches_runtime": true,
+        "runtime_hash": "C1ZAChKkxgUe4eonGd4P7rw7ZqW3mW6hnP26QL7LJpFE",
+        "slot": 98989666
+      },
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "E6tt3aoEzUMxcb9i8wHETNPKn7YhkZTjjz6njM6Aw3aQ",
+        "matches_runtime": true,
+        "runtime_hash": "E6tt3aoEzUMxcb9i8wHETNPKn7YhkZTjjz6njM6Aw3aQ",
+        "slot": 98989667
+      },
+      {
+        "count": 6,
+        "distinct_accounts": 6,
+        "hash": "HubZcnHL2bcbJnj96v9tjRs5LBMWGBLzN7yfyKACmPCt",
+        "matches_runtime": true,
+        "runtime_hash": "HubZcnHL2bcbJnj96v9tjRs5LBMWGBLzN7yfyKACmPCt",
+        "slot": 98989669
+      },
+      {
+        "count": 319,
+        "distinct_accounts": 319,
+        "hash": "3DwTy2nMXiynxFfb56m1mPXFPVHbYHvL1BxGUWvY9GfA",
+        "matches_runtime": true,
+        "runtime_hash": "3DwTy2nMXiynxFfb56m1mPXFPVHbYHvL1BxGUWvY9GfA",
+        "slot": 98989670
+      },
+      {
+        "count": 517,
+        "distinct_accounts": 517,
+        "hash": "5ie3zwJufC7H7ENF6ma9ivUwvC9srV2wYXWuBSiz3aQs",
+        "matches_runtime": true,
+        "runtime_hash": "5ie3zwJufC7H7ENF6ma9ivUwvC9srV2wYXWuBSiz3aQs",
+        "slot": 98989671
+      },
+      {
+        "count": 37,
+        "distinct_accounts": 37,
+        "hash": "677jugXaYYB29VzQXZkyEc9QuiGYv4t6SHinfxmvPn6F",
+        "matches_runtime": true,
+        "runtime_hash": "677jugXaYYB29VzQXZkyEc9QuiGYv4t6SHinfxmvPn6F",
+        "slot": 98989672
+      },
+      {
+        "count": 3,
+        "distinct_accounts": 3,
+        "hash": "D9G7FQQvbkFpUd6R8X15YwYaKNSNxADcq75kh76fynQy",
+        "matches_runtime": true,
+        "runtime_hash": "D9G7FQQvbkFpUd6R8X15YwYaKNSNxADcq75kh76fynQy",
+        "slot": 98989673
+      }
+    ],
+    "98989675": [
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "EiVkiZHASn5z3g1hNn4mcuznmkrjWGd2kTdY2HPs1ZgE",
+        "matches_runtime": true,
+        "runtime_hash": "EiVkiZHASn5z3g1hNn4mcuznmkrjWGd2kTdY2HPs1ZgE",
+        "slot": 98989598
+      },
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "6sZUgZiBCkd1YvYSsnpEhE47GAxoGRF29dAhHPi4PVcF",
+        "matches_runtime": true,
+        "runtime_hash": "6sZUgZiBCkd1YvYSsnpEhE47GAxoGRF29dAhHPi4PVcF",
+        "slot": 98989602
+      },
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "5pF8qBYyvsywr59pqL1SPN7JyhseEo22ZmZgSdGeMqyv",
+        "matches_runtime": true,
+        "runtime_hash": "5pF8qBYyvsywr59pqL1SPN7JyhseEo22ZmZgSdGeMqyv",
+        "slot": 98989652
+      },
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "32TX5sV38VhaeeFrp4mQ4jU6hS18XeopXABgSByGoEPL",
+        "matches_runtime": true,
+        "runtime_hash": "32TX5sV38VhaeeFrp4mQ4jU6hS18XeopXABgSByGoEPL",
+        "slot": 98989664
+      },
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "C1ZAChKkxgUe4eonGd4P7rw7ZqW3mW6hnP26QL7LJpFE",
+        "matches_runtime": true,
+        "runtime_hash": "C1ZAChKkxgUe4eonGd4P7rw7ZqW3mW6hnP26QL7LJpFE",
+        "slot": 98989666
+      },
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "E6tt3aoEzUMxcb9i8wHETNPKn7YhkZTjjz6njM6Aw3aQ",
+        "matches_runtime": true,
+        "runtime_hash": "E6tt3aoEzUMxcb9i8wHETNPKn7YhkZTjjz6njM6Aw3aQ",
+        "slot": 98989667
+      },
+      {
+        "count": 3,
+        "distinct_accounts": 3,
+        "hash": "HubZcnHL2bcbJnj96v9tjRs5LBMWGBLzN7yfyKACmPCt",
+        "matches_runtime": true,
+        "runtime_hash": "HubZcnHL2bcbJnj96v9tjRs5LBMWGBLzN7yfyKACmPCt",
+        "slot": 98989669
+      },
+      {
+        "count": 14,
+        "distinct_accounts": 14,
+        "hash": "3DwTy2nMXiynxFfb56m1mPXFPVHbYHvL1BxGUWvY9GfA",
+        "matches_runtime": true,
+        "runtime_hash": "3DwTy2nMXiynxFfb56m1mPXFPVHbYHvL1BxGUWvY9GfA",
+        "slot": 98989670
+      },
+      {
+        "count": 261,
+        "distinct_accounts": 261,
+        "hash": "5ie3zwJufC7H7ENF6ma9ivUwvC9srV2wYXWuBSiz3aQs",
+        "matches_runtime": true,
+        "runtime_hash": "5ie3zwJufC7H7ENF6ma9ivUwvC9srV2wYXWuBSiz3aQs",
+        "slot": 98989671
+      },
+      {
+        "count": 248,
+        "distinct_accounts": 248,
+        "hash": "677jugXaYYB29VzQXZkyEc9QuiGYv4t6SHinfxmvPn6F",
+        "matches_runtime": true,
+        "runtime_hash": "677jugXaYYB29VzQXZkyEc9QuiGYv4t6SHinfxmvPn6F",
+        "slot": 98989672
+      },
+      {
+        "count": 25,
+        "distinct_accounts": 25,
+        "hash": "D9G7FQQvbkFpUd6R8X15YwYaKNSNxADcq75kh76fynQy",
+        "matches_runtime": true,
+        "runtime_hash": "D9G7FQQvbkFpUd6R8X15YwYaKNSNxADcq75kh76fynQy",
+        "slot": 98989673
+      },
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "AExXD7sF6mDBMoMs8VhhT9NY1FTJbKmHbEDV1sNdzKEx",
+        "matches_runtime": true,
+        "runtime_hash": "AExXD7sF6mDBMoMs8VhhT9NY1FTJbKmHbEDV1sNdzKEx",
+        "slot": 98989674
+      }
+    ],
+    "98989676": [
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "F2rWKzmE516bxdDoQHh62Wx6uFhkhg1tmebLY3VD5oaq",
+        "matches_runtime": true,
+        "runtime_hash": "F2rWKzmE516bxdDoQHh62Wx6uFhkhg1tmebLY3VD5oaq",
+        "slot": 98989603
+      },
+      {
+        "count": 3,
+        "distinct_accounts": 3,
+        "hash": "C1ZAChKkxgUe4eonGd4P7rw7ZqW3mW6hnP26QL7LJpFE",
+        "matches_runtime": true,
+        "runtime_hash": "C1ZAChKkxgUe4eonGd4P7rw7ZqW3mW6hnP26QL7LJpFE",
+        "slot": 98989666
+      },
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "E6tt3aoEzUMxcb9i8wHETNPKn7YhkZTjjz6njM6Aw3aQ",
+        "matches_runtime": true,
+        "runtime_hash": "E6tt3aoEzUMxcb9i8wHETNPKn7YhkZTjjz6njM6Aw3aQ",
+        "slot": 98989667
+      },
+      {
+        "count": 5,
+        "distinct_accounts": 5,
+        "hash": "HubZcnHL2bcbJnj96v9tjRs5LBMWGBLzN7yfyKACmPCt",
+        "matches_runtime": true,
+        "runtime_hash": "HubZcnHL2bcbJnj96v9tjRs5LBMWGBLzN7yfyKACmPCt",
+        "slot": 98989669
+      },
+      {
+        "count": 2,
+        "distinct_accounts": 2,
+        "hash": "3DwTy2nMXiynxFfb56m1mPXFPVHbYHvL1BxGUWvY9GfA",
+        "matches_runtime": true,
+        "runtime_hash": "3DwTy2nMXiynxFfb56m1mPXFPVHbYHvL1BxGUWvY9GfA",
+        "slot": 98989670
+      },
+      {
+        "count": 15,
+        "distinct_accounts": 15,
+        "hash": "5ie3zwJufC7H7ENF6ma9ivUwvC9srV2wYXWuBSiz3aQs",
+        "matches_runtime": true,
+        "runtime_hash": "5ie3zwJufC7H7ENF6ma9ivUwvC9srV2wYXWuBSiz3aQs",
+        "slot": 98989671
+      },
+      {
+        "count": 398,
+        "distinct_accounts": 398,
+        "hash": "677jugXaYYB29VzQXZkyEc9QuiGYv4t6SHinfxmvPn6F",
+        "matches_runtime": true,
+        "runtime_hash": "677jugXaYYB29VzQXZkyEc9QuiGYv4t6SHinfxmvPn6F",
+        "slot": 98989672
+      },
+      {
+        "count": 410,
+        "distinct_accounts": 410,
+        "hash": "D9G7FQQvbkFpUd6R8X15YwYaKNSNxADcq75kh76fynQy",
+        "matches_runtime": true,
+        "runtime_hash": "D9G7FQQvbkFpUd6R8X15YwYaKNSNxADcq75kh76fynQy",
+        "slot": 98989673
+      },
+      {
+        "count": 170,
+        "distinct_accounts": 170,
+        "hash": "AExXD7sF6mDBMoMs8VhhT9NY1FTJbKmHbEDV1sNdzKEx",
+        "matches_runtime": true,
+        "runtime_hash": "AExXD7sF6mDBMoMs8VhhT9NY1FTJbKmHbEDV1sNdzKEx",
+        "slot": 98989674
+      },
+      {
+        "count": 42,
+        "distinct_accounts": 42,
+        "hash": "DT4qp8nTipZ3spEZp3v5xnQUs2exWbYVhegRSGF8yqfh",
+        "matches_runtime": false,
+        "runtime_hash": "Bov8UZcG4BrSCDhxuudgchSjVHa4zFQzy8xmwsSRwJ2x",
+        "slot": 98989675
+      }
+    ]
+  },
+  "terminal": {
+    "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-disk-v1/terminal.json",
+    "sha256": "41b539c8bc280657e1ed8286e6c5cb4e43c50fa982da2654c591520708922831"
+  },
+  "worker_executable": "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989414-disk-v1/scratch/.historical-runtime/jetstreamer-historical-parent-QSFB1O/bound-worker/historical-worker",
+  "worker_pid": "2941258"
+}
