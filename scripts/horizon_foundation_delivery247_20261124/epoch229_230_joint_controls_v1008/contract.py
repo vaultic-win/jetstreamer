@@ -139,7 +139,9 @@ def current(private, published, e264_runtime, *, audit=False):
     ledger = json.loads(encoded)
     assert ledger["joined_229"] is True and ledger["private_build"] == private
     assert type(ledger["joined_264"]) is bool
-    assert ledger["selectors"] == overlay.selector_paths(True, ledger["joined_264"])
+    assert type(ledger["joined_266"]) is bool
+    assert ledger["joined_266"] is (ledger["epoch266_base"] is not None)
+    assert ledger["selectors"] == overlay.selector_paths(True, ledger["joined_264"], ledger["joined_266"])
     contract = api.configure(TREE, private, published)
     if audit:
         proof = overlay.audit(SimpleNamespace(restored=published))
@@ -174,6 +176,16 @@ def current(private, published, e264_runtime, *, audit=False):
         for role in ("native", "fleet"):
             assert {overlay.E264_NATIVE, rel(E264 / "verify_private.py")} <= projected[role]
         assert overlay.E264_POH in projected["collector"]
+    if ledger["joined_266"]:
+        assert suites[-1] == R.E266_SUITE and suites[-1]["native"][0]["ignored"] is False
+        assert overlay.E266_TEST == R.E266_SELECTOR
+        assert ledger["selectors"][-1] == overlay.E266_SELECTORS
+        assert overlay.E266_ACTOR not in projected["collector"]
+        for role in ("native", "fleet"):
+            assert {overlay.E266_ORIGINAL, overlay.E266_ACTOR, overlay.V} <= projected[role]
+        for name in ("joint.rs.in", "joint-test.rs.in", "dispatch.py", "overlay.py", "control-selectors.json"):
+            source = overlay.E266 + name
+            assert git("show", private + ":" + source) == git("show", tip + ":" + source) == (TREE / source).read_bytes()
     private_files = source_hashes(private, set().union(*projected.values()))
     for kind, paths in projected.items():
         expected = dict(source_revision=private, source_hashes={path: private_files[path] for path in paths})

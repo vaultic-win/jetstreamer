@@ -21,7 +21,7 @@ def suite_checked(role, index):
     return dict(selector=f"offline::tests::{role}_{index}", ignored=index == 0)
 
 
-def metadata(with_264):
+def metadata(with_264, with_266=False):
     suites = [json.loads((args.e230 / "control-selectors.json").read_bytes()),
               runpy.run_path(str(args.e229 / "routes.py"))["selectors"]()]
     if with_264:
@@ -30,8 +30,11 @@ def metadata(with_264):
         else:
             suites.append({k: [suite_checked(k, i) for i in range(2)] for k in D.ROLES})
 
+    if with_266:
+        suites.append(json.loads((C.HERE.parent / "epoch266_115161723_joint/control-selectors.json").read_bytes()))
+
     def project(kind, names):
-        return API.projected(names, True, with_264)
+        return API.projected(names, True, with_264, with_266)
 
     checks = dict(collector_entry=R.ENTRY, donors=API.DONORS, expected={}, additional_exact_tests={})
     new = set()
@@ -49,8 +52,8 @@ def metadata(with_264):
                 request=dict(fixtures={}, donor_contract=checks)), new
 
 
-def generate(with_264):
-    checked, names = metadata(with_264)
+def generate(with_264, with_266=False):
+    checked, names = metadata(with_264, with_266)
     runtime = "/var/lib/jetstreamer/horizon264-114149276-retained-disk-v2" if with_264 else None
     body = P.assemble(checked, PRIVATE, PUBLIC, STAGE, runtime, names,
                       lambda rev, files: {n:D.sha(n.encode()) for n in files})
@@ -107,6 +110,35 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(result, [(317,148,4), (137,300,7), (690,57,2)])
         self.assertEqual(len(set(D.bound(D.pins()["registry"])["selectors"]) |
                              {t["name"] for t in rows["native"]["additional_tests"]}), 109)
+
+    def test_dispatch_only_selector(self):
+        self.assertEqual(R.E266_SELECTOR, API.O.E266_TEST)
+        for role in ("fleet", "collector"):
+            self.assertEqual(R.additions(role, packets[role], [R.E266_SUITE]), [])
+            for key, value in (("native", []), ("extra", []), ("native", [dict(selector=R.E266_SELECTOR, ignored=True)])):
+                with self.assertRaises(AssertionError):
+                    R.additions(role, packets[role], [R.E266_SUITE | {key:value}])
+
+    def test_dispatch_retains_prior_argv_and_both_actors(self):
+        for uses264 in (False, True) if args.e264 else (False,):
+            baseline, previous = generate(uses264)
+            body, trial = generate(uses264, True)
+            self.assertEqual([trial[k]["expected"]["files"] for k in D.ROLES],
+                             [320,138,693] if uses264 else [318,137,691])
+            for role in D.ROLES:
+                before = json.loads(baseline[role + "/sources.json"])
+                current = json.loads(body[role + "/sources.json"])
+                self.assertEqual(before["commands"], current["commands"])
+                self.assertEqual(before["dependency_hashes"], current["dependency_hashes"])
+                expected = {t["name"] for t in previous[role]["additional_tests"]}
+                if role == "native":
+                    expected.add(R.E266_SELECTOR)
+                self.assertEqual({t["name"] for t in trial[role]["additional_tests"]}, expected)
+                for path in (API.O.E266_ACTOR, API.O.E266_ORIGINAL):
+                    compiled = API.projected(packets[role]["acceptance"]["source_hashes"],True,uses264,True)
+                    self.assertEqual(path in compiled, role != "collector")
+            self.assertEqual(len(set(D.bound(D.pins()["registry"])["selectors"]) | {
+                t["name"] for t in trial["native"]["additional_tests"]}), 115 if uses264 else 110)
 
     def test_vector_and_dependency_identity(self):
         for kind, packet in packets.items():
