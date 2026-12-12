@@ -17,7 +17,7 @@ if not __debug__:
 V = Path('/var/lib/jetstreamer')
 REPO = '/home/ubuntu/workspace/jetstreamer'
 OBSERVATIONS = Path('/home/ubuntu/.codex/diagnostics')
-STEM = 'joint-264-229-v1012-dec12-v2'
+STEM = 'joint-264-229-v1012-dec12-v3'
 ROLES = ('native', 'collector', 'fleet')
 KIT = {k:V/f'horizon-{STEM}-{k}' for k in ROLES}
 ARTIFACT = dict(native='horizon-native262-foundation-roster', collector='horizon266-overlap-compare', fleet='jetstreamer-r2')
@@ -25,12 +25,12 @@ LEDGER = 'scripts/horizon_foundation_delivery247_20261124/epoch264_114149276_sta
 FOCUSED = 'jetstreamer-r2/src/fleet/focused_foundation.rs'
 # EXPECTED tuples cover counts, source map, individual depfile maps, ordered test names,
 # immutable compiler manifest and offline compiler actor. No run result is preselected.
-PRIVATE = 'a60b311d50bbb26d0991644f135c9c4ddac9983e'
-RESTORED = 'ed6a9a70e39263b6b86841fffd5c66191a0da3e6'
+PRIVATE = 'af822499d0b938a3631be6de889aa9202b0f2d95'
+RESTORED = 'e81bf57d79cf37e8c6c09ccb665a11be9e243d41'
 ORIGINAL = 'a179dd774a1402ca65030a77be93fcac734f9ba5'
 CORRECTED = '29b99d4e6031fe63e5b298ef412a6db1ae534a03'
 BASE = '08ccafa13c70dfc19b8acee7709ef0a98117809d'
-LEDGER_SHA = 'c5393c8548b330b041b2a92d237469f275e1a7f1cb69d6b023a4612a319d53cb'
+LEDGER_SHA = 'e96e21d71d03d5bb29d27fd2973147c89b054b7e0288b537c2ed7572ca7e0326'
 HISTORY = {'collector': ('horizon230-99698428-joint-controls-v1008-dec12-v1-collector',
                'dc99be7c8c5cebfbc25de61fee3fded132e17658f471bfe5b1dd3d155a2a9097',
                '08724c8b4e2f98b66f6c5c486c94467c586edd32eb77dc50fec975ad098f69ec'),
@@ -45,30 +45,29 @@ HISTORY = {'collector': ('horizon230-99698428-joint-controls-v1008-dec12-v1-coll
             '531276e19fcdd0f50f73a90324c005804a8b3062b7994b79153f3e43f4f1eab7')}
 EXPECTED = {'collector': (139,
                308,
-               '2ae3a9280f2222407866ca8cfe2ee7e9755d296e3147cbc01964ea1f917e8f98',
-               '1af57268e54dc6dc0272d6faea45eeef400c75b54e6604638492d6283f2d1c6f',
+               '979952ec2442b02a61641e6c9a361af33584233c2887d9045241d91b8ae94002',
+               '253f0a89525b7e7ff9fe0e33f23544aaea398d4d0acc9c6810bb47d28e54f29c',
                '4635f0e7d300e5815d94287c5acd9219cf7807150afaef5268cde38712bb0747',
-               '62b48de110618c8ae5e1371d88cfc73794c07e56d6751d80da6a2c9c3d11be26',
-               '5966173c2efb4bdb860692c864c807d6571ee1e3ef12b81b3ddb1d8a2a94c99f'),
+               'a20bbdc9cd440106677adb971e8305c286a9442831fd56a48a97f99b88f7e249',
+               '6f7bc61326954bf7bad57b0c17cff9e42ac009f9e68d1d8a83f245f34b408c2d'),
  'fleet': (695,
            62,
            'bedadeec1a0499b45a2ef7e2bee7338645de07417b129e192752a8f57597dc33',
            'aaecf91d72ad4bdd918325a30c3c5cdeae338bfd0c259a108954ab93b9952454',
            '078c5abcc3510b804ccad7521414aceceb8b5c7b8e4fedf5e31562d49e6dd25c',
-           '21328926d4d5c8e7db704c4cd08a404c2f87e344f2fc2b0f46484b5581196a30',
-           'f8775927075deb46884764381fb35256ce6779f1f7dc39517a00b41ab0f676ae'),
+           '030de1a1ef12d201fb194159089dbf886a17e76546631f8e182811f051da7da0',
+           '7637ef073e5986a9dcc969ee8341e9851a6968f9aa94bbea774a5e94940d7f70'),
  'native': (322,
             162,
             '3144e05872659a1c6f4cbc59612d2a7d5e7ddf7047640570fa6a691d34be2473',
             '57509cfdb75a7407b5c4bc72d5470cfb4dc5c8c7584dce9b639e4f40a38b5f11',
             'ce802c29ff8852fc0709e6f471df174758e45279bd13c7c7dcd71a8e92928929',
-            'ea226d2fbcdebe8825ad855744858e610a9abbe323cff303d19fb5dbbdada692',
-            'c5851d31ebc2879fca2575c060e37db0dc4297eeb3194a7097b1098f70dc1f59')}
+            'd53775d93f713c7b34ee34daec7d2e112193224eddb28a7a8c9fc50703153bc1',
+            '2dd794bea3e6150b388de80956f33aa3319da5ce4cbafbe7e7658f7107663b08')}
 REGISTRY = ('foundation-registry229-native-tests-prerequisite-v1',
  '525e213ba9bb3da3b72fad12d0d849ec40dcda4a468502e57f8a92798a3ac2d8')
 PREVIOUS_RELEASE = {'path': '/var/lib/jetstreamer/horizon230-99698428-joint-controls-v1008-dec12-v1-native/native-roster-release.json',
  'sha256': 'ca6e3aff37d0939463fc6b7cc90633f640cd87753092be330c1a545df7c1bb46'}
-
 
 
 def digest(x):
@@ -299,7 +298,7 @@ def report_fields(reference,refs,completion,observer,fleet,now):
     path=Path(reference['path'])
     assert reference==link(path,reference['sha256'])
     match=re.fullmatch(r'horizon-foundation-seven-lane-v([1-9][0-9]+)',path.parent.name)
-    assert path.parent.parent==OBSERVATIONS and path.name=='completion.json' and match and int(match[1])>=1013
+    assert path.parent.parent==OBSERVATIONS and path.name=='completion.json' and match and int(match[1])>=1014
     assert completion['controls']=={k:refs[k] for k in ('native','fleet')}
     assert completion['observer']['path']==str(OBSERVATIONS/f'horizon-resume-observer-20261120-v{match[1]}.json')
     assert completion['fleet']['path']==str(path.with_name('fleet.json'))
@@ -311,7 +310,7 @@ def report_fields(reference,refs,completion,observer,fleet,now):
     assert cadence['minimum_interval_seconds']==1800
     start=timestamp(observer['recorded_at_utc'])
     deadline=cadence['next_routine_observation_not_before_utc']
-    assert timestamp('2026-12-12T19:13:13Z')<=start<=now<timestamp(deadline)==start+1800
+    assert timestamp('2026-12-12T19:25:29Z')<=start<=now<timestamp(deadline)==start+1800
     return deadline
 
 
