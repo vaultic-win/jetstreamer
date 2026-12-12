@@ -97,6 +97,7 @@ fn main() {
     const EPOCH231_RETAINED_99919374: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99919374_DIAGNOSTIC";
     const EPOCH231_RETAINED_99934488: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99934488_DIAGNOSTIC";
     const EPOCH231_RETAINED_99941839: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99941839_DIAGNOSTIC";
+    const EPOCH231_RETAINED_99950049: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99950049_DIAGNOSTIC";
     assert!(
         [
             EPOCH231_RETAINED_99888826,
@@ -105,6 +106,7 @@ fn main() {
             EPOCH231_RETAINED_99919374,
             EPOCH231_RETAINED_99934488,
             EPOCH231_RETAINED_99941839,
+            EPOCH231_RETAINED_99950049,
         ]
         .into_iter()
         .filter(|key| env::var_os(key).is_some())
@@ -150,6 +152,7 @@ fn main() {
                                 EPOCH231_RETAINED_99919374,
                                 EPOCH231_RETAINED_99934488,
                                 EPOCH231_RETAINED_99941839,
+                                EPOCH231_RETAINED_99950049,
                                 "CARGO_FEATURE_DEFAULT",
                             ]
                             .contains(&key.as_ref())
@@ -221,12 +224,14 @@ fn main() {
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99919374_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99919374_SOURCE_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99934488_WORKER_SHA256");
-    for key in [
-        "JETSTREAMER_EPOCH231_99941839_WORKER_SHA256",
-        "JETSTREAMER_EPOCH231_99941839_SOURCE_SHA256",
+    for (feature, key) in [
+        (EPOCH231_RETAINED_99941839, "JETSTREAMER_EPOCH231_99941839_WORKER_SHA256"),
+        (EPOCH231_RETAINED_99941839, "JETSTREAMER_EPOCH231_99941839_SOURCE_SHA256"),
+        (EPOCH231_RETAINED_99950049, "JETSTREAMER_EPOCH231_99950049_WORKER_SHA256"),
+        (EPOCH231_RETAINED_99950049, "JETSTREAMER_EPOCH231_99950049_SOURCE_SHA256"),
     ] {
         println!("cargo:rerun-if-env-changed={key}");
-        if env::var_os(EPOCH231_RETAINED_99941839).is_some() {
+        if env::var_os(feature).is_some() {
             let digest = env::var(key).unwrap_or_default();
             assert!(
                 digest.len() == 64
