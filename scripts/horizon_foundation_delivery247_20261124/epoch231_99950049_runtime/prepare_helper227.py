@@ -10,13 +10,22 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 base = runpy.run_path(str(HERE / "prepare_helper.py"))
-TREE, KIT, METADATA = base["TREE"], base["KIT"], base["M"]
+TREE, METADATA = base["TREE"], base["M"]
+KIT = base["KIT"].with_name("horizon231-99950049-namespace-helper-build-dec12-v2")
 PRICING = HERE.parent / "epoch212_91671049_parent"
 
 
 def members(revision, release_ref):
     runtime = (TREE / base["REL"]).read_bytes()
     result = base["render"](revision, runtime, release_ref)
+    old_name = "231-99950049-namespace-helper-build-dec12-v1"
+    new_name = "231-99950049-namespace-helper-build-dec12-v2"
+    for name in ("admit.py", "build.py", "verify-drain.py", "sources.json"):
+        assert old_name.encode() in result[name], name
+        result[name] = result[name].replace(old_name.encode(), new_name.encode())
+    old_mask = b"os.sched_getaffinity(0)=={30,31}"
+    assert result["build.py"].count(old_mask) == 1
+    result["build.py"] = result["build.py"].replace(old_mask, b"os.sched_getaffinity(0)=={38,39}")
     actor = result["admit.py"].decode()
     assert actor.count("CPUS={30,31}") == 1 and actor.count("30-31") == 3
     old_fit = "['live'](basis,kit,cpus,ram,disk)"
