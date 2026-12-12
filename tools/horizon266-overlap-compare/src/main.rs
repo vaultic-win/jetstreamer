@@ -501,6 +501,13 @@ fn main() -> Result<()> {
         [command, terminal_sha, poh_sha] if command == "compare-retained231-99941839-strict-overlap" => terminal::retained231_poh::overlap(terminal_sha, poh_sha)?,
         [command, sha] if ["monitor-hourly231-99941839-retained-terminal", "monitor-retained231-99941839-terminal"].contains(&command.as_str()) => terminal::monitor_hourly231_99941839_retained(sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, sha] if command == "check-retained231-99950049-full-overlap-completion" => terminal::retained231_99950049_poh::completion(sha)?,
+        [command] if command == "qualify-retained231-99950049-poh-source" => terminal::retained231_99950049_poh::source()?,
+        [command, sha] if command == "check-retained231-99950049-poh-terminal" => terminal::retained231_99950049_poh::terminal(sha)?,
+        [command, path, sha] if command == "check-retained231-99950049-poh-transcript" => terminal::retained231_99950049_poh::transcript(Path::new(path), sha)?,
+        [command, terminal_sha, poh_sha] if command == "compare-retained231-99950049-strict-overlap" => terminal::retained231_99950049_poh::overlap(terminal_sha, poh_sha)?,
+        [command, sha] if ["monitor-hourly231-99950049-retained-terminal", "monitor-retained231-99950049-terminal"].contains(&command.as_str()) => terminal::monitor_hourly231_99950049_retained(sha)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, sha] if command == "check-retained212-91656907-recovered-full-overlap" => terminal::strict212_recovery::completion(sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, sha] if command == "check-retained231-99941839-recovered-full-overlap" => terminal::strict231_recovery::completion(sha)?,

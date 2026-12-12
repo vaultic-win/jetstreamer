@@ -295,6 +295,18 @@ pub(super) const RETAINED_99941839: Window = Window {
     terminal_blockhash: "HS6b6fCeBYEktNDXCVm4RevpPJCEMg5gfLfb7kfn8WUf",
     capture_ms: 32_520_000,
 };
+pub(super) const RETAINED_99950049: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-99950049-retained-runtime-dec12-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99950049-retained-dec12-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-99950049-retained-namespace-dec12-v1/images/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99950049-retained-dec12-v1",
+    guard: "horizon-231-99950049-retained-protective-dec12-v1.service",
+    timer: "horizon-231-99950049-retained-protective-dec12-v1.timer",
+    last: 99_950_049,
+    terminal_hash: "DiTCvvK7t7SPQjkYAHRryg8xDu6pmAoZMf4gSYyzb8Fz",
+    terminal_blockhash: "Dfy51bcWFqw24pLTDhB9fnTfgozphkX5fj5EypZrb1yF",
+    capture_ms: 32_520_000,
+};
 const RETAINED_99934488_TERMINAL: &str =
     "a2ceb7de117f0d337cb810f273e9db3272e533e68c6cc45702b9c427e36d3269";
 
@@ -364,7 +376,7 @@ fn bootstrap(window: &Window) -> (u64, &'static str) {
 }
 
 fn uses_99919374_bootstrap(unit: &str) -> bool {
-    [DIRECT_99926737.unit, RETAINED_99934488.unit, RETAINED_99941839.unit].contains(&unit)
+    [DIRECT_99926737.unit, RETAINED_99934488.unit, RETAINED_99941839.unit, RETAINED_99950049.unit].contains(&unit)
 }
 
 fn uses_99873490_bootstrap(unit: &str) -> bool {
@@ -386,6 +398,9 @@ pub(super) fn worker_sha(window: &Window) -> &'static str {
     match window.unit {
         unit if unit == RETAINED_99941839.unit => {
             "2af55a131aab94e3e686ba342c422d6fcb35db27eec17502ea290a47172d4fc2"
+        }
+        unit if unit == RETAINED_99950049.unit => {
+            "51db07fcf6590b29c3117d94a1e8f00b7e017cae5ce6b56b92f03e41db10a59e"
         }
         unit if unit == ADJACENT_99857650.unit => {
             "da5f7b46c36dcbfa55684d6a9e282bc8ffe731ef24a965aaf97940e51080e55e"
@@ -618,7 +633,13 @@ fn output_with_intermediate(
     boot: &str,
 ) -> Result<Value> {
     let mut result = output(window, launch)?;
-    if window.unit == RETAINED_99941839.unit {
+    if window.unit == RETAINED_99950049.unit {
+        result["intermediate_checkpoints"]=json!([
+            intermediate_event(window,launch,status,boot,&DIRECT_99926737,DIRECT_99926737_TERMINAL)?,
+            intermediate_event(window,launch,status,boot,&RETAINED_99934488,RETAINED_99934488_TERMINAL)?,
+            intermediate_event(window,launch,status,boot,&RETAINED_99941839,"ae34fd63db68071f6be38a0f71ffed249aac16dd9356338423f208764b35cf0d")?,
+        ]);
+    } else if window.unit == RETAINED_99941839.unit {
         result["intermediate_checkpoints"] = json!([
             intermediate_event(window, launch, status, boot, &DIRECT_99926737, DIRECT_99926737_TERMINAL)?,
             intermediate_event(window, launch, status, boot, &RETAINED_99934488, RETAINED_99934488_TERMINAL)?,
@@ -1270,7 +1291,7 @@ pub(super) fn monitor(window: &Window, launch_sha: &str) -> Result<Value> {
         "pid1_exit": exit_ref, "producer": captured, "guard": guard, "timer": timer, "guard_drained": true,
         "private_output": output, "failure": failure, "next_action": next, "publication_authorized": false,
     });
-    if window.unit == RETAINED_99941839.unit {
+    if [RETAINED_99941839.unit,RETAINED_99950049.unit].contains(&window.unit) {
         body["state"] = json!(if failure.is_none() { "checkpoint-verified" } else { "failed" });
         body["producer_drained"] = json!(true);
         body["producer_pid"] = json!(pid);
@@ -1339,6 +1360,16 @@ mod tests {
         assert_eq!(worker_sha(&RETAINED_99941839), "2af55a131aab94e3e686ba342c422d6fcb35db27eec17502ea290a47172d4fc2");
         assert_ne!(worker_sha(&RETAINED_99941839), worker_sha(&RETAINED_99934488));
         assert_eq!(RETAINED_99941839.terminal_blockhash, "HS6b6fCeBYEktNDXCVm4RevpPJCEMg5gfLfb7kfn8WUf");
+    }
+    #[test]
+    fn retained_99950049_keeps_original_bootstrap_and_extended_window() {
+        assert_eq!(bootstrap(&RETAINED_99950049), bootstrap(&RETAINED_99941839));
+        assert_eq!(bootstrap(&RETAINED_99950049).0, 99_919_374);
+        assert_eq!(RETAINED_99950049.last - bootstrap(&RETAINED_99950049).0, 30_675);
+        assert_eq!(RETAINED_99941839.last - bootstrap(&RETAINED_99950049).0, 22_465);
+        assert_eq!(worker_sha(&RETAINED_99950049), "51db07fcf6590b29c3117d94a1e8f00b7e017cae5ce6b56b92f03e41db10a59e");
+        assert_ne!(worker_sha(&RETAINED_99950049), worker_sha(&RETAINED_99941839));
+        assert_eq!(RETAINED_99950049.terminal_blockhash, "Dfy51bcWFqw24pLTDhB9fnTfgozphkX5fj5EypZrb1yF");
     }
 
     #[test]

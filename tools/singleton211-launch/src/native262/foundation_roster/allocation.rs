@@ -149,6 +149,8 @@ fn growing_archive(root: &Path, directory: &Path, name: &OsStr) -> bool {
                 && name == OsStr::new("epoch-231-slots-99919375-99926737.jet"))
             || (root == Path::new(focused::RETAINED_99941839_231.root)
                 && name == OsStr::new("epoch-231-slots-99919375-99941839.jet"))
+            || (root == Path::new(focused::RETAINED_99950049_231.root)
+                && name == OsStr::new("epoch-231-slots-99919375-99950049.jet"))
             || (root == Path::new(focused::RETAINED_99934488_231.root)
                 && name == OsStr::new("epoch-231-slots-99919375-99934488.jet"))
             || (root == Path::new(focused::RETAINED_99926737_231.root)

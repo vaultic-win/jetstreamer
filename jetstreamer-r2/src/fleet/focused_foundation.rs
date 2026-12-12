@@ -1781,9 +1781,34 @@ fn retained_231_99941839_profile(p: &Value) -> Result<()> {
         "retained231 profile extent, namespace, predecessor or authority changed");
     Ok(())
 }
+const RETAINED_99950049_231: Hourly231 = Hourly231 {
+    unit: "horizon-qualify-checkpoint-continuation-231-99950049-retained-dec12-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99950049-retained-dec12-v1",
+    state: "/var/lib/jetstreamer/horizon231-99950049-retained-runtime-dec12-v1",
+    profile_sha: "437b8fa0784b3b49204b9b4b68add43227cd4cac3759c73dd70370708cc48447",
+    preflight_sha: "a8ff23e429f8a97775f7bbfa60b99519ee264ba7d38c1ce35189c51caaee5e15",
+    last_slot: 99_950_049,
+    cap: 16 << 30,
+};
+
+fn retained_231_99950049_profile(p: &Value) -> Result<()> {
+    ensure!(p["epoch"]==231 && p["first_slot"]==99919375u64 && p["last_slot"]==99950049u64
+        && p["positions"]==30675 && p["blocks"]==28000 && p["skips"]==2675
+        && p["strict_overlap_required_positions"]==22465 && p["checkpoint_slots"]==serde_json::json!([99919374,99926737,99934488,99941839,99950049])
+        && p["unit"]==RETAINED_99950049_231.unit && p["run_root"]==RETAINED_99950049_231.root
+        && p["producer_cpus"]=="38-43" && p["guard_cpu"]==45 && p["watcher_cpu"]==44 && p["exclusive_cpus"]=="38-45,102-109"
+        && p["guarded_whole_tree_cap_bytes"]==(16u64<<30) && p["scratch_tmpfs_bytes"]==(96u64<<30)
+        && p["namespace"]["sha256"]=="63a738e658894074a731b63cf69c780c410bd60179f4b1a084ace131bc5f9934"
+        && p["node"]["sha256"]=="2fcba9f437b1cb3a12e06424dceb1620180fa6a71105c77a97cb6ced59b6a4d0"
+        && p["worker"]["sha256"]=="51db07fcf6590b29c3117d94a1e8f00b7e017cae5ce6b56b92f03e41db10a59e"
+        && p["node_plan_inputs"]["predecessor_terminal"]["sha256"]=="ae34fd63db68071f6be38a0f71ffed249aac16dd9356338423f208764b35cf0d"
+        && p["publication_authorized"]==false && p["replay_admitted"]==false,
+        "retained231 profile extent, namespace, predecessor or authority changed");
+    Ok(())
+}
 
 fn hourly231_scope(unit: &str) -> Option<&'static Hourly231> {
-    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231, &ADJACENT_99865367_231, &ADJACENT_99873490_231, &ADJACENT_99881173_231, &RETAINED_99888826_231, &RETAINED_99888826_RETRY_231, &RETAINED_99896114_231, &RETAINED_99904088_231, &RETAINED_99911642_231, &RETAINED_99919374_231, &RETAINED_99919374_REPAIR_231, &RETAINED_99926737_231, &DIRECT_99926737_231, &RETAINED_99934488_231, &RETAINED_99941839_231]
+    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231, &ADJACENT_99865367_231, &ADJACENT_99873490_231, &ADJACENT_99881173_231, &RETAINED_99888826_231, &RETAINED_99888826_RETRY_231, &RETAINED_99896114_231, &RETAINED_99904088_231, &RETAINED_99911642_231, &RETAINED_99919374_231, &RETAINED_99919374_REPAIR_231, &RETAINED_99926737_231, &DIRECT_99926737_231, &RETAINED_99934488_231, &RETAINED_99941839_231, &RETAINED_99950049_231]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -2040,6 +2065,13 @@ const SCOPES: &[Scope] = &[
         unit: RETAINED_99941839_231.unit,
         attempt: "epoch231-99941839-retained-dec11-v1",
         state: "horizon231-99941839-retained-runtime-dec11-v1",
+        kind: "epoch231-private-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 231,
+        unit: RETAINED_99950049_231.unit,
+        attempt: "epoch231-99950049-retained-dec12-v1",
+        state: "horizon231-99950049-retained-runtime-dec12-v1",
         kind: "epoch231-private-hourly-checkpoint",
     },
     Scope {
@@ -3672,11 +3704,12 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     }
     if let Some(hourly) = hourly231_scope(&claim.unit) {
         if hourly.unit == RETAINED_99941839_231.unit { retained_231_99941839_profile(&profile)?; }
+        if hourly.unit == RETAINED_99950049_231.unit { retained_231_99950049_profile(&profile)?; }
         let node_plan = evidence(launch, "node_plan")?;
         let release = evidence(launch, "guard_release_fit")?;
         let mut expected_plan = profile["node_plan_inputs"].clone();
         let adjacent_start = match hourly.unit {
-            unit if [DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit].contains(&unit) => {
+            unit if [DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit, RETAINED_99950049_231.unit].contains(&unit) => {
                 Some(99_919_375)
             }
             unit if unit == ADJACENT_99857650_231.unit => Some(99_849_804),
@@ -6157,6 +6190,18 @@ mod tests {
         for key in ["producer_cpus","guard_cpu","watcher_cpu","exclusive_cpus","strict_overlap_required_positions","checkpoint_slots","positions","blocks","skips","namespace","node","worker","node_plan_inputs"] {
             let mut changed=p.clone();changed[key]=serde_json::Value::Null;
             assert!(super::retained_231_99941839_profile(&changed).is_err(),"{key}");
+        }
+        let mut foreign=r.clone();foreign["profile"]["path"]=serde_json::json!(format!("{}/profile.json",super::RETAINED_99934488_231.state));
+        assert!(super::evidence(&foreign,"profile").is_err());
+    }
+    #[test]
+    #[ignore="requires root sealed actual retained231 profile, no payload scan"]
+    fn retained_231_99950049_binds_the_actual_profile_and_strict_overlap() {
+        let r=serde_json::json!({"unit":super::RETAINED_99950049_231.unit,"profile":{"path":format!("{}/profile.json",super::RETAINED_99950049_231.state),"sha256":super::RETAINED_99950049_231.profile_sha}});
+        let p=super::evidence(&r,"profile").unwrap();super::retained_231_99950049_profile(&p).unwrap();
+        for key in ["producer_cpus","guard_cpu","watcher_cpu","exclusive_cpus","strict_overlap_required_positions","checkpoint_slots","positions","blocks","skips","namespace","node","worker","node_plan_inputs"] {
+            let mut changed=p.clone();changed[key]=serde_json::Value::Null;
+            assert!(super::retained_231_99950049_profile(&changed).is_err(),"{key}");
         }
         let mut foreign=r.clone();foreign["profile"]["path"]=serde_json::json!(format!("{}/profile.json",super::RETAINED_99934488_231.state));
         assert!(super::evidence(&foreign,"profile").is_err());

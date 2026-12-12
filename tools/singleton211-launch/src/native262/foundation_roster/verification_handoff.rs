@@ -49,6 +49,17 @@ const SCOPES: &[Scope] = &[
         actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99941839_retained/verify_private.py"),
         admin_cores: ("6", "6,70"), verify_cores: ("0-3", "0-3,64-67"), digest_admission: false,
     },
+    Scope {
+        state: "horizon231-99950049-retained-private-verification-v1",
+        runtime: "horizon231-99950049-retained-runtime-dec12-v1",
+        units: [
+            "foundation-231-99950049-retained-verification-dispatch-v1.service",
+            "qa-foundation-231-99950049-retained-private-verification-v1.service",
+            "foundation-231-99950049-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99950049_retained/verify_private.py"),
+        admin_cores: ("44", "44,108"), verify_cores: ("38-41", "38-41,102-105"), digest_admission: false,
+    },
 
     Scope {
         state: "horizon229-98986209-causal-private-verification-v1",
@@ -517,7 +528,7 @@ fn sealed(path: PathBuf) -> Result<(Bound, Value)> {
 impl Scope {
     fn envelope(&self, stage: Stage) -> (u64, u64, (&'static str, &'static str)) {
         if stage == Stage::Verify {
-            if ["horizon231-99941839-retained-runtime-dec11-v1", "horizon227-checkpoint-98249569-retained-production-v1"].contains(&self.runtime) {
+            if ["horizon231-99941839-retained-runtime-dec11-v1", "horizon231-99950049-retained-runtime-dec12-v1", "horizon227-checkpoint-98249569-retained-production-v1"].contains(&self.runtime) {
                 (16 << 30, 128 << 20, self.verify_cores)
             } else { (5 << 30, 64 << 20, self.verify_cores) }
         } else {
@@ -655,7 +666,7 @@ impl Scope {
                 let (launch, launched) = sealed(state.join("launch.json"))?;
                 ensure!(
                     doc["full_poh_verified"] == true
-                        && (self.runtime != "horizon231-99941839-retained-runtime-dec11-v1" || doc["strict_overlap_verified"] == true)
+                        && (!["horizon231-99941839-retained-runtime-dec11-v1", "horizon231-99950049-retained-runtime-dec12-v1"].contains(&self.runtime) || doc["strict_overlap_verified"] == true)
                         && (self.state != "horizon227-98249569-private-overlap-v1" || doc["strict_overlap_verified"] == true)
                         && doc["publication_authorized"] == false
                         && binding(&doc["terminal"])? == terminal
