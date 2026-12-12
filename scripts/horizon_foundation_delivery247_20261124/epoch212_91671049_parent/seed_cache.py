@@ -1,4 +1,5 @@
 """Make an independent private Cargo image at the operator's chosen gap between cache writers."""
+import ctypes
 import datetime
 import fcntl
 import json
@@ -7,6 +8,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -64,7 +66,7 @@ def seed(report, revision, release_ref):
     folder=M['V']/('horizon262-foundation-roster-212-cache-copy-'+str(time.time_ns()))
     census_ref=json.loads(M['run'](release['roster']['path'],folder,'--active-census-ready-226'))
     census=bound(census_ref)
-    original=M['SEED_IMAGE'];clone=M['IMAGE'];directory=clone.parent
+    original=M['SEED_IMAGE'];destination=M['IMAGE'];directory=destination.parent
     with M['LOCK'].open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         assert not directory.exists() and not directory.is_symlink()
@@ -74,7 +76,8 @@ def seed(report, revision, release_ref):
         os.sched_setaffinity(0,M['CPUS'])
         assert os.sched_getaffinity(0)==M['CPUS']
         proof=original_evidence(d)
-        directory.mkdir(mode=0o700)
+        staging=Path(tempfile.mkdtemp(prefix='.'+directory.name+'.staging-',dir=directory.parent))
+        clone=staging/destination.name
         try:
             with clone.open('xb') as out:os.fchmod(out.fileno(),0o600)
             subprocess.run(['/usr/bin/cp','--sparse=always','--reflink=never','--',str(original),str(clone)],check=True,timeout=90)
@@ -89,18 +92,26 @@ def seed(report, revision, release_ref):
             assert M['run']('blkid','-p','-s','UUID','-o','value',clone)==M['IMAGE_UUID']
             consumers=C['no_consumers'](result_image)
             result=dict(schema='foundation-212-91671049-private-cache-copy-v1',donor=M['CACHE_DONOR'],donor_invocation=d['invocation'],
-                compiler_donor=M['COMPILER_DONOR'],boot_id=d['boot_id'],original_image=proof,image=result_image|dict(filesystem_uuid=M['IMAGE_UUID']),
+                compiler_donor=M['COMPILER_DONOR'],boot_id=d['boot_id'],original_image=proof,image=result_image|dict(path=str(destination),filesystem_uuid=M['IMAGE_UUID']),
                 original_sha256=source_sha,clone_sha256_before_uuid_change=copy_sha,report=report,native_census=census_ref,release=release_ref,fit=fit,
                 unmounted_filesystem_check=checked,consumer_check=consumers,replay_admitted=False,publication_authorized=False,
                 seed_actor=ref(__file__),capture_actor=ref(HERE/'custody.py'),capture_common=ref(HERE/'common.py'))
             M['released_fields'](result,M['CACHE_DONOR'],d)
-            print(json.dumps(M['save'](directory/'custody.json',result)))
-        except BaseException:
-            # No original writes. Remove only this invocation's unaccepted clone if no receipt was published.
-            if not (directory/'custody.json').exists():
+            M['save'](staging/'custody.json',result)
+            libc=ctypes.CDLL(None,use_errno=True)
+            if libc.renameat2(-100,os.fsencode(staging),-100,os.fsencode(directory),1):
+                err=ctypes.get_errno()
+                raise OSError(err,os.strerror(err),directory)
+            fd=os.open(directory.parent,os.O_DIRECTORY|os.O_RDONLY)
+            try:os.fsync(fd)
+            finally:os.close(fd)
+            print(json.dumps(ref(directory/'custody.json')))
+        finally:
+            if staging.is_dir():
+                (staging/'custody.json').unlink(missing_ok=True)
                 clone.unlink(missing_ok=True)
-                directory.rmdir()
-            raise
+                staging.rmdir()
+
 
 
 if __name__=='__main__':
