@@ -378,6 +378,16 @@ fn bounded_source(inputs: &mut Inputs, p: &Value) -> Result<()> {
     Ok(())
 }
 
+fn held_custody(kind: &str, uid: u32, gid: u32, mode: u32) -> bool {
+    match kind {
+        "bootstrap" => (uid, gid, mode) == (0, 1000, 0o440),
+        "slot-to-cid" => (uid, gid, mode) == (1000, 1000, 0o600),
+        "cid-to-offset-and-size" => (uid, gid, mode) == (1000, 1000, 0o400),
+        "genesis" => (uid, gid, mode) == (0, 0, 0o444),
+        _ => false,
+    }
+}
+
 fn held_inputs(p: &Value, profile: &Value) -> Result<Vec<Value>> {
     let bindings = profile["readonly_bindings"]
         .as_array()
@@ -398,12 +408,28 @@ fn held_inputs(p: &Value, profile: &Value) -> Result<Vec<Value>> {
                 && u64::from(m.uid()) == number(r, "uid")?
                 && u64::from(m.gid()) == number(r, "gid")?
                 && u64::from(m.mode() & 0o7777) == number(r, "mode")?
-                && m.mode() & 0o222 == 0,
-            "held input custody"
+                && held_custody(kind, m.uid(), m.gid(), m.mode() & 0o7777),
+            "held input custody: {kind}"
         );
         let mut expected_id = r.clone();
         expected_id["bytes"] = r["size"].clone();
         same_identity(&identity(&m), &expected_id)?;
+        if kind == "slot-to-cid" {
+            // The original compact index is owner-writable on the host. The
+            // qualified namespace binds it read-only. Recheck its content
+            // before and after validating the closure, along with the inode.
+            ensure!(m.len() == 15_715_981, "compact index size");
+            ensure!(
+                expected["sha256"]
+                    == "e243e4dac4dcb599dc5405a2bd59896792393eb88b4ddee01386e20001a9c2e6",
+                "compact index hash pin"
+            );
+            Inputs::default().bytes(expected)?;
+            ensure!(
+                fingerprint(&m) == fingerprint(&fs::symlink_metadata(path)?),
+                "compact index changed"
+            );
+        }
         ensure!(
             seen.insert(kind, fingerprint(&m)).is_none(),
             "repeated input kind"
@@ -754,6 +780,16 @@ mod tests {
             let mut b = pr.clone();
             b["readonly_bindings"][0][k] = json!("changed");
             assert!(held_inputs(&p, &b).is_err())
+        }
+        assert!(held_custody("slot-to-cid", 1000, 1000, 0o600));
+        for mode in [0o400, 0o620, 0o660, 0o666, 0o700] {
+            assert!(!held_custody("slot-to-cid", 1000, 1000, mode));
+        }
+        for kind in ["bootstrap", "cid-to-offset-and-size", "genesis", "foreign"] {
+            assert!(!held_custody(kind, 1000, 1000, 0o600));
+        }
+        for (uid, gid) in [(0, 0), (0, 1000), (1000, 0)] {
+            assert!(!held_custody("slot-to-cid", uid, gid, 0o600));
         }
         Ok(())
     }
