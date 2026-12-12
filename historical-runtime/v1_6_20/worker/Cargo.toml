@@ -72,7 +72,6 @@ epoch229-hourly-window-98986209-bank98984299 = ["epoch229-hourly-window-98986209
 epoch229-hourly-window-98986209-bank98985338 = ["epoch229-hourly-window-98986209-bank98984299", "solana-program/epoch229-bank-98985338", "solana-runtime/epoch229-bank-98985338-trace"]
 epoch229-hourly-window-98994104-retained = ["epoch229-hourly-window-98986209-bank98985338"]
 epoch229-hourly-window-98994104-bank98989414 = ["epoch229-hourly-window-98994104-retained", "solana-program/epoch229-bank-98989414", "solana-runtime/epoch229-bank-98989414-trace"]
-epoch229-hourly-window-98994104-bank98989675 = ["epoch229-hourly-window-98994104-bank98989414", "solana-program/epoch229-bank-98989675", "solana-runtime/epoch229-bank-98989675-trace"]
 # Private epoch 230 replay through its independently verified hourly root.
 epoch230-called-program-demotion = ["solana-program/epoch230-called-program-demotion"]
 # Repeat the later vote-boundary failure with the same activation-gated rule.

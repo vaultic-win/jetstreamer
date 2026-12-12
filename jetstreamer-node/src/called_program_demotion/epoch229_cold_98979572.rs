@@ -19,10 +19,8 @@ pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH229_98
 pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH229_98985338_WORKER_SHA256");
 #[cfg(all(feature = "epoch229-hourly-window-98994104-retained-qualification", not(feature = "epoch229-hourly-window-98994104-bank98989414-qualification")))]
 pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH229_98994104_WORKER_SHA256");
-#[cfg(all(feature = "epoch229-hourly-window-98994104-bank98989414-qualification", not(feature = "epoch229-hourly-window-98994104-bank98989675-qualification")))]
+#[cfg(feature = "epoch229-hourly-window-98994104-bank98989414-qualification")]
 pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH229_98989414_WORKER_SHA256");
-#[cfg(feature = "epoch229-hourly-window-98994104-bank98989675-qualification")]
-pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH229_98989675_WORKER_SHA256");
 #[cfg(not(feature = "epoch229-hourly-window-98986209-bank98981869-qualification"))]
 pub(super) const RUN_ROOT: &str =
     "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98979572-disk-v1";
@@ -34,10 +32,8 @@ pub(super) const RUN_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualificati
 pub(super) const RUN_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-229-98986209-bank98985338-disk-v1";
 #[cfg(all(feature = "epoch229-hourly-window-98994104-retained-qualification", not(feature = "epoch229-hourly-window-98994104-bank98989414-qualification")))]
 pub(super) const RUN_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-retained-disk-v1";
-#[cfg(all(feature = "epoch229-hourly-window-98994104-bank98989414-qualification", not(feature = "epoch229-hourly-window-98994104-bank98989675-qualification")))]
+#[cfg(feature = "epoch229-hourly-window-98994104-bank98989414-qualification")]
 pub(super) const RUN_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989414-disk-v1";
-#[cfg(feature = "epoch229-hourly-window-98994104-bank98989675-qualification")]
-pub(super) const RUN_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989675-disk-v1";
 #[cfg(not(feature = "epoch229-hourly-window-98994104-retained-qualification"))]
 pub(super) const OUTPUT: &str = "epoch-229-slots-98978469-98986209.jet";
 #[cfg(feature = "epoch229-hourly-window-98994104-retained-qualification")]
@@ -53,10 +49,8 @@ pub(crate) const CAPABILITY_ARG: &str = "--epoch229-cold-98984299-capability";
 pub(crate) const CAPABILITY_ARG: &str = "--epoch229-cold-98985338-capability";
 #[cfg(all(feature = "epoch229-hourly-window-98994104-retained-qualification", not(feature = "epoch229-hourly-window-98994104-bank98989414-qualification")))]
 pub(crate) const CAPABILITY_ARG: &str = "--epoch229-retained-98994104-capability";
-#[cfg(all(feature = "epoch229-hourly-window-98994104-bank98989414-qualification", not(feature = "epoch229-hourly-window-98994104-bank98989675-qualification")))]
+#[cfg(feature = "epoch229-hourly-window-98994104-bank98989414-qualification")]
 pub(crate) const CAPABILITY_ARG: &str = "--epoch229-retained-98994104-bank98989414-capability";
-#[cfg(feature = "epoch229-hourly-window-98994104-bank98989675-qualification")]
-pub(crate) const CAPABILITY_ARG: &str = "--epoch229-retained-98994104-bank98989675-capability";
 #[cfg(not(feature = "epoch229-hourly-window-98986209-bank98981869-qualification"))]
 pub(super) const CAPABILITY_SCHEMA: &str = "foundation-epoch229-cold-98979572-parent-capability-v1";
 #[cfg(all(feature = "epoch229-hourly-window-98986209-bank98981869-qualification", not(feature = "epoch229-hourly-window-98986209-bank98984299-qualification")))]
@@ -67,10 +61,8 @@ pub(super) const CAPABILITY_SCHEMA: &str = "foundation-epoch229-cold-98984299-pa
 pub(super) const CAPABILITY_SCHEMA: &str = "foundation-epoch229-cold-98985338-parent-capability-v1";
 #[cfg(all(feature = "epoch229-hourly-window-98994104-retained-qualification", not(feature = "epoch229-hourly-window-98994104-bank98989414-qualification")))]
 pub(super) const CAPABILITY_SCHEMA: &str = "foundation-epoch229-retained-98994104-parent-capability-v1";
-#[cfg(all(feature = "epoch229-hourly-window-98994104-bank98989414-qualification", not(feature = "epoch229-hourly-window-98994104-bank98989675-qualification")))]
+#[cfg(feature = "epoch229-hourly-window-98994104-bank98989414-qualification")]
 pub(super) const CAPABILITY_SCHEMA: &str = "foundation-epoch229-retained-98994104-bank98989414-parent-capability-v1";
-#[cfg(feature = "epoch229-hourly-window-98994104-bank98989675-qualification")]
-pub(super) const CAPABILITY_SCHEMA: &str = "foundation-epoch229-retained-98994104-bank98989675-parent-capability-v1";
 
 pub(super) const SNAPSHOT_SHA: &str =
     "6cd5b80906f67f5c81d19859374f3756e517978e52a97dfff77063a4357570eb";
