@@ -1,0 +1,10 @@
+{
+  "native": [
+    {
+      "selector": "native262::foundation_roster::verification_handoff::tests::retained231_99950049_strict_timeout_recovery_is_exact",
+      "ignored": false
+    }
+  ],
+  "collector": [],
+  "fleet": []
+}

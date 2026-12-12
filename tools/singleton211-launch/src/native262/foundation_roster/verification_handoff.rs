@@ -78,6 +78,19 @@ const SCOPES: &[Scope] = &[
         digest_admission: false,
     },
     Scope {
+        state: RECOVERY_231,
+        runtime: "horizon231-99950049-retained-runtime-dec12-v1",
+        units: [
+            "foundation-231-99950049-strict-recovery-dispatch-v1.service",
+            "qa-foundation-231-99950049-strict-recovery-v1.service",
+            "foundation-231-99950049-strict-recovery-collect-v1.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99950049_strict_recovery/verify_private.py"),
+        admin_cores: ("44", "44,108"),
+        verify_cores: ("38-41", "38-41,102-105"),
+        digest_admission: false,
+    },
+    Scope {
         state: "horizon231-99941839-retained-private-verification-v1",
         runtime: "horizon231-99941839-retained-runtime-dec11-v1",
         units: [
@@ -690,6 +703,39 @@ fn recovery_227_scope(scope: &Value, worker: &str) -> Result<()> {
     Ok(())
 }
 
+const RECOVERY_231: &str = "horizon231-99950049-strict-recovery-dec12-v1";
+const FAILED_231: &str = "ce2a5958bffe4d188f0219a43bf45cac";
+
+fn recovery_231_scope(scope: &Value, worker: &str) -> Result<()> {
+    ensure!(
+        scope["schema"] == "foundation-epoch231-99950049-strict-recovery-scope-v1"
+            && scope["phase"] == "strict"
+            && scope["worker_unit"] == worker
+            && scope["producer_launch"]["sha256"] == "af8b5510ab05aac04c5336f450b9dc75771160cf4b2de66c5c52b4fda6c6609e"
+            && scope["timeout_seconds"] == 4200
+            && scope["comparison_timeout_seconds"] == 4110
+            && scope["memory_bytes"] == (16u64 << 30)
+            && scope["evidence_bytes"] == (128u64 << 20)
+            && scope["verifier_cpus"] == json!([38, 39, 40, 41])
+            && scope["admin_cpu"] == 44
+            && scope["failure"]["sha256"] == "03b67822a3c486304eb0306b841d2a3d072bbd68369420328566985dc04568e1"
+            && scope["failed_invocation"] == FAILED_231
+            && scope["terminal"]["sha256"] == "cc4accae3b660047f10df512fe78affbfdf473d1c7c045aeab53f6afe25bd1c9"
+            && scope["full_poh"]["sha256"] == "3269e8b25801efc418ca2567a32e4402253773d9b68aa72ca5f1bd09949f017d"
+            && scope["original_launch"]["sha256"] == "6d0d657ce3285dde43bfeb3f1da6fd468efcfd202f5a0176bf1514cf1825c4fb"
+            && scope["full_poh_invocation"] == FAILED_231
+            && scope["original_unit_succeeded"] == false
+            && scope["repeat_full_poh"] == false
+            && scope["guarded_replay_profile"]["sha256"] == "437b8fa0784b3b49204b9b4b68add43227cd4cac3759c73dd70370708cc48447"
+            && scope["reader"]["sha256"] == "a860c816af88c4223117b33bf247b27869f9455947346dc3fdc9df8dc7c61785"
+            && scope["replay_authorized"] == false
+            && scope["normalization_authorized"] == false
+            && scope["publication_authorized"] == false,
+        "foreign retained 231 strict recovery scope"
+    );
+    Ok(())
+}
+
 impl Scope {
     fn envelope(&self, stage: Stage) -> (u64, u64, (&'static str, &'static str)) {
         if stage == Stage::Verify {
@@ -776,6 +822,16 @@ impl Scope {
                 && limits["PrivateNetwork"] == "yes" && limits["NoNewPrivileges"] == "yes"
                 && limits["TasksMax"] == "64", "foreign retained 227 recovery lifecycle");
         }
+        if self.state == RECOVERY_231 {
+            recovery_231_scope(&scope, self.units[1])?;
+            let limits = n.show_fields(unit, "Type,RuntimeMaxUSec,KillMode,Restart,PrivateNetwork,NoNewPrivileges,TasksMax")?;
+            let duration = if stage == Stage::Verify { "1h 10min" } else { "4min" };
+            ensure!(invocation != FAILED_231
+                && limits["Type"] == "exec" && limits["RuntimeMaxUSec"] == duration
+                && limits["KillMode"] == "control-group" && limits["Restart"] == "no"
+                && limits["PrivateNetwork"] == "yes" && limits["NoNewPrivileges"] == "yes"
+                && limits["TasksMax"] == "64", "foreign retained 231 recovery lifecycle");
+        }
         let physical = units::parse_cpu_list(siblings)?;
         replay296::verify_cpu_group(cpu, &physical)?;
         let memory = live::finite_owner(&owner, unit, invocation, cap)?;
@@ -829,6 +885,10 @@ impl Scope {
                         && binding(&doc["actor"])? == actor
                         && (self.state != RECOVERY_227 || (doc["failure"] == scope["failure"]
                             && doc["full_poh"] == scope["full_poh"] && doc["terminal"] == scope["terminal"]))
+                        && (self.state != RECOVERY_231 || (doc["failure"] == scope["failure"]
+                            && doc["full_poh"] == scope["full_poh"] && doc["terminal"] == scope["terminal"]
+                            && doc["original_launch"] == scope["original_launch"]
+                            && doc["repeat_full_poh"] == false))
                         && binding(&doc["terminal"])? == terminal
                         && binding(&doc["verifier"])? == binding(&scope["reader"])?
                         && doc["fit"]["memory_bytes"] == cap
@@ -850,6 +910,12 @@ impl Scope {
                         && (self.state != RECOVERY_227 || (doc["strict_overlap_verified"] == true
                             && doc["full_poh"] == scope["full_poh"] && doc["failure"] == scope["failure"]
                             && doc["original_unit_succeeded"] == false && doc["verifier_invocation"] != FAILED_227))
+                        && (self.state != RECOVERY_231 || (doc["strict_overlap_verified"] == true
+                            && doc["full_poh"] == scope["full_poh"] && doc["failure"] == scope["failure"]
+                            && doc["original_unit_succeeded"] == false && doc["verifier_invocation"] != FAILED_231
+                            && doc["full_poh_invocation"] == FAILED_231 && doc["overlap_invocation"] == doc["verifier_invocation"]
+                            && doc["overlap_positions"] == 22465 && doc["overlap_blocks"] == 20700
+                            && doc["overlap_skipped_slots"] == 1765 && doc["normalization_authorized"] == false))
                         && binding(&doc["launch"])? == launch
                         && doc["verifier_invocation"] == launched["owner"]["InvocationID"]
                         && launched["owner"]["Id"] == self.units[1],
@@ -1132,6 +1198,60 @@ mod tests {
         let actor = std::str::from_utf8(scope.actor).unwrap();
         for k in ["compare-227-98257605-retained-overlap", "full_poh_closed(scope,closed)",
                   "assert closed_output(scope)==closed", "112109474228, 112208418753", FAILED_227] {
+            assert!(actor.contains(k), "{k}");
+        }
+        assert!(!actor.contains("pass_fds="));
+    }
+
+    #[test]
+    fn retained231_99950049_strict_timeout_recovery_is_exact() {
+        let worker = "qa-foundation-231-99950049-strict-recovery-v1.service";
+        let (scope, stage) = route(worker).unwrap();
+        assert_eq!(stage, Stage::Verify);
+        assert_eq!(scope.state, RECOVERY_231);
+        assert_eq!(scope.runtime, "horizon231-99950049-retained-runtime-dec12-v1");
+        assert_eq!(scope.envelope(stage), (16 << 30, 128 << 20, ("38-41", "38-41,102-105")));
+        for (unit, stage) in [
+            ("foundation-231-99950049-strict-recovery-dispatch-v1.service", Stage::Dispatch),
+            ("foundation-231-99950049-strict-recovery-collect-v1.service", Stage::Collect),
+        ] {
+            let (s, got) = route(unit).unwrap();
+            assert_eq!(got, stage);
+            assert_eq!(s.state, RECOVERY_231);
+            assert_eq!(s.envelope(stage), (1 << 30, 4 << 20, ("44", "44,108")));
+        }
+        let old = "qa-foundation-231-99950049-retained-private-verification-v1.service";
+        let original = route(old).unwrap().0;
+        assert_ne!(original.state, scope.state);
+        assert_eq!(original.runtime, scope.runtime);
+        assert_eq!(original.envelope(stage), scope.envelope(stage));
+        assert_eq!(digest(original.actor), "6962fa963e742b35995dfb46eb1bf9deccf147a1d5244e7f1256ed8273b71267");
+        assert!(route(&worker.replace("v1.", "v2.")).is_none());
+        let p = json!({
+            "schema":"foundation-epoch231-99950049-strict-recovery-scope-v1", "phase":"strict",
+            "worker_unit":worker, "failed_invocation":FAILED_231, "timeout_seconds":4200,
+            "comparison_timeout_seconds":4110, "memory_bytes":16u64 << 30, "evidence_bytes":128u64 << 20,
+            "verifier_cpus":[38,39,40,41], "admin_cpu":44, "publication_authorized":false,
+            "replay_authorized":false, "normalization_authorized":false,
+            "producer_launch":{"sha256":"af8b5510ab05aac04c5336f450b9dc75771160cf4b2de66c5c52b4fda6c6609e"},
+            "terminal":{"sha256":"cc4accae3b660047f10df512fe78affbfdf473d1c7c045aeab53f6afe25bd1c9"},
+            "failure":{"sha256":"03b67822a3c486304eb0306b841d2a3d072bbd68369420328566985dc04568e1"},
+            "full_poh":{"sha256":"3269e8b25801efc418ca2567a32e4402253773d9b68aa72ca5f1bd09949f017d"},
+            "original_launch":{"sha256":"6d0d657ce3285dde43bfeb3f1da6fd468efcfd202f5a0176bf1514cf1825c4fb"},
+            "full_poh_invocation":FAILED_231,"original_unit_succeeded":false,"repeat_full_poh":false,
+            "guarded_replay_profile":{"sha256":"437b8fa0784b3b49204b9b4b68add43227cd4cac3759c73dd70370708cc48447"},
+            "reader":{"sha256":"a860c816af88c4223117b33bf247b27869f9455947346dc3fdc9df8dc7c61785"}
+        });
+        recovery_231_scope(&p, worker).unwrap();
+        assert!(recovery_231_scope(&p, old).is_err());
+        for k in p.as_object().unwrap().keys() {
+            let mut changed = p.clone();
+            changed.as_object_mut().unwrap().remove(k);
+            assert!(recovery_231_scope(&changed, worker).is_err(), "{k}");
+        }
+        let actor = std::str::from_utf8(scope.actor).unwrap();
+        for k in ["compare-retained231-99950049-strict-overlap", "validate_full_completion(full,terminal)",
+                  "assert original['drained_inputs']()==closed", "118278697028, 118351150055", FAILED_231] {
             assert!(actor.contains(k), "{k}");
         }
         assert!(!actor.contains("pass_fds="));
