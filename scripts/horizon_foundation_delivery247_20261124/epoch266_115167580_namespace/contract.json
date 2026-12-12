@@ -26,6 +26,15 @@
     "path": "/home/ubuntu/.jetstreamer-private/foundation266-successor-v1014-dec12/scripts/horizon_foundation_delivery247_20261124/epoch266_115167580_retained_source/closure-binding-draft.json",
     "sha256": "d440ab9593e922b886a9ee5ea954649db88f80e5a69b9de3552539ed4711408b"
   },
+  "control_adapter_accepted_report": {
+    "path": "/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1018/completion.json",
+    "sha256": "29c8ae1b6c8726b1c59dd935164b02f70a16672337d51086900c1cc25c7dbbb0"
+  },
+  "control_adapter_donor": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation-264-qualifying-disposition-v1018-dec12/tools/epoch264-failed-scratch/disposition/current_controls.py",
+    "sha256": "fdc9395d4da7996e732a97959bb7d1ec17f58821cfee5992a8c33d011905d8de"
+  },
+  "control_adapter_published_revision": "e05a2705c",
   "donor_fixtures": {
     "eof": "478b570aad000feb2538a5bcc5b50ce0db6b450fe7bef6651facf05fedc653b6",
     "workerless": "d2db001a20f0d6684567a64975240d64b8c891f311ab7472eceabe076e392b03"

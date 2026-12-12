@@ -106,6 +106,39 @@ class Current(unittest.TestCase):
     def test_actual_compiled_scope_count(self):
         release=C['bound'](I['RELEASE']);native=C['bound'](release['build']);fleet=C['bound'](I['FLEET'])
         self.assertEqual(len(set(native['source_hashes'])|set(fleet['source_hashes'])),727)
-        self.assertNotIn('compiled_source_count=854',(HERE/'current_controls.py').read_text())
+        self.assertIn('checked_control_count(C,current,active,branch)',(HERE/'current_controls.py').read_text())
+
+class CurrentClosedObservation(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Only the parent's named closed observation and whitelisted receipts.
+        cls.report=I['CONTRACT']['control_adapter_accepted_report']
+        cls.complete=C['bound'](cls.report);cls.cfg=C['bound'](cls.complete['configuration']);cls.fleet=C['bound'](cls.complete['fleet'])
+    def test_actual_post_cut_strict_acceptance(self):
+        accepted=X['accepted229'](C,self.complete,self.fleet,self.cfg)
+        self.assertEqual(accepted['strict'],X['STRICT229'])
+        self.assertFalse(any(r in self.cfg.get('evidence_additions',{}).get('229',[]) for r in [X['FULL229'],X['STRICT229']]))
+        plan=C['bound'](accepted['plan']);launch=C['bound'](C['bound'](X['STRICT229'])['launch'])
+        self.assertEqual(self.fleet['plan_sha256'],X['LIVE_CUT'])
+        self.assertEqual(self.fleet['unit_census'][launch['owner']['Id']]['ActiveState'],'active')
+        self.assertNotIn(X['STRICT229'],plan['gates']['229']['evidence'])
+        # The exact actual post-cut drain is independently required; it does
+        # not rewrite the historical sample to claim the comparator had closed.
+        current=self.cfg['joint_review'];active=current['upload_controls253']
+        self.assertEqual(X['checked_control_count'](C,current,active,'upload_controls253'),854)
+    def test_active253_closed229_metadata_coexist(self):
+        J,D,P=X['modules'](C)
+        docs=D['checked'](P,self.cfg,C['bound'])
+        self.assertIsNotNone(docs);self.assertIsNone(docs['completion'])
+        self.assertEqual(docs['launch']['owner']['AllowedCPUs'],'48-51')
+        census=dict(owners={},verification_handoffs={},periodic_guards={})
+        X['phase229'](C,census,self.cfg)
+        for unit in J['ROUTES']['229']['units']:
+            changed=copy.deepcopy(census);changed['owners'][unit]={}
+            with self.subTest(unit=unit),self.assertRaises(AssertionError):X['phase229'](C,changed,self.cfg)
+    def test_exact_parent_adapter_with_only_namespace_placement_changes(self):
+        r=I['CONTRACT']['control_adapter_donor'];raw=Path(r['path']).read_bytes();self.assertEqual(hashlib.sha256(raw).hexdigest(),r['sha256'])
+        expected=raw.decode().replace('foundation-264-disposition-current-controls-v1','foundation-266-115167580-namespace-current-controls-v1').replace('{18,19},2<<30,512<<20','{60,61},3<<30,144<<20').replace("branch='upload_controls253' if 'upload_controls253' in spec else 'charges'","assert 'upload_controls253' in spec, 'qualified E253 control generation required'\n    branch='upload_controls253'")
+        self.assertEqual((HERE/'current_controls.py').read_text(),expected)
 
 if __name__=='__main__':unittest.main()

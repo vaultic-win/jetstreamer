@@ -41,8 +41,12 @@ qualifies production startup or replay.
 Preparation uses the exact qualified 07acf786e / restored 555d1b66 control pair.
 Runtime authentication requires its native/fleet build, full source maps, source
 restoration, compiler drains and a genuine completed routine v1018-or-later report.
-The current-control helper preserves the E253 delivery and independent E229
-full/strict phases, plus E230. It does not inspect credentials or private uploader
+The current-control helper derives from the parent-reviewed fdc9395d adapter. It
+requires the independently closed E229 strict drain while preserving the exact
+v1018 observation in which the comparator was still active. The E229 references
+come from the authenticated fleet-plan gates, not an assumed cfg.evidence_additions
+field. All 854 native/fleet/retained-collector source inputs remain checked. It
+preserves the active E253 delivery and E230. It does not inspect credentials or private uploader
 logs/intents. All owner, guard, sibling, retained-RAM and disk checks from the full
 quantitative fitter remain required. There is no old-control or absent-ledger
 fallback. Proposed fixture placement is CPUs 60–61, excluding siblings 124–125,
