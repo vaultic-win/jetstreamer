@@ -12,11 +12,11 @@ GUARD=UNIT.replace('.service','-guard.service')
 PRIOR=BASE/'horizon266-115133733-recorder-disk-v1/profile.json'
 BUILD=BASE/'horizon266-115121901-generic-parent-cargo-dec10-v1/verified-drain.json'
 CPU=60; GUARD_CPU=61
-RELEASE=BASE/'horizon231-99950049-controls-dec12-v3-native/native-roster-release.json'
-RELEASE_SHA='2115a0f08931ee65ec51d384b292b3f8136a2330c499e15cfc02f22c3819c1b2'
+RELEASE=BASE/'horizon212-91671049-controls-dec12-v3-native/native-roster-release.json'
+RELEASE_SHA='9cf744312d61411c613b9b4c05cbb29ee09f7e1f5e9074cca034e868cec6d7df'
 FITTER=BASE/'horizon227-checkpoint-98257605-retained-fixture-tools-v1/fit.py'
 FITTER_SHA='e38a73d58981541444021e1753f3c8a52194f1b6988550952956a04627e054a8'
-PROJECTOR=BASE/'horizon231-99950049-controls-dec12-v3-native/account_controller.py'
+PROJECTOR=BASE/'horizon212-91671049-controls-dec12-v3-native/account_controller.py'
 PROJECTOR_SHA='8a3e00b47adfa83aa0bc4db34fca1c0c8898bef5b53cda0104ff813d296e60ab'
 
 def inputs():
@@ -141,7 +141,7 @@ def fit(proof,release):
     assert ref(FITTER)['sha256']==FITTER_SHA and ref(PROJECTOR)['sha256']==PROJECTOR_SHA
     fitter=runpy.run_path(str(FITTER))
     # This is the identical full fitter and registered-controller projection used
-    # by the qualified E231 native build. Only the separately pinned roster is new.
+    # by the qualified E212 native build. Only the separately pinned roster is new.
     fitter['live'].__globals__['KIT']=FITTER.parent
     project=runpy.run_path(str(PROJECTOR))['projected']
     snapshot,initial=project(basis)
