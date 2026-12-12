@@ -483,15 +483,27 @@ fn main() -> Result<()> {
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, sha] if command == "check-retained212-91664048-full-overlap-completion" => terminal::retained212_91664048_poh::completion(sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, sha] if command == "check-retained212-91671049-full-overlap-completion" => terminal::retained212_91671049_poh::completion(sha)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command] if command == "qualify-retained212-91664048-poh-source" => terminal::retained212_91664048_poh::source()?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command] if command == "qualify-retained212-91671049-poh-source" => terminal::retained212_91671049_poh::source()?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, sha] if command == "check-retained212-91664048-poh-terminal" => terminal::retained212_91664048_poh::terminal(sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, sha] if command == "check-retained212-91671049-poh-terminal" => terminal::retained212_91671049_poh::terminal(sha)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, path, sha] if command == "check-retained212-91664048-poh-transcript" => terminal::retained212_91664048_poh::transcript(Path::new(path), sha)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, path, sha] if command == "check-retained212-91671049-poh-transcript" => terminal::retained212_91671049_poh::transcript(Path::new(path), sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, terminal_sha, poh_sha] if command == "compare-retained212-91664048-strict-overlap" => terminal::retained212_91664048_poh::overlap(terminal_sha, poh_sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, terminal_sha, poh_sha] if command == "compare-retained212-91671049-strict-overlap" => terminal::retained212_91671049_poh::overlap(terminal_sha, poh_sha)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest] if command == "monitor-hourly212-91664048-retained-disk-terminal" => terminal::monitor_hourly212_91664048_retained_disk_terminal(digest)?,
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, digest] if command == "monitor-hourly212-91671049-retained-disk-terminal" => terminal::monitor_hourly212_91671049_retained_disk_terminal(digest)?,
 
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, sha] if command == "check-retained231-full-overlap-completion" => terminal::retained231_poh::completion(sha)?,
