@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import runpy
 import stat
+import subprocess
 import unittest
 
 HERE=Path(__file__).resolve().parent
@@ -45,10 +46,55 @@ class Metadata(unittest.TestCase):
             build=receipt(fixture['controls'][kind]);qualified['checked_selectors'](kind,build)
             self.assertEqual(build['source_revision'],qualified['REVISION'])
             for name,digest in build['source_hashes'].items():
-                self.assertEqual(hashlib.sha256((R['TREE']/name).read_bytes()).hexdigest(),digest,name)
+                # This is the historical v997 fixture, not an assertion that
+                # its reader is current after the E231 source transition.
+                body=(R['TREE']/name).read_bytes()
+                if hashlib.sha256(body).hexdigest()!=digest:
+                    body=subprocess.check_output(['git','-c','safe.directory='+str(R['TREE']),'-C',str(R['TREE']),'show','48c3adb152c438cc11cdc23e61fcade1022d22c9:'+name])
+                self.assertEqual(hashlib.sha256(body).hexdigest(),digest,name)
                 self.assertTrue(name not in checked or checked[name]==digest)
                 checked[name]=digest
         self.assertEqual(len(checked),703)
+
+    def test_actual_e212_release_without_live_checks(self):
+        D=runpy.run_path(str(HERE/'placement.py'))
+        ref=dict(path=str(D['COMPILER']/'verified-drain.json'),sha256=D['COMPILER_DRAIN_SHA'])
+        row=receipt(ref);launch=receipt(row['launch']);admission=receipt(row['admission'])
+        D['compiler_fields'](ref,row,launch,admission,row['boot_id'])
+
+    def test_actual_e231_pair_packet_chains_selectors_and_sources_only(self):
+        A=runpy.run_path(str(HERE/'activation.py'))
+        S=runpy.run_path(str(A['SOURCE']/'prepare.py'))
+        packet=receipt(A['PACKET']);release=receipt(A['RELEASE'])
+        old=runpy.run_path(str(R['PARENT']/'qualified_release.py'))
+        prior={k:receipt(dict(path=str(old['VAR']/(old['UNION']+'-'+k)/'accepted-build.json'),sha256=old['ACCEPTED'][k])) for k in ('native','fleet')}
+        builds={};sources={}
+        for kind in ('native','fleet'):
+            kit=Path('/var/lib/jetstreamer')/(A['UNION']+'-'+kind)
+            reference=dict(path=str(kit/'accepted-build.json'),sha256=A['ACCEPTED'][kind])
+            build=receipt(reference);builds[kind]=build
+            launch=receipt(build['launch']);admission=receipt(launch['admission'])
+            drain=receipt(dict(path=str(kit/'verified-drain.json'),sha256=A['DRAINS'][kind]))
+            S['compiler_chain'](kind,packet[kind],reference,build,launch,admission,drain,A['REVISION'])
+            self.assertEqual(build['inputs'],dict(path=str(kit/'sources.json'),sha256=A['INPUTS'][kind]))
+            self.assertEqual(receipt(build['inputs'])['source_revision'],A['REVISION'])
+            self.assertEqual(len(build['source_hashes']),A['COUNTS'][kind])
+            sealing=receipt(packet[kind]['seal'])
+            self.assertTrue(packet[kind]['sealed']);self.assertEqual(sealing['destination'],str(kit))
+            self.assertEqual(sealing['plan_sha256'],packet[kind]['plan']['sha256'])
+            for name,digest in build['source_hashes'].items():
+                self.assertEqual(hashlib.sha256((R['TREE']/name).read_bytes()).hexdigest(),digest,name)
+                self.assertTrue(name not in sources or sources[name]==digest);sources[name]=digest
+        self.assertEqual(len(sources),704)
+        self.assertEqual(release['build'],dict(path=str(Path(A['RELEASE']['path']).parent/'accepted-build.json'),sha256=A['ACCEPTED']['native']))
+        self.assertEqual(release['roster'],builds['native']['artifact'])
+        self.assertEqual(builds['fleet']['native_registry_test_prerequisite'],A['REGISTRY'])
+        registry=receipt(A['REGISTRY']);old_registry=receipt(prior['fleet']['native_registry_test_prerequisite'])
+        A['selector_sets'](builds,prior,registry,old_registry)
+        S['registry_prerequisites'](registry,old_registry,builds['native'],A['REVISION'])
+        self.assertEqual(registry['native_release'],A['RELEASE'])
+        self.assertEqual(registry['native_acceptance'],release['build'])
+        self.assertEqual(registry['native_launch'],builds['native']['launch'])
 
 
 if __name__=='__main__':unittest.main()

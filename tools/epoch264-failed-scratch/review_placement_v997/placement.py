@@ -8,6 +8,7 @@ import runpy
 COMPILER = Path('/var/lib/jetstreamer/horizon212-91677935-parent-build-dec12-v1')
 COMPILER_UNIT = 'qa-foundation-212-91677935-parent-build-dec12-v1.service'
 COMPILER_SCHEMA = 'foundation-212-91677935-parent-verified-drain-v1'
+COMPILER_DRAIN_SHA = 'fd8e0806d6f1161083e8ade5ad7920db5645f3f79bb28e62f3b57dd0e33b9784'
 IDLE = dict(ActiveState='inactive', MainPID='0', ControlPID='0', ControlGroup='', Job='')
 
 
@@ -26,7 +27,7 @@ def success(C, unit, iid, cursor, boot):
 def compiler_fields(reference, row, launch, admission, boot):
     assert set(reference) == {'path', 'sha256'}
     assert reference['path'] == str(COMPILER/'verified-drain.json')
-    assert re.fullmatch('[0-9a-f]{64}', reference['sha256']) and int(reference['sha256'], 16)
+    assert reference['sha256'] == COMPILER_DRAIN_SHA
     assert row['schema'] == COMPILER_SCHEMA and row['unit'] == COMPILER_UNIT
     assert row['boot_id'] == admission['boot_id'] == boot
     assert row['tests_passed'] is row['cgroup_drained'] is row['mount_drained'] is True
@@ -62,7 +63,11 @@ def turnover(C, reference):
 def selections(C, release_ref, report_ref):
     Q = runpy.run_path(str(C['KIT']/'qualified_release.py'))
     match = re.fullmatch(r'/home/ubuntu/\.codex/diagnostics/horizon-foundation-seven-lane-v([0-9]+)/completion\.json', report_ref['path'])
-    assert match and int(match[1]) >= 997
+    assert match
+    if Q['REVISION'] == '48e3ba8738abc5c39997f20d71fbb4e1d33263cf':
+        assert int(match[1]) == 997
+    else:
+        assert Q['REVISION'] == '34c471534839083b35c1d3f97d33b0af18bd6371' and int(match[1]) >= 998
     check = lambda unit, iid, cursor, boot: success(C, unit, iid, cursor, boot)
     release = Q['native'](release_ref, C['bound'], C['ref'], check)
     revision = C['tip']()

@@ -11,7 +11,7 @@ HERE = Path(__file__).resolve().parent
 R = runpy.run_path(str(HERE/'render.py'))
 C = runpy.run_path(str(HERE.parent/'qualification/common.py'))
 KIT, OLD, TREE = (R[k] for k in ('KIT', 'OLD', 'TREE'))
-FILES = ('prepare.py', 'render.py', 'placement.py', 'test_source.py', 'test_metadata.py', 'README.md')
+FILES = ('prepare.py', 'render.py', 'placement.py', 'activation.py', 'test_source.py', 'test_metadata.py', 'test_activation.py', 'README.md')
 
 
 def prior_fields(build, manifest, old):
@@ -46,7 +46,7 @@ def identity(path):
     return dict(reference=reference, metadata={k:getattr(before, k) for k in fields})
 
 
-def materialize(stage, seal):
+def materialize(stage, seal, activation_inputs=None):
     assert __debug__ and os.geteuid() == 0 and stage.is_absolute()
     assert stage.parent.resolve(strict=True) == stage.parent and not stage.exists() and not KIT.exists()
     head = C['git'](TREE, 'rev-parse', 'HEAD').decode().strip(); tip = C['tip']()
@@ -60,7 +60,11 @@ def materialize(stage, seal):
     before = {str(p):identity(p) for p in protected}
     for name, source in old.items():
         assert C['sha'](OLD/name) == hashlib.sha256(source.encode()).hexdigest()
-    members = R['render'](); co = {}; exec(compile(members['common.py'], 'common.py', 'exec'), co)
+    activation=None
+    if activation_inputs is not None:
+        assert set(activation_inputs)=={'packet_ref','native_ref','fleet_ref','report_ref'}
+        activation=runpy.run_path(str(HERE/'activation.py'))['authenticate'](C,**activation_inputs)
+    members = R['render'](activation); co = {}; exec(compile(members['common.py'], 'common.py', 'exec'), co)
     recipe = co['compiler_vectors'](C['bound'](prior['compiler_donor']))
     expected = json.loads(json.dumps(prior['recipe']).replace(str(OLD), str(KIT)))
     assert recipe == expected and recipe['tests'] == list(R['R']['NATIVE_TESTS'])
@@ -71,6 +75,10 @@ def materialize(stage, seal):
         p = HERE/name; paths[str(p.relative_to(TREE))] = C['sha'](p)
     for name in ('fit.py', 'qualified_release.py'):
         p = R['PARENT']/name; paths[str(p.relative_to(TREE))] = C['sha'](p)
+    if activation is not None:
+        directory=TREE/'scripts/horizon_foundation_delivery247_20261124/epoch231_99950049_strict_recovery'
+        for name in ('prepare.py','verify_private.py'):
+            p=directory/name;paths[str(p.relative_to(TREE))]=C['sha'](p)
     for name, digest in paths.items():
         assert hashlib.sha256(C['git'](TREE, 'show', tip+':'+name)).hexdigest() == digest, name
     stage.mkdir(mode=0o700)
@@ -84,7 +92,8 @@ def materialize(stage, seal):
         compiler_donor=prior['compiler_donor'], reference_reviewer_build=prior['reference_reviewer_build'],
         reference_reviewer_proof=prior['reference_reviewer_proof'], prior_reference_build=R['OLD_BUILD'],
         prior_reference_manifest=R['OLD_MANIFEST'], preserved_prior_members=before,
-        native_release=R['NATIVE_RELEASE'], metadata_fixture_only=R['OBSERVATION_FIXTURE'],
+        native_release=activation['release'] if activation else R['NATIVE_RELEASE'], controls_activation=activation,
+        metadata_fixture_only=R['OBSERVATION_FIXTURE'],
         actual_e212_compiler_release_required=True, prior_proof_reused=False,
         disposition_authorized=False, publication_authorized=False, bytes_retired=0))
     plan = C['write'](stage/'plan.json', dict(schema='jetstreamer-sealed-deployment-plan-v1', destination=str(KIT),
@@ -101,4 +110,10 @@ def materialize(stage, seal):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--stage', required=True, type=Path); parser.add_argument('--seal', action='store_true')
-    args = parser.parse_args(); materialize(args.stage, args.seal)
+    for name in ('compiler-packet','native-release','fleet-acceptance','completed-report'):
+        parser.add_argument('--'+name,nargs=2)
+    args = parser.parse_args()
+    pairs=(args.compiler_packet,args.native_release,args.fleet_acceptance,args.completed_report)
+    assert all(pair is None for pair in pairs) or all(pair is not None for pair in pairs)
+    activation_inputs=None if pairs[0] is None else {key:dict(zip(('path','sha256'),pair,strict=True)) for key,pair in zip(('packet_ref','native_ref','fleet_ref','report_ref'),pairs,strict=True)}
+    materialize(args.stage, args.seal, activation_inputs)

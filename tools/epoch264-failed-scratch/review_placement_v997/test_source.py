@@ -15,7 +15,7 @@ D = runpy.run_path(str(HERE/'placement.py'))
 
 def compiler_fixture():
     unit=D['COMPILER_UNIT']; kit=D['COMPILER']; iid='1'*32
-    reference=dict(path=str(kit/'verified-drain.json'),sha256='2'*64)
+    reference=dict(path=str(kit/'verified-drain.json'),sha256=D['COMPILER_DRAIN_SHA'])
     row=dict(schema=D['COMPILER_SCHEMA'],unit=unit,boot_id='synthetic-boot',invocation=iid,
         tests_passed=True,cgroup_drained=True,mount_drained=True,publication_authorized=False,replay_admitted=False,
         launch=dict(path=str(kit/'launch.json'),sha256='3'*64),admission=dict(path=str(kit/'admission.json'),sha256='4'*64),
@@ -111,7 +111,8 @@ class Source(unittest.TestCase):
         for name in P['FILES']:
             if name.endswith('.py'):ast.parse((HERE/name).read_text(),filename=name)
         self.assertNotIn('OBSERVATION_FIXTURE',self.out['placement.py'])
-        self.assertIn('int(match[1]) >= 997',self.out['placement.py'])
+        self.assertIn('int(match[1]) == 997',self.out['placement.py'])
+        self.assertIn('int(match[1]) >= 998',self.out['placement.py'])
 
 
 if __name__=='__main__':unittest.main()

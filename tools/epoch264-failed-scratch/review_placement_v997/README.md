@@ -1,5 +1,17 @@
 # E264 dry-proof placement after the E212 compiler
 
+The current source also supports the published E231 control transition at
+`34c471534839083b35c1d3f97d33b0af18bd6371`. From report v998 onward, preparation
+must receive the actual completed new native release, fleet acceptance, sealed
+compiler packet and completed report as four explicit path/SHA pairs. None of
+their acceptance hashes is guessed. The actual E231 native release is
+`b6f3856fc3a875cac9d405f95f5f75fa3142a9917f9840f289c646231c8e7783`,
+native acceptance `f238e976bd4acd9c4334f6317905ef55622ecde8eaeca0f7e2c8b3f7494edc6d`
+and fleet acceptance `7c273964244c3fb610e23b912a0897708972848d245276b52d6991504fafa7e3`.
+The activation accepts this exact pair only. The completed v998-or-later report
+remains a mandatory actual input. The old E229 route remains available
+only for report v997 and must still pass its original current-source checks.
+
 This is an additive source operator for the four original numeric accounts-state
 shards of failed E264 invocation `51bc42829c2a405aaee31939f6417dc9`. It creates a
 separate `horizon264-114149276-original-reference-review-dec12-v2` package. The
@@ -35,7 +47,9 @@ No slot is reserved by source preparation.
 
 The mandatory `--compiler-release PATH SHA` argument must name the genuine
 `/var/lib/jetstreamer/horizon212-91677935-parent-build-dec12-v1/verified-drain.json`.
-Its SHA is deliberately unknown in this source. The receipt must bind the exact
+Its genuine SHA is now pinned as
+`fd8e0806d6f1161083e8ade5ad7920db5645f3f79bb28e62f3b57dd0e33b9784`.
+The receipt must bind the exact
 E212 unit, same current boot and actual IID, its successful PID1 cursor,
 admission/launch, CPUs 20–21, 28 GiB noswap compiler envelope, all nineteen test
 transcripts, full artifact readback and completed cgroup and mount drains. The
@@ -44,7 +58,7 @@ census, under the lifecycle lock, immediately before launch, and at actor entry.
 The receipt does not permit a stale E212 PID assumption. A failed or partial
 compiler needs a separately reviewed release route; it cannot pass this one.
 
-The new generated package uses the byte-identical E212 current
+The v997 route uses the byte-identical E212
 `qualified_release.py` and `fit.py` from the published source:
 
 * Native release `df8dc070cc9362775031b3649d801dcd6c64d3b3fed6432ac7e48d09fd6a96aa`;
@@ -62,11 +76,47 @@ charge. Existing current E230 placement on CPUs 32–33 remains untouched.
 The native and fleet acceptances retain their exact 111 and 49 additional test
 sets, actual drains, artifact hashes, source maps and fleet/native registry link.
 Both maps are compared to the same freshly authenticated `account-updates` tip.
-The current routine completion must be v997 or later, bind those same controls,
+The legacy routine completion must be exactly v997, bind those same controls,
 and retain the normal 1,800-second cadence. The v997 receipt
 `d4cc3bd8e83e82d1fc8375dee8600b976fa3663de0590104587fe785b78da9dc`
 is an offline metadata fixture only. No saved owner roster or fixture deadline
-is accepted as a new fit.
+is accepted as a new fit. Its historical source-map fixture is checked against
+the exact prior published revision when an E231 source file has since changed;
+that historical check does not authorize the old pair at a newer current tip.
+
+## E231 activation for v998 and later
+
+Use the exact sealed compiler packet SHA
+`767fe004569578c88ed88dbef2ede86960c0292fb1d3ed0345c473493f2532b5`.
+The root's future preparer invokes the unchanged published E231
+`prepare.controls` validator. This authenticates both complete compiler chains,
+seals, actual artifact/source maps, tests, genuine PID1 success and physical
+drains, plus the native-registry prerequisite. No planned kit or source receipt
+can replace a completed acceptance. Both builds must have the exact E231 source
+revision, with 301 native and 674 fleet source inputs.
+
+The adapter additionally requires all 111 prior native selectors plus the one
+new exact E231 recovery selector (112), every prior fleet selector (49), and all
+72 prior native-registry selectors plus that same new selector (73). Every
+transcript must record one actual passing test, without ignored results. The
+registry remains an explicitly native test prerequisite; no fleet execution of
+those selectors is claimed.
+
+Only after authenticating actual receipts does the preparer generate the new
+qualified-release constants for release, acceptance, input, drain and selector
+hashes. The generated validator retains every prior validation function and adds
+exact source counts, registry binding and a v998 minimum. The actual completed
+report must bind both new acceptances and the same cadence. This activation is
+recorded in the immutable new manifest. Subsequent admissions still require
+their own then-current completed report and freshly authenticated source tip.
+
+The fitter uses the same authenticated `2755ff6a` projector at its existing E229
+path and the same `e38a73d5` full fitter. It does not assume that a future E231
+kit contains a matching helper, recreate an old controller or drop a live owner.
+Neither activation branch changes any generated E264 Rust module, actor,
+admission or finish logic beyond the common control bindings. The original v1
+deployment remains unchanged, and new E264 v2 native qualification is still
+required.
 
 ## Future root command sequence
 
@@ -89,7 +139,7 @@ sudo -n /usr/bin/python3 -IB "$Q/review_placement_v997/prepare.py" \
 
 # Supply actual completed E212 release and then-current routine evidence.
 E=/var/lib/jetstreamer/horizon212-91677935-parent-build-dec12-v1/verified-drain.json
-EH="$ACTUAL_E212_VERIFIED_DRAIN_SHA"
+EH=fd8e0806d6f1161083e8ade5ad7920db5645f3f79bb28e62f3b57dd0e33b9784
 N=/var/lib/jetstreamer/horizon229-98989414-controls-fifth-v995-dec12-v2-native/native-roster-release.json
 NH=df8dc070cc9362775031b3649d801dcd6c64d3b3fed6432ac7e48d09fd6a96aa
 R="$CURRENT_ACCEPTED_ROUTINE_COMPLETION"
@@ -99,6 +149,30 @@ sudo -n /usr/bin/python3 -IB "$K/admit.py" build \
 # After actual exit and full physical drain:
 sudo -n /usr/bin/python3 -IB "$K/finish.py" build
 ```
+
+The preceding preparation block is the legacy v997 route. For the current E231
+pair, replace its prepare command and native/report bindings with:
+
+```sh
+# The pair has completed; root supplies a genuine completed v998-or-later report.
+PACKET=/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/231-next-99950049/controls-strict-v997-dec12-v1/sealed-kits.json
+PH=767fe004569578c88ed88dbef2ede86960c0292fb1d3ed0345c473493f2532b5
+N=/var/lib/jetstreamer/horizon231-99950049-controls-strict-v997-dec12-v1-native/native-roster-release.json
+NH=b6f3856fc3a875cac9d405f95f5f75fa3142a9917f9840f289c646231c8e7783
+F=/var/lib/jetstreamer/horizon231-99950049-controls-strict-v997-dec12-v1-fleet/accepted-build.json
+FH=7c273964244c3fb610e23b912a0897708972848d245276b52d6991504fafa7e3
+R="$CURRENT_V998_OR_LATER_COMPLETION_PATH"
+RH="$CURRENT_V998_OR_LATER_COMPLETION_SHA"
+sudo -n /usr/bin/python3 -IB "$Q/review_placement_v997/prepare.py" \
+  --stage "$P/epoch264-original-reference-review-placement-v998-stage" \
+  --compiler-packet "$PACKET" "$PH" --native-release "$N" "$NH" \
+  --fleet-acceptance "$F" "$FH" --completed-report "$R" "$RH" --seal
+```
+
+Then run the same build/finish and proof/finish commands with these actual new
+`N/NH` and current `R/RH` values. Supplying only some activation pairs fails.
+An existing v2 destination also fails; this source operator never edits or
+reseals an already installed package.
 
 The generated recipe has twenty-one commands: test compilation, all nineteen
 exact native selectors, and final artifact compilation. The original three
@@ -145,12 +219,19 @@ operator does not bypass or perform that downstream transition.
 ```sh
 python3 -IB "$Q/review_placement_v997/test_source.py"
 sudo -n /usr/bin/python3 -IB "$Q/review_placement_v997/test_metadata.py"
+python3 -IB "$Q/review_placement_v997/test_activation.py"
 ```
 
 Six source/synthetic tests parse six generated Rust modules and eight Python
 controls, preserve exact inherited source and command vectors, and reject
 foreign or incomplete compiler-release fields and stale-controller projections.
-Two small sealed-metadata tests bind the real v1 build, current v997 observation
-and exact native/fleet selectors, and compare 703 distinct compiled source files.
+Four small sealed-metadata tests bind the real v1 build, historical v997
+observation and selectors, its 703 distinct compiled source files and the real
+E212 release. They also verify both actual E231 packet/build/drain chains,
+all required selectors and 704 distinct current compiled source files without
+reading binaries or checking live processes. Four additional synthetic tests exercise activation,
+all selector requirements, report-generation rejection and unchanged E264
+native/actor source. Synthetic values are confined to tests and never sealed as
+an activation or production receipt.
 They perform no native execution, artifact/payload reads, host or unit queries,
 census, fit, staging, deployment, build, live proof, publication or retirement.

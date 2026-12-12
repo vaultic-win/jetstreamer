@@ -25,7 +25,7 @@ def original():
     return R['render'](donor)
 
 
-def render():
+def render(activation=None):
     old = original(); out = dict(old)
     out['driver.rs'] = one(one(old['driver.rs'], str(OLD), str(KIT)), UNIT_OLD, UNIT_NEW)
     out['scan.rs'] = one(old['scan.rs'], UNIT_OLD, UNIT_NEW)
@@ -61,6 +61,18 @@ def render():
     out['finish.py'] = one(finish, "accepted=dict(result=", "accepted=dict(compiler_release=result['compiler_release'],result=")
     for name in ('qualified_release.py', 'fit.py'):
         out[name] = (PARENT/name).read_text()
+    if activation is not None:
+        A=runpy.run_path(str(HERE/'activation.py'))
+        A['validate'](activation)
+        out['qualified_release.py']=A['qualified_source'](out['qualified_release.py'],activation)
+        out['fit.py']=one(out['fit.py'],"ACTOR = Path(RELEASE['path']).parent/'account_controller.py'","ACTOR = Path("+repr(A['PROJECTOR'])+")")
+        common=out['common.py']
+        common=one(common,"DONOR = V / 'horizon229-98989414-controls-fifth-v995-dec12-v2-native'","DONOR = V / "+repr(activation['union']+'-native'))
+        common=one(common,"BASE_RELEASE = '"+NATIVE_RELEASE['sha256']+"'","BASE_RELEASE = "+repr(activation['release']['sha256']))
+        common=one(common,"BASE_INPUTS = 'af3ca3cb6914ae8e84b45ee029ba0e4a75f9bea18d9171efe639317bdde1298d'","BASE_INPUTS = "+repr(activation['inputs']['native']))
+        common=one(common,"BASE_REV = '48e3ba8738abc5c39997f20d71fbb4e1d33263cf'","BASE_REV = "+repr(A['REVISION']))
+        common=one(common,"PROJECT = DONOR / 'account_controller.py'","PROJECT = Path("+repr(A['PROJECTOR'])+")")
+        out['common.py']=common
     out['placement.py'] = (HERE/'placement.py').read_text()
     for name, body in out.items():
         if name.endswith('.py'): ast.parse(body, filename=name)
