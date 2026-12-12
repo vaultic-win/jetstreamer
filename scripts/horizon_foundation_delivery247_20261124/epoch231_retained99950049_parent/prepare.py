@@ -82,9 +82,11 @@ def main():
         native_compilation_in_this_preparation=False,trials_launched_by_this_preparation=0,replay_admitted=False,publication_authorized=False)
     save(stage/'compiler-manifest.json',manifest);save(stage/'verified-worker-input.json',wb)
     sources_for={n:(stage if n in DYNAMIC else HERE)/n for n in MEMBERS}
-    helper=LAUNCH['RELEASE_SOURCE'];relative=str(helper.relative_to(REPO))
-    assert g('show','origin/account-updates:'+relative)==helper.read_bytes()
-    operators[relative]=ref(helper)['sha256'];sources_for['qualified_release.py']=helper
+    for name,helper in LAUNCH['SHARED'].items():
+        relative=str(helper.relative_to(REPO))
+        assert g('show','origin/account-updates:'+relative)==helper.read_bytes()
+        operators[relative]=ref(helper)['sha256']
+        sources_for[name]=helper
     for name,p in sources_for.items():assert p.is_file(),name
     metadata={n:dict(path=str(control/n),sha256=ref(stage/n)['sha256']) for n in ('compiler-manifest.json','verified-worker-input.json')}
     binding=dict(schema='foundation-231-99950049-parent-compiler-binding-v1',parent_revision=head,operator_revision=head,

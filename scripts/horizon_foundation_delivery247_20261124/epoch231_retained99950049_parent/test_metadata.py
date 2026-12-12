@@ -60,7 +60,7 @@ class Metadata(unittest.TestCase):
         for name in ['auxiliary.py','prepare-230.py','parent-link.py']:self.assertEqual((HERE/name).read_bytes(),(donor/name).read_bytes())
     def test_operator_paths_and_helper_hashes(self):
         launch=runpy.run_path(str(HERE/'launch.py'));self.assertEqual(str(launch['KIT']),'/var/lib/jetstreamer/horizon231-99950049-retained-parent-build-dec12-v1')
-        self.assertEqual(launch['MEMBERS']-{'runtime-settings.json','recipe.json','worker-recipe.json','parent-sources.json','protocol-cache-binding.json'},{n for n in launch['MEMBERS'] if (launch['RELEASE_SOURCE'] if n=='qualified_release.py' else HERE/n).is_file()})
+        self.assertEqual(launch['MEMBERS']-{'runtime-settings.json','recipe.json','worker-recipe.json','parent-sources.json','protocol-cache-binding.json'},{n for n in launch['MEMBERS'] if launch['SHARED'].get(n,HERE/n).is_file()})
         verifier=runpy.run_path(str(HERE/'verify-drain.py'))
         self.assertEqual(verifier['WATCH_HELPER_SHA'],hashlib.sha256((HERE/'source_watches.py').read_bytes()).hexdigest())
         self.assertIn(repr(hashlib.sha256((HERE/'retained_protocol.py').read_bytes()).hexdigest()),(HERE/'verify-drain.py').read_text())
