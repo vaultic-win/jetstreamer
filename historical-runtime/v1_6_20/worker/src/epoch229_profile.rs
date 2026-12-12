@@ -23,7 +23,9 @@ pub(crate) const BOOTSTRAP_SLOT: u64 = if cfg!(feature = "epoch229-hourly-window
     feature = "epoch229-hourly-transaction-demotion",
     not(feature = "epoch229-hourly-window-98947808")
 ))]
-pub(crate) const END_EXCLUSIVE: u64 = if cfg!(feature = "epoch229-hourly-window-98986209-bank98979572") {
+pub(crate) const END_EXCLUSIVE: u64 = if cfg!(feature = "epoch229-hourly-window-98994104-retained") {
+    98_994_105
+} else if cfg!(feature = "epoch229-hourly-window-98986209-bank98979572") {
     98_986_210
 } else {
     98_940_236

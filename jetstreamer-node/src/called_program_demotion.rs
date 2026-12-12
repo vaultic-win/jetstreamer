@@ -139,7 +139,8 @@ const BEFORE_FIFTH_REPAIR_PARENT: u8 = AFTER_FOURTH_REPAIR + 1;
 const BEFORE_FIFTH_REPAIR_VOTE: u8 = BEFORE_FIFTH_REPAIR_PARENT + 1;
 const BEFORE_TERMINAL: u8 = AFTER_FOURTH_REPAIR
     + 3 * cfg!(feature = "epoch229-hourly-window-98978468-bank98975264-qualification") as u8
-    + RETAINED_230 as u8 + EXTENDED_230 as u8 + NEXT_230 as u8;
+    + RETAINED_230 as u8 + EXTENDED_230 as u8 + NEXT_230 as u8
+    + cfg!(feature = "epoch229-hourly-window-98994104-retained-qualification") as u8;
 
 fn ledger_dir(root: &Path) -> std::path::PathBuf {
     root.join(if SIGNED_HOURLY { "ledger" } else { "output" })
@@ -490,7 +491,18 @@ pub(crate) fn expectations(
             return Err("epoch 229 requires its fourth verified predecessor checkpoint".into());
         }
     }
-    let root_count = root_count + usize::from(RETAINED_229) + usize::from(EXTENDED_229)
+    #[cfg(feature = "epoch229-hourly-window-98994104-retained-qualification")]
+    {
+        let retained = BankHashExpectation::LegacyAccountsHash(
+            RETAINED_COLD_ACCOUNTS.parse().map_err(|error| format!("{error}"))?,
+        );
+        if expected.get(&RETAINED_COLD_CHECKPOINT) != Some(&retained) {
+            return Err("epoch 229 requires its verified checkpoint at 98986209".into());
+        }
+    }
+    let root_count = root_count
+        + usize::from(cfg!(feature = "epoch229-hourly-window-98994104-retained-qualification"))
+        + usize::from(RETAINED_229) + usize::from(EXTENDED_229)
         + usize::from(FOLLOWING_229) + usize::from(NEXT_229)
         + usize::from(RETAINED_230) + usize::from(EXTENDED_230) + usize::from(NEXT_230);
     #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
@@ -939,6 +951,22 @@ impl Verification {
                 }
                 self.advance(BEFORE_TERMINAL - 1, BEFORE_TERMINAL)?;
             }
+            #[cfg(feature = "epoch229-hourly-window-98994104-retained-qualification")]
+            RETAINED_COLD_CHECKPOINT => {
+                if !checkpoint.slot_complete
+                    || bank.to_string() != RETAINED_COLD_BANK
+                    || accounts.to_string() != RETAINED_COLD_ACCOUNTS
+                    || Hash::new_from_array(checkpoint.last_blockhash).to_string() != RETAINED_COLD_POH
+                    || checkpoint.capitalization != RETAINED_COLD_CAPITALIZATION
+                    || checkpoint.transaction_count != RETAINED_COLD_TRANSACTIONS
+                    || checkpoint.tick_height != RETAINED_COLD_TICK_HEIGHT
+                    || checkpoint.writes.len() != RETAINED_COLD_WRITE_COUNT
+                    || checkpoint.next_write_version != RETAINED_COLD_NEXT_WRITE_VERSION
+                {
+                    return Err("epoch 229 retained replay differs at checkpoint 98986209".into());
+                }
+                self.advance(BEFORE_TERMINAL - 1, BEFORE_TERMINAL)?;
+            }
             END => {
                 #[cfg(any(feature = "epoch229-hourly-window-98947808-qualification", feature = "epoch230-hourly-transaction-demotion-qualification", feature = "epoch229-hourly-window-98986209-bank98979572-qualification"))]
                 if Hash::new_from_array(checkpoint.last_blockhash).to_string() != TERMINAL_POH {
@@ -1100,13 +1128,18 @@ mod tests {
             output_slot_start: FIRST,
             end_inclusive: END,
         };
-        let roots = [(BOOTSTRAP, BOOT_ACCOUNTS), (END, TERMINAL_ACCOUNTS)]
+        let roots = [
+            (BOOTSTRAP, BOOT_ACCOUNTS),
+            #[cfg(feature = "epoch229-hourly-window-98994104-retained-qualification")]
+            (RETAINED_COLD_CHECKPOINT, RETAINED_COLD_ACCOUNTS),
+            (END, TERMINAL_ACCOUNTS),
+        ]
             .into_iter()
             .map(|(slot, hash)| (slot, BankHashExpectation::LegacyAccountsHash(hash.parse().unwrap())))
             .collect::<BTreeMap<_, _>>();
         let bootstrap = c::SOLANA_V1_6_20_RUNTIME.bootstrap;
         assert!(expectations(roots.clone(), plan, Path::new(&snapshot), bootstrap).is_ok());
-        for slot in [BOOTSTRAP, END] {
+        for &slot in roots.keys() {
             let mut missing = roots.clone();
             missing.remove(&slot);
             assert!(expectations(missing, plan, Path::new(&snapshot), bootstrap).is_err());
@@ -1581,6 +1614,39 @@ mod tests {
             write.slot = THIRD_RETAINED_CHECKPOINT;
             write.write_version = THIRD_RETAINED_NEXT_WRITE_VERSION - 1;
             checkpoint.writes.resize(THIRD_RETAINED_WRITE_COUNT, write);
+            checkpoint.next_write_version -= 1;
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.next_write_version += 1;
+            gate.checkpoint(&checkpoint).unwrap();
+        }
+        #[cfg(feature = "epoch229-hourly-window-98994104-retained-qualification")]
+        {
+            checkpoint.slot = END;
+            checkpoint.accounts_hash = raw(TERMINAL_ACCOUNTS);
+            checkpoint.last_blockhash = raw(TERMINAL_POH);
+            assert!(gate.checkpoint(&checkpoint).is_err());
+
+            checkpoint.slot = RETAINED_COLD_CHECKPOINT;
+            checkpoint.bank_hash = raw(RETAINED_COLD_BANK);
+            checkpoint.accounts_hash = raw(RETAINED_COLD_ACCOUNTS);
+            checkpoint.last_blockhash = raw(RETAINED_COLD_POH);
+            checkpoint.capitalization = RETAINED_COLD_CAPITALIZATION;
+            checkpoint.transaction_count = RETAINED_COLD_TRANSACTIONS;
+            checkpoint.tick_height = RETAINED_COLD_TICK_HEIGHT;
+            checkpoint.next_write_version = RETAINED_COLD_NEXT_WRITE_VERSION;
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.writes = vec![h::HistoricalAccountWrite {
+                slot: RETAINED_COLD_CHECKPOINT,
+                write_version: RETAINED_COLD_NEXT_WRITE_VERSION - 1,
+                transaction_signature: None,
+                pubkey: [0; 32],
+                lamports: 0,
+                owner: [0; 32],
+                executable: false,
+                rent_epoch: 0,
+                data: Vec::new(),
+                stored_hash: [0; 32],
+            }; RETAINED_COLD_WRITE_COUNT];
             checkpoint.next_write_version -= 1;
             assert!(gate.checkpoint(&checkpoint).is_err());
             checkpoint.next_write_version += 1;
