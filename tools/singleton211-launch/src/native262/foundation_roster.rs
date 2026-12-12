@@ -2055,6 +2055,43 @@ fn physical_stop_288(n: &mut Native, booking: &Value) -> Result<Option<Bound>> {
 mod roster_tests {
 
     #[test]
+    fn sixth_229_98994104_production_cpu_quote_and_guard_route_are_exact() -> Result<()> {
+        use super::*;
+        let scope = focused::first_hourly(sixth229_98994104::UNIT).context("sixth 229 scope")?;
+        let selected = units::parse_cpu_list(scope.replay.cpus)?;
+        assert!(six_cpu_hourly_producer(scope.replay.unit));
+        assert_eq!(selected, units::parse_cpu_list("0-5")?);
+        units::affinity_width(&json!({"cpu_affinity":selected}), 6)?;
+        assert!(units::affinity_width(&json!({"cpu_affinity":selected}), 4).is_err());
+        check_first_hourly_placement(scope, scope.all_cpus)?;
+        assert!(check_first_hourly_placement(scope, "0-5").is_err());
+        assert_eq!(scope.all_cpus, "0-7");
+        assert_eq!(scope.guard_cpu, 6);
+        assert_eq!(scope.terminal_cpu, 7);
+        assert_eq!(scope.terminal_cores, "7,71");
+        assert!(sampled_ext4_guard(scope.replay.guard));
+        assert_eq!(scope.replay.scratch_cap, 256 << 30);
+        assert_eq!(scope.replay.producer_memory, 192 << 30);
+        assert_eq!(scope.replay.receipt_disk, 128 << 20);
+        assert_eq!(sixth229_98994104::SAMPLING, 10 << 30);
+        let physical = units::parse_cpu_list(scope.exclusive)?;
+        assert_eq!(physical, units::parse_cpu_list("0-7,64-71")?);
+        replay296::verify_cpu_group(scope.all_cpus, &physical)?;
+        for cpu in ["0", "5", "6", "7", "64", "69", "70", "71"] {
+            let owner = json!({"AllowedCPUs":cpu});
+            assert!(require_disjoint_cpus(229, &physical, "other", &owner).is_err());
+        }
+        require_disjoint_cpus(229, &physical, "other", &json!({"AllowedCPUs":"8-15,72-79"}))?;
+        let old = focused::first_hourly(fifth229_98994104::UNIT).context("fifth 229 scope")?;
+        assert!(!six_cpu_hourly_producer(old.replay.unit));
+        assert!(!six_cpu_hourly_producer("foreign"));
+        assert_eq!(old.replay.cpus, "0-3");
+        check_first_hourly_placement(old, "0-5")?;
+        assert!(check_first_hourly_placement(old, scope.all_cpus).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn retained_266_115161723_production_cpu_quote_and_guard_route_are_exact() -> Result<()> {
         use super::*;
         let scope = focused::first_hourly(retained266_115161723::UNIT).context("registered scope")?;
@@ -2346,7 +2383,7 @@ fn check_first_hourly_placement(scope: &focused::FirstHourly, all_cpus: &str) ->
         11
     } else if six_cpu_hourly_producer(scope.replay.unit) {
         8
-    } else if scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, sixth229_98994104::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit) {
+    } else if scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit) {
         6
     } else {
         10
@@ -2372,6 +2409,7 @@ fn fixed_266_producer_cpus(unit: &str) -> Option<&'static str> {
 
 fn six_cpu_hourly_producer(unit: &str) -> bool {
     [
+        sixth229_98994104::UNIT,
         disk230::stock::UNIT,
         disk266::UNIT,
         disk266::recorder::UNIT,
@@ -4151,7 +4189,7 @@ fn measure(
         else if retained_231 || extension_231 { 8 }
         else if hourly_231 { 7 }
         else if first_hourly_quote.is_some_and(|scope| six_cpu_hourly_producer(scope.replay.unit)) { 6 }
-        else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, sixth229_98994104::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit)) { 4 }
+        else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit)) { 4 }
         else if checkpoint_227_candidate.is_some() { 10 }
         else if verify_231_overlap { units::parse_cpu_list(verify_231_cpus)?.len() }
         else if matches!(&quote, Some(Quote::Verify227(..))) { 2 }
