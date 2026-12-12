@@ -1,5 +1,5 @@
 """Offline regression against actual retained metadata and private source bytes."""
-import ast,copy,json,runpy,subprocess,unittest
+import ast,copy,json,re,runpy,subprocess,unittest
 from pathlib import Path
 from unittest.mock import patch
 HERE=Path(__file__).resolve().parent
@@ -145,6 +145,26 @@ class StartupRecovery(unittest.TestCase):
         self.assertIn('terminal_schema: "foundation-epoch264-114149276-retained-disk-terminal-v3"',hourly)
         self.assertIn('terminal_schema: "foundation-epoch264-114149276-retained-disk-terminal-v2"',hourly)
         self.assertIn('t["schema"] == scope.terminal_schema',self.output[R['SEMANTIC']])
+
+    def test_collector_startup3_monitor_is_distinct_and_dispatches_exactly(self):
+        terminal=self.output[R['A']['C']+'terminal_retained230_next.rs']
+        names=re.findall(r'^pub\(crate\) fn (\w+)\(',terminal,re.M)
+        self.assertEqual(len(names),len(set(names)))
+        main=self.output[R['A']['C']+'main_retained230_next.rs']
+        for generation,scope in [('retry','RETRY'),('startup3','STARTUP3')]:
+            function='monitor_hourly264_114149276_'+generation+'_retained_disk_terminal'
+            self.assertEqual(names.count(function),1)
+            self.assertIn('pub(crate) fn '+function+'(launch_sha: &str) -> Result<Value> {\n    hourly::monitor(&hourly::EPOCH264_114149276_'+scope+'_RETAINED_DISK, launch_sha)\n}',terminal)
+            cli='monitor-hourly264-114149276-'+generation+'-retained-disk-terminal'
+            self.assertIn('[command, digest] if command == "'+cli+'" => terminal::'+function+'(digest)?,',main)
+        all_commands=re.findall(r'if command == "([^"\n]+)"',main)
+        prior_commands=re.findall(r'if command == "([^"\n]+)"',self.base[R['A']['C']+'main_retained230_next.rs'])
+        self.assertEqual({x:all_commands.count(x) for x in all_commands if all_commands.count(x)>1},{x:prior_commands.count(x) for x in prior_commands if prior_commands.count(x)>1})
+        self.assertEqual(all_commands.count('monitor-hourly264-114149276-startup3-retained-disk-terminal'),1)
+        native=self.output[R['NATIVE']]
+        self.assertIn('MONITOR: &str = "monitor-hourly264-114149276-startup3-retained-disk-terminal"',native)
+        launch=self.output[R['OP']+'launch.py']
+        self.assertIn('monitor-hourly264-114149276-startup3-retained-disk-terminal',launch)
 
     def test_foreign_source_fragment_is_rejected(self):
         base=dict(self.base);base[next(iter(base))]='foreign source'

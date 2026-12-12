@@ -1250,7 +1250,7 @@ pub(crate) fn monitor_hourly230_99641735_corrected_disk_terminal(launch_sha: &st
 pub(crate) fn monitor_hourly264_114149276_retry_retained_disk_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH264_114149276_RETRY_RETAINED_DISK, launch_sha)
 }
-pub(crate) fn monitor_hourly264_114149276_retry_retained_disk_terminal(launch_sha: &str) -> Result<Value> {
+pub(crate) fn monitor_hourly264_114149276_startup3_retained_disk_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH264_114149276_STARTUP3_RETAINED_DISK, launch_sha)
 }
 pub(crate) fn monitor_hourly264_114149276_retained_disk_terminal(launch_sha: &str) -> Result<Value> {
