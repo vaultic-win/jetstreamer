@@ -3,6 +3,7 @@
 import fcntl
 import importlib.util
 from types import SimpleNamespace
+import hashlib
 from hashlib import file_digest
 import json
 import os
@@ -118,8 +119,27 @@ def receiver_charge(mounts,owners):
     return sum(r['application_ram_bytes'] for unit,r in mounts.items() if not r['active'] or unit not in owners)
 
 
+def project_registered_controller(census):
+    rows = census["checkpoint_227_controllers"]
+    if not rows:
+        return census, None
+    if len(rows) == 1 and rows[0]["Id"] == "qa-227-checkpoint-98257605-retained-controller-v1.service":
+        helper = Path("/var/lib/jetstreamer/horizon227-98257605-verifier-projection-v1/verification-controller.py")
+        expected = "9d7e2709f1a5a677e6125cb49383be12e0767b0dd34ee0d21bd599523a71b9ae"
+    else:
+        helper = Path("/var/lib/jetstreamer/horizon212-264-266-corrective-fleet-build-dec12-v1/account_controller.py")
+        expected = "49ea435d569eb2c8fad8e4595eb459b52b734198d1d594117809bf8466c832f5"
+    info = helper.lstat()
+    assert helper.resolve() == helper and info.st_uid == 0 and info.st_nlink == 1 and not info.st_mode & 0o222
+    assert hashlib.sha256(helper.read_bytes()).hexdigest() == expected
+    projected, owner = runpy.run_path(str(helper))['projected'](census)
+    assert projected["capacity"] == census["capacity"] and projected["periodic_guards"] == census["periodic_guards"]
+    return projected, owner
+
 def check_fit(ops, roster, profile, release, held=False):
     props, run, cpus = ops["props"], ops["run"], ops["cpus"]
+    original = roster
+    roster, controller = project_registered_controller(original)
     capacity = roster["capacity"]
     assert not roster["admission_issued"] and not roster["candidate_held"]
     assert 0 <= time.time() - roster["recorded_unix_seconds"] < 90
@@ -189,7 +209,8 @@ def check_fit(ops, roster, profile, release, held=False):
         "live_ram": min(available["MemAvailable:"], capacity["available_memory_bytes"]) - capacity["required_remaining_memory_bytes"] - extra_ram,
     }
     assert min(margins.values()) >= 0, margins
-    return {"margins":margins,"ram_custody":mounts,"held_receiver_ram_bytes":held_ram,"startup_memory_bytes":512<<20,"owners":owners,"guards":guards}
+    assert project_registered_controller(original)[1] == controller
+    return {"registered_controller_227":controller,"margins":margins,"ram_custody":mounts,"held_receiver_ram_bytes":held_ram,"startup_memory_bytes":512<<20,"owners":owners,"guards":guards}
 
 
 def write_plan(ops, profile, release, quote, roster, remote):

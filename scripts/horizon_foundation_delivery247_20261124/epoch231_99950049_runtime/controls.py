@@ -75,6 +75,20 @@ def measured(namespace_sha,ready_ref,profile_sha,preflight_sha):
     assert ns['fixture']['invocation_id'] and ready['checked']['verified'] and ready['namespace_verified']
     assert ready_ref['path']==str(Path(ready['candidate_profile']['path']).with_name('candidate-ready.json'))
     return dict(namespace=namespace_sha,ready=ready_ref,profile=profile_sha,preflight=preflight_sha,parent=profile['parent_drain']['sha256'],node=profile['node']['sha256'],worker=profile['worker']['sha256'],layout=ns['layout']['sha256'],request=ns['request']['sha256'],candidate=ready['candidate_profile']['sha256'],fixture_iid=ns['fixture']['invocation_id'],aliases=len(profile['metadata_aliases']))
+def controller_source(name, s):
+    projection=(HERE/'projection.py.in').read_text()+'\n'
+    if name=='launch.py':
+        s=s.replace('from hashlib import file_digest','import hashlib\nfrom hashlib import file_digest')
+        s=s.replace('def check_fit(',projection+'def check_fit(')
+        s=s.replace('    capacity = roster["capacity"]','    original = roster\n    roster, controller = project_registered_controller(original)\n    capacity = roster["capacity"]')
+        s=s.replace('    return {"margins":margins','    assert project_registered_controller(original)[1] == controller\n    return {"registered_controller_227":controller,"margins":margins')
+    if name=='verify_private.py':
+        s=s.replace('@contextmanager\ndef admission_census',projection+'@contextmanager\ndef admission_census')
+        s=s.replace('        yield reply, census','        projected, controller = project_registered_controller(census)\n        yield reply, (census, projected, controller)')
+        s=s.replace('as (reply, census):','as (reply, projection):\n        original, census, controller = projection')
+        s=s.replace('        shared["assert_same_running"](owners,census)','        shared["assert_same_running"](owners,census)\n        assert project_registered_controller(original)[1] == controller')
+    return s
+
 def control_source(f,source,refs):
     mappings=SCOPE|{
         'e70f08d3c850087c519e2ca4a75cd93bc766d507740cc8fa9bb3de8fcd14ab93':f['namespace'],
@@ -110,7 +124,7 @@ def control_source(f,source,refs):
         return re.sub(r'99934488,(\s*)99950049\]',r'99934488,\g<1>99941839,\g<1>99950049]',rewrite(s,mappings))
     out={};read=lambda p:(T/p).read_text()
     for name in ('launch.py','guarded_startup.py','seal_dispatch.py','prepare_verification.py','finish_controls.py','verify_private.py'):
-        s=change(read(OLD/name))
+        s=controller_source(name,change(read(OLD/name)))
         if name=='launch.py':
             s=s.replace("len(layout['metadata_aliases'])==11",f"len(layout['metadata_aliases'])=={f['aliases']}")
             s=N['replace_block'](s,"    full=bound(profile['node_plan_inputs']['predecessor_verification'])","    for image in (profile['guard'],HOOK,SEALER)", (HERE/'operator_predecessor.py.in').read_text())

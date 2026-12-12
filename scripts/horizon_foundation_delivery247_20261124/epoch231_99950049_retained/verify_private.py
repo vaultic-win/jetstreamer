@@ -211,6 +211,23 @@ def drained_inputs():
         assert path.resolve()==path and stat.S_ISREG(st.st_mode) and st.st_uid==1000 and h["ident"](st)==item["identity"]
     return dict(terminal=t_ref,registration=t["launch"],watcher=h["reference"](RUNTIME/"terminal-watcher.json"),pid1_success=journal)
 
+def project_registered_controller(census):
+    rows = census["checkpoint_227_controllers"]
+    if not rows:
+        return census, None
+    if len(rows) == 1 and rows[0]["Id"] == "qa-227-checkpoint-98257605-retained-controller-v1.service":
+        helper = Path("/var/lib/jetstreamer/horizon227-98257605-verifier-projection-v1/verification-controller.py")
+        expected = "9d7e2709f1a5a677e6125cb49383be12e0767b0dd34ee0d21bd599523a71b9ae"
+    else:
+        helper = Path("/var/lib/jetstreamer/horizon212-264-266-corrective-fleet-build-dec12-v1/account_controller.py")
+        expected = "49ea435d569eb2c8fad8e4595eb459b52b734198d1d594117809bf8466c832f5"
+    info = helper.lstat()
+    assert helper.resolve() == helper and info.st_uid == 0 and info.st_nlink == 1 and not info.st_mode & 0o222
+    assert hashlib.sha256(helper.read_bytes()).hexdigest() == expected
+    projected, owner = runpy.run_path(str(helper))['projected'](census)
+    assert projected["capacity"] == census["capacity"] and projected["periodic_guards"] == census["periodic_guards"]
+    return projected, owner
+
 @contextmanager
 def admission_census(h, roster_bin):
     # The native census takes the same campaign lock. Reconcile its result under
@@ -220,7 +237,8 @@ def admission_census(h, roster_bin):
     assert reply==h["reference"](folder/"roster.json")
     census=h["bound"](reply)
     with h["cycle_lock"]():
-        yield reply, census
+        projected, controller = project_registered_controller(census)
+        yield reply, (census, projected, controller)
 
 
 ACTOR_SOURCE = "scripts/horizon_foundation_delivery247_20261124/epoch231_99950049_retained/verify_private.py"
@@ -290,7 +308,8 @@ def dispatch(scope_sha):
     dispatch_ref=h["publish"](STATE/f"dispatch-{owner['InvocationID']}.json",dict(owner=owner,closure=closed,actor=actor,scope=h["reference"](scope_file),publication_authorized=False))
     s=plan(); assert scope["reader"]==s["reader"]
     shared=h["support_tools"]()
-    with admission_census(h, roster_bin) as (reply, census):
+    with admission_census(h, roster_bin) as (reply, projection):
+        original, census, controller = projection
         assert drained_inputs() == closed
         if (STATE/"admission.json").exists():
             admission=h["bound"](h["reference"](STATE/"admission.json"))
@@ -325,6 +344,7 @@ def dispatch(scope_sha):
                      available_ram=min(mem,cap["available_memory_bytes"])-cap["required_remaining_memory_bytes"]-ram-(16<<30))
         assert min(margins.values())>=0,margins
         shared["assert_same_running"](owners,census)
+        assert project_registered_controller(original)[1] == controller
         assert h["reference"](RUNTIME/"terminal.json")==closed["terminal"] and h["reference"](release_ref["path"])==release_ref
         fit=dict(ram_custody=mounts,additional_mount_ram_bytes=mount_ram,census=reply,roster_release=release_ref,verification_roster=scope["verification_roster"],margins=margins,owners=owners,supplemental=extra,cpus=sorted(cpu),siblings=[102,103,104,105],memory_bytes=16<<30,evidence_bytes=EVIDENCE)
         a=h["publish"](STATE/"admission.json",dict(actor=actor,terminal=closed["terminal"],closure=closed,verifier=s["reader"],dispatch=dispatch_ref,scope=h["reference"](scope_file),fit=fit,publication_authorized=False))
