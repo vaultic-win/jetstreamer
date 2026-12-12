@@ -642,28 +642,7 @@ const RETAINED266_DISPATCH_REPAIR: Scope = Scope {
     digest_admission: false,
 };
 
-// This only enrolls the link-aware dispatcher. The two original handlers
-// retain their exact registrations, and only the v1 actor can verify or collect.
-const RETAINED266_DISPATCH_LINK: Scope = Scope {
-    state: "horizon266-115155416-retained-verification-dispatch-link-v3",
-    runtime: "horizon266-115155416-retained-disk-dec12-v1",
-    units: [
-        "foundation-266-115155416-retained-verification-dispatch-link-v3.service",
-        "qa-foundation-266-115155416-retained-private-verification-v1.service",
-        "foundation-266-115155416-retained-verification-collect-v1.service",
-    ],
-    actor: include_bytes!(
-        "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115155416_retained/repair_dispatch_v3.py"
-    ),
-    admin_cores: ("63", "63,127"),
-    verify_cores: ("56-57", "56-57,120-121"),
-    digest_admission: false,
-};
-
 pub(super) fn route(unit: &str) -> Option<(&'static Scope, Stage)> {
-    if unit == RETAINED266_DISPATCH_LINK.units[0] {
-        return Some((&RETAINED266_DISPATCH_LINK, Stage::Dispatch));
-    }
     if unit == RETAINED266_DISPATCH_REPAIR.units[0] {
         return Some((&RETAINED266_DISPATCH_REPAIR, Stage::Dispatch));
     }
@@ -899,52 +878,6 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn retained266_link_dispatch_preserves_both_dispatchers_and_v1_worker() {
-        let name = "foundation-266-115155416-retained-verification-dispatch-link-v3.service";
-        let (link, stage) = route(name).unwrap();
-        assert_eq!(stage, Stage::Dispatch);
-        assert_eq!(link.envelope(stage), (1 << 30, 4 << 20, ("63", "63,127")));
-        assert_eq!(
-            link.actor_path(),
-            Path::new("/var/lib/jetstreamer/horizon266-115155416-retained-verification-dispatch-link-v3/verify-private.py")
-        );
-        let (original, _) = route(&name.replace("-link-v3.", "-v1.")).unwrap();
-        let (previous, _) = route(&name.replace("-link-v3.", "-v2.")).unwrap();
-        assert_eq!(link.runtime, original.runtime);
-        assert_eq!(link.runtime, previous.runtime);
-        assert_ne!(link.state, original.state);
-        assert_ne!(link.state, previous.state);
-        assert_ne!(link.actor, previous.actor);
-        assert_eq!(
-            digest(previous.actor),
-            "7145653d9ddc7743243b502dec7ec7b8e7e634464b7e2ad8d370c4157465373e"
-        );
-        for action in [Stage::Verify, Stage::Collect] {
-            let unit = link.units[action.index()];
-            let (scope, found) = route(unit).unwrap();
-            assert_eq!(found, action);
-            assert_eq!(scope.actor, original.actor);
-            assert_eq!(scope.state, original.state);
-            assert_eq!(scope.units, original.units);
-            assert!(route(&unit.replace("-v1.", "-link-v3.")).is_none());
-        }
-        let args = format!(
-            "/usr/bin/python3\0-IB\0{}\0dispatch\0{}\0",
-            link.actor_path().display(),
-            "a".repeat(64)
-        );
-        for (path, ok) in [(link.actor_path(), true), (original.actor_path(), false),
-                           (previous.actor_path(), false)] {
-            assert_eq!(link.active_arguments(args.as_bytes(), stage, &path).is_ok(), ok);
-        }
-        for bad in [args.replace("-IB", "-O"), args.replace("dispatch\0", "verify\0"),
-                    args.replace(&"a".repeat(64), "short")] {
-            assert!(link.active_arguments(bad.as_bytes(), stage, &link.actor_path()).is_err());
-        }
-        assert!(route(&name.replace("-link-v3.", "-link-v4.")).is_none());
-    }
 
     #[test]
     fn retained266_dispatch_repair_preserves_worker_and_collect() {
