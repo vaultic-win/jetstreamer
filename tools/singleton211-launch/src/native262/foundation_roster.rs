@@ -158,6 +158,10 @@ mod retained266_115155416;
 mod retained266_115161723;
 #[path = "../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115161723_retained/contract.rs"]
 mod contract266_115161723;
+#[path = "foundation_roster/retained266_115167580.rs"]
+mod retained266_115167580;
+#[path = "../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115167580_retained/contract.rs"]
+mod contract266_115167580;
 mod retained266_115150480;
 mod retained266_115143762;
 mod recorder266_115139016;
@@ -2139,6 +2143,31 @@ mod roster_tests {
         assert!(check_first_hourly_placement(scope, "56-65").is_err());
         Ok(())
     }
+    #[test]
+    fn retained_266_115167580_production_cpu_quote_and_guard_route_are_exact() -> Result<()> {
+        use super::*;
+        let scope = focused::first_hourly(retained266_115167580::UNIT).context("registered scope")?;
+        let selected = units::parse_cpu_list(fixed_266_producer_cpus(scope.replay.unit).context("producer CPUs")?)?;
+        assert!(six_cpu_hourly_producer(scope.replay.unit));
+        units::affinity_width(&json!({"cpu_affinity":selected}), 6)?;
+        assert_eq!(selected, units::parse_cpu_list("56-61")?);
+        check_first_hourly_placement(scope, scope.all_cpus)?;
+        let physical = units::parse_cpu_list(scope.exclusive)?;
+        replay296::verify_cpu_group(scope.all_cpus, &physical)?;
+        assert_eq!(scope.all_cpus, "56-63");
+        assert_eq!(scope.guard_cpu, 62);
+        assert_eq!(scope.terminal_cpu, 63);
+        assert!(sampled_ext4_guard(scope.replay.guard));
+        assert!(!sampled_ext4_guard("foreign"));
+        assert_eq!(scope.replay.scratch_cap, 208 << 30);
+        assert_eq!(scope.replay.producer_memory, 192 << 30);
+        assert_eq!(retained266_115167580::SAMPLING, 10 << 30);
+        assert_eq!(fixed_266_producer_cpus(retained266_115161723::UNIT), Some(retained266_115161723::CPUS));
+        assert!(fixed_266_producer_cpus("foreign").is_none());
+        assert!(units::affinity_width(&json!({"cpu_affinity":selected}), 10).is_err());
+        assert!(check_first_hourly_placement(scope, "56-65").is_err());
+        Ok(())
+    }
 
     #[test]
     fn root_singleton_qualification_requires_both_matching_owners_and_scratch() {
@@ -2423,6 +2452,7 @@ fn fixed_266_producer_cpus(unit: &str) -> Option<&'static str> {
         recorder266_115133733::UNIT => Some(recorder266_115133733::CPUS),
         retained266_115155416::UNIT => Some(retained266_115155416::CPUS),
         retained266_115161723::UNIT => Some(retained266_115161723::CPUS),
+        retained266_115167580::UNIT => Some(retained266_115167580::CPUS),
         retained266_115150480::UNIT => Some(retained266_115150480::CPUS),
         retained266_115143762::UNIT => Some(retained266_115143762::CPUS),
         recorder266_115139016::UNIT => Some(recorder266_115139016::CPUS),
@@ -2440,6 +2470,7 @@ fn six_cpu_hourly_producer(unit: &str) -> bool {
         recorder266_115133733::UNIT,
         retained266_115155416::UNIT,
         retained266_115161723::UNIT,
+        retained266_115167580::UNIT,
         retained266_115150480::UNIT,
         retained266_115143762::UNIT,
         recorder266_115139016::UNIT,
@@ -2545,7 +2576,7 @@ fn latest_guard_invocation(n: &Native, plan: &Value) -> Result<String> {
 }
 
 fn sampled_ext4_guard(guard: &str) -> bool {
-    [disk230::GUARD, disk230::stock::GUARD, disk264::GUARD, disk264::successor::GUARD, disk264_standalone::GUARD, disk264_standalone::RETRY_GUARD, standalone264_114121424::GUARD, standalone264_114128536::GUARD, retained264_114149276_retry::GUARD, retained264_114149276_startup3::GUARD, retained264_114149276::GUARD, retained264_114141852::GUARD, standalone264_114135306::GUARD, disk266::GUARD, disk266::recorder::GUARD, recorder266_115127248::GUARD, recorder266_115133733::GUARD, retained266_115155416::GUARD, retained266_115161723::GUARD, retained266_115150480::GUARD, retained266_115143762::GUARD, recorder266_115139016::GUARD, disk229_standalone::GUARD, causal229_98986209::GUARD, later229_98986209::GUARD, third229_98986209::GUARD, fourth229_98986209::GUARD, retained229_98994104::GUARD, fifth229_98994104::GUARD, sixth229_98994104::GUARD, disk229_trace::GUARD, disk230_corrected::GUARD, stock230_99649822::GUARD, stock230_99657573::GUARD, stock230_99665644::GUARD, retained230_99689371::GUARD, retained230_99689371_retry::GUARD, retained230_99698428::GUARD, retained230_99681184::GUARD, stock230_99673304::GUARD, recovered212_91642648::GUARD, retained212_91649763::GUARD, retained212_91656907::GUARD, retained212_91664048::GUARD, retained212_91671049::GUARD, retained212_91677935::GUARD, retained212_91685157::GUARD].contains(&guard)
+    [disk230::GUARD, disk230::stock::GUARD, disk264::GUARD, disk264::successor::GUARD, disk264_standalone::GUARD, disk264_standalone::RETRY_GUARD, standalone264_114121424::GUARD, standalone264_114128536::GUARD, retained264_114149276_retry::GUARD, retained264_114149276_startup3::GUARD, retained264_114149276::GUARD, retained264_114141852::GUARD, standalone264_114135306::GUARD, disk266::GUARD, disk266::recorder::GUARD, recorder266_115127248::GUARD, recorder266_115133733::GUARD, retained266_115155416::GUARD, retained266_115161723::GUARD, retained266_115167580::GUARD, retained266_115150480::GUARD, retained266_115143762::GUARD, recorder266_115139016::GUARD, disk229_standalone::GUARD, causal229_98986209::GUARD, later229_98986209::GUARD, third229_98986209::GUARD, fourth229_98986209::GUARD, retained229_98994104::GUARD, fifth229_98994104::GUARD, sixth229_98994104::GUARD, disk229_trace::GUARD, disk230_corrected::GUARD, stock230_99649822::GUARD, stock230_99657573::GUARD, stock230_99665644::GUARD, retained230_99689371::GUARD, retained230_99689371_retry::GUARD, retained230_99698428::GUARD, retained230_99681184::GUARD, stock230_99673304::GUARD, recovered212_91642648::GUARD, retained212_91649763::GUARD, retained212_91656907::GUARD, retained212_91664048::GUARD, retained212_91671049::GUARD, retained212_91677935::GUARD, retained212_91685157::GUARD].contains(&guard)
 }
 
 fn guard_binding(
@@ -5723,6 +5754,10 @@ fn measure(
             retained266_115161723::TREE + retained266_115161723::SAMPLING + disk266::RECEIPTS,
             retained266_115161723::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
         ),
+        Some(Quote::Focused(spec, _)) if spec.unit == retained266_115167580::UNIT => (
+            retained266_115167580::TREE + retained266_115167580::SAMPLING + disk266::RECEIPTS,
+            retained266_115167580::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
+        ),
         Some(Quote::Focused(spec, _)) if spec.unit == retained266_115150480::UNIT => (
             retained266_115150480::TREE + disk266::SAMPLING + disk266::RECEIPTS,
             disk266::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
@@ -7016,9 +7051,11 @@ fn bind_focused_ext4_quote(
     protected: u64,
     disk_floor: u64,
 ) -> Result<()> {
-    if [disk266::UNIT, disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT, retained266_115155416::UNIT, retained266_115161723::UNIT, retained266_115150480::UNIT, retained266_115143762::UNIT, recorder266_115139016::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, retained264_114149276_retry::UNIT, retained264_114149276_startup3::UNIT, retained264_114149276::UNIT, retained264_114141852::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, sixth229_98994104::UNIT, disk229_trace::UNIT, disk230_corrected::UNIT, stock230_99649822::UNIT, stock230_99657573::UNIT, stock230_99665644::UNIT, retained230_99689371::UNIT, retained230_99689371_retry::UNIT, retained230_99698428::UNIT, retained230_99681184::UNIT, stock230_99673304::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT, retained212_91685157::UNIT].contains(&spec.unit) {
+    if [disk266::UNIT, disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT, retained266_115155416::UNIT, retained266_115161723::UNIT, retained266_115167580::UNIT, retained266_115150480::UNIT, retained266_115143762::UNIT, recorder266_115139016::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, retained264_114149276_retry::UNIT, retained264_114149276_startup3::UNIT, retained264_114149276::UNIT, retained264_114141852::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, sixth229_98994104::UNIT, disk229_trace::UNIT, disk230_corrected::UNIT, stock230_99649822::UNIT, stock230_99657573::UNIT, stock230_99665644::UNIT, retained230_99689371::UNIT, retained230_99689371_retry::UNIT, retained230_99698428::UNIT, retained230_99681184::UNIT, stock230_99673304::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT, retained212_91685157::UNIT].contains(&spec.unit) {
         let (tree, sampling) = if spec.unit == retained266_115161723::UNIT {
             (retained266_115161723::TREE, retained266_115161723::SAMPLING)
+        } else if spec.unit == retained266_115167580::UNIT {
+            (retained266_115167580::TREE, retained266_115167580::SAMPLING)
         } else if spec.unit == retained266_115155416::UNIT {
             (retained266_115155416::TREE, disk266::SAMPLING)
         } else if spec.unit == retained266_115150480::UNIT {
@@ -7375,7 +7412,7 @@ fn controller_for_command(
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::RETRY_FLAG | disk264_standalone::FLAG | disk229_standalone::FLAG | causal229_98986209::FLAG | later229_98986209::FLAG | third229_98986209::FLAG | fourth229_98986209::FLAG | retained229_98994104::FLAG | fifth229_98994104::FLAG | sixth229_98994104::FLAG | disk229_trace::FLAG | standalone264_114128536::FLAG | retained264_114149276_retry::FLAG | retained264_114149276_startup3::FLAG | retained264_114149276::FLAG | retained264_114141852::FLAG | standalone264_114135306::FLAG | standalone264_114121424::FLAG | recovered212_91642648::FLAG | retained212_91649763::FLAG | retained212_91656907::FLAG | retained212_91664048::FLAG | retained212_91671049::FLAG | retained212_91677935::FLAG | retained212_91685157::FLAG | retained230_99689371::FLAG | retained230_99689371_retry::FLAG | retained230_99698428::FLAG | retained230_99681184::FLAG | stock230_99673304::FLAG | stock230_99665644::FLAG | stock230_99657573::FLAG | stock230_99649822::FLAG | disk230_corrected::FLAG | disk266::FLAG | disk266::recorder::FLAG | recorder266_115127248::FLAG | recorder266_115133733::FLAG | retained266_115155416::FLAG | retained266_115161723::FLAG | retained266_115150480::FLAG | retained266_115143762::FLAG | recorder266_115139016::FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::RETRY_FLAG | disk264_standalone::FLAG | disk229_standalone::FLAG | causal229_98986209::FLAG | later229_98986209::FLAG | third229_98986209::FLAG | fourth229_98986209::FLAG | retained229_98994104::FLAG | fifth229_98994104::FLAG | sixth229_98994104::FLAG | disk229_trace::FLAG | standalone264_114128536::FLAG | retained264_114149276_retry::FLAG | retained264_114149276_startup3::FLAG | retained264_114149276::FLAG | retained264_114141852::FLAG | standalone264_114135306::FLAG | standalone264_114121424::FLAG | recovered212_91642648::FLAG | retained212_91649763::FLAG | retained212_91656907::FLAG | retained212_91664048::FLAG | retained212_91671049::FLAG | retained212_91677935::FLAG | retained212_91685157::FLAG | retained230_99689371::FLAG | retained230_99689371_retry::FLAG | retained230_99698428::FLAG | retained230_99681184::FLAG | stock230_99673304::FLAG | stock230_99665644::FLAG | stock230_99657573::FLAG | stock230_99649822::FLAG | disk230_corrected::FLAG | disk266::FLAG | disk266::recorder::FLAG | recorder266_115127248::FLAG | recorder266_115133733::FLAG | retained266_115155416::FLAG | retained266_115161723::FLAG | retained266_115167580::FLAG | retained266_115150480::FLAG | retained266_115143762::FLAG | recorder266_115139016::FLAG
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
@@ -7431,7 +7468,7 @@ fn focused_for_command(flag: &std::ffi::OsStr) -> Option<&'static focused::Focus
                         | "--retry-next-v1627-230-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::RETRY_FLAG | disk264_standalone::FLAG | disk229_standalone::FLAG | causal229_98986209::FLAG | later229_98986209::FLAG | third229_98986209::FLAG | fourth229_98986209::FLAG | retained229_98994104::FLAG | fifth229_98994104::FLAG | sixth229_98994104::FLAG | disk229_trace::FLAG | standalone264_114128536::FLAG | retained264_114149276_retry::FLAG | retained264_114149276_startup3::FLAG | retained264_114149276::FLAG | retained264_114141852::FLAG | standalone264_114135306::FLAG | standalone264_114121424::FLAG | recovered212_91642648::FLAG | retained212_91649763::FLAG | retained212_91656907::FLAG | retained212_91664048::FLAG | retained212_91671049::FLAG | retained212_91677935::FLAG | retained212_91685157::FLAG | retained230_99689371::FLAG | retained230_99689371_retry::FLAG | retained230_99698428::FLAG | retained230_99681184::FLAG | stock230_99673304::FLAG | stock230_99665644::FLAG | stock230_99657573::FLAG | stock230_99649822::FLAG | disk230_corrected::FLAG | disk266::FLAG | disk266::recorder::FLAG | recorder266_115127248::FLAG | recorder266_115133733::FLAG | retained266_115155416::FLAG | retained266_115161723::FLAG | retained266_115150480::FLAG | retained266_115143762::FLAG | recorder266_115139016::FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::RETRY_FLAG | disk264_standalone::FLAG | disk229_standalone::FLAG | causal229_98986209::FLAG | later229_98986209::FLAG | third229_98986209::FLAG | fourth229_98986209::FLAG | retained229_98994104::FLAG | fifth229_98994104::FLAG | sixth229_98994104::FLAG | disk229_trace::FLAG | standalone264_114128536::FLAG | retained264_114149276_retry::FLAG | retained264_114149276_startup3::FLAG | retained264_114149276::FLAG | retained264_114141852::FLAG | standalone264_114135306::FLAG | standalone264_114121424::FLAG | recovered212_91642648::FLAG | retained212_91649763::FLAG | retained212_91656907::FLAG | retained212_91664048::FLAG | retained212_91671049::FLAG | retained212_91677935::FLAG | retained212_91685157::FLAG | retained230_99689371::FLAG | retained230_99689371_retry::FLAG | retained230_99698428::FLAG | retained230_99681184::FLAG | stock230_99673304::FLAG | stock230_99665644::FLAG | stock230_99657573::FLAG | stock230_99649822::FLAG | disk230_corrected::FLAG | disk266::FLAG | disk266::recorder::FLAG | recorder266_115127248::FLAG | recorder266_115133733::FLAG | retained266_115155416::FLAG | retained266_115161723::FLAG | retained266_115167580::FLAG | retained266_115150480::FLAG | retained266_115143762::FLAG | recorder266_115139016::FLAG
                         | "--focused258-quote"
                         | "--focused260-quote"
                         | "--overlap266-quote"
@@ -7547,6 +7584,7 @@ fn focused_for_command(flag: &std::ffi::OsStr) -> Option<&'static focused::Focus
                 Some(recorder266_115133733::FLAG) => &focused::NEXT_RECORDER_266,
                 Some(retained266_115155416::FLAG) => &focused::RETAINED_115155416_266,
                 Some(retained266_115161723::FLAG) => &focused::RETAINED_115161723_266,
+                Some(retained266_115167580::FLAG) => &focused::RETAINED_115167580_266,
                 Some(retained266_115150480::FLAG) => &focused::RETAINED_115150480_266,
                 Some(retained266_115143762::FLAG) => &focused::RETAINED_115143762_266,
                 Some(recorder266_115139016::FLAG) => &focused::FOLLOWING_RECORDER_266,

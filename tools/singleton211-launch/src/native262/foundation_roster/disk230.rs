@@ -310,6 +310,8 @@ pub(super) fn ext4_receipt_schemas(scope: &focused::Focused) -> (String, String)
         (retained266_115155416::ADMISSION_SCHEMA.to_owned(), retained266_115155416::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == retained266_115161723::UNIT {
         (retained266_115161723::ADMISSION_SCHEMA.to_owned(), retained266_115161723::RELEASE_SCHEMA.to_owned())
+    } else if scope.unit == retained266_115167580::UNIT {
+        (retained266_115167580::ADMISSION_SCHEMA.to_owned(), retained266_115167580::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == retained266_115150480::UNIT {
         (retained266_115150480::ADMISSION_SCHEMA.to_owned(), retained266_115150480::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == retained266_115143762::UNIT {
@@ -466,6 +468,9 @@ pub(super) fn live_ext4(
     if scope.unit == retained266_115161723::UNIT {
         retained266_115161723::live_startup(&startup, &profile, invocation, pid, mount_ns)?;
     }
+    if scope.unit == retained266_115167580::UNIT {
+        retained266_115167580::live_startup(&startup, &profile, invocation, pid, mount_ns)?;
+    }
     focused::Focused::verify_live_readonly_inputs(&profile, pid)?;
     checked_ext4_owner_affinity(scope, &owner)?;
     let memory = live::finite_owner(&owner, scope.unit, invocation, scope.producer_memory)?;
@@ -499,6 +504,23 @@ mod tests {
         }
         assert_eq!(scope.producer_memory,192 << 30);
         assert_eq!(scope.scratch_cap,160 << 30);
+        Ok(())
+    }
+    #[test]
+    fn retained_266_115167580_active_service_affinity_preserves_the_exact_six_cores() -> Result<()> {
+        let scope = &focused::RETAINED_115167580_266;
+        let owner = json!({"AllowedCPUs":"56-61","MemorySwapMax":"0"});
+        checked_ext4_owner_affinity(scope, &owner)?;
+        for cpus in ["56-60", "56-62", "56-63", "56-61,120-125", "0-5"] {
+            let mut changed=owner.clone();changed["AllowedCPUs"]=json!(cpus);
+            assert!(checked_ext4_owner_affinity(scope,&changed).is_err(), "{cpus}");
+        }
+        for swap in [Value::Null,json!("1"),json!("max")] {
+            let mut changed=owner.clone();changed["MemorySwapMax"]=swap;
+            assert!(checked_ext4_owner_affinity(scope,&changed).is_err());
+        }
+        assert_eq!(scope.producer_memory,192 << 30);
+        assert_eq!(scope.scratch_cap,208 << 30);
         Ok(())
     }
 

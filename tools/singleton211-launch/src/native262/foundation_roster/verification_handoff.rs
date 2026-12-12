@@ -368,6 +368,21 @@ const SCOPES: &[Scope] = &[
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: false,
     },
+    Scope {
+        state: "horizon266-115167580-retained-private-verification-v1",
+        runtime: "horizon266-115167580-retained-disk-dec12-v1",
+        units: [
+            "foundation-266-115167580-retained-verification-dispatch-v1.service",
+            "qa-foundation-266-115167580-retained-private-verification-v1.service",
+            "foundation-266-115167580-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115167580_retained/verify_private.py"
+        ),
+        admin_cores: ("63", "63,127"),
+        verify_cores: ("56-57", "56-57,120-121"),
+        digest_admission: false,
+    },
 
     Scope {
         state: "horizon266-115150480-retained-private-verification-v1",
@@ -962,6 +977,57 @@ impl Scope {
     }
 }
 
+// The V3 watcher and original worker remain unchanged. Only the explicit unit
+// link selects the combined-roster dispatcher after its installation is verified.
+const RETAINED264_AFTER212: Scope = Scope {
+    state: "horizon264-114149276-retained-after212-dispatch-v1",
+    runtime: "horizon264-114149276-retained-disk-v3",
+    units: [
+        "foundation-264-114149276-retained-verification-dispatch-v3.service",
+        "qa-foundation-264-114149276-retained-private-verification-v3.service",
+        "foundation-264-114149276-retained-verification-collect-v3.service",
+    ],
+    actor: include_bytes!(
+        "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114149276_after212/dispatch.py"
+    ),
+    admin_cores: ("35", "35,99"),
+    verify_cores: ("28-29", "28-29,92-93"),
+    digest_admission: false,
+};
+
+impl Scope {
+    fn selected_264<'a>(&'a self, stage: Stage, target: &Path) -> Result<&'a Scope> {
+        if stage != Stage::Dispatch || self.units != RETAINED264_AFTER212.units {
+            return Ok(self);
+        }
+        let base = Path::new("/var/lib/jetstreamer");
+        if target == base.join(RETAINED264_AFTER212.state).join(self.units[0]) {
+            return Ok(&RETAINED264_AFTER212);
+        }
+        ensure!(target == base.join(self.state).join(self.units[0]), "foreign retained 264 dispatcher link");
+        Ok(self)
+    }
+
+    fn dispatch_264(&self, stage: Stage) -> Result<&Scope> {
+        use std::os::unix::fs::MetadataExt;
+        if stage != Stage::Dispatch || self.units != RETAINED264_AFTER212.units {
+            return Ok(self);
+        }
+        let link = Path::new("/run/systemd/system").join(self.units[0]);
+        let before = fs::symlink_metadata(&link)?;
+        ensure!(before.file_type().is_symlink() && before.uid() == 0 && before.gid() == 0
+            && before.nlink() == 1 && before.mode() & 0o7777 == 0o777,
+            "invalid retained 264 dispatcher link");
+        let target = fs::read_link(&link)?;
+        let selected = self.selected_264(stage, &target)?;
+        let after = fs::symlink_metadata(&link)?;
+        ensure!(metadata_identity(&before) == metadata_identity(&after)
+            && before.ctime() == after.ctime() && before.ctime_nsec() == after.ctime_nsec()
+            && fs::canonicalize(&link)? == target, "retained 264 dispatcher link changed");
+        Ok(selected)
+    }
+}
+
 impl Scope {
     fn envelope(&self, stage: Stage) -> (u64, u64, (&'static str, &'static str)) {
         if stage == Stage::Verify {
@@ -1018,7 +1084,7 @@ impl Scope {
         n: &mut Native,
         stage: Stage,
     ) -> Result<(AuxiliaryOwner, BTreeSet<u64>, u64)> {
-        self.dispatch_generation(stage)?.dispatch_230(stage)?.active_registered(n, stage)
+        self.dispatch_generation(stage)?.dispatch_230(stage)?.dispatch_264(stage)?.active_registered(n, stage)
     }
 
     fn active_registered(
@@ -1287,6 +1353,46 @@ mod tests {
     }
 
     #[test]
+    fn retained264_after212_dispatch_preserves_original_worker_and_collect() {
+        let current = &RETAINED264_AFTER212;
+        let (original, stage) = route(current.units[0]).unwrap();
+        assert_eq!(stage, Stage::Dispatch);
+        assert_eq!(original.state, "horizon264-114149276-retained-private-verification-v3");
+        let base = Path::new("/var/lib/jetstreamer");
+        let next = base.join(current.state).join(current.units[0]);
+        assert_ne!(current.actor, original.actor);
+        for expected in [original, current] {
+            let target = base.join(expected.state).join(current.units[0]);
+            let chosen = original.selected_264(stage, &target).unwrap();
+            assert_eq!(chosen.actor, expected.actor);
+            assert_eq!(chosen.runtime, original.runtime);
+            assert_eq!(chosen.units, original.units);
+            assert_eq!(chosen.actor_path(), base.join(expected.state).join("verify-private.py"));
+            assert_eq!(chosen.envelope(stage), (1 << 30, 4 << 20, ("35", "35,99")));
+            assert_eq!(chosen.envelope(Stage::Verify), (5 << 30, 64 << 20, ("28-29", "28-29,92-93")));
+        }
+        for action in [Stage::Verify, Stage::Collect] {
+            let (scope, got) = route(original.units[action.index()]).unwrap();
+            assert_eq!(got, action);
+            assert_eq!(scope.selected_264(action, &next).unwrap().actor, original.actor);
+            assert!(original.selected_264(stage, &base.join(current.state).join(scope.units[action.index()])).is_err());
+        }
+        assert!(original.selected_264(stage, Path::new(current.units[0])).is_err());
+        for other in [&RETAINED230_AFTER212,&RETAINED266_JOINT] {
+            let target = base.join(other.state).join(current.units[0]);
+            assert!(original.selected_264(stage, &target).is_err());
+            assert_eq!(other.selected_264(stage, &next).unwrap().actor, other.actor);
+        }
+        let actor = std::str::from_utf8(current.actor).unwrap();
+        for pin in ["epoch264_114149276_after212/dispatch.py", "verification_handoff_retained264_after212_v1.rs",
+            "2673bd68dc1cfee20e3746b69d92e83c748755e4", "scope=scope[\"worker_scope\"]",
+            "joint_scope=scope_ref", "RuntimeMaxSec=3600", "AllowedCPUs=28-29", "siblings=[92,93]",
+            "8cde570eb7b49883b1cb9c3ab68c2c3ea04c40ae0f63907067020d5c151edd71"] {
+            assert!(actor.contains(pin), "missing {pin}");
+        }
+    }
+
+    #[test]
     fn retained266_next_lifecycle_preserves_212_230_and_delivery256_cpu_disjointness() {
         let units=["foundation-266-115161723-retained-verification-dispatch-v1.service","qa-foundation-266-115161723-retained-private-verification-v1.service","foundation-266-115161723-retained-verification-collect-v1.service"];
         for (i,unit) in units.iter().enumerate() {
@@ -1301,6 +1407,28 @@ mod tests {
             assert!(cores.is_disjoint(&units::parse_cpu_list("56-63,120-127").unwrap()));
         }
         assert!(route("foundation-266-115161723-retained-verification-dispatch-v2.service").is_none());
+    }
+    #[test]
+    fn retained266_115167580_preserves_after212_dispatch_and_active_verifiers() {
+        let units=["foundation-266-115167580-retained-verification-dispatch-v1.service","qa-foundation-266-115167580-retained-private-verification-v1.service","foundation-266-115167580-retained-verification-collect-v1.service"];
+        for (i,unit) in units.iter().enumerate() {
+            let (scope,stage)=route(unit).unwrap(); assert_eq!(stage.index(),i);
+            assert_eq!(scope.state,"horizon266-115167580-retained-private-verification-v1");
+            assert_eq!(scope.admin_cores,("63","63,127"));assert_eq!(scope.verify_cores,("56-57","56-57,120-121"));
+            assert_eq!(scope.actor_path(),Path::new("/var/lib/jetstreamer/horizon266-115167580-retained-private-verification-v1/verify-private.py"));
+        }
+        for unit in ["qa-foundation-212-91685157-retained-private-verification-v1.service","qa-foundation-230-99698428-retained-private-verification-v2.service","qa-foundation-264-114149276-retained-private-verification-v3.service"] {
+            let (scope,stage)=route(unit).unwrap();assert_eq!(stage.index(),1);
+            let cores=units::parse_cpu_list(scope.verify_cores.1).unwrap();
+            assert!(cores.is_disjoint(&units::parse_cpu_list("56-63,120-127").unwrap()));
+        }
+        let (_, old_stage)=route("qa-foundation-266-115161723-retained-private-verification-v1.service").unwrap();
+        assert_eq!(old_stage.index(),1);
+        let actor=std::str::from_utf8(route(units[1]).unwrap().0.actor).unwrap();
+        for token in ["compare-retained266-115167580-strict-overlap","timeout=2700","timeout=1420","RuntimeMaxSec=4800"] {
+            assert!(actor.contains(token), "missing {token}");
+        }
+        assert!(route("foundation-266-115167580-retained-verification-dispatch-v2.service").is_none());
     }
 
 
