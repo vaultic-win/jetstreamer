@@ -1,0 +1,46 @@
+{
+  "launch": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-production-v1/launch.json",
+    "sha256": "961eb5bc2d92e4a3dde3d320447e37aa249ee2102882b4b3d7b8aaff77cd9b58"
+  },
+  "manifest": {
+    "path": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98249569-v1/output/epoch-227-through-98249569.jet.segment.json",
+    "sha256": "5d3bd96d237132b5ffe24c14d8c89157b7e13b0bbc3b0d773aabc09663943d35"
+  },
+  "namespace": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-retained-workerless-dec11-v2/verified-drain.json",
+    "sha256": "e29f929a19b0c7e8724839e67914fc0b41375c0389a22d50bbb4d51cff1e8ab7"
+  },
+  "poh": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-production-v1/verification-run-v1/completion.json",
+    "sha256": "247b17d24d6d0c7549905798bc0455964cc6fcf313fa6596a0dc1a012daed8e6"
+  },
+  "poh_drain": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-private-verification-v1/verified-drain.json",
+    "sha256": "84ca266003d5913ade9bef90736e56b19868dd7514cc72aeaa1261ecd7899c4c"
+  },
+  "profile": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-production-v1/profile.json",
+    "sha256": "578c09181694c727a0de1064c09f7f30a504046b34f26984ce3f81e021c2ed63"
+  },
+  "scope": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-retained-workerless-dec11-v2/scope.json",
+    "sha256": "c7f5cdddd4e549a3a91cff8107e0308f80f1fb5039934ed2cf007c8f8b6f23ed"
+  },
+  "strict": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-private-overlap-v1/completion.json",
+    "sha256": "aaa949db324345847ffbf23ad928af14cfee66b849ca8df2a05cdef40ec164cd"
+  },
+  "strict_drain": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-private-overlap-v1/verified-drain.json",
+    "sha256": "1557edfbe36d19ca2146a6831ae3b9cbd3da03db3d16cae6f027c7c892dbfcbf"
+  },
+  "strict_result": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-private-overlap-v1/result.json",
+    "sha256": "a185a9cf7281882dd2e5f3bd980265121b8ce2c289fe26e95045019ec74f8fca"
+  },
+  "terminal": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-production-v1/terminal.json",
+    "sha256": "1fa0f9a91bc40b6c1588c40db4cefc3b0b5c4b6bb3e3e56bdcc4731d84530bd0"
+  }
+}

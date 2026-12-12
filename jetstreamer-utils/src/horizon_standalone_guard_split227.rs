@@ -275,6 +275,10 @@ impl Scope {
                 "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-production-v1/guard-receipts",
                 "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-startup-fixture-v1/guard-receipts",
             )),
+            super::EPOCH227_98257605_RETAINED_UNIT => Some((
+                "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-production-v1/guard-receipts",
+                "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-startup-fixture-v1/guard-receipts",
+            )),
             super::EPOCH230_ADJACENT_UNIT => {
                 Some((EPOCH230_ADJACENT_RECEIPTS, EPOCH230_ADJACENT_FIXTURE_RECEIPTS))
             }
@@ -470,7 +474,7 @@ impl Scope {
             EPOCH230_99625903_RETAINED_SCRATCH_BYTES
         } else if self.retained230() {
             EPOCH230_99618434_RETAINED_SCRATCH_BYTES
-        } else if self.unit == super::EPOCH227_98249569_RETAINED_UNIT {
+        } else if [super::EPOCH227_98249569_RETAINED_UNIT, super::EPOCH227_98257605_RETAINED_UNIT].contains(&self.unit.as_str()) {
             EPOCH227_98249569_SCRATCH_BYTES
         } else if self.checkpoint227() {
             EPOCH227_CHECKPOINT_SCRATCH_BYTES
@@ -1014,7 +1018,7 @@ impl Binding {
             Some(EPOCH227_98217355_HOME_BYTES)
         } else if self.scope.unit == super::EPOCH227_98241655_RETAINED_UNIT {
             Some(EPOCH227_98241655_HOME_BYTES)
-        } else if self.scope.unit == super::EPOCH227_98249569_RETAINED_UNIT {
+        } else if [super::EPOCH227_98249569_RETAINED_UNIT, super::EPOCH227_98257605_RETAINED_UNIT].contains(&self.scope.unit.as_str()) {
             Some(EPOCH227_98249569_HOME_BYTES)
         } else if self.scope.checkpoint227() {
             Some(EPOCH227_CHECKPOINT_HOME_BYTES)
@@ -1050,7 +1054,7 @@ impl Binding {
                 && (1..self.scope.scratch_bytes()).contains(&self.maximum_scratch_used_bytes)
                 && (!self.scope.scratch96_229()
                     || self.maximum_scratch_used_bytes == EPOCH229_SCRATCH96_TRIP_BYTES)
-                && (self.scope.unit != super::EPOCH227_98249569_RETAINED_UNIT
+                && (![super::EPOCH227_98249569_RETAINED_UNIT, super::EPOCH227_98257605_RETAINED_UNIT].contains(&self.scope.unit.as_str())
                     || self.maximum_scratch_used_bytes
                         == EPOCH227_98249569_SCRATCH_BYTES - (64 << 20))
                 && (1..SCRATCH_INODES).contains(&self.minimum_free_scratch_inodes),
@@ -1852,6 +1856,77 @@ mod tests {
         let (receipts, fixture) = s.guard_receipts().unwrap();
         assert_eq!(receipts, "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-production-v1/guard-receipts");
         assert_eq!(fixture, "/var/lib/jetstreamer/horizon227-checkpoint-98249569-retained-startup-fixture-v1/guard-receipts");
+        let body = json!({
+            "schema":"jetstreamer-horizon-standalone-guard-plan-v1","unit":s.unit,
+            "invocation_id":s.invocation_id,"filesystem":HOME,"minimum_free_bytes":1,
+            "worker_root":root,"maximum_worker_vmas":3_500_000,
+            "maximum_root_physical_bytes":EPOCH227_98249569_HOME_BYTES,
+            "receipt_directory":receipts,
+            "epoch227_split_storage":{
+                "scope":s,"home_run_root":{"device":s.home_output.device,"inode":456,"birth":[1,2]},
+                "maximum_scratch_used_bytes":EPOCH227_98249569_SCRATCH_BYTES - (64 << 20),
+                "minimum_free_scratch_inodes":1024,
+                "startup":{"main_pid_start_ticks":12,"exec_main_start_monotonic_usec":1000,"maximum_seconds":120}
+            }
+        });
+        let validate = |value: serde_json::Value| {
+            let plan = serde_json::from_value(value).unwrap();
+            super::super::validate_plan(&plan)
+        };
+        validate(body.clone()).unwrap();
+        let mut fixture_body = body.clone();
+        fixture_body["receipt_directory"] = json!(fixture);
+        validate(fixture_body).unwrap();
+        for (pointer, bad) in [
+            ("/unit", json!(super::super::EPOCH227_98241655_RETAINED_UNIT)),
+            ("/worker_root", json!("/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98241655-v1")),
+            ("/receipt_directory", json!("/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-production-v1/guard-receipts")),
+            ("/invocation_id", json!("b".repeat(32))),
+            ("/filesystem", json!("/")),
+            ("/maximum_root_physical_bytes", json!(EPOCH227_98241655_HOME_BYTES)),
+            ("/maximum_root_physical_bytes", json!(EPOCH227_98249569_HOME_BYTES + 1)),
+            ("/maximum_worker_vmas", json!(3_500_001)),
+            ("/epoch227_split_storage/scope/unit", json!(super::super::EPOCH227_98241655_RETAINED_UNIT)),
+            ("/epoch227_split_storage/scope/main_pid", json!(0)),
+            ("/epoch227_split_storage/scope/mount_namespace_inode", json!(0)),
+            ("/epoch227_split_storage/scope/invocation_id", json!("b".repeat(32))),
+            ("/epoch227_split_storage/home_run_root/device", json!(0)),
+            ("/epoch227_split_storage/home_run_root/inode", json!(s.home_output.inode)),
+            ("/epoch227_split_storage/maximum_scratch_used_bytes", json!(EPOCH227_98249569_SCRATCH_BYTES)),
+            ("/epoch227_split_storage/maximum_scratch_used_bytes", json!(EPOCH227_98249569_SCRATCH_BYTES - (64 << 20) - 1)),
+            ("/epoch227_split_storage/minimum_free_scratch_inodes", json!(0)),
+            ("/epoch227_split_storage/startup", json!(null)),
+            ("/epoch227_split_storage/startup/main_pid_start_ticks", json!(0)),
+            ("/epoch227_split_storage/startup/exec_main_start_monotonic_usec", json!(0)),
+            ("/epoch227_split_storage/startup/maximum_seconds", json!(121)),
+        ] {
+            let mut altered = body.clone();
+            *altered.pointer_mut(pointer).unwrap() = bad;
+            assert!(validate(altered).is_err(), "accepted {pointer}");
+        }
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch227_98257605_retained_checkpoint_uses_its_exact_mount_and_ceiling() {
+        check_natural_split_budget(
+            super::super::EPOCH227_98257605_RETAINED_UNIT,
+            "qualification-227-v1625-retained-98257605-v1",
+            EPOCH227_98249569_SCRATCH_BYTES,
+            EPOCH227_98249569_SCRATCH_BYTES - (64 << 20),
+            EPOCH227_98249569_HOME_BYTES,
+        );
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch227_98257605_rejects_foreign_identity_storage_and_startup_bindings() {
+        let mut s = scope();
+        s.unit = super::super::EPOCH227_98257605_RETAINED_UNIT.into();
+        let root = s.root().unwrap();
+        let (receipts, fixture) = s.guard_receipts().unwrap();
+        assert_eq!(receipts, "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-production-v1/guard-receipts");
+        assert_eq!(fixture, "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-startup-fixture-v1/guard-receipts");
         let body = json!({
             "schema":"jetstreamer-horizon-standalone-guard-plan-v1","unit":s.unit,
             "invocation_id":s.invocation_id,"filesystem":HOME,"minimum_free_bytes":1,
