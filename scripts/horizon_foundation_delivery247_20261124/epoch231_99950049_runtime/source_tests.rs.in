@@ -1,0 +1,32 @@
+    fn source() -> (Value,Value,Value) {
+        let value:Value=serde_json::from_str(TEST_DATA).unwrap();
+        (value["source"].clone(),value["composite"].clone(),value["terminal"].clone())
+    }
+    #[test]
+    fn source_scope_and_counts_are_exact() {
+        let (s,c,t)=source();source_fields(&s,&c,&t).unwrap();
+        for k in ["epoch","bootstrap_slot","first_slot","last_slot","positions","blocks","skips","new_segment"] {
+            let mut changed=s.clone();changed[k]=json!(0);assert!(source_fields(&changed,&c,&t).is_err(),"{k}");
+        }
+    }
+    #[test]
+    fn full_checkpoint_and_raw_cursor_drift_rejects() {
+        let (s,c,t)=source();
+        for i in 0..3 {
+            for k in s["strict_overlap"]["checkpoint"].as_object().unwrap().keys() {
+                let mut v=s.clone();
+                let bank=if i==2 {&mut v["strict_overlap"]["checkpoint"]}else{&mut v["strict_overlap"]["intermediate_checkpoints"][i]};
+                bank[k.as_str()]=Value::Null;assert!(source_fields(&v,&c,&t).is_err(),"{i} {k}");
+            }
+        }
+    }
+    #[test]
+    fn terminal_and_authority_changes_reject() {
+        let (s,c,t)=source();
+        for k in ["replay_admitted","publication_authorized","target_snapshot"] {
+            let mut v=s.clone();v[k]=json!(true);assert!(source_fields(&v,&c,&t).is_err());
+        }
+        for (k,x) in [("original_unit_succeeded",true),("full_poh_verified",false),("strict_overlap_verified",false)] {
+            let mut v=c.clone();v[k]=json!(x);assert!(source_fields(&s,&v,&t).is_err());
+        }
+    }

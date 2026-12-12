@@ -1,0 +1,23 @@
+    let refs=predecessor_refs();
+    let t=bound(&refs["predecessor_terminal"])?;
+    let c=bound(&refs["predecessor_verification"])?;
+    let f=bound(&refs["full_poh"])?;
+    let o=bound(&refs["predecessor_overlap"])?;
+    let d=bound(&refs["predecessor_drain"])?;
+    let completion=bound(&refs["recovery_completion"])?;
+    source_fields(&source,&c,&t)?;
+    ensure!(t["invocation_id"]=="cc1a437b05264bc69f133e5add316fd5" && t["last_slot"]==99941839
+        && t["failure"].is_null() && t["producer_drained"]==true && t["guard_drained"]==true && t["producer"]["ExecMainStatus"]=="0"
+        && t["producer"]["MainPID"]=="0" && t["producer"]["ControlGroup"]=="","prior producer");
+    ensure!(f["positions"]==22465 && f["blocks"]==20700 && f["skipped_slots"]==1765 && f["full_poh_verified"]==true
+        && f["producer_invocation"]==t["invocation_id"] && f["terminal"]==refs["predecessor_terminal"]
+        && f["archive"]==t["private_output"]["archive"] && f["manifest"]==t["private_output"]["manifest"]
+        && f["verifier_invocation"]=="8867878fe7054c25a4333cb124f66790" && c["full_poh_invocation"]==f["verifier_invocation"],"full predecessor PoH");
+    ensure!(c["recovery_drain"]==refs["predecessor_drain"] && c["completion"]==refs["recovery_completion"]
+        && c["strict_overlap"]==refs["predecessor_overlap"] && c["full_poh"]==refs["full_poh"]
+        && d["completion"]==c["completion"] && d["full_poh_invocation"]==c["full_poh_invocation"]
+        && d["overlap_invocation"]=="c63fdb7280dc44aeac8f842d80ba2a45" && c["overlap_invocation"]==d["overlap_invocation"]
+        && d["recovery_cgroup_gone"]==true && d["overlap_unit_succeeded"]==true
+        && o["successor"]==f["terminal"] && o["successor_full_poh"]==c["full_poh"]
+        && o["strict_overlap_accepted"]==true && o["positions"]==15114 && o["last_slot"]==99934488
+        && [&t,&c,&f,&o,&d,&completion].into_iter().all(|row|row["publication_authorized"]==false),"independent overlap recovery");

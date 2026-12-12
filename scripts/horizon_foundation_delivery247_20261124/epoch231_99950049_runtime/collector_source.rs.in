@@ -1,0 +1,47 @@
+fn rpc_proof(s: &Value, row: &Value) -> Result<Value> {
+    if let Some(r) = row.get("existing_proof") {
+        return evidence(r, false);
+    }
+    let mut proof=json!({});
+    for key in ["request","response"] {
+        let r=&row[key];
+        let path=string(r,"path")?;
+        ensure!(s["metadata_refs"][path]==r["sha256"],"unbound finalized RPC {key}");
+        proof[key]=evidence(r, false)?;
+    }
+    Ok(proof)
+}
+pub(crate) fn source() -> Result<Value> {
+    let p = profile_ref().read()?;
+    let s = Reference::new(SOURCE,SOURCE_SHA).read()?;
+    source_policy(&p,&s)?;
+    let finalized=evidence(&json!({"path":FINALIZED,"sha256":s["metadata_refs"][FINALIZED]}),true)?;
+    let mut next=OVERLAP_END+1;
+    let mut slots=Vec::new();
+    for row in finalized["pages"].as_array().context("finalized pages")? {
+        let proof=rpc_proof(&s,row)?;
+        let (end, values)=finalized_page(&proof,next)?;
+        ensure!(row["first"]==next && row["last"]==end && row["count"]==values.len(),"page boundaries or count");
+        slots.extend(values);
+        next=end+1;
+    }
+    let slots:Vec<u64>=serde_json::from_value(json!(slots))?;
+    ensure!(next==END+1 && slots.first()==Some(&(OVERLAP_END+1)) && slots.last()==Some(&END)
+        && slots.len()==7300 && slots.windows(2).all(|v|v[0]<v[1])
+        && json!(slots)==s["finalized_new_slots"] && json!(slots)==finalized["finalized_slots"],"new finalized slot coverage");
+    for slot in [OVERLAP_END,OVERLAP_END+1,END-1,END] {
+        let row=&finalized["edges"][slot.to_string()];
+        let proof=rpc_proof(&s,row)?;
+        let q=&proof["request"];let r=&proof["response"];
+        ensure!(q["method"]=="getBlock" && q["params"][0]==slot && q["params"][1]["commitment"]=="finalized"
+            && q["id"]==r["id"] && r.get("error").is_none() && r["result"]==row["block"],"finalized edge {slot}");
+    }
+    let edges=&finalized["edges"];
+    ensure!(edges["99941839"]["block"]["blockhash"]==RETAINED_99941839.terminal_blockhash
+        && edges["99941840"]["block"]["previousBlockhash"]==RETAINED_99941839.terminal_blockhash
+        && edges["99941840"]["block"]["parentSlot"]==OVERLAP_END && edges["99950049"]["block"]["blockhash"]==LAST
+        && edges["99950049"]["block"]["parentSlot"]==END-1 && edges["99950049"]["block"]["previousBlockhash"]==edges["99950048"]["block"]["blockhash"],"changed finalized edge");
+    let table:Reference=serde_json::from_value(p["checkpoint_table"].clone())?;
+    ensure!(bound_bytes(&table.path,&table.sha256,4096,true)?==CHECKPOINTS.as_bytes(),"five checkpoint accounts hashes");
+    Ok(json!({"profile":profile_ref(),"source":Reference::new(SOURCE,SOURCE_SHA),"positions":30675,"blocks":28000,"skipped_slots":2675,"overlap_positions":22465,"checkpoint_names":table,"publication_authorized":false}))
+}

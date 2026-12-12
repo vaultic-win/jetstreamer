@@ -113,7 +113,8 @@ class Metadata(unittest.TestCase):
         for p in HERE.glob('*.py'):ast.parse(p.read_text(),filename=str(p))
         self.assertEqual(LAUNCH['KIT'].name,'horizon231-99950049-retained-worker-build-dec12-v1')
         self.assertEqual(LAUNCH['UNIT'],'qa-foundation-231-99950049-retained-worker-build-dec12-v1.service')
-        self.assertEqual(LAUNCH['REPO'],REPO)
+        self.assertEqual(LAUNCH['REPO'],Path('/home/ubuntu/.jetstreamer-private/foundation231-runtime99950049-dec12'))
+        self.assertEqual(LAUNCH['RELEASE_SOURCE'],HERE.parent/'epoch227_98257605_parent/qualified_release.py')
         self.assertEqual(LAUNCH['MEMORY'],24<<30)
 
 if __name__=='__main__':unittest.main()

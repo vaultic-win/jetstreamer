@@ -23,7 +23,7 @@ def validate():
     helper=VERIFIER/'source_watches.py';assert ref(helper)['sha256']==WATCH_HELPER_SHA and helper.stat().st_uid==0 and not helper.stat().st_mode&0o222
     watches=runpy.run_path(str(helper))
     retained_helper=CONTROLS/'retained_protocol.py'
-    assert ref(retained_helper)['sha256']=='a4cafc7d88baba060d54dd040c6364965bff0efd92228d360e945269ef44bd77'
+    assert ref(retained_helper)['sha256']=='b8eab065accec8b4734b3bb6d1c2259da4dc17da8cc189d3c98403f931c82514'
     retained=runpy.run_path(str(retained_helper))
     launch=read(KIT/'launch.json'); admission=read(bound(launch['admission'])); iid=launch['owner']['InvocationID'];unit=admission['unit']
     assert unit=='qa-foundation-231-99950049-retained-parent-build-dec12-v1.service' and not (Path('/sys/fs/cgroup/system.slice')/unit).exists()
@@ -103,7 +103,7 @@ def validate():
         paths=shlex.split(depfile.decode().split(': ',1)[1])
         foreign=[p for p in paths if not os.path.normpath(p).startswith(str(source_root)+'/')]
         if foreign:
-            return retained['validate'](depfile,scope,source_root,cfg['commit'],build_script_output,watches,common,manifest,files)
+            return retained['validate'](depfile,scope,source_root,cfg['commit'],build_script_output,watches,common,manifests,files)
         return watches['validate'](depfile,scope,source_root,cfg['commit'],build_script_output)
     watch_bindings=checked_source_watches()
     checkout_dependencies=watch_bindings['native_registered_checkout_inputs']
@@ -138,4 +138,8 @@ def validate():
         os.fchmod(f.fileno(),0o400);json.dump(result,f,sort_keys=True,indent=2);f.write('\n');f.flush();os.fsync(f.fileno())
     fd=os.open(KIT,os.O_DIRECTORY|os.O_RDONLY);os.fsync(fd);os.close(fd)
     print(json.dumps(ref(path)))
-if __name__=='__main__':validate()
+if __name__=='__main__':
+    import fcntl
+    with (V/'horizon-seven-publication-controller-v222/cycle.lock').open('rb') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        validate()

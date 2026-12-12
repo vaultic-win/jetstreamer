@@ -24,6 +24,15 @@ MEMORY = 24 << 30
 HANDBACK = 64 << 20
 EVIDENCE = 64 << 20
 
+HERE = Path(__file__).resolve().parent
+RELEASE_SOURCE = (HERE if HERE == CONTROL else HERE.parent/'epoch227_98257605_parent')/'qualified_release.py'
+Q = runpy.run_path(str(RELEASE_SOURCE))
+
+def success(unit, iid, cursor, boot):
+    h = common()
+    h['drained'](unit)
+    assert h['clean_success'](unit,iid,boot.replace('-','')) == cursor
+
 def ref(p):
     p = Path(p)
     with p.open('rb') as f:
@@ -65,10 +74,9 @@ def check():
     assert binding['source_base_revision'] == SOURCE_BASE and binding['compiler_started'] is False
     for name, item in binding['controls'].items():
         assert Path(item['path']) == CONTROL/name and ref(CONTROL/name) == item
-    expected = {'artifact_custody.py', 'test_contract.py', 'build.py', 'source.py', 'recipe.json', 'worker-sources.json', 'fit.py', 'auxiliary.py', 'prepare-230.py', 'launch.py', 'finish.py'}
+    expected = {'qualified_release.py','artifact_custody.py', 'test_contract.py', 'build.py', 'source.py', 'recipe.json', 'worker-sources.json', 'fit.py', 'auxiliary.py', 'prepare-230.py', 'launch.py', 'finish.py'}
     assert set(binding['controls']) == expected
-    assert binding['release'] == dict(path=str(V/'horizon212-264-266-corrective-native-build-dec12-v1/native-roster-release.json'),sha256='f68f2f1e571c92634e232f990469570f02c0435e485d2443cbe5c61d0c285e16')
-    release = bound(binding['release'])
+    release = Q['native'](binding['release'],bound,ref,success)
     build = bound(release['build'])
     launch = bound(build['launch'])
     assert release['roster'] == build['artifact'] == ref(release['roster']['path'])
@@ -106,14 +114,17 @@ def check():
 def check_window(binding, now):
     deadline = datetime.datetime.fromisoformat(binding['next_routine_not_before_utc'].replace('Z', '+00:00')).timestamp()
     # 1000 seconds compiler maximum (historical231 donor took 612.505 seconds) plus a separate 180 second custody allowance.
-    assert now + 1180 < deadline, 'insufficient window before next routine observation'
+    assert deadline-1800 <= now and now + 1180 < deadline, 'insufficient window before next routine observation'
 
 def main():
-    assert sys.argv[1:] in (['check'], ['run'])
+    assert sys.argv[1:] in (['check'], ['run']) or (len(sys.argv)==4 and sys.argv[1]=='run')
     binding, release = check()
     if sys.argv[1] == 'check':
         print(json.dumps(dict(binding=ref(CONTROL/'roster-binding.json'), metadata_checks_passed=True, census_started=False)))
         return
+    report = dict(path=sys.argv[2],sha256=sys.argv[3]) if len(sys.argv)==4 else binding['report_completion']
+    deadline = Q['report'](report,binding['release'],bound,ref,success,lambda b:Q['current_sources'](REPO,b))
+    binding = binding | dict(report_completion=report,next_routine_not_before_utc=deadline)
     check_window(binding, time.time())
     assert props(UNIT, ['LoadState', 'ActiveState', 'Job', 'MainPID']) == dict(LoadState='not-found', ActiveState='inactive', Job='', MainPID='0')
     assert not STATE.exists() and not (KIT/'launch.json').exists()
@@ -125,6 +136,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         # Handback RAM is charged separately even though most pages belong to the compiler cgroup.
         fit = fitter['live'](census, KIT, {38, 39}, MEMORY+HANDBACK, EVIDENCE)
+        assert Q['report'](report,binding['release'],bound,ref,success)==deadline
         check_window(binding, time.time())
         assert props(UNIT, ['LoadState', 'ActiveState', 'Job', 'MainPID']) == dict(LoadState='not-found', ActiveState='inactive', Job='', MainPID='0')
         assert not STATE.exists() and not (KIT/'launch.json').exists()
@@ -135,7 +147,7 @@ def main():
         admission = save(STATE/'admission.json', dict(schema='foundation-231-99950049-worker-admission-v1', unit=UNIT,
             utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
             actor=binding['controls']['build.py'], controls=binding['controls'], source_revision=binding['worker_revision'],
-            binding=ref(CONTROL/'roster-binding.json'), native_census=census_ref, fit=fit,
+            binding=ref(CONTROL/'roster-binding.json'), report_completion=report, roster_release=binding['release'], next_routine_not_before_utc=deadline, native_census=census_ref, fit=fit,
             memory_max_bytes=MEMORY, handback_ram_additional_bytes=HANDBACK, evidence_bytes=EVIDENCE,
             private_tmpfs_bytes_included=8<<30, maximum_seconds=1000, no_swap=True, publication_authorized=False, replay_admitted=False), True)
         opts = ['User=ubuntu', 'Group=ubuntu', 'AllowedCPUs=38-39', 'CPUAffinity=38-39', 'MemoryMax=24G', 'MemorySwapMax=0',
