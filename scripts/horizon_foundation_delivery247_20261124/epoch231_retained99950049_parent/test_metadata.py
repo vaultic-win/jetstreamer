@@ -60,7 +60,7 @@ class Metadata(unittest.TestCase):
         for name in ['auxiliary.py','prepare-230.py','parent-link.py']:self.assertEqual((HERE/name).read_bytes(),(donor/name).read_bytes())
     def test_operator_paths_and_helper_hashes(self):
         launch=runpy.run_path(str(HERE/'launch.py'));self.assertEqual(str(launch['KIT']),'/var/lib/jetstreamer/horizon231-99950049-retained-parent-build-dec12-v1')
-        self.assertEqual(launch['MEMBERS']-{'runtime-settings.json','recipe.json','worker-recipe.json','parent-sources.json'},set(n for n in launch['MEMBERS'] if (HERE/n).is_file()))
+        self.assertEqual(launch['MEMBERS']-{'runtime-settings.json','recipe.json','worker-recipe.json','parent-sources.json','protocol-cache-binding.json'},set(n for n in launch['MEMBERS'] if (HERE/n).is_file()))
         verifier=runpy.run_path(str(HERE/'verify-drain.py'))
         self.assertEqual(verifier['WATCH_HELPER_SHA'],hashlib.sha256((HERE/'source_watches.py').read_bytes()).hexdigest())
         self.assertIn(repr(hashlib.sha256((HERE/'retained_protocol.py').read_bytes()).hexdigest()),(HERE/'verify-drain.py').read_text())
@@ -80,12 +80,60 @@ class Metadata(unittest.TestCase):
             self.assertEqual('--ignored' in cmd,name in C['IGNORED'])
             self.assertNotIn('cargo',cmd[0])
 
-    def test_cache_identity_fails_on_each_drift(self):
-        c=runpy.run_path(str(HERE/'custody.py'))
-        row=c['EXPECTED']
-        self.assertTrue(c['cache_matches'](row))
-        for key in row:
-            wrong=row.copy();wrong[key]=None
-            self.assertFalse(c['cache_matches'](wrong),key)
+    def test_released_image_rejects_drift(self):
+        c=runpy.run_path(str(HERE/'custody.py'));donor=runpy.run_path(str(HERE/'donor.py'))
+        d=M['bound'](donor['LATEST_229'])
+        original=M['bound'](d['original_target_custody'])['image']
+        row=original|{'allocated_bytes':d['target_image_postexit_allocated_bytes']}
+        c['check_donor_image'](d,row)
+        for key in ('path','device','inode','mode','uid','gid','links','bytes','allocated_bytes','mtime_ns','ctime_ns'):
+            wrong=row.copy();wrong[key]=10**20
+            with self.subTest(key=key),self.assertRaises(AssertionError):c['check_donor_image'](d,wrong)
+
+    def test_protocol_alias_and_artifacts(self):
+        protocol=runpy.run_path(str(HERE/'retained_protocol.py'))
+        receipt=runpy.run_path(str(HERE/'donor.py'))['LATEST_229']
+        facts=protocol['binding_from_receipts'](receipt);self.assertEqual(facts['donor'],receipt)
+        self.assertEqual(len(facts['source_roots']),1);self.assertEqual(len(facts['artifacts']),2)
+        path=facts['original_include_path'];root=Path('/separate/231')
+        src=lambda arg:('/work/target/release/jetstreamer-node: '+arg+'\n').encode()
+        self.assertEqual(protocol['normalize_depfile'](src(path),root,facts),src(str(root/protocol['SCHEMA'])))
+        for args in ('/other/include',path+' '+path,path+' '+str(root/protocol['SCHEMA'])):
+            with self.assertRaises(AssertionError):protocol['normalize_depfile'](src(args),root,facts)
+        fields=[{'image_relative_path':k,'sha256':v} for k,v in facts['artifacts'].items()]
+        row=dict(package=protocol['package'](root),features=[],fresh=True,filenames=fields)
+        self.assertEqual(protocol['artifact_map'](row,root,'filenames'),facts['artifacts'])
+        for k,v in [('package','foreign'),('features',['unrelated']),('filenames',fields[:1]),('fresh','true')]:
+            with self.assertRaises(AssertionError):protocol['artifact_map'](row|{k:v},root,'filenames')
+        donor=runpy.run_path(str(HERE/'donor.py'))
+        with self.assertRaises(AssertionError):donor['inspect_donor'](donor['FIRST'],M)
+
+
+    def test_post227_requires_exact_donor_and_capability(self):
+        donor=runpy.run_path(str(HERE/'donor.py'))
+        recipe=json.loads((HERE.parent/'epoch227_98257605_parent/recipe-template.json').read_bytes())
+        iid='a'*32
+        tests={name:'running 1 test\ntest '+name+' ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;' for name in recipe['tests']}
+        worker={'sha256':'a'*64}
+        cap=dict(terminal_slot=98257605,bootstrap_slot=98217355,epoch=227,worker_sha256=worker['sha256'],worker_started=False,publication_authorized=False)
+        probe=dict(capability=cap,invocation=iid,exit_code=0,worker_started=False)
+        d=dict(schema='foundation-227-98257605-parent-verified-drain-v1',unit='qa-foundation-227-98257605-parent-build-dec12-v1.service',
+               tests_passed=True,invocation=iid,source_revision='f'*40,locked_registry_packages=1171,
+               cargo_artifact_readback={'all_declared_files_verified':True},effective_node_features=recipe['resolved_features'],
+               tests=tests,probes={'capability':probe},worker=worker,source='source',source_manifest='manifest',worker_binding='binding',original_target_custody='target')
+        ad=dict(target_custody='target',worker_binding='binding')
+        build={k:d[k] for k in ('source','invocation','tests','probes','effective_node_features')}|{'revision':d['source_revision']}
+        records={'source':dict(source_manifest='manifest',worker_binding='binding'),'target':{'donor':donor['LATEST_229']}}
+        helpers={'bound':records.__getitem__,'exact_test':M['exact_test']}
+        ref={'path':str(donor['NEXT_227']/'verified-drain.json'),'sha256':'a'*64}
+        check=lambda row:donor['post227'](ref,row,build,ad,helpers)
+        self.assertEqual(check(d),'manifest')
+        for field,value in [('tests_passed',False),('locked_registry_packages',0),('unit','foreign'),('tests',{'foreign':'ok'}),('worker_binding','foreign'),('probes',{}),('effective_node_features',[])]:
+            with self.subTest(field=field),self.assertRaises(AssertionError):check(d|{field:value})
+        for key,value in [('terminal_slot',98249569),('worker_started',True),('epoch',231),('worker_sha256','0'*64)]:
+            bad=copy.deepcopy(d);bad['probes']['capability']['capability'][key]=value
+            with self.subTest(key=key),self.assertRaises(AssertionError):donor['post227'](ref,bad,build|{'probes':bad['probes']},ad,helpers)
+        records['target']['donor']=donor['FIRST']
+        with self.assertRaises(AssertionError):check(d)
 
 if __name__=='__main__':unittest.main()

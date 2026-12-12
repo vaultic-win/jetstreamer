@@ -11,8 +11,7 @@ CONFIG=json.loads(SETTINGS.read_bytes()) if SETTINGS.exists() else {}
 REPO=Path(CONFIG['checkout']) if CONFIG else HERE.parents[2]
 REV=CONFIG.get('revision')
 IMAGE=V/'horizon230-99641735-parent-cargo-dec10-v1/target.raw'
-DONOR=Path('/var/lib/jetstreamer/horizon212-91664048-parent-build-dec11-v1')
-DONOR_IID='27ca4e18ae1a4a9dbe33d9b4b905c58c'
+IMAGE_UUID='482cfde7-ae3e-4b37-944d-d392fc8819ed'
 LOCK=V/'horizon-seven-publication-controller-v222/cycle.lock'
 COMMON=V/'horizon212-91635541-private-verification-v1/dispatch-v2.py'
 COMMON_SHA='c07d3c22dc345023817301fe3870811d303984231039c4374187496dd542e1ba'
@@ -46,6 +45,21 @@ def save(p,d):
         os.fchmod(f.fileno(),0o400);json.dump(d,f,sort_keys=True,indent=2);f.write('\n');f.flush();os.fsync(f.fileno())
     fd=os.open(p.parent,os.O_DIRECTORY|os.O_RDONLY);os.fsync(fd);os.close(fd)
     return ref(p)
+def report_window(reference,release):
+    path=Path(reference['path']);root=Path('/home/ubuntu/.codex/diagnostics')
+    version=re.fullmatch(r'horizon-foundation-seven-lane-v([0-9]+)',path.parent.name)
+    assert version and int(version[1])>=977 and path.name=='completion.json' and path.parent.parent==root
+    completion=bound(reference);observer=bound(completion['observer']);fleet=bound(completion['fleet'])
+    assert completion['observer']['path']==str(root/('horizon-resume-observer-20261120-v'+version[1]+'.json'))
+    assert completion['fleet']['path']==str(path.with_name('fleet.json'))
+    assert completion['controls']['native']==bound(release)['build']
+    assert (fleet['observer_receipt'],fleet['observer_sha256'])==(completion['observer']['path'],completion['observer']['sha256'])
+    assert fleet['sampled_at_utc']==observer['recorded_at_utc'] and (fleet['first_epoch'],fleet['last_epoch'])==(201,300)
+    cadence=observer['cadence'];assert cadence['minimum_interval_seconds']==1800 and cadence['routine_minimum_interval_enforced']
+    parse=lambda t:datetime.datetime.fromisoformat(t.replace('Z','+00:00')).timestamp()
+    assert parse(cadence['next_routine_observation_not_before_utc'])==parse(observer['recorded_at_utc'])+1800
+    return cadence['next_routine_observation_not_before_utc']
+
 def check_window(binding,now):
     deadline=datetime.datetime.fromisoformat(binding['next_routine_not_before_utc'].replace('Z','+00:00')).timestamp()
     assert binding['maximum_seconds']==MAXIMUM and now+MAXIMUM+CUSTODY_ALLOWANCE<deadline,'insufficient parent compiler and verification window'
@@ -57,7 +71,7 @@ def success(unit,iid,cursor,boot):
     assert re.fullmatch('[0-9a-f]{32}',iid) and iid!='0'*32
     no_unit(unit)
     event=json.loads(run('journalctl','-b','--cursor',cursor,'-n','1','-o','json','--no-pager'))
-    assert event['__CURSOR']==cursor and event['_PID']=='1' and event['INVOCATION_ID']==iid
+    assert event['__CURSOR']==cursor and event['_PID']=='1' and event['INVOCATION_ID']==iid and event['UNIT']==unit
     assert event['_BOOT_ID']==boot.replace('-','') and event['MESSAGE'].endswith('Deactivated successfully.')
     return event
 
@@ -114,3 +128,22 @@ def worker_binding(drain_ref,worker_ref,recipe_ref):
         feature=WORKER_FEATURE,worker_revision=rec['source'],unit=admit['unit'],worker_invocation=d['invocation_id'],
         four_native_fixtures_passed=True,pid1_success_verified=True,mount_drained=True,cgroup_drained=True,
         publication_authorized=False,replay_admitted=False)
+
+def exact_test(text,name):
+    lines=text.splitlines()
+    assert lines.count('running 1 test')==1 and lines.count('test '+name+' ... ok')==1
+    results=[x for x in lines if x.startswith('test result:')]
+    assert len(results)==1 and results[0].startswith('test result: ok. 1 passed; 0 failed; 0 ignored;')
+
+def donor_binding(r):
+    return runpy.run_path(str(HERE/'donor.py'))['inspect_donor'](r,globals())
+
+def released_fields(c,donor_ref,d):
+    assert c['schema']=='foundation-231-99950049-cache-custody-v1' and c['donor']==donor_ref
+    assert c['donor_invocation']==d['invocation'] and c['boot_id']==d['boot_id']
+    assert c['image']['filesystem_uuid']==d['image_filesystem_uuid']==IMAGE_UUID
+    assert c['image']['allocated_bytes']==d['target_image_postexit_allocated_bytes']
+    assert c['current_loop_devices']==c['direct_consumers']==0 and c['consumer_check']['matching_consumers']==0
+    assert c['requires_complete_cargo_readback'] is True and c['replay_admitted'] is False
+    assert c['unmounted_filesystem_check'] and c['capture_common']['sha256']==ref(HERE/'common.py')['sha256']
+    assert c['capture_actor']['sha256']==ref(HERE/'custody.py')['sha256']

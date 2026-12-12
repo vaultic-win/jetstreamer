@@ -1,13 +1,8 @@
-"""Retain proven cache lineage across one exact timed-out build; all new artifacts require independent validation."""
-import json, os, re, runpy, subprocess
+"""Capture/revalidate a future released cache; never access it on import."""
+import fcntl,json,os,re,runpy,subprocess,sys
 from pathlib import Path
 M=runpy.run_path(str(Path(__file__).resolve().parent/'common.py'))
-IMAGE,DONOR,ref,bound,read,run=(M[k] for k in ('IMAGE','DONOR','ref','bound','read','run'))
-DONOR_SHA='75db864c2bf6b274583cd7f759d755ae35ab330158eed6d2b798d18f0c7921c4'
-EXPECTED={'device': 66305, 'inode': 6275088, 'mode': 33152, 'uid': 0, 'gid': 0, 'links': 1, 'bytes': 12884901888, 'allocated_bytes': 5381976064, 'mtime_ns': 1797029683377816252, 'ctime_ns': 1797029683377816252}
-def cache_matches(row):
-    return all(row.get(k)==v for k,v in EXPECTED.items())
-
+IMAGE,ref,bound,read,run=(M[k] for k in ('IMAGE','ref','bound','read','run'))
 def metadata(path):
     s=path.lstat();assert path.resolve(strict=True)==path and path.is_file()
     return dict(path=str(path),device=s.st_dev,inode=s.st_ino,mode=s.st_mode,uid=s.st_uid,gid=s.st_gid,links=s.st_nlink,
@@ -60,26 +55,45 @@ def no_consumers(identity):
     assert not run('losetup','-j',IMAGE)
     return dict(processes_checked=count,mount_namespaces_checked=len(namespaces),loops=0,matching_consumers=0)
 
-def accepted_donor():
-    r=ref(DONOR/'verified-drain.json');assert r['sha256']==DONOR_SHA
-    d=bound(r)
-    assert d['schema']=='foundation-212-91664048-parent-verified-drain-v1'
-    assert d['invocation']==M['DONOR_IID'] and d['cgroup_drained'] is d['mount_drained'] is True
-    assert d['publication_authorized'] is d['replay_admitted'] is False
-    assert d['boot_id']==Path('/proc/sys/kernel/random/boot_id').read_text().strip()
-    M['success'](d['unit'],d['invocation'],d['pid1_success_cursor'],d['boot_id'])
-    old=bound(d['original_target_custody'])['image'];image=metadata(IMAGE)
-    assert cache_matches(image) and all(image[k]==old[k] for k in ('device','inode','bytes','mode','uid','gid','links'))
-    assert image['allocated_bytes']==d['target_image_postexit_allocated_bytes']
-    return r,d,image
 
-def custody():
-    donor,d,image=accepted_donor();consumers=no_consumers(image)
-    uuid=run('blkid','-p','-s','UUID','-o','value',IMAGE)
-    assert uuid==d['image_filesystem_uuid']=='482cfde7-ae3e-4b37-944d-d392fc8819ed'
+def check_donor_image(d,image):
+    original=bound(d['original_target_custody'])['image']
+    for k in ('path','device','inode','mode','uid','gid','links','bytes'):
+        assert original[k]==image[k],k
+    assert image['allocated_bytes']==d['target_image_postexit_allocated_bytes']
+    import datetime
+    cutoff=datetime.datetime.fromisoformat(d['observed_at']).timestamp()
+    assert max(image[k] for k in ('mtime_ns','ctime_ns'))/1e9 <= cutoff,'image changed since donor drain'
+
+def capture(donor_ref):
+    d=M['donor_binding'](donor_ref); image=metadata(IMAGE)
+    assert (image['device'],image['inode'],image['mode'],image['uid'],image['gid'],image['links'],image['bytes'])==(66305,6275088,0o100600,0,0,1,M['IMAGE_BYTES'])
+    check_donor_image(d,image)
+    consumers=no_consumers(image)
+    uuid=run('blkid','-p','-s','UUID','-o','value',IMAGE);assert uuid==d['image_filesystem_uuid']==M['IMAGE_UUID']
     fsck=subprocess.check_output(['/usr/sbin/e2fsck','-fn',str(IMAGE)],stderr=subprocess.STDOUT).decode()
     assert metadata(IMAGE)==image
-    no_consumers(image)
-    return dict(schema='foundation-231-99950049-parent-target-custody-v2',donor=donor,cache_artifacts_trusted=False,requires_complete_cargo_readback=True,
+    no_consumers(image);M['donor_binding'](donor_ref)
+    c=dict(schema='foundation-231-99950049-cache-custody-v1',donor=donor_ref,donor_invocation=d['invocation'],
         image=image|dict(filesystem_uuid=uuid),boot_id=d['boot_id'],unmounted_filesystem_check=fsck,
-        current_loop_devices=0,direct_consumers=0,consumer_check=consumers,replay_admitted=False)
+        current_loop_devices=0,direct_consumers=0,consumer_check=consumers,replay_admitted=False,
+        capture_actor=ref(__file__),capture_common=ref(Path(__file__).resolve().parent/'common.py'),
+        cache_artifacts_trusted=False,requires_complete_cargo_readback=True)
+    M['released_fields'](c,donor_ref,d);return c
+
+def custody(binding):
+    expected=bound(binding['released_custody']);d=M['donor_binding'](binding['donor_drain'])
+    M['released_fields'](expected,binding['donor_drain'],d)
+    current=capture(binding['donor_drain'])
+    # No implicit move to a later cache generation, even if it also passed a compiler.
+    assert current['image']==expected['image'] and current['donor']==expected['donor']
+    return current
+
+def main():
+    assert __debug__ and os.geteuid()==0 and len(sys.argv)==5 and sys.argv[1]=='capture'
+    donor={'path':sys.argv[2],'sha256':sys.argv[3]};out=Path(sys.argv[4])
+    assert out.is_absolute() and not out.exists() and out.parent.is_dir()
+    with M['LOCK'].open('rb') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        print(json.dumps(M['save'](out,capture(donor))))
+if __name__=='__main__':main()
