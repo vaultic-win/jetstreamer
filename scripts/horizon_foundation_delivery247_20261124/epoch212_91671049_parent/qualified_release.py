@@ -56,7 +56,26 @@ SELECTORS227 = {
 }
 
 
+NEXT264 = 'horizon264-114149276-controls-dec12-v2'
+RELEASE264 = dict(path=str(VAR/(NEXT264+'-native')/'native-roster-release.json'),
+                  sha256='4427850e949f63b189b700dffceca78670cf1d9296e656f846ed1da36a534388')
+BUILD264 = {'native':'701b11d3d836fff92c648f1d236013e19e254d328c58fd6d7f2c5d79b5e7cf52',
+            'fleet':'fa5158c46dc19ee7935f45ff7b42cbd4cb85aade4fc5309384a7ab9fe3110677'}
+INPUTS264 = {'native':'dcf4204f8597b9c75a604e6e6e749bfb92ad71a219a5be63b1b1665c21a92b1a',
+             'fleet':'82c112a77b4d16eb00e203b858855792cf7631c18b3fb94583abf3b9012208b5'}
+SELECTORS264 = {
+    'native': ('native262::foundation_roster::retained264_114149276::tests::retained_264_114149276_quote_emits_the_guard_floor_and_profile_lineage',
+               'native262::foundation_roster::retained264_114149276::tests::retained_264_114149276_revalidates_the_observed_namespace_and_bank',
+               'native262::foundation_roster::verification_handoff::tests::retained227_98257605_verification_and_strict_owners_are_sequential_and_exact',
+               'native262::foundation_roster::strict212_recovery::tests::strict_recovery_pins_source_limits_and_distinct_operation'),
+    'fleet': ('fleet::focused_foundation::tests::retained_264_114149276_binds_the_ext4_bootstrap_and_rejects_the_previous_profile',),
+}
+
+
 def generation(reference):
+    if reference['path'] == RELEASE264['path']:
+        assert reference == RELEASE264
+        return NEXT264
     if reference['path']==str(VAR/(NEXT227+'-native')/'native-roster-release.json'):
         assert re.fullmatch('[a-f0-9]{64}',reference['sha256']) and int(reference['sha256'],16)
         return NEXT227
@@ -99,6 +118,12 @@ def checked_build(kind, directory, acceptance, bound, ref, success):
         assert inputs['source_revision']==REV227
         assert inputs['additional_env']['JETSTREAMER_EPOCH227_98257605_RETAINED_PROFILE_SHA256']=='bd7d33df9b267eddee6a355687de15c9627fc7c0c7cc8023baef45a8063d4bc0'
         selectors+=SELECTORS230[kind]+SELECTORS227[kind]
+    if directory == VAR/(NEXT264+'-'+kind):
+        assert acceptance['sha256'] == BUILD264[kind]
+        assert build['source_revision'] == '2acc0b4f4f594beed875fdefc74e9d5bded0895e'
+        assert build['inputs'] == dict(path=str(directory/'sources.json'),sha256=INPUTS264[kind])
+        assert bound(build['inputs'])['source_revision'] == build['source_revision']
+        selectors += SELECTORS230[kind] + SELECTORS227[kind] + SELECTORS264[kind]
     for name in selectors:
         lines = build['additional_exact_tests'][name].splitlines()
         assert lines.count('running 1 test') == lines.count('test ' + name + ' ... ok') == 1
@@ -131,12 +156,12 @@ def report(reference, release_ref, bound, ref, success, verify_fleet_sources=Non
     assert completion['fleet']['path'] == str(path.with_name('fleet.json'))
     if release_ref != OLD:
         union = generation(release_ref)
-        assert int(match[1]) >= {NEXT227:982,RETAINED230:981,UNION:980}[union]
+        assert int(match[1]) >= {NEXT264:983,NEXT227:982,RETAINED230:981,UNION:980}[union]
         directory = VAR/(union + '-fleet')
         build = checked_build('fleet', directory, completion['controls']['fleet'], bound, ref, success)
         assert build['source_revision'] == roster['source_revision']
         registry_ref=ref(directory/'native-registry-tests.json')
-        if union==NEXT227:
+        if union in (NEXT227,NEXT264):
             assert build['native_registry_test_prerequisite']==registry_ref
         registry = bound(registry_ref)
         assert registry['native_release'] == release_ref and registry['native_acceptance'] == roster['build']

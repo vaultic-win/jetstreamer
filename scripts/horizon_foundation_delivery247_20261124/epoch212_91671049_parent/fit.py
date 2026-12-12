@@ -16,6 +16,17 @@ def verified(name, digest):
     return runpy.run_path(str(path))
 
 def live(census, kit, cpu, ram, disk, release_ref):
+    release = runpy.run_path(str(Path(__file__).resolve().with_name('qualified_release.py')))['RELEASE264']
+    if release_ref == release:
+        actor = V/'horizon264-114149276-controls-dec12-v2-native/account_controller.py'
+        helper = V/'horizon227-checkpoint-98257605-retained-fixture-tools-v1/fit.py'
+        project = verified(actor, '8a3e00b47adfa83aa0bc4db34fca1c0c8898bef5b53cda0104ff813d296e60ab')['projected']
+        fitter = verified(helper, 'e38a73d58981541444021e1753f3c8a52194f1b6988550952956a04627e054a8')
+        fitter['live'].__globals__['KIT'] = helper.parent
+        snapshot, controller = project(census)
+        result = fitter['live'](snapshot, kit, cpu, ram, disk)
+        assert project(census)[1] == controller
+        return dict(result, registered_controller_227=controller)
     rows=census['checkpoint_227_controllers']
     if rows and rows[0]['Id']=='qa-227-checkpoint-98257605-retained-controller-v1.service':
         helper=runpy.run_path(str(Path(__file__).resolve().with_name('controller227_next.py')))

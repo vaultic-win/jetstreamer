@@ -47,8 +47,8 @@ def validate():
     assert launch['admission']==a_ref and a['unit']==UNIT and a['schema']=='foundation-212-91671049-parent-compiler-admission-v1'
     assert a['actor']==ref(CONTROL/'build.py') and a['source_manifest']==ref(CONTROL/'parent-sources.json') and a['roster_release']==binding['release']
     owner=launch['owner'];iid=owner['InvocationID'];boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip()
-    assert owner['AllowedCPUs']=='2-3' and owner['ControlGroup']=='/system.slice/'+UNIT and owner['MemoryMax']==str(M['MEMORY']) and owner['MemorySwapMax']=='0'
-    assert a['boot_id']==boot and a['cpus']==[2,3] and min(a['fit']['margins'].values())>=0
+    assert owner['AllowedCPUs']=='42-43' and owner['ControlGroup']=='/system.slice/'+UNIT and owner['MemoryMax']==str(M['MEMORY']) and owner['MemorySwapMax']=='0'
+    assert a['boot_id']==boot and a['cpus']==[42,43] and min(a['fit']['margins'].values())>=0
     assert a['publication_authorized'] is a['replay_admitted'] is False
     journal=[json.loads(x) for x in run('journalctl','-b','--no-pager','-o','json','_PID=1','UNIT='+UNIT,'INVOCATION_ID='+iid).splitlines()]
     success=[r for r in journal if r.get('MESSAGE','').endswith('Deactivated successfully.')];assert len(success)==1
