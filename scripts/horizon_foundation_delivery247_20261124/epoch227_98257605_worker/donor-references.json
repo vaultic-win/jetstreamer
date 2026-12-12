@@ -1,0 +1,18 @@
+{
+  "dependencies": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v3/output/dependencies.json",
+    "sha256": "6dd644bdee38a7601a694cd533c4d3c9f05accfd3cc868b247bae90e16331494"
+  },
+  "fitter": {
+    "path": "/var/lib/jetstreamer/horizon229-98994104-worker-build-dec12-v1/controls/fit.py",
+    "sha256": "f95673d2762a6e4e9c3f42dc447b686578739a60183a92599b84638c88ede420"
+  },
+  "native_release": {
+    "path": "/var/lib/jetstreamer/horizon212-264-266-corrective-native-build-dec12-v1/native-roster-release.json",
+    "sha256": "f68f2f1e571c92634e232f990469570f02c0435e485d2443cbe5c61d0c285e16"
+  },
+  "worker_acceptance": {
+    "path": "/var/lib/jetstreamer/horizon227-98249569-worker-build-dec11-v3/accepted-build.json",
+    "sha256": "01478526aca42f15d278f98f220d8d877127c2fbc9705c59504dd2e02b3cc834"
+  }
+}
