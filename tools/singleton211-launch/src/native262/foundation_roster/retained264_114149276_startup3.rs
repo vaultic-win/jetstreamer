@@ -27,6 +27,17 @@ pub(super) const ROSTER_SCHEMA: &str = "foundation-epoch264-114149276-retained-d
 // Filled only from the genuine zero-entry Bank result before qualification.
 const COLD_CURSOR: Option<u64> = Some(182944945730);
 
+const INERT_FAILURE_ORIGINAL: &str = "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/joint-230-229-264-266-v1010-dec12-v1/failed-264-startup-v2.json";
+const INERT_FAILURE_SEALED: &str = "/var/lib/jetstreamer/horizon264-114149276-startup-v2-drain-evidence-v1/failed-264-startup-v2.json";
+const INERT_FAILURE_SHA: &str = "0763742ca8cbaf56e7098b52f213d68d1cbbfaf2847db5778323c661c4ef4f9f";
+
+fn inert_failure_binding_policy(original: &Bound, sealed: &Bound) -> Result<()> {
+    ensure!(*original == Bound::new(INERT_FAILURE_ORIGINAL, INERT_FAILURE_SHA)
+        && *sealed == Bound::new(INERT_FAILURE_SEALED, INERT_FAILURE_SHA),
+        "inert failure evidence path or digest changed");
+    Ok(())
+}
+
 fn inert_startup_policy(profile: &Value, proof: &Value, failure: &Value) -> Result<()> {
     let recovery = &profile["startup_recovery"];
     ensure!(proof["startup_recovery"] == *recovery
@@ -59,6 +70,12 @@ mod startup_recovery_tests {
             "invocation":"1243936706b64072a49dcd96dbaa4715",
             "producer_drained":true,"guard_drained":true,"guard_release":false,
             "worker_started":false,"replay_started":false,"production_admitted":false,"publication_authorized":false});
+        let original = Bound::new(INERT_FAILURE_ORIGINAL, INERT_FAILURE_SHA);
+        let sealed = Bound::new(INERT_FAILURE_SEALED, INERT_FAILURE_SHA);
+        inert_failure_binding_policy(&original, &sealed).unwrap();
+        assert!(inert_failure_binding_policy(&sealed, &original).is_err());
+        assert!(inert_failure_binding_policy(&Bound::new(INERT_FAILURE_ORIGINAL, "0".repeat(64)), &sealed).is_err());
+        assert!(inert_failure_binding_policy(&original, &Bound::new("/var/lib/jetstreamer/foreign.json", INERT_FAILURE_SHA)).is_err());
         inert_startup_policy(&p,&p,&f).unwrap();
         for key in ["guard_release","worker_started","replay_started","production_admitted","publication_authorized"] {
             let mut bad=f.clone();bad[key]=json!(true);assert!(inert_startup_policy(&p,&p,&bad).is_err(),"{key}");
@@ -182,7 +199,12 @@ pub(super) fn preflight() -> Result<Bound> {
     retry_failure_policy(&failed.sealed()?, &intent.json()?, &drain_ref.json()?)?;
     let bank = binding(&proof["restored_bank"])?.sealed()?;
     let fixture = binding(&proof["exact_disk_namespace_fixture"])?.sealed()?;
-    let inert_failure = binding(&profile["startup_recovery"]["failed_startup"])?.sealed()?;
+    let inert_original = binding(&profile["startup_recovery"]["failed_startup"])?;
+    let inert_sealed = Bound::new(INERT_FAILURE_SEALED, INERT_FAILURE_SHA);
+    inert_failure_binding_policy(&inert_original, &inert_sealed)?;
+    let inert_failure = inert_sealed.sealed()?;
+    ensure!(inert_original.bytes(true)? == inert_sealed.bytes(true)?,
+        "original and sealed inert failure differ");
     inert_startup_policy(&profile, &proof, &inert_failure)?;
     let observed = binding(&fixture["stdout"])?.sealed()?;
     let eof = binding(&profile["copied_worker_eof_drain"])?.sealed()?;

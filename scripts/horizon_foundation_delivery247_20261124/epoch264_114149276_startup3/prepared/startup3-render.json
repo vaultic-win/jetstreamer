@@ -49,7 +49,7 @@
     "tools/horizon266-overlap-compare/src/terminal_retained230_next.rs": "623254b8a12eeae6da5ad6eef9f7d359bbb768ba2695024adef2ae61a4972a98",
     "tools/singleton211-launch/src/native262/foundation_roster.rs": "18d78fe65595bfc3f0010cf94cb031d91f7f42e0424f86acc47b7dcb8bc0fc4e",
     "tools/singleton211-launch/src/native262/foundation_roster/focused.rs": "c90c13676d09c32c6f4221256fa3abb0fb8a7f0127c1e15089ea576089064466",
-    "tools/singleton211-launch/src/native262/foundation_roster/retained264_114149276_startup3.rs": "77ee5865e663a2dc7cb1394d993243fda3c479ad9a95e2f7841f0226ab905e1a",
+    "tools/singleton211-launch/src/native262/foundation_roster/retained264_114149276_startup3.rs": "1612594cf2697b2bd2298bec88d340324026df115150423487855cc43c462479",
     "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff.rs": "2943a064016c7b13e6ed2da82c9ae3f10b5a7c0fe96773288826d5a5ae2ba60a"
   },
   "modified": {
@@ -104,6 +104,19 @@
   "publication_authorized": false,
   "revision_before": "e6bf136df4fd652f66c478790cf55c029acacab0",
   "schema": "foundation-264-inert-startup-v3-render-v1",
+  "sealed_inert_evidence_correction": {
+    "deployment_seal_sha256": "c68d37a867261320e66eb1249f43e1889b8c09d28c16ab0bf4a17d5fc4daf0a6",
+    "original": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/joint-230-229-264-266-v1010-dec12-v1/failed-264-startup-v2.json",
+      "sha256": "0763742ca8cbaf56e7098b52f213d68d1cbbfaf2847db5778323c661c4ef4f9f"
+    },
+    "original_immutable_bytes_required": true,
+    "original_reference_unchanged": true,
+    "sealed": {
+      "path": "/var/lib/jetstreamer/horizon264-114149276-startup-v2-drain-evidence-v1/failed-264-startup-v2.json",
+      "sha256": "0763742ca8cbaf56e7098b52f213d68d1cbbfaf2847db5778323c661c4ef4f9f"
+    }
+  },
   "source_gate_pin_correction": {
     "compiled_build_performed": false,
     "generated_gate_sha256": "e8ba527851a7ba972c1656d373ceefeebb0c85ebf93dd49a56a33d37de7d18f4",

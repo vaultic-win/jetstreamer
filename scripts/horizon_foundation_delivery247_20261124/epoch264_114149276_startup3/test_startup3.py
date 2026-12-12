@@ -110,6 +110,23 @@ class StartupRecovery(unittest.TestCase):
         for path in gate['CANONICAL']:
             self.assertEqual(R['git']('show',R['PUBLISHED']+':'+path),R['git']('show',baseline+':'+path))
 
+    def test_sealed_inert_failure_retains_the_exact_original(self):
+        sealed=Path('/var/lib/jetstreamer/horizon264-114149276-startup-v2-drain-evidence-v1/failed-264-startup-v2.json')
+        original=Path(F['FAILURE']['path'])
+        self.assertEqual(R['sha'](sealed.read_bytes()),F['FAILURE']['sha256'])
+        self.assertEqual(sealed.read_bytes(),original.read_bytes())
+        self.assertEqual(original.stat().st_mode&0o777,0o400)
+        self.assertEqual(original.stat().st_uid,0)
+        for p in [sealed,*sealed.parents]:
+            self.assertEqual(p.lstat().st_uid,0)
+            self.assertEqual(p.lstat().st_mode&0o022,0)
+            self.assertEqual(p.resolve(),p)
+        native=self.output[R['NATIVE']]
+        self.assertIn('let inert_failure = inert_sealed.sealed()?;',native)
+        self.assertIn('inert_original.bytes(true)? == inert_sealed.bytes(true)?',native)
+        self.assertNotIn('binding(&profile["startup_recovery"]["failed_startup"])?.sealed()',native)
+        self.assertIn('inert_failure_binding_policy(&sealed, &original).is_err()',native)
+
     def test_selectors_include_the_new_failure_matrix(self):
         tests=json.loads(self.output[R['OP']+'prepared/control-selectors.json'])
         self.assertEqual({k:len(v) for k,v in tests.items()},dict(native=6,collector=4,fleet=1))
