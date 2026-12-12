@@ -1,0 +1,343 @@
+{
+  "actual_91677935_checkpoint": {
+    "accounts_hash": "3cpU6paXhwpZjMGAJY4xhqCMrAimgxDa3Csn34uFtZBe",
+    "bank_hash": "AV35hFRKf9nJYJ2s3gFYyPSinxNwhnoojMsxjHQVNKum",
+    "capitalization": 501828356966834471,
+    "last_blockhash": "7g8r7adSscK8sCLKHQRGqgmyxsz9ScJs8Adq8exfS65B",
+    "next_write_version": 92118811955,
+    "slot": 91677935,
+    "slot_complete": true,
+    "tick_height": 5867387904,
+    "transaction_count": 24017276722,
+    "write_count": 591
+  },
+  "actual_prefix": {
+    "path": "/home/ubuntu/.jetstreamer-private/epoch212-91685157-source-dec12-v1/prefix.json",
+    "sha256": "70e04c09da1fe81da514ba972c72d6508f6c949ff3177a979dff6ac5770a0d03"
+  },
+  "admitted": false,
+  "all_exclusions": [
+    91638123,
+    91647491,
+    91659980
+  ],
+  "authenticated_snapshot": {
+    "path": "/home/ubuntu/.jetstreamer-private/epoch212-91685157-header-capture-v1010-dec12-v1/gcs-retrieval.json",
+    "sha256": "d6276927b48b07a46f930a2257eb0e65bfa5fb5fd97f6a3574d6e290bacaa08d"
+  },
+  "cached_inventory": {
+    "path": "/home/ubuntu/.jetstreamer-private/gcs-hourly-inventory-20261006T011447Z.json",
+    "sha256": "53598bcbb0685e3c660c107816f5822370b41bbef52c7459c033acdd6c514b36"
+  },
+  "car_end_exclusive": 57098682501,
+  "car_start": 53010088306,
+  "checkpoint_names": {
+    "path": "/home/ubuntu/.jetstreamer-private/epoch212-91685157-source-dec12-v1/epoch-hashes.txt",
+    "sha256": "14e2731a80b2ae0842b3c5416bed2f0a1fd8e758651e9b4da6434f1ef52923c3"
+  },
+  "compact_only_new": [],
+  "finalized": true,
+  "finalized_bitmap": {
+    "path": "/home/ubuntu/.jetstreamer-private/epoch212-91685157-source-dec12-v1/finalized.bits",
+    "sha256": "541e885f1c1c0b1ca1e147bd8f968263a60557a0473b36315c74ffda5eec0e8b"
+  },
+  "finalized_capture": {
+    "path": "/home/ubuntu/.jetstreamer-private/epoch212-91685157-header-capture-v1010-dec12-v1/retrieval.json",
+    "sha256": "8a09a6cdd5300977f2211d3ac516f636f6cbb5c88fc9b29ea494817fc63619d2"
+  },
+  "full_blocks": 43300,
+  "full_positions": 49616,
+  "full_skips": 6316,
+  "headers": {
+    "91677935": {
+      "blockHeight": 81884000,
+      "blockTime": 1628965065,
+      "blockhash": "7g8r7adSscK8sCLKHQRGqgmyxsz9ScJs8Adq8exfS65B",
+      "parentSlot": 91677934,
+      "previousBlockhash": "4rvAVLgUyBJUV4hgiLora2EGkcVU6gcE1axsyxnUcvLZ"
+    },
+    "91677936": {
+      "blockHeight": 81884001,
+      "blockTime": 1628965067,
+      "blockhash": "CqXxSwMyXQntQZUxgUrqHeVxgdnUPkMqQJRcnetKnjXJ",
+      "parentSlot": 91677935,
+      "previousBlockhash": "7g8r7adSscK8sCLKHQRGqgmyxsz9ScJs8Adq8exfS65B"
+    },
+    "91685157": {
+      "blockHeight": 81890300,
+      "blockTime": 1628969206,
+      "blockhash": "5ShUefjqEzrQchwCqT4f5Lp9ZP642EuSV93YdPWrdMaS",
+      "parentSlot": 91685155,
+      "previousBlockhash": "9mLb1WUqjvg84h6vhZGh8fXBcpEYGFkyGRK5HMMeeLQU"
+    }
+  },
+  "held_bank": {
+    "path": "/var/lib/jetstreamer/horizon212-91642648-frozen-bank-dec11-v1/verified-drain.json",
+    "sha256": "8c2f57b12c76e2880aed92f54f37412697c31ad7f133e73dd017e5c7565d03b7"
+  },
+  "held_bootstrap": {
+    "path": "/var/lib/jetstreamer/horizon212-91635541-successor-bootstrap-intake-v1/custody.json",
+    "sha256": "005a6e74a24acde7abf899cd697fa741e7bbf0fe9f65c362f3202a73ca8ac12b"
+  },
+  "immutable_inputs": [
+    {
+      "ctime_ns": 1796783542498919980,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-212-91677935-retained-v1/input/snapshot-91635541-FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4.tar.zst",
+      "device": 66305,
+      "inode": 2076424,
+      "kind": "bootstrap",
+      "mtime_ns": 1796783523272863511,
+      "path": "/home/ubuntu/.jetstreamer-private/epoch212-91635541-single-copy-bootstrap-intake-v1/snapshot-91635541-FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4.tar.zst",
+      "sha256": "8bb6912db78f09d25c05184fefa0d80434a97c71cbc53450e3d6e01318990b10",
+      "size": 8615654334
+    },
+    {
+      "ctime_ns": 1792210032991347480,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-212-91677935-retained-v1/ledger/genesis.tar.bz2",
+      "device": 66305,
+      "inode": 99850306,
+      "kind": "genesis",
+      "mtime_ns": 1792210032991347480,
+      "path": "/var/lib/jetstreamer/horizon-focused-212-complete-span-store8-ca2e38b-v1/genesis.tar.bz2",
+      "sha256": "133f7eaefcd59466f3b291aadd1b0d3522432072cf5b539445218c6c125ea945",
+      "size": 20144
+    },
+    {
+      "ctime_ns": 1796422892169676685,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-212-91677935-retained-v1/ledger/compact-indexes/212/epoch-212-bafyreigcp4joykz3vbl4ducrqyz3r6dkpaoasray4dca44btxnh2thscdy-mainnet-slot-to-cid.index",
+      "device": 66305,
+      "inode": 43699488,
+      "kind": "slot-to-cid",
+      "mtime_ns": 1796422892165676673,
+      "path": "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91600651-v1/output/compact-indexes/212/epoch-212-bafyreigcp4joykz3vbl4ducrqyz3r6dkpaoasray4dca44btxnh2thscdy-mainnet-slot-to-cid.index",
+      "sha256": "64e38cb36f20b1a305655ba29952009380eed2b23d43d613b3b93c5fda2313f9",
+      "size": 14609503
+    },
+    {
+      "ctime_ns": 1796423007446023493,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-212-91677935-retained-v1/ledger/compact-indexes/212/epoch-212-bafyreigcp4joykz3vbl4ducrqyz3r6dkpaoasray4dca44btxnh2thscdy-mainnet-cid-to-offset-and-size.index",
+      "device": 66305,
+      "inode": 43699489,
+      "kind": "cid-to-offset-and-size",
+      "mtime_ns": 1796423007367023255,
+      "path": "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91600651-v1/output/compact-indexes/212/epoch-212-bafyreigcp4joykz3vbl4ducrqyz3r6dkpaoasray4dca44btxnh2thscdy-mainnet-cid-to-offset-and-size.index",
+      "sha256": "27cfc6c27e96fff045146bc081cf3afa7910c01674a00c6164e4942ad54591f2",
+      "size": 7736993734
+    }
+  ],
+  "indexed_full_bytes": 28108978241,
+  "indexed_new_bytes": 4088594195,
+  "known_checkpoints": {
+    "91635541": {
+      "accounts_hash": "FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4",
+      "bank_hash": "7v2FdWtSevgXBe3WzqmZX3KGNB6SR4iT2ABut6eKeiZ3",
+      "capitalization": 501828442860406455,
+      "last_blockhash": "J1ENJgBHz2eMXYZYJ2ugBTvFNdZpNtEsXJSqJNr4m1Js",
+      "next_write_version": 92024232604,
+      "slot": 91635541,
+      "slot_complete": true,
+      "tick_height": 5864674688,
+      "transaction_count": 23987072839,
+      "write_count": 0
+    },
+    "91642648": {
+      "accounts_hash": "6wNCfEE4AbYLwAC6wErPUJoG4X8UrCfsV45Kqc1TtSiV",
+      "bank_hash": "HumHVscGX6vTAwU1zmx647L1b2GLk9UHpMdu3aE34VBx",
+      "capitalization": 501828428675968836,
+      "last_blockhash": "2pJVcMm9QfBatt3vyLZq8XqWBYaLRrd2kcHpA1P8EBdY",
+      "next_write_version": 92039891862,
+      "slot": 91642648,
+      "slot_complete": true,
+      "tick_height": 5865129536,
+      "transaction_count": 23992052087,
+      "write_count": 193
+    },
+    "91649763": {
+      "accounts_hash": "BTG5t8meqsasTXvbiM431oAUWh4Pew1sGWrhWbjD1YiE",
+      "bank_hash": "FkHaEHvtKyAY27r5b9vVawNDQeF84pX7fiMWo7oVzaJe",
+      "capitalization": 501828414054654318,
+      "last_blockhash": "9rkncL58KyV2MwPbEyFykjpd8EGCWGBS1F3Yadqso9pr",
+      "next_write_version": 92055904684,
+      "slot": 91649763,
+      "slot_complete": true,
+      "tick_height": 5865584896,
+      "transaction_count": 23997213201,
+      "write_count": 189
+    },
+    "91656907": {
+      "accounts_hash": "7E1tXvqcRziVUJ7RkodBHPgTvxkHg8AJkMjYBmJwp3RN",
+      "bank_hash": "2VjY7XgfZ5MptSmJL5tS7bDo5NipmiWtKpwkq7JoJeEr",
+      "capitalization": 501828399796563486,
+      "last_blockhash": "3scJNdSk68LAF1X3KRbKSGGTrPpt8CXuyFgjRDSjCUdc",
+      "next_write_version": 92071525255,
+      "slot": 91656907,
+      "slot_complete": true,
+      "tick_height": 5866042112,
+      "transaction_count": 24002237065,
+      "write_count": 607
+    },
+    "91664048": {
+      "accounts_hash": "HeDnUEcZAnJR5GiSRyTgv42TE2fdPWiRVoC4HHUCamuz",
+      "bank_hash": "74eXEe6JxHxGCAzN3aA3nSketvfWvUWXeTXFd8rNozWP",
+      "capitalization": 501828385394000867,
+      "last_blockhash": "6Di3Q9EuiMQd7cr1DGqPf67UdHWSbRQ7poYw3kvd6opH",
+      "next_write_version": 92087357381,
+      "slot": 91664048,
+      "slot_complete": true,
+      "tick_height": 5866499136,
+      "transaction_count": 24007286546,
+      "write_count": 173
+    },
+    "91671049": {
+      "accounts_hash": "32Z3mKoFxobUUN5G8N9Xfc9Si2NBAi3eTLsEo6B4fShR",
+      "bank_hash": "D7TFENa6r2TqXGtbCwhUVxwaWR5TMqR1s3zbfuqJoTR9",
+      "capitalization": 501828370998159762,
+      "last_blockhash": "7x5nFEx6fbqx6ysMANxSvbbnci4vabY3xp4T94JoHenh",
+      "next_write_version": 92103290853,
+      "slot": 91671049,
+      "slot_complete": true,
+      "tick_height": 5866947200,
+      "transaction_count": 24012347723,
+      "write_count": 168
+    }
+  },
+  "metadata_freshly_authenticated": true,
+  "new_blocks": 6300,
+  "new_bounds": [
+    91677936,
+    91685157
+  ],
+  "new_compact_hits": 6300,
+  "new_positions": 7222,
+  "new_skips": 922,
+  "obligations": {
+    "91635541": {
+      "accounts_hash": "FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4",
+      "bank_hash": "7v2FdWtSevgXBe3WzqmZX3KGNB6SR4iT2ABut6eKeiZ3",
+      "capitalization": 501828442860406455,
+      "last_blockhash": "J1ENJgBHz2eMXYZYJ2ugBTvFNdZpNtEsXJSqJNr4m1Js",
+      "next_write_version": 92024232604,
+      "slot": 91635541,
+      "slot_complete": true,
+      "tick_height": 5864674688,
+      "transaction_count": 23987072839,
+      "write_count": 0
+    },
+    "91642648": {
+      "accounts_hash": "6wNCfEE4AbYLwAC6wErPUJoG4X8UrCfsV45Kqc1TtSiV",
+      "bank_hash": "HumHVscGX6vTAwU1zmx647L1b2GLk9UHpMdu3aE34VBx",
+      "capitalization": 501828428675968836,
+      "last_blockhash": "2pJVcMm9QfBatt3vyLZq8XqWBYaLRrd2kcHpA1P8EBdY",
+      "next_write_version": 92039891862,
+      "slot": 91642648,
+      "slot_complete": true,
+      "tick_height": 5865129536,
+      "transaction_count": 23992052087,
+      "write_count": 193
+    },
+    "91649763": {
+      "accounts_hash": "BTG5t8meqsasTXvbiM431oAUWh4Pew1sGWrhWbjD1YiE",
+      "bank_hash": "FkHaEHvtKyAY27r5b9vVawNDQeF84pX7fiMWo7oVzaJe",
+      "capitalization": 501828414054654318,
+      "last_blockhash": "9rkncL58KyV2MwPbEyFykjpd8EGCWGBS1F3Yadqso9pr",
+      "next_write_version": 92055904684,
+      "slot": 91649763,
+      "slot_complete": true,
+      "tick_height": 5865584896,
+      "transaction_count": 23997213201,
+      "write_count": 189
+    },
+    "91656907": {
+      "accounts_hash": "7E1tXvqcRziVUJ7RkodBHPgTvxkHg8AJkMjYBmJwp3RN",
+      "bank_hash": "2VjY7XgfZ5MptSmJL5tS7bDo5NipmiWtKpwkq7JoJeEr",
+      "capitalization": 501828399796563486,
+      "last_blockhash": "3scJNdSk68LAF1X3KRbKSGGTrPpt8CXuyFgjRDSjCUdc",
+      "next_write_version": 92071525255,
+      "slot": 91656907,
+      "slot_complete": true,
+      "tick_height": 5866042112,
+      "transaction_count": 24002237065,
+      "write_count": 607
+    },
+    "91664048": {
+      "accounts_hash": "HeDnUEcZAnJR5GiSRyTgv42TE2fdPWiRVoC4HHUCamuz",
+      "bank_hash": "74eXEe6JxHxGCAzN3aA3nSketvfWvUWXeTXFd8rNozWP",
+      "capitalization": 501828385394000867,
+      "last_blockhash": "6Di3Q9EuiMQd7cr1DGqPf67UdHWSbRQ7poYw3kvd6opH",
+      "next_write_version": 92087357381,
+      "slot": 91664048,
+      "slot_complete": true,
+      "tick_height": 5866499136,
+      "transaction_count": 24007286546,
+      "write_count": 173
+    },
+    "91671049": {
+      "accounts_hash": "32Z3mKoFxobUUN5G8N9Xfc9Si2NBAi3eTLsEo6B4fShR",
+      "bank_hash": "D7TFENa6r2TqXGtbCwhUVxwaWR5TMqR1s3zbfuqJoTR9",
+      "capitalization": 501828370998159762,
+      "last_blockhash": "7x5nFEx6fbqx6ysMANxSvbbnci4vabY3xp4T94JoHenh",
+      "next_write_version": 92103290853,
+      "slot": 91671049,
+      "slot_complete": true,
+      "tick_height": 5866947200,
+      "transaction_count": 24012347723,
+      "write_count": 168
+    },
+    "91677935": {
+      "accounts_hash": "3cpU6paXhwpZjMGAJY4xhqCMrAimgxDa3Csn34uFtZBe",
+      "bank_hash": "AV35hFRKf9nJYJ2s3gFYyPSinxNwhnoojMsxjHQVNKum",
+      "capitalization": 501828356966834471,
+      "last_blockhash": "7g8r7adSscK8sCLKHQRGqgmyxsz9ScJs8Adq8exfS65B",
+      "next_write_version": 92118811955,
+      "slot": 91677935,
+      "slot_complete": true,
+      "tick_height": 5867387904,
+      "transaction_count": 24017276722,
+      "write_count": 591
+    }
+  },
+  "old_full_poh_and_strict_drain": {
+    "path": "/var/lib/jetstreamer/horizon212-91677935-retained-private-verification-v1/verified-drain.json",
+    "sha256": "a935bceb7eb8ee6ff115e2bfe4ac21d5f0517323dc1c28672099f66b37db10f9"
+  },
+  "original_warm_cursor": 92000597123,
+  "payload_bytes": 0,
+  "prefix_blocks": 37000,
+  "prefix_invocation": "024f341b6d3f4cd8a813d94616f2e1c8",
+  "prefix_positions": 42394,
+  "prefix_skips": 5394,
+  "previous_profile": {
+    "path": "/var/lib/jetstreamer/horizon212-91677935-retained-disk-dec12-v1/profile.json",
+    "sha256": "30987cba760e3d62a4ed99f8b3c9797a95807962961478a6511f49804011f4c1"
+  },
+  "publication_authorized": false,
+  "raw_cold_start": 92024232604,
+  "registration": {
+    "path": "/var/lib/jetstreamer/horizon212-91677935-retained-disk-dec12-v1/cadence-registration.json",
+    "sha256": "59069e235162f889ebfd4c89349137520ea6dcd5f16bd80f6ec7b0fe03c8d3b6"
+  },
+  "schema": "foundation-212-91685157-retained-source-v1",
+  "source": {
+    "path": "/var/lib/jetstreamer/horizon212-91677935-replay-preparation-dec12-v1/source-prospect.json",
+    "sha256": "ba6c93761a3ba46c80b179f89060eb69da12790a6131b7ad6d9cdf70bf7e1f34"
+  },
+  "source_bounds": [
+    91635542,
+    91685157
+  ],
+  "source_rows": {
+    "path": "/home/ubuntu/.jetstreamer-private/epoch212-91685157-source-dec12-v1/compact-candidates.json",
+    "sha256": "8b47d0695fc448e543f5803d72d9d392e833bd44ae01e8a5db83a0defacc38c9"
+  },
+  "successor_native_ready": false,
+  "suspicious_order_pairs": [],
+  "target": {
+    "bucket": "mainnet-beta-ledger-us-ny5",
+    "crc32c": "euDULw==",
+    "etag": "CN3N0LPzuPICEAE=",
+    "generation": "1629232332809949",
+    "md5Hash": "V6XTAEPqDAIp528eWU812w==",
+    "name": "91583512/hourly/snapshot-91685157-GcoNPvZGV2UMG4zxrNKpk2Ne6rgXmYjYZ7QVewGMDKVG.tar.zst",
+    "size": "8666033767"
+  }
+}
