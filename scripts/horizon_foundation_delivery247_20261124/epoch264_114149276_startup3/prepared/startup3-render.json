@@ -1,5 +1,13 @@
 {
   "builds_performed": false,
+  "collector_dispatch_correction": {
+    "new_cli": "monitor-hourly264-114149276-startup3-retained-disk-terminal",
+    "new_monitor": "monitor_hourly264_114149276_startup3_retained_disk_terminal",
+    "no_runtime_changes": true,
+    "previous_private": "a60b311d50bbb26d0991644f135c9c4ddac9983e",
+    "previous_restored": "ed6a9a70e39263b6b86841fffd5c66191a0da3e6",
+    "previous_retry_monitor_preserved": true
+  },
   "collector_tests": [
     {
       "ignored": false,
@@ -43,10 +51,10 @@
     "scripts/horizon_foundation_delivery247_20261124/epoch264_114149276_startup3/seal_dispatch.py": "a79bd58fd53a34614c131b680434e85455d144ae45a8a2c03e98f7421c192539",
     "scripts/horizon_foundation_delivery247_20261124/epoch264_114149276_startup3/source_gate.py": "e8ba527851a7ba972c1656d373ceefeebb0c85ebf93dd49a56a33d37de7d18f4",
     "scripts/horizon_foundation_delivery247_20261124/epoch264_114149276_startup3/verify_private.py": "6f01c175e4c013e7d917551ec7c38956b68baf5698232721ef6f98a99ade445b",
-    "tools/horizon266-overlap-compare/src/main_retained230_next.rs": "3e88eed538c08d5fd1b65e769ffcde239fc976c9c5caa91a0aec69fdd67f0102",
+    "tools/horizon266-overlap-compare/src/main_retained230_next.rs": "28f284cdfbf3160fd7422e704e685ec7480edafcb95bffb7cb7ed98d848ebd2e",
     "tools/horizon266-overlap-compare/src/terminal/hourly264_114149276_startup3.rs": "17f6053883b5701d88071eb0caba8381162815b989dde1e1ff4fcb85fe8b98fc",
     "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next.rs": "8a1aadb405cce6f2aa7f844928d50ccaa47dda5bd7d7ad9f9cbde9c00feb708b",
-    "tools/horizon266-overlap-compare/src/terminal_retained230_next.rs": "623254b8a12eeae6da5ad6eef9f7d359bbb768ba2695024adef2ae61a4972a98",
+    "tools/horizon266-overlap-compare/src/terminal_retained230_next.rs": "40b2ab2af252e658bbca33d6cf5bf7080119b80bfc13ce2f517c08738ca9137c",
     "tools/singleton211-launch/src/native262/foundation_roster.rs": "18d78fe65595bfc3f0010cf94cb031d91f7f42e0424f86acc47b7dcb8bc0fc4e",
     "tools/singleton211-launch/src/native262/foundation_roster/focused.rs": "c90c13676d09c32c6f4221256fa3abb0fb8a7f0127c1e15089ea576089064466",
     "tools/singleton211-launch/src/native262/foundation_roster/retained264_114149276_startup3.rs": "1612594cf2697b2bd2298bec88d340324026df115150423487855cc43c462479",
