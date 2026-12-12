@@ -231,6 +231,21 @@ const SCOPES: &[Scope] = &[
         digest_admission: false,
     },
     Scope {
+        state: "horizon266-115143762-retained-private-verification-v1",
+        runtime: "horizon266-115143762-retained-disk-dec11-v1",
+        units: [
+            "foundation-266-115143762-retained-verification-dispatch-v1.service",
+            "qa-foundation-266-115143762-retained-private-verification-v1.service",
+            "foundation-266-115143762-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115143762_retained/verify_private.py"
+        ),
+        admin_cores: ("63", "63,127"),
+        verify_cores: ("56-57", "56-57,120-121"),
+        digest_admission: false,
+    },
+    Scope {
         state: "horizon264-114141852-retained-private-verification-v1",
         runtime: "horizon264-114141852-retained-disk-v1",
         units: [
