@@ -1,0 +1,16 @@
+{
+  "fleet": [],
+  "ignored": [],
+  "native": [
+    "native262::foundation_roster::publication256::tests::exact_sync",
+    "native262::foundation_roster::publication256::tests::exact_reader",
+    "native262::foundation_roster::publication256::tests::committed_only",
+    "native262::foundation_roster::publication256::tests::correct_sample",
+    "native262::foundation_roster::publication256::tests::publisher_only",
+    "native262::foundation_roster::publication256::tests::missing_only",
+    "native262::foundation_roster::publication256::tests::exact_capacity",
+    "native262::foundation_roster::publication256::tests::matched_playback",
+    "native262::foundation_roster::publication256::tests::whole_readback",
+    "native262::foundation_roster::publication256::tests::current_build"
+  ]
+}
