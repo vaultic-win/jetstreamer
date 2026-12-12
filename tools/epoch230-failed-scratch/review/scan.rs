@@ -1,5 +1,7 @@
 //! Live-reader checks for the exact stopped generation. Scheduler/registry dependencies
 //! are resolved by the independently sealed operator review, not guessed from PID names.
+#[path = "kernel_view.rs"]
+mod kernel_view;
 use super::*;
 use std::{
     collections::HashSet,
@@ -386,7 +388,7 @@ pub(super) fn owner_identities(
                 names.contains(unit)
                     || guard_names.contains(unit)
                     || unit
-                        == "qa-foundation-230-99689371-original-reference-proof-dec12-v2.service",
+                        == "qa-foundation-230-99689371-original-reference-proof-dec12-v3.service",
                 "new or unreviewed running owner {unit}"
             );
         }
@@ -496,6 +498,7 @@ struct Live {
     seen_ns: HashSet<u64>,
     whole_views: HashSet<u64>,
     host_root: (u64, u64),
+    members: kernel_view::Members,
     seen_views: HashSet<(u64, u64, u64)>,
     held_ns: HashSet<u64>,
     readonly_commands: u64,
@@ -632,19 +635,29 @@ impl Live {
             }
             Err(e) => return Err(e.into()),
         };
+        self.seen_ns.insert(ns);
+        let kernel = self.members.observe_task(ns, p)?;
         let root = match fs::metadata(p.join("root")) {
             Ok(m) => m,
-            Err(e) if e.kind() == io::ErrorKind::NotFound && detached_fs(p)? => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound && detached_fs(p)? => {
+                self.members
+                    .unresolved(ns, format!("task {} has no inspectable root", p.display()));
+                return Ok(());
+            }
             Err(e) => return Err(e.into()),
         };
-        self.seen_ns.insert(ns);
         if (root.dev(), root.ino()) == self.host_root {
             self.whole_views.insert(ns);
         }
 
-        if self.seen_views.insert((ns, root.dev(), root.ino())) {
+        let non_host_kernel = kernel && (root.dev(), root.ino()) != self.host_root;
+        if self.seen_views.insert((ns, root.dev(), root.ino())) || non_host_kernel {
             let b = read_limit(&p.join("mountinfo"), 32 << 20)?;
             let text = std::str::from_utf8(&b)?;
+            if non_host_kernel {
+                self.members
+                    .observe_view(ns, p, (root.dev(), root.ino()), text)?;
+            }
             for a in &self.aliases {
                 a.verify(text)?;
             }
@@ -877,6 +890,7 @@ pub(super) fn gates(
     let h = fs::metadata("/proc/1/root")?;
     let mut c = Live {
         host_root: (h.dev(), h.ino()),
+        members: kernel_view::Members::default(),
         whole_views: HashSet::new(),
         inodes,
         aliases: targets
@@ -934,15 +948,13 @@ pub(super) fn gates(
             }
         }
     }
-    ensure!(
-        c.held_ns.is_subset(&c.seen_ns) && c.seen_ns.is_subset(&c.whole_views),
-        "uninspected detached or exclusively chrooted mount namespace"
-    );
+    let kernel_only = c.members.classify(&c.seen_ns, &c.whole_views, &c.held_ns)?;
+    kernel_view::recheck(&kernel_only)?;
     for u in [UNIT, GUARD, TIMER, WATCHER] {
         inactive(u)?;
     }
     Ok(
-        json!({"scanned_groups":c.processes,"scanned_threads":c.threads,"mapped_rows":c.maps_rows,"mount_namespaces":c.seen_ns.len(),"mount_views":c.seen_views.len(),"held_namespace_handles":c.held_ns.len(),"kernel_lock_rows":locks,"kernel_swap_rows":swaps,"kernel_loop_status_checks":c.loops,"authenticated_readonly_metadata_descriptors":c.metadata_fds,"authenticated_observational_commands":c.readonly_commands,"staged_definitions":count,"staged_bytes":bytes,"exact_units":[UNIT,GUARD,TIMER,WATCHER]}),
+        json!({"kernel_only_devtmpfs_namespaces":kernel_only,"host_whole_root_namespaces":c.whole_views.len(),"scanned_groups":c.processes,"scanned_threads":c.threads,"mapped_rows":c.maps_rows,"mount_namespaces":c.seen_ns.len(),"mount_views":c.seen_views.len(),"held_namespace_handles":c.held_ns.len(),"kernel_lock_rows":locks,"kernel_swap_rows":swaps,"kernel_loop_status_checks":c.loops,"authenticated_readonly_metadata_descriptors":c.metadata_fds,"authenticated_observational_commands":c.readonly_commands,"staged_definitions":count,"staged_bytes":bytes,"exact_units":[UNIT,GUARD,TIMER,WATCHER]}),
     )
 }
 #[repr(C)]
@@ -1020,6 +1032,7 @@ mod tests {
             seen_ns: HashSet::new(),
             whole_views: HashSet::new(),
             host_root: (0, 0),
+            members: kernel_view::Members::default(),
             seen_views: HashSet::new(),
             held_ns: HashSet::new(),
             readonly_commands: 0,

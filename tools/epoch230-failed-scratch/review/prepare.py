@@ -23,6 +23,11 @@ def materialize(stage,acceptance,seal):
     git(TREE,'merge-base','--is-ancestor',head,tip)
     assert not git(TREE,'status','--porcelain')
     build,base=I['original'](C,acceptance)
+    previous=C['bound'](R['V2_REVIEW_BUILD'])
+    assert previous['unit']=='qa-foundation-230-99689371-original-reference-build-dec12-v2.service'
+    assert previous['tests_passed']==list(R['NATIVE_TESTS'][:-len(R['NAMESPACE_TESTS'])])
+    assert previous['phase']=='build' and previous['pid1_success']['INVOCATION_ID']==previous['invocation_id']
+    assert previous['physical_drain']==dict(ActiveState='inactive',MainPID='0',ControlPID='0',ControlGroup='',Job='')
     helper=C['read_module'](C['COMMON'],C['COMMON_SHA'])
     helper['success'](build['unit'],build['invocation_id'],build['pid1_success']['__CURSOR'],build['boot_id'])
     donor={};paths={}
@@ -31,7 +36,7 @@ def materialize(stage,acceptance,seal):
         src=p.read_bytes();donor[name]=src
         assert C['sha'](BASE/name)==h==base['member_hashes'][name]==hashlib.sha256(src).hexdigest()
         paths[str(p.relative_to(TREE))]=h
-    for name in ['render.py','prepare.py','compose.py','owners.py','inputs.py','driver.rs','scan.rs','test_source.py','test_accepted_v2.py','README.md']:
+    for name in ['render.py','prepare.py','compose.py','owners.py','inputs.py','driver.rs','scan.rs','kernel_view.rs','test_source.py','test_accepted_v2.py','README.md']:
         p=HERE/name;paths[str(p.relative_to(TREE))]=C['sha'](p)
     for p,h in paths.items():
         assert hashlib.sha256(git(TREE,'show',tip+':'+p)).hexdigest()==h
@@ -51,7 +56,7 @@ def materialize(stage,acceptance,seal):
     members=[stage/n for n in out]
     manifest=C['write'](stage/'manifest.json',dict(schema='foundation-230-original-reference-review-build-v1',source_revision=head,
         published_tip=tip,source_hashes=paths,member_hashes={p.name:C['sha'](p) for p in members},
-        original_compiler_acceptance=acceptance,original_manifest=build['manifest'],compiler_donor=base['compiler_donor'],
+        original_compiler_acceptance=acceptance,previous_reviewer_acceptance=R['V2_REVIEW_BUILD'],original_manifest=build['manifest'],compiler_donor=base['compiler_donor'],
         recipe=recipe,disposition_authorized=False,bytes_retired=0))
     members.append(stage/'manifest.json')
     plan=C['write'](stage/'plan.json',dict(schema='jetstreamer-sealed-deployment-plan-v1',destination=str(KIT),

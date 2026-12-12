@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 const BASE: &str =
     "/var/lib/jetstreamer/horizon230-99689371-original-failed-scratch-qualification-dec12-v2";
-const KIT: &str = "/var/lib/jetstreamer/horizon230-99689371-original-reference-review-dec12-v2";
+const KIT: &str = "/var/lib/jetstreamer/horizon230-99689371-original-reference-review-dec12-v3";
 const V990: &str =
     "/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v990/completion.json";
 const V990_SHA: &str = "4373fe03334d481ca4c0f73984ff4019dd46b4f06b4011e62ed10784f67f0195";
@@ -345,7 +345,7 @@ fn staging(plan: &Value, boot: &str, shards: &BTreeSet<usize>, ad: &Value) -> Re
     }
     ensure!(
         ad["phase"] == "proof"
-            && ad["unit"] == "qa-foundation-230-99689371-original-reference-proof-dec12-v2.service"
+            && ad["unit"] == "qa-foundation-230-99689371-original-reference-proof-dec12-v3.service"
             && ad["actor"]["path"] == json!(kit.join("actor.py")),
         "unexpected admission"
     );

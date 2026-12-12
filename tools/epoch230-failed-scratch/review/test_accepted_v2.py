@@ -63,9 +63,34 @@ class ActualClassifier(unittest.TestCase):
         self.assertIn('subprocess.run(cmd,cwd=directory,env=env',rendered['actor.py'])
         self.assertEqual(common['KIT'],KIT)
         for phase in common['PHASES']:
-            self.assertEqual(common['unit'](phase),f'qa-foundation-230-99689371-original-reference-{phase}-dec12-v2.service')
+            self.assertEqual(common['unit'](phase),f'qa-foundation-230-99689371-original-reference-{phase}-dec12-v3.service')
         for cmd,s in zip(generated['commands'][1:-1],R['NATIVE_TESTS'],strict=True):
-            self.assertEqual(cmd,[str(KIT/'output/build/native-tests'),'--exact',s,'--test-threads=1',*(['--ignored'] if s=='evidence::genuine_failed_evidence' else [])])
+            self.assertEqual(cmd,[str(KIT/'output/build/native-tests'),'--exact',s,'--test-threads=1',*(['--ignored'] if s in R['IGNORED'] else [])])
+    def test_recorded_failed_proof_and_kernel_topology(self):
+        prev=C['bound'](R['V2_REVIEW_BUILD'])
+        self.assertEqual(prev['tests_passed'],list(R['NATIVE_TESTS'][:-len(R['NAMESPACE_TESTS'])]))
+        previous=C['bound'](prev['manifest']);donor=C['bound'](previous['compiler_donor'])
+        rendered=R['render']({n:(BASE/n).read_bytes() for n in R['DONOR_HASHES']})
+        current={};exec(compile(rendered['common.py'],'common.py','exec'),current)
+        new=current['compiler_vectors'](donor);old=previous['recipe']
+        self.assertEqual(new['compiler'],old['compiler']);self.assertEqual(new['dependencies'],old['dependencies'])
+        for index in [0,-1]:
+            self.assertEqual(new['commands'][index],[c.replace('original-reference-review-dec12-v2','original-reference-review-dec12-v3') for c in old['commands'][index]])
+        self.assertEqual(prev['invocation_id'],prev['pid1_success']['INVOCATION_ID'])
+        d=Path('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/original-230-staging-review-v991-dec12-v4')
+        def evidence(n,h):
+            return C['bound'](dict(path=str(d/n),sha256=h))
+        failed=evidence('failed-drain.json','029e0cb2c357549bc6b79e497384223261a7effb0f218f18abf70b8158f7dd66')
+        self.assertEqual(failed['actor']['InvocationID'],'b18f94396d1d46e5befd9cd4598fc1a6')
+        self.assertEqual(failed['bytes_retired'],0);self.assertIs(failed['disposition_authorized'],False)
+        t=evidence('mount-topology.json','30d36b3961c48b31be2ec932fe0368680ef0253e91bd51f588bb09396506030f')
+        k=evidence('kthread-topology.json','b06dff012c10af07dfa6ee7b490a76a05aad146e808c4e9e15859f2f127531dc')
+        ns=str(k['ns'])
+        self.assertEqual([n for n,v in t['views'].items() if not v['matches']],[ns])
+        self.assertFalse(k['held_refs']);self.assertFalse(k['unseen']);self.assertFalse(t['nsfs_mounts'])
+        self.assertTrue(k['flags']&0x200000);self.assertFalse(t['views'][ns]['has_campaign_device'])
+        fields=k['mountinfo'].split();self.assertEqual(fields[2:5],['0:'+str(t['views'][ns]['dev']),'/','/'])
+        self.assertEqual(fields[6:9],['-','devtmpfs','devtmpfs'])
     def test_role_specific_capabilities(self):
         caps=I['role_caps']
         for phase,cap in [('build',4),('proof',0x80004)]:
