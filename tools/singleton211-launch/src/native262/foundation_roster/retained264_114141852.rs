@@ -272,6 +272,10 @@ mod tests {
     #[ignore = "requires the Foundation retained 264 runtime profile"]
     fn retained_264_114141852_quote_emits_the_guard_floor_and_profile_lineage() {
         use super::super::*;
+        assert!(six_cpu_hourly_producer(super::UNIT));
+        assert!(!six_cpu_hourly_producer(standalone264_114135306::UNIT));
+        assert_eq!(units::parse_cpu_list(super::CPUS).unwrap().len(), 6);
+
         let spec = &focused::RETAINED_114141852_264;
         let profile = spec.profile().sealed().unwrap();
         let mut evidence = json!({});

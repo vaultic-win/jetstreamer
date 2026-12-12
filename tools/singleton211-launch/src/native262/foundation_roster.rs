@@ -2291,6 +2291,25 @@ mod roster_tests {
     }
 }
 
+fn six_cpu_hourly_producer(unit: &str) -> bool {
+    [
+        disk230::stock::UNIT,
+        disk266::UNIT,
+        disk266::recorder::UNIT,
+        recorder266_115127248::UNIT,
+        recorder266_115133733::UNIT,
+        retained266_115143762::UNIT,
+        recorder266_115139016::UNIT,
+        disk230_corrected::UNIT,
+        stock230_99649822::UNIT,
+        stock230_99657573::UNIT,
+        stock230_99665644::UNIT,
+        retained230_99681184::UNIT,
+        stock230_99673304::UNIT,
+        retained264_114141852::UNIT,
+    ].contains(&unit)
+}
+
 fn require_disjoint_cpus(
     epoch: u64,
     selected: &BTreeSet<u64>,
@@ -4024,8 +4043,8 @@ fn measure(
         else if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
         else if retained_231 || extension_231 { 8 }
         else if hourly_231 { 7 }
-        else if first_hourly_quote.is_some_and(|scope| [disk230::stock::UNIT, disk266::UNIT, disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT, retained266_115143762::UNIT, recorder266_115139016::UNIT, disk230_corrected::UNIT, stock230_99649822::UNIT, stock230_99657573::UNIT, stock230_99665644::UNIT, retained230_99681184::UNIT, stock230_99673304::UNIT].contains(&scope.replay.unit)) { 6 }
-        else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, retained264_114141852::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit)) { 4 }
+        else if first_hourly_quote.is_some_and(|scope| six_cpu_hourly_producer(scope.replay.unit)) { 6 }
+        else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit)) { 4 }
         else if checkpoint_227_candidate.is_some() { 10 }
         else if verify_231_overlap { units::parse_cpu_list(verify_231_cpus)?.len() }
         else if matches!(&quote, Some(Quote::Verify227(..))) { 2 }
@@ -4213,9 +4232,9 @@ fn measure(
             let placement = units::parse_cpu_list(scope.all_cpus)?;
             let width = if scope.replay.unit == disk230::UNIT {
                 11
-            } else if [disk230::stock::UNIT, disk266::UNIT, disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT, retained266_115143762::UNIT, recorder266_115139016::UNIT, disk230_corrected::UNIT, stock230_99649822::UNIT, stock230_99657573::UNIT, stock230_99665644::UNIT, retained230_99681184::UNIT, stock230_99673304::UNIT].contains(&scope.replay.unit) {
+            } else if six_cpu_hourly_producer(scope.replay.unit) {
                 8
-            } else if scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, retained264_114141852::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit) {
+            } else if scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit) {
                 6
             } else {
                 10
