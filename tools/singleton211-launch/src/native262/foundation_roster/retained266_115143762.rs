@@ -251,6 +251,12 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
 mod tests {
     use super::*;
     #[test]
+    fn retained_266_live_receipt_schemas_match_the_launcher() {
+        let (admission, release) = disk230::ext4_receipt_schemas(&focused::RETAINED_115143762_266);
+        assert_eq!(admission, "foundation-epoch266-115143762-retained-disk-admission-v1");
+        assert_eq!(release, "foundation-epoch266-115143762-retained-disk-guard-release-fit-v1");
+    }
+    #[test]
     fn retained_266_rejects_consensus_and_cursor_drift() {
         let warm = json!({"slot": FIRST-1,"bank_hash":"bank","accounts_hash":"accounts",
             "last_blockhash":"last","capitalization":512822620773657099_u64,

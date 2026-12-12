@@ -299,6 +299,25 @@ pub(super) mod stock {
     }
 }
 
+pub(super) fn ext4_receipt_schemas(scope: &focused::Focused) -> (String, String) {
+    if scope.unit == disk266::recorder::UNIT {
+        (disk266::recorder::ADMISSION_SCHEMA.to_owned(), disk266::recorder::RELEASE_SCHEMA.to_owned())
+    } else if scope.unit == recorder266_115127248::UNIT {
+        (recorder266_115127248::ADMISSION_SCHEMA.to_owned(), recorder266_115127248::RELEASE_SCHEMA.to_owned())
+    } else if scope.unit == recorder266_115133733::UNIT {
+        (recorder266_115133733::ADMISSION_SCHEMA.to_owned(), recorder266_115133733::RELEASE_SCHEMA.to_owned())
+    } else if scope.unit == retained266_115143762::UNIT {
+        (retained266_115143762::ADMISSION_SCHEMA.to_owned(), retained266_115143762::RELEASE_SCHEMA.to_owned())
+    } else if scope.unit == recorder266_115139016::UNIT {
+        (recorder266_115139016::ADMISSION_SCHEMA.to_owned(), recorder266_115139016::RELEASE_SCHEMA.to_owned())
+    } else if scope.unit == disk230_corrected::UNIT {
+        (disk230_corrected::ADMISSION_SCHEMA.to_owned(), disk230_corrected::RELEASE_SCHEMA.to_owned())
+    } else {
+        (format!("foundation-epoch{}-focused-admission-v1", scope.epoch),
+         format!("foundation-epoch{}-{}-disk-guard-release-fit-v1", scope.epoch, scope.last))
+    }
+}
+
 pub(super) fn live_ext4(
     n: &mut Native,
     scope: &focused::Focused,
@@ -351,20 +370,7 @@ pub(super) fn live_ext4(
         scope.receipt_disk == RECEIPTS,
         "unknown ext4 guard evidence allowance"
     );
-    let (admission_schema, release_schema) = if scope.unit == disk266::recorder::UNIT {
-        (disk266::recorder::ADMISSION_SCHEMA.to_owned(), disk266::recorder::RELEASE_SCHEMA.to_owned())
-    } else if scope.unit == recorder266_115127248::UNIT {
-        (recorder266_115127248::ADMISSION_SCHEMA.to_owned(), recorder266_115127248::RELEASE_SCHEMA.to_owned())
-    } else if scope.unit == recorder266_115133733::UNIT {
-        (recorder266_115133733::ADMISSION_SCHEMA.to_owned(), recorder266_115133733::RELEASE_SCHEMA.to_owned())
-    } else if scope.unit == recorder266_115139016::UNIT {
-        (recorder266_115139016::ADMISSION_SCHEMA.to_owned(), recorder266_115139016::RELEASE_SCHEMA.to_owned())
-    } else if scope.unit == disk230_corrected::UNIT {
-        (disk230_corrected::ADMISSION_SCHEMA.to_owned(), disk230_corrected::RELEASE_SCHEMA.to_owned())
-    } else {
-        (format!("foundation-epoch{}-focused-admission-v1", scope.epoch),
-         format!("foundation-epoch{}-{}-disk-guard-release-fit-v1", scope.epoch, scope.last))
-    };
+    let (admission_schema, release_schema) = ext4_receipt_schemas(scope);
     let floor = worker_floor(
         num(&quote["capacity"], "protected_existing_disk_bytes")?,
         num(&quote["capacity"], "guard_floor_bytes")?,
