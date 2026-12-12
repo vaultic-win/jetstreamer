@@ -1,0 +1,68 @@
+fn source_policy(profile: &Value, src: &Value) -> Result<()> {
+    ensure!(
+        profile["schema"] == "foundation-epoch264-114149276-retained-disk-runtime-profile-v1"
+            && profile["epoch"] == 264 && profile["first_slot"] == FIRST && profile["last_slot"] == END
+            && profile["expected_positions"] == 20740 && profile["expected_poh_blocks"] == 19700
+            && profile["expected_terminal_blockhash"] == LAST && profile["expected_terminal_accounts_hash"] == ACCOUNTS
+            && profile["publication_authorized"] == false && profile["normalized_history_accepted"] == false,
+        "foreign retained profile"
+    );
+    ensure!(
+        src["schema"] == "foundation-264-114149276-retained-source-candidate-v1"
+            && src["source_inputs"]["sha256"] == "__PACKET__"
+            && src["epoch"] == 264 && src["first_slot"] == FIRST && src["last_slot"] == END
+            && src["full"] == json!({"positions":20740,"blocks":19700,"skips":1040,"indexed_bytes":22880728035u64})
+            && src["overlap"] == json!({"positions":13316,"blocks":12600,"skips":716,"indexed_bytes":14630977057u64})
+            && src["new"] == json!({"positions":7424,"blocks":7100,"skips":324,"indexed_bytes":8249750978u64})
+            && src["strict_all_record_fields_required"] == true && src["raw_write_translation"] == false
+            && src["new_first_slot"] == OVERLAP_END + 1
+            && src["successor_full_poh_verified"] == false && src["successor_strict_overlap_verified"] == false
+            && src["publication_authorized"] == false && src["replay_admitted"] == false
+            && src["fresh_gcs_metadata"] == false && src["terminal_generation"].is_null() && src["terminal_size"].is_null()
+            && src["target_blockhash"] == LAST && src["terminal_accounts_hash"] == ACCOUNTS
+            && profile["previous_intermediate"] == src["intermediate"]
+            && profile["required_warm_seam"] == src["seam"]
+            && profile["strict_overlap_required"]["raw_write_start"] == RAW_START
+            && profile["strict_overlap_required"]["raw_write_end_exclusive"] == RAW_OVERLAP_END
+            && profile["predecessor_poh_drain"] == src["closed_predecessor"]["drain"]
+            && profile["bootstrap_bank_witness"]["sha256"] == "__COLD_BANK__",
+        "foreign retained source or checkpoint"
+    );
+    Ok(())
+}
+
+pub(crate) fn source() -> Result<Value> {
+    let profile=profile_ref().read()?;
+    let sref=Reference::new(SOURCE,SOURCE_SHA);
+    ensure!(profile["source"] == json!(sref),"foreign source");
+    let src=sref.read()?;
+    source_policy(&profile,&src)?;
+    let packet=evidence(&src["source_inputs"],true)?;
+    ensure!(packet["bank"] == profile["bootstrap_bank_witness"] && packet["census"]["sha256"] == "f04f95156d1f472f10ac876fe4019a3a53e7c18da8951648aab75b0b87499bb7","bank or finalized index");
+    let census=evidence(&packet["census"],true)?;
+    let previous=evidence(&census["predecessor_source"],true)?;
+    let mut slots=previous["finalized_slots"].as_array().context("prefix slots")?.clone();
+    ensure!(slots.len()==12600 && slots.last()==Some(&json!(OVERLAP_END)), "prefix coverage");
+    for page in census["pages"].as_array().context("finalized pages")? {
+        let result=evidence(&page["response"],true)?;
+        let range=result["result"].as_array().context("finalized slots")?;
+        ensure!(Some(range.len() as u64)==page["count"].as_u64(),"page length");
+        slots.extend_from_slice(range);
+    }
+    let slots=slots.iter().map(|s|s.as_u64().context("finalized slot")).collect::<Result<Vec<_>>>()?;
+    ensure!(slots.len()==19700 && slots.first()==Some(&FIRST) && slots.last()==Some(&END)
+        && slots.windows(2).all(|w|w[0]<w[1])
+        && census["edges"]["114141853"]["parentSlot"]==OVERLAP_END
+        && census["edges"]["114141853"]["previousBlockhash"]==src["seam"]["last_blockhash"],"finalized seam");
+    let names:Reference=serde_json::from_value(profile["checkpoint_names"].clone())?;
+    ensure!(bound_bytes(&names.path,&names.sha256,4096,true)?==CHECKPOINTS.as_bytes(),"checkpoint names");
+    let bank=evidence(&packet["bank"],true)?;
+    let (_,prior,_,_,_)=prior_closure()?;
+    ensure!(bank["result"]["checkpoint"] == src["cold"] && src["cold"] == prior["private_output"]["bootstrap_checkpoint"]
+        && src["intermediate"]==previous["overlap"]["checkpoint"] && src["intermediate"]["next_write_version"]==182977348015u64
+        && src["seam"]==prior["private_output"]["terminal_checkpoint"] && src["seam"]["next_write_version"]==RAW_OVERLAP_END
+        && src["seam"]["write_count"]==1576 && src["verified_archive"]==prior["private_output"]["archive"]
+        && src["verified_manifest"]==prior["private_output"]["manifest"],"cold or closed warm checkpoint");
+    Ok(json!({"profile":profile_ref(),"source":sref,"positions":20740,"blocks":19700,"skipped_slots":1040,
+        "overlap_positions":13316,"new_positions":7424,"checkpoint_names":names,"publication_authorized":false}))
+}
