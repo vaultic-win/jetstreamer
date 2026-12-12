@@ -1,0 +1,278 @@
+[package]
+name = "jetstreamer-node"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation.workspace = true
+keywords.workspace = true
+
+[features]
+epoch162-stock-order-derivation = []
+default = []
+# Guard the historical worker before loading the epoch 136 diagnostic snapshot.
+epoch136-actual-input-diagnostic = []
+# Source-status differential only. Ordinary epoch 169 remains on v1.5.6.
+epoch169-v1-5-8-diagnostic = []
+epoch169-v1-5-8-bridge-73184041 = ["epoch169-v1-5-8-diagnostic"]
+epoch169-v1-5-8-repair-73231504 = ["epoch169-v1-5-8-bridge-73184041"]
+epoch169-v1-5-8-repair-73231504-retry = ["epoch169-v1-5-8-repair-73231504"]
+# Private final suffix bound to the retained epoch 169 cut and a finalized vote.
+epoch169-signed-final-tail = []
+# Private final suffix bound to the retained epoch 170 retry and a finalized vote.
+epoch170-signed-final-tail = []
+# Exact private first-output slot163 diagnostic; no canonical terminal claim.
+epoch163-first-output128-diagnostic = []
+# Exact private epoch 228 common-Message correction; never ordinary support.
+epoch228-called-program-demotion-qualification = []
+# Private epoch 230 through the first checked root after its bank divergence.
+epoch229-called-program-demotion-qualification = []
+# Private 969-position hourly window, with demotion confined to one signed Token transaction.
+epoch229-hourly-transaction-demotion-qualification = []
+epoch229-hourly-window-98986209-bank98979572-qualification = ["epoch229-hourly-transaction-demotion-qualification"]
+epoch229-hourly-window-98986209-bank98981869-qualification = ["epoch229-hourly-window-98986209-bank98979572-qualification"]
+epoch229-hourly-window-98986209-bank98984299-qualification = ["epoch229-hourly-window-98986209-bank98981869-qualification"]
+epoch229-hourly-window-98986209-bank98985338-qualification = ["epoch229-hourly-window-98986209-bank98984299-qualification"]
+epoch229-hourly-window-98994104-retained-qualification = ["epoch229-hourly-window-98986209-bank98985338-qualification"]
+epoch229-hourly-window-98994104-bank98989414-qualification = ["epoch229-hourly-window-98994104-retained-qualification"]
+epoch229-hourly-window-98994104-bank98989675-qualification = ["epoch229-hourly-window-98994104-bank98989414-qualification"]
+epoch229-hourly-window-98947808-qualification = ["epoch229-hourly-transaction-demotion-qualification"]
+epoch229-hourly-window-98947808-scratch96-qualification = ["epoch229-hourly-window-98947808-qualification"]
+epoch229-hourly-window-98955115-retained-qualification = ["epoch229-hourly-window-98947808-qualification"]
+epoch229-hourly-window-98955115-bank98949359-qualification = ["epoch229-hourly-window-98955115-retained-qualification"]
+epoch229-hourly-window-98962939-retained-qualification = ["epoch229-hourly-window-98955115-bank98949359-qualification"]
+epoch229-hourly-window-98962939-bank98956025-qualification = ["epoch229-hourly-window-98962939-retained-qualification"]
+epoch229-hourly-window-98962939-bank98957070-qualification = ["epoch229-hourly-window-98962939-bank98956025-qualification"]
+epoch229-hourly-window-98970796-retained-qualification = ["epoch229-hourly-window-98962939-bank98957070-qualification"]
+epoch229-hourly-window-98970796-bank98965860-qualification = ["epoch229-hourly-window-98970796-retained-qualification"]
+epoch229-hourly-window-98970796-bank98966282-qualification = ["epoch229-hourly-window-98970796-bank98965860-qualification"]
+epoch229-hourly-window-98978468-retained-qualification = ["epoch229-hourly-window-98970796-bank98966282-qualification"]
+epoch229-hourly-window-98978468-bank98971814-qualification = ["epoch229-hourly-window-98978468-retained-qualification"]
+epoch229-hourly-window-98978468-bank98972164-qualification = ["epoch229-hourly-window-98978468-bank98971814-qualification"]
+epoch229-hourly-window-98978468-bank98975264-qualification = ["epoch229-hourly-window-98978468-bank98972164-qualification"]
+epoch229-hourly-window-98978468-bank98977565-qualification = ["epoch229-hourly-window-98978468-bank98975264-qualification"]
+epoch229-hourly-window-98978468-bank98978313-qualification = ["epoch229-hourly-window-98978468-bank98977565-qualification"]
+epoch229-called-program-demotion-retry = ["epoch229-called-program-demotion-qualification"]
+epoch230-called-program-demotion-qualification = []
+# Private epoch 230 later vote boundary through its independently pinned hourly root.
+epoch230-vote-boundary-demotion-qualification = []
+epoch230-hourly-transaction-demotion-qualification = []
+epoch230-hourly-99641735-qualification = ["epoch230-hourly-transaction-demotion-qualification"]
+# Private upstream runtime comparison between two pinned epoch 230 snapshots.
+epoch230-v1-6-27-diagnostic = []
+# Private epoch 231 predecessor Bank comparison through its pinned hourly root.
+epoch231-called-program-demotion-qualification = []
+# Retain the epoch 230 slots in that same checked boundary replay.
+epoch230-final-tail-demotion-qualification = ["epoch231-called-program-demotion-qualification"]
+# Exact private 207cohort through its own final slot; never ordinary support.
+epoch207-singleton-qualification = []
+# Exact private singleton 209–212 profiles with their own canonical final root.
+epochs209-212-singleton-qualification = []
+# Complete original-entry source binding for one private 141 root qualification.
+epoch141-original-entry-qualification = ["dep:jetstreamer-utils"]
+# Record the 248 private slots after the independently checked epoch 140 cut.
+epoch140-suffix-recording = []
+# Pin the second epoch 143 hourly window to the first segment's native checkpoint.
+epoch143-hourly-continuation-diagnostic = []
+# Replay an adjacent pair of authenticated epoch 141 checkpoints with original shreds.
+epoch141-hourly-original-qualification = []
+# Fixed 60911751 native restore comparison; never sends replay entries.
+epoch140-native-restore-diagnostic = ["dep:chrono"]
+epoch144-native-restore-diagnostic = ["dep:chrono"]
+epoch203-native-restore-diagnostic = ["dep:chrono"]
+epoch205-native-restore-diagnostic = ["dep:chrono"]
+# Checkpoint-only restore comparison for the retained epoch 231 prefix.
+epoch231-native-restore-diagnostic = []
+# Private epoch 213 prefix/checkpoint continuation. Never creates a canonical
+# checksum or enables ordinary archive reuse/publication.
+epoch213-checkpoint-continuation-diagnostic = []
+# Exact private epoch 144 prefix/native-checkpoint continuation, never publication.
+epoch144-checkpoint-continuation-diagnostic = []
+# Exact retained 203 prefix/native checkpoint plus 419 slots; private V4 only.
+epoch203-checkpoint-continuation-diagnostic = []
+# Private epoch 226 recovery from checkpoint 98063464.
+epoch226-checkpoint-continuation-diagnostic = []
+# Private epoch 229 stock suffix with an independently checked verification tail.
+epoch229-checkpoint-continuation-diagnostic = []
+# Private two-epoch continuation from the verified epoch 231 hourly root.
+epoch231-checkpoint-continuation-diagnostic = []
+epoch231-hourly-checkpoint-diagnostic = ["epoch231-checkpoint-continuation-diagnostic"]
+epoch231-hourly-extension-diagnostic = ["epoch231-hourly-checkpoint-diagnostic"]
+epoch231-hourly-extension-retry = ["epoch231-hourly-extension-diagnostic"]
+epoch231-hourly-following-diagnostic = ["epoch231-hourly-extension-retry"]
+epoch231-hourly-99834333-diagnostic = ["epoch231-hourly-following-diagnostic"]
+epoch231-hourly-99841973-diagnostic = ["epoch231-hourly-99834333-diagnostic"]
+epoch231-adjacent-99849803-diagnostic = ["epoch231-hourly-checkpoint-diagnostic"]
+epoch231-adjacent-99857650-diagnostic = ["epoch231-adjacent-99849803-diagnostic"]
+epoch231-adjacent-99865367-diagnostic = ["epoch231-adjacent-99857650-diagnostic"]
+epoch231-adjacent-99873490-diagnostic = ["epoch231-adjacent-99865367-diagnostic"]
+epoch231-adjacent-99881173-diagnostic = ["epoch231-adjacent-99873490-diagnostic"]
+epoch231-retained-99888826-diagnostic = ["epoch231-adjacent-99881173-diagnostic"]
+epoch231-retained-99896114-diagnostic = ["epoch231-adjacent-99881173-diagnostic"]
+epoch231-retained-99904088-diagnostic = ["epoch231-adjacent-99881173-diagnostic"]
+epoch231-retained-99919374-diagnostic = ["epoch231-adjacent-99881173-diagnostic"]
+epoch231-retained-99934488-diagnostic = ["epoch231-adjacent-99881173-diagnostic"]
+epoch231-retained-99941839-diagnostic = ["epoch231-adjacent-99881173-diagnostic"]
+epoch231-retained-99950049-diagnostic = ["epoch231-adjacent-99881173-diagnostic"]
+# Private epoch 266 hourly window after the verified retained seam.
+epoch266-checkpoint-continuation-diagnostic = []
+# Private epoch 271 comparison against the snapshot producer's runtime version.
+epoch271-v1-8-14-diagnostic = []
+# Separately qualified private epoch 271 replay with a checkpoint in epoch 272.
+epoch271-v1-8-14-verification-tail = ["epoch271-v1-8-14-diagnostic"]
+# Private epoch 223 cold/tail comparison, never the ordinary runtime route.
+epoch223-v1-6-25-qualification = []
+# Independently checkpointed v1.6.20 cold prefix, ending before the known tail
+# incompatibility. Separate private namespace; no full epoch or tail execution.
+epoch223-v1-6-20-prefix-qualification = []
+# Build-bound, non-production epoch-224 diagnostic. It compares the historical
+# worker's transaction-attributed lamport writes with canonical source metadata
+# and records the exact freeze-time writes at the first divergent boundary.
+epoch224-account-delta-diagnostic = []
+# Build-bound comparison of exact upstream Solana v1.6.25 at the epoch-224
+# bootstrap divergence. This never changes the default v1.6.20 route.
+epoch224-v1-6-25-diagnostic = []
+# Private complete-span epoch-224 qualification after the bounded comparison.
+# The node requires the focused qualification CLI and never publishes a sidecar.
+epoch224-v1-6-25-qualification = []
+# Private epoch 225 bounded upstream comparison, never an ordinary era promotion.
+epoch225-v1-6-25-diagnostic = []
+# Complete private epoch 225 plus its first later-root verification suffix.
+epoch225-v1-6-25-qualification = []
+epoch227-v1-6-25-checkpoint-98095759 = []
+epoch227-v1-6-25-checkpoint-98103492 = ["epoch227-v1-6-25-checkpoint-98095759"]
+epoch227-v1-6-25-checkpoint-98103492-repair = ["epoch227-v1-6-25-checkpoint-98103492"]
+epoch227-v1-6-25-checkpoint-98111185 = ["epoch227-v1-6-25-checkpoint-98103492"]
+epoch227-v1-6-25-checkpoint-98118328 = ["epoch227-v1-6-25-checkpoint-98111185"]
+epoch227-v1-6-25-checkpoint-98125998 = ["epoch227-v1-6-25-checkpoint-98118328"]
+epoch227-v1-6-25-checkpoint-98133478 = ["epoch227-v1-6-25-checkpoint-98125998"]
+epoch227-v1-6-25-checkpoint-98140845 = ["epoch227-v1-6-25-checkpoint-98133478"]
+epoch227-v1-6-25-adjacent-98148166 = ["epoch227-v1-6-25-checkpoint-98095759"]
+epoch227-v1-6-25-adjacent-98155903 = ["epoch227-v1-6-25-checkpoint-98095759"]
+epoch227-v1-6-25-adjacent-98163407 = ["epoch227-v1-6-25-checkpoint-98095759"]
+epoch227-v1-6-25-retained-98170549 = ["epoch227-v1-6-25-checkpoint-98095759"]
+epoch227-v1-6-25-retained-98178132 = ["epoch227-v1-6-25-checkpoint-98095759"]
+epoch227-v1-6-25-retained-98186081 = ["epoch227-v1-6-25-checkpoint-98095759"]
+epoch227-v1-6-25-retained-98233224 = ["epoch227-v1-6-25-checkpoint-98095759"]
+epoch227-v1-6-25-retained-98241655 = ["epoch227-v1-6-25-checkpoint-98095759"]
+epoch227-v1-6-25-retained-98249569 = ["epoch227-v1-6-25-checkpoint-98095759"]
+epoch227-v1-6-25-retained-98257605 = ["epoch227-v1-6-25-checkpoint-98095759"]
+
+[[bin]]
+name = "jetstreamer-epoch228-demotion-cold-protocol"
+path = "src/bin/epoch228-demotion-cold/protocol.rs"
+required-features = ["epoch228-called-program-demotion-qualification"]
+
+[[bin]]
+name = "jetstreamer-epoch163-native-input"
+path = "src/bin/epoch163-native-input/source/native.rs"
+required-features = ["epoch163-first-output128-diagnostic"]
+
+[[bin]]
+name = "jetstreamer-epoch163-native-input-finalize"
+path = "src/bin/epoch163-native-input/source/finalize.rs"
+required-features = ["epoch163-first-output128-diagnostic"]
+
+# Explicit kernel control; requires the private root-owned namespace fixture.
+# Keep it out of ordinary `cargo test`, even when the diagnostic feature is on.
+[[test]]
+name = "epoch163-native-readonly-namespace-control"
+path = "src/bin/epoch163-native-input/namespace_control.rs"
+required-features = ["epoch163-first-output128-diagnostic"]
+test = false
+
+[[bin]]
+name = "jetstreamer-epoch203-native-restore-probe"
+path = "src/bin/jetstreamer-epoch203-native-restore-probe.rs"
+required-features = ["epoch203-native-restore-diagnostic"]
+
+[[bin]]
+name = "jetstreamer-epoch205-native-restore-probe"
+path = "src/bin/jetstreamer-epoch205-native-restore-probe.rs"
+required-features = ["epoch205-native-restore-diagnostic"]
+
+[[bin]]
+name = "jetstreamer-epoch140-native-restore-probe"
+path = "src/bin/jetstreamer-epoch140-native-restore-probe.rs"
+required-features = ["epoch140-native-restore-diagnostic"]
+
+[[bin]]
+name = "jetstreamer-epoch144-native-restore-probe"
+path = "src/bin/jetstreamer-epoch144-native-restore-probe.rs"
+required-features = ["epoch144-native-restore-diagnostic"]
+
+[[bin]]
+name = "jetstreamer-epoch162-stock-order"
+path = "src/bin/jetstreamer-epoch162-stock-order.rs"
+required-features = ["epoch162-stock-order-derivation"]
+
+[dependencies]
+chrono = { version = "=0.4.44", default-features = false, features = ["std"], optional = true }
+anyhow.workspace = true
+agave-snapshots.workspace = true
+base64.workspace = true
+bincode.workspace = true
+cid.workspace = true
+# Global allocator (same choice as agave-validator): glibc malloc never returns
+# the accounts-db churn to the OS (anon RSS grew ~520 GiB per replayed epoch →
+# OOM); jemalloc's decay does. unprefixed_malloc routes rocksdb's C mallocs
+# through jemalloc too. Not compiled on msvc (see main.rs cfg).
+tikv-jemallocator = { version = "0.6", features = [
+    "unprefixed_malloc_on_supported_platforms",
+] }
+crossbeam-channel.workspace = true
+crc.workspace = true
+ctrlc.workspace = true
+dashmap.workspace = true
+env_logger.workspace = true
+jetstreamer-firehose.workspace = true
+jetstreamer-horizon.workspace = true
+jetstreamer-utils = { path = "../jetstreamer-utils", optional = true }
+jetstreamer-historical-protocol = { package = "jetstreamer-historical-protocol-current", path = "../historical-runtime/protocol-current" }
+solana-reward-info.workspace = true
+solana-message.workspace = true
+solana-runtime-transaction.workspace = true
+rayon.workspace = true
+log.workspace = true
+md-5.workspace = true
+bs58.workspace = true
+lencode.workspace = true
+libc.workspace = true
+reqwest.workspace = true
+serde_cbor.workspace = true
+ripget = "0.1"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+solana-account.workspace = true
+solana-accounts-db.workspace = true
+solana-address.workspace = true
+solana-clock.workspace = true
+solana-genesis-utils.workspace = true
+solana-geyser-plugin-manager.workspace = true
+solana-hash.workspace = true
+solana-ledger.workspace = true
+solana-logger.workspace = true
+solana-pubkey.workspace = true
+solana-rpc.workspace = true
+solana-runtime.workspace = true
+solana-unified-scheduler-pool.workspace = true
+solana-signature.workspace = true
+solana-entry.workspace = true
+solana-transaction = { workspace = true, features = ["verify"] }
+solana-transaction-status.workspace = true
+solana-svm.workspace = true
+solana-svm-timings.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+xxhash-rust.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+solana-runtime = { workspace = true, features = ["dev-context-only-utils"] }
+
+[build-dependencies]
+sha2.workspace = true
