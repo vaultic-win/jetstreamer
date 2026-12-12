@@ -14,6 +14,8 @@ M=runpy.run_path(str(HERE/'common.py'))
 Q=runpy.run_path(str(HERE/'qualified_release.py'))
 C=runpy.run_path(str(HERE/'contract.py'))
 P=runpy.run_path(str(HERE/'retained_protocol.py'))
+WRITER=runpy.run_path(str(HERE/'cache_writer.py'))
+SEED=runpy.run_path(str(HERE/'seed_cache.py'))
 F=runpy.run_path(str(HERE/'fit.py'))
 L=runpy.run_path(str(HERE/'launch.py'))
 VERIFY=runpy.run_path(str(HERE/'verify-drain.py'))
@@ -158,34 +160,154 @@ class ActualControlMetadata(unittest.TestCase):
             with self.subTest(key=k),self.assertRaises(AssertionError):C['prefix_fields'](SOURCE,prefix|{k:v})
         with self.assertRaises(AssertionError):C['source_fields'](M['SOURCE'],SOURCE|{'admitted':True})
 
-    def test_donor_protocol_binding_and_mutations(self):
-        donor=receipt(M['CACHE_DONOR']);build=receipt(donor['build']);source=receipt(donor['source'])
+    def test_legacy_compiler_release_and_harness(self):
+        donor=receipt(M['COMPILER_DONOR']);build=receipt(donor['build']);source=receipt(donor['source'])
         group=receipt(donor['source_manifest'])
         rows={k:receipt(build['artifacts'][k]['manifest']) for k in ('release','test')}
-        def check():return P['prepare_binding'](M['CACHE_DONOR'],donor,build,source,rows,group)
+        def check():return P['predecessor_binding'](M['COMPILER_DONOR'],donor,build,source,rows,group)
         proof=check()
         self.assertEqual(len(proof['artifacts']),2)
         self.assertEqual(proof['donor_revision'],'800c2b69b1c3165a5d3dc380551c31c5f2bd27cd')
         self.assertEqual(sorted(donor['tests']),sorted(C['TESTS'][:-2]))
         for name,text in donor['tests'].items():M['exact_test'](text,name)
-        original=proof['original_include_path']
-        def normalize(path):
-            return P['normalize_depfile'](('/work/target/release/jetstreamer-node: '+path).encode(),HERE.parents[2],proof)
-        self.assertIn(str(HERE.parents[2]/P['SCHEMA']).encode(),normalize(original))
-        for foreign in (original+' '+original,'/tmp/foreign.rs',original+' /tmp/foreign.rs'):
-            with self.assertRaises(AssertionError):normalize(foreign)
         row=P['protocol_row'](rows['release'],Path(proof['donor_root']))
         row['fresh']=True
         with self.assertRaises(AssertionError):check()
         row['fresh']=False;row['files'][0]['sha256']='b'*64
         with self.assertRaises(AssertionError):check()
 
+    def test_e229_last_writer_receipts_and_allocations(self):
+        d,files=self.writer()
+        self.assertEqual(d['source_revision'],WRITER['REV'])
+        self.assertEqual(d['invocation'],WRITER['IID'])
+        self.assertFalse(set(M['FEATURES']))
+        self.assertEqual(len(d['features']),7)
+        self.assertEqual(M['COMPILER_DONOR'],receipt(d['original_target_custody'])['donor'])
+        self.assertEqual(WRITER['AFTER']['allocated_bytes']-WRITER['BEFORE']['allocated_bytes'],210497536)
+        self.assertEqual(WRITER['inventory'](files),WRITER['EXPECTED_READBACK'])
+        self.assertEqual(files['target/release/jetstreamer-node'],WRITER['PARENT_SHA'])
+        self.assertEqual(SEED['SCOPE'],'foundation212-91677935-cache-copy-v2.scope')
+        self.assertIn('cache_writer.py',L['MEMBERS'])
+        self.assertEqual(M['IMAGE_BYTES'],WRITER['AFTER']['bytes'])
+        for k,v in WRITER['AFTER'].items():
+            wrong=v+1 if isinstance(v,int) else v+'-foreign'
+            with self.subTest(key=k),self.assertRaises(AssertionError):
+                WRITER['image_fields'](WRITER['AFTER']|{k:wrong},d)
+        with self.assertRaises(AssertionError):WRITER['image_fields'](WRITER['BEFORE'],d)
+
+    def writer(self,read=receipt):
+        return WRITER['metadata'](M['CACHE_DONOR'],read(M['COMPILER_DONOR']),read)
+
+    def test_writer_rejects_drift_in_either_generation(self):
+        docs={}
+        def load(r):
+            key=r['path']
+            if key not in docs:docs[key]=receipt(r)
+            return docs[key]
+        d,_=self.writer(load)
+        drain=load(M['CACHE_DONOR'])
+        old=load(M['COMPILER_DONOR'])
+        a=load(d['admission'])
+        build=load(d['build'])
+        source=load(d['source'])
+        custody=load(d['original_target_custody'])
+        for row,k,v in [
+            (drain,'cgroup_drained',False),(drain,'mount_drained',False),
+            (drain,'invocation',old['invocation']),(drain,'features',[]),
+            (drain,'target_image_postexit_allocated_bytes',WRITER['BEFORE']['allocated_bytes']),
+            (drain,'pid1_success_cursor',old['pid1_success_cursor']),
+            (drain,'parent',old['parent']),(drain,'worker',old['worker']),
+            (drain,'replay_admitted',True),(drain,'publication_authorized',True),
+            (drain,'native_registry_packages',1170),(drain,'cargo_build_stream_sha256','b'*64),
+            (drain,'clean_ext4_check',''),(drain,'image_filesystem_uuid',M['IMAGE_UUID']),
+            (a,'target_image',str(M['IMAGE'])),(a,'swap_bytes',1),
+            (old,'effective_node_features',WRITER['FEATURES']),
+            (old,'target_image_postexit_allocated_bytes',WRITER['AFTER']['allocated_bytes']),
+            (custody,'image',WRITER['AFTER']),(custody,'donor',M['CACHE_DONOR']),
+            (custody['consumer_check'],'loops',1),(build,'test_argv',build['test_argv'][:-1]),
+            (build,'cargo_target_custody',old['original_target_custody']),
+            (source,'locked_feature_request',''),(source,'resolved_node_features',[]),
+            (source,'registry_packages_verified',0),(build['tests'],WRITER['TESTS'][0],'running 0 tests'),
+            (load(a['worker_binding']),'pid1_success_verified',False),
+            (load(a['worker_drain']),'compiler_private_work_tmpfs_drained',False),
+            (load(d['launch'])['owner'],'InvocationID',old['invocation']),
+            (load(build['cargo_artifacts'])[0]['filenames'][0],'sha256','b'*64)]:
+            was=row[k]
+            row[k]=v
+            try:
+                with self.subTest(key=k),self.assertRaises(AssertionError):self.writer(load)
+            finally:row[k]=was
+        with self.assertRaises(AssertionError):
+            WRITER['metadata'](M['COMPILER_DONOR'],old,load)
+
+    def test_complete_image_inventory_with_synthetic_reader(self):
+        d,files=self.writer()
+        class Fake:
+            def __init__(self):self.seen=[];self.wrong=None
+            def sha(self,path):
+                self.seen.append(str(path))
+                return '0'*64 if self.wrong==str(path) else files[str(path)]
+        reader=Fake()
+        self.assertEqual(WRITER['readback'](files,reader),WRITER['EXPECTED_READBACK'])
+        self.assertEqual(reader.seen,list(files))
+        self.assertEqual(len(set(reader.seen)),1847)
+        for path in ('target/release/jetstreamer-node','target/release/jetstreamer-node.d',
+                     'build-'+WRITER['IID']+'.jsonl',d['native_build_script_output_image_path'],
+                     *[p for p in files if p.startswith('epoch212-') or 'historical_protocol_current' in p
+                       or p.startswith('target/release/deps/jetstreamer_node-')]):
+            reader.wrong=path
+            with self.subTest(path=path),self.assertRaises(AssertionError):
+                WRITER['readback'](files,reader)
+        with self.assertRaises(AssertionError):
+            WRITER['inventory'](files|{'target/release/foreign':'a'*64})
+
+    def test_protocol_rebuilt_by_writer_and_mutations(self):
+        d,_=self.writer()
+        proof=P['from_metadata'](M['CACHE_DONOR'],d,receipt)
+        self.assertEqual(proof['donor_invocation'],WRITER['IID'])
+        self.assertEqual(proof['donor_root'],str(WRITER['ROOT']))
+        self.assertNotEqual(proof['artifacts'],proof['compiler_predecessor']['artifacts'])
+        self.assertEqual(proof['source_hashes'],proof['compiler_predecessor']['source_hashes'])
+        original=proof['original_include_path']
+        def normalize(path):
+            return P['normalize_depfile'](('/work/target/release/jetstreamer-node: '+path).encode(),HERE.parents[2],proof)
+        self.assertIn(str(HERE.parents[2]/P['SCHEMA']).encode(),normalize(original))
+        for foreign in (original+' '+original,'/tmp/foreign.rs',original+' /tmp/foreign.rs',
+                        proof['compiler_predecessor']['original_include_path'],original+' '+str(HERE.parents[2]/P['SCHEMA'])):
+            with self.assertRaises(AssertionError):normalize(foreign)
+        build=receipt(d['build'])
+        manifest=receipt(build['cargo_artifacts'])
+        group=receipt(d['source_manifest'])
+        source=receipt(d['source'])
+        def check():
+            return P['prepare_binding'](M['CACHE_DONOR'],d,build,source,manifest,group,proof['compiler_predecessor'])
+        self.assertEqual(check(),proof)
+        row=P['protocol_row'](manifest,WRITER['ROOT'])
+        for obj,key,value in ((row,'fresh',True),(row,'features',['foreign']),
+                             (row['filenames'][0],'sha256','1'*64),(source,'resolved_node_features',[]),
+                             (d,'invocation','0'*32),(source,'locked_feature_request','foreign')):
+            save=obj[key];obj[key]=value
+            try:
+                with self.subTest(key=key),self.assertRaises(AssertionError):check()
+            finally:obj[key]=save
+        # New Cargo release and test maps must both report fresh and byte-identical products.
+        candidate=dict(row,package=P['package'](HERE.parents[2]),fresh=True,
+                       files=[dict(image_path=k,sha256=v) for k,v in proof['artifacts'].items()])
+        P['retained_artifacts'](candidate,HERE.parents[2],proof['artifacts'])
+        for mutated in (candidate|dict(fresh=False),candidate|dict(features=['foreign'])):
+            with self.assertRaises(AssertionError):
+                P['retained_artifacts'](mutated,HERE.parents[2],proof['artifacts'])
+        with self.assertRaises(AssertionError):
+            P['retained_artifacts'](candidate,HERE.parents[2],proof['compiler_predecessor']['artifacts'])
+
     def test_single_exact_cache_copy_and_mutations(self):
         donor=receipt(M['CACHE_DONOR'])
-        original=receipt(donor['original_target_custody'])['image']|dict(
-            allocated_bytes=donor['target_image_postexit_allocated_bytes'])
+        original=WRITER['AFTER']
         clone=original|dict(path=str(M['IMAGE']),inode=original['inode']+1,filesystem_uuid=M['IMAGE_UUID'])
-        row=dict(schema='foundation-212-91677935-private-cache-copy-v1',donor=M['CACHE_DONOR'],
+        row=dict(schema='foundation-212-91677935-private-cache-copy-v2',donor=M['CACHE_DONOR'],
+                 scope=SEED['SCOPE'],cache_writer=M['ref'](HERE/'cache_writer.py'),
+                 protocol_binding_sha256=P['BINDING_SHA'],
+                 cache_readback=WRITER['EXPECTED_READBACK'],writer_custody=donor['original_target_custody'],
                  compiler_donor=M['COMPILER_DONOR'],donor_invocation=donor['invocation'],
                  boot_id=donor['boot_id'],original_image=original,image=clone,release=Q['RELEASE'],
                  original_sha256='d'*64,clone_sha256_before_uuid_change='d'*64,
@@ -194,7 +316,12 @@ class ActualControlMetadata(unittest.TestCase):
                  unmounted_filesystem_check='test',consumer_check=dict(matching_consumers=0,loops=0),
                  publication_authorized=False,replay_admitted=False)
         M['recorded_copy'](row,M['CACHE_DONOR'],donor)
-        for key,value in [('image',dict(clone,inode=original['inode'])),
+        for key,value in [('original_image',WRITER['BEFORE']),('donor',M['COMPILER_DONOR']),
+                          ('compiler_donor',M['CACHE_DONOR']),('cache_readback',{}),
+                          ('protocol_binding_sha256','c'*64),('cache_writer',row['cache_writer']|dict(path='/wrong')),
+                          ('scope','foundation212-91677935-cache-copy-v1.scope'),
+                          ('writer_custody',M['COMPILER_DONOR']),('cache_writer',dict(sha256='b'*64)),
+                          ('image',dict(clone,inode=original['inode'])),
                           ('image',dict(clone,filesystem_uuid=M['SEED_UUID'])),
                           ('image',dict(clone,path=str(M['SEED_IMAGE']))),
                           ('fit',dict(row['fit'],siblings=[66,67])),

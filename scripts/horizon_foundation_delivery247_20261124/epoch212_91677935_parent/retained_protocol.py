@@ -1,9 +1,11 @@
-"""Authenticate the accepted212 cache and its sole permitted protocol include alias."""
-import hashlib,os,re,runpy,shlex
+"""Authenticate the E212 predecessor and the sole allowed include from E229's rebuilt crate."""
+import hashlib,json,os,re,runpy,shlex
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 M=runpy.run_path(str(HERE/'common.py'))
 NEW_ROOT=M['REPO']
+WRITER=runpy.run_path(str(HERE/'cache_writer.py'))
+BINDING_SHA='f08011da5f3c502260c35108bbde1e1cef77aad573101e29a1c1c55ca581146d'
 SCHEMA='historical-runtime/protocol-schema/src/lib.rs'
 ALIAS='historical-runtime/protocol-current/../protocol-schema/src/lib.rs'
 SOURCE_HASHES={
@@ -44,9 +46,9 @@ def registered_sources(source_group,revision):
     for name,digest in SOURCE_HASHES.items():assert registered[name]==digest
 
 
-def prepare_binding(donor_ref,donor,build,source,manifests,source_group):
-    """Bind the actual accepted212 cache directly; its protocol crate was rebuilt."""
-    assert donor_ref==M['CACHE_DONOR']
+def predecessor_binding(donor_ref,donor,build,source,manifests,source_group):
+    """Preserve the E212 compiler's original release and test provenance."""
+    assert donor_ref==M['COMPILER_DONOR']
     assert donor['schema']=='foundation-212-91671049-parent-verified-drain-v1'
     revision=donor['source_revision'];iid=donor['invocation']
     assert nonzero_hex(revision,40) and nonzero_hex(iid,32)
@@ -77,16 +79,60 @@ def prepare_binding(donor_ref,donor,build,source,manifests,source_group):
         'target/release/deps/libjetstreamer_historical_protocol_current-6981d2f778d550fa.rlib':'ce9d1b8efd16ce3af2d3eeb81f333b8af59fb528a77012206ed20a706237e77a',
         'target/release/deps/libjetstreamer_historical_protocol_current-6981d2f778d550fa.rmeta':'ee5fe6b9e821ebe9f1f2f6ee9359a444086fff1f19df2f9dbdb429bc82902ece',
     }
-    return dict(schema='foundation-212-91677935-actual-protocol-cache-binding-v1',donor=donor_ref,
+    return dict(schema='foundation-212-91677935-protocol-predecessor-v1',donor=donor_ref,
         donor_build=donor['build'],donor_source=donor['source'],donor_source_group=donor['source_manifest'],
         donor_artifacts={kind:build['artifacts'][kind]['manifest'] for kind in ('release','test')},
         donor_root=str(root),donor_revision=revision,donor_invocation=iid,source_hashes=SOURCE_HASHES,
         artifacts=artifacts,original_include_path=str(root/ALIAS),inherited_provenance=None)
 
+def prepare_binding(donor_ref,donor,build,source,manifest,source_group,predecessor):
+    assert donor_ref==M['CACHE_DONOR'] and predecessor['donor']==M['COMPILER_DONOR']
+    assert donor['schema']=='foundation-epoch229-retained-98994104-bank98989414-parent-verified-drain-v1'
+    assert donor['cgroup_drained'] is donor['mount_drained'] is True
+    assert donor['source_revision']==build['source']==source['source']==WRITER['REV']
+    assert donor['invocation']==build['invocation_id']==source['invocation_id']==WRITER['IID']
+    assert build['source_receipt']==donor['source'] and source['parent_source_group']==donor['source_manifest']
+    assert source['resolved_node_features']==donor['features']==WRITER['FEATURES']
+    assert source['locked_feature_request']==WRITER['FEATURE']
+    assert donor['parent']==build['parent'] and donor['worker']==build['worker']==source['worker']
+    assert donor.get('retained_protocol_dependency') is None
+    root=Path(source['cargo_lock']['path']).parent
+    assert root==WRITER['ROOT']
+    registered_sources(source_group,WRITER['REV'])
+    assert donor['native_registered_checkout_inputs'][SCHEMA]==SOURCE_HASHES[SCHEMA]
+    # E229 rebuilt this dependency from the same source. Its release manifest
+    # uses filenames, and its final drain independently checked all 1,840 files.
+    row=protocol_row(manifest,root)
+    assert row['fresh'] is False and donor['unique_cargo_files_rehashed_from_unmounted_ext4']==1840
+    artifacts=artifact_map(row,root,'filenames')
+    assert artifacts=={
+        'target/release/deps/libjetstreamer_historical_protocol_current-6981d2f778d550fa.rlib':'ec26bd4975f88f3ba9cd4c1f0e271bcbcff3e9579cb7bf0dfbdfee4524c38ab3',
+        'target/release/deps/libjetstreamer_historical_protocol_current-6981d2f778d550fa.rmeta':'6ba25b54badee7e6811638a238388992b3dc02e63826c050abb566a80e1eda49'}
+    assert artifacts.keys()==predecessor['artifacts'].keys()
+    assert all(digest!=predecessor['artifacts'][name] for name,digest in artifacts.items())
+    return dict(schema='foundation-212-91677935-actual-protocol-cache-binding-v2',donor=donor_ref,
+        donor_build=donor['build'],donor_source=donor['source'],donor_source_group=donor['source_manifest'],
+        donor_artifacts={'release':build['cargo_artifacts']},compiler_predecessor=predecessor,
+        donor_root=str(root),donor_revision=WRITER['REV'],donor_invocation=WRITER['IID'],source_hashes=SOURCE_HASHES,
+        artifacts=artifacts,original_include_path=str(root/ALIAS),inherited_provenance=None)
+
+
+def from_metadata(donor_ref,donor,read):
+    prior=read(M['COMPILER_DONOR'])
+    build=read(prior['build'])
+    manifests={kind:read(build['artifacts'][kind]['manifest']) for kind in ('release','test')}
+    predecessor=predecessor_binding(M['COMPILER_DONOR'],prior,build,read(prior['source']),manifests,
+                                    read(prior['source_manifest']))
+    build=read(donor['build'])
+    binding=prepare_binding(donor_ref,donor,build,read(donor['source']),read(build['cargo_artifacts']),
+                            read(donor['source_manifest']),predecessor)
+    assert hashlib.sha256(json.dumps(binding,sort_keys=True,separators=(',',':')).encode()).hexdigest()==BINDING_SHA
+    return binding
+
+
 def binding_from_receipts(donor_ref):
-    donor=M['donor_binding'](donor_ref);build=M['bound'](donor['build']);source=M['bound'](donor['source'])
-    manifests={kind:M['bound'](build['artifacts'][kind]['manifest']) for kind in ('release','test')}
-    return prepare_binding(donor_ref,donor,build,source,manifests,M['bound'](donor['source_manifest']))
+    return from_metadata(donor_ref,M['donor_binding'](donor_ref),M['bound'])
+
 
 def normalize_depfile(data,root,binding):
     head,names=data.decode().split(': ',1);assert head=='/work/target/release/jetstreamer-node'

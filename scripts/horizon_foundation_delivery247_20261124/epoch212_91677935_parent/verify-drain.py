@@ -62,6 +62,9 @@ def validate():
     assert __debug__ and os.geteuid()==0 and HERE==CONTROL
     launch_helpers=runpy.run_path(str(CONTROL/'launch.py'));binding,release=launch_helpers['check']()
     a_ref=ref(KIT/'admission.json');a=bound(a_ref);launch_ref=ref(KIT/'launch.json');launch=bound(launch_ref)
+    assert a['compiler_donor']==binding['compiler_donor']==M['COMPILER_DONOR']
+    assert a['cache_donor']==binding['donor_drain']==M['CACHE_DONOR']
+    assert bound(a['target_custody'])==bound(binding['released_custody'])
     assert launch['admission']==a_ref and a['unit']==UNIT and a['schema']=='foundation-212-91677935-parent-compiler-admission-v1'
     assert a['actor']==ref(CONTROL/'build.py') and a['source_manifest']==ref(CONTROL/'parent-sources.json') and a['roster_release']==binding['release']
     owner=launch['owner'];iid=owner['InvocationID'];boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip()
@@ -79,7 +82,7 @@ def validate():
     test_receipts=validate_transcripts(build,recipe,iid,load)
     assert build['parent']['path']==str(KIT/'output/jetstreamer-node') and M['file'](build['parent'])
     parent=Path(build['parent']['path']);assert parent.stat().st_mode&0o777==0o500 and 0<parent.stat().st_size<96<<20
-    assert build['parent']['sha256'] not in {M['WORKER']['sha256'],'08ef44f6e750aea0bacfa1934f2adb144ffb683b876ea8622160295914c59d9b','563d6672aba5136e07ce16844d7800f6390bf49f1604a9103705cb8e1264d58d','74025876e73cfaa97de9bc4672abc896d46ba10cd5d574da4ab548a97e307a51'}
+    assert build['parent']['sha256'] not in {M['WORKER']['sha256'],bound(M['CACHE_DONOR'])['parent']['sha256'],'08ef44f6e750aea0bacfa1934f2adb144ffb683b876ea8622160295914c59d9b','563d6672aba5136e07ce16844d7800f6390bf49f1604a9103705cb8e1264d58d','74025876e73cfaa97de9bc4672abc896d46ba10cd5d574da4ab548a97e307a51'}
     native=bound(build['probes']['actual_bounded_candidate']['transcript']);assert native['invocation']==iid
     assert all(m in native['stdout']+native['stderr'] for m in build['probes']['actual_bounded_candidate']['markers'])
     assert source['cargo_lock']==ref(TREE/'Cargo.lock') and source['build_cargo']['sha256']==recipe['toolchain']['cargo']['sha256'] and source['rustc']['sha256']==recipe['toolchain']['rustc']['sha256']
@@ -121,7 +124,7 @@ def validate():
         exact_runtime_namespace_preflight_pending=True,replay_admitted=False,publication_authorized=False)
     result.update(watches)
     result.update(test_transcripts=test_receipts,verified_prefix=M['PREFIX'],compact_index=build['compact_index'],
-                  source_packet=M['SOURCE'],compiler_donor=M['COMPILER_DONOR'])
+                  source_packet=M['SOURCE'],compiler_donor=M['COMPILER_DONOR'],cache_donor=M['CACHE_DONOR'])
     result['native_build_script_output_image_path']=str(output_path)
     print(json.dumps(M['save'](KIT/'verified-drain.json',result)))
 if __name__=='__main__':

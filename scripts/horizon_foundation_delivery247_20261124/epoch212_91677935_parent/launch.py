@@ -1,11 +1,11 @@
-"""Admit a new 212 parent only after the exact accepted212 cache release and a fresh full fit."""
+"""Admit a new 212 parent only after the verified E229 cache release and a fresh full fit."""
 import fcntl,hashlib,json,os,runpy,subprocess,sys,time
 from pathlib import Path
 M=runpy.run_path(str(Path(__file__).resolve().parent/'common.py'))
 V,KIT,CONTROL,UNIT,REPO,REV,LOCK,IMAGE=(M[k] for k in ('V','KIT','CONTROL','UNIT','REPO','REV','LOCK','IMAGE'))
 ref,bound,read,run,save,props=(M[k] for k in ('ref','bound','read','run','save','props'))
 Q=runpy.run_path(str(Path(__file__).resolve().parent/'qualified_release.py'))
-MEMBERS={'qualified_release.py','common.py','custody.py','build.py','verify-drain.py','cargo_readback.py','source_watches.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','parent-sources.json','epoch-hashes.txt','retained_protocol.py','runtime-settings.json','contract.py','protocol-cache-binding.json'}
+MEMBERS={'cache_writer.py','qualified_release.py','common.py','custody.py','build.py','verify-drain.py','cargo_readback.py','source_watches.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','parent-sources.json','epoch-hashes.txt','retained_protocol.py','runtime-settings.json','contract.py','protocol-cache-binding.json'}
 def check():
     assert __debug__ and os.geteuid()==0 and Path(__file__).resolve()==CONTROL/'launch.py'
     M['helper_contract'](CONTROL)
@@ -59,7 +59,7 @@ def main():
         a=dict(schema='foundation-212-91677935-parent-compiler-admission-v1',actor=ref(CONTROL/'build.py'),unit=UNIT,revision=REV,
             source_manifest=ref(CONTROL/'parent-sources.json'),target_custody=tc,worker=M['WORKER'],worker_capability=M['CAPABILITY'],
             worker_binding=ref(CONTROL/'verified-worker-input.json'),cpus=[20,21],linker_wrapper=ref(CONTROL/'parent-link.py'),fit=fit,census=census_ref,
-            roster_release=b['release'],report_completion=report,next_routine_not_before_utc=deadline,compiler_donor=b['compiler_donor'],target_image=str(IMAGE),time_limit=M['MAXIMUM'],swap_bytes=0,hard_memory_bytes=M['MEMORY'],scratch_tmpfs_bytes=8<<30,
+            roster_release=b['release'],report_completion=report,next_routine_not_before_utc=deadline,compiler_donor=b['compiler_donor'],cache_donor=b['donor_drain'],target_image=str(IMAGE),time_limit=M['MAXIMUM'],swap_bytes=0,hard_memory_bytes=M['MEMORY'],scratch_tmpfs_bytes=8<<30,
             hard_image_bytes=M['IMAGE_BYTES'],executable_and_evidence_limit_bytes=M['EVIDENCE'],publication_authorized=False,replay_admitted=False,
             boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip())
         ar=save(KIT/'admission.json',a)

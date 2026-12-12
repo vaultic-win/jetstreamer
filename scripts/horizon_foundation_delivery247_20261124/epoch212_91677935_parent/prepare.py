@@ -33,20 +33,21 @@ def main():
     assert nl['owner']['InvocationID']==nb['invocation_id']
     M['success'](bound(nl['admission'])['unit'],nb['invocation_id'],nb['pid1_success'],Path('/proc/sys/kernel/random/boot_id').read_text().strip())
     d=M['donor_binding'](refs['donor_drain']);c=bound(refs['released_custody']);M['released_fields'](c,refs['donor_drain'],d)
-    g('merge-base','--is-ancestor',d['source_revision'],'origin/account-updates')
     assert c['seed_actor']['sha256']==ref(HERE/'seed_cache.py')['sha256']
     assert c['capture_actor']['sha256']==ref(HERE/'custody.py')['sha256'] and c['capture_common']['sha256']==ref(HERE/'common.py')['sha256']
-    donor_group=bound(d['source_manifest'])
-    assert donor_group['source_revision']==d['source_revision']
-    for row in donor_group['parent_sources']:
-        assert hashlib.sha256(g('show',d['source_revision']+':'+row['file'])).hexdigest()==row['sha256'],row['file']
+    prior=M['checked_compiler_donor']()
+    for donor in (prior,d):
+        g('merge-base','--is-ancestor',donor['source_revision'],'origin/account-updates')
+        donor_group=bound(donor['source_manifest'])
+        assert donor_group['source_revision']==donor['source_revision']
+        for row in donor_group['parent_sources']:
+            assert hashlib.sha256(g('show',donor['source_revision']+':'+row['file'])).hexdigest()==row['sha256'],row['file']
     C['source_fields'](refs['source'],bound(refs['source']));assert refs['source']==M['SOURCE']
     deadline=Q['report'](refs['report_completion'],refs['native_release'],bound,ref,M['success'],lambda build:Q['current_sources'](REPO,build))
     wb=M['worker_binding']()
     recipe=json.loads((HERE/'recipe-template.json').read_bytes());C['recipe_fields'](recipe,template=True)
     recipe.update(commit=head,tree=g('rev-parse',head+'^{tree}').decode().strip(),cwd=str(REPO));recipe['cargo_lock']['path']=str(REPO/'Cargo.lock')
     C['recipe_fields'](recipe);C['feature_closure']((REPO/'jetstreamer-node/Cargo.toml').read_text())
-    prior=M['checked_compiler_donor']()
     donor_sources=bound(prior['source_manifest'])
     sources=C['source_group'](REPO,head,[s['file'] for s in donor_sources['parent_sources']])
     for row in sources['parent_sources']:

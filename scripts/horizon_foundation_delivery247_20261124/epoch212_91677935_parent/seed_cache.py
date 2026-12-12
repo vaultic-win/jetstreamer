@@ -15,7 +15,8 @@ HERE = Path(__file__).resolve().parent
 M = runpy.run_path(str(HERE/'common.py'))
 Q = runpy.run_path(str(HERE/'qualified_release.py'))
 C = runpy.run_path(str(HERE/'custody.py'))
-SCOPE = 'foundation212-91677935-cache-copy-v1.scope'
+WRITER = runpy.run_path(str(HERE/'cache_writer.py'))
+SCOPE = 'foundation212-91677935-cache-copy-v2.scope'
 
 
 def confirm_scope():
@@ -25,24 +26,25 @@ def confirm_scope():
     assert (cg/'memory.swap.max').read_text().strip()=='0'
 
 
-def original_evidence(d):
+def original_evidence(d,products):
     image=M['SEED_IMAGE'];original=C['metadata'](image)
-    assert (original['device'],original['inode'],original['bytes'],original['mode'],original['uid'],original['gid'],original['links'])==(66305,4084181,M['IMAGE_BYTES'],0o100600,0,0,1)
-    assert original['allocated_bytes']==d['target_image_postexit_allocated_bytes']
+    evidence=original|dict(filesystem_uuid=M['SEED_UUID'])
+    WRITER['image_fields'](evidence,d)
     C['no_consumers'](original)
-    uuid=M['run']('blkid','-p','-s','UUID','-o','value',image)
-    assert uuid==M['SEED_UUID']==d['image_filesystem_uuid']
-    # Confirm the last owner's actual release/test streams and Cargo products inside this image.
-    R=runpy.run_path(str(HERE/'cargo_readback.py'));build=M['bound'](d['build'])
+    R=runpy.run_path(str(HERE/'cargo_readback.py'))
     with image.open('rb') as inp:
+        stat=os.fstat(inp.fileno())
+        assert (stat.st_dev,stat.st_ino)==(original['device'],original['inode'])
         rd=R['Readback'](inp.fileno())
-        for item in build['artifacts'].values():
-            assert rd.sha(Path(item['cargo_stream_image_path']))==item['cargo_stream_sha256']
-        assert rd.sha(Path('target/release/jetstreamer-node'))==d['parent']['sha256']
-        assert rd.sha(Path(build['test_harness']['image_relative_path']))==build['test_harness']['sha256']
+        opts={'pass_fds':(inp.fileno(),)}
+        uuid=subprocess.check_output(['blkid','-p','-s','UUID','-o','value',rd.image],text=True,**opts).strip()
+        assert uuid==M['SEED_UUID']==d['image_filesystem_uuid']
+        subprocess.run(['/usr/sbin/e2fsck','-fn',rd.image],check=True,timeout=90,
+                       stdout=subprocess.PIPE,stderr=subprocess.STDOUT,**opts)
+        summary=WRITER['readback'](products,rd)
     assert C['metadata'](image)==original
     C['no_consumers'](original)
-    return original|dict(filesystem_uuid=uuid)
+    return evidence,summary
 
 
 def seed(report, revision, release_ref):
@@ -61,8 +63,9 @@ def seed(report, revision, release_ref):
     deadline=Q['report'](report,release_ref,bound,ref,success,lambda build:Q['current_sources'](repo,build))
     before=datetime.datetime.fromisoformat(deadline.replace('Z','+00:00')).timestamp()
     assert time.time()+360<before
-    M['checked_compiler_donor']()
-    d=M['donor_binding'](M['CACHE_DONOR'])
+    d,products=WRITER['checked'](M['CACHE_DONOR'])
+    protocol=runpy.run_path(str(HERE/'retained_protocol.py'))
+    protocol['from_metadata'](M['CACHE_DONOR'],d,bound)
     folder=M['V']/('horizon262-foundation-roster-212-cache-copy-'+str(time.time_ns()))
     census_ref=json.loads(M['run'](release['roster']['path'],folder,'--active-census-ready-226'))
     census=bound(census_ref)
@@ -75,7 +78,7 @@ def seed(report, revision, release_ref):
         assert time.time()+360<before
         os.sched_setaffinity(0,M['CPUS'])
         assert os.sched_getaffinity(0)==M['CPUS']
-        proof=original_evidence(d)
+        proof,readback=original_evidence(d,products)
         staging=Path(tempfile.mkdtemp(prefix='.'+directory.name+'.staging-',dir=directory.parent))
         clone=staging/destination.name
         try:
@@ -91,7 +94,13 @@ def seed(report, revision, release_ref):
             result_image=C['metadata'](clone)
             assert M['run']('blkid','-p','-s','UUID','-o','value',clone)==M['IMAGE_UUID']
             consumers=C['no_consumers'](result_image)
-            result=dict(schema='foundation-212-91677935-private-cache-copy-v1',donor=M['CACHE_DONOR'],donor_invocation=d['invocation'],
+            C['no_consumers'](proof)
+            assert C['metadata'](original)|dict(filesystem_uuid=M['SEED_UUID'])==proof
+            assert C['metadata'](clone)==result_image
+            result=dict(schema='foundation-212-91677935-private-cache-copy-v2',scope=SCOPE,
+                protocol_binding_sha256=protocol['BINDING_SHA'],
+                cache_writer=ref(HERE/'cache_writer.py'),writer_custody=d['original_target_custody'],cache_readback=readback,
+                donor=M['CACHE_DONOR'],donor_invocation=d['invocation'],
                 compiler_donor=M['COMPILER_DONOR'],boot_id=d['boot_id'],original_image=proof,image=result_image|dict(path=str(destination),filesystem_uuid=M['IMAGE_UUID']),
                 original_sha256=source_sha,clone_sha256_before_uuid_change=copy_sha,report=report,native_census=census_ref,release=release_ref,fit=fit,
                 unmounted_filesystem_check=checked,consumer_check=consumers,replay_admitted=False,publication_authorized=False,

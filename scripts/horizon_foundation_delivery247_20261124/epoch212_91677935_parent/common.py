@@ -27,8 +27,8 @@ CAPABILITY={'path':str(V/'horizon-focused-212-complete-span-store8-ca2e38b-v1/ep
 SOURCE={'path': '/home/ubuntu/.jetstreamer-private/epoch212-91677935-source-dec12-v1/source.json', 'sha256': 'ba6c93761a3ba46c80b179f89060eb69da12790a6131b7ad6d9cdf70bf7e1f34'}
 PREFIX={'path':'/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/212-91677935-prefix-dec12-v1.json','sha256':'db09c41a2245fe07aaf6debdf0c3e1f6f58fdfaa1b587eb0cbd178f14602043d'}
 CUSTODY={'path':str(V/'horizon212-91635541-successor-bootstrap-intake-v1/custody.json'),'sha256':'005a6e74a24acde7abf899cd697fa741e7bbf0fe9f65c362f3202a73ca8ac12b'}
-CACHE_DONOR=dict(path=str(V/'horizon212-91671049-parent-build-dec12-v1/verified-drain.json'),sha256='51743b214d4ba6875680c7cca146be29f28635690bc4c1c2721732bb7387fe44')
-COMPILER_DONOR=CACHE_DONOR
+COMPILER_DONOR=dict(path=str(V/'horizon212-91671049-parent-build-dec12-v1/verified-drain.json'),sha256='51743b214d4ba6875680c7cca146be29f28635690bc4c1c2721732bb7387fe44')
+CACHE_DONOR=dict(path=str(V/'horizon229-98994104-bank98989414-parent-build-dec12-v1/verified-drain.json'),sha256='ec69df4629eea15065e32d10aa36dd413bdd0d8a00c673c14a685dfde5633b07')
 HELPER_SHA256={
     'auxiliary.py':'4cc7a5270da267975e7a938479dba63d4589fede5acfa975938088821b35033c',
     'prepare-230.py':'3a1f7daf31e85c835652791035b5ddc6d2d540b2bf8a2ecfa580d17e3b7e6609'}
@@ -112,7 +112,7 @@ def worker_binding():
 
 def donor_binding(reference):
     assert reference==CACHE_DONOR
-    return checked_compiler_donor()
+    return runpy.run_path(str(HERE/'cache_writer.py'))['checked'](reference)[0]
 
 
 def checked_compiler_donor():
@@ -157,7 +157,15 @@ def released_fields(c,donor_ref,d):
     return recorded_copy(c,donor_ref,d)
 
 def recorded_copy(c,donor_ref,d):
-    assert c['schema']=='foundation-212-91677935-private-cache-copy-v1'
+    assert c['schema']=='foundation-212-91677935-private-cache-copy-v2'
+    assert c['scope']=='foundation212-91677935-cache-copy-v2.scope'
+    writer=runpy.run_path(str(HERE/'cache_writer.py'))
+    assert c['cache_writer']==dict(path=str(REPO/'scripts/horizon_foundation_delivery247_20261124/epoch212_91677935_parent/cache_writer.py'),
+                                   sha256=ref(HERE/'cache_writer.py')['sha256'])
+    assert c['protocol_binding_sha256']==runpy.run_path(str(HERE/'retained_protocol.py'))['BINDING_SHA']
+    assert c['writer_custody']==d['original_target_custody']
+    assert c['cache_readback']==writer['EXPECTED_READBACK']
+    writer['image_fields'](c['original_image'],d)
     assert c['donor']==donor_ref==CACHE_DONOR and c['donor_invocation']==d['invocation']
     assert c['boot_id']==d['boot_id'] and c['compiler_donor']==COMPILER_DONOR
     original=c['original_image'];clone=c['image']
