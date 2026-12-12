@@ -363,6 +363,13 @@ const FIFTH_98994104_229_PROFILE: &str = "/var/lib/jetstreamer/horizon229-989941
 const FIFTH_98994104_229_PROFILE_SHA: &str = "535e79a3d1c47d271a636fe60c7d1b0e09a7a52b351e3c60a9572d2a975d9f4f";
 const FIFTH_98994104_229_PREFLIGHT_SHA: &str = "21cf706f2e2974da91ded8ce4ff6eb4cfe347c61f361db5d838bad068369dcf3";
 const FIFTH_98994104_229_CAP: u64 = 256 << 30;
+const SIXTH_98994104_229_UNIT: &str = "horizon-qualify-229-98994104-bank98989675-disk-v1.service";
+const SIXTH_98994104_229_STATE: &str = "horizon229-98994104-bank98989675-disk-v1";
+const SIXTH_98994104_229_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989675-disk-v1";
+const SIXTH_98994104_229_PROFILE: &str = "/var/lib/jetstreamer/horizon229-98994104-bank98989675-disk-v1/profile.json";
+const SIXTH_98994104_229_PROFILE_SHA: &str = "a021c4cbb1f4d8348fb63d89fbf5c29b7c40a9e11eef201fad34215328fbc455";
+const SIXTH_98994104_229_PREFLIGHT_SHA: &str = "4c25f69f6504efada3ea42e97e851f96aab9af22ee5ec491824a53913e26a0f1";
+const SIXTH_98994104_229_CAP: u64 = 256 << 30;
 const DISK_114079612_264_UNIT: &str = "horizon-qualify-264-114079612-retained-disk-v1.service";
 const DISK_114079612_264_STATE: &str = "horizon264-114079612-retained-disk-v1";
 const DISK_114079612_264_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-264-114079612-retained-disk-v1";
@@ -2964,6 +2971,10 @@ const SCOPES: &[Scope] = &[
         state: FIFTH_98994104_229_STATE, kind: "epoch229-private-98994104-bank98989414-disk-window",
     },
     Scope {
+        epoch: 229, unit: SIXTH_98994104_229_UNIT, attempt: "98994104-bank98989675-disk-v1",
+        state: SIXTH_98994104_229_STATE, kind: "epoch229-private-98994104-bank98989675-disk-window",
+    },
+    Scope {
         epoch: 264,
         unit: CHECKPOINT_264_114079612_OOM_RETRY_UNIT,
         attempt: "114079612-retained-split-v2",
@@ -3041,6 +3052,8 @@ fn run_root(scope: &Scope) -> String {
         RETAINED_98994104_229_ROOT.into()
     } else if scope.unit == FIFTH_98994104_229_UNIT {
         FIFTH_98994104_229_ROOT.into()
+    } else if scope.unit == SIXTH_98994104_229_UNIT {
+        SIXTH_98994104_229_ROOT.into()
     } else if scope.unit == CAUSAL_98986209_229_UNIT {
         CAUSAL_98986209_229_ROOT.into()
     } else if scope.unit == TRACE_98986209_229_UNIT {
@@ -3228,6 +3241,7 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
         FOURTH_CAUSAL_98986209_229_UNIT => Some((FOURTH_CAUSAL_98986209_229_ROOT, FOURTH_CAUSAL_98986209_229_STATE, FOURTH_CAUSAL_98986209_229_CAP)),
         RETAINED_98994104_229_UNIT => Some((RETAINED_98994104_229_ROOT, RETAINED_98994104_229_STATE, RETAINED_98994104_229_CAP)),
         FIFTH_98994104_229_UNIT => Some((FIFTH_98994104_229_ROOT, FIFTH_98994104_229_STATE, FIFTH_98994104_229_CAP)),
+        SIXTH_98994104_229_UNIT => Some((SIXTH_98994104_229_ROOT, SIXTH_98994104_229_STATE, SIXTH_98994104_229_CAP)),
         _ => None,
     };
     if let Some((root, state, cap)) = disk_root {
@@ -3383,6 +3397,17 @@ const FIFTH229_SHARED_EVIDENCE: &[(&str, &str, &str, u32, u32)] = &[
     ("fixture_output", "/var/lib/jetstreamer/horizon229-98994104-bank98989414-fixture-receipts-dec12-v1/sealed-result.json",
      "aa3a6b2ed20515eec4fffa1a2579a6bc2b9f949dbce5de2dd834dc91a02c2696", 0o440, 1000),
 ];
+const SIXTH229_SHARED_EVIDENCE: &[(&str, &str, &str, u32, u32)] = &[
+    ("profile", SIXTH_98994104_229_PROFILE, SIXTH_98994104_229_PROFILE_SHA, 0o444, 0),
+    ("fixture_plan", "/var/lib/jetstreamer/horizon229-98994104-bank98989675-namespace-dec12-v1/fixture-plan.json",
+     "f0f4696bfe740dbc12cc520ef2d9831ae674006b0fe7abe6c71708d9c3dbc186", 0o444, 0),
+    ("exact_disk_namespace_fixture", "/var/lib/jetstreamer/horizon229-98994104-bank98989675-fixture-receipts-dec12-v1/verified-drain.json",
+     "97eb048b3a65e9a67b3fefcb6f404e3fba834b846635c511c7997ae99fb9c1ea", 0o440, 1000),
+    ("fixture_retirement", "/var/lib/jetstreamer/horizon229-98994104-bank98989675-fixture-receipts-dec12-v1/retired.json",
+     "b4157da946a0ee17016028e72dd3dc6153368db5875d296c26c952f59a00be67", 0o440, 1000),
+    ("fixture_output", "/var/lib/jetstreamer/horizon229-98994104-bank98989675-fixture-receipts-dec12-v1/sealed-result.json",
+     "e9d279896540f50e3970f08971a1785d2a0b6b346006ad13cc97444c2add3b2a", 0o440, 1000),
+];
 fn causal229_shared_custody(key: &str, bound: &BoundFile, mode: u32, gid: u32) -> bool {
     CAUSAL229_SHARED_EVIDENCE.iter().any(|&(field, path, sha, expected_mode, expected_gid)| {
         key == field && bound.path == Path::new(path) && bound.sha256 == sha
@@ -3415,6 +3440,12 @@ fn retained_causal229_shared_custody(key: &str, bound: &BoundFile, mode: u32, gi
 }
 fn fifth_causal229_shared_custody(key: &str, bound: &BoundFile, mode: u32, gid: u32) -> bool {
     FIFTH229_SHARED_EVIDENCE.iter().any(|&(field, path, sha, expected_mode, expected_gid)| {
+        key == field && bound.path == Path::new(path) && bound.sha256 == sha
+            && mode & 0o777 == expected_mode && gid == expected_gid
+    })
+}
+fn sixth_causal229_shared_custody(key: &str, bound: &BoundFile, mode: u32, gid: u32) -> bool {
+    SIXTH229_SHARED_EVIDENCE.iter().any(|&(field, path, sha, expected_mode, expected_gid)| {
         key == field && bound.path == Path::new(path) && bound.sha256 == sha
             && mode & 0o777 == expected_mode && gid == expected_gid
     })
@@ -3691,6 +3722,7 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
                 || fourth_causal229_shared_custody(key, &bound, meta.mode(), meta.gid())
                 || retained_causal229_shared_custody(key, &bound, meta.mode(), meta.gid())
                 || fifth_causal229_shared_custody(key, &bound, meta.mode(), meta.gid())
+                || sixth_causal229_shared_custody(key, &bound, meta.mode(), meta.gid())
                 || (key == "profile"
                     && predecessor_profile(&bound)
                     && meta.mode() & 0o777 == 0o444)),
@@ -3737,7 +3769,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     );
     if claim.unit == DISK_99633916_230_UNIT {
         check_disk230_bindings(claim, launch, &profile, &admission, &plan)?;
-    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99649822_230_UNIT, DISK_99657573_230_UNIT, DISK_99665644_230_UNIT, DISK_99689371_230_UNIT, DISK_99689371_RETRY_230_UNIT, DISK_99698428_230_UNIT, DISK_99681184_230_UNIT, DISK_99673304_230_UNIT, RECOVERED_91642648_212_UNIT, RETAINED_91649763_212_UNIT, RETAINED_91656907_212_UNIT, RETAINED_91664048_212_UNIT, RETAINED_91671049_212_UNIT, RETAINED_91677935_212_UNIT, DISK_114121424_264_UNIT, DISK_114128536_264_UNIT, DISK_114149276_264_UNIT, DISK_114141852_264_UNIT, DISK_114135306_264_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, RETRY_114114098_264_UNIT, DISK_115121901_266_UNIT, RECORDER_115121901_266_UNIT, RECORDER_115127248_266_UNIT, RECORDER_115133733_266_UNIT, RETAINED_115155416_266_UNIT, RETAINED_115161723_266_UNIT, RETAINED_115150480_266_UNIT, RETAINED_115143762_266_UNIT, RECORDER_115139016_266_UNIT, DISK_98986209_229_UNIT, TRACE_98986209_229_UNIT, CAUSAL_98986209_229_UNIT, LATER_CAUSAL_98986209_229_UNIT, THIRD_CAUSAL_98986209_229_UNIT, FOURTH_CAUSAL_98986209_229_UNIT, RETAINED_98994104_229_UNIT, FIFTH_98994104_229_UNIT].contains(&claim.unit.as_str()) {
+    } else if [DISK_114079612_264_UNIT, DISK_114086812_264_UNIT, DISK_99649822_230_UNIT, DISK_99657573_230_UNIT, DISK_99665644_230_UNIT, DISK_99689371_230_UNIT, DISK_99689371_RETRY_230_UNIT, DISK_99698428_230_UNIT, DISK_99681184_230_UNIT, DISK_99673304_230_UNIT, RECOVERED_91642648_212_UNIT, RETAINED_91649763_212_UNIT, RETAINED_91656907_212_UNIT, RETAINED_91664048_212_UNIT, RETAINED_91671049_212_UNIT, RETAINED_91677935_212_UNIT, DISK_114121424_264_UNIT, DISK_114128536_264_UNIT, DISK_114149276_264_UNIT, DISK_114141852_264_UNIT, DISK_114135306_264_UNIT, DISK_99641735_230_UNIT, CORRECTED_99641735_230_UNIT, DISK_114114098_264_UNIT, RETRY_114114098_264_UNIT, DISK_115121901_266_UNIT, RECORDER_115121901_266_UNIT, RECORDER_115127248_266_UNIT, RECORDER_115133733_266_UNIT, RETAINED_115155416_266_UNIT, RETAINED_115161723_266_UNIT, RETAINED_115150480_266_UNIT, RETAINED_115143762_266_UNIT, RECORDER_115139016_266_UNIT, DISK_98986209_229_UNIT, TRACE_98986209_229_UNIT, CAUSAL_98986209_229_UNIT, LATER_CAUSAL_98986209_229_UNIT, THIRD_CAUSAL_98986209_229_UNIT, FOURTH_CAUSAL_98986209_229_UNIT, RETAINED_98994104_229_UNIT, FIFTH_98994104_229_UNIT, SIXTH_98994104_229_UNIT].contains(&claim.unit.as_str()) {
         check_disk_ext4_bindings(claim, launch, &profile, &admission, &plan)?;
     }
     if let Some(scope) = first_hourly(&claim.unit) {
@@ -4553,6 +4585,48 @@ fn check_fifth_causal229_profile(profile: &Value) -> Result<()> {
     );
     Ok(())
 }
+fn check_sixth_causal229_profile(profile: &Value) -> Result<()> {
+    ensure!(
+        profile["schema"] == "foundation-epoch229-98994104-bank98989675-disk-runtime-profile-v1"
+            && profile["epoch"] == 229
+            && profile["unit"] == SIXTH_98994104_229_UNIT
+            && profile["run_root"] == SIXTH_98994104_229_ROOT
+            && profile["slots"] == json!([98_978_469, 98_994_104])
+            && profile["first_slot"] == 98_978_469
+            && profile["last_slot"] == 98_994_104
+            && profile["diagnostic_only"] == false
+            && profile["semantic_worker_changes"] == true
+            && profile["expected_old_failure_is_success"] == false
+            && profile["publication_authorized"] == false
+            && profile["runtime_maximum_seconds"] == 9000
+            && profile["properties"]["RuntimeMaxSec"] == "9000"
+            && profile["properties"]["AllowedCPUs"] == "0-5"
+            && profile["properties"]["CPUAffinity"] == "0-5"
+            && profile["properties"]["MemoryMax"] == (192_u64 << 30).to_string()
+            && profile["properties"]["MemorySwapMax"] == "0"
+            && profile["environment"]["JETSTREAMER_HISTORICAL_TRACE"] == "1"
+            && profile["environment"]["JETSTREAMER_HISTORICAL_WORKER_EPOCH229_HOURLY_DEMOTION"] == format!("{SIXTH_98994104_229_ROOT}/ledger/historical-worker")
+            && profile["node"]["sha256"] == "e14fca500f99ab8b238aed3268c846f845b597313d30259c46b1309391497c27"
+            && profile["worker"]["sha256"] == "ff32a25d30901ff55e6b51715da87ed5b88f92996f6eabc196076de3aa40d63f"
+            && profile["producer_ram_bytes"] == 192_u64 << 30
+            && profile["guard_ram_bytes"] == 1_u64 << 30
+            && profile["terminal_ram_bytes"] == 2_u64 << 30
+            && profile["startup_controller_ram_bytes"] == 512_u64 << 20
+            && profile["guard_cpu"] == 6
+            && profile["terminal_cpu"] == 7
+            && profile["disk_bytes_whole_tree"] == SIXTH_98994104_229_CAP
+            && profile["filesystem_guard_sampling_allowance_bytes"] == 10_u64 << 30
+            && profile["placement_home_bytes"] == SIXTH_98994104_229_CAP + (10_u64 << 30) + (128 << 20)
+            && profile["environment"]["JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE"] == "1"
+            && profile["trace_directory"] == "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989675-evidence-v1"
+            && profile["trace_backing"] == format!("{SIXTH_98994104_229_ROOT}/trace")
+            && profile["trace_bytes_included_in_whole_tree"] == true
+            && profile["tmpfs_bytes"] == 0
+            && profile["swap_bytes"] == 0,
+        "epoch 229 causal profile changed repaired executables, semantics, trace accounting or bounded resources"
+    );
+    Ok(())
+}
 
 fn check_adjacent_266_recorder(profile: &Value, predecessor: &Value, bank: &Value, continuity: &Value) -> Result<()> {
     let build = evidence(profile, "compiled_source")?;
@@ -5336,6 +5410,70 @@ fn check_fifth_causal229_evidence(profile: &Value) -> Result<()> {
         "causal epoch 229 fixture, repaired compiled pair or retirement changed");
     Ok(())
 }
+fn check_sixth_causal229_evidence(profile: &Value) -> Result<()> {
+    let fixture = evidence(profile, "exact_disk_namespace_fixture")?;
+    let plan = evidence(profile, "fixture_plan")?;
+    let retired = evidence(profile, "fixture_retirement")?;
+    let compiler = evidence(profile, "compiler_drain")?;
+    let proof = bound_json(&BoundFile {
+        path: Path::new(SIXTH_98994104_229_PROFILE).with_file_name("preflight.json"),
+        sha256: SIXTH_98994104_229_PREFLIGHT_SHA.to_owned(),
+    })?;
+    let output = evidence(&proof, "fixture_output")?;
+    ensure!(profile["fixture_plan"]["sha256"] == "f0f4696bfe740dbc12cc520ef2d9831ae674006b0fe7abe6c71708d9c3dbc186"
+        && output["plan_sha256"] == profile["fixture_plan"]["sha256"]
+        && output["errno"] == "EACCES" && output["worker_started"] == false
+        && profile["readonly_bindings"] == plan["bindings"]
+        && profile["argv"] == plan["argv"] && profile["environment"] == plan["environment"]
+        && retired["drain_sha256"] == profile["exact_disk_namespace_fixture"]["sha256"]
+        && retired["image_absent"] == true
+        && fixture["evidence"]["result.json"] == proof["fixture_output"]["sha256"]
+        && fixture["producer_drained"] == true && fixture["guard_drained"] == true
+        && fixture["mount_drained"] == true && fixture["shadow_absent"] == true
+        && fixture["worker_started"] == false && output["invocation"] == fixture["invocation"]
+        && compiler["parent"]["sha256"] == profile["node"]["sha256"]
+        && compiler["worker"] == profile["worker"] && compiler["cgroup_drained"] == true
+        && compiler["mount_drained"] == true,
+        "causal epoch 229 fixture, repaired compiled pair or retirement changed");
+
+    let eof = evidence(profile, "copied_worker_eof_drain")?;
+    let confirm = evidence(profile, "parent_confirmation")?;
+    ensure!(profile["copied_worker_eof_required"] == true
+        && profile["copied_worker_eof_qualified"] == true
+        && profile["replay_placement_pending"] == false
+        && profile["launchable"] == false && profile["production_admitted"] == false
+        && profile["causal_proof_complete"] == false && profile["publication_authorized"] == false
+        && profile["copied_worker_eof_drain"]["sha256"] == "82358c3a2d38ad7a39389e88dbccff2df58476fb9f34799cf03f276d8d67f6ff"
+        && profile["parent_confirmation"]["sha256"] == "85968538cba025c979a5706f3949a092766734e1ef29ca9268a6bb78a3c2f4d7"
+        && profile["compiler_drain"]["sha256"] == "a173a20b01efc85c61ea95850c21fdbd8fc782b8c521fd0c6190d8885a1ba79e"
+        && profile["fixture_retirement"]["sha256"] == "b4157da946a0ee17016028e72dd3dc6153368db5875d296c26c952f59a00be67"
+        && profile["fixture_plan"]["sha256"] == "f0f4696bfe740dbc12cc520ef2d9831ae674006b0fe7abe6c71708d9c3dbc186"
+        && profile["exact_disk_namespace_fixture"]["sha256"] == "97eb048b3a65e9a67b3fefcb6f404e3fba834b846635c511c7997ae99fb9c1ea"
+        && proof["copied_worker_eof_drain"] == profile["copied_worker_eof_drain"]
+        && proof["parent_confirmation"] == profile["parent_confirmation"]
+        && eof["schema"] == "foundation-229-98989675-eof-namespace-drain-v1"
+        && eof["producer"]["InvocationID"].as_str().is_some_and(|s| s.len() == 32)
+        && eof["guard_invocation"].as_str().is_some_and(|s| s.len() == 32)
+        && eof["pid1_success_cursor"].as_str().is_some_and(|s| !s.is_empty())
+        && eof["guard_pid1_success_cursor"].as_str().is_some_and(|s| !s.is_empty())
+        && eof["negative_fixture"] == profile["exact_disk_namespace_fixture"]
+        && eof["confirmation"] == profile["parent_confirmation"]
+        && eof["parent_drain"] == profile["compiler_drain"]
+        && eof["parent"] == compiler["parent"] && eof["worker"] == profile["worker"]
+        && eof["source"] == compiler["source_revision"]
+        && eof["fixture_drained"] == true && eof["guard_drained"] == true && eof["producer_drained"] == true
+        && eof["namespace_preflight_passed"] == true && eof["privileges_dropped"] == true
+        && eof["worker_started"] == true && eof["copied_worker_eof_qualified"] == true
+        && eof["stdin_bytes_sent"] == 0 && eof["initialize_request_sent"] == false
+        && eof["replay_requested"] == false && eof["production_admitted"] == false
+        && eof["causal_proof_complete"] == false && eof["publication_authorized"] == false
+        && confirm["verified_drain"] == profile["compiler_drain"]
+        && confirm["postexit"] == compiler["postexit_admission"]
+        && confirm["parent"] == compiler["parent"] && confirm["worker"] == profile["worker"]
+        && confirm["readback_physically_drained"] == true && confirm["replay_admitted"] == false
+        && confirm["publication_authorized"] == false, "sixth worker copy or parent readback differs");
+    Ok(())
+}
 
 fn check_recovered212_lineage(profile: &Value, predecessor: &Value, bank: &Value,
     completion: &Value, recovery: &Value, custody: &Value) -> Result<()> {
@@ -6046,14 +6184,16 @@ fn check_disk_ext4_bindings(
     let fourth_causal229 = claim.unit == FOURTH_CAUSAL_98986209_229_UNIT;
     let retained_causal229 = claim.unit == RETAINED_98994104_229_UNIT;
     let fifth_causal229 = claim.unit == FIFTH_98994104_229_UNIT;
+    let sixth_causal229 = claim.unit == SIXTH_98994104_229_UNIT;
     let causal229 = claim.unit == CAUSAL_98986209_229_UNIT;
-    let standalone229 = claim.unit == DISK_98986209_229_UNIT || trace229 || causal229 || later_causal229 || third_causal229 || fourth_causal229 || retained_causal229 || fifth_causal229;
+    let standalone229 = claim.unit == DISK_98986209_229_UNIT || trace229 || causal229 || later_causal229 || third_causal229 || fourth_causal229 || retained_causal229 || fifth_causal229 || sixth_causal229;
     if causal229 { check_causal229_profile(profile)?; check_causal229_evidence(profile)?; }
     if later_causal229 { check_later_causal229_profile(profile)?; check_later_causal229_evidence(profile)?; }
     if third_causal229 { check_third_causal229_profile(profile)?; check_third_causal229_evidence(profile)?; }
     if fourth_causal229 { check_fourth_causal229_profile(profile)?; check_fourth_causal229_evidence(profile)?; }
     if retained_causal229 { check_retained_causal229_profile(profile)?; check_retained_causal229_evidence(profile)?; }
     if fifth_causal229 { check_fifth_causal229_profile(profile)?; check_fifth_causal229_evidence(profile)?; }
+    if sixth_causal229 { check_sixth_causal229_profile(profile)?; check_sixth_causal229_evidence(profile)?; }
     if trace229 {
         check_trace229_profile(profile)?;
     }
@@ -6061,8 +6201,8 @@ fn check_disk_ext4_bindings(
         let cap = if retry264 { RETRY_114114098_264_CAP } else { DISK_99633916_230_CAP };
         (264, &quote["focused_264_quote"], cap, 46, 47, "standalone-disk")
     } else if standalone229 {
-        let cap = if fifth_causal229 { FIFTH_98994104_229_CAP } else if retained_causal229 { RETAINED_98994104_229_CAP } else if fourth_causal229 { FOURTH_CAUSAL_98986209_229_CAP } else if third_causal229 { THIRD_CAUSAL_98986209_229_CAP } else if later_causal229 { LATER_CAUSAL_98986209_229_CAP } else if causal229 { CAUSAL_98986209_229_CAP } else if trace229 { TRACE_98986209_229_CAP } else { DISK_98986209_229_CAP };
-        (229, &quote["focused_229_quote"], cap, if fifth_causal229 {4} else {24}, if fifth_causal229 {5} else {25}, if fifth_causal229 { "bank98989414-disk" } else if retained_causal229 { "retained-disk" } else { "standalone-disk" })
+        let cap = if sixth_causal229 { SIXTH_98994104_229_CAP } else if fifth_causal229 { FIFTH_98994104_229_CAP } else if retained_causal229 { RETAINED_98994104_229_CAP } else if fourth_causal229 { FOURTH_CAUSAL_98986209_229_CAP } else if third_causal229 { THIRD_CAUSAL_98986209_229_CAP } else if later_causal229 { LATER_CAUSAL_98986209_229_CAP } else if causal229 { CAUSAL_98986209_229_CAP } else if trace229 { TRACE_98986209_229_CAP } else { DISK_98986209_229_CAP };
+        (229, &quote["focused_229_quote"], cap, if sixth_causal229 {6} else if fifth_causal229 {4} else {24}, if sixth_causal229 {7} else if fifth_causal229 {5} else {25}, if sixth_causal229 { "bank98989675-disk" } else if fifth_causal229 { "bank98989414-disk" } else if retained_causal229 { "retained-disk" } else { "standalone-disk" })
     } else if recorder {
         let cap = if latest_retained_recorder { RETAINED_115161723_266_CAP } else if following_retained_recorder { RETAINED_115155416_266_CAP } else if next_retained_recorder { RETAINED_115150480_266_CAP } else if retained_recorder { RETAINED_115143762_266_CAP } else if following_recorder { RECORDER_115139016_266_CAP } else if next_recorder { RECORDER_115133733_266_CAP } else if adjacent_recorder { RECORDER_115127248_266_CAP } else { RECORDER_115121901_266_CAP };
         (266, &quote["focused_266_quote"], cap, 62, 63, if retained_recorder || next_retained_recorder || following_retained_recorder || latest_retained_recorder { "retained-disk" } else { "recorder-disk" })
@@ -6152,6 +6292,25 @@ fn check_disk_ext4_bindings(
             && bank["result"]["checkpoint"]["next_write_version"]==114_826_385_320u64 && bank["result"]["reference"]["next_write_version"]==114_805_666_667u64
             && bank["result"]["comparison"]["consensus_match"]==true && bank["producer_drained"]==true && bank["guard_drained"]==true,"retained 229 predecessor or cold Bank changed");
         (FIFTH_98994104_229_PROFILE,FIFTH_98994104_229_PROFILE_SHA,FIFTH_98994104_229_PREFLIGHT_SHA,98_978_469u64,98_994_104u64)
+    } else if sixth_causal229 {
+        let predecessor=evidence(admission,"predecessor_terminal")?;
+        let drain=evidence(profile,"predecessor_poh_drain")?;
+        let bank=evidence(profile,"bootstrap_bank_witness")?;
+        let closed=&profile["closed_predecessor"];
+        ensure!(admission["predecessor_terminal"]==closed["terminal"] && binding["predecessor_terminal"]==closed["terminal"]
+            && profile["predecessor_terminal"]==closed["terminal"] && closed["terminal"]["sha256"]=="70abee6b51b979be8d72df3ed2b02c4821cb2157d3551760e8f65258ff44c4ff"
+            && profile["predecessor_poh_drain"]==closed["drain"] && binding["predecessor_poh_drain"]==closed["drain"]
+            && closed["drain"]["sha256"]=="76f6cab2be3bebe111401d5f82d0b3cc8a46be5722a1cdf58fd13e7a006c440f"
+            && closed["completion"]["sha256"]=="6353624d10961190d0e2848f29a4513942ca5c8cb9ceabd1e7f8895b69c3dbbb"
+            && predecessor["unit"]==FOURTH_CAUSAL_98986209_229_UNIT && predecessor["state"]=="checkpoint-verified"
+            && predecessor["producer_drained"]==true && predecessor["guard_drained"]==true && predecessor["invocation_id"]=="3e8d70912987480bb7e8efec980faea3"
+            && drain["guarded_producer_closed"]==true && drain["completion"]==closed["completion"] && drain["verifier_invocation"]=="ca3ecd0de9444ed5bb6e1c6055f443b8"
+            && profile["strict_overlap_required"]["checkpoint"]==predecessor["private_output"]["terminal_checkpoint"]
+            && profile["strict_overlap_verified"]==false && profile["strict_overlap_required"]["positions"]==7741
+            && binding["bootstrap_bank_witness"]==profile["bootstrap_bank_witness"] && bank["result"]["checkpoint"]["slot"]==98_978_468
+            && bank["result"]["checkpoint"]["next_write_version"]==114_826_385_320u64 && bank["result"]["reference"]["next_write_version"]==114_805_666_667u64
+            && bank["result"]["comparison"]["consensus_match"]==true && bank["producer_drained"]==true && bank["guard_drained"]==true,"retained 229 predecessor or cold Bank changed");
+        (SIXTH_98994104_229_PROFILE,SIXTH_98994104_229_PROFILE_SHA,SIXTH_98994104_229_PREFLIGHT_SHA,98_978_469u64,98_994_104u64)
     } else if standalone229 {
         let predecessor = evidence(admission, "predecessor_terminal")?;
         let predecessor_manifest = evidence(&predecessor, "segment_manifest")?;
@@ -6985,6 +7144,11 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
         ensure!(causal229_environment_matches(&fs::read(format!("/proc/{pid}/environ"))?),
             "epoch 229 causal live producer trace environment changed");
     }
+    if claim.unit == SIXTH_98994104_229_UNIT {
+        check_sixth_causal229_profile(&profile)?;
+        ensure!(causal229_environment_matches(&fs::read(format!("/proc/{pid}/environ"))?),
+            "epoch 229 causal live producer trace environment changed");
+    }
     let argv = if let Some(hourly) = hourly231_scope(&claim.unit) {
         let plan: BoundFile = serde_json::from_value(launch["node_plan"].clone())?;
         format!(
@@ -7048,6 +7212,7 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
         FOURTH_CAUSAL_98986209_229_UNIT => Some(FOURTH_CAUSAL_98986209_229_STATE),
         RETAINED_98994104_229_UNIT => Some(RETAINED_98994104_229_STATE),
         FIFTH_98994104_229_UNIT => Some(FIFTH_98994104_229_STATE),
+        SIXTH_98994104_229_UNIT => Some(SIXTH_98994104_229_STATE),
         DISK_114079612_264_UNIT => Some(DISK_114079612_264_STATE),
         DISK_114086812_264_UNIT => Some(DISK_114086812_264_STATE),
         _ => None,
@@ -7419,6 +7584,8 @@ mod tests {
              RETAINED_98994104_229_CAP, "epoch229-private-98994104-retained-disk-window", CAUSAL_98986209_229_UNIT),
             (FIFTH_98994104_229_UNIT, FIFTH_98994104_229_STATE, FIFTH_98994104_229_ROOT,
              FIFTH_98994104_229_CAP, "epoch229-private-98994104-bank98989414-disk-window", CAUSAL_98986209_229_UNIT),
+            (SIXTH_98994104_229_UNIT, SIXTH_98994104_229_STATE, SIXTH_98994104_229_ROOT,
+             SIXTH_98994104_229_CAP, "epoch229-private-98994104-bank98989675-disk-window", CAUSAL_98986209_229_UNIT),
             (CAUSAL_98986209_229_UNIT, CAUSAL_98986209_229_STATE, CAUSAL_98986209_229_ROOT,
              CAUSAL_98986209_229_CAP, "epoch229-private-98986209-bank98979572-disk-window", TRACE_98986209_229_UNIT),
             (TRACE_98986209_229_UNIT, TRACE_98986209_229_STATE, TRACE_98986209_229_ROOT,
@@ -8853,6 +9020,20 @@ mod tests {
             assert!(!fifth_causal229_shared_custody(key, &wrong, mode, gid));
         }
     }
+    #[test]
+    fn sixth_causal_229_shared_receipts_require_exact_key_path_digest_mode_and_group() {
+        for &(key, path, sha, mode, gid) in SIXTH229_SHARED_EVIDENCE {
+            let bound = BoundFile {path: Path::new(path).to_path_buf(), sha256: sha.to_owned()};
+            assert!(sixth_causal229_shared_custody(key, &bound, mode, gid));
+            assert!(!sixth_causal229_shared_custody("foreign", &bound, mode, gid));
+            assert!(!sixth_causal229_shared_custody(key, &bound, mode | 0o200, gid));
+            assert!(!sixth_causal229_shared_custody(key, &bound, mode, gid + 1));
+            let foreign = BoundFile {path: Path::new(path).with_file_name("foreign.json"), sha256: sha.to_owned()};
+            assert!(!sixth_causal229_shared_custody(key, &foreign, mode, gid));
+            let wrong = BoundFile {path: Path::new(path).to_path_buf(), sha256: "0".repeat(64)};
+            assert!(!sixth_causal229_shared_custody(key, &wrong, mode, gid));
+        }
+    }
 
     #[test]
     fn fourth_causal_229_rejects_old_runtime_semantics_unaccounted_trace_and_limits() {
@@ -9193,6 +9374,126 @@ mod tests {
             b"JETSTREAMER_HISTORICAL_TRACE=1\0JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE=1\0JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE=1\0".as_slice(),
         ] { assert!(!causal229_environment_matches(wrong)); }
     }
+    #[test]
+    fn sixth_causal_229_rejects_old_runtime_semantics_unaccounted_trace_and_limits() {
+        let profile = json!({
+    "diagnostic_only": false,
+    "disk_bytes_whole_tree": 274877906944u64,
+    "environment": {
+        "CLOUDSDK_CONFIG": "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989675-disk-v1/scratch/empty-gcloud",
+        "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
+        "HOME": "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989675-disk-v1/scratch",
+        "JETSTREAMER_ALLOW_CANDIDATE_RUNTIME": "1",
+        "JETSTREAMER_CLEAR_ACCOUNTS_ON_START": "1",
+        "JETSTREAMER_COMPACT_INDEX_BASE_URL": "https://files.old-faithful.net",
+        "JETSTREAMER_ENFORCE_ARCHIVE_HASH": "1",
+        "JETSTREAMER_EPOCH229_BANK_TRACE_DIR": "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989675-evidence-v1",
+        "JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE": "1",
+        "JETSTREAMER_FORCE_LEGACY_INDEX": "1",
+        "JETSTREAMER_HISTORICAL_TRACE": "1",
+        "JETSTREAMER_HISTORICAL_WORKER_EPOCH229_HOURLY_DEMOTION": "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989675-disk-v1/ledger/historical-worker",
+        "JETSTREAMER_NETWORK": "mainnet",
+        "JETSTREAMER_PRIVATE_RUN_ROOT": "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989675-disk-v1/state",
+        "JETSTREAMER_PRUNE_EPOCH_SNAPSHOTS": "0",
+        "JETSTREAMER_REPLAY_THREADS": "4",
+        "JETSTREAMER_SKIP_SNAPSHOT_VERIFY": "0",
+        "JETSTREAMER_VERIFY_SNAPSHOTS": "1",
+        "PATH": "/usr/bin:/bin",
+        "RAYON_NUM_THREADS": "4",
+        "RUST_LOG": "info",
+        "RUST_MIN_STACK": "134217728",
+        "SOLANA_RAYON_THREADS": "4",
+        "TMPDIR": "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989675-disk-v1/scratch",
+        "TOKIO_WORKER_THREADS": "2"
+    },
+    "epoch": 229,
+    "expected_old_failure_is_success": false,
+    "filesystem_guard_sampling_allowance_bytes": 10737418240u64,
+    "first_slot": 98978469,
+    "guard_cpu": 6,
+    "guard_ram_bytes": 1073741824,
+    "last_slot": 98994104,
+    "node": {
+        "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989675-namespace-dec12-v1/jetstreamer-node",
+        "sha256": "e14fca500f99ab8b238aed3268c846f845b597313d30259c46b1309391497c27"
+    },
+    "placement_home_bytes": 285749542912u64,
+    "producer_ram_bytes": 206158430208u64,
+    "properties": {
+        "AllowedCPUs": "0-5",
+        "CPUAffinity": "0-5",
+        "MemoryMax": "206158430208",
+        "MemorySwapMax": "0",
+        "NoNewPrivileges": "yes",
+        "ProtectHome": "read-only",
+        "ProtectSystem": "strict",
+        "RuntimeMaxSec": "9000"
+    },
+    "publication_authorized": false,
+    "run_root": "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989675-disk-v1",
+    "runtime_maximum_seconds": 9000,
+    "schema": "foundation-epoch229-98994104-bank98989675-disk-runtime-profile-v1",
+    "semantic_worker_changes": true,
+    "slots": [
+        98978469,
+        98994104
+    ],
+    "startup_controller_ram_bytes": 536870912,
+    "swap_bytes": 0,
+    "terminal_cpu": 7,
+    "terminal_ram_bytes": 2147483648u64,
+    "tmpfs_bytes": 0,
+    "trace_backing": "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989675-disk-v1/trace",
+    "trace_bytes_included_in_whole_tree": true,
+    "trace_directory": "/home/ubuntu/.jetstreamer-private/qualification-229-98994104-bank98989675-evidence-v1",
+    "unit": "horizon-qualify-229-98994104-bank98989675-disk-v1.service",
+    "worker": {
+        "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989675-worker-build-dec12-v1/handback/jetstreamer-historical-worker-v1-6-20",
+        "sha256": "ff32a25d30901ff55e6b51715da87ed5b88f92996f6eabc196076de3aa40d63f"
+    }
+});
+        check_sixth_causal229_profile(&profile).unwrap();
+        for (pointer, value) in [
+
+            ("/properties/AllowedCPUs",json!("0-3")),
+            ("/properties/MemoryMax",json!("154618822656")),
+            ("/producer_ram_bytes",json!(144_u64 << 30)),
+            ("/guard_cpu",json!(4)), ("/terminal_cpu",json!(5)),
+            ("/unit",json!(FIFTH_98994104_229_UNIT)),
+            ("/worker/sha256",json!("ffe83e7cb65aef5e615f88925824a89600f12c660836e56c489edcde03ecd3ac")),
+            ("/unit", json!(TRACE_98986209_229_UNIT)),
+            ("/run_root", json!(TRACE_98986209_229_ROOT)),
+            ("/unit", json!(THIRD_CAUSAL_98986209_229_UNIT)),
+            ("/run_root", json!(THIRD_CAUSAL_98986209_229_ROOT)),
+            ("/worker/sha256", json!("b40f7efd4bb319ecded3adc41c6d1f3212414d2090cb789c31ad06750aad6520")),
+            ("/node/sha256", json!("4caec7726a1ebbe7819e75b5c46c751074f0dce550c4efb6a0a0897b2fda76cd")),
+            ("/diagnostic_only", json!(true)),
+            ("/semantic_worker_changes", json!(false)),
+            ("/expected_old_failure_is_success", json!(true)),
+            ("/runtime_maximum_seconds", json!(1800)),
+            ("/properties/RuntimeMaxSec", json!("1800")),
+            ("/worker/sha256", json!("f39140b9a9659e7c6e8207076a2d0c560a6b69df42cc92e19a421cf46c2b761c")),
+            ("/node/sha256", json!("old")),
+            ("/environment/JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE", json!("0")),
+            ("/environment/JETSTREAMER_HISTORICAL_TRACE", json!("0")),
+            ("/trace_backing", json!("/unaccounted")),
+            ("/trace_bytes_included_in_whole_tree", json!(false)),
+            ("/disk_bytes_whole_tree", json!(64_u64 << 30)),
+            ("/publication_authorized", json!(true)),
+        ] {
+            let mut wrong = profile.clone();
+            *wrong.pointer_mut(pointer).unwrap() = value;
+            assert!(check_sixth_causal229_profile(&wrong).is_err(), "accepted {pointer}");
+        }
+        let good = b"JETSTREAMER_HISTORICAL_TRACE=1\0JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE=1\0";
+        assert!(causal229_environment_matches(good));
+        for wrong in [
+            b"JETSTREAMER_HISTORICAL_TRACE=1\0".as_slice(),
+            b"JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE=1\0".as_slice(),
+            b"JETSTREAMER_HISTORICAL_TRACE=1\0JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE=0\0".as_slice(),
+            b"JETSTREAMER_HISTORICAL_TRACE=1\0JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE=1\0JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE=1\0".as_slice(),
+        ] { assert!(!causal229_environment_matches(wrong)); }
+    }
 
     #[test]
     #[ignore = "requires the exact real causal229 namespace, retirement and sealed profile"]
@@ -9217,6 +9518,14 @@ mod tests {
             "path":FIFTH_98994104_229_PROFILE,"sha256":FIFTH_98994104_229_PROFILE_SHA}}), "profile").unwrap();
         check_fifth_causal229_profile(&profile).unwrap();
         check_fifth_causal229_evidence(&profile).unwrap();
+    }
+    #[test]
+    #[ignore = "requires the exact real causal229 namespace, retirement and sealed profile"]
+    fn sixth_causal_229_sealed_fixture_and_repaired_worker_are_bound() {
+        let profile = evidence(&json!({"unit":SIXTH_98994104_229_UNIT,"profile":{
+            "path":SIXTH_98994104_229_PROFILE,"sha256":SIXTH_98994104_229_PROFILE_SHA}}), "profile").unwrap();
+        check_sixth_causal229_profile(&profile).unwrap();
+        check_sixth_causal229_evidence(&profile).unwrap();
     }
 
 

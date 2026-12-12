@@ -11,6 +11,8 @@ pub(super) mod causal229_fourth_poh;
 pub(super) mod causal229_retained_poh;
 #[path = "terminal/causal229_fifth_poh.rs"]
 pub(super) mod causal229_fifth_poh;
+#[path = "terminal/causal229_sixth_poh.rs"]
+pub(super) mod causal229_sixth_poh;
 #[path = "terminal/exit.rs"]
 mod exit;
 #[path = "terminal/strict212_recovery.rs"]
@@ -2011,6 +2013,9 @@ pub(crate) fn monitor_hourly229_98994104_retained_disk_terminal(launch_sha: &str
 pub(crate) fn monitor_hourly229_98994104_fifth_disk_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH229_98994104_FIFTH_DISK, launch_sha)
 }
+pub(crate) fn monitor_hourly229_98994104_sixth_disk_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH229_98994104_SIXTH_DISK, launch_sha)
+}
 
 pub(super) fn monitor_hourly231_99941839_retained(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::RETAINED_99941839, launch_sha)
@@ -2021,3 +2026,4 @@ pub(super) fn monitor_hourly231_99950049_retained(launch_sha: &str) -> Result<Va
 
 pub(crate) fn compare_retained229_prefix(sha: &str) -> Result<Value> { hourly::retained229_strict(sha) }
 pub(crate) fn compare_fifth229_prefix(sha: &str) -> Result<Value> { hourly::fifth229_strict(sha) }
+pub(crate) fn compare_sixth229_prefix(sha: &str) -> Result<Value> { hourly::sixth229_strict(sha) }
