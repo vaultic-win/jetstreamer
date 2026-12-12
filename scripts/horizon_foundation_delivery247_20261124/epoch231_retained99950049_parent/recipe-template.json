@@ -1,0 +1,136 @@
+{
+  "argv": [
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "build",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--features",
+      "epoch231-retained-99950049-diagnostic",
+      "--message-format=json-render-diagnostics"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--no-run",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--features",
+      "epoch231-retained-99950049-diagnostic",
+      "--message-format=json-render-diagnostics"
+    ]
+  ],
+  "cargo_lock": {
+    "bytes": 344121,
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-bank-98985338-source-dec11/Cargo.lock",
+    "sha256": "3ea6eaa2020b2f1962a77ca77eb10f96772f66e5a15923fbda095eb75d9516b0"
+  },
+  "commit": null,
+  "cwd": null,
+  "environment": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_HOME": "/work/cargo-home",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_NET_OFFLINE": "true",
+    "CARGO_TARGET_DIR": "/work/target",
+    "GIT_OPTIONAL_LOCKS": "0",
+    "HOME": "/tmp",
+    "LANG": "C",
+    "LC_ALL": "C",
+    "LIBCLANG_PATH": "/usr/lib/llvm-21/lib",
+    "PATH": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin:/usr/bin:/bin",
+    "ROCKSDB_LIB_DIR": "/work/sealed-native",
+    "ROCKSDB_STATIC": "1",
+    "RUSTC": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "RUSTC_WRAPPER": "/var/lib/jetstreamer/horizon230-99641735-parent-cargo-dec10-v2/parent-link.py",
+    "RUST_MIN_STACK": "67108864",
+    "TMPDIR": "/tmp"
+  },
+  "feature": "epoch231-retained-99950049-diagnostic",
+  "ignored_tests": [
+    "checkpoint_continuation231::adjacent::route::tests::actual_source_checkpoints_and_recovered_predecessor"
+  ],
+  "late_bound_environment": {
+    "JETSTREAMER_EPOCH231_99950049_SOURCE_SHA256": "Requires actual immutable receipt and exact digest at preparation and every launch.",
+    "JETSTREAMER_EPOCH231_99950049_WORKER_SHA256": "Requires actual immutable receipt and exact digest at preparation and every launch."
+  },
+  "link_wrapper": {
+    "bytes": 673,
+    "path": "/var/lib/jetstreamer/horizon230-99641735-parent-cargo-dec10-v2/parent-link.py",
+    "sha256": "573837b877f3e22d1a0c243ed14ca1769cf2f5b9eac9f7f0ba482fef178c891e"
+  },
+  "parent_runtime_capability": "No 229 capability CLI reused: exact retained231 native route tests + genuine source fixture; actual namespace/replay remain separate.",
+  "proposal": {
+    "actual_donor_elapsed_seconds": 805.508,
+    "candidate_timing_approval_pending": true,
+    "cgroup_bytes": 30064771072,
+    "donor_wall_seconds": 1200,
+    "home_handback_limit": 268435456,
+    "logical_cpu_ids": [
+      38,
+      39
+    ],
+    "logical_cpus": 2,
+    "measured_donor": "Qualified Cargo parent229; historical231 direct-link323.748s is not the forecast.",
+    "postexit_verification_allowance_seconds": 180,
+    "private_ext4_hard_cap": 12884901888,
+    "swap_bytes": 0,
+    "tmpfs_bytes_included": 8589934592,
+    "wall_seconds": 900
+  },
+  "resolved_features": [
+    "epoch231-adjacent-99849803-diagnostic",
+    "epoch231-adjacent-99857650-diagnostic",
+    "epoch231-adjacent-99865367-diagnostic",
+    "epoch231-adjacent-99873490-diagnostic",
+    "epoch231-adjacent-99881173-diagnostic",
+    "epoch231-checkpoint-continuation-diagnostic",
+    "epoch231-hourly-checkpoint-diagnostic",
+    "epoch231-retained-99950049-diagnostic"
+  ],
+  "static_rocksdb": {
+    "bytes": 40348668,
+    "path": "/home/ubuntu/workspace/jetstreamer/target/release/build/librocksdb-sys-a53c016568a6018c/out/librocksdb.a",
+    "sha256": "696578bf261a9d032604b98b6d86d134951b45c72b582c7cdc272d8bf69bfc00"
+  },
+  "test_harness_strategy": "one-cargo-test-no-run-exact-selectors",
+  "test_selectors": [
+    "checkpoint_continuation231::adjacent::route::tests::retained_requires_all_five_checkpoints",
+    "checkpoint_continuation231::adjacent::route::tests::actual_source_checkpoints_and_recovered_predecessor",
+    "checkpoint_continuation231::adjacent::route::tests::retained_successor_plan_requires_build_bound_worker_and_source_pins",
+    "checkpoint_continuation231::adjacent::tests::adjacent_dispatch_requires_exact_scope",
+    "checkpoint_continuation231::adjacent::tests::adjacent_restart_keeps_the_terminal_checkpoint_pending_until_replay",
+    "checkpoint_continuation231::tests::entrypoint_rejects_other_plans_and_routes_before_dispatch",
+    "checkpoint_continuation231::tests::restart_checks_native_consensus_and_uses_only_the_live_initialized_cursor"
+  ],
+  "toolchain": {
+    "cargo": {
+      "bytes": 40688400,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "sha256": "ff3022fcbd13b08434ea7afde9a0ef9d5b3f5c17b5fc7a40031be3ee000a6a24"
+    },
+    "rustc": {
+      "bytes": 645016,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+    },
+    "rustdoc": {
+      "bytes": 12806952,
+      "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustdoc",
+      "sha256": "20cd7cc9f165bf75caa8d9e8dd06b0cfdad17550eb27a0cdfeba105e9bab618a"
+    }
+  },
+  "tree": null
+}
