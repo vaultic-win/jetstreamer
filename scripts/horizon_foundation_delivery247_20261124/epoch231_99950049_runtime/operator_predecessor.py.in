@@ -1,0 +1,8 @@
+    summary=bound(profile['node_plan_inputs']['predecessor_verification'])
+    small=layout['small_inputs'];full=bound(small['full_poh']);strict=bound(small['predecessor_overlap']);drain=bound(small['predecessor_drain'])
+    assert summary['original_unit_succeeded'] is False and summary['full_poh_verified'] and summary['strict_overlap_verified']
+    assert summary['full_poh']==small['full_poh'] and summary['strict_overlap']==small['predecessor_overlap'] and summary['recovery_drain']==small['predecessor_drain']
+    assert previous['private_output']['terminal_checkpoint']['slot']==99941839 and previous['guard_drained'] and previous['failure'] is None
+    assert full['producer_invocation']==previous['invocation_id']==strict['successor_invocation'] and full['archive']==previous['private_output']['archive']
+    assert full['full_poh_verified'] and full['positions']==22465 and full['blocks']==20700 and full['skipped_slots']==1765
+    assert drain['completion']==small['recovery_completion'] and drain['overlap_invocation']==summary['overlap_invocation'] and drain['overlap_unit_succeeded']

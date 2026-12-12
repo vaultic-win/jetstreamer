@@ -86,7 +86,10 @@ def render(pins,source,refs):
         if n=='finalize.py':
             s=s.replace('positions=22465,blocks=20700,skips=1765,strict_overlap_required_positions=15114','positions=30675,blocks=28000,skips=2675,strict_overlap_required_positions=22465').replace('strict15114','strict22465')
         if n=='prepare.py':
-            s=s.replace("release=M['bound'](refs['native_release'])","assert refs['native_release']==dict(path='/var/lib/jetstreamer/horizon212-264-266-corrective-native-build-dec12-v1/native-roster-release.json',sha256='f68f2f1e571c92634e232f990469570f02c0435e485d2443cbe5c61d0c285e16');release=M['bound'](refs['native_release'])")
+            s=s.replace("release=M['bound'](refs['native_release'])","q=runpy.run_path(str(HERE.parent/'epoch227_98257605_parent/qualified_release.py')); ref=lambda p:M['reference'](Path(p),512<<20); release=q['native'](refs['native_release'],M['bound'],ref,M['closed']);q['current_sources'](R,M['bound'](release['build']))")
+            s=s.replace("completion=M['bound'](refs['report_completion']);observer=M['bound'](completion['observer'])","deadline=q['report'](refs['report_completion'],refs['native_release'],M['bound'],ref,M['closed'],lambda b:q['current_sources'](R,b))")
+            s=s.replace("next_routine_not_before_utc=observer['cadence']['next_routine_observation_not_before_utc']","next_routine_not_before_utc=deadline")
+
         put(NEW/n,s)
     for n in ('auxiliary.py','prepare-230.py'):put(NEW/n,(PARENT/n).read_text())
     put(NEW/'fit.py',(PARENT/'fit.py').read_text()+"\nLOCK=V/'horizon-seven-publication-controller-v222/cycle.lock'\n")

@@ -31,6 +31,21 @@ class Namespace(unittest.TestCase):
         for k,val in [('metadata_aliases',[]),('indices',[]),('run_root',donor['run_root'])]:
             changed=copy.deepcopy(layout);changed[k]=val
             with self.subTest(k=k),self.assertRaises(AssertionError):c['request_fields'](request|{'layout':changed})
+    def test_helper_uses_sealed_git_bound_inputs_and_both_exact_command_vectors(self):
+        h=runpy.run_path(str(Path(__file__).with_name('prepare_helper.py')))
+        r={'path':'/var/lib/jetstreamer/horizon266-115150480-controls-union229-dec12-v1-native/native-roster-release.json','sha256':'8'*64}
+        payload=self.files[str(h['REL'])].encode()
+        built=h['render']('f'*40,payload,r)
+        inputs=json.loads(built['sources.json'])
+        self.assertEqual(built['runtime.rs'],payload)
+        self.assertEqual(inputs['source']['sha256'],__import__('hashlib').sha256(payload).hexdigest())
+        for name in ('admit.py','build.py','verify-drain.py'):ast.parse(built[name])
+        self.assertIn(r['sha256'].encode(),built['admit.py'])
+        self.assertIn(Path(r['path']).parent.name.encode(),built['admit.py'])
+        self.assertIn(b"b['source']==inputs['source']",built['verify-drain.py'])
+        self.assertIn(b"assert cmd==manifest['commands'][index]",built['build.py'])
+        for argv in inputs['commands']:self.assertIn(str(h['KIT']/'runtime.rs'),argv)
+        self.assertIn('--test',inputs['commands'][0]);self.assertNotIn('--test',inputs['commands'][1])
     def test_generated_syntax_and_scope(self):
         for name,text in self.files.items():
             if name.endswith('.py'):ast.parse(text)
