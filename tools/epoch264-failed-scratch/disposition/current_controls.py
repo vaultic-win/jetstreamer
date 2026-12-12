@@ -41,6 +41,13 @@ def report_fields(reference,completion,cfg,observer,fleet,now):
     assert start<=now<end==start+1800
     return start,end
 
+def checked_control_count(C,current,active,branch):
+    compiled = set()
+    for reference in [*active['builds'].values(),current['startup']['builds']['collector']]:
+        compiled.update(C['bound'](reference)['source_hashes'])
+    assert len(compiled)==(854 if branch=='upload_controls253' else 853)
+    return len(compiled)
+
 def selections(C,release_ref,report_ref):
     J,D,P=modules(C)
     complete=C['bound'](report_ref);cfg=C['bound'](complete['configuration'])
@@ -69,12 +76,13 @@ def selections(C,release_ref,report_ref):
     docs=D['checked'](P,cfg,C['bound'])
     if docs is not None:assert branch=='upload_controls253'
     assert tip==C['tip']() and C['ref'](report_ref['path'])==report_ref
+    phase=accepted229(C,complete,fleet,cfg)
     return dict(release=release_ref,artifact=rr['roster'],build=active['builds']['native'],
         drain=active['drains']['native'],report=report_ref,deadline=end,shared_revision=tip,
-        fleet_acceptance=active['builds']['fleet'],compiled_source_count=854 if branch=='upload_controls253' else 853,
+        fleet_acceptance=active['builds']['fleet'],compiled_source_count=checked_control_count(C,current,active,branch),
         current_controls=dict(schema='foundation-264-disposition-current-controls-v1',route=branch,
             configuration=complete['configuration'],sampled_seconds=start,joint_control=cfg['joint_control'],
-            reviewed=current,closed253=D['CLOSED253'],delivery253=cfg.get('delivery253'),
+            reviewed=current,closed253=D['CLOSED253'],delivery253=cfg.get('delivery253'),closed229=phase,
             closure_authorizes_retirement=False),publication_authorized=False)
 
 def current_selection(C,selection):
@@ -104,42 +112,53 @@ def original229(t,a,l):
     assert a['publication_authorized'] is False
     return l['owner']
 
+FULL229=dict(path=str(VERIFY229/'verified-drain.json'),sha256='f8ca3c1c459f52c2317d327f615c0a71ccfc019c48341c16914e59e8d95b24a4')
+STRICT229=dict(path=str(ROOT229/'strict-overlap-verified-drain.json'),sha256='ebb47b67bf3c61c0d6cec9bfd10d491ee9891823275fda9ab8547bd8acdc349e')
+LIVE_CUT='cfac1dfd0a5091f670f6db01792caf0c37ec6e30ef2f4f373fe8df597699e2cd'
+
+def handoff229(fleet,plan,launch,required):
+    """v1018 tracked the comparator before it drained. Later reports bind its completion."""
+    gate=plan['gates']['229']
+    evidence=gate['evidence']
+    assert gate['state']=='blocked-qualification' and not any(x['epoch']==229 for x in fleet['active'])
+    for receipt in required:
+        assert receipt in evidence
+        assert all(r==receipt for r in evidence if r['path']==receipt['path'])
+    unit=launch['owner']['Id']
+    assert unit in plan['tracked_units']
+    row=fleet['unit_census'][unit]
+    if fleet['plan_sha256']==LIVE_CUT:
+        assert row['ActiveState']=='active' and row['SubState']=='running'
+        assert all(row[k]==launch['owner'][k] for k in ('Id','InvocationID','MainPID','ControlGroup'))
+    else:
+        assert row['ActiveState']=='inactive' and STRICT229 in evidence
+
+def accepted229(C,completion,fleet,cfg):
+    J,_,_=modules(C)
+    original229(C['bound'](TERMINAL229),C['bound'](ADMISSION229),C['bound'](LAUNCH229))
+    registration=cfg['live_diagnostics']['229']
+    assert registration==C['bound'](TERMINAL229)['launch']
+    plan_ref=dict(path=fleet['plan'],sha256=fleet['plan_sha256'])
+    assert Path(plan_ref['path'])==Path(completion['fleet']['path']).with_name('fleet-plan.json')
+    plan=C['bound'](plan_ref)
+    assert plan['observer']==completion['observer'] and plan['output']==completion['fleet']['path']
+    full=C['bound'](FULL229);strict=C['bound'](STRICT229)
+    assert strict['launch']['sha256']=='534ab66bd93b6c7b2c4e066edbe8e9b6324f17c073b90eba98793c369074f5c1'
+    launch=C['bound'](strict['launch'])
+    assert launch['owner']['InvocationID']=='b04c4ec5093448b9a0eb6862a26a7250'
+    proofs={}
+    J['verified229'](C['bound'](registration),TERMINAL229,VERIFY229,full,C['bound'](full['completion']),proofs,{},C['ref'],C['bound'])
+    assert proofs['strict_overlap_drain']==STRICT229
+    handoff229(fleet,plan,launch,[registration,TERMINAL229,LAUNCH229,full['completion'],FULL229,launch['plan'],strict['launch']])
+    return dict(plan=plan_ref,full=FULL229,strict=STRICT229)
+
 def phase229(C,census,cfg):
-    """Use explicit current evidence; a full drain never implies strict completion."""
-    J,_,_=modules(C);r=J['ROUTES']['229'];owners=census['owners']
-    original=original229(C['bound'](TERMINAL229),C['bound'](ADMISSION229),C['bound'](LAUNCH229))
-    assert cfg['live_diagnostics']['229']==C['bound'](TERMINAL229)['launch']
-    if r['units'][0] in owners:
-        live=owners[r['units'][0]]['systemd']
-        assert all(live[k]==v for k,v in original.items())
-        assert census['verification_handoffs'][r['units'][0]]==ADMISSION229
-    evidence=cfg.get('evidence_additions',{}).get('229',[])
-    def exact(path,required):
-        found={v['sha256']:v for v in evidence if v['path']==str(path)}
-        assert len(found)<=1
-        if required:assert len(found)==1,str(path)
-        return next(iter(found.values())) if found else None
-    full_ref=exact(r['verify']/'verified-drain.json',False)
-    strict_ref=exact(r['state']/'strict-overlap-verified-drain.json',False)
-    assert not strict_ref or full_ref
-    result=dict(full=full_ref,strict=strict_ref)
-    if full_ref:
-        full=C['bound'](full_ref);completed=C['bound'](full['completion'])
-        terminal=completed['terminal'];claim=C['bound'](cfg['live_diagnostics']['229'])
-        lane={};proofs={}
-        J['verified229'](claim,terminal,r['verify'],full,completed,proofs,lane,C['ref'],C['bound'])
-        assert proofs.get('strict_overlap_drain')==strict_ref
-        for unit in r['units'][:3]:assert unit not in owners
-    if strict_ref:assert r['units'][-1] not in owners
-    if r['units'][-1] in owners:
-        assert full_ref and not strict_ref
-        row=owners[r['units'][-1]]['systemd']
-        launch_ref=exact(r['state']/'strict-launch.json',True);launch=C['bound'](launch_ref)
-        assert launch['owner']['InvocationID']==row['InvocationID']
-        assert launch['owner']['Id']==row['Id']==r['units'][-1]
-        plan=C['bound'](launch['plan'])
-        assert plan['drain']==full_ref and plan['completion']==C['bound'](full_ref)['completion']
-    return result
+    J,_,_=modules(C)
+    r=J['ROUTES']['229']
+    assert all(unit not in census['owners'] and unit not in census['verification_handoffs'] for unit in r['units'])
+    assert '229' not in census['periodic_guards'] and not census.get('active_hourly_229_registration')
+    assert C['bound'](STRICT229)['strict_overlap_verified'] is True
+    assert C['bound'](TERMINAL229)['launch']==cfg['live_diagnostics']['229']
 
 def fresh(C,census,selection,fit):
     current_selection(C,selection)
@@ -161,5 +180,6 @@ def fresh(C,census,selection,fit):
     elif docs is not None:
         assert docs['completion'] is not None,'inactive delivery requires genuine completion or separately qualified failure'
     assert D['EXCLUDED'] not in owners
+    assert '264' not in census['periodic_guards'] and not census.get('active_hourly_264_registration')
     phase229(C,census,cfg)
     assert C['ref'](selection['report']['path'])==selection['report']

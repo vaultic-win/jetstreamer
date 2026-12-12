@@ -60,6 +60,26 @@ class Current(unittest.TestCase):
         self.assertEqual(Q['LANES']['264'][4],147.5)
         for key in ('required_disk_bytes','verification_handoff_disk_bytes','required_hard_memory_bytes','required_remaining_memory_bytes'):
             self.assertIn(key,current)
+    def test_post_cut_comparison(self):
+        root=Path('/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1018')
+        receipt=C['bound'](dict(path=str(root/'completion.json'),sha256='29c8ae1b6c8726b1c59dd935164b02f70a16672337d51086900c1cc25c7dbbb0'))
+        fleet=C['bound'](receipt['fleet']);cfg=C['bound'](receipt['configuration'])
+        phase=X['accepted229'](C,receipt,fleet,cfg)
+        self.assertEqual(phase['strict'],X['STRICT229'])
+        plan=C['bound'](phase['plan'])
+        launch=C['bound'](C['bound'](X['STRICT229'])['launch'])
+        unit=launch['owner']['Id']
+        for k in ('MainPID','InvocationID','Id','ActiveState','ControlGroup','SubState'):
+            altered=copy.deepcopy(fleet)
+            altered['unit_census'][unit][k]='foreign'
+            with self.assertRaises(AssertionError):
+                X['handoff229'](altered,plan,launch,[X['FULL229']])
+        plan['gates']['229']['evidence'].remove(X['FULL229'])
+        with self.assertRaises(AssertionError):X['handoff229'](fleet,plan,launch,[X['FULL229']])
+        c=dict(owners={},verification_handoffs={},periodic_guards={})
+        X['phase229'](C,c,cfg)
+        c['owners'][unit]={}
+        with self.assertRaises(AssertionError):X['phase229'](C,c,cfg)
     def test_source_imports_and_bindings(self):
         for n,h in X['SOURCES'].items():self.assertEqual(hashlib.sha256((HERE/n).read_bytes()).hexdigest(),h)
         _,out=R['render']()
