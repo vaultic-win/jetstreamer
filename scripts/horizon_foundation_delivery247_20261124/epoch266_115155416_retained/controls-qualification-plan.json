@@ -28,10 +28,14 @@
   "production_admitted": false,
   "production_profile": {
     "path": "/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1/profile.json",
-    "sha256": "fb150aa1def9b73cfd7fbe3efcb8658954a5bb09b5cac0cce7c2047756290f37"
+    "sha256": "1d037258af4ca9e239d6c39acd6c9ed5c10ea4ef7c89aa39b408781e56eb44e2"
   },
   "production_state": "/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1",
   "publication_authorized": false,
+  "required_new_source_paths": [
+    "scripts/horizon_foundation_delivery247_20261124/epoch266_115155416_retained/worker_exec_probe.py",
+    "scripts/horizon_foundation_delivery247_20261124/epoch266_115155416_retained/test_worker_exec_probe.py"
+  ],
   "resource_census_taken": false,
   "roles": {
     "collector": {
@@ -688,6 +692,12 @@
         [
           "/tmp/roster-tests",
           "--exact",
+          "native262::foundation_roster::retained266_115155416::tests::retained_266_worker_execution_rejects_noexec_source_or_unreaped_child",
+          "--test-threads=1"
+        ],
+        [
+          "/tmp/roster-tests",
+          "--exact",
           "native262::foundation_roster::retained266_115155416::tests::retained_266_production_release_rejects_mount_or_privilege_drift",
           "--test-threads=1"
         ],
@@ -859,6 +869,7 @@
         "native262::foundation_roster::retained266_115155416::tests::retained_266_115155416_quote_emits_the_guard_floor_and_profile_lineage"
       ],
       "normal_test_selectors": [
+        "native262::foundation_roster::retained266_115155416::tests::retained_266_worker_execution_rejects_noexec_source_or_unreaped_child",
         "native262::foundation_roster::retained266_115155416::tests::retained_266_production_release_rejects_mount_or_privilege_drift",
         "native262::foundation_roster::retained266_115155416::tests::retained_266_live_receipt_schemas_match_the_launcher",
         "native262::foundation_roster::retained266_115155416::tests::retained_266_rejects_consensus_and_cursor_drift"
@@ -867,8 +878,8 @@
     }
   },
   "schema": "foundation-266-115155416-controls-source-qualification-plan-v1",
-  "source_base": "87b74f6884b6f87fa65b8f78fabf3c7e3f2f98b0",
-  "source_checkout": "/home/ubuntu/.jetstreamer-private/foundation266-retained115155416-controls-dec12",
+  "source_base": "99ba36eaed3c185fc66c1770f5f228a8e8b1bdf8",
+  "source_checkout": "/home/ubuntu/.jetstreamer-private/foundation266-retained115155416-exec-proof-dec12",
   "strict_overlap": {
     "blocks": 13200,
     "first": 115133734,
@@ -878,5 +889,6 @@
     "raw_end": 188252779262,
     "raw_start": 188195934302,
     "skips": 3547
-  }
+  },
+  "worker_execution_proof_required_before_node_exec": true
 }

@@ -241,8 +241,8 @@ const RETAINED_115155416_266_UNIT: &str = "horizon-qualify-266-115155416-retaine
 const RETAINED_115155416_266_STATE: &str = "horizon266-115155416-retained-disk-dec12-v1";
 const RETAINED_115155416_266_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-266-115155416-retained-v2";
 const RETAINED_115155416_266_PROFILE: &str = "/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1/profile.json";
-const RETAINED_115155416_266_PROFILE_SHA: &str = "fb150aa1def9b73cfd7fbe3efcb8658954a5bb09b5cac0cce7c2047756290f37";
-const RETAINED_115155416_266_PREFLIGHT_SHA: &str = "15f3dea98f7c2f57a737305af432237f1a3bb56d94123d0a3b5a65f728171882";
+const RETAINED_115155416_266_PROFILE_SHA: &str = "1d037258af4ca9e239d6c39acd6c9ed5c10ea4ef7c89aa39b408781e56eb44e2";
+const RETAINED_115155416_266_PREFLIGHT_SHA: &str = "f644b417790fc18172a297b976996acbc6e01f897e195b8fcfecdae4180db5a2";
 const RETAINED_115150480_266_CAP: u64 = 192 << 30;
 const RETAINED_115150480_266_UNIT: &str = "horizon-qualify-266-115150480-retained-disk-v1.service";
 const RETAINED_115150480_266_STATE: &str = "horizon266-115150480-retained-disk-dec12-v1";
@@ -4496,6 +4496,11 @@ fn check_following_retained_266_recorder(profile: &Value, predecessor: &Value, b
     ensure!(
         profile["unit"] == RETAINED_115155416_266_UNIT
             && profile["schema"] == "foundation-epoch266-115155416-retained-disk-runtime-profile-v1"
+            && profile["worker_execution_route"]["method"] == "hash-copy-then-exec"
+            && profile["worker_execution_route"]["source_mount_noexec"] == true
+            && profile["worker_execution_route"]["guarded_probe_required"] == true
+            && profile["worker_execution_route"]["probe_protocol_frames"] == 0
+            && profile["worker_execution_route"]["parent_historical_source_sha256"] == "b703a57f4e7590065e8e7693290a747d73ee5b0ca52b420f7884e8d844eebaa6"
             && profile["first_slot"] == 115_133_734 && profile["last_slot"] == 115_155_416
             && profile["expected_positions"] == 21_683 && profile["expected_blocks"] == 17_200
             && profile["expected_worker_restore_cursor"] == 188_195_934_302_u64
@@ -5577,8 +5582,8 @@ fn check_disk_ext4_bindings(
     let next_recorder = claim.unit == RECORDER_115133733_266_UNIT;
     let following_retained_recorder = claim.unit == RETAINED_115155416_266_UNIT;
     if following_retained_recorder {
-        let ready = evidence(&startup,"ready")?;
-        let remount = evidence(&startup,"remount_proof")?;
+        let ready = evidence(&startup,"verified_ready")?;
+        let remount = evidence(&startup,"verified_remount")?;
         ensure!(startup["privileges_dropped"] == true && ready["privileges_dropped"] == true
             && ready["remount_proof"] == startup["remount_proof"]
             && remount["invocation"] == startup["producer"]["producer_invocation_id"]
@@ -5589,6 +5594,27 @@ fn check_disk_ext4_bindings(
             "retained 266 production privilege drop or private remount differs");
         let mounts=remount["after"].as_array().context("retained 266 remount evidence")?;
         let inputs=profile["readonly_bindings"].as_array().context("retained 266 held inputs")?;
+        let execution=evidence(&startup,"worker_execution_proof")?;
+        ensure!(execution["schema"]=="foundation-266-115155416-guarded-worker-copy-exec-v1"
+            && execution["producer_invocation"]==startup["producer"]["producer_invocation_id"]
+            && execution["producer_pid"]==startup["producer"]["main_pid"]
+            && execution["worker_execution_route"]==profile["worker_execution_route"]
+            && execution["runner_plan_sha256"]==ready["runner_plan_sha256"]
+            && execution["guard_release"]==startup["published_sample"]
+            && execution["producer_mount_namespace"]==remount["private_mount_namespace"]
+            && execution["source_binding"]==profile["readonly_bindings"][5]
+            && execution["copy"]["sha256"]==profile["worker"]["sha256"]
+            && execution["copy"]["identity"]["inode"]!=execution["source_binding"]["inode"]
+            && execution["child_executable_identity"]==execution["copy"]["identity"]
+            && execution["copy"]["identity"]["mode"]==360 && execution["copy"]["identity"]["uid"]==1000
+            && execution["child_uids"]==json!([1000,1000,1000,1000]) && execution["child_gids"]==json!([1000,1000,1000,1000])
+            && execution["child_groups"]==json!([]) && execution["child_no_new_privileges"]==1
+            && ["CapInh","CapPrm","CapEff","CapBnd","CapAmb"].iter().all(|key|execution["child_capabilities"][*key]==0)
+            && execution["stdin_bytes_sent"]==0 && execution["initialize_request_sent"]==false
+            && execution["returncode"]==0 && execution["stdout_bytes"]==0 && execution["stderr_bytes"]==0
+            && execution["child_reaped"]==true && execution["replay_requested"]==false
+            && execution["publication_authorized"]==false,
+            "retained 266 guarded copied-worker execution differs");
         ensure!(mounts.len()==6 && inputs.len()==6 && mounts.iter().zip(inputs).all(|(m,i)|
             m["target"]==i["destination"] && m["flags"].as_array().is_some_and(|flags|
                 ["ro","nosuid","nodev","noexec"].iter().all(|f|flags.contains(&json!(f))))),

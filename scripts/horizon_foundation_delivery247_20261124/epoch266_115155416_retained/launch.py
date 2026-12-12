@@ -18,9 +18,9 @@ STATE = Path('/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1')
 UNIT = 'horizon-qualify-266-115155416-retained-disk-v1.service'
 GUARD = 'horizon-266-115155416-retained-disk-protective-v1'
 TERMINAL = 'epoch266-115155416-retained-disk-terminal-v1.service'
-PROFILE = {'path': '/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1/profile.json', 'sha256': 'fb150aa1def9b73cfd7fbe3efcb8658954a5bb09b5cac0cce7c2047756290f37'}
-PREFLIGHT = {'path': '/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1/preflight.json', 'sha256': '15f3dea98f7c2f57a737305af432237f1a3bb56d94123d0a3b5a65f728171882'}
-STARTUP = {'path': '/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1/assets/disk_startup.py', 'sha256': '6b3ee31f070080f3c7e33e94c5edf557bca52bb96a1b29cb4dea5376fd4614e3'}
+PROFILE = {'path': '/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1/profile.json', 'sha256': '1d037258af4ca9e239d6c39acd6c9ed5c10ea4ef7c89aa39b408781e56eb44e2'}
+PREFLIGHT = {'path': '/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1/preflight.json', 'sha256': 'f644b417790fc18172a297b976996acbc6e01f897e195b8fcfecdae4180db5a2'}
+STARTUP = {'path': '/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1/assets/disk_startup.py', 'sha256': '84878af08d9f48a6115c6740786fa03e6f4615fe7b51fda99732f178fb26a103'}
 VERIFIER = "foundation-266-115155416-retained-verification-dispatch-v1.service"
 VERIFICATION_DIR = BASE / "horizon266-115155416-retained-private-verification-v1"
 VERIFICATION_SCOPE = VERIFICATION_DIR / "dispatch-scope.json"
@@ -164,6 +164,7 @@ def standing(ops, release_digest):
         local + "render_profile.py": STATE / "render_profile.py",
         local + "account_controller.py": STATE / "account_controller.py",
         local + "disk_startup.py": Path(STARTUP["path"]),
+        local + "worker_exec_probe.py": STATE / "assets/worker_exec_probe.py",
         "epoch266_115155416_namespace_v2/mount_namespace.py": STATE / "assets/mount_namespace.py",
         "epoch230_99633916_disk_runtime/disk_layout.py": STATE / "assets/disk_layout.py",
         "epoch229_98977566_trace/epoch227_split_startup.py": STATE / "assets/epoch227_split_startup.py",
@@ -455,6 +456,19 @@ def start(ops, release, profile, quote_ref, quote, fit):
         token_root = STATE / "tokens" / invocation
         token_root.mkdir(mode=0o700)
         held = startup["issue"](Path(plan["path"]), plan["sha256"])
+        held['verified_ready']=publish(STATE/'startup-ready-attested.json',held.pop('ready_document'))
+        held['verified_remount']=publish(STATE/'startup-remount-attested.json',held.pop('remount_document'))
+        execution_path=ROOT/'receipts/worker-execution-proof.json'
+        wait(lambda: execution_path if execution_path.is_file() else None,15,'guarded worker copy/exec proof did not complete')
+        execution_ref,execution,_=startup['native'].read_document(execution_path,1000)
+        startup['worker_exec_probe'].validate_receipt(execution,profile,plan['sha256'],invocation,pid)
+        assert execution['guard_release']==held['published_sample']
+        assert startup['worker_exec_probe'].identity(execution['copy']['path'])==execution['copy']['identity']
+        assert ref(execution['copy']['path'],False)['sha256']==profile['worker']['sha256']
+        held['worker_execution_source']=execution_ref
+        held['worker_execution_proof']=publish(STATE/'worker-execution-proof.json',execution)
+        approval=dict(schema='foundation-266-worker-execution-approval-v1',unit=UNIT,producer_invocation=invocation,runner_plan_sha256=plan['sha256'],source_proof=execution_ref,approved=True)
+        held['worker_execution_approval']=startup['native'].publish_sample(startup_root/'worker-execution-approved.json',encoded(approval))
         startup_ref = publish(STATE / "startup-release.json", held)
         token = publish(token_root / "guard-admission.json", {
             "unit": UNIT, "invocation_id": invocation, "guard_plan": guard, "admission": admission,

@@ -23,6 +23,7 @@ native = sibling("epoch227_split_startup")
 record = sibling("epoch229_demotion_startup").record
 disk_layout = sibling("disk_layout")
 mount_namespace = sibling("mount_namespace")
+worker_exec_probe = sibling("worker_exec_probe")
 
 UNIT = "horizon-qualify-266-115155416-retained-disk-v1.service"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-266-115155416-retained-v2")
@@ -30,7 +31,7 @@ STATE = Path("/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1")
 GUARD = "/var/lib/jetstreamer/horizon229-98947168-scratch96-guard-v1/guard"
 GUARD_SHA = "12ac337d91cc66e53c1b1038a48205cf161adf21aa7c2734316afdc18bc98da9"
 PROFILE = Path("/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1/profile.json")
-PROFILE_SHA = "fb150aa1def9b73cfd7fbe3efcb8658954a5bb09b5cac0cce7c2047756290f37"
+PROFILE_SHA = "1d037258af4ca9e239d6c39acd6c9ed5c10ea4ef7c89aa39b408781e56eb44e2"
 GUARD_TIMER = "horizon-266-115155416-retained-disk-protective-v1.timer"
 STARTUP_SECONDS = 90
 HOME_CAP = 192 << 30
@@ -152,7 +153,7 @@ def issue(plan_path, plan_sha):
             assert time.monotonic_ns() // 1000 < deadline
             assert disk_layout.attest(profile, plan["unit"], invocation) == layout
             return {
-                "disk_layout": layout, "remount_proof":remount_ref,"privileges_dropped":True, "producer": identity, "timer": active_timer, "ready": ready_ref, "guard_plan": guard_ref,
+                "disk_layout": layout, "remount_proof":remount_ref,"privileges_dropped":True, "ready_document":ready,"remount_document":remount, "producer": identity, "timer": active_timer, "ready": ready_ref, "guard_plan": guard_ref,
                 "source_sample": source, "published_sample": native.publish_sample(destination, raw),
             }
         time.sleep(0.1)
@@ -244,6 +245,20 @@ def run(plan_path, plan_sha):
         assert matches(sample, ready, plan)
         assert ready["ready_realtime_ns"] // 1_000_000_000 <= sample["recorded_unix_seconds"] <= time.time()
         record(root / "receipts/startup-consumed.json", {"sample": sample_ref, "plan": plan_ref})
+        assert hashlib.sha256(Path(worker_exec_probe.__file__).read_bytes()).hexdigest()==profile['worker_execution_route']['probe_helper']['sha256']
+        proof=worker_exec_probe.execute(profile,plan_sha,sample_ref,mount_namespace)
+        proof_path=root/'receipts/worker-execution-proof.json'
+        record(proof_path,proof)
+        proof_ref=native.read_document(proof_path,1000)[0]
+        approval_path=destination.with_name('worker-execution-approved.json')
+        while time.monotonic_ns() // 1000 < deadline:
+            try:
+                _,approval,_=native.read_document(approval_path,0)
+            except FileNotFoundError:
+                time.sleep(0.05);continue
+            assert approval==dict(schema='foundation-266-worker-execution-approval-v1',unit=UNIT,producer_invocation=invocation,runner_plan_sha256=plan_sha,source_proof=proof_ref,approved=True)
+            break
+        else:raise RuntimeError('root did not accept the guarded worker execution proof')
         assert time.monotonic_ns() // 1000 < deadline
         os.execv(executable, command)
     raise RuntimeError("epoch 266 startup guard did not release the worker")

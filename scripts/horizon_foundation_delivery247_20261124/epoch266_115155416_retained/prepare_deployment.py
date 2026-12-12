@@ -12,8 +12,8 @@ RUNTIME = Path('/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1
 SEALER = Path('/var/lib/jetstreamer/horizon-sealer-umask-fixed-candidate-v1/jetstreamer-seal-deployment')
 EXPECTED_METADATA = {
     "bootstrap-continuity.json": "2cf2c145318f9320ea3e53d587ef19772da0aa6d2ba5cd9c2afca63f84a83625",
-    "profile.json": "fb150aa1def9b73cfd7fbe3efcb8658954a5bb09b5cac0cce7c2047756290f37",
-    "preflight.json": "15f3dea98f7c2f57a737305af432237f1a3bb56d94123d0a3b5a65f728171882",
+    "profile.json": "1d037258af4ca9e239d6c39acd6c9ed5c10ea4ef7c89aa39b408781e56eb44e2",
+    "preflight.json": "f644b417790fc18172a297b976996acbc6e01f897e195b8fcfecdae4180db5a2",
     "recorded-extent.json": "40dbc5973b0d9109eb667a7619b5e0654ca8cb8d1cf502687b23ff2b584714cb",
 }
 SEALER_SHA = '2c939dde066672a13d6119d86dfb2bf460c428fd95e0854da726c6c6419f6853'
@@ -36,6 +36,7 @@ def deployment_rows(profile_dir, checked_source):
     runtime += [(name,checked_source(HERE/name),0o444) for name in ('launch.py','render_profile.py','prepare_verification.py','account_controller.py')]
     common=HERE.parent
     assets=[('disk_startup.py',checked_source(HERE/'disk_startup.py'),0o555),
+            ('worker_exec_probe.py',checked_source(HERE/'worker_exec_probe.py'),0o444),
             ('mount_namespace.py',checked_source(common/'epoch266_115155416_namespace_v2/mount_namespace.py'),0o444),
             ('disk_layout.py',checked_source(common/'epoch230_99633916_disk_runtime/disk_layout.py'),0o444),
             ('epoch227_split_startup.py',checked_source(common/'epoch229_98977566_trace/epoch227_split_startup.py'),0o444),

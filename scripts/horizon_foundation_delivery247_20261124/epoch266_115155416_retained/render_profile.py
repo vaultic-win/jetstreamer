@@ -143,6 +143,13 @@ def seal(bank_digest, fixture_digest):
         expected_warmup_positions=0,expected_warmup_blocks=0,disk_bytes_whole_tree=192*GIB,placement_home_bytes=192*GIB+(8<<30)+(128<<20),
         retained_input_bytes_to_transfer=0,readonly_bindings=binding,required_readonly_mount_flags=["ro","nosuid","nodev","noexec"],qualified_mount_helper=fixture["mount_helper"],qualified_mount_proof=fixture["remount_proof"],guard_fixture=fixture_ref,exact_disk_namespace_fixture=fixture_ref,fixture_pid1_drain=fixture_ref,namespace_fixture=fixture_ref,
         placement_proposal=dict(prior["placement_proposal"],disk_bytes_whole_tree=192*GIB),native_cli_qualified=True,production_admitted=False,publication_authorized=False)
+    actor=Path(__file__).with_name('worker_exec_probe.py')
+    route=runpy.run_path(str(actor))
+    manifest=read(route['MANIFEST'])
+    need(any(row==dict(path='jetstreamer-node/src/historical.rs',sha256=route['HISTORICAL_SHA']) for row in manifest['blobs']),'actual parent copy/exec compiled source')
+    need(manifest['source']==p['source_revision'],'compiled parent source revision')
+    p['worker_execution_route']=dict(schema='foundation-266-private-copied-worker-route-v1',parent_revision=route['PARENT_REVISION'],parent_historical_source_sha256=route['HISTORICAL_SHA'],parent_source_manifest=route['MANIFEST'],method='hash-copy-then-exec',source_mount_noexec=True,runtime_copy_mode=0o550,guarded_probe_required=True,probe_protocol_frames=0,probe_maximum_seconds=route['MAX_SECONDS'],probe_maximum_copy_bytes=route['MAX_BYTES'],probe_directory=str(ROOT/'scratch/worker-execution-proof'),probe_helper=dict(path=str(STATE/'assets/worker_exec_probe.py'),sha256=hashlib.sha256(actor.read_bytes()).hexdigest()))
+    route['policy'](p)
     profile=save("profile.json",p)
     return profile,save("preflight.json",dict(schema="foundation-epoch266-115155416-retained-disk-preflight-v1",profile=profile,first_slot=FIRST,last_slot=LAST,
         bootstrapped_from=ns["bootstrap_custody"],restored_bank=cold_ref,exact_disk_namespace_fixture=fixture_ref,guard_fixture=fixture_ref,qualified_namespace_stdout=fixture["stdout"],kernel_worker_execve_errno="EACCES",

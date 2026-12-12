@@ -11,6 +11,7 @@ STATE=Path('/var/lib/jetstreamer/horizon266-115155416-retained-disk-dec12-v1')
 
 REQUIRED_TESTS = {
     "roster": (
+        "native262::foundation_roster::retained266_115155416::tests::retained_266_worker_execution_rejects_noexec_source_or_unreaped_child",
         "native262::foundation_roster::retained266_115155416::tests::retained_266_production_release_rejects_mount_or_privilege_drift",
         "native262::foundation_roster::retained266_115155416::tests::retained_266_live_receipt_schemas_match_the_launcher",
         "native262::foundation_roster::retained266_115155416::tests::retained_266_rejects_consensus_and_cursor_drift",

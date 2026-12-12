@@ -12,7 +12,7 @@ DISPATCH=runpy.run_path(str(HERE/'seal_dispatch.py'))
 
 def startup_namespace():
     source=ast.parse((HERE/'disk_startup.py').read_bytes())
-    blocked={'native','record','disk_layout','mount_namespace'}
+    blocked={'native','record','disk_layout','mount_namespace','worker_exec_probe'}
     source.body=[n for n in source.body if isinstance(n,(ast.Import,ast.ImportFrom,ast.FunctionDef)) or isinstance(n,ast.Assign) and not any(isinstance(t,ast.Name) and t.id in blocked for t in n.targets)]
     space={'__file__':str(HERE/'disk_startup.py')}
     exec(compile(source,'static-startup','exec'),space)
@@ -77,6 +77,19 @@ class Controls(unittest.TestCase):
         self.assertIn('compare-retained266-115155416-strict-overlap',actor)
         self.assertIn('strict_overlap_verified=True,overlap_positions=16747',actor)
         self.assertIn('positions=21683,blocks=17200,skipped_slots=4483',actor)
+
+    def test_guarded_execution_requires_root_acceptance_before_node_exec(self):
+        tree=ast.parse((HERE/'disk_startup.py').read_bytes())
+        run=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='run')
+        source=ast.unparse(run)
+        calls=['worker_exec_probe.execute(',"record(proof_path, proof)","native.read_document(approval_path, 0)",'os.execv(executable, command)']
+        offsets=[source.index(c) for c in calls]
+        self.assertEqual(offsets,sorted(offsets))
+        launch=(HERE/'launch.py').read_text()
+        self.assertIn("ref(execution['copy']['path'],False)",launch)
+        self.assertLess(launch.index("validate_receipt(execution"),launch.index("publish_sample(startup_root/'worker-execution-approved.json'"))
+        self.assertIn("held['verified_ready']=publish",launch)
+        self.assertIn("held['verified_remount']=publish",launch)
 
     def test_mount_scope_preserves_all_six_without_payload_copy(self):
         m=startup_namespace();rows=[dict(kind=str(i),destination='/held/'+str(i)) for i in range(6)]

@@ -31,7 +31,7 @@ ACCOUNTS = "HGTCpSDBsESkrGitfPv3rMkaXtWUV2RzKSWko425r2Qu"
 HELPER = V / "horizon212-91635541-private-verification-v1/dispatch.py"
 HELPER_SHA = "dd87bca8ef1e9c2e717903b9b4e27c57ab5b887724bca7cb07b61d1869af03b4"
 COMPARISON_PATHS = Path("/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/296-reader-post-resume-comparison.json")
-BIND = "fb150aa1def9b73cfd7fbe3efcb8658954a5bb09b5cac0cce7c2047756290f37"
+BIND = "1d037258af4ca9e239d6c39acd6c9ed5c10ea4ef7c89aa39b408781e56eb44e2"
 
 def file_sha(path):
     with Path(path).open("rb") as stream:

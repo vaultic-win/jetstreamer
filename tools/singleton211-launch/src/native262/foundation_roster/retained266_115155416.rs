@@ -17,9 +17,9 @@ pub(super) const TREE: u64 = 192 << 30;
 pub(super) const FIRST: u64 = 115_133_734;
 pub(super) const LAST: u64 = 115_155_416;
 pub(super) const PROFILE_SHA: &str =
-    "fb150aa1def9b73cfd7fbe3efcb8658954a5bb09b5cac0cce7c2047756290f37";
+    "1d037258af4ca9e239d6c39acd6c9ed5c10ea4ef7c89aa39b408781e56eb44e2";
 pub(super) const PREFLIGHT_SHA: &str =
-    "15f3dea98f7c2f57a737305af432237f1a3bb56d94123d0a3b5a65f728171882";
+    "f644b417790fc18172a297b976996acbc6e01f897e195b8fcfecdae4180db5a2";
 pub(super) const ADMISSION_SCHEMA: &str =
     "foundation-epoch266-115155416-retained-disk-admission-v1";
 pub(super) const RELEASE_SCHEMA: &str =
@@ -167,6 +167,11 @@ pub(super) fn preflight() -> Result<Bound> {
     );
     ensure!(
         profile["schema"] == "foundation-epoch266-115155416-retained-disk-runtime-profile-v1"
+            && profile["worker_execution_route"]["method"] == "hash-copy-then-exec"
+            && profile["worker_execution_route"]["source_mount_noexec"] == true
+            && profile["worker_execution_route"]["guarded_probe_required"] == true
+            && profile["worker_execution_route"]["probe_protocol_frames"] == 0
+            && profile["worker_execution_route"]["parent_historical_source_sha256"] == "b703a57f4e7590065e8e7693290a747d73ee5b0ca52b420f7884e8d844eebaa6"
             && profile["unit"] == UNIT
             && profile["run_root"] == ROOT
             && profile["slots"] == json!([FIRST, LAST])
@@ -275,11 +280,40 @@ fn checked_production_release(startup: &Value, ready: &Value, remount: &Value,
     Ok(())
 }
 
+fn checked_worker_execution(proof: &Value, profile: &Value, invocation: &str, pid: u64) -> Result<()> {
+    ensure!(proof["schema"] == "foundation-266-115155416-guarded-worker-copy-exec-v1"
+        && proof["producer_invocation"] == invocation && proof["producer_pid"] == pid
+        && proof["unit"] == UNIT && proof["worker_execution_route"] == profile["worker_execution_route"]
+        && proof["source_binding"] == profile["readonly_bindings"][5]
+        && proof["copy"]["sha256"] == profile["worker"]["sha256"]
+        && proof["copy"]["path"] == format!("{ROOT}/scratch/worker-execution-proof/bound-worker/historical-worker")
+        && proof["copy"]["identity"]["inode"] != proof["source_binding"]["inode"]
+        && proof["copy"]["identity"]["mode"] == 360 && proof["copy"]["identity"]["uid"] == 1000
+        && proof["child_executable_identity"] == proof["copy"]["identity"]
+        && proof["child_parent_pid"] == pid && proof["child_cgroup"] == format!("0::/system.slice/{UNIT}")
+        && proof["child_mount_namespace"] == proof["producer_mount_namespace"]
+        && proof["child_uids"] == json!([1000,1000,1000,1000]) && proof["child_gids"] == json!([1000,1000,1000,1000])
+        && proof["child_groups"] == json!([]) && proof["child_no_new_privileges"] == 1
+        && ["CapInh","CapPrm","CapEff","CapBnd","CapAmb"].iter().all(|key| proof["child_capabilities"][*key] == 0)
+        && proof["copy_mount_flags"].as_array().is_some_and(|f| f.contains(&json!("rw")) && !f.contains(&json!("noexec")))
+        && proof["stdin_bytes_sent"] == 0 && proof["initialize_request_sent"] == false && proof["replay_requested"] == false
+        && proof["returncode"] == 0 && proof["stdout_bytes"] == 0 && proof["stderr_bytes"] == 0 && proof["child_reaped"] == true
+        && proof["publication_authorized"] == false,
+        "retained 266 guarded private copied-worker execution proof differs");
+    Ok(())
+}
+
 pub(super) fn live_startup(startup: &Value, profile: &Value, invocation: &str,
     pid: u64, mount_ns: u64) -> Result<()> {
-    let ready = binding(&startup["ready"])?.sealed()?;
-    let remount = binding(&startup["remount_proof"])?.sealed()?;
+    let ready = binding(&startup["verified_ready"])?.sealed()?;
+    let remount = binding(&startup["verified_remount"])?.sealed()?;
     checked_production_release(startup, &ready, &remount, profile, invocation, pid, mount_ns)?;
+    let execution = binding(&startup["worker_execution_proof"])?.sealed()?;
+    checked_worker_execution(&execution, profile, invocation, pid)?;
+    ensure!(execution["runner_plan_sha256"] == ready["runner_plan_sha256"]
+        && execution["guard_release"] == startup["published_sample"]
+        && execution["producer_mount_namespace"] == remount["private_mount_namespace"],
+        "retained 266 copied-worker proof is outside its guard or namespace");
     let mounts = fs::read_to_string(format!("/proc/{pid}/mountinfo"))?;
     for input in profile["readonly_bindings"].as_array().context("retained 266 input list")? {
         let target = text(input, "destination")?;
@@ -325,6 +359,22 @@ mod tests {
         }
         let mut changed=ready.clone();changed["privileges_dropped"]=json!(false);
         assert!(checked_production_release(&startup,&changed,&remount,&profile,"iid",100,8).is_err());
+    }
+
+    #[test]
+    fn retained_266_worker_execution_rejects_noexec_source_or_unreaped_child() {
+        let profile=json!({"worker_execution_route":{"policy":"exact"},"readonly_bindings":[null,null,null,null,null,{"inode":2}],"worker":{"sha256":"worker"}});
+        let identity=json!({"inode":3,"mode":360,"uid":1000});
+        let proof=json!({"schema":"foundation-266-115155416-guarded-worker-copy-exec-v1","producer_invocation":"iid","producer_pid":10,"unit":UNIT,"worker_execution_route":profile["worker_execution_route"],"source_binding":profile["readonly_bindings"][5],"copy":{"sha256":"worker","path":format!("{ROOT}/scratch/worker-execution-proof/bound-worker/historical-worker"),"identity":identity},"child_executable_identity":identity,"child_parent_pid":10,"child_cgroup":format!("0::/system.slice/{UNIT}"),"child_mount_namespace":{"inode":4},"producer_mount_namespace":{"inode":4},"child_uids":[1000,1000,1000,1000],"child_gids":[1000,1000,1000,1000],"child_groups":[],"child_no_new_privileges":1,"child_capabilities":{"CapInh":0,"CapPrm":0,"CapEff":0,"CapBnd":0,"CapAmb":0},"copy_mount_flags":["rw"],"stdin_bytes_sent":0,"initialize_request_sent":false,"replay_requested":false,"returncode":0,"stdout_bytes":0,"stderr_bytes":0,"child_reaped":true,"publication_authorized":false});
+        checked_worker_execution(&proof,&profile,"iid",10).unwrap();
+        for key in ["schema","producer_invocation","producer_pid","worker_execution_route","source_binding","copy","child_executable_identity","child_uids","child_gids","child_groups","child_capabilities","child_cgroup","child_mount_namespace","copy_mount_flags","stdin_bytes_sent","initialize_request_sent","returncode","stdout_bytes","stderr_bytes","child_reaped","publication_authorized"] {
+            let mut changed=proof.clone();changed[key]=Value::Null;
+            assert!(checked_worker_execution(&changed,&profile,"iid",10).is_err(),"{key}");
+        }
+        let mut changed=proof.clone();changed["copy_mount_flags"]=json!(["rw","noexec"]);
+        assert!(checked_worker_execution(&changed,&profile,"iid",10).is_err());
+        let mut changed=proof.clone();changed["copy"]["identity"]["inode"]=json!(2);
+        assert!(checked_worker_execution(&changed,&profile,"iid",10).is_err());
     }
 
     #[test]
