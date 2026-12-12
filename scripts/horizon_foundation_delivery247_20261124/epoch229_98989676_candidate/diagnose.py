@@ -151,7 +151,7 @@ def runtime():
             and capture["admitted_target"] == reg["target_slot"] == END
             and capture["producer"]["Id"] == reg["unit"] == UNIT
             and capture["producer"]["ExecMainStatus"] == "1"
-            and reg["main_pid"] == 2941189 and I in json.dumps(term), "retained failure")
+            and reg["main_pid"] == 2941189 and term["invocation_id"] == I and term["boot_id"] == BOOT and term["producer_drained"] and term["guard_drained"], "retained failure")
     for name in ("registration", "terminal", "journal"):
         expected = capture[name]
         require(ref(Path(expected["path"]))["sha256"] == expected["sha256"], "capture binding")
