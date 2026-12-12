@@ -86,7 +86,7 @@ class StartupRecovery(unittest.TestCase):
         self.assertTrue(all(v.endswith('_startup264_v3.rs') for v in scope['SUPPLEMENTS'].values()))
         self.assertNotIn('_retained230_99698428.rs',text)
         digest=R['sha'](text)
-        for name in ('launch.py','seal_dispatch.py'):self.assertIn(digest,self.output[R['OP']+name])
+        for name in ('launch.py','seal_dispatch.py','verify_private.py'):self.assertIn(digest,self.output[R['OP']+name])
         restore=runpy.run_path(str(HERE/'restore.py'))
         def read(rev,name):
             if name.endswith(('_retained230_99698428.rs','_joint_memory_v1011.rs')):return ('retained '+name).encode()
@@ -94,6 +94,15 @@ class StartupRecovery(unittest.TestCase):
         out,ledger=restore['plan']('1'*40,read)
         self.assertEqual(len(out),16);self.assertEqual(len(ledger),8)
         self.assertFalse(any(name.endswith('_retained230_99698428.rs') for name in out))
+
+    def test_compiled_verifier_pins_the_generated_gate(self):
+        gate=self.output[R['OP']+'source_gate.py'];digest=R['sha'](gate)
+        actor=self.output[R['OP']+'verify_private.py']
+        body=ast.parse(actor)
+        method=next(n for n in body.body if isinstance(n,ast.FunctionDef) and n.name=='source_gate')
+        pins=[n.value for n in ast.walk(method) if isinstance(n,ast.Constant) and isinstance(n.value,str) and len(n.value)==64]
+        self.assertEqual(pins,[digest])
+        self.assertNotIn(R['A']['SOURCE_GATE_SHA'],actor)
 
     def test_current_source_mapping_checks_actual_restored_new_and_old_bytes(self):
         gate={};exec(self.output[R['OP']+'source_gate.py'],gate)

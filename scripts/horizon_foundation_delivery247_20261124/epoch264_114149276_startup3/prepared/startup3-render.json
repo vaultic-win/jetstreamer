@@ -42,7 +42,7 @@
     "scripts/horizon_foundation_delivery247_20261124/epoch264_114149276_startup3/retry_policy.py": "ce6c21a95ca96ae249994e30318e2fcfac27d3f2dd69a50e27215de1216fd706",
     "scripts/horizon_foundation_delivery247_20261124/epoch264_114149276_startup3/seal_dispatch.py": "a79bd58fd53a34614c131b680434e85455d144ae45a8a2c03e98f7421c192539",
     "scripts/horizon_foundation_delivery247_20261124/epoch264_114149276_startup3/source_gate.py": "e8ba527851a7ba972c1656d373ceefeebb0c85ebf93dd49a56a33d37de7d18f4",
-    "scripts/horizon_foundation_delivery247_20261124/epoch264_114149276_startup3/verify_private.py": "7af86e3b76a41d2cca747834406c619ecfe09b1bbc2a2e9795accd3cbefad03c",
+    "scripts/horizon_foundation_delivery247_20261124/epoch264_114149276_startup3/verify_private.py": "6f01c175e4c013e7d917551ec7c38956b68baf5698232721ef6f98a99ade445b",
     "tools/horizon266-overlap-compare/src/main_retained230_next.rs": "3e88eed538c08d5fd1b65e769ffcde239fc976c9c5caa91a0aec69fdd67f0102",
     "tools/horizon266-overlap-compare/src/terminal/hourly264_114149276_startup3.rs": "17f6053883b5701d88071eb0caba8381162815b989dde1e1ff4fcb85fe8b98fc",
     "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next.rs": "8a1aadb405cce6f2aa7f844928d50ccaa47dda5bd7d7ad9f9cbde9c00feb708b",
@@ -104,5 +104,12 @@
   "publication_authorized": false,
   "revision_before": "e6bf136df4fd652f66c478790cf55c029acacab0",
   "schema": "foundation-264-inert-startup-v3-render-v1",
+  "source_gate_pin_correction": {
+    "compiled_build_performed": false,
+    "generated_gate_sha256": "e8ba527851a7ba972c1656d373ceefeebb0c85ebf93dd49a56a33d37de7d18f4",
+    "previous_actor_sha256": "7af86e3b76a41d2cca747834406c619ecfe09b1bbc2a2e9795accd3cbefad03c",
+    "previous_manifest_sha256": "0fd9c5f9c6bf6868c724c00a90a2551d29bfc661381de09121c8b9540141e1f1",
+    "previous_private": "02e82fc94e26a3dca68f96b49b91682842c966d3"
+  },
   "source_only": true
 }

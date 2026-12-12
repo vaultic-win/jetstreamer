@@ -152,7 +152,7 @@ def operators(meta):
     gate=one(gate,'def git(*args, stdin=None):','SUPPLEMENTS.update('+repr(more)+')\n\ndef git(*args, stdin=None):')
     result[OP+'source_gate.py']=gate
     gate_sha=sha(gate)
-    for name in ('launch.py','seal_dispatch.py'):
+    for name in ('launch.py','seal_dispatch.py','verify_private.py'):
         result[OP+name]=result[OP+name].replace(A['SOURCE_GATE_SHA'],gate_sha)
     # The full pair's compiled bytes are requalified, the old startup checker is preserved.
     launch=result[OP+'launch.py']

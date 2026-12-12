@@ -36,7 +36,7 @@ BIND = "c98249c84aa6236bf4b110cc06f5cb0f5a91fece1c5ca899480301204b3df7d8"
 def source_gate():
     path=Path(__file__).resolve().parent/'source_gate.py'
     if not path.exists():path=RUNTIME/'source_gate.py'
-    assert hashlib.sha256(path.read_bytes()).hexdigest()=="0dd7b67eedaf55dfa358a65938f14e6e787484f0e2198a3fcc92a370c14132c1"
+    assert hashlib.sha256(path.read_bytes()).hexdigest()=="e8ba527851a7ba972c1656d373ceefeebb0c85ebf93dd49a56a33d37de7d18f4"
     return runpy.run_path(str(path))
 
 def file_sha(path):
