@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "epoch": 227,
+  "output_slot_start": 98217356,
+  "output_slot_count": 32214,
+  "runtime": {
+    "generation_profile": "jetstreamer-node/0.9.0/old-faithful-to-horizon-v2@0dc33911378f7e3126fcc2548e08e87a34aa4dd5",
+    "runtime_profile": "solana-v1.6.25",
+    "runtime_admission": "candidate",
+    "runtime_revision": "7de8a55b54d3e11058b82f9483bb405d143b455c",
+    "runtime_toolchain": "rustc 1.51.0 (2fd73fabe 2021-03-23); target=x86_64-unknown-linux-gnu",
+    "runtime_target": "x86_64-unknown-linux-gnu",
+    "genesis_hash": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
+  },
+  "worker_executable_sha256": "a546add6fc856fa1c5a17da4a58330c379833b2222327bb42fa3b3d7c6a675e7",
+  "archive_sha256": "1df7e2a5f6e0cd3988808f0b05daab2f2276c906c032423d77248ecefc970b07",
+  "bootstrap_archive_sha256": null,
+  "bootstrap": {
+    "slot": 98217355,
+    "bank_hash": "6zeeqoEHvLu55jeyZKVyJFcVt1WDcofEmL4tjgaeXBcj",
+    "accounts_hash": "GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx",
+    "last_blockhash": "94ZrM3DhWKJxH7wKcEKFLbNLmWi6sJbrtRuscD1DY24F",
+    "capitalization": 504916604128744770,
+    "transaction_count": 29673310147,
+    "tick_height": 6285910784,
+    "slot_complete": true,
+    "write_count": 0,
+    "next_write_version": 112109474228
+  },
+  "terminal": {
+    "slot": 98249569,
+    "bank_hash": "G7LtuFJTtHNMQwezVeRxiCRMC9Z7bGRVDUU7wiq9S3Lt",
+    "accounts_hash": "BGVNXimwHteg8gfuhQmLK3nDcx3364kpkEV2tTKYDnds",
+    "last_blockhash": "3BPcKjXbmZPqUN7F9kd8htd27XwxYZJmGena9mFU2nPT",
+    "capitalization": 504916511576993832,
+    "transaction_count": 29705891982,
+    "tick_height": 6287972480,
+    "slot_complete": true,
+    "write_count": 1145,
+    "next_write_version": 112208418753
+  },
+  "emitted_raw_write_versions": {
+    "start": 112109474228,
+    "end": 112208418753
+  }
+}

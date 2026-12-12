@@ -61,7 +61,7 @@ pub(super) fn validate_predecessor(manifest: &HistoricalSegmentManifest) -> Resu
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "epoch227-v1-6-25-retained-98249569"))]
 mod tests {
     use super::*;
 
