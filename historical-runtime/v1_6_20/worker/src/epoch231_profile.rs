@@ -21,8 +21,7 @@ pub(crate) const BACKEND_ID: &str = "solana-v1.6.20-epoch231-called-program-demo
         feature = "epoch231-checkpoint-99919374",
         feature = "epoch231-retained-99934488",
         feature = "epoch231-retained-99941839",
-        feature = "epoch231-retained-99950049",
-        feature = "epoch231-retained-99958116"
+        feature = "epoch231-retained-99950049"
     ))
 ))]
 pub(crate) const BOOTSTRAP_SLOT: u64 = 99_803_089;
@@ -42,8 +41,7 @@ pub(crate) const BOOTSTRAP_SLOT: u64 = 99_803_089;
         feature = "epoch231-checkpoint-99919374",
         feature = "epoch231-retained-99934488",
         feature = "epoch231-retained-99941839",
-        feature = "epoch231-retained-99950049",
-        feature = "epoch231-retained-99958116"
+        feature = "epoch231-retained-99950049"
     ))
 ))]
 pub(crate) const END_EXCLUSIVE: u64 = 100_656_000;
@@ -101,11 +99,6 @@ pub(crate) const END_EXCLUSIVE: u64 = 99_941_840;
 pub(crate) const BOOTSTRAP_SLOT: u64 = 99_919_374;
 #[cfg(feature = "epoch231-retained-99950049")]
 pub(crate) const END_EXCLUSIVE: u64 = 99_950_050;
-
-#[cfg(feature = "epoch231-retained-99958116")]
-pub(crate) const BOOTSTRAP_SLOT: u64 = 99_919_374;
-#[cfg(feature = "epoch231-retained-99958116")]
-pub(crate) const END_EXCLUSIVE: u64 = 99_958_117;
 
 #[cfg(feature = "epoch231-checkpoint-continuation")]
 pub(crate) const BACKEND_ID: &str = "solana-v1.6.20-epoch231-checkpoint-continuation-candidate";
