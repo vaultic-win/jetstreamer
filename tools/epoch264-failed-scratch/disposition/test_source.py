@@ -43,11 +43,26 @@ class Source(unittest.TestCase):
             self.assertIn(key,self.out['driver.rs']+self.out['decision.py']+self.out['authority.py'])
         for phase in ('let pre = guard(&l)?;', 'parked = guard(&l)?;'):
             self.assertIn(phase,production)
-        for source in ('evidence::retained()?;','retained == reproduction_stamps()?','checked::operator_review(','scan::gates(','let _cycle = lock(CYCLE)?;','let _local = lock(LOCAL)?;'):
+        for source in ('reproduction::retained()?;','retained == reproduction_stamps()?','checked::operator_review(','scan::gates(','let _cycle = lock(CYCLE)?;','let _local = lock(LOCAL)?;'):
             self.assertIn(source,self.out['driver.rs'])
+    def test_transaction_matches_the_retained_validator_and_numeric_mount(self):
+        import re
+        self.assertIn('pub(super) fn retained() -> Result<()>',self.out['reproduction.rs'])
+        self.assertIn('reproduction::retained()?;',self.out['driver.rs'])
+        self.assertNotIn('evidence::retained()',self.out['driver.rs'])
+        fields=dict(re.findall(r'const (RUN|PARENT|WORK): &str = "([^"]+)";',self.out['main.rs']))
+        self.assertEqual(set(fields),{'RUN','PARENT','WORK'})
+        root=Path(fields['RUN'])
+        self.assertEqual(root.name,'qualification-264-114149276-retained-v1')
+        directory=root/fields['PARENT']/fields['WORK']/'accounts-state'
+        self.assertEqual(self.out['admit.py'].count(f"target=Path('{directory}')/str(review['shard'])"),1)
+        self.assertIn('original-shard-disposition-{phase}-dec12-v2.service',self.out['sandbox.rs'])
+        for code in self.out.values():
+            self.assertNotIn('qualification-230-114149276-retained-v1',code)
+            self.assertNotIn('original-shard-disposition-dec12-v1',code)
     def test_scope_and_role(self):
         co={};exec(self.out['common.py'],co);inp={};exec(self.out['inputs.py'],inp)
-        self.assertEqual(co['unit']('apply-2-0123456789abcdef'),'qa-foundation-264-114149276-original-shard-disposition-apply-2-0123456789abcdef-dec12-v1.service')
+        self.assertEqual(co['unit']('apply-2-0123456789abcdef'),'qa-foundation-264-114149276-original-shard-disposition-apply-2-0123456789abcdef-dec12-v2.service')
         for phase in ('apply-4-0123456789abcdef','apply-2-ABCDEF','../escape','check','proof','apply'):
             self.assertFalse(co['valid_phase'](phase))
         role='apply-0-0123456789abcdef'

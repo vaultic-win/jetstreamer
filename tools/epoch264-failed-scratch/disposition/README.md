@@ -1,5 +1,7 @@
 # Original E264 numeric-shard disposition
 
+Generation 2 keeps the prior compiler failure (receipt 43e50c24) and all four checked ledgers intact. It calls the retained evidence validator in the reproduction module and uses the same epoch 264 numeric account path as the Rust transaction. Each attempt still requires an independent review.
+
 The exact original producer IID is `51bc42829c2a405aaee31939f6417dc9`. The accepted four-shard check `d10881d28943346264420bcc9f1d7672130abe63826e9264411d86617ba5a951` binds 270,247 leaves and 376,706,600,960 allocated leaf bytes. The checker build is `d89de8cc472b4b498e232334d69ce9eb1172195df868d4227ddf5fa58d7a81e3`. The predecessor V7 dry proof is `89a4ea7b1e6ee2aa153e06f87e96edc44b2d180e5de142eabaa0a3b05cdad866`. All three receipts are required. The separate V8 result is `7c0d76a7f1509a619938e841105ea9655e8bb1b7ee231941fd830f4231135ff9`. Each transaction handles one separately authorized original `accounts-state/0`, `1`, `2` or `3`. Successful retries have independent attempt slots and reconcile the existing durable journal.
 
 ## Qualification and admission
@@ -12,7 +14,7 @@ The independent source tests read only small immutable controls and source. The 
 
 ```sh
 Q="$PWD/tools/epoch264-failed-scratch"
-K=/var/lib/jetstreamer/horizon264-114149276-original-shard-disposition-dec12-v1
+K=/var/lib/jetstreamer/horizon264-114149276-original-shard-disposition-dec12-v2
 OUT=/var/lib/jetstreamer/horizon264-114149276-original-failed-scratch-dec12-v1
 P=/home/ubuntu/.jetstreamer-private
 C=/var/lib/jetstreamer/horizon212-91677935-parent-build-dec12-v1/verified-drain.json
@@ -21,7 +23,7 @@ N="$CURRENT_QUALIFIED_NATIVE_RELEASE"
 NH="$CURRENT_QUALIFIED_NATIVE_SHA256"
 R="$CURRENT_ACCEPTED_ROUTINE_COMPLETION"
 RH="$CURRENT_ACCEPTED_ROUTINE_SHA256"
-sudo -n /usr/bin/python3 -IB "$Q/disposition/prepare.py" --stage "$P/epoch264-original-shard-disposition-stage-dec12-v1" --seal
+sudo -n /usr/bin/python3 -IB "$Q/disposition/prepare.py" --stage "$P/epoch264-original-shard-disposition-stage-dec12-v2" --seal
 sudo -n /usr/bin/python3 -IB "$K/admit.py" build --release "$N" "$NH" --report "$R" "$RH" --compiler-release "$C" "$CH"
 sudo -n /usr/bin/python3 -IB "$K/finish.py" build
 ```

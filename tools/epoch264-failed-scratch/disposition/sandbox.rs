@@ -108,7 +108,7 @@ pub(super) fn install(i: usize, phase: &str, plan: &Value, kit: &Path) -> Result
                 .is_some_and(|n| n.len() == 16 && n.bytes().all(|x| x.is_ascii_digit() || matches!(x,b'a'..=b'f'))),
         "phase nonce/scope"
     );
-    let unit = format!("qa-foundation-264-114149276-original-shard-disposition-{phase}-dec12-v1.service");
+    let unit = format!("qa-foundation-264-114149276-original-shard-disposition-{phase}-dec12-v2.service");
     let iid = std::env::var("INVOCATION_ID")?;
     let cgroup = format!("0::/system.slice/{unit}");
     let parent_pid = unsafe { libc::getppid() } as u32;

@@ -12,7 +12,7 @@ def prefix(s,a,b):return s[s.index(a):s.index(b,s.index(a))]
 P=dict(one=one,prefix=prefix)
 D=runpy.run_path(str(HERE/'decision.py'));OLD=D['CHECK_KIT']
 C=runpy.run_path(str(OLD/'common.py'))
-KIT=Path('/var/lib/jetstreamer/horizon264-114149276-original-shard-disposition-dec12-v1')
+KIT=Path('/var/lib/jetstreamer/horizon264-114149276-original-shard-disposition-dec12-v2')
 TESTS=('transaction::tests::interrupted_move_reuses_same_parked_inode_without_accepting_an_absence',
        'transaction::tests::substituted_contents_or_dual_membership_stays_intact',
        'transaction::tests::beneath_rejects_symlink_and_parent_traversal','transaction::disposable_batch_recovery',
@@ -69,13 +69,13 @@ CONTROLS += ("decision.py","current_controls.py","current_joint.py","current_cap
 def valid_phase(phase):return phase=="build" or bool(re.fullmatch(r"apply-[0-3]-[0-9a-f]{{16}}",phase))
 """)
     co=one(co,"assert phase in PHASES","assert valid_phase(phase)")
-    co=one(co,"original-shard-ledger-'+phase+'-dec12-v8.service","original-shard-disposition-'+phase+'-dec12-v1.service")
+    co=one(co,"original-shard-ledger-'+phase+'-dec12-v8.service","original-shard-disposition-'+phase+'-dec12-v2.service")
     co=one(co,"if t in ('evidence::genuine_failed_evidence',","if t in ('transaction::disposable_batch_recovery','evidence::genuine_failed_evidence',")
     out['common.py']=co
     ad=out['admit.py'].replace("choices=C['PHASES']","type=str").replace("phase=='check'","phase!='build'").replace('--check-authorities','--owner-decision').replace('check_authorities','owner_decision')
     ad=one(ad,"review.update(C['runpy'].run_path(str(kit/'authority.py'))['verify'](C,row(a.owner_decision),review))","review.update(C['runpy'].run_path(str(kit/'decision.py'))['validate'](C,phase,row(a.owner_decision),review,row(a.report)))\n        review['schema']='foundation-264-original-shard-disposition-plan-v1'")
     assert 'duration=240' in ad
-    ad=one(ad,"options[options.index(writable)]=writable+' '+", "target=Path('/home/ubuntu/.jetstreamer-private/qualification-230-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/accounts-state')/str(review['shard'])\n            options[options.index(writable)]=writable+' '+str(target)+' '+")
+    ad=one(ad,"options[options.index(writable)]=writable+' '+", "target=Path('/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/accounts-state')/str(review['shard'])\n            options[options.index(writable)]=writable+' '+str(target)+' '+")
     ad=ad.replace('CAP_DAC_READ_SEARCH CAP_SYS_PTRACE','CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE')
     ad=one(ad,"launch=C['write'](folder/'launch.json',dict(admission=", """fragment=None
         if phase!='build':
