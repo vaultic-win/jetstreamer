@@ -109,12 +109,35 @@ class Metadata(unittest.TestCase):
         self.assertTrue(any(isinstance(n.func,ast.Subscript) and isinstance(n.func.slice,ast.Constant) and n.func.slice.value=='retain_production' for n in calls))
         self.assertIn("production_source_unchanged=True",(HERE/'build.py').read_text())
 
+    def test_qualified_230_builds_bind_actual_artifacts_and_selected_regressions(self):
+        q=LAUNCH['Q']
+        release=q['RELEASE230']
+        def check_cursor(unit, iid, cursor, boot):
+            self.assertIn(';b='+boot.replace('-','')+';', cursor)
+            self.assertRegex(iid, r'^[a-f0-9]{32}$')
+            self.assertTrue(unit.startswith('qa-foundation-230-99689371-controls-'))
+        q['native'](release, LAUNCH['bound'], LAUNCH['ref'], check_cursor)
+        with self.assertRaises(AssertionError):
+            q['generation'](dict(release,sha256='0'*64))
+        for kind in ('native','fleet'):
+            directory=q['VAR']/(q['RETAINED230']+'-'+kind)
+            acceptance=LAUNCH['ref'](directory/'accepted-build.json')
+            q['checked_build'](kind,directory,acceptance,LAUNCH['bound'],LAUNCH['ref'],check_cursor)
+            for selector in q['SELECTORS230'][kind]:
+                def altered(row):
+                    result=LAUNCH['bound'](row)
+                    if row==acceptance:
+                        result['additional_exact_tests'][selector]='filtered out'
+                    return result
+                with self.subTest(selector=selector),self.assertRaises(AssertionError):
+                    q['checked_build'](kind,directory,acceptance,altered,LAUNCH['ref'],check_cursor)
+
     def test_all_package_sources_parse_without_import_side_effects(self):
         for p in HERE.glob('*.py'):ast.parse(p.read_text(),filename=str(p))
         self.assertEqual(LAUNCH['KIT'].name,'horizon231-99950049-retained-worker-build-dec12-v1')
         self.assertEqual(LAUNCH['UNIT'],'qa-foundation-231-99950049-retained-worker-build-dec12-v1.service')
         self.assertEqual(LAUNCH['REPO'],Path('/home/ubuntu/.jetstreamer-private/foundation231-runtime99950049-dec12'))
-        self.assertEqual(LAUNCH['RELEASE_SOURCE'],HERE.parent/'epoch227_98257605_parent/qualified_release.py')
+        self.assertEqual(LAUNCH['RELEASE_SOURCE'],HERE/'qualified_release.py')
         self.assertEqual(LAUNCH['MEMORY'],24<<30)
 
 if __name__=='__main__':unittest.main()

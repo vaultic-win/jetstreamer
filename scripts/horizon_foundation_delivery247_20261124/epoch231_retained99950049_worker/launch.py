@@ -25,7 +25,7 @@ HANDBACK = 64 << 20
 EVIDENCE = 64 << 20
 
 HERE = Path(__file__).resolve().parent
-RELEASE_SOURCE = (HERE if HERE == CONTROL else HERE.parent/'epoch227_98257605_parent')/'qualified_release.py'
+RELEASE_SOURCE = HERE/'qualified_release.py'
 Q = runpy.run_path(str(RELEASE_SOURCE))
 
 def success(unit, iid, cursor, boot):

@@ -5,7 +5,7 @@ M=runpy.run_path(str(Path(__file__).resolve().parent/'common.py'))
 V,KIT,CONTROL,UNIT,REPO,REV,LOCK,IMAGE=(M[k] for k in ('V','KIT','CONTROL','UNIT','REPO','REV','LOCK','IMAGE'))
 ref,bound,read,run,save,props=(M[k] for k in ('ref','bound','read','run','save','props'))
 HERE = Path(__file__).resolve().parent
-RELEASE_SOURCE = (HERE if HERE == CONTROL else HERE.parent/'epoch227_98257605_parent')/'qualified_release.py'
+RELEASE_SOURCE = (HERE if HERE == CONTROL else HERE.parent/'epoch231_retained99950049_worker')/'qualified_release.py'
 Q = runpy.run_path(str(RELEASE_SOURCE))
 MEMBERS={'qualified_release.py','donor.py','protocol-cache-binding.json','runtime-settings.json','contract.py','worker_contract.py','worker-sources.json','worker_artifact_custody.py','retained_protocol.py','common.py','custody.py','build.py','verify-drain.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','worker-recipe.json','parent-sources.json','source_watches.py'}
 
