@@ -10,14 +10,12 @@ mod following230;
 mod strict212_recovery;
 mod strict229_prefix;
 mod strict229_fifth;
-mod strict229_sixth;
 mod strict231_recovery;
 mod following266;
 mod following264;
 mod bank_handoff264;
 mod frozen_bank;
 mod publication296;
-mod publication256;
 mod boundary263;
 mod bootstrap296;
 mod capture266;
@@ -121,11 +119,9 @@ mod third229_98986209;
 mod fourth229_98986209;
 mod retained229_98994104;
 mod fifth229_98994104;
-mod sixth229_98994104;
 mod disk229_trace;
 mod disk230_corrected;
 mod standalone264_114128536;
-mod retained264_114149276_retry;
 mod retained264_114149276;
 mod retained264_114141852;
 mod standalone264_114135306;
@@ -138,7 +134,6 @@ mod retained212_91671049;
 mod retained212_91677935;
 mod retained230_99689371;
 mod retained230_99689371_retry;
-mod retained230_99698428;
 mod retained230_99681184;
 mod stock230_99673304;
 mod stock230_99665644;
@@ -151,10 +146,6 @@ mod disk266;
 mod recorder266_115127248;
 mod recorder266_115133733;
 mod retained266_115155416;
-#[path = "foundation_roster/retained266_115161723.rs"]
-mod retained266_115161723;
-#[path = "../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115161723_retained/contract.rs"]
-mod contract266_115161723;
 mod retained266_115150480;
 mod retained266_115143762;
 mod recorder266_115139016;
@@ -2053,33 +2044,6 @@ fn physical_stop_288(n: &mut Native, booking: &Value) -> Result<Option<Bound>> {
 
 #[cfg(test)]
 mod roster_tests {
-
-    #[test]
-    fn retained_266_115161723_production_cpu_quote_and_guard_route_are_exact() -> Result<()> {
-        use super::*;
-        let scope = focused::first_hourly(retained266_115161723::UNIT).context("registered scope")?;
-        let selected = units::parse_cpu_list(fixed_266_producer_cpus(scope.replay.unit).context("producer CPUs")?)?;
-        assert!(six_cpu_hourly_producer(scope.replay.unit));
-        units::affinity_width(&json!({"cpu_affinity":selected}), 6)?;
-        assert_eq!(selected, units::parse_cpu_list("56-61")?);
-        check_first_hourly_placement(scope, scope.all_cpus)?;
-        let physical = units::parse_cpu_list(scope.exclusive)?;
-        replay296::verify_cpu_group(scope.all_cpus, &physical)?;
-        assert_eq!(scope.all_cpus, "56-63");
-        assert_eq!(scope.guard_cpu, 62);
-        assert_eq!(scope.terminal_cpu, 63);
-        assert!(sampled_ext4_guard(scope.replay.guard));
-        assert!(!sampled_ext4_guard("foreign"));
-        assert_eq!(scope.replay.scratch_cap, 160 << 30);
-        assert_eq!(scope.replay.producer_memory, 192 << 30);
-        assert_eq!(retained266_115161723::SAMPLING, 10 << 30);
-        assert_eq!(fixed_266_producer_cpus(retained266_115155416::UNIT), Some(retained266_115155416::CPUS));
-        assert!(fixed_266_producer_cpus("foreign").is_none());
-        assert!(units::affinity_width(&json!({"cpu_affinity":selected}), 10).is_err());
-        assert!(check_first_hourly_placement(scope, "56-65").is_err());
-        Ok(())
-    }
-
     #[test]
     fn root_singleton_qualification_requires_both_matching_owners_and_scratch() {
         use super::*;
@@ -2340,36 +2304,6 @@ mod roster_tests {
     }
 }
 
-fn check_first_hourly_placement(scope: &focused::FirstHourly, all_cpus: &str) -> Result<()> {
-    let placement = units::parse_cpu_list(all_cpus)?;
-    let width = if scope.replay.unit == disk230::UNIT {
-        11
-    } else if six_cpu_hourly_producer(scope.replay.unit) {
-        8
-    } else if scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, sixth229_98994104::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit) {
-        6
-    } else {
-        10
-    };
-    units::affinity_width(&json!({"cpu_affinity":placement}), width)?;
-    Ok(())
-}
-
-fn fixed_266_producer_cpus(unit: &str) -> Option<&'static str> {
-    match unit {
-        disk266::UNIT => Some(disk266::CPUS),
-        disk266::recorder::UNIT => Some(disk266::recorder::CPUS),
-        recorder266_115127248::UNIT => Some(recorder266_115127248::CPUS),
-        recorder266_115133733::UNIT => Some(recorder266_115133733::CPUS),
-        retained266_115155416::UNIT => Some(retained266_115155416::CPUS),
-        retained266_115161723::UNIT => Some(retained266_115161723::CPUS),
-        retained266_115150480::UNIT => Some(retained266_115150480::CPUS),
-        retained266_115143762::UNIT => Some(retained266_115143762::CPUS),
-        recorder266_115139016::UNIT => Some(recorder266_115139016::CPUS),
-        _ => None,
-    }
-}
-
 fn six_cpu_hourly_producer(unit: &str) -> bool {
     [
         disk230::stock::UNIT,
@@ -2378,7 +2312,6 @@ fn six_cpu_hourly_producer(unit: &str) -> bool {
         recorder266_115127248::UNIT,
         recorder266_115133733::UNIT,
         retained266_115155416::UNIT,
-        retained266_115161723::UNIT,
         retained266_115150480::UNIT,
         retained266_115143762::UNIT,
         recorder266_115139016::UNIT,
@@ -2388,10 +2321,8 @@ fn six_cpu_hourly_producer(unit: &str) -> bool {
         stock230_99665644::UNIT,
         retained230_99689371::UNIT,
         retained230_99689371_retry::UNIT,
-        retained230_99698428::UNIT,
         retained230_99681184::UNIT,
         stock230_99673304::UNIT,
-        retained264_114149276_retry::UNIT,
         retained264_114149276::UNIT,
         retained264_114141852::UNIT,
     ].contains(&unit)
@@ -2480,10 +2411,6 @@ fn latest_guard_invocation(n: &Native, plan: &Value) -> Result<String> {
         }
     }
     Ok(latest.context("no completed Foundation guard sample")?.1)
-}
-
-fn sampled_ext4_guard(guard: &str) -> bool {
-    [disk230::GUARD, disk230::stock::GUARD, disk264::GUARD, disk264::successor::GUARD, disk264_standalone::GUARD, disk264_standalone::RETRY_GUARD, standalone264_114121424::GUARD, standalone264_114128536::GUARD, retained264_114149276_retry::GUARD, retained264_114149276::GUARD, retained264_114141852::GUARD, standalone264_114135306::GUARD, disk266::GUARD, disk266::recorder::GUARD, recorder266_115127248::GUARD, recorder266_115133733::GUARD, retained266_115155416::GUARD, retained266_115161723::GUARD, retained266_115150480::GUARD, retained266_115143762::GUARD, recorder266_115139016::GUARD, disk229_standalone::GUARD, causal229_98986209::GUARD, later229_98986209::GUARD, third229_98986209::GUARD, fourth229_98986209::GUARD, retained229_98994104::GUARD, fifth229_98994104::GUARD, sixth229_98994104::GUARD, disk229_trace::GUARD, disk230_corrected::GUARD, stock230_99649822::GUARD, stock230_99657573::GUARD, stock230_99665644::GUARD, retained230_99689371::GUARD, retained230_99689371_retry::GUARD, retained230_99698428::GUARD, retained230_99681184::GUARD, stock230_99673304::GUARD, recovered212_91642648::GUARD, retained212_91649763::GUARD, retained212_91656907::GUARD, retained212_91664048::GUARD, retained212_91671049::GUARD, retained212_91677935::GUARD].contains(&guard)
 }
 
 fn guard_binding(
@@ -2575,7 +2502,7 @@ fn guard_binding(
             SCRATCH_RETRY_V4_99610874_230_GUARD
         } else if guard == RETAINED_99618434_230.guard {
             RETAINED_99618434_230_GUARD
-        } else if sampled_ext4_guard(guard) {
+        } else if [disk230::GUARD, disk230::stock::GUARD, disk264::GUARD, disk264::successor::GUARD, disk264_standalone::GUARD, disk264_standalone::RETRY_GUARD, standalone264_114121424::GUARD, standalone264_114128536::GUARD, retained264_114149276::GUARD, retained264_114141852::GUARD, standalone264_114135306::GUARD, disk266::GUARD, disk266::recorder::GUARD, recorder266_115127248::GUARD, recorder266_115133733::GUARD, retained266_115155416::GUARD, retained266_115150480::GUARD, retained266_115143762::GUARD, recorder266_115139016::GUARD, disk229_standalone::GUARD, causal229_98986209::GUARD, later229_98986209::GUARD, third229_98986209::GUARD, fourth229_98986209::GUARD, retained229_98994104::GUARD, fifth229_98994104::GUARD, disk229_trace::GUARD, disk230_corrected::GUARD, stock230_99649822::GUARD, stock230_99657573::GUARD, stock230_99665644::GUARD, retained230_99689371::GUARD, retained230_99689371_retry::GUARD, retained230_99681184::GUARD, stock230_99673304::GUARD, recovered212_91642648::GUARD, retained212_91649763::GUARD, retained212_91656907::GUARD, retained212_91664048::GUARD, retained212_91671049::GUARD, retained212_91677935::GUARD].contains(&guard) {
             disk230::GUARD_IMAGE
         } else if guard == RETAINED_99625903_230.guard {
             RETAINED_99625903_230_GUARD
@@ -3367,12 +3294,6 @@ fn measure(
                 publication296::active(n)
             }
         }).transpose()?;
-    let active_publication_256 = before.contains(publication256::UNIT).then(|| {
-        ensure!(!before.contains(replay256::UNIT)
-            && !matches!(&quote, Some(Quote::FullReplay(full)) if full.epoch == 256),
-            "epoch 256 delivery overlaps replay");
-        publication256::active(n)
-    }).transpose()?;
     let active_keeper_266 = before.contains(keeper266::UNIT)
         .then(|| keeper266::active(n)).transpose()?;
     let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
@@ -3391,7 +3312,6 @@ fn measure(
         (assembly_296_unit, active_assembly_296.as_ref().map(|assembly| &assembly.owner)),
         (verification296::UNIT, active_verifier_296.as_ref()),
         (publication_296_unit, active_publication_296.as_ref()),
-        (publication256::UNIT, active_publication_256.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
         (holding288::stream::UNIT, active_stream_288.as_ref()),
@@ -3429,9 +3349,6 @@ fn measure(
     }
     if before.contains(strict229_fifth::UNIT) {
         ensure!(verification_handoffs.insert(strict229_fifth::UNIT.to_owned(),strict229_fifth::active(n)?).is_none(),"duplicate strict 229 owner");
-    }
-    if before.contains(strict229_sixth::UNIT) {
-        ensure!(verification_handoffs.insert(strict229_sixth::UNIT.to_owned(),strict229_sixth::active(n)?).is_none(),"duplicate strict 229 owner");
     }
     for unit in [strict212_recovery::UNIT, strict212_recovery::COLLECT] {
         if before.contains(unit) {
@@ -3765,9 +3682,6 @@ fn measure(
             closed_229.push(terminal);
         }
     }
-    let closed_256 = if !before.contains(replay256::UNIT) {
-        publication256::release_observation(n, rows)?
-    } else { None };
     if let Some(handoff) = &closed_replay262 {
         delivery262::release_sample(rows, handoff)?;
     }
@@ -3887,7 +3801,6 @@ fn measure(
             .retain(|row| row["epoch"] != 258 || row["phase"] != "upload-readback");
     }
     publication296::reconcile_fleet(&mut admission_fleet, active_publication_296.as_ref())?;
-    publication256::reconcile_fleet(n, &mut admission_fleet, active_publication_256.as_ref())?;
     let roster = fleet_roster(
         &admission_fleet,
         &booking,
@@ -4113,7 +4026,14 @@ fn measure(
         263 if matches!(&quote, Some(Quote::Restore263(_))) => restore263::CPUS,
         263 if delivery_263 => delivery263::CPUS,
         263 => BOOTSTRAP_263_CPU,
-        266 if let Some(cpus) = first_hourly_quote.and_then(|scope| fixed_266_producer_cpus(scope.replay.unit)) => cpus,
+        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == disk266::UNIT) => disk266::CPUS,
+        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == disk266::recorder::UNIT) => disk266::recorder::CPUS,
+        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == recorder266_115127248::UNIT) => recorder266_115127248::CPUS,
+        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == recorder266_115133733::UNIT) => recorder266_115133733::CPUS,
+        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == retained266_115155416::UNIT) => retained266_115155416::CPUS,
+        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == retained266_115150480::UNIT) => retained266_115150480::CPUS,
+        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == retained266_115143762::UNIT) => retained266_115143762::CPUS,
+        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == recorder266_115139016::UNIT) => recorder266_115139016::CPUS,
         266 if matches!(&quote, Some(Quote::Holding266(_))) => holding266::CPUS,
         266 if verify_266_overlap => window266_next::OVERLAP_CPU,
         266 if next_266 => NEXT_266_CPU,
@@ -4151,7 +4071,7 @@ fn measure(
         else if retained_231 || extension_231 { 8 }
         else if hourly_231 { 7 }
         else if first_hourly_quote.is_some_and(|scope| six_cpu_hourly_producer(scope.replay.unit)) { 6 }
-        else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, sixth229_98994104::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit)) { 4 }
+        else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit)) { 4 }
         else if checkpoint_227_candidate.is_some() { 10 }
         else if verify_231_overlap { units::parse_cpu_list(verify_231_cpus)?.len() }
         else if matches!(&quote, Some(Quote::Verify227(..))) { 2 }
@@ -4337,7 +4257,17 @@ fn measure(
             &following_230_group
         }
         Some(Quote::Focused(_, _)) if let Some(scope) = first_hourly_quote => {
-            check_first_hourly_placement(scope, scope.all_cpus)?;
+            let placement = units::parse_cpu_list(scope.all_cpus)?;
+            let width = if scope.replay.unit == disk230::UNIT {
+                11
+            } else if six_cpu_hourly_producer(scope.replay.unit) {
+                8
+            } else if scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit) {
+                6
+            } else {
+                10
+            };
+            units::affinity_width(&json!({"cpu_affinity":placement}), width)?;
             let group = first_hourly_quote_group.as_ref().context("first-hourly physical cores")?;
             replay296::verify_cpu_group(scope.all_cpus, group)?;
             group
@@ -4963,21 +4893,6 @@ fn measure(
             require_disjoint_cpus(296, cores, unit, &owner)?;
         }
     }
-    if active_publication_256.is_some() {
-        let cores = units::parse_cpu_list(publication256::EXCLUSIVE)?;
-        replay296::verify_cpu_group(publication256::CPUS, &cores)?;
-        ensure!(exclusive.is_disjoint(&cores), "candidate overlaps epoch 256 delivery");
-        for (unit, (owner, _, _)) in &recorded {
-            if unit != publication256::UNIT {
-                require_disjoint_cpus(256, &cores, unit, owner)?;
-            }
-        }
-        for guard in guards.values() {
-            let unit = text(guard, "unit")?;
-            let owner = n.show_fields(unit, "AllowedCPUs")?;
-            require_disjoint_cpus(256, &cores, unit, &owner)?;
-        }
-    }
     if let Some((singleton_epoch, _, cores)) = &singleton_placement {
         for guard in guards.values() {
             let unit = text(guard, "unit")?;
@@ -5195,7 +5110,6 @@ fn measure(
     let delivery_258_disk = active_deliveries.get(&258).map_or(0, |_| delivery258::RECEIPTS);
     let delivery_260_disk = active_deliveries.get(&260).map_or(0, |_| delivery260::RECEIPTS);
     let delivery_261_disk = active_deliveries.get(&261).map_or(0, |_| UPLOAD_261_DISK);
-    let delivery_256_disk = active_publication_256.as_ref().map_or(0, |_| publication256::EVIDENCE);
     let delivery_262_disk = active_deliveries.get(&262).map_or(0, |_| delivery262::RECEIPTS);
     let delivery_263_disk = active_deliveries.get(&263).map_or(0, |_| delivery263::RECEIPTS);
     let delivery_271_disk = active_deliveries.get(&271).map_or(0, |_| delivery271::RECEIPTS);
@@ -5318,7 +5232,7 @@ fn measure(
             capacity::add(capacity::add(disk_floor, verification_handoff_disk)?, frozen_banks.len() as u64 * frozen_bank::EVIDENCE)?,
             capacity::add(
                 capacity::add(
-                    capacity::add(capacity::add(delivery_226_disk, delivery_252_disk)?, capacity::add(delivery_256_disk, delivery_258_disk)?)?,
+                    capacity::add(capacity::add(delivery_226_disk, delivery_252_disk)?, delivery_258_disk)?,
                     capacity::add(capacity::add(delivery_260_disk, delivery_271_disk)?, capacity::add(delivery_261_disk, capacity::add(delivery_262_disk, delivery_263_disk)?)?)?,
                 )?,
                 capacity::add(
@@ -5482,10 +5396,6 @@ fn measure(
             capacity::add(capitalization271::TAIL_REPLAY_DISK, capitalization271::TAIL_REPLAY_RECEIPTS)?,
             capitalization271::CANDIDATE_MEMORY,
         ),
-        Some(Quote::Focused(spec, _)) if spec.unit == retained264_114149276_retry::UNIT => (
-            retained264_114149276_retry::TREE + retained264_114149276_retry::SAMPLING + disk230::RECEIPTS,
-            retained264_114149276_retry::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
-        ),
         Some(Quote::Focused(spec, _)) if spec.unit == retained264_114149276::UNIT => (
             retained264_114149276::TREE + retained264_114149276::SAMPLING + disk230::RECEIPTS,
             retained264_114149276::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
@@ -5537,10 +5447,6 @@ fn measure(
         Some(Quote::Focused(spec, _)) if spec.unit == retained230_99689371_retry::UNIT => (
             retained230_99689371_retry::TREE + retained230_99689371_retry::SAMPLING + disk230::RECEIPTS,
             retained230_99689371_retry::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
-        ),
-        Some(Quote::Focused(spec, _)) if spec.unit == retained230_99698428::UNIT => (
-            retained230_99698428::TREE + retained230_99698428::SAMPLING + disk230::RECEIPTS,
-            retained230_99698428::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
         ),
         Some(Quote::Focused(spec, _)) if spec.unit == retained230_99681184::UNIT => (
             retained230_99681184::TREE + retained230_99681184::SAMPLING + disk230::RECEIPTS,
@@ -5594,10 +5500,6 @@ fn measure(
             fifth229_98994104::TREE + fifth229_98994104::SAMPLING + disk230::RECEIPTS,
             fifth229_98994104::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
         ),
-        Some(Quote::Focused(spec, _)) if spec.unit == sixth229_98994104::UNIT => (
-            sixth229_98994104::TREE + sixth229_98994104::SAMPLING + disk230::RECEIPTS,
-            sixth229_98994104::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
-        ),
         Some(Quote::Focused(spec, _)) if spec.unit == disk229_trace::UNIT => (
             disk229_trace::TREE + disk229_trace::SAMPLING + disk230::RECEIPTS,
             disk229_trace::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
@@ -5621,10 +5523,6 @@ fn measure(
         Some(Quote::Focused(spec, _)) if spec.unit == retained266_115155416::UNIT => (
             retained266_115155416::TREE + disk266::SAMPLING + disk266::RECEIPTS,
             disk266::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
-        ),
-        Some(Quote::Focused(spec, _)) if spec.unit == retained266_115161723::UNIT => (
-            retained266_115161723::TREE + retained266_115161723::SAMPLING + disk266::RECEIPTS,
-            retained266_115161723::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
         ),
         Some(Quote::Focused(spec, _)) if spec.unit == retained266_115150480::UNIT => (
             retained266_115150480::TREE + disk266::SAMPLING + disk266::RECEIPTS,
@@ -5989,13 +5887,6 @@ fn measure(
         evidence["active_verification_296_launch"] = json!(&verifier.launch);
         evidence["active_verification_296_progress"] = verification296::progress(verifier)?;
         evidence["capacity"]["active_verification_296_evidence_bytes"] = json!(verification296::EVIDENCE);
-    }
-    if let Some(proof) = closed_256 {
-        evidence["closed_replay_256"] = json!(proof);
-    }
-    if let Some(publisher) = active_publication_256.as_ref() {
-        evidence["active_delivery_256_launch"] = json!(&publisher.launch);
-        evidence["capacity"]["active_delivery_256_evidence_bytes"] = json!(delivery_256_disk);
     }
     if let Some(publisher) = active_publication_296.as_ref() {
         evidence["active_delivery_296_launch"] = json!(&publisher.launch);
@@ -6912,10 +6803,8 @@ fn bind_focused_ext4_quote(
     protected: u64,
     disk_floor: u64,
 ) -> Result<()> {
-    if [disk266::UNIT, disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT, retained266_115155416::UNIT, retained266_115161723::UNIT, retained266_115150480::UNIT, retained266_115143762::UNIT, recorder266_115139016::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, retained264_114149276_retry::UNIT, retained264_114149276::UNIT, retained264_114141852::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, sixth229_98994104::UNIT, disk229_trace::UNIT, disk230_corrected::UNIT, stock230_99649822::UNIT, stock230_99657573::UNIT, stock230_99665644::UNIT, retained230_99689371::UNIT, retained230_99689371_retry::UNIT, retained230_99698428::UNIT, retained230_99681184::UNIT, stock230_99673304::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT].contains(&spec.unit) {
-        let (tree, sampling) = if spec.unit == retained266_115161723::UNIT {
-            (retained266_115161723::TREE, retained266_115161723::SAMPLING)
-        } else if spec.unit == retained266_115155416::UNIT {
+    if [disk266::UNIT, disk266::recorder::UNIT, recorder266_115127248::UNIT, recorder266_115133733::UNIT, retained266_115155416::UNIT, retained266_115150480::UNIT, retained266_115143762::UNIT, recorder266_115139016::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, retained264_114149276::UNIT, retained264_114141852::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, disk229_trace::UNIT, disk230_corrected::UNIT, stock230_99649822::UNIT, stock230_99657573::UNIT, stock230_99665644::UNIT, retained230_99689371::UNIT, retained230_99689371_retry::UNIT, retained230_99681184::UNIT, stock230_99673304::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT].contains(&spec.unit) {
+        let (tree, sampling) = if spec.unit == retained266_115155416::UNIT {
             (retained266_115155416::TREE, disk266::SAMPLING)
         } else if spec.unit == retained266_115150480::UNIT {
             (retained266_115150480::TREE, disk266::SAMPLING)
@@ -6947,8 +6836,6 @@ fn bind_focused_ext4_quote(
             (retained230_99689371::TREE, retained230_99689371::SAMPLING)
         } else if spec.unit == retained230_99689371_retry::UNIT {
             (retained230_99689371_retry::TREE, retained230_99689371_retry::SAMPLING)
-        } else if spec.unit == retained230_99698428::UNIT {
-            (retained230_99698428::TREE, retained230_99698428::SAMPLING)
         } else if spec.unit == retained230_99681184::UNIT {
             (retained230_99681184::TREE, retained230_99681184::SAMPLING)
         } else if spec.unit == stock230_99673304::UNIT {
@@ -6975,8 +6862,6 @@ fn bind_focused_ext4_quote(
             (retained229_98994104::TREE, retained229_98994104::SAMPLING)
         } else if spec.unit == fifth229_98994104::UNIT {
             (fifth229_98994104::TREE, fifth229_98994104::SAMPLING)
-        } else if spec.unit == sixth229_98994104::UNIT {
-            (sixth229_98994104::TREE, sixth229_98994104::SAMPLING)
         } else if spec.unit == causal229_98986209::UNIT {
             (causal229_98986209::TREE, causal229_98986209::SAMPLING)
         } else {
@@ -7133,9 +7018,6 @@ pub fn run() -> Result<()> {
         args.next()
             .context("provide a new Foundation roster evidence directory")?,
     );
-    if publication256::action(&root) {
-        return publication256::run(&root, args.collect());
-    }
     if root == Path::new(boundary263::EVENT) {
         ensure!(args.next().is_none(), "unexpected epoch 263 boundary argument");
         return boundary263::run();
@@ -7328,7 +7210,7 @@ pub fn run() -> Result<()> {
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::RETRY_FLAG | disk264_standalone::FLAG | disk229_standalone::FLAG | causal229_98986209::FLAG | later229_98986209::FLAG | third229_98986209::FLAG | fourth229_98986209::FLAG | retained229_98994104::FLAG | fifth229_98994104::FLAG | sixth229_98994104::FLAG | disk229_trace::FLAG | standalone264_114128536::FLAG | retained264_114149276_retry::FLAG | retained264_114149276::FLAG | retained264_114141852::FLAG | standalone264_114135306::FLAG | standalone264_114121424::FLAG | recovered212_91642648::FLAG | retained212_91649763::FLAG | retained212_91656907::FLAG | retained212_91664048::FLAG | retained212_91671049::FLAG | retained212_91677935::FLAG | retained230_99689371::FLAG | retained230_99689371_retry::FLAG | retained230_99698428::FLAG | retained230_99681184::FLAG | stock230_99673304::FLAG | stock230_99665644::FLAG | stock230_99657573::FLAG | stock230_99649822::FLAG | disk230_corrected::FLAG | disk266::FLAG | disk266::recorder::FLAG | recorder266_115127248::FLAG | recorder266_115133733::FLAG | retained266_115155416::FLAG | retained266_115161723::FLAG | retained266_115150480::FLAG | retained266_115143762::FLAG | recorder266_115139016::FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::RETRY_FLAG | disk264_standalone::FLAG | disk229_standalone::FLAG | causal229_98986209::FLAG | later229_98986209::FLAG | third229_98986209::FLAG | fourth229_98986209::FLAG | retained229_98994104::FLAG | fifth229_98994104::FLAG | disk229_trace::FLAG | standalone264_114128536::FLAG | retained264_114149276::FLAG | retained264_114141852::FLAG | standalone264_114135306::FLAG | standalone264_114121424::FLAG | recovered212_91642648::FLAG | retained212_91649763::FLAG | retained212_91656907::FLAG | retained212_91664048::FLAG | retained212_91671049::FLAG | retained212_91677935::FLAG | retained230_99689371::FLAG | retained230_99689371_retry::FLAG | retained230_99681184::FLAG | stock230_99673304::FLAG | stock230_99665644::FLAG | stock230_99657573::FLAG | stock230_99649822::FLAG | disk230_corrected::FLAG | disk266::FLAG | disk266::recorder::FLAG | recorder266_115127248::FLAG | recorder266_115133733::FLAG | retained266_115155416::FLAG | retained266_115150480::FLAG | retained266_115143762::FLAG | recorder266_115139016::FLAG
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
@@ -7783,7 +7665,7 @@ pub fn run() -> Result<()> {
                         | "--retry-next-v1627-230-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::RETRY_FLAG | disk264_standalone::FLAG | disk229_standalone::FLAG | causal229_98986209::FLAG | later229_98986209::FLAG | third229_98986209::FLAG | fourth229_98986209::FLAG | retained229_98994104::FLAG | fifth229_98994104::FLAG | sixth229_98994104::FLAG | disk229_trace::FLAG | standalone264_114128536::FLAG | retained264_114149276_retry::FLAG | retained264_114149276::FLAG | retained264_114141852::FLAG | standalone264_114135306::FLAG | standalone264_114121424::FLAG | recovered212_91642648::FLAG | retained212_91649763::FLAG | retained212_91656907::FLAG | retained212_91664048::FLAG | retained212_91671049::FLAG | retained212_91677935::FLAG | retained230_99689371::FLAG | retained230_99689371_retry::FLAG | retained230_99698428::FLAG | retained230_99681184::FLAG | stock230_99673304::FLAG | stock230_99665644::FLAG | stock230_99657573::FLAG | stock230_99649822::FLAG | disk230_corrected::FLAG | disk266::FLAG | disk266::recorder::FLAG | recorder266_115127248::FLAG | recorder266_115133733::FLAG | retained266_115155416::FLAG | retained266_115161723::FLAG | retained266_115150480::FLAG | retained266_115143762::FLAG | recorder266_115139016::FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::RETRY_FLAG | disk264_standalone::FLAG | disk229_standalone::FLAG | causal229_98986209::FLAG | later229_98986209::FLAG | third229_98986209::FLAG | fourth229_98986209::FLAG | retained229_98994104::FLAG | fifth229_98994104::FLAG | disk229_trace::FLAG | standalone264_114128536::FLAG | retained264_114149276::FLAG | retained264_114141852::FLAG | standalone264_114135306::FLAG | standalone264_114121424::FLAG | recovered212_91642648::FLAG | retained212_91649763::FLAG | retained212_91656907::FLAG | retained212_91664048::FLAG | retained212_91671049::FLAG | retained212_91677935::FLAG | retained230_99689371::FLAG | retained230_99689371_retry::FLAG | retained230_99681184::FLAG | stock230_99673304::FLAG | stock230_99665644::FLAG | stock230_99657573::FLAG | stock230_99649822::FLAG | disk230_corrected::FLAG | disk266::FLAG | disk266::recorder::FLAG | recorder266_115127248::FLAG | recorder266_115133733::FLAG | retained266_115155416::FLAG | retained266_115150480::FLAG | retained266_115143762::FLAG | recorder266_115139016::FLAG
                         | "--focused258-quote"
                         | "--focused260-quote"
                         | "--overlap266-quote"
@@ -7899,7 +7781,6 @@ pub fn run() -> Result<()> {
                 Some(recorder266_115127248::FLAG) => &focused::ADJACENT_RECORDER_266,
                 Some(recorder266_115133733::FLAG) => &focused::NEXT_RECORDER_266,
                 Some(retained266_115155416::FLAG) => &focused::RETAINED_115155416_266,
-                Some(retained266_115161723::FLAG) => &focused::RETAINED_115161723_266,
                 Some(retained266_115150480::FLAG) => &focused::RETAINED_115150480_266,
                 Some(retained266_115143762::FLAG) => &focused::RETAINED_115143762_266,
                 Some(recorder266_115139016::FLAG) => &focused::FOLLOWING_RECORDER_266,
@@ -7907,7 +7788,6 @@ pub fn run() -> Result<()> {
                 Some(disk264::FLAG) => &focused::RETAINED_DISK_264,
                 Some(disk264::successor::FLAG) => &focused::RETAINED_DISK_264_SUCCESSOR,
                 Some(standalone264_114128536::FLAG) => &focused::STANDALONE_114128536_264,
-                Some(retained264_114149276_retry::FLAG) => &focused::RETAINED_114149276_RETRY_264,
                 Some(retained264_114149276::FLAG) => &focused::RETAINED_114149276_264,
                 Some(retained264_114141852::FLAG) => &focused::RETAINED_114141852_264,
                 Some(standalone264_114135306::FLAG) => &focused::STANDALONE_114135306_264,
@@ -7920,7 +7800,6 @@ pub fn run() -> Result<()> {
                 Some(retained212_91671049::FLAG) => &focused::RETAINED_91671049_212,
                 Some(retained230_99689371::FLAG) => &focused::RETAINED_99689371_230,
                 Some(retained230_99689371_retry::FLAG) => &focused::RETAINED_99689371_RETRY_230,
-                Some(retained230_99698428::FLAG) => &focused::RETAINED_99698428_230,
                 Some(retained230_99681184::FLAG) => &focused::RETAINED_99681184_230,
                 Some(stock230_99673304::FLAG) => &focused::STOCK_99673304_230,
                 Some(stock230_99665644::FLAG) => &focused::STOCK_99665644_230,
@@ -7934,7 +7813,6 @@ pub fn run() -> Result<()> {
                 Some(fourth229_98986209::FLAG) => &focused::FOURTH_CAUSAL_DISK_229,
                 Some(retained229_98994104::FLAG) => &focused::RETAINED_DISK_229,
                 Some(fifth229_98994104::FLAG) => &focused::FIFTH_DISK_229,
-                Some(sixth229_98994104::FLAG) => &focused::SIXTH_DISK_229,
                 Some(disk229_trace::FLAG) => &focused::TRACE_DISK_229,
                 Some(disk264_standalone::RETRY_FLAG) => &focused::RETRY_DISK_264,
                 Some(disk264_standalone::FLAG) => &focused::STANDALONE_DISK_264,
