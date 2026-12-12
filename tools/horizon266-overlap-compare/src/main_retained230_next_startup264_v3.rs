@@ -606,7 +606,7 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly230-99698428-retained-disk-terminal" => terminal::monitor_hourly230_99698428_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly230-99681184-retained-disk-terminal" => terminal::monitor_hourly230_99681184_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly264-114149276-retry-retained-disk-terminal" => terminal::monitor_hourly264_114149276_retry_retained_disk_terminal(digest)?,
-        [command, digest] if command == "monitor-hourly264-114149276-startup3-retained-disk-terminal" => terminal::monitor_hourly264_114149276_retry_retained_disk_terminal(digest)?,
+        [command, digest] if command == "monitor-hourly264-114149276-startup3-retained-disk-terminal" => terminal::monitor_hourly264_114149276_startup3_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly264-114149276-retained-disk-terminal" => terminal::monitor_hourly264_114149276_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly264-114141852-retained-disk-terminal" => terminal::monitor_hourly264_114141852_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly266-115155416-retained-disk-terminal" => terminal::monitor_hourly266_115155416_retained_disk_terminal(digest)?,
