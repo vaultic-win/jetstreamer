@@ -10,22 +10,23 @@ def check():
     assert __debug__ and os.geteuid()==0 and Path(__file__).resolve()==CONTROL/'launch.py'
     M['helper_contract'](CONTROL)
     b=read(CONTROL/'roster-binding.json');assert b['schema']=='foundation-212-91685157-parent-compiler-binding-v1'
-    assert M['CONFIG']==dict(checkout=str(REPO),revision=REV,source_packet=M['SOURCE'])
+    links=Q['references'](b['qualified_controls'])
+    assert M['CONFIG']==dict(checkout=str(REPO),revision=REV,source_packet=M['SOURCE'],joint_controls=links)
     assert b['parent_revision']==REV and b['compiler_started'] is False and b['maximum_seconds']==M['MAXIMUM']
     assert set(b['controls'])==MEMBERS and set(b['metadata_files'])=={'verified-worker-input.json'}
     for n,r in (b['controls']|b['metadata_files']).items():assert r['path']==str(CONTROL/n) and M['file'](r)
     assert (CONTROL/'parent-link.py').stat().st_mode&0o777==0o555
     assert b['parent_predecessor']==M['LAST_PARENT'] and M['previous_parent']()
     assert b['compiler_donor']==M['COMPILER_DONOR'] and M['checked_compiler_donor']()
-    assert Q['generation'](b['release']) ==Q['UNION']
-    release=Q['native'](b['release'],bound,ref,M['success']);native=bound(release['build']);nl=bound(native['launch'])
+    assert b['release']==links['release']
+    proof=Q['current_sources'](REPO,links,bound,ref,M['success'])
+    release=Q['candidate'](links,bound);native=bound(release['build']);nl=bound(native['launch'])
     assert release['roster']==native['artifact']==ref(release['roster']['path']) and native['tests_passed'] is True and native['publication_authorized'] is False
     assert native['source_revision']==release['source_revision'] and native['invocation_id']==nl['owner']['InvocationID']
     M['success'](bound(nl['admission'])['unit'],native['invocation_id'],native['pid1_success'],Path('/proc/sys/kernel/random/boot_id').read_text().strip())
     git=['git','-c','safe.directory='+str(REPO),'-C',str(REPO)]
     assert run(*git,'rev-parse','HEAD')==REV and not run(*git,'status','--porcelain')
     run(*git,'merge-base','--is-ancestor',REV,'origin/account-updates')
-    proof=Q['current_sources'](REPO,native)
     old=b['remote_tip_verified']
     assert b['qualified_controls']==proof|dict(checked_source=old)
     run(*git,'merge-base','--is-ancestor',old,proof['checked_source'])
@@ -38,6 +39,7 @@ def check():
         p=REPO/row['file'];data=os.readlink(p).encode() if p.is_symlink() else p.read_bytes();assert hashlib.sha256(data).hexdigest()==row['sha256'],p
     assert M['worker_binding']()==b['worker_binding']==read(CONTROL/'verified-worker-input.json')
     d=M['donor_binding'](b['donor_drain']);c=bound(b['released_custody']);M['released_fields'](c,b['donor_drain'],d)
+    assert Q['references'](c['qualified_controls'])==links
     assert M['copied'](b['released_custody'])==b['copy_pid1_success']
     assert c['capture_actor']['sha256']==ref(CONTROL/'custody.py')['sha256'] and c['capture_common']['sha256']==ref(CONTROL/'common.py')['sha256']
     assert runpy.run_path(str(CONTROL/'retained_protocol.py'))['binding_from_receipts'](b['donor_drain'])==read(CONTROL/'protocol-cache-binding.json')
@@ -47,7 +49,8 @@ def main():
     assert sys.argv[1:] in (['check'],['run']) or (len(sys.argv)==4 and sys.argv[1]=='run');b,release=check()
     if sys.argv[1]=='check':print(json.dumps(dict(metadata_checks_passed=True,compiler_started=False,image_accessed=False)));return
     report=dict(path=sys.argv[2],sha256=sys.argv[3]) if len(sys.argv)==4 else b['report_completion']
-    deadline=Q['report'](report,b['release'],bound,ref,M['success'],lambda build:Q['current_sources'](REPO,build))
+    links=Q['references'](b['current_controls'])
+    deadline=Q['report'](report,links,bound)
     b=b|dict(report_completion=report,next_routine_not_before_utc=deadline)
     M['check_window'](b,time.time());empty=dict(LoadState='not-found',ActiveState='inactive',Job='',MainPID='0')
     assert props(UNIT,list(empty))==empty and not (KIT/'admission.json').exists() and not list((KIT/'output').iterdir())
@@ -59,15 +62,15 @@ def main():
         expected=bound(b['released_custody'])
         disk=M['IMAGE_BYTES']-expected['image']['allocated_bytes']+M['EVIDENCE']
         assert disk>0
-        fitter['live'](census,KIT,{20,21},M['MEMORY'],disk,b['release'],report)
+        fitter['live'](census,KIT,{20,21},M['MEMORY'],disk,links,report)
         c=custody['custody'](b)
         assert c==expected
-        assert Q['report'](report,b['release'],bound,ref,M['success'])==deadline
+        assert Q['report'](report,links,bound)==deadline
         M['check_window'](b,time.time())
         assert M['worker_binding']()==b['worker_binding']
         assert custody['metadata'](IMAGE)=={k:v for k,v in c['image'].items() if k!='filesystem_uuid'}
         custody['no_consumers'](c['image']);assert props(UNIT,list(empty))==empty
-        fit=fitter['live'](census,KIT,{20,21},M['MEMORY'],disk,b['release'],report)
+        fit=fitter['live'](census,KIT,{20,21},M['MEMORY'],disk,links,report)
         M['check_window'](b,time.time())
         tc=save(KIT/'target-custody.json',c)
         assert tc['sha256']==b['released_custody']['sha256']

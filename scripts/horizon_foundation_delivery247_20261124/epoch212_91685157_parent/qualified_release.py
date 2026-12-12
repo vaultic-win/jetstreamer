@@ -1,12 +1,10 @@
-"""Validate the published E212, E256, E266 and corrected E266 control chain."""
-from datetime import datetime
+"""Require the repaired joint controls, published source and exact historical evidence."""
 from pathlib import Path
 from types import SimpleNamespace
 import hashlib
 import re
 import runpy
 import subprocess
-import time
 
 if not __debug__:
     raise SystemExit('assertions required')
@@ -23,6 +21,8 @@ PAIRS={
                         '3b2c53713f0f9ea7fe310e1e770109b2b9c0a52f894ba2a91dbf93ddf7341553'),
     'controls266.py':(SCRIPTS+'epoch212_91677935_to_266/controls266.py',
                       '0ce393b83c18dab69f730133db36da884a9a20f2d0ac2947eee95c3502d02723'),
+    'joint_pair.py':(SCRIPTS+'joint_264_229_v1012/joint_pair.py',
+                     'b406e4473d9b302a4b5f25e9dc01ccd3cf5f520123125603cdf68ba9adb5c611'),
 }
 
 
@@ -36,21 +36,13 @@ def module(name):
     return SimpleNamespace(**runpy.run_path(str(path)))
 
 
-X,D,N=map(module,PAIRS)
-REFS=X.arguments('445efa307d51db9e05864331e1fe35ad1a83ba3231aa8dcc4aa8bb511d1062e5',
-                 'd5e78610ff3025ce550a8474e9da1ae696855b9ee3e9a51ec26ef400567dee0f',
-                 '97a3460776bbe4b171455acdea6c797fa50338f2e807eb07d8b34b7be4f0def3')
-RELEASE=REFS['release']
-ACCEPTED={k:REFS[k] for k in ('native','fleet')}
-UNION=X.STEM.removesuffix('-')
-REVISION=X.BUILD
+D,J=map(module,('delivery_pair.py','joint_pair.py'))
 SOURCE_REV='cd90769d38456341bb46026d13beef40e0a83664'
-REPORT_FLOOR=1011
-
-
-def generation(reference):
-    assert reference==RELEASE
-    return UNION
+KEYS=('native','collector','fleet','release','native_drain','collector_drain','fleet_drain')
+arguments=J.arguments
+report=J.report
+report_fields=J.report_fields
+timestamp=J.timestamp
 
 
 def origin():
@@ -62,84 +54,40 @@ def origin():
     return tip
 
 
-def source_proof(tip):
-    # This authenticates the 823 original paths plus all exact private overlays.
-    # Direct comparison of a private module to its restored canonical name is invalid.
+def references(proof):
+    assert proof['private']==J.PRIVATE and proof['restored']==J.RESTORED
+    assert proof['compiled_unique']==852 and proof['reader_path_count']==77
+    assert proof['original_sources']==836 and len(proof['ledger'])==9 and len(proof['history'])==4
+    assert proof['publication_authorized'] is False
+    assert sorted(proof['controls'])==sorted(proof['drains'])==sorted(J.ROLES)
+    refs=dict(proof['controls'],release=proof['release'])
+    refs.update({role+'_drain':row for role,row in proof['drains'].items()})
+    J.checked(refs)
+    return refs
+
+
+def source_proof(tip,refs,bound,ref,success):
     D.git('merge-base','--is-ancestor',SOURCE_REV,tip)
     D.blobs(tip,dict(PAIRS.values()))
-    proof=X.controls(D,N,tip,REFS)
-    assert proof['checked_source']==tip and X.bindings(proof)==REFS
-    assert proof['cpu_correction']['restored_inputs']==836 and proof['reader_path_count']==77
-    assert proof['controls']==ACCEPTED|{'collector':D.ACCEPTED['collector']}
-    assert len(proof['ledger'])==9
+    boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    proof=J.controls(refs,tip,bound,ref,success,boot)
+    assert references(proof)==refs and proof['checked_source']==tip
     return proof
 
 
-def current_sources(repo,build):
+def current_sources(repo,refs,bound,ref,success):
+    J.checked(refs)
     tip=origin()
-    repo=Path(repo)
     assert subprocess.check_output(['git','--no-replace-objects','-c','safe.directory='+str(repo),
                   '-C',str(repo),'rev-parse','refs/remotes/origin/account-updates^{commit}']).decode().strip()==tip
-    assert build['source_revision']==REVISION
-    assert any(build==D.bound(ref) for ref in ACCEPTED.values())
-    return source_proof(tip)
+    proof=source_proof(tip,refs,bound,ref,success)
+    assert origin()==tip
+    return proof
 
 
-def selected(kind,bound,ref,success):
-    b=D.build_proof(kind,ACCEPTED[kind])
-    assert b['source_revision']==REVISION and b['artifact']==ref(b['artifact']['path'])
-    assert len(b['source_hashes'])=={'native':311,'fleet':684}[kind]
-    assert len(b['additional_exact_tests'])=={'native':138,'fleet':53}[kind]
-    launch=bound(b['launch'])
-    unit=bound(launch['admission'])['unit']
-    success(unit,b['invocation_id'],b['pid1_success'],Path('/proc/sys/kernel/random/boot_id').read_text().strip())
-    return b
-
-
-def native(reference,bound,ref,success):
-    generation(reference)
-    release=bound(reference)
-    assert release['schema']=='foundation-private-verification-roster-release-v1'
+def candidate(links,bound):
+    J.checked(links)
+    release=bound(links['release'])
+    assert release['build']==links['native'] and release['source_revision']==J.PRIVATE
     assert release['producer_admitted'] is release['publication_authorized'] is False
-    build=selected('native',bound,ref,success)
-    assert release['build']==ACCEPTED['native']
-    assert release['roster']==build['artifact'] and release['source_revision']==REVISION
     return release
-
-
-def timestamp(value):
-    return datetime.fromisoformat(value.replace('Z','+00:00')).timestamp()
-
-
-def report_fields(reference,completion,observer,fleet,now):
-    path=Path(reference['path'])
-    match=re.fullmatch(r'horizon-foundation-seven-lane-v([0-9]+)',path.parent.name)
-    assert path.parent.parent==OBSERVATIONS and path.name=='completion.json' and match
-    assert int(match[1])>=REPORT_FLOOR
-    assert completion['controls']==ACCEPTED
-    assert completion['observer']['path']==str(OBSERVATIONS/f'horizon-resume-observer-20261120-v{match[1]}.json')
-    assert completion['fleet']['path']==str(path.with_name('fleet.json'))
-    assert (fleet['observer_receipt'],fleet['observer_sha256'])==(completion['observer']['path'],completion['observer']['sha256'])
-    assert (fleet['first_epoch'],fleet['last_epoch'])==(201,300)
-    assert fleet['sampled_at_utc']==observer['recorded_at_utc']
-    cadence=observer['cadence']
-    assert cadence['observation_reason']=='routine' and cadence['routine_minimum_interval_enforced'] is True
-    assert cadence['minimum_interval_seconds']==1800
-    start=timestamp(observer['recorded_at_utc'])
-    assert timestamp('2026-12-12T18:28:44Z')<=start<=now
-    deadline=cadence['next_routine_observation_not_before_utc']
-    assert timestamp(deadline)==start+1800 and now<timestamp(deadline)
-    return deadline
-
-
-def report(reference,release_ref,bound,ref,success,verify_fleet_sources=None):
-    generation(release_ref)
-    completion=bound(reference)
-    assert completion['controls']==ACCEPTED
-    fleet=selected('fleet',bound,ref,success)
-    registry=bound(fleet['native_registry_test_prerequisite'])
-    assert registry['native_release']==release_ref and registry['native_acceptance']==ACCEPTED['native']
-    assert registry['native_source_revision']==REVISION
-    if verify_fleet_sources is not None:
-        verify_fleet_sources(fleet)
-    return report_fields(reference,completion,bound(completion['observer']),bound(completion['fleet']),time.time())

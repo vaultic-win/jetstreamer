@@ -24,16 +24,18 @@ def main():
     assert remote==g('rev-parse','origin/account-updates').decode().strip()
     g('merge-base','--is-ancestor',head,'origin/account-updates')
     refs={n:dict(zip(('path','sha256'),getattr(args,n))) for n in ('native_release','report_completion','donor_drain','released_custody','source')}
-    assert Q['generation'](refs['native_release']) ==Q['UNION']
-    release=Q['native'](refs['native_release'],bound,ref,M['success']);nb=bound(release['build']);nl=bound(nb['launch'])
+    c=bound(refs['released_custody'])
+    links=Q['references'](c['qualified_controls'])
+    assert refs['native_release']==links['release']
+    controls=Q['current_sources'](REPO,links,bound,ref,M['success'])
+    release=Q['candidate'](links,bound);nb=bound(release['build']);nl=bound(nb['launch'])
     assert release['schema']=='foundation-private-verification-roster-release-v1' and release['roster']==nb['artifact']==ref(release['roster']['path'])
     assert nb['tests_passed'] is True and nb['publication_authorized'] is False and release['source_revision']==nb['source_revision']
     g('merge-base','--is-ancestor',nb['source_revision'],'origin/account-updates')
-    controls=Q['current_sources'](REPO,nb)
     assert controls['checked_source']==remote
     assert nl['owner']['InvocationID']==nb['invocation_id']
     M['success'](bound(nl['admission'])['unit'],nb['invocation_id'],nb['pid1_success'],Path('/proc/sys/kernel/random/boot_id').read_text().strip())
-    d=M['donor_binding'](refs['donor_drain']);c=bound(refs['released_custody']);M['released_fields'](c,refs['donor_drain'],d)
+    d=M['donor_binding'](refs['donor_drain']);M['released_fields'](c,refs['donor_drain'],d)
     assert c['seed_actor']['sha256']==ref(HERE/'seed_cache.py')['sha256']
     assert c['capture_actor']['sha256']==ref(HERE/'custody.py')['sha256'] and c['capture_common']['sha256']==ref(HERE/'common.py')['sha256']
     precursor=M['checked_compiler_donor']()
@@ -45,7 +47,7 @@ def main():
         assert donor_group['source_revision']==donor['source_revision']
         Q['D'].blobs(donor['source_revision'],{row['file']:row['sha256'] for row in donor_group['parent_sources']})
     C['source_fields'](refs['source'],bound(refs['source']));assert refs['source']==M['SOURCE']
-    deadline=Q['report'](refs['report_completion'],refs['native_release'],bound,ref,M['success'],lambda build:Q['current_sources'](REPO,build))
+    deadline=Q['report'](refs['report_completion'],links,bound)
     wb=M['worker_binding']()
     recipe=json.loads((HERE/'recipe-template.json').read_bytes());C['recipe_fields'](recipe,template=True)
     recipe.update(commit=head,tree=g('rev-parse',head+'^{tree}').decode().strip(),cwd=str(REPO));recipe['cargo_lock']['path']=str(REPO/'Cargo.lock')
@@ -65,7 +67,7 @@ def main():
     stage=args.stage;assert stage.is_absolute() and stage.resolve()==stage and not stage.exists() and not stage.is_relative_to(REPO)
     stage.mkdir(mode=0o700)
     save(stage/'recipe.json',recipe);save(stage/'parent-sources.json',sources)
-    save(stage/'runtime-settings.json',dict(checkout=str(REPO),revision=head,source_packet=refs['source']))
+    save(stage/'runtime-settings.json',dict(checkout=str(REPO),revision=head,source_packet=refs['source'],joint_controls=links))
     save(stage/'verified-worker-input.json',wb)
     protocol=runpy.run_path(str(HERE/'retained_protocol.py'))['binding_from_receipts'](refs['donor_drain'])
     save(stage/'protocol-cache-binding.json',protocol)

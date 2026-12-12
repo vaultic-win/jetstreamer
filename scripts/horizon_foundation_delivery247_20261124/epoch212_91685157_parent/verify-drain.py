@@ -146,7 +146,8 @@ def postexit():
     binding,release=launch_helpers['check']()
     Q=launch_helpers['Q']
     report=dict(path=sys.argv[1],sha256=sys.argv[2])
-    deadline=Q['report'](report,binding['release'],bound,ref,M['success'])
+    links=Q['references'](binding['current_controls'])
+    deadline=Q['report'](report,links,bound)
     M['scope_budget'](deadline,allowance,time.time())
     launch=read(KIT/'launch.json')
     assert launch['admission']==ref(KIT/'admission.json')
@@ -162,7 +163,7 @@ def postexit():
     with M['LOCK'].open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         M['no_unit'](UNIT)
-        fit=fitter['live'](census,KIT,M['CPUS'],1<<30,M['EVIDENCE'],binding['release'],report)
+        fit=fitter['live'](census,KIT,M['CPUS'],1<<30,M['EVIDENCE'],links,report)
         M['scope_budget'](deadline,allowance,time.time())
         os.sched_setaffinity(0,M['CPUS'])
         assert os.sched_getaffinity(0)==M['CPUS']

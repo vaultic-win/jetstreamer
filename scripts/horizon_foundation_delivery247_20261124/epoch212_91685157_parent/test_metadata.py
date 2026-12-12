@@ -27,6 +27,16 @@ REPORT=dict(path=str(Q['OBSERVATIONS']/'horizon-foundation-seven-lane-v1010/comp
             sha256='3008db98a291aa944dfc01e7c68f501ddff616a15dbd6e39dae759c9bc5c055a')
 
 
+J=Q['J']
+# Placeholder identifiers for the argument and binding tests only.
+LINKS=Q['arguments'](*(str(i)*64 for i in range(1,8)))
+def controls():
+    return dict(private=J.PRIVATE,restored=J.RESTORED,publication_authorized=False,
+                ledger=dict.fromkeys(range(9)),history=dict.fromkeys(J.HISTORY),compiled_unique=852,
+                original_sources=836,reader_path_count=77,release=LINKS['release'],
+                drains={k:LINKS[k+'_drain'] for k in J.ROLES},controls={k:LINKS[k] for k in J.ROLES})
+
+
 def sha(data):return hashlib.sha256(data).hexdigest()
 
 
@@ -85,21 +95,51 @@ class Parent(unittest.TestCase):
             records[-1]=original|{k:v}
             with self.subTest(key=k),self.assertRaises(AssertionError):validate()
 
-    def test_release_is_exact_and_no_stale_227_owner_is_projected(self):
-        self.assertEqual(Q['generation'](Q['RELEASE']),Q['UNION'])
-        for k,v in [('path',str(M['V']/'other')),('sha256','1'*64)]:
+    def test_exact_current_pair_and_receipts(self):
+        proof=controls()
+        self.assertEqual(Q['references'](proof),LINKS)
+        self.assertEqual(len(set(x['path'] for x in LINKS.values())),7)
+        for k in Q['KEYS']:
+            for field,v in [('path',LINKS[k]['path'].replace('-dec12-v3-', '-dec12-v2-')),('sha256','0'*64)]:
+                with self.subTest(key=k,field=field),self.assertRaises(AssertionError):
+                    J.checked(LINKS|{k:LINKS[k]|{field:v}})
+        with self.assertRaises(AssertionError):
+            Q['arguments'](*(['1'*64]*7))
+        for k,v in [('private',J.ORIGINAL),('restored',J.BASE),('reader_path_count',76),('compiled_unique',851),
+                    ('original_sources',835),('ledger',{}),('history',{}),('publication_authorized',True)]:
+            with self.subTest(key=k),self.assertRaises(AssertionError):Q['references'](proof|{k:v})
+        doc=dict(build=LINKS['native'],source_revision=J.PRIVATE,producer_admitted=False,publication_authorized=False)
+        self.assertEqual(Q['candidate'](LINKS,lambda x:doc),doc)
+        for k,v in [('build',LINKS['fleet']),('source_revision',J.ORIGINAL),('producer_admitted',True),('publication_authorized',True)]:
             with self.subTest(key=k),self.assertRaises(AssertionError):
-                Q['generation'](Q['RELEASE']|{k:v})
+                Q['candidate'](LINKS,lambda x:doc|{k:v})
+
+    def test_only_the_registered_controller_can_be_projected(self):
         adapter=F['verified'](F['ACTOR'],'2755ff6afd641af909a05db2d74b0f914e13b507f395cdb28fe6f7eee2787994')
         owner=adapter['CONTROLLER']
         census=dict(checkpoint_227_controllers=[],owners={'retained-strict-227':{}},capacity={'reserve':10})
         before=copy.deepcopy(census)
-        self.assertIs(F['no_controller'](census,adapter),census)
+        self.assertEqual(F['project'](census,adapter),(census,None))
         self.assertEqual(before,census)
-        for row in [dict(owners={owner:{}}),dict(checkpoint_227_controllers=[{'Id':owner}])]:
-            with self.assertRaises(AssertionError):F['no_controller'](census|row,adapter)
+        for row in [dict(owners={owner:{}}),dict(checkpoint_227_controllers=[{'Id':'wrong'}])]:
+            with self.assertRaises(AssertionError):F['project'](census|row,adapter)
         with self.assertRaises(AssertionError):
-            F['no_controller'](census,adapter|{'projected':lambda data:(dict(data,owners={}),None)})
+            F['project'](census,adapter|{'projected':lambda data:(dict(data,owners={}),None)})
+        # Synthetic registered witness. Never call capture() in an offline test.
+        unit={'Id':owner,'AllowedCPUs':'27'}
+        source=census|dict(checkpoint_227_controllers=[unit])
+        witness=dict(cpus=[27],uids=['0']*4,cgroup='0::/system.slice/'+owner+'\n',
+                     process_start_ticks=11,end_start_ticks=11)
+        projected=source|dict(owners=census['owners']|{owner:dict(systemd=unit,process_start_ticks=11)})
+        def project(result,identity):
+            return F['project'](source,dict(CONTROLLER=owner,projected=lambda x:(result,identity)))
+        self.assertEqual(project(projected,witness),(projected,witness))
+        for changed in (None,{},witness|dict(end_start_ticks=12),witness|dict(cpus=[21]),
+                        witness|dict(uids=['1000']*4),witness|dict(cgroup='/foreign')):
+            with self.assertRaises(AssertionError):project(projected,changed)
+        for changed in (projected|dict(capacity={}),projected|dict(owners={}),projected|dict(
+                        owners=projected['owners']|{'retained-strict-227':{'wrong':True}})):
+            with self.assertRaises(AssertionError):project(changed,witness)
 
     def test_fit_envelopes_and_seal_members(self):
         self.assertEqual(M['CPUS'],{20,21})
@@ -118,7 +158,8 @@ class Parent(unittest.TestCase):
             self.assertEqual((HERE/name).read_bytes(),(PREVIOUS/name).read_bytes(),name)
         for path in HERE.glob('*.py'):ast.parse(path.read_text(),filename=str(path))
         self.assertNotIn('controller227_next.py',L['MEMBERS'])
-        self.assertEqual(F['RELEASE'],Q['RELEASE'])
+        self.assertEqual(F['J'].PRIVATE,J.PRIVATE)
+        self.assertTrue(set(Q['PAIRS'])<=L['MEMBERS'])
 
 
 class ActualControlMetadata(unittest.TestCase):
@@ -312,7 +353,7 @@ class ActualControlMetadata(unittest.TestCase):
                  protocol_binding_sha256=P['BINDING_SHA'],
                  cache_readback=WRITER['EXPECTED_READBACK'],writer_custody=donor['original_target_custody'],
                  compiler_donor=M['COMPILER_DONOR'],donor_invocation=donor['invocation'],
-                 boot_id=donor['boot_id'],original_image=original,image=clone,release=Q['RELEASE'],
+                 boot_id=donor['boot_id'],original_image=original,image=clone,release=LINKS['release'],qualified_controls=controls(),
                  original_sha256='d'*64,clone_sha256_before_uuid_change='d'*64,
                  fit=dict(cpus=[20,21],siblings=[84,85],margins=dict(disk=1),registered_controller_227=None,
                           persistent_bytes=(12<<30)+(16<<20),ram_bytes=1<<30),
@@ -324,6 +365,7 @@ class ActualControlMetadata(unittest.TestCase):
                           ('protocol_binding_sha256','c'*64),('cache_writer',row['cache_writer']|dict(path='/wrong')),
                           ('scope','foundation212-91685157-cache-copy-v1.scope'),('scope_iid','0'*32),
                           ('writer_custody',M['COMPILER_DONOR']),('cache_writer',dict(sha256='b'*64)),
+                          ('release',LINKS['native']),('qualified_controls',controls()|dict(compiled_unique=851)),
                           ('image',dict(clone,inode=original['inode'])),
                           ('image',dict(clone,filesystem_uuid=M['SEED_UUID'])),
                           ('image',dict(clone,path=str(M['SEED_IMAGE']))),
@@ -355,66 +397,111 @@ class ActualControlMetadata(unittest.TestCase):
                 row[k]=old
 
     def test_full_rotation_and_reader_proof(self):
-        proof=Q['source_proof'](Q['SOURCE_REV'])
+        proof=J.predecessors(J.RESTORED)
         self.assertEqual(len(proof['ledger']),9)
         self.assertEqual(proof['cpu_correction']['restored_inputs'],836)
         self.assertEqual(proof['reader_path_count'],77)
-        self.assertEqual(proof['native_release'],Q['RELEASE'])
-        self.assertEqual(receipt(REPORT)['controls'],Q['ACCEPTED'])
+        self.assertNotEqual(proof['native_release'],LINKS['release'])
+        self.assertNotEqual(receipt(REPORT)['controls']['native'],LINKS['native'])
 
     def test_actual_v1010_is_not_an_admission(self):
         c=receipt(REPORT)
         observer=receipt(c['observer'])
         fleet=receipt(c['fleet'])
         with self.assertRaises(AssertionError):
-            Q['report_fields'](REPORT,c,observer,fleet,Q['timestamp'](observer['recorded_at_utc']))
-        fixture=lambda s:s.replace('v1010','v1011')
+            Q['report_fields'](REPORT,LINKS,c,observer,fleet,Q['timestamp'](observer['recorded_at_utc']))
+        fixture=lambda s:s.replace('v1010','v1014')
         ref=REPORT|dict(path=fixture(REPORT['path']))
         doc=c|{k:c[k]|dict(path=fixture(c[k]['path'])) for k in ('observer','fleet')}
-        obs=observer|dict(recorded_at_utc='2026-12-12T18:28:44Z',
-                          cadence=observer['cadence']|dict(next_routine_observation_not_before_utc='2026-12-12T18:58:44Z'))
+        doc['controls']={k:LINKS[k] for k in ('native','fleet')}
+        obs=observer|dict(recorded_at_utc='2026-12-12T20:00:00Z',
+                          cadence=observer['cadence']|dict(next_routine_observation_not_before_utc='2026-12-12T20:30:00Z'))
         f=fleet|dict(observer_receipt=doc['observer']['path'],sampled_at_utc=obs['recorded_at_utc'])
         ts=Q['timestamp'](obs['recorded_at_utc'])
-        self.assertEqual(Q['report_fields'](ref,doc,obs,f,ts),'2026-12-12T18:58:44Z')
+        self.assertEqual(Q['report_fields'](ref,LINKS,doc,obs,f,ts),'2026-12-12T20:30:00Z')
         for bad in ((ref,c,obs,f,ts),(ref,doc,obs,f,ts-1),(ref,doc,obs,f,ts+1800),
-                    (ref,doc|dict(controls={}),obs,f,ts),(ref,doc,obs,fleet,ts),
+                    (ref,doc|dict(controls={}),obs,f,ts),
+                    (ref|dict(path=ref['path'].replace('v1014','v1013')),doc,obs,f,ts),
+                    (ref,doc|dict(controls=c['controls']),obs,f,ts),(ref,doc,obs,fleet,ts),
                     (ref,doc,obs|dict(cadence=observer['cadence']),f,ts)):
             with self.assertRaises(AssertionError):
-                Q['report_fields'](*bad)
+                Q['report_fields'](bad[0],LINKS,*bad[1:])
 
 
     def test_held_ram_owner_and_report_drift(self):
-        # Deliberately synthetic. No live fit or admission would accept v1010.
-        c=receipt(REPORT)
-        g=1<<30
-        owner=Q['D'].PUBLISHER
-        extra=26*g
-        cap=dict(fits=True,candidate_total_memory_bytes=0,candidate_disk_bytes=0,
-            protected_226_suffix_state='verified-closed',combined_host_and_periodic_memory_reserve_bytes=20*g,
-            host_total_memory_bytes=200*g,available_memory_bytes=180*g,required_hard_memory_bytes=25*g,
-            required_remaining_memory_bytes=24*g,active_delivery_256_evidence_bytes=g,
-            available_disk_bytes=100*g,required_disk_bytes=60*g)
-        rec=dict(schema='foundation-active-capacity-census-v1',completion=REPORT,observer=c['observer'],fleet=c['fleet'],
-            publication_authorized=False,admission_issued=False,remote_mutations=False,r2_mutations=False,capacity=cap,
-            periodic_guards={},checkpoint_227_controllers=[],active_delivery_256_launch=True,
-            owners={owner:dict(memory_current_bytes=g,systemd=dict(MemoryMax=str(5*g),MemorySwapMax='0',Id=owner))})
-        fit=dict(owners=[owner],registered_controller_227=None,guards=[],auxiliary={},
-            held_mounts={'held':dict(active=False,application_ram_bytes=extra)},held_and_auxiliary_ram_bytes=extra,
-            cpus=[20,21],siblings=[84,85],persistent_bytes=12*g,ram_bytes=g,extra_266_disk=0,
-            margins=dict(hard_ram=148*g,available_ram=129*g,disk=28*g))
-        self.assertEqual(F['check_fit'](rec,fit,REPORT,g,12*g),fit)
+        # Historical metadata only. Reuse every original charge and change only
+        # the prospective core pair, never the role, budget or accepted report.
+        a=receipt(dict(path=str(M['V']/'horizon-joint-memory-v1011-dec12-v1-fleet/admission.json'),
+                       sha256='dcede445c6f229c0caf653659dc07ed63ee3dad59439c8bc9848e1d0e91361ea'))
+        self.assertEqual(a['census']['sha256'],'bb2b8a34d8c1dee66a75b51e0299b8e0f927f8b3333ac96465e3db9c84a48493')
+        rec=receipt(a['census'])
+        fit=a['fit']|dict(cpus=[20,21],siblings=[84,85])
+        cap=rec['capacity']
+        report=rec['completion']
+        def check():
+            return F['check_fit'](rec,fit,report,a['fit']['ram_bytes'],a['fit']['persistent_bytes'])
+        self.assertEqual(check(),fit)
+        self.assertEqual(fit['held_and_auxiliary_ram_bytes'],26<<30)
+        pub=rec['owners'][J.PUBLISHER]['systemd']
+        strict=rec['owners']['horizon-qualify-253-singleton-v1.service']['systemd']
         for row,key,val in ((fit,'owners',[]),(fit,'held_and_auxiliary_ram_bytes',0),(fit,'guards',['absent']),
                 (fit,'siblings',[84]),(rec,'completion',{}),(rec,'fleet',{}),(rec,'observer',{}),
-                (rec,'periodic_guards',{'266':{'unit':Q['N'].GUARD}}),(rec,'active_delivery_256_launch',False),
-                (cap,'required_remaining_memory_bytes',22*g),(cap,'required_hard_memory_bytes',0),
-                (fit['margins'],'disk',29*g),(fit['margins'],'available_ram',130*g),(fit['margins'],'hard_ram',150*g)):
+                (rec,'active_hourly_266_registration',None),(rec,'active_hourly_230_registration',None),
+                (rec,'periodic_guards',{}),(rec,'active_delivery_256_launch',None),
+                (pub,'InvocationID','1'*32),(pub,'MemoryMax',str(5<<30)),(strict,'AllowedCPUs','84'),
+                (rec['periodic_guards']['230'],'maximum_root_physical_bytes',385<<30),
+                (rec['periodic_guards']['266'],'timer_invocation_id','0'*32),
+                (cap,'required_remaining_memory_bytes',0),(cap,'required_hard_memory_bytes',0),
+                (fit['margins'],'disk',cap['available_disk_bytes']),
+                (fit['margins'],'available_ram',cap['available_memory_bytes']),
+                (fit['margins'],'hard_ram',cap['host_total_memory_bytes'])):
             old=row[key]
             try:
                 row[key]=val
-                with self.subTest(key=key),self.assertRaises(AssertionError):
-                    F['check_fit'](rec,fit,REPORT,g,12*g)
-            finally:
-                row[key]=old
+                with self.subTest(key=key),self.assertRaises(AssertionError):check()
+            finally:row[key]=old
+
+    def test_stages_for_new_replays_and_verifiers(self):
+        # Exercise owner and verification transitions with isolated synthetic
+        # records. These have no system or journal authority.
+        def row(unit,cpus,ram,iid):
+            return dict(process_start_ticks=1,systemd=dict(Id=unit,AllowedCPUs=cpus,MemoryMax=str(ram<<30),
+                MemorySwapMax='0',ActiveState='active',MainPID='12',ControlGroup='/system.slice/'+unit,InvocationID=iid))
+        for e,(name,ver,cores,admin,ram,tree,worker) in J.LANES.items():
+            iid=J.EXISTING[e][1] if e in J.EXISTING else '5'*32
+            suffix='dec12-'+ver if e in J.EXISTING else ver
+            digest=J.EXISTING[e][0] if e in J.EXISTING else '6'*64
+            registration=J.link(M['V']/f'horizon{name}-disk-{suffix}/cadence-registration.json',digest)
+            producer=f'horizon-qualify-{name}-disk-{ver}.service'
+            watcher=f'epoch{name}-disk-terminal-{ver}.service'
+            guard=f'horizon-{name}-disk-protective-{ver}'
+            owners={producer:row(producer,cores,ram,iid),watcher:row(watcher,admin,2,'4'*32)}
+            g=dict(producer=owners[producer]['systemd'].copy(),unit=guard+'.service',timer=guard+'.timer',
+                   timer_invocation_id='7'*32,maximum_root_physical_bytes=tree<<30,executable=J.GUARD)
+            base=dict(capacity=dict(verification_handoff_disk_bytes=64<<20,active_delivery_256_evidence_bytes=0),
+                      periodic_guards={},verification_handoffs={},owners={})
+            active=base|dict(owners=owners,periodic_guards={e:g})|{'active_hourly_'+e+'_registration':registration}
+            J.stages(active)
+            J.stages(base)
+            for bad in (active|dict(owners={producer:owners[producer]}),
+                        active|dict(periodic_guards={e:g|dict(executable={})}),
+                        active|dict(periodic_guards={e:g|dict(producer=g['producer']|dict(InvocationID='8'*32))})):
+                with self.subTest(epoch=e),self.assertRaises(AssertionError):J.stages(bad)
+            phases=[(f'foundation-{name}-verification-dispatch-{ver}.service',admin,1,'dispatch-'+'8'*32+'.json'),
+                    (f'qa-foundation-{name}-private-verification-{ver}.service',worker,5,'admission.json'),
+                    (f'foundation-{name}-verification-collect-{ver}.service',admin,1,'completion.json')]
+            for unit,cpus,memory,file in phases:
+                home=M['V']/f'horizon{name}-private-verification-{ver}'
+                if e=='266' and file.startswith('dispatch-'):
+                    home=M['V']/'horizon266-115161723-retained-joint-dispatch-v1'
+                proof=J.link(home/file,'9'*64)
+                live={unit:row(unit,cpus,memory,'8'*32)}
+                current=base|dict(owners=live,verification_handoffs={unit:proof})
+                J.stages(current)
+                for bad in (current|dict(verification_handoffs={}),current|dict(verification_handoffs={
+                        unit:proof|dict(path=str(home/'foreign.json'))}),active|dict(owners=owners|live,
+                        verification_handoffs={unit:proof}),current|dict(capacity=base['capacity']|dict(verification_handoff_disk_bytes=0))):
+                    with self.subTest(unit=unit),self.assertRaises(AssertionError):J.stages(bad)
 
     def test_postexit_and_copy_budgets(self):
         self.assertEqual(M['SCOPE'],SEED['SCOPE'])

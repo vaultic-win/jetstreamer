@@ -47,7 +47,7 @@ def original_evidence(d,products):
     return evidence,summary
 
 
-def seed(report, revision, release_ref):
+def seed(report, revision, links):
     assert __debug__ and os.geteuid()==0
     confirm_scope()
     scope_iid=M['active_scope'](SCOPE,M['COPY_SECONDS'])
@@ -59,10 +59,10 @@ def seed(report, revision, release_ref):
     for path in HERE.iterdir():
         assert path.is_file() and subprocess.check_output([*git,'show','origin/account-updates:'+str(path.relative_to(repo))])==path.read_bytes()
     ref,bound,success=M['ref'],M['bound'],M['success']
-    assert Q['generation'](release_ref) ==Q['UNION']
-    release=Q['native'](release_ref,bound,ref,success)
-    controls=Q['current_sources'](repo,bound(release['build']))
-    deadline=Q['report'](report,release_ref,bound,ref,success,lambda build:Q['current_sources'](repo,build))
+    release_ref=links['release']
+    controls=Q['current_sources'](repo,links,bound,ref,success)
+    release=Q['candidate'](links,bound)
+    deadline=Q['report'](report,links,bound)
     before=datetime.datetime.fromisoformat(deadline.replace('Z','+00:00')).timestamp()
     assert time.time()+360<before
     M['previous_parent']()
@@ -79,7 +79,7 @@ def seed(report, revision, release_ref):
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         assert not directory.exists() and not directory.is_symlink()
         fitter=runpy.run_path(str(HERE/'fit.py'))
-        fit=fitter['live'](census,M['V'],M['CPUS'],1<<30,M['IMAGE_BYTES']+(16<<20),release_ref,report)
+        fit=fitter['live'](census,M['V'],M['CPUS'],1<<30,M['IMAGE_BYTES']+(16<<20),links,report)
         assert time.time()+360<before
         os.sched_setaffinity(0,M['CPUS'])
         assert os.sched_getaffinity(0)==M['CPUS']
@@ -131,5 +131,8 @@ def seed(report, revision, release_ref):
 
 
 if __name__=='__main__':
-    assert len(sys.argv)==6
-    seed(dict(path=sys.argv[1],sha256=sys.argv[2]),sys.argv[3],dict(path=sys.argv[4],sha256=sys.argv[5]))
+    if len(sys.argv)!=11:
+        raise SystemExit('usage: seed_cache.py REPORT REPORT_SHA PARENT_COMMIT NATIVE_ACCEPT_SHA '
+                         'COLLECTOR_ACCEPT_SHA FLEET_ACCEPT_SHA NATIVE_SHA NATIVE_DRAIN_SHA '
+                         'COLLECTOR_DRAIN_SHA FLEET_DRAIN_SHA')
+    seed(dict(path=sys.argv[1],sha256=sys.argv[2]),sys.argv[3],Q['arguments'](*sys.argv[4:]))

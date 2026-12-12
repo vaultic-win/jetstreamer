@@ -168,7 +168,14 @@ def released_fields(c,donor_ref,d):
     assert c['boot_id']==Path('/proc/sys/kernel/random/boot_id').read_text().strip()
     result=recorded_copy(c,donor_ref,d)
     q=runpy.run_path(str(HERE/'qualified_release.py'))
-    assert c['qualified_controls']==q['source_proof'](c['qualified_controls']['checked_source'])
+    old=c['qualified_controls']
+    links=q['references'](old)
+    assert old==q['source_proof'](old['checked_source'],links,bound,ref,success)
+    # Historical copies retain the exact pair, report and custody even after cadence expiry.
+    completion=bound(c['report'])
+    observer=bound(completion['observer'])
+    q['report_fields'](c['report'],links,completion,observer,bound(completion['fleet']),
+                       q['timestamp'](observer['recorded_at_utc']))
     q['D'].git('merge-base','--is-ancestor',c['qualified_controls']['checked_source'],'origin/account-updates')
     census=bound(c['native_census'])
     assert census['completion']==c['report']
@@ -201,8 +208,8 @@ def recorded_copy(c,donor_ref,d):
     assert re.fullmatch('[0-9a-f]{64}',c['original_sha256']) and int(c['original_sha256'],16)
     assert c['fit']['cpus']==sorted(CPUS) and c['fit']['siblings']==[84,85] and min(c['fit']['margins'].values())>=0
     assert c['fit']['persistent_bytes']==IMAGE_BYTES+(16<<20) and c['fit']['ram_bytes']==1<<30
-    assert c['fit']['registered_controller_227'] is None
-    assert c['release']==runpy.run_path(str(HERE/'qualified_release.py'))['RELEASE']
+    runpy.run_path(str(HERE/'fit.py'))['check_controller'](c['fit']['registered_controller_227'])
+    assert c['release']==runpy.run_path(str(HERE/'qualified_release.py'))['references'](c['qualified_controls'])['release']
     assert c['unmounted_filesystem_check'] and c['consumer_check']['matching_consumers']==c['consumer_check']['loops']==0
     assert c['publication_authorized'] is c['replay_admitted'] is False
     return c

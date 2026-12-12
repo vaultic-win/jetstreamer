@@ -6,28 +6,29 @@ These are inert operator sources. The original E212 producer, closed archive, se
 
 Keep the checkout detached and clean at the handoff revision. Publish it by merge so the original source correction `cd90769d38456341bb46026d13beef40e0a83664` is contained at the remote tip. The actual replay prefix is pinned by `70e04c09`, including verified drain `a935bceb`, terminal `0642cfaa`, full PoH `37b92009`, strict overlap `779f8212`, manifest `ce4434b3` and final cursor 92,118,811,955. This parent routes only the exact retained E212 range 91,635,542 through 91,685,157. The prior completed parent `fd8e0806` proves the 19 previous selectors and original recipe. All three new selectors must run too. Six of the 22 use `--ignored`. They include the complete index and finalized-metadata comparisons. The node is probed with the snapshot intentionally absent, with no worker execution.
 
-The compiler recipe and the source of the cache have different histories. The E212 image at 91,671,049 was later written by E229. Use only that unchanged seed under its actual last-writer receipt `ec69df46`, originating from `51743b21`. The seed must still have inode 4084181, UUID `2ec1357b-d0b1-4310-8558-abca28cb2272`, 5,816,406,016 allocated bytes, both recorded timestamps, all 1,847 expected products and no consumers. The copy rechecks those conditions under lock, verifies the complete independently copied image before changing its UUID to `7701dcf8-4f00-5392-b705-0d4e0b0f0dab`, then checks the new filesystem. The last successful E212 image at 91,677,935 is not the seed. No cache state was sampled when preparing these sources.
+The compiler recipe and the source of the cache have different histories. The E212 image at 91,671,049 was later written by E229. Use only that unchanged seed under its actual last-writer receipt `ec69df46`, originating from `51743b21`. The seed must still have inode 4084181, UUID `2ec1357b-d0b1-4310-8558-abca28cb2272`, 5,816,406,016 allocated bytes, both recorded timestamps, all 1,847 expected products and no consumers. The copy rechecks those conditions under lock, verifies the complete independently copied image before changing its UUID to `7701dcf8-4f00-5392-b705-0d4e0b0f0dab`, then checks the new filesystem. Keep the successful E212 image at 91,677,935 intact. No cache state was sampled when preparing these sources.
 
-The exact release `97a34607`, native acceptance `445efa30` and fleet acceptance `d5e78610` are required. The rotation proof validates all nine control histories, 836 restored source paths and 77 reader inputs. The old E227 controller must be absent. All other owners, held receiver mounts, periodic guards and any active E256 delivery stay charged. The E266 producer, watcher and guard must form a complete authenticated set if active. The new joint controls require a separate binding to their real accepted receipts, source restoration, current observation and exact owners. A new joint producer or dispatch cannot be assumed visible to this generation. Avoid unregistered competing work and automatic handoffs that need a native census while this compiler runs.
+The shared E229 and E264 controls must come from the V3 build at `af822499d0b938a3631be6de889aa9202b0f2d95`. Its collector has distinct retry and startup monitors. The remote tip must contain the restored revision `e81bf57d79cf37e8c6c09ccb665a11be9e243d41`. The verifier checks the 852 compiled inputs, eight alias pairs and 123 native registry selectors against the actual compiler records. It rechecks four preceding builds and the earlier nine control histories, 836 restored inputs and 77 reader paths. The historical V2 compiler receipts cannot be substituted for V3.
+
+At each fit, keep the full native memory and disk charges, all owners, held receiver mounts and periodic guards. The E227 controller can only enter from its own authenticated census row and matching process evidence. If it has exited, retain the remaining owners without adding a controller. The shared fit supports registered E229, E230, E264 and E266 producers, terminal watchers, guards and verification units, plus the registered E256 uploader. Keep other admissions and automatic handoffs requiring a native census clear of this unregistered compiler. A new dispatch unit or evidence root needs its own matching control support or a separate window.
 
 ## Timing and resource checks
 
-Only a genuine routine report from v1011 onward, sampled at or after 2026-12-12 18:28:44 UTC, qualifies with these exact controls. The historical v1010 metadata is used solely to test rejection. Before each action supply the exact selected completion and digest. The native census must identify the same completion, observer and fleet. A later eligible observation can be used for the compiler or readback independently of the clone. Preserve a completed copy across observations. A pair change requires a reviewed update before further operations.
+Use a genuine routine report from v1014 onward, sampled at or after 2026-12-12 19:25:29 UTC, that binds both V3 acceptances and is still inside its 1,800-second window. The historical v1010 metadata is used solely to test rejection. Before each action supply the exact selected completion and digest. The native census must identify the same completion, observer and fleet. A later eligible observation can be used for the compiler or readback independently of the clone. Preserve a completed copy across observations. A pair change requires a reviewed update before further operations.
 
 Each phase needs separate actual owner and fit checks on CPUs 20–21 with siblings 84–85 clear and swap disabled. The image copy has 1 GiB RAM and 12 GiB plus 16 MiB disk, with more than 360 seconds left. A compiler requires more than 1,380 seconds left at launch, including its 1,200-second maximum and 180 seconds for independent verification. That restricts launch to the first seven minutes after a sample. The compiler uses 28 GiB RAM including 8 GiB of private tmpfs and charges the remaining unallocated part of its 12 GiB clone plus 256 MiB for evidence. Readback requires 1 GiB RAM and 256 MiB disk, with more than 180 seconds left. The previous E212 parent took about 507 seconds including its readback. Copy, source checks and timetable gaps are additional.
 
 ## Owner sequence
 
-Set `REPORT` and `REPORT_SHA` to the accepted current observation before each independent fit. Only the campaign owner controls admission. The following offline checks read source, metadata and the completed archive's file identity.
+Set `REPORT` and `REPORT_SHA` to the accepted current observation before each independent fit. Before the first copy, take the seven full SHA-256 values from the three successful V3 qualification outputs. For each role use `NATIVE_ACCEPT_SHA`, `COLLECTOR_ACCEPT_SHA` or `FLEET_ACCEPT_SHA` for its `accepted-build.json`, and `NATIVE_DRAIN_SHA`, `COLLECTOR_DRAIN_SHA` or `FLEET_DRAIN_SHA` for its `verified-drain.json`. Use `NATIVE_SHA` for `native-roster-release.json`. All seven digests must be distinct. The copy binds the exact seven references and their evidence into its custody receipt. Later phases recheck them against the actual launch and drain records. Only the campaign owner controls admission. The following offline checks read source, metadata and the completed archive's file identity.
 
 ```sh
 P=/home/ubuntu/.jetstreamer-private
-ROOT="$P/foundation212-next-source-v1010-dec12"
+ROOT="$P/foundation212-next-parent-v1012-dec12"
 OPS="$ROOT/scripts/horizon_foundation_delivery247_20261124/epoch212_91685157_parent"
 V=/var/lib/jetstreamer
 REV=$(sudo -n git -C "$ROOT" rev-parse HEAD)
-NATIVE="$V/horizon266-115161723-controls-cpuquote-v1004-dec12-v2-native/native-roster-release.json"
-NATIVE_SHA=97a3460776bbe4b171455acdea6c797fa50338f2e807eb07d8b34b7be4f0def3
+NATIVE="$V/horizon-joint-264-229-v1012-dec12-v3-native/native-roster-release.json"
 DONOR="$V/horizon229-98994104-bank98989414-parent-build-dec12-v1/verified-drain.json"
 DONOR_SHA=ec69df4629eea15065e32d10aa36dd413bdd0d8a00c673c14a685dfde5633b07
 SOURCE="$P/epoch212-91685157-source-dec12-v1/source.json"
@@ -35,7 +36,7 @@ SOURCE_SHA=b1667651de1bff6945cb1e583d6c65eeb7fa62fbbbab389e2d38c0dacf3a4d10
 CUSTODY="$V/horizon212-91685157-cargo-clone-dec12-v1/custody.json"
 KIT="$V/horizon212-91685157-parent-build-dec12-v1"
 CONTROL="$KIT/controls"
-STAGE="$P/epoch212-91685157-parent-stage-v1011-dec12-v1"
+STAGE="$P/epoch212-91685157-parent-stage-v1014-dec12-v1"
 sudo -n /usr/bin/python3 -IB "$OPS/../epoch212_91685157_source/test_source.py" -v
 sudo -n /usr/bin/python3 -IB "$OPS/test_metadata.py" -v
 ```
@@ -45,14 +46,16 @@ For the first independently authorized copy, run the bounded scope once.
 ```sh
 sudo -n systemd-run --scope --quiet --unit=foundation212-91685157-cache-copy-v2.scope \
   --property=MemoryMax=1G --property=MemorySwapMax=0 --property=RuntimeMaxSec=360s -- \
-  /usr/bin/python3 -IB "$OPS/seed_cache.py" "${REPORT:?}" "${REPORT_SHA:?}" "$REV" "$NATIVE" "$NATIVE_SHA"
+  /usr/bin/python3 -IB "$OPS/seed_cache.py" "${REPORT:?}" "${REPORT_SHA:?}" "$REV" \
+  "${NATIVE_ACCEPT_SHA:?}" "${COLLECTOR_ACCEPT_SHA:?}" "${FLEET_ACCEPT_SHA:?}" "${NATIVE_SHA:?}" \
+  "${NATIVE_DRAIN_SHA:?}" "${COLLECTOR_DRAIN_SHA:?}" "${FLEET_DRAIN_SHA:?}"
 ```
 
 After the copy exits successfully, supply the emitted digest as `CUSTODY_SHA`. The next step verifies the actual PID 1 success, control ancestry, parent inputs and recipe before staging and sealing.
 
 ```sh
 sudo -n /usr/bin/python3 -IB "$OPS/prepare.py" --revision "$REV" \
-  --native-release "$NATIVE" "$NATIVE_SHA" --report-completion "${REPORT:?}" "${REPORT_SHA:?}" \
+  --native-release "$NATIVE" "${NATIVE_SHA:?}" --report-completion "${REPORT:?}" "${REPORT_SHA:?}" \
   --donor-drain "$DONOR" "$DONOR_SHA" --released-custody "$CUSTODY" "${CUSTODY_SHA:?}" \
   --source "$SOURCE" "$SOURCE_SHA" --stage "$STAGE" --seal
 ```
