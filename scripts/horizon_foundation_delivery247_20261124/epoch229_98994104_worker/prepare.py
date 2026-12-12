@@ -1,0 +1,96 @@
+"""Seal the worker-only kit after actual native acceptance and source publication."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+MEMBERS = ('artifact_custody.py','test_contract.py','runtime-test-workspace.toml','runtime-test.Cargo.lock','build.py','source.py','recipe.json','worker-sources.json','fit.py','auxiliary.py','prepare-230.py','launch.py','finish.py')
+
+def ref(p):
+    p=Path(p)
+    return dict(path=str(p),sha256=hashlib.sha256(p.read_bytes()).hexdigest())
+
+def bound(p, digest):
+    p=Path(p);s=p.lstat()
+    assert p.is_file() and not p.is_symlink() and s.st_uid==0 and s.st_mode & 0o222 == 0
+    assert ref(p)['sha256']==digest
+    return json.loads(p.read_bytes())
+
+def main():
+    cli=argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--native-release',nargs=2,required=True,metavar=('PATH','SHA256'))
+    cli.add_argument('--report-completion',nargs=2,required=True,metavar=('PATH','SHA256'))
+    cli.add_argument('--stage',type=Path,required=True,help='Fresh metadata directory, bound only to actual report completion')
+    cli.add_argument('--seal',action='store_true',help='Root-only Rust seal followed by metadata check; never compile')
+    args=cli.parse_args()
+    assert __debug__ and os.geteuid()==0
+    m=runpy.run_path(str(HERE/'launch.py'))
+    assert m['REPO'].resolve() == Path('/home/ubuntu/.jetstreamer-private/foundation229-retained-98994104-dec12')
+    git=['git','-c','safe.directory='+str(REPO),'-C',str(REPO)]
+    def g(*a):return subprocess.check_output([*git,*a])
+    assert not g('status','--porcelain')
+    head=g('rev-parse','HEAD').decode().strip()
+    remote=g('ls-remote','origin','refs/heads/account-updates').decode().split()[0]
+    assert remote==g('rev-parse','origin/account-updates').decode().strip()
+    g('merge-base','--is-ancestor',head,'origin/account-updates')
+    g('merge-base','--is-ancestor',m['REV'],'origin/account-updates')
+    assert args.native_release==['/var/lib/jetstreamer/horizon212-264-266-corrective-native-build-dec12-v1/native-roster-release.json','f68f2f1e571c92634e232f990469570f02c0435e485d2443cbe5c61d0c285e16']
+    release=bound(*args.native_release);build=bound(release['build']['path'],release['build']['sha256'])
+    assert release['schema']=='foundation-private-verification-roster-release-v1'
+    assert build['tests_passed'] is True and build['publication_authorized'] is False
+    assert release['roster']==build['artifact']==ref(release['roster']['path'])
+    assert release['source_revision']==build['source_revision']
+    g('merge-base','--is-ancestor',build['source_revision'],'origin/account-updates')
+    for name,digest in build['source_hashes'].items():
+        assert hashlib.sha256(g('show','origin/account-updates:'+name)).hexdigest()==digest,name
+    launch=bound(build['launch']['path'],build['launch']['sha256'])
+    admission=bound(launch['admission']['path'],launch['admission']['sha256'])
+    assert launch['owner']['InvocationID']==build['invocation_id']
+    h=m['common']();h['drained'](admission['unit'])
+    assert h['clean_success'](admission['unit'],build['invocation_id'],Path('/proc/sys/kernel/random/boot_id').read_text().strip().replace('-',''))==build['pid1_success']
+    completion=bound(*args.report_completion)
+    observer=bound(completion['observer']['path'],completion['observer']['sha256'])
+    deadline=observer['cadence']['next_routine_observation_not_before_utc']
+    kit=m['KIT'];control=kit/'controls';assert not kit.exists() and not m['STATE'].exists()
+    source_bindings={}
+    for name in (*MEMBERS,'prepare.py','test_metadata.py','test_artifact_custody.py'):
+        p=HERE/name;relative=str(p.relative_to(REPO));data=p.read_bytes()
+        assert g('show','origin/account-updates:'+relative)==data
+        source_bindings[relative]=hashlib.sha256(data).hexdigest()
+    fit=runpy.run_path(str(HERE/'fit.py'))
+    assert fit['KIT']==control
+    stage=args.stage
+    assert stage.is_absolute() and not stage.exists()
+    stage.mkdir(mode=0o700)
+    binding=dict(schema='foundation-229-worker-compiler-roster-binding-v1',worker_revision=m['REV'],operator_revision=head,
+        remote_tip_verified=remote,operator_sources=source_bindings,release=ref(args.native_release[0]),
+        report_completion=ref(args.report_completion[0]),next_routine_not_before_utc=deadline,
+        controls={name:dict(path=str(control/name),sha256=ref(HERE/name)['sha256']) for name in MEMBERS},compiler_started=False)
+    def save(p,body):
+        with p.open('x') as f:
+            os.fchmod(f.fileno(),0o400);json.dump(body,f,sort_keys=True,indent=2);f.write('\n');f.flush();os.fsync(f.fileno())
+    save(stage/'roster-binding.json',binding)
+    members=[dict(name=n,source=str(HERE/n),sha256=ref(HERE/n)['sha256'],mode=0o444) for n in MEMBERS]
+    members.append(dict(name='roster-binding.json',source=str(stage/'roster-binding.json'),sha256=ref(stage/'roster-binding.json')['sha256'],mode=0o444))
+    save(stage/'deployment-plan.json',dict(schema='jetstreamer-sealed-deployment-plan-v1',destination=str(control),members=members))
+    sealer=m['V']/'horizon-sealer-umask-fixed-candidate-v1/jetstreamer-seal-deployment'
+    sha='2c939dde066672a13d6119d86dfb2bf460c428fd95e0854da726c6c6419f6853';assert ref(sealer)['sha256']==sha
+    seal_command=[str(sealer),str(stage/'deployment-plan.json'),'--plan-sha256',ref(stage/'deployment-plan.json')['sha256'],'--self-sha256',sha]
+    if args.seal:
+        kit.mkdir(mode=0o755)
+        subprocess.run(seal_command,check=True)
+        subprocess.run(['/usr/bin/python3','-IB',str(control/'launch.py'),'check'],check=True)
+    result=dict(deployment_plan=ref(stage/'deployment-plan.json'),sealed=args.seal,
+        root_seal_command=['sudo','-n',*seal_command],
+        root_launch_command=['sudo','-n','/usr/bin/python3','-IB',str(control/'launch.py'),'run'],
+        root_finish_command=['sudo','-n','/usr/bin/python3','-IB',str(control/'finish.py'),'finish'],
+        compiler_started=False,parent_started=False,replay_admitted=False)
+    save(stage/'prepared.json',result)
+    print(json.dumps(result))
+
+if __name__=='__main__':main()
