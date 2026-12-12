@@ -34,8 +34,6 @@ pub(crate) mod retained266_115150480_poh;
 pub(crate) mod retained266_115143762_poh;
 #[path = "hourly264_114149276_retry.rs"]
 pub(crate) mod retained264_114149276_retry_poh;
-#[path = "hourly264_114149276_startup3.rs"]
-pub(crate) mod retained264_114149276_startup3_poh;
 #[path = "hourly264_114149276.rs"]
 pub(crate) mod retained264_114149276_poh;
 #[path = "hourly264_114141852.rs"]
@@ -52,8 +50,6 @@ pub(crate) mod retained230_99681184_poh;
 pub(crate) mod retained212_91656907_poh;
 #[path = "hourly212_91664048.rs"]
 pub(crate) mod retained212_91664048_poh;
-#[path = "hourly212_91685157.rs"]
-pub(crate) mod retained212_91685157_poh;
 #[path = "hourly212_91677935.rs"]
 pub(crate) mod retained212_91677935_poh;
 #[path = "hourly212_91671049.rs"]
@@ -931,32 +927,6 @@ pub(super) const EPOCH264_114149276_RETRY_RETAINED_DISK: Hourly = Hourly {
     intermediate: &[EPOCH264_114141852_RETAINED_DISK.intermediate[0], (114_141_852, "historical checkpoint slot=114141852 bank_hash=7vZWCjD8yNohrrz171wUYKqWdAZM15CuCQoFPm7R2VFy accounts_hash=LacY7qRov96jHS8ztPiskqJrq8AvTc7qzww83VpEHrd last_blockhash=A9crjHUQ842Aw4P6vVszhxtE6hUwZJdRVM7fejiGKkgM capitalization=512421727871223237 transactions=48728738912 tick_height=7305078592 complete=true writes=1576 next_write_version=183010474163")],
     ..EPOCH264_114141852_RETAINED_DISK
 };
-pub(super) const EPOCH264_114149276_STARTUP3_RETAINED_DISK: Hourly = Hourly {
-    state: "/var/lib/jetstreamer/horizon264-114149276-retained-disk-v3",
-    root: "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v3",
-    unit: "horizon-qualify-264-114149276-retained-disk-v3.service",
-    guard: "horizon-264-114149276-retained-disk-protective-v3.service",
-    timer: "horizon-264-114149276-retained-disk-protective-v3.timer",
-    kind: "epoch264-private-114149276-retained-startup3-disk-window",
-    profile_sha: "c98249c84aa6236bf4b110cc06f5cb0f5a91fece1c5ca899480301204b3df7d8",
-    preflight_sha: "bcd6948c78c7f43da43de6c28e531cb27630b683c45a7ceadb88154f8ba1372c",
-    bootstrap: 114_128_536,
-    first_record: 114_128_537,
-    last: 114_149_276,
-    bootstrap_accounts: EPOCH264_114128536_STANDALONE_DISK.terminal_accounts,
-    bootstrap_block: EPOCH264_114128536_STANDALONE_DISK.terminal_block,
-    terminal_accounts: "3YMXU9ESaBYJUNSfbNv22h4dycNrFi3uV1uELpBs13bD",
-    terminal_block: "E9xUvXjrDE78Xuf55fXHoAVqKkbwSfCcTMXddKtd9A2Q",
-    admission_schema: "foundation-epoch264-focused-admission-v1",
-    exit_schema: "foundation-epoch264-114149276-retained-disk-pid1-exit-v1",
-    terminal_schema: "foundation-epoch264-114149276-retained-disk-terminal-v3",
-    release_schema: "foundation-epoch264-114149276-disk-guard-release-fit-v1",
-    archive: "output/epoch-264-slots-114128537-114149276.jet",
-    custody_field: "bootstrap_custody",
-    cap: 484 << 30,
-    intermediate: &[EPOCH264_114141852_RETAINED_DISK.intermediate[0], (114_141_852, "historical checkpoint slot=114141852 bank_hash=7vZWCjD8yNohrrz171wUYKqWdAZM15CuCQoFPm7R2VFy accounts_hash=LacY7qRov96jHS8ztPiskqJrq8AvTc7qzww83VpEHrd last_blockhash=A9crjHUQ842Aw4P6vVszhxtE6hUwZJdRVM7fejiGKkgM capitalization=512421727871223237 transactions=48728738912 tick_height=7305078592 complete=true writes=1576 next_write_version=183010474163")],
-    ..EPOCH264_114141852_RETAINED_DISK
-};
 pub(super) const EPOCH264_114149276_RETAINED_DISK: Hourly = Hourly {
     state: "/var/lib/jetstreamer/horizon264-114149276-retained-disk-v1",
     root: "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1",
@@ -1123,41 +1093,6 @@ pub(super) const EPOCH212_91664048_RETAINED_DISK: Hourly = Hourly {
     ],
     ..EPOCH212
 };
-pub(super) const EPOCH212_91685157_RETAINED_DISK: Hourly = Hourly {
-    state: "/var/lib/jetstreamer/horizon212-91685157-retained-disk-dec12-v1",
-    root: "/home/ubuntu/.jetstreamer-private/qualification-212-91685157-retained-v1",
-    unit: "horizon-qualify-212-91685157-retained-disk-v1.service",
-    guard: "horizon-212-91685157-retained-disk-protective-v1.service",
-    timer: "horizon-212-91685157-retained-disk-protective-v1.timer",
-    kind: "epoch212-private-91685157-retained-disk-window",
-    profile_sha: "489de47930ed288d2515d1e8b64cc32756f94ca35a54f361dbba330ebc475e40",
-    preflight_sha: "13de8a6e226fd44e356589c4880050cebc51ea7a0e12f04db371ad659edcb27d",
-    bootstrap: 91_635_541,
-    first_record: 91_635_542,
-    last: 91_685_157,
-    bootstrap_accounts: "FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4",
-    bootstrap_block: "J1ENJgBHz2eMXYZYJ2ugBTvFNdZpNtEsXJSqJNr4m1Js",
-    terminal_accounts: "GcoNPvZGV2UMG4zxrNKpk2Ne6rgXmYjYZ7QVewGMDKVG",
-    terminal_block: "5ShUefjqEzrQchwCqT4f5Lp9ZP642EuSV93YdPWrdMaS",
-    admission_schema: "foundation-epoch212-focused-admission-v1",
-    exit_schema: "foundation-epoch212-91685157-retained-disk-pid1-exit-v1",
-    terminal_schema: "foundation-epoch212-91685157-retained-disk-terminal-v1",
-    release_schema: "foundation-epoch212-91685157-disk-guard-release-fit-v1",
-    archive: "output/epoch-212-slots-91635542-91685157.jet",
-    custody_field: "bootstrap_custody",
-    cap: 160 << 30,
-    node: "/var/lib/jetstreamer/horizon212-91685157-workerless-joint-dec12-v1/node",
-    intermediate: &[
-        EPOCH212_91677935_RETAINED_DISK.intermediate[0],
-        EPOCH212_91677935_RETAINED_DISK.intermediate[1],
-        EPOCH212_91677935_RETAINED_DISK.intermediate[2],
-        EPOCH212_91677935_RETAINED_DISK.intermediate[3],
-        EPOCH212_91677935_RETAINED_DISK.intermediate[4],
-        (91_677_935, "historical checkpoint slot=91677935 bank_hash=AV35hFRKf9nJYJ2s3gFYyPSinxNwhnoojMsxjHQVNKum accounts_hash=3cpU6paXhwpZjMGAJY4xhqCMrAimgxDa3Csn34uFtZBe last_blockhash=7g8r7adSscK8sCLKHQRGqgmyxsz9ScJs8Adq8exfS65B capitalization=501828356966834471 transactions=24017276722 tick_height=5867387904 complete=true writes=591 next_write_version=92118811955"),
-    ],
-    ..EPOCH212
-};
-
 pub(super) const EPOCH212_91677935_RETAINED_DISK: Hourly = Hourly {
     state: "/var/lib/jetstreamer/horizon212-91677935-retained-disk-dec12-v1",
     root: "/home/ubuntu/.jetstreamer-private/qualification-212-91677935-retained-v1",
@@ -3020,7 +2955,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         );
     }
 
-    if [EPOCH230_99633916_DISK.unit, EPOCH230_99649822_STOCK_DISK.unit, EPOCH230_99657573_STOCK_DISK.unit, EPOCH230_99665644_STOCK_DISK.unit, EPOCH230_99689371_RETAINED_DISK.unit, EPOCH230_99689371_RETRY_RETAINED_DISK.unit, EPOCH230_99698428_RETAINED_DISK.unit, EPOCH230_99681184_RETAINED_DISK.unit, EPOCH230_99673304_STOCK_DISK.unit, EPOCH212_91642648_RECOVERED_DISK.unit, EPOCH212_91649763_RETAINED_DISK.unit, EPOCH212_91656907_RETAINED_DISK.unit, EPOCH212_91664048_RETAINED_DISK.unit, EPOCH212_91671049_RETAINED_DISK.unit, EPOCH212_91685157_RETAINED_DISK.unit, EPOCH212_91677935_RETAINED_DISK.unit, EPOCH264_114121424_STANDALONE_DISK.unit, EPOCH264_114128536_STANDALONE_DISK.unit, EPOCH264_114149276_RETRY_RETAINED_DISK.unit, EPOCH264_114149276_STARTUP3_RETAINED_DISK.unit, EPOCH264_114149276_RETAINED_DISK.unit, EPOCH264_114141852_RETAINED_DISK.unit, EPOCH264_114135306_STANDALONE_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH229_98986209_CAUSAL_DISK.unit, EPOCH229_98986209_LATER_CAUSAL_DISK.unit, EPOCH229_98986209_THIRD_CAUSAL_DISK.unit, EPOCH229_98986209_FOURTH_CAUSAL_DISK.unit, EPOCH229_98994104_RETAINED_DISK.unit, EPOCH229_98994104_FIFTH_DISK.unit, EPOCH229_98994104_SIXTH_DISK.unit, EPOCH229_98986209_TRACE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit, EPOCH266_115127248_RECORDER_DISK.unit, EPOCH266_115133733_RECORDER_DISK.unit, EPOCH266_115139016_RECORDER_DISK.unit,EPOCH266_115155416_RETAINED_DISK.unit, EPOCH266_115161723_RETAINED_DISK.unit, EPOCH266_115150480_RETAINED_DISK.unit, EPOCH266_115143762_RETAINED_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99633916_DISK.unit, EPOCH230_99649822_STOCK_DISK.unit, EPOCH230_99657573_STOCK_DISK.unit, EPOCH230_99665644_STOCK_DISK.unit, EPOCH230_99689371_RETAINED_DISK.unit, EPOCH230_99689371_RETRY_RETAINED_DISK.unit, EPOCH230_99698428_RETAINED_DISK.unit, EPOCH230_99681184_RETAINED_DISK.unit, EPOCH230_99673304_STOCK_DISK.unit, EPOCH212_91642648_RECOVERED_DISK.unit, EPOCH212_91649763_RETAINED_DISK.unit, EPOCH212_91656907_RETAINED_DISK.unit, EPOCH212_91664048_RETAINED_DISK.unit, EPOCH212_91671049_RETAINED_DISK.unit, EPOCH212_91677935_RETAINED_DISK.unit, EPOCH264_114121424_STANDALONE_DISK.unit, EPOCH264_114128536_STANDALONE_DISK.unit, EPOCH264_114149276_RETRY_RETAINED_DISK.unit, EPOCH264_114149276_RETAINED_DISK.unit, EPOCH264_114141852_RETAINED_DISK.unit, EPOCH264_114135306_STANDALONE_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH229_98986209_CAUSAL_DISK.unit, EPOCH229_98986209_LATER_CAUSAL_DISK.unit, EPOCH229_98986209_THIRD_CAUSAL_DISK.unit, EPOCH229_98986209_FOURTH_CAUSAL_DISK.unit, EPOCH229_98994104_RETAINED_DISK.unit, EPOCH229_98994104_FIFTH_DISK.unit, EPOCH229_98994104_SIXTH_DISK.unit, EPOCH229_98986209_TRACE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit, EPOCH266_115127248_RECORDER_DISK.unit, EPOCH266_115133733_RECORDER_DISK.unit, EPOCH266_115139016_RECORDER_DISK.unit,EPOCH266_115155416_RETAINED_DISK.unit, EPOCH266_115161723_RETAINED_DISK.unit, EPOCH266_115150480_RETAINED_DISK.unit, EPOCH266_115143762_RETAINED_DISK.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let held_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -3205,7 +3140,7 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
-    if [EPOCH230_99649822_STOCK_DISK.unit, EPOCH230_99657573_STOCK_DISK.unit, EPOCH230_99665644_STOCK_DISK.unit, EPOCH230_99689371_RETAINED_DISK.unit, EPOCH230_99689371_RETRY_RETAINED_DISK.unit, EPOCH230_99698428_RETAINED_DISK.unit, EPOCH230_99681184_RETAINED_DISK.unit, EPOCH230_99673304_STOCK_DISK.unit, EPOCH212_91642648_RECOVERED_DISK.unit, EPOCH212_91649763_RETAINED_DISK.unit, EPOCH212_91656907_RETAINED_DISK.unit, EPOCH212_91664048_RETAINED_DISK.unit, EPOCH212_91671049_RETAINED_DISK.unit, EPOCH212_91685157_RETAINED_DISK.unit, EPOCH212_91677935_RETAINED_DISK.unit, EPOCH264_114121424_STANDALONE_DISK.unit, EPOCH264_114128536_STANDALONE_DISK.unit, EPOCH264_114149276_RETRY_RETAINED_DISK.unit, EPOCH264_114149276_STARTUP3_RETAINED_DISK.unit, EPOCH264_114149276_RETAINED_DISK.unit, EPOCH264_114141852_RETAINED_DISK.unit, EPOCH264_114135306_STANDALONE_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH229_98986209_CAUSAL_DISK.unit, EPOCH229_98986209_LATER_CAUSAL_DISK.unit, EPOCH229_98986209_THIRD_CAUSAL_DISK.unit, EPOCH229_98986209_FOURTH_CAUSAL_DISK.unit, EPOCH229_98994104_RETAINED_DISK.unit, EPOCH229_98994104_FIFTH_DISK.unit, EPOCH229_98994104_SIXTH_DISK.unit, EPOCH229_98986209_TRACE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit, EPOCH266_115127248_RECORDER_DISK.unit, EPOCH266_115133733_RECORDER_DISK.unit, EPOCH266_115139016_RECORDER_DISK.unit,EPOCH266_115155416_RETAINED_DISK.unit, EPOCH266_115161723_RETAINED_DISK.unit, EPOCH266_115150480_RETAINED_DISK.unit, EPOCH266_115143762_RETAINED_DISK.unit].contains(&scope.unit) {
+    if [EPOCH230_99649822_STOCK_DISK.unit, EPOCH230_99657573_STOCK_DISK.unit, EPOCH230_99665644_STOCK_DISK.unit, EPOCH230_99689371_RETAINED_DISK.unit, EPOCH230_99689371_RETRY_RETAINED_DISK.unit, EPOCH230_99698428_RETAINED_DISK.unit, EPOCH230_99681184_RETAINED_DISK.unit, EPOCH230_99673304_STOCK_DISK.unit, EPOCH212_91642648_RECOVERED_DISK.unit, EPOCH212_91649763_RETAINED_DISK.unit, EPOCH212_91656907_RETAINED_DISK.unit, EPOCH212_91664048_RETAINED_DISK.unit, EPOCH212_91671049_RETAINED_DISK.unit, EPOCH212_91677935_RETAINED_DISK.unit, EPOCH264_114121424_STANDALONE_DISK.unit, EPOCH264_114128536_STANDALONE_DISK.unit, EPOCH264_114149276_RETRY_RETAINED_DISK.unit, EPOCH264_114149276_RETAINED_DISK.unit, EPOCH264_114141852_RETAINED_DISK.unit, EPOCH264_114135306_STANDALONE_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH229_98986209_CAUSAL_DISK.unit, EPOCH229_98986209_LATER_CAUSAL_DISK.unit, EPOCH229_98986209_THIRD_CAUSAL_DISK.unit, EPOCH229_98986209_FOURTH_CAUSAL_DISK.unit, EPOCH229_98994104_RETAINED_DISK.unit, EPOCH229_98994104_FIFTH_DISK.unit, EPOCH229_98994104_SIXTH_DISK.unit, EPOCH229_98986209_TRACE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit, EPOCH266_115127248_RECORDER_DISK.unit, EPOCH266_115133733_RECORDER_DISK.unit, EPOCH266_115139016_RECORDER_DISK.unit,EPOCH266_115155416_RETAINED_DISK.unit, EPOCH266_115161723_RETAINED_DISK.unit, EPOCH266_115150480_RETAINED_DISK.unit, EPOCH266_115143762_RETAINED_DISK.unit].contains(&scope.unit) {
         let profile: Reference = serde_json::from_value(launch["profile"].clone())?;
         let witness: Reference = serde_json::from_value(profile.read()?["bootstrap_bank_witness"].clone())?;
         let proof = witness.read()?;
@@ -4255,9 +4190,9 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if [EPOCH212_91649763_RETAINED_DISK.unit, EPOCH212_91656907_RETAINED_DISK.unit, EPOCH212_91664048_RETAINED_DISK.unit, EPOCH212_91671049_RETAINED_DISK.unit, EPOCH212_91685157_RETAINED_DISK.unit, EPOCH212_91677935_RETAINED_DISK.unit].contains(&scope.unit) {
+            if [EPOCH212_91649763_RETAINED_DISK.unit, EPOCH212_91656907_RETAINED_DISK.unit, EPOCH212_91664048_RETAINED_DISK.unit, EPOCH212_91671049_RETAINED_DISK.unit, EPOCH212_91677935_RETAINED_DISK.unit].contains(&scope.unit) {
                 36_050_000
-            } else if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99649822_STOCK_DISK.unit, EPOCH230_99657573_STOCK_DISK.unit, EPOCH230_99665644_STOCK_DISK.unit, EPOCH230_99689371_RETAINED_DISK.unit, EPOCH230_99689371_RETRY_RETAINED_DISK.unit, EPOCH230_99698428_RETAINED_DISK.unit, EPOCH230_99681184_RETAINED_DISK.unit, EPOCH230_99673304_STOCK_DISK.unit, EPOCH212_91642648_RECOVERED_DISK.unit, EPOCH212_91649763_RETAINED_DISK.unit, EPOCH212_91656907_RETAINED_DISK.unit, EPOCH212_91664048_RETAINED_DISK.unit, EPOCH212_91671049_RETAINED_DISK.unit, EPOCH212_91685157_RETAINED_DISK.unit, EPOCH212_91677935_RETAINED_DISK.unit, EPOCH264_114121424_STANDALONE_DISK.unit, EPOCH264_114128536_STANDALONE_DISK.unit, EPOCH264_114149276_RETRY_RETAINED_DISK.unit, EPOCH264_114149276_STARTUP3_RETAINED_DISK.unit, EPOCH264_114149276_RETAINED_DISK.unit, EPOCH264_114141852_RETAINED_DISK.unit, EPOCH264_114135306_STANDALONE_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH229_98986209_CAUSAL_DISK.unit, EPOCH229_98986209_LATER_CAUSAL_DISK.unit, EPOCH229_98986209_THIRD_CAUSAL_DISK.unit, EPOCH229_98986209_FOURTH_CAUSAL_DISK.unit, EPOCH229_98994104_RETAINED_DISK.unit, EPOCH229_98994104_FIFTH_DISK.unit, EPOCH229_98994104_SIXTH_DISK.unit, EPOCH229_98986209_TRACE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit, EPOCH266_115127248_RECORDER_DISK.unit, EPOCH266_115133733_RECORDER_DISK.unit, EPOCH266_115139016_RECORDER_DISK.unit,EPOCH266_115155416_RETAINED_DISK.unit, EPOCH266_115161723_RETAINED_DISK.unit, EPOCH266_115150480_RETAINED_DISK.unit, EPOCH266_115143762_RETAINED_DISK.unit].contains(&scope.unit) {
+            } else if [EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114086812_DISK.unit, EPOCH230_99649822_STOCK_DISK.unit, EPOCH230_99657573_STOCK_DISK.unit, EPOCH230_99665644_STOCK_DISK.unit, EPOCH230_99689371_RETAINED_DISK.unit, EPOCH230_99689371_RETRY_RETAINED_DISK.unit, EPOCH230_99698428_RETAINED_DISK.unit, EPOCH230_99681184_RETAINED_DISK.unit, EPOCH230_99673304_STOCK_DISK.unit, EPOCH212_91642648_RECOVERED_DISK.unit, EPOCH212_91649763_RETAINED_DISK.unit, EPOCH212_91656907_RETAINED_DISK.unit, EPOCH212_91664048_RETAINED_DISK.unit, EPOCH212_91671049_RETAINED_DISK.unit, EPOCH212_91677935_RETAINED_DISK.unit, EPOCH264_114121424_STANDALONE_DISK.unit, EPOCH264_114128536_STANDALONE_DISK.unit, EPOCH264_114149276_RETRY_RETAINED_DISK.unit, EPOCH264_114149276_RETAINED_DISK.unit, EPOCH264_114141852_RETAINED_DISK.unit, EPOCH264_114135306_STANDALONE_DISK.unit, EPOCH230_99641735_CORRECTED.unit, EPOCH230_99641735_STOCK_DISK.unit, EPOCH229_98986209_STANDALONE_DISK.unit, EPOCH229_98986209_CAUSAL_DISK.unit, EPOCH229_98986209_LATER_CAUSAL_DISK.unit, EPOCH229_98986209_THIRD_CAUSAL_DISK.unit, EPOCH229_98986209_FOURTH_CAUSAL_DISK.unit, EPOCH229_98994104_RETAINED_DISK.unit, EPOCH229_98994104_FIFTH_DISK.unit, EPOCH229_98994104_SIXTH_DISK.unit, EPOCH229_98986209_TRACE_DISK.unit, EPOCH264_114114098_STANDALONE_DISK.unit, EPOCH264_114114098_RETRY_DISK.unit, EPOCH266_115121901_STANDALONE_DISK.unit, EPOCH266_115121901_RECORDER_DISK.unit, EPOCH266_115127248_RECORDER_DISK.unit, EPOCH266_115133733_RECORDER_DISK.unit, EPOCH266_115139016_RECORDER_DISK.unit,EPOCH266_115155416_RETAINED_DISK.unit, EPOCH266_115161723_RETAINED_DISK.unit, EPOCH266_115150480_RETAINED_DISK.unit, EPOCH266_115143762_RETAINED_DISK.unit].contains(&scope.unit) {
                 21_650_000
             } else if scope.unit == EPOCH230_99633916_DISK.unit {
                 28_850_000
@@ -4722,22 +4657,6 @@ mod tests {
         assert_eq!(scope.cap, 484 << 30);
     }
     #[test]
-    fn retained_264_114149276_startup3_requires_exact_warm_seam_and_full_extent() {
-        let scope = &EPOCH264_114149276_STARTUP3_RETAINED_DISK;
-        assert_eq!(scope.first_record, EPOCH264_114128536_STANDALONE_DISK.last + 1);
-        assert_eq!(scope.last - scope.first_record + 1, 20740);
-        assert_eq!(scope.worker_sha, EPOCH264_114128536_STANDALONE_DISK.worker_sha);
-        assert_ne!(scope.worker_sha, EPOCH230_99641735_CORRECTED.worker_sha);
-        assert!(authorize_manifest(scope, &fixture_manifest(scope)).is_ok());
-        assert!(authorize_manifest(scope, &fixture_manifest(&EPOCH264_114128536_STANDALONE_DISK)).is_err());
-        assert_eq!(scope.bootstrap_accounts, EPOCH264_114128536_STANDALONE_DISK.terminal_accounts);
-        assert_eq!(scope.bootstrap_block, EPOCH264_114128536_STANDALONE_DISK.terminal_block);
-        assert_eq!(scope.intermediate.len(), 2);
-        assert_eq!(scope.intermediate[0], EPOCH264_114141852_RETAINED_DISK.intermediate[0]);
-        assert_eq!(scope.intermediate[1].0, EPOCH264_114141852_RETAINED_DISK.last);
-        assert_eq!(scope.cap, 484 << 30);
-    }
-    #[test]
     fn retained_264_114149276_requires_exact_warm_seam_and_full_extent() {
         let scope = &EPOCH264_114149276_RETAINED_DISK;
         assert_eq!(scope.first_record, EPOCH264_114128536_STANDALONE_DISK.last + 1);
@@ -4821,37 +4740,6 @@ mod tests {
         assert_eq!(scope.intermediate[2].0, 91_656_907);
         assert!(scope.intermediate[2].1.ends_with("next_write_version=92071525255"));
         assert!(scope.intermediate[1].1.ends_with("next_write_version=92055904684"));
-        assert_eq!(scope.worker_sha, EPOCH212_91649763_RETAINED_DISK.worker_sha);
-        assert!(authorize_manifest(scope, &fixture_manifest(scope)).is_ok());
-        assert!(authorize_manifest(scope, &fixture_manifest(&EPOCH212_91649763_RETAINED_DISK)).is_err());
-        for terminal in [false, true] {
-            let mut changed = fixture_manifest(scope);
-            if terminal { changed.terminal.accounts_hash = "foreign".into(); }
-            else { changed.bootstrap.accounts_hash = "foreign".into(); }
-            assert!(authorize_manifest(scope, &changed).is_err());
-        }
-    }
-
-    #[test]
-    fn retained_212_91685157_requires_the_complete_extent_and_eight_checkpoints() {
-        let scope = &EPOCH212_91685157_RETAINED_DISK;
-        assert_eq!(scope.first_record, 91_635_542);
-        assert_eq!(scope.last - scope.first_record + 1, 49_616);
-        assert_eq!(scope.intermediate.len(), 6);
-        assert_eq!(&scope.intermediate[..5], EPOCH212_91677935_RETAINED_DISK.intermediate);
-        assert_eq!(scope.intermediate[5].0,91_677_935);
-        assert!(scope.intermediate[5].1.ends_with("next_write_version=92118811955"));
-        let example: Value=serde_json::from_slice(include_bytes!("../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91685157_source/source-prospect.json")).unwrap();
-        for (slot,message) in scope.intermediate {
-            let key=slot.to_string();
-            let cp = &example["obligations"][key.as_str()];
-            assert_eq!(cp.as_object().unwrap().len(),10);
-            assert_eq!(cp["slot"],*slot);
-            assert_eq!(*message,format!(
-                "historical checkpoint slot={slot} bank_hash={} accounts_hash={} last_blockhash={} capitalization={} transactions={} tick_height={} complete={} writes={} next_write_version={}",
-                cp["bank_hash"].as_str().unwrap(),cp["accounts_hash"].as_str().unwrap(),cp["last_blockhash"].as_str().unwrap(),
-                cp["capitalization"],cp["transaction_count"],cp["tick_height"],cp["slot_complete"],cp["write_count"],cp["next_write_version"]));
-        }
         assert_eq!(scope.worker_sha, EPOCH212_91649763_RETAINED_DISK.worker_sha);
         assert!(authorize_manifest(scope, &fixture_manifest(scope)).is_ok());
         assert!(authorize_manifest(scope, &fixture_manifest(&EPOCH212_91649763_RETAINED_DISK)).is_err());
