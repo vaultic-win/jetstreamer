@@ -154,4 +154,41 @@ mod tests {
             assert!(!bounded_work(&changed, &launch, range), "accepted {path}");
         }
     }
+    #[test]
+    fn retained_98257605_progress_is_bound_to_the_full_span_and_append_owner() {
+        let route = &scope::RETAINED_98257605;
+        let range = bounds(route.unit).unwrap();
+        assert_eq!(range, [98_217_356, 98_257_605]);
+        assert!(matches(route.unit));
+        assert!(matches_schema(&json!({"schema":route.launch_schema})));
+        assert!(!matches_schema(
+            &json!({"schema":"foundation-epoch227-checkpoint-98249568-launch-v1"})
+        ));
+        assert!(!matches(
+            "horizon-qualify-227-v1625-checkpoint-retained-98249568-v1.service"
+        ));
+        let launch = json!({"invocation_id":"next227","main_pid":17,
+            "append_log":{"path":"/exact/replay.log","device":4,"inode":5}});
+        let work = json!({"journal_invocation_id":"next227","first":{"slot":range[0]},"last":{"slot":range[1]},
+            "append_log_evidence":{"path":"/exact/replay.log","device":4,"inode":5,"producer_main_pid":17,
+                "stdout_append_binding_verified":true}});
+        assert!(bounded_work(&work, &launch, range));
+        for (path, value) in [
+            ("/first/slot", json!(range[0] - 1)),
+            ("/last/slot", json!(range[1] + 1)),
+            ("/journal_invocation_id", json!("old227")),
+            ("/append_log_evidence/path", json!("/old/replay.log")),
+            ("/append_log_evidence/device", json!(0)),
+            ("/append_log_evidence/inode", json!(6)),
+            ("/append_log_evidence/producer_main_pid", json!(18)),
+            (
+                "/append_log_evidence/stdout_append_binding_verified",
+                json!(false),
+            ),
+        ] {
+            let mut changed = work.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(!bounded_work(&changed, &launch, range), "accepted {path}");
+        }
+    }
 }

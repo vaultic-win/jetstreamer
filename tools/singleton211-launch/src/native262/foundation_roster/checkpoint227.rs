@@ -4,6 +4,7 @@ use super::*;
 pub(super) mod retained98233224;
 pub(super) mod retained98241655;
 pub(super) mod retained98249569;
+pub(super) mod retained98257605;
 pub(super) mod verification;
 
 pub struct Scope {
@@ -395,13 +396,30 @@ pub const RETAINED_98249569: Scope = Scope {
     blockhash: "3BPcKjXbmZPqUN7F9kd8htd27XwxYZJmGena9mFU2nPT",
 };
 
+pub const RETAINED_98257605: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-retained-98257605-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98257605-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98257605-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98257605-roster-v1",
+    quote_flag: "--checkpoint227-98257605-retained-quote",
+    guard: "horizon-227-checkpoint-98257605-retained-protective-v1",
+    guard_service: "horizon-227-checkpoint-98257605-retained-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98257605-retained-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-guard-build-dec12-v1/output/guard",
+    controller: "qa-227-checkpoint-98257605-retained-controller-v1.service",
+    last: 98_257_605,
+    accounts_hash: "F9sQNVgngxte3e1CQT4GuecPYeTKM4rF1GZQeUh8roCs",
+    blockhash: "AVqobLi8bFSFg5QTr1tafgkvpQxfGeUSEthp2NVyBPwW",
+};
+
 impl Scope {
     pub(super) fn memory(&self) -> u64 {
         self.producer_memory() + GUARD_MEMORY + CONTROLLER_MEMORY
     }
 
     fn producer_memory(&self) -> u64 {
-        if self.unit == RETAINED_98249569.unit {
+        if [RETAINED_98249569.unit, RETAINED_98257605.unit].contains(&self.unit) {
             176 << 30
         } else if self.unit == RETAINED_98241655.unit {
             148 << 30
@@ -411,11 +429,11 @@ impl Scope {
     }
 
     pub(super) fn uses_live_floor(&self) -> bool {
-        [RETAINED_98233224.unit, RETAINED_98241655.unit, RETAINED_98249569.unit].contains(&self.unit)
+        [RETAINED_98233224.unit, RETAINED_98241655.unit, RETAINED_98249569.unit, RETAINED_98257605.unit].contains(&self.unit)
     }
 
     fn home_bytes(&self) -> u64 {
-        if self.unit == RETAINED_98249569.unit {
+        if [RETAINED_98249569.unit, RETAINED_98257605.unit].contains(&self.unit) {
             (16 << 30) + (80 << 20)
         } else if self.unit == RETAINED_98241655.unit {
             (10 << 30) + (80 << 20)
@@ -447,7 +465,7 @@ impl Scope {
     }
 
     fn producer_cpus(&self) -> &'static str {
-        if self.unit == RETAINED_98249569.unit {
+        if self.unit == RETAINED_98257605.unit { "16-19,28-31" } else if self.unit == RETAINED_98249569.unit {
             "28-35"
         } else if self.unit == RETAINED_98241655.unit {
             "12-13,16-17,22-23,28-29"
@@ -463,7 +481,7 @@ impl Scope {
     }
 
     pub(super) fn cpu_group(&self) -> (&'static str, &'static str) {
-        if self.unit == RETAINED_98249569.unit {
+        if self.unit == RETAINED_98257605.unit { ("16-19,26-31", "16-19,26-31,80-83,90-95") } else if self.unit == RETAINED_98249569.unit {
             ("28-37", "28-37,92-101")
         } else if self.unit == RETAINED_98241655.unit {
             ("8,10,12-13,16-17,22-23,28-29", "8,10,12-13,16-17,22-23,28-29,72,74,76-77,80-81,86-87,92-93")
@@ -479,15 +497,15 @@ impl Scope {
     }
 
     pub(super) fn guard_cpu(&self) -> u64 {
-        if self.unit == RETAINED_98249569.unit { 36 } else { GUARD_CPU }
+        if self.unit == RETAINED_98257605.unit { 26 } else if self.unit == RETAINED_98249569.unit { 36 } else { GUARD_CPU }
     }
 
     pub(super) fn controller_cpu(&self) -> (&'static str, &'static str) {
-        if self.unit == RETAINED_98249569.unit { ("37", "37,101") } else { ("8", CONTROLLER_EXCLUSIVE) }
+        if self.unit == RETAINED_98257605.unit { ("27", "27,91") } else if self.unit == RETAINED_98249569.unit { ("37", "37,101") } else { ("8", CONTROLLER_EXCLUSIVE) }
     }
 
     fn tmpfs_bytes(&self) -> u64 {
-        if self.unit == RETAINED_98249569.unit { 128 << 30 } else { TMPFS }
+        if [RETAINED_98249569.unit, RETAINED_98257605.unit].contains(&self.unit) { 128 << 30 } else { TMPFS }
     }
 
     pub fn checkpoint_start(&self) -> (u64, u64, u64) {
@@ -522,6 +540,7 @@ impl Scope {
 
 pub const ROUTES: &[&Scope] = &[
     &RETAINED_98249569,
+    &RETAINED_98257605,
     &PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT, &FOLLOWING, &EXTENSION, &CHECKPOINT_98133478,
     &CHECKPOINT_98140845, &CHECKPOINT_98148166, &CHECKPOINT_98155903, &CHECKPOINT_98163407,
     &CHECKPOINT_98170549, &CHECKPOINT_98178132, &CHECKPOINT_98186081, &CHECKPOINT_98193743, &CHECKPOINT_98201772, &CHECKPOINT_98209556, &CHECKPOINT_98217355, &CHECKPOINT_98225281, &RETAINED_98233224, &RETAINED_98241655,
@@ -1022,7 +1041,10 @@ fn verify_retained_overlap(checkpoint: &Scope, window: &Value, poh: &Bound, veri
 }
 
 fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)> {
-    let profile_sha = if route.unit == RETAINED_98249569.unit {
+    let profile_sha = if route.unit == RETAINED_98257605.unit {
+        option_env!("JETSTREAMER_EPOCH227_98257605_RETAINED_PROFILE_SHA256")
+            .context("compile the roster with the sealed epoch 227 98257605 retained profile")?
+    } else if route.unit == RETAINED_98249569.unit {
         option_env!("JETSTREAMER_EPOCH227_98249569_RETAINED_PROFILE_SHA256")
             .context("compile the roster with the sealed epoch 227 98249569 retained profile")?
     } else if route.unit == RETAINED_98241655.unit {
@@ -1087,7 +1109,7 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
     let profile = reference.sealed()?;
     let capability = binding(&profile["capability"])?.sealed()?;
     let fixture = binding(&profile["startup_fixture"])?.sealed()?;
-    let fixture_mount_count = if [RETAINED_98241655.unit, RETAINED_98249569.unit].contains(&route.unit) {
+    let fixture_mount_count = if [RETAINED_98241655.unit, RETAINED_98249569.unit, RETAINED_98257605.unit].contains(&route.unit) {
         7
     } else if route.unit == RETAINED_98233224.unit {
         6
@@ -1117,7 +1139,9 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
         binding(&profile[field])?.artifact()?;
     }
     let launch = binding(&profile["predecessor_launch"])?;
-    let predecessor = if route.unit == RETAINED_98249569.unit {
+    let predecessor = if route.unit == RETAINED_98257605.unit {
+        retained98257605::check_profile(&profile, &capability, &fixture, &launch)?
+    } else if route.unit == RETAINED_98249569.unit {
         retained98249569::check_profile(&profile, &capability, &fixture, &launch)?
     } else if route.unit == RETAINED_98241655.unit {
         retained98241655::check_profile(&profile, &capability, &fixture, &launch)?
