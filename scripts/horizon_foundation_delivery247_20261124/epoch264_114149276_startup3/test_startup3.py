@@ -1,0 +1,127 @@
+"""Offline regression against actual retained metadata and private source bytes."""
+import ast,copy,json,runpy,subprocess,unittest
+from pathlib import Path
+from unittest.mock import patch
+HERE=Path(__file__).resolve().parent
+R=runpy.run_path(str(HERE/'render.py'))
+F=R['F']
+
+class StartupRecovery(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.recovery=F['verify']()
+        cls.base={n:R['git']('show',R['PRIVATE']+':'+n).decode() for n in R['A']['SLICES']}
+        cls.output=R['compose'](R['PRIVATE'],cls.base,cls.recovery)
+        cls.manifest=json.loads(cls.output[R['MANIFEST']])
+
+    def test_actual_failure_is_inert_and_old_verification_unchanged(self):
+        self.assertFalse(self.recovery['original_replay_started'])
+        self.assertTrue(self.recovery['old_state_preserved'])
+        self.assertEqual(self.recovery['unused_verification_installation'],F['INSTALL'])
+        self.assertEqual(self.recovery['unused_verification_scope'],F['SCOPE'])
+
+    def test_failure_rejects_released_active_foreign_or_changed_evidence(self):
+        original=F['bound'](F['FAILURE'])
+        for key in ('guard_release','worker_started','replay_started','production_admitted','publication_authorized','producer_drained','guard_drained'):
+            value=copy.deepcopy(original);value[key]=not value[key]
+            with self.subTest(key=key),self.assertRaises(AssertionError):F['validate'](value,F['bound'])
+        value=copy.deepcopy(original);value['invocation']='0'*32
+        with self.assertRaises(AssertionError):F['validate'](value,F['bound'])
+        value=copy.deepcopy(original);next(iter(value['manager'].values()))['ActiveState']='active'
+        with self.assertRaises(AssertionError):F['validate'](value,F['bound'])
+
+    def test_all_nine_rust_units_parse_without_compilation(self):
+        count=0
+        for name,text in self.output.items():
+            if name.endswith('.rs'):
+                proc=subprocess.run(['/home/ubuntu/.cargo/bin/rustfmt','--edition','2024','--emit','stdout','--config','skip_children=true'],input=text,text=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+                self.assertEqual(proc.returncode,0,(name,proc.stderr));count+=1
+        self.assertEqual(count,9)
+
+    def test_additions_preserve_all_seven_original_sources(self):
+        self.assertEqual(self.manifest['modified'],{n:R['sha'](s) for n,s in self.base.items()})
+        self.assertEqual(len(self.base),7)
+        # compose independently inverse-removes each inserted byte range.
+        self.assertEqual(self.output,R['compose'](R['PRIVATE'],self.base,self.recovery))
+        self.assertEqual(self.manifest['preserved_v2_failure'],F['FAILURE'])
+        self.assertFalse(self.manifest['builds_performed'] or self.manifest['production_admitted'])
+
+    def test_new_runtime_paths_preserve_old_payload_and_fixture_identities(self):
+        old=json.loads((R['OLD']/'prepared/profile.json').read_text())
+        new=json.loads(self.output[R['OP']+'prepared/profile.json'])
+        self.assertNotEqual(old['unit'],new['unit']);self.assertNotEqual(old['run_root'],new['run_root'])
+        for key in ('source','bootstrap_custody','node','worker','guard','bootstrap_bank_witness','exact_disk_namespace_fixture','copied_worker_eof_drain','retry_after','producer_ram_bytes'):
+            self.assertEqual(old[key],new[key],key)
+        for before,after in zip(old['readonly_bindings'],new['readonly_bindings'],strict=True):
+            self.assertEqual({k:v for k,v in before.items() if k!='destination'},{k:v for k,v in after.items() if k!='destination'})
+            self.assertEqual(after['destination'],R['move'](before['destination']))
+        self.assertEqual(new['producer_ram_bytes']+(3<<30)+(512<<20),(147<<30)+(512<<20))
+        old_pre=json.loads((R['OLD']/'prepared/preflight.json').read_text())
+        new_pre=json.loads(self.output[R['OP']+'prepared/preflight.json'])
+        for key in ('fixture_inputs','fixture_scope','fixture_slot_ranges','qualified_namespace_stdout','exact_disk_namespace_fixture','fixture_pid1_drain','copied_worker_eof_drain'):
+            self.assertEqual(new_pre[key],old_pre[key],key)
+
+    def test_full_generated_properties_cover_actual_checkpoint_names(self):
+        profile=json.loads(self.output[R['OP']+'prepared/profile.json'])
+        text=self.output[R['OP']+'launch.py'];tree=ast.parse(text)
+        start=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='start')
+        assignments=[n for n in start.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in ('properties','settings') for t in n.targets)]
+        self.assertEqual(len(assignments),2)
+        class FakeRunpy:
+            @staticmethod
+            def run_path(path):
+                self.assertEqual(path,str(R['STATE']/'mount_policy.py'));return R['M']
+        scope=dict(profile=profile,ROOT=R['ROOT'],STATE=R['STATE'],runpy=FakeRunpy)
+        exec(compile(ast.Module(body=assignments,type_ignores=[]),'properties','exec'),scope)
+        observed=R['M']['validate'](profile,scope['settings'])
+        names=profile['checkpoint_names']['path']
+        self.assertIn(names+':'+names,observed['BindReadOnlyPaths'].split())
+        self.assertIn(names,observed['NoExecPaths'].split())
+        self.assertNotIn('ReadWritePaths='+str(R['STATE']),scope['settings'])
+
+    def test_new_current_source_mapping_retains_older_live_supplements(self):
+        text=self.output[R['OP']+'source_gate.py'];scope={}
+        exec(compile(text,'source_gate.py','exec'),scope)
+        self.assertEqual(len(scope['SUPPLEMENTS']),5)
+        self.assertTrue(all(v.endswith('_startup264_v3.rs') for v in scope['SUPPLEMENTS'].values()))
+        self.assertNotIn('_retained230_99698428.rs',text)
+        digest=R['sha'](text)
+        for name in ('launch.py','seal_dispatch.py'):self.assertIn(digest,self.output[R['OP']+name])
+        restore=runpy.run_path(str(HERE/'restore.py'))
+        def read(rev,name):
+            if name.endswith('_retained230_99698428.rs'):return ('retained '+name).encode()
+            return (rev+':'+name).encode()
+        out,ledger=restore['plan']('1'*40,read)
+        self.assertEqual(len(out),10);self.assertEqual(len(ledger),5)
+        self.assertFalse(any(name.endswith('_retained230_99698428.rs') for name in out))
+
+    def test_current_source_mapping_checks_actual_restored_new_and_old_bytes(self):
+        gate={};exec(self.output[R['OP']+'source_gate.py'],gate)
+        baseline=R['A']['G'].BASE
+        for path in gate['CANONICAL']:
+            self.assertEqual(R['git']('show',R['PUBLISHED']+':'+path),R['git']('show',baseline+':'+path))
+
+    def test_selectors_include_the_new_failure_matrix(self):
+        tests=json.loads(self.output[R['OP']+'prepared/control-selectors.json'])
+        self.assertEqual({k:len(v) for k,v in tests.items()},dict(native=6,collector=4,fleet=1))
+        self.assertEqual({k:sum(r['ignored'] for r in v) for k,v in tests.items()},dict(native=2,collector=1,fleet=1))
+        for rows in tests.values():
+            for row in rows:
+                self.assertTrue(any('fn '+row['selector'].split('::')[-1]+'(' in text for text in self.output.values()),row)
+        self.assertIn('refuses_released_foreign_or_undrained_inert_startup',self.output[R['OP']+'seal_dispatch.py'])
+
+    def test_native_and_collector_agree_on_the_new_terminal_schema(self):
+        focused=self.output[R['A']['N']+'/focused.rs']
+        marker='scope.unit == retained264_114149276_startup3::UNIT'
+        branches=[x[:250] for x in focused.split(marker)[1:]]
+        self.assertTrue(any('retained-disk-terminal-v3' in s for s in branches))
+        hourly=self.output[R['A']['C']+'terminal/hourly_retained230_next.rs']
+        self.assertIn('terminal_schema: "foundation-epoch264-114149276-retained-disk-terminal-v3"',hourly)
+        self.assertIn('terminal_schema: "foundation-epoch264-114149276-retained-disk-terminal-v2"',hourly)
+        self.assertIn('t["schema"] == scope.terminal_schema',self.output[R['SEMANTIC']])
+
+    def test_foreign_source_fragment_is_rejected(self):
+        base=dict(self.base);base[next(iter(base))]='foreign source'
+        with self.assertRaises(AssertionError):R['compose'](R['PRIVATE'],base,self.recovery)
+
+if __name__=='__main__':unittest.main()
