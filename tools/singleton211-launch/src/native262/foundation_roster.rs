@@ -2054,6 +2054,26 @@ fn physical_stop_288(n: &mut Native, booking: &Value) -> Result<Option<Bound>> {
 
 #[cfg(test)]
 mod roster_tests {
+    #[test]
+    fn startup264_production_cli_dispatch_preserves_retry_and_rejects_unknown() -> Result<()> {
+        use super::*;
+        let production = std::ffi::OsStr::new("--retained264-114149276-startup3-disk-quote");
+        assert_eq!(production, std::ffi::OsStr::new(retained264_114149276_startup3::FLAG));
+        assert!(controller_for_command(Some(production), &mut std::iter::empty())?.is_none());
+        let actual = focused_for_command(production).context("missing production quote dispatch")?;
+        assert_eq!(actual.unit, retained264_114149276_startup3::UNIT);
+        assert_eq!(actual.profile().sha256, retained264_114149276_startup3::PROFILE_SHA);
+        assert_eq!(actual.cpus, "28-33");
+        assert_eq!(actual.guard, retained264_114149276_startup3::GUARD);
+        let retry = std::ffi::OsStr::new(retained264_114149276_retry::FLAG);
+        assert!(controller_for_command(Some(retry), &mut std::iter::empty())?.is_none());
+        assert_eq!(focused_for_command(retry).context("retry route missing")?.unit, retained264_114149276_retry::UNIT);
+        let bad = std::ffi::OsStr::new("--retained264-114149276-startup4-disk-quote");
+        assert!(controller_for_command(Some(bad), &mut std::iter::empty()).is_err());
+        assert!(focused_for_command(bad).is_none());
+        Ok(())
+    }
+
 
     #[test]
     fn sixth_229_98994104_production_cpu_quote_and_guard_route_are_exact() -> Result<()> {
@@ -7170,73 +7190,14 @@ fn qualify_restore263_guards(n: &mut Native, fit: &Bound) -> Result<Value> {
     Ok(proof)
 }
 
-pub fn run() -> Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    let mut args = std::env::args_os().skip(1);
-    let root = PathBuf::from(
-        args.next()
-            .context("provide a new Foundation roster evidence directory")?,
-    );
-    if publication256::action(&root) {
-        return publication256::run(&root, args.collect());
-    }
-    if root == Path::new(boundary263::EVENT) {
-        ensure!(args.next().is_none(), "unexpected epoch 263 boundary argument");
-        return boundary263::run();
-    }
-    let event271 = root == Path::new(delivery271::EVENT);
-    if root == Path::new(delivery263::CHECK_VIEW) {
-        let sha = args.next().context("missing epoch 263 booking digest")?;
-        ensure!(args.next().is_none() && unsafe { libc::geteuid() } == 0,
-            "invalid epoch 263 prestart arguments");
-        return delivery263::check_view(sha.to_str().context("invalid booking digest")?);
-    }
-    if root == Path::new(delivery271::CHECK_VIEW) {
-        let sha = args.next().context("missing epoch 271 booking digest")?;
-        ensure!(args.next().is_none() && unsafe { libc::geteuid() } == 0,
-            "invalid epoch 271 prestart arguments");
-        return delivery271::check_view(sha.to_str().context("invalid booking digest")?);
-    }
-    let retained_verifier = verification227::next::ROUTES
-        .iter()
-        .find(|route| root == Path::new(route.verify));
-    if root == Path::new(verification227::VERIFY) || retained_verifier.is_some() {
-        let sha = args.next().context("missing epoch 227 verification plan digest")?;
-        ensure!(args.next().is_none(), "unexpected epoch 227 verification argument");
-        let sha = sha.to_str().context("invalid plan digest")?;
-        let receipt = if let Some(route) = retained_verifier {
-            verification227::next::execute(route, sha)?
-        } else {
-            verification227::execute(sha)?
-        };
-        println!("{receipt}");
-        return Ok(());
-    }
-    let (root, command) = if event271 {
-        let invocation = std::env::var("INVOCATION_ID").context("epoch 271 delivery dispatch invocation")?;
-        let cgroup = fs::read_to_string("/proc/self/cgroup")?;
-        ensure!(hex(&invocation, 32)
-            && cgroup.trim() == format!("0::/system.slice/{}", delivery271::DISPATCH_UNIT),
-            "epoch 271 delivery event must run in its booked systemd scope");
-        (Path::new(FILESYSTEM).join(format!("horizon262-foundation-roster-271-delivery-event-{invocation}")),
-         Some(std::ffi::OsString::from(delivery271::START)))
-    } else {
-        (root, args.next())
-    };
-    let retained_verification = verification227::next::ROUTES
-        .iter()
-        .find(|route| command.as_deref().is_some_and(|flag| flag == route.dispatch));
-    let qualify_restore263 = command.as_deref().is_some_and(|flag| flag == "--restore263-qualify-guards");
-    let restore263_fit = if qualify_restore263 {
-        let path = args.next().context("provide the epoch 263 mounted-fit receipt")?;
-        let sha = args.next().context("provide the epoch 263 mounted-fit SHA-256")?;
-        Some(Bound::new(path, sha.into_string().map_err(|_| anyhow::anyhow!("invalid mounted-fit SHA-256"))?))
-    } else {
-        None
-    };
-    let delivery263_start = command.as_deref().is_some_and(|flag| flag == delivery263::START);
-    let delivery271_start = command.as_deref().is_some_and(|flag| flag == delivery271::START);
-    let controller_unit = match command.as_deref() {
+// Shared by the production CLI and pure routing tests; no host observation.
+fn controller_for_command(
+    command: Option<&std::ffi::OsStr>,
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+) -> Result<Option<String>> {
+    let retained_verification = verification227::next::ROUTES.iter()
+        .find(|route| command.is_some_and(|flag| flag == route.dispatch));
+    let result = match command {
         None => None,
         Some(flag) if flag == delivery263::QUOTE || flag == delivery263::START => None,
         Some(flag) if flag == delivery271::FLAG || flag == delivery271::START => None,
@@ -7372,7 +7333,7 @@ pub fn run() -> Result<()> {
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::RETRY_FLAG | disk264_standalone::FLAG | disk229_standalone::FLAG | causal229_98986209::FLAG | later229_98986209::FLAG | third229_98986209::FLAG | fourth229_98986209::FLAG | retained229_98994104::FLAG | fifth229_98994104::FLAG | sixth229_98994104::FLAG | disk229_trace::FLAG | standalone264_114128536::FLAG | retained264_114149276_retry::FLAG | retained264_114149276_retry::FLAG | retained264_114149276::FLAG | retained264_114141852::FLAG | standalone264_114135306::FLAG | standalone264_114121424::FLAG | recovered212_91642648::FLAG | retained212_91649763::FLAG | retained212_91656907::FLAG | retained212_91664048::FLAG | retained212_91671049::FLAG | retained212_91677935::FLAG | retained230_99689371::FLAG | retained230_99689371_retry::FLAG | retained230_99698428::FLAG | retained230_99681184::FLAG | stock230_99673304::FLAG | stock230_99665644::FLAG | stock230_99657573::FLAG | stock230_99649822::FLAG | disk230_corrected::FLAG | disk266::FLAG | disk266::recorder::FLAG | recorder266_115127248::FLAG | recorder266_115133733::FLAG | retained266_115155416::FLAG | retained266_115161723::FLAG | retained266_115150480::FLAG | retained266_115143762::FLAG | recorder266_115139016::FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::RETRY_FLAG | disk264_standalone::FLAG | disk229_standalone::FLAG | causal229_98986209::FLAG | later229_98986209::FLAG | third229_98986209::FLAG | fourth229_98986209::FLAG | retained229_98994104::FLAG | fifth229_98994104::FLAG | sixth229_98994104::FLAG | disk229_trace::FLAG | standalone264_114128536::FLAG | retained264_114149276_retry::FLAG | retained264_114149276_startup3::FLAG | retained264_114149276::FLAG | retained264_114141852::FLAG | standalone264_114135306::FLAG | standalone264_114121424::FLAG | recovered212_91642648::FLAG | retained212_91649763::FLAG | retained212_91656907::FLAG | retained212_91664048::FLAG | retained212_91671049::FLAG | retained212_91677935::FLAG | retained230_99689371::FLAG | retained230_99689371_retry::FLAG | retained230_99698428::FLAG | retained230_99681184::FLAG | stock230_99673304::FLAG | stock230_99665644::FLAG | stock230_99657573::FLAG | stock230_99649822::FLAG | disk230_corrected::FLAG | disk266::FLAG | disk266::recorder::FLAG | recorder266_115127248::FLAG | recorder266_115133733::FLAG | retained266_115155416::FLAG | retained266_115161723::FLAG | retained266_115150480::FLAG | retained266_115143762::FLAG | recorder266_115139016::FLAG
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
@@ -7409,6 +7370,326 @@ pub fn run() -> Result<()> {
             "use --as-controller UNIT, --full-replay-quote, --full253-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --staged-delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --replay296-codec-quote, --hourly212-91593602-quote, --hourly224-96779826-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --codec-window296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
         ),
     };
+    Ok(result)
+}
+
+// This is the actual focused production dispatch, shared with its CLI regression.
+fn focused_for_command(flag: &std::ffi::OsStr) -> Option<&'static focused::Focused> {
+    if matches!(
+                flag.to_str(),
+                Some(
+                    HOURLY_212_FLAG | HOURLY_212_OVERLAP_FLAG | HOURLY_212_91607497_FLAG | HOURLY_212_91614338_FLAG | HOURLY_212_91621382_FLAG | HOURLY_212_91628579_FLAG | HOURLY_212_91635541_FLAG | HOURLY_212_91635541_RETRY_FLAG | HOURLY_224_FLAG | HOURLY_224_OVERLAP_FLAG | HOURLY_224_96804790_FLAG | HOURLY_224_96804790_RETRY_FLAG | HOURLY_224_96813270_FLAG | HOURLY_224_96821478_FLAG
+                        | "--focused230-quote"
+                        | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG | ADJACENT_99857650_231_FLAG | ADJACENT_99865367_231_FLAG | ADJACENT_99873490_231_FLAG | ADJACENT_99881173_231_FLAG | RETAINED_99888826_231_FLAG | RETAINED_99888826_RETRY_231_FLAG | RETAINED_99896114_231_FLAG | RETAINED_99904088_231_FLAG | RETAINED_99911642_231_FLAG | RETAINED_99919374_231_FLAG | RETAINED_99919374_REPAIR_231_FLAG | RETAINED_99926737_231_FLAG | DIRECT_99926737_231_FLAG | RETAINED_99934488_231_FLAG | RETAINED_99941839_231_FLAG | RETAINED_99950049_231_FLAG
+                        | "--hourly230-quote"
+                        | "--hourly230-second-quote"
+                        | "--first7871-230-quote"
+                        | "--v1627-230-quote"
+                        | "--next-v1627-230-quote"
+                        | "--retry-next-v1627-230-quote"
+                        | "--adjacent230-replay-quote"
+                        | "--successor230-replay-quote"
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::RETRY_FLAG | disk264_standalone::FLAG | disk229_standalone::FLAG | causal229_98986209::FLAG | later229_98986209::FLAG | third229_98986209::FLAG | fourth229_98986209::FLAG | retained229_98994104::FLAG | fifth229_98994104::FLAG | sixth229_98994104::FLAG | disk229_trace::FLAG | standalone264_114128536::FLAG | retained264_114149276_retry::FLAG | retained264_114149276_startup3::FLAG | retained264_114149276::FLAG | retained264_114141852::FLAG | standalone264_114135306::FLAG | standalone264_114121424::FLAG | recovered212_91642648::FLAG | retained212_91649763::FLAG | retained212_91656907::FLAG | retained212_91664048::FLAG | retained212_91671049::FLAG | retained212_91677935::FLAG | retained230_99689371::FLAG | retained230_99689371_retry::FLAG | retained230_99698428::FLAG | retained230_99681184::FLAG | stock230_99673304::FLAG | stock230_99665644::FLAG | stock230_99657573::FLAG | stock230_99649822::FLAG | disk230_corrected::FLAG | disk266::FLAG | disk266::recorder::FLAG | recorder266_115127248::FLAG | recorder266_115133733::FLAG | retained266_115155416::FLAG | retained266_115161723::FLAG | retained266_115150480::FLAG | retained266_115143762::FLAG | recorder266_115139016::FLAG
+                        | "--focused258-quote"
+                        | "--focused260-quote"
+                        | "--overlap266-quote"
+                        | "--window266-quote"
+                        | "--successor266-replay-quote"
+                        | "--following266-replay-quote"
+                        | "--following266-retry-quote"
+                        | "--next-hourly266-quote"
+                        | "--window-114961313-quote"
+                        | "--window-114966869-quote"
+                        | "--window-114971743-quote"
+                        | "--window-114977106-quote"
+                        | "--window-114982600-quote"
+                        | "--window-114988960-quote"
+                        | "--window-114995346-quote"
+                        | "--window-115002263-bridge-quote"
+                        | "--window-115008107-extension-quote"
+                        | "--window-115013869-extension-quote"
+                        | "--window-115021104-extension-quote"
+                        | "--window-115028054-extension-quote"
+                        | "--window-115034707-extension-quote"
+                        | "--window-115040225-extension-quote"
+                        | "--window-115046201-extension-quote"
+                        | "--window-115052244-extension-quote"
+                        | "--window-115057217-extension-quote"
+                        | "--window-115063169-extension-quote"
+                        | "--window-115069270-adjacent-quote"
+                        | "--window-115075012-retained-quote"
+                        | "--window-115080914-retained-quote"
+                        | "--window-115087500-retained-quote"
+                        | "--window-115093827-retained-quote"
+                        | "--window-115100605-retained-quote"
+                        | "--window-115107409-retained-quote"
+                        | "--window-115107409-retained-retry-quote"
+                        | "--window-115114663-retained-quote"
+                        | "--predecessor266-quote"
+                        | "--focused296-quote"
+                        | "--trace296-quote"
+                        | "--feature296-quote"
+                        | CODEC_WINDOW_296_FLAG | ADJACENT_CODEC_296_FLAG | NEXT_CODEC_296_FLAG | CODEC_128129775_296_FLAG | CODEC_128136138_296_FLAG | CODEC_128143444_296_FLAG | CODEC_128157157_296_FLAG | CODEC_128164853_296_FLAG | CODEC_128179866_296_FLAG | HELD_128186873_296_FLAG | ADJACENT_128193392_296_FLAG | ADJACENT_128199943_296_FLAG | ADJACENT_128207919_296_FLAG | ADJACENT_128215124_296_FLAG | ADJACENT_128221989_296_FLAG | ADJACENT_128229757_296_FLAG | ADJACENT_128237150_296_FLAG | RETAINED_128245311_296_FLAG | RETAINED_128258593_296_FLAG | DIRECT_128273877_296_FLAG | DIRECT_128287189_296_FLAG | DIRECT_128301969_296_FLAG | DIRECT_128311552_296_FLAG | DIRECT_128311552_296_RETRY_FLAG | CHECKPOINT_264_FLAG | CHECKPOINT_264_RETRY_FLAG | CHECKPOINT_264_LARGER_FLAG | CHECKPOINT_264_SCRATCH384_FLAG | CHECKPOINT_264_ADJACENT_FLAG | CHECKPOINT_264_RETAINED_FLAG | CHECKPOINT_264_114079612_FLAG | CHECKPOINT_264_114079612_OOM_RETRY_FLAG
+                )
+            ) {
+        let spec = match flag.to_str() {
+                Some(HOURLY_212_FLAG) => &HOURLY_212,
+                Some(HOURLY_212_OVERLAP_FLAG) => &HOURLY_212_OVERLAP,
+                Some(HOURLY_212_91607497_FLAG) => &HOURLY_212_91607497,
+                Some(HOURLY_212_91614338_FLAG) => &HOURLY_212_91614338,
+                Some(HOURLY_212_91621382_FLAG) => &HOURLY_212_91621382,
+                Some(HOURLY_212_91628579_FLAG) => &HOURLY_212_91628579,
+                Some(HOURLY_212_91635541_FLAG) => &HOURLY_212_91635541,
+                Some(HOURLY_212_91635541_RETRY_FLAG) => &HOURLY_212_91635541_RETRY,
+                Some(HOURLY_224_FLAG) => &HOURLY_224,
+                Some(HOURLY_224_OVERLAP_FLAG) => &HOURLY_224_OVERLAP,
+                Some(HOURLY_224_96804790_FLAG) => &HOURLY_224_96804790,
+                Some(HOURLY_224_96804790_RETRY_FLAG) => &HOURLY_224_96804790_RETRY,
+                Some(HOURLY_224_96813270_FLAG) => &HOURLY_224_96813270,
+                Some(HOURLY_224_96821478_FLAG) => &HOURLY_224_96821478,
+                Some("--focused230-quote") => &GAP_230,
+                Some(HOURLY_231_FLAG) => &HOURLY_231,
+                Some(EXTENSION_231_FLAG) => &EXTENSION_231,
+                Some(RETRY_EXTENSION_231_FLAG) => &RETRY_EXTENSION_231,
+                Some(FOLLOWING_231_FLAG) => &FOLLOWING_231,
+                Some(HOURLY_99834333_231_FLAG) => &HOURLY_99834333_231,
+                Some(HOURLY_99841973_231_FLAG) => &HOURLY_99841973_231,
+                Some(ADJACENT_99849803_231_FLAG) => &ADJACENT_99849803_231,
+                Some(ADJACENT_RETRY_231_FLAG) => &ADJACENT_RETRY_231,
+                Some(ADJACENT_99857650_231_FLAG) => &ADJACENT_99857650_231,
+                Some(ADJACENT_99865367_231_FLAG) => &ADJACENT_99865367_231,
+                Some(ADJACENT_99873490_231_FLAG) => &ADJACENT_99873490_231,
+                Some(ADJACENT_99881173_231_FLAG) => &ADJACENT_99881173_231,
+                Some(RETAINED_99888826_231_FLAG) => &RETAINED_99888826_231,
+                Some(RETAINED_99888826_RETRY_231_FLAG) => &RETAINED_99888826_RETRY_231,
+                Some(RETAINED_99896114_231_FLAG) => &RETAINED_99896114_231,
+                Some(RETAINED_99904088_231_FLAG) => &RETAINED_99904088_231,
+                Some(RETAINED_99911642_231_FLAG) => &RETAINED_99911642_231,
+                Some(RETAINED_99919374_231_FLAG) => &RETAINED_99919374_231,
+                Some(RETAINED_99919374_REPAIR_231_FLAG) => &RETAINED_99919374_REPAIR_231,
+                Some(RETAINED_99926737_231_FLAG) => &RETAINED_99926737_231,
+                Some(DIRECT_99926737_231_FLAG) => &DIRECT_99926737_231,
+                Some(RETAINED_99934488_231_FLAG) => &RETAINED_99934488_231,
+                Some(RETAINED_99941839_231_FLAG) => &RETAINED_99941839_231,
+                Some(RETAINED_99950049_231_FLAG) => &RETAINED_99950049_231,
+                Some("--hourly230-quote") => &HOURLY_230,
+                Some("--hourly230-second-quote") => &SECOND_HOURLY_230,
+                Some("--first7871-230-quote") => &FIRST_7871_230,
+                Some("--v1627-230-quote") => &V1627_230,
+                Some("--next-v1627-230-quote") => &NEXT_V1627_230,
+                Some("--retry-next-v1627-230-quote") => &RETRY_NEXT_V1627_230,
+                Some("--adjacent230-replay-quote") => &ADJACENT_230,
+                Some("--successor230-replay-quote") => &SUCCESSOR_REPLAY_230,
+                Some("--following230-replay-quote") => &FOLLOWING_REPLAY_230,
+                Some(FOLLOWING_99532078_230_FLAG) => &FOLLOWING_99532078_230,
+                Some(FOLLOWING_99540161_230_FLAG) => &FOLLOWING_99540161_230,
+                Some(FOLLOWING_99547701_230_FLAG) => &FOLLOWING_99547701_230,
+                Some(RETAINED_99571829_230_FLAG) => &RETAINED_99571829_230,
+                Some(RETAINED_99579782_230_FLAG) => &RETAINED_99579782_230,
+                Some(RETAINED_99579782_RETRY_230_FLAG) => &RETAINED_99579782_RETRY_230,
+                Some(ADJACENT_99587581_230_FLAG) => &ADJACENT_99587581_230,
+                Some(ADJACENT_99595323_230_FLAG) => &ADJACENT_99595323_230,
+                Some(ADJACENT_99603083_230_FLAG) => &ADJACENT_99603083_230,
+                Some(ADJACENT_99610874_230_FLAG) => &ADJACENT_99610874_230,
+                Some(TRACE_99610874_230_FLAG) => &TRACE_99610874_230,
+                Some(REPAIR_99610874_230_FLAG) => &REPAIR_99610874_230,
+                Some(COLD_CURSOR_RETRY_99610874_230_FLAG) => &COLD_CURSOR_RETRY_99610874_230,
+                Some(SCRATCH_RETRY_99610874_230_FLAG) => &SCRATCH_RETRY_99610874_230,
+                Some(SCRATCH_RETRY_V4_99610874_230_FLAG) => &SCRATCH_RETRY_V4_99610874_230,
+                Some(RETAINED_99618434_230_FLAG) => &RETAINED_99618434_230,
+                Some(RETAINED_99625903_230_FLAG) => &RETAINED_99625903_230,
+                Some(disk230::FLAG) => &focused::RETAINED_DISK_230,
+                Some(disk266::FLAG) => &focused::STANDALONE_DISK_266,
+                Some(disk266::recorder::FLAG) => &focused::RECORDER_DISK_266,
+                Some(recorder266_115127248::FLAG) => &focused::ADJACENT_RECORDER_266,
+                Some(recorder266_115133733::FLAG) => &focused::NEXT_RECORDER_266,
+                Some(retained266_115155416::FLAG) => &focused::RETAINED_115155416_266,
+                Some(retained266_115161723::FLAG) => &focused::RETAINED_115161723_266,
+                Some(retained266_115150480::FLAG) => &focused::RETAINED_115150480_266,
+                Some(retained266_115143762::FLAG) => &focused::RETAINED_115143762_266,
+                Some(recorder266_115139016::FLAG) => &focused::FOLLOWING_RECORDER_266,
+                Some(disk230::stock::FLAG) => &focused::STOCK_DISK_230,
+                Some(disk264::FLAG) => &focused::RETAINED_DISK_264,
+                Some(disk264::successor::FLAG) => &focused::RETAINED_DISK_264_SUCCESSOR,
+                Some(standalone264_114128536::FLAG) => &focused::STANDALONE_114128536_264,
+                Some(retained264_114149276_retry::FLAG) => &focused::RETAINED_114149276_RETRY_264,
+                Some(retained264_114149276_startup3::FLAG) => &focused::RETAINED_114149276_STARTUP3_264,
+                Some(retained264_114149276::FLAG) => &focused::RETAINED_114149276_264,
+                Some(retained264_114141852::FLAG) => &focused::RETAINED_114141852_264,
+                Some(standalone264_114135306::FLAG) => &focused::STANDALONE_114135306_264,
+                Some(standalone264_114121424::FLAG) => &focused::STANDALONE_114121424_264,
+                Some(recovered212_91642648::FLAG) => &focused::RECOVERED_91642648_212,
+                Some(retained212_91649763::FLAG) => &focused::RETAINED_91649763_212,
+                Some(retained212_91656907::FLAG) => &focused::RETAINED_91656907_212,
+                Some(retained212_91664048::FLAG) => &focused::RETAINED_91664048_212,
+                Some(retained212_91677935::FLAG) => &focused::RETAINED_91677935_212,
+                Some(retained212_91671049::FLAG) => &focused::RETAINED_91671049_212,
+                Some(retained230_99689371::FLAG) => &focused::RETAINED_99689371_230,
+                Some(retained230_99689371_retry::FLAG) => &focused::RETAINED_99689371_RETRY_230,
+                Some(retained230_99698428::FLAG) => &focused::RETAINED_99698428_230,
+                Some(retained230_99681184::FLAG) => &focused::RETAINED_99681184_230,
+                Some(stock230_99673304::FLAG) => &focused::STOCK_99673304_230,
+                Some(stock230_99665644::FLAG) => &focused::STOCK_99665644_230,
+                Some(stock230_99657573::FLAG) => &focused::STOCK_99657573_230,
+                Some(stock230_99649822::FLAG) => &focused::STOCK_99649822_230,
+                Some(disk230_corrected::FLAG) => &focused::CORRECTED_DISK_230,
+                Some(disk229_standalone::FLAG) => &focused::STANDALONE_DISK_229,
+                Some(causal229_98986209::FLAG) => &focused::CAUSAL_DISK_229,
+                Some(later229_98986209::FLAG) => &focused::LATER_CAUSAL_DISK_229,
+                Some(third229_98986209::FLAG) => &focused::THIRD_CAUSAL_DISK_229,
+                Some(fourth229_98986209::FLAG) => &focused::FOURTH_CAUSAL_DISK_229,
+                Some(retained229_98994104::FLAG) => &focused::RETAINED_DISK_229,
+                Some(fifth229_98994104::FLAG) => &focused::FIFTH_DISK_229,
+                Some(sixth229_98994104::FLAG) => &focused::SIXTH_DISK_229,
+                Some(disk229_trace::FLAG) => &focused::TRACE_DISK_229,
+                Some(disk264_standalone::RETRY_FLAG) => &focused::RETRY_DISK_264,
+                Some(disk264_standalone::FLAG) => &focused::STANDALONE_DISK_264,
+                Some(FOLLOWING_99556007_230_FLAG) => &FOLLOWING_99556007_230,
+                Some("--focused258-quote") => &RESTORE_258,
+                Some("--focused260-quote") => &RESTORE_260,
+                Some("--overlap266-quote") => &OVERLAP_266,
+                Some("--window266-quote") => &WINDOW_266,
+                Some("--successor266-replay-quote") => &SUCCESSOR_WINDOW_266,
+                Some("--following266-replay-quote") => &FOLLOWING_WINDOW_266,
+                Some("--following266-retry-quote") => &FOLLOWING_WINDOW_266_RETRY,
+                Some("--next-hourly266-quote") => &NEXT_HOURLY_266,
+                Some("--window-114961313-quote") => &WINDOW_114961313,
+                Some("--window-114966869-quote") => &WINDOW_114966869,
+                Some("--window-114971743-quote") => &WINDOW_114971743,
+                Some("--window-114977106-quote") => &WINDOW_114977106,
+                Some("--window-114982600-quote") => &WINDOW_114982600,
+                Some("--window-114988960-quote") => &WINDOW_114988960,
+                Some("--window-114995346-quote") => &WINDOW_114995346,
+                Some("--window-115002263-bridge-quote") => &BRIDGE_115002263,
+                Some("--window-115008107-extension-quote") => &EXTENSION_115008107,
+                Some("--window-115013869-extension-quote") => &EXTENSION_115013869,
+                Some("--window-115021104-extension-quote") => &EXTENSION_115021104,
+                Some("--window-115028054-extension-quote") => &EXTENSION_115028054,
+                Some("--window-115034707-extension-quote") => &EXTENSION_115034707,
+                Some("--window-115040225-extension-quote") => &EXTENSION_115040225,
+                Some("--window-115046201-extension-quote") => &EXTENSION_115046201,
+                Some("--window-115052244-extension-quote") => &EXTENSION_115052244,
+                Some("--window-115057217-extension-quote") => &EXTENSION_115057217,
+                Some("--window-115063169-extension-quote") => &EXTENSION_115063169,
+                Some("--window-115069270-adjacent-quote") => &ADJACENT_115069270,
+                Some("--window-115080914-retained-quote") => &RETAINED_115080914,
+                Some("--window-115087500-retained-quote") => &RETAINED_115087500,
+                Some("--window-115093827-retained-quote") => &RETAINED_115093827,
+                Some("--window-115100605-retained-quote") => &RETAINED_115100605,
+                Some("--window-115114663-retained-quote") => &RETAINED_115114663,
+                Some("--window-115107409-retained-quote") => &RETAINED_115107409,
+                Some("--window-115107409-retained-retry-quote") => &RETRY_RETAINED_115107409,
+                Some("--window-115075012-retained-quote") => &RETAINED_115075012,
+                Some("--predecessor266-quote") => &PREDECESSOR_266,
+                Some("--trace296-quote") => &TRACE_296,
+                Some("--feature296-quote") => &FEATURE_296,
+                Some(CODEC_WINDOW_296_FLAG) => &CODEC_WINDOW_296,
+                Some(ADJACENT_CODEC_296_FLAG) => &ADJACENT_CODEC_296,
+                Some(NEXT_CODEC_296_FLAG) => &NEXT_CODEC_296,
+                Some(CODEC_128129775_296_FLAG) => &CODEC_128129775_296,
+                Some(CODEC_128136138_296_FLAG) => &CODEC_128136138_296,
+                Some(CODEC_128143444_296_FLAG) => &CODEC_128143444_296,
+                Some(CODEC_128157157_296_FLAG) => &CODEC_128157157_296,
+                Some(CODEC_128164853_296_FLAG) => &CODEC_128164853_296,
+                Some(CODEC_128179866_296_FLAG) => &CODEC_128179866_296,
+                Some(HELD_128186873_296_FLAG) => &HELD_128186873_296,
+                Some(ADJACENT_128193392_296_FLAG) => &ADJACENT_128193392_296,
+                Some(ADJACENT_128199943_296_FLAG) => &ADJACENT_128199943_296,
+                Some(ADJACENT_128207919_296_FLAG) => &ADJACENT_128207919_296,
+                Some(ADJACENT_128215124_296_FLAG) => &ADJACENT_128215124_296,
+                Some(ADJACENT_128221989_296_FLAG) => &ADJACENT_128221989_296,
+                Some(ADJACENT_128229757_296_FLAG) => &ADJACENT_128229757_296,
+                Some(ADJACENT_128237150_296_FLAG) => &ADJACENT_128237150_296,
+                Some(RETAINED_128245311_296_FLAG) => &RETAINED_128245311_296,
+                Some(RETAINED_128258593_296_FLAG) => &RETAINED_128258593_296,
+                Some(DIRECT_128273877_296_FLAG) => &DIRECT_128273877_296,
+                Some(DIRECT_128287189_296_FLAG) => &DIRECT_128287189_296,
+                Some(DIRECT_128301969_296_FLAG) => &DIRECT_128301969_296,
+                Some(DIRECT_128311552_296_FLAG) => &DIRECT_128311552_296,
+                Some(DIRECT_128311552_296_RETRY_FLAG) => &DIRECT_128311552_296_RETRY,
+                Some(CHECKPOINT_264_FLAG) => &CHECKPOINT_264,
+                Some(CHECKPOINT_264_RETRY_FLAG) => &CHECKPOINT_264_RETRY,
+                Some(CHECKPOINT_264_LARGER_FLAG) => &CHECKPOINT_264_LARGER,
+                Some(CHECKPOINT_264_ADJACENT_FLAG) => &CHECKPOINT_264_ADJACENT,
+                Some(CHECKPOINT_264_RETAINED_FLAG) => &CHECKPOINT_264_RETAINED,
+                Some(CHECKPOINT_264_114079612_FLAG) => &CHECKPOINT_264_114079612,
+                Some(CHECKPOINT_264_114079612_OOM_RETRY_FLAG) => &CHECKPOINT_264_114079612_OOM_RETRY,
+                Some(CHECKPOINT_264_SCRATCH384_FLAG) => &CHECKPOINT_264_SCRATCH384,
+                _ => &LOADER_296,
+            };
+        Some(spec)
+    } else {
+        None
+    }
+}
+
+pub fn run() -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut args = std::env::args_os().skip(1);
+    let root = PathBuf::from(
+        args.next()
+            .context("provide a new Foundation roster evidence directory")?,
+    );
+    if publication256::action(&root) {
+        return publication256::run(&root, args.collect());
+    }
+    if root == Path::new(boundary263::EVENT) {
+        ensure!(args.next().is_none(), "unexpected epoch 263 boundary argument");
+        return boundary263::run();
+    }
+    let event271 = root == Path::new(delivery271::EVENT);
+    if root == Path::new(delivery263::CHECK_VIEW) {
+        let sha = args.next().context("missing epoch 263 booking digest")?;
+        ensure!(args.next().is_none() && unsafe { libc::geteuid() } == 0,
+            "invalid epoch 263 prestart arguments");
+        return delivery263::check_view(sha.to_str().context("invalid booking digest")?);
+    }
+    if root == Path::new(delivery271::CHECK_VIEW) {
+        let sha = args.next().context("missing epoch 271 booking digest")?;
+        ensure!(args.next().is_none() && unsafe { libc::geteuid() } == 0,
+            "invalid epoch 271 prestart arguments");
+        return delivery271::check_view(sha.to_str().context("invalid booking digest")?);
+    }
+    let retained_verifier = verification227::next::ROUTES
+        .iter()
+        .find(|route| root == Path::new(route.verify));
+    if root == Path::new(verification227::VERIFY) || retained_verifier.is_some() {
+        let sha = args.next().context("missing epoch 227 verification plan digest")?;
+        ensure!(args.next().is_none(), "unexpected epoch 227 verification argument");
+        let sha = sha.to_str().context("invalid plan digest")?;
+        let receipt = if let Some(route) = retained_verifier {
+            verification227::next::execute(route, sha)?
+        } else {
+            verification227::execute(sha)?
+        };
+        println!("{receipt}");
+        return Ok(());
+    }
+    let (root, command) = if event271 {
+        let invocation = std::env::var("INVOCATION_ID").context("epoch 271 delivery dispatch invocation")?;
+        let cgroup = fs::read_to_string("/proc/self/cgroup")?;
+        ensure!(hex(&invocation, 32)
+            && cgroup.trim() == format!("0::/system.slice/{}", delivery271::DISPATCH_UNIT),
+            "epoch 271 delivery event must run in its booked systemd scope");
+        (Path::new(FILESYSTEM).join(format!("horizon262-foundation-roster-271-delivery-event-{invocation}")),
+         Some(std::ffi::OsString::from(delivery271::START)))
+    } else {
+        (root, args.next())
+    };
+    let retained_verification = verification227::next::ROUTES
+        .iter()
+        .find(|route| command.as_deref().is_some_and(|flag| flag == route.dispatch));
+    let qualify_restore263 = command.as_deref().is_some_and(|flag| flag == "--restore263-qualify-guards");
+    let restore263_fit = if qualify_restore263 {
+        let path = args.next().context("provide the epoch 263 mounted-fit receipt")?;
+        let sha = args.next().context("provide the epoch 263 mounted-fit SHA-256")?;
+        Some(Bound::new(path, sha.into_string().map_err(|_| anyhow::anyhow!("invalid mounted-fit SHA-256"))?))
+    } else {
+        None
+    };
+    let delivery263_start = command.as_deref().is_some_and(|flag| flag == delivery263::START);
+    let delivery271_start = command.as_deref().is_some_and(|flag| flag == delivery271::START);
+    let controller_unit = controller_for_command(command.as_deref(), &mut args)?;
     let checkpoint_227_route = command.as_deref().and_then(|flag| flag.to_str()).and_then(checkpoint227::by_flag);
     let checkpoint_227_profile = if checkpoint_227_route.is_some() {
         let path = args.next().context("provide the epoch 227 checkpoint profile path")?;
@@ -7812,250 +8093,8 @@ pub fn run() -> Result<()> {
             .and_then(|candidate| measure(&mut native, None, Some(Quote::ClosedPoh230(candidate)))),
         Some(flag) if flag == "--following230-poh-quote" => following_230_intake()
             .and_then(|source| measure(&mut native, None, Some(Quote::FollowingPoh230(source)))),
-        Some(flag)
-            if matches!(
-                flag.to_str(),
-                Some(
-                    HOURLY_212_FLAG | HOURLY_212_OVERLAP_FLAG | HOURLY_212_91607497_FLAG | HOURLY_212_91614338_FLAG | HOURLY_212_91621382_FLAG | HOURLY_212_91628579_FLAG | HOURLY_212_91635541_FLAG | HOURLY_212_91635541_RETRY_FLAG | HOURLY_224_FLAG | HOURLY_224_OVERLAP_FLAG | HOURLY_224_96804790_FLAG | HOURLY_224_96804790_RETRY_FLAG | HOURLY_224_96813270_FLAG | HOURLY_224_96821478_FLAG
-                        | "--focused230-quote"
-                        | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG | ADJACENT_99857650_231_FLAG | ADJACENT_99865367_231_FLAG | ADJACENT_99873490_231_FLAG | ADJACENT_99881173_231_FLAG | RETAINED_99888826_231_FLAG | RETAINED_99888826_RETRY_231_FLAG | RETAINED_99896114_231_FLAG | RETAINED_99904088_231_FLAG | RETAINED_99911642_231_FLAG | RETAINED_99919374_231_FLAG | RETAINED_99919374_REPAIR_231_FLAG | RETAINED_99926737_231_FLAG | DIRECT_99926737_231_FLAG | RETAINED_99934488_231_FLAG | RETAINED_99941839_231_FLAG | RETAINED_99950049_231_FLAG
-                        | "--hourly230-quote"
-                        | "--hourly230-second-quote"
-                        | "--first7871-230-quote"
-                        | "--v1627-230-quote"
-                        | "--next-v1627-230-quote"
-                        | "--retry-next-v1627-230-quote"
-                        | "--adjacent230-replay-quote"
-                        | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG | ADJACENT_99595323_230_FLAG | ADJACENT_99603083_230_FLAG | ADJACENT_99610874_230_FLAG | TRACE_99610874_230_FLAG | REPAIR_99610874_230_FLAG | COLD_CURSOR_RETRY_99610874_230_FLAG | SCRATCH_RETRY_99610874_230_FLAG | SCRATCH_RETRY_V4_99610874_230_FLAG | RETAINED_99618434_230_FLAG | RETAINED_99625903_230_FLAG | disk230::FLAG | disk230::stock::FLAG | disk264::FLAG | disk264::successor::FLAG | disk264_standalone::RETRY_FLAG | disk264_standalone::FLAG | disk229_standalone::FLAG | causal229_98986209::FLAG | later229_98986209::FLAG | third229_98986209::FLAG | fourth229_98986209::FLAG | retained229_98994104::FLAG | fifth229_98994104::FLAG | sixth229_98994104::FLAG | disk229_trace::FLAG | standalone264_114128536::FLAG | retained264_114149276_retry::FLAG | retained264_114149276_retry::FLAG | retained264_114149276::FLAG | retained264_114141852::FLAG | standalone264_114135306::FLAG | standalone264_114121424::FLAG | recovered212_91642648::FLAG | retained212_91649763::FLAG | retained212_91656907::FLAG | retained212_91664048::FLAG | retained212_91671049::FLAG | retained212_91677935::FLAG | retained230_99689371::FLAG | retained230_99689371_retry::FLAG | retained230_99698428::FLAG | retained230_99681184::FLAG | stock230_99673304::FLAG | stock230_99665644::FLAG | stock230_99657573::FLAG | stock230_99649822::FLAG | disk230_corrected::FLAG | disk266::FLAG | disk266::recorder::FLAG | recorder266_115127248::FLAG | recorder266_115133733::FLAG | retained266_115155416::FLAG | retained266_115161723::FLAG | retained266_115150480::FLAG | retained266_115143762::FLAG | recorder266_115139016::FLAG
-                        | "--focused258-quote"
-                        | "--focused260-quote"
-                        | "--overlap266-quote"
-                        | "--window266-quote"
-                        | "--successor266-replay-quote"
-                        | "--following266-replay-quote"
-                        | "--following266-retry-quote"
-                        | "--next-hourly266-quote"
-                        | "--window-114961313-quote"
-                        | "--window-114966869-quote"
-                        | "--window-114971743-quote"
-                        | "--window-114977106-quote"
-                        | "--window-114982600-quote"
-                        | "--window-114988960-quote"
-                        | "--window-114995346-quote"
-                        | "--window-115002263-bridge-quote"
-                        | "--window-115008107-extension-quote"
-                        | "--window-115013869-extension-quote"
-                        | "--window-115021104-extension-quote"
-                        | "--window-115028054-extension-quote"
-                        | "--window-115034707-extension-quote"
-                        | "--window-115040225-extension-quote"
-                        | "--window-115046201-extension-quote"
-                        | "--window-115052244-extension-quote"
-                        | "--window-115057217-extension-quote"
-                        | "--window-115063169-extension-quote"
-                        | "--window-115069270-adjacent-quote"
-                        | "--window-115075012-retained-quote"
-                        | "--window-115080914-retained-quote"
-                        | "--window-115087500-retained-quote"
-                        | "--window-115093827-retained-quote"
-                        | "--window-115100605-retained-quote"
-                        | "--window-115107409-retained-quote"
-                        | "--window-115107409-retained-retry-quote"
-                        | "--window-115114663-retained-quote"
-                        | "--predecessor266-quote"
-                        | "--focused296-quote"
-                        | "--trace296-quote"
-                        | "--feature296-quote"
-                        | CODEC_WINDOW_296_FLAG | ADJACENT_CODEC_296_FLAG | NEXT_CODEC_296_FLAG | CODEC_128129775_296_FLAG | CODEC_128136138_296_FLAG | CODEC_128143444_296_FLAG | CODEC_128157157_296_FLAG | CODEC_128164853_296_FLAG | CODEC_128179866_296_FLAG | HELD_128186873_296_FLAG | ADJACENT_128193392_296_FLAG | ADJACENT_128199943_296_FLAG | ADJACENT_128207919_296_FLAG | ADJACENT_128215124_296_FLAG | ADJACENT_128221989_296_FLAG | ADJACENT_128229757_296_FLAG | ADJACENT_128237150_296_FLAG | RETAINED_128245311_296_FLAG | RETAINED_128258593_296_FLAG | DIRECT_128273877_296_FLAG | DIRECT_128287189_296_FLAG | DIRECT_128301969_296_FLAG | DIRECT_128311552_296_FLAG | DIRECT_128311552_296_RETRY_FLAG | CHECKPOINT_264_FLAG | CHECKPOINT_264_RETRY_FLAG | CHECKPOINT_264_LARGER_FLAG | CHECKPOINT_264_SCRATCH384_FLAG | CHECKPOINT_264_ADJACENT_FLAG | CHECKPOINT_264_RETAINED_FLAG | CHECKPOINT_264_114079612_FLAG | CHECKPOINT_264_114079612_OOM_RETRY_FLAG
-                )
-            ) =>
-        {
-            let spec = match flag.to_str() {
-                Some(HOURLY_212_FLAG) => &HOURLY_212,
-                Some(HOURLY_212_OVERLAP_FLAG) => &HOURLY_212_OVERLAP,
-                Some(HOURLY_212_91607497_FLAG) => &HOURLY_212_91607497,
-                Some(HOURLY_212_91614338_FLAG) => &HOURLY_212_91614338,
-                Some(HOURLY_212_91621382_FLAG) => &HOURLY_212_91621382,
-                Some(HOURLY_212_91628579_FLAG) => &HOURLY_212_91628579,
-                Some(HOURLY_212_91635541_FLAG) => &HOURLY_212_91635541,
-                Some(HOURLY_212_91635541_RETRY_FLAG) => &HOURLY_212_91635541_RETRY,
-                Some(HOURLY_224_FLAG) => &HOURLY_224,
-                Some(HOURLY_224_OVERLAP_FLAG) => &HOURLY_224_OVERLAP,
-                Some(HOURLY_224_96804790_FLAG) => &HOURLY_224_96804790,
-                Some(HOURLY_224_96804790_RETRY_FLAG) => &HOURLY_224_96804790_RETRY,
-                Some(HOURLY_224_96813270_FLAG) => &HOURLY_224_96813270,
-                Some(HOURLY_224_96821478_FLAG) => &HOURLY_224_96821478,
-                Some("--focused230-quote") => &GAP_230,
-                Some(HOURLY_231_FLAG) => &HOURLY_231,
-                Some(EXTENSION_231_FLAG) => &EXTENSION_231,
-                Some(RETRY_EXTENSION_231_FLAG) => &RETRY_EXTENSION_231,
-                Some(FOLLOWING_231_FLAG) => &FOLLOWING_231,
-                Some(HOURLY_99834333_231_FLAG) => &HOURLY_99834333_231,
-                Some(HOURLY_99841973_231_FLAG) => &HOURLY_99841973_231,
-                Some(ADJACENT_99849803_231_FLAG) => &ADJACENT_99849803_231,
-                Some(ADJACENT_RETRY_231_FLAG) => &ADJACENT_RETRY_231,
-                Some(ADJACENT_99857650_231_FLAG) => &ADJACENT_99857650_231,
-                Some(ADJACENT_99865367_231_FLAG) => &ADJACENT_99865367_231,
-                Some(ADJACENT_99873490_231_FLAG) => &ADJACENT_99873490_231,
-                Some(ADJACENT_99881173_231_FLAG) => &ADJACENT_99881173_231,
-                Some(RETAINED_99888826_231_FLAG) => &RETAINED_99888826_231,
-                Some(RETAINED_99888826_RETRY_231_FLAG) => &RETAINED_99888826_RETRY_231,
-                Some(RETAINED_99896114_231_FLAG) => &RETAINED_99896114_231,
-                Some(RETAINED_99904088_231_FLAG) => &RETAINED_99904088_231,
-                Some(RETAINED_99911642_231_FLAG) => &RETAINED_99911642_231,
-                Some(RETAINED_99919374_231_FLAG) => &RETAINED_99919374_231,
-                Some(RETAINED_99919374_REPAIR_231_FLAG) => &RETAINED_99919374_REPAIR_231,
-                Some(RETAINED_99926737_231_FLAG) => &RETAINED_99926737_231,
-                Some(DIRECT_99926737_231_FLAG) => &DIRECT_99926737_231,
-                Some(RETAINED_99934488_231_FLAG) => &RETAINED_99934488_231,
-                Some(RETAINED_99941839_231_FLAG) => &RETAINED_99941839_231,
-                Some(RETAINED_99950049_231_FLAG) => &RETAINED_99950049_231,
-                Some("--hourly230-quote") => &HOURLY_230,
-                Some("--hourly230-second-quote") => &SECOND_HOURLY_230,
-                Some("--first7871-230-quote") => &FIRST_7871_230,
-                Some("--v1627-230-quote") => &V1627_230,
-                Some("--next-v1627-230-quote") => &NEXT_V1627_230,
-                Some("--retry-next-v1627-230-quote") => &RETRY_NEXT_V1627_230,
-                Some("--adjacent230-replay-quote") => &ADJACENT_230,
-                Some("--successor230-replay-quote") => &SUCCESSOR_REPLAY_230,
-                Some("--following230-replay-quote") => &FOLLOWING_REPLAY_230,
-                Some(FOLLOWING_99532078_230_FLAG) => &FOLLOWING_99532078_230,
-                Some(FOLLOWING_99540161_230_FLAG) => &FOLLOWING_99540161_230,
-                Some(FOLLOWING_99547701_230_FLAG) => &FOLLOWING_99547701_230,
-                Some(RETAINED_99571829_230_FLAG) => &RETAINED_99571829_230,
-                Some(RETAINED_99579782_230_FLAG) => &RETAINED_99579782_230,
-                Some(RETAINED_99579782_RETRY_230_FLAG) => &RETAINED_99579782_RETRY_230,
-                Some(ADJACENT_99587581_230_FLAG) => &ADJACENT_99587581_230,
-                Some(ADJACENT_99595323_230_FLAG) => &ADJACENT_99595323_230,
-                Some(ADJACENT_99603083_230_FLAG) => &ADJACENT_99603083_230,
-                Some(ADJACENT_99610874_230_FLAG) => &ADJACENT_99610874_230,
-                Some(TRACE_99610874_230_FLAG) => &TRACE_99610874_230,
-                Some(REPAIR_99610874_230_FLAG) => &REPAIR_99610874_230,
-                Some(COLD_CURSOR_RETRY_99610874_230_FLAG) => &COLD_CURSOR_RETRY_99610874_230,
-                Some(SCRATCH_RETRY_99610874_230_FLAG) => &SCRATCH_RETRY_99610874_230,
-                Some(SCRATCH_RETRY_V4_99610874_230_FLAG) => &SCRATCH_RETRY_V4_99610874_230,
-                Some(RETAINED_99618434_230_FLAG) => &RETAINED_99618434_230,
-                Some(RETAINED_99625903_230_FLAG) => &RETAINED_99625903_230,
-                Some(disk230::FLAG) => &focused::RETAINED_DISK_230,
-                Some(disk266::FLAG) => &focused::STANDALONE_DISK_266,
-                Some(disk266::recorder::FLAG) => &focused::RECORDER_DISK_266,
-                Some(recorder266_115127248::FLAG) => &focused::ADJACENT_RECORDER_266,
-                Some(recorder266_115133733::FLAG) => &focused::NEXT_RECORDER_266,
-                Some(retained266_115155416::FLAG) => &focused::RETAINED_115155416_266,
-                Some(retained266_115161723::FLAG) => &focused::RETAINED_115161723_266,
-                Some(retained266_115150480::FLAG) => &focused::RETAINED_115150480_266,
-                Some(retained266_115143762::FLAG) => &focused::RETAINED_115143762_266,
-                Some(recorder266_115139016::FLAG) => &focused::FOLLOWING_RECORDER_266,
-                Some(disk230::stock::FLAG) => &focused::STOCK_DISK_230,
-                Some(disk264::FLAG) => &focused::RETAINED_DISK_264,
-                Some(disk264::successor::FLAG) => &focused::RETAINED_DISK_264_SUCCESSOR,
-                Some(standalone264_114128536::FLAG) => &focused::STANDALONE_114128536_264,
-                Some(retained264_114149276_retry::FLAG) => &focused::RETAINED_114149276_RETRY_264,
-                Some(retained264_114149276_startup3::FLAG) => &focused::RETAINED_114149276_STARTUP3_264,
-                Some(retained264_114149276::FLAG) => &focused::RETAINED_114149276_264,
-                Some(retained264_114141852::FLAG) => &focused::RETAINED_114141852_264,
-                Some(standalone264_114135306::FLAG) => &focused::STANDALONE_114135306_264,
-                Some(standalone264_114121424::FLAG) => &focused::STANDALONE_114121424_264,
-                Some(recovered212_91642648::FLAG) => &focused::RECOVERED_91642648_212,
-                Some(retained212_91649763::FLAG) => &focused::RETAINED_91649763_212,
-                Some(retained212_91656907::FLAG) => &focused::RETAINED_91656907_212,
-                Some(retained212_91664048::FLAG) => &focused::RETAINED_91664048_212,
-                Some(retained212_91677935::FLAG) => &focused::RETAINED_91677935_212,
-                Some(retained212_91671049::FLAG) => &focused::RETAINED_91671049_212,
-                Some(retained230_99689371::FLAG) => &focused::RETAINED_99689371_230,
-                Some(retained230_99689371_retry::FLAG) => &focused::RETAINED_99689371_RETRY_230,
-                Some(retained230_99698428::FLAG) => &focused::RETAINED_99698428_230,
-                Some(retained230_99681184::FLAG) => &focused::RETAINED_99681184_230,
-                Some(stock230_99673304::FLAG) => &focused::STOCK_99673304_230,
-                Some(stock230_99665644::FLAG) => &focused::STOCK_99665644_230,
-                Some(stock230_99657573::FLAG) => &focused::STOCK_99657573_230,
-                Some(stock230_99649822::FLAG) => &focused::STOCK_99649822_230,
-                Some(disk230_corrected::FLAG) => &focused::CORRECTED_DISK_230,
-                Some(disk229_standalone::FLAG) => &focused::STANDALONE_DISK_229,
-                Some(causal229_98986209::FLAG) => &focused::CAUSAL_DISK_229,
-                Some(later229_98986209::FLAG) => &focused::LATER_CAUSAL_DISK_229,
-                Some(third229_98986209::FLAG) => &focused::THIRD_CAUSAL_DISK_229,
-                Some(fourth229_98986209::FLAG) => &focused::FOURTH_CAUSAL_DISK_229,
-                Some(retained229_98994104::FLAG) => &focused::RETAINED_DISK_229,
-                Some(fifth229_98994104::FLAG) => &focused::FIFTH_DISK_229,
-                Some(sixth229_98994104::FLAG) => &focused::SIXTH_DISK_229,
-                Some(disk229_trace::FLAG) => &focused::TRACE_DISK_229,
-                Some(disk264_standalone::RETRY_FLAG) => &focused::RETRY_DISK_264,
-                Some(disk264_standalone::FLAG) => &focused::STANDALONE_DISK_264,
-                Some(FOLLOWING_99556007_230_FLAG) => &FOLLOWING_99556007_230,
-                Some("--focused258-quote") => &RESTORE_258,
-                Some("--focused260-quote") => &RESTORE_260,
-                Some("--overlap266-quote") => &OVERLAP_266,
-                Some("--window266-quote") => &WINDOW_266,
-                Some("--successor266-replay-quote") => &SUCCESSOR_WINDOW_266,
-                Some("--following266-replay-quote") => &FOLLOWING_WINDOW_266,
-                Some("--following266-retry-quote") => &FOLLOWING_WINDOW_266_RETRY,
-                Some("--next-hourly266-quote") => &NEXT_HOURLY_266,
-                Some("--window-114961313-quote") => &WINDOW_114961313,
-                Some("--window-114966869-quote") => &WINDOW_114966869,
-                Some("--window-114971743-quote") => &WINDOW_114971743,
-                Some("--window-114977106-quote") => &WINDOW_114977106,
-                Some("--window-114982600-quote") => &WINDOW_114982600,
-                Some("--window-114988960-quote") => &WINDOW_114988960,
-                Some("--window-114995346-quote") => &WINDOW_114995346,
-                Some("--window-115002263-bridge-quote") => &BRIDGE_115002263,
-                Some("--window-115008107-extension-quote") => &EXTENSION_115008107,
-                Some("--window-115013869-extension-quote") => &EXTENSION_115013869,
-                Some("--window-115021104-extension-quote") => &EXTENSION_115021104,
-                Some("--window-115028054-extension-quote") => &EXTENSION_115028054,
-                Some("--window-115034707-extension-quote") => &EXTENSION_115034707,
-                Some("--window-115040225-extension-quote") => &EXTENSION_115040225,
-                Some("--window-115046201-extension-quote") => &EXTENSION_115046201,
-                Some("--window-115052244-extension-quote") => &EXTENSION_115052244,
-                Some("--window-115057217-extension-quote") => &EXTENSION_115057217,
-                Some("--window-115063169-extension-quote") => &EXTENSION_115063169,
-                Some("--window-115069270-adjacent-quote") => &ADJACENT_115069270,
-                Some("--window-115080914-retained-quote") => &RETAINED_115080914,
-                Some("--window-115087500-retained-quote") => &RETAINED_115087500,
-                Some("--window-115093827-retained-quote") => &RETAINED_115093827,
-                Some("--window-115100605-retained-quote") => &RETAINED_115100605,
-                Some("--window-115114663-retained-quote") => &RETAINED_115114663,
-                Some("--window-115107409-retained-quote") => &RETAINED_115107409,
-                Some("--window-115107409-retained-retry-quote") => &RETRY_RETAINED_115107409,
-                Some("--window-115075012-retained-quote") => &RETAINED_115075012,
-                Some("--predecessor266-quote") => &PREDECESSOR_266,
-                Some("--trace296-quote") => &TRACE_296,
-                Some("--feature296-quote") => &FEATURE_296,
-                Some(CODEC_WINDOW_296_FLAG) => &CODEC_WINDOW_296,
-                Some(ADJACENT_CODEC_296_FLAG) => &ADJACENT_CODEC_296,
-                Some(NEXT_CODEC_296_FLAG) => &NEXT_CODEC_296,
-                Some(CODEC_128129775_296_FLAG) => &CODEC_128129775_296,
-                Some(CODEC_128136138_296_FLAG) => &CODEC_128136138_296,
-                Some(CODEC_128143444_296_FLAG) => &CODEC_128143444_296,
-                Some(CODEC_128157157_296_FLAG) => &CODEC_128157157_296,
-                Some(CODEC_128164853_296_FLAG) => &CODEC_128164853_296,
-                Some(CODEC_128179866_296_FLAG) => &CODEC_128179866_296,
-                Some(HELD_128186873_296_FLAG) => &HELD_128186873_296,
-                Some(ADJACENT_128193392_296_FLAG) => &ADJACENT_128193392_296,
-                Some(ADJACENT_128199943_296_FLAG) => &ADJACENT_128199943_296,
-                Some(ADJACENT_128207919_296_FLAG) => &ADJACENT_128207919_296,
-                Some(ADJACENT_128215124_296_FLAG) => &ADJACENT_128215124_296,
-                Some(ADJACENT_128221989_296_FLAG) => &ADJACENT_128221989_296,
-                Some(ADJACENT_128229757_296_FLAG) => &ADJACENT_128229757_296,
-                Some(ADJACENT_128237150_296_FLAG) => &ADJACENT_128237150_296,
-                Some(RETAINED_128245311_296_FLAG) => &RETAINED_128245311_296,
-                Some(RETAINED_128258593_296_FLAG) => &RETAINED_128258593_296,
-                Some(DIRECT_128273877_296_FLAG) => &DIRECT_128273877_296,
-                Some(DIRECT_128287189_296_FLAG) => &DIRECT_128287189_296,
-                Some(DIRECT_128301969_296_FLAG) => &DIRECT_128301969_296,
-                Some(DIRECT_128311552_296_FLAG) => &DIRECT_128311552_296,
-                Some(DIRECT_128311552_296_RETRY_FLAG) => &DIRECT_128311552_296_RETRY,
-                Some(CHECKPOINT_264_FLAG) => &CHECKPOINT_264,
-                Some(CHECKPOINT_264_RETRY_FLAG) => &CHECKPOINT_264_RETRY,
-                Some(CHECKPOINT_264_LARGER_FLAG) => &CHECKPOINT_264_LARGER,
-                Some(CHECKPOINT_264_ADJACENT_FLAG) => &CHECKPOINT_264_ADJACENT,
-                Some(CHECKPOINT_264_RETAINED_FLAG) => &CHECKPOINT_264_RETAINED,
-                Some(CHECKPOINT_264_114079612_FLAG) => &CHECKPOINT_264_114079612,
-                Some(CHECKPOINT_264_114079612_OOM_RETRY_FLAG) => &CHECKPOINT_264_114079612_OOM_RETRY,
-                Some(CHECKPOINT_264_SCRATCH384_FLAG) => &CHECKPOINT_264_SCRATCH384,
-                _ => &LOADER_296,
-            };
+        Some(flag) if focused_for_command(flag).is_some() => {
+            let spec = focused_for_command(flag).context("focused CLI route disappeared")?;
             spec.preflight()
                 .and_then(|receipt| measure(&mut native, None, Some(Quote::Focused(spec, receipt))))
         }

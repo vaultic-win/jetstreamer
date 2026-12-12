@@ -878,6 +878,56 @@ impl Scope {
     }
 }
 
+// E230 keeps its original V2 verifier and collector even after the dispatcher switches.
+const RETAINED230_JOINT: Scope = Scope {
+    state: "horizon230-99698428-retained-joint-dispatch-v1",
+    runtime: "horizon230-99698428-retained-disk-dec12-v2",
+    units: [
+        "foundation-230-99698428-retained-verification-dispatch-v2.service",
+        "qa-foundation-230-99698428-retained-private-verification-v2.service",
+        "foundation-230-99698428-retained-verification-collect-v2.service",
+    ],
+    actor: include_bytes!(
+        "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99698428_joint/dispatch.py"
+    ),
+    admin_cores: ("45", "45,109"),
+    verify_cores: ("38-39", "38-39,102-103"),
+    digest_admission: false,
+};
+
+impl Scope {
+    fn selected_230<'a>(&'a self, stage: Stage, target: &Path) -> Result<&'a Scope> {
+        if stage != Stage::Dispatch || self.units != RETAINED230_JOINT.units {
+            return Ok(self);
+        }
+        let base = Path::new("/var/lib/jetstreamer");
+        if target == base.join(RETAINED230_JOINT.state).join(self.units[0]) {
+            return Ok(&RETAINED230_JOINT);
+        }
+        ensure!(target == base.join(self.state).join(self.units[0]), "foreign retained 230 dispatcher link");
+        Ok(self)
+    }
+
+    fn dispatch_230(&self, stage: Stage) -> Result<&Scope> {
+        use std::os::unix::fs::MetadataExt;
+        if stage != Stage::Dispatch || self.units != RETAINED230_JOINT.units {
+            return Ok(self);
+        }
+        let link = Path::new("/run/systemd/system").join(self.units[0]);
+        let before = fs::symlink_metadata(&link)?;
+        ensure!(before.file_type().is_symlink() && before.uid() == 0 && before.gid() == 0
+            && before.nlink() == 1 && before.mode() & 0o7777 == 0o777,
+            "invalid retained 230 dispatcher link");
+        let target = fs::read_link(&link)?;
+        let selected = self.selected_230(stage, &target)?;
+        let after = fs::symlink_metadata(&link)?;
+        ensure!(metadata_identity(&before) == metadata_identity(&after)
+            && before.ctime() == after.ctime() && before.ctime_nsec() == after.ctime_nsec()
+            && fs::canonicalize(&link)? == target, "retained 230 dispatcher link changed");
+        Ok(selected)
+    }
+}
+
 impl Scope {
     fn envelope(&self, stage: Stage) -> (u64, u64, (&'static str, &'static str)) {
         if stage == Stage::Verify {
@@ -934,7 +984,7 @@ impl Scope {
         n: &mut Native,
         stage: Stage,
     ) -> Result<(AuxiliaryOwner, BTreeSet<u64>, u64)> {
-        self.dispatch_generation(stage)?.active_registered(n, stage)
+        self.dispatch_generation(stage)?.dispatch_230(stage)?.active_registered(n, stage)
     }
 
     fn active_registered(
@@ -1115,6 +1165,49 @@ mod tests {
             let (scope, current) = route(original.units[action.index()]).unwrap();
             assert_eq!(action, current);
             let unchanged = scope.selected_266(action, &next).unwrap();
+            assert_eq!(unchanged.state, original.state);
+            assert_eq!(unchanged.actor, original.actor);
+        }
+    }
+    #[test]
+    fn retained230_joint_dispatch_preserves_original_worker_and_collect() {
+        let (original, stage) = route(RETAINED230_JOINT.units[0]).unwrap();
+        assert_eq!(stage, Stage::Dispatch);
+        assert_eq!(original.units, RETAINED230_JOINT.units);
+        assert_eq!(original.runtime, RETAINED230_JOINT.runtime);
+        let base = Path::new("/var/lib/jetstreamer");
+        let old = base.join(original.state).join(original.units[0]);
+        let next = base.join(RETAINED230_JOINT.state).join(original.units[0]);
+        assert_ne!(original.actor, RETAINED230_JOINT.actor);
+        assert_eq!(original.selected_230(stage, &old).unwrap().actor, original.actor);
+        let joint = original.selected_230(stage, &next).unwrap();
+        assert_eq!(joint.actor, RETAINED230_JOINT.actor);
+        assert_eq!(joint.envelope(stage), original.envelope(stage));
+        assert_eq!(joint.actor_path(), base.join(joint.state).join("verify-private.py"));
+        assert!(original.selected_230(stage, Path::new(original.units[0])).is_err());
+        assert!(original.selected_230(stage, &base.join(joint.state).join(original.units[2])).is_err());
+        assert_eq!(original.state, "horizon230-99698428-retained-private-verification-v2");
+        assert_eq!(joint.state, "horizon230-99698428-retained-joint-dispatch-v1");
+        assert_eq!(joint.envelope(stage), (1 << 30, 4 << 20, ("45", "45,109")));
+        assert_eq!(joint.verify_cores, ("38-39", "38-39,102-103"));
+        let foreign = base.join(RETAINED266_JOINT.state).join(RETAINED266_JOINT.units[0]);
+        assert!(original.selected_230(stage, &foreign).is_err());
+        assert_eq!(original.selected_266(stage, &foreign).unwrap().actor, original.actor);
+        let (other, _) = route(RETAINED266_JOINT.units[0]).unwrap();
+        assert_eq!(other.selected_230(stage, &next).unwrap().actor, other.actor);
+        assert_eq!(other.selected_266(stage, &foreign).unwrap().actor, RETAINED266_JOINT.actor);
+        let source = std::str::from_utf8(joint.actor).unwrap();
+        for pin in ["epoch230_99698428_joint/dispatch.py", "verification_handoff_joint230_dispatch_v1.rs",
+                    "RuntimeMaxSec=6600", "AllowedCPUs=38-39", "scope=scope[\"worker_scope\"]",
+                    "joint_scope=scope_ref", "af822499d0b938a3631be6de889aa9202b0f2d95",
+                    "a04a1f3d8e32a99d09c54644159f5766bb16d1a6b76f6e11812776be47f0d859",
+                    "3f780e3592e74c52b5a00d43f6e3ca02", "b72c3217ece647b3a7fe8da0f9cb9a56"] {
+            assert!(source.contains(pin), "missing {pin}");
+        }
+        for action in [Stage::Verify, Stage::Collect] {
+            let (scope, current) = route(original.units[action.index()]).unwrap();
+            assert_eq!(action, current);
+            let unchanged = scope.selected_230(action, &next).unwrap();
             assert_eq!(unchanged.state, original.state);
             assert_eq!(unchanged.actor, original.actor);
         }
