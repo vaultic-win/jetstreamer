@@ -1,0 +1,168 @@
+{
+  "admission_preconditions": [
+    "Root release and fresh qualified full census under cycle lock",
+    "Actual parent verified-drain and separately owned clone custody",
+    "Native release and compiler depfile maps checked at materialization",
+    "Full PoH plus strict verified-drain separately required at stage time"
+  ],
+  "commands": [
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-C",
+      "opt-level=1",
+      "-C",
+      "link-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+      "/home/ubuntu/.jetstreamer-private/foundation212-postparent91671049-dec12/tools/horizon257-source-profile/src/bin/epoch212_91671049_runtime.rs",
+      "--test",
+      "--emit=link,dep-info",
+      "-o",
+      "/tmp/runtime-consumer-tests"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-C",
+      "opt-level=1",
+      "-C",
+      "link-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+      "/home/ubuntu/.jetstreamer-private/foundation212-postparent91671049-dec12/tools/horizon257-source-profile/src/bin/epoch212_91671049_runtime.rs",
+      "--emit=link,dep-info",
+      "-o",
+      "/var/lib/jetstreamer/horizon212-91671049-runtime-build-dec12-v1/output/runtime-consumer"
+    ]
+  ],
+  "compiler_started": false,
+  "controller227": {
+    "path": "/var/lib/jetstreamer/horizon264-114149276-controls-dec12-v2-native/account_controller.py",
+    "sha256": "8a3e00b47adfa83aa0bc4db34fca1c0c8898bef5b53cda0104ff813d296e60ab"
+  },
+  "controller227_binding": {
+    "path": "/var/lib/jetstreamer/horizon231-99941839-strict-controls-native-build-dec11-v1/controller227.py",
+    "sha256": "4ee54cd92488be4c8fcab99d087c3e81b3abb1366c123ef5715da3e7c6bd07cf"
+  },
+  "dependencies": {
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib": "90f06f773ac88133929fe4290dae13bcac1c7723018d3bb6134ed66efb731f6b",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib": "37a3e71a8345706eb51352810e7129289f8e06e3fc28ea851bef62c0282a3074",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib": "495dc81f6c49f9482401e64c2f54ae61ec7a6fb364125c934ea83e4d44515cb0"
+  },
+  "donor_accepted_build": {
+    "path": "/var/lib/jetstreamer/horizon212-91664048-runtime-build-dec11-v1/accepted-build.json",
+    "sha256": "b8114e6af29ab6662fb25492b87914efb1eebbef2ff110ab51a3167a7bdfcbec"
+  },
+  "expected_ignored_tests_run_separately": 2,
+  "expected_normal_tests": 13,
+  "fit_helper": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-fixture-tools-v1/fit.py",
+    "sha256": "e38a73d58981541444021e1753f3c8a52194f1b6988550952956a04627e054a8"
+  },
+  "fixture_envelope": {
+    "guard_cpu": 44,
+    "guard_memory_max_bytes": 1073741824,
+    "maximum_seconds": 90,
+    "memory_max_bytes": 3221225472,
+    "memory_swap_max_bytes": 0,
+    "persistent_bytes": 150994944,
+    "reservation_issued": false,
+    "siblings": [
+      104,
+      108
+    ],
+    "worker_cpu": 40,
+    "worker_memory_max_bytes": 2147483648
+  },
+  "ignored_selectors": [
+    "tests::actual_source_and_old_bank_reuse_metadata_are_exact",
+    "tests::actual_new_parent_and_distinct_clone_are_bound"
+  ],
+  "normal_selectors": [
+    "tests::new_parent_requires_its_own_success_and_all_seventeen_executed_tests",
+    "tests::duplicate_and_ignored_transcripts_are_not_native_success",
+    "tests::native_release_rejects_mixed_artifact_revision_and_invocation",
+    "tests::cargo_readback_rejects_truncated_or_mixed_proofs",
+    "tests::retained_input_custody_accepts_only_the_actual_known_modes",
+    "tests::manifest_hashes_bind_exported_parent_and_harness",
+    "tests::identities_reject_missing_zero_and_uppercase",
+    "tests::all_six_names_include_the_current_and_next_boundaries",
+    "tests::source_packet_rejects_any_changed_obligation",
+    "tests::actual_parent_digest_is_required_and_old_generation_is_rejected",
+    "tests::strict_rejects_every_changed_interval_field",
+    "tests::supplemental_controller_bindings_cannot_be_omitted_or_substituted",
+    "tests::namespace_receipt_requires_uid_reads_kernel_denial_and_exact_alias"
+  ],
+  "parent_or_worker_rebuild_required": false,
+  "parent_verified_drain": {
+    "must_supply_actual_digest": true,
+    "path": "/var/lib/jetstreamer/horizon212-91671049-parent-build-dec12-v1/verified-drain.json",
+    "sha256": null
+  },
+  "proposed_envelope": {
+    "cpus": [
+      42,
+      43
+    ],
+    "maximum_seconds": 120,
+    "memory_max_bytes": 1073741824,
+    "memory_swap_max_bytes": 0,
+    "persistent_bytes": 134217728,
+    "siblings": [
+      106,
+      107
+    ]
+  },
+  "publication_authorized": false,
+  "required_test_environment": {
+    "EPOCH212_PARENT_DRAIN_SHA256": "actual future verified-drain SHA256; mandatory, never synthetic"
+  },
+  "resource_census_taken": false,
+  "retained_payload_bytes_to_transfer": 0,
+  "rustc": {
+    "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+  },
+  "schema": "foundation-212-91671049-source-only-runtime-qualification-plan-v1",
+  "source": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation212-postparent91671049-dec12/tools/horizon257-source-profile/src/bin/epoch212_91671049_runtime.rs",
+    "sha256": "457765173cb336222480d7577ab42e58e186ec4ca9e72adb14352ef02b0006b9"
+  },
+  "source_packet": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation212-postparent91671049-dec12/scripts/horizon_foundation_delivery247_20261124/epoch212_91671049_source/prepared/source-prospect.json",
+    "sha256": "43795134029e03af5e14b118a6c809c1d21ec5411df26db6c832d67a904976aa"
+  },
+  "tests": [
+    [
+      "/tmp/runtime-consumer-tests",
+      "--test-threads=1"
+    ],
+    [
+      "/tmp/runtime-consumer-tests",
+      "--ignored",
+      "--exact",
+      "tests::actual_source_and_old_bank_reuse_metadata_are_exact",
+      "--test-threads=1"
+    ],
+    [
+      "/tmp/runtime-consumer-tests",
+      "--ignored",
+      "--exact",
+      "tests::actual_new_parent_and_distinct_clone_are_bound",
+      "--test-threads=1"
+    ]
+  ]
+}
