@@ -26,6 +26,7 @@ pub(super) use hourly::retained266_115155416_poh;
 pub(super) use hourly::retained266_115161723_poh;
 pub(super) use hourly::retained266_115150480_poh;
 pub(super) use hourly::retained266_115143762_poh;
+pub(super) use hourly::retained264_114149276_retry_poh;
 pub(super) use hourly::retained264_114149276_poh;
 pub(super) use hourly::retained264_114141852_poh;
 pub(super) use hourly::retained230_99689371_poh;
@@ -1245,6 +1246,9 @@ pub(crate) fn monitor_hourly230_99641735_corrected_disk_terminal(launch_sha: &st
     hourly::monitor(&hourly::EPOCH230_99641735_CORRECTED, launch_sha)
 }
 
+pub(crate) fn monitor_hourly264_114149276_retry_retained_disk_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH264_114149276_RETRY_RETAINED_DISK, launch_sha)
+}
 pub(crate) fn monitor_hourly264_114149276_retained_disk_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH264_114149276_RETAINED_DISK, launch_sha)
 }
