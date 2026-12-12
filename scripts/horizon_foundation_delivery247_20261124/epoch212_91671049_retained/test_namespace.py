@@ -64,7 +64,7 @@ class NamespaceTests(unittest.TestCase):
         self.assertIn('quote["controller227"] = witness',text)
         self.assertNotIn('512 << 20',text) # controller bytes stay in the native reserve
     def test_new_marker_window_and_fixture_cpu_are_exact(self):
-        self.assertEqual((M['CPU'],M['GUARD_CPU']),(40,44))
+        self.assertEqual((M['CPU'],M['GUARD_CPU']),(20,24))
         source=PATH.read_text()
         self.assertIn('91635542..=91671049',source)
         self.assertIn('91635542..91671050',source)

@@ -24,7 +24,7 @@ PRODUCTION = Path("/home/ubuntu/.jetstreamer-private/qualification-212-91671049-
 FIXTURE = PRODUCTION.with_name(PRODUCTION.name + "-fixture-v1")
 UNIT = "horizon-qualify-212-91671049-workerless-dec12-v1.service"
 GUARD_UNIT = UNIT.removesuffix(".service") + "-guard.service"
-CPU, GUARD_CPU = 40, 44
+CPU, GUARD_CPU = 20, 24
 LIMIT = 16 << 20
 
 
@@ -55,6 +55,7 @@ def scope():
     result = subprocess.run([consumer["path"], "namespace"], input=payload, text=True,
                             capture_output=True, check=True, timeout=60)
     prepared = json.loads(result.stdout)
+    assert (prepared["worker_cpu"], prepared["guard_cpu"]) == (CPU, GUARD_CPU)
     # Retain the donor admission's recorded PID1 and physical-drain checks.
     plan = bound(operator["prospective_inputs"])
     bank = bound(plan["frozen_bank"])

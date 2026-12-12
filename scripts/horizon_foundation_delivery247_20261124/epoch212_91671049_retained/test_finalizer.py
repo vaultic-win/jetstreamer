@@ -9,7 +9,7 @@ class FinalizerTests(unittest.TestCase):
         m=dict(revision='b'*40,source_inputs=[],dependencies=Q['dependencies'],commands=Q['commands'],source=Q['source'],
             source_packet=Q['source_packet'],normal_selectors=Q['normal_selectors'],
             ignored_selectors=Q['ignored_selectors'],tests=Q['tests'],parent_verified_drain=parent)
-        a=dict(cgroup_drained=True,tests_passed=True,normal_tests_passed=13,ignored_tests_passed=2,
+        a=dict(cgroup_drained=True,tests_passed=True,normal_tests_passed=14,ignored_tests_passed=2,
             actual_retained_input_tests_passed=True,parent_or_worker_rebuilt=False,namespace_executed=False,
             source_revision=m['revision'],source_inputs=[],dependencies=m['dependencies'],commands=m['commands'],parent_verified_drain=parent,
             pid1_success='s=synthetic;b=synthetic',invocation_id='1'*32,test_environment={'EPOCH212_PARENT_DRAIN_SHA256':parent['sha256']},

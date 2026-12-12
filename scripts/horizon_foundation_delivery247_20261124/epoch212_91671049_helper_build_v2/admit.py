@@ -2,8 +2,8 @@
 import fcntl,hashlib,json,os,runpy,subprocess,time
 from pathlib import Path
 V=Path('/var/lib/jetstreamer')
-KIT=V/'horizon212-91671049-runtime-build-dec12-v1'
-UNIT='qa-foundation-212-91671049-runtime-build-dec12-v1.service'
+KIT=V/'horizon212-91671049-runtime-build-dec12-v2'
+UNIT='qa-foundation-212-91671049-runtime-build-dec12-v2.service'
 FIT=Path('/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-fixture-tools-v1/fit.py')
 FIT_SHA='e38a73d58981541444021e1753f3c8a52194f1b6988550952956a04627e054a8'
 SUPPLEMENT=Path('/var/lib/jetstreamer/horizon264-114149276-controls-dec12-v2-native/account_controller.py')
@@ -11,7 +11,7 @@ SUPPLEMENT_SHA='8a3e00b47adfa83aa0bc4db34fca1c0c8898bef5b53cda0104ff813d296e60ab
 BINDING=Path('/var/lib/jetstreamer/horizon231-99941839-strict-controls-native-build-dec11-v1/controller227.py')
 BINDING_SHA='4ee54cd92488be4c8fcab99d087c3e81b3abb1366c123ef5715da3e7c6bd07cf'
 LOCK=V/'horizon-seven-publication-controller-v222/cycle.lock'
-CPUS={42,43}
+CPUS={20,21}
 DURATION=120
 RAM=1<<30
 DISK=128<<20
@@ -59,7 +59,7 @@ def main():
   assert not (KIT/'admission.json').exists() and not list((KIT/'output').iterdir())
   admission=write(KIT/'admission.json',dict(unit=UNIT,actor=ref(KIT/'build.py'),source=source,roster_release=release_ref,
       census=binding,fit=fit,duration_seconds=DURATION,private_tmpfs_bytes=1<<30,publication_authorized=False))
-  opts=['AllowedCPUs=42-43','CPUAffinity=42-43','MemoryMax=1G','MemorySwapMax=0','TasksMax=96',
+  opts=['AllowedCPUs=20-21','CPUAffinity=20-21','MemoryMax=1G','MemorySwapMax=0','TasksMax=96',
       f'RuntimeMaxSec={DURATION}','PrivateNetwork=yes','PrivateDevices=yes','NoNewPrivileges=yes','ProtectSystem=strict',
       'ProtectHome=read-only','CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE','Restart=no','KillMode=control-group','OOMPolicy=kill',
       'UMask=0077','TemporaryFileSystem=/tmp:size=1G,noswap,mode=1777',f'ReadWritePaths={KIT}/output',
@@ -67,6 +67,6 @@ def main():
   assert runpy.run_path(str(SUPPLEMENT))['projected'](basis)[1]==fit['supplemental_controller227']
   run('systemd-run','--quiet','--service-type=exec','--unit='+UNIT,*('--property='+v for v in opts),'--','/usr/bin/python3','-IB',str(KIT/'build.py'))
   owner=props(UNIT,['InvocationID','AllowedCPUs','MainPID','MemoryMax','MemorySwapMax','ControlGroup'])
-  assert owner['InvocationID'] and owner['AllowedCPUs']=='42-43' and owner['MemoryMax']==str(RAM)
+  assert owner['InvocationID'] and owner['AllowedCPUs']=='20-21' and owner['MemoryMax']==str(RAM)
   print(json.dumps(write(KIT/'launch.json',dict(admission=admission,owner=owner))))
 if __name__=='__main__':main()

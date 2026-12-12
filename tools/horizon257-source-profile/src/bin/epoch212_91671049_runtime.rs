@@ -15,6 +15,7 @@ const KIT: &str = "/var/lib/jetstreamer/horizon212-91671049-workerless-dec12-v1"
 const ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-212-91671049-retained-v1";
 const PREP: &str = "/var/lib/jetstreamer/horizon212-91671049-replay-preparation-dec12-v1";
 const PARENT_KIT: &str = "/var/lib/jetstreamer/horizon212-91671049-parent-build-dec12-v1";
+const PARENT_CARGO_PACKAGE: &str = "path+file:///home/ubuntu/.jetstreamer-private/foundation212-91671049-parent-v983-dec12/jetstreamer-node#0.9.0";
 const PARENT_REV: &str = "800c2b69b1c3165a5d3dc380551c31c5f2bd27cd";
 const SOURCE_SHA: &str = "43795134029e03af5e14b118a6c809c1d21ec5411df26db6c832d67a904976aa";
 const WORKER: &str = "/var/lib/jetstreamer/horizon-focused-212-complete-span-store8-ca2e38b-v1/jetstreamer-historical-worker-v1-6-16-store8";
@@ -419,7 +420,11 @@ fn manifest_files(rows: &Value, proof: &Value, target: &str, expected: &Value) -
             let sha = f["sha256"].as_str().unwrap();
             if path == target {
                 target_rows += 1;
-                ensure!(row["package"].as_str().is_some_and(|v|v.starts_with("path+file:///home/ubuntu/.jetstreamer-private/foundation212-parent-helper-fix-dec11/jetstreamer-node#"))&&row["features"]==json!([]),"artifact package/features");
+                ensure!(
+                    row["package"].as_str() == Some(PARENT_CARGO_PACKAGE)
+                        && row["features"] == json!([]),
+                    "artifact package/features"
+                );
             }
             if let Some(previous) = files.insert(path, sha) {
                 ensure!(previous == sha, "conflicting manifest alias");
@@ -1108,7 +1113,7 @@ fn namespace(input: &Value) -> Result<Value> {
         })
         .collect::<serde_json::Map<_, _>>();
     Ok(
-        json!({"schema":"foundation-212-91671049-retained-workerless-namespace-v1","inputs":op["prospective_inputs"],"freeze":p["frozen_bank"],"guard":p["guard"],"node":p["node"],"worker":p["worker"],"checkpoint_names":p["checkpoint_names"],"argv":argv,"environment":env,"bindings":rows,"metadata_aliases":metadata_aliases,"worker_cpu":40,"guard_cpu":44,"source":op,"native_compiler_drain":native_drain,"worker_authorized":false,"publication_authorized":false}),
+        json!({"schema":"foundation-212-91671049-retained-workerless-namespace-v1","inputs":op["prospective_inputs"],"freeze":p["frozen_bank"],"guard":p["guard"],"node":p["node"],"worker":p["worker"],"checkpoint_names":p["checkpoint_names"],"argv":argv,"environment":env,"bindings":rows,"metadata_aliases":metadata_aliases,"worker_cpu":20,"guard_cpu":24,"source":op,"native_compiler_drain":native_drain,"worker_authorized":false,"publication_authorized":false}),
     )
 }
 fn write_new(path: &Path, data: &[u8]) -> Result<Value> {
@@ -1168,6 +1173,15 @@ fn stage(input: &Value) -> Result<Value> {
     Ok(
         json!({"preparation_plan":a,"fixture_plan":b,"parent_verified_drain":input["parent_verified_drain"],"candidate_only":true,"sealed":false,"namespace_started":false,"production_admitted":false}),
     )
+}
+
+fn set_placement(profile: &mut Value) {
+    profile["cpu_selection"] = json!({"producer":[20,21,22,23],"guard":24,"terminal":25});
+    profile["exclusive_cpus"] = json!([20, 21, 22, 23, 24, 25, 84, 85, 86, 87, 88, 89]);
+    profile["guard_cpu"] = json!(24);
+    profile["terminal_cpu"] = json!(25);
+    profile["properties"]["AllowedCPUs"] = json!("20-23");
+    profile["properties"]["CPUAffinity"] = json!("20-23");
 }
 
 const RUNTIME: &str = "/var/lib/jetstreamer/horizon212-91671049-retained-disk-dec12-v1";
@@ -1276,6 +1290,7 @@ fn profile(input: &Value) -> Result<Value> {
     for (key, value) in updates.as_object().unwrap() {
         profile[key] = value.clone();
     }
+    set_placement(&mut profile);
     // The inherited 144 GiB/320 GiB tree/36000 s envelope remains a candidate, never a reservation.
     let pref = reference(format!("{RUNTIME}/profile.json"), &sha(&raw(&profile)?));
     let preflight = json!({"schema":"foundation-epoch212-91671049-retained-disk-preflight-v1","profile":pref,"first_slot":91635542,"last_slot":91671049,"restored_bank":p["frozen_bank"],"bootstrap_custody":p["bootstrap_custody"],"compiled_source":cref,"parent_requalification":p["parent_verified_drain"],"parent_verified_drain":p["parent_verified_drain"],"exact_disk_namespace_fixture":fixture_ref,"fixture_pid1_drain":fixture_ref,"verified_overlap":p["verified_overlap"],"predecessor_terminal":p["verified_overlap"]["terminal"],"predecessor_poh_drain":p["verified_overlap"]["drain"],"predecessor_original_unit_succeeded":true,"prospective_inputs":scope["inputs"],"qualified_namespace_stdout":d["stdout"],"fixture_inputs":scope["bindings"],"fixture_scope":d["scope"],"metadata_aliases":scope["metadata_aliases"],"native_mount_and_cli_preflight_passed":true,"worker_started":false,"production_admitted":false,"publication_authorized":false});
@@ -1523,10 +1538,32 @@ mod tests {
         assert!(held_custody("foreign", 1000, 1000, 0o600).is_err());
     }
     #[test]
+    fn replay_placement_replaces_all_previous_cpu_fields() {
+        let mut profile = json!({"cpu_selection":{"producer":[40,41,42,43],"guard":44,"terminal":45},
+            "exclusive_cpus":[40,41,42,43,44,45,104,105,106,107,108,109],
+            "guard_cpu":44,"terminal_cpu":45,
+            "properties":{"AllowedCPUs":"40-43","CPUAffinity":"40-43","MemoryMax":"154618822656"}});
+        set_placement(&mut profile);
+        assert_eq!(
+            profile["cpu_selection"],
+            json!({"producer":[20,21,22,23],"guard":24,"terminal":25})
+        );
+        assert_eq!(
+            profile["exclusive_cpus"],
+            json!([20, 21, 22, 23, 24, 25, 84, 85, 86, 87, 88, 89])
+        );
+        assert_eq!(profile["guard_cpu"], 24);
+        assert_eq!(profile["terminal_cpu"], 25);
+        assert_eq!(
+            profile["properties"],
+            json!({"AllowedCPUs":"20-23","CPUAffinity":"20-23","MemoryMax":"154618822656"})
+        );
+    }
+    #[test]
     fn manifest_hashes_bind_exported_parent_and_harness() {
         let target = "target/release/jetstreamer-node";
         let digest = json!("a".repeat(64));
-        let package = "path+file:///home/ubuntu/.jetstreamer-private/foundation212-parent-helper-fix-dec11/jetstreamer-node#0.1.0";
+        let package = PARENT_CARGO_PACKAGE;
         let rows = json!([{"package":package,"features":[],"files":[{"image_path":target,"sha256":digest}]}]);
         let proof = json!({"packages":1,"file_paths":1});
         manifest_files(&rows, &proof, target, &digest).unwrap();
@@ -1547,6 +1584,16 @@ mod tests {
         }
         for (key, value) in [
             ("package", json!("foreign")),
+            (
+                "package",
+                json!(
+                    "path+file:///home/ubuntu/.jetstreamer-private/foundation212-parent-helper-fix-dec11/jetstreamer-node#0.9.0"
+                ),
+            ),
+            (
+                "package",
+                json!(PARENT_CARGO_PACKAGE.replace("#0.9.0", "#0.1.0")),
+            ),
             ("features", json!(["foreign-feature"])),
         ] {
             let mut r = rows.clone();

@@ -1,8 +1,8 @@
 """Accept only actual PID1 success/drain and all fifteen exact test executions."""
 from pathlib import Path
 import json,runpy,sys
-KIT=Path('/var/lib/jetstreamer/horizon212-91671049-runtime-build-dec12-v1')
-UNIT='qa-foundation-212-91671049-runtime-build-dec12-v1.service'
+KIT=Path('/var/lib/jetstreamer/horizon212-91671049-runtime-build-dec12-v2')
+UNIT='qa-foundation-212-91671049-runtime-build-dec12-v2.service'
 def main():
  assert len(sys.argv)==1 and Path(__file__).resolve()==KIT/'verify-drain.py'
  h=runpy.run_path('/var/lib/jetstreamer/horizon230-99665644-stock-disk-v1/launch.py')['common']()
@@ -27,10 +27,10 @@ def main():
   assert all(d[k]==v for k,v in normalized.items()),'dep-info normalized proof differs'
   import hashlib
   assert hashlib.sha256(d['text'].encode()).hexdigest()==d['sha256']
- assert b['tests_passed'] is True and b['normal_tests_passed']==13 and b['ignored_tests_passed']==2
+ assert b['tests_passed'] is True and b['normal_tests_passed']==14 and b['ignored_tests_passed']==2
  assert b['normal_selectors']==m['normal_selectors'] and b['ignored_selectors']==m['ignored_selectors']
  nr=bound(b['normal_test_receipt']);assert nr['argv']==m['tests'][0] and nr['returncode']==0 and nr['stdout']==b['test_output']
- assert '13 passed; 0 failed; 2 ignored;' in nr['stdout']
+ assert '14 passed; 0 failed; 2 ignored;' in nr['stdout']
  for name in m['normal_selectors']:assert nr['stdout'].splitlines().count('test '+name+' ... ok')==1
  assert set(b['actual_test_receipts'])==set(m['ignored_selectors'])==set(b['actual_test_outputs'])
  for name,argv in zip(m['ignored_selectors'],m['tests'][1:]):

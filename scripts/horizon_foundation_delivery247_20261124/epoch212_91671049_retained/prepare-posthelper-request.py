@@ -6,7 +6,7 @@ from pathlib import Path
 import hashlib, json, os, re, subprocess, sys
 TREE=Path(__file__).resolve().parents[3]
 PLAN=Path(__file__).with_name('qualification-plan.json')
-KIT=Path('/var/lib/jetstreamer/horizon212-91671049-runtime-build-dec12-v1')
+KIT=Path('/var/lib/jetstreamer/horizon212-91671049-runtime-build-dec12-v2')
 PARENT=Path('/var/lib/jetstreamer/horizon212-91671049-parent-build-dec12-v1/verified-drain.json')
 PARENT_REV='800c2b69b1c3165a5d3dc380551c31c5f2bd27cd'
 RUNNER=TREE/'scripts/horizon_foundation_delivery247_20261124/epoch212_91671049_retained_namespace.py'
@@ -31,7 +31,7 @@ def iid(s):return isinstance(s,str) and re.fullmatch('[a-f0-9]{32}',s) is not No
 
 def acceptance_fields(a,m,q,parent):
     assert a['cgroup_drained'] is True and a['tests_passed'] is True
-    assert a['normal_tests_passed']==q['expected_normal_tests']==13 and a['ignored_tests_passed']==2
+    assert a['normal_tests_passed']==q['expected_normal_tests']==14 and a['ignored_tests_passed']==2
     assert a['actual_retained_input_tests_passed'] is True
     assert a['parent_or_worker_rebuilt'] is False and a['namespace_executed'] is False
     assert a['source_revision']==m['revision'] and re.fullmatch('[a-f0-9]{40}',a['source_revision'])
@@ -63,7 +63,7 @@ def main():
     l=bound(a['launch']);ad=bound(a['admission']);build=bound(a['build'])
     assert l['owner']['InvocationID']==a['invocation_id'] and l['admission']==a['admission']
     assert build['invocation_id']==a['invocation_id'] and build['artifact']==a['artifact'] and build['source_manifest']==manifest
-    assert ad['unit']=='qa-foundation-212-91671049-runtime-build-dec12-v1.service'
+    assert ad['unit']=='qa-foundation-212-91671049-runtime-build-dec12-v2.service'
     for selector,argv in zip(q['ignored_selectors'],q['tests'][1:]):
         test=bound(a['actual_test_receipts'][selector])
         assert test['argv']==argv and test['returncode']==0
