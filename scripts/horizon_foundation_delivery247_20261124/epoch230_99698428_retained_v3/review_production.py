@@ -47,9 +47,10 @@ def donor(kind):
     return body
 
 
-def projected(paths,with_229,with_264=False):
+def projected(paths,with_229,with_264=False,with_266=False):
     """Apply each added include only to the compilation unit that contains it."""
-    assert not with_264 or with_229
+    assert type(with_229) is type(with_264) is type(with_266) is bool
+    assert with_229 or not (with_264 or with_266)
     names={O.COPIED.get(p,p) for p in paths}
     if O.N in names:
         names.update((O.NATIVE,G.ACTOR,O.H+"checkpoint-chain.json"))
@@ -67,6 +68,9 @@ def projected(paths,with_229,with_264=False):
             names.update((O.E264_NATIVE,O.E264_ACTOR))
         if G.C+"main_retained230_next.rs" in names:
             names.add(O.E264_POH)
+    if with_266 and O.V in names:
+        assert O.E266_ORIGINAL in names
+        names.add(O.E266_ACTOR)
     return names
 
 
@@ -83,10 +87,13 @@ SELECTOR_COUNTS={
     O.SELECTORS: {"native":(5,3),"collector":(4,1),"fleet":(1,1)},
     O.E229_SELECTORS: {"native":(9,1),"collector":(37,6),"fleet":(4,1)},
     O.E264_SELECTORS: {"native":(5,2),"collector":(4,1),"fleet":(1,1)},
+    O.E266_SELECTORS: {"native":(1,0),"collector":(0,0),"fleet":(0,0)},
 }
 
 
 def checked_suite(name,body):
+    if name == O.E266_SELECTORS:
+        assert P.equal(body,dict(native=[dict(selector=O.E266_TEST,ignored=False)],collector=[],fleet=[]))
     for kind,(count,ignored) in SELECTOR_COUNTS[name].items():
         tests=combined([body],kind)
         assert len(body[kind])==len(tests)==count,(name,kind,count)
@@ -104,27 +111,37 @@ def added_tests(suites,kind,previous):
     return [test for test in tests if test["selector"] not in previous]
 
 
-def compare_compiled(kind,previous,result,revision,with_229,with_264=False):
+def compare_compiled(kind,previous,result,revision,with_229,with_264=False,with_266=False):
     assert result["source_revision"]==revision and result["tests_passed"]
-    names=projected(previous["source_hashes"],with_229,with_264)
+    names=projected(previous["source_hashes"],with_229,with_264,with_266)
     actual=result["source_hashes"]
     assert set(actual)==names, (kind,sorted(set(actual)^names))
     G.verify_rows(actual,revision)
     key=NAMES[kind]
     assert set(result[key])==set(previous[key])
     for name,rows in previous[key].items():
-        assert result[key][name]=={p:actual[p] for p in projected(rows,with_229,with_264)},name
+        assert result[key][name]=={p:actual[p] for p in projected(rows,with_229,with_264,with_266)},name
     assert passed(previous)<=passed(result),sorted(passed(previous)-passed(result))
     exact_passed(result["additional_exact_tests"],set(previous["additional_exact_tests"]))
+    if with_266:
+        assert (O.E266_ACTOR in actual)==(kind!="collector")
+        if kind=="native":
+            exact_passed(result["additional_exact_tests"],{O.E266_TEST})
     return len(actual)
 
 
 def review(revision,published):
     ledger=json.loads(O.tree_git("show",published+":"+O.RESTORATION))
+    O.check_ledger(ledger)
     assert ledger["private_build"]==revision
     with_229=ledger["joined_229"]
     with_264=ledger["joined_264"]
-    selectors=O.selector_paths(with_229,with_264)
+    with_266=ledger["joined_266"]
+    if with_266:
+        O.check_dispatch_source(ledger["epoch266_base"],revision)
+        for name in (O.E266_MANIFEST,O.E266_GENERATOR,O.E266_ACTOR,O.E266_ORIGINAL,*O.E266_TEMPLATES):
+            assert O.tree_git("show",revision+":"+name)==O.tree_git("show",published+":"+name)
+    selectors=O.selector_paths(with_229,with_264,with_266)
     assert ledger["selectors"]==selectors
     suites=[]
     for name in selectors:
@@ -134,15 +151,15 @@ def review(revision,published):
     expected={};added={}
     for kind in DONORS:
         body=donor(kind)
-        paths=projected(body["source_hashes"],with_229,with_264)
+        paths=projected(body["source_hashes"],with_229,with_264,with_266)
         unchanged={p:h for p,h in body["source_hashes"].items() if p not in O.COPIED and p not in G.CANONICAL}
         G.verify_rows(unchanged,revision)
         G.verify_rows(unchanged,published)
-        expected[kind]=dict(files=len(paths),depfiles={name:len(projected(rows,with_229,with_264))
+        expected[kind]=dict(files=len(paths),depfiles={name:len(projected(rows,with_229,with_264,with_266))
             for name,rows in body[NAMES[kind]].items()},preserved_exact=len(body["additional_exact_tests"]),
             preserved_passed=len(passed(body)))
         added[kind]=added_tests(suites,kind,body["additional_exact_tests"])
-        assert set(paths)==set().union(*(projected(rows,with_229,with_264) for rows in body[NAMES[kind]].values()))
+        assert set(paths)==set().union(*(projected(rows,with_229,with_264,with_266) for rows in body[NAMES[kind]].values()))
         for name in paths-unchanged.keys():
             literal=O.tree_git("show",revision+":"+name)
             assert literal==O.tree_git("show",published+":"+G.SUPPLEMENTS.get(name,name))
@@ -153,6 +170,6 @@ def configure(tree,revision,published):
     assert Path(tree).resolve()==O.TREE
     result=review(revision,published)
     join=json.loads(O.tree_git("show",published+":"+O.RESTORATION))
-    with_229,with_264=join["joined_229"],join["joined_264"]
-    return dict(result=result,expected_files=lambda role,paths:projected(paths,with_229,with_264),
-                compare_compiled=lambda role,prior,actual,rev:compare_compiled(role,prior,actual,rev,with_229,with_264))
+    with_229,with_264,with_266=join["joined_229"],join["joined_264"],join["joined_266"]
+    return dict(result=result,expected_files=lambda role,paths:projected(paths,with_229,with_264,with_266),
+                compare_compiled=lambda role,prior,actual,rev:compare_compiled(role,prior,actual,rev,with_229,with_264,with_266))

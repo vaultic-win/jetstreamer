@@ -70,7 +70,7 @@ def main():
         assert b['tests_passed'] and b['publication_authorized'] is False and b['source_hashes']
         kind="native" if label=="roster" else label
         donor=review.donor(kind)
-        count=review.compare_compiled(kind,donor,b,private,manifest["joined_229"],manifest["joined_264"])
+        count=review.compare_compiled(kind,donor,b,private,manifest["joined_229"],manifest["joined_264"],manifest["joined_266"])
         assert count==expected["expected"][kind]["files"]
         review.exact_passed(b["additional_exact_tests"],{row["selector"] for row in expected["additional_exact_tests"][kind]})
         require_tests(label,b)

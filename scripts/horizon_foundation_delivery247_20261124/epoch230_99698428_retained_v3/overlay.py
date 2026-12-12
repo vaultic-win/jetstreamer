@@ -198,6 +198,15 @@ E264_FILES|={E264+n+".py" for n in ("disk_startup","launch","prepare_deployment"
 E264_FILES|={E264+"prepared/"+n+".json" for n in ("profile","preflight","recorded-extent","production-slot-ranges")}
 MODIFIED=(set(G.CANONICAL)-{D})|set(COPIED.values())
 
+E266=E229.split("epoch229_98994104_")[0]+"epoch266_115161723_joint/"
+E266_ORIGINAL=E266.removesuffix("joint/")+"retained/verify_private.py"
+E266_ACTOR=E266+"dispatch.py"
+E266_SELECTORS=E266+"control-selectors.json"
+E266_MANIFEST=E266+"emitted266.json"
+E266_GENERATOR=E266+"overlay.py"
+E266_TEMPLATES=(E266+"joint.rs.in",E266+"joint-test.rs.in")
+E266_TEST="native262::foundation_roster::verification_handoff::tests::retained266_joint_dispatch_preserves_original_worker_and_collect"
+
 
 def templates():
     bodies={name:canonical(name) for name in G.CANONICAL}
@@ -375,11 +384,20 @@ E264_CPUS=[*range(28,36),*range(92,100)]
 E264_BUDGET=(484<<30)+(10<<30)+(128<<20)
 
 
+E264_DENIAL="6736057a55072f9c43b99f20de6724bc1dc83892866cec7e88008fd88a5abdc0"
+E264_FAILED_EOF="1138a9797ccd6ecce20c2ee6ec0a003b0867dc6589cdd07952a224c311874b8c"
+
+
 def retry_fixture(ref,phase):
     assert phase in ("workerless","worker-eof")
-    directory=f"/var/lib/jetstreamer/horizon264-114149276-retained-{phase}-dec12-v3/"
+    generation="v3" if phase=="workerless" else "v4"
+    directory=f"/var/lib/jetstreamer/horizon264-114149276-retained-{phase}-dec12-{generation}/"
     assert set(ref)=={"path","sha256"} and ref["path"]==directory+"verified-drain.json"
     assert re.fullmatch("[a-f0-9]{64}",ref["sha256"]) and int(ref["sha256"],16)>0
+    if phase=="workerless":
+        assert ref["sha256"]==E264_DENIAL
+    else:
+        assert ref["sha256"] not in (E264_DENIAL,E264_FAILED_EOF)
 
 
 def check_retry_manifest(metadata,middle,changes):
@@ -432,7 +450,7 @@ def verify_retry_includes(verifiers,registry,collector,policy):
     assert included==[old_names],included
 
 
-def joined(rev,build,with_229,epoch229_emitted=None):
+def before_dispatch(rev,build,with_229,epoch229_emitted=None):
     if epoch229_emitted is None:
         return before_retry(rev,build,with_229)
     assert with_229 is True
@@ -450,15 +468,78 @@ def joined(rev,build,with_229,epoch229_emitted=None):
     return old
 
 
-def selector_paths(with_229,with_264):
-    assert type(with_229) is type(with_264) is bool and (not with_264 or with_229)
-    return [SELECTORS]+([E229_SELECTORS] if with_229 else [])+([E264_SELECTORS] if with_264 else [])
+def check_dispatch_manifest(metadata,base,changes,module,actor,selectors):
+    assert changes=={V:"M",E266_MANIFEST:"A"}
+    assert metadata["schema"]=="foundation-266-115161723-joint-dispatch-v1"
+    assert metadata["control_ancestor"]==base and metadata["generated"]=={}
+    assert metadata["modified"]=={V:digest(module)}
+    assert metadata["actor"]==dict(path=E266_ACTOR,sha256=digest(actor))
+    assert metadata["selectors"]==dict(path=E266_SELECTORS,sha256=digest(selectors))
+    assert P.equal(json.loads(selectors),dict(native=[dict(selector=E266_TEST,ignored=False)],collector=[],fleet=[]))
+    text=module.decode()
+    includes=re.findall(r'include_bytes!\s*\(\s*"([^"]+)"\s*,?\s*\)',text)
+    for name in (E266_ACTOR,E266_ORIGINAL):
+        assert "../../../../../"+name in includes,name
+    token=E266_TEST.rsplit("::",1)[-1]
+    assert len(re.findall(r"\bfn\s+"+token+r"\s*\(",text))==1
+    match=re.search(r"(?m)^\s*#\[test\]\s*fn\s+"+token+r"\s*\(",text)
+    assert match is not None
+    assert not re.search(r"#\[ignore[^\]]*\]\s*$",text[:match.start()])
+
+
+def check_dispatch_source(base,build):
+    # Only the fourth private commit may add this dispatch registration.
+    # The generator, actor and selectors must already exist at its parent.
+    assert full(base)!=full(build)
+    assert tree_git("show","-s","--format=%P",build).decode().strip()==base
+    changes=delta(base,build)
+    assert changes=={V:"M",E266_MANIFEST:"A"},changes
+    body=tree_git("show",build+":"+V)
+    raw_manifest=tree_git("show",build+":"+E266_MANIFEST)
+    manifest=json.loads(raw_manifest)
+    def immutable(name):
+        value=tree_git("show",base+":"+name)
+        assert tree_git("show",build+":"+name)==value
+        path=TREE/name
+        assert path.resolve(strict=True)==path and path.is_file() and path.lstat().st_nlink==1
+        assert path.read_bytes()==value
+        return value
+    actor=immutable(E266_ACTOR)
+    selectors=immutable(E266_SELECTORS)
+    check_dispatch_manifest(manifest,base,changes,body,actor,selectors)
+    assert immutable(E266_ORIGINAL)==tree_git("show",DONOR+":"+E266_ORIGINAL)
+    for name in (E266_GENERATOR,*E266_TEMPLATES):
+        immutable(name)
+    helper=SimpleNamespace(**runpy.run_path(str(TREE/E266_GENERATOR)))
+    original=tree_git("show",base+":"+V).decode()
+    regenerated=helper.overlay(original)
+    assert regenerated.encode()==body
+    assert P.equal(helper.manifest(base,regenerated),manifest)
+    assert helper.encode(manifest)==raw_manifest
+    return manifest
+
+
+def joined(rev,build,with_229,epoch229_emitted=None,epoch266_base=None):
+    if epoch266_base is None:
+        return before_dispatch(rev,build,with_229,epoch229_emitted)
+    assert with_229 is True
+    base=full(epoch266_base)
+    prior=before_dispatch(rev,base,True,epoch229_emitted)
+    check_dispatch_source(base,build)
+    return prior
+
+
+def selector_paths(with_229,with_264,with_266=False):
+    assert type(with_229) is type(with_264) is type(with_266) is bool
+    assert with_229 or not (with_264 or with_266)
+    return ([SELECTORS]+([E229_SELECTORS] if with_229 else [])+
+            ([E264_SELECTORS] if with_264 else [])+([E266_SELECTORS] if with_266 else []))
 
 
 def restore(args):
     build=anchor()
     rev=full(args.epoch230_emitted)
-    proof=joined(rev,build,args.with_229,args.epoch229_emitted)
+    proof=joined(rev,build,args.with_229,args.epoch229_emitted,args.epoch266_base)
     copies={};ledger={}
     for name,sibling in G.SUPPLEMENTS.items():
         literal=tree_git("show",build+":"+name)
@@ -469,10 +550,23 @@ def restore(args):
     record=dict(schema="foundation-230-99698428-source-relocations-v1",epoch230_emitted=rev,private_build=build,
         joined_229=args.with_229,canonical=ledger,collector_entry=C+"main_retained230_next.rs",
         joined_264=args.epoch229_emitted is not None,epoch229_emitted=args.epoch229_emitted,
-        selectors=selector_paths(args.with_229,args.epoch229_emitted is not None),
+        joined_266=args.epoch266_base is not None,epoch266_base=args.epoch266_base,
+        selectors=selector_paths(args.with_229,args.epoch229_emitted is not None,args.epoch266_base is not None),
         production_admitted=False,publication_authorized=False)
     write_fresh(copies|{RESTORATION:R.encode(record)},set(G.CANONICAL))
     return dict(proof=RESTORATION,sha256=digest(R.encode(record)),private_build=build,selectors=record["selectors"])
+
+
+def check_ledger(record):
+    assert record["schema"]=="foundation-230-99698428-source-relocations-v1"
+    assert record["joined_264"] is (record["epoch229_emitted"] is not None)
+    assert record["joined_266"] is (record["epoch266_base"] is not None)
+    assert record["selectors"]==selector_paths(record["joined_229"],record["joined_264"],record["joined_266"])
+    assert record["collector_entry"]==C+"main_retained230_next.rs"
+    assert record["production_admitted"] is record["publication_authorized"] is False
+    if record["joined_266"]:
+        assert re.fullmatch("[0-9a-f]{40}",record["epoch266_base"])
+        assert record["epoch266_base"] not in (record["private_build"],record["epoch229_emitted"],record["epoch230_emitted"])
 
 
 def audit(args):
@@ -480,12 +574,8 @@ def audit(args):
     public=full(args.restored)
     record=json.loads(tree_git("show",public+":"+RESTORATION))
     build=full(record["private_build"])
-    assert record["schema"]=="foundation-230-99698428-source-relocations-v1"
-    assert record["joined_264"] is (record["epoch229_emitted"] is not None)
-    assert record["selectors"]==selector_paths(record["joined_229"],record["joined_264"])
-    assert record["collector_entry"]==C+"main_retained230_next.rs"
-    assert record["production_admitted"] is record["publication_authorized"] is False
-    old=joined(full(record["epoch230_emitted"]),build,record["joined_229"],record["epoch229_emitted"])
+    check_ledger(record)
+    old=joined(full(record["epoch230_emitted"]),build,record["joined_229"],record["epoch229_emitted"],record["epoch266_base"])
     changes=delta(old["generator_revision"],public)
     assert all(s=="A" for s in changes.values())
     keys=set(G.SUPPLEMENTS.values())|{RESTORATION}
@@ -520,6 +610,7 @@ def main():
     restore_cmd.add_argument("--epoch230-emitted",required=True)
     restore_cmd.add_argument("--with-229",action="store_true")
     restore_cmd.add_argument("--epoch229-emitted",help="Private E229 revision immediately before the optional E264 retry")
+    restore_cmd.add_argument("--epoch266-base",help="Immediate private parent of the optional E266 dispatch commit")
     restore_cmd.set_defaults(handler=restore)
     verify=actions.add_parser("audit")
     verify.add_argument("--restored",required=True)
