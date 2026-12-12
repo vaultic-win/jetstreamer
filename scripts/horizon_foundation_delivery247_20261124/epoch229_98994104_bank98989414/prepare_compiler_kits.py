@@ -20,7 +20,7 @@ V = Path('/var/lib/jetstreamer')
 AUDIT = Path('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g')
 DONOR = AUDIT/'266-next-115155416/controls-union-v989-dec12-v1'
 DONOR_STEM = 'horizon266-115155416-controls-union-v989-dec12-v1'
-TAG = 'controls-fifth-v995-dec12-v1'
+TAG = 'controls-fifth-v995-dec12-v2'
 RELEASE = V/(DONOR_STEM+'-native/native-roster-release.json')
 RELEASE_SHA = '3bdb4e56983f1f111812e139dee8916d6ea3d6c002c0c5a06f642f9f74209dab'
 ACCEPTED = {
@@ -106,6 +106,28 @@ def exact_source_map(work, revision, paths, git):
     return result
 
 
+COLLECTOR_ROOT = 'tools/horizon266-overlap-compare/src'
+SHARED_MAIN = COLLECTOR_ROOT+'/main.rs'
+PRIVATE_MAIN = COLLECTOR_ROOT+'/main_fifth229.rs'
+PRIVATE_TERMINAL = COLLECTOR_ROOT+'/terminal_fifth229.rs'
+PRIVATE_HOURLY = COLLECTOR_ROOT+'/terminal/hourly_fifth229.rs'
+
+
+def collector_entry(commands, work, reverse=False):
+    """Change just the absolute crate root of the production and test rustc vectors."""
+    original, private = str(work/SHARED_MAIN), str(work/PRIVATE_MAIN)
+    if reverse:
+        original, private = private, original
+    changed = copy.deepcopy(commands)
+    assert len(commands) == 5 and all(original not in cmd and private not in cmd for cmd in commands[:3])
+    for index in (3, 4):
+        cmd = changed[index]
+        assert cmd.count(original)==1 and private not in cmd
+        assert ('--test' in cmd) == (index==4)
+        cmd[cmd.index(original)] = private
+    return changed
+
+
 def qualified_vectors(kind, previous, work, oldtree, source_map):
     # Reproduce the actual build actor's argv transformation from its pinned
     # command record, independently of the E266 sources.json being re-targeted.
@@ -126,6 +148,9 @@ def qualified_vectors(kind, previous, work, oldtree, source_map):
     assert len(previous['commands']) == (5 if kind=='collector' else 3)
     assert recipe['dependency_hashes'] == previous['dependency_hashes']
     commands = relocate(str(work))
+    if kind == 'collector':
+        commands = collector_entry(commands, work)
+        assert collector_entry(commands, work, reverse=True) == relocate(str(work))
     test_output = {'collector':'overlap-tests','native':'roster-tests','fleet':'reader-tests'}[kind]
     test_vectors = [c for c in commands if '--test' in c]
     assert len(test_vectors)==1 and test_vectors[0][test_vectors[0].index('-o')+1]=='/tmp/'+test_output
@@ -260,6 +285,30 @@ def main():
         tests = [dict(name=name, ignored=name in ignored) for name in required[label]]
         assert ignored <= set(required[label])
         if kind == 'collector':
+            # The original main, terminal and hourly remain at their donor hashes
+            # for the installed E212/E230/E231/E266 verification actors.
+            anchor_entry = '    assert len(commands) == 5 and FEATURE in commands[3] and FEATURE in commands[4]'
+            entry = f"""
+    shared_entry = str(CHECKOUT/{SHARED_MAIN!r})
+    candidate_entry = str(CHECKOUT/{PRIVATE_MAIN!r})
+    for index in (3, 4):
+        cmd = commands[index]
+        assert cmd.count(shared_entry)==1 and candidate_entry not in cmd
+        assert ('--test' in cmd) == (index==4)
+        cmd[cmd.index(shared_entry)] = candidate_entry
+"""
+            source = replace_exact(source, anchor_entry,anchor_entry+entry)
+            anchor_deps = '    assert MODULE in compiled and "jetstreamer-horizon/src/archive/reader.rs" in compiled'
+            required_sources = [PRIVATE_MAIN,PRIVATE_TERMINAL,PRIVATE_HOURLY,
+                                COLLECTOR_ROOT+'/terminal/causal229_fifth_poh.rs',
+                                COLLECTOR_ROOT+'/terminal/hourly229_98994104_fifth.rs',
+                                COLLECTOR_ROOT+'/terminal/hourly229_fifth_causal.rs']
+            dep_check = f"""
+    exact_route = set({required_sources!r})
+    for exe in ("horizon266-overlap-compare.d", "overlap-tests.d"):
+        assert exact_route <= set(per_executable_inputs[exe]), (exe,exact_route-set(per_executable_inputs[exe]))
+"""
+            source = replace_exact(source,anchor_deps,anchor_deps+dep_check)
             source = replace_exact(source, '\ndef ref(', '\nTESTS += '+repr(tuple(required[label]))+'\n\ndef ref(')
             anchor = '(["--ignored"] if name in ['
             source = replace_exact(source, anchor, anchor+''.join(repr(n)+', ' for n in sorted(ignored)))
@@ -289,7 +338,10 @@ def main():
         descriptor['revision' if kind == 'collector' else 'source_revision'] = revision
         descriptor['source_paths' if kind == 'collector' else 'sources'] = source_map
         assert descriptor['dependency_hashes'] == previous['dependency_hashes']
-        assert [[v.replace(str(work), oldtree) for v in cmd] for cmd in descriptor['commands']] == previous['commands']
+        unwrapped = descriptor['commands']
+        if kind == 'collector':
+            unwrapped = collector_entry(unwrapped, work, reverse=True)
+        assert [[v.replace(str(work), oldtree) for v in cmd] for cmd in unwrapped] == previous['commands']
         save(stage/'sources.json', descriptor)
         a = (old/'admit.py').read_text().replace(old.name, kit.name).replace(oldunit, unit)
         a = replace_exact(a, 'horizon230-99689371-controls-retry288-dec12-v2-native/native-roster-release.json',

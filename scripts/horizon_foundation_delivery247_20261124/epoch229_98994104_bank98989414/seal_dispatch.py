@@ -88,10 +88,12 @@ def main():
         for name,digest in b['source_hashes'].items():
             assert hashlib.sha256(h['git']('show',f'{tip}:{name}')).hexdigest()==digest,name
         required={'roster':'tools/singleton211-launch/src/native262/foundation_roster/fifth229_98994104.rs',
-                  'collector':'tools/horizon266-overlap-compare/src/terminal/hourly.rs',
+                  'collector':'tools/horizon266-overlap-compare/src/terminal/hourly_fifth229.rs',
                   'fleet':'jetstreamer-r2/src/fleet/focused_foundation.rs'}[label]
         assert required in b['source_hashes']
         if label=='collector':
+            assert 'tools/horizon266-overlap-compare/src/main_fifth229.rs' in b['source_hashes']
+            assert 'tools/horizon266-overlap-compare/src/terminal_fifth229.rs' in b['source_hashes']
             assert 'tools/horizon266-overlap-compare/src/terminal/hourly229_fifth_causal.rs' in b['source_hashes']
             assert 'tools/horizon266-overlap-compare/src/terminal/hourly229_retained_prior_discriminator.rs' in b['source_hashes']
             assert 'tools/horizon266-overlap-compare/src/terminal/hourly229_retained_discriminator.rs' in b['source_hashes']

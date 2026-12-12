@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+import re
 import unittest
 from unittest.mock import patch
 
@@ -171,6 +172,8 @@ class Controls(unittest.TestCase):
             original = kit['assigned'](source,key).args[0].value
             input_names = {str(Path(original,token).relative_to(original)) for cmd in previous['commands']
                            for token in cmd if token.endswith('.rs')}
+            if kind=='collector':
+                input_names.add(kit['PRIVATE_MAIN'])
             manifest = {name:digest((REPO/name).read_bytes()) for name in input_names}
             changed,scope = kit['qualified_vectors'](kind,previous,REPO,original,manifest)
             self.assertEqual(scope['cwd'],str(REPO))
@@ -188,6 +191,61 @@ class Controls(unittest.TestCase):
                          or report['changed_reader_scope_paths'])
         self.assertEqual({k:v['control_tip_checks'] for k,v in report['incumbents'].items()},
                          {212:5,227:804,230:5,231:113,266:5})
+
+    def test_collector_entry_only_changes_the_two_crate_roots(self):
+        kit = runpy.run_path(str(HERE/'prepare_compiler_kits.py'))
+        donor = kit['V']/(kit['DONOR_STEM']+'-collector')
+        cmd = json.loads((donor/'sources.json').read_bytes())['commands']
+        old = Path(kit['assigned']((donor/'build.py').read_text(),'CHECKOUT').args[0].value)
+        changed = kit['collector_entry'](cmd,old)
+        self.assertEqual(changed[:3],cmd[:3])
+        for n in (3,4):
+            self.assertEqual([(x,y) for x,y in zip(cmd[n],changed[n],strict=True) if x!=y],
+                             [(str(old/kit['SHARED_MAIN']),str(old/kit['PRIVATE_MAIN']))])
+            bad = copy.deepcopy(cmd)
+            bad[n].append(str(old/kit['SHARED_MAIN']))
+            with self.assertRaises(AssertionError):
+                kit['collector_entry'](bad,old)
+        self.assertEqual(kit['collector_entry'](changed,old,reverse=True),cmd)
+        self.assertIn('--test',changed[4])
+
+    def test_fifth_collector_matches_the_reviewed_source_and_preserves_all_donor_paths(self):
+        audit = runpy.run_path(str(HERE/'review_dispatch_compatibility.py'))
+        private = {'main.rs':'main_fifth229.rs', 'terminal.rs':'terminal_fifth229.rs',
+                   'terminal/hourly.rs':'terminal/hourly_fifth229.rs'}
+        for donor,filename in private.items():
+            name='tools/horizon266-overlap-compare/src/'+donor
+            self.assertEqual((REPO/name).read_bytes(),audit['git']('show',audit['BASELINE']+':'+name))
+            checked=audit['git']('show','9609f44ae0be0842930f6e406f278928761938e8:'+name).decode()
+            current=(TERMINAL.parent/filename).read_text()
+            if donor=='main.rs':
+                self.assertIn('#[path = "terminal_fifth229.rs"]\nmod terminal;',current)
+                current=current.replace('#[path = "terminal_fifth229.rs"]\n','')
+            if donor=='terminal.rs':
+                children=re.findall(r'^#\[path = "([^"]+)"\]\n(?:pub\(super\) )?mod (\w+);',current,re.M)
+                self.assertEqual(len(children),len(re.findall(r'^(?:pub\(super\) )?mod \w+;',current,re.M)))
+                for source,key in children:
+                    self.assertTrue((TERMINAL.parent/source).is_file(),source)
+                    if key not in ('retained231_poh','retained231_99950049_poh'):
+                        self.assertEqual(source,'terminal/'+('hourly_fifth229' if key=='hourly' else key)+'.rs')
+                        current=current.replace('#[path = "'+source+'"]\n','')
+            self.assertEqual(current,checked)
+
+    def test_candidate_is_compatible_with_four_handoff_collectors(self):
+        audit=runpy.run_path(str(HERE/'review_dispatch_compatibility.py'))
+        report=audit['review'](audit['git']('rev-parse','HEAD').decode().strip())
+        self.assertEqual(report['changed_reader_scope_paths'],[])
+        self.assertEqual(report['changed_reader_blobs'],[])
+        for epoch in (212,230,231,266):
+            self.assertEqual(report['incumbents'][epoch]['incompatible'],[],epoch)
+        # E227 rechecks all three controls. Its separate lifecycle must be
+        # reconciled before publication, even after its own replay has drained.
+        self.assertEqual(report['incumbents'][227]['incompatible'],[
+            'jetstreamer-r2/src/fleet/focused_foundation.rs',
+            'tools/singleton211-launch/src/native262/foundation_roster.rs',
+            'tools/singleton211-launch/src/native262/foundation_roster/focused.rs',
+            'tools/singleton211-launch/src/native262/foundation_roster/verification_handoff.rs',
+        ])
 
     def test_measured_namespace_and_compiler_drains(self):
         plan, drain, retired, parent, worker = (read(PROFILE[k]) for k in (
@@ -276,7 +334,7 @@ class Controls(unittest.TestCase):
         strict = (TERMINAL/'hourly229_98994104_fifth.rs').read_text()
         self.assertIn(read(PROFILE['finalized_source'])['schema'], strict)
         self.assertIn(read(PROFILE['compiler_drain'])['schema'], strict)
-        collector = (TERMINAL/'hourly.rs').read_text()
+        collector = (TERMINAL/'hourly_fifth229.rs').read_text()
         guard_schema = 'foundation-epoch229-98994104-disk-guard-release-fit-v1'
         self.assertIn(guard_schema, (HERE/'launch.py').read_text())
         self.assertIn(guard_schema, collector.split('const EPOCH229_98994104_FIFTH_DISK:',1)[1].split('};',1)[0])

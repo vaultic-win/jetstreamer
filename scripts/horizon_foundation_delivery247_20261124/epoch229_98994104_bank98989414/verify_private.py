@@ -113,7 +113,16 @@ def semantic(*args):
     assert build["tests_passed"] and build["artifact"]==artifact==ref(artifact["path"])
     tip=git("rev-parse","origin/account-updates").decode().strip()
     git("merge-base","--is-ancestor",build["source_revision"],tip)
-    for path in ["tools/horizon266-overlap-compare/src/main.rs", "tools/horizon266-overlap-compare/src/terminal.rs", "tools/horizon266-overlap-compare/src/terminal/causal229_fifth_poh.rs"]:
+    for path in [
+        "tools/horizon266-overlap-compare/src/main_fifth229.rs",
+        "tools/horizon266-overlap-compare/src/terminal_fifth229.rs",
+        "tools/horizon266-overlap-compare/src/terminal/hourly_fifth229.rs",
+        "tools/horizon266-overlap-compare/src/terminal/causal229_fifth_poh.rs",
+        "tools/horizon266-overlap-compare/src/terminal/hourly229_fifth_causal.rs",
+        "tools/horizon266-overlap-compare/src/terminal/hourly229_98994104_fifth.rs",
+        "scripts/horizon_foundation_delivery247_20261124/epoch229_98989414_candidate/fifth_closure.rs",
+        "scripts/horizon_foundation_delivery247_20261124/epoch229_98989414_candidate/fifth_discriminator.rs",
+    ]:
         assert hashlib.sha256(git("show",f"{tip}:{path}")).hexdigest()==build["source_hashes"][path]
     return json.loads(run(artifact["path"],*args))
 
