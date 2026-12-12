@@ -73,13 +73,31 @@ git diff --check
 Commit only the five replaced canonical files, the nine new source files
 and `$OP/emitted230.json`. Assign that clean private commit to E230_EMIT.
 For a combined release run the E229 generator per its own README next and
-commit exactly its 7 changes and 23 additions. Use another fresh detached
-checkout at the resulting BUILD. For E230 alone, BUILD equals E230_EMIT.
-Use the applicable restore command below, never both in a single checkout.
+commit exactly its 7 changes and 23 additions as E229_EMIT.
+
+If the E264 retry is ready, start from the clean E229_EMIT commit with the
+E264 generator already present. Render E264 using the two genuine E264
+fixture receipts and commit only the seven modified files and twelve new
+ones. Its profile binds the retry's 484 GiB limit, 530,562,678,784 bytes of
+total disk, seven retained inputs and cores 28–35 with siblings 92–99.
+It shares the existing E264 checkpoint list. Its Rust additions include one
+native module, one verification actor and one collector module.
+
+Set BUILD to the last private commit. Keep a clean detached checkout there
+for compilation. In a separate detached checkout of BUILD, use exactly one
+of the following restoration commands. For all three epochs, run
+
+```sh
+/usr/bin/python3 -IB "$OP/overlay.py" restore --epoch230-emitted "${E230_EMIT:?}" --with-229 --epoch229-emitted "${E229_EMIT:?}"
+```
+
+For E230 and E229 only, run
 
 ```sh
 /usr/bin/python3 -IB "$OP/overlay.py" restore --epoch230-emitted "${E230_EMIT:?}" --with-229
 ```
+
+For E230 alone, BUILD equals E230_EMIT. Run
 
 ```sh
 /usr/bin/python3 -IB "$OP/overlay.py" restore --epoch230-emitted "${E230_EMIT:?}"
@@ -108,7 +126,17 @@ files listed in the relocation receipt. Each needs its own exact passing
 output. Review `review_production.configure(tree, revision, published)` in
 the BUILD checkout. Its arguments are the BUILD directory, BUILD commit and
 RESTORED commit. It returns the file projections, expected per-dependency
-maps and methods to verify actual acceptances.
+maps and methods to verify actual acceptances. For the joint operator, see
+`../epoch229_230_joint_controls_v1008/README.md`.
+
+| Included routes | Native, collector and fleet source counts | Individually selected tests | Native registry |
+| --- | --- | --- | --- |
+| E230 and E229 | 317 / 137 / 690 | 148 / 300 / 57 | 109 |
+| E230, E229 and E264 | 319 / 138 / 692 | 153 / 304 / 58 | 114 |
+
+E264 adds five native, four collector and one fleet test. Two native tests,
+one collector test and the fleet test require explicit ignored-test runs.
+All three runtimes must be sealed before qualifying the three-epoch build.
 
 ## Runtime and build boundary
 

@@ -64,7 +64,7 @@ def projected(paths,with_229,with_264=False):
                 names.add(G.C+"terminal/sixth-terminal-policy-fixture.json")
     if with_264:
         if O.N in names:
-            names.add(O.E264_NATIVE)
+            names.update((O.E264_NATIVE,O.E264_ACTOR))
         if G.C+"main_retained230_next.rs" in names:
             names.add(O.E264_POH)
     return names
@@ -77,6 +77,31 @@ def combined(suites,kind):
             assert isinstance(row["selector"],str) and "::" in row["selector"] and type(row["ignored"]) is bool
             assert merged.setdefault(row["selector"],row["ignored"]) is row["ignored"]
     return [dict(selector=k,ignored=flag) for k,flag in sorted(merged.items())]
+
+
+SELECTOR_COUNTS={
+    O.SELECTORS: {"native":(5,3),"collector":(4,1),"fleet":(1,1)},
+    O.E229_SELECTORS: {"native":(9,1),"collector":(37,6),"fleet":(4,1)},
+    O.E264_SELECTORS: {"native":(5,2),"collector":(4,1),"fleet":(1,1)},
+}
+
+
+def checked_suite(name,body):
+    for kind,(count,ignored) in SELECTOR_COUNTS[name].items():
+        tests=combined([body],kind)
+        assert len(body[kind])==len(tests)==count,(name,kind,count)
+        assert sum(t["ignored"] for t in tests)==ignored,(name,kind,ignored)
+    return body
+
+
+def added_tests(suites,kind,previous):
+    tests=combined(suites,kind)
+    # The E229 selector intersection contains only non-ignored donor tests.
+    # Preserve their original calls. A changed flag requires a separate review.
+    for test in tests:
+        if test["selector"] in previous:
+            assert test["ignored"] is False,test["selector"]
+    return [test for test in tests if test["selector"] not in previous]
 
 
 def compare_compiled(kind,previous,result,revision,with_229,with_264=False):
@@ -101,7 +126,11 @@ def review(revision,published):
     with_264=ledger["joined_264"]
     selectors=O.selector_paths(with_229,with_264)
     assert ledger["selectors"]==selectors
-    suites=[json.loads(O.tree_git("show",revision+":"+name)) for name in selectors]
+    suites=[]
+    for name in selectors:
+        raw=O.tree_git("show",revision+":"+name)
+        assert raw==O.tree_git("show",published+":"+name)
+        suites.append(checked_suite(name,json.loads(raw)))
     expected={};added={}
     for kind in DONORS:
         body=donor(kind)
@@ -112,7 +141,7 @@ def review(revision,published):
         expected[kind]=dict(files=len(paths),depfiles={name:len(projected(rows,with_229,with_264))
             for name,rows in body[NAMES[kind]].items()},preserved_exact=len(body["additional_exact_tests"]),
             preserved_passed=len(passed(body)))
-        added[kind]=[t for t in combined(suites,kind) if t["selector"] not in body["additional_exact_tests"]]
+        added[kind]=added_tests(suites,kind,body["additional_exact_tests"])
         assert set(paths)==set().union(*(projected(rows,with_229,with_264) for rows in body[NAMES[kind]].values()))
         for name in paths-unchanged.keys():
             literal=O.tree_git("show",revision+":"+name)

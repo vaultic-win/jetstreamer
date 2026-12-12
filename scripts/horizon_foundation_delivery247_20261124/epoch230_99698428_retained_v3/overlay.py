@@ -191,7 +191,11 @@ E264_SELECTORS=E264+"prepared/control-selectors.json"
 E264_MANIFEST=E264+"prepared/e264-render.json"
 E264_NATIVE=G.N+"/retained264_114149276_retry.rs"
 E264_POH=C+"terminal/hourly264_114149276_retry.rs"
-E264_FILES={E264_NATIVE,E264_POH,E264_MANIFEST,E264_SELECTORS}
+E264_ACTOR=E264+"verify_private.py"
+E264_STATE="/var/lib/jetstreamer/horizon264-114149276-retained-disk-v2/"
+E264_FILES={E264_NATIVE,E264_POH,E264_MANIFEST,E264_SELECTORS,E264_ACTOR}
+E264_FILES|={E264+n+".py" for n in ("disk_startup","launch","prepare_deployment")}
+E264_FILES|={E264+"prepared/"+n+".json" for n in ("profile","preflight","recorded-extent","production-slot-ranges")}
 MODIFIED=(set(G.CANONICAL)-{D})|set(COPIED.values())
 
 
@@ -367,6 +371,67 @@ def before_retry(rev,build,with_229):
     return old
 
 
+E264_CPUS=[*range(28,36),*range(92,100)]
+E264_BUDGET=(484<<30)+(10<<30)+(128<<20)
+
+
+def retry_fixture(ref,phase):
+    assert phase in ("workerless","worker-eof")
+    directory=f"/var/lib/jetstreamer/horizon264-114149276-retained-{phase}-dec12-v2/"
+    assert set(ref)=={"path","sha256"} and ref["path"]==directory+"verified-drain.json"
+    assert re.fullmatch("[a-f0-9]{64}",ref["sha256"]) and int(ref["sha256"],16)>0
+
+
+def check_retry_manifest(metadata,middle,changes):
+    assert metadata["schema"]=="foundation-264-114149276-retry-render-v1"
+    assert metadata["revision_before_retry"]==middle and metadata["control_ancestor"]==DONOR
+    assert metadata["source_gate_sha256"]==digest((HERE/"source_gate.py").read_bytes())
+    assert metadata["compiled_tests_run"] is metadata["producer_admitted"] is metadata["publication_authorized"] is False
+    assert metadata["sampled_tree_bytes"]==484<<30 and metadata["home_bytes"]==E264_BUDGET
+    assert metadata["exclusive_cpus"]==E264_CPUS
+    assert changes=={name:"M" for name in MODIFIED}|{name:"A" for name in E264_FILES}
+    assert set(metadata["modified"])==MODIFIED and set(metadata["generated"])==set(changes)-{E264_MANIFEST}
+    for key in ("profile","preflight"):
+        expected=metadata["generated"][E264+"prepared/"+key+".json"]
+        assert metadata[key]==dict(path=E264_STATE+key+".json",sha256=expected)
+    retry_fixture(metadata["negative"],"workerless")
+    retry_fixture(metadata["copied_worker_eof"],"worker-eof")
+    assert metadata["negative"]["sha256"]!=metadata["copied_worker_eof"]["sha256"]
+
+
+def check_retry_profile(metadata,profile,preflight):
+    # Bind only repository metadata here. Runtime acceptance independently checks
+    # the source, kernel proofs and physical ownership of the sealed runtime.
+    assert preflight["profile"]==metadata["profile"]
+    for item in (profile,preflight):
+        assert item["production_admitted"] is item["publication_authorized"] is False
+        assert item["first_slot"]==114128537 and item["last_slot"]==114149276
+        assert item["exact_disk_namespace_fixture"]==item["fixture_pid1_drain"]==metadata["negative"]
+        assert item["copied_worker_eof_drain"]==metadata["copied_worker_eof"]
+    assert preflight["native_mount_and_cli_preflight_passed"] is preflight["copied_worker_eof_qualified"] is True
+    assert preflight["worker_started"] is False
+    assert profile["disk_bytes_whole_tree"]==metadata["sampled_tree_bytes"]
+    assert profile["placement_home_bytes"]==metadata["home_bytes"]
+    assert profile["exclusive_cpus"]==metadata["exclusive_cpus"]
+    assert profile["cpu_selection"]==dict(producer=list(range(28,34)),guard=34,terminal=35)
+    assert profile["normalized_history_accepted"] is False and profile["retained_input_bytes_to_transfer"]==0
+    assert len(profile["readonly_bindings"])==7
+    for field,name in (("extent","recorded-extent.json"),("slot_ranges","production-slot-ranges.json")):
+        pin=dict(path=E264_STATE+name,sha256=metadata["generated"][E264+"prepared/"+name])
+        assert profile[field]==pin
+    assert preflight["slot_ranges"]==profile["slot_ranges"]
+    assert preflight["retry_after"]==profile["retry_after"]
+
+
+def verify_retry_includes(verifiers,registry,collector,policy):
+    assert E264_ACTOR in verifiers and "mod retained264_114149276_retry;" in registry
+    assert "hourly264_114149276_retry.rs" in collector
+    # No extra private compiler inputs are implicit in the retry.
+    old_names="../../../../"+E264.split("epoch264_114149276_production484/")[0]+"epoch264_114149276_retained/epoch-hashes.txt"
+    included=re.findall(r'include(?:_str|_bytes)?!\s*\(\s*"([^"]+)"',policy)
+    assert included==[old_names],included
+
+
 def joined(rev,build,with_229,epoch229_emitted=None):
     if epoch229_emitted is None:
         return before_retry(rev,build,with_229)
@@ -374,15 +439,12 @@ def joined(rev,build,with_229,epoch229_emitted=None):
     middle=full(epoch229_emitted)
     old=before_retry(rev,middle,True)
     changes=delta(middle,build)
-    altered={k for k,s in changes.items() if s=="M"}
-    added={k for k,s in changes.items() if s=="A"}
-    assert altered==MODIFIED,altered
-    assert added==E264_FILES,added^E264_FILES
     metadata=json.loads(tree_git("show",build+":"+E264_MANIFEST))
-    assert metadata["schema"]=="foundation-264-114149276-retry-render-v1"
-    assert metadata["revision_before_retry"]==middle and metadata["control_ancestor"]==DONOR
-    assert metadata["source_gate_sha256"]==digest((HERE/"source_gate.py").read_bytes())
-    assert set(metadata["modified"])==altered and set(metadata["generated"])==set(changes)-{E264_MANIFEST}
+    check_retry_manifest(metadata,middle,changes)
+    check_retry_profile(metadata,*(json.loads(tree_git("show",build+":"+E264+"prepared/"+name+".json"))
+                                   for name in ("profile","preflight")))
+    verify_retry_includes(*(tree_git("show",build+":"+name).decode() for name in
+                            (V,N,C+"terminal/hourly_retained230_next.rs",E264_POH)))
     G.verify_rows(metadata["modified"],middle)
     G.verify_rows(metadata["generated"],build)
     return old
