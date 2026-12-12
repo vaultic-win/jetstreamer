@@ -1010,6 +1010,9 @@ fn main() -> Result<()> {
         [command, plan, digest] if command == "compare-227-98249569-retained-overlap" => {
             checkpoint227_overlap::compare_98249569(Path::new(plan), digest)?
         }
+        [command, plan, digest] if command == "compare-227-98257605-retained-overlap" => {
+            checkpoint227_overlap::compare_98257605(Path::new(plan), digest)?
+        }
         [command, terminal, verification] if command == "compare-227-98209556-retained-overlap" => {
             checkpoint227_overlap::compare_98209556(terminal, verification)?
         }
