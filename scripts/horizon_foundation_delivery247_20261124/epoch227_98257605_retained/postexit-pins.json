@@ -1,0 +1,248 @@
+{
+  "fixture": {
+    "active-guard.json": [
+      66305,
+      59240873,
+      33024,
+      0,
+      0,
+      1,
+      3388,
+      1797045620050915067,
+      "f4646807022717b2eed2bf717f87d903016bafeb2756626ad7c6b31aa0516965"
+    ],
+    "fixture-fit.json": [
+      66305,
+      59240846,
+      33024,
+      0,
+      0,
+      1,
+      4208,
+      1797045618410726717,
+      "f0c10a408e1e2003b1f86beedda5781c4efc3da4efffeba1ef15e95d990203af"
+    ],
+    "fixture-layout.json": [
+      66305,
+      59240855,
+      33024,
+      0,
+      0,
+      1,
+      3992,
+      1797045618413096351,
+      "3633bdc49d418f8506466e43d8b3fdd05862075afe07138382a950a1554424d9"
+    ],
+    "guard-plan.json": [
+      66305,
+      59240866,
+      33024,
+      0,
+      0,
+      1,
+      1697,
+      1797045618552219848,
+      "a8b0ef5d073cee53d7ad4e95654575231fec1d5762e6c660f241401b6d504ef2"
+    ],
+    "guard-receipts/epoch227-startup-closed.json": [
+      66305,
+      59240871,
+      33152,
+      0,
+      0,
+      1,
+      206,
+      1797045620041684701,
+      "2107a8e35fd67a20cededafbc8b7eda2093318150588502a2512b50933436860"
+    ],
+    "guard-receipts/sample-029ebfd8008b4752b1a8e534ff9a76e3.json": [
+      66305,
+      59240884,
+      33152,
+      0,
+      0,
+      1,
+      3388,
+      1797045622484692114,
+      "b535eb2cb378b888edc0ff99d1d5ea324b2122b90bcaf0947524b645b2a7d85a"
+    ],
+    "guard-receipts/sample-475fb66dad78433b91b378084fb5c94f.json": [
+      66305,
+      59240886,
+      33152,
+      0,
+      0,
+      1,
+      3388,
+      1797045624736698947,
+      "a6183555f8f8bba2c14bbf435dcf9638a0fe8db3cdc328b76e7020565dad9a90"
+    ],
+    "guard-receipts/sample-6adcf11e5c3746dbbd77479cdfc5df03.json": [
+      66305,
+      59240874,
+      33152,
+      0,
+      0,
+      1,
+      3388,
+      1797045621229688306,
+      "f94f61a68066ef5b163666197df38d95ad63bfe4ca0318e62bd30cc6ce298e98"
+    ],
+    "guard-receipts/sample-829aa906f6f44a9e8d0f72d33b80820f.json": [
+      66305,
+      59240896,
+      33152,
+      0,
+      0,
+      1,
+      3388,
+      1797045625918702533,
+      "16e63248d0362a86aa9e0bb3df2822b7678810319ee7e0e74e9d6bfa89e7667b"
+    ],
+    "guard-receipts/sample-c7f09f88273e4ababbffbfbf02b1c3ee.json": [
+      66305,
+      59240872,
+      33152,
+      0,
+      0,
+      1,
+      3388,
+      1797045620043470510,
+      "f4646807022717b2eed2bf717f87d903016bafeb2756626ad7c6b31aa0516965"
+    ],
+    "guard-receipts/sample-cf544026e09f44b186d6b5be0a78e50f.json": [
+      66305,
+      59240868,
+      33152,
+      0,
+      0,
+      1,
+      3823,
+      1797045618902681246,
+      "a5ec0844ad70f2f32c927139d2ca34513579e6ddb696a142275cc2347ce5806c"
+    ],
+    "guard-receipts/sample-e733c68251fc4957a2bad8c72ca96302.json": [
+      66305,
+      59240885,
+      33152,
+      0,
+      0,
+      1,
+      3388,
+      1797045623605695515,
+      "6c0ac3eefcb3906d8821e822b9a9ae050a25d2dd72c1dd64373da1f3f5c790fc"
+    ],
+    "runner-plan.json": [
+      66305,
+      59240864,
+      33060,
+      0,
+      0,
+      1,
+      1181,
+      1797045618436974253,
+      "1ab1cdaeabe9f988ed51c135f655d8f3673800b0c2da2c2ba47517517f65df5a"
+    ],
+    "startup/803f52970e3747dabb181ff95b32d49b/guard-sample.json": [
+      66305,
+      59240869,
+      33060,
+      0,
+      0,
+      1,
+      3823,
+      1797045619008681602,
+      "a5ec0844ad70f2f32c927139d2ca34513579e6ddb696a142275cc2347ce5806c"
+    ]
+  },
+  "root": {
+    "ledger/compact-indexes/226/epoch-226-bafyreiaa2colf7plaec6jvs7jciicjlb7dsnlcbx54lmtmatupa36zqwoy-mainnet-slot-to-cid.index": [
+      66305,
+      59240861,
+      33024,
+      0,
+      0,
+      1,
+      0,
+      1797045618428679807,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    "ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-cid-to-offset-and-size.index": [
+      66305,
+      59240862,
+      33024,
+      0,
+      0,
+      1,
+      0,
+      1797045618428679807,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    "ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-slot-to-cid.index": [
+      66305,
+      59240863,
+      33024,
+      0,
+      0,
+      1,
+      0,
+      1797045618428679807,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    "ledger/genesis.tar.bz2": [
+      66305,
+      59240860,
+      33024,
+      0,
+      0,
+      1,
+      0,
+      1797045618428679807,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    "ledger/historical-worker": [
+      66305,
+      59240859,
+      33133,
+      0,
+      0,
+      1,
+      15952,
+      1797045618427860306,
+      "f19e100f406dfa3a0b03bb0c0b8b01c46ba9a71fc94c552818e0fb8305b24df9"
+    ],
+    "output/finished": [
+      66305,
+      59240897,
+      33152,
+      1000,
+      1000,
+      1,
+      7,
+      1797045627047125537,
+      "55cba4bb35813b49ebc44b95a00002da823de6184c0fd3c9667a9aa06345bfe3"
+    ],
+    "receipts/startup-consumed.json": [
+      66305,
+      59240870,
+      33024,
+      1000,
+      1000,
+      1,
+      437,
+      1797045619037345662,
+      "396eeb4a0cbe8c5f7e45ef7c720a3f50e27e91acd1d15eb846de177f88166341"
+    ],
+    "receipts/startup-ready.json": [
+      66305,
+      59240865,
+      33024,
+      1000,
+      1000,
+      1,
+      685,
+      1797045618534530054,
+      "21fb02a6c8499d21d72ef70e35f069156c1bf87100e1a2f7eaecfa3ebc0fe97c"
+    ]
+  }
+}
