@@ -73,8 +73,8 @@
   },
   "proposal": {
     "cpus": [
-      2,
-      3
+      42,
+      43
     ],
     "evidence_bytes": 268435456,
     "image_bytes": 12884901888,

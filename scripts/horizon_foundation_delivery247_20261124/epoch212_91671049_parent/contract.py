@@ -28,7 +28,7 @@ def recipe_fields(recipe,template=False):
     assert recipe['source_census']==SOURCE
     assert recipe['environment']['RUSTC']==TC+'rustc' and recipe['environment']['CARGO_NET_OFFLINE']=='true'
     assert recipe['environment']['CARGO_TARGET_DIR']=='/work/target' and not any(k.startswith('JETSTREAMER_EPOCH229_') for k in recipe['environment'])
-    assert recipe['proposal']==dict(cpus=[2,3],evidence_bytes=256<<20,image_bytes=12<<30,memory_bytes=28<<30,
+    assert recipe['proposal']==dict(cpus=[42,43],evidence_bytes=256<<20,image_bytes=12<<30,memory_bytes=28<<30,
         postexit_seconds=180,root_timing_and_admission_required=True,swap_bytes=0,tmpfs_within_memory_bytes=8<<30,wall_seconds=1200)
     assert recipe['cargo_lock']['sha256']=='3ea6eaa2020b2f1962a77ca77eb10f96772f66e5a15923fbda095eb75d9516b0'
     assert recipe['checkpoint_names']==dict(path='/var/lib/jetstreamer/horizon212-91671049-parent-build-dec12-v1/controls/epoch-hashes.txt',sha256='e5f83716af65c31677ad9674ca845093fa692ede43063147c3ffea018ba1e2f7')

@@ -17,8 +17,8 @@ def main():
     a=M['read'](KIT/'admission.json');recipe=M['read'](CONTROL/'recipe.json');manifest=M['read'](CONTROL/'parent-sources.json')
     runpy.run_path(str(CONTROL/'contract.py'))['recipe_fields'](recipe)
     assert a['actor']==ref(__file__) and a['revision']==recipe['commit']==manifest['source_revision']==REV
-    assert a['unit']==M['UNIT'] and a['time_limit']==M['MAXIMUM'] and a['cpus']==[2,3] and a['hard_memory_bytes']==M['MEMORY']
-    iid=os.environ['INVOCATION_ID'];assert os.sched_getaffinity(0)=={2,3} and {n for _,n in socket.if_nameindex()}=={'lo'}
+    assert a['unit']==M['UNIT'] and a['time_limit']==M['MAXIMUM'] and a['cpus']==[42,43] and a['hard_memory_bytes']==M['MEMORY']
+    iid=os.environ['INVOCATION_ID'];assert os.sched_getaffinity(0)=={42,43} and {n for _,n in socket.if_nameindex()}=={'lo'}
     assert Path('/proc/self/cgroup').read_text().strip()=='0::/system.slice/'+M['UNIT']
     cg=Path('/sys/fs/cgroup/system.slice')/M['UNIT']
     assert (cg/'memory.max').read_text().strip()==str(M['MEMORY']) and (cg/'memory.swap.max').read_text().strip()=='0'
