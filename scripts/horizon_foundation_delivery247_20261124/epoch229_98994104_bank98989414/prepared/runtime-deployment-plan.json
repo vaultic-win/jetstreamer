@@ -1,0 +1,126 @@
+{
+  "destination": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-disk-v1",
+  "members": [
+    {
+      "mode": 292,
+      "name": "profile.json",
+      "sha256": "535e79a3d1c47d271a636fe60c7d1b0e09a7a52b351e3c60a9572d2a975d9f4f",
+      "source": "prepared/profile.json"
+    },
+    {
+      "mode": 292,
+      "name": "preflight.json",
+      "sha256": "21cf706f2e2974da91ded8ce4ff6eb4cfe347c61f361db5d838bad068369dcf3",
+      "source": "prepared/preflight.json"
+    },
+    {
+      "mode": 292,
+      "name": "launch.py",
+      "sha256": "3e2ef726c9bb75cdae43ac5b2f753fa740f29fa93e9a50a20585168ab0d02155",
+      "source": "launch.py"
+    },
+    {
+      "mode": 292,
+      "name": "bank-98979572-confirmed-votes.json",
+      "sha256": "63299f29aaa01774556d13b0d6cba24ce0aa3d937ec01719c6b8702d8cc1f3fc",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/bank-98979572-confirmed-votes.json"
+    },
+    {
+      "mode": 292,
+      "name": "bank-98979572-verified-source-comparison.json",
+      "sha256": "a625612ded3cf81f6334cead945eb56b1b2fc1cc5b92f521ccbd9d60790803f0",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/bank-98979572-verified-source-comparison.json"
+    },
+    {
+      "mode": 292,
+      "name": "later-signed-divergence.json",
+      "sha256": "5ff608b4e91f8530b3c9598f70cca4ae304d96cdacd6d3580177b0ebafda317c",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/later-signed-divergence.json"
+    },
+    {
+      "mode": 292,
+      "name": "later-token-signed-wire.bin",
+      "sha256": "0332b7a0ec93a0bb34993241b27ebbcda5d25c226c77a431f6eb5ceb67af4e12",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/later-token-signed-wire.bin"
+    },
+    {
+      "mode": 292,
+      "name": "later-vote-signed-wire.bin",
+      "sha256": "9ddfabe2b3f7c8d1bb26d4470bd04a1690291d39724d0db5f8c49098666b35bd",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/later-vote-signed-wire.bin"
+    },
+    {
+      "mode": 292,
+      "name": "third-signed-divergence.json",
+      "sha256": "0d69c1d7f3cb61a3c4ffcda22fb40c80145826ed4d9cd08da3aa0bb77ed5632b",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/third-signed-divergence.json"
+    },
+    {
+      "mode": 292,
+      "name": "third-token-signed-wire.bin",
+      "sha256": "7ad80d63e8e9322bb3348d6338f1891d57113a970023880467d77021cda42329",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/third-token-signed-wire.bin"
+    },
+    {
+      "mode": 292,
+      "name": "third-vote-signed-wire.bin",
+      "sha256": "7c309a2ea4e2f84132b4c7970664886e53e6c7cf371af1f80ab1cb79602d7ca4",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/third-vote-signed-wire.bin"
+    },
+    {
+      "mode": 292,
+      "name": "fourth-signed-divergence.json",
+      "sha256": "5bf76210ed697e0d37c5f110d02f3ef4a0005b4a752d767c69479e95005e456e",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/fourth-signed-divergence.json"
+    },
+    {
+      "mode": 292,
+      "name": "fourth-repair-plan.json",
+      "sha256": "75e4544eaf9a2edc0b3fb5e763f928e8a44ae4d42e2fd4d665111eae42bcddc2",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/fourth-repair-plan.json"
+    },
+    {
+      "mode": 292,
+      "name": "fourth-token-signed-wire.bin",
+      "sha256": "f76fe723155d05905a88b8901b3b117a1525020ef1d812da096c04e2b6872a4e",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/fourth-token-signed-wire.bin"
+    },
+    {
+      "mode": 292,
+      "name": "fourth-vote-signed-wire.bin",
+      "sha256": "9f4f00d1d4bfcbc3a61212a237af2cabee81165af822985e3916f24f40ca9756",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/fourth-vote-signed-wire.bin"
+    },
+    {
+      "mode": 292,
+      "name": "finalized-census-0.json",
+      "sha256": "a366ff690168c8baec1a0be8b727392f92aff879e23e4838e2caba5741e827cf",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/finalized-census-0.json"
+    },
+    {
+      "mode": 292,
+      "name": "finalized-census-1.json",
+      "sha256": "9a9ea2f24694b9f8f1dadedb48fdc8fdc8880bfc8266f109f91f7dd11e03d1fc",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/finalized-census-1.json"
+    },
+    {
+      "mode": 292,
+      "name": "fifth-signed-divergence.json",
+      "sha256": "daff47abdd40ef71c0bfcca094bd266ff1ea9e71d237546bddab54bb03678bec",
+      "source": "/home/ubuntu/.jetstreamer-private/epoch229-98989415-mismatch-dec12-v1/signed-divergence.json"
+    },
+    {
+      "mode": 292,
+      "name": "fifth-token-signed-wire.bin",
+      "sha256": "70096c28ed5b6a891619aa3e786f86af0c90309da6a057d8a2f47c694029c99d",
+      "source": "/home/ubuntu/.jetstreamer-private/epoch229-98989415-mismatch-dec12-v1/slot-98989414-tx97.bin"
+    },
+    {
+      "mode": 292,
+      "name": "fifth-vote-signed-wire.bin",
+      "sha256": "7e986047b403b15cb6f9afbe8e31f19654eb2e87b1fb324cdcf5f9b84aea8a49",
+      "source": "/home/ubuntu/.jetstreamer-private/epoch229-98989415-mismatch-dec12-v1/failing-vote.bin"
+    }
+  ],
+  "schema": "jetstreamer-sealed-deployment-plan-v1"
+}
