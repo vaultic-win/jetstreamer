@@ -11,22 +11,23 @@ HERE=Path(__file__).resolve().parent
 P=runpy.run_path(str(HERE/'prepare.py'))
 A,R=P['A'],P['R']
 DRY=dict(path=str(A['OLD']/'control/proof/accepted.json'),sha256='a'*64)
-BUILD=dict(path=str(A['OLD']/'control/build/accepted.json'),sha256='b'*64)
+BUILD=A['BUILD_REF']
 
 def source():
-    donor={n:(HERE.parent/('src' if n.endswith('.rs') else 'qualification')/n).read_bytes() for n in R['DONOR_HASHES']}
-    members=R['render'](donor)
+    activation=runpy.run_path(str(HERE.parent/'review_placement_v997/test_activation.py'))['synthetic']()
+    members=P['PLACEMENT']['render'](activation)
     shared=HERE.parents[1]/'epoch230-failed-scratch/src'
     return members,P['render'](members,(shared/'retire.rs').read_text(),(shared/'consumers.rs').read_text(),DRY,BUILD)
 
 def synthetic_prior():
-    manifest_ref=dict(path=str(A['OLD']/'manifest.json'),sha256='c'*64)
-    manifest=dict(schema='foundation-264-original-reference-review-build-v1',recipe=dict(tests=list(R['NATIVE_TESTS'])))
+    manifest_ref=A['MANIFEST_REF']
+    classifier={'path':'/fixture/control/build/accepted.json','sha256':'c'*64}
+    manifest=dict(source_revision=A['DRY_REV'],actual_e212_compiler_release_required=True,original_compiler_acceptance=classifier,native_release=P['ACTIVATION']['RELEASE'],schema='foundation-264-original-reference-review-build-v1',recipe=dict(tests=list(R['NATIVE_TESTS'])))
     def phase(name):
-        unit=f'qa-foundation-264-114149276-original-reference-{name}-dec12-v1.service'
-        iid='1234567890abcdef1234567890abcdef'
+        unit=f'qa-foundation-264-114149276-original-reference-{name}-dec12-v2.service'
+        iid='1'*32 if name=='proof' else '2'*32
         return dict(phase=name,unit=unit,boot_id='synthetic-boot',invocation_id=iid,manifest=manifest_ref,
-            artifact=dict(path=str(A['OLD']/'output/build/epoch264-reference-review'),sha256='d'*64),bytes_retired=0,
+            artifact=A['ARTIFACT'],compiler_release=A['TURNOVER'],bytes_retired=0,
             disposition_authorized=False,publication_authorized=False,
             physical_drain=dict(ActiveState='inactive',MainPID='0',ControlPID='0',ControlGroup='',Job=''),
             pid1_success=dict(_PID='1',UNIT=unit,INVOCATION_ID=iid,_BOOT_ID='syntheticboot',__CURSOR='synthetic',MESSAGE=unit+': Deactivated successfully.'))
@@ -37,8 +38,26 @@ def synthetic_prior():
         disposition_authorized=False,publication_authorized=False,
         classification_results={str(i):dict(scope=f'accounts-state/{i}',candidate_files=counts[i],leaf_allocated_bytes=sizes[i],ledger_sha256='e'*64,
           bytes_retired=0,payloads_opened=False,consumers_scanned=False,disposition_authorized=False) for i in range(4)})
-    refs={DRY['path']:a,BUILD['path']:b,manifest_ref['path']:manifest}
-    ctx={'bound':lambda ref:refs[ref['path']], 'ref':lambda path:manifest_ref}
+    def ref(p):
+        return manifest_ref if p==A['OLD']/'manifest.json' else dict(path=str(p),sha256='c'*64)
+    a['proof_plan']=ref(A['OLD']/'control/proof/proof-plan.json')
+    a['result']=ref(A['OLD']/'output/proof/result.json')
+    b['result']=ref(A['OLD']/'output/build/result.json')
+    d=a['dry_review']
+    d.update(plan=a['proof_plan'],admission=ref(A['OLD']/'control/proof/admission.json'),census='fixture',independent_staging='fixture')
+    ad=dict(acceptance=BUILD,manifest=manifest_ref,compiler_release=A['TURNOVER'],unit=a['unit'],phase='proof',census='fixture',
+            selection=dict(build='build',drain='drain',artifact='artifact',compiled_source_count=704,release=manifest['native_release'],fleet_acceptance={'sha256':P['ACTIVATION']['ACCEPTED']['fleet']}),
+            fit=dict(cpus=[20,21],siblings=[84,85],registered_controller_227=None))
+    res=dict(ad,artifact=a['artifact'],boot_id=a['boot_id'],invocation_id=a['invocation_id'],admission=d['admission'],proof_plan=a['proof_plan'],dry_review=d)
+    res['fit']=copy.deepcopy(ad['fit']);res['selection']=copy.deepcopy(ad['selection'])
+    old=dict(invocation_id=b['invocation_id'],artifact=A['ARTIFACT'],selection=copy.deepcopy(ad['selection']))
+    plan=dict(classifier_build=classifier,admission=d['admission'],independent_staging='fixture',classifications=[])
+    refs={b['result']['path']:old,DRY['path']:a,BUILD['path']:b,manifest_ref['path']:manifest,d['admission']['path']:ad,a['proof_plan']['path']:plan,a['result']['path']:res}
+    for i in range(4):
+        v=ref(f'/fixture/control/classify-{i}/accepted.json')
+        plan['classifications'].append(dict(shard=i,acceptance=v))
+        refs[v['path']]=dict(classification=copy.deepcopy(d['classification_results'][str(i)]))
+    ctx={'bound':lambda ref:refs[ref['path']], 'ref':ref}
     return ctx,a,b,manifest
 
 class SourceTests(unittest.TestCase):
@@ -53,7 +72,7 @@ class SourceTests(unittest.TestCase):
         self.assertNotIn('9ebbce71',self.out['checked.rs'])
         self.assertNotIn('@ACTUAL_E264',self.out['checked.rs'])
         self.assertIn('const DRY_SHA: &str = "'+'a'*64+'";',self.out['checked.rs'])
-        self.assertIn('const DRY_BUILD_SHA: &str = "'+'b'*64+'";',self.out['checked.rs'])
+        self.assertIn('const DRY_BUILD_SHA: &str = "'+BUILD['sha256']+'";',self.out['checked.rs'])
         for phase,ref in [('proof',DRY),('build',BUILD)]:
             A['reference'](ref,phase)
             for bad in (None,{},dict(ref,path='/foreign'),dict(ref,sha256='pending'),dict(ref,sha256='G'*64)):
@@ -66,7 +85,7 @@ class SourceTests(unittest.TestCase):
         previous=dict(recipe=old['compiler_vectors'](donor),compiler_donor='synthetic-donor')
         recipe=P['compiler_recipe'](self.out,previous,lambda ref:donor)
         self.assertEqual(recipe['tests'],list(R['NATIVE_TESTS']+P['TESTS']))
-        self.assertEqual(len(recipe['tests']),22);self.assertEqual(len(recipe['commands']),24)
+        self.assertEqual(len(recipe['tests']),23);self.assertEqual(len(recipe['commands']),25)
         native=''.join(v for n,v in self.out.items() if n.endswith('.rs'))
         for selector in recipe['tests']:self.assertIn('fn '+selector.split('::')[-1]+'(',native)
 
@@ -99,9 +118,9 @@ class SourceTests(unittest.TestCase):
 
     def test_budget_and_effective_roles(self):
         env={};exec(self.out['common.py'],env)
-        self.assertEqual((env['PHASES'],env['CPUS'],env['RAM'],env['DISK']),(('build','check'),{32,33},2<<30,512<<20))
+        self.assertEqual((env['PHASES'],env['CPUS'],env['RAM'],env['DISK']),(('build','check'),{20,21},2<<30,512<<20))
         ad=self.out['admit.py']
-        for marker in ('duration=240','time.time()+duration+90',"fit['siblings']==[96,97]",'ProtectSystem=strict','ProtectHome=read-only',
+        for marker in ('duration=240','time.time()+duration+90',"fit['siblings']==[84,85]",'ProtectSystem=strict','ProtectHome=read-only',
                        "writable+' '+'"+str(A['OUT'])+"'",'CAP_DAC_READ_SEARCH CAP_SYS_PTRACE','--check-authorities'):
             self.assertIn(marker,ad)
         self.assertNotIn('else 780',ad)

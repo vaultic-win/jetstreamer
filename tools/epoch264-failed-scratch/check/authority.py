@@ -8,9 +8,13 @@ import stat
 import time
 
 OUT=Path('/var/lib/jetstreamer/horizon264-114149276-original-failed-scratch-dec12-v1')
-OLD=Path('/var/lib/jetstreamer/horizon264-114149276-original-reference-review-dec12-v1')
-# These remain unset in source. The preparer replaces them only after authenticating
-# both mandatory, actually completed E264 receipts supplied by the operator.
+OLD=Path('/var/lib/jetstreamer/horizon264-114149276-original-reference-review-dec12-v2')
+BUILD_REF=dict(path=str(OLD/'control/build/accepted.json'),sha256='959ee308d61d2a86e1dfc2cbae5231b078d045b0d69ee1ef2acc1f66a561e111')
+MANIFEST_REF=dict(path=str(OLD/'manifest.json'),sha256='698e2c3163410f115784ec9e917b2f7bc56101f9d56a425f9a106d27e880fb83')
+ARTIFACT=dict(path=str(OLD/'output/build/epoch264-reference-review'),sha256='7bee5544d3d6b6be6a1f5f5b140c94e3165ef941693b993ce6e708db6095fb58')
+TURNOVER=dict(path='/var/lib/jetstreamer/horizon212-91677935-parent-build-dec12-v1/verified-drain.json',sha256='fd8e0806d6f1161083e8ade5ad7920db5645f3f79bb28e62f3b57dd0e33b9784')
+DRY_REV='c2b40c0c8b6cc69a09db9f0c390fb4f9e0210aec'
+# These two runtime references are generated from the authenticated operator inputs.
 DRY=None
 DRY_BUILD=None
 TARGETS=[65244295,65244296,65244297,65244298]
@@ -20,13 +24,17 @@ FLAGS=['no_staged_or_indirect_reader','private_failed_generation_obsolete','reta
        'replay_owner_will_not_resume_failed_generation','all_activation_sources_reviewed']
 
 def reference(ref,phase):
+    assert phase in ("proof","build")
     assert type(ref) is dict and set(ref)=={'path','sha256'}
     assert ref['path']==str(OLD/'control'/phase/'accepted.json')
     digest=ref['sha256']
-    assert isinstance(digest,str) and len(digest)==64 and all(c in '0123456789abcdef' for c in digest)
+    assert isinstance(digest,str) and len(digest)==64 and all(c in '0123456789abcdef' for c in digest) and int(digest,16)
+    if phase=='build':assert ref==BUILD_REF
+    else:assert digest!=BUILD_REF['sha256']
 
 def phase(row,name):
-    unit=f'qa-foundation-264-114149276-original-reference-{name}-dec12-v1.service'
+    unit=f'qa-foundation-264-114149276-original-reference-{name}-dec12-v2.service'
+    assert row['compiler_release']==TURNOVER
     assert row['phase']==name and row['unit']==unit
     iid=row['invocation_id'];assert len(iid)==32 and set(iid)<=set('0123456789abcdef') and iid!='0'*32
     event=row['pid1_success']
@@ -40,9 +48,13 @@ def prior(C,dry,build):
     reference(dry,'proof');reference(build,'build')
     a=C['bound'](dry);b=C['bound'](build);p=a['dry_review']
     phase(a,'proof');phase(b,'build')
-    assert a['manifest']==b['manifest']==C['ref'](OLD/'manifest.json') and a['artifact']==b['artifact']
+    assert a['invocation_id']!=b['invocation_id']
+    assert a['manifest']==b['manifest']==C['ref'](OLD/'manifest.json')==MANIFEST_REF
+    assert a['artifact']==b['artifact']==ARTIFACT
     assert a['boot_id']==b['boot_id'] and b['artifact']['path']==str(OLD/'output/build/epoch264-reference-review')
     manifest=C['bound'](b['manifest'])
+    assert manifest['source_revision']==DRY_REV and manifest['actual_e212_compiler_release_required'] is True
+    assert manifest['native_release']['sha256']=='b6f3856fc3a875cac9d405f95f5f75fa3142a9917f9840f289c646231c8e7783'
     assert manifest['schema']=='foundation-264-original-reference-review-build-v1'
     assert b['tests_passed']==manifest['recipe']['tests'] and len(b['tests_passed'])==19
     assert p['selected_shards']==list(range(4)) and p['retained_passes']==1 and p['retained_input_bytes_rehashed']==26961723602
@@ -54,6 +66,32 @@ def prior(C,dry,build):
     for i,v in p['classification_results'].items():
         assert v['scope']=='accounts-state/'+i and v['bytes_retired']==0
         assert v['payloads_opened'] is v['consumers_scanned'] is v['disposition_authorized'] is False
+    assert p['plan']==a['proof_plan']==C['ref'](OLD/'control/proof/proof-plan.json')
+    assert p['admission']==C['ref'](OLD/'control/proof/admission.json')
+    assert a['result']==C['ref'](OLD/'output/proof/result.json')
+    ad=C['bound'](p['admission']);plan=C['bound'](p['plan']);result=C['bound'](a['result'])
+    assert ad['acceptance']==result['acceptance']==build
+    assert ad['manifest']==result['manifest']==MANIFEST_REF
+    assert ad['compiler_release']==result['compiler_release']==TURNOVER
+    assert ad['unit']==result['unit']==a['unit'] and ad['phase']==result['phase']=='proof'
+    previous=C['bound'](b['result'])
+    assert previous['invocation_id']==b['invocation_id'] and previous['artifact']==ARTIFACT
+    assert result['fit']==ad['fit'] and result['selection']==ad['selection']
+    for key in ('build','release','fleet_acceptance','drain','artifact','compiled_source_count'):
+        assert ad['selection'][key]==previous['selection'][key]
+    assert ad['selection']['compiled_source_count']==704
+    assert ad['selection']['release']==manifest['native_release']
+    assert ad['selection']['fleet_acceptance']['sha256']=='7c273964244c3fb610e23b912a0897708972848d245276b52d6991504fafa7e3'
+    assert ad['fit']['cpus']==[20,21] and ad['fit']['siblings']==[84,85] and ad['fit']['registered_controller_227'] is None
+    assert result['artifact']==ARTIFACT and result['boot_id']==a['boot_id'] and result['invocation_id']==a['invocation_id']
+    assert plan['admission']==result['admission']==p['admission'] and plan['independent_staging']==p['independent_staging']
+    assert ad['census']==result['census']==p['census'] and result['proof_plan']==p['plan'] and result['dry_review']==p
+    assert plan['classifier_build']==manifest['original_compiler_acceptance']
+    assert [v['shard'] for v in plan['classifications']]==list(range(4))
+    for v in plan['classifications']:
+        i=v['shard'];acceptance=v['acceptance']
+        assert Path(acceptance['path'])==Path(manifest['original_compiler_acceptance']['path']).parents[1]/f'classify-{i}/accepted.json'
+        assert C['bound'](acceptance)['classification']==p['classification_results'][str(i)]
     return a
 
 def facts(r,i,boot,executable_sha,staging,owner_ref,ledger_digest,now,dry):

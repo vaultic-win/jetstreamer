@@ -14,10 +14,13 @@ QUAL=HERE.parent/'qualification'
 C=runpy.run_path(str(QUAL/'common.py'))
 A=runpy.run_path(str(HERE/'authority.py'))
 R=runpy.run_path(str(HERE.parent/'review/render.py'))
+PLACEMENT=runpy.run_path(str(HERE.parent/'review_placement_v997/render.py'))
+ACTIVATION=runpy.run_path(str(HERE.parent/'review_placement_v997/activation.py'))
 OLD=A['OLD']
-KIT=Path('/var/lib/jetstreamer/horizon264-114149276-original-shard-ledger-dec12-v1')
-TESTS=('checked::check_tests::refuses_disposition_or_other_generation_in_check_review','checked::check_tests::ext4_immutable_metadata_only_checked_store_roundtrip','checked::check_tests::dry_proof_requires_both_exact_successful_generations')
-FILES=('prepare.py','authority.py','checked.rs','test_check.py','README.md')
+assert OLD==PLACEMENT['KIT']
+KIT=Path('/var/lib/jetstreamer/horizon264-114149276-original-shard-ledger-dec12-v2')
+TESTS=('checked::check_tests::refuses_disposition_or_other_generation_in_check_review','checked::check_tests::ext4_immutable_metadata_only_checked_store_roundtrip','checked::check_tests::dry_proof_requires_both_exact_successful_generations','checked::check_tests::v2_requires_the_original_compiler_drain_and_distinct_successes')
+FILES=('prepare.py','authority.py','checked.rs','test_check.py','test_transition.py','README.md')
 REFERENCE_CHECK=dict(path='/var/lib/jetstreamer/horizon230-99689371-original-shard-ledger-dec12-v1/control/check/accepted.json',sha256='f8ef17efd043220c18ac29314dd359744e3e9bcef71b70aef00a4ef1f620f43a')
 REFERENCE_REV='aeca6f4de6e600052054c5dc3cf4e343f6a7695f'
 STORE_SHA='84f6b6f82be11fbcc84d6400a3c39930af630ca7acb080b54b2953aeadc84caa'
@@ -37,8 +40,8 @@ def render(members,store_src,consumer_src,dry_ref,build_ref):
     out={}
     for n,s in members.items():
         s=s.replace(OLD.name,KIT.name).replace('epoch264-reference-review','epoch264-shard-ledger-check').replace('epoch264_reference_review','epoch264_shard_ledger_check')
-        s=s.replace("original-reference-'+phase+'-dec12-v1.service","original-shard-ledger-'+phase+'-dec12-v1.service")
-        s=s.replace('original-reference-proof-dec12-v1.service','original-shard-ledger-check-dec12-v1.service')
+        s=s.replace("original-reference-'+phase+'-dec12-v2.service","original-shard-ledger-'+phase+'-dec12-v2.service")
+        s=s.replace('original-reference-proof-dec12-v2.service','original-shard-ledger-check-dec12-v2.service')
         s=s.replace("'proof'","'check'").replace('"proof"','"check"').replace('proof-plan.json','check-plan.json').replace('control/proof/','control/check/')
         s=s.replace('proof_plan','check_plan').replace('dry_review','checked_evidence')
         s=s.replace('foundation-264-original-dry-reference-evidence-v1','foundation-264-original-checked-shards-v1')
@@ -118,12 +121,24 @@ def reference_checker():
     assert proof['retained_input_bytes_rehashed']==20859659246 and proof['bytes_retired']==0
     return manifest
 
+def reproduce(manifest):
+    # On disk the manifest is sorted lexically. The accepted release generator
+    # emitted native first, then fleet. Reconstruct the original bytes exactly.
+    activation=dict(ACTIVATION['validate'](manifest['controls_activation']))
+    for field in ('inputs','drains','acceptances','selectors'):
+        activation[field]={k:activation[field][k] for k in ('native','fleet')}
+    assert manifest['source_revision']==A['DRY_REV']
+    assert manifest['native_release']==ACTIVATION['RELEASE']==activation['release']
+    members=PLACEMENT['render'](activation)
+    assert manifest['member_hashes']=={n:hashlib.sha256(v.encode()).hexdigest() for n,v in members.items()}
+    return members
+
 def donor_sources(dry_ref,build_ref):
     dry=A['prior'](C,dry_ref,build_ref)
     manifest_ref=dry['manifest']
     manifest=C['bound'](manifest_ref)
     assert manifest['recipe']['tests']==list(R['NATIVE_TESTS'])
-    expected=R['NATIVE']+R['CONTROLS']
+    expected=R['NATIVE']+R['CONTROLS']+PLACEMENT['EXTRA']
     assert set(manifest['member_hashes'])==set(expected)
     def body(path,digest):
         data=path.read_bytes()
@@ -132,8 +147,7 @@ def donor_sources(dry_ref,build_ref):
     members={name:body(OLD/name,manifest['member_hashes'][name]) for name in expected}
     paths=dict(manifest['source_hashes'])
     # Check the actual compiled dry-review modules against this committed renderer.
-    donor={name:(HERE.parent/('src' if name.endswith('.rs') else 'qualification')/name).read_bytes() for name in R['DONOR_HASHES']}
-    assert members==R['render'](donor)
+    assert members==reproduce(manifest)
     reference=reference_checker()
     src=[]
     for name,digest in [('retire.rs',STORE_SHA),('consumers.rs',CONSUMER_SHA)]:
@@ -146,8 +160,11 @@ def compiler_recipe(out,previous,bound=C['bound']):
     env={}
     exec(compile(out['common.py'],'common.py','exec'),env)
     assert env['KIT']==KIT and tuple(env['TESTS'])==tuple(previous['recipe']['tests'])+TESTS
-    assert env['unit']('check')=='qa-foundation-264-114149276-original-shard-ledger-check-dec12-v1.service'
-    assert len(env['SOURCES'])==7 and len(env['CONTROLS'])==6 and set(out)==set(env['SOURCES']+env['CONTROLS'])
+    assert env['unit']('check')=='qa-foundation-264-114149276-original-shard-ledger-check-dec12-v2.service'
+    assert len(env['SOURCES'])==7 and len(env['CONTROLS'])==9 and set(out)==set(env['SOURCES']+env['CONTROLS'])
+    assert env['CPUS']=={20,21} and env['BASE_RELEASE']==ACTIVATION['RELEASE']['sha256']
+    assert env['PROJECT_SHA']=='2755ff6afd641af909a05db2d74b0f914e13b507f395cdb28fe6f7eee2787994'
+    assert env['FITTER_SHA']=='e38a73d58981541444021e1753f3c8a52194f1b6988550952956a04627e054a8'
     recipe=env['compiler_vectors'](bound(previous['compiler_donor']))
     prior=previous['recipe']
     assert recipe['compiler']==prior['compiler'] and recipe['dependencies']==prior['dependencies'] and len(recipe['dependencies'])==6
@@ -174,6 +191,7 @@ def materialize(stage,seal,dry_ref,build_ref):
     for name in FILES:
         p=HERE/name;paths[str(p.relative_to(TREE))]=C['sha'](p)
     for p,h in paths.items():
+        assert C['sha'](TREE/p)==h,p
         assert hashlib.sha256(git(TREE,'show',tip+':'+p)).hexdigest()==h,p
     recipe=compiler_recipe(out,previous)
     for row in (recipe['compiler'],*recipe['dependencies'].values()):
@@ -187,7 +205,9 @@ def materialize(stage,seal,dry_ref,build_ref):
         published_tip=tip,source_hashes=paths,member_hashes={p.name:C['sha'](p) for p in members},
         original_compiler_acceptance=previous['original_compiler_acceptance'],previous_reviewer_acceptance=build_ref,
         accepted_dry_proof=dry_ref,reference_e230_check=REFERENCE_CHECK,original_manifest=previous['original_manifest'],compiler_donor=previous['compiler_donor'],
-        recipe=recipe,disposition_authorized=False,bytes_retired=0))
+        recipe=recipe,disposition_authorized=False,bytes_retired=0,publication_authorized=False,
+        native_release=previous['native_release'],controls_activation=previous['controls_activation'],
+        compiler_release=A['TURNOVER'],dry_source_revision=previous['source_revision']))
     members.append(stage/'manifest.json')
     plan=C['write'](stage/'plan.json',dict(schema='jetstreamer-sealed-deployment-plan-v1',destination=str(KIT),
         members=[dict(name=p.name,source=str(p),sha256=C['sha'](p),mode=0o444) for p in members]))

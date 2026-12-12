@@ -1,8 +1,8 @@
 // Included after the published classifier's metadata-only Store and operator_review functions.
 use std::time::{SystemTime, UNIX_EPOCH};
-const DRY_PATH: &str = "/var/lib/jetstreamer/horizon264-114149276-original-reference-review-dec12-v1/control/proof/accepted.json";
+const DRY_PATH: &str = "/var/lib/jetstreamer/horizon264-114149276-original-reference-review-dec12-v2/control/proof/accepted.json";
 const DRY_SHA: &str = "@ACTUAL_E264_DRY_SHA@";
-const DRY_BUILD_PATH: &str = "/var/lib/jetstreamer/horizon264-114149276-original-reference-review-dec12-v1/control/build/accepted.json";
+const DRY_BUILD_PATH: &str = "/var/lib/jetstreamer/horizon264-114149276-original-reference-review-dec12-v2/control/build/accepted.json";
 const DRY_BUILD_SHA: &str = "@ACTUAL_E264_DRY_BUILD_SHA@";
 const OUT: &str = "/var/lib/jetstreamer/horizon264-114149276-original-failed-scratch-dec12-v1";
 const TOTAL_LEDGER_BUDGET: usize = 384 << 20;
@@ -22,11 +22,31 @@ pub(super) fn base(plan: &Value, boot: &str, scopes: &BTreeMap<usize, Value>) ->
     let b = evidence::pinned_json(Path::new(DRY_BUILD_PATH), 4 << 20, DRY_BUILD_SHA)?;
     dry_values(&a, &b, boot, scopes)
 }
+fn v2_chain(a: &Value, b: &Value) -> Result<()> {
+    let release = json!({
+        "path": "/var/lib/jetstreamer/horizon212-91677935-parent-build-dec12-v1/verified-drain.json",
+        "sha256": "fd8e0806d6f1161083e8ade5ad7920db5645f3f79bb28e62f3b57dd0e33b9784"
+    });
+    ensure!(
+        DRY_BUILD_SHA == "959ee308d61d2a86e1dfc2cbae5231b078d045b0d69ee1ef2acc1f66a561e111"
+            && a["compiler_release"] == release
+            && b["compiler_release"] == release
+            && a["invocation_id"] != b["invocation_id"]
+            && b["manifest"]["sha256"]
+                == "698e2c3163410f115784ec9e917b2f7bc56101f9d56a425f9a106d27e880fb83"
+            && b["artifact"]["sha256"]
+                == "7bee5544d3d6b6be6a1f5f5b140c94e3165ef941693b993ce6e708db6095fb58",
+        "changed v2 compiler or dry proof lineage"
+    );
+    Ok(())
+}
+
 fn dry_values(a: &Value, b: &Value, boot: &str, scopes: &BTreeMap<usize, Value>) -> Result<()> {
+    v2_chain(a, b)?;
     let d = &a["dry_review"];
     for (row, phase) in [(a, "proof"), (b, "build")] {
         let unit =
-            format!("qa-foundation-264-114149276-original-reference-{phase}-dec12-v1.service");
+            format!("qa-foundation-264-114149276-original-reference-{phase}-dec12-v2.service");
         let event = &row["pid1_success"];
         let iid = row["invocation_id"]
             .as_str()
@@ -64,7 +84,7 @@ fn dry_values(a: &Value, b: &Value, boot: &str, scopes: &BTreeMap<usize, Value>)
             && a["artifact"] == b["artifact"]
             && b["tests_passed"].as_array().is_some_and(|v| v.len() == 19)
             && b["artifact"]["path"]
-                == "/var/lib/jetstreamer/horizon264-114149276-original-reference-review-dec12-v1/output/build/epoch264-reference-review"
+                == "/var/lib/jetstreamer/horizon264-114149276-original-reference-review-dec12-v2/output/build/epoch264-reference-review"
             && d["schema"] == "foundation-264-original-dry-reference-evidence-v1"
             && d["boot_id"] == boot
             && d["failed_invocation"] == IID
@@ -202,6 +222,40 @@ impl Pending {
 #[cfg(test)]
 mod check_tests {
     use super::*;
+    fn lineage(phase: &str) -> Value {
+        let iid = if phase == "proof" {
+            "1234567890abcdef1234567890abcdef"
+        } else {
+            "2234567890abcdef1234567890abcdef"
+        };
+        json!({"invocation_id":iid,
+            "compiler_release":{"path":"/var/lib/jetstreamer/horizon212-91677935-parent-build-dec12-v1/verified-drain.json",
+                "sha256":"fd8e0806d6f1161083e8ade5ad7920db5645f3f79bb28e62f3b57dd0e33b9784"},
+            "manifest":{"path":"synthetic","sha256":"698e2c3163410f115784ec9e917b2f7bc56101f9d56a425f9a106d27e880fb83"},
+            "artifact":{"path":"/var/lib/jetstreamer/horizon264-114149276-original-reference-review-dec12-v2/output/build/epoch264-reference-review","sha256":"7bee5544d3d6b6be6a1f5f5b140c94e3165ef941693b993ce6e708db6095fb58"}})
+    }
+
+    #[test]
+    fn v2_requires_the_original_compiler_drain_and_distinct_successes() {
+        let p = lineage("proof");
+        let b = lineage("build");
+        v2_chain(&p, &b).unwrap();
+        assert!(v2_chain(&b, &b).is_err());
+        for field in ["/compiler_release/path", "/compiler_release/sha256"] {
+            let mut bad = p.clone();
+            *bad.pointer_mut(field).unwrap() = json!("foreign");
+            assert!(v2_chain(&bad, &b).is_err());
+            bad = b.clone();
+            *bad.pointer_mut(field).unwrap() = Value::Null;
+            assert!(v2_chain(&p, &bad).is_err());
+        }
+        for key in ["artifact", "manifest"] {
+            let mut bad = b.clone();
+            bad[key]["sha256"] = json!("changed");
+            assert!(v2_chain(&p, &bad).is_err());
+        }
+    }
+
     #[test]
     fn dry_proof_requires_both_exact_successful_generations() {
         let boot = "synthetic-boot";
@@ -215,12 +269,18 @@ mod check_tests {
             .collect::<BTreeMap<_, _>>();
         let sample = |phase: &str| {
             let unit =
-                format!("qa-foundation-264-114149276-original-reference-{phase}-dec12-v1.service");
-            json!({"phase":phase,"unit":unit,"boot_id":boot,"invocation_id":"1234567890abcdef1234567890abcdef","bytes_retired":0,
-                "disposition_authorized":false,"publication_authorized":false,"manifest":{"path":"synthetic","sha256":"synthetic"},
-                "artifact":{"path":"/var/lib/jetstreamer/horizon264-114149276-original-reference-review-dec12-v1/output/build/epoch264-reference-review","sha256":"synthetic"},
-                "pid1_success":{"_PID":"1","INVOCATION_ID":"1234567890abcdef1234567890abcdef","UNIT":unit,"_BOOT_ID":"syntheticboot","MESSAGE":format!("{unit}: Deactivated successfully."),"__CURSOR":"synthetic-cursor"},
-                "physical_drain":{"ActiveState":"inactive","MainPID":"0","ControlPID":"0","ControlGroup":"","Job":""}})
+                format!("qa-foundation-264-114149276-original-reference-{phase}-dec12-v2.service");
+            let mut v = lineage(phase);
+            let event = json!({"_PID":"1","INVOCATION_ID":v["invocation_id"],"UNIT":unit,"_BOOT_ID":"syntheticboot","MESSAGE":format!("{unit}: Deactivated successfully."),"__CURSOR":"synthetic-cursor"});
+            v["phase"] = json!(phase);
+            v["unit"] = json!(unit);
+            v["boot_id"] = json!(boot);
+            v["pid1_success"] = event;
+            v["bytes_retired"] = json!(0);
+            v["disposition_authorized"] = json!(false);
+            v["publication_authorized"] = json!(false);
+            v["physical_drain"] = json!({"ActiveState":"inactive","MainPID":"0","ControlPID":"0","ControlGroup":"","Job":""});
+            v
         };
         let mut a = sample("proof");
         let mut b = sample("build");
@@ -243,6 +303,16 @@ mod check_tests {
                 json!("changed"),
             ),
             (0, "/dry_review/publication_authorized", json!(true)),
+            (
+                0,
+                "/unit",
+                json!("qa-foundation-264-114149276-original-reference-proof-dec12-v1.service"),
+            ),
+            (
+                1,
+                "/unit",
+                json!("qa-foundation-264-114149276-original-reference-build-dec12-v1.service"),
+            ),
             (0, "/pid1_success/_PID", json!("7")),
             (1, "/pid1_success/INVOCATION_ID", json!("foreign")),
             (1, "/physical_drain/MainPID", json!("12")),
