@@ -137,12 +137,14 @@ fn verify_finalized_pages(source: &Value) {
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(PREFIX)),
-        prior["finalized_bitmap"]["sha256"].as_str().unwrap()
+        "e4255dc7441b23f94d285996c0026b7a1dae7a430777b68ad966b6e5087c70d1"
     );
     assert_eq!(
         prior["headers"][PREVIOUS.to_string()],
         source["headers"][PREVIOUS.to_string()]
     );
+    assert_eq!(prior["full_blocks"], 37_000);
+    assert_eq!(prior["source_bounds"], json!([FIRST, PREVIOUS]));
     let mut slots: Vec<u64> = (FIRST..=PREVIOUS)
         .filter(|slot| {
             let i = (slot - FIRST) as usize;
