@@ -36,7 +36,7 @@ def properties(profile, node):
     need(str(KIT) not in roots and str(C['STATE']) not in roots, 'control path overlay conflict')
     overlays = [r + ':ro,size=1M,noswap,nosuid,nodev,noexec,mode=0755,uid=0,gid=0' for r in roots]
     overlays += [str(C['ROOT'] / 'scratch') + ':rw,size=96G,noswap,nosuid,nodev,exec,mode=0700,uid=1000,gid=1000']
-    return dict(Type='exec', User='0', Group='0', PrivateMounts='yes', PrivateNetwork='no',
+    return dict(Type='exec', RemainAfterExit='yes', User='0', Group='0', PrivateMounts='yes', PrivateNetwork='no',
         CapabilityBoundingSet=N['CAPS'], AmbientCapabilities=N['CAPS'], NoNewPrivileges='yes',
         ProtectSystem='strict', ProtectHome='read-only', PrivateDevices='yes', UMask='0077',
         MemoryMax=str(RAM), MemorySwapMax='0', AllowedCPUs=str(CPU), CPUAffinity=str(CPU),
@@ -66,11 +66,11 @@ def validate_scope(s, profile):
     need(s['mount_helper']['sha256'] == C['MOUNT_HELPER_SHA'], 'qualified helper')
     need(s['guard'] == C['GUARD'], 'qualified guard')
     need(s['admission']['path'] == str(KIT / 'admitted/admission.json'), 'fixture admission path')
-    for key in ('admission', 'actor', 'mount_helper', 'namespace_source', 'guard_plan', 'source_contract'):
+    for key in ('admission', 'actor', 'mount_helper', 'namespace_source', 'guard_policy', 'source_contract'):
         evidence(s[key])
     need(s['actor']['path'] == str(KIT / 'fixture.py'), 'exact fixture actor')
     need(s['namespace_source']['path'] == str(KIT / 'production/namespace.py'), 'shared namespace implementation')
-    need(s['guard_plan']['path'] == str(KIT / 'guard-plan.json'), 'guard plan')
+    need(s['guard_policy']['path'] == str(KIT / 'guard-policy.json'), 'guard plan')
     for key in ('replay_admitted','publication_authorized','production_actor_qualified'):
         need(s[key] is False, 'probe grants no ' + key)
     return s
@@ -102,8 +102,23 @@ def ready(value, scope_sha):
     return value
 
 
-def guarded_release(release, sample, r, s, now_us):
+def guard_policy(policy):
+    need(policy['schema']=='foundation-231-99958116-guard-policy-v1','guard policy schema')
+    p=policy['plan']
+    need(set(p)=={'unit','filesystem','minimum_free_bytes','worker_root','maximum_root_physical_bytes','maximum_worker_vmas','receipt_directory'},'exact prelaunch guard policy')
+    need(p['unit']==UNIT and p['filesystem']=='/home/ubuntu' and p['worker_root']==str(C['ROOT']),'guard scope')
+    need(type(p['minimum_free_bytes']) is int and p['minimum_free_bytes']>=0,'actual full-roster floor')
+    need(p['maximum_root_physical_bytes']==DISK and p['maximum_worker_vmas']==3500000 and p['receipt_directory']==str(KIT/'guard'),'bounded fixture guard')
+    need(policy['replay_admitted'] is policy['publication_authorized'] is False,'guard policy authority')
+    return p
+
+def guarded_release(release, sample, r, s, now_us, policy, actual_plan):
     ready(r, release['scope_sha256'])
+    policy_plan=guard_policy(policy)
+    need(release['guard_policy']==s['guard_policy'],'prelaunch policy binding')
+    evidence(release['guard_plan'])
+    need(release['guard_plan']['path']==str(KIT/'guard-plan.json'),'actual invocation-bound guard plan')
+    need(actual_plan==dict(schema='jetstreamer-horizon-standalone-guard-plan-v1',invocation_id=r['invocation_id'],**policy_plan),'post-ready real invocation binding')
     evidence(release['guard_sample_readable'])
     need(release['guard_sample_readable']['path'] == str(KIT / 'guard-proof-readable/sample.json'), 'readable private guard sample')
     need(release['schema'] == 'foundation-231-99958116-parent-exec-view-release-v1'
@@ -113,7 +128,7 @@ def guarded_release(release, sample, r, s, now_us):
     need(sample['schema'] == 'jetstreamer-horizon-standalone-guard-sample-v1', 'actual guard sample')
     need(sample['producer_invocation_id'] == sample['producer']['invocation_id'] == r['invocation_id'], 'guard invocation')
     need(sample['producer']['pid'] == r['pid'] and sample['producer']['cgroup'] == '/system.slice/' + UNIT, 'guard pid/cgroup')
-    need(sample['plan'] == s['guard_plan']['path'] and sample['plan_sha256'] == s['guard_plan']['sha256']
+    need(sample['plan'] == release['guard_plan']['path'] and sample['plan_sha256'] == release['guard_plan']['sha256']
          and sample['guard_sha256'] == C['GUARD']['sha256'], 'guard executable and plan')
     need(sample['producer_stop_enabled'] is True and sample['trip_reason'] is None and sample['workers'] == [], 'protective guard before parent starts')
     need(sample['root_physical_observation']['exceeds_budget'] is False
@@ -141,8 +156,8 @@ def finish(s, r, attempt, stderr, pid1, drains):
     need(pid1['Id'] == UNIT and pid1['InvocationID'] == r['invocation_id']
          and pid1['ExecMainPID'] == str(r['pid']), 'actual PID1 execution identity')
     need(pid1['Result'] == 'success' and pid1['ExecMainCode'] == '1' and pid1['ExecMainStatus'] == '2'
-         and pid1['MainPID'] == '0' and pid1['ControlPID'] == '0' and pid1['ActiveState'] == 'inactive'
-         and pid1['SubState'] == 'dead', 'expected rejected-argv terminal status')
+         and pid1['MainPID'] == '0' and pid1['ControlPID'] == '0' and (pid1['ActiveState'],pid1['SubState']) == ('active','exited'),
+         'actual retained rejected-argv terminal status before root stop')
     need(drains['schema'] == 'foundation-231-99958116-parent-exec-view-physical-drain-v1', 'physical drain scope')
     need(drains['producer_unit'] == UNIT and drains['producer_invocation_id'] == r['invocation_id']
          and drains['guard_unit'] == GUARD_UNIT and drains['root'] == str(C['ROOT']), 'drained owners')
@@ -150,7 +165,17 @@ def finish(s, r, attempt, stderr, pid1, drains):
                 'scratch_mount_absent','private_namespace_absent','producer_stopped_before_guard'):
         need(drains[key] is True, 'physical closure: ' + key)
     need(drains['matching_mounts'] == [] and drains['remaining_pids'] == [], 'no leftover consumer')
-    need(drains['guard_invocation_id'] == attempt['guard_invocation_id'], 'guard drain identity')
+    need(drains['guard_invocation_id'] == attempt['guard_invocation_id'], 'release guard identity')
+    need(drains['producer_terminal_state_retained'] is True, 'record actual exited state before stop')
+    guards=drains['guard_invocations']
+    need(guards and len({g['invocation_id'] for g in guards})==len(guards), 'every observed guard invocation distinct')
+    need(attempt['guard_invocation_id'] in {g['invocation_id'] for g in guards}, 'first guard preserved among later guards')
+    for g in guards:
+        evidence(g['sample'])
+        need(g['pid1_events'] and all(e.get('_PID')=='1' and e.get('_UID')=='0' and e.get('UNIT')==GUARD_UNIT and e.get('INVOCATION_ID')==g['invocation_id'] for e in g['pid1_events']), 'actual guard journal ownership')
+    closed=drains['closure']
+    need(type(closed['producer_drained_monotonic_usec']) is int and closed['producer_drained_monotonic_usec']<=closed['protection_retired_monotonic_usec'], 'protection ordering')
+    need(closed['armed_at_producer_drain']['ActiveState']=='active' and closed['armed_at_producer_drain']['Unit']==GUARD_UNIT, 'periodic protection at physical drain')
     return dict(schema='foundation-231-99958116-parent-exec-view-verdict-v1', accepted=True,
                 profile=C['PROFILE'], node_exec_binding=s['node_exec_binding'], source_mounts_noexec=True,
                 parent_view_exec_proven=True, producer_drained=True, guard_drained=True, mounts_drained=True,

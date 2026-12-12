@@ -9,7 +9,7 @@ C, need, KIT = T['C'],T['need'],T['KIT']
 
 
 def render(profile, node_binding, request, source_hashes):
-    need(set(request) == {'admission','guard_plan','boot_id','host_mount_namespace',
+    need(set(request) == {'admission','guard_policy','boot_id','host_mount_namespace',
                           'host_network_namespace','native_release_sha256'}, 'exact external admission descriptors')
     required = {'fixture.py','production/namespace.py','mount_namespace.py','source-contract.json'}
     need(set(source_hashes) == required, 'exact executable source set')

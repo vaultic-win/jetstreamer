@@ -66,66 +66,79 @@ requires a separate root-owned production namespace acceptance with
 
 The group is a proposal, not a reservation. Root must capture a fresh full-roster
 fit using qualified controls that support every current owner (including corrected
-E264 and any E253 transition). An old V3 label cannot substitute. No source in
-this package chooses, probes or invokes a current native binary.
+E264 and any E253 transition). An old V3 label cannot substitute. The root operator selects only the exact qualified E212 release below; imports and
+source tests perform no admission or runtime observation.
 
-## Operational integration for root
+## Scoped root operator
 
-1. Publish the source union and verify containment. Read-only local source check:
+After the source is merged, root runs `prepare_operator.py` from its unchanged
+clean checkout with `--revision REVISION --stage FRESH_ABSOLUTE_DIRECTORY`,
+`--release /var/lib/jetstreamer/horizon212-91685157-controls-v1018-dec12-v1-native/native-roster-release.json`,
+`--release-sha dd81c4e8f23efc46c282c14edd3755a62d6f82453709eda74fd1d047dae0a21a`,
+and the latest accepted `--report COMPLETION_PATH --report-sha SHA256`.
+This creates small metadata plus three ordered native seal plans for the kit,
+its flat `production/` child, and the deterministic production profile. It does
+not copy an executable, create a fixture root, fit, start or reserve anything.
+Root executes the exact `plans[].argv` from the prepared receipt in order.
 
-   ```sh
-   sudo -n /usr/bin/python3 -IB scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_exec_view/source_contract.py
-   ```
+The emitted operation is a root `systemd-run --scope` controller with
+`MemoryMax=512M` and `MemorySwapMax=0`. It verifies source containment, the full
+E212 native/collector/fleet union (863 files; 185/317/64 executed selectors),
+all three actual compiler drains, exact published aliases, and the original
+E253 observation and delivery claim independently. Its active E212 receipt is
+`b8a7087c07ec6c67292783079496b9a9895b09b41e8a013adb06489b044025ce`.
+The current E212 producer is CPUs 20–23/144 GiB, guard 24 and watcher 25, so the
+proposed fixture CPUs 16 and 26 are distinct.
 
-2. Under separate admitted copy/seal authority, prepare the distinct immutable
-   parent inode and original deterministic production profile `591a120c…`.
-   Preserve original input inodes and V5/V6 evidence. Do not run this probe if the
-   production root or images have a live consumer. Capture exact new inode fields.
-3. Prepare the new kit only at
-   `/var/lib/jetstreamer/horizon231-99958116-parent-exec-view-dec12-v1`.
-   Package this module's `contract.py`, `fixture.py`, `render.py` and
-   `source-contract.json`; place the production `contract.py` and changed shared
-   `namespace.py` under `production/`. Copy the accepted mount helper byte-for-byte
-   as `mount_namespace.py` (SHA `158b4f38…`). Do not copy executable payload through
-   this unqualified Python source.
-4. Root supplies a fresh admission at `admitted/admission.json`, exact guard plan,
-   boot ID, captured PID1 mount/network namespace identities and native release
-   SHA. `render.render(profile, node_binding, request, source_hashes)` is pure and
-   returns the scope only. It cannot manufacture an admission or observation.
-   Source references must point at the new sealed kit. The admission contract
-   requires exact current release/census/fit/report/source-containment/absence
-   references, full charges and a monotonic expiry.
-5. Keep immutable kit metadata root:ubuntu 0440/0444 and traversable, with
-   root:ubuntu 2750 `bootstrap-proof`, ubuntu:ubuntu 0700 `observer`, and
-   root:ubuntu 2750 `guard-proof-readable`. Private original guard samples stay
-   root-only. Prepare the known run-root/ledger/index projection exactly as in V6,
-   with host-network policy as in production. Do not change original permissions.
-6. Under the root controller's qualified service admission, run the exact sealed
-   actor vector `/usr/bin/python3 -IB KIT/fixture.py bootstrap SCOPE_SHA256` with
-   `contract.properties` unchanged. `SuccessExitStatus=2` is intentional. The actor
-   writes readiness and waits at most 35 seconds. Root captures an actual guard
-   sample, validates it against readiness, freezes a readable copy without
-   exposing credentials, then writes immutable `release.json`. The release must
-   cover this invocation/PID, exact admission/guard plan, sample SHA, an armed
-   guard timer and a short monotonic expiry. A failed or missing release starts
-   no parent. Keep guard and controller charges through final drain.
-7. Collect the single actor stdout JSON and exact parent stderr under the charged
-   output cap. Confirm actual PID1 `ExecMainPID`, invocation, exit code/status,
-   no surviving producer/tasks/mounts, and only then drain guard/timer. Feed those
-   closed observations to pure `contract.finish`; preserve both output references,
-   actual scope/release/admission references, source comparison and physical drain
-   evidence alongside the verdict. Never relabel an attempt record as success.
-8. Complete production actor/admission, native/fleet/collector enrollment and
-   automatic full-PoH plus strict 30,675-position comparison separately. The
-   original failed verifier and successful strict recovery remain distinct.
+The initial bridge accepts a current observation made with the prior E253
+controls, preserving that historical sample exactly. The fresh E212 native
+census must include the actual new producer, watcher and guard. A report using
+another control generation, an E212 phase transition or the later E230
+ dispatcher requires the separately reviewed adapter for that generation; there
+is no fallback to an old roster or invented absence. The same full quantitative
+fit retains every existing owner, guard, held RAM allocation and current disk
+charge. A minimum 150 seconds must remain before the next reporting cut.
+
+Inside the cycle lock and only after that fit, the controller invokes the pinned
+native sealer for the distinct parent copy. The child has UID 0 and EGID 1000
+using `setpriv --regid 1000 --clear-groups`; no installed inode is chowned after
+sealing. Both native seal receipt and actual distinct inode/mode/SHA are checked.
+The 49,777,536-byte copy is included in the 512 MiB charge. All 18 original
+source identities and prior V5/V6 evidence remain unchanged.
+
+The immutable prelaunch `guard-policy.json` contains no invented invocation ID.
+Only after real actor readiness does root create `guard-plan.json` with that
+actual PID1 invocation, start a 3-second periodic guard, verify its first PID1
+success, and publish a 5-second immutable release. The root-only sample is kept
+alongside a byte-identical root:ubuntu-readable copy. Only the separate parent
+view becomes executable inside the private namespace.
+
+`RemainAfterExit=yes` retains the actual exit-2 status for collection. Root
+captures it before stopping the unit. The guard timer remains armed through
+producer cgroup, all-process fd/maps, namespace and scratch-mount drain, then
+root stops the timer and guard. Every sampled guard invocation is matched against
+all actual PID1 invocation IDs, preserving the original release-bound invocation
+when later samples occur. Missing samples, changed status, lingering consumers
+or unmatched guard events refuse success. A failed physical drain retains
+protection and writes a failure receipt; no deletion or synthetic closure occurs.
+
+On success `verified-drain.json` binds the actual stdout/stderr, first guard,
+all later guard journal events, admission, current fit, source proof, image seal
+and physical closure. The empty host fixture root is retained as evidence;
+before production, root must independently check and retire that exact empty
+root under its separate lifecycle authority. This operator does not delete it.
+
+Full production actor qualification, new native/fleet/collector enrollment and
+automatic full-PoH plus strict 30,675-position raw comparison remain separate.
+The original failed verifier and successful strict recovery remain distinct.
 
 ## Source validation
 
-17 new offline tests and 14 production contract tests exercise exact replay
+30 fixture/operator/control test groups and 14 production contract tests exercise exact replay
 rejection, all 18 source views, immutable parent custody, initial noexec policy,
 shared-remount behavior, guard mismatch/expiry, complete charges, every control
 reference, actual PID1 status, exact stderr and strict physical-drain booleans.
-All fixture records in tests are synthetic, not runtime receipts. The real
+Fixture records are synthetic; control tests read only approved closed metadata. The real
 parent's three Git source blobs were checked without reading or running images.
 No host probes, payload/cache reads, services, staging, sealing or source push
 were performed by this preparation.

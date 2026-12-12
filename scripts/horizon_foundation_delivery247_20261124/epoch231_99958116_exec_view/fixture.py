@@ -142,7 +142,8 @@ def inside(digest):
     release_ref = ref(KIT / 'release.json')
     release = read(release_ref)
     sample = read(release['guard_sample_readable'])
-    T['guarded_release'](release,sample,r,s,time.monotonic_ns() // 1000)
+    policy=read(s['guard_policy']);actual_plan=read(release['guard_plan'])
+    T['guarded_release'](release,sample,r,s,time.monotonic_ns() // 1000,policy,actual_plan)
     need(N['observe_views'](s,s['node_exec_binding'],h) == view and scratch(h) == initial_scratch, 'namespace changed before exec')
     node = s['node_exec_binding']
     with Path(node['destination']).open('rb') as f:
@@ -151,7 +152,7 @@ def inside(digest):
              (node['device'],node['inode'],node['size'],0,1000,0o555,1), 'exact immutable parent FD')
         need(hashlib.file_digest(f,'sha256').hexdigest() == C['NODE_SHA'], 'parent image SHA-256')
     h['exact_metadata'](node)
-    T['guarded_release'](release,sample,r,s,time.monotonic_ns() // 1000)
+    T['guarded_release'](release,sample,r,s,time.monotonic_ns() // 1000,policy,actual_plan)
     attempt = dict(schema='foundation-231-99958116-parent-exec-view-attempt-v1',scope_sha256=digest,
                    ready=r,node_exec_binding=node,argv=s['probe_argv'],exec_same_pid=True,
                    source_mounts_noexec=True,guard_release=release_ref,guard_invocation_id=sample['guard_invocation_id'],

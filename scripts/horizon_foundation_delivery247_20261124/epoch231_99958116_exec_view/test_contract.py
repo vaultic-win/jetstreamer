@@ -19,7 +19,7 @@ KIT = T['KIT']
 def bundle():
     profile,node = P['profile'](),P['node_binding']()
     request = dict(admission=C['ref'](KIT / 'admitted/admission.json','a'*64),
-                   guard_plan=C['ref'](KIT / 'guard-plan.json','b'*64),
+                   guard_policy=C['ref'](KIT / 'guard-policy.json','b'*64),
                    boot_id='00000000-0000-0000-0000-000000000001',
                    host_mount_namespace=dict(device=4,inode=1),host_network_namespace=dict(device=4,inode=2),
                    native_release_sha256='c'*64)
@@ -39,7 +39,7 @@ def bundle():
              node_exec_binding=node,private_mount_namespace=dict(device=4,inode=3))
     sample = dict(schema='jetstreamer-horizon-standalone-guard-sample-v1',producer_invocation_id=r['invocation_id'],
                   producer=dict(invocation_id=r['invocation_id'],pid=123,cgroup='/system.slice/'+T['UNIT']),
-                  plan=s['guard_plan']['path'],plan_sha256=s['guard_plan']['sha256'],guard_sha256=C['GUARD']['sha256'],
+                  plan=str(KIT/'guard-plan.json'),plan_sha256='b'*64,guard_sha256=C['GUARD']['sha256'],
                   producer_stop_enabled=True,trip_reason=None,workers=[],root_physical_observation=dict(exceeds_budget=False),
                   root_physical_observation_error=None,worker_observation_error=None,guard_invocation_id='1'*32,
                   r2_mutations=False,remote_mutations=False,scratch_deleted=False)
@@ -47,20 +47,26 @@ def bundle():
                    admission=s['admission'],producer_invocation_id=r['invocation_id'],producer_pid=123,
                    not_after_monotonic_usec=900,guard_invocation_id='1'*32,guard_timer_armed=True,
                    guard_retained_until_physical_drain=True,replay_admitted=False,publication_authorized=False,
-                   guard_sample_readable=C['ref'](KIT/'guard-proof-readable/sample.json','2'*64))
+                   guard_sample_readable=C['ref'](KIT/'guard-proof-readable/sample.json','2'*64),guard_plan=C['ref'](KIT/'guard-plan.json','b'*64),guard_policy=s['guard_policy'])
     attempt = dict(schema='foundation-231-99958116-parent-exec-view-attempt-v1',scope_sha256='e'*64,ready=r,
                    node_exec_binding=node,argv=s['probe_argv'],exec_same_pid=True,source_mounts_noexec=True,
                    production_actor_qualified=False,replay_started=False,worker_started=False,
                    guard_invocation_id='1'*32,guard_release=C['ref'](KIT/'release.json','3'*64))
     pid1 = dict(Id=T['UNIT'],InvocationID=r['invocation_id'],ExecMainPID='123',Result='success',
-                ExecMainCode='1',ExecMainStatus='2',MainPID='0',ControlPID='0',ActiveState='inactive',SubState='dead')
+                ExecMainCode='1',ExecMainStatus='2',MainPID='0',ControlPID='0',ActiveState='active',SubState='exited')
     drains = dict(schema='foundation-231-99958116-parent-exec-view-physical-drain-v1',producer_unit=T['UNIT'],
                   producer_invocation_id=r['invocation_id'],guard_unit=T['GUARD_UNIT'],root=str(C['ROOT']),
                   producer_cgroup_absent=True,guard_cgroup_absent=True,guard_timer_stopped=True,all_tasks_absent=True,
                   scratch_mount_absent=True,private_namespace_absent=True,producer_stopped_before_guard=True,
-                  matching_mounts=[],remaining_pids=[],guard_invocation_id='1'*32)
+                  matching_mounts=[],remaining_pids=[],guard_invocation_id='1'*32,producer_terminal_state_retained=True,
+                  guard_invocations=[dict(invocation_id='1'*32,sample=C['ref'](KIT/'guard/sample-1.json','f'*64),pid1_events=[dict(_PID='1',_UID='0',UNIT=T['GUARD_UNIT'],INVOCATION_ID='1'*32)])],
+                  closure=dict(producer_drained_monotonic_usec=800,protection_retired_monotonic_usec=801,armed_at_producer_drain=dict(ActiveState='active',Unit=T['GUARD_UNIT'])))
     return profile,s,a,r,sample,release,attempt,pid1,drains
 
+
+def policies(r):
+    policy=dict(schema='foundation-231-99958116-guard-policy-v1',plan=dict(unit=T['UNIT'],filesystem='/home/ubuntu',minimum_free_bytes=123,worker_root=str(C['ROOT']),maximum_root_physical_bytes=T['DISK'],maximum_worker_vmas=3500000,receipt_directory=str(KIT/'guard')),replay_admitted=False,publication_authorized=False)
+    return policy,dict(schema='jetstreamer-horizon-standalone-guard-plan-v1',invocation_id=r['invocation_id'],**policy['plan'])
 
 def mutate(value,path,new):
     out=copy.deepcopy(value)
@@ -120,16 +126,16 @@ class ExecViewTests(unittest.TestCase):
 
     def test_guard_release_positive(self):
         _,s,_,r,sample,release,*_=bundle()
-        T['guarded_release'](release,sample,r,s,100)
+        T['guarded_release'](release,sample,r,s,100,*policies(r))
 
     def test_wrong_guard_and_stale_release_rejected(self):
         _,s,_,r,sample,release,*_=bundle()
         for path,v in [(['producer','pid'],124),(['producer','cgroup'],'/system.slice/other'),(['guard_invocation_id'],'0'*32),
                        (['producer_stop_enabled'],False),(['trip_reason'],'disk'),(['workers'],[123]),
                        (['root_physical_observation','exceeds_budget'],True),(['root_physical_observation_error'],'x')]:
-            with self.subTest(path=path),self.assertRaises(ValueError):T['guarded_release'](release,mutate(sample,path,v),r,s,100)
+            with self.subTest(path=path),self.assertRaises(ValueError):T['guarded_release'](release,mutate(sample,path,v),r,s,100,*policies(r))
         for key,v in [('not_after_monotonic_usec',100),('guard_timer_armed',False),('guard_retained_until_physical_drain',False)]:
-            with self.subTest(key=key),self.assertRaises(ValueError):T['guarded_release'](release|{key:v},sample,r,s,100)
+            with self.subTest(key=key),self.assertRaises(ValueError):T['guarded_release'](release|{key:v},sample,r,s,100,*policies(r))
 
     def test_actual_rejection_and_full_drain_accept(self):
         _,s,_,r,_,_,attempt,pid1,drains=bundle()
@@ -141,7 +147,7 @@ class ExecViewTests(unittest.TestCase):
     def test_exit_zero_signal_stale_invocation_and_extra_stderr_rejected(self):
         _,s,_,r,_,_,attempt,pid1,drains=bundle()
         for k,v in [('ExecMainStatus','0'),('ExecMainCode','2'),('InvocationID','0'*32),('ExecMainPID','124'),
-                    ('Result','exit-code'),('MainPID','123'),('ActiveState','active'),('ControlPID','4')]:
+                    ('Result','exit-code'),('MainPID','123'),('ActiveState','inactive'),('ControlPID','4')]:
             with self.subTest(k=k),self.assertRaises(ValueError):T['finish'](s,r,attempt,T['STDERR'],pid1|{k:v},drains)
         for stderr in (b'',T['STDERR']+b'anything',T['STDERR'].replace(b'231 DEST',b'231-232 DEST')):
             with self.assertRaises(ValueError):T['finish'](s,r,attempt,stderr,pid1,drains)
