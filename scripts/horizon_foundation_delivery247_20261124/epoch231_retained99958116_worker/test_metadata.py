@@ -72,6 +72,17 @@ class Metadata(unittest.TestCase):
             self.assertEqual(files,{r['file'] for r in rows})
             for row in rows:self.assertEqual(hashlib.sha256((target/row['file']).read_bytes()).hexdigest(),row['sha256'])
 
+    def test_published_restoration_and_compiled_copies(self):
+        tip=subprocess.check_output(['git','-C',str(REPO),'rev-parse','HEAD'],text=True).strip()
+        self.assertTrue(CONTRACT['validate_published'](REPO,tip,HERE/'worker-sources.json',candidate_recipe(),HERE/'source-lineage.json'))
+        for p in (HERE/'compiled-inputs').glob('*.rs'):
+            subprocess.run(['/home/ubuntu/.cargo/bin/rustfmt','--edition','2018','--emit','stdout','--config','skip_children=true'],input=p.read_bytes(),stdout=subprocess.DEVNULL,check=True)
+        package=runpy.run_path(str(HERE/'prepare.py'))
+        for name in ('pair256.py','pair266.py','pair_cpu.py','source-lineage.json'):self.assertIn(name,package['MEMBERS'])
+        guide=(HERE/'README.md').read_text()
+        import re
+        for block in re.findall(r'`{3}sh\n(.+?)`{3}',guide,re.S):subprocess.run(['/bin/bash','-n'],input=block.encode(),check=True)
+
     def test_changed_manifest_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'manifest.json';rows=json.loads((HERE/'worker-sources.json').read_bytes());rows[0]['sha256']='0'*64;p.write_text(json.dumps(rows))
