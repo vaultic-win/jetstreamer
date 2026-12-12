@@ -4,6 +4,7 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 N=runpy.run_path(str(HERE/'namespace.py'))
 TREE=N['TREE'];V=N['V'];M=N['CHECK'];P=N['PARENT']
+PRICING=HERE.parent/'epoch212_91671049_parent'
 OLD=V/'horizon231-99941839-namespace-helper-build-dec11-v1'
 KIT=V/'horizon231-99950049-namespace-helper-build-dec12-v1'
 REL=N['BIN']/'epoch231_99950049_runtime.rs'
@@ -28,13 +29,16 @@ for target,extra in""")
 acceptance=save(""").replace('import json,runpy,subprocess','import json,runpy,subprocess,hashlib')
     admit=raw('admit.py').replace('99941839-namespace-helper-build-dec11','99950049-namespace-helper-build-dec12').replace('horizon229-98985338-controls-native-build-dec11-v1',Path(release_ref['path']).parent.name).replace('79c8dbe6fdb642f2a68fcdd3442139b22ba865d801efa302312f538015ca222a',release_ref['sha256'])
     admit=N['replace_block'](admit,'def live(','def main():',"""def live(basis,kit,cpus,ram,disk):
-    return runpy.run_path(str(KIT/'fit.py'))['live'](basis,kit,cpus,ram,disk)
+    return runpy.run_path(str(KIT/'fit.py'))['live'](basis,kit,cpus,ram,disk,ref(RELEASE))
 
 """)
+    # The retained replay now owns 30–31. Keep both the quote and PID 1 on the shared build cores.
+    assert admit.count('30-31')==3 and admit.count('CPUS={30,31}')==1
+    admit=admit.replace('30-31','38-39').replace('CPUS={30,31}','CPUS={38,39}')
     commands=[[str(KIT/'runtime.rs') if a==oldinputs['source']['path'] else a.replace(str(OLD),str(KIT)) for a in command] for command in oldinputs['commands']]
     build=swap(build,"for target,extra in [(tests,['--test']),(exe,[])]:subprocess.run([*args,kit/'runtime.rs',*extra,'--emit=link,dep-info','-o',target],check=True)","for index,(target,extra) in enumerate([(tests,['--test']),(exe,[])]):\n cmd=[*args,str(kit/'runtime.rs'),*extra,'--emit=link,dep-info','-o',str(target)];assert cmd==manifest['commands'][index];subprocess.run(cmd,check=True)")
     inputs=oldinputs|dict(commands=commands,source={'path':str(TREE/REL),'sha256':h},revision=rev)
-    return {'build.py':build.encode(),'admit.py':admit.encode(),'verify-drain.py':verify.encode(),'sources.json':(json.dumps(inputs,indent=2,sort_keys=True)+'\n').encode(),'fit.py':(P/'fit.py').read_bytes(),'runtime.rs':source}
+    return {'build.py':build.encode(),'admit.py':admit.encode(),'verify-drain.py':verify.encode(),'sources.json':(json.dumps(inputs,indent=2,sort_keys=True)+'\n').encode(),'fit.py':(PRICING/'fit.py').read_bytes(),'controller227_next.py':(PRICING/'controller227_next.py').read_bytes(),'runtime.rs':source}
 def main():
     a=argparse.ArgumentParser(description=__doc__);a.add_argument('--revision',required=True);a.add_argument('--native-release',nargs=2,required=True,metavar=('PATH','SHA256'));a.add_argument('--stage',type=Path,required=True);a.add_argument('--seal',action='store_true');v=a.parse_args()
     assert os.geteuid()==0 and __debug__
@@ -44,7 +48,8 @@ def main():
     subprocess.run(git+['merge-base','--is-ancestor',v.revision,'origin/account-updates'],check=True)
     assert (TREE/REL).read_bytes()==subprocess.check_output(git+['show','origin/account-updates:'+str(REL)])
     accepted=M['bound']({'path':str(OLD/'accepted-build.json'),'sha256':'e68d7b4cce7a39b357f7534efff433b276ec47db4ab21c6ac25be78d682b3892'});assert accepted['normal_tests_passed']==10 and accepted['cgroup_drained']
-    release_ref=dict(zip(('path','sha256'),v.native_release)); ro=runpy.run_path(str(HERE.parent/'epoch227_98257605_parent/qualified_release.py'))
+    release_ref=dict(zip(('path','sha256'),v.native_release)); ro=runpy.run_path(str(PRICING/'qualified_release.py'))
+    assert ro['generation'](release_ref)==ro['NEXT227']
     release=ro['native'](release_ref,M['bound'],lambda p:M['reference'](Path(p),512<<20),M['closed']);b=M['bound'](release['build'])
     assert b['tests_passed'] and b['artifact']==release['roster'];M['artifact'](b['artifact'])
     for path,h in b['source_hashes'].items():assert hashlib.sha256(subprocess.check_output(git+['show','origin/account-updates:'+path])).hexdigest()==h
