@@ -7,7 +7,7 @@ ref,bound,read,run,save,props=(M[k] for k in ('ref','bound','read','run','save',
 HERE = Path(__file__).resolve().parent
 RELEASE_SOURCE=HERE/'qualified_release.py'
 Q=runpy.run_path(str(RELEASE_SOURCE))
-MEMBERS={'clone.py','qualified_release.py','pair256.py','pair266.py','pair_cpu.py','parent_source.py','parent-source-lineage.json','worker-source-lineage.json','donor.py','protocol-cache-binding.json','runtime-settings.json','contract.py','worker_contract.py','worker-sources.json','worker_artifact_custody.py','retained_protocol.py','common.py','custody.py','build.py','verify-drain.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','worker-recipe.json','parent-sources.json','source_watches.py'}
+MEMBERS={'confirm.py','clone.py','qualified_release.py','pair256.py','pair266.py','pair_cpu.py','parent_source.py','parent-source-lineage.json','worker-source-lineage.json','donor.py','protocol-cache-binding.json','runtime-settings.json','contract.py','worker_contract.py','worker-sources.json','worker_artifact_custody.py','retained_protocol.py','common.py','custody.py','build.py','verify-drain.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','worker-recipe.json','parent-sources.json','source_watches.py'}
 
 def check():
     assert __debug__ and os.geteuid()==0 and Path(__file__).resolve()==CONTROL/'launch.py'

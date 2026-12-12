@@ -111,6 +111,6 @@ def main():
     result=dict(deployment_plan=plan,sealed=args.seal,compiler_started=False,image_accessed=False,worker=worker_ref,
         root_seal_command=['sudo','-n',str(sealer),plan['path'],'--plan-sha256',plan['sha256'],'--self-sha256',sha],
         root_launch_command=['sudo','-n','/usr/bin/python3','-IB',str(control/'launch.py'),'run'],
-        root_verify_command=['sudo','-n','/usr/bin/python3','-IB',str(control/'verify-drain.py')])
+        root_verify_command=['sudo','-n','systemd-run','--scope','--quiet','--unit=foundation231-99958116-parent-readback-dec12-v1.scope','--property=MemoryMax=1G','--property=MemorySwapMax=0','--property=RuntimeMaxSec=180s','--','/usr/bin/python3','-IB',str(control/'verify-drain.py'),completion_ref['path'],completion_ref['sha256']])
     save(stage/'prepared.json',result);print(json.dumps(result))
 if __name__=='__main__':main()

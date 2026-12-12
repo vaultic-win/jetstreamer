@@ -154,5 +154,9 @@ if __name__=='__main__':
         assert Q['report'](report,binding['release'],common['bound'],common['ref'],common['success'])==deadline
         fit=runpy.run_path(str(CONTROLS/'fit.py'))['live'](census,KIT,{6,7},1<<30,256<<20)
         os.sched_setaffinity(0,{6,7})
-        admission=common['save'](KIT/'readback-admission.json',dict(report=report,census=census_ref,fit=fit,actor=ref(__file__),cpus=[6,7],memory_bytes=1<<30,swap_bytes=0,maximum_seconds=180,next_routine_not_before_utc=deadline))
+        scope='foundation231-99958116-parent-readback-dec12-v1.scope'
+        owner=common['props'](scope,['InvocationID','ActiveState','ControlGroup','MemoryMax','MemorySwapMax'])
+        assert owner['ActiveState']=='active' and owner['MemoryMax']==str(1<<30) and owner['MemorySwapMax']=='0' and owner['ControlGroup']
+        assert Path('/proc/self/cgroup').read_text().strip()=='0::'+owner['ControlGroup']
+        admission=common['save'](KIT/'readback-admission.json',dict(unit=scope,owner=owner,boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),report=report,census=census_ref,fit=fit,actor=ref(__file__),cpus=[6,7],memory_bytes=1<<30,swap_bytes=0,maximum_seconds=180,next_routine_not_before_utc=deadline))
         validate(admission)
