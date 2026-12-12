@@ -22,6 +22,7 @@ NATIVE=A['N']+'/retained264_114149276_startup3.rs'
 SEMANTIC=A['C']+'terminal/hourly264_114149276_startup3.rs'
 MANIFEST=OP+'prepared/startup3-render.json'
 MOVE=(('epoch264_114149276_production484/','epoch264_114149276_startup3/'),
+      ('monitor_hourly264_114149276_retry_','monitor_hourly264_114149276_startup3_'),
       ('retained264_114149276_retry','retained264_114149276_startup3'),
       ('retained_264_114149276_retry','retained_264_114149276_startup3'),
       ('retained_114149276_retry','retained_114149276_startup3'),
