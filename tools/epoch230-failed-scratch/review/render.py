@@ -4,14 +4,14 @@ import hashlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BASE = Path('/var/lib/jetstreamer/horizon230-99689371-original-failed-scratch-qualification-dec12-v1')
-KIT = BASE.with_name('horizon230-99689371-original-reference-review-dec12-v1')
+BASE = Path('/var/lib/jetstreamer/horizon230-99689371-original-failed-scratch-qualification-dec12-v2')
+KIT = BASE.with_name('horizon230-99689371-original-reference-review-dec12-v2')
 V990 = dict(path='/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v990/completion.json',
            sha256='4373fe03334d481ca4c0f73984ff4019dd46b4f06b4011e62ed10784f67f0195')
 DONOR_HASHES = {
-    'common.py': '1097fb22d4260c3a3adb837461430565c26546444c26448a3859dd568bce84ba',
+    'common.py': 'e7683f6745c76117c913d1de440193c02a0879db24369fe64111a240e72d8c81',
     'admit.py': '8e4fb25e80e2d8c337d4b38737bc0abc458ce216047272b51d06af89a5ad3ffa',
-    'actor.py': 'fba1f4687e03d9576d359f7040c6d076424282b8748a2ac9591cabce1a158e14',
+    'actor.py': 'daad2b49fdbbe2f448447107de52accef6e771a52467411d127b95a7e03c3cd1',
     'finish.py': 'e44d5b2923aaa483ef58700293fbe3ac425c9243b54297d58a64740c17fb8d2d',
     'main.rs': 'a211ec684828880f5513a1ccc01fde39621d5a7252590893134179fcfa656e8d',
     'evidence.rs': '667d9d5f82462114a27b20b6cc03a4e412da15a7059ddce12ecac77592e5c09d',
@@ -83,6 +83,9 @@ def render(donor):
     admit=once(admit,launch_marker,proof_sandbox+launch_marker)
     admit=once(admit,"dict(admission=admission,owner=own","dict(admission=admission,proof_plan=proof_plan,owner=own")
     actor=data['actor.py'].replace('epoch230-failed-scratch','epoch230-reference-review')
+    actor=once(actor,"    m=C['config']()", """    m=C['config']()
+    observed_role=C['runpy'].run_path(str(kit/'inputs.py'))['sandbox'](phase)""")
+    actor=once(actor,"    evidence=dict(phase=phase","    evidence=dict(sandbox_role=observed_role,phase=phase")
     actor=span(actor,"        scope=C['SCOPES']", "    assert not list(scratch.iterdir())",'''        b=C['bound'](ad['acceptance'])
         artifact=kit/'output/build/epoch230-reference-review'
         assert b['artifact']==C['ref'](artifact) and b['tests_passed']==list(C['TESTS'])
@@ -95,6 +98,11 @@ def render(donor):
 ''')
     actor=span(actor,'def check_classification(', "if __name__==", '')
     finish=data['finish.py'].replace('epoch230-failed-scratch','epoch230-reference-review')
+    finish=once(finish,"    ad=C['bound'](result['admission'])", """    role=result['sandbox_role']
+    expected=(1<<2) | ((1<<19) if phase=='proof' else 0)
+    assert role['capability_mask']==expected and role['no_new_privileges'] is True
+    if phase=='proof':assert role['host_pid1'] is True and role['pid1_cgroup'].startswith('0::/')
+    ad=C['bound'](result['admission'])""")
     finish=span(finish,"        scope=C['SCOPES']", "    for n,(row,cmd)",'''        b=C['bound'](ad['acceptance'])
         assert result['acceptance']==ad['acceptance']==C['ref'](kit/'control/build/accepted.json')
         assert result['artifact']==b['artifact']==C['ref'](kit/'output/build/epoch230-reference-review')

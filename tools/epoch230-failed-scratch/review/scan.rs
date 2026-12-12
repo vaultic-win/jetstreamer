@@ -386,7 +386,7 @@ pub(super) fn owner_identities(
                 names.contains(unit)
                     || guard_names.contains(unit)
                     || unit
-                        == "qa-foundation-230-99689371-original-reference-proof-dec12-v1.service",
+                        == "qa-foundation-230-99689371-original-reference-proof-dec12-v2.service",
                 "new or unreviewed running owner {unit}"
             );
         }

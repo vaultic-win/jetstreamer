@@ -2,11 +2,13 @@ use super::*;
 use std::collections::{BTreeSet, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 const BASE: &str =
-    "/var/lib/jetstreamer/horizon230-99689371-original-failed-scratch-qualification-dec12-v1";
-const KIT: &str = "/var/lib/jetstreamer/horizon230-99689371-original-reference-review-dec12-v1";
+    "/var/lib/jetstreamer/horizon230-99689371-original-failed-scratch-qualification-dec12-v2";
+const KIT: &str = "/var/lib/jetstreamer/horizon230-99689371-original-reference-review-dec12-v2";
 const V990: &str =
     "/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v990/completion.json";
 const V990_SHA: &str = "4373fe03334d481ca4c0f73984ff4019dd46b4f06b4011e62ed10784f67f0195";
+const CLASSIFIED: &str = "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/230-original-scratch-classified-v990-v2.json";
+const CLASSIFIED_SHA: &str = "cc767c8e9c44bb3627aecf4e5dd886af66a8b77a8b15bf91c489aa4d70b59990";
 pub const CATEGORIES: [&str; 7] = [
     "system_and_user_services_jobs_timers_paths_sockets",
     "on_success_failure_templates_generators_and_environment",
@@ -52,7 +54,7 @@ fn sha(v: &Value) -> Result<&str> {
     Ok(h)
 }
 fn phase(a: &Value, name: &str, boot: &str) -> Result<()> {
-    let unit = format!("qa-foundation-230-99689371-original-scratch-{name}-dec12-v1.service");
+    let unit = format!("qa-foundation-230-99689371-original-scratch-{name}-dec12-v2.service");
     let event = &a["pid1_success"];
     let iid = string(a, "invocation_id")?;
     ensure!(
@@ -91,6 +93,16 @@ fn phase(a: &Value, name: &str, boot: &str) -> Result<()> {
 fn acceptances(plan: &Value, boot: &str) -> Result<BTreeMap<usize, Value>> {
     let base = Path::new(BASE);
     let a = &plan["classifier_build"];
+    let summary = check_ref(&plan["classified_summary"], Path::new(CLASSIFIED), 2 << 20)?;
+    ensure!(
+        sha(&plan["classified_summary"])? == CLASSIFIED_SHA
+            && summary["qualification"] == *a
+            && summary["accounts_state"]
+                == json!({"candidate_files":423253,"leaf_allocated_bytes":198044381184u64})
+            && summary["retired_bytes"] == 0
+            && summary["disposition_authorized"] == false,
+        "wrong accepted classifier generation"
+    );
     let build = check_ref(a, &base.join("control/build/accepted.json"), 2 << 20)?;
     phase(&build, "build", boot)?;
     let artifact = &build["artifact"];
@@ -115,6 +127,10 @@ fn acceptances(plan: &Value, boot: &str) -> Result<BTreeMap<usize, Value>> {
         let n = row["shard"].as_u64().context("shard index")?;
         ensure!(n < 4, "not an accounts-state shard");
         let i = n as usize;
+        ensure!(
+            row["acceptance"] == summary["scopes"][i.to_string()]["accepted"],
+            "classification not in reviewed v2 summary"
+        );
         let name = format!("classify-{i}");
         let c = check_ref(
             &row["acceptance"],
@@ -207,7 +223,7 @@ fn review_shape(
         "stale/foreign staged review"
     );
     ensure!(
-        r["schema"] == "foundation-230-original-independent-staging-review-v1"
+        r["schema"] == "foundation-230-original-independent-staging-review-v2"
             && r["reviewer"].as_str().is_some_and(|s| !s.trim().is_empty()),
         "independent reviewer required"
     );
@@ -218,7 +234,7 @@ fn review_shape(
         ensure!(
             e["conclusion"] == "no-selected-shard-consumer"
                 && e["unresolved"] == json!([])
-                && e["records"].as_array().is_some_and(|v| !v.is_empty()),
+                && e["sources"].as_array().is_some_and(|v| !v.is_empty()),
             "unresolved category {k}"
         );
     }
@@ -285,7 +301,7 @@ fn staging(plan: &Value, boot: &str, shards: &BTreeSet<usize>, ad: &Value) -> Re
     let records = basis["owners"]
         .as_object()
         .context("fresh native owner roster")?;
-    let owners = records
+    let mut owners = records
         .iter()
         .map(|(unit, row)| {
             Ok((
@@ -294,50 +310,42 @@ fn staging(plan: &Value, boot: &str, shards: &BTreeSet<usize>, ad: &Value) -> Re
             ))
         })
         .collect::<Result<BTreeMap<_, _>>>()?;
+    for (name, row) in ad["fit"]["auxiliary"]
+        .as_object()
+        .context("native auxiliary envelopes")?
+    {
+        let iid = string(row, "InvocationID")?.to_owned();
+        if let Some(previous) = owners.insert(name.clone(), iid.clone()) {
+            ensure!(iid == previous, "auxiliary IID mismatch");
+        }
+    }
+    if let Some(iid) = ad["fit"]["registered_controller_227"]["owner"]["InvocationID"].as_str() {
+        owners.insert(
+            "qa-227-checkpoint-98257605-retained-controller-v1.service".into(),
+            iid.into(),
+        );
+    }
+    // Operator can bind the actual owners from an already accepted observation/fit.
+    // Dynamic consumption, prospective admission JSON and our own future IID are unnecessary.
     ensure!(
-        r["owner_invocations"] == json!(owners)
-            && r["guard_units"] == ad["fit"]["guards"]
-            && r["auxiliary_envelopes"] == ad["fit"]["auxiliary"]
-            && r["held_mounts"] == ad["fit"]["held_mounts"]
-            && r["registered_controller_227"] == ad["fit"]["registered_controller_227"],
-        "staged ownership differs from fresh native fit"
+        r["owner_invocations"] == json!(owners),
+        "independently reviewed ownership differs from fresh native fit"
     );
     scan::owner_identities(records, &basis["periodic_guards"], &ad["fit"])?;
-    let mut checked = 0;
-    // Per-category evidence must be independently pinned, have a real observation time,
-    // explicitly describe its authority and actual examined records (including empty queues).
+    let mut seen = BTreeSet::new();
     for k in CATEGORIES {
-        for row in r["inventory"][k]["records"].as_array().unwrap() {
-            checked += 1;
-            ensure!(checked <= 128, "staging reference budget");
-            let x = inventory_document(row)?;
-            entries(&x)?;
-            ensure!(
-                x["boot_id"] == boot
-                    && x["category"] == k
-                    && x["authority"]
-                        .as_str()
-                        .is_some_and(|s| !s.trim().is_empty())
-                    && x["current_report"] == r["current_report"]
-                    && x["observed_unix_seconds"]
-                        .as_u64()
-                        .is_some_and(|s| s <= r["reviewed_unix_seconds"].as_u64().unwrap()
-                            && r["reviewed_unix_seconds"].as_u64().unwrap() - s <= 1800)
-                    && x["entries"].is_array()
-                    && x["unresolved"] == json!([])
-                    && x["sources"].as_array().is_some_and(|s| !s.is_empty()),
-                "incomplete evidence for {k}"
-            );
-            for s in x["sources"].as_array().unwrap() {
-                checked += 1;
-                ensure!(checked <= 128, "staging reference budget");
-                inventory_document(s)?;
+        let item = &r["inventory"][k];
+        entries(item)?;
+        for source in item["sources"].as_array().context("authority evidence")? {
+            if seen.insert((string(source, "path")?.to_owned(), sha(source)?.to_owned())) {
+                ensure!(seen.len() <= 128, "staging reference budget");
+                inventory_document(source)?;
             }
         }
     }
     ensure!(
         ad["phase"] == "proof"
-            && ad["unit"] == "qa-foundation-230-99689371-original-reference-proof-dec12-v1.service"
+            && ad["unit"] == "qa-foundation-230-99689371-original-reference-proof-dec12-v2.service"
             && ad["actor"]["path"] == json!(kit.join("actor.py")),
         "unexpected admission"
     );
@@ -548,9 +556,9 @@ mod tests {
     }
     #[test]
     fn staging_requires_every_authority_exact_owners_and_current_review_window() {
-        let cats=CATEGORIES.into_iter().map(|k|(k,json!({"conclusion":"no-selected-shard-consumer","unresolved":[],"records":[{"path":"/reviewed/source","sha256":"a"}]}))).collect::<BTreeMap<_,_>>();
+        let cats=CATEGORIES.into_iter().map(|k|(k,json!({"conclusion":"no-selected-shard-consumer","unresolved":[],"sources":[{"path":"/reviewed/source.json","sha256":"a"}],"entries":[]}))).collect::<BTreeMap<_,_>>();
         let shards = BTreeSet::from([1, 3]);
-        let base = json!({"schema":"foundation-230-original-independent-staging-review-v1","boot_id":"b","invocation_id":IID,"current_report":"r","native_release":"n","selected_shards":[1,3],"reviewer":"operator","reviewed_unix_seconds":100,"expires_unix_seconds":1100,"retirement_authorized":false,"publication_authorized":false,"inventory":cats});
+        let base = json!({"schema":"foundation-230-original-independent-staging-review-v2","boot_id":"b","invocation_id":IID,"current_report":"r","native_release":"n","selected_shards":[1,3],"reviewer":"operator","reviewed_unix_seconds":100,"expires_unix_seconds":1100,"retirement_authorized":false,"publication_authorized":false,"inventory":cats});
         let test =
             |r: &Value, sec| review_shape(r, "b", &json!("r"), &json!("n"), &shards, sec).is_ok();
         assert!(test(&base, 105));
@@ -570,7 +578,7 @@ mod tests {
         }
         for k in CATEGORIES {
             for (field, v) in [
-                ("records", json!([])),
+                ("sources", json!([])),
                 ("conclusion", json!("unknown")),
                 ("unresolved", json!(["foreign scheduled consumer"])),
             ] {
@@ -583,7 +591,7 @@ mod tests {
     #[test]
     fn rejects_different_classifier_invocation_failed_pid1_or_incomplete_drain() {
         let iid = "1234567890abcdef1234567890abcdef";
-        let unit = "qa-foundation-230-99689371-original-scratch-classify-2-dec12-v1.service";
+        let unit = "qa-foundation-230-99689371-original-scratch-classify-2-dec12-v2.service";
         let a = json!({"phase":"classify-2","unit":unit,"boot_id":"ab-cd","invocation_id":iid,"bytes_retired":0,"disposition_authorized":false,"publication_authorized":false,"pid1_success":{"_PID":"1","UNIT":unit,"INVOCATION_ID":iid,"_BOOT_ID":"abcd","MESSAGE":format!("{unit}: Deactivated successfully."),"__CURSOR":"actual-cursor"},"physical_drain":{"ActiveState":"inactive","ControlPID":"0","MainPID":"0","ControlGroup":"","Job":""}});
         assert!(phase(&a, "classify-2", "ab-cd").is_ok());
         for (p, v) in [

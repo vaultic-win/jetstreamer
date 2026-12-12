@@ -24,7 +24,7 @@ class Review(unittest.TestCase):
         self.assertEqual(common['KIT'],kit)
         self.assertEqual(common['CPUS'],{32,33})
         self.assertEqual(common['PHASES'],('build','proof'))
-        self.assertEqual(common['unit']('proof'),'qa-foundation-230-99689371-original-reference-proof-dec12-v1.service')
+        self.assertEqual(common['unit']('proof'),'qa-foundation-230-99689371-original-reference-proof-dec12-v2.service')
         source=dict(dependency_hashes={str(common['PUBLISHED']/'target/release/deps'/('lib'+n+'-test.rlib')):'x' for n in ['anyhow','libc','serde','serde_json','sha2','tempfile']},compiler={'path':'/rustc','sha256':'y'})
         vectors=common['compiler_vectors'](source)['commands']
         self.assertEqual(len(vectors),len(R['NATIVE_TESTS'])+2)

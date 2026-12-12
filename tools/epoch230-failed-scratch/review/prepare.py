@@ -31,7 +31,7 @@ def materialize(stage,acceptance,seal):
         src=p.read_bytes();donor[name]=src
         assert C['sha'](BASE/name)==h==base['member_hashes'][name]==hashlib.sha256(src).hexdigest()
         paths[str(p.relative_to(TREE))]=h
-    for name in ['render.py','prepare.py','compose.py','inputs.py','driver.rs','scan.rs','test_source.py','README.md']:
+    for name in ['render.py','prepare.py','compose.py','owners.py','inputs.py','driver.rs','scan.rs','test_source.py','test_accepted_v2.py','README.md']:
         p=HERE/name;paths[str(p.relative_to(TREE))]=C['sha'](p)
     for p,h in paths.items():
         assert hashlib.sha256(git(TREE,'show',tip+':'+p)).hexdigest()==h
