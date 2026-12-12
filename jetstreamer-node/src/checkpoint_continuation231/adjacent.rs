@@ -154,6 +154,7 @@ mod route {
     not(any(
         feature = "epoch231-retained-99934488-diagnostic",
         feature = "epoch231-retained-99941839-diagnostic",
+        feature = "epoch231-retained-99950049-diagnostic",
     )),
 ))]
 mod route {
@@ -284,13 +285,18 @@ mod route;
 #[path = "adjacent/retained_99941839.rs"]
 mod route;
 
+#[cfg(feature = "epoch231-retained-99950049-diagnostic")]
+#[path = "adjacent/retained_99950049.rs"]
+mod route;
+
 use route::*;
-#[cfg(feature = "epoch231-retained-99941839-diagnostic")]
+#[cfg(any(feature = "epoch231-retained-99941839-diagnostic", feature = "epoch231-retained-99950049-diagnostic"))]
 use route::predecessor_checkpoint;
 
 #[cfg(any(
     feature = "epoch231-retained-99934488-diagnostic",
     feature = "epoch231-retained-99941839-diagnostic",
+    feature = "epoch231-retained-99950049-diagnostic",
 ))]
 pub(crate) use route::verify_retained_checkpoint;
 
@@ -322,10 +328,13 @@ fn checkpoint_expectations() -> Result<BTreeMap<u64, BankHashExpectation>, Strin
     #[cfg(any(
         feature = "epoch231-retained-99934488-diagnostic",
         feature = "epoch231-retained-99941839-diagnostic",
+        feature = "epoch231-retained-99950049-diagnostic",
     ))]
     let endpoints = endpoints.into_iter().chain([(SEAM_SLOT, SEAM_ACCOUNTS)]);
-    #[cfg(feature = "epoch231-retained-99941839-diagnostic")]
+    #[cfg(any(feature = "epoch231-retained-99941839-diagnostic", feature = "epoch231-retained-99950049-diagnostic"))]
     let endpoints = endpoints.chain([(PRIOR_SEAM_SLOT, PRIOR_SEAM_ACCOUNTS)]);
+    #[cfg(feature = "epoch231-retained-99950049-diagnostic")]
+    let endpoints = endpoints.chain([(EARLIEST_SEAM_SLOT, EARLIEST_SEAM_ACCOUNTS)]);
     endpoints
         .into_iter()
         .map(|(slot, hash)| {
@@ -442,6 +451,7 @@ fn validate_plan(plan: &AdjacentPlan, args: &Invocation) -> Result<(), String> {
     #[cfg(any(
         feature = "epoch231-retained-99934488-diagnostic",
         feature = "epoch231-retained-99941839-diagnostic",
+        feature = "epoch231-retained-99950049-diagnostic",
     ))]
     route::validate_paths(plan)?;
     require(
@@ -518,7 +528,7 @@ fn validate_admission(plan: &AdjacentPlan) -> Result<(), String> {
     )
 }
 
-#[cfg(not(feature = "epoch231-retained-99941839-diagnostic"))]
+#[cfg(not(any(feature = "epoch231-retained-99941839-diagnostic", feature = "epoch231-retained-99950049-diagnostic")))]
 fn predecessor_checkpoint(plan: &AdjacentPlan) -> Result<SegmentCheckpointSummary, String> {
     let terminal = json_evidence(&plan.predecessor_terminal)?;
     let verification = json_evidence(&plan.predecessor_verification)?;
@@ -574,6 +584,7 @@ fn predecessor_verification_matches(
     not(any(
         feature = "epoch231-retained-99934488-diagnostic",
         feature = "epoch231-retained-99941839-diagnostic",
+        feature = "epoch231-retained-99950049-diagnostic",
     )),
 ))]
 fn predecessor_verification_matches(
@@ -696,12 +707,14 @@ pub(super) async fn run(
     #[cfg(any(
         feature = "epoch231-retained-99934488-diagnostic",
         feature = "epoch231-retained-99941839-diagnostic",
+        feature = "epoch231-retained-99950049-diagnostic",
     ))]
     route::validate_source(&json_evidence(&plan.hourly_source)?)?;
     #[cfg(not(any(
         feature = "epoch231-retained-99919374-diagnostic",
         feature = "epoch231-retained-99934488-diagnostic",
         feature = "epoch231-retained-99941839-diagnostic",
+        feature = "epoch231-retained-99950049-diagnostic",
     )))]
     json_evidence(&plan.hourly_source)?;
     require_retained_input(&plan.snapshot.path, SNAPSHOT_BYTES)?;
@@ -825,6 +838,7 @@ mod tests {
         not(any(
             feature = "epoch231-retained-99934488-diagnostic",
             feature = "epoch231-retained-99941839-diagnostic",
+            feature = "epoch231-retained-99950049-diagnostic",
         )),
     ))]
     #[test]
@@ -911,7 +925,9 @@ mod tests {
         );
         assert_eq!(
             SEGMENT.slot_count(),
-            if cfg!(feature = "epoch231-retained-99941839-diagnostic") {
+            if cfg!(feature = "epoch231-retained-99950049-diagnostic") {
+                30_675
+            } else if cfg!(feature = "epoch231-retained-99941839-diagnostic") {
                 22_465
             } else if cfg!(feature = "epoch231-retained-99934488-diagnostic") {
                 15_114
