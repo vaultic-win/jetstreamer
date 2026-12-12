@@ -63,6 +63,18 @@ class Contracts(unittest.TestCase):
     def test_clone_does_not_target_donor(self):
         self.assertNotEqual(M['IMAGE'],M['SEED_IMAGE']);self.assertNotEqual(M['IMAGE_UUID'],M['SEED_UUID'])
         self.assertIn('99958116-parent-cargo-clone',str(M['IMAGE']))
+    def test_clone_custody_identity_and_invocation(self):
+        d=D['metadata'](D['DONOR'],metadata);seed=metadata(d['original_target_custody'])['image']
+        seed.update(allocated_bytes=d['target_image_postexit_allocated_bytes'])
+        image=seed|dict(path=str(M['IMAGE']),inode=seed['inode']+1,filesystem_uuid=M['IMAGE_UUID'])
+        adref=dict(path=str(M['CLONE']/'admission.json'),sha256='a'*64);iid='b'*32
+        copy=dict(admission=adref,invocation_id=iid,donor=D['DONOR'],original_image=seed,image=image,original_sha256='1'*64,clone_sha256_before_uuid_change='1'*64,declared_cache_products=dict(files_checked=1986,before_uuid='2'*64,after_uuid='2'*64),unmounted_filesystem_check='checked')
+        launch=dict(admission=adref,owner=dict(InvocationID=iid))
+        ad=dict(unit=CL['UNIT'],donor=D['DONOR'],native_release=CL['Q']['RELEASE'],boot_id=d['boot_id'],cpus=[6,7],memory=1<<30,swap=0,seed={k:v for k,v in seed.items() if k!='filesystem_uuid'})
+        c=copy|dict(schema='foundation-231-99958116-cache-clone-v1',donor_invocation=d['invocation'],boot_id=d['boot_id'],copy=dict(path=str(M['CLONE']/'copy.json'),sha256='3'*64),launch=dict(path=str(M['CLONE']/'launch.json'),sha256='4'*64),copy_cgroup_drained=True,current_loop_devices=0,direct_consumers=0,consumer_check=dict(matching_consumers=0),requires_complete_cargo_readback=True,replay_admitted=False,publication_authorized=False)
+        self.assertTrue(M['clone_fields'](c,D['DONOR'],d,copy,launch,ad))
+        for bad in [c|{'copy_cgroup_drained':False},c|{'invocation_id':'0'*32},c|{'image':image|{'inode':seed['inode']}},c|{'image':image|{'filesystem_uuid':M['SEED_UUID']}},c|{'clone_sha256_before_uuid_change':'0'*64}]:
+            with self.assertRaises(AssertionError):M['clone_fields'](bad,D['DONOR'],d,copy,launch,ad)
     def test_operator_scripts_parse(self):
         for p in HERE.glob('*.py'):ast.parse(p.read_text(),filename=str(p))
     def test_manifest_and_restoration(self):

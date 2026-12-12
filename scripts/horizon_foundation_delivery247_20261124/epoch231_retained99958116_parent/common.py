@@ -141,7 +141,7 @@ def exact_test(text,name):
 def donor_binding(r):
     return runpy.run_path(str(HERE/'donor.py'))['inspect_donor'](r,globals())
 
-def released_fields(c,donor_ref,d):
+def clone_fields(c,donor_ref,d,copy,launch,admission):
     assert c['schema']=='foundation-231-99958116-cache-clone-v1' and c['donor']==donor_ref
     assert c['donor_invocation']==d['invocation'] and c['boot_id']==d['boot_id']
     assert c['original_image']['path']==str(SEED_IMAGE) and c['original_image']['filesystem_uuid']==SEED_UUID
@@ -155,5 +155,24 @@ def released_fields(c,donor_ref,d):
     assert c['current_loop_devices']==c['direct_consumers']==0 and c['consumer_check']['matching_consumers']==0
     assert c['requires_complete_cargo_readback'] is True and c['replay_admitted'] is c['publication_authorized'] is False
     assert c['declared_cache_products']['files_checked']>=1981 and c['declared_cache_products']['before_uuid']==c['declared_cache_products']['after_uuid']
-    assert c['unmounted_filesystem_check'] and c['capture_common']['sha256']==ref(HERE/'common.py')['sha256']
+    assert c['unmounted_filesystem_check'] and c['copy_cgroup_drained'] is True
+    assert c['copy']['path']==str(CLONE/'copy.json') and c['launch']['path']==str(CLONE/'launch.json')
+    assert c['admission']==copy['admission']==launch['admission'] and c['admission']['path']==str(CLONE/'admission.json')
+    assert c['invocation_id']==copy['invocation_id']==launch['owner']['InvocationID']
+    assert admission['unit']=='qa-foundation-231-99958116-parent-cargo-clone-dec12-v1.service'
+    assert admission['donor']==copy['donor']==donor_ref and admission['native_release']=={
+        'path':'/var/lib/jetstreamer/horizon266-115161723-controls-cpuquote-v1004-dec12-v2-native/native-roster-release.json',
+        'sha256':'97a3460776bbe4b171455acdea6c797fa50338f2e807eb07d8b34b7be4f0def3'}
+    assert admission['boot_id']==c['boot_id'] and admission['cpus']==[6,7] and admission['memory']==1<<30 and admission['swap']==0
+    assert admission['seed']=={k:v for k,v in c['original_image'].items() if k!='filesystem_uuid'}
+    for key in ('image','original_image','original_sha256','clone_sha256_before_uuid_change','declared_cache_products','unmounted_filesystem_check'):
+        assert c[key]==copy[key],key
+    return True
+
+def released_fields(c,donor_ref,d):
+    copy=bound(c['copy']);launch=bound(c['launch']);admission=bound(c['admission'])
+    clone_fields(c,donor_ref,d,copy,launch,admission)
+    assert c['capture_common']['sha256']==ref(HERE/'common.py')['sha256']
     assert c['capture_actor']['sha256']==ref(HERE/'clone.py')['sha256']
+    success(admission['unit'],c['invocation_id'],c['copy_pid1_success'],c['boot_id'])
+    return True
