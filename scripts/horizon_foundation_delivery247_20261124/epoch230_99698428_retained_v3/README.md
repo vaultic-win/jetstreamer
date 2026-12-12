@@ -36,14 +36,14 @@ second total. The historical estimates cannot establish a live fit.
 
 Use the configured operator's clean, private detached checkout. Merge the
 generators and the coordinated shared compiler source before rendering.
-Keep the ancestry of the E230 v3 fixtures and any E229 or E264 sources.
+Keep the ancestry of the E230 v3 denial and v4 EOF fixture and any E229 or E264 sources.
 Use absolute, fresh staging directories under a trusted parent.
 
 ```sh
 set -eu
 OP=scripts/horizon_foundation_delivery247_20261124/epoch230_99698428_retained_v3
 sudo -n /usr/bin/python3 -IB "$OP/test_production.py"
-sudo -n /usr/bin/python3 -IB "$OP/../epoch230_99698428_namespace_v3/test_namespace.py"
+sudo -n /usr/bin/python3 -IB "$OP/../epoch230_99698428_namespace_v4/test_namespace.py"
 sudo -n /usr/bin/python3 -IB "$OP/../epoch230_99698428_retained_v2/test_source.py"
 ```
 
@@ -54,7 +54,10 @@ reachable from the checkout's Git object store.
 ## Private generation and restoration
 
 The v1 failure `bf8ddbce` and v2 failed private-root check `f89723e2` are
-retained. Require real, distinct v3 denial and v3 copy EOF verified drains.
+retained alongside the v3 EOF pre-guard failure `bd86da04`. Use the verified
+v3 denial `aa417930` and a genuine v4 copied-worker EOF verified drain.
+The child copy must occupy a separate writable executable mount below the
+noexec scratch parent. Keep the entire v3 EOF failure as historical evidence.
 The v3 CLI root and private directories must be on one filesystem with UID
 and GID 1000, mode 0700. Both fixtures must have valid, independently drained
 guards and all six protected mounts. The closure renderer rejects missing,
@@ -66,6 +69,7 @@ documents to PROFILE_STAGE. The installed profile and extent reference the
 existing metadata in the v3 workerless package. Keep that package intact.
 
 ```sh
+DENIAL_SHA=aa41793000b2de8bd86e0691edc5a6b1eab1cbca50c8a4224cc76155cda3c12d
 /usr/bin/python3 -IB "$OP/overlay.py" emit --negative-sha "${DENIAL_SHA:?}" --eof-sha "${EOF_SHA:?}" --stage "${PROFILE_STAGE:?}"
 git diff --check
 ```

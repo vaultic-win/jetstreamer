@@ -45,6 +45,11 @@ def matched(fit,current):
 
 
 def validate_mounts(data,ready,scope):
+    if data["phase"]==P.EOF:
+        assert data["failed_eof"]==scope["failed_eof"]==P.FAILED_EOF
+        assert scope["failed_eof_scope"]==P.V3_EOF_SCOPE and scope["failed_eof_invocation"]==P.V3_IID
+        assert data["negative_drain"]==scope["required_denial"]==scope["negative_drain"]==P.DENIAL
+        assert scope["required_denial_scope"]==P.DENIAL_SCOPE
     assert data["failed_namespace"]==scope["failed_namespace"]==P.FAILED
     assert data["failed_parent"]==scope["failed_parent"]==P.FAILED_PARENT
     assert P.equal(data["private_directories"],ready["private_directories"])
@@ -62,7 +67,12 @@ def validate_mounts(data,ready,scope):
 
 def pin(phase, digest):
     assert re.fullmatch("[a-f0-9]{64}",digest) and int(digest,16)
-    return P.pin(P.kit(phase)/"verified-drain.json",digest)
+    key=P.pin(P.kit(phase)/"verified-drain.json",digest)
+    if phase==P.NEG:
+        assert key==P.DENIAL
+    else:
+        assert phase==P.EOF and digest not in (P.DENIAL["sha256"],P.FAILED_EOF["sha256"])
+    return key
 
 
 def identity(record, phase, negative, c):
@@ -75,6 +85,10 @@ def identity(record, phase, negative, c):
     assert record["worker_started"] is (phase==P.EOF)
     assert type(record["protocol_frames"]) is int and record["protocol_frames"]==0
     assert record["negative_drain"]==negative
+    if phase==P.NEG:
+        assert negative is None and record["scope"]==P.DENIAL_SCOPE and record==read(P.DENIAL)
+    else:
+        assert negative==P.DENIAL and record["failed_eof"]==P.FAILED_EOF
     assert record["source_candidate"]==P.CANDIDATE and record["source_compiler_acceptance"]==P.ACCEPTED
     assert record["controls"]==P.REFS and record["custody_before"]==record["custody_after"]
     for key in ("node","worker","required_checkpoint_chain","required_strict_scope"):
@@ -95,6 +109,11 @@ def stage(phase, key, negative, records, controls):
     identity(data,phase,negative,records[1])
     scope, plan, stdout, release = (read(data[k]) for k in ("scope","namespace_plan","stdout","guard_release"))
     fit = P.diagnostic(data["fit"])
+    assert key==pin(phase,key["sha256"])
+    if phase==P.EOF:
+        P.v3_sources(plan["source_revision"])
+        P.v3_sources(controls["checked_source"])
+        P.D.blobs(controls["checked_source"],plan["source_files"] | P.SOURCE_RUST)
     assert fit["negative_drain"]==negative and fit["release"]==P.REFS["release"]
     assert fit["fleet_acceptance"]==P.REFS["fleet"]
     historical=matched(fit,controls)
@@ -177,7 +196,7 @@ def assemble(records,plan,drain,drain_ref,second,eof):
         guard_cpu=44,terminal_cpu=45,exclusive_cpus=A.CPUS + A.SIBLINGS,
         positive_worker_eof=eof,required_checkpoint_chain=prospect["required_checkpoint_chain"],
         required_strict_scope=prospect["required_strict_scope"],preceding_warm_write_cursor=117404387187,
-        checkpoint_metadata_refresh=refresh(prospect,read(REFRESH)),failed_namespace=P.FAILED,failed_parent=P.FAILED_PARENT,
+        checkpoint_metadata_refresh=refresh(prospect,read(REFRESH)),failed_namespace=P.FAILED,failed_parent=P.FAILED_PARENT,failed_eof=P.FAILED_EOF,
         runtime_maximum_seconds=A.MAX_SECONDS,producer_ram_bytes=A.RAM,
         disk_bytes_whole_tree=A.TREE,placement_home_bytes=A.TOTAL_DISK)
     assert prof["retained_predecessor_write_cursor"]==bank["result"]["reference"]["next_write_version"]==117322435036
@@ -195,7 +214,7 @@ def assemble(records,plan,drain,drain_ref,second,eof):
         compiled_source=prof["compiled_source"],fixture_pid1_drain=drain_ref,exact_disk_namespace_fixture=drain_ref,
         qualified_namespace_stdout=drain["stdout"],fixture_inputs=plan["readonly_bindings"],fixture_scope=drain["scope"],
         native_mount_and_cli_preflight_passed=True,worker_started=False,production_admitted=False,publication_authorized=False)
-    proof.update(positive_worker_eof=eof,positive_scope=second["scope"],positive_stdout=second["stdout"],
+    proof.update(failed_eof=P.FAILED_EOF,positive_worker_eof=eof,positive_scope=second["scope"],positive_stdout=second["stdout"],
         worker_exec_proof=second["worker_exec_proof"],worker_eof_only=True,
         checkpoint_chain=prof["required_checkpoint_chain"],strict_scope=prof["required_strict_scope"])
     return {"recorded-extent.json":extent,"profile.json":prof,"preflight.json":proof}
