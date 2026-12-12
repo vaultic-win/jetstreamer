@@ -24,6 +24,11 @@ class Recipe(unittest.TestCase):
         j=C['bound'](dict(path=str(C['DONOR']/'sources.json'),sha256=C['BASE_INPUTS']))
         r=C['compiler_vectors'](j)
         self.assertEqual(len(r['commands']),12)
+        for cmd in (r['commands'][0],r['commands'][-1]):
+            self.assertEqual(cmd[cmd.index('--out-dir')+1],str(C['KIT']/'output/build'))
+        self.assertIn('subprocess.run(cmd,cwd=directory,env=env',(HERE/'actor.py').read_text())
+        self.assertTrue(C['unit']('build').endswith('-dec12-v2.service'))
+        self.assertTrue(C['KIT'].name.endswith('-dec12-v2'))
         self.assertEqual(len(r['tests']),10);self.assertEqual(len(set(r['tests'])),10)
         for n in r['tests']:
             path=HERE.parent/'src'/((n.split('::')[0] if n.split('::')[0]!='tests' else 'main')+'.rs')

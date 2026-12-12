@@ -4,21 +4,21 @@ This package builds and tests the failed epoch 230 utility and allows five indep
 
 ## Source selection and qualification
 
-Integrate this branch including ancestor 1742d7e2556e033bbe52b104ca6dd55019aed404 into account-updates and fetch the published tip. Run the preparer from the clean integrated or ancestor checkout. It checks the remote and verifies repository blobs before emitting the plan. It uses the actual accepted 266 compiler provenance for rustc 1.98 and six exact release rlibs. No Cargo dependency resolution or downloads are needed. The immutable kit includes four Rust source modules and the actor scripts. The test binary and final binary each emit dep-info against those four kit-local modules. All ten test commands are required. The final artifact is built after all ten pass.
+Integrate this branch including ancestor 1742d7e2556e033bbe52b104ca6dd55019aed404 into account-updates and fetch the published tip. Run the preparer from the clean integrated or ancestor checkout. It checks the remote and verifies repository blobs before emitting the plan. It uses the actual accepted 266 compiler provenance for rustc 1.98 and six exact release rlibs. No Cargo dependency resolution or downloads are needed. The immutable kit includes four Rust source modules and the actor scripts. Both rustc invocations use the admitted build output as their working and output directory so the source package stays read-only. The test binary and final binary each emit dep-info against those four kit-local modules. All ten test commands are required. The final artifact is built after all ten pass.
 
 First run the offline metadata tests. Root can prepare the dedicated no-clobber kit, then dispatch a single phase with a fresh fit:
 
 ```sh
 P=/home/ubuntu/.jetstreamer-private
 V=/var/lib/jetstreamer
-Q=$P/foundation230-original99689371-reclaim-dec12/tools/epoch230-failed-scratch/qualification
-K=$V/horizon230-99689371-original-failed-scratch-qualification-dec12-v1
+Q=$P/foundation-reclaim230-union-v990-dec12/tools/epoch230-failed-scratch/qualification
+K=$V/horizon230-99689371-original-failed-scratch-qualification-dec12-v2
 N=$V/horizon266-115155416-controls-union-v989-dec12-v1-native/native-roster-release.json
 NH=3bdb4e56983f1f111812e139dee8916d6ea3d6c002c0c5a06f642f9f74209dab
 R=/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v989/completion.json
 RH=eb1824d2d446bafd267a932163a1120b90bf0798031cabf1d10e0d2ef06e264b
 sudo -n /usr/bin/python3 -IB "$Q/test_metadata.py"
-sudo -n /usr/bin/python3 -IB "$Q/prepare.py" --stage "$P/epoch230-original-failed-scratch-qualification-dec12-v1" --seal
+sudo -n /usr/bin/python3 -IB "$Q/prepare.py" --stage "$P/epoch230-original-failed-scratch-qualification-dec12-v2" --seal
 sudo -n /usr/bin/python3 -IB "$K/admit.py" build --release "$N" "$NH" --report "$R" "$RH"
 # After the exact unit exits:
 sudo -n /usr/bin/python3 -IB "$K/finish.py" build
