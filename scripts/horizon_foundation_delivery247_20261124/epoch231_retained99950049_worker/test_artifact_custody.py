@@ -19,7 +19,7 @@ def fixture_receipt(recipe):
     retained=record(M['RETAINED'],'3'*64,2,0o500)
     original=record(M['COMPANION'],'3'*64,1,0o755)
     companion=record(M['COMPANION'],'4'*64,3,0o755)
-    return dict(schema='foundation-epoch231-99941839-historical-worker-build-v2',production_artifact=dict(source_command_index=1,copied_from=original,retained=retained),stdio_artifact=dict(command_index=4,environment_key=M['ENV_KEY'],environment_value=M['RETAINED'],before=copy.deepcopy(retained),after=copy.deepcopy(retained),exit_code=0),cargo_companion=companion,cargo_companion_same_as_production=False,candidate_build_sha256='3'*64,worker_sha256='3'*64,worker_bytes=16,retained_production_binary_unchanged=True,production_source_unchanged=True,command_results=[dict(index=i,argv=a,scope=recipe['command_scopes'][i],exit_code=0,stdio_environment={M['ENV_KEY']:M['RETAINED']} if i==4 else {}) for i,a in enumerate(recipe['argv'])])
+    return dict(schema='foundation-epoch231-99950049-historical-worker-build-v1',production_artifact=dict(source_command_index=1,copied_from=original,retained=retained),stdio_artifact=dict(command_index=4,environment_key=M['ENV_KEY'],environment_value=M['RETAINED'],before=copy.deepcopy(retained),after=copy.deepcopy(retained),exit_code=0),cargo_companion=companion,cargo_companion_same_as_production=False,candidate_build_sha256='3'*64,worker_sha256='3'*64,worker_bytes=16,retained_production_binary_unchanged=True,production_source_unchanged=True,command_results=[dict(index=i,argv=a,scope=recipe['command_scopes'][i],exit_code=0,stdio_environment={M['ENV_KEY']:M['RETAINED']} if i==4 else {}) for i,a in enumerate(recipe['argv'])])
 
 class ArtifactCustody(unittest.TestCase):
     def test_rebuilt_cargo_companion_preserves_retained_production(self):

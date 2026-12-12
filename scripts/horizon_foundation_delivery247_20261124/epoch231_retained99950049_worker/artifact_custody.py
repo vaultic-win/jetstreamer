@@ -66,7 +66,7 @@ def validate_record(record,path,retained=False):
     if retained:assert ident['st_nlink']==1 and stat.S_IMODE(ident['st_mode'])==0o500
 
 def validate_worker_receipt(receipt,recipe):
-    assert receipt['schema']=='foundation-epoch231-99941839-historical-worker-build-v2'
+    assert receipt['schema']=='foundation-epoch231-99950049-historical-worker-build-v1'
     assert recipe['artifact_contract']==dict(retained_path=RETAINED,cargo_companion_path=COMPANION,stdio_environment_key=ENV_KEY,candidate_command_index=1,stdio_command_index=4)
     production=receipt['production_artifact'];assert production['source_command_index']==1
     retained=production['retained'];original=production['copied_from'];companion=receipt['cargo_companion']
