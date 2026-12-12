@@ -212,7 +212,7 @@ const SCOPES: &[Scope] = &[
             "foundation-229-98994104-bank98989675-verification-collect-v1.service",
         ],
         actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch229_98994104_bank98989675/verify_private.py"
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch229_98994104_bank98989675_operator_v3/verify_private.py"
         ),
         admin_cores: ("7", "7,71"),
         verify_cores: ("0-1", "0-1,64-65"),
@@ -1333,6 +1333,22 @@ mod tests {
         assert!(route("horizon-qualify-229-98994104-bank98989414-disk-v1.service").is_none());
         assert!(route("foundation-229-98994104-bank98989414-verification-dispatch-v2.service").is_none());
     }
+    #[test]
+    fn sixth229_verifier_binds_joint_registry_and_collector_aliases() {
+        let (scope, stage) = route("foundation-229-98994104-bank98989675-verification-dispatch-v1.service").unwrap();
+        assert_eq!(stage, Stage::Dispatch);
+        let actor = std::str::from_utf8(scope.actor).unwrap();
+        for pin in [
+            "epoch229_98994104_bank98989675_operator_v3/verify_private.py",
+            "_startup264_v3.rs", "_retained230_99698428.rs",
+            "08ccafa13c70dfc19b8acee7709ef0a98117809d",
+            "main_retained230_next.rs", "terminal_retained230_next.rs", "hourly_retained230_next.rs",
+            "assert hashlib.sha256(compiled).hexdigest()", r#"assert git("show", f"{tip}:{path}") == compiled"#,
+        ] {
+            assert!(actor.contains(pin), "missing {pin}");
+        }
+    }
+
     #[test]
     fn sixth229_verifier_is_separate_and_reuses_only_drained_replay_cores() {
         let (scope, stage) = route("foundation-229-98994104-bank98989675-verification-dispatch-v1.service").unwrap();
