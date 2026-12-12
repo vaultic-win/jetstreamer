@@ -34,15 +34,25 @@ def prior_fields(build, manifest, old):
     return True
 
 
+def custody(path, mode, group, reference, result):
+    # rustc created this one historical harness under the original 0077 umask.
+    # Match the result authenticated by the accepted build, never run or chmod it.
+    if path == OLD/'output/build/native-tests':
+        assert group == 0 and mode & 0o7777 == 0o700
+        assert reference == result['native_tests'] == dict(path=str(path),
+            sha256='53536c34806c6424b329907a18f42ed526b2f4cd1d7361cbecc562d89d4e102e')
+    else:
+        assert mode & 0o222 == 0
+
+
 def identity(path):
     path = Path(path); before = path.lstat()
     reference = C['ref'](path); after = path.lstat()
     fields = ('st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_gid', 'st_nlink', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
     assert all(getattr(before, k) == getattr(after, k) for k in fields)
     assert path.resolve(strict=True) == path and path.is_file() and before.st_uid == 0 and before.st_nlink == 1
-    # The original rustc test harness was retained without the final artifact's
-    # chmod. Record it exactly; never chmod or execute that historical harness.
-    assert before.st_mode & 0o222 == 0 or (path == OLD/'output/build/native-tests' and before.st_mode & 0o077 == 0o055)
+    result = C['bound'](C['bound'](R['OLD_BUILD'])['result']) if path == OLD/'output/build/native-tests' else None
+    custody(path, before.st_mode, before.st_gid, reference, result)
     return dict(reference=reference, metadata={k:getattr(before, k) for k in fields})
 
 

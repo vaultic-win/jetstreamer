@@ -29,6 +29,19 @@ def compiler_fixture():
 
 
 class Source(unittest.TestCase):
+    def test_historical_harness_matches_exact_owner_only_mode_and_original_receipt(self):
+        path = P['OLD']/'output/build/native-tests'
+        ref = dict(path=str(path), sha256='53536c34806c6424b329907a18f42ed526b2f4cd1d7361cbecc562d89d4e102e')
+        result = dict(native_tests=ref)
+        P['custody'](path, 0o100700, 0, ref, result)
+        changed = dict(ref, sha256='0'*64)
+        for values in [(path,0o755,0,ref,result),(path,0o700,1000,ref,result),
+                       (path,0o4700,0,ref,result),(path,0o700,0,changed,result),
+                       (path,0o700,0,ref,dict(native_tests=changed)),
+                       (path.with_name('other'),0o700,0,ref,result)]:
+            with self.assertRaises(AssertionError):
+                P['custody'](*values)
+
     @classmethod
     def setUpClass(cls):
         cls.old=R['original']();cls.out=R['render']()
