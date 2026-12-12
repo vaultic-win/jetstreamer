@@ -324,6 +324,12 @@ pub(super) fn ext4_receipt_schemas(scope: &focused::Focused) -> (String, String)
     }
 }
 
+pub(super) fn checked_ext4_owner_affinity(scope: &focused::Focused, owner: &Value) -> Result<()> {
+    ensure!(units::parse_cpu_list(text(owner, "AllowedCPUs")?)? == units::parse_cpu_list(scope.cpus)?
+        && owner["MemorySwapMax"] == "0", "ext4 producer CPU or swap limit changed");
+    Ok(())
+}
+
 pub(super) fn live_ext4(
     n: &mut Native,
     scope: &focused::Focused,
@@ -447,9 +453,6 @@ pub(super) fn live_ext4(
             && guard["plan_sha256"] == plan_ref.sha256
             && guard["producer_invocation_id"] == invocation
             && guard["producer"]["pid"] == pid
-            && units::parse_cpu_list(text(&owner, "AllowedCPUs")?)?
-                == units::parse_cpu_list(scope.cpus)?
-            && owner["MemorySwapMax"] == "0"
             && (mapped.dev(), mapped.ino()) == (sealed.dev(), sealed.ino())
             && (scratch.dev(), scratch.ino()) == (backing.dev(), backing.ino())
             && scratch.dev() == DEVICE
@@ -464,6 +467,7 @@ pub(super) fn live_ext4(
         retained266_115161723::live_startup(&startup, &profile, invocation, pid, mount_ns)?;
     }
     focused::Focused::verify_live_readonly_inputs(&profile, pid)?;
+    checked_ext4_owner_affinity(scope, &owner)?;
     let memory = live::finite_owner(&owner, scope.unit, invocation, scope.producer_memory)?;
     Ok(LiveReplay {
         reference,
@@ -479,6 +483,24 @@ pub(super) fn live_ext4(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_266_115161723_active_service_affinity_preserves_the_exact_six_cores() -> Result<()> {
+        let scope = &focused::RETAINED_115161723_266;
+        let owner = json!({"AllowedCPUs":"56-61","MemorySwapMax":"0"});
+        checked_ext4_owner_affinity(scope, &owner)?;
+        for cpus in ["56-60", "56-62", "56-63", "56-61,120-125", "0-5"] {
+            let mut changed=owner.clone();changed["AllowedCPUs"]=json!(cpus);
+            assert!(checked_ext4_owner_affinity(scope,&changed).is_err(), "{cpus}");
+        }
+        for swap in [Value::Null,json!("1"),json!("max")] {
+            let mut changed=owner.clone();changed["MemorySwapMax"]=swap;
+            assert!(checked_ext4_owner_affinity(scope,&changed).is_err());
+        }
+        assert_eq!(scope.producer_memory,192 << 30);
+        assert_eq!(scope.scratch_cap,160 << 30);
+        Ok(())
+    }
 
     #[test]
     fn candidate_cpu_and_guard_charges_match_the_ext4_trial() -> Result<()> {

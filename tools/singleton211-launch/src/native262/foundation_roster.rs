@@ -2049,6 +2049,33 @@ fn physical_stop_288(n: &mut Native, booking: &Value) -> Result<Option<Bound>> {
 
 #[cfg(test)]
 mod roster_tests {
+
+    #[test]
+    fn retained_266_115161723_production_cpu_quote_and_guard_route_are_exact() -> Result<()> {
+        use super::*;
+        let scope = focused::first_hourly(retained266_115161723::UNIT).context("registered scope")?;
+        let selected = units::parse_cpu_list(fixed_266_producer_cpus(scope.replay.unit).context("producer CPUs")?)?;
+        assert!(six_cpu_hourly_producer(scope.replay.unit));
+        units::affinity_width(&json!({"cpu_affinity":selected}), 6)?;
+        assert_eq!(selected, units::parse_cpu_list("56-61")?);
+        check_first_hourly_placement(scope, scope.all_cpus)?;
+        let physical = units::parse_cpu_list(scope.exclusive)?;
+        replay296::verify_cpu_group(scope.all_cpus, &physical)?;
+        assert_eq!(scope.all_cpus, "56-63");
+        assert_eq!(scope.guard_cpu, 62);
+        assert_eq!(scope.terminal_cpu, 63);
+        assert!(sampled_ext4_guard(scope.replay.guard));
+        assert!(!sampled_ext4_guard("foreign"));
+        assert_eq!(scope.replay.scratch_cap, 160 << 30);
+        assert_eq!(scope.replay.producer_memory, 192 << 30);
+        assert_eq!(retained266_115161723::SAMPLING, 10 << 30);
+        assert_eq!(fixed_266_producer_cpus(retained266_115155416::UNIT), Some(retained266_115155416::CPUS));
+        assert!(fixed_266_producer_cpus("foreign").is_none());
+        assert!(units::affinity_width(&json!({"cpu_affinity":selected}), 10).is_err());
+        assert!(check_first_hourly_placement(scope, "56-65").is_err());
+        Ok(())
+    }
+
     #[test]
     fn root_singleton_qualification_requires_both_matching_owners_and_scratch() {
         use super::*;
@@ -2309,6 +2336,36 @@ mod roster_tests {
     }
 }
 
+fn check_first_hourly_placement(scope: &focused::FirstHourly, all_cpus: &str) -> Result<()> {
+    let placement = units::parse_cpu_list(all_cpus)?;
+    let width = if scope.replay.unit == disk230::UNIT {
+        11
+    } else if six_cpu_hourly_producer(scope.replay.unit) {
+        8
+    } else if scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit) {
+        6
+    } else {
+        10
+    };
+    units::affinity_width(&json!({"cpu_affinity":placement}), width)?;
+    Ok(())
+}
+
+fn fixed_266_producer_cpus(unit: &str) -> Option<&'static str> {
+    match unit {
+        disk266::UNIT => Some(disk266::CPUS),
+        disk266::recorder::UNIT => Some(disk266::recorder::CPUS),
+        recorder266_115127248::UNIT => Some(recorder266_115127248::CPUS),
+        recorder266_115133733::UNIT => Some(recorder266_115133733::CPUS),
+        retained266_115155416::UNIT => Some(retained266_115155416::CPUS),
+        retained266_115161723::UNIT => Some(retained266_115161723::CPUS),
+        retained266_115150480::UNIT => Some(retained266_115150480::CPUS),
+        retained266_115143762::UNIT => Some(retained266_115143762::CPUS),
+        recorder266_115139016::UNIT => Some(recorder266_115139016::CPUS),
+        _ => None,
+    }
+}
+
 fn six_cpu_hourly_producer(unit: &str) -> bool {
     [
         disk230::stock::UNIT,
@@ -2317,6 +2374,7 @@ fn six_cpu_hourly_producer(unit: &str) -> bool {
         recorder266_115127248::UNIT,
         recorder266_115133733::UNIT,
         retained266_115155416::UNIT,
+        retained266_115161723::UNIT,
         retained266_115150480::UNIT,
         retained266_115143762::UNIT,
         recorder266_115139016::UNIT,
@@ -2418,6 +2476,10 @@ fn latest_guard_invocation(n: &Native, plan: &Value) -> Result<String> {
     Ok(latest.context("no completed Foundation guard sample")?.1)
 }
 
+fn sampled_ext4_guard(guard: &str) -> bool {
+    [disk230::GUARD, disk230::stock::GUARD, disk264::GUARD, disk264::successor::GUARD, disk264_standalone::GUARD, disk264_standalone::RETRY_GUARD, standalone264_114121424::GUARD, standalone264_114128536::GUARD, retained264_114149276::GUARD, retained264_114141852::GUARD, standalone264_114135306::GUARD, disk266::GUARD, disk266::recorder::GUARD, recorder266_115127248::GUARD, recorder266_115133733::GUARD, retained266_115155416::GUARD, retained266_115161723::GUARD, retained266_115150480::GUARD, retained266_115143762::GUARD, recorder266_115139016::GUARD, disk229_standalone::GUARD, causal229_98986209::GUARD, later229_98986209::GUARD, third229_98986209::GUARD, fourth229_98986209::GUARD, retained229_98994104::GUARD, fifth229_98994104::GUARD, disk229_trace::GUARD, disk230_corrected::GUARD, stock230_99649822::GUARD, stock230_99657573::GUARD, stock230_99665644::GUARD, retained230_99689371::GUARD, retained230_99689371_retry::GUARD, retained230_99681184::GUARD, stock230_99673304::GUARD, recovered212_91642648::GUARD, retained212_91649763::GUARD, retained212_91656907::GUARD, retained212_91664048::GUARD, retained212_91671049::GUARD, retained212_91677935::GUARD].contains(&guard)
+}
+
 fn guard_binding(
     n: &mut Native,
     epoch: u64,
@@ -2507,7 +2569,7 @@ fn guard_binding(
             SCRATCH_RETRY_V4_99610874_230_GUARD
         } else if guard == RETAINED_99618434_230.guard {
             RETAINED_99618434_230_GUARD
-        } else if [disk230::GUARD, disk230::stock::GUARD, disk264::GUARD, disk264::successor::GUARD, disk264_standalone::GUARD, disk264_standalone::RETRY_GUARD, standalone264_114121424::GUARD, standalone264_114128536::GUARD, retained264_114149276::GUARD, retained264_114141852::GUARD, standalone264_114135306::GUARD, disk266::GUARD, disk266::recorder::GUARD, recorder266_115127248::GUARD, recorder266_115133733::GUARD, retained266_115155416::GUARD, retained266_115150480::GUARD, retained266_115143762::GUARD, recorder266_115139016::GUARD, disk229_standalone::GUARD, causal229_98986209::GUARD, later229_98986209::GUARD, third229_98986209::GUARD, fourth229_98986209::GUARD, retained229_98994104::GUARD, fifth229_98994104::GUARD, disk229_trace::GUARD, disk230_corrected::GUARD, stock230_99649822::GUARD, stock230_99657573::GUARD, stock230_99665644::GUARD, retained230_99689371::GUARD, retained230_99689371_retry::GUARD, retained230_99681184::GUARD, stock230_99673304::GUARD, recovered212_91642648::GUARD, retained212_91649763::GUARD, retained212_91656907::GUARD, retained212_91664048::GUARD, retained212_91671049::GUARD, retained212_91677935::GUARD].contains(&guard) {
+        } else if sampled_ext4_guard(guard) {
             disk230::GUARD_IMAGE
         } else if guard == RETAINED_99625903_230.guard {
             RETAINED_99625903_230_GUARD
@@ -4042,14 +4104,7 @@ fn measure(
         263 if matches!(&quote, Some(Quote::Restore263(_))) => restore263::CPUS,
         263 if delivery_263 => delivery263::CPUS,
         263 => BOOTSTRAP_263_CPU,
-        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == disk266::UNIT) => disk266::CPUS,
-        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == disk266::recorder::UNIT) => disk266::recorder::CPUS,
-        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == recorder266_115127248::UNIT) => recorder266_115127248::CPUS,
-        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == recorder266_115133733::UNIT) => recorder266_115133733::CPUS,
-        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == retained266_115155416::UNIT) => retained266_115155416::CPUS,
-        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == retained266_115150480::UNIT) => retained266_115150480::CPUS,
-        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == retained266_115143762::UNIT) => retained266_115143762::CPUS,
-        266 if first_hourly_quote.is_some_and(|scope| scope.replay.unit == recorder266_115139016::UNIT) => recorder266_115139016::CPUS,
+        266 if let Some(cpus) = first_hourly_quote.and_then(|scope| fixed_266_producer_cpus(scope.replay.unit)) => cpus,
         266 if matches!(&quote, Some(Quote::Holding266(_))) => holding266::CPUS,
         266 if verify_266_overlap => window266_next::OVERLAP_CPU,
         266 if next_266 => NEXT_266_CPU,
@@ -4273,17 +4328,7 @@ fn measure(
             &following_230_group
         }
         Some(Quote::Focused(_, _)) if let Some(scope) = first_hourly_quote => {
-            let placement = units::parse_cpu_list(scope.all_cpus)?;
-            let width = if scope.replay.unit == disk230::UNIT {
-                11
-            } else if six_cpu_hourly_producer(scope.replay.unit) {
-                8
-            } else if scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit) {
-                6
-            } else {
-                10
-            };
-            units::affinity_width(&json!({"cpu_affinity":placement}), width)?;
+            check_first_hourly_placement(scope, scope.all_cpus)?;
             let group = first_hourly_quote_group.as_ref().context("first-hourly physical cores")?;
             replay296::verify_cpu_group(scope.all_cpus, group)?;
             group
