@@ -33,12 +33,20 @@ def once(text, old, new):
     return text.replace(old, new)
 
 
+E266_SELECTOR = 'native262::foundation_roster::verification_handoff::tests::retained266_joint_dispatch_preserves_original_worker_and_collect'
+E266_SUITE = dict(native=[dict(selector=E266_SELECTOR, ignored=False)], collector=[], fleet=[])
+
+
 def additions(kind, packet, suites):
     # Repeated donor tests keep their exact original invocation, including ignored status.
     combined = {}
     for suite in suites:
         rows = suite[kind]
-        assert rows and len({r["selector"] for r in rows}) == len(rows)
+        if not rows:
+            assert kind in ("collector", "fleet") and suite == E266_SUITE
+            assert suite["native"][0]["ignored"] is False
+            continue
+        assert len({r["selector"] for r in rows}) == len(rows)
         for row in rows:
             assert set(row) == {"selector", "ignored"} and NAME.fullmatch(row["selector"])
             assert type(row["ignored"]) is bool
