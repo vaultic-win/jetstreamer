@@ -3,7 +3,7 @@ import argparse,copy,hashlib,json,os,re,runpy
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 TREE=HERE.parents[2]
-NS=HERE.with_name('epoch264_114149276_retry484')
+NS=HERE.with_name('epoch264_114149276_retry484_v3')
 I=runpy.run_path(str(NS/'namespace_inputs.py'));S=runpy.run_path(str(NS/'source_policy.py'))
 W=runpy.run_path(str(NS/'worker_exec_probe.py'));M=runpy.run_path(str(NS/'mount_namespace.py'))
 V=Path('/var/lib/jetstreamer');STATE=V/'horizon264-114149276-retained-disk-v2';ROOT=S['PRODUCTION']
@@ -21,6 +21,17 @@ def guard(drain,scope,result,read):
     assert sample['producer_invocation_id']==producer['InvocationID'] and sample['producer_stop_enabled'] is True
     assert sample['trip_reason'] is None and sample['workers']==[] and sample['root_physical_observation']['exceeds_budget'] is False
     assert sample['guard_sha256']==scope['profile']['guard']['sha256']
+    transport=runpy.run_path(str(NS/'guard_proof.py'))
+    assert drain['guard_copy_helper']['sha256']==sha((NS/'guard_proof.py').read_bytes())
+    ready=dict(invocation=producer['InvocationID'],pid=int(producer['MainPID']),scope_sha256=drain['fixture_scope']['sha256'])
+    kit=Path(drain['fixture_scope']['path']).parent
+    transport['validate_transport'](drain['guard_copy'],kit,ready,drain['fixture_scope']['sha256'])
+    assert drain['guard_copy']['original']==drain['guard_sample']
+    assert read(drain['guard_copy']['readable'])==sample
+    transport['validate_sample'](sample,ready,scope['profile']['unit'],drain['guard_plan'],scope['profile']['guard'])
+    failure=runpy.run_path(str(NS/'failure_policy.py'))
+    assert drain['prior_namespace_failure']==failure['FAILURE']
+    failure['validate'](read(failure['FAILURE']))
     assert drain['pid1_success_cursor'].startswith('s=') and drain['fixture_drained'] is True
     remount=read(drain['remount_proof'])
     M['validate_proof'](remount,scope,drain['fixture_scope']['sha256'],producer['InvocationID'],int(producer['MainPID']),remount['private_mount_namespace'])
