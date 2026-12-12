@@ -5,11 +5,9 @@ M=runpy.run_path(str(Path(__file__).resolve().parent/'common.py'))
 V,KIT,CONTROL,UNIT,REPO,REV,LOCK,IMAGE=(M[k] for k in ('V','KIT','CONTROL','UNIT','REPO','REV','LOCK','IMAGE'))
 ref,bound,read,run,save,props=(M[k] for k in ('ref','bound','read','run','save','props'))
 HERE = Path(__file__).resolve().parent
-HELPER_DIR = HERE if HERE == CONTROL else HERE.parent/'epoch212_91671049_parent'
-SHARED = {name: HELPER_DIR/name for name in ('qualified_release.py','controller227_next.py')}
-RELEASE_SOURCE = SHARED['qualified_release.py']
+RELEASE_SOURCE = (HERE if HERE == CONTROL else HERE.parent/'epoch231_retained99950049_worker')/'qualified_release.py'
 Q = runpy.run_path(str(RELEASE_SOURCE))
-MEMBERS={'controller227_next.py','qualified_release.py','donor.py','protocol-cache-binding.json','runtime-settings.json','contract.py','worker_contract.py','worker-sources.json','worker_artifact_custody.py','retained_protocol.py','common.py','custody.py','build.py','verify-drain.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','worker-recipe.json','parent-sources.json','source_watches.py'}
+MEMBERS={'qualified_release.py','donor.py','protocol-cache-binding.json','runtime-settings.json','contract.py','worker_contract.py','worker-sources.json','worker_artifact_custody.py','retained_protocol.py','common.py','custody.py','build.py','verify-drain.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','worker-recipe.json','parent-sources.json','source_watches.py'}
 
 def check():
     assert __debug__ and os.geteuid()==0 and Path(__file__).resolve()==CONTROL/'launch.py'
@@ -62,12 +60,7 @@ def main():
         c=custody['custody'](binding)
         disk=M['IMAGE_BYTES']-c['image']['allocated_bytes']+M['EVIDENCE']
         assert disk>0
-        controllers=census['checkpoint_227_controllers']
-        if controllers and controllers[0]['Id']=='qa-227-checkpoint-98257605-retained-controller-v1.service':
-            route=runpy.run_path(str(SHARED['controller227_next.py']))
-            fit=route['live'](census,KIT,{38,39},M['MEMORY'],disk,binding['release'])
-        else:
-            fit=fitter['live'](census,KIT,{38,39},M['MEMORY'],disk)
+        fit=fitter['live'](census,KIT,{38,39},M['MEMORY'],disk)
         M['check_window'](binding,time.time())
         assert M['worker_binding'](binding['worker_drain'],binding['worker'],binding['worker_recipe'])==binding['worker_binding']
         assert custody['metadata'](IMAGE)=={k:v for k,v in c['image'].items() if k!='filesystem_uuid'}
