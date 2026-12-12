@@ -4,6 +4,7 @@
 use super::*;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
+mod periodic256;
 mod periodic296;
 
 const PLAN_SCHEMA: &str = "jetstreamer-r2-fallback-ready-status-plan-v1";
@@ -35,6 +36,8 @@ struct Plan {
     #[serde(default)]
     operator_before: Option<Bound>,
     archive_receipt: Bound,
+    #[serde(default)]
+    delivery256: Option<Bound>,
     deletion_intent: PathBuf,
     deletion_receipt: PathBuf,
 }
@@ -385,13 +388,16 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
     } else {
         ensure!(
             (plan.schema == PLAN_SCHEMA && (201..=300).contains(&plan.epoch))
-                || (plan.schema == periodic296::SCHEMA && plan.epoch == 296),
+                || (plan.schema == periodic296::SCHEMA && plan.epoch == 296)
+                || (plan.schema == periodic256::SCHEMA && plan.epoch == 256),
             "invalid Foundation fallback status deletion plan"
         );
         Path::new("/home/ubuntu/.jetstreamer-private")
     };
     ensure!(
-        plan.status_delete_authorized && !plan.archive_or_sidecar_mutations,
+        plan.status_delete_authorized
+            && !plan.archive_or_sidecar_mutations
+            && (plan.delivery256.is_some() == (plan.schema == periodic256::SCHEMA)),
         "invalid fallback ready deletion plan"
     );
     destination(
@@ -411,6 +417,8 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
     let object_etag = if anza {
         let completion = serde_json::from_slice(&completion_raw)?;
         validate_anza_completion(&completion, plan.epoch, &sha(&raw_status), &status)?
+    } else if plan.schema == periodic256::SCHEMA {
+        periodic256::validate(plan, plan_bound, &completion_raw, &raw_status, &status)?
     } else if plan.schema == periodic296::SCHEMA {
         periodic296::validate(plan, &completion_raw, &raw_status, &status)?
     } else if plan.operator_intent.is_some() || plan.operator_before.is_some() {
@@ -512,11 +520,15 @@ fn existing<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>> {
     }
 }
 
-fn persist<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+fn persist<T: Serialize>(path: &Path, value: &T, schema: &str) -> Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0o600)
+        .mode(if schema == periodic256::SCHEMA {
+            0o400
+        } else {
+            0o600
+        })
         .open(path)?;
     serde_json::to_writer_pretty(&mut file, value)?;
     file.write_all(b"\n")?;
@@ -637,7 +649,7 @@ pub(super) async fn run() -> Result<()> {
         return Ok(());
     }
     if prior_intent.is_none() {
-        persist(&plan.deletion_intent, &intent)?;
+        persist(&plan.deletion_intent, &intent, &plan.schema)?;
     }
     let intent_raw =
         read_stable_bounded(&plan.deletion_intent, MAX_STATUS_BYTES, "deletion intent")?;
@@ -685,6 +697,7 @@ pub(super) async fn run() -> Result<()> {
             authenticated_ready_pair_after: true,
             verified_unix_seconds: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
         },
+        &plan.schema,
     )?;
     println!("{}", plan.deletion_receipt.display());
     Ok(())
@@ -752,6 +765,7 @@ mod tests {
             operator_intent: None,
             operator_before: None,
             archive_receipt: evidence.clone(),
+            delivery256: None,
             deletion_intent: "invalid-relative-path".into(),
             deletion_receipt: "invalid-relative-path".into(),
         };
