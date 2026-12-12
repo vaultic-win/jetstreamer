@@ -37,6 +37,8 @@ pub(super) fn correction(
         // Finalized 91,659,981 names 91,659,979 as its parent. The legacy
         // false positive at 91,659,980 resolves to block 91,687,440.
         (212, 212, 91_635_542, 91_664_048) => Some(RETAINED_NEXT_SKIPS),
+        // The 6,100 new finalized blocks match the held index at every position.
+        (212, 212, 91_635_542, 91_671_049) => Some(RETAINED_NEXT_SKIPS),
         _ => None,
     }
 }
@@ -188,3 +190,7 @@ mod retained_91656907;
 #[cfg(test)]
 #[path = "epoch212_presence_retained91664048.rs"]
 mod retained_91664048;
+
+#[cfg(test)]
+#[path = "epoch212_presence_retained91671049.rs"]
+mod retained_91671049;
