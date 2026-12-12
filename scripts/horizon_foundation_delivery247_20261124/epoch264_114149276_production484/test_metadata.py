@@ -34,41 +34,14 @@ def joint():
     return {name:outputs[name] for name in A.SLICES}
 
 def fixture_models():
-    n=SimpleNamespace(**runpy.run_path(str(R.NS/'test_namespace.py')))
-    n.NamespaceTests.setUpClass();t=n.NamespaceTests()
-    negative,nscope,nout,nref=t.negative()
-    eref=dict(path=str(R.I['POSITIVE']/'verified-drain.json'),sha256='e'*64)
-    eof=copy.deepcopy(negative);eof.update(schema='foundation-264-114149276-eof-namespace-drain-v1',negative_fixture=nref,worker_started=True,copied_worker_eof_qualified=True)
-    eof['fixture_scope']=dict(path=str(R.I['POSITIVE']/'scope.json'),sha256='a'*64)
-    escope=dict(schema='foundation-264-114149276-eof-namespace-v1',profile=t.profile,negative_fixture=nref)
-    eout=dict(scope='a'*64,invocation='d'*32,exit=0,worker_started=True,copied_worker_eof_qualified=True,privileges_dropped=True,worker_exec_proof=t.proof())
-    data={}
-    for phase,drain,scope,out,ref in [('workerless',negative,nscope,nout,nref),('eof',eof,escope,eout,eref)]:
-        kit=R.I['NEGATIVE'] if phase=='workerless' else R.I['POSITIVE']
-        drain['producer']['MainPID']='123'
-        scope.update(host_mount_namespace=dict(device=4,inode=11),boot_id='12345678-1234-1234-1234-123456789abc')
-        drain.update(runner=dict(path=str(kit/'fixture.py'),sha256=A.sha((R.NS/('fixture_'+phase+'.py')).read_bytes())),mount_helper=dict(path=str(kit/'mount_namespace.py'),sha256=A.sha((R.NS/'mount_namespace.py').read_bytes())),stdout=dict(path=str(kit/'stdout'),sha256='1'*64),guard_sample=dict(path=str(kit/'guard/sample.json'),sha256='2'*64),remount_proof=dict(path=str(kit/'bootstrap-proof/remount.json'),sha256='3'*64))
-        out['remount_proof']=drain['remount_proof']
-        rows=[*scope['profile']['readonly_bindings'],scope['profile']['worker_binding']]
-        mounts=[dict(mount_id=100+i,parent_id=1,device=f"{os.major(row['device'])}:{os.minor(row['device'])}",root=row['path'],target=row['destination'],flags=['ro','nosuid','nodev','noexec'],optional=[],filesystem='ext4',source='/dev/test-only') for i,row in enumerate(rows)]
-        proof=dict(schema='foundation-264-114149276-private-bind-remount-v1',scope_sha256=drain['fixture_scope']['sha256'],invocation='d'*32,pid=123,host_mount_namespace=scope['host_mount_namespace'],private_mount_namespace=dict(device=4,inode=12),boot_id=scope['boot_id'],remount_flags=R.M['REMOUNT_FLAGS'],root_propagation_private=True,identities=[{k:row[k] for k in R.M['FIELD_NAMES']} for row in rows],before=mounts,after=mounts)
-        sample=dict(producer_invocation_id='d'*32,producer_stop_enabled=True,trip_reason=None,workers=[],root_physical_observation=dict(exceeds_budget=False),guard_sha256=scope['profile']['guard']['sha256'])
-        for binding,obj in [(ref,drain),(drain['fixture_scope'],scope),(drain['stdout'],out),(drain['guard_sample'],sample),(drain['remount_proof'],proof)]:data[binding['path']]=obj
-        data[scope['profile']['slot_ranges']['path']]=json.loads(t.kits[phase][1]['slot-ranges.json'])
-    v3=runpy.run_path(str(R.NS/'test_v3.py'))
-    for drain,scope,phase in [(negative,nscope,'workerless'),(eof,escope,'eof')]:
-        kit=R.I['NEGATIVE'] if phase=='workerless' else R.I['POSITIVE']
-        mirror,ready,guard_plan,sample=v3['guard_model'](kit,drain['fixture_scope']['sha256'],scope['profile'])
-        drain.update(guard_sample=mirror['original'],guard_copy=mirror,guard_plan=guard_plan,
-            guard_copy_helper=dict(path=str(kit/'guard_proof.py'),sha256=A.sha((R.NS/'guard_proof.py').read_bytes())),
-            prior_namespace_failure=v3['F']['FAILURE'])
-        data[mirror['original']['path']]=sample
-        data[mirror['readable']['path']]=sample
-        if phase=='eof':data[drain['remount_proof']['path']]['exec_child']=v3['exec_model'](scope['profile'])
-    eout['worker_exec_proof']['guard_release']=eof['guard_sample']
-    def read(row):
-        if row['path'] in data:return copy.deepcopy(data[row['path']])
-        return R.I['bound'](row)
+    v4=runpy.run_path(str(R.EOF_NS/'test_v4.py'))
+    nref,eref,data,read=v4['eof_model']()
+    # Copy genuine negative metadata only into the mutation test reader. The
+    # immutable v3 receipt and runtime files are never changed by these checks.
+    negative=R.I['bound'](nref)
+    data[nref['path']]=negative
+    for key in ('fixture_scope','stdout'):
+        data[negative[key]['path']]=R.I['bound'](negative[key])
     return nref,eref,data,read
 
 

@@ -4,8 +4,10 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 TREE=HERE.parents[2]
 NS=HERE.with_name('epoch264_114149276_retry484_v3')
-I=runpy.run_path(str(NS/'namespace_inputs.py'));S=runpy.run_path(str(NS/'source_policy.py'))
-W=runpy.run_path(str(NS/'worker_exec_probe.py'));M=runpy.run_path(str(NS/'mount_namespace.py'))
+EOF_NS=HERE.with_name('epoch264_114149276_retry484_eof_v4')
+I=runpy.run_path(str(EOF_NS/'namespace_inputs.py'));S=runpy.run_path(str(NS/'source_policy.py'))
+W=runpy.run_path(str(EOF_NS/'worker_exec_probe.py'));M=runpy.run_path(str(NS/'mount_namespace.py'))
+EOF_POLICY=runpy.run_path(str(EOF_NS/'failure_policy.py'))
 V=Path('/var/lib/jetstreamer');STATE=V/'horizon264-114149276-retained-disk-v2';ROOT=S['PRODUCTION']
 UNIT='horizon-qualify-264-114149276-retained-disk-v2.service';GUARD='horizon-264-114149276-retained-disk-protective-v2';TERMINAL='epoch264-114149276-retained-disk-terminal-v2.service'
 FIRST,LAST=114128537,114149276
@@ -16,13 +18,14 @@ def ref(name,value):return dict(path=str(STATE/name),sha256=sha(encode(value)))
 def pin(path,digest):assert I['digest_ok'](digest);return dict(path=str(path),sha256=digest)
 
 def guard(drain,scope,result,read):
+    phase_sources=NS if scope['profile']['unit']==I['UNITS']['workerless'] else EOF_NS
     sample=read(drain['guard_sample']);producer=drain['producer']
     assert re.fullmatch('[a-f0-9]{32}',producer['InvocationID']) and int(producer['InvocationID'],16)>0
     assert sample['producer_invocation_id']==producer['InvocationID'] and sample['producer_stop_enabled'] is True
     assert sample['trip_reason'] is None and sample['workers']==[] and sample['root_physical_observation']['exceeds_budget'] is False
     assert sample['guard_sha256']==scope['profile']['guard']['sha256']
-    transport=runpy.run_path(str(NS/'guard_proof.py'))
-    assert drain['guard_copy_helper']['sha256']==sha((NS/'guard_proof.py').read_bytes())
+    transport=runpy.run_path(str(phase_sources/'guard_proof.py'))
+    assert drain['guard_copy_helper']['sha256']==sha((phase_sources/'guard_proof.py').read_bytes())
     ready=dict(invocation=producer['InvocationID'],pid=int(producer['MainPID']),scope_sha256=drain['fixture_scope']['sha256'])
     kit=Path(drain['fixture_scope']['path']).parent
     transport['validate_transport'](drain['guard_copy'],kit,ready,drain['fixture_scope']['sha256'])
@@ -34,11 +37,13 @@ def guard(drain,scope,result,read):
     failure['validate'](read(failure['FAILURE']))
     assert drain['pid1_success_cursor'].startswith('s=') and drain['fixture_drained'] is True
     remount=read(drain['remount_proof'])
-    M['validate_proof'](remount,scope,drain['fixture_scope']['sha256'],producer['InvocationID'],int(producer['MainPID']),remount['private_mount_namespace'])
+    phase_mounts=runpy.run_path(str(phase_sources/'mount_namespace.py'))
+    phase_mounts['validate_proof'](remount,scope,drain['fixture_scope']['sha256'],producer['InvocationID'],int(producer['MainPID']),remount['private_mount_namespace'])
     assert result['remount_proof']==drain['remount_proof'] and result['privileges_dropped'] is True
 
 def fixture_pair(negative_ref,eof_ref,read=I['bound']):
     assert negative_ref['path']==str(I['NEGATIVE']/'verified-drain.json') and eof_ref['path']==str(I['POSITIVE']/'verified-drain.json')
+    assert negative_ref==EOF_POLICY['NEGATIVE']
     assert I['digest_ok'](negative_ref['sha256']) and I['digest_ok'](eof_ref['sha256']) and negative_ref!=eof_ref
     original=read(S['data']('contract.json')['original']);S['validate_source'](original,read);S['parent_metadata'](original,read)
     binding=dict(acceptance=original['source_acceptance'],candidate=original['source'])
@@ -48,6 +53,8 @@ def fixture_pair(negative_ref,eof_ref,read=I['bound']):
     assert eof['schema']=='foundation-264-114149276-eof-namespace-drain-v1' and escope['schema']=='foundation-264-114149276-eof-namespace-v1'
     assert escope['profile']['run_root']==str(I['EOF_ROOT']) and escope['profile']['unit']==I['UNITS']['eof']
     assert eof['negative_fixture']==escope['negative_fixture']==negative_ref
+    assert eof['prior_eof_failure']==EOF_POLICY['EOF_FAILURE']
+    EOF_POLICY['validate_eof'](read(EOF_POLICY['EOF_FAILURE']))
     assert eof['source_acceptance']==negative['source_acceptance']==original['source_acceptance']
     assert eof['source_candidate']==negative['source_candidate']==original['source']
     assert eof['worker_started'] is eof['copied_worker_eof_qualified'] is eof['namespace_preflight_passed'] is eof['privileges_dropped'] is True
@@ -57,9 +64,11 @@ def fixture_pair(negative_ref,eof_ref,read=I['bound']):
     guard(eof,escope,eresult,read)
     W['validate_receipt'](eresult['worker_exec_proof'],escope['profile'],eof['fixture_scope']['sha256'],eof['producer']['InvocationID'],int(eof['producer']['MainPID']))
     assert eresult['worker_exec_proof']['guard_release']==eof['guard_sample']
+    assert eresult['worker_exec_proof']['copy_mount']==read(eof['remount_proof'])['exec_child']['child_mount']
     for phase,drain,scope in [('workerless',negative,nscope),('eof',eof,escope)]:
-        assert drain['runner']['sha256']==sha((NS/('fixture_'+phase+'.py')).read_bytes())
-        assert drain['mount_helper']['sha256']==sha((NS/'mount_namespace.py').read_bytes())
+        phase_sources=NS if phase=='workerless' else EOF_NS
+        assert drain['runner']['sha256']==sha((phase_sources/('fixture_'+phase+'.py')).read_bytes())
+        assert drain['mount_helper']['sha256']==sha((phase_sources/'mount_namespace.py').read_bytes())
         p=scope['profile'];assert p['node']==original['node'] and p['worker']==original['worker']
         assert p['source']==original['source'] and p['source_acceptance']==original['source_acceptance']
         for real,mounted in zip(original['read_only_source_bindings'],p['readonly_bindings'],strict=True):
