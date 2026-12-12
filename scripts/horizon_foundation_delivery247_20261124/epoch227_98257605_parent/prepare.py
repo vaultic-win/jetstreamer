@@ -4,6 +4,7 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent;REPO=HERE.parents[2]
 M=runpy.run_path(str(HERE/'common.py'));C=runpy.run_path(str(HERE/'contract.py'))
 ref,bound,read,run,save=(M[k] for k in ('ref','bound','read','run','save'))
+Q=runpy.run_path(str(HERE/'qualified_release.py'))
 MEMBERS=runpy.run_path(str(HERE/'launch.py'))['MEMBERS']
 DYNAMIC={'runtime-settings.json','recipe.json','parent-sources.json','protocol-cache-binding.json'}
 
@@ -25,7 +26,7 @@ def main():
     assert remote==g('rev-parse','origin/account-updates').decode().strip()
     g('merge-base','--is-ancestor',head,'origin/account-updates')
     refs={n:dict(zip(('path','sha256'),getattr(args,n))) for n in ('native_release','report_completion','donor_drain','released_custody','worker_acceptance')}
-    assert refs['native_release']==M['NATIVE_RELEASE']
+    Q['native'](refs['native_release'],bound,ref,M['success'])
     release=bound(refs['native_release']);nb=bound(release['build']);nl=bound(nb['launch'])
     assert release['schema']=='foundation-private-verification-roster-release-v1' and release['roster']==nb['artifact']==ref(release['roster']['path'])
     assert nb['tests_passed'] is True and nb['publication_authorized'] is False and release['source_revision']==nb['source_revision']
@@ -41,7 +42,7 @@ def main():
     donor_rows=sorted(donor_group['parent_sources'],key=lambda r:r['file'])
     assert C['git_rows'](REPO,d['source_revision'],[r['file'] for r in donor_rows])==donor_rows
     refs['source']=M['SOURCE'];C['source_fields'](refs['source'],json.loads((HERE/'source-preparation.json').read_bytes()))
-    deadline=M['report_window'](refs['report_completion'])
+    deadline=Q['report'](refs['report_completion'],refs['native_release'],bound,ref,M['success'],lambda b:Q['current_sources'](REPO,b))
     wb=M['worker_binding'](refs['worker_acceptance'])
     recipe=json.loads((HERE/'recipe-template.json').read_bytes());C['recipe_fields'](recipe,template=True)
     recipe['worker']=wb['worker'];recipe['worker_acceptance']=wb['worker_acceptance']
