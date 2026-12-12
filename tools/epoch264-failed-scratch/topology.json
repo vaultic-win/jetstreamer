@@ -1,0 +1,322 @@
+{
+  "consumers_scanned": false,
+  "entry_limit_per_directory": 32,
+  "immediate_directory_rows": {
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1": [
+      {
+        "blocks": 8,
+        "ctime_ns": 1797050954955056921,
+        "device": 66305,
+        "gid": 0,
+        "inode": 64237479,
+        "kind": "directory",
+        "mode": 493,
+        "mtime_ns": 1797050954955056921,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/index",
+        "size": 4096,
+        "uid": 0
+      },
+      {
+        "blocks": 8,
+        "ctime_ns": 1797050954954893094,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237296,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797050954954893094,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/input",
+        "size": 4096,
+        "uid": 1000
+      },
+      {
+        "blocks": 8,
+        "ctime_ns": 1797050954955105293,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237301,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797050954955105293,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/ledger",
+        "size": 4096,
+        "uid": 1000
+      },
+      {
+        "blocks": 8,
+        "ctime_ns": 1797051422753460808,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237309,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797051422753460808,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/output",
+        "size": 4096,
+        "uid": 1000
+      },
+      {
+        "blocks": 8,
+        "ctime_ns": 1797050955552474513,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237310,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797050955552474513,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/receipts",
+        "size": 4096,
+        "uid": 1000
+      },
+      {
+        "blocks": 8,
+        "ctime_ns": 1797050957773084163,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237342,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797050957773084163,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch",
+        "size": 4096,
+        "uid": 1000
+      },
+      {
+        "blocks": 8,
+        "ctime_ns": 1797050955554077593,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237346,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797050955554077593,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/state",
+        "size": 4096,
+        "uid": 1000
+      }
+    ],
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch": [
+      {
+        "blocks": 8,
+        "ctime_ns": 1797050957773949916,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237092,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797050957773949916,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime",
+        "size": 4096,
+        "uid": 1000
+      }
+    ],
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime": [
+      {
+        "blocks": 8,
+        "ctime_ns": 1797050957784084196,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237100,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797050957784084196,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG",
+        "size": 4096,
+        "uid": 1000
+      }
+    ],
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG": [
+      {
+        "blocks": 8,
+        "ctime_ns": 1797050957773949916,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237238,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797050957773949916,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/bound-worker",
+        "size": 4096,
+        "uid": 1000
+      },
+      {
+        "blocks": 8,
+        "ctime_ns": 1797051040419328850,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237245,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797051040419328850,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7",
+        "size": 4096,
+        "uid": 1000
+      }
+    ],
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7": [
+      {
+        "blocks": 8,
+        "ctime_ns": 1797051040419328850,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 65244294,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797051040419328850,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/accounts-state",
+        "size": 4096,
+        "uid": 1000
+      },
+      {
+        "blocks": 8,
+        "ctime_ns": 1797050957785084199,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237701,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797050957785084199,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/genesis-unpacked",
+        "size": 4096,
+        "uid": 1000
+      },
+      {
+        "blocks": 8,
+        "ctime_ns": 1797051040391328767,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237834,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797051040391328767,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/unpacked",
+        "size": 4096,
+        "uid": 1000
+      }
+    ],
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/accounts-state": [
+      {
+        "blocks": 5400,
+        "ctime_ns": 1797060243044020800,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 65244295,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797060243044020800,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/accounts-state/0",
+        "size": 2756608,
+        "uid": 1000
+      },
+      {
+        "blocks": 5552,
+        "ctime_ns": 1797060242999020664,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 65244296,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797060242999020664,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/accounts-state/1",
+        "size": 2834432,
+        "uid": 1000
+      },
+      {
+        "blocks": 5400,
+        "ctime_ns": 1797060243033020767,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 65244297,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797060243033020767,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/accounts-state/2",
+        "size": 2756608,
+        "uid": 1000
+      },
+      {
+        "blocks": 5448,
+        "ctime_ns": 1797060243016020716,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 65244298,
+        "kind": "directory",
+        "mode": 448,
+        "mtime_ns": 1797060243016020716,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/accounts-state/3",
+        "size": 2785280,
+        "uid": 1000
+      }
+    ],
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/unpacked": [
+      {
+        "blocks": 31984,
+        "ctime_ns": 1797060197201881955,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 64237843,
+        "kind": "directory",
+        "mode": 493,
+        "mtime_ns": 1797060197201881955,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/unpacked/accounts",
+        "size": 16359424,
+        "uid": 1000
+      },
+      {
+        "blocks": 8,
+        "ctime_ns": 1797051039023324717,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 65244289,
+        "kind": "directory",
+        "mode": 493,
+        "mtime_ns": 1797051039023324717,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/unpacked/snapshots",
+        "size": 4096,
+        "uid": 1000
+      },
+      {
+        "blocks": 8,
+        "ctime_ns": 1797051040391328767,
+        "device": 66305,
+        "gid": 1000,
+        "inode": 65244293,
+        "kind": "regular",
+        "mode": 420,
+        "mtime_ns": 1640938183000000000,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7/unpacked/version",
+        "size": 5,
+        "uid": 1000
+      }
+    ]
+  },
+  "numeric_leaf_enumeration_performed": false,
+  "payloads_read": false,
+  "recursive_walk_performed": false,
+  "root": {
+    "blocks": 8,
+    "ctime_ns": 1797050954954982629,
+    "device": 66305,
+    "gid": 1000,
+    "inode": 64236678,
+    "kind": "directory",
+    "mode": 448,
+    "mtime_ns": 1797050954954982629,
+    "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1",
+    "size": 4096,
+    "uid": 1000
+  },
+  "worker": {
+    "blocks": 8,
+    "ctime_ns": 1797051040419328850,
+    "device": 66305,
+    "gid": 1000,
+    "inode": 64237245,
+    "kind": "directory",
+    "mode": 448,
+    "mtime_ns": 1797051040419328850,
+    "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v1/scratch/.historical-runtime/jetstreamer-historical-parent-fBrgWG/jetstreamer-historical-v1.7.15-O6Zqm7",
+    "size": 4096,
+    "uid": 1000
+  }
+}
