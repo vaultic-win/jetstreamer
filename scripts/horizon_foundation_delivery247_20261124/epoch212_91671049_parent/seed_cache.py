@@ -1,0 +1,108 @@
+"""Make an independent private Cargo image at the operator's chosen gap between cache writers."""
+import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+M = runpy.run_path(str(HERE/'common.py'))
+Q = runpy.run_path(str(HERE/'qualified_release.py'))
+C = runpy.run_path(str(HERE/'custody.py'))
+SCOPE = 'foundation212-91671049-cache-copy-v1.scope'
+
+
+def confirm_scope():
+    assert Path('/proc/self/cgroup').read_text().strip()=='0::/system.slice/'+SCOPE
+    cg=Path('/sys/fs/cgroup/system.slice')/SCOPE
+    assert (cg/'memory.max').read_text().strip()==str(1<<30)
+    assert (cg/'memory.swap.max').read_text().strip()=='0'
+
+
+def original_evidence(d):
+    image=M['SEED_IMAGE'];original=C['metadata'](image)
+    assert (original['device'],original['inode'],original['bytes'],original['mode'],original['uid'],original['gid'],original['links'])==(66305,6275088,M['IMAGE_BYTES'],0o100600,0,0,1)
+    assert original['allocated_bytes']==d['target_image_postexit_allocated_bytes']
+    C['no_consumers'](original)
+    uuid=M['run']('blkid','-p','-s','UUID','-o','value',image)
+    assert uuid==M['SEED_UUID']==d['image_filesystem_uuid']
+    # Confirm the last owner's actual release/test streams and Cargo products inside this image.
+    R=runpy.run_path(str(HERE/'cargo_readback.py'));build=M['bound'](d['build'])
+    with image.open('rb') as inp:
+        rd=R['Readback'](inp.fileno())
+        for item in build['artifacts'].values():
+            assert rd.sha(Path(item['cargo_stream_image_path']))==item['cargo_stream_sha256']
+        assert rd.sha(Path('target/release/jetstreamer-node'))==d['parent']['sha256']
+        assert rd.sha(Path(build['test_harness']['image_relative_path']))==build['test_harness']['sha256']
+    assert C['metadata'](image)==original
+    C['no_consumers'](original)
+    return original|dict(filesystem_uuid=uuid)
+
+
+def seed(report, revision, release_ref):
+    assert __debug__ and os.geteuid()==0
+    confirm_scope()
+    repo=HERE.parents[2];git=['git','-c','safe.directory='+str(repo),'-C',str(repo)]
+    def g(*args):return subprocess.check_output([*git,*args]).strip()
+    assert g('rev-parse','HEAD').decode()==revision and not g('status','--porcelain','--untracked-files=all')
+    g('merge-base','--is-ancestor',revision,'origin/account-updates')
+    for path in HERE.iterdir():
+        assert path.is_file() and subprocess.check_output([*git,'show','origin/account-updates:'+str(path.relative_to(repo))])==path.read_bytes()
+    ref,bound,success=M['ref'],M['bound'],M['success']
+    assert Q['generation'](release_ref) in (Q['RETAINED230'],Q['NEXT227'])
+    release=Q['native'](release_ref,bound,ref,success)
+    Q['current_sources'](repo,bound(release['build']))
+    deadline=Q['report'](report,release_ref,bound,ref,success,lambda build:Q['current_sources'](repo,build))
+    before=datetime.datetime.fromisoformat(deadline.replace('Z','+00:00')).timestamp()
+    assert time.time()+360<before
+    M['checked_compiler_donor']()
+    d=M['donor_binding'](M['CACHE_DONOR'])
+    folder=M['V']/('horizon262-foundation-roster-212-cache-copy-'+str(time.time_ns()))
+    census_ref=json.loads(M['run'](release['roster']['path'],folder,'--active-census-ready-226'))
+    census=bound(census_ref)
+    original=M['SEED_IMAGE'];clone=M['IMAGE'];directory=clone.parent
+    with M['LOCK'].open('rb') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        assert not directory.exists() and not directory.is_symlink()
+        fitter=runpy.run_path(str(HERE/'fit.py'))
+        fit=fitter['live'](census,M['V'],M['CPUS'],1<<30,M['IMAGE_BYTES']+(16<<20),release_ref)
+        assert time.time()+360<before
+        os.sched_setaffinity(0,M['CPUS'])
+        assert os.sched_getaffinity(0)==M['CPUS']
+        proof=original_evidence(d)
+        directory.mkdir(mode=0o700)
+        try:
+            with clone.open('xb') as out:os.fchmod(out.fileno(),0o600)
+            subprocess.run(['/usr/bin/cp','--sparse=always','--reflink=never','--',str(original),str(clone)],check=True,timeout=90)
+            with clone.open('rb') as out:os.fsync(out.fileno())
+            source_sha=ref(original)['sha256'];copy_sha=ref(clone)['sha256']
+            assert source_sha==copy_sha and C['metadata'](original)|dict(filesystem_uuid=M['SEED_UUID'])==proof
+            C['no_consumers'](proof)
+            subprocess.run(['/usr/sbin/tune2fs','-U',M['IMAGE_UUID'],str(clone)],check=True,timeout=90)
+            with clone.open('rb') as out:os.fsync(out.fileno())
+            checked=subprocess.check_output(['/usr/sbin/e2fsck','-fn',str(clone)],stderr=subprocess.STDOUT,text=True,timeout=90)
+            result_image=C['metadata'](clone)
+            assert M['run']('blkid','-p','-s','UUID','-o','value',clone)==M['IMAGE_UUID']
+            consumers=C['no_consumers'](result_image)
+            result=dict(schema='foundation-212-91671049-private-cache-copy-v1',donor=M['CACHE_DONOR'],donor_invocation=d['invocation'],
+                compiler_donor=M['COMPILER_DONOR'],boot_id=d['boot_id'],original_image=proof,image=result_image|dict(filesystem_uuid=M['IMAGE_UUID']),
+                original_sha256=source_sha,clone_sha256_before_uuid_change=copy_sha,report=report,native_census=census_ref,release=release_ref,fit=fit,
+                unmounted_filesystem_check=checked,consumer_check=consumers,replay_admitted=False,publication_authorized=False,
+                seed_actor=ref(__file__),capture_actor=ref(HERE/'custody.py'),capture_common=ref(HERE/'common.py'))
+            M['released_fields'](result,M['CACHE_DONOR'],d)
+            print(json.dumps(M['save'](directory/'custody.json',result)))
+        except BaseException:
+            # No original writes. Remove only this invocation's unaccepted clone if no receipt was published.
+            if not (directory/'custody.json').exists():
+                clone.unlink(missing_ok=True)
+                directory.rmdir()
+            raise
+
+
+if __name__=='__main__':
+    assert len(sys.argv)==6
+    seed(dict(path=sys.argv[1],sha256=sys.argv[2]),sys.argv[3],dict(path=sys.argv[4],sha256=sys.argv[5]))

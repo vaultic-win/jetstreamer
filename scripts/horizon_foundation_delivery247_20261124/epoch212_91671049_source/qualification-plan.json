@@ -1,0 +1,93 @@
+{
+  "cargo_argv": {
+    "release": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "build",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--message-format=json-render-diagnostics"
+    ],
+    "test": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--no-run",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--message-format=json-render-diagnostics"
+    ]
+  },
+  "checkpoint_names_sha256": "e5f83716af65c31677ad9674ca845093fa692ede43063147c3ffea018ba1e2f7",
+  "donor": {
+    "path": "/var/lib/jetstreamer/horizon212-91664048-parent-build-dec11-v1/verified-drain.json",
+    "sha256": "75db864c2bf6b274583cd7f759d755ae35ab330158eed6d2b798d18f0c7921c4"
+  },
+  "donor_recipe": {
+    "path": "/var/lib/jetstreamer/horizon212-91664048-parent-build-dec11-v1/controls/recipe.json",
+    "sha256": "29c5d4e0bc475aa69e6175328325adb311fce9bdcd0b1d7d3982c6c103f0269f"
+  },
+  "existing_worker": {
+    "path": "/var/lib/jetstreamer/horizon-focused-212-complete-span-store8-ca2e38b-v1/jetstreamer-historical-worker-v1-6-16-store8",
+    "sha256": "3f5e8efec328b3e00dd9ce5ae396fc4067e6be6554e4da8831a13273186a748a"
+  },
+  "proven_future_terminal": false,
+  "required_ignored_tests": [
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91664048::retained_91664048_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91671049::retained_91671049_actual_full_presence_matches_finalized"
+  ],
+  "required_tests": [
+    "compatibility::tests::bounded_historical_envelopes_route_to_checkpoint_gated_exact_candidates",
+    "early_snapshot_tests::focused_qualification_filters_and_requires_canonical_checkpoints",
+    "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_changed_bounds_and_claims",
+    "epoch212_presence::retained_91656907::retained_91656907_source_rejects_checkpoint_cursor_or_prefix_drift",
+    "epoch212_presence::retained_91656907::retained_91656907_window_preserves_exact_collisions",
+    "epoch212_presence::tests::only_the_bound_212_windows_enable_the_correction",
+    "epoch212_presence::tests::proven_collision_does_not_change_adjacent_presence",
+    "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::tests::retained_following_window_requires_both_exact_collisions",
+    "epoch212_presence::retained_91664048::retained_91664048_window_preserves_exact_collisions",
+    "epoch212_presence::retained_91664048::retained_91664048_source_rejects_changed_bounds_and_claims",
+    "epoch212_presence::retained_91664048::retained_91664048_source_rejects_checkpoint_cursor_or_prefix_drift",
+    "epoch212_presence::retained_91664048::retained_91664048_recovery_rejects_false_original_success_and_identity_drift",
+    "epoch212_presence::retained_91664048::retained_91664048_actual_census_matches_every_corrected_index_entry",
+    "epoch212_presence::retained_91671049::retained_91671049_window_accepts_exact_three_prefix_collisions",
+    "epoch212_presence::retained_91671049::retained_91671049_actual_full_presence_matches_finalized"
+  ],
+  "schema": "foundation-212-91671049-source-qualification-plan-v1",
+  "source_deployment_plan_sha256": "720d54b47040e099843da068ecef85e1a786c98bf471a99332b619f295ff7ea4",
+  "source_packet": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/212-next-91671049-finalized-source-dec12-v1/source-prospect.json",
+    "sha256": "43795134029e03af5e14b118a6c809c1d21ec5411df26db6c832d67a904976aa"
+  },
+  "source_packet_sha256": "43795134029e03af5e14b118a6c809c1d21ec5411df26db6c832d67a904976aa",
+  "window": {
+    "blocks": 31000,
+    "epoch": 212,
+    "first": 91635542,
+    "last": 91671049,
+    "new_blocks": 6100,
+    "new_positions": 7001,
+    "new_skips": 901,
+    "positions": 35508,
+    "retained_bootstrap": 91635541,
+    "skips": 4508,
+    "strict_overlap_blocks": 24900,
+    "strict_overlap_positions": 28507,
+    "strict_overlap_skips": 3607
+  },
+  "worker_artifact_requalification_for_new_bounds": false
+}
