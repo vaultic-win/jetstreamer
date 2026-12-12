@@ -1,0 +1,62 @@
+{
+  "98217355": {
+    "accounts_hash": "GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx",
+    "bank_hash": "6zeeqoEHvLu55jeyZKVyJFcVt1WDcofEmL4tjgaeXBcj",
+    "capitalization": 504916604128744770,
+    "last_blockhash": "94ZrM3DhWKJxH7wKcEKFLbNLmWi6sJbrtRuscD1DY24F",
+    "next_write_version": 112109474228,
+    "slot": 98217355,
+    "slot_complete": true,
+    "tick_height": 6285910784,
+    "transaction_count": 29673310147,
+    "write_count": 0
+  },
+  "98225281": {
+    "accounts_hash": "2HCeDH3SU3imgarsF5A8KgrzKrHfVhWdM2cyWZmPnpBU",
+    "bank_hash": "9eCrBiSsxtbxrxRAGsJmmMA9XA7dZQBCigyx8ozUZz44",
+    "capitalization": 504916581852462435,
+    "last_blockhash": "88zJQRufYCP1NV2hDmKRqT63SqDobR9GTNuqhz4dKZw3",
+    "next_write_version": 112133444545,
+    "slot": 98225281,
+    "slot_complete": true,
+    "tick_height": 6286418048,
+    "transaction_count": 29681125105,
+    "write_count": 1097
+  },
+  "98233224": {
+    "accounts_hash": "B7eSQFEBXvV4nFWLG3jGo4413P4BKayVjiRxz1Xd5tnc",
+    "bank_hash": "6hpxSzHBwe4oqyndRTToFT6NBa4XQGvXZnLjYSyn8S4T",
+    "capitalization": 504916558796653275,
+    "last_blockhash": "AhZdV3aaCZAtWjjpNM3GEy3EmMjkfzSYHR35rPewrfXB",
+    "next_write_version": 112157978594,
+    "slot": 98233224,
+    "slot_complete": true,
+    "tick_height": 6286926400,
+    "transaction_count": 29689229861,
+    "write_count": 213
+  },
+  "98241655": {
+    "accounts_hash": "13vB72uCUtzSN123HA2EGt9foP3Y8hMfd7YtUxL2bQuB",
+    "bank_hash": "G7DGWgGHEE2NQfxzpkqqdYhw6Ruhnqj6HqotkRVnkHZE",
+    "capitalization": 504916534299138606,
+    "last_blockhash": "HJfPTKk9VGiecEovDuhY7KQ9HjwHKyLy2thwyWTMmzk7",
+    "next_write_version": 112184207586,
+    "slot": 98241655,
+    "slot_complete": true,
+    "tick_height": 6287465984,
+    "transaction_count": 29697878172,
+    "write_count": 625
+  },
+  "98249569": {
+    "accounts_hash": "BGVNXimwHteg8gfuhQmLK3nDcx3364kpkEV2tTKYDnds",
+    "bank_hash": "G7LtuFJTtHNMQwezVeRxiCRMC9Z7bGRVDUU7wiq9S3Lt",
+    "capitalization": 504916511576993832,
+    "last_blockhash": "3BPcKjXbmZPqUN7F9kd8htd27XwxYZJmGena9mFU2nPT",
+    "next_write_version": 112208418753,
+    "slot": 98249569,
+    "slot_complete": true,
+    "tick_height": 6287972480,
+    "transaction_count": 29705891982,
+    "write_count": 1145
+  }
+}

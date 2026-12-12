@@ -217,6 +217,11 @@ def drained_inputs():
     return dict(terminal=t_ref,registration=t["launch"],watcher=h["reference"](RUNTIME/"terminal-watcher.json"),pid1_success=journal)
 
 def project_registered_controller(census):
+    rows=census["checkpoint_227_controllers"]
+    if rows and rows[0]["Id"]=="qa-227-checkpoint-98257605-retained-controller-v1.service":
+        support=Path("/var/lib/jetstreamer/horizon227-98257605-verifier-projection-v1/verification-controller.py")
+        assert ref(support)["sha256"]=="9d7e2709f1a5a677e6125cb49383be12e0767b0dd34ee0d21bd599523a71b9ae"
+        return runpy.run_path(str(support))["projected"](census)
     path=Path("/var/lib/jetstreamer/horizon212-264-266-corrective-fleet-build-dec12-v1/account_controller.py")
     assert hashlib.sha256(path.read_bytes()).hexdigest()=="49ea435d569eb2c8fad8e4595eb459b52b734198d1d594117809bf8466c832f5"
     projected, controller=runpy.run_path(str(path))["projected"](census)
@@ -233,7 +238,7 @@ def admission_census(h, roster_bin):
     census=h["bound"](reply)
     with h["cycle_lock"]():
         projected, controller=project_registered_controller(census)
-        yield reply, projected
+        yield reply, (census,projected,controller)
 
 
 ACTOR_SOURCE = "scripts/horizon_foundation_delivery247_20261124/epoch229_98994104_retained/verify_private.py"
@@ -286,7 +291,8 @@ def dispatch(scope_sha):
     dispatch_ref=h["publish"](STATE/f"dispatch-{owner['InvocationID']}.json",dict(owner=owner,closure=closed,actor=actor,scope=h["reference"](scope_file),publication_authorized=False))
     s=plan(); assert scope["reader"]==s["reader"]
     shared=h["support_tools"]()
-    with admission_census(h, roster_bin) as (reply, census):
+    with admission_census(h, roster_bin) as (reply, projection):
+        original_census,census,controller=projection
         assert drained_inputs() == closed
         if (STATE/"admission.json").exists():
             admission=h["bound"](h["reference"](STATE/"admission.json"))
@@ -321,6 +327,7 @@ def dispatch(scope_sha):
                      available_ram=min(mem,cap["available_memory_bytes"])-cap["required_remaining_memory_bytes"]-ram-(5<<30))
         assert min(margins.values())>=0,margins
         shared["assert_same_running"](owners,census)
+        assert project_registered_controller(original_census)[1]==controller
         assert h["reference"](RUNTIME/"terminal.json")==closed["terminal"] and h["reference"](release_ref["path"])==release_ref
         fit=dict(ram_custody=mounts,additional_mount_ram_bytes=mount_ram,census=reply,roster_release=release_ref,verification_roster=scope["verification_roster"],margins=margins,owners=owners,supplemental=extra,cpus=sorted(cpu),siblings=[84,85],memory_bytes=5<<30,evidence_bytes=EVIDENCE)
         a=h["publish"](STATE/"admission.json",dict(actor=actor,terminal=closed["terminal"],closure=closed,verifier=s["reader"],dispatch=dispatch_ref,scope=h["reference"](scope_file),fit=fit,publication_authorized=False))
