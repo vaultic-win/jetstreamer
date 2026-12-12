@@ -9,7 +9,7 @@ import runpy
 import subprocess
 
 V = Path('/var/lib/jetstreamer')
-KIT = V / 'horizon230-99689371-original-failed-scratch-qualification-dec12-v1'
+KIT = V / 'horizon230-99689371-original-failed-scratch-qualification-dec12-v2'
 DONOR = V / 'horizon266-115155416-controls-union-v989-dec12-v1-native'
 BASE_RELEASE = '3bdb4e56983f1f111812e139dee8916d6ea3d6c002c0c5a06f642f9f74209dab'
 BASE_INPUTS = '23927f1463d7f20d97a8caa7db24f5d36def1b79bcc476a185662bb380814200'
@@ -81,7 +81,7 @@ def read_module(p,h):
 
 def unit(phase):
     assert phase in PHASES
-    return 'qa-foundation-230-99689371-original-scratch-'+phase+'-dec12-v1.service'
+    return 'qa-foundation-230-99689371-original-scratch-'+phase+'-dec12-v2.service'
 
 def props(name,keys):
     return dict(line.split('=',1) for line in call('systemctl','show','--property='+','.join(keys),name).splitlines())
@@ -125,7 +125,7 @@ def compiler_vectors(donor):
     out=KIT/'output/build'
     def rustc(tests):
         name='native-tests' if tests else 'epoch230-failed-scratch'
-        cmd=[donor['compiler']['path'],'--edition=2024','--crate-name','epoch230_failed_scratch','-C','opt-level=1','-C','debuginfo=0','-C','link-arg=-Wl,--threads=1','-L','dependency='+str(deps)]
+        cmd=[donor['compiler']['path'],'--out-dir',str(out),'--edition=2024','--crate-name','epoch230_failed_scratch','-C','opt-level=1','-C','debuginfo=0','-C','link-arg=-Wl,--threads=1','-L','dependency='+str(deps)]
         for crate,row in selected.items():
             if tests or crate!='tempfile':
                 cmd+=['--extern',crate+'='+row['path']]

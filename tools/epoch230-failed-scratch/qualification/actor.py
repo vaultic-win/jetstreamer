@@ -6,7 +6,7 @@ C=runpy.run_path(str(Path(__file__).resolve().parent/'common.py'))
 def capture(cmd,n,directory,env):
     paths=[directory/f'{n:02d}.{s}' for s in ('stdout','stderr')]
     with paths[0].open('xb') as out,paths[1].open('xb') as err:
-        status=subprocess.run(cmd,cwd=C['KIT'],env=env,stdout=out,stderr=err,check=False)
+        status=subprocess.run(cmd,cwd=directory,env=env,stdout=out,stderr=err,check=False)
         for f in (out,err):
             os.fchmod(f.fileno(),0o400);f.flush();os.fsync(f.fileno())
     if status.returncode:
