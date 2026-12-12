@@ -146,7 +146,7 @@ def duplicate(text,begin,end,transform):
 
 def replay_sources(mapping):
     files={}
-    for name in ("launch.py","prepare_launch.py"):
+    for name in ("launch.py","prepare_launch.py","test_launch.py"):
         files[NEW/name]=translate((ROOT/OLD/name).read_text(),mapping).encode()
     rel=NATIVE/"checkpoint227.rs";t=(ROOT/rel).read_text()
     t=once(t,"pub(super) mod retained98249569;","pub(super) mod retained98249569;\npub(super) mod retained98257605;")
@@ -176,7 +176,7 @@ def replay_sources(mapping):
 def verify_sources(mapping,source):
     files={}
     files[NEW/"compiler_fit.py"]=once((HERE/"compiler_fit.py").read_text(),"ACTUAL_227_LAUNCH_DIGEST_BOUND_BY_RENDERER",mapping["961eb5bc2d92e4a3dde3d320447e37aa249ee2102882b4b3d7b8aaff77cd9b58"]).encode()
-    for name in ("verify_private.py","prepare_verification.py","install_verification.py"):
+    for name in ("verify_private.py","prepare_verification.py","install_verification.py","test_verification.py"):
         files[NEW/name]=translate((ROOT/OLD/name).read_text(),mapping).encode()
     rel=COLLECTOR/"checkpoint227_overlap/retained98249569.rs"
     t=translate((ROOT/rel).read_text(),mapping)
