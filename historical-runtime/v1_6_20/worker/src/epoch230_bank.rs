@@ -566,7 +566,7 @@ fn cold_98984299_retains_the_genuine_failed_vote_as_unmodified_control() {
 fn cold_98984299_retains_all_seventeen_prior_signed_bindings() {
     use crate::epoch229_profile::find_hourly_transaction;
     use solana_sdk::message::epoch229_hourly_demotion::{with_signed_message, SIGNED_MESSAGES};
-    assert_eq!(SIGNED_MESSAGES.len(), if cfg!(feature = "epoch229-hourly-window-98986209-bank98985338") { 19 } else { 18 });
+    assert_eq!(SIGNED_MESSAGES.len(), 18 + cfg!(feature = "epoch229-hourly-window-98986209-bank98985338") as usize + cfg!(feature = "epoch229-hourly-window-98994104-bank98989414") as usize);
     let mut slots = std::collections::HashSet::new();
     for &(slot, wire, token_index) in SIGNED_MESSAGES {
         assert!(slots.insert(slot));
@@ -641,7 +641,7 @@ fn cold_98985338_retains_the_genuine_failed_vote_as_unmodified_control() {
 fn cold_98985338_retains_all_eighteen_prior_signed_bindings() {
     use crate::epoch229_profile::find_hourly_transaction;
     use solana_sdk::message::epoch229_hourly_demotion::{with_signed_message, SIGNED_MESSAGES};
-    assert_eq!(SIGNED_MESSAGES.len(), 19);
+    assert_eq!(SIGNED_MESSAGES.len(), 19 + cfg!(feature = "epoch229-hourly-window-98994104-bank98989414") as usize);
     let mut slots = std::collections::HashSet::new();
     for &(slot, wire, token_index) in SIGNED_MESSAGES {
         assert!(slots.insert(slot));
@@ -660,4 +660,53 @@ fn cold_98985338_retains_all_eighteen_prior_signed_bindings() {
         }
     }
     assert!(slots.contains(&98_984_299) && slots.contains(&98_985_338));
+}
+
+#[cfg(feature = "epoch229-hourly-window-98994104-bank98989414")]
+#[test]
+fn cold_98989414_preserves_every_other_native_lock() {
+    use solana_sdk::message::epoch229_hourly_demotion::{SLOT_98989414, WIRE_98989414};
+    let mut digest = Sha256::new();
+    digest.input(&WIRE_98989414[..]);
+    assert_eq!(
+        format!("{:x}", digest.result()),
+        "70096c28ed5b6a891619aa3e786f86af0c90309da6a057d8a2f47c694029c99d"
+    );
+    assert_scoped_token_lock(
+        SLOT_98989414,
+        WIRE_98989414,
+        "2dhPBgNd2MrDatvm8qHdG9QNy6NpPtwRAthRvFv4ekLvM6qQ8BFsZ9UWeDHwn1HTF18xhJoyEEuQMCRRyfoGx5tT",
+    );
+}
+
+#[cfg(all(
+    feature = "epoch229-hourly-window-98994104-retained",
+    not(feature = "epoch229-hourly-window-98994104-bank98989414")
+))]
+#[test]
+fn prior_retained_feature_does_not_select_later_signed_transaction() {
+    use crate::epoch229_profile::find_hourly_transaction;
+    use solana_sdk::message::epoch229_hourly_demotion::with_signed_message;
+    let wire = include_bytes!("../../../fixtures/epoch229-98989414-tx97.bin");
+    let tx: Transaction = bincode::deserialize(wire).unwrap();
+    tx.verify().unwrap();
+    assert_eq!(find_hourly_transaction(98_989_414, &[wire.to_vec()], &[tx.clone()]).unwrap(), None);
+    assert!(with_signed_message(98_989_414, wire, &tx.message, || unreachable!()).is_err());
+    assert!(tx.message.is_writable(3, true));
+}
+
+#[cfg(feature = "epoch229-hourly-window-98994104-bank98989414")]
+#[test]
+fn cold_98989414_retains_the_genuine_failed_vote_as_unmodified_control() {
+    use crate::epoch229_profile::find_hourly_transaction;
+    use solana_sdk::message::epoch229_hourly_demotion::with_signed_message;
+    let wire = include_bytes!("../../../fixtures/epoch229-98989415-tx342.bin");
+    let mut digest = Sha256::new();
+    digest.input(&wire[..]);
+    assert_eq!(format!("{:x}", digest.result()), "7e986047b403b15cb6f9afbe8e31f19654eb2e87b1fb324cdcf5f9b84aea8a49");
+    let tx: Transaction = bincode::deserialize(wire).unwrap();
+    tx.verify().unwrap();
+    assert_eq!(tx.signatures[0].to_string(), "3yCKpfwH7wEBKqBcWqKDpmdrto6DuE2nYVLox7KeNCZhhjqhZfBCNhesFRKgWpcwiV6NR4efPMGMDR15N7dsew9u");
+    assert_eq!(find_hourly_transaction(98_989_415, &[wire.to_vec()], &[tx.clone()]).unwrap(), None);
+    assert!(with_signed_message(98_989_414, wire, &tx.message, || unreachable!()).is_err());
 }
