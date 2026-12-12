@@ -811,6 +811,58 @@ fn recovery_231_scope(scope: &Value, worker: &str) -> Result<()> {
     Ok(())
 }
 
+// The existing watcher still names the same dispatcher. Only a direct, root-owned
+// link to this generation can select the additional actor. Its worker and
+// collector continue to use the original package and full verification policy.
+const RETAINED266_JOINT: Scope = Scope {
+    state: "horizon266-115161723-retained-joint-dispatch-v1",
+    runtime: "horizon266-115161723-retained-disk-dec12-v1",
+    units: [
+        "foundation-266-115161723-retained-verification-dispatch-v1.service",
+        "qa-foundation-266-115161723-retained-private-verification-v1.service",
+        "foundation-266-115161723-retained-verification-collect-v1.service",
+    ],
+    actor: include_bytes!(
+        "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115161723_joint/dispatch.py"
+    ),
+    admin_cores: ("63", "63,127"),
+    verify_cores: ("56-57", "56-57,120-121"),
+    digest_admission: false,
+};
+
+impl Scope {
+    fn selected_266<'a>(&'a self, stage: Stage, target: &Path) -> Result<&'a Scope> {
+        if stage != Stage::Dispatch || self.units != RETAINED266_JOINT.units {
+            return Ok(self);
+        }
+        let base = Path::new("/var/lib/jetstreamer");
+        if target == base.join(RETAINED266_JOINT.state).join(self.units[0]) {
+            return Ok(&RETAINED266_JOINT);
+        }
+        ensure!(target == base.join(self.state).join(self.units[0]), "foreign retained 266 dispatcher link");
+        Ok(self)
+    }
+
+    fn dispatch_generation(&self, stage: Stage) -> Result<&Scope> {
+        use std::os::unix::fs::MetadataExt;
+        if stage != Stage::Dispatch || self.units != RETAINED266_JOINT.units {
+            return Ok(self);
+        }
+        let link = Path::new("/run/systemd/system").join(self.units[0]);
+        let before = fs::symlink_metadata(&link)?;
+        ensure!(before.file_type().is_symlink() && before.uid() == 0 && before.gid() == 0
+            && before.nlink() == 1 && before.mode() & 0o7777 == 0o777,
+            "invalid retained 266 dispatcher link");
+        let target = fs::read_link(&link)?;
+        let selected = self.selected_266(stage, &target)?;
+        let after = fs::symlink_metadata(&link)?;
+        ensure!(metadata_identity(&before) == metadata_identity(&after)
+            && before.ctime() == after.ctime() && before.ctime_nsec() == after.ctime_nsec()
+            && fs::canonicalize(&link)? == target, "retained 266 dispatcher link changed");
+        Ok(selected)
+    }
+}
+
 impl Scope {
     fn envelope(&self, stage: Stage) -> (u64, u64, (&'static str, &'static str)) {
         if stage == Stage::Verify {
@@ -863,6 +915,14 @@ impl Scope {
     }
 
     pub(super) fn active(
+        &self,
+        n: &mut Native,
+        stage: Stage,
+    ) -> Result<(AuxiliaryOwner, BTreeSet<u64>, u64)> {
+        self.dispatch_generation(stage)?.active_registered(n, stage)
+    }
+
+    fn active_registered(
         &self,
         n: &mut Native,
         stage: Stage,
@@ -1019,6 +1079,31 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retained266_joint_dispatch_preserves_original_worker_and_collect() {
+        let (original, stage) = route(RETAINED266_JOINT.units[0]).unwrap();
+        assert_eq!(stage, Stage::Dispatch);
+        assert_eq!(original.units, RETAINED266_JOINT.units);
+        assert_eq!(original.runtime, RETAINED266_JOINT.runtime);
+        let base = Path::new("/var/lib/jetstreamer");
+        let old = base.join(original.state).join(original.units[0]);
+        let next = base.join(RETAINED266_JOINT.state).join(original.units[0]);
+        assert_ne!(original.actor, RETAINED266_JOINT.actor);
+        assert_eq!(original.selected_266(stage, &old).unwrap().actor, original.actor);
+        let joint = original.selected_266(stage, &next).unwrap();
+        assert_eq!(joint.actor, RETAINED266_JOINT.actor);
+        assert_eq!(joint.envelope(stage), original.envelope(stage));
+        assert_eq!(joint.actor_path(), base.join(joint.state).join("verify-private.py"));
+        assert!(original.selected_266(stage, Path::new(original.units[0])).is_err());
+        assert!(original.selected_266(stage, &base.join(joint.state).join(original.units[2])).is_err());
+        for action in [Stage::Verify, Stage::Collect] {
+            let (scope, current) = route(original.units[action.index()]).unwrap();
+            assert_eq!(action, current);
+            let unchanged = scope.selected_266(action, &next).unwrap();
+            assert_eq!(unchanged.state, original.state);
+            assert_eq!(unchanged.actor, original.actor);
+        }
+    }
     #[test]
     fn retained266_next_lifecycle_preserves_212_230_and_delivery256_cpu_disjointness() {
         let units=["foundation-266-115161723-retained-verification-dispatch-v1.service","qa-foundation-266-115161723-retained-private-verification-v1.service","foundation-266-115161723-retained-verification-collect-v1.service"];
