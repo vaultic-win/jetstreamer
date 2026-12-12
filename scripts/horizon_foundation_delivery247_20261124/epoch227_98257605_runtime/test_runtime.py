@@ -101,7 +101,7 @@ class RuntimeTests(unittest.TestCase):
                   "961eb5bc2d92e4a3dde3d320447e37aa249ee2102882b4b3d7b8aaff77cd9b58":digest("next launch"),
                   "d5adf5a7ad5343d680a435057bb8096a":"2"*32,"2580f48d7bcd40d19d21a33a72d6f8dc":"3"*32})
         startup=C["startup_source"](d,s,src,m);replay=C["replay_sources"](m);verification=C["verify_sources"](m,src)
-        self.assertEqual((len(startup),len(replay),len(verification)),(10,6,9))
+        self.assertEqual((len(startup),len(replay),len(verification)),(10,7,10))
         for name,raw in (startup|replay|verification).items():
             if name.suffix==".py":ast.parse(raw)
             if name.suffix==".rs":

@@ -114,7 +114,14 @@ def startup_source(d,s,source,mapping):
             text=text.replace(pattern,pattern+"\n"+pattern.replace("98249569","98257605"))
         else:
             text=translate(text,mapping)
+        if name=="contract.py":
+            text=once(text,"producer_cpus=list(range(28,36)),guard_cpus=[36],controller_cpus=[37]",
+                      "producer_cpus=[16,17,18,19,28,29,30,31],guard_cpus=[26],controller_cpus=[27]")
+        if name=="startup-controller.py":
+            text=once(text,"FIXTURE_CPUS = {28, 36}","FIXTURE_CPUS = {28, 26}")
+            text=text.replace("AllowedCPUs=36","AllowedCPUs=26").replace("CPUAffinity=36","CPUAffinity=26")
         if name=="prepare_startup.py":
+            text=once(text,"=={28,36}","=={28,26}")
             # These dependencies live beside the accepted raw fitter.
             assert "helpers={'auxiliary.py'" in text
         files[NEW/name]=text.encode()
@@ -146,7 +153,7 @@ def duplicate(text,begin,end,transform):
 
 def replay_sources(mapping):
     files={}
-    for name in ("launch.py","prepare_launch.py"):
+    for name in ("launch.py","prepare_launch.py","test_launch.py"):
         files[NEW/name]=translate((ROOT/OLD/name).read_text(),mapping).encode()
     rel=NATIVE/"checkpoint227.rs";t=(ROOT/rel).read_text()
     t=once(t,"pub(super) mod retained98249569;","pub(super) mod retained98249569;\npub(super) mod retained98257605;")
@@ -176,7 +183,7 @@ def replay_sources(mapping):
 def verify_sources(mapping,source):
     files={}
     files[NEW/"compiler_fit.py"]=once((HERE/"compiler_fit.py").read_text(),"ACTUAL_227_LAUNCH_DIGEST_BOUND_BY_RENDERER",mapping["961eb5bc2d92e4a3dde3d320447e37aa249ee2102882b4b3d7b8aaff77cd9b58"]).encode()
-    for name in ("verify_private.py","prepare_verification.py","install_verification.py"):
+    for name in ("verify_private.py","prepare_verification.py","install_verification.py","test_verification.py"):
         files[NEW/name]=translate((ROOT/OLD/name).read_text(),mapping).encode()
     rel=COLLECTOR/"checkpoint227_overlap/retained98249569.rs"
     t=translate((ROOT/rel).read_text(),mapping)
