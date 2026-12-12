@@ -100,7 +100,6 @@ fn main() {
     const EPOCH231_RETAINED_99934488: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99934488_DIAGNOSTIC";
     const EPOCH231_RETAINED_99941839: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99941839_DIAGNOSTIC";
     const EPOCH231_RETAINED_99950049: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99950049_DIAGNOSTIC";
-    const EPOCH231_RETAINED_99958116: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99958116_DIAGNOSTIC";
     assert!(
         [
             EPOCH231_RETAINED_99888826,
@@ -110,7 +109,6 @@ fn main() {
             EPOCH231_RETAINED_99934488,
             EPOCH231_RETAINED_99941839,
             EPOCH231_RETAINED_99950049,
-            EPOCH231_RETAINED_99958116,
         ]
         .into_iter()
         .filter(|key| env::var_os(key).is_some())
@@ -157,7 +155,6 @@ fn main() {
                                 EPOCH231_RETAINED_99934488,
                                 EPOCH231_RETAINED_99941839,
                                 EPOCH231_RETAINED_99950049,
-                                EPOCH231_RETAINED_99958116,
                                 "CARGO_FEATURE_DEFAULT",
                             ]
                             .contains(&key.as_ref())
@@ -236,8 +233,6 @@ fn main() {
         (EPOCH231_RETAINED_99941839, "JETSTREAMER_EPOCH231_99941839_SOURCE_SHA256"),
         (EPOCH231_RETAINED_99950049, "JETSTREAMER_EPOCH231_99950049_WORKER_SHA256"),
         (EPOCH231_RETAINED_99950049, "JETSTREAMER_EPOCH231_99950049_SOURCE_SHA256"),
-        (EPOCH231_RETAINED_99958116, "JETSTREAMER_EPOCH231_99958116_WORKER_SHA256"),
-        (EPOCH231_RETAINED_99958116, "JETSTREAMER_EPOCH231_99958116_SOURCE_SHA256"),
     ] {
         println!("cargo:rerun-if-env-changed={key}");
         if env::var_os(feature).is_some() {
