@@ -40,7 +40,7 @@ class Namespace(unittest.TestCase):
         b = dict(actual_predecessor_checkpoint=terminal["private_output"]["terminal_checkpoint"],receipts=refs)
         candidate = {k:plan[k] for k in ("full","overlap","new","cold","intermediate")}
         candidate.update(schema="foundation-230-99689371-retained-source-candidate-v1",held_inputs=plan["input_bindings"],closed_predecessor=refs,seam=b["actual_predecessor_checkpoint"],fresh_gcs_metadata=False,replay_admitted=False,publication_authorized=False,raw_write_translation=False)
-        build=dict(build_checkout_revision="105fa20ec93fc6118075164e0d8c8ccf8e0879de",cgroup_drained=True,actual_source_validation_succeeded=True,tests_passed=True,normal_test_count=6,pid1_success="s=fixture")
+        build=dict(build_checkout_revision="4ff9d75e4e691486fedec1b594c40f473f41527f",cgroup_drained=True,actual_source_validation_succeeded=True,tests_passed=True,normal_test_count=6,pid1_success="s=fixture")
         prepare["source"](build,candidate,plan,b)
         for k in ("cgroup_drained","tests_passed","actual_source_validation_succeeded"):
             with self.assertRaises(AssertionError):
