@@ -1,0 +1,82 @@
+{
+  "exhausted_guard": {
+    "ActiveState": "failed",
+    "ControlGroup": "",
+    "ControlPID": "0",
+    "ExecMainCode": "1",
+    "ExecMainExitTimestampMonotonic": "200307189885",
+    "ExecMainPID": "2890875",
+    "ExecMainStartTimestampMonotonic": "200307155203",
+    "ExecMainStatus": "1",
+    "Id": "horizon-212-91671049-retained-disk-protective-v1.service",
+    "InvocationID": "8ff1ecb3b94b40a6a702dceb8874c83f",
+    "Job": "",
+    "LoadState": "loaded",
+    "MainPID": "0",
+    "NRestarts": "0",
+    "Restart": "no",
+    "Result": "exit-code",
+    "SubState": "failed"
+  },
+  "guard_plan": {
+    "path": "/var/lib/jetstreamer/horizon212-91671049-retained-disk-dec12-v1/guard-plan.json",
+    "sha256": "2d56be89ddef1f12ede0dcac04ba2753f6953fba0c3e23ba319c216980f2507e"
+  },
+  "guard_timer": {
+    "ActiveState": "inactive",
+    "Id": "horizon-212-91671049-retained-disk-protective-v1.timer",
+    "InvocationID": "",
+    "Job": "",
+    "Unit": ""
+  },
+  "hard_ram_bytes": 158376919040,
+  "largest_sample_gap_seconds": 19,
+  "largest_sample_growth_bytes": 8517197824,
+  "new_positions": 42394,
+  "old_positions": 35508,
+  "peak_bytes": 63642398720,
+  "peak_sample": {
+    "path": "/var/lib/jetstreamer/horizon212-91671049-retained-disk-dec12-v1/guard-receipts/sample-bd2d51d9215048ee943c8f90341471d0.json",
+    "sha256": "4b99bb0f3e012916f6349ca27f54bfd1e7795a6d57718ae85d5dd0758a0f5af6"
+  },
+  "pid1_consumption": {
+    "INVOCATION_ID": "ea8dbdfa155647869c998f9666a76744",
+    "MESSAGE": "horizon-qualify-212-91671049-retained-disk-v1.service: Consumed 4h 34min 21.434s CPU time over 3h 40min 37.931s wall clock time, 85.4G memory peak.",
+    "MESSAGE_ID": "ae8f7b866b0347b9af31fe1c80b127c0",
+    "UNIT": "horizon-qualify-212-91671049-retained-disk-v1.service",
+    "_BOOT_ID": "6d947943ee2d44eaa0b5bf86f46c9f1f",
+    "_PID": "1",
+    "_UID": "0",
+    "__CURSOR": "s=d048fb8ccd4e4326a91b8c5edb351816;i=f2b930;b=6d947943ee2d44eaa0b5bf86f46c9f1f;m=2ea0965cac;t=6626ce20a3085;x=10fe43e4faff8656",
+    "__MONOTONIC_TIMESTAMP": "200262704300",
+    "__REALTIME_TIMESTAMP": "1797069648572549",
+    "__SEQNUM": "15907120",
+    "__SEQNUM_ID": "d048fb8ccd4e4326a91b8c5edb351816"
+  },
+  "placement_home_bytes": 148310589440,
+  "previous_inputs_copied": false,
+  "prior_tree_cap_bytes": 343597383680,
+  "producer_invocation": "ea8dbdfa155647869c998f9666a76744",
+  "producer_memory_bytes": 154618822656,
+  "projected_ram_bytes": 109608483464,
+  "projected_tree_bytes": 75984450021,
+  "publication_authorized": false,
+  "receipt_bytes": 134217728,
+  "registration": {
+    "path": "/var/lib/jetstreamer/horizon212-91671049-retained-disk-dec12-v1/cadence-registration.json",
+    "sha256": "cfe0980a3244368f9dee51c78906167fcdef0758cedf77ae48dd494bac5df363"
+  },
+  "reservation_issued": false,
+  "sample_metadata_bytes": 3678533,
+  "sample_set_format": "ASCII basename, space, lowercase SHA-256 and LF in basename order",
+  "sample_set_sha256": "e9b4e7a9f6397eb79ccd4bd3c12ed4b61ceecc50a668c7c06a0122ca2e9a5555",
+  "samples": 1846,
+  "sampling_bytes": 10737418240,
+  "schema": "foundation-212-91677935-guarded-budget-evidence-v1",
+  "swap_bytes": 0,
+  "terminal": {
+    "path": "/var/lib/jetstreamer/horizon212-91671049-retained-disk-dec12-v1/terminal.json",
+    "sha256": "4ca63f8facb21a7b6d56ad5a4afe004ec354b8bbfad0d9479726716e98d72daf"
+  },
+  "tree_cap_bytes": 137438953472
+}
