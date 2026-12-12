@@ -91,9 +91,9 @@ def render(drain_sha):
         required_warm_seam=prospect["seam"],expected_cold_bootstrap=prospect["cold"],
         intermediate_checkpoint=prospect["intermediate"], predecessor_full_poh=closure["full_poh"], predecessor_strict_overlap=closure["strict_overlap"],
         predecessor_completion=closure["completion"], source_compiler_acceptance=plan["source_compiler_acceptance"],
-        normalized_history_accepted=False,new_positions=8187,new_blocks=7800,new_skips=387,cpu_selection={"producer":list(range(18,24)),"guard":24,"terminal":25},
-        guard_cpu=24,terminal_cpu=25,exclusive_cpus=[*range(18,26),*range(82,90)])
-    prof["properties"].update(AllowedCPUs="18-23",CPUAffinity="18-23")
+        normalized_history_accepted=False,new_positions=8187,new_blocks=7800,new_skips=387,cpu_selection={"producer":list(range(32,38)),"guard":46,"terminal":47},
+        guard_cpu=46,terminal_cpu=47,exclusive_cpus=[*range(32,38),46,47,*range(96,102),110,111])
+    prof["properties"].update(AllowedCPUs="32-37",CPUAffinity="32-37")
     old_root = old["run_root"]
     prof["readonly_directories"] = [v.replace(old_root, str(ROOT)) for v in old["readonly_directories"]]
     prf=ref("profile.json",prof)
