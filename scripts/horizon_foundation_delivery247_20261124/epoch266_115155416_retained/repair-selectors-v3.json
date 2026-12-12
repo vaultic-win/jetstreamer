@@ -1,0 +1,14 @@
+{
+  "native": [
+    {
+      "selector": "native262::foundation_roster::verification_handoff::tests::retained266_dispatch_repair_preserves_worker_and_collect",
+      "ignored": false
+    },
+    {
+      "selector": "native262::foundation_roster::verification_handoff::tests::retained266_link_dispatch_preserves_both_dispatchers_and_v1_worker",
+      "ignored": false
+    }
+  ],
+  "collector": [],
+  "fleet": []
+}
