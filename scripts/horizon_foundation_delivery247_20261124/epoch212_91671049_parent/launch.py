@@ -16,7 +16,7 @@ def check():
     for n,r in (b['controls']|b['metadata_files']).items():assert r['path']==str(CONTROL/n) and M['file'](r)
     assert (CONTROL/'parent-link.py').stat().st_mode&0o777==0o555
     assert b['compiler_donor']==M['COMPILER_DONOR'] and M['checked_compiler_donor']()
-    assert Q['generation'](b['release']) in (Q['RETAINED230'],Q['NEXT227'])
+    assert Q['generation'](b['release']) in (Q['RETAINED230'],Q['NEXT227'],Q['NEXT264'])
     release=Q['native'](b['release'],bound,ref,M['success']);native=bound(release['build']);nl=bound(native['launch'])
     assert release['roster']==native['artifact']==ref(release['roster']['path']) and native['tests_passed'] is True and native['publication_authorized'] is False
     assert native['source_revision']==release['source_revision'] and native['invocation_id']==nl['owner']['InvocationID']
@@ -49,7 +49,7 @@ def main():
     with LOCK.open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         c=custody['custody'](b);disk=M['IMAGE_BYTES']-c['image']['allocated_bytes']+M['EVIDENCE'];assert disk>0
-        fit=fitter['live'](census,KIT,M['CPUS'],M['MEMORY'],disk,b['release'])
+        fit=fitter['live'](census,KIT,{42,43},M['MEMORY'],disk,b['release'])
         assert Q['report'](report,b['release'],bound,ref,M['success'])==deadline
         M['check_window'](b,time.time())
         assert M['worker_binding']()==b['worker_binding']
@@ -58,17 +58,17 @@ def main():
         tc=save(KIT/'target-custody.json',c)
         a=dict(schema='foundation-212-91671049-parent-compiler-admission-v1',actor=ref(CONTROL/'build.py'),unit=UNIT,revision=REV,
             source_manifest=ref(CONTROL/'parent-sources.json'),target_custody=tc,worker=M['WORKER'],worker_capability=M['CAPABILITY'],
-            worker_binding=ref(CONTROL/'verified-worker-input.json'),cpus=[2,3],linker_wrapper=ref(CONTROL/'parent-link.py'),fit=fit,census=census_ref,
+            worker_binding=ref(CONTROL/'verified-worker-input.json'),cpus=[42,43],linker_wrapper=ref(CONTROL/'parent-link.py'),fit=fit,census=census_ref,
             roster_release=b['release'],report_completion=report,next_routine_not_before_utc=deadline,compiler_donor=b['compiler_donor'],target_image=str(IMAGE),time_limit=M['MAXIMUM'],swap_bytes=0,hard_memory_bytes=M['MEMORY'],scratch_tmpfs_bytes=8<<30,
             hard_image_bytes=M['IMAGE_BYTES'],executable_and_evidence_limit_bytes=M['EVIDENCE'],publication_authorized=False,replay_admitted=False,
             boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip())
         ar=save(KIT/'admission.json',a)
-        opts=['AllowedCPUs=2-3','CPUAffinity=2-3','MemoryMax=28G','MemorySwapMax=0','TasksMax=160','RuntimeMaxSec='+str(M['MAXIMUM']),
+        opts=['AllowedCPUs=42-43','CPUAffinity=42-43','MemoryMax=28G','MemorySwapMax=0','TasksMax=160','RuntimeMaxSec='+str(M['MAXIMUM']),
             'ProtectSystem=strict','ProtectHome=read-only','PrivateNetwork=yes','PrivateDevices=yes','NoNewPrivileges=yes','OOMPolicy=kill','Restart=no','KillMode=control-group','UMask=0077',
             'TemporaryFileSystem=/tmp:size=8G,noswap,mode=1777',f'MountImages={IMAGE}:/work:nosuid,nodev','ReadWritePaths=/work','CapabilityBoundingSet=CAP_DAC_READ_SEARCH',
             'RestrictSUIDSGID=yes',f'ReadWritePaths={KIT}/output',f'StandardOutput=append:{KIT}/build.log',f'StandardError=append:{KIT}/build.log']
         run('systemd-run','--quiet','--service-type=exec','--unit='+UNIT,*['--property='+v for v in opts],'--','/usr/bin/python3','-IB',CONTROL/'build.py')
         owner=props(UNIT,['MainPID','InvocationID','ControlGroup','AllowedCPUs','MemoryMax','MemorySwapMax'])
-        assert int(owner['MainPID'])>0 and owner['AllowedCPUs']=='2-3' and owner['MemoryMax']==str(M['MEMORY']) and owner['MemorySwapMax']=='0'
+        assert int(owner['MainPID'])>0 and owner['AllowedCPUs']=='42-43' and owner['MemoryMax']==str(M['MEMORY']) and owner['MemorySwapMax']=='0'
         print(json.dumps(save(KIT/'launch.json',dict(admission=ar,owner=owner,command_properties=opts))))
 if __name__=='__main__':main()

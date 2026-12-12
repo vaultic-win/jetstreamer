@@ -40,6 +40,17 @@ class Metadata(unittest.TestCase):
             self.assertEqual(data['source_revision'],Q['REV227'])
             self.assertEqual(data['additional_env']['JETSTREAMER_EPOCH227_98257605_RETAINED_PROFILE_SHA256'],'bd7d33df9b267eddee6a355687de15c9627fc7c0c7cc8023baef45a8063d4bc0')
 
+    def test_new_264_release_and_compiler_placement(self):
+        b,r=M['bound'],M['ref']
+        release=Q['RELEASE264']
+        Q['native'](release,b,r,retained_success)
+        report=r(Q['OBSERVATIONS']/'horizon-foundation-seven-lane-v983/completion.json')
+        self.assertEqual(Q['report'](report,release,b,r,retained_success),'2026-12-12T04:46:53Z')
+        self.assertEqual(RECIPE['proposal']['cpus'],[42,43])
+        self.assertEqual(M['CPUS'],{2,3})
+        with self.assertRaises(AssertionError):
+            Q['generation'](release | {'sha256':'0'*64})
+
     def test_controller_qualified_template_and_call_signatures(self):
         fresh=runpy.run_path(str(HERE/'controller227_next.py'))
         template=runpy.run_path(str(HERE.parent/'epoch227_98257605_runtime/compiler_fit.py'))

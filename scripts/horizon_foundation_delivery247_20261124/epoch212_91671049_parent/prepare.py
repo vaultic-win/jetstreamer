@@ -24,7 +24,7 @@ def main():
     assert remote==g('rev-parse','origin/account-updates').decode().strip()
     g('merge-base','--is-ancestor',head,'origin/account-updates')
     refs={n:dict(zip(('path','sha256'),getattr(args,n))) for n in ('native_release','report_completion','donor_drain','released_custody','source')}
-    assert Q['generation'](refs['native_release']) in (Q['RETAINED230'],Q['NEXT227'])
+    assert Q['generation'](refs['native_release']) in (Q['RETAINED230'],Q['NEXT227'],Q['NEXT264'])
     release=Q['native'](refs['native_release'],bound,ref,M['success']);nb=bound(release['build']);nl=bound(nb['launch'])
     assert release['schema']=='foundation-private-verification-roster-release-v1' and release['roster']==nb['artifact']==ref(release['roster']['path'])
     assert nb['tests_passed'] is True and nb['publication_authorized'] is False and release['source_revision']==nb['source_revision']
