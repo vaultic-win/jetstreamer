@@ -80,10 +80,12 @@ class Offline(unittest.TestCase):
     def test_stale_controls_and_wrong_264_verifier_are_rejected(self):
         for label in S.ROLES:
             donor, build, drain = synthetic(label)
-            stale = dict(build, source_revision="02e82fc94e26a3dca68f96b49b91682842c966d3")
-            self.assertRaises(AssertionError, S.check_build, label, stale, donor, EXTRA, drain)
-            previous = dict(drain, unit=drain["unit"].replace("dec12-v2", "dec12-v1"))
-            self.assertRaises(AssertionError, S.check_build, label, build, donor, EXTRA, previous)
+            for revision in ("02e82fc94e26a3dca68f96b49b91682842c966d3", "a60b311d50bbb26d0991644f135c9c4ddac9983e"):
+                stale = dict(build, source_revision=revision)
+                self.assertRaises(AssertionError, S.check_build, label, stale, donor, EXTRA, drain)
+            for version in ("dec12-v1","dec12-v2"):
+                previous = dict(drain, unit=drain["unit"].replace("dec12-v3", version))
+                self.assertRaises(AssertionError, S.check_build, label, build, donor, EXTRA, previous)
             if label != "collector":
                 for source in (S.ACTOR, S.JOINT+"verify_private.py"):
                     changed = deepcopy(build)

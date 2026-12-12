@@ -26,9 +26,9 @@ OPERATOR_SEAL = "5a53d1c4826f16b69ac2eebf63c908333bc408ca9e6b4509e6c57c6b28943a5
 LAUNCHER_SHA = "d4134e1e3df61e83f13a221e18c452c351a0faedc8dc30491c5cf1e0700da643"
 ACTOR_SHA = "99cbe4836337ab847c18211b195864b062c9b7ce6e5fb9c5359b737681440f67"
 BASELINE = "08ccafa13c70dfc19b8acee7709ef0a98117809d"
-PRIVATE = "a60b311d50bbb26d0991644f135c9c4ddac9983e"
-RESTORED = "ed6a9a70e39263b6b86841fffd5c66191a0da3e6"
-STEM = "joint-264-229-v1012-dec12-v2"
+PRIVATE = "af822499d0b938a3631be6de889aa9202b0f2d95"
+RESTORED = "e81bf57d79cf37e8c6c09ccb665a11be9e243d41"
+STEM = "joint-264-229-v1012-dec12-v3"
 ROLES = {"roster": "native", "collector": "collector", "fleet": "fleet"}
 DONOR = "horizon230-99698428-joint-controls-v1008-dec12-v1-"
 PRIOR = {
@@ -137,7 +137,7 @@ def qualified(args):
     check(ACTOR, ACTOR_SHA)
     v2 = runpy.run_path(str(check(V2+"seal_dispatch.py", "f6684d8f54087be726a477e69ac3c65643cc244cf0c27042de5ddc4c55fa561d")))
     gate = runpy.run_path(str(check(JOINT+"source_gate.py", "e8ba527851a7ba972c1656d373ceefeebb0c85ebf93dd49a56a33d37de7d18f4")))
-    ledger = json.loads(check(JOINT+"prepared/startup3-relocations.json", "c5393c8548b330b041b2a92d237469f275e1a7f1cb69d6b023a4612a319d53cb").read_bytes())
+    ledger = json.loads(check(JOINT+"prepared/startup3-relocations.json", "e96e21d71d03d5bb29d27fd2973147c89b054b7e0288b537c2ed7572ca7e0326").read_bytes())
     extra = json.loads(check(JOINT+"prepared/control-selectors.json", "9006e6186ee3d6c1f17bf5d603aac108e9a3db00401d1efb78acce9b0d76eafd").read_bytes())
     check_preserved(gate, ledger, args.revision, tip)
     ref, bound = h["reference"], h["bound"]

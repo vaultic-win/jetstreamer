@@ -1,13 +1,13 @@
 # E229 six-CPU admission and verification
 
-Use the published descendant of the restored commit `ed6a9a70e39263b6b86841fffd5c66191a0da3e6` containing these operator files. The build revision is `a60b311d50bbb26d0991644f135c9c4ddac9983e`. Its native and fleet modules include the V3 verifier. The original runtime, V2 launcher and both existing releases stay under their original custody.
+Use the published descendant of the restored commit `e81bf57d79cf37e8c6c09ccb665a11be9e243d41` containing these operator files. The build revision is `af822499d0b938a3631be6de889aa9202b0f2d95`. Its native and fleet modules include the V3 verifier. The original runtime, V2 launcher and both existing releases stay under their original custody.
 
 The following commands are for the primary operator. No command here creates an automatic schedule. The offline regression reads the original control receipts and Git blobs. Its prospective build receipts are synthetic. Only actual accepted builds and PID 1 success records can produce a new release.
 
 ```bash
 BASE=scripts/horizon_foundation_delivery247_20261124/epoch229_98994104_bank98989675
 OP=${BASE}_operator_v3
-KIT=/var/lib/jetstreamer/horizon-joint-264-229-v1012-dec12-v2
+KIT=/var/lib/jetstreamer/horizon-joint-264-229-v1012-dec12-v3
 LAUNCH=/var/lib/jetstreamer/horizon229-98994104-bank98989675-operator-dec12-v2/launch.py
 sudo -n /usr/bin/python3 -IB "$OP/test_joint.py" -v
 ```

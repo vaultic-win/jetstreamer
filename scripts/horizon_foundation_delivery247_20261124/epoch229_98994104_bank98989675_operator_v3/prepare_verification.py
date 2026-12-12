@@ -56,7 +56,7 @@ def main():
     args=cli.parse_args()
     assert __debug__ and os.geteuid()==0 and re.fullmatch('[0-9a-f]{40}',args.revision)
     binder=Path(__file__).resolve().with_name("seal_dispatch.py")
-    assert hashlib.sha256(binder.read_bytes()).hexdigest()=="5eb040d61aa6791ce1c7eadf9012b5d6b981f8cbd5ac1176e985fbdc9647b0b8"
+    assert hashlib.sha256(binder.read_bytes()).hexdigest()=="64b63e9e426d334d34f0907d09d43e5e4d429a6b0001a0a5b6e4f3e26c2597c7"
     binding=runpy.run_path(str(binder))
     producer, v, h=binding["qualified"](args)
     assert binding["sha"](v["encoded"](producer))==args.producer_release_sha
