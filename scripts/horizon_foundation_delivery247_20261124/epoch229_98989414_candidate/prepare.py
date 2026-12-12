@@ -160,7 +160,8 @@ def bindings(worker_ref, parent_ref, node):
     cap = parent["capability"]
     assert cap["schema"] == CAPABILITY and cap["run_root"] == ROOT
     assert cap["worker_sha256"] == digest and cap["worker_executable"] == worker["worker"]["path"]
-    assert parent["features"] == pr["resolved_features"] and cap["terminal_slot"] == 98994104
+    assert len(parent["features"]) == len(set(parent["features"])) == 7
+    assert sorted(parent["features"]) == sorted(pr["resolved_features"]) and cap["terminal_slot"] == 98994104
     for path in (node, Path(worker["worker"]["path"]), Path(parent["parent"]["path"])):
         assert path.resolve(strict=True) == path and path.is_relative_to("/var/lib/jetstreamer")
         st = path.stat()
