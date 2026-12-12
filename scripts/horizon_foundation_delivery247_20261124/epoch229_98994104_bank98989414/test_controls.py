@@ -95,6 +95,40 @@ class Controls(unittest.TestCase):
         for name in ('verify_private.py','launch.py'):
             self.assertIn(digest((HERE/'project_controller.py').read_bytes()), (HERE/name).read_text())
 
+    def test_actual_drained_227_quote_preserves_every_owner_and_margin(self):
+        admission=read(dict(path='/var/lib/jetstreamer/horizon230-99689371-retained-disk-dec12-v2/admission.json',
+                            sha256='9dbb74de34c9d4dabcd96200ee5bee4ee22348666de30a48bcfe55a5a30acc81'))
+        quote=read(admission['roster'])
+        self.assertEqual(quote['checkpoint_227_controllers'], [])
+        self.assertEqual(quote['capacity']['checkpoint_227_controller_memory_bytes'],0)
+        adapter=runpy.run_path(str(HERE/'project_controller.py'))
+        original=copy.deepcopy(quote)
+        self.assertEqual(runpy.run_path(str(adapter['HELPER']))['projected'](quote), (quote,None))
+        for module,key in [('launch.py','STATE'),('verify_private.py','RUNTIME')]:
+            function=runpy.run_path(str(HERE/module))['project_registered_controller']
+            with patch.dict(function.__globals__,{key:HERE}):
+                self.assertEqual(function(quote),(original,None))
+                with self.assertRaises(AssertionError):
+                    function(dict(quote,owners={adapter['CONTROLLER']:{}}))
+        self.assertEqual(quote,original)
+
+    def test_compiler_admission_and_actual_affinity_move_together(self):
+        kit = runpy.run_path(str(HERE/'prepare_compiler_kits.py'))
+        for kind in ('native','collector','fleet'):
+            donor = kit['V']/(kit['DONOR_STEM']+'-'+kind)
+            build, admit = [(donor/name).read_text() for name in ('build.py','admit.py')]
+            emitted, admission = kit['compiler_placement'](build,admit)
+            self.assertEqual(emitted.replace('{0,1,2,3}','{32,33,34,35}'),build)
+            self.assertIn('os.sched_getaffinity(0)=={0,1,2,3}',emitted)
+            self.assertIn('CPUS={0,1,2,3}',admission)
+            self.assertIn('"AllowedCPUs=0-3","CPUAffinity=0-3"',admission)
+            self.assertIn('own["AllowedCPUs"]=="0-3"',admission)
+            for bad in ('CPUS={','CPUAffinity=', 'AllowedCPUs=', 'own["AllowedCPUs"]=='):
+                with self.subTest(kind=kind,token=bad),self.assertRaises(AssertionError):
+                    kit['compiler_placement'](build,admit.replace(bad,'foreign'))
+            with self.assertRaises(AssertionError):
+                kit['compiler_placement'](build.replace('sched_getaffinity','foreign'),admit)
+
     def test_actual_264_drain(self):
         registered = PROFILE['placement_turnover']
         terminal_ref = dict(path=Path(registered['path']).with_name('terminal.json'),
@@ -153,7 +187,7 @@ class Controls(unittest.TestCase):
         self.assertFalse(report['changed_donor_sources'] or report['changed_reader_blobs']
                          or report['changed_reader_scope_paths'])
         self.assertEqual({k:v['control_tip_checks'] for k,v in report['incumbents'].items()},
-                         {212:5,227:804,231:113,266:5})
+                         {212:5,227:804,230:5,231:113,266:5})
 
     def test_measured_namespace_and_compiler_drains(self):
         plan, drain, retired, parent, worker = (read(PROFILE[k]) for k in (
@@ -217,7 +251,8 @@ class Controls(unittest.TestCase):
         self.assertEqual(actor['PROFILE'],PREFLIGHT['profile'])
         self.assertEqual(actor['PHYSICAL'],set(PROFILE['exclusive_cpus']))
         self.assertEqual(actor['STARTUP']['sha256'],digest((HERE/'disk_startup.py').read_bytes()))
-        self.assertIn(digest((HERE/'launch.py').read_bytes()), (HERE/'seal_dispatch.py').read_text())
+        for script in ('seal_dispatch.py','prepare_verification.py'):
+            self.assertIn(digest((HERE/'launch.py').read_bytes()), (HERE/script).read_text())
         self.assertIn(PROFILE['fixture_plan']['sha256'], (ROSTER/'fifth229_98994104.rs').read_text())
         self.assertIn(PREFLIGHT['profile']['sha256'],(TERMINAL/'causal229_fifth_poh.rs').read_text())
         self.assertIn(PROFILE['failed_retained_attempt']['sha256'],(HERE/'launch.py').read_text())

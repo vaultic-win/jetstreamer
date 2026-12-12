@@ -201,7 +201,7 @@ def held_receiver_ram(owners):
 
 def project_registered_controller(census):
     actor = STATE / "project_controller.py"
-    assert hashlib.sha256(actor.read_bytes()).hexdigest() == "7c140dcbf6598fcc1cc611803e84e5fe8c501a8a92d6ff61437a3ef0dd7565cb"
+    assert hashlib.sha256(actor.read_bytes()).hexdigest() == "2755ff6afd641af909a05db2d74b0f914e13b507f395cdb28fe6f7eee2787994"
     return runpy.run_path(str(actor))["projected"](census)
 
 
@@ -240,7 +240,7 @@ def match_live(ops, quote, fixture):
     }
     assert min(margins.values()) >= 0, margins
     assert 0 <= time.time() - quote["recorded_unix_seconds"] <= 90
-    support["assert_same_running"](owners, quote)
+    support["assert_same_running"](owners, projected)
     assert project_registered_controller(owner_snapshot)==(projected,controller)
     return {"registered_controller_227":controller,"ram_custody": mounts, "additional_mount_ram_bytes": mount_ram, "owners": owners, "guard_units": sorted(guards), "support": supplemental, "margins": margins}
 

@@ -62,7 +62,7 @@ def main():
     args=cli.parse_args()
     assert __debug__ and os.geteuid()==0
     launcher=STATE/'launch.py'
-    assert hashlib.sha256(launcher.read_bytes()).hexdigest()=='804c4a7e0de3d45fe31f160e81687edfd5f22fca2ed6c3d514487e0b17aa80f5'
+    assert hashlib.sha256(launcher.read_bytes()).hexdigest()=='e686eaeaaa10066f48ec4a96bb3aed8e4f08d70b8f42785112b3aa3afdd83803'
     v=runpy.run_path(str(launcher))
     h=v['common']()
     tip=h['git']('rev-parse','origin/account-updates').decode().strip()

@@ -218,7 +218,7 @@ def drained_inputs():
 
 def project_registered_controller(census):
     actor = RUNTIME / "project_controller.py"
-    assert hashlib.sha256(actor.read_bytes()).hexdigest() == "7c140dcbf6598fcc1cc611803e84e5fe8c501a8a92d6ff61437a3ef0dd7565cb"
+    assert hashlib.sha256(actor.read_bytes()).hexdigest() == "2755ff6afd641af909a05db2d74b0f914e13b507f395cdb28fe6f7eee2787994"
     return runpy.run_path(str(actor))["projected"](census)
 
 
@@ -321,9 +321,9 @@ def dispatch(scope_sha):
                      available_ram=min(mem,cap["available_memory_bytes"])-cap["required_remaining_memory_bytes"]-ram-(5<<30))
         assert min(margins.values())>=0,margins
         shared["assert_same_running"](owners,census)
-        assert project_registered_controller(original_census)[1]==controller
+        assert project_registered_controller(original_census)==(census,controller)
         assert h["reference"](RUNTIME/"terminal.json")==closed["terminal"] and h["reference"](release_ref["path"])==release_ref
-        fit=dict(ram_custody=mounts,additional_mount_ram_bytes=mount_ram,census=reply,roster_release=release_ref,verification_roster=scope["verification_roster"],margins=margins,owners=owners,supplemental=extra,cpus=sorted(cpu),siblings=[64,65],memory_bytes=5<<30,evidence_bytes=EVIDENCE)
+        fit=dict(registered_controller_227=controller,ram_custody=mounts,additional_mount_ram_bytes=mount_ram,census=reply,roster_release=release_ref,verification_roster=scope["verification_roster"],margins=margins,owners=owners,supplemental=extra,cpus=sorted(cpu),siblings=[64,65],memory_bytes=5<<30,evidence_bytes=EVIDENCE)
         a=h["publish"](STATE/"admission.json",dict(actor=actor,terminal=closed["terminal"],closure=closed,verifier=s["reader"],dispatch=dispatch_ref,scope=h["reference"](scope_file),fit=fit,publication_authorized=False))
         opts=("AllowedCPUs=0-1","CPUAffinity=0-1","MemoryMax=5G","MemorySwapMax=0","TasksMax=48","RuntimeMaxSec=850",
               "KillMode=control-group","OOMPolicy=kill","ProtectSystem=strict","ProtectHome=read-only","PrivateNetwork=yes","NoNewPrivileges=yes",

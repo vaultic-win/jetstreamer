@@ -20,7 +20,7 @@ V = Path('/var/lib/jetstreamer')
 AUDIT = Path('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g')
 DONOR = AUDIT/'266-next-115155416/controls-union-v989-dec12-v1'
 DONOR_STEM = 'horizon266-115155416-controls-union-v989-dec12-v1'
-TAG = 'controls-fifth-dec12-v2'
+TAG = 'controls-fifth-v995-dec12-v1'
 RELEASE = V/(DONOR_STEM+'-native/native-roster-release.json')
 RELEASE_SHA = '3bdb4e56983f1f111812e139dee8916d6ea3d6c002c0c5a06f642f9f74209dab'
 ACCEPTED = {
@@ -145,6 +145,19 @@ def qualified_vectors(kind, previous, work, oldtree, source_map):
     return commands, dict(cwd=str(work), source_args=sources, test_binary='/tmp/'+test_output)
 
 
+def compiler_placement(build, admission):
+    # Pin both the quoted CPU set and all kernel-facing properties. The original
+    # build checks its own process affinity before any rustc invocation.
+    build = replace_exact(build, 'os.sched_getaffinity(0)=={32,33,34,35}',
+                          'os.sched_getaffinity(0)=={0,1,2,3}')
+    admission = replace_exact(admission, 'CPUS={32,33,34,35}', 'CPUS={0,1,2,3}')
+    for key in ('AllowedCPUs=', 'CPUAffinity=', 'own["AllowedCPUs"]=="'):
+        admission = replace_exact(admission, key+'32-35', key+'0-3')
+    assert all('32-35' not in text and '{32,33,34,35}' not in text
+               for text in (build, admission))
+    return build, admission
+
+
 def main():
     assert __debug__ and os.geteuid() == 0
     parser = argparse.ArgumentParser(description=__doc__)
@@ -171,6 +184,8 @@ def main():
         git('merge-base', '--is-ancestor', required, revision)
     git('merge-base','--is-ancestor','e098dcf23edd8e1d67f55d5a64e58b6da2f93eaa',revision)
     git('merge-base','--is-ancestor','c891d84727037c85702af009b3299ad6168775e5',revision)
+    git('merge-base','--is-ancestor','1a77dc4fe',revision)
+    git('merge-base','--is-ancestor','9609f44ae',revision)
     actual_release = Path(args.census_release[0]) if args.census_release else RELEASE
     expected_release = args.census_release[1] if args.census_release else RELEASE_SHA
     assert actual_release.resolve(strict=True) == actual_release and actual_release.is_relative_to(V)
@@ -203,6 +218,8 @@ def main():
     assert out.is_absolute() and out.parent.resolve(strict=True) == out.parent
     assert not out.exists()
     out.mkdir(mode=0o700)
+    assert ref(V/(DONOR_STEM+'-native/account_controller.py'))['sha256'] == runpy.run_path(
+        str(here/'project_controller.py'))['DIGEST']
     rows, reviews = {}, {}
     for kind, label in (('native', 'roster'), ('collector', 'collector'), ('fleet', 'fleet')):
         old = V/(DONOR_STEM+'-'+kind)
@@ -258,7 +275,7 @@ def main():
         assert selectors(original) <= selectors(source)
         assert set(required[label]) <= selectors(source)
         ast.parse(source)
-        put(stage/'build.py', source.encode())
+
         # Derive descriptors from authenticated donor metadata and committed bytes.
         # No build.py execution and no compiler/dependency artifact reads here.
         descriptor = copy.deepcopy(previous)
@@ -285,13 +302,16 @@ def main():
         assert (old/'account_controller.py').is_file()
         a = replace_exact(a, "assert ref(actor)['sha256']=='8a3e00b47adfa83aa0bc4db34fca1c0c8898bef5b53cda0104ff813d296e60ab'",
                           "assert ref(actor)['sha256']=='"+project_sha+"'")
+        source, a = compiler_placement(source, a)
+        ast.parse(source)
+        put(stage/'build.py', source.encode())
         put(stage/'admit.py', a.encode())
         put(stage/'account_controller.py', project.read_bytes())
         actor = runpy.run_path(str(stage/'admit.py'))
         duration = 240 if kind == 'fleet' else 180
         assert (actor['KIT'], actor['UNIT'], actor['CPUS'], actor['RAM'], actor['DISK'],
                 actor['DURATION'], ref(actor['RELEASE'])) == (
-                    kit, unit, {32, 33, 34, 35}, 6 << 30, 128 << 20, duration, ref(actual_release))
+                    kit, unit, {0, 1, 2, 3}, 6 << 30, 128 << 20, duration, ref(actual_release))
         plan = save(stage/'deployment-plan.json', dict(
             schema='jetstreamer-sealed-deployment-plan-v1', destination=str(kit),
             members=[dict(name=name, source=str(stage/name), sha256=ref(stage/name)['sha256'], mode=0o444)
@@ -300,6 +320,8 @@ def main():
                           plan=plan, donor_acceptance=ref(old/'accepted-build.json'),
                           maximum_seconds=duration, additional_tests=tests)
         reviews[kind] = dict(donor_vectors=len(previous['commands']), dependencies=len(descriptor['dependency_hashes']),
+            cpus=[0,1,2,3],siblings=[64,65,66,67],ram_bytes=6<<30,disk_bytes=128<<20,
+            controller_adapter=ref(stage/'account_controller.py'),
             source_count=len(source_map), vector_scope=vector_scope, donor_selectors=sorted(selectors(original)),
             donor_executed_tests=sorted(passed_names(acceptance)), donor_tests_retained=True,
             dependencies_inherited_from_accepted_metadata=True, dependencies_rehashed_in_future_build=True,
@@ -315,6 +337,7 @@ def main():
     s = s.replace(ref(DONOR/'prepared-kits.json')['sha256'], prepared['sha256'])
     s = re.sub(r"assert ref\(loaded\['RELEASE'\]\)==\{[^\n]+",
                lambda _: "assert ref(loaded['RELEASE'])=="+repr(ref(actual_release)), s)
+    s = replace_exact(s, "loaded['CPUS']=={32,33,34,35}", "loaded['CPUS']=={0,1,2,3}")
     put(out/'seal-kits.py', s.encode())
     for name in ('qualify.py', 'seal-kits.py'):
         assert runpy.run_path(str(out/name))['BASE'] == out

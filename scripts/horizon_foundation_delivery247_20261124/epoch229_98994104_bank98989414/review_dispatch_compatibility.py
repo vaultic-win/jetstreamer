@@ -1,4 +1,4 @@
-"""Compare local candidate Git bytes with four recorded incumbent verifier handoffs."""
+"""Compare local candidate Git bytes with five recorded incumbent verifier handoffs."""
 import argparse
 import ast
 import hashlib
@@ -11,12 +11,14 @@ HERE = Path(__file__).resolve().parent
 TREE = HERE.parents[2]
 BASE = Path('/var/lib/jetstreamer')
 AUDIT = Path('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g')
-BASELINE = 'c891d84727037c85702af009b3299ad6168775e5'
+BASELINE = '1a77dc4fe8e8cf9d1e69c05ca74739a4952b9d65'
 PROOFS = {
     212: (AUDIT/'unused-212-91671049-verifier-to266-dec12-v1/266/installed.json',
           '5c9300fa84e8fff4db021ecfee200faf2c81c61d86dffec2de99fd543c800e11'),
     227: (BASE/'horizon227-98257605-private-verification-v1/installation.json',
           'efc206b361352e9f680a3e1762d8e9d52953d48ec9b19e1f22dd637fdfe13864'),
+    230: (BASE/'horizon230-99689371-retained-private-verification-v2/installation.json',
+          '5bd799adbbfc9a6c0755e9f53903705a2db2bfd2a4b071730d80c3775910a66a'),
     231: (AUDIT/'unused-231-99950049-verifier-transition-dec12-v1/266/installed.json',
           '87ddb431e69d78f55f5977652a58c352bac3d6116b226366921edd29104b6291'),
     266: (BASE/'horizon266-115155416-retained-private-verification-v1/installation.json',
@@ -79,6 +81,18 @@ def review(revision):
             assert artifact['source_revision']=='858a99b973d3084c4d18d2eef6c37423a328cae6'
             for name,sha in artifact['source_hashes'].items():
                 assert expected.setdefault(name,sha)==sha
+        if epoch == 230:
+            runtime = BASE/'horizon230-99689371-retained-disk-dec12-v2'
+            watcher = read(dict(path=str(runtime/'terminal-watcher.json'),
+                           sha256='ec298410dbd7e44c22e4febc38f64f5d68b43ebc57beba00db624531f2d81c9d'))
+            assert watcher['private_verification_installed'] == recorded
+            assert watcher['artifact'] == by_kind['collector']['artifact']
+            assert watcher['registration'] == dict(path=str(runtime/'cadence-registration.json'),
+                sha256='7ed870e02a21cdd347cdb44da9422f9d09f0d6676aad7e2a561cebcb3120a6b3')
+            reg = read(watcher['registration'])
+            assert reg['invocation_id']=='721f54b9866d4322bd4a0555b10ba887'
+            assert reg['unit']==scope['producer'] and reg['profile']==scope['guarded_replay_profile']
+            assert scope['verification_roster']==builds['roster']
         selected = {actor_source}
         if epoch==227:
             for b in by_kind.values(): selected.update(b['source_hashes'])
@@ -88,6 +102,7 @@ def review(revision):
             semantic = next(n for n in ast.parse(actor_data).body if isinstance(n,ast.FunctionDef) and n.name=='semantic')
             loop = next(n for n in semantic.body if isinstance(n,ast.For))
             selected.update(ast.literal_eval(loop.iter))
+        assert selected <= expected.keys()
         assert expected[actor_source] == scope['actor']['sha256']
         result[epoch]=dict(evidence=recorded,installation=installation,scopes=refs,donor_release=release,
                            actor=scope['actor'],source=actor_source,accepted_controls=builds,
