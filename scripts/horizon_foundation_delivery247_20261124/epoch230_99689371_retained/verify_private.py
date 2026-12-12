@@ -61,6 +61,11 @@ def helper():
 
 
 def projected_controller(census):
+    rows=census["checkpoint_227_controllers"]
+    if rows and rows[0]["Id"]=="qa-227-checkpoint-98257605-retained-controller-v1.service":
+        support=Path("/var/lib/jetstreamer/horizon227-98257605-verifier-projection-v1/verification-controller.py")
+        assert ref(support)["sha256"]=="9d7e2709f1a5a677e6125cb49383be12e0767b0dd34ee0d21bd599523a71b9ae"
+        return runpy.run_path(str(support))["projected"](census)
     support = RUNTIME / "account_controller.py"
     assert hashlib.sha256(support.read_bytes()).hexdigest() == "49ea435d569eb2c8fad8e4595eb459b52b734198d1d594117809bf8466c832f5"
     return runpy.run_path(str(support))["projected"](census)
