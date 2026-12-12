@@ -1,0 +1,61 @@
+{
+  "banks": [
+    {
+      "bank_hash": "2pVMWmNKEhDqo3Pnr1oMuuaLyS7GiTVUUJ9ehcB6NgiC",
+      "last_blockhash": "6Lutn9ScbWr1orRLdF2xMzbF7tTb96wGpQgbJs7XzuM5",
+      "slot": 98989413
+    },
+    {
+      "bank_hash": "7NDLPp5zZ4He23UEmFYivFb5Ke5iYyzjJ9NNuxukjZGW",
+      "last_blockhash": "ARMKS2NqF8ZBeNQ71vbqfD2jZiX66BeUG7yeRtxWMsxz",
+      "slot": 98989414
+    }
+  ],
+  "independent_full_poh_required": true,
+  "producer_invocation_id": "22222222222222222222222222222222",
+  "publication_authorized": false,
+  "schema": "foundation-229-bank98989414-causal-proof-v1",
+  "signed_archive_witnesses": {
+    "entry_and_ordinal_within_entry": [
+      [
+        98989414,
+        0,
+        0
+      ],
+      [
+        98989415,
+        231,
+        0
+      ]
+    ],
+    "token": {
+      "block_transaction_index": 97,
+      "fee": 5000,
+      "slot": 98989414,
+      "status": "success",
+      "wire_sha256": "70096c28ed5b6a891619aa3e786f86af0c90309da6a057d8a2f47c694029c99d"
+    },
+    "vote": {
+      "block_transaction_index": 342,
+      "fee": 5000,
+      "slot": 98989415,
+      "status": "success",
+      "wire_sha256": "7e986047b403b15cb6f9afbe8e31f19654eb2e87b1fb324cdcf5f9b84aea8a49"
+    }
+  },
+  "signed_sources": [
+    {
+      "sha256": "70096c28ed5b6a891619aa3e786f86af0c90309da6a057d8a2f47c694029c99d"
+    },
+    {
+      "sha256": "7e986047b403b15cb6f9afbe8e31f19654eb2e87b1fb324cdcf5f9b84aea8a49"
+    }
+  ],
+  "source": {
+    "sha256": "daff47abdd40ef71c0bfcca094bd266ff1ea9e71d237546bddab54bb03678bec"
+  },
+  "stock_after_one_leaf_reinsertion": "7qTbT7kUJeJUKwVos7cpAy7tjfvRQWvTgjANga84MirX",
+  "worker_executable": "/test/worker",
+  "worker_pid": 42,
+  "worker_sha256": "ffe83e7cb65aef5e615f88925824a89600f12c660836e56c489edcde03ecd3ac"
+}

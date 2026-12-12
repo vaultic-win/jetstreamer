@@ -1,0 +1,30 @@
+{
+  "destination": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-disk-v1/assets",
+  "members": [
+    {
+      "mode": 292,
+      "name": "disk_layout.py",
+      "sha256": "b4527056d60340e8c1ef7a27ef175e46be405f67329ef3e0085f27af4f698455",
+      "source": "disk_layout.py"
+    },
+    {
+      "mode": 292,
+      "name": "disk_startup.py",
+      "sha256": "5c16627914f5fe90cb933b0338d3c70560c0a399190500e64140283475835e81",
+      "source": "disk_startup.py"
+    },
+    {
+      "mode": 292,
+      "name": "epoch227_split_startup.py",
+      "sha256": "c6e2738e244055bfb095a8cc2c710f1402009c7cf87524d90e53c7b2f126ccb5",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/assets/epoch227_split_startup.py"
+    },
+    {
+      "mode": 292,
+      "name": "epoch229_demotion_startup.py",
+      "sha256": "6a8ce44b084c2efdd3b6972b453bb63daac8333a30f4d26aa69610eed66c17bf",
+      "source": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/assets/epoch229_demotion_startup.py"
+    }
+  ],
+  "schema": "jetstreamer-sealed-deployment-plan-v1"
+}
