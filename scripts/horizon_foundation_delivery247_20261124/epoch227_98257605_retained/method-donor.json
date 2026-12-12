@@ -1,0 +1,27 @@
+{
+  "controller": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-fixture-tools-v1/startup-controller.py",
+    "sha256": "3ab67ec93e67be47352eccaab566e3b1f25ca113665fa542b91ad69dd524b764"
+  },
+  "fixture": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-startup-fixture-v1/startup-fixture.json",
+    "sha256": "762c465fdfe689a9b2ee40079fced9a15465b05e1e2dae92fc31aeb8eb4e6cb1"
+  },
+  "fixture_support": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-fixture-tools-v1/fixture_support.py",
+    "sha256": "793c6e30ce96990f94e194e4a9653fd530c0b177350af003be821f89c6949da8"
+  },
+  "inert": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-fixture-tools-v1/inert",
+    "sha256": "f19e100f406dfa3a0b03bb0c0b8b01c46ba9a71fc94c552818e0fb8305b24df9"
+  },
+  "issuer": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-fixture-tools-v1/epoch227_split_startup.py",
+    "sha256": "061544be5ef38a684c56203b808a654f5269eb8b3fa1527f74c60121e8de24b7"
+  },
+  "schema": "foundation-227-98249569-startup-method-donor-v1",
+  "startup_runner": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-fixture-tools-v1/epoch227_checkpoint_startup.py",
+    "sha256": "f9e88bb807d46ff81f289f94b3939350e1b0831b345de6068afb61d4107ce6c6"
+  }
+}

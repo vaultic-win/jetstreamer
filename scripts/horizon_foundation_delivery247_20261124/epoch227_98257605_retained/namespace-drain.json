@@ -1,0 +1,62 @@
+{
+  "bank_witness": false,
+  "bootstrap_copy_completed_before_denial": true,
+  "compiled_root_absent": true,
+  "fit": {
+    "path": "/var/lib/jetstreamer/horizon227-98257605-retained-workerless-dec12-v1/fit.json",
+    "sha256": "fc8f54af2b9a291c5afb51660e426db668c6fc65d2ac3678df3de69d9b72b386"
+  },
+  "guard": {
+    "path": "/var/lib/jetstreamer/horizon227-98257605-retained-workerless-dec12-v1/guard/sample-c00d00d58f3e4adc8ebf7d06afba9c42.json",
+    "sha256": "e5b8d365f47e6fad9558d33bb47c8bec2870ab85562776502a6251a861a6b50e"
+  },
+  "guard_drained": true,
+  "invocation": "839dabc06b8242748921c4cad2e54899",
+  "kernel_worker_execve_errno": "EACCES",
+  "node": {
+    "path": "/var/lib/jetstreamer/horizon227-98257605-retained-workerless-dec12-v1/node",
+    "sha256": "6b0b6c78f1634da694f3ebc17d6ddfded64a35bd311a504a1e51f779fb57841c"
+  },
+  "parent_verified_drain": {
+    "path": "/var/lib/jetstreamer/horizon227-98257605-parent-build-dec12-v1/verified-drain.json",
+    "sha256": "71911aa342ac22ffbee746409c510d1d6fab27b0a0a84f76dc9d397d905a53fd"
+  },
+  "pid1_success_cursor": "s=d048fb8ccd4e4326a91b8c5edb351816;i=effda5;b=6d947943ee2d44eaa0b5bf86f46c9f1f;m=28d380cc08;t=6626714f49fe1;x=57c991c804c57baa",
+  "producer_drained": true,
+  "production_admitted": false,
+  "publication_authorized": false,
+  "resources": {
+    "bootstrap_copy_bytes": 10215888051,
+    "combined_memory_bytes": 3221225472,
+    "copy_and_exec_timeout_seconds": 120,
+    "evidence_bytes": 150994944,
+    "file_size_bytes": 11811160064,
+    "guard_memory_bytes": 1073741824,
+    "incremental_disk_bytes": 13035896832,
+    "maximum_seconds": 180,
+    "private_tmpfs_bytes": 0,
+    "producer_memory_bytes": 2147483648,
+    "root_physical_bytes": 12884901888,
+    "worker_copy_bytes": 8980616
+  },
+  "retained_fixture_root": "/var/lib/jetstreamer/horizon227-98257605-retained-workerless-dec12-v1/consumed-fixture-root",
+  "schema": "foundation-227-98257605-retained-namespace-drain-v1",
+  "scope": {
+    "path": "/var/lib/jetstreamer/horizon227-98257605-retained-workerless-dec12-v1/scope.json",
+    "sha256": "773a3db6cd6402c77f05854fb6eb59d1749b2d88f39def53e83a96c0db1ab91a"
+  },
+  "stderr": {
+    "path": "/var/lib/jetstreamer/horizon227-98257605-retained-workerless-dec12-v1/stderr",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "stdout": {
+    "path": "/var/lib/jetstreamer/horizon227-98257605-retained-workerless-dec12-v1/stdout",
+    "sha256": "f1aaaa64d32c4fb4a754607cac7048d788c78c09d26d691a05c602e2c636827e"
+  },
+  "utc": "2026-12-12T03:05:33.009316+00:00",
+  "worker": {
+    "path": "/var/lib/jetstreamer/horizon227-98257605-retained-workerless-dec12-v1/worker",
+    "sha256": "141f213ab0454ccc15bb58f37fc340a409c75ff6b12bb551f3246ef0b6becd81"
+  },
+  "worker_started": false
+}

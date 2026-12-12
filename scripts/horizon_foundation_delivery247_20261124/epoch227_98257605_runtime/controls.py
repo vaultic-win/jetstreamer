@@ -114,7 +114,14 @@ def startup_source(d,s,source,mapping):
             text=text.replace(pattern,pattern+"\n"+pattern.replace("98249569","98257605"))
         else:
             text=translate(text,mapping)
+        if name=="contract.py":
+            text=once(text,"producer_cpus=list(range(28,36)),guard_cpus=[36],controller_cpus=[37]",
+                      "producer_cpus=[16,17,18,19,28,29,30,31],guard_cpus=[26],controller_cpus=[27]")
+        if name=="startup-controller.py":
+            text=once(text,"FIXTURE_CPUS = {28, 36}","FIXTURE_CPUS = {28, 26}")
+            text=text.replace("AllowedCPUs=36","AllowedCPUs=26").replace("CPUAffinity=36","CPUAffinity=26")
         if name=="prepare_startup.py":
+            text=once(text,"=={28,36}","=={28,26}")
             # These dependencies live beside the accepted raw fitter.
             assert "helpers={'auxiliary.py'" in text
         files[NEW/name]=text.encode()
