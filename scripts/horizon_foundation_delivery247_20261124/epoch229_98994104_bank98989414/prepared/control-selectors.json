@@ -1,0 +1,186 @@
+{
+  "collector": [
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::tests::entry_ordinal_accounts_for_ticks_and_previous_transactions"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::tests::wrong_bank_poh_or_slot_fails"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::causal_negatives::merkle_rejects_leaf_order_duplicates_and_token_reinsertion"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::causal_negatives::bank_inputs_and_worker_identity_are_bound"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::signed_negatives::changed_signed_transaction_fee_status_and_entry_are_rejected"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::later_negatives::later_signed_wire_fee_status_index_and_entry_are_bound"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::later_negatives::later_reconstruction_rejects_every_bank_input_drift"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::later_negatives::later_single_leaf_requires_the_exact_unchanged_token_and_stock_bank"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::later_negatives::later_slot_hashes_and_dynamic_worker_image_are_exact"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::later_negatives::later_trace_parser_rejects_duplicates_missing_fields_and_wrong_order"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::later_negatives::later_source_binds_the_retained_parent_links_without_inventing_block_67"
+    },
+    {
+      "ignored": true,
+      "selector": "terminal::hourly::hourly229_fifth_causal::later_negatives::later_causal_revalidates_the_retained_signed_source_and_wire_identities"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::third_discriminator::tests::third_transactions_require_exact_wire_fee_status_and_entry"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::third_discriminator::tests::third_trace_requires_two_banks_one_leaf_and_exact_slot_hashes"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::third_discriminator::tests::third_reconstruction_requires_one_unchanged_token_leaf"
+    },
+    {
+      "ignored": true,
+      "selector": "terminal::hourly::hourly229_fifth_causal::third_discriminator::tests::actual_third_diagnosis_is_bound_without_claiming_native_cause"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::fourth_discriminator::tests::fourth_source_and_plan_reject_foreign_or_promoted_diagnoses"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::fourth_discriminator::tests::fourth_transactions_require_exact_wire_fee_status_and_entry"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::fourth_discriminator::tests::fourth_trace_requires_two_banks_one_leaf_and_exact_slot_hashes"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::fourth_discriminator::tests::fourth_reconstruction_requires_one_unchanged_token_leaf"
+    },
+    {
+      "ignored": true,
+      "selector": "terminal::hourly::hourly229_fifth_causal::fourth_discriminator::tests::actual_fourth_diagnosis_is_bound_without_claiming_native_cause"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::causal229_fifth_poh::tests::complete_poh_and_all_edges_required"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::causal229_fifth_poh::tests::terminal_rejects_failed_foreign_and_unsigned_causal_evidence"
+    },
+    {
+      "ignored": true,
+      "selector": "terminal::causal229_fifth_poh::tests::real_causal_source_and_bank_are_bound"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_98994104_fifth::tests::retained229_rejects_cursor_translation_and_missing_boundary"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_98994104_fifth::tests::retained229_rejects_missing_or_changed_checkpoint_fields"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_98994104_fifth::tests::retained229_rejects_partial_poh_foreign_invocation_or_unclosed_output"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::fifth_discriminator::tests::fifth_source_rejects_foreign_or_promoted_diagnoses"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::fifth_discriminator::tests::fifth_transactions_require_exact_wire_fee_status_and_entry"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::fifth_discriminator::tests::fifth_trace_requires_two_banks_one_leaf_and_exact_slot_hashes"
+    },
+    {
+      "ignored": false,
+      "selector": "terminal::hourly::hourly229_fifth_causal::fifth_discriminator::tests::fifth_reconstruction_requires_one_unchanged_token_leaf"
+    },
+    {
+      "ignored": true,
+      "selector": "terminal::hourly::hourly229_fifth_causal::fifth_discriminator::tests::actual_fifth_diagnosis_is_bound_without_claiming_native_cause"
+    }
+  ],
+  "compiled_tests_run": false,
+  "fleet": [
+    {
+      "ignored": false,
+      "selector": "fleet::focused_foundation::tests::fifth_causal_229_shared_receipts_require_exact_key_path_digest_mode_and_group"
+    },
+    {
+      "ignored": false,
+      "selector": "fleet::focused_foundation::tests::fifth_causal_229_rejects_old_runtime_semantics_unaccounted_trace_and_limits"
+    },
+    {
+      "ignored": false,
+      "selector": "fleet::focused_foundation::tests::trace_229_and_original_launches_and_guards_keep_distinct_scopes"
+    },
+    {
+      "ignored": true,
+      "selector": "fleet::focused_foundation::tests::fifth_causal_229_sealed_fixture_and_repaired_worker_are_bound"
+    }
+  ],
+  "native": [
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::fifth229_98994104::tests::retained_causal_policy_rejects_stock_worker_failure_shortcut_and_unaccounted_trace"
+    },
+    {
+      "ignored": true,
+      "selector": "native262::foundation_roster::fifth229_98994104::tests::recorded_229_retained_causal_ext4_fixture_passes_preflight"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::focused::tests::fifth_causal229_is_discoverable_by_the_generic_roster"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::focused::tests::every_hourly_replay_is_registered_for_live_owner_accounting"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::focused::tests::every_hourly_replay_has_one_global_scope_registration"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::verification_handoff::tests::fifth229_verifier_is_separate_and_reuses_only_drained_replay_cores"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::strict229_fifth::tests::strict229_plan_requires_private_exact_bounds"
+    }
+  ],
+  "normal_suite_does_not_execute_ignored_selectors": true,
+  "preserve_all_qualified_donor_commands_features_dependencies_and_tests": true,
+  "record_every_new_selector_in_additional_exact_tests": true,
+  "runtime_and_assets_must_be_sealed_before_ignored_tests": true,
+  "schema": "foundation229-fifth-98989414-control-selectors-v1"
+}

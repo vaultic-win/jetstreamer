@@ -1,0 +1,42 @@
+{
+  "bootstrap_custody": {
+    "path": "/var/lib/jetstreamer/horizon229-98978468-successor-bootstrap-intake-v1/custody.json",
+    "sha256": "9be1e8eef71097c881d3b6642587a5bac84b9167898b9f81264a7ec9e17f7db0"
+  },
+  "continuity": {
+    "path": "/var/lib/jetstreamer/horizon229-98986209-standalone-preparation-v2/bootstrap-continuity.json",
+    "sha256": "f0ca9aa6c3e4e3d65dc205fa89fc1212b4ead3c19d4ec1b8966e8b93f7b28215"
+  },
+  "exact_disk_namespace_fixture": {
+    "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-fixture-receipts-dec12-v1/verified-drain.json",
+    "sha256": "08444d1b0a4f2cd93f64922cf37b13aa51988686ca985e5835f48f7dd11b2f8a"
+  },
+  "failed_retained_attempt": {
+    "path": "/var/lib/jetstreamer/horizon229-98994104-retained-disk-v1/terminal.json",
+    "sha256": "285bdd2993da0d48643cde28bd44815500038f2cbc9673f6e9042adbb4a516fa"
+  },
+  "fixture_output": {
+    "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-fixture-receipts-dec12-v1/sealed-result.json",
+    "sha256": "aa3a6b2ed20515eec4fffa1a2579a6bc2b9f949dbce5de2dd834dc91a02c2696"
+  },
+  "namespace_candidate": {
+    "path": "/home/ubuntu/.jetstreamer-private/epoch229-bank98989414-namespace-measured-v1/fixture-qualified-candidate-profile.json",
+    "sha256": "8c5c3e88b76a1bc20c672c8ef265343cbb81d1719e22322c12baaea1b177b1c7"
+  },
+  "native_mount_and_cli_preflight_passed": true,
+  "production_admitted": false,
+  "profile": {
+    "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-disk-v1/profile.json",
+    "sha256": "535e79a3d1c47d271a636fe60c7d1b0e09a7a52b351e3c60a9572d2a975d9f4f"
+  },
+  "publication_authorized": false,
+  "restored_bank": {
+    "path": "/var/lib/jetstreamer/horizon229-98978468-frozen-bank-v1/verified-drain.json",
+    "sha256": "50728cd5de1ba06ef095697590e2056a6d7c701f1d52880fec230967d141acf0"
+  },
+  "schema": "foundation-epoch229-98994104-bank98989414-disk-preflight-v1",
+  "source_profile": {
+    "path": "/var/lib/jetstreamer/horizon229-98994104-retained-source-build-dec11-v1/output/source-candidate.json",
+    "sha256": "8580d6db2e0ff00237587cd841382f3281c5049048ee4a395047ef6384e7315b"
+  }
+}
