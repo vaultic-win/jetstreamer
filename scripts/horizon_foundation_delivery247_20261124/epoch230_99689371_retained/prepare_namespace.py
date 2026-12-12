@@ -11,7 +11,7 @@ HERE = Path(__file__).resolve().parent
 V = Path("/var/lib/jetstreamer")
 KIT = V / "horizon230-99689371-retained-workerless-dec12-v1"
 OLD = V / "horizon230-99681184-retained-workerless-dec11-v2"
-BUILD = V / "horizon230-99689371-retained-source-build-dec12-v1"
+BUILD = V / "horizon230-99689371-retained-source-build-dec12-v2"
 FIT = V / "horizon229-98994104-parent-build-dec12-v1/controls/fit.py"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-230-99689371-retained-v1-fixture-v1")
 OLDROOT = ROOT.with_name("qualification-230-99681184-retained-v1-fixture-v2")
@@ -34,7 +34,7 @@ def encode(value):
 
 
 def source(build, candidate, packet, binding):
-    assert build["build_checkout_revision"] == "105fa20ec93fc6118075164e0d8c8ccf8e0879de"
+    assert build["build_checkout_revision"] == "4ff9d75e4e691486fedec1b594c40f473f41527f"
     assert all(build[k] is True for k in ("cgroup_drained", "actual_source_validation_succeeded", "tests_passed"))
     assert build["normal_test_count"] == 6 and build["pid1_success"].startswith("s=")
     assert candidate["schema"] == "foundation-230-99689371-retained-source-candidate-v1"
