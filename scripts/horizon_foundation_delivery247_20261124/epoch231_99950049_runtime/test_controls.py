@@ -1,4 +1,4 @@
-"""Source-only rehearsal using genuine predecessor metadata and explicit test pins."""
+"""Validate the materialized control union against the measured runtime and namespace."""
 import ast
 import hashlib
 import json
@@ -16,12 +16,19 @@ FMT=Path('/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/ru
 class Controls(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        source,refs=N['prior']()
-        digest=lambda word:hashlib.sha256(('test only '+word).encode()).hexdigest()
-        cls.pins={k:digest(k) for k in ('namespace','profile','preflight','parent','node','worker','layout','request','candidate')}
-        cls.pins.update(ready={'path':'/tmp/synthetic-231-99950049/candidate-ready.json','sha256':digest('ready')},fixture_iid='a'*32,aliases=13)
-        cls.files=C['control_source'](cls.pins,source,refs)
-        cls.source=source
+        cls.source, _ = N['prior']()
+        bound = C['M']['bound']
+        runtime = C['RUNTIME']
+        profile = N['reference'](runtime/'profile.json', '437b8fa0784b3b49204b9b4b68add43227cd4cac3759c73dd70370708cc48447')
+        data = bound(profile)
+        cls.pins = C['measured'](data['namespace']['sha256'], data['candidate_ready'], profile['sha256'],
+                                 'a8ff23e429f8a97775f7bbfa60b99519ee264ba7d38c1ce35189c51caaee5e15')
+        paths = [C['FLEET'], C['ROSTER'].with_suffix('.rs'), C['COL']/'main.rs', C['COL']/'terminal.rs']
+        paths.extend(C['ROSTER']/name for name in ('allocation.rs','focused.rs','overlap231.rs',
+                                                   'retained231_99950049.rs','verification_handoff.rs'))
+        paths.extend(C['COL']/'terminal'/name for name in ('hourly231.rs','hourly231_retained_99950049_poh.rs'))
+        paths.extend(path.relative_to(C['T']) for path in (C['T']/C['NEW']).glob('*.py'))
+        cls.files = {path:(C['T']/path).read_text() for path in paths}
 
     def test_every_rendered_compiler_source_parses(self):
         for p,s in self.files.items():
