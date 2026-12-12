@@ -1,0 +1,139 @@
+{
+  "blocks": {
+    "98989413": {
+      "all_transaction_signatures_verified": true,
+      "blockhash": "6Lutn9ScbWr1orRLdF2xMzbF7tTb96wGpQgbJs7XzuM5",
+      "parent_slot": 98989412,
+      "previous_blockhash": "RAE3a4KaFUAVdokips73hpScGT3mkneNCjqLHxVQNmx",
+      "source": {
+        "bytes": 1315953,
+        "path": "/home/ubuntu/.jetstreamer-private/epoch229-98989415-mismatch-dec12-v1/getBlock-98989413-base64.json",
+        "sha256": "41d2c60b7da5c4ca52e4a8a579b91b0d7bab9fc09a9cc0ffb946c48cc487e03b"
+      },
+      "transactions": 923
+    },
+    "98989414": {
+      "all_transaction_signatures_verified": true,
+      "blockhash": "ARMKS2NqF8ZBeNQ71vbqfD2jZiX66BeUG7yeRtxWMsxz",
+      "parent_slot": 98989413,
+      "previous_blockhash": "6Lutn9ScbWr1orRLdF2xMzbF7tTb96wGpQgbJs7XzuM5",
+      "source": {
+        "bytes": 482691,
+        "path": "/home/ubuntu/.jetstreamer-private/epoch229-98989415-mismatch-dec12-v1/getBlock-98989414-base64.json",
+        "sha256": "c44dd5ac76d72126a3b84931d780598b6ab7ffe35713553186c0e14e47583196"
+      },
+      "transactions": 402
+    },
+    "98989415": {
+      "all_transaction_signatures_verified": true,
+      "blockhash": "6hdDSuUuWHK1Ffu7KyQxXMLU3gaYDxuwEexZnsKyCB4y",
+      "parent_slot": 98989414,
+      "previous_blockhash": "ARMKS2NqF8ZBeNQ71vbqfD2jZiX66BeUG7yeRtxWMsxz",
+      "source": {
+        "bytes": 932324,
+        "path": "/home/ubuntu/.jetstreamer-private/epoch229-98989415-mismatch-dec12-v1/getBlock-98989415-base64.json",
+        "sha256": "fdc403906b6615f725d02e5c733972c015f18c1b4774dd1a5338259702fc5b58"
+      },
+      "transactions": 857
+    }
+  },
+  "called_writable_candidates": [
+    {
+      "error": null,
+      "fee": 5000,
+      "header": [
+        1,
+        0,
+        5
+      ],
+      "index": 97,
+      "instruction_accounts": [
+        [
+          0,
+          2,
+          4,
+          5,
+          3,
+          6,
+          7
+        ],
+        [
+          1,
+          2,
+          0
+        ]
+      ],
+      "instruction_data_hex": [
+        "",
+        "0380841e0000000000"
+      ],
+      "program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "program_index": 3,
+      "programs": [
+        "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+      ],
+      "signature": "2dhPBgNd2MrDatvm8qHdG9QNy6NpPtwRAthRvFv4ekLvM6qQ8BFsZ9UWeDHwn1HTF18xhJoyEEuQMCRRyfoGx5tT",
+      "signatures_verified": 1,
+      "slot": 98989414,
+      "wire": {
+        "bytes": 415,
+        "path": "/home/ubuntu/.jetstreamer-private/epoch229-98989415-mismatch-dec12-v1/slot-98989414-tx97.bin",
+        "sha256": "70096c28ed5b6a891619aa3e786f86af0c90309da6a057d8a2f47c694029c99d"
+      }
+    }
+  ],
+  "failed_vote": {
+    "fee": 5000,
+    "index": 342,
+    "matches_runtime": false,
+    "recorded_error": null,
+    "runtime_hash": "7qTbT7kUJeJUKwVos7cpAy7tjfvRQWvTgjANga84MirX",
+    "signature": "3yCKpfwH7wEBKqBcWqKDpmdrto6DuE2nYVLox7KeNCZhhjqhZfBCNhesFRKgWpcwiV6NR4efPMGMDR15N7dsew9u",
+    "slot": 98989415,
+    "vote_account": "BsoS25dKjQmF2jQbpVXfzjTozYtD15z5XD6MwS2DEagW",
+    "voted_hash": "7NDLPp5zZ4He23UEmFYivFb5Ke5iYyzjJ9NNuxukjZGW",
+    "voted_slot": 98989414,
+    "voted_slots": [
+      98989414
+    ],
+    "wire": {
+      "bytes": 330,
+      "path": "/home/ubuntu/.jetstreamer-private/epoch229-98989415-mismatch-dec12-v1/failing-vote.bin",
+      "sha256": "7e986047b403b15cb6f9afbe8e31f19654eb2e87b1fb324cdcf5f9b84aea8a49"
+    }
+  },
+  "first_mismatching_observed_bank": 98989414,
+  "invocation": "51beb8eb33db4d699cf02812eb2f79c1",
+  "last_matching_signed_bank": 98989413,
+  "native_cause_proven": false,
+  "publication_authorized": false,
+  "replay_authorized": false,
+  "runtime_trace": {
+    "bytes": 31300,
+    "path": "/home/ubuntu/.jetstreamer-private/epoch229-98989415-mismatch-dec12-v1/retained-worker-failure-message.json",
+    "sha256": "42c65bf3706127f807400332c75e4d916921eca9e81e892c225e8b5ed78a966f"
+  },
+  "schema": "foundation-229-98989415-source-diagnosis-v1",
+  "signed_votes": {
+    "98989415": [
+      {
+        "count": 302,
+        "distinct_accounts": 302,
+        "hash": "2pVMWmNKEhDqo3Pnr1oMuuaLyS7GiTVUUJ9ehcB6NgiC",
+        "matches_runtime": true,
+        "runtime_hash": "2pVMWmNKEhDqo3Pnr1oMuuaLyS7GiTVUUJ9ehcB6NgiC",
+        "slot": 98989413
+      },
+      {
+        "count": 1,
+        "distinct_accounts": 1,
+        "hash": "7NDLPp5zZ4He23UEmFYivFb5Ke5iYyzjJ9NNuxukjZGW",
+        "matches_runtime": false,
+        "runtime_hash": "7qTbT7kUJeJUKwVos7cpAy7tjfvRQWvTgjANga84MirX",
+        "slot": 98989414
+      }
+    ]
+  },
+  "worker_pid": "2267947"
+}
