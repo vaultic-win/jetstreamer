@@ -1,0 +1,98 @@
+{
+  "active_guard": {
+    "length": 1952,
+    "mode": 384,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/guard-receipts/sample-ac6462a474bd4e4abe6d672f75cc605a.json",
+    "sha256": "09b3d7cea41a7cc8ba0735f2efd3eee2837a552d6bcfaee1ddbc7f07f0e46cf6"
+  },
+  "admission": {
+    "length": 612,
+    "mode": 256,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/capacity-witness-121816-12664501777/admission.json",
+    "sha256": "4f457c57a35e9804b27b88feef1460264cfb4735eaf88c4b281638cf76807f6a"
+  },
+  "first_guard": {
+    "length": 1526,
+    "mode": 384,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/guard-receipts/sample-5cc6b6a826da43d7bcbdecb256335b83.json",
+    "sha256": "95a0238c655cc59335f9d1a7cdb2c2d5720015fd14223d36f17b9efd66b9723a"
+  },
+  "guard_plan": {
+    "length": 492,
+    "mode": 256,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/capacity-witness-121816-12664501777/guard-plan.json",
+    "sha256": "1c3d68645c8aeab6c35ec718dde6a9a6b6ab3a8e7e6c114f6f7c536eff430d0f"
+  },
+  "guard_validation": {
+    "length": 508,
+    "mode": 256,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/static-guard-validation.json",
+    "sha256": "bba0a1a6f050e67bb060692aa5ed1d49009735bfaf794392578657d156aedc95"
+  },
+  "handoff": {
+    "length": 798,
+    "mode": 256,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/capacity-witness-121816-12664501777/handoff.json",
+    "sha256": "fc29386b52f4e38b05103918fee3f30c3d2dde9b4e9fd82df57ad0cdbaf123ae"
+  },
+  "inputs": {
+    "length": 5733,
+    "mode": 256,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/replay-inputs.json",
+    "sha256": "1b6fd63ffb20e7fbf8c8525e2f3a8438726f3ab349b14b55f4bfe0232316e850"
+  },
+  "manifest": {
+    "length": 27691,
+    "mode": 292,
+    "path": "/var/lib/jetstreamer/horizon256-singleton-static-preflight-v1/cohort-manifest.json",
+    "sha256": "c45e88dbafd41f67174ceeddb4bf3a525616a786fd006e4aa3449b6ec6877838"
+  },
+  "namespace": {
+    "length": 1689,
+    "mode": 256,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/namespace.json",
+    "sha256": "aa8962f02a41eb3926dd753b087e772f149844bd7c292d9cfd8784cd24ecc2b1"
+  },
+  "preparation": {
+    "length": 1829,
+    "mode": 256,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/preparation.json",
+    "sha256": "8449e033363bc956a3ae15c3b213183acb5e3ff40abf2d7794871b978a21e4f7"
+  },
+  "profile": {
+    "length": 6878,
+    "mode": 256,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/profile.json",
+    "sha256": "6bea7df4fc9dd672d9f6938c9aeb180ebf7f3602c1c3cbbc59c07ae6ec706975"
+  },
+  "progress": {
+    "length": 2348,
+    "mode": 256,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/first-protected-progress.json",
+    "sha256": "43aaee3ad5e8cdd9c187c99a42b8af619cdcfe0af9969dfb3b242e180e23ed9d"
+  },
+  "registration": {
+    "length": 1433,
+    "mode": 256,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/cadence-registration.json",
+    "sha256": "d985e9a9d561615a31c4445e8c25cbb391cf73e10e84bb7c9e300f750c539cc4"
+  },
+  "roster": {
+    "length": 20039,
+    "mode": 256,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/capacity-witness-121816-12664501777/roster.json",
+    "sha256": "26405a8165a5c0856089612ab09ceaff6eb806b38d44e70a7ead64dbc4e376b7"
+  },
+  "static_guard_plan": {
+    "length": 494,
+    "mode": 256,
+    "path": "/var/lib/jetstreamer/horizon256-full-replay-runtime-v1/static-guard-plan.json",
+    "sha256": "7c2ecda36f0ea4d072c5925b8437d71c8b85d043d2f288e9b516d038e03e46e9"
+  },
+  "token": {
+    "length": 912,
+    "mode": 292,
+    "path": "/var/lib/jetstreamer/horizon256-singleton-dispatch-v1/tokens/fe06200f82074fc38ef370999d6024dd",
+    "sha256": "f7bd558e5f0a09b65b26cc3a60643d9e5d07d6032ee75cfacee726b6399cd9d8"
+  }
+}
