@@ -109,7 +109,16 @@ class RuntimeTests(unittest.TestCase):
         nr=(C["NATIVE"]/"checkpoint227/retained98257605.rs")
         self.assertIn(d["invocation"].encode(),replay[nr]);self.assertIn(ns.encode(),replay[nr])
         self.assertIn(self.pins["poh_drain"]["sha256"].encode(),replay[nr])
-        self.assertIn(b'RETAINED_98249569',replay[C["NATIVE"]/"checkpoint227.rs"])
+        shared=replay[C["NATIVE"]/"checkpoint227.rs"].decode()
+        self.assertIn('self.unit == RETAINED_98257605.unit { "16-19,28-31" }',shared)
+        self.assertIn('self.unit == RETAINED_98249569.unit { 36 }',shared)
+        self.assertIn('self.unit == RETAINED_98257605.unit { 26 }',shared)
+        self.assertIn('self.unit == RETAINED_98257605.unit { ("27", "27,91") }',shared)
+        self.assertIn(b'AllowedCPUs=16-19,28-31',replay[C["NEW"]/"launch.py"])
+        self.assertIn(b'CPUAffinity=27',replay[C["NEW"]/"launch.py"])
+        self.assertIn(b'AllowedCPUs=26',startup[C["NEW"]/"startup-controller.py"])
+        self.assertIn(b'CPUS={28,29,27}',verification[C["NEW"]/"install_verification.py"])
+        self.assertIn(b'("27", "27,91")',verification[C["NATIVE"]/"verification_handoff.rs"])
         self.assertIn(digest("next launch").encode(),verification[C["NEW"]/"compiler_fit.py"])
         comparator=verification[C["COLLECTOR"]/"checkpoint227_overlap/retained98257605.rs"]
         for pin in (self.pins["launch"]["sha256"],self.pins["terminal"]["sha256"],self.pins["poh"]["sha256"],digest("next launch"),digest("profile"),digest("worker")):

@@ -1,4 +1,5 @@
 """Post-launch shared compiler fit. The verification overlay binds the actual 227 launch."""
+import copy
 import hashlib
 import json
 import re
@@ -44,6 +45,33 @@ def config(census,helper):
         boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip().replace("-",""),
         interpreter=dict(path="/usr/bin/python3.14",sha256="be9a2a5eada8c89c1c399fdfb8397179e877c20d8db0739c802f726d4d0e69fd"))
 
+def project(census, config, identity):
+    rows = census["checkpoint_227_controllers"]
+    assert len(rows) == 1
+    row = rows[0]
+    name = config["controller_unit"]
+    assert name == CONTROLLER and config["producer_unit"] == PRODUCER
+    assert row["Id"] == name and row["ActiveState"] == "active" and row["Job"] == ""
+    assert row["ControlGroup"] == "/system.slice/" + name
+    assert config["controller_owner"] == identity["owner"]
+    assert all(row[key] == value for key, value in identity["owner"].items())
+    assert identity["process_start_ticks"] == identity["end_start_ticks"] == config["controller_start_ticks"]
+    assert identity["cpus"] == [27] and identity["uids"] == ["0"] * 4
+    assert identity["argv"] == config["argv"] and identity["boot_id"] == config["boot_id"]
+    assert identity["interpreter"] == config["interpreter"] and identity["invocations"] == [row["InvocationID"]]
+    assert identity["cgroup"] == "0::/system.slice/" + name + "\n"
+    assert row["MemorySwapMax"] == "0" and row["AllowedCPUs"] == "27"
+    assert int(row["MemoryMax"]) == census["capacity"]["checkpoint_227_controller_memory_bytes"] == 512 << 20
+    assert census["active_diagnostic_227_registration"] == config["producer_launch"]
+    producer = census["owners"][config["producer_unit"]]
+    assert producer["systemd"]["InvocationID"] == config["producer_invocation"]
+    assert producer["systemd"]["MainPID"] == str(config["producer_pid"])
+    assert producer["process_start_ticks"] == config["producer_start_ticks"] and name not in census["owners"]
+    result = copy.deepcopy(census)
+    result["owners"][name] = dict(systemd=row, process_start_ticks=identity["process_start_ticks"])
+    return result
+
+
 def live(census,kit,cpu,ram,disk):
     fit=donor(BASE_FIT,"e38a73d58981541444021e1753f3c8a52194f1b6988550952956a04627e054a8")
     if not census["checkpoint_227_controllers"]:
@@ -51,7 +79,6 @@ def live(census,kit,cpu,ram,disk):
     cap=census["capacity"]
     assert cap["checkpoint_227_controller_memory_bytes"]==512<<20
     helper=donor(CAPTURE,"4ee54cd92488be4c8fcab99d087c3e81b3abb1366c123ef5715da3e7c6bd07cf")
-    project=donor(PROJECT,"49ea435d569eb2c8fad8e4595eb459b52b734198d1d594117809bf8466c832f5")["project"]
     cfg=config(census,helper);before=helper["capture"](cfg);snapshot=project(census,cfg,before)
     assert snapshot["capacity"]==cap and cap["delivery_booking"]==cfg["delivery_booking"]
     # Guard reserve and controller charge are already part of the native hard floor.
