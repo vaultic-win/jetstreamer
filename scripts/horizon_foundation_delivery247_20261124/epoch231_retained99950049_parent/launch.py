@@ -4,7 +4,10 @@ from pathlib import Path
 M=runpy.run_path(str(Path(__file__).resolve().parent/'common.py'))
 V,KIT,CONTROL,UNIT,REPO,REV,LOCK,IMAGE=(M[k] for k in ('V','KIT','CONTROL','UNIT','REPO','REV','LOCK','IMAGE'))
 ref,bound,read,run,save,props=(M[k] for k in ('ref','bound','read','run','save','props'))
-MEMBERS={'donor.py','protocol-cache-binding.json','runtime-settings.json','contract.py','worker_contract.py','worker-sources.json','worker_artifact_custody.py','retained_protocol.py','common.py','custody.py','build.py','verify-drain.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','worker-recipe.json','parent-sources.json','source_watches.py'}
+HERE = Path(__file__).resolve().parent
+RELEASE_SOURCE = (HERE if HERE == CONTROL else HERE.parent/'epoch227_98257605_parent')/'qualified_release.py'
+Q = runpy.run_path(str(RELEASE_SOURCE))
+MEMBERS={'qualified_release.py','donor.py','protocol-cache-binding.json','runtime-settings.json','contract.py','worker_contract.py','worker-sources.json','worker_artifact_custody.py','retained_protocol.py','common.py','custody.py','build.py','verify-drain.py','parent-link.py','fit.py','auxiliary.py','prepare-230.py','launch.py','recipe.json','worker-recipe.json','parent-sources.json','source_watches.py'}
 
 def check():
     assert __debug__ and os.geteuid()==0 and Path(__file__).resolve()==CONTROL/'launch.py'
@@ -16,7 +19,7 @@ def check():
     assert (CONTROL/'parent-link.py').stat().st_mode & 0o777 == 0o555, 'linker wrapper must be executable'
     assert set(binding['metadata_files'])=={'compiler-manifest.json','verified-worker-input.json'}
     for name,r in binding['metadata_files'].items():assert r['path']==str(CONTROL/name) and M['file'](r)
-    release=bound(binding['release']);build=bound(release['build']);launch=bound(build['launch'])
+    release=Q['native'](binding['release'],bound,ref,M['success']);build=bound(release['build']);launch=bound(build['launch'])
     assert release['roster']==build['artifact']==ref(release['roster']['path'])
     assert build['tests_passed'] is True and build['publication_authorized'] is False
     assert build['source_revision']==release['source_revision'] and build['invocation_id']==launch['owner']['InvocationID']
@@ -43,7 +46,7 @@ def main():
     if sys.argv[1]=='check':
         print(json.dumps(dict(metadata_checks_passed=True,binding=ref(CONTROL/'roster-binding.json'),compiler_started=False)));return
     report=dict(path=sys.argv[2],sha256=sys.argv[3]) if len(sys.argv)==4 else binding['report_completion']
-    deadline=M['report_window'](report,binding['release'])
+    deadline=Q['report'](report,binding['release'],bound,ref,M['success'],lambda b:Q['current_sources'](REPO,b))
     binding=binding|dict(report_completion=report,next_routine_not_before_utc=deadline)
     M['check_window'](binding,time.time())
     assert props(UNIT,['LoadState','ActiveState','Job','MainPID'])==dict(LoadState='not-found',ActiveState='inactive',Job='',MainPID='0')
@@ -53,7 +56,7 @@ def main():
     fitter=runpy.run_path(str(CONTROL/'fit.py'));custody=runpy.run_path(str(CONTROL/'custody.py'))
     with LOCK.open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        assert M['report_window'](report,binding['release'])==deadline
+        assert Q['report'](report,binding['release'],bound,ref,M['success'])==deadline
         c=custody['custody'](binding)
         disk=M['IMAGE_BYTES']-c['image']['allocated_bytes']+M['EVIDENCE']
         assert disk>0

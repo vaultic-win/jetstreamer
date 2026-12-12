@@ -6,7 +6,9 @@ REPO=HERE.parents[2]
 M=runpy.run_path(str(HERE/'common.py'))
 C=runpy.run_path(str(HERE/'contract.py'))
 ref,bound,read,run,save=(M[k] for k in ('ref','bound','read','run','save'))
-MEMBERS=runpy.run_path(str(HERE/'launch.py'))['MEMBERS']
+LAUNCH=runpy.run_path(str(HERE/'launch.py'))
+MEMBERS=LAUNCH['MEMBERS']
+Q=LAUNCH['Q']
 DYNAMIC={'runtime-settings.json','recipe.json','worker-recipe.json','parent-sources.json','protocol-cache-binding.json'}
 DONOR_MANIFEST=Path('/var/lib/jetstreamer/horizon229-98985338-parent-build-dec11-v1/controls/compiler-manifest.json')
 DONOR_MANIFEST_SHA='5ea0f3c98e6cd507402b15f6617e87b7f0afbe2792d7e2155ac5cd0aa4912dcd'
@@ -28,8 +30,7 @@ def main():
     assert remote==g('rev-parse','origin/account-updates').decode().strip()
     g('merge-base','--is-ancestor',head,'origin/account-updates')
     g('merge-base','--is-ancestor','bfe01988b61b792a70e717269de1f43cc8dd3cf6',head)
-    release_ref=dict(zip(('path','sha256'),args.native_release));release=bound(release_ref);build=bound(release['build'])
-    assert release_ref=={'path':'/var/lib/jetstreamer/horizon212-264-266-corrective-native-build-dec12-v1/native-roster-release.json','sha256':'f68f2f1e571c92634e232f990469570f02c0435e485d2443cbe5c61d0c285e16'}
+    release_ref=dict(zip(('path','sha256'),args.native_release));release=Q['native'](release_ref,bound,ref,M['success']);build=bound(release['build'])
     assert release['schema']=='foundation-private-verification-roster-release-v1' and release['roster']==build['artifact']==ref(release['roster']['path'])
     assert build['tests_passed'] is True and build['publication_authorized'] is False and release['source_revision']==build['source_revision']
     g('merge-base','--is-ancestor',build['source_revision'],'origin/account-updates')
@@ -37,7 +38,7 @@ def main():
     launch=bound(build['launch']);assert launch['owner']['InvocationID']==build['invocation_id']
     M['success'](bound(launch['admission'])['unit'],build['invocation_id'],build['pid1_success'],Path('/proc/sys/kernel/random/boot_id').read_text().strip())
     completion_ref=dict(zip(('path','sha256'),args.report_completion));completion=bound(completion_ref)
-    observer=bound(completion['observer']);deadline=observer['cadence']['next_routine_observation_not_before_utc']
+    deadline=Q['report'](completion_ref,release_ref,bound,ref,M['success'],lambda b:Q['current_sources'](REPO,b))
     source_ref=dict(zip(('path','sha256'),args.source));C['source_fields'](source_ref,bound(source_ref))
     worker_ref=dict(zip(('path','sha256'),args.worker));drain_ref=dict(zip(('path','sha256'),args.worker_drain));worker_recipe_ref=dict(zip(('path','sha256'),args.worker_recipe))
     wb=M['worker_binding'](drain_ref,worker_ref,worker_recipe_ref);worker_recipe=bound(worker_recipe_ref)
@@ -81,6 +82,9 @@ def main():
         native_compilation_in_this_preparation=False,trials_launched_by_this_preparation=0,replay_admitted=False,publication_authorized=False)
     save(stage/'compiler-manifest.json',manifest);save(stage/'verified-worker-input.json',wb)
     sources_for={n:(stage if n in DYNAMIC else HERE)/n for n in MEMBERS}
+    helper=LAUNCH['RELEASE_SOURCE'];relative=str(helper.relative_to(REPO))
+    assert g('show','origin/account-updates:'+relative)==helper.read_bytes()
+    operators[relative]=ref(helper)['sha256'];sources_for['qualified_release.py']=helper
     for name,p in sources_for.items():assert p.is_file(),name
     metadata={n:dict(path=str(control/n),sha256=ref(stage/n)['sha256']) for n in ('compiler-manifest.json','verified-worker-input.json')}
     binding=dict(schema='foundation-231-99950049-parent-compiler-binding-v1',parent_revision=head,operator_revision=head,
