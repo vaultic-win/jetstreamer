@@ -338,21 +338,6 @@ const SCOPES: &[Scope] = &[
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: false,
     },
-    Scope {
-        state: "horizon266-115161723-retained-private-verification-v1",
-        runtime: "horizon266-115161723-retained-disk-dec12-v1",
-        units: [
-            "foundation-266-115161723-retained-verification-dispatch-v1.service",
-            "qa-foundation-266-115161723-retained-private-verification-v1.service",
-            "foundation-266-115161723-retained-verification-collect-v1.service",
-        ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115161723_retained/verify_private.py"
-        ),
-        admin_cores: ("63", "63,127"),
-        verify_cores: ("56-57", "56-57,120-121"),
-        digest_admission: false,
-    },
 
     Scope {
         state: "horizon266-115150480-retained-private-verification-v1",
@@ -974,23 +959,6 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn retained266_next_lifecycle_preserves_212_230_and_delivery256_cpu_disjointness() {
-        let units=["foundation-266-115161723-retained-verification-dispatch-v1.service","qa-foundation-266-115161723-retained-private-verification-v1.service","foundation-266-115161723-retained-verification-collect-v1.service"];
-        for (i,unit) in units.iter().enumerate() {
-            let (scope,stage)=route(unit).unwrap(); assert_eq!(stage.index(),i);
-            assert_eq!(scope.state,"horizon266-115161723-retained-private-verification-v1");
-            assert_eq!(scope.admin_cores,("63","63,127"));assert_eq!(scope.verify_cores,("56-57","56-57,120-121"));
-            assert_eq!(scope.actor_path(),Path::new("/var/lib/jetstreamer/horizon266-115161723-retained-private-verification-v1/verify-private.py"));
-        }
-        for unit in ["qa-foundation-212-91677935-retained-private-verification-v1.service","qa-foundation-230-99689371-retained-private-verification-v2.service"] {
-            let (scope,stage)=route(unit).unwrap();assert_eq!(stage.index(),1);
-            let cores=units::parse_cpu_list(scope.verify_cores.1).unwrap();
-            assert!(cores.is_disjoint(&units::parse_cpu_list("56-63,120-127").unwrap()));
-        }
-        assert!(route("foundation-266-115161723-retained-verification-dispatch-v2.service").is_none());
-    }
-
 
     #[test]
     fn retained_212_91677935_verifier_prices_the_exact_chain() {
