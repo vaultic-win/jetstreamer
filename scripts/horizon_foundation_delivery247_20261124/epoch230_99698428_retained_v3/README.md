@@ -80,8 +80,8 @@ For a combined release run the E229 generator per its own README next and
 commit exactly its 7 changes and 23 additions as E229_EMIT.
 
 If the E264 retry is ready, start from the clean E229_EMIT commit with the
-E264 generator already present. Render E264 using the two genuine E264
-fixture receipts and commit only the seven modified files and twelve new
+E264 generator already present. Render E264 using the genuine v3 workerless
+and v3 copied-worker fixture receipts and commit only the seven modified files and twelve new
 ones. Its profile binds the retry's 484 GiB limit, 530,562,678,784 bytes of
 total disk, seven retained inputs and cores 28–35 with siblings 92–99.
 It shares the existing E264 checkpoint list. Its Rust additions include one

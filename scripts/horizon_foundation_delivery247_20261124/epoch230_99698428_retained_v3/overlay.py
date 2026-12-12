@@ -377,7 +377,7 @@ E264_BUDGET=(484<<30)+(10<<30)+(128<<20)
 
 def retry_fixture(ref,phase):
     assert phase in ("workerless","worker-eof")
-    directory=f"/var/lib/jetstreamer/horizon264-114149276-retained-{phase}-dec12-v2/"
+    directory=f"/var/lib/jetstreamer/horizon264-114149276-retained-{phase}-dec12-v3/"
     assert set(ref)=={"path","sha256"} and ref["path"]==directory+"verified-drain.json"
     assert re.fullmatch("[a-f0-9]{64}",ref["sha256"]) and int(ref["sha256"],16)>0
 

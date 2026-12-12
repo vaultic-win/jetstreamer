@@ -223,6 +223,18 @@ class Production(unittest.TestCase):
             if kind=="collector":
                 self.assertIn(O.H.split("epoch230_99698428_retained_v3")[0]+"epoch264_114149276_retained/epoch-hashes.txt",plain)
 
+    def test_optional_264_requires_both_v3_fixture_paths(self):
+        # Path validator only. These are deliberately synthetic digests.
+        for phase in ("workerless","worker-eof"):
+            path=f"/var/lib/jetstreamer/horizon264-114149276-retained-{phase}-dec12-v3/verified-drain.json"
+            ref=dict(path=path,sha256="1"*64)
+            O.retry_fixture(ref,phase)
+            for name in ("v1","v2","v4"):
+                self.rejects(O.retry_fixture,dict(ref,path=path.replace("v3/",name+"/")),phase)
+            self.rejects(O.retry_fixture,ref,"workerless" if phase=="worker-eof" else "worker-eof")
+            self.rejects(O.retry_fixture,dict(ref,sha256="0"*64),phase)
+            self.rejects(O.retry_fixture,dict(ref,sha256="f"*63),phase)
+
     def test_optional_264_dependency_rejections(self):
         entry=[O.E264_ACTOR, "mod retained264_114149276_retry;", "hourly264_114149276_retry.rs"]
         policy=O.tree_git("show",O.DONOR+":"+O.C+"terminal/hourly264_114149276.rs").decode()
