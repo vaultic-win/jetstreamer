@@ -16,7 +16,19 @@ M = runpy.run_path(str(HERE/'common.py'))
 Q = runpy.run_path(str(HERE/'qualified_release.py'))
 C = runpy.run_path(str(HERE/'custody.py'))
 WRITER = runpy.run_path(str(HERE/'cache_writer.py'))
-SCOPE = 'foundation212-91685157-cache-copy-v2.scope'
+SCOPE = 'foundation212-91685157-cache-copy-v3.scope'
+
+PRIOR_SCOPE = 'foundation212-91685157-cache-copy-v2.scope'
+
+
+def previous_copy_drained(state, cgroup_present):
+    assert state in [dict(ActiveState=s, ControlGroup='', Job='') for s in ('inactive','failed')],state
+    assert cgroup_present is False
+
+
+def check_previous_copy():
+    state=M['props'](PRIOR_SCOPE,['ActiveState','ControlGroup','Job'])
+    previous_copy_drained(state,(Path('/sys/fs/cgroup/system.slice')/PRIOR_SCOPE).exists())
 
 
 def confirm_scope():
@@ -50,6 +62,7 @@ def original_evidence(d,products):
 def seed(report, revision, links):
     assert __debug__ and os.geteuid()==0
     confirm_scope()
+    check_previous_copy()
     scope_iid=M['active_scope'](SCOPE,M['COPY_SECONDS'])
     repo=HERE.parents[2];git=['git','-c','safe.directory='+str(repo),'-C',str(repo)]
     def g(*args):return subprocess.check_output([*git,*args]).strip()
@@ -77,6 +90,7 @@ def seed(report, revision, links):
     original=M['SEED_IMAGE'];destination=M['IMAGE'];directory=destination.parent
     with M['LOCK'].open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        check_previous_copy()
         assert not directory.exists() and not directory.is_symlink()
         fitter=runpy.run_path(str(HERE/'fit.py'))
         fit=fitter['live'](census,M['V'],M['CPUS'],1<<30,M['IMAGE_BYTES']+(16<<20),links,report)

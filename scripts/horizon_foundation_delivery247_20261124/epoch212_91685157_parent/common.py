@@ -184,7 +184,7 @@ def released_fields(c,donor_ref,d):
 
 def recorded_copy(c,donor_ref,d):
     assert c['schema']=='foundation-212-91685157-private-cache-copy-v2'
-    assert c['scope']=='foundation212-91685157-cache-copy-v2.scope'
+    assert c['scope']=='foundation212-91685157-cache-copy-v3.scope'
     assert c['parent_predecessor']==LAST_PARENT
     assert re.fullmatch('[a-f0-9]{32}',c['scope_iid']) and int(c['scope_iid'],16)
     writer=runpy.run_path(str(HERE/'cache_writer.py'))
@@ -268,7 +268,7 @@ def previous_parent():
     return d
 
 
-SCOPE='foundation212-91685157-cache-copy-v2.scope'
+SCOPE='foundation212-91685157-cache-copy-v3.scope'
 VERIFY_SCOPE='foundation212-91685157-parent-readback-v1.scope'
 COPY_SECONDS=360
 CUSTODY_REF=IMAGE.parent/'custody.json'

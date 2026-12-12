@@ -24,7 +24,7 @@ Set `REPORT` and `REPORT_SHA` to the accepted current observation before each in
 
 ```sh
 P=/home/ubuntu/.jetstreamer-private
-ROOT="$P/foundation212-next-parent-v1012-dec12"
+ROOT="$P/foundation212-pair-e256-repair-v1014-dec12"
 OPS="$ROOT/scripts/horizon_foundation_delivery247_20261124/epoch212_91685157_parent"
 V=/var/lib/jetstreamer
 REV=$(sudo -n git -C "$ROOT" rev-parse HEAD)
@@ -41,10 +41,12 @@ sudo -n /usr/bin/python3 -IB "$OPS/../epoch212_91685157_source/test_source.py" -
 sudo -n /usr/bin/python3 -IB "$OPS/test_metadata.py" -v
 ```
 
-For the first independently authorized copy, run the bounded scope once.
+The V2 copy stopped before creating its image when E256 exited and the native census omitted its evidence charge. Keep the failed scope evidence intact. V3 checks that V2 has drained before the census and again under the lock. It also checks that the clone directory is absent. The existing copy receipt schema is unchanged, and successful custody requires the new V3 scope and its invocation.
+
+Use the corrected joint helper pinned at `a186ff44`. With no E256 owner or launch reference, its evidence charge must be omitted or integer zero. A registered uploader still needs its exact launch, identity, CPU assignment and full 1 GiB charge. The frozen v1014 census is a regression input only. Each phase uses a fresh census. Run the following scope once for the independently authorized copy.
 
 ```sh
-sudo -n systemd-run --scope --quiet --unit=foundation212-91685157-cache-copy-v2.scope \
+sudo -n systemd-run --scope --quiet --unit=foundation212-91685157-cache-copy-v3.scope \
   --property=MemoryMax=1G --property=MemorySwapMax=0 --property=RuntimeMaxSec=360s -- \
   /usr/bin/python3 -IB "$OPS/seed_cache.py" "${REPORT:?}" "${REPORT_SHA:?}" "$REV" \
   "${NATIVE_ACCEPT_SHA:?}" "${COLLECTOR_ACCEPT_SHA:?}" "${FLEET_ACCEPT_SHA:?}" "${NATIVE_SHA:?}" \

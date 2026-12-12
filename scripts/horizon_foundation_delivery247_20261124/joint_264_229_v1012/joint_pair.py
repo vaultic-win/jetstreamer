@@ -392,7 +392,8 @@ def stages(census):
     assert census['capacity']['verification_handoff_disk_bytes']>=expected
     upload=PUBLISHER in owners
     assert census.get('active_delivery_256_launch')==(PUBLISHER_REF if upload else None)
-    assert census['capacity']['active_delivery_256_evidence_bytes']==(G if upload else 0)
+    evidence=census['capacity'].get('active_delivery_256_evidence_bytes',0)
+    assert type(evidence) is int and evidence==(G if upload else 0)
     if upload:
         assert owner(owners,PUBLISHER,'48-51',32)['InvocationID']=='aa101df9e40c4467a671fe4e113de5f6'
 

@@ -230,7 +230,7 @@ class ActualControlMetadata(unittest.TestCase):
         self.assertEqual(WRITER['AFTER']['allocated_bytes']-WRITER['BEFORE']['allocated_bytes'],210497536)
         self.assertEqual(WRITER['inventory'](files),WRITER['EXPECTED_READBACK'])
         self.assertEqual(files['target/release/jetstreamer-node'],WRITER['PARENT_SHA'])
-        self.assertEqual(SEED['SCOPE'],'foundation212-91685157-cache-copy-v2.scope')
+        self.assertEqual(SEED['SCOPE'],'foundation212-91685157-cache-copy-v3.scope')
         self.assertIn('cache_writer.py',L['MEMBERS'])
         self.assertEqual(M['IMAGE_BYTES'],WRITER['AFTER']['bytes'])
         for k,v in WRITER['AFTER'].items():
@@ -363,7 +363,7 @@ class ActualControlMetadata(unittest.TestCase):
         for key,value in [('original_image',WRITER['BEFORE']),('donor',M['COMPILER_DONOR']),
                           ('compiler_donor',M['CACHE_DONOR']),('cache_readback',{}),
                           ('protocol_binding_sha256','c'*64),('cache_writer',row['cache_writer']|dict(path='/wrong')),
-                          ('scope','foundation212-91685157-cache-copy-v1.scope'),('scope_iid','0'*32),
+                          ('scope','foundation212-91685157-cache-copy-v1.scope'),('scope',SEED['PRIOR_SCOPE']),('scope_iid','0'*32),
                           ('writer_custody',M['COMPILER_DONOR']),('cache_writer',dict(sha256='b'*64)),
                           ('release',LINKS['native']),('qualified_controls',controls()|dict(compiled_unique=851)),
                           ('image',dict(clone,inode=original['inode'])),
@@ -502,6 +502,65 @@ class ActualControlMetadata(unittest.TestCase):
                         unit:proof|dict(path=str(home/'foreign.json'))}),active|dict(owners=owners|live,
                         verification_handoffs={unit:proof}),current|dict(capacity=base['capacity']|dict(verification_handoff_disk_bytes=0))):
                     with self.subTest(unit=unit),self.assertRaises(AssertionError):J.stages(bad)
+
+    def test_previous_copy_must_be_drained(self):
+        self.assertEqual(SEED['PRIOR_SCOPE'],'foundation212-91685157-cache-copy-v2.scope')
+        self.assertNotEqual(SEED['PRIOR_SCOPE'],SEED['SCOPE'])
+        check=SEED['previous_copy_drained']
+        old=dict(ActiveState='inactive',ControlGroup='',Job='')
+        check(old,False)
+        check(old|dict(ActiveState='failed'),False)
+        for drift in (dict(ActiveState='active'),dict(ActiveState='deactivating'),
+                      dict(ControlGroup='/system.slice/foo.scope'),dict(Job='1')):
+            with self.assertRaises(AssertionError):check(old|drift,False)
+        with self.assertRaises(AssertionError):check(old,True)
+
+    def test_v1014_native_omission_and_e256_charge(self):
+        # Frozen metadata and synthetic reconciliation fields only. No capacity decision.
+        rec=receipt(dict(path='/var/lib/jetstreamer/horizon262-foundation-roster-212-91685157-cache-copy-1797105856034676108/roster.json',
+                         sha256='65095be99f508470a1a19c67515e96d1a42551b48bde8abc4baba1bf55c22fd9'))
+        report=dict(path='/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1014/completion.json',
+                    sha256='bf8aa68fbd768b528b92f2428d401908bf984d092d9011a9056dad555373c904')
+        self.assertEqual(rec['completion'],report)
+        completion=receipt(report)
+        self.assertEqual(completion['controls']['native']['sha256'],'97c6e60b674ea9de8db8637caaa9c914d41696a6a992192a18ed0227ff770e18')
+        self.assertEqual(completion['controls']['fleet']['sha256'],'6fd64753846f00f42331ddfbebc27e3d4243bc26d6f3b9e76d59f4549db58cee')
+        self.assertEqual(len(rec['owners']),5)
+        self.assertNotIn(J.PUBLISHER,rec['owners'])
+        self.assertNotIn('active_delivery_256_launch',rec)
+        key='active_delivery_256_evidence_bytes'
+        cap=rec['capacity']
+        self.assertNotIn(key,cap)
+        J.stages(rec)
+        J.stages(rec|dict(capacity=cap|{key:0},active_delivery_256_launch=None))
+        for drift in [None,False,True,0.0,'0',-1,1,1<<30]:
+            with self.subTest(inactive=drift),self.assertRaises(AssertionError):
+                J.stages(rec|dict(capacity=cap|{key:drift}))
+        with self.assertRaises(AssertionError):J.stages(rec|dict(active_delivery_256_launch=J.PUBLISHER_REF))
+        donor=receipt(dict(path=str(M['V']/'horizon-joint-memory-v1011-dec12-v1-fleet/admission.json'),
+                           sha256='dcede445c6f229c0caf653659dc07ed63ee3dad59439c8bc9848e1d0e91361ea'))
+        active=receipt(donor['census'])
+        J.stages(active)
+        missing=active['capacity'].copy()
+        self.assertEqual(missing.pop(key),1<<30)
+        for ck in [{}]+[{key:v} for v in (None,False,0,1,-1,float(1<<30),str(1<<30),2<<30)]:
+            with self.subTest(active=ck),self.assertRaises(AssertionError):
+                J.stages(active|dict(capacity=missing|ck))
+        baseline=donor['fit']
+        extras=baseline['held_and_auxiliary_ram_bytes']
+        self.assertEqual(extras,26<<30)
+        for ram,disk in [(1<<30,(12<<30)+(16<<20)),(28<<30,(12<<30)+(256<<20)),(1<<30,256<<20)]:
+            margins=dict(hard_ram=cap['host_total_memory_bytes']-cap['required_hard_memory_bytes']-ram-extras,
+                         available_ram=cap['available_memory_bytes']-cap['required_remaining_memory_bytes']-ram-extras,
+                         disk=cap['available_disk_bytes']-cap['required_disk_bytes']-disk-baseline['extra_266_disk'])
+            shape=baseline|dict(cpus=[20,21],siblings=[84,85],ram_bytes=ram,persistent_bytes=disk,
+                                owners=sorted(rec['owners']),margins=margins,
+                                guards=sorted(x['unit'] for x in rec['periodic_guards'].values()))
+            self.assertEqual(F['check_fit'](rec,shape,report,ram,disk),shape)
+            for drift in [dict(owners=[]),dict(guards=[]),dict(held_and_auxiliary_ram_bytes=0),
+                          dict(margins=margins|dict(hard_ram=margins['hard_ram']+1))]:
+                with self.subTest(ram=ram,disk=disk,drift=drift),self.assertRaises(AssertionError):
+                    F['check_fit'](rec,shape|drift,report,ram,disk)
 
     def test_postexit_and_copy_budgets(self):
         self.assertEqual(M['SCOPE'],SEED['SCOPE'])

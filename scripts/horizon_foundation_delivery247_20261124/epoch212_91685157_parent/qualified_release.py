@@ -22,7 +22,7 @@ PAIRS={
     'controls266.py':(SCRIPTS+'epoch212_91677935_to_266/controls266.py',
                       '0ce393b83c18dab69f730133db36da884a9a20f2d0ac2947eee95c3502d02723'),
     'joint_pair.py':(SCRIPTS+'joint_264_229_v1012/joint_pair.py',
-                     'b406e4473d9b302a4b5f25e9dc01ccd3cf5f520123125603cdf68ba9adb5c611'),
+                     'a186ff447aeeac9480afbc02b65efa934692a12dfd4af2566d8585f62798601f'),
 }
 
 
