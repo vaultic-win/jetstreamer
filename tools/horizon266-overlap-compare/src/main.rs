@@ -525,6 +525,7 @@ fn main() -> Result<()> {
         [command, sha] if command == "check-retained231-99941839-recovered-full-overlap" => terminal::strict231_recovery::completion(sha)?,
         [command, sha] if command == "check-retained212-91656907-full-overlap-completion" => terminal::retained212_91656907_poh::completion(sha)?,
         [command, sha] if command == "check-retained230-99689371-full-overlap-completion" => terminal::retained230_99689371_poh::completion(sha)?,
+        [command, sha] if command == "check-retained230-99689371-retry-full-overlap-completion" => terminal::retained230_99689371_retry_poh::completion(sha)?,
         [command, sha] if command == "check-retained230-99681184-full-overlap-completion" => terminal::retained230_99681184_poh::completion(sha)?,
         [command, sha] if command == "check-retained264-114149276-full-overlap-completion" => terminal::retained264_114149276_poh::completion(sha)?,
         [command, sha] if command == "check-retained264-114141852-full-overlap-completion" => terminal::retained264_114141852_poh::completion(sha)?,
@@ -533,6 +534,7 @@ fn main() -> Result<()> {
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command] if command == "qualify-retained212-91656907-poh-source" => terminal::retained212_91656907_poh::source()?,
         [command] if command == "qualify-retained230-99689371-poh-source" => terminal::retained230_99689371_poh::source()?,
+        [command] if command == "qualify-retained230-99689371-retry-poh-source" => terminal::retained230_99689371_retry_poh::source()?,
         [command] if command == "qualify-retained230-99681184-poh-source" => terminal::retained230_99681184_poh::source()?,
         [command] if command == "qualify-retained264-114149276-poh-source" => terminal::retained264_114149276_poh::source()?,
         [command] if command == "qualify-retained264-114141852-poh-source" => terminal::retained264_114141852_poh::source()?,
@@ -541,6 +543,7 @@ fn main() -> Result<()> {
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, sha] if command == "check-retained212-91656907-poh-terminal" => terminal::retained212_91656907_poh::terminal(sha)?,
         [command, sha] if command == "check-retained230-99689371-poh-terminal" => terminal::retained230_99689371_poh::terminal(sha)?,
+        [command, sha] if command == "check-retained230-99689371-retry-poh-terminal" => terminal::retained230_99689371_retry_poh::terminal(sha)?,
         [command, sha] if command == "check-retained230-99681184-poh-terminal" => terminal::retained230_99681184_poh::terminal(sha)?,
         [command, sha] if command == "check-retained264-114149276-poh-terminal" => terminal::retained264_114149276_poh::terminal(sha)?,
         [command, sha] if command == "check-retained264-114141852-poh-terminal" => terminal::retained264_114141852_poh::terminal(sha)?,
@@ -549,6 +552,7 @@ fn main() -> Result<()> {
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, path, sha] if command == "check-retained212-91656907-poh-transcript" => terminal::retained212_91656907_poh::transcript(Path::new(path), sha)?,
         [command, path, sha] if command == "check-retained230-99689371-poh-transcript" => terminal::retained230_99689371_poh::transcript(Path::new(path), sha)?,
+        [command, path, sha] if command == "check-retained230-99689371-retry-poh-transcript" => terminal::retained230_99689371_retry_poh::transcript(Path::new(path), sha)?,
         [command, path, sha] if command == "check-retained230-99681184-poh-transcript" => terminal::retained230_99681184_poh::transcript(Path::new(path), sha)?,
         [command, path, sha] if command == "check-retained264-114149276-poh-transcript" => terminal::retained264_114149276_poh::transcript(Path::new(path), sha)?,
         [command, path, sha] if command == "check-retained264-114141852-poh-transcript" => terminal::retained264_114141852_poh::transcript(Path::new(path), sha)?,
@@ -557,6 +561,7 @@ fn main() -> Result<()> {
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, terminal_sha, poh_sha] if command == "compare-retained212-91656907-strict-overlap" => terminal::retained212_91656907_poh::overlap(terminal_sha, poh_sha)?,
         [command, terminal_sha, poh_sha] if command == "compare-retained230-99689371-strict-overlap" => terminal::retained230_99689371_poh::overlap(terminal_sha, poh_sha)?,
+        [command, terminal_sha, poh_sha] if command == "compare-retained230-99689371-retry-strict-overlap" => terminal::retained230_99689371_retry_poh::overlap(terminal_sha, poh_sha)?,
         [command, terminal_sha, poh_sha] if command == "compare-retained230-99681184-strict-overlap" => terminal::retained230_99681184_poh::overlap(terminal_sha, poh_sha)?,
         [command, terminal_sha, poh_sha] if command == "compare-retained264-114149276-strict-overlap" => terminal::retained264_114149276_poh::overlap(terminal_sha, poh_sha)?,
         [command, terminal_sha, poh_sha] if command == "compare-retained264-114141852-strict-overlap" => terminal::retained264_114141852_poh::overlap(terminal_sha, poh_sha)?,
@@ -565,6 +570,7 @@ fn main() -> Result<()> {
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest] if command == "monitor-hourly212-91656907-retained-disk-terminal" => terminal::monitor_hourly212_91656907_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly230-99689371-retained-disk-terminal" => terminal::monitor_hourly230_99689371_retained_disk_terminal(digest)?,
+        [command, digest] if command == "monitor-hourly230-99689371-retry-retained-disk-terminal" => terminal::monitor_hourly230_99689371_retry_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly230-99681184-retained-disk-terminal" => terminal::monitor_hourly230_99681184_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly264-114149276-retained-disk-terminal" => terminal::monitor_hourly264_114149276_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly264-114141852-retained-disk-terminal" => terminal::monitor_hourly264_114141852_retained_disk_terminal(digest)?,
