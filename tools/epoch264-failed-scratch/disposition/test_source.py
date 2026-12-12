@@ -92,6 +92,7 @@ class Source(unittest.TestCase):
     def test_current_controls_and_proof_unchanged(self):
         for n in ('checked.rs','evidence.rs','reproduction.rs','kernel_view.rs','authority.py','delivery.py','paired_joint.py','bindings.json'):
             self.assertEqual(hashlib.sha256(self.out[n].encode()).hexdigest(),self.m['member_hashes'][n],n)
+        self.assertIn('const OUT: &str = \"/var/lib/jetstreamer/horizon264-114149276-original-failed-scratch-dec12-v1\";',self.out['main.rs'])
         self.assertIn('accepted_dry_build',self.out['decision.py'])
         self.assertIn('auth["authorized_phase"] == phase',self.out['driver.rs'])
         self.assertIn('auth["artifact_acceptance"] == ad["acceptance"]',self.out['driver.rs'])

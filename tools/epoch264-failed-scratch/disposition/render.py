@@ -43,6 +43,7 @@ def render():
     current_names=('current_controls.py','current_joint.py','current_capacity.py','current_delivery253.py','current_post253.py')
     for name in current_names:out[name]=(HERE/name).read_text()
     main=one(out['main.rs'],'mod checked;', 'mod checked;\nmod transaction;\nmod sandbox;')
+    main=one(main,'const STATE: &str =', 'const OUT: &str = \"/var/lib/jetstreamer/horizon264-114149276-original-failed-scratch-dec12-v1\";\nconst STATE: &str =')
     main=one(main,'    fn regular(&self) -> bool {', '    fn after_move(&self, previous: &Self) -> bool {\n        let mut expected=previous.clone(); expected.ctime=self.ctime; self==&expected\n    }\n    fn regular(&self) -> bool {')
     main=one(main,'fn target(i: usize) -> Result<(File, File, File)> {','fn target(i: usize) -> Result<(File, File, File)> {\n    ensure!(i < 4, \"numeric target only\");')
     main+=(HERE/'identity_tests.rs').read_text()
