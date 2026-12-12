@@ -3,6 +3,7 @@ pub(super) mod causal229_poh;
 pub(super) mod causal229_later_poh;
 pub(super) mod causal229_third_poh;
 pub(super) mod causal229_fourth_poh;
+pub(super) mod causal229_retained_poh;
 mod exit;
 pub(super) mod strict212_recovery;
 pub(super) mod strict231_recovery;
@@ -1951,7 +1952,12 @@ pub(crate) fn monitor_hourly229_98986209_third_causal_disk_terminal(launch_sha: 
 pub(crate) fn monitor_hourly229_98986209_fourth_causal_disk_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH229_98986209_FOURTH_CAUSAL_DISK, launch_sha)
 }
+pub(crate) fn monitor_hourly229_98994104_retained_disk_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH229_98994104_RETAINED_DISK, launch_sha)
+}
 
 pub(super) fn monitor_hourly231_99941839_retained(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::RETAINED_99941839, launch_sha)
 }
+
+pub(crate) fn compare_retained229_prefix(sha: &str) -> Result<Value> { hourly::retained229_strict(sha) }

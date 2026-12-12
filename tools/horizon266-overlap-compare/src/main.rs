@@ -560,6 +560,7 @@ fn main() -> Result<()> {
         [command] if command == "qualify-third229-poh-source" => terminal::causal229_third_poh::source()?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command] if command == "qualify-fourth229-poh-source" => terminal::causal229_fourth_poh::source()?,
+        [command] if command == "qualify-retained229-poh-source" => terminal::causal229_retained_poh::source()?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, sha] if command == "check-causal229-poh-terminal" => terminal::causal229_poh::terminal(sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
@@ -568,6 +569,7 @@ fn main() -> Result<()> {
         [command, sha] if command == "check-third229-poh-terminal" => terminal::causal229_third_poh::terminal(sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, sha] if command == "check-fourth229-poh-terminal" => terminal::causal229_fourth_poh::terminal(sha)?,
+        [command, sha] if command == "check-retained229-poh-terminal" => terminal::causal229_retained_poh::terminal(sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, path, sha] if command == "check-causal229-poh-transcript" => terminal::causal229_poh::transcript(Path::new(path), sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
@@ -576,6 +578,7 @@ fn main() -> Result<()> {
         [command, path, sha] if command == "check-third229-poh-transcript" => terminal::causal229_third_poh::transcript(Path::new(path), sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, path, sha] if command == "check-fourth229-poh-transcript" => terminal::causal229_fourth_poh::transcript(Path::new(path), sha)?,
+        [command, path, sha] if command == "check-retained229-poh-transcript" => terminal::causal229_retained_poh::transcript(Path::new(path), sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest] if command == "monitor-hourly212-91593602-terminal" => {
             terminal::monitor_hourly212_91593602(digest)?
@@ -837,8 +840,12 @@ fn main() -> Result<()> {
             terminal::monitor_hourly229_98986209_third_causal_disk_terminal(digest)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, sha] if command == "compare-retained229-98994104-strict-prefix" => terminal::compare_retained229_prefix(sha)?,
         [command, digest] if command == "monitor-hourly229-98986209-bank98985338-disk-terminal" => {
             terminal::monitor_hourly229_98986209_fourth_causal_disk_terminal(digest)?
+        }
+        [command, digest] if command == "monitor-hourly229-98994104-retained-disk-terminal" => {
+            terminal::monitor_hourly229_98994104_retained_disk_terminal(digest)?
         }
         [command, digest] if command == "monitor-hourly229-98986209-standalone-disk-terminal" => {
             terminal::monitor_hourly229_98986209_standalone_disk_terminal(digest)?
