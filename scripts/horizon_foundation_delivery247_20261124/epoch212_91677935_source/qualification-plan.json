@@ -1,0 +1,177 @@
+{
+  "actual_new_parent_sha": null,
+  "actual_predecessor_cursor": null,
+  "actual_predecessor_manifest": null,
+  "admitted": false,
+  "bootstrap": 91635541,
+  "cargo_argv": {
+    "release": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "build",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--message-format=json-render-diagnostics"
+    ],
+    "test": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/cargo",
+      "test",
+      "--no-run",
+      "--release",
+      "--frozen",
+      "-j2",
+      "-p",
+      "jetstreamer-node",
+      "--bin",
+      "jetstreamer-node",
+      "--no-default-features",
+      "--message-format=json-render-diagnostics"
+    ]
+  },
+  "checkpoint_names_sha256": "f064af57b1ae3ebb668431c39e2a566e28388ab819ead4e8930c701ad794f4ee",
+  "controls_qualified": false,
+  "existing_worker": {
+    "path": "/var/lib/jetstreamer/horizon-focused-212-complete-span-store8-ca2e38b-v1/jetstreamer-historical-worker-v1-6-16-store8",
+    "sha256": "3f5e8efec328b3e00dd9ce5ae396fc4067e6be6554e4da8831a13273186a748a"
+  },
+  "first": 91635542,
+  "full_blocks": 37000,
+  "full_positions": 42394,
+  "full_skips": 5394,
+  "harness_argv": [
+    [
+      "TEST_HARNESS",
+      "compatibility::tests::bounded_historical_envelopes_route_to_checkpoint_gated_exact_candidates",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "early_snapshot_tests::focused_qualification_filters_and_requires_canonical_checkpoints",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91656907::retained_91656907_actual_census_matches_every_corrected_index_entry",
+      "--exact",
+      "--test-threads=1",
+      "--ignored"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91656907::retained_91656907_source_rejects_changed_bounds_and_claims",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91656907::retained_91656907_source_rejects_checkpoint_cursor_or_prefix_drift",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91656907::retained_91656907_window_preserves_exact_collisions",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::tests::only_the_bound_212_windows_enable_the_correction",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::tests::proven_collision_does_not_change_adjacent_presence",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::tests::retained_following_actual_census_matches_every_corrected_index_entry",
+      "--exact",
+      "--test-threads=1",
+      "--ignored"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::tests::retained_following_window_requires_both_exact_collisions",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91664048::retained_91664048_window_preserves_exact_collisions",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91664048::retained_91664048_source_rejects_changed_bounds_and_claims",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91664048::retained_91664048_source_rejects_checkpoint_cursor_or_prefix_drift",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91664048::retained_91664048_recovery_rejects_false_original_success_and_identity_drift",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91664048::retained_91664048_actual_census_matches_every_corrected_index_entry",
+      "--exact",
+      "--test-threads=1",
+      "--ignored"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91671049::retained_91671049_window_accepts_exact_three_prefix_collisions",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91671049::retained_91671049_actual_full_presence_matches_finalized",
+      "--exact",
+      "--test-threads=1",
+      "--ignored"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91677935::retained_91677935_window_accepts_only_three_established_collisions",
+      "--exact",
+      "--test-threads=1"
+    ],
+    [
+      "TEST_HARNESS",
+      "epoch212_presence::retained_91677935::retained_91677935_actual_all_positions_match_finalized",
+      "--exact",
+      "--test-threads=1",
+      "--ignored"
+    ]
+  ],
+  "helper_qualified": false,
+  "predecessor_invocation": "ea8dbdfa155647869c998f9666a76744",
+  "schema": "foundation-212-91677935-parent-qualification-plan-v1",
+  "source_sha256": "ba6c93761a3ba46c80b179f89060eb69da12790a6131b7ad6d9cdf70bf7e1f34",
+  "strict_overlap_blocks": 31000,
+  "strict_overlap_positions": 35508,
+  "strict_overlap_skips": 4508,
+  "terminal": 91677935,
+  "terminal_accounts_hash": "3cpU6paXhwpZjMGAJY4xhqCMrAimgxDa3Csn34uFtZBe",
+  "terminal_blockhash": "7g8r7adSscK8sCLKHQRGqgmyxsz9ScJs8Adq8exfS65B"
+}
