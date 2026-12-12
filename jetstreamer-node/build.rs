@@ -175,7 +175,8 @@ fn main() {
                             || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_98986209_BANK98985338_QUALIFICATION"
                             || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_98994104_RETAINED_QUALIFICATION"
                             || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_98994104_BANK98989414_QUALIFICATION"
-                            || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_98994104_BANK98989675_QUALIFICATION"))
+                            || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_98994104_BANK98989675_QUALIFICATION"
+                            || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_99001853_RETAINED_QUALIFICATION"))
                         || (feature == EPOCH230_HOURLY && key == EPOCH230_HOURLY_99641735)
                         || (feature == EPOCH227 && EPOCH227_WINDOWS.contains(&key.as_ref()))
                         || (feature == EPOCH231 && key == EPOCH231_HOURLY)
@@ -216,6 +217,18 @@ fn main() {
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH229_98989414_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH229_98989675_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH229_98994104_WORKER_SHA256");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH229_99001853_WORKER_SHA256");
+    if env::var_os("CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_99001853_RETAINED_QUALIFICATION").is_some() {
+        let worker = env::var("JETSTREAMER_EPOCH229_99001853_WORKER_SHA256")
+            .expect("bind the qualified epoch 229 successor worker");
+        assert!(
+            worker.len() == 64
+                && worker.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                && worker.bytes().any(|b| b != b'0')
+                && worker != "ff32a25d30901ff55e6b51715da87ed5b88f92996f6eabc196076de3aa40d63f",
+            "the epoch 229 successor requires a new worker digest"
+        );
+    }
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH230_99605380_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH230_99635808_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256");

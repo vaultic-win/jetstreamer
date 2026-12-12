@@ -137,10 +137,12 @@ const AFTER_FOURTH_REPAIR: u8 = AFTER_THIRD_REPAIR
 const BEFORE_FIFTH_REPAIR_PARENT: u8 = AFTER_FOURTH_REPAIR + 1;
 #[cfg(feature = "epoch229-hourly-window-98978468-bank98975264-qualification")]
 const BEFORE_FIFTH_REPAIR_VOTE: u8 = BEFORE_FIFTH_REPAIR_PARENT + 1;
-const BEFORE_TERMINAL: u8 = AFTER_FOURTH_REPAIR
+const AFTER_FIRST_COLD: u8 = AFTER_FOURTH_REPAIR
     + 3 * cfg!(feature = "epoch229-hourly-window-98978468-bank98975264-qualification") as u8
     + RETAINED_230 as u8 + EXTENDED_230 as u8 + NEXT_230 as u8
     + cfg!(feature = "epoch229-hourly-window-98994104-retained-qualification") as u8;
+const BEFORE_TERMINAL: u8 = AFTER_FIRST_COLD
+    + cfg!(feature = "epoch229-hourly-window-99001853-retained-qualification") as u8;
 
 fn ledger_dir(root: &Path) -> std::path::PathBuf {
     root.join(if SIGNED_HOURLY { "ledger" } else { "output" })
@@ -500,8 +502,18 @@ pub(crate) fn expectations(
             return Err("epoch 229 requires its verified checkpoint at 98986209".into());
         }
     }
+    #[cfg(feature = "epoch229-hourly-window-99001853-retained-qualification")]
+    {
+        let retained = BankHashExpectation::LegacyAccountsHash(
+            SECOND_COLD_ACCOUNTS.parse().map_err(|error| format!("{error}"))?,
+        );
+        if expected.get(&SECOND_COLD_CHECKPOINT) != Some(&retained) {
+            return Err("epoch 229 requires its verified checkpoint at 98994104".into());
+        }
+    }
     let root_count = root_count
         + usize::from(cfg!(feature = "epoch229-hourly-window-98994104-retained-qualification"))
+        + usize::from(cfg!(feature = "epoch229-hourly-window-99001853-retained-qualification"))
         + usize::from(RETAINED_229) + usize::from(EXTENDED_229)
         + usize::from(FOLLOWING_229) + usize::from(NEXT_229)
         + usize::from(RETAINED_230) + usize::from(EXTENDED_230) + usize::from(NEXT_230);
@@ -965,7 +977,23 @@ impl Verification {
                 {
                     return Err("epoch 229 retained replay differs at checkpoint 98986209".into());
                 }
-                self.advance(BEFORE_TERMINAL - 1, BEFORE_TERMINAL)?;
+                self.advance(AFTER_FIRST_COLD - 1, AFTER_FIRST_COLD)?;
+            }
+            #[cfg(feature = "epoch229-hourly-window-99001853-retained-qualification")]
+            SECOND_COLD_CHECKPOINT => {
+                if !checkpoint.slot_complete
+                    || bank.to_string() != SECOND_COLD_BANK
+                    || accounts.to_string() != SECOND_COLD_ACCOUNTS
+                    || Hash::new_from_array(checkpoint.last_blockhash).to_string() != SECOND_COLD_POH
+                    || checkpoint.capitalization != SECOND_COLD_CAPITALIZATION
+                    || checkpoint.transaction_count != SECOND_COLD_TRANSACTIONS
+                    || checkpoint.tick_height != SECOND_COLD_TICK_HEIGHT
+                    || checkpoint.writes.len() != SECOND_COLD_WRITE_COUNT
+                    || checkpoint.next_write_version != SECOND_COLD_NEXT_WRITE_VERSION
+                {
+                    return Err("epoch 229 retained replay differs at checkpoint 98994104".into());
+                }
+                self.advance(AFTER_FIRST_COLD, BEFORE_TERMINAL)?;
             }
             END => {
                 #[cfg(any(feature = "epoch229-hourly-window-98947808-qualification", feature = "epoch230-hourly-transaction-demotion-qualification", feature = "epoch229-hourly-window-98986209-bank98979572-qualification"))]
@@ -1132,6 +1160,8 @@ mod tests {
             (BOOTSTRAP, BOOT_ACCOUNTS),
             #[cfg(feature = "epoch229-hourly-window-98994104-retained-qualification")]
             (RETAINED_COLD_CHECKPOINT, RETAINED_COLD_ACCOUNTS),
+            #[cfg(feature = "epoch229-hourly-window-99001853-retained-qualification")]
+            (SECOND_COLD_CHECKPOINT, SECOND_COLD_ACCOUNTS),
             (END, TERMINAL_ACCOUNTS),
         ]
             .into_iter()
@@ -1215,6 +1245,103 @@ mod tests {
         let mut wrong = roots;
         wrong.insert(OVERLAP_SLOT, wrong[&BOOTSTRAP]);
         assert!(expectations(wrong, plan, Path::new(&snapshot), bootstrap).is_err());
+    }
+
+    #[cfg(feature = "epoch229-hourly-window-99001853-retained-qualification")]
+    fn retained_99001853_checkpoints() -> [h::HistoricalCheckpoint; 2] {
+        let raw = |hash: &str| hash.parse::<Hash>().unwrap().to_bytes();
+        [
+            (
+                RETAINED_COLD_CHECKPOINT, RETAINED_COLD_BANK, RETAINED_COLD_ACCOUNTS,
+                RETAINED_COLD_POH, RETAINED_COLD_CAPITALIZATION, RETAINED_COLD_TRANSACTIONS,
+                RETAINED_COLD_TICK_HEIGHT, RETAINED_COLD_NEXT_WRITE_VERSION, RETAINED_COLD_WRITE_COUNT,
+            ),
+            (
+                SECOND_COLD_CHECKPOINT, SECOND_COLD_BANK, SECOND_COLD_ACCOUNTS,
+                SECOND_COLD_POH, SECOND_COLD_CAPITALIZATION, SECOND_COLD_TRANSACTIONS,
+                SECOND_COLD_TICK_HEIGHT, SECOND_COLD_NEXT_WRITE_VERSION, SECOND_COLD_WRITE_COUNT,
+            ),
+        ]
+        .map(|(slot, bank, accounts, poh, capitalization, transaction_count, tick_height,
+               next_write_version, write_count)| h::HistoricalCheckpoint {
+            slot,
+            bank_hash: raw(bank),
+            accounts_hash: raw(accounts),
+            last_blockhash: raw(poh),
+            capitalization,
+            transaction_count,
+            tick_height,
+            next_write_version,
+            slot_complete: true,
+            writes: (0..write_count)
+                .map(|i| h::HistoricalAccountWrite {
+                    slot,
+                    write_version: next_write_version - write_count as u64 + i as u64,
+                    transaction_signature: None,
+                    pubkey: [0; 32],
+                    lamports: 0,
+                    owner: [0; 32],
+                    executable: false,
+                    rent_epoch: 0,
+                    data: Vec::new(),
+                    stored_hash: [0; 32],
+                })
+                .collect(),
+        })
+    }
+
+    #[cfg(feature = "epoch229-hourly-window-99001853-retained-qualification")]
+    #[test]
+    fn retained_99001853_checks_both_checkpoints_in_order_and_all_ten_fields() {
+        let gate = Verification { stage: AtomicU8::new(AFTER_FIRST_COLD - 1) };
+        let [first, second] = retained_99001853_checkpoints();
+        assert!(gate.checkpoint(&second).is_err());
+        for expected in [first, second] {
+            let previous = gate.stage.load(Ordering::SeqCst);
+            for field in 0..10 {
+                let mut changed = expected.clone();
+                match field {
+                    0 => changed.slot += 1,
+                    1 => changed.bank_hash[0] ^= 1,
+                    2 => changed.accounts_hash[0] ^= 1,
+                    3 => changed.last_blockhash[0] ^= 1,
+                    4 => changed.capitalization += 1,
+                    5 => changed.transaction_count -= 1,
+                    6 => changed.tick_height -= 1,
+                    7 => changed.slot_complete = false,
+                    8 => changed.writes.clear(),
+                    _ => changed.next_write_version += 1,
+                }
+                // Unrelated slots may be observed but cannot advance a mandatory checkpoint.
+                let result = gate.checkpoint(&changed);
+                assert!(field == 0 || result.is_err());
+                assert_eq!(gate.stage.load(Ordering::SeqCst), previous);
+            }
+            gate.checkpoint(&expected).unwrap();
+            assert!(gate.checkpoint(&expected).is_err());
+        }
+        assert_eq!(gate.stage.load(Ordering::SeqCst), BEFORE_TERMINAL);
+    }
+
+    #[cfg(feature = "epoch229-hourly-window-99001853-retained-qualification")]
+    #[test]
+    fn retained_99001853_binds_the_longer_range_and_rejects_previous_generation() {
+        assert_eq!(FIRST, 98_978_469);
+        assert_eq!(END, 99_001_853);
+        assert_eq!(SECOND_COLD_CHECKPOINT + 1 - FIRST, 15_636);
+        assert_eq!(END - SECOND_COLD_CHECKPOINT, 7_749);
+        assert_eq!(END + 1 - FIRST, 23_385);
+        assert!(selected(&(FIRST..END + 1)));
+        assert!(!selected(&(FIRST..SECOND_COLD_CHECKPOINT + 1)));
+        assert!(!selected(&(SECOND_COLD_CHECKPOINT + 1..END + 1)));
+        assert!(!selected(&(FIRST..END + 2)));
+        assert_eq!(OUTPUT, "epoch-229-slots-98978469-99001853.jet");
+        assert_eq!(RUN_ROOT, "/home/ubuntu/.jetstreamer-private/qualification-229-99001853-retained-disk-v1");
+        assert!(entrypoint(&["--epoch229-retained-98994104-bank98989675-capability".into()]).is_err());
+        assert_ne!(WORKER_SHA, Some("ff32a25d30901ff55e6b51715da87ed5b88f92996f6eabc196076de3aa40d63f"));
+        assert_eq!(WORKER_SHA, Some(env!("JETSTREAMER_EPOCH229_99001853_WORKER_SHA256")));
+        assert_eq!(TERMINAL_ACCOUNTS, "HUt83HYMf7r2reuuCjgn15hJm3Zw4Py5D2pXMX7HAutz");
+        assert_eq!(TERMINAL_POH, "AUwWkpbU7omMbiUPtHSGriXF6an7QmocXCidFx7V5prh");
     }
 
     #[test]
@@ -1651,6 +1778,16 @@ mod tests {
             assert!(gate.checkpoint(&checkpoint).is_err());
             checkpoint.next_write_version += 1;
             gate.checkpoint(&checkpoint).unwrap();
+        }
+        #[cfg(feature = "epoch229-hourly-window-99001853-retained-qualification")]
+        {
+            checkpoint.slot = END;
+            checkpoint.accounts_hash = raw(TERMINAL_ACCOUNTS);
+            checkpoint.last_blockhash = raw(TERMINAL_POH);
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint = retained_99001853_checkpoints()[1].clone();
+            gate.checkpoint(&checkpoint).unwrap();
+            assert!(gate.checkpoint(&checkpoint).is_err());
         }
         checkpoint.slot = END;
         assert!(gate.checkpoint(&checkpoint).is_err());

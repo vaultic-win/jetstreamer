@@ -1779,6 +1779,39 @@ mod tests {
         assert!(transaction.message.is_writable(index, true));
     }
 
+    #[cfg(feature = "epoch229-hourly-window-99001853-retained")]
+    #[test]
+    fn retained_99001853_preserves_the_exact_21_signed_messages() {
+        use crate::epoch229_profile::find_hourly_transaction;
+        use sha2::{Digest, Sha256};
+        use solana_sdk::message::epoch229_hourly_demotion::{with_signed_message, SIGNED_MESSAGES};
+
+        let mut digest = Sha256::new();
+        let mut active = Vec::new();
+        assert_eq!(SIGNED_MESSAGES.len(), 21);
+        for &(slot, wire, token_index) in SIGNED_MESSAGES {
+            // Bind the original registry order, lock index and complete signed transaction.
+            digest.input(&slot.to_le_bytes());
+            digest.input(&[token_index as u8]);
+            digest.input(&(wire.len() as u32).to_le_bytes());
+            digest.input(wire);
+            let tx: Transaction = bincode::deserialize(wire).unwrap();
+            tx.verify().unwrap();
+            assert_eq!(bincode::serialize(&tx).unwrap().as_slice(), wire);
+            assert_eq!(find_hourly_transaction(slot, &[wire.to_vec()], &[tx.clone()]).unwrap(), Some(0));
+            assert!(find_hourly_transaction(98_994_105, &[wire.to_vec()], &[tx.clone()]).is_err());
+            let mut changed = wire.to_vec();
+            changed[1] ^= 1;
+            assert!(find_hourly_transaction(slot, &[changed.clone()], &[tx.clone()]).is_err());
+            assert!(with_signed_message(slot, &changed, &tx.message, || unreachable!()).is_err());
+            if validate_candidate_entry_slot(slot).is_ok() {
+                active.push(slot);
+            }
+        }
+        assert_eq!(active, vec![98_979_572, 98_981_869, 98_984_299, 98_985_338, 98_989_414, 98_989_675]);
+        assert_eq!(format!("{:x}", digest.result()), "3e95f53e66d81e9554bd6628d0a56bd94cc4f19582e98f08949f591a987101b3");
+    }
+
     #[test]
     fn candidate_range_is_closed_at_both_ends() {
         if cfg!(feature = "epoch229-hourly-window-98986209-bank98979572") {
@@ -1907,7 +1940,16 @@ mod tests {
         assert!(validate_candidate_entry_slot(entry_end).is_err());
         assert_eq!(
             entry_end,
-            if cfg!(feature = "epoch229-hourly-window-98994104-retained") {
+            if cfg!(feature = "epoch229-hourly-window-99001853-retained") {
+                assert_eq!(entry_start, 98_978_469);
+                for &slot in &[98_986_209, 98_986_210, 98_994_104, 98_994_105] {
+                    assert!(validate_candidate_entry_slot(slot).is_ok());
+                    assert!(validate_candidate_snapshot_slot(slot).is_err());
+                }
+                assert_eq!(98_994_105 - entry_start, 15_636);
+                assert_eq!(entry_end - entry_start, 23_385);
+                99_001_854
+            } else if cfg!(feature = "epoch229-hourly-window-98994104-retained") {
                 assert_eq!(entry_start, 98_978_469);
                 assert!(validate_candidate_entry_slot(98_986_209).is_ok());
                 assert!(validate_candidate_entry_slot(98_986_210).is_ok());
