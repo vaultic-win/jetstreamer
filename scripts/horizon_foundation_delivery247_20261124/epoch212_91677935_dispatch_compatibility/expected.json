@@ -1,0 +1,263 @@
+{
+  "admission_issued": false,
+  "builds_executed": false,
+  "conflicts": {
+    "collector229": {},
+    "collector230": {},
+    "fleet": {
+      "jetstreamer-r2/src/fleet/focused_foundation.rs": {
+        "candidate": "65456930f1b643834cffdad15e7307bc0fd435e5920c69e084dd62343f051eba",
+        "previous": "6a54d39da15fd10bbb2b0ee72bd6c999f537c5f6d530c24da085acb4245ccf3a"
+      },
+      "tools/singleton211-launch/src/native262/foundation_roster.rs": {
+        "candidate": "a66761cef700270927ac9bca0452201220c31f9ce5143fa5e1a9d43d8493aead",
+        "previous": "b903f83a5027c3bf2676afef5e584a38040b27251365c09ca5318bc09dabd26c"
+      },
+      "tools/singleton211-launch/src/native262/foundation_roster/focused.rs": {
+        "candidate": "fa9bd931395d2895c2a052c65a76f3f3976520f11ffc92c5151548ab15f97a6a",
+        "previous": "beda6f0f72a73d11fd2082ab955a69f34d229062ee2c509ae44c9d73a4a3faf0"
+      },
+      "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff.rs": {
+        "candidate": "96627cd3225eeaf234d7445fb99da63c5fd1c0edbe88a5551adb5a8c8f166a09",
+        "previous": "60ac2803a864935fea863ce246fb34783a69404a09faca3096b1ade001e6af94"
+      }
+    },
+    "native": {
+      "tools/singleton211-launch/src/native262/foundation_roster.rs": {
+        "candidate": "a66761cef700270927ac9bca0452201220c31f9ce5143fa5e1a9d43d8493aead",
+        "previous": "b903f83a5027c3bf2676afef5e584a38040b27251365c09ca5318bc09dabd26c"
+      },
+      "tools/singleton211-launch/src/native262/foundation_roster/focused.rs": {
+        "candidate": "fa9bd931395d2895c2a052c65a76f3f3976520f11ffc92c5151548ab15f97a6a",
+        "previous": "beda6f0f72a73d11fd2082ab955a69f34d229062ee2c509ae44c9d73a4a3faf0"
+      },
+      "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff.rs": {
+        "candidate": "96627cd3225eeaf234d7445fb99da63c5fd1c0edbe88a5551adb5a8c8f166a09",
+        "previous": "60ac2803a864935fea863ce246fb34783a69404a09faca3096b1ade001e6af94"
+      }
+    },
+    "reader": {}
+  },
+  "counts": {
+    "collector229": 119,
+    "collector230": 112,
+    "fleet": 673,
+    "native": 300,
+    "reader": 77
+  },
+  "expected": {
+    "collector": {
+      "additional_selectors": [
+        "terminal::hourly::retained212_91677935_poh::tests::retained212_91677935_rejects_prior_completion_and_cursor_drift",
+        "terminal::hourly::tests::retained_212_91677935_requires_the_complete_extent_and_seven_checkpoints",
+        "terminal::hourly::retained212_91677935_poh::tests::retained212_91677935_full_poh_requires_every_count_and_edge",
+        "terminal::hourly::retained212_91677935_poh::tests::retained212_91677935_poh_rejects_foreign_invocation_and_partial_overlap",
+        "terminal::hourly::retained212_91677935_poh::tests::retained212_91677935_terminal_requires_same_successful_producer_and_full_extent",
+        "terminal::hourly::retained212_91677935_poh::tests::retained212_91677935_final_completion_requires_both_full_poh_and_strict_overlap",
+        "terminal::hourly::retained212_91677935_poh::tests::retained212_91677935_finalized_pages_allow_bounded_contiguous_chunks",
+        "terminal::hourly::retained212_91677935_poh::tests::retained212_91677935_actual_source_and_prior_closure_revalidate"
+      ],
+      "donor_acceptance": {
+        "path": "/var/lib/jetstreamer/horizon229-98989414-controls-fifth-v995-dec12-v2-collector/accepted-build.json",
+        "sha256": "42a8ebfcded4b384e41d9458b25f6e62c41039f52b036a35e167b1179aafd26e"
+      },
+      "donor_passes": 257,
+      "donor_timing": {
+        "drain": {
+          "path": "/var/lib/jetstreamer/horizon229-98989414-controls-fifth-v995-dec12-v2-collector/verified-drain.json",
+          "sha256": "3be374615fd5067e305753689ca53e34d918e5ba5dcaa8cf0abb88ac3af4b1d1"
+        },
+        "iid": "98e5a25f11d3459b9920541a6cbb8530",
+        "launch": {
+          "path": "/var/lib/jetstreamer/horizon229-98989414-controls-fifth-v995-dec12-v2-collector/launch.json",
+          "sha256": "045e43f3958007af1dc7e8c22e717cadc250fa4c7124efbdf5699f702a0c0ea3"
+        },
+        "launch_receipt_to_drain_seconds": 45.31072,
+        "launch_receipt_to_pid1_exit_seconds": 44.986801
+      },
+      "prior_exact_tests": 246,
+      "source_count": 123,
+      "source_map_sha256": "246d5fd93640ca0802b7e8abf125d42c8966311161df7790dbcf30c07d49ccae"
+    },
+    "fleet": {
+      "additional_selectors": [
+        "fleet::focused_foundation::tests::retained212_91677935_rejects_prior_completion_and_cursor_drift",
+        "fleet::focused_foundation::tests::retained_212_91677935_binds_the_verified_prefix_and_rejects_foreign_evidence"
+      ],
+      "donor_acceptance": {
+        "path": "/var/lib/jetstreamer/horizon231-99950049-controls-strict-v997-dec12-v1-fleet/accepted-build.json",
+        "sha256": "7c273964244c3fb610e23b912a0897708972848d245276b52d6991504fafa7e3"
+      },
+      "donor_passes": 74,
+      "donor_timing": {
+        "drain": {
+          "path": "/var/lib/jetstreamer/horizon231-99950049-controls-strict-v997-dec12-v1-fleet/verified-drain.json",
+          "sha256": "5efc0432a86634dafb8e3a7fe098be179f9d33bf9074f712d9ca1e392b35cea7"
+        },
+        "iid": "efcb6a5622d4477ea7d3caa51f09783e",
+        "launch": {
+          "path": "/var/lib/jetstreamer/horizon231-99950049-controls-strict-v997-dec12-v1-fleet/launch.json",
+          "sha256": "364368a79501edfb4b3c33f61446f2a03774dbf9c32ba5df51b0669aba84a6c7"
+        },
+        "launch_receipt_to_drain_seconds": 147.249088,
+        "launch_receipt_to_pid1_exit_seconds": 143.76769
+      },
+      "prior_exact_tests": 49,
+      "source_count": 679,
+      "source_map_sha256": "70e3b4e1ab6809a6872dabea70b656c8bb33872d8bbeb85ec1b39d58bd801e6b"
+    },
+    "native": {
+      "additional_selectors": [
+        "native262::foundation_roster::retained212_91677935::tests::retained_212_91677935_binds_all_six_checkpoint_tuples_and_strict_boundaries",
+        "native262::foundation_roster::verification_handoff::tests::retained_212_91677935_verifier_prices_the_exact_chain",
+        "native262::foundation_roster::retained212_91677935::tests::retained_212_91677935_preserves_terminal_control_union_and_envelope",
+        "native262::foundation_roster::retained212_91677935::tests::retained_212_91677935_quote_binds_guard_floor_and_verified_lineage",
+        "native262::foundation_roster::retained212_91677935::tests::retained_212_91677935_revalidates_the_observed_namespace_and_bank"
+      ],
+      "donor_acceptance": {
+        "path": "/var/lib/jetstreamer/horizon231-99950049-controls-strict-v997-dec12-v1-native/accepted-build.json",
+        "sha256": "f238e976bd4acd9c4334f6317905ef55622ecde8eaeca0f7e2c8b3f7494edc6d"
+      },
+      "donor_passes": 443,
+      "donor_timing": {
+        "drain": {
+          "path": "/var/lib/jetstreamer/horizon231-99950049-controls-strict-v997-dec12-v1-native/verified-drain.json",
+          "sha256": "f5d12c742b143c41b298bf2d65685f640e6a8334ae21a5ddae96d819572da21f"
+        },
+        "iid": "118d9aef9f5847dca79628d7959789f6",
+        "launch": {
+          "path": "/var/lib/jetstreamer/horizon231-99950049-controls-strict-v997-dec12-v1-native/launch.json",
+          "sha256": "fd0111c2e56ce23551fc9b40e21cbee577a7adf0a09c22f432377cde341a67ec"
+        },
+        "launch_receipt_to_drain_seconds": 44.188139,
+        "launch_receipt_to_pid1_exit_seconds": 39.715225
+      },
+      "prior_exact_tests": 112,
+      "source_count": 306,
+      "source_map_sha256": "92576c0b35fc0aa70910075faca4bce32f124e151662341292d9165bcf7c82be"
+    }
+  },
+  "expected_union_count": 883,
+  "expected_union_sha256": "1799ab72ba20837b04fa13d405d37590cfce7f3ad1ee3a9187120c7c5f2609ca",
+  "installed": false,
+  "lanes": {
+    "229": {
+      "actor": {
+        "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-private-verification-v1/verify-private.py",
+        "sha256": "88098409843ed134ea3ecc632c572eea3886ddb24efdc8ee6721d8ca7fead3fb"
+      },
+      "actor_source": "scripts/horizon_foundation_delivery247_20261124/epoch229_98994104_bank98989414/verify_private.py",
+      "automatic_strict_overlap": false,
+      "collector": {
+        "path": "/var/lib/jetstreamer/horizon229-98989414-controls-fifth-v995-dec12-v2-collector/accepted-build.json",
+        "sha256": "42a8ebfcded4b384e41d9458b25f6e62c41039f52b036a35e167b1179aafd26e"
+      },
+      "collector_checked_at_tip": [
+        "scripts/horizon_foundation_delivery247_20261124/epoch229_98989414_candidate/fifth_closure.rs",
+        "scripts/horizon_foundation_delivery247_20261124/epoch229_98989414_candidate/fifth_discriminator.rs",
+        "tools/horizon266-overlap-compare/src/main_fifth229.rs",
+        "tools/horizon266-overlap-compare/src/terminal/causal229_fifth_poh.rs",
+        "tools/horizon266-overlap-compare/src/terminal/hourly229_98994104_fifth.rs",
+        "tools/horizon266-overlap-compare/src/terminal/hourly229_fifth_causal.rs",
+        "tools/horizon266-overlap-compare/src/terminal/hourly_fifth229.rs",
+        "tools/horizon266-overlap-compare/src/terminal_fifth229.rs"
+      ],
+      "installation": {
+        "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-private-verification-v1/installation.json",
+        "sha256": "773e13f39bdaed8982368d52e2fd81e1cf14f612960ddd344f24099fc41f2c94"
+      },
+      "producer": "c5853b1f687442e3a5a812c4a9e09010",
+      "protected": 14,
+      "registration": {
+        "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-disk-v1/cadence-registration.json",
+        "sha256": "0660587026ff84102de350566e72c2ea91766444ab5376324f884a5f3350b6e8"
+      },
+      "release": {
+        "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-private-verification-v1/verification-release.json",
+        "sha256": "1a2ab78ba0f07103336886b9904347d9232e360ead0f3710987fd22083b9f0b7"
+      },
+      "scope": {
+        "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-private-verification-v1/dispatch-scope.json",
+        "sha256": "40acd3f5134f371c51e4213d262989d7c295b416e907a88d59482fef0f9f9920"
+      },
+      "strict_positions": 7741,
+      "watcher": "b9dfd02c972a4035b6bd4036cdfdd6cf"
+    },
+    "230": {
+      "actor": {
+        "path": "/var/lib/jetstreamer/horizon230-99689371-retained-private-verification-v2/verify-private.py",
+        "sha256": "81aff0577fd8d09f8dc68b29455e280802d311a49461ea5682cdb248326307ab"
+      },
+      "actor_source": "scripts/horizon_foundation_delivery247_20261124/epoch230_99689371_retained_retry/verify_private.py",
+      "automatic_strict_overlap": true,
+      "collector": {
+        "path": "/var/lib/jetstreamer/horizon266-115155416-controls-union-v989-dec12-v1-collector/accepted-build.json",
+        "sha256": "b7826911e58a4057c4d56c98d5cc3e60d4802e31837f0558d3c5034a0a4d903f"
+      },
+      "collector_checked_at_tip": [
+        "tools/horizon266-overlap-compare/src/main.rs",
+        "tools/horizon266-overlap-compare/src/terminal.rs",
+        "tools/horizon266-overlap-compare/src/terminal/hourly.rs",
+        "tools/horizon266-overlap-compare/src/terminal/hourly230_99689371_retry.rs"
+      ],
+      "installation": {
+        "path": "/var/lib/jetstreamer/horizon230-99689371-retained-private-verification-v2/installation.json",
+        "sha256": "d3e9cadc1a780663959b48ef74089f92b86d9fc2ff57805f7aa8b0cf3e8bf716"
+      },
+      "producer": "721f54b9866d4322bd4a0555b10ba887",
+      "protected": 15,
+      "registration": {
+        "path": "/var/lib/jetstreamer/horizon230-99689371-retained-disk-dec12-v2/cadence-registration.json",
+        "sha256": "7ed870e02a21cdd347cdb44da9422f9d09f0d6676aad7e2a561cebcb3120a6b3"
+      },
+      "release": {
+        "path": "/var/lib/jetstreamer/horizon230-99689371-retained-disk-dec12-v2/dispatch-release-cf470172d302551054d2610d81ea54aa3cabc94d9c6b1b70c996114e907c9987.json",
+        "sha256": "cf470172d302551054d2610d81ea54aa3cabc94d9c6b1b70c996114e907c9987"
+      },
+      "scope": {
+        "path": "/var/lib/jetstreamer/horizon230-99689371-retained-private-verification-v2/dispatch-scope.json",
+        "sha256": "7c740594985681c5fa96b00d23a4d53f1c61cb4d3338e19a408713ac4bc4d486"
+      },
+      "strict_positions": 15540,
+      "watcher": "8805b5f03e4144cf837fd4e1bd51a448"
+    }
+  },
+  "observed_live": false,
+  "old_controls": {
+    "fleet": {
+      "path": "/var/lib/jetstreamer/horizon229-98989414-controls-fifth-v995-dec12-v2-fleet/accepted-build.json",
+      "sha256": "ffa8b3fcc42cb0083c1d614155a1349e69f8311376504f8974d965776bc39770"
+    },
+    "native": {
+      "path": "/var/lib/jetstreamer/horizon229-98989414-controls-fifth-v995-dec12-v2-native/accepted-build.json",
+      "sha256": "73e4512ba655f509cbb0c7f3b655a61c969be8cc410c10c05f2f9ea565e4a8db"
+    }
+  },
+  "original_census_recognizes_successor": false,
+  "original_revision": "48e3ba8738abc5c39997f20d71fbb4e1d33263cf",
+  "prior_count": 873,
+  "prior_map_sha256": "a97117df1df051a69f8988bf46ac9d5d3c730c28905defcc03122e96d179f6af",
+  "production_kit_sha256": "781a680148b67bc884de682e48648ebeb7011d87bd6152a78780bd869d8952fd",
+  "publication_authorized": false,
+  "reader": {
+    "path": "/var/lib/jetstreamer/horizon296-current-reader-build-v1/output/build.json",
+    "sha256": "54b6ca9b29f29045d2dabb5d22a007ce8cbc67d44dfd00b195284d1564f667ff"
+  },
+  "reader_compared": 28,
+  "schema": "foundation-212-91677935-dispatch-preparation-v1",
+  "source_revision": "34e5dca041e304b1cd86156b13f59461df7dcf13",
+  "strict229": {
+    "producer_release": {
+      "path": "/var/lib/jetstreamer/horizon229-98994104-bank98989414-disk-v1/dispatch-release-5893bdc5a14efe7b2d652cee2518849dfa4bb28a8165f90eeb06542045dd03b8.json",
+      "sha256": "5893bdc5a14efe7b2d652cee2518849dfa4bb28a8165f90eeb06542045dd03b8"
+    },
+    "recognizes_successor": false,
+    "requested_census": {
+      "path": "/var/lib/jetstreamer/horizon229-98989414-controls-fifth-v995-dec12-v2-native/output/horizon-native262-foundation-roster",
+      "sha256": "8752bffc9687bf395068e78ecb75b13695f5aab301df49e8a27c6b26186d5350"
+    },
+    "sha256": "1e5ba7d824cf43785ddb6eeab3892e1950abdb315b5ed1de0e80b7128dca63e4",
+    "source": "scripts/horizon_foundation_delivery247_20261124/epoch229_98994104_bank98989414/strict_prefix.py",
+    "uses_original_dispatch": true
+  }
+}

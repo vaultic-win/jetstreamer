@@ -475,6 +475,21 @@ const SCOPES: &[Scope] = &[
         digest_admission: false,
     },
     Scope {
+        state: "horizon212-91677935-retained-private-verification-v1",
+        runtime: "horizon212-91677935-retained-disk-dec12-v1",
+        units: [
+            "foundation-212-91677935-retained-verification-dispatch-v1.service",
+            "qa-foundation-212-91677935-retained-private-verification-v1.service",
+            "foundation-212-91677935-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91677935_retained/verify_private.py"
+        ),
+        admin_cores: ("25", "25,89"),
+        verify_cores: ("20-21", "20-21,84-85"),
+        digest_admission: false,
+    },
+    Scope {
         state: "horizon212-91671049-retained-private-verification-v1",
         runtime: "horizon212-91671049-retained-disk-dec12-v1",
         units: [
@@ -944,6 +959,37 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_212_91677935_verifier_prices_the_exact_chain() {
+        let worker = "qa-foundation-212-91677935-retained-private-verification-v1.service";
+        let (scope, stage) = route(worker).unwrap();
+        assert_eq!(stage, Stage::Verify);
+        assert_eq!(scope.state, "horizon212-91677935-retained-private-verification-v1");
+        assert_eq!(scope.runtime, "horizon212-91677935-retained-disk-dec12-v1");
+        assert_eq!(scope.envelope(stage), (5 << 30, 64 << 20, ("20-21", "20-21,84-85")));
+        for (unit, expected) in [
+            ("foundation-212-91677935-retained-verification-dispatch-v1.service", Stage::Dispatch),
+            ("foundation-212-91677935-retained-verification-collect-v1.service", Stage::Collect),
+        ] {
+            let (s, got) = route(unit).unwrap();
+            assert_eq!(got, expected);
+            assert_eq!(s.state, scope.state);
+            assert_eq!(s.envelope(got), (1 << 30, 4 << 20, ("25", "25,89")));
+        }
+        let prior = route(&worker.replace("91677935", "91671049")).unwrap().0;
+        assert_ne!(scope.runtime, prior.runtime);
+        assert_ne!(scope.state, prior.state);
+        assert_ne!(scope.actor, prior.actor);
+        assert!(route(&worker.replace("v1.", "v2.")).is_none());
+        let actor = std::str::from_utf8(scope.actor).unwrap();
+        for k in ["qualify-retained212-91677935-poh-source", "check-retained212-91677935-poh-terminal",
+                  "check-retained212-91677935-poh-transcript", "compare-retained212-91677935-strict-overlap",
+                  "check-retained212-91677935-full-overlap-completion", "timeout=2400",
+                  "timeout=3600", "RuntimeMaxSec=6600"] {
+            assert!(actor.contains(k), "{k}");
+        }
+    }
 
     #[test]
     fn retained266_dispatch_repair_preserves_worker_and_collect() {
