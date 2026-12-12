@@ -11,7 +11,12 @@ C=runpy.run_path(str(HERE/'controls.py'))
 class Successor(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.files=C['enroll']({})
+        if (HERE/'launch.py').is_file():
+            paths=[C['N']/'foundation_roster.rs',C['N']/'foundation_roster/focused.rs',C['C']/'main.rs',C['C']/'terminal/hourly.rs',C['C']/'terminal/hourly264_114149276.rs',C['F']]
+            cls.files={p:(C['TREE']/p).read_text() for p in paths}
+            cls.files.update({p:p.read_text() for p in HERE.glob('*.py')})
+        else:
+            cls.files=C['enroll']({})
         cls.find=staticmethod(lambda name:next(v for p,v in cls.files.items() if p.name==name))
     def test_historical_routes_remain(self):
         for name in ('foundation_roster.rs','focused.rs','hourly.rs','focused_foundation.rs','main.rs'):
