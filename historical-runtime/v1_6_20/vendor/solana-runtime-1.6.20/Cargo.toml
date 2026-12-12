@@ -65,6 +65,7 @@ epoch229-bank-98979572-trace = ["epoch229-bank-trace"]
 epoch229-bank-98981869-trace = ["epoch229-bank-98979572-trace"]
 epoch229-bank-98984299-trace = ["epoch229-bank-98981869-trace"]
 epoch229-bank-98985338-trace = ["epoch229-bank-98984299-trace"]
+epoch229-bank-98989414-trace = ["epoch229-bank-98985338-trace"]
 epoch230-bank-trace = []
 
 [dev-dependencies]

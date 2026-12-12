@@ -173,7 +173,8 @@ fn main() {
                             || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_98986209_BANK98981869_QUALIFICATION"
                             || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_98986209_BANK98984299_QUALIFICATION"
                             || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_98986209_BANK98985338_QUALIFICATION"
-                            || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_98994104_RETAINED_QUALIFICATION"))
+                            || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_98994104_RETAINED_QUALIFICATION"
+                            || key == "CARGO_FEATURE_EPOCH229_HOURLY_WINDOW_98994104_BANK98989414_QUALIFICATION"))
                         || (feature == EPOCH230_HOURLY && key == EPOCH230_HOURLY_99641735)
                         || (feature == EPOCH227 && EPOCH227_WINDOWS.contains(&key.as_ref()))
                         || (feature == EPOCH231 && key == EPOCH231_HOURLY)
@@ -211,6 +212,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH229_98981869_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH229_98984299_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH229_98985338_WORKER_SHA256");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH229_98989414_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH229_98994104_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH230_99605380_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH230_99635808_WORKER_SHA256");
