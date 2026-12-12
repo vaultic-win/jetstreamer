@@ -9,6 +9,7 @@ pub(super) mod strict212_recovery;
 pub(super) mod strict231_recovery;
 mod hourly;
 pub(super) use hourly::retained212_poh;
+pub(super) use hourly::retained266_115155416_poh;
 pub(super) use hourly::retained266_115150480_poh;
 pub(super) use hourly::retained266_115143762_poh;
 pub(super) use hourly::retained264_114149276_poh;
@@ -1189,6 +1190,9 @@ pub(crate) fn monitor_hourly264_114114098_retry_disk_terminal(launch_sha: &str) 
     hourly::monitor(&hourly::EPOCH264_114114098_RETRY_DISK, launch_sha)
 }
 
+pub(crate) fn monitor_hourly266_115155416_retained_disk_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH266_115155416_RETAINED_DISK, launch_sha)
+}
 pub(crate) fn monitor_hourly266_115150480_retained_disk_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH266_115150480_RETAINED_DISK, launch_sha)
 }

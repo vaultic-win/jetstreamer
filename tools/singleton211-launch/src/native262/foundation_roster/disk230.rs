@@ -306,6 +306,8 @@ pub(super) fn ext4_receipt_schemas(scope: &focused::Focused) -> (String, String)
         (recorder266_115127248::ADMISSION_SCHEMA.to_owned(), recorder266_115127248::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == recorder266_115133733::UNIT {
         (recorder266_115133733::ADMISSION_SCHEMA.to_owned(), recorder266_115133733::RELEASE_SCHEMA.to_owned())
+    } else if scope.unit == retained266_115155416::UNIT {
+        (retained266_115155416::ADMISSION_SCHEMA.to_owned(), retained266_115155416::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == retained266_115150480::UNIT {
         (retained266_115150480::ADMISSION_SCHEMA.to_owned(), retained266_115150480::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == retained266_115143762::UNIT {
@@ -453,6 +455,9 @@ pub(super) fn live_ext4(
             && process_ticks(pid)? == ticks,
         "ext4 replay admission, exact guard release or live producer changed"
     );
+    if scope.unit == retained266_115155416::UNIT {
+        retained266_115155416::live_startup(&startup, &profile, invocation, pid, mount_ns)?;
+    }
     focused::Focused::verify_live_readonly_inputs(&profile, pid)?;
     let memory = live::finite_owner(&owner, scope.unit, invocation, scope.producer_memory)?;
     Ok(LiveReplay {

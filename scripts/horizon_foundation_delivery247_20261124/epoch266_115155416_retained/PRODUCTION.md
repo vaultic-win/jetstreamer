@@ -1,0 +1,18 @@
+# Retained epoch 266 through slot 115155416
+
+This preparation reuses the actual v2 namespace drain `982f728ae515474e43d04123aa4b81ae18d0605860303e6b8064837e07b7d823`, existing single-copy bootstrap at 115133733, and the closed predecessor through 115150480. The producer executes all 21,683 positions (17,200 blocks, 4,483 skips). Independent verification requires full PoH and an exact 16,747-position comparison against the predecessor, including all ten checkpoint fields and every record field. Raw cursors stay unchanged; the historical warm/cold cursor difference is never applied.
+
+The profile and preflight are already rendered as inert metadata under `266-next-115155416/production-profile-dec12-v2` in the queue audit. Their SHA-256 values are `fb150aa1def9b73cfd7fbe3efcb8658954a5bb09b5cac0cce7c2047756290f37` and `15f3dea98f7c2f57a737305af432237f1a3bb56d94123d0a3b5a65f728171882`.
+
+Production uses the exact six fixture input inodes. The root bootstrap enters a private mount namespace, reapplies the qualified `ro,nosuid,nodev,noexec` file remounts, writes an immutable root-owned proof and drops to UID/GID 1000 with no groups or capabilities before guard readiness. The guard release rechecks the actual process, proof and mount flags. Only this exact unit uses `--bootstrap`; other fleet startup modes remain unchanged.
+
+## Root-controlled qualification sequence
+
+1. Integrate these source changes, publish to `account-updates`, and prove remote containment and exact source equivalence. Keep the current root controller as the sole admission owner.
+2. Run `prepare_deployment.py --revision MERGED_REVISION --profile-dir PROFILE_STAGE --stage UNUSED_DEPLOYMENT_STAGE` with the intended privileged reader. Use the two exact Rust sealer commands returned in `prepared.json` to install the runtime and assets. This does not admit production.
+3. Prepare the native roster, collector and fleet builds from `controls-qualification-plan.json`. Preserve each pinned E212 donor's complete commands, environment, native libraries, source coverage and existing tests. Substitute the actual merged source tree/revision and charged temporary output paths only. Add every new normal and ignored selector. The two native and one fleet ignored metadata tests require the sealed runtime; none may be accepted as merely ignored. The source plan lists the collector's additional actual-source test separately.
+4. Let the root controller admit those builds under fresh full-roster fits. Require actual successful tests, immutable accepted-build receipts, exact artifact/source maps, PID1 success and clean drains. No build has been performed by this source-preparation task.
+5. Run `finish_controls.py --roster ACTUAL_NATIVE_ACCEPTANCE --collector ACTUAL_COLLECTOR_ACCEPTANCE --fleet ACTUAL_FLEET_ACCEPTANCE --revision MERGED_REVISION --verification-stage UNUSED_VERIFICATION_STAGE`. It binds executed test transcripts, seals and installs idle automatic full-PoH plus strict-overlap verification, performs a standing check, and returns the exact digest-bound production command.
+6. Root may run the returned command only in its assigned admission slot. The launcher performs a fresh full-roster fit and predecessor drain check, mounts the held inputs, starts the inert producer and guard, and records the actual first worker. Runtime CPUs are 56–61 plus guard 62 and terminal 63; existing 144 GiB producer/1 GiB guard/2 GiB terminal and 192 GiB tree envelopes are unchanged.
+
+The source-preparation manifest is not a build, capacity, admission, or production-success receipt. Automatic verification reuses CPUs 56–57 only after actual producer, guard and terminal drain. Canonical publication is not authorized by this private interval.

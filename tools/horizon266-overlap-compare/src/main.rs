@@ -528,6 +528,7 @@ fn main() -> Result<()> {
         [command, sha] if command == "check-retained230-99681184-full-overlap-completion" => terminal::retained230_99681184_poh::completion(sha)?,
         [command, sha] if command == "check-retained264-114149276-full-overlap-completion" => terminal::retained264_114149276_poh::completion(sha)?,
         [command, sha] if command == "check-retained264-114141852-full-overlap-completion" => terminal::retained264_114141852_poh::completion(sha)?,
+        [command, sha] if command == "check-retained266-115155416-full-overlap-completion" => terminal::retained266_115155416_poh::completion(sha)?,
         [command, sha] if command == "check-retained266-115150480-full-overlap-completion" => terminal::retained266_115150480_poh::completion(sha)?,
         [command, sha] if command == "check-retained266-115143762-full-overlap-completion" => terminal::retained266_115143762_poh::completion(sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
@@ -536,6 +537,7 @@ fn main() -> Result<()> {
         [command] if command == "qualify-retained230-99681184-poh-source" => terminal::retained230_99681184_poh::source()?,
         [command] if command == "qualify-retained264-114149276-poh-source" => terminal::retained264_114149276_poh::source()?,
         [command] if command == "qualify-retained264-114141852-poh-source" => terminal::retained264_114141852_poh::source()?,
+        [command] if command == "qualify-retained266-115155416-poh-source" => terminal::retained266_115155416_poh::source()?,
         [command] if command == "qualify-retained266-115150480-poh-source" => terminal::retained266_115150480_poh::source()?,
         [command] if command == "qualify-retained266-115143762-poh-source" => terminal::retained266_115143762_poh::source()?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
@@ -544,6 +546,7 @@ fn main() -> Result<()> {
         [command, sha] if command == "check-retained230-99681184-poh-terminal" => terminal::retained230_99681184_poh::terminal(sha)?,
         [command, sha] if command == "check-retained264-114149276-poh-terminal" => terminal::retained264_114149276_poh::terminal(sha)?,
         [command, sha] if command == "check-retained264-114141852-poh-terminal" => terminal::retained264_114141852_poh::terminal(sha)?,
+        [command, sha] if command == "check-retained266-115155416-poh-terminal" => terminal::retained266_115155416_poh::terminal(sha)?,
         [command, sha] if command == "check-retained266-115150480-poh-terminal" => terminal::retained266_115150480_poh::terminal(sha)?,
         [command, sha] if command == "check-retained266-115143762-poh-terminal" => terminal::retained266_115143762_poh::terminal(sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
@@ -552,6 +555,7 @@ fn main() -> Result<()> {
         [command, path, sha] if command == "check-retained230-99681184-poh-transcript" => terminal::retained230_99681184_poh::transcript(Path::new(path), sha)?,
         [command, path, sha] if command == "check-retained264-114149276-poh-transcript" => terminal::retained264_114149276_poh::transcript(Path::new(path), sha)?,
         [command, path, sha] if command == "check-retained264-114141852-poh-transcript" => terminal::retained264_114141852_poh::transcript(Path::new(path), sha)?,
+        [command, path, sha] if command == "check-retained266-115155416-poh-transcript" => terminal::retained266_115155416_poh::transcript(Path::new(path), sha)?,
         [command, path, sha] if command == "check-retained266-115150480-poh-transcript" => terminal::retained266_115150480_poh::transcript(Path::new(path), sha)?,
         [command, path, sha] if command == "check-retained266-115143762-poh-transcript" => terminal::retained266_115143762_poh::transcript(Path::new(path), sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
@@ -560,6 +564,7 @@ fn main() -> Result<()> {
         [command, terminal_sha, poh_sha] if command == "compare-retained230-99681184-strict-overlap" => terminal::retained230_99681184_poh::overlap(terminal_sha, poh_sha)?,
         [command, terminal_sha, poh_sha] if command == "compare-retained264-114149276-strict-overlap" => terminal::retained264_114149276_poh::overlap(terminal_sha, poh_sha)?,
         [command, terminal_sha, poh_sha] if command == "compare-retained264-114141852-strict-overlap" => terminal::retained264_114141852_poh::overlap(terminal_sha, poh_sha)?,
+        [command, terminal_sha, poh_sha] if command == "compare-retained266-115155416-strict-overlap" => terminal::retained266_115155416_poh::overlap(terminal_sha, poh_sha)?,
         [command, terminal_sha, poh_sha] if command == "compare-retained266-115150480-strict-overlap" => terminal::retained266_115150480_poh::overlap(terminal_sha, poh_sha)?,
         [command, terminal_sha, poh_sha] if command == "compare-retained266-115143762-strict-overlap" => terminal::retained266_115143762_poh::overlap(terminal_sha, poh_sha)?,
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
@@ -568,6 +573,7 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly230-99681184-retained-disk-terminal" => terminal::monitor_hourly230_99681184_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly264-114149276-retained-disk-terminal" => terminal::monitor_hourly264_114149276_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly264-114141852-retained-disk-terminal" => terminal::monitor_hourly264_114141852_retained_disk_terminal(digest)?,
+        [command, digest] if command == "monitor-hourly266-115155416-retained-disk-terminal" => terminal::monitor_hourly266_115155416_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly266-115150480-retained-disk-terminal" => terminal::monitor_hourly266_115150480_retained_disk_terminal(digest)?,
         [command, digest] if command == "monitor-hourly266-115143762-retained-disk-terminal" => terminal::monitor_hourly266_115143762_retained_disk_terminal(digest)?,
 
