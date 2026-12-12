@@ -87,14 +87,35 @@ class VerificationTests(unittest.TestCase):
             self.rejects(A['output_custody'],*rows)
 
     def test_poh_requires_complete_counts_and_one_canonical_terminal(self):
-        text=(f"  slots (blk+skipped): {A['POSITIONS']:,}\n  slot frames visited: {A['POSITIONS']:,}\n"
-              f"  blocks: {A['BLOCKS']:,}\n  PoH recompute: {A['BLOCKS']:,} OK, 0 mismatched\n"
-              "RESULT: OK: every block's PoH recomputes\n"
-              f"CANONICAL TERMINAL OK: expected slot={A['LAST']} blockhash={A['LAST_HASH']}\n")
-        A['exact_poh'](text)
-        for bad in (text.replace('40,250','32,214'),text.replace('37,800','30,300'),text.replace('0 mismatched','1 mismatched'),
-                    text+text,text.replace(A['LAST_HASH'],'foreign'),text.replace('98257605','98249569')):
-            self.rejects(A['exact_poh'],bad)
+        positions, blocks, skips = (A[key] for key in ("POSITIONS", "BLOCKS", "SKIPS"))
+        end, digest = A["LAST"], A["LAST_HASH"]
+        text = "\n".join([
+            f"full PoH verify: epoch=227 slot_start={A['FIRST']} slot_count={positions} buckets=315 threads=2",
+            f"  slots (blk+skipped): {positions:,}",
+            f"  slot frames visited: {positions:,}",
+            f"  blocks:              {blocks:,}",
+            f"  skipped slots:       {skips:,}",
+            f"  blockhash chain intact across all {blocks:,} blocks",
+            f"  PoH recompute: {blocks:,} OK, 0 mismatched",
+            f"  chain anchor:        slot={A['BOOTSTRAP']} blockhash={A['ANCHOR']}",
+            "RESULT: OK: every block's PoH recomputes to its stored blockhash and the chain links cleanly from the anchor.",
+            f"CANONICAL TERMINAL OK: expected slot={end} blockhash={digest}, actual=Some(ChainPoint {{ slot: {end}, blockhash: {digest} }})",
+        ])
+        A["exact_poh"](text)
+        for old, new in (
+            (f"{positions:,}", f"{A['PRIOR_POSITIONS']:,}"), (f"{blocks:,}", f"{A['PRIOR_BLOCKS']:,}"),
+            (f"{skips:,}", f"{A['PRIOR_SKIPS']:,}"), ("0 mismatched", "1 mismatched"),
+            (A["ANCHOR"], "foreign"), ("from the anchor.", "internally."),
+            ("across all", "across some"), ("threads=2", "threads=1"),
+            (f"expected slot={end}", f"expected slot={end-1}"),
+            (f"slot: {end}", f"slot: {end-1}"), (f"blockhash: {digest}", "blockhash: foreign"),
+        ):
+            with self.subTest(field=old):
+                self.assertIn(old, text)
+                self.rejects(A["exact_poh"], text.replace(old, new))
+        for bad in (text + "\n" + text, text.split(", actual=")[0],
+                    text + "\nCANONICAL TERMINAL FAIL: other", text + "\nRESULT: FAIL"):
+            self.rejects(A["exact_poh"], bad)
 
     def test_pid1_requires_exact_recorded_boot_not_null_equality(self):
         row=dict(_PID='1',_UID='0',UNIT=A['phase']('poh')['unit'],INVOCATION_ID='a'*32,_BOOT_ID='b'*32,

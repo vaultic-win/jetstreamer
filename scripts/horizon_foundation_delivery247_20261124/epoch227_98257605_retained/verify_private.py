@@ -270,12 +270,27 @@ def closed_output(scope):
 
 
 def exact_poh(text):
-    for label,expected in (('slots (blk+skipped)',POSITIONS),('slot frames visited',POSITIONS),('blocks',BLOCKS)):
-        values=re.findall(rf'^  {re.escape(label)}:\s+([0-9,]+)$',text,re.M)
-        assert len(values)==1 and int(values[0].replace(',',''))==expected,label
-    assert len(re.findall(rf'^  PoH recompute: {BLOCKS:,} OK, 0 mismatched$',text,re.M))==1
-    assert text.count('RESULT: OK: every block\'s PoH recomputes')==1
-    assert text.count(f'CANONICAL TERMINAL OK: expected slot={LAST} blockhash={LAST_HASH}')==1
+    terminal = f"slot={LAST} blockhash={LAST_HASH}, actual=Some(ChainPoint {{ slot: {LAST}, blockhash: {LAST_HASH} }})"
+    expected = {
+        "slots (blk+skipped):": f"{POSITIONS:,}",
+        "slot frames visited:": f"{POSITIONS:,}",
+        "blocks:": f"{BLOCKS:,}",
+        "skipped slots:": f"{SKIPS:,}",
+        "PoH recompute:": f"{BLOCKS:,} OK, 0 mismatched",
+        "blockhash chain intact across all ": f"{BLOCKS:,} blocks",
+        "chain anchor:": f"slot={BOOTSTRAP} blockhash={ANCHOR}",
+        "RESULT:": "OK: every block's PoH recomputes to its stored blockhash and the chain links cleanly from the anchor.",
+        "CANONICAL TERMINAL ": f"OK: expected {terminal}",
+    }
+    lines = [line.strip() for line in text.splitlines()]
+    headers = [line for line in lines if line.startswith("full PoH verify:")]
+    assert len(headers) == 1 and re.fullmatch(
+        rf"full PoH verify: epoch=227 slot_start={FIRST} slot_count={POSITIONS} buckets=[1-9][0-9]* threads=2",
+        headers[0],
+    )
+    for label, value in expected.items():
+        found = [line[len(label):].strip() for line in lines if line.startswith(label)]
+        assert found == [value], label
 
 
 def reader_plan():
