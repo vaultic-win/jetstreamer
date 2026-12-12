@@ -36,7 +36,7 @@ def verify(C,refs,report,release):
     assert set(request)=={'schema','classifier_build','classifications','independent_staging'}
     assert C['bound'](V990)['observer']['sha256']=='d52a4d06a2eb5b055c8ba7d89e765b65ceff6123702593ef659259a04b9b0246'
     v=re.fullmatch(r'/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v([0-9]+)/completion.json',report['path'])
-    assert v and int(v[1])>=990 and (int(v[1])>990 or report==V990)
+    assert v and int(v[1])>=991
     b,m=original(C,request['classifier_build'])
     assert request['classifier_build']==C['config']()['original_compiler_acceptance']
     staging=C['bound'](request['independent_staging'])

@@ -5,7 +5,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BASE = Path('/var/lib/jetstreamer/horizon230-99689371-original-failed-scratch-qualification-dec12-v2')
-KIT = BASE.with_name('horizon230-99689371-original-reference-review-dec12-v2')
+KIT = BASE.with_name('horizon230-99689371-original-reference-review-dec12-v3')
 V990 = dict(path='/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v990/completion.json',
            sha256='4373fe03334d481ca4c0f73984ff4019dd46b4f06b4011e62ed10784f67f0195')
 DONOR_HASHES = {
@@ -16,6 +16,15 @@ DONOR_HASHES = {
     'main.rs': 'a211ec684828880f5513a1ccc01fde39621d5a7252590893134179fcfa656e8d',
     'evidence.rs': '667d9d5f82462114a27b20b6cc03a4e412da15a7059ddce12ecac77592e5c09d',
 }
+V2_REVIEW_BUILD=dict(path='/var/lib/jetstreamer/horizon230-99689371-original-reference-review-dec12-v2/control/build/accepted.json',
+                     sha256='4765bd079e1efdc60db9c69e6abec2b65ce06d5bb0d56923771fcb4869439f23')
+NAMESPACE_TESTS=(
+    'scan::kernel_view::tests::kernel_devtmpfs_accepts_only_single_verified_disjoint_root',
+    'scan::kernel_view::tests::unresolved_userspace_detached_and_changed_graph_stay_blocked',
+    'scan::kernel_view::tests::changed_kernel_thread_startticks_membership_or_mount_policy_refuses',
+    'scan::kernel_view::tests::actual_v2_negative_was_the_disjoint_kernel_devtmpfs_graph',
+)
+IGNORED=('evidence::genuine_failed_evidence',NAMESPACE_TESTS[-1])
 NATIVE_TESTS = (
     'evidence::tests::failed_only',
     'scan::tests::rejects_mount_inside_and_source_or_ancestor_aliases',
@@ -31,7 +40,8 @@ NATIVE_TESTS = (
     'driver::tests::rejects_different_classifier_invocation_failed_pid1_or_incomplete_drain',
     'evidence::genuine_failed_evidence',
 )
-NATIVE = ('main.rs','evidence.rs','driver.rs','scan.rs')
+NATIVE_TESTS+=NAMESPACE_TESTS
+NATIVE = ('main.rs','evidence.rs','driver.rs','scan.rs','kernel_view.rs')
 CONTROLS = ('common.py','actor.py','admit.py','finish.py','inputs.py')
 
 def once(text,old,new):
@@ -54,7 +64,11 @@ def render(donor):
     common=once(data['common.py'],BASE.name,KIT.name)
     common=span(common,'SOURCES =','RAM =',f'SOURCES = {NATIVE!r}\nCONTROLS = {CONTROLS!r}\nTESTS = {NATIVE_TESTS!r}\nPHASES = ("build","proof")\n')
     common=once(common,'original-scratch-','original-reference-')
-    common=once(common,"t in TESTS[-2:]","t == 'evidence::genuine_failed_evidence'")
+    common=once(common,"+phase+'-dec12-v2.service'","+phase+'-dec12-v3.service'")
+    common=once(common,"    release=bound(release_ref)", r"""    match=re.fullmatch(r'/home/ubuntu/\.codex/diagnostics/horizon-foundation-seven-lane-v([0-9]+)/completion\.json',report_ref['path'])
+    assert match and int(match[1])>=991
+    release=bound(release_ref)""")
+    common=once(common,"t in TESTS[-2:]","t in "+repr(IGNORED))
     common=common.replace('epoch230-failed-scratch','epoch230-reference-review').replace('epoch230_failed_scratch','epoch230_reference_review')
     common=once(common,'foundation-230-failed-scratch-source-qualification-v1','foundation-230-original-reference-review-build-v1')
     admit=once(data['admit.py'],"    a=ap.parse_args();","    ap.add_argument('--review-inputs',nargs=2)\n    a=ap.parse_args();")
@@ -119,7 +133,7 @@ def render(donor):
     finish=once(finish,"else:accepted['classification']=result['classification']",
                 "else:accepted.update(dry_review=result['dry_review'],proof_plan=result['proof_plan'])")
     generated={'main.rs':main,'common.py':common,'actor.py':actor,'admit.py':admit,'finish.py':finish,'evidence.rs':data['evidence.rs']}
-    for name in ['driver.rs','scan.rs','inputs.py']:
+    for name in ['driver.rs','scan.rs','kernel_view.rs','inputs.py']:
         generated[name]=(HERE/name).read_text()
     for name,src in generated.items():
         if name.endswith('.py'):
