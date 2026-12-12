@@ -16,7 +16,6 @@ mod following264;
 mod bank_handoff264;
 mod frozen_bank;
 mod publication296;
-mod publication256;
 mod boundary263;
 mod bootstrap296;
 mod capture266;
@@ -3295,12 +3294,6 @@ fn measure(
                 publication296::active(n)
             }
         }).transpose()?;
-    let active_publication_256 = before.contains(publication256::UNIT).then(|| {
-        ensure!(!before.contains(replay256::UNIT)
-            && !matches!(&quote, Some(Quote::FullReplay(full)) if full.epoch == 256),
-            "epoch 256 delivery overlaps replay");
-        publication256::active(n)
-    }).transpose()?;
     let active_keeper_266 = before.contains(keeper266::UNIT)
         .then(|| keeper266::active(n)).transpose()?;
     let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
@@ -3319,7 +3312,6 @@ fn measure(
         (assembly_296_unit, active_assembly_296.as_ref().map(|assembly| &assembly.owner)),
         (verification296::UNIT, active_verifier_296.as_ref()),
         (publication_296_unit, active_publication_296.as_ref()),
-        (publication256::UNIT, active_publication_256.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
         (holding288::stream::UNIT, active_stream_288.as_ref()),
@@ -3690,9 +3682,6 @@ fn measure(
             closed_229.push(terminal);
         }
     }
-    let closed_256 = if !before.contains(replay256::UNIT) {
-        publication256::release_observation(n, rows)?
-    } else { None };
     if let Some(handoff) = &closed_replay262 {
         delivery262::release_sample(rows, handoff)?;
     }
@@ -3812,7 +3801,6 @@ fn measure(
             .retain(|row| row["epoch"] != 258 || row["phase"] != "upload-readback");
     }
     publication296::reconcile_fleet(&mut admission_fleet, active_publication_296.as_ref())?;
-    publication256::reconcile_fleet(n, &mut admission_fleet, active_publication_256.as_ref())?;
     let roster = fleet_roster(
         &admission_fleet,
         &booking,
@@ -4905,21 +4893,6 @@ fn measure(
             require_disjoint_cpus(296, cores, unit, &owner)?;
         }
     }
-    if active_publication_256.is_some() {
-        let cores = units::parse_cpu_list(publication256::EXCLUSIVE)?;
-        replay296::verify_cpu_group(publication256::CPUS, &cores)?;
-        ensure!(exclusive.is_disjoint(&cores), "candidate overlaps epoch 256 delivery");
-        for (unit, (owner, _, _)) in &recorded {
-            if unit != publication256::UNIT {
-                require_disjoint_cpus(256, &cores, unit, owner)?;
-            }
-        }
-        for guard in guards.values() {
-            let unit = text(guard, "unit")?;
-            let owner = n.show_fields(unit, "AllowedCPUs")?;
-            require_disjoint_cpus(256, &cores, unit, &owner)?;
-        }
-    }
     if let Some((singleton_epoch, _, cores)) = &singleton_placement {
         for guard in guards.values() {
             let unit = text(guard, "unit")?;
@@ -5137,7 +5110,6 @@ fn measure(
     let delivery_258_disk = active_deliveries.get(&258).map_or(0, |_| delivery258::RECEIPTS);
     let delivery_260_disk = active_deliveries.get(&260).map_or(0, |_| delivery260::RECEIPTS);
     let delivery_261_disk = active_deliveries.get(&261).map_or(0, |_| UPLOAD_261_DISK);
-    let delivery_256_disk = active_publication_256.as_ref().map_or(0, |_| publication256::EVIDENCE);
     let delivery_262_disk = active_deliveries.get(&262).map_or(0, |_| delivery262::RECEIPTS);
     let delivery_263_disk = active_deliveries.get(&263).map_or(0, |_| delivery263::RECEIPTS);
     let delivery_271_disk = active_deliveries.get(&271).map_or(0, |_| delivery271::RECEIPTS);
@@ -5260,7 +5232,7 @@ fn measure(
             capacity::add(capacity::add(disk_floor, verification_handoff_disk)?, frozen_banks.len() as u64 * frozen_bank::EVIDENCE)?,
             capacity::add(
                 capacity::add(
-                    capacity::add(capacity::add(delivery_226_disk, delivery_252_disk)?, capacity::add(delivery_256_disk, delivery_258_disk)?)?,
+                    capacity::add(capacity::add(delivery_226_disk, delivery_252_disk)?, delivery_258_disk)?,
                     capacity::add(capacity::add(delivery_260_disk, delivery_271_disk)?, capacity::add(delivery_261_disk, capacity::add(delivery_262_disk, delivery_263_disk)?)?)?,
                 )?,
                 capacity::add(
@@ -5915,13 +5887,6 @@ fn measure(
         evidence["active_verification_296_launch"] = json!(&verifier.launch);
         evidence["active_verification_296_progress"] = verification296::progress(verifier)?;
         evidence["capacity"]["active_verification_296_evidence_bytes"] = json!(verification296::EVIDENCE);
-    }
-    if let Some(proof) = closed_256 {
-        evidence["closed_replay_256"] = json!(proof);
-    }
-    if let Some(publisher) = active_publication_256.as_ref() {
-        evidence["active_delivery_256_launch"] = json!(&publisher.launch);
-        evidence["capacity"]["active_delivery_256_evidence_bytes"] = json!(delivery_256_disk);
     }
     if let Some(publisher) = active_publication_296.as_ref() {
         evidence["active_delivery_296_launch"] = json!(&publisher.launch);
@@ -7053,9 +7018,6 @@ pub fn run() -> Result<()> {
         args.next()
             .context("provide a new Foundation roster evidence directory")?,
     );
-    if publication256::action(&root) {
-        return publication256::run(&root, args.collect());
-    }
     if root == Path::new(boundary263::EVENT) {
         ensure!(args.next().is_none(), "unexpected epoch 263 boundary argument");
         return boundary263::run();
