@@ -1,0 +1,28 @@
+fn source_fields(s: &Value, c: &Value, t: &Value) -> Result<()> {
+    ensure!(s["schema"]=="foundation-231-99950049-retained-source-candidate-v1" && s["epoch"]==231
+        && s["bootstrap_slot"]==99919374 && s["first_slot"]==99919375 && s["last_slot"]==99950049
+        && s["positions"]==30675 && s["blocks"]==28000 && s["skips"]==2675, "source interval");
+    ensure!(s["new_segment"]==json!({"first":99941840,"last":99950049,"positions":8210,"blocks":7300,"skips":910}),"new segment");
+    let o=&s["strict_overlap"];
+    ensure!(o["positions"]==22465 && o["blocks"]==20700 && o["skips"]==1765
+        && o["all_record_fields_required"]==true && o["all_ten_checkpoint_fields_required"]==true
+        && o["cursor_normalization_authorized"]==false && o["raw_write_start"]==118278697028_u64
+        && o["raw_write_end_exclusive"]==118351150055_u64,"strict prior interval");
+    let output=&t["private_output"];
+    let seams=o["intermediate_checkpoints"].as_array().context("source seams")?;
+    ensure!(seams.len()==2 && output["intermediate_checkpoints"].as_array().is_some_and(|v|v.len()==2),"prior seams");
+    for (expected, observed, slot) in [
+        (&seams[0],&output["intermediate_checkpoints"][0]["checkpoint"],99926737),
+        (&seams[1],&output["intermediate_checkpoints"][1]["checkpoint"],99934488),
+        (&o["checkpoint"],&output["terminal_checkpoint"],99941839)] {
+        ensure!(expected["slot"]==slot && expected["slot_complete"]==true && expected.as_object().is_some_and(|v|v.len()==10)
+            && expected==observed,"checkpoint including raw cursor at {slot}");
+    }
+    let target=&s["target_snapshot"]["row"]["metadata"];
+    ensure!(target["name"]=="99791404/hourly/snapshot-99950049-DiTCvvK7t7SPQjkYAHRryg8xDu6pmAoZMf4gSYyzb8Fz.tar.zst"
+        && target["generation"]=="1633715441455710" && target["size"]=="10286397692","target object");
+    ensure!(s["replay_admitted"]==false && s["publication_authorized"]==false && c["original_unit_succeeded"]==false
+        && c["full_poh_verified"]==true && c["strict_overlap_verified"]==true && c["positions"]==22465
+        && c["overlap_positions"]==15114 && s["predecessor_composite"]==predecessor_refs()["predecessor_verification"],"source/closure authority");
+    Ok(())
+}
