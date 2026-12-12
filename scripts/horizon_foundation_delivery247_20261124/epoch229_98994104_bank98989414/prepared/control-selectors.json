@@ -176,6 +176,14 @@
     {
       "ignored": false,
       "selector": "native262::foundation_roster::strict229_fifth::tests::strict229_plan_requires_private_exact_bounds"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::verification_handoff::tests::retained227_98257605_strict_timeout_recovery_is_exact"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::verification_handoff::tests::retained266_dispatch_repair_preserves_worker_and_collect"
     }
   ],
   "normal_suite_does_not_execute_ignored_selectors": true,

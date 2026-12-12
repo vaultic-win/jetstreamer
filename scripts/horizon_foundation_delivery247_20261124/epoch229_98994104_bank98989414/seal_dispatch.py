@@ -10,7 +10,9 @@ import runpy
 STATE=Path('/var/lib/jetstreamer/horizon229-98994104-bank98989414-disk-v1')
 PRIOR=Path('/var/lib/jetstreamer/horizon229-98994104-bank98989414-disk-v1/deployment-seal-receipt.json')
 
-REQUIRED_TESTS = {'roster': ['native262::foundation_roster::fifth229_98994104::tests::retained_causal_policy_rejects_stock_worker_failure_shortcut_and_unaccounted_trace',
+REQUIRED_TESTS = {'roster': ['native262::foundation_roster::verification_handoff::tests::retained227_98257605_strict_timeout_recovery_is_exact',
+            'native262::foundation_roster::verification_handoff::tests::retained266_dispatch_repair_preserves_worker_and_collect',
+            'native262::foundation_roster::fifth229_98994104::tests::retained_causal_policy_rejects_stock_worker_failure_shortcut_and_unaccounted_trace',
             'native262::foundation_roster::fifth229_98994104::tests::recorded_229_retained_causal_ext4_fixture_passes_preflight',
             'native262::foundation_roster::focused::tests::fifth_causal229_is_discoverable_by_the_generic_roster',
             'native262::foundation_roster::focused::tests::every_hourly_replay_is_registered_for_live_owner_accounting',
