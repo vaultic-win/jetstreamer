@@ -65,6 +65,19 @@ const SCOPES: &[Scope] = &[
         digest_admission: false,
     },
     Scope {
+        state: RECOVERY_227,
+        runtime: "horizon227-checkpoint-98257605-retained-production-v1",
+        units: [
+            "foundation-227-98257605-strict-recovery-dispatch-v1.service",
+            "qa-foundation-227-98257605-strict-recovery-v1.service",
+            "foundation-227-98257605-strict-recovery-collect-v1.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch227_strict_recovery/verify_private.py"),
+        admin_cores: ("27", "27,91"),
+        verify_cores: ("28-29", "28-29,92-93"),
+        digest_admission: false,
+    },
+    Scope {
         state: "horizon231-99941839-retained-private-verification-v1",
         runtime: "horizon231-99941839-retained-runtime-dec11-v1",
         units: [
@@ -627,6 +640,35 @@ fn sealed(path: PathBuf) -> Result<(Bound, Value)> {
     Ok((binding, document))
 }
 
+const RECOVERY_227: &str = "horizon227-98257605-strict-recovery-dec12-v1";
+const FAILED_227: &str = "a238f994f2574c51b482f4a0d2a85b1d";
+
+fn recovery_227_scope(scope: &Value, worker: &str) -> Result<()> {
+    ensure!(
+        scope["schema"] == "foundation-epoch227-98257605-strict-recovery-scope-v1"
+            && scope["phase"] == "strict"
+            && scope["worker_unit"] == worker
+            && scope["producer_launch"]["sha256"] == "f2ecbdd5972c386337ff0849791ec8f7d7c382aef95efbafd220c12a7ac74f7b"
+            && scope["timeout_seconds"] == 4200
+            && scope["comparison_timeout_seconds"] == 4110
+            && scope["memory_bytes"] == (16u64 << 30)
+            && scope["evidence_bytes"] == (128u64 << 20)
+            && scope["verifier_cpus"] == json!([28, 29])
+            && scope["admin_cpu"] == 27
+            && scope["failure"]["sha256"] == "77e521c722f0b2a9d540905ac945b1eeb7fc337c982a408758867f94f0327724"
+            && scope["failed_invocation"] == FAILED_227
+            && scope["terminal"]["sha256"] == "2362c26b6844161495018fcb61e32bfe420efdee700ad69c36cdc28ba9040578"
+            && scope["full_poh"]["completion"]["sha256"] == "fdf3fa1f8f602898f9adb4118795774c5404b3eeaab6c0b356b5c768353611f5"
+            && scope["full_poh"]["drain"]["sha256"] == "f679082bbf45b77227fdd3ca84dec1b2dd5aef957124d415a99da00a77952a65"
+            && scope["reader"]["sha256"] == "a860c816af88c4223117b33bf247b27869f9455947346dc3fdc9df8dc7c61785"
+            && scope["replay_authorized"] == false
+            && scope["normalization_authorized"] == false
+            && scope["publication_authorized"] == false,
+        "foreign retained 227 strict recovery scope"
+    );
+    Ok(())
+}
+
 impl Scope {
     fn envelope(&self, stage: Stage) -> (u64, u64, (&'static str, &'static str)) {
         if stage == Stage::Verify {
@@ -703,6 +745,16 @@ impl Scope {
             owner["AllowedCPUs"] == cpu && hex(invocation, 32),
             "foreign verifier unit or CPUs"
         );
+        if self.state == RECOVERY_227 {
+            recovery_227_scope(&scope, self.units[1])?;
+            let limits = n.show_fields(unit, "Type,RuntimeMaxUSec,KillMode,Restart,PrivateNetwork,NoNewPrivileges,TasksMax")?;
+            let duration = if stage == Stage::Verify { "1h 10min" } else { "4min" };
+            ensure!(invocation != FAILED_227
+                && limits["Type"] == "exec" && limits["RuntimeMaxUSec"] == duration
+                && limits["KillMode"] == "control-group" && limits["Restart"] == "no"
+                && limits["PrivateNetwork"] == "yes" && limits["NoNewPrivileges"] == "yes"
+                && limits["TasksMax"] == "64", "foreign retained 227 recovery lifecycle");
+        }
         let physical = units::parse_cpu_list(siblings)?;
         replay296::verify_cpu_group(cpu, &physical)?;
         let memory = live::finite_owner(&owner, unit, invocation, cap)?;
@@ -754,6 +806,8 @@ impl Scope {
                     reference.sha256 == sha
                         && binding(&doc["scope"])? == scope_ref
                         && binding(&doc["actor"])? == actor
+                        && (self.state != RECOVERY_227 || (doc["failure"] == scope["failure"]
+                            && doc["full_poh"] == scope["full_poh"] && doc["terminal"] == scope["terminal"]))
                         && binding(&doc["terminal"])? == terminal
                         && binding(&doc["verifier"])? == binding(&scope["reader"])?
                         && doc["fit"]["memory_bytes"] == cap
@@ -772,6 +826,9 @@ impl Scope {
                         && (!["horizon227-98249569-private-overlap-v1","horizon227-98257605-private-overlap-v1"].contains(&self.state) || doc["strict_overlap_verified"] == true)
                         && doc["publication_authorized"] == false
                         && binding(&doc["terminal"])? == terminal
+                        && (self.state != RECOVERY_227 || (doc["strict_overlap_verified"] == true
+                            && doc["full_poh"] == scope["full_poh"] && doc["failure"] == scope["failure"]
+                            && doc["original_unit_succeeded"] == false && doc["verifier_invocation"] != FAILED_227))
                         && binding(&doc["launch"])? == launch
                         && doc["verifier_invocation"] == launched["owner"]["InvocationID"]
                         && launched["owner"]["Id"] == self.units[1],
@@ -962,6 +1019,54 @@ mod tests {
             assert!(route(&unit.replace("98257605", "98257604")).is_none());
         }
         assert!(route("horizon-qualify-227-v1625-checkpoint-retained-98257605-v1.service").is_none());
+    }
+
+    #[test]
+    fn retained227_98257605_strict_timeout_recovery_is_exact() {
+        let worker = "qa-foundation-227-98257605-strict-recovery-v1.service";
+        let (scope, stage) = route(worker).unwrap();
+        assert_eq!(stage, Stage::Verify);
+        assert_eq!(scope.state, RECOVERY_227);
+        assert_eq!(scope.runtime, "horizon227-checkpoint-98257605-retained-production-v1");
+        assert_eq!(scope.envelope(stage), (16 << 30, 128 << 20, ("28-29", "28-29,92-93")));
+        for (unit, stage) in [
+            ("foundation-227-98257605-strict-recovery-dispatch-v1.service", Stage::Dispatch),
+            ("foundation-227-98257605-strict-recovery-collect-v1.service", Stage::Collect),
+        ] {
+            let (s, got) = route(unit).unwrap();
+            assert_eq!(got, stage);
+            assert_eq!(s.state, RECOVERY_227);
+            assert_eq!(s.envelope(stage), (1 << 30, 4 << 20, ("27", "27,91")));
+        }
+        let old = "qa-foundation-227-98257605-private-overlap-v1.service";
+        assert_ne!(route(old).unwrap().0.state, scope.state);
+        assert!(route(&worker.replace("v1.", "v2.")).is_none());
+        let p = json!({
+            "schema":"foundation-epoch227-98257605-strict-recovery-scope-v1", "phase":"strict",
+            "worker_unit":worker, "failed_invocation":FAILED_227, "timeout_seconds":4200,
+            "comparison_timeout_seconds":4110, "memory_bytes":16u64 << 30, "evidence_bytes":128u64 << 20,
+            "verifier_cpus":[28,29], "admin_cpu":27, "publication_authorized":false,
+            "replay_authorized":false, "normalization_authorized":false,
+            "producer_launch":{"sha256":"f2ecbdd5972c386337ff0849791ec8f7d7c382aef95efbafd220c12a7ac74f7b"},
+            "terminal":{"sha256":"2362c26b6844161495018fcb61e32bfe420efdee700ad69c36cdc28ba9040578"},
+            "failure":{"sha256":"77e521c722f0b2a9d540905ac945b1eeb7fc337c982a408758867f94f0327724"},
+            "full_poh":{"completion":{"sha256":"fdf3fa1f8f602898f9adb4118795774c5404b3eeaab6c0b356b5c768353611f5"},
+                        "drain":{"sha256":"f679082bbf45b77227fdd3ca84dec1b2dd5aef957124d415a99da00a77952a65"}},
+            "reader":{"sha256":"a860c816af88c4223117b33bf247b27869f9455947346dc3fdc9df8dc7c61785"}
+        });
+        recovery_227_scope(&p, worker).unwrap();
+        assert!(recovery_227_scope(&p, old).is_err());
+        for k in p.as_object().unwrap().keys() {
+            let mut changed = p.clone();
+            changed.as_object_mut().unwrap().remove(k);
+            assert!(recovery_227_scope(&changed, worker).is_err(), "{k}");
+        }
+        let actor = std::str::from_utf8(scope.actor).unwrap();
+        for k in ["compare-227-98257605-retained-overlap", "full_poh_closed(scope,closed)",
+                  "assert closed_output(scope)==closed", "112109474228, 112208418753", FAILED_227] {
+            assert!(actor.contains(k), "{k}");
+        }
+        assert!(!actor.contains("pass_fds="));
     }
 
     #[test]
