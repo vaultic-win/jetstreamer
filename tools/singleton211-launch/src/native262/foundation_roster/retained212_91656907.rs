@@ -404,7 +404,7 @@ mod tests {
     #[test]
     fn retained_212_91656907_preserves_terminal_control_union_and_envelope() {
         let controls = terminal_control_scopes().collect::<Vec<_>>();
-        assert_eq!(controls.len(), FIRST_HOURLY.len() + 1);
+        assert_eq!(controls.len(), FIRST_HOURLY.len() + 2);
         assert_eq!(
             controls
                 .iter()
@@ -425,6 +425,13 @@ mod tests {
         assert_eq!(retained.replay.control_memory(), 2 << 30);
         assert_eq!(retained.terminal_cpu, 6);
         assert_eq!(retained.terminal_cores, "6,70");
+        let successor = controls
+            .iter()
+            .find(|s| s.terminal_unit == focused::RETAINED_99950049_231_WATCHER.terminal_unit)
+            .unwrap();
+        assert_eq!(successor.replay.unit, focused::RETAINED_99950049_231.unit);
+        assert_eq!(successor.terminal_cpu, 44);
+        assert_eq!(successor.terminal_cores, "44,108");
         assert_eq!(focused::RETAINED_91656907_212.control_memory(), 2 << 30);
     }
 
