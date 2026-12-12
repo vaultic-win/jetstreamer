@@ -34,6 +34,7 @@ def main():
     M['success'](bound(nl['admission'])['unit'],nb['invocation_id'],nb['pid1_success'],Path('/proc/sys/kernel/random/boot_id').read_text().strip())
     d=M['donor_binding'](refs['donor_drain']);c=bound(refs['released_custody']);M['released_fields'](c,refs['donor_drain'],d)
     g('merge-base','--is-ancestor',d['source_revision'],'origin/account-updates')
+    assert c['seed_actor']['sha256']==ref(HERE/'seed_cache.py')['sha256']
     assert c['capture_actor']['sha256']==ref(HERE/'custody.py')['sha256'] and c['capture_common']['sha256']==ref(HERE/'common.py')['sha256']
     donor_group=bound(d['source_manifest'])
     assert donor_group['source_revision']==d['source_revision']
