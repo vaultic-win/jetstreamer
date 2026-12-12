@@ -14,7 +14,8 @@ A=runpy.run_path(str(OLD/'render.py'))
 F=runpy.run_path(str(HERE/'failure_policy.py'))
 M=runpy.run_path(str(HERE/'mount_policy.py'))
 PRIVATE='a179dd774a1402ca65030a77be93fcac734f9ba5'
-PUBLISHED='a268c51482f4ba82c8ed43854bc6c8ade59b241d'
+PUBLISHED='08ccafa13c70dfc19b8acee7709ef0a98117809d'
+MEMORY='29b99d4e6031fe63e5b298ef412a6db1ae534a03'
 STATE=Path('/var/lib/jetstreamer/horizon264-114149276-retained-disk-v3')
 ROOT=Path('/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v3')
 NATIVE=A['N']+'/retained264_114149276_startup3.rs'
@@ -124,6 +125,11 @@ def additions(base,metadata):
             inverse=inverse[:pos]+inverse[pos+len(added):]
         assert inverse==text
         result[target]=rendered
+    fleet='jetstreamer-r2/src/fleet/focused_foundation.rs'
+    assert 'fn disk_quote_memory_matches(' in base[fleet], 'genuine 29b99d4e memory correction required'
+    needle='    fn retained_264_114149276_startup3_binds_the_ext4_bootstrap_and_rejects_the_previous_profile() {\n'
+    extra='        assert!(contains(DISK_114149276_STARTUP3_264_UNIT));\n        assert!(disk_quote_memory_matches(DISK_114149276_STARTUP3_264_UNIT, &json!(158_376_919_040_u64)));\n        assert!(!disk_quote_memory_matches(DISK_114149276_STARTUP3_264_UNIT, &json!(209_916_526_592_u64)));\n'
+    result[fleet]=one(result[fleet],needle,needle+extra)
     result[NATIVE]=move((OLD/'retained264_114149276_retry.rs.in').read_text())
     result[SEMANTIC]=move((OLD/'hourly264_114149276_retry.rs.in').read_text())
     # New runtime generation inherits every integrity check and adds inert-failure lineage.
@@ -142,6 +148,8 @@ def operators(meta):
     for name in ('render_profile.py','prepare_verification.py','account_controller.py','retry_policy.py','source_gate.py','epoch-hashes.txt','seal_dispatch.py','finish_controls.py'):
         result[OP+name]=move((OLD/name).read_text())
     gate=result[OP+'source_gate.py'].replace('_retained230_99698428.rs','_startup264_v3.rs')
+    more={name:name[:-3]+'_startup264_v3.rs' for name in A['MAP'].values()}
+    gate=one(gate,'def git(*args, stdin=None):','SUPPLEMENTS.update('+repr(more)+')\n\ndef git(*args, stdin=None):')
     result[OP+'source_gate.py']=gate
     gate_sha=sha(gate)
     for name in ('launch.py','seal_dispatch.py'):
@@ -207,7 +215,7 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__);cli.add_argument('--base',required=True);cli.add_argument('--apply',action='store_true')
     args=cli.parse_args();assert __debug__
     assert git('rev-parse','HEAD').decode().strip()==args.base and not git('status','--porcelain')
-    git('merge-base','--is-ancestor',PRIVATE,args.base)
+    git('merge-base','--is-ancestor',MEMORY,args.base)
     base={name:git('show',args.base+':'+name).decode() for name in A['SLICES']}
     # Private canonical files must contain all current joint owners, including V2.
     assert all(x in base[A['N']+'.rs'] for x in ('retained264_114149276_retry','sixth229','retained230_99698428','retained266_115161723'))

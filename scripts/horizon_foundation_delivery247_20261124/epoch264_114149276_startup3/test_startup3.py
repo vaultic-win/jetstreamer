@@ -10,8 +10,8 @@ class StartupRecovery(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.recovery=F['verify']()
-        cls.base={n:R['git']('show',R['PRIVATE']+':'+n).decode() for n in R['A']['SLICES']}
-        cls.output=R['compose'](R['PRIVATE'],cls.base,cls.recovery)
+        cls.base={n:R['git']('show',R['MEMORY']+':'+n).decode() for n in R['A']['SLICES']}
+        cls.output=R['compose'](R['MEMORY'],cls.base,cls.recovery)
         cls.manifest=json.loads(cls.output[R['MANIFEST']])
 
     def test_actual_failure_is_inert_and_old_verification_unchanged(self):
@@ -42,7 +42,7 @@ class StartupRecovery(unittest.TestCase):
         self.assertEqual(self.manifest['modified'],{n:R['sha'](s) for n,s in self.base.items()})
         self.assertEqual(len(self.base),7)
         # compose independently inverse-removes each inserted byte range.
-        self.assertEqual(self.output,R['compose'](R['PRIVATE'],self.base,self.recovery))
+        self.assertEqual(self.output,R['compose'](R['MEMORY'],self.base,self.recovery))
         self.assertEqual(self.manifest['preserved_v2_failure'],F['FAILURE'])
         self.assertFalse(self.manifest['builds_performed'] or self.manifest['production_admitted'])
 
@@ -82,17 +82,17 @@ class StartupRecovery(unittest.TestCase):
     def test_new_current_source_mapping_retains_older_live_supplements(self):
         text=self.output[R['OP']+'source_gate.py'];scope={}
         exec(compile(text,'source_gate.py','exec'),scope)
-        self.assertEqual(len(scope['SUPPLEMENTS']),5)
+        self.assertEqual(len(scope['SUPPLEMENTS']),8)
         self.assertTrue(all(v.endswith('_startup264_v3.rs') for v in scope['SUPPLEMENTS'].values()))
         self.assertNotIn('_retained230_99698428.rs',text)
         digest=R['sha'](text)
         for name in ('launch.py','seal_dispatch.py'):self.assertIn(digest,self.output[R['OP']+name])
         restore=runpy.run_path(str(HERE/'restore.py'))
         def read(rev,name):
-            if name.endswith('_retained230_99698428.rs'):return ('retained '+name).encode()
+            if name.endswith(('_retained230_99698428.rs','_joint_memory_v1011.rs')):return ('retained '+name).encode()
             return (rev+':'+name).encode()
         out,ledger=restore['plan']('1'*40,read)
-        self.assertEqual(len(out),10);self.assertEqual(len(ledger),5)
+        self.assertEqual(len(out),16);self.assertEqual(len(ledger),8)
         self.assertFalse(any(name.endswith('_retained230_99698428.rs') for name in out))
 
     def test_current_source_mapping_checks_actual_restored_new_and_old_bytes(self):
@@ -122,6 +122,6 @@ class StartupRecovery(unittest.TestCase):
 
     def test_foreign_source_fragment_is_rejected(self):
         base=dict(self.base);base[next(iter(base))]='foreign source'
-        with self.assertRaises(AssertionError):R['compose'](R['PRIVATE'],base,self.recovery)
+        with self.assertRaises(AssertionError):R['compose'](R['MEMORY'],base,self.recovery)
 
 if __name__=='__main__':unittest.main()
