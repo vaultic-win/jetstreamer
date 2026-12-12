@@ -1609,10 +1609,8 @@ fn collect(n: &mut Native, reference: &Bound) -> Result<Value> {
     )?;
     Ok(json!({"completion":completion,"readback":evidence}))
 }
-#[path = "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch256_git_repair/main.rs"]
-mod retry;
 pub(super) fn action(root: &Path) -> bool {
-    matches!(root.to_str(), Some(CHECK | LAUNCH | PRESTART | COLLECT | retry::CHECK_AUTH | retry::RETAIN | retry::START | retry::PROBE))
+    matches!(root.to_str(), Some(CHECK | LAUNCH | PRESTART | COLLECT))
 }
 pub(super) fn run(root: &Path, args: Vec<OsString>) -> Result<()> {
     ensure!(
@@ -1624,9 +1622,6 @@ pub(super) fn run(root: &Path, args: Vec<OsString>) -> Result<()> {
         .map(|arg| arg.to_str().context("non-UTF8 E256 argument"))
         .collect::<Result<Vec<_>>>()?;
     let mode = root.to_str().context("invalid E256 action")?;
-    if matches!(mode, retry::CHECK_AUTH | retry::RETAIN | retry::START | retry::PROBE) {
-        return retry::run(mode, argv.as_slice());
-    }
     match (mode, argv.as_slice()) {
         (PRESTART, [digest]) if sha(digest) => return prestart(digest),
         (CHECK, [_, a, _, b, c]) if sha(a) && sha(b) && sha(c) => (),

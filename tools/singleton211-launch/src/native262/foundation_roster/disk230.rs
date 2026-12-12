@@ -308,8 +308,6 @@ pub(super) fn ext4_receipt_schemas(scope: &focused::Focused) -> (String, String)
         (recorder266_115133733::ADMISSION_SCHEMA.to_owned(), recorder266_115133733::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == retained266_115155416::UNIT {
         (retained266_115155416::ADMISSION_SCHEMA.to_owned(), retained266_115155416::RELEASE_SCHEMA.to_owned())
-    } else if scope.unit == retained266_115161723::UNIT {
-        (retained266_115161723::ADMISSION_SCHEMA.to_owned(), retained266_115161723::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == retained266_115150480::UNIT {
         (retained266_115150480::ADMISSION_SCHEMA.to_owned(), retained266_115150480::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == retained266_115143762::UNIT {
@@ -459,9 +457,6 @@ pub(super) fn live_ext4(
     );
     if scope.unit == retained266_115155416::UNIT {
         retained266_115155416::live_startup(&startup, &profile, invocation, pid, mount_ns)?;
-    }
-    if scope.unit == retained266_115161723::UNIT {
-        retained266_115161723::live_startup(&startup, &profile, invocation, pid, mount_ns)?;
     }
     focused::Focused::verify_live_readonly_inputs(&profile, pid)?;
     let memory = live::finite_owner(&owner, scope.unit, invocation, scope.producer_memory)?;
