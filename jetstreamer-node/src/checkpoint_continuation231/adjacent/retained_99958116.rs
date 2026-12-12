@@ -258,7 +258,10 @@ fn verified_predecessor(t: &Value, c: &Value, f: &Value, d: &Value, o: &Value) -
         && d["overlap_invocation"] == c["overlap_invocation"]
         && d["overlap_unit_succeeded"] == true
         && d["recovery_cgroup_gone"] == true
-        && d["producer_closed"] == true
+        && d["guarded_producer_closed"] == true
+        && d["verifier_drained"] == true
+        && d["original_unit_succeeded"] == false
+        && d["normalization_authorized"] == false
         && [t, c, f, d, o]
             .iter()
             .all(|v| v["publication_authorized"] == false)
