@@ -5,8 +5,8 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 W=runpy.run_path(str(HERE/'source_watches.py'))
 C=Path('/var/lib/jetstreamer/horizon229-98981869-parent-build-dec10-v2/controls')
-ROOT=Path('/home/ubuntu/.jetstreamer-private/foundation231-runtime99958116-dec12')
-REV=subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip()
+ROOT=HERE.parents[2]
+REV=subprocess.check_output(['git','-c','safe.directory='+str(ROOT),'-C',str(ROOT),'rev-parse','HEAD'],text=True).strip()
 class Watches(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
