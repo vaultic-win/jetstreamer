@@ -1,0 +1,6 @@
+def project_registered_controller(census):
+    path=Path("/var/lib/jetstreamer/horizon212-264-266-corrective-fleet-build-dec12-v1/account_controller.py")
+    assert hashlib.sha256(path.read_bytes()).hexdigest()=="49ea435d569eb2c8fad8e4595eb459b52b734198d1d594117809bf8466c832f5"
+    projected, controller=runpy.run_path(str(path))["projected"](census)
+    assert projected["capacity"]==census["capacity"] and projected["periodic_guards"]==census["periodic_guards"]
+    return projected, controller

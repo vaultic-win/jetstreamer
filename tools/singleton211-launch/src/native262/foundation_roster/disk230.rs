@@ -306,6 +306,8 @@ pub(super) fn ext4_receipt_schemas(scope: &focused::Focused) -> (String, String)
         (recorder266_115127248::ADMISSION_SCHEMA.to_owned(), recorder266_115127248::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == recorder266_115133733::UNIT {
         (recorder266_115133733::ADMISSION_SCHEMA.to_owned(), recorder266_115133733::RELEASE_SCHEMA.to_owned())
+    } else if scope.unit == retained266_115150480::UNIT {
+        (retained266_115150480::ADMISSION_SCHEMA.to_owned(), retained266_115150480::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == retained266_115143762::UNIT {
         (retained266_115143762::ADMISSION_SCHEMA.to_owned(), retained266_115143762::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == recorder266_115139016::UNIT {

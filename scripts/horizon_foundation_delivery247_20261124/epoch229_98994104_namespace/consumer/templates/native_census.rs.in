@@ -1,0 +1,25 @@
+    let closed = &profile["closed_predecessor"];
+    let complete = binding(&closed["completion"])?.sealed()?;
+    let segments = profile["finalized_census_segments"].as_array().context("retained epoch 229 finalized segments")?;
+    ensure!(segments.len() == 2, "expected two source intervals");
+    let source = binding(&profile["finalized_source"])?;
+    ensure!(source.sha256 == "8580d6db2e0ff00237587cd841382f3281c5049048ee4a395047ef6384e7315b", "retained source changed");
+    for (idx, (start,end,blocks,skips)) in [(98978469u64,98986209u64,7200u64,541u64),(98986210,98994104,7300,595)].into_iter().enumerate() {
+        let r=binding(&segments[idx])?;
+        let c=Bound::new(Path::new(STATE).join(format!("finalized-census-{idx}.json")), &r.sha256).sealed()?;
+        ensure!(c["epoch"]==229 && c["commitment"]=="finalized" && c["first"]==start && c["last"]==end
+            && c["positions"]==end+1-start && c["produced"]==blocks && c["skipped"]==skips, "foreign census interval");
+    }
+    ensure!(profile["predecessor_terminal"]==closed["terminal"] && profile["predecessor_poh_drain"]==closed["drain"]
+        && closed["terminal"]["sha256"]=="70abee6b51b979be8d72df3ed2b02c4821cb2157d3551760e8f65258ff44c4ff"
+        && closed["completion"]["sha256"]=="6353624d10961190d0e2848f29a4513942ca5c8cb9ceabd1e7f8895b69c3dbbb"
+        && closed["drain"]["sha256"]=="76f6cab2be3bebe111401d5f82d0b3cc8a46be5722a1cdf58fd13e7a006c440f"
+        && complete["producer_invocation"]==terminal["invocation_id"] && terminal["invocation_id"]=="3e8d70912987480bb7e8efec980faea3"
+        && complete["verifier_invocation"]==poh["verifier_invocation"] && poh["verifier_invocation"]=="ca3ecd0de9444ed5bb6e1c6055f443b8"
+        && complete["terminal"]==closed["terminal"] && poh["completion"]==closed["completion"] && complete["full_poh_verified"]==true
+        && complete["positions"]==7741 && complete["blocks"]==7200 && complete["skipped_slots"]==541
+        && complete["archive"]==closed["archive"] && complete["manifest"]==closed["manifest"]
+        && terminal["private_output"]["terminal_checkpoint"]==profile["strict_overlap_required"]["checkpoint"]
+        && profile["strict_overlap_required"]["positions"]==7741 && profile["strict_overlap_verified"]==false
+        && profile["new_segment_first_slot"]==98986210 && profile["new_segment"]==json!({"positions":7895,"blocks":7300,"skips":595}),
+        "incomplete retained predecessor or disjoint segment");

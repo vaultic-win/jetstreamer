@@ -111,6 +111,21 @@ const SCOPES: &[Scope] = &[
         digest_admission: false,
     },
     Scope {
+        state: "horizon229-98994104-retained-private-verification-v1",
+        runtime: "horizon229-98994104-retained-disk-v1",
+        units: [
+            "foundation-229-98994104-retained-verification-dispatch-v1.service",
+            "qa-foundation-229-98994104-retained-private-verification-v1.service",
+            "foundation-229-98994104-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch229_98994104_retained/verify_private.py"
+        ),
+        admin_cores: ("25", "25,89"),
+        verify_cores: ("20-21", "20-21,84-85"),
+        digest_admission: false,
+    },
+    Scope {
         state: "horizon264-114114098-recovery-private-verification-v1",
         runtime: "horizon264-114114098-standalone-disk-v2",
         units: [
@@ -228,6 +243,21 @@ const SCOPES: &[Scope] = &[
         ),
         admin_cores: ("45", "45,109"),
         verify_cores: ("40-41", "40-41,104-105"),
+        digest_admission: false,
+    },
+    Scope {
+        state: "horizon266-115150480-retained-private-verification-v1",
+        runtime: "horizon266-115150480-retained-disk-dec12-v1",
+        units: [
+            "foundation-266-115150480-retained-verification-dispatch-v1.service",
+            "qa-foundation-266-115150480-retained-private-verification-v1.service",
+            "foundation-266-115150480-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!(
+            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115150480_retained/verify_private.py"
+        ),
+        admin_cores: ("63", "63,127"),
+        verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: false,
     },
     Scope {
@@ -711,6 +741,23 @@ mod tests {
         }
         assert!(route("horizon-qualify-229-98986209-bank98985338-disk-v1.service").is_none());
         assert!(route("foundation-229-98986209-fourth-causal-verification-dispatch-v2.service").is_none());
+    }
+    #[test]
+    fn retained229_verifier_is_separate_and_reuses_only_drained_replay_cores() {
+        let (scope, stage) = route("foundation-229-98994104-retained-verification-dispatch-v1.service").unwrap();
+        assert_eq!(stage, Stage::Dispatch);
+        assert_eq!(scope.runtime, "horizon229-98994104-retained-disk-v1");
+        assert_eq!(scope.admin_cores, ("25", "25,89"));
+        assert_eq!(scope.verify_cores, ("20-21", "20-21,84-85"));
+        assert!(!scope.digest_admission);
+        let actor = std::str::from_utf8(scope.actor).unwrap();
+        for check in ["closed=drained_inputs()", "assert drained_inputs() == closed", "held_receiver_ram(owners)",
+            "verification-release.json", "check-retained229-poh-terminal", "check-retained229-poh-transcript",
+            "qualify-retained229-poh-source", "{PRODUCER,WATCHER,UNIT,GUARD+\".service\"}.isdisjoint(owners)"] {
+            assert!(actor.contains(check), "missing {check}");
+        }
+        assert!(route("horizon-qualify-229-98994104-retained-disk-v1.service").is_none());
+        assert!(route("foundation-229-98994104-retained-verification-dispatch-v2.service").is_none());
     }
 
     #[test]
