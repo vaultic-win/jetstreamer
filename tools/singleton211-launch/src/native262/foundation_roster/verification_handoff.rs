@@ -910,6 +910,22 @@ const RETAINED230_JOINT: Scope = Scope {
     digest_admission: false,
 };
 
+const RETAINED230_AFTER212: Scope = Scope {
+    state: "horizon230-99698428-retained-after212-dispatch-v1",
+    runtime: "horizon230-99698428-retained-disk-dec12-v2",
+    units: [
+        "foundation-230-99698428-retained-verification-dispatch-v2.service",
+        "qa-foundation-230-99698428-retained-private-verification-v2.service",
+        "foundation-230-99698428-retained-verification-collect-v2.service",
+    ],
+    actor: include_bytes!(
+        "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99698428_after212/dispatch.py"
+    ),
+    admin_cores: ("45", "45,109"),
+    verify_cores: ("38-39", "38-39,102-103"),
+    digest_admission: false,
+};
+
 impl Scope {
     fn selected_230<'a>(&'a self, stage: Stage, target: &Path) -> Result<&'a Scope> {
         if stage != Stage::Dispatch || self.units != RETAINED230_JOINT.units {
@@ -918,6 +934,9 @@ impl Scope {
         let base = Path::new("/var/lib/jetstreamer");
         if target == base.join(RETAINED230_JOINT.state).join(self.units[0]) {
             return Ok(&RETAINED230_JOINT);
+        }
+        if target == base.join(RETAINED230_AFTER212.state).join(self.units[0]) {
+            return Ok(&RETAINED230_AFTER212);
         }
         ensure!(target == base.join(self.state).join(self.units[0]), "foreign retained 230 dispatcher link");
         Ok(self)
@@ -1227,6 +1246,46 @@ mod tests {
             assert_eq!(unchanged.actor, original.actor);
         }
     }
+    #[test]
+    fn retained230_after212_dispatch_preserves_both_dispatchers_and_original_worker() {
+        let (original, stage) = route(RETAINED230_AFTER212.units[0]).unwrap();
+        assert_eq!(stage, Stage::Dispatch);
+        let base = Path::new("/var/lib/jetstreamer");
+        let current = &RETAINED230_AFTER212;
+        let next = base.join(current.state).join(current.units[0]);
+        assert_eq!(current.state, "horizon230-99698428-retained-after212-dispatch-v1");
+        assert_ne!(current.actor, original.actor);
+        assert_ne!(current.actor, RETAINED230_JOINT.actor);
+        for expected in [original, &RETAINED230_JOINT, current] {
+            let path = base.join(expected.state).join(original.units[0]);
+            let selected = original.selected_230(stage, &path).unwrap();
+            assert_eq!(selected.actor, expected.actor);
+            assert_eq!(selected.runtime, original.runtime);
+            assert_eq!(selected.units, original.units);
+            assert_eq!(selected.actor_path(), base.join(expected.state).join("verify-private.py"));
+            assert_eq!(selected.envelope(stage), (1 << 30, 4 << 20, ("45", "45,109")));
+            assert_eq!(selected.envelope(Stage::Verify), (5 << 30, 64 << 20, ("38-39", "38-39,102-103")));
+        }
+        for action in [Stage::Verify, Stage::Collect] {
+            let (scope, got) = route(original.units[action.index()]).unwrap();
+            assert_eq!(got, action);
+            assert_eq!(scope.selected_230(action, &next).unwrap().actor, original.actor);
+            assert!(original.selected_230(stage, &base.join(current.state).join(scope.units[action.index()])).is_err());
+        }
+        assert!(original.selected_230(stage, Path::new(original.units[0])).is_err());
+        assert!(original.selected_230(stage, &base.join(RETAINED266_JOINT.state).join(original.units[0])).is_err());
+        let (other, _) = route(RETAINED266_JOINT.units[0]).unwrap();
+        assert_eq!(other.selected_230(stage, &next).unwrap().actor, other.actor);
+        let actor = std::str::from_utf8(current.actor).unwrap();
+        for pin in ["epoch230_99698428_after212/dispatch.py", "verification_handoff_retained230_after212_v1.rs",
+                    "ddefcbe91f9987f8fbe0a0a6ea7aa18786264712", "07acf786e60b46e32edc11dde81a2fd270dcbd55",
+                    "41c4992209c3a785d32ef30f137dbab57a9c14b1603669dd573b0b654298d944",
+                    "RuntimeMaxSec=6600", "AllowedCPUs=38-39", "scope=scope[\"worker_scope\"]",
+                    "joint_scope=scope_ref", "a04a1f3d8e32a99d09c54644159f5766bb16d1a6b76f6e11812776be47f0d859"] {
+            assert!(actor.contains(pin), "missing {pin}");
+        }
+    }
+
     #[test]
     fn retained266_next_lifecycle_preserves_212_230_and_delivery256_cpu_disjointness() {
         let units=["foundation-266-115161723-retained-verification-dispatch-v1.service","qa-foundation-266-115161723-retained-private-verification-v1.service","foundation-266-115161723-retained-verification-collect-v1.service"];
