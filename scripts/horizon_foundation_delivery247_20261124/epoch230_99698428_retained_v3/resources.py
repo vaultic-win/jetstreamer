@@ -9,7 +9,7 @@ import runpy
 import stat
 
 HERE = Path(__file__).resolve().parent
-NS = HERE.parent/"epoch230_99698428_namespace_v3"
+NS = HERE.parent/"epoch230_99698428_namespace_v4"
 P = SimpleNamespace(**runpy.run_path(str(NS/"policy.py")))
 G = 1 << 30
 PLACEMENT = {"producer":list(range(38,44)),"guard":44,"terminal":45}

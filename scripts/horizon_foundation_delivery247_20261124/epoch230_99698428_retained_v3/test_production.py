@@ -115,16 +115,40 @@ class Production(unittest.TestCase):
 
     def test_fixture_version_and_pins(self):
         for phase in (P.NEG,P.EOF):
-            self.assertTrue(str(P.kit(phase)).endswith("dec12-v3"))
-            self.assertTrue(P.root(phase).name.endswith("fixture-v3"))
+            version="v3" if phase==P.NEG else "v4"
+            self.assertTrue(str(P.kit(phase)).endswith("dec12-"+version))
+            self.assertTrue(P.root(phase).name.endswith("fixture-"+version))
             self.rejects(R.pin,phase,"0"*64)
             self.rejects(R.pin,phase,"unverified")
         for name in (O.SEMANTICS,O.H+"disk_startup.py"):
             self.assertIn("99698428-retained-workerless-dec12-v3",self.bodies[name])
         self.assertEqual(R.ROOT,P.PRODUCTION)
+        for name in (O.NATIVE,O.H+"launch.py"):
+            self.assertIn(P.DENIAL["sha256"],self.bodies[name])
+            self.assertIn(P.FAILED_EOF["sha256"],self.bodies[name])
+            self.assertIn(P.unit(P.EOF),self.bodies[name])
+            self.assertIn(str(P.root(P.EOF)/"scratch"),self.bodies[name])
+            self.assertNotIn(P.V3_UNIT,self.bodies[name])
         self.rejects(O.pins,{})
         old=R.read(self.packet["profile"])
         self.rejects(O.pins,{"profile.json":self.packet["profile"],"preflight.json":self.packet["profile"],"recorded-extent.json":old["extent"]})
+
+    def test_real_negative_and_rejected_v3_eof(self):
+        ref=P.DENIAL
+        self.assertEqual(R.pin(P.NEG,ref["sha256"]),ref)
+        controls=P.controls(P.D.git("rev-parse","origin/account-updates").decode().strip())
+        d,scope,result,release=R.stage(P.NEG,ref,None,self.old,controls)
+        self.assertEqual(d["scope"],P.DENIAL_SCOPE)
+        self.assertEqual(scope["source_revision"],P.V3_SOURCE)
+        self.assertEqual(result["kernel_worker_execve_errno"],"EACCES")
+        self.assertEqual(release["guard_sample"],d["guard"])
+        for digest in (ref["sha256"],P.FAILED_EOF["sha256"]):
+            self.rejects(R.pin,P.EOF,digest)
+        self.rejects(R.pin,P.NEG,P.FAILED_EOF["sha256"])
+        self.rejects(R.identity,P.previous_eof_failure(),P.EOF,P.DENIAL,self.candidate)
+        self.rejects(R.identity,d,P.EOF,P.DENIAL,self.candidate)
+        self.rejects(R.identity,changed(d,("scope","sha256"),"a"*64),P.NEG,None,self.candidate)
+        self.rejects(R.identity,changed(d,("worker_started",),True),P.NEG,None,self.candidate)
 
     def test_previous_failure_cannot_qualify(self):
         failed=P.previous_parent_failure()

@@ -35,6 +35,29 @@ fn copied_worker(negative: &Value, positive: &Value, proof: &Value, output: &Val
     let w = &positive["worker_exec_proof"];
     let source = &w["worker_binding"];
     let copy = &w["copy"]["identity"];
+    let parent = "/home/ubuntu/.jetstreamer-private/qualification-230-99698428-retained-v2-worker-eof-fixture-v4/scratch";
+    let dir = format!("{parent}/worker-execution-proof");
+    let scratch = &positive["directory_mounts"][parent];
+    let executable = &positive["directory_mounts"][dir.as_str()];
+    let mount = &w["copy_mount"];
+    let has = |row: &Value, flag: &str| {
+        row["flags"].as_array().is_some_and(|flags| flags.iter().any(|f| f == flag))
+    };
+    ensure!(
+        negative["unit"] == "horizon-qualify-230-99698428-retained-workerless-dec12-v3.service"
+            && positive["unit"] == "horizon-qualify-230-99698428-retained-worker-eof-dec12-v4.service"
+            && positive["unit"] == w["unit"]
+            && positive["negative_drain"]["sha256"] == "aa41793000b2de8bd86e0691edc5a6b1eab1cbca50c8a4224cc76155cda3c12d"
+            && positive["failed_eof"]["sha256"] == "bd86da047709a75f95b722307713ad0123fa538e06c4ca7c4099f3ced4192100"
+            && positive["failed_eof"] == proof["failed_eof"]
+            && mount["target"] == dir.as_str() && mount["filesystem"] == "ext4"
+            && scratch["mount_id"].is_u64() && executable["mount_id"].is_u64()
+            && executable["mount_id"] != scratch["mount_id"]
+            && mount["device"] == scratch["device"] && has(scratch, "rw") && has(scratch, "noexec")
+            && ["target","mount_id","filesystem","device","flags","super_flags"].iter().all(|k| mount[*k] == executable[*k])
+            && has(mount, "rw") && !has(mount, "noexec") && !has(mount, "ro"),
+        "retained 230 copied worker requires its own writable executable mount"
+    );
     ensure!(
         positive["phase"] == "worker-eof"
             && positive["negative_drain"] == proof["exact_disk_namespace_fixture"]
@@ -132,6 +155,7 @@ pub(super) fn preflight() -> Result<Bound> {
             && chain[2] == profile["intermediate_checkpoint"]
             && chain[3] == profile["required_warm_seam"]
             && proof["positive_worker_eof"] == profile["positive_worker_eof"]
+            && proof["failed_eof"] == profile["failed_eof"]
             && proof["strict_scope"] == profile["required_strict_scope"]
             && proof["strict_scope"] == json!({"positions":23727,"blocks":22500,"skips":1227,
                 "first_slot":99665645,"last_slot":99689371,"all_record_fields_required":true,
@@ -317,7 +341,7 @@ mod tests {
         let pos=binding(&p["positive_worker_eof"]).unwrap().sealed().unwrap();
         let out=binding(&pos["stdout"]).unwrap().sealed().unwrap();
         copied_worker(&neg,&pos,&p,&out).unwrap();
-        for key in ["returncode","stdin_bytes","stdout_bytes","protocol_frames","reaped","release","initialize_sent","exe_identity"] {
+        for key in ["copy_mount","unit","returncode","stdin_bytes","stdout_bytes","protocol_frames","reaped","release","initialize_sent","exe_identity"] {
             let mut a=pos.clone();
             let mut b=p.clone();
             let mut c=out.clone();

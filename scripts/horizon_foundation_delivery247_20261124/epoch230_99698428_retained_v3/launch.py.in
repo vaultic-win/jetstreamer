@@ -117,6 +117,18 @@ def require_turnover(ops, quote):
     eof=bound(profile["positive_worker_eof"])
     assert neg["worker_started"] is False and eof["worker_started"] is True
     assert eof["negative_drain"]==profile["fixture_pid1_drain"]
+    assert profile["fixture_pid1_drain"]["sha256"]=="aa41793000b2de8bd86e0691edc5a6b1eab1cbca50c8a4224cc76155cda3c12d"
+    assert eof["failed_eof"]==profile["failed_eof"]==preflight["failed_eof"]
+    assert eof["failed_eof"]["sha256"]=="bd86da047709a75f95b722307713ad0123fa538e06c4ca7c4099f3ced4192100"
+    assert eof["unit"]=="horizon-qualify-230-99698428-retained-worker-eof-dec12-v4.service"
+    scratch="/home/ubuntu/.jetstreamer-private/qualification-230-99698428-retained-v2-worker-eof-fixture-v4/scratch"
+    mount=eof["worker_exec_proof"]["copy_mount"]
+    parent=eof["directory_mounts"][scratch]
+    assert mount["target"]==scratch+"/worker-execution-proof" and mount["filesystem"]=="ext4"
+    assert mount["mount_id"]!=parent["mount_id"] and mount["device"]==parent["device"]
+    assert {"rw","noexec"}<=set(parent["flags"])
+    assert "rw" in mount["flags"] and not {"noexec","ro"}&set(mount["flags"])
+    assert all(mount[k]==v for k,v in eof["directory_mounts"][mount["target"]].items())
     assert eof["worker_exec_proof"]==preflight["worker_exec_proof"]
     assert eof["worker_exec_proof"]["reaped"] and eof["worker_exec_proof"]["protocol_frames"]==0
     assert eof["worker_exec_proof"]["returncode"]==0
