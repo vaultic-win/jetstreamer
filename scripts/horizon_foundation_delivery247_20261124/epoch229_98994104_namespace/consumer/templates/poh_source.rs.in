@@ -1,0 +1,30 @@
+fn source_policy(profile: &Value, source: &Value, segments: &Value, cold: &Value) -> Result<()> {
+    ensure!(profile["epoch"]==229 && profile["bootstrap_slot"]==98978468 && profile["first_slot"]==98978469
+        && profile["last_slot"]==98994104 && profile["expected_positions"]==15636 && profile["expected_poh_blocks"]==14500
+        && profile["expected_terminal_blockhash"]==LAST && profile["strict_overlap_required"]==source["overlap"]
+        && source["positions"]==15636 && source["blocks"]==14500 && source["skips"]==1136
+        && source["closed_predecessor"]==profile["closed_predecessor"] && source["finalized_edges"]["first"]["parentSlot"]==98986209
+        && source["finalized_edges"]["first"]["previousBlockhash"]==source["overlap"]["checkpoint"]["last_blockhash"]
+        && source["finalized_edges"]["last"]["blockhash"]==LAST && source["finalized_edges"]["last"]["parentSlot"]==98994103
+        && source["finalized_edges"]["last"]["previousBlockhash"]=="CF6uBQ3DdVo2Fo8RgqrEdFWaE9j79jQ4yif9e4RfMTnb", "retained source or edges changed");
+    let rows=segments.as_array().context("censuses")?;
+    ensure!(rows.len()==2,"two intervals required");
+    for (row,(first,last,count,skips)) in rows.iter().zip([(98978469u64,98986209u64,7200u64,541u64),(98986210,98994104,7300,595)]) {
+        ensure!(row["epoch"]==229 && row["commitment"]=="finalized" && row["first"]==first && row["last"]==last
+             && row["positions"]==last-first+1 && row["produced"]==count && row["skipped"]==skips,"incomplete source segment");
+        let mut next=first; let mut seen=Vec::new();
+        for r in row["ranges"].as_array().context("source ranges")? {
+            let end=r["last"].as_u64().context("page end")?;
+            ensure!(r["first"]==next && next<=end && end<=last && r["request"]["params"]==json!([next,end,{"commitment":"finalized"}]),"source page gap");
+            let path=string(&r["response"],"path")?;
+            ensure!(source["metadata_refs"][path]==r["response"]["sha256"],"source page changed");
+            let response=evidence(&r["response"],false)?;
+            ensure!(response["id"]==r["request"]["id"] && response["jsonrpc"]=="2.0","foreign response");
+            let entries=response["result"].as_array().context("finalized slots")?;
+            ensure!(r["count"]==entries.len(),"source count");
+            for entry in entries {let slot=entry.as_u64().context("source slot")?;
+                ensure!((next..=end).contains(&slot),"source slot outside page"); seen.push(slot);}
+            next=end+1;
+        }
+        ensure!(next==last+1 && seen.len()==count as usize && seen.windows(2).all(|x|x[0]<x[1]) && seen.last()==Some(&last),"incomplete finalized pages");
+    }

@@ -1,0 +1,31 @@
+def require_turnover(ops, quote):
+    bind, ref = ops["bound"], ops["reference"]
+    spec = quote["focused_229_quote"]
+    source = bind({"path": "/var/lib/jetstreamer/horizon229-98994104-retained-source-build-dec11-v1/output/source-candidate.json", "sha256": "8580d6db2e0ff00237587cd841382f3281c5049048ee4a395047ef6384e7315b"})
+    closed = source["closed_predecessor"]
+    assert closed["terminal"] == spec["predecessor_terminal"] == ref(PREDECESSOR)
+    assert closed["drain"] == spec["predecessor_poh_drain"] == ref(PREDECESSOR_POH)
+    term, full, drain = (bind(closed[k]) for k in ("terminal", "completion", "drain"))
+    assert term["invocation_id"] == full["producer_invocation"] == "3e8d70912987480bb7e8efec980faea3"
+    assert full["verifier_invocation"] == drain["verifier_invocation"] == "ca3ecd0de9444ed5bb6e1c6055f443b8"
+    assert term["unit"] == PREDECESSOR_UNIT and term["state"] == "checkpoint-verified"
+    assert term["guard_drained"] and term["producer_drained"] and term["failure"] is None
+    assert term["producer"]["Result"] == "success" and term["producer"]["ExecMainStatus"] == "0"
+    assert full["terminal"] == closed["terminal"] and drain["completion"] == closed["completion"]
+    assert full["full_poh_verified"] and (full["positions"],full["blocks"],full["skipped_slots"]) == (7741,7200,541)
+    assert drain["guarded_producer_closed"] and drain["pid1_success_cursor"]
+    assert all(row["publication_authorized"] is False for row in (source, term, full, drain))
+    assert term["private_output"]["terminal_checkpoint"] == source["overlap"]["checkpoint"]
+    for k in ("archive", "manifest"):
+        row=closed[k]
+        assert row == full[k] == term["private_output"][k]
+        path=Path(row["path"])
+        meta=path.lstat()
+        assert path.resolve()==path and stat.S_ISREG(meta.st_mode)
+        assert (meta.st_uid,meta.st_gid,meta.st_mode&0o7777,meta.st_nlink)==(1000,1000,0o600,1)
+        assert row["identity"]==dict(device=meta.st_dev,inode=meta.st_ino,bytes=meta.st_size,mtime_ns=meta.st_mtime_ns,ctime_ns=meta.st_ctime_ns)
+    for unit in (PREDECESSOR_UNIT, PREDECESSOR_GUARD+".service", "epoch229-98986209-bank98985338-disk-terminal-v1.service",
+                 "qa-foundation-229-98986209-fourth-causal-private-verification-v1.service"):
+        ops["drained"](unit)
+    assert ops["props"](PREDECESSOR_GUARD+".timer","ActiveState,Job")=={"ActiveState":"inactive","Job":""}
+    return closed["terminal"], closed["drain"]
