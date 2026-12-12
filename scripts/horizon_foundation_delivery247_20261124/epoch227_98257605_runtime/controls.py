@@ -143,6 +143,7 @@ def production_inputs(profile_sha,fixture_sha,d,gr):
     assert fixture["actual_historical_worker_started"] is False and fixture["readonly_input_count"]==7 and fixture["producer_pid1_success_cursor"]
     assert (profile["terminal_slot"],profile["output_positions"],profile["finalized_blocks"],profile["skips"])==(98257605,40250,37800,2450)
     assert profile["publication_authorized"] is False and profile["predecessor_poh_drain"]==P["semantics"]()["evidence"]["poh_drain"]
+    assert profile["producer_cpus"]==[16,17,18,19,28,29,30,31] and profile["guard_cpus"]==[26] and profile["controller_cpus"]==[27]
     return profile
 
 def duplicate(text,begin,end,transform):
@@ -151,10 +152,51 @@ def duplicate(text,begin,end,transform):
     section=text[start:stop]
     return text[:stop]+transform(section)+text[stop:]
 
+def python_placement(text):
+    # Only emitted new-epoch operators consume this map. The original source and
+    # every old native route keep their previous CPU ownership.
+    return translate(text, {
+        "set(range(28,38))": "set(range(16,20))|set(range(26,32))",
+        "list(range(28,36))": "[16,17,18,19,28,29,30,31]",
+        "28-37": "16-19,26-31", "28-35": "16-19,28-31",
+        "28-36": "16-19,26,28-31",
+        "[36]": "[26]", "[37]":"[27]", "{37}":"{27}", "{28,29,37}":"{28,29,27}",
+        "AllowedCPUs=36":"AllowedCPUs=26", "CPUAffinity=36":"CPUAffinity=26",
+        "AllowedCPUs=37":"AllowedCPUs=27", "CPUAffinity=37":"CPUAffinity=27",
+        "'37'":"'27'", "'36'":"'26'", "'101'":"'91'", "{28,29}, 37":"{28,29}, 27",
+        "admin_cpu=37":"admin_cpu=27", "['admin_cpu']==37":"['admin_cpu']==27",
+    })
+
+def native_placement(text):
+    # Split only the CPU-specific arms shared by the old and new release.
+    shared="[RETAINED_98249569.unit, RETAINED_98257605.unit].contains(&self.unit)"
+    for before,after in [
+        ('"28-35"','"16-19,28-31"'),
+        ('("28-37", "28-37,92-101")','("16-19,26-31", "16-19,26-31,80-83,90-95")'),
+        ('36','26'),('("37", "37,101")','("27", "27,91")'),
+    ]:
+        old=re.compile(r"if "+re.escape(shared)+r"(\s*\{\s*)"+re.escape(before)+r"(\s*\})")
+        text,n=old.subn(lambda m:"if self.unit == RETAINED_98257605.unit { "+after+" } else if self.unit == RETAINED_98249569.unit"+m[1]+before+m[2],text)
+        assert n==1,before
+    return text
+
+def native_module_placement(text):
+    text=translate(text,{
+        "(28..36).collect::<Vec<u64>>()":"[16,17,18,19,28,29,30,31]",
+        '"guard_cpus"] == json!([36])':'"guard_cpus"] == json!([26])',
+        '"controller_cpus"] == json!([37])':'"controller_cpus"] == json!([27])',
+        '"guard_cpus":[36]':'"guard_cpus":[26]', '"controller_cpus":[37]':'"controller_cpus":[27]',
+        'route.producer_cpus(), "28-35"':'route.producer_cpus(), "16-19,28-31"',
+        'route.guard_cpu(), 36':'route.guard_cpu(), 26',
+        'route.controller_cpu(), ("37", "37,101")':'route.controller_cpu(), ("27", "27,91")',
+        'route.cpu_group(), ("28-37", "28-37,92-101")':'route.cpu_group(), ("16-19,26-31", "16-19,26-31,80-83,90-95")',
+    })
+    return text
+
 def replay_sources(mapping):
     files={}
     for name in ("launch.py","prepare_launch.py","test_launch.py"):
-        files[NEW/name]=translate((ROOT/OLD/name).read_text(),mapping).encode()
+        files[NEW/name]=python_placement(translate((ROOT/OLD/name).read_text(),mapping)).encode()
     rel=NATIVE/"checkpoint227.rs";t=(ROOT/rel).read_text()
     t=once(t,"pub(super) mod retained98249569;","pub(super) mod retained98249569;\npub(super) mod retained98257605;")
     t=duplicate(t,"pub const RETAINED_98249569: Scope","\n};",lambda part:"\n\n"+translate(part,mapping))
@@ -166,7 +208,7 @@ def replay_sources(mapping):
     old=t[begin:end];t=t[:begin]+translate(old,mapping)+"} else "+old.removeprefix("let profile_sha = ")+t[end:]
     old="let predecessor = if route.unit == RETAINED_98249569.unit {\n        retained98249569::check_profile(&profile, &capability, &fixture, &launch)?"
     t=once(t,old,translate(old,mapping)+"\n    } else "+old.removeprefix("let predecessor = "))
-    files[rel]=t.encode()
+    files[rel]=native_placement(t).encode()
     rel=NATIVE.with_suffix(".rs");t=(ROOT/rel).read_text()
     begin="if route.unit == checkpoint227::RETAINED_98249569.unit {\n                        checkpoint227::retained98249569::require_predecessor(&mut native, &inputs)?;"
     t=once(t,begin,translate(begin,mapping)+"\n                    } else "+begin)
@@ -175,7 +217,7 @@ def replay_sources(mapping):
     # Previous placement is 28–37, independently of the candidate.
     for a,b in [("RETAINED_98249569.guard_cpu(), 10","RETAINED_98249569.guard_cpu(), 36"),('RETAINED_98249569.controller_cpu(), ("8", "8,72")','RETAINED_98249569.controller_cpu(), ("37", "37,101")'),("RETAINED_98249569.tmpfs_bytes(), 112 << 30","RETAINED_98249569.tmpfs_bytes(), 128 << 30"),("RETAINED_98249569.producer_memory(), 148 << 30","RETAINED_98249569.producer_memory(), 176 << 30")]:
         t=once(t,a,b)
-    files[rel.with_name("retained98257605.rs")]=t.encode()
+    files[rel.with_name("retained98257605.rs")]=native_module_placement(t).encode()
     t=(ROOT/FLEET).read_text();t=duplicate(t,"    #[test]\n    fn retained_98249569_progress","\n    }",lambda part:"\n"+translate(part,mapping))
     files[FLEET]=t.encode()
     return files
@@ -184,7 +226,7 @@ def verify_sources(mapping,source):
     files={}
     files[NEW/"compiler_fit.py"]=once((HERE/"compiler_fit.py").read_text(),"ACTUAL_227_LAUNCH_DIGEST_BOUND_BY_RENDERER",mapping["961eb5bc2d92e4a3dde3d320447e37aa249ee2102882b4b3d7b8aaff77cd9b58"]).encode()
     for name in ("verify_private.py","prepare_verification.py","install_verification.py","test_verification.py"):
-        files[NEW/name]=translate((ROOT/OLD/name).read_text(),mapping).encode()
+        files[NEW/name]=python_placement(translate((ROOT/OLD/name).read_text(),mapping)).encode()
     rel=COLLECTOR/"checkpoint227_overlap/retained98249569.rs"
     t=translate((ROOT/rel).read_text(),mapping)
     t=t.replace("RETAINED_98249569.launch_sha",'"'+source["evidence"]["predecessor_launch"]["sha256"]+'"')
@@ -205,10 +247,10 @@ def verify_sources(mapping,source):
     rel=NATIVE/"verification_handoff.rs";t=(ROOT/rel).read_text()
     start=t.index("    Scope {");end=t.index('    Scope {\n        state: "horizon231-',start)
     assert t[start:end].count("    Scope {")==2
-    t=t[:end]+translate(t[start:end],mapping)+t[end:]
+    t=t[:end]+translate(t[start:end],mapping).replace('("37", "37,101")', '("27", "27,91")')+t[end:]
     t=once(t,'"horizon227-checkpoint-98249569-retained-production-v1"].contains','"horizon227-checkpoint-98249569-retained-production-v1", "horizon227-checkpoint-98257605-retained-production-v1"].contains')
     t=once(t,'self.state != "horizon227-98249569-private-overlap-v1"','!["horizon227-98249569-private-overlap-v1","horizon227-98257605-private-overlap-v1"].contains(&self.state)')
-    t=duplicate(t,"    #[test]\n    fn retained227_98249569_verification","\n    }",lambda part:"\n"+translate(part,mapping).replace('replace("98257605", "98249569")','replace("98257605", "98257604")'))
+    t=duplicate(t,"    #[test]\n    fn retained227_98249569_verification","\n    }",lambda part:"\n"+translate(part,mapping).replace('("37", "37,101")','("27", "27,91")').replace('replace("98257605", "98249569")','replace("98257605", "98257604")'))
     files[rel]=t.encode()
     return files
 
@@ -226,7 +268,7 @@ def launch_inputs(launch_sha,profile_sha):
     assert sample["workers"] and sample["trip_reason"] is None and sample["producer_stop_enabled"] is True
     ctrl=read(l["controller_launch"],STATE/"controller-launch.json")["owner"]
     assert ctrl["ControlGroup"]=="/system.slice/qa-227-checkpoint-98257605-retained-controller-v1.service"
-    assert ctrl["AllowedCPUs"]=="37" and ctrl["MemorySwapMax"]=="0" and int(ctrl["MemoryMax"])==512<<20
+    assert ctrl["AllowedCPUs"]=="27" and ctrl["MemorySwapMax"]=="0" and int(ctrl["MemoryMax"])==512<<20
     for iid in (l["invocation_id"],ctrl["InvocationID"]):assert re.fullmatch("[a-f0-9]{32}",iid)
     return {"d5adf5a7ad5343d680a435057bb8096a":l["invocation_id"],"2580f48d7bcd40d19d21a33a72d6f8dc":ctrl["InvocationID"],
             "961eb5bc2d92e4a3dde3d320447e37aa249ee2102882b4b3d7b8aaff77cd9b58":launch_sha}
