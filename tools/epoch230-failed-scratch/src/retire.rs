@@ -219,13 +219,18 @@ fn batch(
     let proof = json!({"scope":scope,"iid":IID,"ledger":digest,"batch":index,"count":chunk.len()});
     let intent = s.maybe(&key("intent"))?;
     let ready = s.maybe(&key("parked"))?;
+    let deleting_intent = s.maybe(&key("unlink-intent"))?;
     let done = s.maybe(&key("done"))?;
     ensure!(ready.is_none() || intent.is_some(), "parked without intent");
     ensure!(
-        done.is_none() || ready.is_some(),
+        (done.is_none() || deleting_intent.is_some())
+            && (deleting_intent.is_none() || ready.is_some()),
         "completion without parked receipt"
     );
-    for p in [&intent, &ready, &done].into_iter().flatten() {
+    for p in [&intent, &ready, &deleting_intent, &done]
+        .into_iter()
+        .flatten()
+    {
         ensure!(p == &proof, "foreign batch receipt");
     }
     if done.is_some() {
@@ -266,6 +271,19 @@ fn batch(
     }
     if !deleting {
         return Ok(());
+    }
+    if deleting_intent.is_none() {
+        for &(name, id) in chunk {
+            ensure!(
+                exists(dir, name)?.is_none()
+                    && Stamp::of(
+                        &exists(q, name)?.context("missing parked leaf before unlink intent")?
+                    )?
+                    .after_move(id),
+                "parked member changed"
+            );
+        }
+        s.json(&key("unlink-intent"), &proof)?;
     }
     // Deletion is only in the root-owned private quarantine after a durable exact-inode proof.
     for &(name, id) in chunk {
@@ -400,6 +418,11 @@ pub(super) fn apply(i: usize, review: &str, digest: &str) -> Result<()> {
         fs::read_dir(procfd(&dir))?.next().is_none() && fs::read_dir(procfd(&q))?.next().is_none(),
         "unexpected remaining file"
     );
+    let (_, _, canonical) = target(i)?;
+    ensure!(
+        canonical.metadata()?.ino() == dir.metadata()?.ino(),
+        "lost canonical target at closure"
+    );
     let complete = match s.maybe("complete.json")? {
         Some(v) => {
             ensure!(v["ledger"] == digest, "foreign completion");
@@ -461,4 +484,61 @@ mod tests {
         assert!(beneath(&old, Path::new("link"), libc::O_DIRECTORY, true).is_err());
         assert!(beneath(&old, Path::new("../park"), libc::O_DIRECTORY, true).is_err());
     }
+}
+
+#[test]
+#[ignore = "root-only disposable transaction fixture; use a private ext4 TMPDIR"]
+fn disposable_batch_recovery() {
+    ensure_test_root();
+    let t = tempfile::tempdir().unwrap();
+    let open_dir = |name: &str| {
+        let p = t.path().join(name);
+        fs::create_dir(&p).unwrap();
+        File::open(p).unwrap()
+    };
+    let s = Store {
+        dir: open_dir("receipts"),
+        i: 0,
+    };
+    let old = open_dir("old");
+    let q = open_dir("quarantine");
+    let mut files = BTreeMap::new();
+    for n in ["1.1", "1.2"] {
+        fs::write(procfd(&old).join(n), n.as_bytes()).unwrap();
+        files.insert(
+            n.to_owned(),
+            Stamp::of(&exists(&old, n).unwrap().unwrap()).unwrap(),
+        );
+    }
+    let entries: Vec<_> = files.iter().collect();
+    let proof = json!({"scope":"fixture","iid":IID,"ledger":"fixture-digest","batch":0,"count":2});
+    s.json("batch-00000-intent.json", &proof).unwrap();
+    move_one(&old, &q, "1.1", &files["1.1"]).unwrap();
+    batch(
+        &s,
+        &old,
+        &q,
+        "fixture",
+        "fixture-digest",
+        0,
+        &entries,
+        false,
+    )
+    .unwrap();
+    assert!(fs::read_dir(procfd(&old)).unwrap().next().is_none());
+    assert!(s.maybe("batch-00000-unlink-intent.json").unwrap().is_none());
+    assert!(exists(&q, "1.2").unwrap().is_some());
+    // Interrupt after one authorized unlink; replay consumes the durable parked/intent proofs.
+    s.json("batch-00000-unlink-intent.json", &proof).unwrap();
+    fs::remove_file(procfd(&q).join("1.1")).unwrap();
+    q.sync_all().unwrap();
+    for _ in 0..2 {
+        batch(&s, &old, &q, "fixture", "fixture-digest", 0, &entries, true).unwrap();
+    }
+    assert!(fs::read_dir(procfd(&q)).unwrap().next().is_none());
+    assert_eq!(s.maybe("batch-00000-done.json").unwrap(), Some(proof));
+}
+#[cfg(test)]
+fn ensure_test_root() {
+    assert_eq!(unsafe { libc::geteuid() }, 0);
 }

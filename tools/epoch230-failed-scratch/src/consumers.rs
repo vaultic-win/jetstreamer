@@ -37,7 +37,7 @@ fn mentions(bytes: &[u8], needle: &str) -> bool {
     bytes.windows(needle.len()).any(|s| s == needle.as_bytes())
 }
 fn text_ref(b: &[u8]) -> bool {
-    [RUN, UNIT, GUARD, TIMER, WATCHER]
+    [RUN, STATE, UNIT, GUARD, TIMER, WATCHER]
         .iter()
         .any(|n| mentions(b, n))
 }
@@ -108,6 +108,10 @@ fn staged_walk(
     }
     let m = fs::metadata(&canonical)?;
     if m.is_dir() {
+        ensure!(
+            DEFINITIONS.iter().any(|r| canonical.starts_with(*r)),
+            "staged directory link leaves known definition roots"
+        );
         for e in fs::read_dir(&canonical)? {
             staged_walk(&e?.path(), seen, count, bytes, depth + 1, allow)?;
         }
@@ -162,11 +166,11 @@ pub(super) fn operator_review(digest: &str, i: usize, run: u64, work: u64) -> Re
             && r["target_inode"] == TARGETS[i].1,
         "review generation/scope mismatch"
     );
-    let exe = std::env::current_exe()?;
+    let exe = Path::new("/proc/self/exe");
     let expected = r["qualified_binary_sha256"]
         .as_str()
         .context("binary digest")?;
-    let bytes = read_limit(&exe, 256 << 20)?;
+    let bytes = read_limit(exe, 256 << 20)?;
     ensure!(
         format!("{:x}", Sha256::digest(bytes)) == expected,
         "binary outside reviewed qualification"
@@ -342,6 +346,7 @@ struct Live {
     inodes: HashSet<u64>,
     aliases: Aliases,
     seen_ns: HashSet<u64>,
+    seen_views: HashSet<(u64, u64, u64)>,
     held_ns: HashSet<u64>,
 }
 fn id(path: &Path) -> Result<String> {
@@ -420,7 +425,9 @@ impl Live {
             }
             Err(e) => return Err(e.into()),
         };
-        if self.seen_ns.insert(ns) {
+        let root = fs::metadata(p.join("root"))?;
+        self.seen_ns.insert(ns);
+        if self.seen_views.insert((ns, root.dev(), root.ino())) {
             let b = read_limit(&p.join("mountinfo"), 32 << 20)?;
             let text = std::str::from_utf8(&b)?;
             self.aliases.verify(text)?;
@@ -536,6 +543,7 @@ pub(super) fn gates(l: &Ledger, review: &str) -> Result<()> {
         inodes,
         aliases: Aliases::from_host(&target)?,
         seen_ns: HashSet::new(),
+        seen_views: HashSet::new(),
         held_ns: HashSet::new(),
     };
     ensure!(
