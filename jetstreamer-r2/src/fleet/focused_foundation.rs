@@ -6123,6 +6123,16 @@ fn check_retained212_91656907_evidence(profile: &Value) -> Result<()> {
     Ok(())
 }
 
+// The three 192 GiB producers pay the same 3 GiB guard and terminal
+// reservation and 512 MiB startup cost as the 144 GiB routes.
+fn disk_quote_memory_matches(unit: &str, charged: &Value) -> bool {
+    let producer_gib = match unit {
+        SIXTH_98994104_229_UNIT | DISK_99698428_230_UNIT | RETAINED_115161723_266_UNIT => 192_u64,
+        _ => 144_u64,
+    };
+    charged.as_u64() == Some(((producer_gib + 3) << 30) + (512 << 20))
+}
+
 fn check_disk_ext4_bindings(
     claim: &DiagnosticClaim, launch: &Value, profile: &Value, admission: &Value, plan: &Value,
 ) -> Result<()> {
@@ -7029,7 +7039,7 @@ fn check_disk_ext4_bindings(
             && quote["schema"] == format!("foundation-epoch{epoch}-{last}-{suffix}-roster-v1")
             && quote["capacity"]["fits"] == true && quote["capacity"]["protected_226_suffix_state"] == "verified-closed"
             && quote["capacity"]["candidate_disk_bytes"] == cap + (if latest_retained_recorder { 10 << 30 } else if standalone266 || recorder { 8 << 30 } else { 10 << 30 }) + (128 << 20)
-            && quote["capacity"]["candidate_total_memory_bytes"] == (if latest_retained_recorder { 195_u64 << 30 } else { 147_u64 << 30 }) + (512 << 20)
+            && disk_quote_memory_matches(&claim.unit, &quote["capacity"]["candidate_total_memory_bytes"])
             && binding["preflight"] == admission["preflight"]
             && first_hourly_guard_matches(&claim.unit, plan) == Some(true)
             && plan["minimum_free_bytes"] == floor && admission["minimum_free_bytes"] == floor
@@ -7331,6 +7341,55 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn disk_quote_memory_keeps_all_three_large_producers_exact() {
+        for unit in [SIXTH_98994104_229_UNIT, DISK_99698428_230_UNIT, RETAINED_115161723_266_UNIT] {
+            assert!(contains(unit));
+            assert!(disk_quote_memory_matches(unit, &json!(209_916_526_592_u64)));
+            for wrong in [json!(158_376_919_040_u64), json!(206_158_430_208_u64),
+                          json!(209_916_526_591_u64), json!(209_916_526_593_u64),
+                          json!("209916526592"), json!(-1), Value::Null] {
+                assert!(!disk_quote_memory_matches(unit, &wrong), "{unit} {wrong}");
+            }
+        }
+    }
+
+    #[test]
+    fn disk_quote_memory_keeps_prior_and_retry_profiles_at_147_gib_plus_startup() {
+        for unit in [FIFTH_98994104_229_UNIT, DISK_99689371_RETRY_230_UNIT,
+                     DISK_114149276_RETRY_264_UNIT, RETAINED_115155416_266_UNIT] {
+            assert!(contains(unit));
+            assert!(disk_quote_memory_matches(unit, &json!(158_376_919_040_u64)));
+            for wrong in [json!(209_916_526_592_u64), json!(158_376_919_039_u64),
+                          json!(158_376_919_041_u64), json!("158376919040"), Value::Null] {
+                assert!(!disk_quote_memory_matches(unit, &wrong), "{unit} {wrong}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the sealed E230 registration and its admission receipts"]
+    fn disk_quote_memory_binds_actual_99698428_registration() {
+        let claim = DiagnosticClaim {
+            epoch: 230,
+            unit: DISK_99698428_230_UNIT.to_owned(),
+            invocation_id: "3f780e3592e74c52b5a00d43f6e3ca02".to_owned(),
+            scratch_path: DISK_99698428_230_ROOT.into(),
+            launch_receipt: BoundFile {
+                path: Path::new("/var/lib/jetstreamer").join(DISK_99698428_230_STATE).join("cadence-registration.json"),
+                sha256: "bce15d953843a6b20afbf74870cb60fa2f620c955d1f188d7d635e540f6722e5".to_owned(),
+            },
+        };
+        let launch = super::super::checked_diagnostic_launch(&claim).unwrap();
+        assert_eq!(launch["admission"]["sha256"], "2d626b3119169f9a4824e2524d52c33253c5cec014065d862107b64b7c28f246");
+        let admission = evidence(&launch, "admission").unwrap();
+        let quote = evidence(&admission, "roster").unwrap();
+        assert_eq!(quote["capacity"]["candidate_total_memory_bytes"], 209_916_526_592_u64);
+        let mut changed = launch.clone();
+        changed["target_slot"] = json!(99_698_427);
+        assert!(check_bindings(&claim, &changed).is_err());
+    }
+
     #[test]
     fn private_mount_bootstrap_is_limited_to_exact_following_266_unit() {
         assert_eq!(super::disk_startup_mode(super::RETAINED_115155416_266_UNIT), "--bootstrap");
