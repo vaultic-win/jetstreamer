@@ -624,7 +624,28 @@ impl Stage {
     }
 }
 
+// Only the dispatcher changed. The v1 worker and collector continue to use
+// the original artifact, scope, admission path, and unit identities in SCOPES.
+const RETAINED266_DISPATCH_REPAIR: Scope = Scope {
+    state: "horizon266-115155416-retained-verification-dispatch-v2",
+    runtime: "horizon266-115155416-retained-disk-dec12-v1",
+    units: [
+        "foundation-266-115155416-retained-verification-dispatch-v2.service",
+        "qa-foundation-266-115155416-retained-private-verification-v1.service",
+        "foundation-266-115155416-retained-verification-collect-v1.service",
+    ],
+    actor: include_bytes!(
+        "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115155416_retained/repair_dispatch.py"
+    ),
+    admin_cores: ("63", "63,127"),
+    verify_cores: ("56-57", "56-57,120-121"),
+    digest_admission: false,
+};
+
 pub(super) fn route(unit: &str) -> Option<(&'static Scope, Stage)> {
+    if unit == RETAINED266_DISPATCH_REPAIR.units[0] {
+        return Some((&RETAINED266_DISPATCH_REPAIR, Stage::Dispatch));
+    }
     SCOPES.iter().find_map(|scope| {
         [Stage::Dispatch, Stage::Verify, Stage::Collect]
             .into_iter()
@@ -857,6 +878,53 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained266_dispatch_repair_preserves_worker_and_collect() {
+        let unit = "foundation-266-115155416-retained-verification-dispatch-v2.service";
+        let (repair, stage) = route(unit).unwrap();
+        assert_eq!(stage, Stage::Dispatch);
+        assert_eq!(repair.envelope(stage), (1 << 30, 4 << 20, ("63", "63,127")));
+        assert_eq!(
+            repair.actor_path(),
+            Path::new("/var/lib/jetstreamer/horizon266-115155416-retained-verification-dispatch-v2/verify-private.py")
+        );
+        let (old, old_stage) = route(&unit.replace("-v2.", "-v1.")).unwrap();
+        assert_eq!(old_stage, Stage::Dispatch);
+        assert_eq!(repair.runtime, old.runtime);
+        assert_ne!(repair.state, old.state);
+        assert_ne!(repair.actor, old.actor);
+        assert_eq!(
+            digest(old.actor),
+            "8a8cac003c397be9de44de2489304f1d6926c1b8218b1ad6dc189673951e0b0b"
+        );
+        for action in [Stage::Verify, Stage::Collect] {
+            let name = repair.units[action.index()];
+            let (existing, found) = route(name).unwrap();
+            assert_eq!(action, found);
+            assert_eq!(existing.actor, old.actor);
+            assert_eq!(existing.state, old.state);
+            assert_eq!(existing.units, old.units);
+            assert!(route(&name.replace("-v1.", "-v2.")).is_none());
+        }
+        assert_eq!(
+            old.envelope(Stage::Verify),
+            (5 << 30, 64 << 20, ("56-57", "56-57,120-121"))
+        );
+        assert_eq!(old.envelope(Stage::Collect), repair.envelope(stage));
+        let arg = format!(
+            "/usr/bin/python3\0-IB\0{}\0dispatch\0{}\0",
+            repair.actor_path().display(),
+            "a".repeat(64)
+        );
+        assert!(repair.active_arguments(arg.as_bytes(), stage, &repair.actor_path()).is_ok());
+        assert!(repair.active_arguments(arg.as_bytes(), stage, &old.actor_path()).is_err());
+        for bad in [arg.replace("-IB", "-O"), arg.replace("dispatch\0", "verify\0"),
+                    arg.replace(&"a".repeat(64), "short")] {
+            assert!(repair.active_arguments(bad.as_bytes(), stage, &repair.actor_path()).is_err());
+        }
+        assert!(route(&unit.replace("-v2.", "-v3.")).is_none());
+    }
 
     #[test]
     fn causal229_verifier_is_separate_and_reuses_only_drained_replay_cores() {
