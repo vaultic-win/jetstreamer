@@ -20,7 +20,7 @@ GUARD = 'horizon-264-114149276-retained-disk-protective-v1'
 TERMINAL = 'epoch264-114149276-retained-disk-terminal-v1.service'
 PROFILE = {'path': '/var/lib/jetstreamer/horizon264-114149276-retained-disk-v1/profile.json', 'sha256': 'fb287351cd7d5f401b826590ec6aec716c0db286384ef7451cd99eb0cf1a8bfc'}
 PREFLIGHT = {'path': '/var/lib/jetstreamer/horizon264-114149276-retained-disk-v1/preflight.json', 'sha256': 'c0cb6054a82de08a7b38d31af9c98410e10994f6662a8bef64b140fdf14927b2'}
-STARTUP = {'path': '/var/lib/jetstreamer/horizon264-114149276-retained-disk-v1/assets/disk_startup.py', 'sha256': '5736f99ecadbfddada3308cfc05e97b41965595cea2c4e21895f4fa0a5139099'}
+STARTUP = {'path': '/var/lib/jetstreamer/horizon264-114149276-retained-disk-v1/assets/disk_startup.py', 'sha256': 'de3c639c5be7384525c4fdbb7dc967251caac5ae01a9b9fbaa0cbdfc5474d269'}
 VERIFIER = "foundation-264-114149276-retained-verification-dispatch-v1.service"
 VERIFIER_INSTALL_PATH = BASE / "horizon264-114149276-retained-private-verification-v1/installation.json"
 FIRST_WORKER_TIMEOUT = 240
@@ -209,7 +209,15 @@ def standing(ops, release_digest):
     assert ref(profile["slot_ranges"]["path"]) == profile["slot_ranges"]
     install = bound(ref(VERIFIER_INSTALL_PATH))
     scope = bound(install["scope"])
-    assert scope["roster_release"] == release_ref and scope["guarded_replay_profile"] == PROFILE
+    verifier_release_ref = release.get("installed_verifier_release", release_ref)
+    if verifier_release_ref != release_ref:
+        prior = bound(verifier_release_ref)
+        expected_digest = "1de8bdafb44a8c1780653b8aaaed296bd8332f89005711bfa9bbe2860fe5bd50"
+        assert verifier_release_ref == {"path": str(STATE / f"dispatch-release-{expected_digest}.json"), "sha256": expected_digest}
+        expected = dict(prior, operator_revision=revision, installed_verifier_release=verifier_release_ref)
+        expected["retained264_114149276"] = dict(prior["retained264_114149276"], launcher=ref(Path(__file__)), startup=STARTUP)
+        assert release == expected
+    assert scope["roster_release"] == verifier_release_ref and scope["guarded_replay_profile"] == PROFILE
     assert install["actor"] == scope["actor"] == ref(VERIFIER_INSTALL_PATH.parent / "verify-private.py")
     assert scope["handback_unit"] == VERIFIER and not scope["publication_authorized"]
     assert scope["verification_roster"] == release["native_builds"]["roster"]

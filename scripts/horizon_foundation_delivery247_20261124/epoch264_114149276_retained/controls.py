@@ -33,7 +33,9 @@ def block(s,left,right,body):
 def substitutions(s,table):
     # Keep a digest or base58 chain hash atomic even if it contains a slot or count.
     keep=r'(?<![A-Za-z0-9])[A-Za-z0-9]{32,88}(?![A-Za-z0-9])'
-    rx=keep+'|'+'|'.join(map(re.escape,sorted(table,key=len,reverse=True)))
+    tokens = [r'(?<![0-9])' + re.escape(key) + r'(?![0-9])' if key.isdecimal() else re.escape(key)
+              for key in sorted(table, key=len, reverse=True)]
+    rx = keep + '|' + '|'.join(tokens)
     return re.sub(rx,lambda m:table.get(m[0],m[0]),s)
 
 def enroll(hashes):
