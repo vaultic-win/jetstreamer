@@ -3202,6 +3202,10 @@ fn run_root(scope: &Scope) -> String {
         DISK_114121424_264_ROOT.into()
     } else if scope.unit == RETAINED_91664048_212_UNIT {
         RETAINED_91664048_212_ROOT.into()
+    } else if scope.unit == RETAINED_91692166_212_UNIT {
+        RETAINED_91692166_212_ROOT.into()
+    } else if scope.unit == RETAINED_91692166_212_V2_UNIT {
+        RETAINED_91692166_212_V2_ROOT.into()
     } else if scope.unit == RETAINED_91685157_212_UNIT {
         RETAINED_91685157_212_ROOT.into()
     } else if scope.unit == RETAINED_91677935_212_UNIT {
@@ -8880,6 +8884,67 @@ mod tests {
         assert_eq!(super::RETAINED_91685157_212_CAP,160u64<<30);
         assert_eq!(super::RETAINED_91685157_212_PREFLIGHT_SHA,super::retained_proof_91685157::PREFLIGHT);
     }
+    #[test]
+    fn retained212_91692166_exact_roots_keep_attempts_separate() {
+        for (unit, root, other) in [
+            (RETAINED_91692166_212_UNIT, RETAINED_91692166_212_ROOT, RETAINED_91692166_212_V2_ROOT),
+            (RETAINED_91692166_212_V2_UNIT, RETAINED_91692166_212_V2_ROOT, RETAINED_91692166_212_ROOT),
+        ] {
+            let mut scopes = SCOPES.iter().filter(|s| s.unit == unit);
+            let scope = scopes.next().unwrap();
+            assert!(scopes.next().is_none());
+            assert_eq!(run_root(scope), root);
+            let mut claim = DiagnosticClaim {
+                epoch: 212,
+                unit: unit.to_owned(),
+                invocation_id: "a".repeat(32),
+                scratch_path: root.into(),
+                launch_receipt: BoundFile {
+                    path: Path::new("/var/lib/jetstreamer").join(scope.state).join("cadence-registration.json"),
+                    sha256: "b".repeat(64),
+                },
+            };
+            let mut launch = json!({
+                "schema": "jetstreamer-historical-performance-launch-receipt-v1",
+                "kind": scope.kind, "epoch": 212, "unit": unit, "run_root": root,
+                "invocation_id": claim.invocation_id,
+                "canonical_epoch_publication_authorized": false
+            });
+            assert_eq!(launch_matches(&claim, &launch), Some(true));
+            claim.scratch_path = other.into();
+            assert_eq!(launch_matches(&claim, &launch), Some(false));
+            launch["run_root"] = json!(other);
+            assert_eq!(launch_matches(&claim, &launch), Some(false));
+            let fallback = format!("/home/ubuntu/.jetstreamer-private/qualification-212-{}", scope.attempt);
+            claim.scratch_path = fallback.clone().into();
+            launch["run_root"] = json!(fallback);
+            assert_eq!(launch_matches(&claim, &launch), Some(false));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the registered 91692166 retry, its sealed predecessor and guard evidence"]
+    fn retained212_91692166_v2_checks_actual_registered_launch() {
+        let claim = DiagnosticClaim {
+            epoch: 212,
+            unit: RETAINED_91692166_212_V2_UNIT.to_owned(),
+            invocation_id: "a3582e9404984d6f8ab3671779b28b79".to_owned(),
+            scratch_path: RETAINED_91692166_212_V2_ROOT.into(),
+            launch_receipt: BoundFile {
+                path: Path::new("/var/lib/jetstreamer").join(RETAINED_91692166_212_V2_STATE).join("cadence-registration.json"),
+                sha256: "4f7a19bb041948e3abe523d4b2c0277db7f2fad120366a2bfe3b63c1f760d29e".to_owned(),
+            },
+        };
+        let launch = super::super::checked_diagnostic_launch(&claim).unwrap();
+        assert_eq!(launch["admission"]["sha256"], "7b42792748dae9887772cd017889f0e679f67daf2ee048c4dcf815c28884a005");
+        assert_eq!(launch["guard_release_fit"]["sha256"], "eccdb7b099a9be5dad1d1be5613959022877acba370ad6291e36163f9de55998");
+        assert_eq!(launch["profile"]["sha256"], RETAINED_91692166_212_V2_PROFILE_SHA);
+        assert_eq!(launch["target_slot"], 91_692_166);
+        let mut changed = launch;
+        changed["run_root"] = json!(RETAINED_91692166_212_ROOT);
+        assert_eq!(launch_matches(&claim, &changed), Some(false));
+    }
+
     #[test]
     fn retained212_91692166_limits_bootstrap_to_new_unit(){
         assert_eq!(super::disk_startup_mode(super::RETAINED_91692166_212_UNIT),"--bootstrap");
