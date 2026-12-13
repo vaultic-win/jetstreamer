@@ -754,71 +754,8 @@ fn validate_private_225_terminal(value: &Value) -> Result<()> {
     Ok(())
 }
 
-const V4_231_UNIT: &str =
-    "horizon-qualify-checkpoint-continuation-231-99958116-retained-dec12-v1.service";
-const V4_231_REGISTRATION: &str =
-    "/var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec12-v1/cadence-registration.json";
-const V4_231_REGISTRATION_SHA: &str =
-    "7936ac98654034c32d46d28507ffcb72cb81c888199e573a79f2824c23d729c8";
-const V4_231_IID: &str = "14166ff3fae64a5ebde694fc14d613bf";
-
-// This one registration captured systemd's original property names and string values.
-// Authenticate the entire record before deriving the shared launch-evidence view.
-fn normalize_retained231_registration(claim: &DiagnosticClaim, launch: &mut Value) -> Result<()> {
-    if claim.unit != V4_231_UNIT {
-        return Ok(());
-    }
-    ensure!(
-        claim.epoch == 231
-            && claim.invocation_id == V4_231_IID
-            && claim.launch_receipt.path == Path::new(V4_231_REGISTRATION)
-            && claim.launch_receipt.sha256 == V4_231_REGISTRATION_SHA
-            && launch["unit"] == claim.unit
-            && launch["invocation_id"] == claim.invocation_id
-            && launch["main_pid"] == 835932
-            && launch["process_start_ticks"] == 26318912
-            && launch["producer_control_release"]["sha256"]
-                == "42bcb6e345e688bbb8841b3bfd403149a29bc31c92b8b044163b8647069f3958"
-            && launch["startup_scope"]["sha256"]
-                == "7820fd2d1fa1fef50c94e5ae2f43a1cf2b8639bb315776b09b9771413425b27b"
-            && launch["evidence"]
-                == json!({
-                    "units": [
-                        {
-                            "ActiveState": "active",
-                            "AllowedCPUs": "16-19",
-                            "ControlGroup": "/system.slice/horizon-qualify-checkpoint-continuation-231-99958116-retained-dec12-v1.service",
-                            "ControlPID": "0",
-                            "Delegate": "no",
-                            "ExecStart": "{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec12-v1/production/startup.py bootstrap 7820fd2d1fa1fef50c94e5ae2f43a1cf2b8639bb315776b09b9771413425b27b ; ignore_errors=no ; start_time=[Sun 2026-12-13 03:29:34 UTC] ; stop_time=[n/a] ; pid=835932 ; code=(null) ; status=0/0 }",
-                            "Id": "horizon-qualify-checkpoint-continuation-231-99958116-retained-dec12-v1.service",
-                            "InvocationID": "14166ff3fae64a5ebde694fc14d613bf",
-                            "Job": "",
-                            "KillMode": "control-group",
-                            "LoadState": "loaded",
-                            "MainPID": "835932",
-                            "MemoryMax": "206158430208",
-                            "MemorySwapMax": "0",
-                            "NRestarts": "0",
-                            "Restart": "no",
-                            "Result": "success",
-                            "SubState": "running"
-                        }
-                    ]
-                }),
-        "retained 231 registration or raw manager identity differs"
-    );
-    let row = &launch["evidence"]["units"][0];
-    let parsed = json!({"unit":row["Id"],"invocation_id":row["InvocationID"],
-        "main_pid":launch["main_pid"],"restarts":0,"load_state":row["LoadState"],
-        "active_state":row["ActiveState"],"sub_state":row["SubState"],"result":row["Result"]});
-    launch["evidence"]["units"][0] = parsed;
-    Ok(())
-}
-
 fn checked_diagnostic_launch(claim: &DiagnosticClaim) -> Result<Value> {
     let mut launch = bound_json(&claim.launch_receipt)?;
-    normalize_retained231_registration(claim, &mut launch)?;
     focused_foundation::reconcile_disk264_launch_substate(claim, &mut launch)?;
     validate_diagnostic_launch(&launch, claim)?;
     if focused_foundation::contains(&claim.unit) {
@@ -4400,53 +4337,6 @@ pub(super) async fn run() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    #[ignore = "requires the original root-owned E231 V4 registration and launch receipts"]
-    fn actual_epoch231_v4_launch_registration_and_raw_units_are_bound() {
-        let mut claim=DiagnosticClaim{epoch:231,unit:V4_231_UNIT.into(),invocation_id:V4_231_IID.into(),
-        scratch_path:"/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99958116-retained-dec12-v1".into(),launch_receipt:BoundFile{path:V4_231_REGISTRATION.into(),sha256:V4_231_REGISTRATION_SHA.into()}};
-        let reg = bound_json(&claim.launch_receipt).unwrap();
-        let projected = checked_diagnostic_launch(&claim).unwrap();
-        assert_eq!(projected["evidence"]["units"][0]["main_pid"], 835932);
-        assert!(validate_diagnostic_launch(&reg, &claim).is_err());
-        for key in reg["evidence"]["units"][0].as_object().unwrap().keys() {
-            let mut bad = reg.clone();
-            bad["evidence"]["units"][0][key.as_str()] = Value::Null;
-            assert!(
-                normalize_retained231_registration(&claim, &mut bad).is_err(),
-                "{key}"
-            );
-        }
-        for k in [
-            "unit",
-            "invocation_id",
-            "main_pid",
-            "process_start_ticks",
-            "producer_control_release",
-            "startup_scope",
-        ] {
-            let mut bad = reg.clone();
-            bad[k] = Value::Null;
-            assert!(
-                normalize_retained231_registration(&claim, &mut bad).is_err(),
-                "{k}"
-            );
-        }
-        let mut duplicate = reg.clone();
-        duplicate["evidence"]["units"]
-            .as_array_mut()
-            .unwrap()
-            .push(reg["evidence"]["units"][0].clone());
-        assert!(normalize_retained231_registration(&claim, &mut duplicate).is_err());
-        assert!(normalize_retained231_registration(&claim, &mut projected.clone()).is_err());
-        focused_foundation::check_v4_231_static_negatives(&reg);
-        claim.launch_receipt.sha256 = "0".repeat(64);
-        assert!(normalize_retained231_registration(&claim, &mut reg.clone()).is_err());
-        claim.unit.push_str(".foreign");
-        let mut unchanged = reg.clone();
-        normalize_retained231_registration(&claim, &mut unchanged).unwrap();
-        assert_eq!(unchanged, reg);
-    }
     #[test]
     fn retained_terminal_diagnostic_does_not_own_a_delivery_lane() {
         use serde_json::json;
