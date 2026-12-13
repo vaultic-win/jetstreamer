@@ -1,0 +1,19 @@
+test_contract_budget (__main__.Contract.test_contract_budget) ... ok
+test_exact_permit (__main__.Contract.test_exact_permit) ... ok
+test_exact_source_binding (__main__.Contract.test_exact_source_binding) ... ok
+test_foreign_compiler (__main__.Contract.test_foreign_compiler) ... ok
+test_no_empty_digest (__main__.Contract.test_no_empty_digest) ... ok
+test_no_foreign_binary (__main__.Contract.test_no_foreign_binary) ... ok
+test_no_foreign_transport (__main__.Contract.test_no_foreign_transport) ... ok
+test_no_missing_asset (__main__.Contract.test_no_missing_asset) ... ok
+test_no_zero_directory_identity (__main__.Contract.test_no_zero_directory_identity) ... ok
+test_one_exact_request (__main__.Contract.test_one_exact_request) ... ok
+test_permit_not_extended (__main__.Contract.test_permit_not_extended) ... ok
+test_recipe_requires_backend_negative (__main__.Contract.test_recipe_requires_backend_negative) ... ok
+test_source_only_python (__main__.Contract.test_source_only_python) ... ok
+test_window_boundary (__main__.Contract.test_window_boundary) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.003s
+
+OK

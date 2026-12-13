@@ -1,0 +1,19 @@
+test_current_role_checks_retained (__main__.Compiler.test_current_role_checks_retained) ... ok
+test_depfile_scope (__main__.Compiler.test_depfile_scope) ... ok
+test_exact_prior_recipe (__main__.Compiler.test_exact_prior_recipe) ... ok
+test_exact_resource_contract (__main__.Compiler.test_exact_resource_contract) ... ok
+test_exact_unchanged_fit (__main__.Compiler.test_exact_unchanged_fit) ... ok
+test_missing_backend_rejected (__main__.Compiler.test_missing_backend_rejected) ... ok
+test_missing_normal_selector_rejected (__main__.Compiler.test_missing_normal_selector_rejected) ... ok
+test_only_build_mode (__main__.Compiler.test_only_build_mode) ... ok
+test_render_without_staging (__main__.Compiler.test_render_without_staging) ... ok
+test_synthetic_acceptance (__main__.Compiler.test_synthetic_acceptance) ... ok
+test_undrained_rejected (__main__.Compiler.test_undrained_rejected) ... ok
+test_window (__main__.Compiler.test_window) ... ok
+test_wrong_backend_pin_rejected (__main__.Compiler.test_wrong_backend_pin_rejected) ... ok
+test_wrong_source_rejected (__main__.Compiler.test_wrong_source_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.029s
+
+OK

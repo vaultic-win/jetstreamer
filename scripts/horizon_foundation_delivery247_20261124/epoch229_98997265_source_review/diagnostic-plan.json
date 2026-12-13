@@ -1,0 +1,138 @@
+{
+  "executed": false,
+  "fixed_identity": {
+    "boot": "6d947943ee2d44eaa0b5bf86f46c9f1f",
+    "entry": 420,
+    "invocation": "2402d10cd5884ddcb55eb3f7ce3473d3",
+    "journal_us": 1797199669572874,
+    "signature": "4hMS9SJ8TAwnjXW15u6wFJhrmjuE95eqtu7TV5VECCHdghUQ3mXChYqcQbdRr9SvwVDunVGd2AjKoy96ALaRus7Y",
+    "slot": 98997265,
+    "transaction": 438,
+    "unit": "horizon-qualify-229-99001853-retained-disk-v5.service"
+  },
+  "owner": "Foundation root campaign",
+  "phases": [
+    {
+      "acceptance": [
+        "Preserve original rows and hash exact bytes; retain explicit query/filter receipt and exit result.",
+        "Match exact parent failure signature, slot, entry, transaction, batch and PID1330286.",
+        "Bind each retained worker row to this actual invocation and its recorded bound-worker identity; first-guarded PID is not assumed to be the final worker.",
+        "Keep all distinct matching rows; identical duplicates may be documented but are not independent witnesses.",
+        "No rows, multiple ambiguous traces, byte/row cap, missing identity or time exhaustion stops escalation.",
+        "This worker trace has no signature or program ID: never claim it uniquely identifies the failed transaction without independent signed-source correlation."
+      ],
+      "filters": {
+        "boot": "6d947943ee2d44eaa0b5bf86f46c9f1f",
+        "invocation": "2402d10cd5884ddcb55eb3f7ce3473d3",
+        "unit": "horizon-qualify-229-99001853-retained-disk-v5.service"
+      },
+      "maximum_memory_bytes": 134217728,
+      "maximum_output_bytes": 2097152,
+      "maximum_rows": 64,
+      "maximum_seconds": 15,
+      "name": "A-retained-invocation-extract",
+      "no_truncation_acceptance": true,
+      "required_fields": [
+        "MESSAGE",
+        "_BOOT_ID",
+        "_SYSTEMD_UNIT",
+        "_SYSTEMD_INVOCATION_ID",
+        "_SYSTEMD_CGROUP",
+        "_PID",
+        "_UID",
+        "_EXE",
+        "__CURSOR",
+        "__REALTIME_TIMESTAMP",
+        "__MONOTONIC_TIMESTAMP"
+      ],
+      "requires": "Separate root-owned bounded metadata admission; do not run from this source review.",
+      "scope": "Only archived parent mismatch and Custom(2) worker trace rows at bank_slot=98997265 from the failed invocation.",
+      "since_realtime_us": 1797199609572874,
+      "until_realtime_us": 1797199669629464
+    },
+    {
+      "acceptance": [
+        "Record the owner-approved public RPC endpoint, exact request, original response, bytes and SHA-256.",
+        "Require non-null finalized response at slot98997265 with exact first signature and meta.err=null; verify every Ed25519 signature over the unchanged legacy message.",
+        "Decode actual instruction0 program/account indices and instruction data; distinguish direct Vote/VoteSwitch from a foreign program or CPI origin.",
+        "Compare decoded Vote slots/hash with all retained worker traces. Ambiguous matching does not establish causal origin.",
+        "Do not map Custom(2) to VoteError before confirming actual executed program/error origin."
+      ],
+      "automatic_retry": false,
+      "maximum_requests": 1,
+      "maximum_response_bytes": 262144,
+      "maximum_seconds": 20,
+      "name": "B-exact-signed-transaction",
+      "request": {
+        "id": 98997265,
+        "jsonrpc": "2.0",
+        "method": "getTransaction",
+        "params": [
+          "4hMS9SJ8TAwnjXW15u6wFJhrmjuE95eqtu7TV5VECCHdghUQ3mXChYqcQbdRr9SvwVDunVGd2AjKoy96ALaRus7Y",
+          {
+            "commitment": "finalized",
+            "encoding": "base64",
+            "maxSupportedTransactionVersion": 0
+          }
+        ]
+      },
+      "requires": "Owner-approved public finalized source capture; no credentials or existing payload read in this review."
+    },
+    {
+      "acceptance": [
+        "Verify all signatures and wire lengths in selected blocks, canonical parentSlot/blockhash continuity where applicable and the exact failed signature at block ordinal438.",
+        "The RPC block does not prove entry420; preserve entry attribution from bound parent and request an exact canonical original-entry witness separately if later required.",
+        "Identify first observed native Bank mismatch, nearest independent earlier match, successful signed votes and distinct voter counts; do not label this first-ever divergence without complete intervening evidence.",
+        "Inspect every actual top-level called/header-writable program in the selected candidate block, not only previous payer/mints/415-byte Token shape.",
+        "If missing/skipped blocks, wide gap, different program, multiple candidates, unresolved CPI or ambiguous witness exceeds the finite bracket, stop and propose a separate bounded extension."
+      ],
+      "automatic_retry": false,
+      "maximum_requests": 3,
+      "maximum_response_bytes_each": 8388608,
+      "maximum_response_bytes_total": 25165824,
+      "maximum_seconds_each": 20,
+      "maximum_seconds_total": 60,
+      "name": "C-smallest-source-bracket",
+      "request_shape": {
+        "method": "getBlock",
+        "params": [
+          "EVIDENCE_SELECTED_SLOT",
+          {
+            "commitment": "finalized",
+            "encoding": "base64",
+            "maxSupportedTransactionVersion": 0,
+            "rewards": false,
+            "transactionDetails": "full"
+          }
+        ]
+      },
+      "requires": "Only after A+B uniquely establish the failing signed instruction and evidence selects the bracket.",
+      "slot_selection": [
+        "First exact failed block98997265 to confirm block transaction438 and collect independently signed successful vote hashes.",
+        "At most two additional blocks selected from actual voted slots/native SlotHashes: first observed divergent Bank and nearest earlier independently matching Bank. Do not assume98997264 is divergent or contiguous."
+      ]
+    },
+    {
+      "acceptance": [
+        "Only after identifying actual causal candidate(s), design exact feature-gated native Bank and sorted-leaf tracing at the evidence-selected sites.",
+        "If evidence supports the prior Token cause, restrict selection to exact signed bytes, slot, message identity and Token key; keep all21 older signed bindings, all six causal checks and every other native lock unchanged.",
+        "Require exact original failed signed transaction to succeed unchanged; native sorted-leaf reinsertion must reproduce the prior failed Bank with all other hash inputs fixed. Multiple causal candidates require their own proof, not a broad rule.",
+        "Trace ambiguity may require a diagnostic-only signature/program/entry binding in the worker before a root-owned finite replay; no source review may invent the missing trace.",
+        "Retain full23385-position PoH, both ten-field checkpoints98986209/98994104, terminal99001853 and complete15636-position strict overlap including raw write cursors, original source and clean physical drain.",
+        "No replacement of an endpoint hash, permissive status mismatch, trace-only success or output publication before all existing gates."
+      ],
+      "executed": false,
+      "name": "D-conditional-native-causal-design",
+      "requires": "Source diagnosis plus distinct root-approved build/fixture/replay admission; never automatically follows a public capture."
+    }
+  ],
+  "prohibited": [
+    "No generic called-program demotion.",
+    "No guessed seventh repair at98997264.",
+    "No reuse of predecessor receipts as new native proof.",
+    "No broad source scan/replay, payload/index read or trace-directory scan under this proposal.",
+    "No network, compilation, services, locks, credentials, staging, push or launch by this reviewer."
+  ],
+  "review_only": true,
+  "schema": "foundation-229-98997265-proposed-diagnostic-v1"
+}
