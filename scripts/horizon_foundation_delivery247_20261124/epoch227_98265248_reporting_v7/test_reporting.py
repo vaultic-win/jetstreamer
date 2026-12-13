@@ -188,6 +188,21 @@ class Tests(unittest.TestCase):
   self.assertEqual(rows[266]['verifier_dispatch'],original[266]['verifier_dispatch'])
   self.assertEqual(rows[212]['before_256_dispatch'],original[212]['before_256_dispatch'])
   self.assertEqual(rows[266]['qualified_cut_controls'],checked['builds'])
+  # Old projection has just supplied V1 metadata, while live progress belongs
+  # to the genuine V7 claim. Replace identities, retain history and counters.
+  historical=M['pin']('/model/interrupted-227','a'*64);current=M['pin'](M['REG'],'b'*64)
+  c[M['KEY']]['activation'].update(registration=current,installation=None)
+  c[M['KEY']]['previous']=dict(registration=historical)
+  checked.update(plan=m['p']['plan'],claim=dict(controller_launch=M['pin'](M['STATE']/'controller-launch.json','c'*64)))
+  new_rows=copy.deepcopy(original)
+  new_rows[227]=dict(registration=historical,profile={'old':True},verification_installation={'old':True},
+   failed_peer_incident={'old':True},last_slot=98220000,invocation_id='d'*32)
+  M['measurements'](c,new_rows,m['read'])
+  self.assertEqual(new_rows[227]['registration'],current);self.assertEqual(new_rows[227]['profile'],M['PROFILE'])
+  self.assertEqual(new_rows[227]['last_slot'],98220000);self.assertEqual(new_rows[227]['invocation_id'],'d'*32)
+  self.assertEqual(new_rows[227]['interrupted_checkpoint']['profile'],{'old':True})
+  self.assertNotIn('verification_installation',new_rows[227]);self.assertNotIn('failed_peer_incident',new_rows[227])
+  c[M['KEY']]['activation'].update(registration=None)
   for change in ('old-scope','new-scope'):
    bad=copy.deepcopy(original);bad[212 if change=='new-scope' else 266]['verifier_dispatch']['dispatcher_scope']={}
    with self.subTest(change=change),self.assertRaises(AssertionError):M['measurements'](c,bad,m['read'])

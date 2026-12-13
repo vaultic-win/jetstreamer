@@ -226,10 +226,24 @@ def measurements(c,rows,read):
    peer_lifecycle_evidence=peer)
  if registered(c):
   row=rows[227];registration=c[KEY]['activation']['registration']
-  assert row['registration']==registration and row['launch']==registration
-  row.update(qualified_cut_controls=r['builds'],current_roster_release=r['release'],qualified_control_plan=r['qualified'],
+  assert row['registration']==c[KEY]['previous']['registration']
+  # Historical measurement functions describe the original interrupted worker.
+  # Keep those fields explicitly under history; do not let them overwrite the
+  # new measured invocation or label its profile and installation as V1.
+  assert row.get('launch',registration)==registration
+  fields=('registration','profile','replay_plan','controller','startup_fixture','verification_controls_installed',
+   'verification_installation','verification_scopes','automatic_verifier_installed','failed_peer_incident','interrupted_verifier_credited')
+  history={k:row.pop(k) for k in fields if k in row}
+  installed=c[KEY]['activation']['installation']
+  row.update(interrupted_checkpoint=history,registration=registration,launch=registration,replay_plan=r['plan'],
+   profile=PROFILE,controller=r['claim']['controller_launch'],startup_fixture=STARTUP,
+   full_poh_positions=47893,strict_overlap_positions=40250,verification_controls_installed=bool(installed),
+   automatic_verifier_installed=bool(installed),qualified_cut_controls=r['builds'],
+   current_roster_release=r['release'],qualified_control_plan=r['qualified'],
    retained_v7_profile=PROFILE,retained_v7_startup=STARTUP,retained_v7_guard=GUARD,peer_lifecycle_evidence=r['peers'],
    interrupted_registration=c[KEY]['previous']['registration'],publication_authorized=False)
+  if installed:
+   row.update(verification_installation=installed,verification_scopes=read(installed)['scopes'])
 
 PEER_DIR={e:V/f'horizon{e}-{slot}-retained-after227v7-dispatch-dec13-v1' for e,slot in (('212',91692166),('266',115174703))}
 
