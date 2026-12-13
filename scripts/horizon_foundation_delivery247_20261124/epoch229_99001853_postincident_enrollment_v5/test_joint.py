@@ -1,5 +1,6 @@
 """Read-only source tests. The optional E227 fixtures are sealed metadata, never payloads."""
 import ast
+import subprocess
 from copy import deepcopy
 import json
 import os
@@ -55,7 +56,13 @@ class Joint(unittest.TestCase):
         restored='3'*40
         current='4'*40
         names=set(self.active)|set(self.public)
-        base={k:(J['P']['TREE']/k).read_bytes() for k in names if (J['P']['TREE']/k).is_file()}
+        # The V5 aliases now exist in the checkout. Model the original
+        # publication from its actual predecessor snapshot.
+        revision='ed83ef1b10354e2cc797d8a555be073526d99abf'
+        def source(*args):
+            return subprocess.check_output(['git','--no-replace-objects','-C',str(J['P']['TREE']),*args])
+        paths=J['list_paths'](source('ls-tree','--name-only','-r','-z',revision,'--',*sorted(names)))
+        base={k:source('show',revision+':'+k) for k in paths}
         docs={before:base,private:base|self.active,restored:base|self.public,current:base|self.public}
         def git(*argv):
             if argv[0]=='rev-parse':return current.encode()

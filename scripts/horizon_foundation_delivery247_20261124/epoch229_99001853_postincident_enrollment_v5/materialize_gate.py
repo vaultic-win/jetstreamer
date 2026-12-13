@@ -37,7 +37,7 @@ P=load('qualification227.py',D=load('prior_gate.py'),E=load('delivery256_gate.py
 Q=load('joint_qualification.py',P=P)
 SCHEMA=Q['SCHEMA']
 ROLES=Q['ROLES']
-BASE=Q['BASE']
+BASE=Q['ENTRY']
 exact=Q['exact']
 
 

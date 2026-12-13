@@ -14,9 +14,9 @@ sha=lambda data:sha256(data).hexdigest()
 encode=P['encode']
 V=Path('/var/lib/jetstreamer')
 AUDIT=Path('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g')
-BASE=AUDIT/'229-99001853-joint-controls-after227-dec13-v5'
-PREFIX='horizon229-99001853-joint-controls-after227-dec13-v5-'
-TREE=Path('/home/ubuntu/.jetstreamer-private/foundation229-99001853-production-after227-private-dec13-v5')
+BASE=AUDIT/'229-99001853-joint-controls-after227-dec13-v5b'
+PREFIX='horizon229-99001853-joint-controls-after227-dec13-v5b-'
+TREE=Path('/home/ubuntu/.jetstreamer-private/foundation229-99001853-production-after227-private-dec13-v5b-root')
 KIT_SCHEMA='foundation-229-99001853-after227-joint-controls-contract-v5'
 SCHEMA='foundation-229-99001853-after227-qualified-controls-v5'
 POLICY='foundation-229-99001853-after231-source-policy-v5'
@@ -40,6 +40,62 @@ PARENT229=PIN(V/'horizon229-99001853-parent-rehearsal-dec13-v5/verified-drain.js
 PREFLIGHT229=PIN(V/'horizon229-99001853-retained-disk-v5/preflight.json','4e8dc9038c1e041eb8747d8d68f5a86b9ad956069ac736a76e7c7ce6b330aff4')
 PROFILE229=PIN(V/'horizon229-99001853-retained-disk-v5/profile.json','19c7f6f5d6b8cab3aecf8ec1f3e3910b1d0789d9addd7fbabdb41d5afcae86c1')
 QUAL227=PIN(P['BASE']/'qualified-controls.json','e3baf50458624ce00e8838360167de9850d8b00cf88c8d9492088515436dd01d')
+
+
+ENTRY=AUDIT/'229-99001853-joint-controls-after227-dec13-v5'
+FAILURE=dict(path=str(ENTRY/'failed-native-f7adeb38/failure.json'),
+             sha256='ee7fab95fe3b2db2dceaca9f0681b624b21e43adf5d5f9c3a9bd059241d67a55')
+BASE_REV='50de01e35ac90eed793326b102e9767fd48a934f'
+PRIVATE_REV='624db48629b5c878ec88e8c446ce28f48d895694'
+RESTORED_REV='ef72a040f8242e2cd9f5e42e5f7deedcfff88b67'
+ROOT='tools/singleton211-launch/src/native262/foundation_roster/'
+FIXES={
+    91656907:'f6cbfe98646a1ca0fb11c82715e44001b01463b163672a9705f23f268f2871a6',
+    91664048:'187a46ae07d2d948fd26725ccd1b2c66806b16a70affb6608b3ada2c078a53f2',
+    91671049:'33e97eeee22fb15d22ecb1a3c66922fbc64a2bc60e0876f0c665765803473181',
+    91677935:'90c3b929bec96cb85ed901f53dd6434c2e8dc7f5fbb6a440813955a3f16e5c48',
+}
+REPAIRS={ROOT+f'retained212_{n}.rs':dict(compiled_copy=ROOT+f'retained212_{n}_after227_retained231_retry_dec13_v3.rs',
+                                        compiled_sha256=value) for n,value in FIXES.items()}
+UNION_TESTS=[f'native262::foundation_roster::retained212_{n}::tests::retained_212_{n}_preserves_terminal_control_union_and_envelope'
+             for n in FIXES]
+# These four intermediate sources have no active compiled paths. Their entire
+# original manifest remains authenticated independently of both live actors.
+SUPPLEMENTAL={
+   ROOT+'focused_after227_retained231_dec13_v2.rs',
+   ROOT+'verification_handoff_after227_retained231_dec13_v2.rs',
+   'tools/horizon266-overlap-compare/src/main_retained230_next_after227_retained231_dec13_v2.rs',
+   'tools/horizon266-overlap-compare/src/terminal_retained230_next_after227_retained231_dec13_v2.rs',
+}
+
+
+def failed_attempt(read):
+    failure=read(FAILURE)
+    assert failure['invocation_id']=='f7adeb3863ca4c17ae3fd1c9a44abd0b'
+    assert failure['physically_drained'] is failure['output_empty'] is True
+    assert failure['manager']['Result']=='exit-code' and failure['manager']['ExecMainStatus']=='1'
+    assert failure['tests']==UNION_TESTS
+    assert failure['original_contract']==PIN(ENTRY/'contract.json','f94962dee959259af0bb0e16485d9f558ec2331d6e071e51aff2eefaeecfc15f')
+    assert read(failure['launch'])['admission']==failure['admission']
+    prior=read(failure['original_contract'])
+    assert prior['private']=='8c002170ef25cc08639374c1ed1056ad5a5938e2'
+    return prior
+
+
+def control_union(policy,overlay,prior,read):
+    original=failed_attempt(read)
+    assert policy['failed_attempt']==FAILURE
+    assert (policy['base'],policy['private'],policy['restored'])==(BASE_REV,PRIVATE_REV,RESTORED_REV)
+    assert policy['supplemental_published'].keys()==SUPPLEMENTAL
+    assert SUPPLEMENTAL.isdisjoint(policy['published'])
+    combined=policy['published']|policy['supplemental_published']
+    old=read(original['source_policy'])
+    assert len(combined)==1074 and old['published'].items()<=combined.items()
+    assert prior['published'].items()<=policy['published'].items()
+    assert policy['aliases']==dict(old['aliases'],**{p:r['compiled_copy'] for p,r in REPAIRS.items()})
+    for p,row in REPAIRS.items():
+        assert row==overlay['paths'][p] and policy['published'][row['compiled_copy']]==row['compiled_sha256']
+    assert overlay==dict(original['overlay'],paths=original['overlay']['paths']|REPAIRS)
 
 
 def kit(role):
@@ -79,7 +135,8 @@ def published(policy,builds,git,tip):
     assert len(set(aliases.values()))==len(aliases) and all(k!=v for k,v in aliases.items())
     for p,h in compiled.items():
         assert h==policy['published'][aliases.get(p,p)]==sha(git('show',private+':'+p))
-    for p,h in policy['published'].items():
+    assert policy['supplemental_published'].keys()==SUPPLEMENTAL
+    for p,h in (policy['published']|policy['supplemental_published']).items():
         assert str(Path(p))==p and not Path(p).is_absolute() and '..' not in Path(p).parts
         assert h==sha(git('show',restored+':'+p))==sha(git('show',tip+':'+p))
     return dict(base=base,private=private,restored=restored,checked_tip=tip,compiled_unique=UNIQUE,
@@ -141,6 +198,9 @@ def role_fields(role,row,body,donor,preceding,admitted,proof,spec,contract):
     controller='qa-227-checkpoint-98265248-retained-controller-v7.service'
     assert admitted['fit']['registered_controller_227']['owner']['ControlGroup']=='/system.slice/'+controller
     assert controller in admitted['fit']['owners']
+    if role=='native':
+        for selector in UNION_TESTS:
+            assert ('test '+selector+' ... ok') in proof['suite'].splitlines()
     assert set(pair['peer_states'])=={'212','266'}
     for e,state in pair['peer_states'].items():
         assert state['phase'] in ('replay','verifier','verified')
@@ -195,6 +255,7 @@ def validate_controls(bindings,read,git,tip,expected_contract):
     assert c['source_policy']==bindings['source_policy'] and c['prepared']==bindings['prepared']
     policy=read(exact(bindings['source_policy'],BASE/'source-policy.json'))
     assert prior_policy['published'].items()<=policy['published'].items()
+    control_union(policy,overlay,prior_policy,read)
     assert all(policy[k]==c[k] for k in ('base','private','restored'))
     roles=read(exact(bindings['prepared'],BASE/'prepared-kits.json'))
     seals=read(exact(bindings['sealed'],BASE/'sealed-kits.json'))

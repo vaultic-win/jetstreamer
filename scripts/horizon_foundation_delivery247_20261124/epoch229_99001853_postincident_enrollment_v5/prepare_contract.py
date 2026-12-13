@@ -88,7 +88,7 @@ def admit(role,private,restored,members):
     text=once(text,"with_name('lifecycle256.py')","with_name('current227.py')")
     text=once(text,"with_name('fit.py')","with_name('fit227.py')")
     text=once(text,'horizon262-foundation-roster-227-98265248-joint-after256-v1-',
-                'horizon262-foundation-roster-229-99001853-joint-after227-v5-')
+                'horizon262-foundation-roster-229-99001853-joint-after227-v5b-')
     text=once(text,"dict(staged253=refs['prior']['activation']['staged'],recovery256=refs['qualified'],shipment256=refs['claim'])",
               "dict(staged253=refs['prior']['prior']['activation']['staged'],recovery256=refs['prior']['qualified'],"
               "shipment256=refs['prior']['claim'],retained227=refs['activation']['qualified'],"
@@ -174,6 +174,7 @@ def render_role(role,donor,mapping,revision,rows,maps,env,release_ref,out):
 
 
 def prepare(donor,mapping,read,base,private,restored,current_controls,accepted231_sha):
+    R=runpy.run_path(str(HERE/'joint_union.py'))
     b=C['checked'](current_controls)
     activation=b['activation']
     prior,past,policy=Q['previous'](activation['qualified'],read)
@@ -202,6 +203,7 @@ def prepare(donor,mapping,read,base,private,restored,current_controls,accepted23
     # The two private revisions and the actual published tip must agree with the
     # canonical and restored object graph before any compiler is prepared.
     R['check_tree'](mapping,current,None)
+    Q['control_union'](current,overlay,policy,read)
     policy_ref=pin(BASE/'source-policy.json',sha(encode(current)))
     inputs=past['qualification_inputs']
     env=K['environment'](inputs,read)
