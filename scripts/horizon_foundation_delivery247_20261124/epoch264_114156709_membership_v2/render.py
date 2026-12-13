@@ -12,7 +12,7 @@ OLD_RESTORED = '30a5134deb67e1504bfa009a3577687717b51eea'
 N = 'tools/singleton211-launch/src/native262/foundation_roster'
 CHANGED = (N+'.rs', N+'/focused.rs')
 ACTOR = 'scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/verify_private.py'
-ACTOR_ALIAS=ACTOR[:-3]+'_membership_v3.py'
+ACTOR_ALIAS=ACTOR[:-3]+'_membership_v4.py'
 NEW_ALIASES = {n:n[:-3]+'_membership264_114156709_v2.rs' for n in CHANGED}|{ACTOR:ACTOR_ALIAS}
 SELECTORS = ['native262::foundation_roster::roster_tests::'+n for n in (
     'retained264_114156709_production_cli_reaches_the_exact_scope',
