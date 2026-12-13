@@ -63,11 +63,12 @@ continuity. It does not qualify the original index or predecessor closure.
 
 ## Subsequent exact source and closure requirements
 
-Root separately runs the accepted original-index lookup under an admitted bound,
-using the exact two held indexes and pinned audit helper in `request-plan.json`.
-The existing `epoch212_91685157_source/prepare_source.py:index_rows` and
-`epoch212_91671049_source/verify_prospect.py:legacy_section` supply the reviewed
-bounded lookup method. Query 7,010 positions including the seam 91,685,157, compare
+The new Rust draft `tools/horizon257-source-profile/src/bin/epoch212_91692166_retained_source.rs`
+owns original-index qualification and closure. It reuses the published E229
+compact parser and E212 keyed CID lookup layout. After its separate compiler and
+test qualification, root runs it under a fresh admitted bound. It hashes the
+14,609,503-byte slot index, compares all 56,625 output positions, and resolves
+only the seam plus new suffix CIDs in the 7,736,993,734-byte index. It compares
 the seam entry with the last prior accepted row and require its end offset
 57,098,682,501. Compare every finalized suffix slot, preserve original CID and CAR
 section offsets and record any compact-only collision. The prior exclusions
@@ -81,8 +82,9 @@ PID1 exit, eight checkpoints and private archive `4d202944` (13,740,466,293 byte
 Its native seam tuple has raw next-write-version 92,134,885,252 and Bank hash
 `sAPQnUjyMThLt43kbpFJQHD9V5dRKTFQFTGYbvLCnWa`. Native producer success is not
 independent full PoH or strict verification. Genuine verifier launch `469c8a82`
-uses invocation `1433ce1d`; its full, strict, completion and drain receipts were
-not available when this source review was prepared and must be supplied by root.
+uses invocation `1433ce1d`; root reported full PoH success at 04:48 UTC, with strict still running. The exact
+full, strict, completion and drain references must still be supplied to the
+validator by root; this source preparation did not poll the verifier.
 
 Require full PoH over 49,616 positions / 43,300 blocks / 6,316 skips, plus strict
 comparison over the preceding 42,394 positions with raw range
@@ -130,3 +132,55 @@ sudo -n /usr/bin/python3 -IB "$source_package/test_metadata.py"
 Eight tests pass, covering actual small immutable prior metadata and explicitly
 synthetic future capture cases. No network, payload, service, seal, build,
 admission, reservation or publication was performed by this source review.
+
+## Native source compiler and invocation contract
+
+The Rust validator is source only: it has not been compiled or executed by this
+task. Seven Rust unit tests are drafted for exact closure joins, missing evidence,
+late guard identity and monotonic order, checkpoint shape, compact bounds and the
+byte-aligned prefix bitmap. The existing eight offline metadata tests remain the
+only executed tests in this preparation. A fresh bounded compiler must retain
+`anyhow`, `libc`, `serde_json`, `sha2` and the existing `libxxhash.so.0` ABI. No
+Cargo dependency changes are proposed. Record actual compiler vectors, dependency
+hashes, binary hash, test output and PID1 drain before sealing the source tool.
+
+The static request JSON has exactly the following scope (the capture SHA must be
+filled from the genuine capture): schema
+`foundation-212-91692166-static-request-v1`, `capture={path,sha256}` pointing to
+the fixed capture `retrieval.json`, and `publication_authorized=false`. Root
+creates a fresh root-owned 0700 output directory in its admitted service.
+
+```text
+epoch212_91692166_retained_source prepare REQUEST SHA256 EXISTING_ROOT_0700_OUTPUT_DIR
+epoch212_91692166_retained_source close STATIC SHA256 CLOSURE_REFERENCES SHA256 NEW_OUTPUT
+```
+
+`prepare` writes immutable names, bitmap, original rows and `static-source.json`.
+`close` independently repeats the metadata and bounded index qualification, then
+requires all actual predecessor receipts. It never reads the archive payload;
+full archive validity comes from the independently completed verifier receipts,
+while its exact retained inode and native manifest are rechecked.
+
+The closure request schema is `foundation-212-91692166-closure-references-v1`,
+with `prepared={path,sha256}`, `publication_authorized=false`, and `receipts`
+containing `terminal`, `full_poh`, `strict_overlap`, `completion`, `drain`,
+`launch`, `admission`, `watcher`, `pid1_exit`, `physical_closure`, and
+`guard_late_event`, each an actual hash-bound reference. Fixed historical inputs
+are pinned in the source. The physical receipt schema is
+`foundation-212-91685157-physical-closure-v1`, matching the established E264
+physical-export shape but using E212's genuine units, invocation IDs, PID
+113318 and run root. It must bind the terminal and verifier drain, exact terminal
+producer/guard/timer dictionaries, current successful drained watcher/verifier
+properties, no surviving producer PID/cgroup members/mounts, and three actual
+PID1 success events joined by their recorded cursors. The late guard event is
+required separately and must prove the specific failure occurred after successful
+producer exit; no event has been inferred from the E264 precedent.
+
+The current-control operator remains pending root's selected actual reporting
+cohort. The V4 `f6c93bf1` release must not be carried across E229 adoption. The
+reported new E229 native/collector/fleet acceptances are `ece92f40`, `c8ccaa1f`,
+`bdd4cab2`, with native release `e1857897`; the root's then-current report must
+join those actual proofs and preserve any retained E212/E266 verifier. A later
+E227 native/fleet transition must be bound separately with the unchanged E229
+collector. This source package provides no admission bypass, reservation, timer
+or executable live operator until the parent supplies that exact cohort.
