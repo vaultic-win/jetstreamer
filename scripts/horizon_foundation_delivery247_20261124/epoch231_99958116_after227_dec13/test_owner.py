@@ -149,6 +149,30 @@ class Owner(unittest.TestCase):
         for bad in (dict(i,argv=[*c['argv'][:2],c['launcher']['path'],*c['argv'][3:]]),dict(i,end_start_ticks=948)):
             with self.assertRaises(AssertionError):P['project'](census,c,bad)
 
+    def test_reloaded_start_metadata_preserves_original_live_identity(self):
+        config,ctl,_,census,_=fixtures()
+        c=config()
+        supervisor,=census['checkpoint_227_controllers']
+        supervisor['ExecStart']=('{ path=/usr/bin/python3 ; argv[]='+' '.join(c['argv'])+
+            ' ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }')
+        identity=dict(process_start_ticks=943,end_start_ticks=943,cpus=[45],uids=['0']*4,owner=ctl['owner'],
+            argv=c['argv'],boot_id=c['boot_id'],interpreter=c['interpreter'],invocations=['d'*32],
+            cgroup='0::/system.slice/'+P['CONTROLLER']+'\n')
+        before=deepcopy(census)
+        out=P['project'](census,c,identity)
+        self.assertEqual(out['owners'][P['CONTROLLER']]['systemd'],supervisor)
+        self.assertEqual(out['capacity'],before['capacity'])
+        self.assertEqual(census,before)
+        for field,bad in [('MainPID','0'),('InvocationID','e'*32),('AllowedCPUs','46')]:
+            altered=deepcopy(census)
+            altered['checkpoint_227_controllers'][0][field]=bad
+            with self.subTest(field=field),self.assertRaises(AssertionError):
+                P['project'](altered,c,identity)
+        for change in (dict(end_start_ticks=0),dict(argv=['/usr/bin/python3','-IB','/old.py']),
+                       dict(invocations=['e'*32]),dict(cgroup='0::/other')):
+            with self.subTest(change=change),self.assertRaises(AssertionError):
+                P['project'](census,c,dict(identity,**change))
+
     def test_reject_different_projector_or_operator(self):
         for name in ('projector','operator','operator_seal'):
             config,ctl,*_=fixtures()

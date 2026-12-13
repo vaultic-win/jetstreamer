@@ -323,6 +323,44 @@ def incident(document,read,fleet,closed):
     return I['history'](read)
 
 
+def report_evidence(review,read,ref=None):
+    """Reproduce the E227 V7d evidence order without modifying the sealed V7 module.
+
+    The original review rehashes both verifier actors. Fleet accepts JSON in
+    its gate, so the report stores those two hashes beside the four controller
+    sources and adds the actual deployment receipt to the evidence list.
+    """
+    claim=review['claim']
+    ctl=read(claim['controller_launch'])
+    assert ctl['plan']==claim['launch_plan']==review['plan']==pin(R['PLAN'],PROJECT['PLAN_DIGEST'])
+    root=PROJECT['OPERATOR']
+    sealed=pin(root/'deployment-seal-receipt.json','f312003f9a4eb3ea69aefdadbbf88c682d757964777d36aaa51b5b3b27345a64')
+    assert ctl['operator_seal']==sealed
+    receipt=read(sealed)
+    assert receipt['schema']=='jetstreamer-sealed-deployment-receipt-v1'
+    assert receipt['destination']==str(root) and receipt['sealer_sha256']==PROJECT['SEALER_DIGEST']
+    for k in ('publication_authorized','replay_launch_authorized','remote_mutations','r2_mutations'):
+        assert receipt[k] is False
+    assert tuple(m['name'] for m in receipt['members'])==PROJECT['FILES']
+    sources=[]
+    for member in receipt['members']:
+        assert member['mode']=='0444'
+        sources.append(R['pin'](root/member['name'],member['sha256']))
+    assert ctl['operator']==sources[-1] and ctl['projector']==sources[0]
+    actors=[pin(d/'verify-private.py','ae564430ae15c405048e19e0aed04963173f718b1d137e2e5354d3e37af1228b')
+            for d in (R['VERIFY'],R['OVERLAP'])]
+    docs=[r for r in review['shared'] if r not in actors]
+    assert [r for r in review['shared'] if r in actors]==actors
+    assert sealed not in docs and docs.count(claim['private_alias'])==1
+    docs.insert(docs.index(claim['private_alias']),sealed)
+    assert all(Path(r['path']).suffix=='.json' for r in docs)
+    sources.extend(actors)
+    if ref is not None:
+        for item in [sealed,*sources]:
+            assert ref(item['path'])==item
+    return docs,sources
+
+
 def sampled227(cfg,b,rv,obs,fleet,read):
     a=b['activation']
     stored=cfg[KEY]
@@ -331,13 +369,16 @@ def sampled227(cfg,b,rv,obs,fleet,read):
     assert cfg['verification_states']['227']==str(R['VERIFY'])
     saved=stored['review']
     tip=HEX(saved['tip'],40)
-    assert all(saved[k]==rv[k] for k in ('qualified','plan','release','builds','artifacts','shared','publication_authorized'))
+    docs,sources=report_evidence(rv,read)
+    assert saved['shared']==docs and saved['checked_source_files']==sources
+    assert all(saved[k]==rv[k] for k in ('qualified','plan','release','builds','artifacts','publication_authorized'))
     assert saved['proof']==dict(rv['proof'],checked_tip=tip)
     assert saved['peers']==dict(rv['peers'],source_tip=tip)
     assert saved['claim']==rv['claim']
     for e in ('212','227','264','266'):
         refs=cfg['evidence_additions'][e]
-        assert all(r in refs for r in rv['shared'])
+        assert all(r in refs for r in docs)
+        assert not any(r in refs for r in sources)
         if e!='227':
             assert all(r in refs for r in rv['peers']['peers'][e]['evidence'])
     plan=read(pin(fleet['plan'],fleet['plan_sha256']))
@@ -426,6 +467,7 @@ def validate(b,report,root,read,ref,success):
     source_ref=metadata(root,ref)
     git=source_cache(b,read,D.git,tip)
     review=R['review'](b['activation'],read,source_ref,git,tip,claims=live_claim)
+    report_evidence(review,read,source_ref)
     assert tuple(review['proof'][k] for k in ('base','private','restored'))==REVISIONS
     x=review['peers']['scope_bindings']
     plan=read(review['plan'])
