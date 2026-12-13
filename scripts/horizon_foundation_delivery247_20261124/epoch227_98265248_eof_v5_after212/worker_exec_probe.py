@@ -16,13 +16,12 @@ HISTORICAL_SHA='b703a57f4e7590065e8e7693290a747d73ee5b0ca52b420f7884e8d844eebaa6
 WORKER_MAIN='8879d24d810cd797c7f4ad3d63b8a0ba8fd5b20d323cb5e7073385dca558ad94'
 PROTOCOL_SHA='fd7d627a45cbda300e9689396e6538da126f6e765af90400f77d6d516ef34ce1'
 WORKER_SHA='4c58f250520a3da3b206cf0d08106a9fb0d0d7e0adc4a8dc22133d9e6b702c12'
-if HERE==CODE:
-    scope=json.loads((CODE/'prospective-inputs.json').read_bytes())
-    assert WORKER_SHA==scope['worker']['sha256']
-    WORKER_BYTES=scope['resources']['worker_copy_bytes']
-    WORKER_LEDGER=scope['source']['worker_ledger']
-else:
-    WORKER_BYTES=WORKER_LEDGER=None
+metadata=(HERE/'prospective-inputs.json').read_bytes()
+assert hashlib.sha256(metadata).hexdigest()=='46e9d034e5d0a7306c6ea692fe9c21d051d5c34bfab647de2377c6c3b1bf6da5'
+scope=json.loads(metadata)
+assert WORKER_SHA==scope['worker']['sha256']
+WORKER_BYTES=scope['resources']['worker_copy_bytes']
+WORKER_LEDGER=scope['source']['worker_ledger']
 MAX_BYTES=12<<20
 MAX_SECONDS=5
 FIELDS=('device','inode','size','ctime_ns','mtime_ns','uid','gid','mode')

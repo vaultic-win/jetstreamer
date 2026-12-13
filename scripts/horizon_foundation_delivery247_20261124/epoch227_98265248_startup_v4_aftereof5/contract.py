@@ -8,6 +8,7 @@ TOOLS=BASE/'horizon227-checkpoint-98265248-retained-fixture-tools-v4-eof5'
 NSKIT=BASE/'horizon227-98265248-retained-workerless-dec13-v4'
 NS=BASE/'horizon227-98265248-retained-worker-eof-tools-dec13-v5' if HERE==TOOLS else HERE.parent/'epoch227_98265248_eof_v5_after212'
 N=runpy.run_path(str(NS/'handoff.py'))
+EOFCODE=N['R']['CODE']
 S,C,L=N['S'],N['C'],N['S']['lineage']
 A=S['alias']
 ROOT,VISIBLE=C['HOST'],C['ROOT']
@@ -58,7 +59,10 @@ def prerequisite_ref(digest=None):
 
 def namespace_recheck(digest=None):
  p=bound(prerequisite_ref(digest))
- assert p==N['real'](p['source_controls']['sha256'],p['namespace_preflight']['sha256'],p['copied_worker_eof_drain']['sha256'])
+ for name in N['R']['FILES']:
+  assert ref(EOFCODE/name)['sha256']==sha((NS/name).read_bytes())
+ deployed=runpy.run_path(str(EOFCODE/'handoff.py'))
+ assert p==deployed['real'](p['source_controls']['sha256'],p['namespace_preflight']['sha256'],p['copied_worker_eof_drain']['sha256'])
  return p
 
 def namespace_fields(p,source,scope,positive,observed,positive_scope):

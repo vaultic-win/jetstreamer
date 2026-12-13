@@ -58,7 +58,7 @@ class Tests(unittest.TestCase):
   selected=dict(worker_acceptance=scope['source']['worker_acceptance'],parent_drain=scope['source']['parent_verified_drain'])
   helper=dict(path=str(R['CODE']/'worker_exec_probe.py'),sha256=R['sha']((HERE/'worker_exec_probe.py').read_bytes()))
   profile=S['eof_profile'](scope,selected,m,meta,helper)
-  probe=runpy.run_path(str(HERE/'worker_exec_probe.py'));probe['policy'].__globals__.update(WORKER_BYTES=scope['resources']['worker_copy_bytes'],WORKER_LEDGER=scope['source']['worker_ledger'])
+  probe=runpy.run_path(str(HERE/'worker_exec_probe.py'));self.assertEqual(probe['WORKER_BYTES'],scope['resources']['worker_copy_bytes']);self.assertEqual(probe['WORKER_LEDGER'],scope['source']['worker_ledger'])
   probe['policy'](profile)
   for key in ('unit','run_root'):
    bad=copy.deepcopy(profile);bad[key]=bad[key].replace('-v5','-v4')
