@@ -5,6 +5,10 @@ mod retained98249569;
 pub(super) use retained98249569::compare as compare_98249569;
 mod retained98257605;
 pub(super) use retained98257605::compare as compare_98257605;
+mod retained98265248;
+pub(super) use retained98265248::compare as compare_98265248;
+mod retained98265248_v7;
+pub(super) use retained98265248_v7::compare as compare_98265248_v7;
 
 const EPOCH: u64 = 227;
 const FIRST: u64 = 98_064_000;

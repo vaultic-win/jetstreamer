@@ -854,7 +854,7 @@ mod tests {
         for route in ROUTES {
             let cpus = units::parse_cpu_list(route.cpu_group().0).unwrap();
             assert_eq!(cpus.len(), route.quote_width(), "{}", route.unit);
-            if route.unit != r.unit {
+            if ![r.unit, RETAINED_98265248_V7.unit].contains(&route.unit) {
                 assert_eq!(route.quote_width(), 10);
             }
         }
