@@ -11,7 +11,9 @@ OLD = 'ca2f33677d20add4bfa7078834d1251d1aec7707'
 OLD_RESTORED = '30a5134deb67e1504bfa009a3577687717b51eea'
 N = 'tools/singleton211-launch/src/native262/foundation_roster'
 CHANGED = (N+'.rs', N+'/focused.rs')
-NEW_ALIASES = {n:n[:-3]+'_membership264_114156709_v2.rs' for n in CHANGED}
+ACTOR = 'scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/verify_private.py'
+ACTOR_ALIAS=ACTOR[:-3]+'_membership_v4.py'
+NEW_ALIASES = {n:n[:-3]+'_membership264_114156709_v2.rs' for n in CHANGED}|{ACTOR:ACTOR_ALIAS}
 SELECTORS = ['native262::foundation_roster::roster_tests::'+n for n in (
     'retained264_114156709_production_cli_reaches_the_exact_scope',
     'retained264_114156709_production_quote_charges_all_lifecycle_owners')]
@@ -76,10 +78,17 @@ def render():
     prior = {n:blob(OLD,n) for n in aliases}
     assert all(prior[n] == blob(OLD_RESTORED,a) for n,a in aliases.items())
     fixed = correction({n:prior[n] for n in CHANGED})
-    changed = {**prior,**fixed}
+    actor=blob(OLD,ACTOR)
+    start=actor.index('def source_gate():')
+    end=actor.index('\ndef file_sha(',start)
+    actor=actor[:start]+(HERE/'actor_gate.py.in').read_text()+actor[end:]
+    old_assert='assert expected_path=='+repr(ACTOR).replace("'",'"')
+    assert actor.count(old_assert)==1
+    actor=actor.replace(old_assert,'assert expected_path=='+repr(ACTOR_ALIAS))
+    changed = {**prior,**fixed,ACTOR:actor}
     public = {**aliases,**NEW_ALIASES}
     return changed,dict(schema='foundation-264-114156709-membership-source-overlay-v2',
-        donor=OLD, restored_donor=OLD_RESTORED, changes=list(CHANGED),
+        donor=OLD, restored_donor=OLD_RESTORED, changes=[*CHANGED,ACTOR],
         paths={n:dict(compiled_copy=public[n],compiled_sha256=sha(b)) for n,b in changed.items()},
         retained_aliases={a:sha(prior[n]) for n,a in aliases.items()},
         required_tests=SELECTORS, original_registry=195, corrected_registry=199,
@@ -96,7 +105,8 @@ def source(base, private, restored, tip):
     assert changes == dict.fromkeys(values,'M')
     for name, text in values.items(): assert blob(private,name) == text
     public_changes = dict(row.split('\t')[::-1] for row in git('diff','--name-status','--no-renames',base,restored).decode().splitlines())
-    assert public_changes == dict.fromkeys(NEW_ALIASES.values(),'A')
+    assert public_changes == {ACTOR_ALIAS:'A'}
+    for name in CHANGED: assert blob(base,NEW_ALIASES[name])==values[name]
     git('merge-base','--is-ancestor',restored,tip)
     for name, row in overlay['paths'].items():
         assert sha(blob(tip,row['compiled_copy'])) == row['compiled_sha256']
