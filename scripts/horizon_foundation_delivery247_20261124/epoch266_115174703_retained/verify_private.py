@@ -35,7 +35,7 @@ BIND = "8572c18eabef0ea3a95a92e8dd5987792148fcd46078ac41520053b23dcd5c48"
 
 def source_helper():
     path=RUNTIME/'source_policy.py'
-    assert hashlib.sha256(path.read_bytes()).hexdigest()=='@@E266_POLICY_SHA@@'
+    assert hashlib.sha256(path.read_bytes()).hexdigest()=='9fb7d0f57dfbcf61652331b18d5897ec96ff569abe8de43c079cc49019d9547a'
     return runpy.run_path(str(path))
 
 def check_sources(git,build,tip):

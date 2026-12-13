@@ -34,7 +34,7 @@ COMMON_SHA = "c07d3c22dc345023817301fe3870811d303984231039c4374187496dd542e1ba"
 
 def source_helper():
     path=STATE/'source_policy.py'
-    assert hashlib.sha256(path.read_bytes()).hexdigest()=='@@E266_POLICY_SHA@@'
+    assert hashlib.sha256(path.read_bytes()).hexdigest()=='9fb7d0f57dfbcf61652331b18d5897ec96ff569abe8de43c079cc49019d9547a'
     return runpy.run_path(str(path))
 
 def check_sources(git,build,tip):

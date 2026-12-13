@@ -1,0 +1,10 @@
+[
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::verification_handoff::tests::retained212_after266_preserves_worker_and_collect"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::verification_handoff::tests::retained264_after266_preserves_worker_and_collect"
+  }
+]
