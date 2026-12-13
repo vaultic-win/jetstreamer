@@ -9,6 +9,7 @@ const PREDECESSOR_SKIPS: &[u64] = &[PREDECESSOR_SKIP];
 const SUCCESSOR_SKIPS: &[u64] = &[SUCCESSOR_SKIP];
 const RETAINED_FOLLOWING_SKIPS: &[u64] = &[SUCCESSOR_SKIP, FOLLOWING_SKIP];
 const RETAINED_NEXT_SKIPS: &[u64] = &[SUCCESSOR_SKIP, FOLLOWING_SKIP, 91_659_980];
+const RETAINED_91692166_SKIPS: &[u64] = &[SUCCESSOR_SKIP, FOLLOWING_SKIP, 91_659_980, 91_686_820];
 const COMPACT_SHA256: [u8; 32] = [
     0x64, 0xe3, 0x8c, 0xb3, 0x6f, 0x20, 0xb1, 0xa3, 0x05, 0x65, 0x5b, 0xa2, 0x99, 0x52, 0x00, 0x93,
     0x80, 0xee, 0xd2, 0xb2, 0x3d, 0x43, 0xd6, 0x13, 0xb3, 0xb9, 0x3c, 0x5f, 0xda, 0x23, 0x13, 0xf9,
@@ -43,6 +44,9 @@ pub(super) fn correction(
         (212, 212, 91_635_542, 91_677_935) => Some(RETAINED_NEXT_SKIPS),
         // The next 7,222 positions introduce no additional compact-index aliases.
         (212, 212, 91_635_542, 91_685_157) => Some(RETAINED_NEXT_SKIPS),
+        // Finalized 91,686,824 names 91,686,815 as its direct parent. The
+        // compact match at 91,686,820 shares its 24-bit key with 91,751,825.
+        (212, 212, 91_635_542, 91_692_166) => Some(RETAINED_91692166_SKIPS),
         _ => None,
     }
 }
@@ -206,3 +210,7 @@ mod retained_91677935;
 #[cfg(test)]
 #[path = "epoch212_presence_retained91685157.rs"]
 mod retained_91685157;
+
+#[cfg(test)]
+#[path = "epoch212_presence_retained91692166.rs"]
+mod retained_91692166;
