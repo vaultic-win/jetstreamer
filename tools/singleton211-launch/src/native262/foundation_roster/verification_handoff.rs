@@ -102,6 +102,17 @@ const SCOPES: &[Scope] = &[
         admin_cores: ("6", "6,70"), verify_cores: ("0-3", "0-3,64-67"), digest_admission: false,
     },
     Scope {
+        state: "horizon231-99958116-retained-private-verification-v1",
+        runtime: "horizon231-99958116-retained-runtime-dec12-v1",
+        units: [
+            "foundation-231-99958116-retained-verification-dispatch-v1.service",
+            "qa-foundation-231-99958116-retained-private-verification-v1.service",
+            "foundation-231-99958116-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_enrollment/verify_private.py"),
+        admin_cores: ("27", "27,91"), verify_cores: ("16-19", "16-19,80-83"), digest_admission: false,
+    },
+    Scope {
         state: "horizon231-99950049-retained-private-verification-v1",
         runtime: "horizon231-99950049-retained-runtime-dec12-v1",
         units: [
@@ -1031,7 +1042,7 @@ impl Scope {
 impl Scope {
     fn envelope(&self, stage: Stage) -> (u64, u64, (&'static str, &'static str)) {
         if stage == Stage::Verify {
-            if ["horizon231-99941839-retained-runtime-dec11-v1", "horizon231-99950049-retained-runtime-dec12-v1", "horizon227-checkpoint-98249569-retained-production-v1", "horizon227-checkpoint-98257605-retained-production-v1"].contains(&self.runtime) {
+            if ["horizon231-99941839-retained-runtime-dec11-v1", "horizon231-99950049-retained-runtime-dec12-v1", "horizon231-99958116-retained-runtime-dec12-v1", "horizon227-checkpoint-98249569-retained-production-v1", "horizon227-checkpoint-98257605-retained-production-v1"].contains(&self.runtime) {
                 (16 << 30, 128 << 20, self.verify_cores)
             } else { (5 << 30, 64 << 20, self.verify_cores) }
         } else {
@@ -1203,7 +1214,7 @@ impl Scope {
                 let (launch, launched) = sealed(state.join("launch.json"))?;
                 ensure!(
                     doc["full_poh_verified"] == true
-                        && (!["horizon231-99941839-retained-runtime-dec11-v1", "horizon231-99950049-retained-runtime-dec12-v1"].contains(&self.runtime) || doc["strict_overlap_verified"] == true)
+                        && (!["horizon231-99941839-retained-runtime-dec11-v1", "horizon231-99950049-retained-runtime-dec12-v1", "horizon231-99958116-retained-runtime-dec12-v1"].contains(&self.runtime) || doc["strict_overlap_verified"] == true)
                         && (!["horizon227-98249569-private-overlap-v1","horizon227-98257605-private-overlap-v1"].contains(&self.state) || doc["strict_overlap_verified"] == true)
                         && doc["publication_authorized"] == false
                         && binding(&doc["terminal"])? == terminal
@@ -1814,6 +1825,19 @@ mod tests {
         assert!(!actor.contains("pass_fds="));
     }
 
+    #[test]
+    fn retained231_99958116_full_strict_handoff_keeps_bounded_roles() {
+        let (s,stage)=route("qa-foundation-231-99958116-retained-private-verification-v1.service").unwrap();
+        assert_eq!(stage,Stage::Verify);
+        assert_eq!(s.runtime,"horizon231-99958116-retained-runtime-dec12-v1");
+        assert_eq!(s.envelope(stage),(16u64<<30,128u64<<20,("16-19","16-19,80-83")));
+        assert_eq!(s.envelope(Stage::Dispatch),(1u64<<30,4u64<<20,("27","27,91")));
+        let actor=std::str::from_utf8(s.actor).unwrap();
+        for required in ["RuntimeMaxSec=7200","compare-retained231-99958116-strict-overlap","full_positions","strict_positions","118376056735","compare_published_sources"] {
+            assert!(actor.contains(required),"{required}");
+        }
+        assert!(!actor.contains("timeout=800"));
+    }
     #[test]
     fn retained231_99950049_strict_timeout_recovery_is_exact() {
         let worker = "qa-foundation-231-99950049-strict-recovery-v1.service";

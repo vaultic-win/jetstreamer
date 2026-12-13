@@ -1265,6 +1265,28 @@ pub(super) const RETAINED_99950049_231_WATCHER: FirstHourly = FirstHourly {
     monitor_command: "monitor-hourly231-99950049-retained-terminal", custody_field: "source",
 };
 
+pub(super) const RETAINED_99958116_231: Focused = Focused {
+    unit: retained231_99958116::UNIT, guard: retained231_99958116::GUARD,
+    root: retained231_99958116::ROOT, state: retained231_99958116::STATE,
+    first: 99_919_375, last: 99_958_116, cpus: "16-19",
+    scratch_cap: retained231_99958116::TREE,
+    receipt_disk: retained231_99958116::RECEIPTS_AND_SAMPLING,
+    producer_memory: retained231_99958116::RAM,
+    preflight_schema: "foundation-231-99958116-production-preflight-v1",
+    preflight_sha: retained231_99958116::PREFLIGHT_SHA,
+    profile_sha: retained231_99958116::PROFILE_SHA,
+    ..DIRECT_99926737_231
+};
+pub(super) const RETAINED_99958116_231_FLAG: &str = retained231_99958116::FLAG;
+pub(super) const RETAINED_99958116_231_WATCHER: FirstHourly = FirstHourly {
+    replay: &RETAINED_99958116_231, all_cpus: retained231_99958116::ALL_CPUS,
+    exclusive: retained231_99958116::EXCLUSIVE,
+    guard_cpu: 26, terminal_cpu: 27, terminal_cores: "27,91", first_recorded: 99_919_375,
+    terminal_unit: retained231_99958116::WATCHER,
+    roster_schema: "foundation-epoch231-99958116-retained-replay-roster-binding-v1",
+    monitor_command: "monitor-hourly231-99958116-retained-terminal", custody_field: "source",
+};
+
 pub(super) const RETAINED_99919374_REPAIR_231: Focused = Focused {
     unit: "horizon-qualify-checkpoint-continuation-231-99919374-retained-repair-v1.service",
     guard: "horizon-231-99919374-retained-repair-protective-v1",
@@ -3460,6 +3482,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &RETAINED_99934488_231,
     &RETAINED_99941839_231,
     &RETAINED_99950049_231,
+    &RETAINED_99958116_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -5223,6 +5246,21 @@ mod tests {
         assert!(!scope.profile_sha.is_empty() && !scope.preflight_sha.is_empty());
     }
     #[test]
+    fn retained_99958116_scope_prices_startup_once_and_preserves_noexec_profile() {
+        let s=by_unit(RETAINED_99958116_231.unit).unwrap();
+        assert_eq!((s.first,s.last),(99919375,99958116));
+        assert_eq!(s.producer_memory,192u64<<30);
+        assert_eq!(s.control_memory(),2u64<<30);
+        assert_eq!(s.scratch_cap+s.receipt_disk,26038239232u64);
+        assert_eq!(s.producer_memory+s.control_memory()+(1u64<<30)+retained231_99958116::STARTUP_RAM,209916526592u64);
+        assert!(first_hourly(s.unit).is_none(),"node-plan route must not use static argv branch");
+        let watcher=&RETAINED_99958116_231_WATCHER;
+        assert_eq!((watcher.guard_cpu,watcher.terminal_cpu),(26,27));
+        assert_eq!(watcher.exclusive,"16-19,26-27,80-83,90-91");
+        assert_eq!(s.profile().sha256,retained231_99958116::PROFILE_SHA);
+        assert!(s.is_adjacent_231());
+    }
+    #[test]
     fn retained_99950049_scope_reserves_all_roles_and_new_paths() {
         let scope=by_unit(RETAINED_99950049_231.unit).unwrap();
         assert!(scope.is_hourly_231() && scope.is_adjacent_231());
@@ -6594,7 +6632,7 @@ impl Focused {
     }
 
     fn is_adjacent_231(&self) -> bool {
-        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit, RETAINED_99950049_231.unit]
+        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit, RETAINED_99950049_231.unit, RETAINED_99958116_231.unit]
             .contains(&self.unit)
     }
 
@@ -7165,6 +7203,7 @@ impl Focused {
             && receipt["ram_trial"] == profile["ram_trial"]
             && ram["proposed_producer_ram_bytes"] == self.producer_memory
             && ram["proposed_combined_ram_bytes"] == self.producer_memory + self.control_memory() + (1 << 30)
+                        + if self.unit == RETAINED_99958116_231.unit { retained231_99958116::STARTUP_RAM } else { 0 }
             && receipt["bootstrap_custody"] == profile["bootstrap_custody"]
             && receipt["bootstrap_custody"] == prepared["retained_bootstrap_custody"]
             && custody["bootstrap_slot"] == self.first - 1 && custody["whole_file_sha256_verified_by_restore"] == true
@@ -8857,7 +8896,9 @@ impl Focused {
             return disk264::successor::preflight();
         }
         let state = Path::new(self.state);
-        let name = if [RETAINED_99618434_230.unit, RETAINED_99625903_230.unit].contains(&self.unit) {
+        let name = if self.unit == RETAINED_99958116_231.unit {
+            "production-preflight.json"
+        } else if [RETAINED_99618434_230.unit, RETAINED_99625903_230.unit].contains(&self.unit) {
             "exact-namespace-preflight.json"
         } else if self.unit == ADJACENT_128199943_296.unit {
             "preflight-104G-native.json"
@@ -8876,6 +8917,10 @@ impl Focused {
         }
         if self.unit == RETAINED_99941839_231.unit {
             super::retained231_99941839::preflight(&reference, &receipt, &profile_ref, &profile)?;
+            return Ok(reference);
+        }
+        if self.unit == RETAINED_99958116_231.unit {
+            super::retained231_99958116::preflight(&reference, &receipt, &profile_ref, &profile)?;
             return Ok(reference);
         }
         if self.unit == RETAINED_99950049_231.unit {
@@ -9713,8 +9758,9 @@ impl Focused {
                     == self.scratch_cap + self.receipt_disk
                 && quote["capacity"]["candidate_total_memory_bytes"]
                     == self.producer_memory + self.control_memory() + (1 << 30)
+                        + if self.unit == RETAINED_99958116_231.unit { retained231_99958116::STARTUP_RAM } else { 0 }
                 && admitted_floor == Some(floor)
-                && body["filesystem"] == if self.has_split_startup() { "/home/ubuntu" } else { "/" }
+                && body["filesystem"] == if self.has_split_startup() || self.unit == RETAINED_99958116_231.unit { "/home/ubuntu" } else { "/" }
                 && body["worker_root"] == self.root
                 && body["unit"] == self.unit
                 && body["invocation_id"] == invocation
@@ -9811,6 +9857,9 @@ impl Focused {
             Self::verify_live_readonly_inputs(&profile, pid)?;
             let limits = n.show_fields(self.unit, "MemorySwapMax")?;
             ensure!(limits["MemorySwapMax"] == "0", "held epoch 296 producer swap limit changed");
+        }
+        if self.unit == RETAINED_99958116_231.unit {
+            retained231_99958116::live_views(&profile, &launch, &admission, &body, pid)?;
         }
         if self.is_hourly_231() {
             let node_plan_ref = binding(&launch["node_plan"])?;

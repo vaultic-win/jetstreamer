@@ -37,6 +37,7 @@ mod delivery271;
 mod focused;
 mod retained231_99941839;
 mod retained231_99950049;
+mod retained231_99958116;
 mod holding296;
 pub mod holding296_codec;
 mod holding296_prefix_poh;
@@ -104,6 +105,7 @@ use focused::{
     RETAINED_99934488_231, RETAINED_99934488_231_FLAG,
     RETAINED_99941839_231, RETAINED_99941839_231_FLAG,
     RETAINED_99950049_231, RETAINED_99950049_231_FLAG,
+    RETAINED_99958116_231, RETAINED_99958116_231_FLAG,
     ADJACENT_230, EXTENSION_231, EXTENSION_231_FLAG, RETRY_EXTENSION_231, RETRY_EXTENSION_231_FLAG, FOLLOWING_231, FOLLOWING_231_FLAG, HOURLY_99834333_231, HOURLY_99834333_231_FLAG, HOURLY_99841973_231, HOURLY_99841973_231_FLAG, ADJACENT_99849803_231, ADJACENT_99849803_231_FLAG, ADJACENT_RETRY_231, ADJACENT_RETRY_231_FLAG, ADJACENT_99857650_231, ADJACENT_99857650_231_FLAG, ADJACENT_99865367_231, ADJACENT_99865367_231_FLAG, ADJACENT_99873490_231, ADJACENT_99873490_231_FLAG, ADJACENT_99881173_231, ADJACENT_99881173_231_FLAG, RETAINED_99888826_231, RETAINED_99888826_231_FLAG, RETAINED_99888826_RETRY_231, RETAINED_99888826_RETRY_231_FLAG, RETAINED_99896114_231, RETAINED_99896114_231_FLAG, RETAINED_99904088_231, RETAINED_99904088_231_FLAG, RETAINED_99911642_231, RETAINED_99911642_231_FLAG, RETAINED_99919374_231, RETAINED_99919374_231_FLAG, RETAINED_99919374_REPAIR_231, RETAINED_99919374_REPAIR_231_FLAG, RETAINED_99926737_231, RETAINED_99926737_231_FLAG, RETAINED_99896114_231_CPUS, RETAINED_99896114_231_EXCLUSIVE, RETAINED_99888826_231_CPUS, RETAINED_99888826_231_EXCLUSIVE, FEATURE_296, CODEC_WINDOW_296, CODEC_WINDOW_296_FLAG, ADJACENT_CODEC_296, ADJACENT_CODEC_296_FLAG, NEXT_CODEC_296, NEXT_CODEC_296_FLAG, CODEC_128129775_296, CODEC_128129775_296_FLAG, CODEC_128136138_296, CODEC_128136138_296_FLAG, CODEC_128143444_296, CODEC_128143444_296_FLAG, CODEC_128157157_296, CODEC_128157157_296_FLAG, CODEC_128164853_296, CODEC_128164853_296_FLAG, CODEC_128179866_296, CODEC_128179866_296_FLAG, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_99532078_230, FOLLOWING_99532078_230_FLAG, FOLLOWING_99540161_230, FOLLOWING_99540161_230_FLAG, FOLLOWING_99547701_230, FOLLOWING_99547701_230_FLAG, FOLLOWING_99556007_230, FOLLOWING_99556007_230_FLAG, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
@@ -2504,7 +2506,7 @@ fn require_disjoint_cpus(
 }
 
 fn terminal_control_scopes() -> impl Iterator<Item = &'static focused::FirstHourly> {
-    FIRST_HOURLY.iter().chain(std::iter::once(&focused::RETAINED_99941839_231_WATCHER)).chain(std::iter::once(&focused::RETAINED_99950049_231_WATCHER))
+    FIRST_HOURLY.iter().chain(std::iter::once(&focused::RETAINED_99941839_231_WATCHER)).chain(std::iter::once(&focused::RETAINED_99950049_231_WATCHER)).chain(std::iter::once(&focused::RETAINED_99958116_231_WATCHER))
 }
 
 fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
@@ -2598,6 +2600,10 @@ fn guard_binding(
                 && limits["MemorySwapMax"] == "0",
             "first-hourly guard CPU or swap limit changed");
     }
+    if guard == retained231_99958116::GUARD {
+        let limits=n.show_fields(&guard_unit,"AllowedCPUs,MemorySwapMax")?;
+        ensure!(limits["AllowedCPUs"]=="26" && limits["MemorySwapMax"]=="0","retained231 guard CPU or swap changed");
+    }
     if let Some(route) = checkpoint227::ROUTES.iter().find(|route| route.guard == guard) {
         let limits = n.show_fields(&guard_unit, "AllowedCPUs,MemorySwapMax")?;
         ensure!(limits["AllowedCPUs"] == route.guard_cpu().to_string() && limits["MemorySwapMax"] == "0",
@@ -2616,6 +2622,8 @@ fn guard_binding(
     let guard_pin = Bound::new(
         if frozen_bank::ROUTES.iter().any(|scope| scope.guard == guard) {
             frozen_bank::GUARD
+        } else if guard == retained231_99958116::GUARD {
+            "/var/lib/jetstreamer/horizon229-98947168-scratch96-guard-v1/guard"
         } else if guard == vote_boundary::GUARD {
             vote_boundary::GUARD_BINARY
         } else if let Some(route) = checkpoint227::ROUTES.iter().find(|route| route.guard == guard) {
@@ -3646,7 +3654,7 @@ fn measure(
         _ => None,
     };
     let hourly_231 = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.is_hourly_231());
-    let extension_231 = matches!(&quote, Some(Quote::Focused(scope, _)) if [RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit, RETAINED_99950049_231.unit].contains(&scope.unit));
+    let extension_231 = matches!(&quote, Some(Quote::Focused(scope, _)) if [RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit, RETAINED_99950049_231.unit, RETAINED_99958116_231.unit].contains(&scope.unit));
     let retained_231 = matches!(&quote, Some(Quote::Focused(scope, _)) if [RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit].contains(&scope.unit));
     let mut live_replays = BTreeMap::new();
     let mut hourly_controls = BTreeMap::new();
@@ -4201,6 +4209,7 @@ fn measure(
         },
         231 if verify_231_overlap => verify_231_cpus,
         231 if matches!(&quote,Some(Quote::Focused(scope,_)) if scope.unit==RETAINED_99941839_231.unit) => focused::RETAINED_99941839_231_WATCHER.all_cpus,
+        231 if matches!(&quote,Some(Quote::Focused(scope,_)) if scope.unit==RETAINED_99958116_231.unit) => focused::RETAINED_99958116_231_WATCHER.all_cpus,
         231 if matches!(&quote,Some(Quote::Focused(scope,_)) if scope.unit==RETAINED_99950049_231.unit) => focused::RETAINED_99950049_231_WATCHER.all_cpus,
         231 if extension_231 => RETAINED_99896114_231_CPUS,
         231 if retained_231 => RETAINED_99888826_231_CPUS,
@@ -4307,6 +4316,7 @@ fn measure(
         .map(|scope| units::parse_cpu_list(scope.exclusive)).transpose()?;
     let hourly_231_group = units::parse_cpu_list(HOURLY_231_EXCLUSIVE)?;
     let retained_99941839_group = units::parse_cpu_list(focused::RETAINED_99941839_231_WATCHER.exclusive)?;
+    let retained_99958116_group = units::parse_cpu_list(focused::RETAINED_99958116_231_WATCHER.exclusive)?;
     let retained_99950049_group = units::parse_cpu_list(focused::RETAINED_99950049_231_WATCHER.exclusive)?;
     let extension_231_group = units::parse_cpu_list(RETAINED_99896114_231_EXCLUSIVE)?;
     let retained_231_group = units::parse_cpu_list(RETAINED_99888826_231_EXCLUSIVE)?;
@@ -4450,11 +4460,15 @@ fn measure(
             replay296::verify_cpu_group(focused::RETAINED_99941839_231_WATCHER.all_cpus, &retained_99941839_group)?;
             &retained_99941839_group
         }
+        Some(Quote::Focused(spec, _)) if spec.unit == RETAINED_99958116_231.unit => {
+            replay296::verify_cpu_group(focused::RETAINED_99958116_231_WATCHER.all_cpus, &retained_99958116_group)?;
+            &retained_99958116_group
+        }
         Some(Quote::Focused(spec, _)) if spec.unit == RETAINED_99950049_231.unit => {
             replay296::verify_cpu_group(focused::RETAINED_99950049_231_WATCHER.all_cpus, &retained_99950049_group)?;
             &retained_99950049_group
         }
-        Some(Quote::Focused(spec, _)) if [RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit, RETAINED_99950049_231.unit].contains(&spec.unit) => {
+        Some(Quote::Focused(spec, _)) if [RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit, RETAINED_99950049_231.unit, RETAINED_99958116_231.unit].contains(&spec.unit) => {
             replay296::verify_cpu_group(RETAINED_99896114_231_CPUS, &extension_231_group)?;
             &extension_231_group
         }
@@ -4850,9 +4864,11 @@ fn measure(
         if focused::by_unit(replay.unit).is_some_and(focused::Focused::is_hourly_231) {
             let (cpus, group) = if replay.unit == RETAINED_99941839_231.unit {
                 (focused::RETAINED_99941839_231_WATCHER.all_cpus, &retained_99941839_group)
+            } else if replay.unit == RETAINED_99958116_231.unit {
+                (focused::RETAINED_99958116_231_WATCHER.all_cpus, &retained_99958116_group)
             } else if replay.unit == RETAINED_99950049_231.unit {
                 (focused::RETAINED_99950049_231_WATCHER.all_cpus, &retained_99950049_group)
-            } else if [RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit, RETAINED_99950049_231.unit].contains(&replay.unit) {
+            } else if [RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit, RETAINED_99950049_231.unit, RETAINED_99958116_231.unit].contains(&replay.unit) {
                 (RETAINED_99896114_231_CPUS, &extension_231_group)
             } else if [RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit].contains(&replay.unit) {
                 (RETAINED_99888826_231_CPUS, &retained_231_group)
@@ -5602,6 +5618,10 @@ fn measure(
             capacity::add(capitalization271::TAIL_REPLAY_DISK, capitalization271::TAIL_REPLAY_RECEIPTS)?,
             capitalization271::CANDIDATE_MEMORY,
         ),
+        Some(Quote::Focused(spec, _)) if spec.unit == retained231_99958116::UNIT => (
+            retained231_99958116::TREE + retained231_99958116::RECEIPTS_AND_SAMPLING,
+            retained231_99958116::TOTAL_RAM,
+        ),
         Some(Quote::Focused(spec, _)) if spec.unit == retained264_114149276_retry::UNIT => (
             retained264_114149276_retry::TREE + retained264_114149276_retry::SAMPLING + disk230::RECEIPTS,
             retained264_114149276_retry::RAM + (1 << 30) + spec.control_memory() + disk230::CONTROLLER_MEMORY,
@@ -5816,6 +5836,7 @@ fn measure(
                 + live_replays.get(&231).and_then(|replay| focused::by_unit(replay.unit))
                     .filter(|scope| scope.unit != RETAINED_99941839_231.unit || !hourly_controls.contains_key(focused::RETAINED_99941839_231_WATCHER.terminal_unit))
                     .filter(|scope| scope.unit != RETAINED_99950049_231.unit || !hourly_controls.contains_key(focused::RETAINED_99950049_231_WATCHER.terminal_unit))
+                    .filter(|scope| scope.unit != RETAINED_99958116_231.unit || !hourly_controls.contains_key(focused::RETAINED_99958116_231_WATCHER.terminal_unit))
                     .map_or(0, focused::Focused::control_memory),
         )?,
     )?;
@@ -7323,7 +7344,7 @@ fn controller_for_command(
                         | replay296::CODEC_QUOTE
                         | HOURLY_212_FLAG | HOURLY_212_OVERLAP_FLAG | HOURLY_212_91607497_FLAG | HOURLY_212_91614338_FLAG | HOURLY_212_91621382_FLAG | HOURLY_212_91628579_FLAG | HOURLY_212_91635541_FLAG | HOURLY_212_91635541_RETRY_FLAG | HOURLY_224_FLAG | HOURLY_224_OVERLAP_FLAG | HOURLY_224_96804790_FLAG | HOURLY_224_96804790_RETRY_FLAG | HOURLY_224_96813270_FLAG | HOURLY_224_96821478_FLAG
                         | "--focused230-quote"
-                        | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG | ADJACENT_99857650_231_FLAG | ADJACENT_99865367_231_FLAG | ADJACENT_99873490_231_FLAG | ADJACENT_99881173_231_FLAG | RETAINED_99888826_231_FLAG | RETAINED_99888826_RETRY_231_FLAG | RETAINED_99896114_231_FLAG | RETAINED_99904088_231_FLAG | RETAINED_99911642_231_FLAG | RETAINED_99919374_231_FLAG | RETAINED_99919374_REPAIR_231_FLAG | RETAINED_99926737_231_FLAG | DIRECT_99926737_231_FLAG | RETAINED_99934488_231_FLAG | RETAINED_99941839_231_FLAG | RETAINED_99950049_231_FLAG
+                        | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG | ADJACENT_99857650_231_FLAG | ADJACENT_99865367_231_FLAG | ADJACENT_99873490_231_FLAG | ADJACENT_99881173_231_FLAG | RETAINED_99888826_231_FLAG | RETAINED_99888826_RETRY_231_FLAG | RETAINED_99896114_231_FLAG | RETAINED_99904088_231_FLAG | RETAINED_99911642_231_FLAG | RETAINED_99919374_231_FLAG | RETAINED_99919374_REPAIR_231_FLAG | RETAINED_99926737_231_FLAG | DIRECT_99926737_231_FLAG | RETAINED_99934488_231_FLAG | RETAINED_99941839_231_FLAG | RETAINED_99950049_231_FLAG | RETAINED_99958116_231_FLAG
                         | "--hourly230-quote"
                         | "--hourly230-second-quote"
                         | "--first7871-230-quote"
@@ -7459,7 +7480,7 @@ fn focused_for_command(flag: &std::ffi::OsStr) -> Option<&'static focused::Focus
                 Some(
                     HOURLY_212_FLAG | HOURLY_212_OVERLAP_FLAG | HOURLY_212_91607497_FLAG | HOURLY_212_91614338_FLAG | HOURLY_212_91621382_FLAG | HOURLY_212_91628579_FLAG | HOURLY_212_91635541_FLAG | HOURLY_212_91635541_RETRY_FLAG | HOURLY_224_FLAG | HOURLY_224_OVERLAP_FLAG | HOURLY_224_96804790_FLAG | HOURLY_224_96804790_RETRY_FLAG | HOURLY_224_96813270_FLAG | HOURLY_224_96821478_FLAG
                         | "--focused230-quote"
-                        | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG | ADJACENT_99857650_231_FLAG | ADJACENT_99865367_231_FLAG | ADJACENT_99873490_231_FLAG | ADJACENT_99881173_231_FLAG | RETAINED_99888826_231_FLAG | RETAINED_99888826_RETRY_231_FLAG | RETAINED_99896114_231_FLAG | RETAINED_99904088_231_FLAG | RETAINED_99911642_231_FLAG | RETAINED_99919374_231_FLAG | RETAINED_99919374_REPAIR_231_FLAG | RETAINED_99926737_231_FLAG | DIRECT_99926737_231_FLAG | RETAINED_99934488_231_FLAG | RETAINED_99941839_231_FLAG | RETAINED_99950049_231_FLAG
+                        | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG | ADJACENT_99857650_231_FLAG | ADJACENT_99865367_231_FLAG | ADJACENT_99873490_231_FLAG | ADJACENT_99881173_231_FLAG | RETAINED_99888826_231_FLAG | RETAINED_99888826_RETRY_231_FLAG | RETAINED_99896114_231_FLAG | RETAINED_99904088_231_FLAG | RETAINED_99911642_231_FLAG | RETAINED_99919374_231_FLAG | RETAINED_99919374_REPAIR_231_FLAG | RETAINED_99926737_231_FLAG | DIRECT_99926737_231_FLAG | RETAINED_99934488_231_FLAG | RETAINED_99941839_231_FLAG | RETAINED_99950049_231_FLAG | RETAINED_99958116_231_FLAG
                         | "--hourly230-quote"
                         | "--hourly230-second-quote"
                         | "--first7871-230-quote"
@@ -7551,6 +7572,7 @@ fn focused_for_command(flag: &std::ffi::OsStr) -> Option<&'static focused::Focus
                 Some(RETAINED_99934488_231_FLAG) => &RETAINED_99934488_231,
                 Some(RETAINED_99941839_231_FLAG) => &RETAINED_99941839_231,
                 Some(RETAINED_99950049_231_FLAG) => &RETAINED_99950049_231,
+                Some(RETAINED_99958116_231_FLAG) => &RETAINED_99958116_231,
                 Some("--hourly230-quote") => &HOURLY_230,
                 Some("--hourly230-second-quote") => &SECOND_HOURLY_230,
                 Some("--first7871-230-quote") => &FIRST_7871_230,
