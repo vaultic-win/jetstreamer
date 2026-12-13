@@ -49,9 +49,11 @@ class Source(unittest.TestCase):
         functions=lambda tree:{n.name:ast.dump(n,include_attributes=False) for n in tree.body if isinstance(n,ast.FunctionDef)}
         a,b=functions(old),functions(new)
         self.assertEqual(set(a),set(b))
-        self.assertEqual([name for name in a if a[name]!=b[name]],['source_gate'])
+        self.assertEqual([name for name in a if a[name]!=b[name]],['source_gate','dispatch'])
         self.assertIn('build["source_hashes"][ACTOR_SOURCE] == actor["sha256"]',self.files[R['ACTOR']])
         self.assertIn("ref(expected['path'])==expected",self.files[R['ACTOR']])
+        self.assertIn("assert expected_path=="+repr(R['ACTOR_ALIAS']),self.files[R['ACTOR']])
+        self.assertIn('git("show",f"{tip}:{expected_path}")',self.files[R['ACTOR']])
 
     def test_transform_refuses_a_different_donor(self):
         before={n:R['blob'](R['OLD'],n) for n in R['CHANGED']}

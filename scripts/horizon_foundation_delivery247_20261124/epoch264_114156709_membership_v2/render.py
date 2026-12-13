@@ -12,7 +12,7 @@ OLD_RESTORED = '30a5134deb67e1504bfa009a3577687717b51eea'
 N = 'tools/singleton211-launch/src/native262/foundation_roster'
 CHANGED = (N+'.rs', N+'/focused.rs')
 ACTOR = 'scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/verify_private.py'
-ACTOR_ALIAS=ACTOR[:-3]+'_membership_v2.py'
+ACTOR_ALIAS=ACTOR[:-3]+'_membership_v3.py'
 NEW_ALIASES = {n:n[:-3]+'_membership264_114156709_v2.rs' for n in CHANGED}|{ACTOR:ACTOR_ALIAS}
 SELECTORS = ['native262::foundation_roster::roster_tests::'+n for n in (
     'retained264_114156709_production_cli_reaches_the_exact_scope',
@@ -82,6 +82,9 @@ def render():
     start=actor.index('def source_gate():')
     end=actor.index('\ndef file_sha(',start)
     actor=actor[:start]+(HERE/'actor_gate.py.in').read_text()+actor[end:]
+    old_assert='assert expected_path=='+repr(ACTOR).replace("'",'"')
+    assert actor.count(old_assert)==1
+    actor=actor.replace(old_assert,'assert expected_path=='+repr(ACTOR_ALIAS))
     changed = {**prior,**fixed,ACTOR:actor}
     public = {**aliases,**NEW_ALIASES}
     return changed,dict(schema='foundation-264-114156709-membership-source-overlay-v2',
