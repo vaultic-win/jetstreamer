@@ -1,0 +1,18 @@
+test_adjacent_slot_not_assumed (__main__.Review.test_adjacent_slot_not_assumed) ... ok
+test_checkpoint_cursor_not_changed (__main__.Review.test_checkpoint_cursor_not_changed) ... ok
+test_exact_failure_stays_unproven (__main__.Review.test_exact_failure_stays_unproven) ... ok
+test_foreign_invocation (__main__.Review.test_foreign_invocation) ... ok
+test_foreign_parent (__main__.Review.test_foreign_parent) ... ok
+test_foreign_signature (__main__.Review.test_foreign_signature) ... ok
+test_new_exception_not_assumed (__main__.Review.test_new_exception_not_assumed) ... ok
+test_no_program_attribution_without_wire (__main__.Review.test_no_program_attribution_without_wire) ... ok
+test_no_review_as_replay_admission (__main__.Review.test_no_review_as_replay_admission) ... ok
+test_planned_endpoint_not_achieved (__main__.Review.test_planned_endpoint_not_achieved) ... ok
+test_prior_repair_not_dropped (__main__.Review.test_prior_repair_not_dropped) ... ok
+test_synthetic_output_rejected (__main__.Review.test_synthetic_output_rejected) ... ok
+test_undrained_guard (__main__.Review.test_undrained_guard) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.003s
+
+OK
