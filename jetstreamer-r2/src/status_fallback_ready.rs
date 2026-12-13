@@ -4,6 +4,7 @@
 use super::*;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
+mod periodic253;
 mod periodic296;
 
 const PLAN_SCHEMA: &str = "jetstreamer-r2-fallback-ready-status-plan-v1";
@@ -35,6 +36,8 @@ struct Plan {
     #[serde(default)]
     operator_before: Option<Bound>,
     archive_receipt: Bound,
+    #[serde(default)]
+    delivery253: Option<Bound>,
     deletion_intent: PathBuf,
     deletion_receipt: PathBuf,
 }
@@ -385,13 +388,16 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
     } else {
         ensure!(
             (plan.schema == PLAN_SCHEMA && (201..=300).contains(&plan.epoch))
-                || (plan.schema == periodic296::SCHEMA && plan.epoch == 296),
+                || (plan.schema == periodic296::SCHEMA && plan.epoch == 296)
+                || (plan.schema == periodic253::SCHEMA && plan.epoch == 253),
             "invalid Foundation fallback status deletion plan"
         );
         Path::new("/home/ubuntu/.jetstreamer-private")
     };
     ensure!(
-        plan.status_delete_authorized && !plan.archive_or_sidecar_mutations,
+        plan.status_delete_authorized
+            && !plan.archive_or_sidecar_mutations
+            && (plan.delivery253.is_some() == (plan.schema == periodic253::SCHEMA)),
         "invalid fallback ready deletion plan"
     );
     destination(
@@ -411,6 +417,8 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
     let object_etag = if anza {
         let completion = serde_json::from_slice(&completion_raw)?;
         validate_anza_completion(&completion, plan.epoch, &sha(&raw_status), &status)?
+    } else if plan.schema == periodic253::SCHEMA {
+        periodic253::validate(plan, plan_bound, &completion_raw, &raw_status, &status)?
     } else if plan.schema == periodic296::SCHEMA {
         periodic296::validate(plan, &completion_raw, &raw_status, &status)?
     } else if plan.operator_intent.is_some() || plan.operator_before.is_some() {
@@ -512,11 +520,15 @@ fn existing<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>> {
     }
 }
 
-fn persist<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+fn persist<T: Serialize>(path: &Path, value: &T, schema: &str) -> Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0o600)
+        .mode(if schema == periodic253::SCHEMA {
+            0o400
+        } else {
+            0o600
+        })
         .open(path)?;
     serde_json::to_writer_pretty(&mut file, value)?;
     file.write_all(b"\n")?;
@@ -578,6 +590,11 @@ pub(super) async fn run() -> Result<()> {
         path: PathBuf::from(&args[2]),
         sha256: args[4].clone(),
     };
+    // This private recovery build can use this command only for the staged E253 record.
+    ensure!(
+        plan_bound.path.as_os_str() == std::ffi::OsStr::new(periodic253::PLAN),
+        "expected the staged E253 cleanup plan"
+    );
     let plan_raw = bound_bytes(&plan_bound, MAX_STATUS_BYTES, "fallback deletion plan")?;
     let plan: Plan = serde_json::from_slice(&plan_raw)?;
     #[cfg(feature = "epoch170-status-retirement")]
@@ -585,6 +602,7 @@ pub(super) async fn run() -> Result<()> {
         plan.schema == ANZA_PLAN_SCHEMA && plan.epoch == 170,
         "epoch 170 status executable requires the exact Anza cadence plan"
     );
+    periodic253::scope(&plan, &plan_bound)?;
     let (intent, archive, raw_status) = binding(&plan, &plan_bound)?;
     let r2 = r2_config_from_env()?;
     ensure!(
@@ -594,6 +612,7 @@ pub(super) async fn run() -> Result<()> {
     let s3 = s3_client(&r2);
     validate_authenticated_ready_pair(&s3, &r2.bucket, &archive).await?;
     let current = get_mutable_object(&s3, &r2.bucket, &intent.key).await?;
+    periodic253::check_destinations(&plan)?;
     let prior_intent = existing::<DeleteIntent>(&plan.deletion_intent)?;
     if let Some(before) = &prior_intent {
         ensure!(
@@ -608,14 +627,6 @@ pub(super) async fn run() -> Result<()> {
             prior_intent.is_some(),
             "status absent without matching durable deletion intent"
         );
-    }
-    if args.len() == 8 {
-        println!(
-            "{}",
-            serde_json::json!({"epoch":plan.epoch,"authenticated_ready_pair":true,
-            "status_matches_fallback_publication":current.is_some(),"remote_mutations":false})
-        );
-        return Ok(());
     }
     if let Some(done) = existing::<DeletionReceipt>(&plan.deletion_receipt)? {
         ensure!(
@@ -633,11 +644,22 @@ pub(super) async fn run() -> Result<()> {
                 && serde_json::from_slice::<DeleteIntent>(&intent_raw)? == intent,
             "existing deletion receipt binds another intent"
         );
-        println!("{}", plan.deletion_receipt.display());
+        periodic253::recovery(&done, archive.verified_unix_seconds)?;
+        if args.len() == 7 {
+            println!("{}", plan.deletion_receipt.display());
+            return Ok(());
+        }
+    }
+    if args.len() == 8 {
+        println!(
+            "{}",
+            serde_json::json!({"epoch":plan.epoch,"authenticated_ready_pair":true,
+            "status_matches_fallback_publication":current.is_some(),"remote_mutations":false})
+        );
         return Ok(());
     }
     if prior_intent.is_none() {
-        persist(&plan.deletion_intent, &intent)?;
+        persist(&plan.deletion_intent, &intent, &plan.schema)?;
     }
     let intent_raw =
         read_stable_bounded(&plan.deletion_intent, MAX_STATUS_BYTES, "deletion intent")?;
@@ -653,6 +675,13 @@ pub(super) async fn run() -> Result<()> {
     ensure!(
         rechecked == intent && rechecked_archive == archive && rechecked_raw == raw_status,
         "fallback or archive evidence changed before request"
+    );
+    periodic253::check_destinations(&plan)?;
+    ensure!(
+        existing::<DeletionReceipt>(&plan.deletion_receipt)?.is_none()
+            && read_stable_bounded(&plan.deletion_intent, MAX_STATUS_BYTES, "deletion intent")?
+                == intent_raw,
+        "E253 deletion was already completed or the durable intent changed"
     );
     if current.is_some() {
         conditional_delete_epoch_status(&s3, &r2.bucket, plan.epoch, &intent.object_etag).await?;
@@ -672,20 +701,24 @@ pub(super) async fn run() -> Result<()> {
         path: plan.deletion_intent.clone(),
         sha256: sha(&intent_raw),
     };
-    persist(
-        &plan.deletion_receipt,
-        &DeletionReceipt {
-            schema: DELETION_SCHEMA.into(),
-            intent: intent_bound,
-            binding: intent,
-            conditional_delete_request_sent_in_this_invocation: current.is_some(),
-            recovered_absence_from_matching_durable_intent: current.is_none(),
-            authenticated_ready_pair_before: true,
-            authenticated_status_absent_after: true,
-            authenticated_ready_pair_after: true,
-            verified_unix_seconds: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
-        },
-    )?;
+    periodic253::check_destinations(&plan)?;
+    ensure!(
+        bound_bytes(&intent_bound, MAX_STATUS_BYTES, "deletion intent")? == intent_raw,
+        "E253 durable intent changed after request"
+    );
+    let receipt = DeletionReceipt {
+        schema: DELETION_SCHEMA.into(),
+        intent: intent_bound,
+        binding: intent,
+        conditional_delete_request_sent_in_this_invocation: current.is_some(),
+        recovered_absence_from_matching_durable_intent: current.is_none(),
+        authenticated_ready_pair_before: true,
+        authenticated_status_absent_after: true,
+        authenticated_ready_pair_after: true,
+        verified_unix_seconds: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+    };
+    periodic253::recovery(&receipt, archive.verified_unix_seconds)?;
+    persist(&plan.deletion_receipt, &receipt, &plan.schema)?;
     println!("{}", plan.deletion_receipt.display());
     Ok(())
 }
@@ -752,6 +785,7 @@ mod tests {
             operator_intent: None,
             operator_before: None,
             archive_receipt: evidence.clone(),
+            delivery253: None,
             deletion_intent: "invalid-relative-path".into(),
             deletion_receipt: "invalid-relative-path".into(),
         };
