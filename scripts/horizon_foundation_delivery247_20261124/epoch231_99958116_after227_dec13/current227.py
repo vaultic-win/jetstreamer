@@ -74,6 +74,59 @@ def scoped(original,**bindings):
     return env
 
 
+# The native E256 census retains the live unit and process identity. PID 1 can
+# discard the historical ExecStart timestamp and pid on daemon-reload. Accept
+# only the two exact serializations witnessed for this one recovery invocation.
+DELIVERY256_ROOT=V/'horizon256-recovery-reader-delivery-dec13-v1'
+DELIVERY256_UNIT='horizon-upload-256-recovery-reader-dec13-v1.service'
+DELIVERY256_REFS={
+    'claim':pin(DELIVERY256_ROOT/'pipeline-claim.json','47025e9c672d74f757ab3087e3f544cf5fdd5d5c00d39945f17aa865ac091612'),
+    'launch':pin(DELIVERY256_ROOT/'launch.json','1f8debb3f5c7bf5ddb72b19b503c01373b31b6cf33904c0ba098277feaef4bc6'),
+    'admission':pin(DELIVERY256_ROOT/'admission.json','2497e240f463179bbc7e9e5c10da46d69d65c0619bb3c7e6fcba5aacade682ed'),
+}
+DISPATCHER256=V/'horizon256-delivery-recovery-dec13-v1-native/output/horizon-native262-foundation-roster'
+COMMAND256=('{ path='+str(DISPATCHER256)+' ; argv[]='+str(DISPATCHER256)+' --delivery256-recovery-exec '+
+            DELIVERY256_REFS['admission']['sha256']+' ; ignore_errors=no ; start_time=')
+RECORDED256=COMMAND256+'[Sun 2026-12-13 17:03:10 UTC] ; stop_time=[n/a] ; pid=3236557 ; code=(null) ; status=0/0 }'
+RELOADED256=COMMAND256+'[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }'
+PRIOR256=Y
+
+
+def comparable256(row,delivery):
+    """Change only the comparison copy. Keep the full sampled row and capacity intact."""
+    if row is None or delivery is None:
+        return delivery
+    owner=delivery['owner']
+    if row['ExecStart']==owner['ExecStart'] and delivery['claim']!=DELIVERY256_REFS['claim']:
+        return delivery
+    assert all(delivery[k]==r for k,r in DELIVERY256_REFS.items())
+    assert row['Id']==owner['Id']==DELIVERY256_UNIT
+    assert row['InvocationID']==owner['InvocationID']=='9090da0046434fa5892be998b79f78f6'
+    assert row['MainPID']==owner['MainPID']=='3236557'
+    assert type(delivery['ticks']) is int and delivery['ticks']==31200480
+    assert owner['ExecStart']==RECORDED256 and row['ExecStart'] in (RECORDED256,RELOADED256)
+    return dict(delivery,owner=dict(owner,ExecStart=row['ExecStart']))
+
+
+def charged256(census,delivery):
+    actual=census['owners'].get(DELIVERY256_UNIT)
+    compare=comparable256(None if actual is None else actual['systemd'],delivery)
+    # Preserve every original launch, start tick, resource and predecessor check.
+    return PRIOR256['charged256'](census,compare)
+
+
+def sampled256(fleet,delivery):
+    rows=[r for r in fleet['active'] if r['epoch']==256]
+    compare=comparable256(rows[0]['unit'] if rows else None,delivery)
+    # Preserve row identity because report_fields removes exactly this row.
+    return PRIOR256['sampled256'](fleet,compare)
+
+
+# The previous report and both production placement adapters use this same
+# checked API. Keep the old E256 module and its authenticated bytes unchanged.
+Y=scoped(PRIOR256,charged256=charged256,sampled256=sampled256)
+
+
 def generation(e,peer,scope):
     assert e in Y['LANES'] and peer['epoch']==int(e)
     assert peer['publication_authorized'] is False
