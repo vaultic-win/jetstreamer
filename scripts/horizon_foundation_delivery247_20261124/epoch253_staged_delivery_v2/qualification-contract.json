@@ -1,0 +1,102 @@
+{
+  "additional_exact_tests": [
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::exact_sync"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::exact_reader"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::committed_only"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::correct_sample"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::publisher_only"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::staged_only"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::exact_capacity"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::matched_playback"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::whole_readback"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::current_build"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::private_frame_rejects_wrong_origins_or_key_shapes"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::same_frame_handshake_is_directional"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::service_identity_requires_exact_sandbox"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::reader_login_and_trial"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::retained_history_rejects_swapped_invocations_and_foreign_archive"
+    },
+    {
+      "ignored": true,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::retained_history_matches_actual_sealed_metadata"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::staged_dispatch_exposes_no_create_abort_or_legacy_route"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::publication253_staged_v2::tests::frame_errors_never_disclose_supplied_secrets"
+    }
+  ],
+  "admission_issued": false,
+  "collector_sha256": "6f773fc0a7d934ae7f93a3dd0dcd1bea1dbaad13617c3594146dcb6288e23a35",
+  "compiled": false,
+  "compiled_inputs": {
+    "fleet": 724,
+    "native": 354
+  },
+  "donor_fleet": {
+    "path": "/var/lib/jetstreamer/horizon264-114156709-membership-controls-dec13-v3-fleet/accepted-build.json",
+    "sha256": "34aec553a4ec614ba754c7e49a2e7750b9e7d40b6ea9aad2ca582566ee912cdf"
+  },
+  "donor_native": {
+    "path": "/var/lib/jetstreamer/horizon264-114156709-membership-controls-dec13-v3-native/accepted-build.json",
+    "sha256": "71e9ec5e5a2c412860201a789e09621f9590663bc9b0ff52ce992c5f799b2ec5"
+  },
+  "donor_private": "9b8cb171edcbdacb66ece9ee041805ba7198d6fd",
+  "exact_tests": {
+    "fleet": 75,
+    "native": 256
+  },
+  "namespace": "horizon253-staged-controls-dec13-v2",
+  "new_artifacts": null,
+  "publication_authorized": false,
+  "qualified": false,
+  "registry_selectors": 217,
+  "schema": "foundation-epoch253-staged-source-qualification-v2"
+}
