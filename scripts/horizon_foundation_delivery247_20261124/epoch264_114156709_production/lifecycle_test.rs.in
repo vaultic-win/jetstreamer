@@ -1,0 +1,22 @@
+
+#[cfg(test)]
+mod retained264_114156709_lifecycle {
+    use super::*;
+    #[test]
+    fn full_and_strict_share_one_bounded_owner_after_exact_replay_drain() {
+        let (scope,stage)=route("qa-foundation-264-114156709-retained-private-verification-v1.service").unwrap();
+        assert_eq!(stage,Stage::Verify);
+        assert_eq!(scope.runtime,"horizon264-114156709-retained-disk-v1");
+        assert_eq!(scope.envelope(stage),(16<<30,128<<20,("28-29","28-29,92-93")));
+        assert_eq!(scope.envelope(Stage::Dispatch),(1<<30,4<<20,("35","35,99")));
+        assert_eq!(scope.envelope(Stage::Collect),scope.envelope(Stage::Dispatch));
+        let actor=std::str::from_utf8(scope.actor).unwrap();
+        for token in ["positions=28173,blocks=26800,skipped_slots=1373","overlap_positions=20740",
+            "compare-retained264-114156709-strict-overlap","RuntimeMaxSec=11100","MemoryMax=16G",
+            "timeout=7200","timeout=3600","assert drained_inputs() == closed","siblings=[92,93]",
+            "EVIDENCE = 128 << 20","projected_controller(census)"] {
+            assert!(actor.contains(token),"missing {token}");
+        }
+        assert!(route("horizon-qualify-264-114156709-retained-disk-v1.service").is_none());
+    }
+}
