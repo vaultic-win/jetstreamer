@@ -307,6 +307,18 @@ pub(super) const RETAINED_99950049: Window = Window {
     terminal_blockhash: "Dfy51bcWFqw24pLTDhB9fnTfgozphkX5fj5EypZrb1yF",
     capture_ms: 32_520_000,
 };
+pub(super) const RETAINED_99958116: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec12-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99958116-retained-dec12-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec12-v1/images/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99958116-retained-dec12-v1",
+    guard: "horizon-231-99958116-retained-protective-dec12-v1.service",
+    timer: "horizon-231-99958116-retained-protective-dec12-v1.timer",
+    last: 99_958_116,
+    terminal_hash: "EHMZg5zFMJkQp8XDYpD6KTNXPNETCPd99AmEAtF4VjYY",
+    terminal_blockhash: "HLkjpbEcnn7wW2zw7zVL44ej6K1rif1XZwRakGjNMrgU",
+    capture_ms: 32_520_000,
+};
 const RETAINED_99934488_TERMINAL: &str =
     "a2ceb7de117f0d337cb810f273e9db3272e533e68c6cc45702b9c427e36d3269";
 
@@ -376,7 +388,7 @@ fn bootstrap(window: &Window) -> (u64, &'static str) {
 }
 
 fn uses_99919374_bootstrap(unit: &str) -> bool {
-    [DIRECT_99926737.unit, RETAINED_99934488.unit, RETAINED_99941839.unit, RETAINED_99950049.unit].contains(&unit)
+    [DIRECT_99926737.unit, RETAINED_99934488.unit, RETAINED_99941839.unit, RETAINED_99950049.unit, RETAINED_99958116.unit].contains(&unit)
 }
 
 fn uses_99873490_bootstrap(unit: &str) -> bool {
@@ -398,6 +410,9 @@ pub(super) fn worker_sha(window: &Window) -> &'static str {
     match window.unit {
         unit if unit == RETAINED_99941839.unit => {
             "2af55a131aab94e3e686ba342c422d6fcb35db27eec17502ea290a47172d4fc2"
+        }
+        unit if unit == RETAINED_99958116.unit => {
+            "f6dff44a8b211a9f0e4e892e6c8b42d2be7c40be617e1773b56c134554fb8773"
         }
         unit if unit == RETAINED_99950049.unit => {
             "51db07fcf6590b29c3117d94a1e8f00b7e017cae5ce6b56b92f03e41db10a59e"
@@ -633,7 +648,14 @@ fn output_with_intermediate(
     boot: &str,
 ) -> Result<Value> {
     let mut result = output(window, launch)?;
-    if window.unit == RETAINED_99950049.unit {
+    if window.unit == RETAINED_99958116.unit {
+        result["intermediate_checkpoints"]=json!([
+            intermediate_event(window,launch,status,boot,&DIRECT_99926737,DIRECT_99926737_TERMINAL)?,
+            intermediate_event(window,launch,status,boot,&RETAINED_99934488,RETAINED_99934488_TERMINAL)?,
+            intermediate_event(window,launch,status,boot,&RETAINED_99941839,"ae34fd63db68071f6be38a0f71ffed249aac16dd9356338423f208764b35cf0d")?,
+            intermediate_event(window,launch,status,boot,&RETAINED_99950049,"cc4accae3b660047f10df512fe78affbfdf473d1c7c045aeab53f6afe25bd1c9")?,
+        ]);
+    } else if window.unit == RETAINED_99950049.unit {
         result["intermediate_checkpoints"]=json!([
             intermediate_event(window,launch,status,boot,&DIRECT_99926737,DIRECT_99926737_TERMINAL)?,
             intermediate_event(window,launch,status,boot,&RETAINED_99934488,RETAINED_99934488_TERMINAL)?,
@@ -1291,7 +1313,7 @@ pub(super) fn monitor(window: &Window, launch_sha: &str) -> Result<Value> {
         "pid1_exit": exit_ref, "producer": captured, "guard": guard, "timer": timer, "guard_drained": true,
         "private_output": output, "failure": failure, "next_action": next, "publication_authorized": false,
     });
-    if [RETAINED_99941839.unit,RETAINED_99950049.unit].contains(&window.unit) {
+    if [RETAINED_99941839.unit,RETAINED_99950049.unit,RETAINED_99958116.unit].contains(&window.unit) {
         body["state"] = json!(if failure.is_none() { "checkpoint-verified" } else { "failed" });
         body["producer_drained"] = json!(true);
         body["producer_pid"] = json!(pid);
@@ -1360,6 +1382,17 @@ mod tests {
         assert_eq!(worker_sha(&RETAINED_99941839), "2af55a131aab94e3e686ba342c422d6fcb35db27eec17502ea290a47172d4fc2");
         assert_ne!(worker_sha(&RETAINED_99941839), worker_sha(&RETAINED_99934488));
         assert_eq!(RETAINED_99941839.terminal_blockhash, "HS6b6fCeBYEktNDXCVm4RevpPJCEMg5gfLfb7kfn8WUf");
+    }
+    #[test]
+    fn retained_99958116_keeps_bootstrap_worker_and_all_four_prior_seams() {
+        let w=&RETAINED_99958116;
+        assert_eq!(bootstrap(w),(99919374,"HFS3m3gUnemLx1rXvExT5UEtR1SaRCDL7NfWH6MxbGZD"));
+        assert_eq!(w.last-bootstrap(w).0,38742);
+        assert_eq!(worker_sha(w),"f6dff44a8b211a9f0e4e892e6c8b42d2be7c40be617e1773b56c134554fb8773");
+        assert_eq!(w.terminal_hash,"EHMZg5zFMJkQp8XDYpD6KTNXPNETCPd99AmEAtF4VjYY");
+        assert_eq!(w.terminal_blockhash,"HLkjpbEcnn7wW2zw7zVL44ej6K1rif1XZwRakGjNMrgU");
+        assert_eq!([DIRECT_99926737.last,RETAINED_99934488.last,RETAINED_99941839.last,RETAINED_99950049.last], [99926737,99934488,99941839,99950049]);
+        assert_ne!(w.node,RETAINED_99950049.node);
     }
     #[test]
     fn retained_99950049_keeps_original_bootstrap_and_extended_window() {
