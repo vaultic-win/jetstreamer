@@ -95,9 +95,22 @@ def focused(s):
  s=dup_line(s,'    &RETAINED_115167580_266,')
  count=0
  for line in list(s.splitlines()):
-  if 'retained266_115167580::UNIT' in line and ('contains(' in line or line.endswith('UNIT] {')):
+  if 'retained266_115167580::UNIT' in line and 'contains(' in line:
    s=s.replace(line,include(line,'retained266_115167580::UNIT',1),1);count+=1
- assert count==5,count
+ assert count==4,count
+ # This scope has 224 GiB, while the five older owners still have 192 GiB.
+ # Preserve the donor test and independently validate the new registration.
+ marker="                209_916_526_592_u64);\n        }"
+ s=once(s,marker,marker+'''
+        let scope = by_unit(retained266_115174703::UNIT).expect("registered 224 GiB producer");
+        let hourly = first_hourly(scope.unit).expect("registered E266 terminal watcher");
+        assert_eq!(scope.producer_memory, 224_u64 << 30);
+        assert_eq!(scope.control_memory(), 2_u64 << 30);
+        assert_eq!(hourly.replay.control_memory(), disk230::TERMINAL_MEMORY);
+        let charged = scope.producer_memory + (1_u64 << 30)
+            + scope.control_memory() + disk230::CONTROLLER_MEMORY;
+        assert_eq!(charged, 244_276_264_960_u64);
+        assert_ne!(charged, 209_916_526_592_u64);''')
  for op in ('preflight()','live(n)'):
   s=add(s,f'''        if self.unit == retained266_115167580::UNIT {{
             return retained266_115167580::{op};

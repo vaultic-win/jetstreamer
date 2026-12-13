@@ -83,6 +83,10 @@
     {
       "ignored": false,
       "name": "native262::foundation_roster::retained266_115174703::tests::retained_266_115174703_complete_memory_and_tree_reservation"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::focused::tests::startup264_control_memory_matches_the_exact_launch_and_retry"
     }
   ]
 }

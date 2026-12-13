@@ -8,6 +8,7 @@ import runpy
 import subprocess
 
 HERE=Path(__file__).resolve().parent
+OPERATOR=Path('/var/lib/jetstreamer/horizon266-115174703-operator-dec13-v2')
 STATE=Path('/var/lib/jetstreamer/horizon266-115174703-retained-disk-dec13-v1')
 VERIFY=Path('/var/lib/jetstreamer/horizon266-115174703-retained-private-verification-v1')
 SEALER=Path('/var/lib/jetstreamer/horizon-sealer-umask-fixed-candidate-v1/jetstreamer-seal-deployment')
@@ -23,8 +24,8 @@ def main():
     cli.add_argument("--qualified-controls",required=True,type=Path)
     args=cli.parse_args()
     assert os.geteuid()==0 and __debug__
-    v=runpy.run_path(str(STATE/'launch.py'));h=v['common']()
-    for directory in (STATE,STATE/'assets'):
+    v=runpy.run_path(str(OPERATOR/'launch.py'));h=v['common']()
+    for directory in (OPERATOR,STATE,STATE/'assets'):
         h['bound'](h['reference'](directory/'deployment-seal-receipt.json'))
     # seal_dispatch checks actual PID 1 success, drain and all current source maps.
     release=cmd(HERE/'seal_dispatch.py','--roster',args.roster,'--collector',args.collector,'--fleet',args.fleet,'--revision',args.revision,'--qualified-controls',args.qualified_controls)
@@ -35,10 +36,10 @@ def main():
     subprocess.run([str(SEALER),plan['path'],'--plan-sha256',plan['sha256'],'--self-sha256',SEALER_SHA],check=True,timeout=120)
     seal=h['reference'](VERIFY/'deployment-seal-receipt.json')
     hook=cmd(STATE/'prepare_verification.py',release['sha256'],args.revision,'--install')
-    check=cmd(STATE/'launch.py','check',release['sha256'])
+    check=cmd(OPERATOR/'launch.py','check',release['sha256'])
     assert check['startup_scope_verified'] and not check['admission_issued'] and not check['worker_started']
-    command=['sudo','-n','systemd-run','--scope','--quiet','--unit=foundation266-115174703-retained-disk-startup-v1.scope','--property=MemoryMax=512M','--property=MemorySwapMax=0','--','/usr/bin/python3','-IB',str(STATE/'launch.py'),'launch',release['sha256']]
+    command=['sudo','-n','systemd-run','--scope','--quiet','--unit=foundation266-115174703-retained-disk-startup-v1.scope','--property=MemoryMax=512M','--property=MemorySwapMax=0','--','/usr/bin/python3','-IB',str(OPERATOR/'launch.py'),'launch',release['sha256']]
     builds={kind:h['reference'](getattr(args,kind)) for kind in ('roster','collector','fleet')}
-    proof=h['publish'](STATE/'qualified-controls-handoff.json',dict(release=release,installation=hook['installation'],scope=hook['scope'],verification_seal=seal,check=check,native_builds=builds,source_revision=args.revision,command=command,producer_admitted=False,publication_authorized=False))
+    proof=h['publish'](STATE/'qualified-controls-handoff.json',dict(operator_seals=v['source_helper']()['deployed'](h),release=release,installation=hook['installation'],scope=hook['scope'],verification_seal=seal,check=check,native_builds=builds,source_revision=args.revision,command=command,producer_admitted=False,publication_authorized=False))
     print(json.dumps(dict(handoff=proof,release=release,installation=hook['installation'],command=command)),flush=True)
 if __name__=='__main__':main()

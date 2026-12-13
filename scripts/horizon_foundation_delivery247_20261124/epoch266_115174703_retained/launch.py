@@ -14,6 +14,7 @@ if not __debug__:
 
 BASE = Path("/var/lib/jetstreamer")
 ROOT = Path('/home/ubuntu/.jetstreamer-private/qualification-266-115174703-retained-v1')
+OPERATOR=Path('/var/lib/jetstreamer/horizon266-115174703-operator-dec13-v2')
 STATE = Path('/var/lib/jetstreamer/horizon266-115174703-retained-disk-dec13-v1')
 UNIT = 'horizon-qualify-266-115174703-retained-disk-v1.service'
 GUARD = 'horizon-266-115174703-retained-disk-protective-v1'
@@ -33,8 +34,8 @@ COMMON_SHA = "c07d3c22dc345023817301fe3870811d303984231039c4374187496dd542e1ba"
 
 
 def source_helper():
-    path=STATE/'source_policy.py'
-    assert hashlib.sha256(path.read_bytes()).hexdigest()=='9fb7d0f57dfbcf61652331b18d5897ec96ff569abe8de43c079cc49019d9547a'
+    path=OPERATOR/'source_policy.py'
+    assert hashlib.sha256(path.read_bytes()).hexdigest()=='96247e37cfd7de755246132a0121e7e097735bb3ee6c005312a066eef483aba1'
     return runpy.run_path(str(path))
 
 def check_sources(git,build,tip):
@@ -185,9 +186,9 @@ def standing(ops, release_digest):
         local + "render_profile.py": STATE / "render_profile.py",
         local + "account_controller.py": STATE / "account_controller.py",
         local + "account_controller_v1.py": STATE / "account_controller_v1.py",
-        local + "source_policy.py": STATE / "source_policy.py",
-        local + "source-policy.json": STATE / "source-policy.json",
-        "epoch266_115174703_peer_dispatch_v1/source_gate.py": STATE / "source_gate.py",
+        local + "source_policy.py": OPERATOR / "source_policy.py",
+        local + "source-policy.json": OPERATOR / "source-policy.json",
+        "epoch266_115174703_peer_dispatch_v1/source_gate.py": OPERATOR / "source_gate.py",
         local + "disk_startup.py": Path(STARTUP["path"]),
         local + "worker_exec_probe.py": STATE / "assets/worker_exec_probe.py",
         local + "mount_namespace.py": STATE / "assets/mount_namespace.py",
@@ -211,7 +212,7 @@ def standing(ops, release_digest):
         assert ref(artifact["path"]) == artifact
     assert ref(STATE / "profile.json") == PROFILE and ref(STATE / "preflight.json") == PREFLIGHT
     profile, preflight = bound(PROFILE), bound(PREFLIGHT)
-    for directory in (STATE,STATE/'assets',VERIFICATION_DIR):
+    for directory in (OPERATOR,STATE,STATE/'assets',VERIFICATION_DIR):
         seal=bound(ref(directory/'deployment-seal-receipt.json'))
         assert seal['destination']==str(directory) and seal['schema']=='jetstreamer-sealed-deployment-receipt-v1'
         assert seal['sealer_sha256']=='2c939dde066672a13d6119d86dfb2bf460c428fd95e0854da726c6c6419f6853'
