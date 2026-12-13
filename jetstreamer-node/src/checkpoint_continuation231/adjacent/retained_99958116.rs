@@ -4,9 +4,9 @@ use super::*;
 pub(super) const BOOTSTRAP: u64 = 99_919_374;
 pub(super) const END: u64 = 99_958_116;
 pub(super) const RUN_ROOT: &str =
-    "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99958116-retained-dec12-v1";
+    "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99958116-retained-dec13-v2";
 pub(super) const UNIT: &str =
-    "horizon-qualify-checkpoint-continuation-231-99958116-retained-dec12-v1.service";
+    "horizon-qualify-checkpoint-continuation-231-99958116-retained-dec13-v2.service";
 pub(super) const PREDECESSOR: &str = "5670c9bfb7a4471da5d00afa034563bb";
 pub(super) const PREDECESSOR_LAUNCH_SHA: &str =
     "af8b5510ab05aac04c5336f450b9dc75771160cf4b2de66c5c52b4fda6c6609e";
@@ -390,6 +390,38 @@ mod tests {
                     p.hourly_source.sha256 = expected.into();
                 }
                 super::super::validate_plan(&p, &args).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn retained_retry_requires_fresh_unit_and_root_together() {
+        const ORIGINAL_ROOT: &str =
+            "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99958116-retained-dec12-v1";
+        const ORIGINAL_UNIT: &str =
+            "horizon-qualify-checkpoint-continuation-231-99958116-retained-dec12-v1.service";
+        assert_eq!(RUN_ROOT, "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99958116-retained-dec13-v2");
+        assert_eq!(UNIT, "horizon-qualify-checkpoint-continuation-231-99958116-retained-dec13-v2.service");
+        let mut p = plan();
+        p.snapshot = evidence(&format!("/sealed/{SNAPSHOT_NAME}"), SNAPSHOT_SHA);
+        p.worker = evidence("/sealed/worker", WORKER_SHA);
+        p.genesis = evidence("/sealed/genesis.tar.bz2", GENESIS);
+        p.index_projection = evidence("/sealed/index-projection.json", INDEX_PROJECTION);
+        for root in [RUN_ROOT, ORIGINAL_ROOT] {
+            for unit in [UNIT, ORIGINAL_UNIT] {
+                for destination in [RUN_ROOT, ORIGINAL_ROOT] {
+                    p.run_root = root.into();
+                    p.producer_unit = unit.into();
+                    let args = Invocation {
+                        destination: Path::new(destination).join("ledger"),
+                        plan: evidence("/sealed/plan.json", &"3".repeat(64)),
+                    };
+                    assert_eq!(
+                        super::super::validate_plan(&p, &args).is_ok(),
+                        root == RUN_ROOT && unit == UNIT && destination == RUN_ROOT,
+                        "root={root} unit={unit} destination={destination}",
+                    );
+                }
             }
         }
     }
