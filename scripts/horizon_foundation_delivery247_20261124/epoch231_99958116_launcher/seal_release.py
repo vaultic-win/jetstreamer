@@ -31,7 +31,12 @@ def main():
     preflight_ref=I['ref'](STATE/'production-preflight.json');preflight=read(preflight_ref)
     expected_preflight,accepted,source=P['qualify'](preflight['production_namespace_qualification'],read)
     assert expected_preflight==preflight
-    actor_read=runpy.run_path(str(HERE/'projection.py'))['mapped_reader'](accepted,read) if 'metadata_projection' in accepted else read
+    actor_read=read
+    if 'metadata_projection' in accepted:
+        schema=accepted['metadata_projection']['schema']
+        assert schema in ('foundation-231-actor-metadata-projection-v2','foundation-231-actor-metadata-projection-v3')
+        module='projection_v3.py' if schema.endswith('-v3') else 'projection.py'
+        actor_read=runpy.run_path(str(HERE/module))['mapped_reader'](accepted,read)
     scope=actor_read(accepted['scope']);helper=scope['mount_helper']
     assert helper['sha256']==C['MOUNT_HELPER_SHA'] and I['ref'](helper['path'])==helper
     joint={}
