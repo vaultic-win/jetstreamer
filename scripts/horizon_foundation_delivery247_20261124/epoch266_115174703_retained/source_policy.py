@@ -1,7 +1,7 @@
 """Recheck compiled sources and every retained public alias for this generation."""
 from pathlib import Path
 import hashlib,json,re
-POLICY_SHA = 'e5cd5a325f3099a0175404d641a4d414d76e6fd2b3ac35fb285d784f56de2cc1'
+POLICY_SHA = '6235bed550525065a73bb58b246a6d155bfa91b2d559cbe30117dffc14b3e849'
 STATE=Path('/var/lib/jetstreamer/horizon266-115174703-operator-dec13-v2')
 PACKAGE='scripts/horizon_foundation_delivery247_20261124/epoch266_115174703_peer_dispatch_v1/'
 def check_sources(git,build,tip):

@@ -30,7 +30,8 @@ REQUIRED_TESTS = {'collector': ('terminal::hourly::retained266_115174703_poh::te
             'native262::foundation_roster::disk230::tests::retained_266_115174703_active_service_affinity_preserves_the_exact_six_cores',
             'native262::foundation_roster::verification_handoff::tests::retained266_115174703_preserves_after212_dispatch_and_active_verifiers',
             'native262::foundation_roster::retained266_115174703::tests::retained_266_115174703_complete_memory_and_tree_reservation',
-            'native262::foundation_roster::focused::tests::startup264_control_memory_matches_the_exact_launch_and_retry')}
+            'native262::foundation_roster::focused::tests::startup264_control_memory_matches_the_exact_launch_and_retry',
+            'native262::foundation_roster::focused::tests::retained264_114156709_closes_exact_v1043_actor_and_rejects_startup3')}
 
 def recorded_test_outputs(value):
     if isinstance(value, str):

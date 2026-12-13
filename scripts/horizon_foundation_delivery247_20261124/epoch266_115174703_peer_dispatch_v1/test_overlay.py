@@ -71,7 +71,7 @@ class TestOverlay(unittest.TestCase):
         peer=[dict(name=t['selector'],ignored=t['ignored']) for t in R['SELECTORS']]
         self.assertEqual(self.overlay['selectors']['native'][-2:],peer)
         self.assertEqual({k:len(v) for k,v in self.overlay['selectors'].items()},
-                         dict(native=14,collector=6,fleet=5))
+                         dict(native=15,collector=6,fleet=5))
         for selectors in self.overlay['selectors'].values():
             self.assertEqual(len(selectors),len({row['name'] for row in selectors}))
         helper=self.production/'source_policy.py'
