@@ -3,8 +3,12 @@ from pathlib import Path
 from copy import deepcopy
 from contextlib import contextmanager
 import ast
+import datetime
 import hashlib
 import json
+import os
+import tempfile
+import urllib.error
 import runpy
 import stat
 import unittest
@@ -290,8 +294,8 @@ class Capture(unittest.TestCase):
                 records[qid][part]=ref;files[str(path)]=value
         started='2026-12-13T21:00:00+00:00';finished='2026-12-13T21:00:50+00:00';iid='a'*32
         d=dict(schema='foundation-264266-compact-finality-capture-v1',batch=batch,epoch=266,endpoint=CAP['RPC'],invocation_id=iid,
-          comparison=CAP['COMPARISONS']['266'],started_at=started,finished_at=finished,records=records,observations=obs,
-          attempts=[dict(query=q,attempt=1,started_at=started,finished_at=finished,transport_succeeded=True) for q in req],
+          directory=[66305,123],comparison=CAP['COMPARISONS']['266'],started_at=started,finished_at=finished,records=records,observations=obs,
+          attempts=[dict(query=q,attempt=1,started_at=(datetime.datetime.fromisoformat(started)+datetime.timedelta(seconds=4.1*i)).isoformat(),finished_at=(datetime.datetime.fromisoformat(started)+datetime.timedelta(seconds=4.1*i+.05)).isoformat(),transport_succeeded=True) for i,q in enumerate(req)],
           classification='unclassified',source_qualified=False,correction_authorized=False,replay_admitted=False,publication_authorized=False,payload_read=False)
         ref=dict(path=str(folder/'retrieval.json'),sha256=CAP['sha'](CAP['encode'](d)));files[ref['path']]=d
         def read(r):
@@ -301,5 +305,114 @@ class Capture(unittest.TestCase):
             old=d[k];d[k]=value;bad=CAP['sha'](CAP['encode'](d))
             with self.assertRaises(AssertionError):CAP['review'](batch,iid,bad,read)
             d[k]=old
+
+class PrecreatedCapture(unittest.TestCase):
+    def folder(self,parent):
+        p=Path(parent)/'capture';p.mkdir(mode=0o700);os.chown(p,1000,1000);return p
+
+    def test_precreated_identity_empty_modes_owners_and_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=self.folder(tmp);st=p.stat();ident=[st.st_dev,st.st_ino]
+            for bad in ([st.st_dev+1,st.st_ino],[st.st_dev,st.st_ino+1],[True,st.st_ino]):
+                with self.assertRaises(AssertionError):CAP['CaptureDirectory'](p,bad)
+            for uid,gid,mode in [(0,1000,0o700),(1000,0,0o700),(1000,1000,0o750)]:
+                os.chown(p,uid,gid);p.chmod(mode)
+                with self.assertRaises(AssertionError):CAP['CaptureDirectory'](p,ident)
+            os.chown(p,1000,1000);p.chmod(0o700)
+            link=Path(tmp)/'link';link.symlink_to(p)
+            with self.assertRaises((OSError,AssertionError)):CAP['CaptureDirectory'](link,ident)
+            writer=CAP['CaptureDirectory'](p,ident)
+            self.assertEqual(writer.identity,ident);self.assertEqual(writer.inventory(),{});writer.close()
+            (p/'unexpected').write_text('never resume implicitly')
+            with self.assertRaises(AssertionError):CAP['CaptureDirectory'](p,ident)
+
+    def test_fd_exclusive_write_and_replacement_refusal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=self.folder(tmp);writer=CAP['CaptureDirectory'](p,[p.stat().st_dev,p.stat().st_ino])
+            real_open=os.open
+            def owned_open(*a,**kw):
+                fd=real_open(*a,**kw)
+                if a[1]&os.O_CREAT:os.fchown(fd,1000,1000)
+                return fd
+            try:
+                with patch('os.open',owned_open):
+                    result=writer.store('request.json',b'{}\n');self.assertEqual(result['sha256'],CAP['sha'](b'{}\n'))
+                    with self.assertRaises(AssertionError):writer.store('request.json',b'{}\n')
+                    p.rename(Path(tmp)/'retained');new=self.folder(tmp)
+                    with self.assertRaises(AssertionError):writer.store('next.json',b'{}\n')
+                    self.assertFalse((new/'next.json').exists())
+            finally:writer.close()
+
+    def test_directory_replaced_during_write_is_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=self.folder(tmp);writer=CAP['CaptureDirectory'](p,[p.stat().st_dev,p.stat().st_ino])
+            real_open,real_fsync=os.open,os.fsync;swapped=[]
+            def owned_open(*a,**kw):
+                fd=real_open(*a,**kw)
+                if a[1]&os.O_CREAT:os.fchown(fd,1000,1000)
+                return fd
+            def swap(fd):
+                real_fsync(fd)
+                if not swapped:
+                    p.rename(Path(tmp)/'retained');self.folder(tmp);swapped.append(True)
+            try:
+                with patch('os.open',owned_open),patch('os.fsync',side_effect=swap):
+                    with self.assertRaises(AssertionError):writer.store('request.json',b'{}\n')
+                self.assertEqual(list(p.iterdir()),[])
+                self.assertEqual((Path(tmp)/'retained/request.json').read_bytes(),b'{}\n')
+            finally:writer.close()
+
+    def test_modified_existing_file_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=self.folder(tmp);writer=CAP['CaptureDirectory'](p,[p.stat().st_dev,p.stat().st_ino])
+            real_open=os.open
+            def owned_open(*a,**kw):
+                fd=real_open(*a,**kw)
+                if a[1]&os.O_CREAT:os.fchown(fd,1000,1000)
+                return fd
+            try:
+                with patch('os.open',owned_open):
+                    writer.store('request.json',b'{}\n');(p/'request.json').write_bytes(b'[]\n')
+                    with self.assertRaises(AssertionError):writer.store('next.json',b'{}\n')
+            finally:writer.close()
+
+    def test_http_refusal_retains_completed_query_without_retry(self):
+        requests,replies,_=Capture().replies('264');seen=[];files={};clock=[0.0]
+        class Writer:
+            identity=[66305,123]
+            def store(self,name,raw):
+                assert name not in files;files[name]=raw
+                return dict(path='/fixture/'+name,sha256=CAP['sha'](raw))
+        class Response:
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def geturl(self):return CAP['RPC']
+            def read(self,limit):return CAP['encode'](replies[seen[-1]])
+        class Client:
+            def open(self,request,timeout):
+                q=json.loads(request.data);seen.append(q['id'])
+                if len(seen)==1:raise urllib.error.HTTPError(CAP['RPC'],429,'limited',{'Retry-After':'7'},None)
+                if len(seen)==3:raise urllib.error.HTTPError(CAP['RPC'],403,'refused',{},None)
+                return Response()
+        def sleep(n):clock[0]+=n
+        with patch('urllib.request.build_opener',return_value=Client()),patch('time.monotonic',side_effect=lambda:clock[0]),patch('time.sleep',side_effect=sleep):
+            with self.assertRaises(urllib.error.HTTPError):CAP['capture_into']('264','a'*32,Writer())
+        self.assertEqual(seen,[next(iter(requests))]*2+[list(requests)[1]])
+        failure=json.loads(files['failure.json']);self.assertEqual(len(failure['records']),1)
+        self.assertEqual(failure['attempts'][0]['retry_delay_seconds'],7)
+        self.assertEqual(clock[0],11);self.assertNotIn('retrieval.json',files)
+
+    def test_retry_after_and_deadline_are_strict(self):
+        def error(code,value):
+            e=urllib.error.HTTPError(CAP['RPC'],code,'refused',{'Retry-After':value},None);self.addCleanup(e.close);return e
+        self.assertEqual(CAP['retry_delay'](error(429,'9'),0),9)
+        self.assertEqual(CAP['retry_delay'](error(503,'0'),0),4)
+        for code,value,attempt in [(403,'0',0),(429,'0',1),(429,'91',0),(429,'tomorrow',0),(429,'-1',0)]:
+            with self.assertRaises((AssertionError,urllib.error.HTTPError)):CAP['retry_delay'](error(code,value),attempt)
+        with patch('time.sleep') as sleep:
+            with self.assertRaises(AssertionError):CAP['bounded_wait'](4,lambda:3)
+            sleep.assert_not_called()
+            CAP['bounded_wait'](4,lambda:10);sleep.assert_called_once_with(4)
+        with self.assertRaises(ValueError):CAP['Direct']().redirect_request(None,None,None,None,None,None)
 
 if __name__=='__main__':unittest.main()

@@ -3,12 +3,14 @@ from pathlib import Path
 import argparse
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import re
 import stat
 import time
 import urllib.request
+import urllib.error
 
 BATCHES={'264':(264,[114136033,114158848]),'266a':(266,[115135272,115137250,115137824,115145692]),'266b':(266,[115155809,115168248,115173324])}
 COMPARISONS={'264':dict(path='/var/lib/jetstreamer/horizon264-114163221-compact-compare-dec13-v1/output/comparison.json',sha256='20c4e42aa9d005b922f4c9cdba992eba97530f995c1cdc9799870e243cdabbba'),
@@ -79,26 +81,96 @@ def sequence(batch,send):
 class Direct(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):raise ValueError('Unexpected public RPC redirect')
 
-def capture(batch):
+def stamp(s):
+    return (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+
+class CaptureDirectory:
+    """One empty, identity-bound directory; completed files are never replaced."""
+    def __init__(self,folder,precreated=None):
+        self.folder=folder;self.ledger={};self.used=0
+        assert folder.parent.resolve(strict=True)==folder.parent
+        if precreated is None:
+            assert not os.path.lexists(folder)
+            folder.mkdir(mode=0o700)
+        else:
+            assert len(precreated)==2 and all(type(n) is int and n>0 for n in precreated)
+        self.fd=os.open(folder,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:
+            self.identity=self.directory()
+            if precreated is not None:assert self.identity==list(precreated)
+            assert self.inventory()=={},'nonempty capture requires a separately qualified resume'
+        except BaseException:
+            os.close(self.fd);raise
+
+    def directory(self):
+        assert self.folder.resolve(strict=True)==self.folder
+        a,b=os.fstat(self.fd),self.folder.lstat()
+        for s in (a,b):
+            assert stat.S_ISDIR(s.st_mode) and s.st_uid==s.st_gid==1000 and stat.S_IMODE(s.st_mode)==0o700
+        assert stamp(a)==stamp(b)
+        identity=[a.st_dev,a.st_ino]
+        if hasattr(self,'identity'):assert identity==self.identity
+        return identity
+
+    def inventory(self):
+        self.directory();out={};total=0;names=os.listdir(self.fd)
+        assert len(names)<=66
+        for name in names:
+            assert '/' not in name and name.endswith('.json')
+            fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=self.fd)
+            with os.fdopen(fd,'rb') as stream:
+                st=os.fstat(stream.fileno())
+                assert stat.S_ISREG(st.st_mode) and st.st_uid==st.st_gid==1000 and st.st_nlink==1
+                assert stat.S_IMODE(st.st_mode)==0o400 and 0<st.st_size<=LIMIT
+                raw=stream.read(LIMIT+1);assert len(raw)==st.st_size
+                assert stamp(os.fstat(stream.fileno()))==stamp(st)
+            assert stamp(os.stat(name,dir_fd=self.fd,follow_symlinks=False))==stamp(st)
+            total+=len(raw);assert total<=TOTAL
+            out[name]=(stamp(st),sha(raw))
+        assert sorted(os.listdir(self.fd))==sorted(names)
+        self.directory();return out
+
+    def store(self,name,raw):
+        assert '/' not in name and name.endswith('.json') and 0<len(raw)<=LIMIT
+        assert name not in self.ledger and self.used+len(raw)<=TOTAL
+        assert self.inventory()==self.ledger
+        fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400,dir_fd=self.fd)
+        with os.fdopen(fd,'wb') as out:
+            os.fchmod(out.fileno(),0o400);out.write(raw);out.flush();os.fsync(out.fileno())
+        os.fsync(self.fd)
+        after=self.inventory();assert set(after)==set(self.ledger)|{name}
+        assert all(after[k]==v for k,v in self.ledger.items()) and after[name][1]==sha(raw)
+        self.ledger=after;self.used+=len(raw)
+        return dict(path=str(self.folder/name),sha256=sha(raw))
+
+    def close(self):os.close(self.fd)
+
+def retry_delay(error,attempt):
+    assert attempt in (0,1)
+    if attempt or error.code not in (408,429,500,502,503,504):raise error
+    after=error.headers.get('Retry-After','0')
+    assert after.isascii() and after.isdecimal() and int(after)<=DEADLINE,'unsupported Retry-After'
+    return max(4,int(after))
+
+def bounded_wait(delay,remaining):
+    assert 0<=delay<remaining(),'retry/spacing exceeds bounded metadata deadline'
+    time.sleep(delay);remaining()
+
+def capture(batch,precreated=None):
     assert __debug__ and os.getuid()==os.geteuid()==1000
     iid=os.environ.get('INVOCATION_ID','');assert re.fullmatch('[0-9a-f]{32}',iid) and int(iid,16)
-    folder=destination(batch);assert folder.parent.resolve()==folder.parent and not os.path.lexists(folder)
-    folder.mkdir(mode=0o700);assert folder.resolve()==folder and stat.S_IMODE(folder.stat().st_mode)==0o700
-    cutoff=time.monotonic()+DEADLINE;started=now();used=0;records={};attempts=[]
+    writer=CaptureDirectory(destination(batch),precreated)
+    try:return capture_into(batch,iid,writer)
+    finally:writer.close()
+
+def capture_into(batch,iid,writer):
+    cutoff=time.monotonic()+DEADLINE;started=now();records={};attempts=[]
     client=urllib.request.build_opener(urllib.request.ProxyHandler({}),Direct())
     def remaining():
         n=cutoff-time.monotonic();assert n>0,'bounded metadata deadline';return n
-    def store(name,raw):
-        nonlocal used
-        assert '/' not in name and name.endswith('.json') and 0<len(raw)<=LIMIT
-        used+=len(raw);assert used<=TOTAL
-        path=folder/name
-        fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
-        with os.fdopen(fd,'wb') as out:os.fchmod(out.fileno(),0o400);out.write(raw);out.flush();os.fsync(out.fileno())
-        fd=os.open(folder,os.O_DIRECTORY|os.O_NOFOLLOW);os.fsync(fd);os.close(fd)
-        st=path.lstat();assert st.st_uid==1000 and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o400 and path.read_bytes()==raw
-        return dict(path=str(path),sha256=sha(raw))
+    store=writer.store
     def send(query):
+        if attempts:bounded_wait(4,remaining)
         remaining();qref=store(query['id']+'.request.json',encode(query))
         for attempt in range(2):
             begin=now()
@@ -109,21 +181,27 @@ def capture(batch):
                 assert 0<len(raw)<=LIMIT
                 attempts.append(dict(query=query['id'],attempt=attempt+1,started_at=begin,finished_at=now(),transport_succeeded=True))
                 break
-            except OSError:
+            except urllib.error.HTTPError as err:
+                err.close()
+                attempts.append(dict(query=query['id'],attempt=attempt+1,started_at=begin,finished_at=now(),transport_succeeded=False,http_status=err.code))
+                delay=retry_delay(err,attempt);attempts[-1]['retry_delay_seconds']=delay
+                bounded_wait(delay,remaining)
+            except (OSError,http.client.IncompleteRead):
                 attempts.append(dict(query=query['id'],attempt=attempt+1,started_at=begin,finished_at=now(),transport_succeeded=False))
                 if attempt:raise
-                time.sleep(min(4,remaining()))
+                attempts[-1]['retry_delay_seconds']=4
+                bounded_wait(4,remaining)
         rref=store(query['id']+'.response.json',raw);records[query['id']]=dict(request=qref,response=rref)
-        reply=json.loads(raw);check(query,reply);time.sleep(min(4,remaining()));return reply
+        reply=json.loads(raw);check(query,reply);return reply
     try:
         observations=sequence(batch,send);remaining()
     except BaseException:
         store('failure.json',encode(dict(schema='foundation-264266-compact-finality-failure-v1',batch=batch,invocation_id=iid,
-          started_at=started,finished_at=now(),records=records,attempts=attempts,payload_read=False,source_qualified=False)))
+          started_at=started,finished_at=now(),directory=writer.identity,records=records,attempts=attempts,payload_read=False,source_qualified=False)))
         raise
     receipt=dict(schema='foundation-264266-compact-finality-capture-v1',batch=batch,epoch=BATCHES[batch][0],endpoint=RPC,
         invocation_id=iid,started_at=started,finished_at=now(),comparison=COMPARISONS[str(BATCHES[batch][0])],
-        records=records,attempts=attempts,observations=observations,classification='unclassified',
+        records=records,attempts=attempts,directory=writer.identity,observations=observations,classification='unclassified',
         source_qualified=False,correction_authorized=False,replay_admitted=False,publication_authorized=False,payload_read=False)
     return store('retrieval.json',encode(receipt))
 
@@ -137,9 +215,10 @@ def review(batch,iid,receipt_sha,reader):
     assert doc['classification']=='unclassified'
     start=datetime.datetime.fromisoformat(doc['started_at']);end=datetime.datetime.fromisoformat(doc['finished_at'])
     assert start.tzinfo and end.tzinfo and 0<=(end-start).total_seconds()<=DEADLINE
-    used=set()
+    directory=doc['directory'];assert type(directory) is list and len(directory)==2 and all(type(n) is int and n>0 for n in directory)
+    used=set();order=[]
     def replay(query):
-        pair=doc['records'][query['id']];used.add(query['id'])
+        pair=doc['records'][query['id']];used.add(query['id']);order.append(query['id'])
         assert pair['request']['path']==str(folder/(query['id']+'.request.json'))
         assert pair['response']['path']==str(folder/(query['id']+'.response.json'))
         assert reader(pair['request'])==query
@@ -152,7 +231,16 @@ def review(batch,iid,receipt_sha,reader):
         for a in attempts:
             assert start<=datetime.datetime.fromisoformat(a['started_at'])<=datetime.datetime.fromisoformat(a['finished_at'])<=end
     assert {a['query'] for a in doc['attempts']}==used
-    return dict(receipt=ref,invocation_id=iid,batch=batch,observations=doc['observations'],source_qualified=False,
+    assert [a['query'] for a in doc['attempts'] if a['attempt']==1]==order
+    for previous,current in zip(doc['attempts'],doc['attempts'][1:]):
+        delay=(datetime.datetime.fromisoformat(current['started_at'])-datetime.datetime.fromisoformat(previous['finished_at'])).total_seconds()
+        required=previous.get('retry_delay_seconds',4)
+        assert type(required) is int and 4<=required<=DEADLINE and delay>=required
+        if previous['transport_succeeded']:assert current['attempt']==1
+        else:assert current['query']==previous['query'] and current['attempt']==2
+        if 'http_status' in previous:assert previous['http_status'] in (408,429,500,502,503,504)
+
+    return dict(receipt=ref,invocation_id=iid,batch=batch,directory=directory,observations=doc['observations'],source_qualified=False,
                 correction_authorized=False,pid1_and_drain_required=True)
 
 def check_capture(batch,iid,receipt_sha):
@@ -168,11 +256,15 @@ def check_capture(batch,iid,receipt_sha):
         return json.loads(raw)
     result=review(batch,iid,receipt_sha,reader)
     assert {p.name for p in folder.iterdir()}==names
+    st=folder.lstat();assert folder.resolve(strict=True)==folder and stat.S_ISDIR(st.st_mode)
+    assert st.st_uid==st.st_gid==1000 and stat.S_IMODE(st.st_mode)==0o700
+    assert [st.st_dev,st.st_ino]==result['directory']
     return result
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('batch',choices=tuple(BATCHES))
-    parser.add_argument('--check-receipt-sha');parser.add_argument('--invocation-id');args=parser.parse_args()
+    parser.add_argument('--check-receipt-sha');parser.add_argument('--invocation-id');parser.add_argument('--precreated',nargs=2,type=int,metavar=('DEVICE','INODE'));args=parser.parse_args()
     assert bool(args.check_receipt_sha)==bool(args.invocation_id)
-    result=check_capture(args.batch,args.invocation_id,args.check_receipt_sha) if args.check_receipt_sha else capture(args.batch)
+    assert not (args.check_receipt_sha and args.precreated)
+    result=check_capture(args.batch,args.invocation_id,args.check_receipt_sha) if args.check_receipt_sha else capture(args.batch,args.precreated)
     print(json.dumps(result,sort_keys=True))

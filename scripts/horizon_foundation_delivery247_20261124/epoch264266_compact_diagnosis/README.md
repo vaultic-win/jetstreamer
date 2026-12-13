@@ -179,3 +179,30 @@ all three simulated capture sequences and exact readback negatives.
 
 The 11 native tests, one explicit metadata test, new compilers, new index traces,
 public RPC captures and all operational fits remain unrun by this source task.
+
+### Precreated sandbox output
+
+For each unchanged `264`, `266a`, or `266b` batch, root may provision its exact
+fixed destination as an empty directory owned by UID:GID 1000, mode 0700. Pass
+the measured device and inode to the UID1000 capture service:
+
+```text
+capture.py BATCH --precreated DEVICE INODE
+```
+
+The service may retain `ProtectHome=read-only` and grant only
+`ReadWritePaths=EXACT_BATCH_DIRECTORY`. The capture opens that directory with
+`O_DIRECTORY|O_NOFOLLOW`, checks its canonical path, ownership, mode and exact
+device/inode, refuses nonempty directories, and writes exclusively relative to
+the retained FD. Before and after each write it checks directory identity and
+the complete bounded ledger of file identities and hashes. No parent mutation
+is needed. The receipt records the directory binding.
+
+Transient HTTP 408/429/500/502/503/504 may receive one retry. Numeric Retry-After
+is honored with a four-second minimum and the existing 90-second total deadline;
+unsupported or oversized delays fail closed. Redirects remain forbidden.
+Completed queries are never retried. Failure evidence and completed files remain
+in place. Resuming nonempty partial output is deliberately unsupported: an
+owner-approved sealed resume is a separate future change, not a fresh rerun.
+All previous request counts, metadata-only scope, file/total limits, service
+bounds, comparison bindings and unclassified/no-authority flags remain intact.
