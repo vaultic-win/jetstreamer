@@ -111,6 +111,35 @@ class Metadata(unittest.TestCase):
         d[8]['invocation_id']=U1
         with self.assertRaises(AssertionError):C['sequence'](d)
 
+    def test_precreated_fd_identity_and_empty_members(self):
+        from types import SimpleNamespace
+        directory=C['empty_root']
+        actual=SimpleNamespace(st_uid=1000,st_gid=1000,st_mode=0o40700,st_dev=66305,st_ino=441,
+                               st_mtime_ns=1,st_ctime_ns=2,st_size=4096)
+        with patch.object(Path,'resolve',return_value=C['ROOT']),patch.object(Path,'lstat',return_value=actual), \
+                patch('os.listdir',return_value=[]) as listing,patch('os.fstat',return_value=actual) as fstat:
+            self.assertEqual(directory(17,[66305,441]),(dict(directory=[66305,441],files=[]),[]))
+            fstat.assert_called_with(17)
+            for bad in ([66306,441],[66305,442],[66305,0],['66305',441]):
+                with self.assertRaises(AssertionError):directory(17,bad)
+            for key,bad in [('st_uid',0),('st_gid',0),('st_mode',0o40750),('st_mode',0o100700)]:
+                wrong=deepcopy(actual)
+                setattr(wrong,key,bad)
+                fstat.return_value=wrong
+                with self.assertRaises(AssertionError):directory(17,[66305,441])
+            fstat.return_value=actual
+            listing.return_value=['foreign']
+            with self.assertRaises(AssertionError):directory(17,[66305,441])
+
+    def test_precreated_rechecks_after_inventory(self):
+        state=dict(directory=[66305,442],files=[])
+        with patch.dict(C['empty_root'].__globals__,directory=lambda _: [66305,441],
+                        inventory=lambda _: (state,[])):
+            with self.assertRaises(AssertionError):C['empty_root'](17,[66305,441])
+            state['directory'][1]=441
+            state['files']=[dict(path='00.json')]
+            with self.assertRaises(AssertionError):C['empty_root'](17,[66305,441])
+
     def test_mock_fetch_only_permitted_transient_retry(self):
         d=self.expected[1][0]
         import urllib.error

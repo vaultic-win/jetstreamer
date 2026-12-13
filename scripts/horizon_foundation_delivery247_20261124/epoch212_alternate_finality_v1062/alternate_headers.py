@@ -364,19 +364,32 @@ def assemble(ledger,records,unit,recovery,started,finished):
                 publication_authorized=False,replay_admitted=False,payload_read=False)
 
 
-def capture(token,resume):
+def empty_root(fd,precreated):
+    if precreated is not None:
+        device,inode=precreated
+        assert type(device) is type(inode) is int and device==66305 and inode>0
+        assert directory(fd)==[device,inode]
+    ledger,records=inventory(fd)
+    assert not records and not ledger['files']
+    if precreated is not None:
+        assert directory(fd)==ledger['directory']==[device,inode]
+    return ledger,records
+
+
+def capture(token,resume,precreated=None):
     assert os.getuid()==os.geteuid()==os.getgid()==os.getegid()==1000 and token==release()
     unit=iid(os.environ['INVOCATION_ID'])
     signal.alarm(BOUND)
     started=now()
     until=time.monotonic()+BOUND
     assert ROOT.parent.resolve(strict=True)==ROOT.parent
-    if not resume:
+    assert not (resume and precreated is not None)
+    if not resume and precreated is None:
         assert not os.path.lexists(ROOT)
         ROOT.mkdir(mode=0o700)
     fd=os.open(ROOT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
-        ledger,records=inventory(fd)
+        ledger,records=inventory(fd) if resume else empty_root(fd,precreated)
         rows,calls=sequence(records)
         assert unit not in calls
         prior=None
@@ -431,7 +444,9 @@ def main():
     sub.add_parser('verify')
     run=sub.add_parser('capture')
     run.add_argument('release')
-    run.add_argument('--resume',nargs=2,metavar=('PRIOR_IID','PREFIX_SHA'))
+    initial=run.add_mutually_exclusive_group()
+    initial.add_argument('--precreated',nargs=2,type=int,metavar=('DEVICE','INODE'))
+    initial.add_argument('--resume',nargs=2,metavar=('PRIOR_IID','PREFIX_SHA'))
     for mode in ('inspect','check'):
         parser=sub.add_parser(mode)
         parser.add_argument('release')
@@ -440,7 +455,7 @@ def main():
             parser.add_argument('retrieval_sha256')
     args=ap.parse_args()
     if args.mode=='capture':
-        answer=capture(args.release,args.resume)
+        answer=capture(args.release,args.resume,args.precreated)
     else:
         root_proof()
         if args.mode=='verify':
