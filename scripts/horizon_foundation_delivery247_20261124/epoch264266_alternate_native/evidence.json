@@ -1,0 +1,230 @@
+{
+  "base": "caec93d1b170bef4998a6971bce6e9aadd3bdd2d",
+  "build": {
+    "path": "/var/lib/jetstreamer/horizon264266-pre-gcs-compact-build-dec13-v1/accepted-build.json",
+    "sha256": "36bf197a2bfc72df0b66cae3903cb0aff92479ca15e65ef80647725b16bddc1c"
+  },
+  "epochs": {
+    "264": {
+      "acceptance": {
+        "path": "/var/lib/jetstreamer/horizon264-114163221-compact-compare-dec13-v1/accepted-build.json",
+        "sha256": "7cd5bf98e1de26a348d34f2b1c9ccffdcc1cfdc041fa587868abedb39474a901"
+      },
+      "build": {
+        "path": "/var/lib/jetstreamer/horizon264-114163221-compact-compare-dec13-v1/output/build.json",
+        "sha256": "6bfdc353ca0927be2fafee998b3b5a36cf6d52719cff8bcf9173f59c09813961"
+      },
+      "cid_index": {
+        "ctime_ns": 1796612028534584459,
+        "destination": "/home/ubuntu/.jetstreamer-private/qualification-264-114163221-retained-v1/ledger/compact-indexes/264/epoch-264-bafyreidjr3q2eqeytn3eyapobwzwrb6iw5tiu3ovsrc5akqblbysgzahgi-mainnet-cid-to-offset-and-size.index",
+        "device": 66305,
+        "gid": 1000,
+        "inode": 5587170,
+        "kind": "cid-to-offset-and-size",
+        "mode": 384,
+        "mtime_ns": 1796612026521578732,
+        "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-v4/ledger/compact-indexes/264/epoch-264-bafyreidjr3q2eqeytn3eyapobwzwrb6iw5tiu3ovsrc5akqblbysgzahgi-mainnet-cid-to-offset-and-size.index",
+        "sha256": "3da447eec2181b19cedad318654c05bf1344d9a3c3d10cf80076bd17f708f519",
+        "size": 11370508842,
+        "uid": 1000
+      },
+      "comparison": {
+        "path": "/var/lib/jetstreamer/horizon264-114163221-compact-compare-dec13-v1/output/comparison.json",
+        "sha256": "20c4e42aa9d005b922f4c9cdba992eba97530f995c1cdc9799870e243cdabbba"
+      },
+      "drain": {
+        "path": "/var/lib/jetstreamer/horizon264-114163221-compact-compare-dec13-v1/verified-drain.json",
+        "sha256": "26c9ac7f5fcb0109b35ab9cc68d107d42c82532f7cbff7ae67bc9c510ab1605f"
+      },
+      "expected_disagreements": [
+        {
+          "classification": "unclassified",
+          "compact_cid_hex": "01711220068756c79ea60d09fa3ee84ffab9ddc8b3a06b3ec79f23ac69d04485c058e4b3",
+          "compact_present": true,
+          "correction_authorized": false,
+          "finalized_present": null,
+          "raw_offset": 0,
+          "raw_present": false,
+          "raw_size": 0,
+          "scope": "retained-prefix",
+          "slot": 114136033
+        },
+        {
+          "classification": "unclassified",
+          "compact_cid_hex": "017112208028bd586afc00d02a682c06cd850b113ef0b117571e5f063a453ea669b694e7",
+          "compact_present": true,
+          "correction_authorized": false,
+          "finalized_present": false,
+          "raw_offset": 0,
+          "raw_present": false,
+          "raw_size": 0,
+          "scope": "finalized-suffix",
+          "slot": 114158848
+        }
+      ],
+      "invocation_id": "5ed3476ad4fd40808a23faf66b642f32",
+      "launch": {
+        "path": "/var/lib/jetstreamer/horizon264-114163221-compact-compare-dec13-v1/launch.json",
+        "sha256": "363a71e246281a315aa2b3d6740346c4380c93d9842b4d8810767f658868cd1b"
+      },
+      "prior_compact_exception_proof_found": false,
+      "prior_exception_search_scope": "Only named pinned prior source records and source at caec93d1b; not a host-wide evidence inventory",
+      "prior_source_records": [
+        {
+          "path": "/var/lib/jetstreamer/horizon264-114156709-retained-v3-source-close-dec13-v1/output/source-candidate.json",
+          "sha256": "e95089e3bc8784c735ef8e7cbdbc09de5ad0a4caffe8a138214b046d2713548b"
+        },
+        {
+          "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-next-114156709/retained-source-dec12-v1/rpc/index-finalized-comparison.json",
+          "sha256": "96c5e11690e9994a0f6c2f6889e8cbfb5cf30fd6496e702d12cc49ba34a3e338"
+        }
+      ],
+      "source": {
+        "path": "/var/lib/jetstreamer/horizon264-114163221-compact-compare-dec13-v1/sources.json",
+        "sha256": "da82b27e258db2dcb25e638bca805baac80c72c53516e59edf17aa90708fc84e"
+      }
+    },
+    "266": {
+      "acceptance": {
+        "path": "/var/lib/jetstreamer/horizon266-115181040-compact-compare-dec13-v1/accepted-build.json",
+        "sha256": "b1dd3e57c595151716b34a9b6e7299b8d54220c1f87ee2ade5df4973a0de14ae"
+      },
+      "build": {
+        "path": "/var/lib/jetstreamer/horizon266-115181040-compact-compare-dec13-v1/output/build.json",
+        "sha256": "ee10092a0239760450369ff580dff4081ea000fdd74f355942272bff66512294"
+      },
+      "cid_index": {
+        "ctime_ns": 1795221076043187231,
+        "destination": "/home/ubuntu/.jetstreamer-private/qualification-266-115167580-retained-v1/ledger/compact-indexes/266/epoch-266-bafyreihxdx3dwzmgzbfpzo7z4n744c6cjnn63j3mg2mewkauxoa2tgxxqu-mainnet-cid-to-offset-and-size.index",
+        "device": 66305,
+        "gid": 0,
+        "inode": 16866481,
+        "kind": "index",
+        "mode": 292,
+        "mtime_ns": 1795221076043187231,
+        "path": "/var/lib/jetstreamer/horizon266-index-acquire-v1/cache/sealed/epoch-266-bafyreihxdx3dwzmgzbfpzo7z4n744c6cjnn63j3mg2mewkauxoa2tgxxqu-mainnet-cid-to-offset-and-size.index",
+        "sha256": "41c9792e0c142984a28f8f653f970223c5525d3c22bfef0df01cd3f7150ac915",
+        "size": 9348706694,
+        "uid": 0
+      },
+      "comparison": {
+        "path": "/var/lib/jetstreamer/horizon266-115181040-compact-compare-dec13-v1/output/comparison.json",
+        "sha256": "6fa0dd09ab0c9aee5081146304cc2551c7ce0e8d243923de3ed82da740fb9c7a"
+      },
+      "drain": {
+        "path": "/var/lib/jetstreamer/horizon266-115181040-compact-compare-dec13-v1/verified-drain.json",
+        "sha256": "03c148db711ac6c31b4101106025cd6951d60502c9111c9ca7aed6611e3f8e26"
+      },
+      "expected_disagreements": [
+        {
+          "classification": "unclassified",
+          "compact_cid_hex": "01711220d4689ab4607cede9e67247168158075718d6945ed41407ddc16e95ec8d003dad",
+          "compact_present": true,
+          "correction_authorized": false,
+          "finalized_present": null,
+          "raw_offset": 0,
+          "raw_present": false,
+          "raw_size": 0,
+          "scope": "retained-prefix",
+          "slot": 115135272
+        },
+        {
+          "classification": "unclassified",
+          "compact_cid_hex": "01711220c7d969dcf23dc9bafc9dc1b0f6faacaa7e582ddcad04be5efd20a9f705aa53b2",
+          "compact_present": true,
+          "correction_authorized": false,
+          "finalized_present": null,
+          "raw_offset": 0,
+          "raw_present": false,
+          "raw_size": 0,
+          "scope": "retained-prefix",
+          "slot": 115137250
+        },
+        {
+          "classification": "unclassified",
+          "compact_cid_hex": "017112204d79606e7481989f9845f78ae4aa0b9484c2b2876183ecaf56ad36381ef13d5c",
+          "compact_present": true,
+          "correction_authorized": false,
+          "finalized_present": null,
+          "raw_offset": 0,
+          "raw_present": false,
+          "raw_size": 0,
+          "scope": "retained-prefix",
+          "slot": 115137824
+        },
+        {
+          "classification": "unclassified",
+          "compact_cid_hex": "01711220637f58b4b569558b3cd16e14b1e6b383c36a708d81de337d862dd6777826d070",
+          "compact_present": true,
+          "correction_authorized": false,
+          "finalized_present": null,
+          "raw_offset": 0,
+          "raw_present": false,
+          "raw_size": 0,
+          "scope": "retained-prefix",
+          "slot": 115145692
+        },
+        {
+          "classification": "unclassified",
+          "compact_cid_hex": "01711220ce235c43b19afdaf38441f5c5766946ff00d3c4fe14875b61206c555f3f3f76b",
+          "compact_present": true,
+          "correction_authorized": false,
+          "finalized_present": null,
+          "raw_offset": 0,
+          "raw_present": false,
+          "raw_size": 0,
+          "scope": "retained-prefix",
+          "slot": 115155809
+        },
+        {
+          "classification": "unclassified",
+          "compact_cid_hex": "017112208806ab027ebed6add1646f44006a1bbc01e2e01808e42f5c366b5d0775bba5fc",
+          "compact_present": true,
+          "correction_authorized": false,
+          "finalized_present": null,
+          "raw_offset": 0,
+          "raw_present": false,
+          "raw_size": 0,
+          "scope": "retained-prefix",
+          "slot": 115168248
+        },
+        {
+          "classification": "unclassified",
+          "compact_cid_hex": "017112208797f1a5bba2da1da2aeffb8ef923939d80a8f3800510480c84c23b4f6e7204d",
+          "compact_present": true,
+          "correction_authorized": false,
+          "finalized_present": null,
+          "raw_offset": 0,
+          "raw_present": false,
+          "raw_size": 0,
+          "scope": "retained-prefix",
+          "slot": 115173324
+        }
+      ],
+      "invocation_id": "f9eea558becf44dfb6d4274d1b7d9b7f",
+      "launch": {
+        "path": "/var/lib/jetstreamer/horizon266-115181040-compact-compare-dec13-v1/launch.json",
+        "sha256": "ef3f715954daa60f52cd00a59ec3cbc38e055e4a962f2f926eb8690cf5e454e9"
+      },
+      "prior_compact_exception_proof_found": false,
+      "prior_exception_search_scope": "Only named pinned prior source records and source at caec93d1b; not a host-wide evidence inventory",
+      "prior_source_records": [
+        {
+          "path": "/var/lib/jetstreamer/horizon266-115167580-retained-source-build-dec12-v1/output/source-candidate.json",
+          "sha256": "f2c0f5f18af6f127fc5a0198f9d73bc26ec34223c5d6c161f0c33fcbc99216a1"
+        },
+        {
+          "path": "/home/ubuntu/.jetstreamer-private/266-next-115174703-metadata-v1031-dec13/finalized-census.json",
+          "sha256": "0ed25f6191246ff52fab4d951219b8d99976b6bf20c70e273ebb80abbcae1dc5"
+        }
+      ],
+      "source": {
+        "path": "/var/lib/jetstreamer/horizon266-115181040-compact-compare-dec13-v1/sources.json",
+        "sha256": "27daac35b479fd7eb04c72c21071066b60c9d773aacd39eac64f03da52c267b7"
+      }
+    }
+  },
+  "normalization_authorized": false,
+  "schema": "foundation-264266-compact-diagnosis-evidence-v1",
+  "source_qualified": false
+}
