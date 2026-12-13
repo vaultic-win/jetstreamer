@@ -1,0 +1,82 @@
+{
+  "admission_issued": false,
+  "audit": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-99001853-joint-controls-after227-dec13-v5b",
+  "control_issuer_unchanged": true,
+  "guard_started": false,
+  "operator": "/var/lib/jetstreamer/horizon229-99001853-operator-after227-dec13-v5b",
+  "original_operator_source": "scripts/horizon_foundation_delivery247_20261124/epoch229_99001853_postincident_enrollment_v5",
+  "prior_native": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5-native",
+  "producer_started": false,
+  "publication_authorized": false,
+  "qualified": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-99001853-joint-controls-after227-dec13-v5/qualified-controls.json",
+  "replacement_native": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5b-native",
+  "runtime": "/var/lib/jetstreamer/horizon229-99001853-retained-disk-v5",
+  "runtime_launcher_preserved": true,
+  "runtime_members": {
+    "actor.py": {
+      "bytes": 5379,
+      "sha256": "e22475175a21bfada069cf06cb8f189370b2b3cd46da72b45a51fe8e36429530"
+    },
+    "contract.py": {
+      "bytes": 22963,
+      "sha256": "d4a747b5779cd7cf80d4994af3308f4ed740435274c699311a5e78a02a40a3b8"
+    },
+    "history.json": {
+      "bytes": 7681,
+      "sha256": "9d92e2a3ba552a86dcbdc1a883dea795fb1807019eb34560f627e1b188be8f84"
+    },
+    "history.py": {
+      "bytes": 18736,
+      "sha256": "a87df26969938a1c547a381f9d5bba54f6fd08599e2b8d2e4466ba0fefb32cf5"
+    },
+    "launch.py": {
+      "bytes": 45896,
+      "sha256": "0013c25c4da017e99bb9d1bd2849b0df0f3ea4e461d4b1f214c22d177b6b386f"
+    },
+    "lifecycle.py": {
+      "bytes": 9706,
+      "sha256": "4fc5b355eb4c8c4398ef9703d65575036a600b6e6608d07aa3313dc28e82bbcf"
+    },
+    "mount_namespace.py": {
+      "bytes": 9930,
+      "sha256": "755d57d28807777bc5fc1fdceb45afe3cf8767aa24ff6f662df9ff1f0127f435"
+    },
+    "operator_io.py": {
+      "bytes": 7245,
+      "sha256": "471175a4d3b080dfa6b25ec8d3e367777b2051595a2a3415b0ac4df25cd75a61"
+    },
+    "peer227.py": {
+      "bytes": 6052,
+      "sha256": "b862b5b33c9b57253c4ebac1b1a941eb2a3e13453066b1b23be4d8b439e24a26"
+    },
+    "peer231.py": {
+      "bytes": 9724,
+      "sha256": "9941248311ed0c4c8e688c399da5e8b9be2af6aa244d9e47bc3541721485f2a9"
+    },
+    "placement.py": {
+      "bytes": 23015,
+      "sha256": "f42406274504e289ad93e0ff89a0e32f3723ac35dd3eb8f4ebb1fc7ce1fdadb0"
+    },
+    "preflight.json": {
+      "bytes": 6645,
+      "sha256": "4e8dc9038c1e041eb8747d8d68f5a86b9ad956069ac736a76e7c7ce6b330aff4"
+    },
+    "profile.json": {
+      "bytes": 36706,
+      "sha256": "19c7f6f5d6b8cab3aecf8ec1f3e3910b1d0789d9addd7fbabdb41d5afcae86c1"
+    },
+    "strict_prefix.py": {
+      "bytes": 7097,
+      "sha256": "d78ac69c1a6f9cb6d7fd3fd874b56c94ecc018a4e9186af2313e381676c3072f"
+    }
+  },
+  "runtime_resealed": false,
+  "runtime_seal": {
+    "path": "/var/lib/jetstreamer/horizon229-99001853-retained-disk-v5/deployment-seal-receipt.json",
+    "sha256": "550adb46b2b8517fee9d626bb0a5a701cc36702b62c72884fcfc4cfdf7ba8c32"
+  },
+  "schema": "foundation-229-v5b-operator-scope-v1",
+  "source_base": "50de01e35ac90eed793326b102e9767fd48a934f",
+  "startup_operator_replaced": true,
+  "verifier_started": false
+}
