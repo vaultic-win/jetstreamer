@@ -1,0 +1,63 @@
+#[cfg(test)]
+mod after264_114156709_dispatch_tests {
+    use super::*;
+    #[test]
+    fn all_four_dispatchers_keep_their_original_workers_and_collectors() {
+        assert_eq!(AFTER264_DISPATCH.len(), 4);
+        let base = Path::new("/var/lib/jetstreamer");
+        for new in AFTER264_DISPATCH {
+            let (old, stage) = route(new.units[0]).unwrap();
+            assert_eq!(stage, Stage::Dispatch);
+            assert_eq!(old.runtime, new.runtime);
+            let path = base.join(new.state).join(new.units[0]);
+            assert_eq!(old.selected_after264(stage, &path).unwrap().state, new.state);
+            assert_ne!(old.actor, new.actor);
+            for unit in &new.units[1..] {
+                let (registered, action) = route(unit).unwrap();
+                let original = registered.selected_after264(action, &path).unwrap();
+                assert_eq!(original.state, registered.state);
+                assert_eq!(original.actor, registered.actor);
+                assert_ne!(original.state, new.state);
+            }
+        }
+    }
+    #[test]
+    fn after264_preserves_every_prior_dispatch_generation() {
+        let base = Path::new("/var/lib/jetstreamer");
+        for new in AFTER264_DISPATCH {
+            let (old, stage) = route(new.units[0]).unwrap();
+            assert_eq!(old.selected_after264(stage, &base.join(old.state).join(old.units[0])).unwrap().state, old.state);
+            for prior in AFTER227_DISPATCH.iter().chain(AFTER229_DISPATCH).chain(AFTER231_DISPATCH) {
+                if prior.units == old.units && prior.runtime == old.runtime {
+                    assert_eq!(old.selected_after264(stage, &base.join(prior.state).join(old.units[0])).unwrap().state, prior.state);
+                }
+            }
+        }
+    }
+    #[test]
+    fn after264_rejects_cross_lane_and_indirect_dispatchers() {
+        let base = Path::new("/var/lib/jetstreamer");
+        for new in AFTER264_DISPATCH {
+            let (old, stage) = route(new.units[0]).unwrap();
+            for wrong in AFTER264_DISPATCH {
+                if wrong.state != new.state {
+                    assert!(old.selected_after264(stage, &base.join(wrong.state).join(new.units[0])).is_err());
+                    assert!(old.selected_after264(stage, &base.join(new.state).join(wrong.units[0])).is_err());
+                }
+            }
+            assert!(old.selected_after264(stage, &base.join(new.state).join("a/..").join(new.units[0])).is_err());
+            assert!(old.selected_after264(stage, &base.join(new.state).join(new.units[1])).is_err());
+        }
+    }
+    #[test]
+    fn after264_dispatchers_keep_exact_memory_and_cpu_envelopes() {
+        for new in AFTER264_DISPATCH {
+            let (old, _) = route(new.units[0]).unwrap();
+            assert_eq!(new.envelope(Stage::Dispatch), old.envelope(Stage::Dispatch));
+            assert_eq!(new.envelope(Stage::Verify), old.envelope(Stage::Verify));
+            assert_eq!(new.envelope(Stage::Collect), old.envelope(Stage::Collect));
+            assert_eq!(new.units, old.units);
+            assert!(!new.digest_admission);
+        }
+    }
+}

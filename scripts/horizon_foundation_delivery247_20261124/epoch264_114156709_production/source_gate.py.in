@@ -1,0 +1,111 @@
+"""Compare complete E264 controls with their qualified E227 donor and published aliases."""
+import hashlib,json,re,stat,subprocess
+from pathlib import Path
+REPO='/home/ubuntu/workspace/jetstreamer'
+V=Path('/var/lib/jetstreamer');P='scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/'
+DONOR_REVISION='234303882b99fc158a2116fb8dc0a64a6848e493'
+DONORS=E264_DONOR_ACCEPTANCES
+ALIASES=E264_SOURCE_ALIASES
+RETAINED=E264_RETAINED_SOURCES
+CHANGED=E264_CHANGED_SOURCES
+ADDED=E264_ADDED_SOURCES
+SELECTORS=E264_NEW_SELECTORS
+N='tools/singleton211-launch/src/native262/foundation_roster'
+C='tools/horizon266-overlap-compare/src/'
+COUNTS={'roster':(353,234),'collector':(159,381),'fleet':(723,75)}
+def git(*args,raw=None):return subprocess.check_output(['/usr/bin/git','--no-optional-locks','--no-replace-objects','-c','safe.directory='+REPO,'-C',REPO,*args],input=raw,timeout=45)
+def sha(b):return hashlib.sha256(b).hexdigest()
+def bound(r):
+ p=Path(r['path']);s=p.lstat();assert p.resolve()==p and s.st_uid==0 and s.st_nlink==1 and not s.st_mode&0o222 and stat.S_ISREG(s.st_mode) and s.st_size<=16<<20
+ raw=p.read_bytes();assert sha(raw)==r['sha256'];return json.loads(raw)
+def exact(revision,mapping):
+ assert re.fullmatch('[a-f0-9]{40}',revision) and mapping
+ keys=sorted(mapping)
+ for index in range(0,len(keys),64):
+  batch=keys[index:index+64]
+  assert all(not Path(k).is_absolute() and '..' not in Path(k).parts and not any(c in k for c in ('\n','\r',':','\0')) for k in batch)
+  data=git('cat-file','--batch',raw=''.join(revision+':'+k+'\n' for k in batch).encode());start=0
+  for k in batch:
+   end=data.index(b'\n',start);oid,kind,size=data[start:end].split();assert kind==b'blob' and len(oid)==40
+   start=end+1;end=start+int(size);assert data[end:end+1]==b'\n' and sha(data[start:end])==mapping[k],k;start=end+1
+  assert start==len(data)
+def maps(role,body):return body['compiled_depfiles' if role=='collector' else 'per_depfile_source_hashes']
+def combine(values):
+ out={}
+ for m in values.values():
+  for k,v in m.items():assert out.setdefault(k,v)==v
+ return out
+def expected(role,old,new):
+ out={}
+ for dep,original in maps(role,old).items():
+  m=original.copy()
+  for path in CHANGED:
+   if path in m:
+    assert path in new['source_hashes'] and m[path]!=new['source_hashes'][path]
+    m[path]=new['source_hashes'][path]
+  if role=='collector' and C+'terminal/hourly_retained230_next.rs' in m:
+   additions=[C+'terminal/hourly264_114156709.rs',P+'epoch-hashes.txt']
+  elif role!='collector' and N+'.rs' in m:
+   additions=[N+'/retained264_114156709.rs',P+'verify_private.py',P+'peer_dispatch.py',P+'peer227_dispatch.py']
+  else:additions=[]
+  for path in additions:
+   assert path not in m and path in new['source_hashes'];m[path]=new['source_hashes'][path]
+  out[dep]=m
+ return out
+def verify(role,body,operator_revision,tip):
+ role={'native':'roster'}.get(role,role);assert role in COUNTS
+ donor=bound(DONORS[role]);assert donor['source_revision']==DONOR_REVISION and donor['tests_passed'] is True
+ assert body['tests_passed'] is True and body['publication_authorized'] is False and body['pid1_success']
+ expected_maps=expected(role,donor,body)
+ assert maps(role,body)==expected_maps and body['source_hashes']==combine(expected_maps)
+ n,t=COUNTS[role];assert len(body['source_hashes'])==n
+ required=set(donor['additional_exact_tests'])|{r['selector'] for r in SELECTORS[role]}
+ assert len(required)==t and set(body['additional_exact_tests'])==required
+ for name,out in body['additional_exact_tests'].items():
+  assert out.splitlines().count('running 1 test')==1 and out.splitlines().count('test '+name+' ... ok')==1
+  assert '0 failed; 0 ignored' in out and 'FAILED' not in out
+ revision=body['source_revision'];git('merge-base','--is-ancestor',revision,operator_revision);git('merge-base','--is-ancestor',operator_revision,tip)
+ exact(revision,body['source_hashes'])
+ public=dict(RETAINED)
+ for name,digest in body['source_hashes'].items():
+  public_name=ALIASES.get(name,name)
+  assert public.setdefault(public_name,digest)==digest,public_name
+ exact(tip,public)
+ assert all(path in body['source_hashes'] for path in ADDED[role])
+ return dict(role=role,compiled=len(body['source_hashes']),retained=len(public),source_revision=revision,tip=tip,publication_authorized=False)
+
+STATE=V/'horizon264-114156709-retained-disk-v1'
+PLAN=STATE/'controls-plan.json'
+PROJECTOR='c64eeb5a45f8ce6e77567d6afc8da67485698f69c9aaa03eb78fd5d27bc1363c'
+def controls(reference,read,ref):
+ assert reference['path']==str(PLAN)
+ plan=read(reference)
+ assert plan['schema']=='foundation-264-114156709-controls-plan-v1'
+ assert plan['publication_authorized'] is plan['replay_admitted'] is False
+ assert plan['source_gate']==ref(STATE/'source_gate.py')
+ assert plan['projector']==ref(STATE/'account_controller.py')==dict(path=str(STATE/'account_controller.py'),sha256=PROJECTOR)
+ tip=git('rev-parse','origin/account-updates').decode().strip();revision=plan['source_revision']
+ assert git('show','-s','--format=%P',revision).decode().strip()==plan['base']
+ assert git('show','-s','--format=%P',plan['restored']).decode().strip()==revision
+ git('merge-base','--is-ancestor',plan['restored'],tip)
+ overlay=plan['source_overlay'];assert overlay['donor']==DONOR_REVISION and overlay['compiled'] is False
+ assert {k:v['compiled_copy'] for k,v in overlay['paths'].items()}==ALIASES and overlay['retained']==RETAINED
+ assert set(plan['accepted_controls'])==set(plan['control_drains'])=={'native','collector','fleet'}
+ for role in ('native','collector','fleet'):
+  kit=V/('horizon264-114156709-controls-dec13-v1-'+role)
+  accepted=plan['accepted_controls'][role];assert accepted==ref(kit/'accepted-build.json')
+  body=read(accepted);assert body['source_revision']==revision
+  verify(role,body,plan['restored'],tip)
+  review=plan['control_drains'][role];assert review['acceptance']==accepted and review['drain']==ref(kit/'verified-drain.json')
+  drain=read(review['drain'])
+  assert drain['physically_drained'] is True and drain['publication_authorized'] is False
+  assert drain['invocation_id']==body['invocation_id'] and drain['pid1_success']==body['pid1_success']
+  assert drain['build']==body['native_build'] and drain['launch']==body['launch']
+  assert body['artifact']==plan['roster' if role=='native' else role]==ref(body['artifact']['path'])
+ release=read(plan['native_release'])
+ assert plan['native_release']==ref(V/'horizon264-114156709-controls-dec13-v1-native/native-roster-release.json')
+ assert release['build']==plan['accepted_controls']['native'] and release['roster']==plan['roster'] and release['source_revision']==revision
+ assert release['publication_authorized'] is release['producer_admitted'] is False
+ for name in ('source_gate.py','account_controller.py','peer_dispatch.py','peer227_dispatch.py','peer229_strict.py','peer_policy.py','peer_transition.py'):
+  exact(tip,{P+name:ref(STATE/name)['sha256']})
+ return plan
