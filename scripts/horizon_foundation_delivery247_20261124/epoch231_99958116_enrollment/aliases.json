@@ -96,7 +96,7 @@
     },
     "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff.rs": {
       "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained231_99958116.rs",
-      "compiled_sha256": "dc0876075a8c3a4519ba0c42e1b793eddc97513bca5ad4e84339905fee16125a",
+      "compiled_sha256": "90e346b05c1d47bc2d89d38bdd039e7d0698d89c9d72e4bd6ea3cacf0afa9108",
       "donor_copy": "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained264_after212_v1.rs",
       "donor_sha256": "912e1afb71253f285fad4af123f0c18e95ffff2ad10d40ba330772ebcec08ce1",
       "original_sha256": "96627cd3225eeaf234d7445fb99da63c5fd1c0edbe88a5551adb5a8c8f166a09",

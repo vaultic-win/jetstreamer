@@ -1006,6 +1006,50 @@ const RETAINED264_AFTER212: Scope = Scope {
     digest_admission: false,
 };
 
+// Keep the worker and collector routes on their original scopes. The root-owned
+// dispatch link selects the new actor after its individual exchange.
+const AFTER231_DISPATCH: &[Scope] = &[
+    Scope {
+        state: "horizon212-91685157-retained-after231-dispatch-v1",
+        runtime: "horizon212-91685157-retained-disk-dec12-v1",
+        units: [
+            "foundation-212-91685157-retained-verification-dispatch-v1.service",
+            "qa-foundation-212-91685157-retained-private-verification-v1.service",
+            "foundation-212-91685157-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266/dispatch.py"),
+        admin_cores: ("25", "25,89"),
+        verify_cores: ("20-21", "20-21,84-85"),
+        digest_admission: false,
+    },
+    Scope {
+        state: "horizon264-114149276-retained-after231-dispatch-v1",
+        runtime: "horizon264-114149276-retained-disk-v3",
+        units: [
+            "foundation-264-114149276-retained-verification-dispatch-v3.service",
+            "qa-foundation-264-114149276-retained-private-verification-v3.service",
+            "foundation-264-114149276-retained-verification-collect-v3.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266/dispatch.py"),
+        admin_cores: ("35", "35,99"),
+        verify_cores: ("28-29", "28-29,92-93"),
+        digest_admission: false,
+    },
+    Scope {
+        state: "horizon266-115167580-retained-after231-dispatch-v1",
+        runtime: "horizon266-115167580-retained-disk-dec12-v1",
+        units: [
+            "foundation-266-115167580-retained-verification-dispatch-v1.service",
+            "qa-foundation-266-115167580-retained-private-verification-v1.service",
+            "foundation-266-115167580-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266/dispatch.py"),
+        admin_cores: ("63", "63,127"),
+        verify_cores: ("56-57", "56-57,120-121"),
+        digest_admission: false,
+    },
+];
+
 impl Scope {
     fn selected_264<'a>(&'a self, stage: Stage, target: &Path) -> Result<&'a Scope> {
         if stage != Stage::Dispatch || self.units != RETAINED264_AFTER212.units {
@@ -1019,22 +1063,55 @@ impl Scope {
         Ok(self)
     }
 
-    fn dispatch_264(&self, stage: Stage) -> Result<&Scope> {
+    fn replacement(&self, stage: Stage) -> Option<&'static Scope> {
+        if stage != Stage::Dispatch {
+            return None;
+        }
+        AFTER231_DISPATCH.iter().find(|s| s.units == self.units && s.runtime == self.runtime)
+    }
+
+    fn selected_after231(&self, stage: Stage, target: &Path) -> Result<&Scope> {
+        let Some(new) = self.replacement(stage) else {
+            return Ok(self);
+        };
+        let base = Path::new("/var/lib/jetstreamer");
+        let destination = |state: &str| base.join(state).join(self.units[0]);
+        if target.as_os_str() == destination(new.state).as_os_str() {
+            return Ok(new);
+        }
+        if self.units == RETAINED264_AFTER212.units {
+            let selected = self.selected_264(stage, target)?;
+            ensure!(target.as_os_str() == destination(selected.state).as_os_str(),
+                "indirect epoch 264 dispatcher link");
+            return Ok(selected);
+        }
+        ensure!(target.as_os_str() == destination(self.state).as_os_str(),
+            "foreign retained dispatcher link");
+        Ok(self)
+    }
+
+    fn dispatch_after231(&self, stage: Stage) -> Result<&Scope> {
         use std::os::unix::fs::MetadataExt;
-        if stage != Stage::Dispatch || self.units != RETAINED264_AFTER212.units {
+        if self.replacement(stage).is_none() {
             return Ok(self);
         }
         let link = Path::new("/run/systemd/system").join(self.units[0]);
         let before = fs::symlink_metadata(&link)?;
         ensure!(before.file_type().is_symlink() && before.uid() == 0 && before.gid() == 0
             && before.nlink() == 1 && before.mode() & 0o7777 == 0o777,
-            "invalid retained 264 dispatcher link");
+            "invalid retained dispatcher link");
         let target = fs::read_link(&link)?;
-        let selected = self.selected_264(stage, &target)?;
+        let selected = self.selected_after231(stage, &target)?;
+        let file = fs::symlink_metadata(&target)?;
+        ensure!(file.is_file() && file.uid() == 0 && file.gid() == 0
+            && file.nlink() == 1 && file.mode() & 0o7777 == 0o444
+            && fs::canonicalize(&link)?.as_os_str() == target.as_os_str(),
+            "foreign dispatcher fragment");
         let after = fs::symlink_metadata(&link)?;
         ensure!(metadata_identity(&before) == metadata_identity(&after)
             && before.ctime() == after.ctime() && before.ctime_nsec() == after.ctime_nsec()
-            && fs::canonicalize(&link)? == target, "retained 264 dispatcher link changed");
+            && metadata_identity(&file) == metadata_identity(&fs::metadata(&link)?),
+            "retained dispatcher link changed");
         Ok(selected)
     }
 }
@@ -1095,7 +1172,7 @@ impl Scope {
         n: &mut Native,
         stage: Stage,
     ) -> Result<(AuxiliaryOwner, BTreeSet<u64>, u64)> {
-        self.dispatch_generation(stage)?.dispatch_230(stage)?.dispatch_264(stage)?.active_registered(n, stage)
+        self.dispatch_generation(stage)?.dispatch_230(stage)?.dispatch_after231(stage)?.active_registered(n, stage)
     }
 
     fn active_registered(
@@ -1361,6 +1438,71 @@ mod tests {
                     "joint_scope=scope_ref", "a04a1f3d8e32a99d09c54644159f5766bb16d1a6b76f6e11812776be47f0d859"] {
             assert!(actor.contains(pin), "missing {pin}");
         }
+    }
+
+    #[test]
+    fn after231_dispatch_preserves_all_three_workers_and_collectors() {
+        let base = Path::new("/var/lib/jetstreamer");
+        assert_eq!(AFTER231_DISPATCH.len(), 3);
+        for new in AFTER231_DISPATCH {
+            let (worker, stage) = route(new.units[0]).unwrap();
+            assert_eq!(stage, Stage::Dispatch);
+            let target = base.join(new.state).join(new.units[0]);
+            assert_ne!(worker.actor, new.actor);
+            for choice in [worker, new] {
+                let fragment = base.join(choice.state).join(new.units[0]);
+                let selected = worker.selected_after231(stage, &fragment).unwrap();
+                assert_eq!(selected.state, choice.state);
+                assert_eq!(selected.actor, choice.actor);
+                assert_eq!(selected.actor_path(), base.join(choice.state).join("verify-private.py"));
+                assert_eq!(selected.runtime, worker.runtime);
+                assert_eq!(selected.units, worker.units);
+                assert_eq!(selected.envelope(stage), worker.envelope(stage));
+                assert_eq!(selected.envelope(Stage::Verify), worker.envelope(Stage::Verify));
+            }
+            for action in [Stage::Verify, Stage::Collect] {
+                let (registered, got) = route(worker.units[action.index()]).unwrap();
+                assert_eq!(got, action);
+                let selected = registered.selected_after231(action, &target).unwrap();
+                assert_eq!(selected.actor, worker.actor);
+                assert_eq!(selected.state, worker.state);
+                assert_eq!(selected.envelope(action), worker.envelope(action));
+            }
+            let actor = std::str::from_utf8(new.actor).unwrap();
+            for pin in ["joint_dispatch_212_264_266/dispatch.py", "scope=scope[\"worker_scope\"]",
+                "joint_scope=scope_ref", "admission_census", "assert_same_running",
+                "d8ec55236571bf3a35079d832e41d72caa18959c1103aa6faebf768d1e19d6ae",
+                "8cde570eb7b49883b1cb9c3ab68c2c3ea04c40ae0f63907067020d5c151edd71",
+                "161001c245f86ccc02dfb55602ef23e1bfb0b567aaef8b4034778910e5e09f73",
+                "7325da4a1aa643694c7dd2681f869ee5c47b96a1a75e697fc061b9ca255df037"] {
+                assert!(actor.contains(pin), "missing {pin}");
+            }
+        }
+    }
+
+    #[test]
+    fn after231_dispatch_rejects_cross_epoch_and_indirect_routes() {
+        let base = Path::new("/var/lib/jetstreamer");
+        for new in AFTER231_DISPATCH {
+            let (worker, stage) = route(new.units[0]).unwrap();
+            let earlier = base.join(RETAINED264_AFTER212.state).join(worker.units[0]);
+            if new.units == RETAINED264_AFTER212.units {
+                assert_eq!(worker.selected_after231(stage, &earlier).unwrap().actor,
+                    RETAINED264_AFTER212.actor);
+            } else {
+                assert!(worker.selected_after231(stage, &earlier).is_err());
+            }
+            for other in AFTER231_DISPATCH.iter().filter(|s| s.state != new.state) {
+                let foreign = base.join(other.state).join(worker.units[0]);
+                assert!(worker.selected_after231(stage, &foreign).is_err());
+            }
+            for bad in [PathBuf::from(new.units[0]), base.join(new.state).join(new.units[1]),
+                base.join(new.state).join(new.units[2]), base.join(new.state).join(".").join(new.units[0])] {
+                assert!(worker.selected_after231(stage, &bad).is_err());
+            }
+        }
+        let (unrelated, stage) = route("foundation-231-99958116-retained-verification-dispatch-v1.service").unwrap();
+        assert!(unrelated.replacement(stage).is_none());
     }
 
     #[test]
