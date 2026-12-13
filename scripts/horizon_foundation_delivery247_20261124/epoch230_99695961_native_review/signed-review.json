@@ -1,0 +1,244 @@
+{
+  "captures": {
+    "block-99695960": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/230-execution-mismatch-99695961-rpc-v1021-dec12-v1/block-99695960.capture.json",
+      "sha256": "6e011ccbcff6b3877dfc138b0ba5d3e23deeeb8552b1bd5ac7a670c8ef14cf6c"
+    },
+    "block-99695961": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/230-execution-mismatch-99695961-rpc-v1021-dec12-v1/block-99695961.capture.json",
+      "sha256": "daa2031f98ba9042e1d5b5276bdd1fcd2c1d0516e4c3ab03aa5a92ce641a6fd4"
+    },
+    "header-99695960": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/230-execution-mismatch-99695961-rpc-v1021-dec12-v1/header-99695960.capture.json",
+      "sha256": "74ee052abaac2ab0cdc1a55f34ff13c5e4ea4832d9e44311edf6861b78511963"
+    }
+  },
+  "causal_leaf_proven": false,
+  "failure": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/230-execution-mismatch-99695961-v1021-dec12-v1.json",
+    "sha256": "ed457b36d441c7493b9ab7213feb862df0dd8b870a10d0bcb4b1f8c1178ec7a4"
+  },
+  "full_blocks": 31100,
+  "full_positions": 32784,
+  "full_skips": 1684,
+  "normalized_history_accepted": false,
+  "production_admitted": false,
+  "profile": {
+    "path": "/var/lib/jetstreamer/horizon230-99698428-retained-disk-dec12-v2/profile.json",
+    "sha256": "5aaffe46184e6e7029c1b3931306f4fbc432b2623115731a6618d24e53cbf560"
+  },
+  "publication_authorized": false,
+  "replay_bank_hash": null,
+  "required_checkpoint_chain": [
+    {
+      "accounts_hash": "2RzhQHYnDqtmBU96L9AZWXyqQvueaKanehcNhYZNGJTZ",
+      "bank_hash": "5No3vHeucfYpLRKAiW7bUfXg8qzszfMeVCjGhcngG61z",
+      "capitalization": 505530551319139041,
+      "last_blockhash": "5RnP4tgWFkQpNGBH4E6DHgmtuioo7Px8Us4uXdnbrYf2",
+      "next_write_version": 117325814527,
+      "slot": 99665644,
+      "slot_complete": true,
+      "tick_height": 6378601280,
+      "transaction_count": 31157154313,
+      "write_count": 0
+    },
+    {
+      "accounts_hash": "9YHP4eDpztXcQ6XxSMxFPy8oJRHMViSatj8hZemybPtw",
+      "bank_hash": "BcDZw8pV2EpBjPc4HCjtws9SpMZSnAZbSVvyA3Ctqc9N",
+      "capitalization": 505530528136144401,
+      "last_blockhash": "9FmfhTBaom8DWuoF6F9KeU8LMjZaqpGSABkdFMEpicaH",
+      "next_write_version": 117351168029,
+      "slot": 99673304,
+      "slot_complete": true,
+      "tick_height": 6379091520,
+      "transaction_count": 31165149516,
+      "write_count": 215
+    },
+    {
+      "accounts_hash": "77V7YqjqZeNFv7YAvZb6e2MAbHuTErKYBc32ACLKTeo6",
+      "bank_hash": "6k4ixkqStgaxwRpaT4z5Buck7HDwTfgf2vDRhHvGYvU5",
+      "capitalization": 505530504252458361,
+      "last_blockhash": "E3EsRKtj9Wfj4YeABHrixz7nEnB52LGq1AekYxAbmfC2",
+      "next_write_version": 117377034019,
+      "slot": 99681184,
+      "slot_complete": true,
+      "tick_height": 6379595840,
+      "transaction_count": 31173477425,
+      "write_count": 653
+    },
+    {
+      "accounts_hash": "2n92BMm9XpfsVwGnjYawRvfKcnpJiGbd9WAsx4JRniMN",
+      "bank_hash": "GGWyQ73zc92JL7FY1N3wow3rciM79bRDJiQtD44XkKqv",
+      "capitalization": 505530479070614612,
+      "last_blockhash": "372axwQeHB5beBxB8kRDcUNkeAhCA4bY1a9NQdkfbtbM",
+      "next_write_version": 117404387187,
+      "slot": 99689371,
+      "slot_complete": true,
+      "tick_height": 6380119808,
+      "transaction_count": 31182239098,
+      "write_count": 662
+    }
+  ],
+  "restart_snapshot": 99665644,
+  "schema": "foundation-epoch230-99695961-block-review-v2",
+  "signed_source": {
+    "blocks": [
+      {
+        "blockhash": "495vnaaTgzZfLJTeDfMsxgR27ny2eTDq9P1vSe6FVkwm",
+        "parent_slot": 99695959,
+        "previous_blockhash": "HGSbKPHxSTVTbxvzhNaeJbQcpGtFxMMyCytLzVEVzZnq",
+        "slot": 99695960,
+        "token_activity": {
+          "as_program": 18,
+          "header_writable": [
+            927
+          ],
+          "passed": 33,
+          "references": 43
+        },
+        "transactions": 3858,
+        "verified_signatures": 3875,
+        "wire_prefix_count": 3858,
+        "wire_prefix_hashes_sha256": "354e96ecbbb920b0a011feeb931a4797e7f4bff54ca707a26c1ea2d956e56e67"
+      },
+      {
+        "blockhash": "5XqTKpQkFDGhD2j9LgUt5XMrXD6EWg59YAy5WYq7kABZ",
+        "parent_slot": 99695960,
+        "previous_blockhash": "495vnaaTgzZfLJTeDfMsxgR27ny2eTDq9P1vSe6FVkwm",
+        "slot": 99695961,
+        "token_activity": {
+          "as_program": 47,
+          "header_writable": [],
+          "passed": 93,
+          "references": 134
+        },
+        "transactions": 1092,
+        "verified_signatures": 1103,
+        "wire_prefix_count": 384,
+        "wire_prefix_hashes_sha256": "93d505ad8bdc93aa54377e869de31e60d3009578578394ff437caec4d81de84c"
+      }
+    ],
+    "called_writable": {
+      "bytes": 625,
+      "data_hex": [
+        "4a8315a8a8142b77fcfdff",
+        "0c767b00000000000006"
+      ],
+      "err": null,
+      "fee": 5000,
+      "header": [
+        1,
+        0,
+        4
+      ],
+      "instruction_accounts": [
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          11,
+          12
+        ],
+        [
+          6,
+          13,
+          10,
+          0
+        ]
+      ],
+      "key_index": 8,
+      "program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "program_lamports": 1089991680,
+      "programs": [
+        "7vxeyaXGLqcp66fFShqUdHxdacp4k4kwUpRSSeoZLCZ4",
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+      ],
+      "signature": "8PsGNanD9huyztiyjH8asTxxF986xxC8XkrdpujawQ4oajBygMNUb1Xv52zXZesxZw3dMYEogyzQGppu1jkLzcf",
+      "slot": 99695960,
+      "transaction": 927,
+      "upgradeable_loader": false,
+      "wire_base64": "AQZgY8iyH+Rb2UHqNLzuKSgs+m7HKKuGogy7r8HXiRtPZlFQSajvhSmoQ3CuW7QQCQdBzyYWtujHnjk8bFQKfwABAAQPP6r9g39QK3LdrGLMxcMLc0aeZYhF5Vj5kgl6MVbOUL72hnR+6G0tEfSYRfaBpIn7Cp6cp+oXdrC9UEEedeo2ICU/m2PgOhx/Vr1NQo02lIc17K0gZ/xCJKJD2GTI2gL3NLDIKZHt5MrCwsjJfb4Go8jLd+vl2h3OZyarXCq+9LUlov195m57kOGW8wQCTwOAhv+elUIYUVL3TmmX0K58t31KEgBClYDhQxLaVGK3Kb7fU9UDzkeiP0GtyYYVH+/Rgp0G0hBH7OlTDATPQyD3LnXu2eZq3sQ5E9OkeyNk/G2cDGyIujzfJkl61dPhTWYeLGBkrV60KCK731Xjwg11lQbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBqfVFxjHdMkoVmOYaR1etoteuKObS21cc1VbIQAAAADJ+trXujYgsFK+HZag6Y3My7ScIMa3bO0TlIrF+SvrLQan1RcZLFxRIYzJTD1K8X9Y2u4Im6H9ROPb2YoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAG5Eg2mYqeUr3ntRgv273eTieJy//lqw6XYssTZRyL2mb41V35f1ky19PRot3/LD4qIknvV6OL2uyoWne6bphH5sLyj7grPBe7bWM8u9Y5qR7k2OAhjCptJWXVtoFJFUUCDgwAAQIDBAUGBwgJCwwLSoMVqKgUK3f8/f8IBAYNCgAKDHZ7AAAAAAAABg==",
+      "wire_sha256": "6ded2aa8f9a45b9c468346c51d4f152473469c438b8b7550342597e49db7354f"
+    },
+    "parent_votes": [
+      {
+        "account": "3Dm1Adr8LzNsb1QrVmTxgdgqC6tHMiR4mw2fY2t1ZfBu",
+        "bank": "F5XhwNe68EiE7wegRQjFedWzZjALdtaXfB8p2rdG5dAb",
+        "slot": 99695961,
+        "transaction": 383
+      },
+      {
+        "account": "DQRqi1v2un5eSoWxCkheGyVvcxm5LiMnxmSRUXazdGVX",
+        "bank": "F5XhwNe68EiE7wegRQjFedWzZjALdtaXfB8p2rdG5dAb",
+        "slot": 99695961,
+        "transaction": 937
+      },
+      {
+        "account": "8XgHUtBRY6qePVYERxosyX3MUq8NQkjtmFDSzQ2WpHTJ",
+        "bank": "F5XhwNe68EiE7wegRQjFedWzZjALdtaXfB8p2rdG5dAb",
+        "slot": 99695961,
+        "transaction": 940
+      },
+      {
+        "account": "HxRrsnbc6K8CdEo3LCTrSUkFaDDxv9BdJsTDzBKnUVWH",
+        "bank": "F5XhwNe68EiE7wegRQjFedWzZjALdtaXfB8p2rdG5dAb",
+        "slot": 99695961,
+        "transaction": 1090
+      }
+    ],
+    "previous_vote_accounts": 1029,
+    "runtime_failed_vote": {
+      "account": "3Dm1Adr8LzNsb1QrVmTxgdgqC6tHMiR4mw2fY2t1ZfBu",
+      "bytes": 330,
+      "entry": 383,
+      "err": null,
+      "fee": 5000,
+      "signature": "5pxwwfANPL8oRWqKc9zkT2PdTyQp9cYUaDxZrCYJHXppjxFLSx3X3VXSRk3igLvEXGwcL7JCuhy8mysuBs4Ltbaz",
+      "signer": "7ek3CDbxpGRdCVTJJpj6WPHmZrJqBCQ2RBQoqLHitx5L",
+      "slot": 99695961,
+      "transaction": 383,
+      "vote": {
+        "bank": "F5XhwNe68EiE7wegRQjFedWzZjALdtaXfB8p2rdG5dAb",
+        "slots": [
+          99695960
+        ],
+        "tag": 2,
+        "timestamp": 1633335973
+      },
+      "wire_base64": "AfFuTEFbUCTPKCrrl+KeDYXbPvuH6Y+sIIoQ7XJyfF3nTptIDmtuVyYiZiANWjF0GKvIqVeY8DlITWqagS+W7wMBAAMFYtFGRjkN/oK+nzHbOENYAR3jqxM8V4cg6TZhJtzixf8g/BkGuMntQ0Srk8FGN/Dbe5eGjOBG416FIlkKbo/9cAan1RcZLwqvxvJl4/t3zHragsUp0L47E24tAFUgAAAABqfVFxjHdMkoVmOYaR1etoteuKObS21cc1VbIQAAAAAHYUgdNXR0u3xNdiTr072z2DVec9EQQ/wNo1OAAAAAAC6lR1NSvXdSx0WK8w8ICuHehdUiQ+EDIgT50cN3MnuUAQQEAQIDAD0CAAAAAQAAAAAAAABYPfEFAAAAANEsqM1w8VRqZlQmV02X0XGaWR3aRfJyIiSJsI5Hq+wMAaW6WmEAAAAA",
+      "wire_sha256": "bec0bc4cc20daf7b5c56966b116bc69a6cf48eae3962492e26522140d75ec097"
+    },
+    "signed_parent_bank": "F5XhwNe68EiE7wegRQjFedWzZjALdtaXfB8p2rdG5dAb",
+    "signed_parent_slot": 99695960,
+    "signed_previous_bank": "7b147hwJkpcd4Tiwb6KowL5h7hPfkbKys3BrSukAvTe",
+    "signed_previous_slot": 99695959,
+    "token_transfers": {
+      "account_data_hash_observed": false,
+      "decimals": 6,
+      "direct_transfer_checked": 31606,
+      "inner_transfer": 15803079,
+      "program_lamports_changed": false
+    }
+  },
+  "strict_prefix": {
+    "all_record_fields_required": true,
+    "blocks": 22500,
+    "first_slot": 99665645,
+    "last_slot": 99689371,
+    "positions": 23727,
+    "raw_write_end_exclusive": 117404387187,
+    "raw_write_start": 117325814527,
+    "raw_write_translation": false,
+    "skips": 1227
+  },
+  "terminal_accounts_hash": "DCqUXsRBPb7XEmsXFNkCu737g1cbgKD5aN36rWvtQWiJ",
+  "terminal_blockhash": "a511BKLZBwhdoddSWVxbEWAfVR4wWLar9744tR99SGX",
+  "terminal_slot": 99698428
+}
