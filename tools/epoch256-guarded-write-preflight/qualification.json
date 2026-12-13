@@ -1,0 +1,55 @@
+{
+  "donor": "c796cf62ebce5b84519b6a598e8785d14d1bf57c",
+  "eligible_for_admission": false,
+  "engine_unchanged": true,
+  "extern_names": [
+    "aws_credential_types",
+    "aws_sdk_s3",
+    "aws_types",
+    "libc",
+    "serde",
+    "serde_json",
+    "sha2",
+    "tokio",
+    "url"
+  ],
+  "publication_authorized": false,
+  "schema": "foundation-epoch256-r2-write-probe-source-v1",
+  "source_hashes": {
+    "tools/epoch256-guarded-write-preflight/engine.rs": "2c1e209603b0a24e38be5fd571b5d78c05cc6bc46af761f6b4c2cc046f4a2eb7",
+    "tools/epoch256-guarded-write-preflight/main.rs": "bad19e9da52dcbcd4a82394fd1b396171cad8eb66f52dc458037c35e8f29fc48",
+    "tools/epoch256-guarded-write-preflight/policy.rs": "6a5522d12a3206f78caf72b5d333131b976e09366e662ab552d8be345e3e945a"
+  },
+  "tests": [
+    "engine::tests::probe_has_exact_missing_create_journal_abort_missing_order",
+    "engine::tests::either_existing_or_unreadable_key_prevents_all_mutation",
+    "engine::tests::existing_intent_prevents_create",
+    "engine::tests::denied_or_uncertain_create_is_never_retried_and_has_no_abort_id",
+    "engine::tests::failed_id_journal_still_aborts_memory_id_and_never_accepts",
+    "engine::tests::abort_failure_leaves_durable_id_and_no_acceptance",
+    "engine::tests::post_head_failure_and_abort_journal_failure_never_accept",
+    "engine::tests::recovery_has_no_create_and_only_uses_supplied_durable_id",
+    "policy::tests::endpoint_allows_only_exact_account_and_canonical_bucket",
+    "policy::tests::opaque_id_is_only_a_bounded_noncontrol_server_value",
+    "policy::tests::unknown_plan_fields_are_rejected",
+    "policy::tests::exact_history_target_and_ordinary_metadata_are_mandatory",
+    "policy::tests::fresh_gate_rejects_future_expired_foreign_and_overlong_validity",
+    "lock_tests::holder_requires_the_exact_pid_and_lock",
+    "lock_tests::exact_attempts_and_archive_identity_are_required",
+    "lock_tests::prior_playback_is_evidence_only"
+  ],
+  "donor_acceptance": {
+    "path": "/var/lib/jetstreamer/horizon253-r2-write-preflight-dec12-v1/accepted-build.json",
+    "sha256": "bc403f274212dce054867f4b600082d779994c2800775e774f5998e927121d44"
+  },
+  "retained_failures": [
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/256-delivery-git-failure-65956c0b-v1003-dec12-v1/failed-drain.json",
+      "sha256": "5614e0c5e276daec210336cb9d0aa4c4f4511cba55822561900ad8dfa7b902b8"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/256-delivery-r2-failure-aa101df9-v1014-dec12-v1/failure.json",
+      "sha256": "536e9b6ead40e89c58bd985a2c4b9df94455b751d0caf3f6e7f8c1e533b5f969"
+    }
+  ]
+}
