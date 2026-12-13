@@ -1228,7 +1228,7 @@ pub static SOLANA_V1_6_17_RUNTIME: RuntimeDescriptor = RuntimeDescriptor {
 pub static SOLANA_V1_6_20_RUNTIME: RuntimeDescriptor = RuntimeDescriptor {
     backend: RuntimeBackend::SolanaV1_6_20,
     identity: RuntimeIdentity {
-        name: "solana-v1.6.20",
+        name: "solana-v1.6.20-e230-99695961-observe-stock-v1",
         revision: SOLANA_V1_6_20_REVISION,
         rust_toolchain: "rustc 1.51.0 (2fd73fabe 2021-03-23)",
         target: Some("x86_64-unknown-linux-gnu"),

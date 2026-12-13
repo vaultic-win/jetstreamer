@@ -64,6 +64,7 @@ pub struct RuntimeState {
     last_accounts_clean_block_height: u64,
     accounts_shrink_consumed_budget: usize,
     execution_wave_metrics: ExecutionWaveMetrics,
+    observer_230: crate::wire_observe::Observer,
 }
 
 #[derive(Default)]
@@ -167,6 +168,7 @@ impl RuntimeState {
                 // Reject out-of-era archives from their committed filename
                 // before spending resources extracting or decoding them.
                 validate_candidate_snapshot_slot(archive_slot)?;
+                if archive_slot != 99_665_644 { return Err("wrong diagnostic snapshot".into()); }
                 let loaded = snapshot::load_archive(
                     archive_path_ref,
                     &state_dir,
@@ -174,6 +176,10 @@ impl RuntimeState {
                     &additional_builtins,
                 )?;
                 validate_candidate_snapshot_slot(loaded.bank.slot())?;
+                if loaded.bank.slot() != 99_665_644 || !stable_cluster ||
+                    loaded.expected_accounts_hash.to_string() != "2RzhQHYnDqtmBU96L9AZWXyqQvueaKanehcNhYZNGJTZ" {
+                    return Err("wrong diagnostic source".into());
+                }
                 let source = InitializedSource::SnapshotArchive {
                     archive_path: archive_path.clone(),
                     expected_accounts_hash: loaded.expected_accounts_hash.as_ref().to_vec(),
@@ -212,6 +218,7 @@ impl RuntimeState {
                 enforce_candidate_range: true,
                 last_accounts_clean_block_height: 0,
                 accounts_shrink_consumed_budget: 0,
+                observer_230: Default::default(),
                 execution_wave_metrics: ExecutionWaveMetrics::new(
                     env::var_os(WAVE_METRICS_ENV).is_some(),
                 ),
@@ -424,6 +431,9 @@ impl RuntimeState {
             self.execution_wave_metrics.observe(&execution_waves);
         }
 
+        if request.slot == 99_695_960 || request.slot == 99_695_961 {
+            self.observer_230.entry(&request, &transactions, &outcomes, &writes, &self.bank);
+        }
         self.next_entry_index = self
             .next_entry_index
             .checked_add(1)
@@ -462,6 +472,9 @@ impl RuntimeState {
             let request = &entry.request;
             if self.enforce_candidate_range {
                 validate_candidate_entry_slot(request.slot)?;
+                if request.slot < 99_665_645 || request.slot > 99_698_428 {
+                    return Err("outside diagnostic profile".into());
+                }
             }
             if request.slot < current_slot {
                 return Err(format!(
@@ -626,6 +639,7 @@ impl RuntimeState {
         let writes = self.freeze_root_and_drain()?;
         let accounts_hash = self.bank.update_accounts_hash();
         self.execution_wave_metrics.report("checkpoint");
+        crate::wire_observe::checkpoint(&self.bank, &accounts_hash, writes.len(), self.write_cursor);
         Ok(Checkpoint {
             slot: self.bank.slot(),
             bank_hash: self.bank.hash().as_ref().to_vec(),
@@ -768,6 +782,7 @@ impl RuntimeState {
             enforce_candidate_range: false,
             last_accounts_clean_block_height: 0,
             accounts_shrink_consumed_budget: 0,
+            observer_230: Default::default(),
             execution_wave_metrics: ExecutionWaveMetrics::new(false),
         }
     }

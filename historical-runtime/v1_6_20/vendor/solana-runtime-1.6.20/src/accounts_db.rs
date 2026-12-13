@@ -3927,6 +3927,7 @@ impl AccountsDb {
         };
         let dirty_keys = hashes.iter().map(|(pubkey, _hash)| *pubkey).collect();
 
+        crate::epoch230_observe::leaves(slot, &hashes);
         let ret = AccountsHash::accumulate_account_hashes(hashes);
         accumulate.stop();
         let mut uncleaned_time = Measure::start("uncleaned_index");

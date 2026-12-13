@@ -1,6 +1,7 @@
 mod leader_schedule;
 mod poh_backend;
 mod runtime;
+mod wire_observe;
 mod snapshot;
 
 use jetstreamer_historical_protocol::{
@@ -13,7 +14,7 @@ use runtime::{ProcessEntriesError, RuntimeState};
 use solana_sdk::system_instruction::MAX_PERMITTED_DATA_LENGTH;
 use std::{io, mem};
 
-const BACKEND_ID: &str = "solana-v1.6.20";
+const BACKEND_ID: &str = "solana-v1.6.20-e230-99695961-observe-stock-v1";
 const SOLANA_TAG: &str = "v1.6.20";
 const SOLANA_COMMIT: &str = "77bdb45d4af61fc687161ec06cc0178ff79726d5";
 const ENTRY_CHUNK_TARGET_BYTES: u64 = (MAX_FRAME_BYTES / 2) as u64;
@@ -535,7 +536,7 @@ mod tests {
     fn handshake_is_explicitly_unqualified_candidate() {
         let handshake = handshake();
         assert_eq!(handshake.protocol_version, PROTOCOL_VERSION);
-        assert_eq!(handshake.backend_id, "solana-v1.6.20");
+        assert_eq!(handshake.backend_id, "solana-v1.6.20-e230-99695961-observe-stock-v1");
         assert_eq!(
             handshake.solana_commit,
             "77bdb45d4af61fc687161ec06cc0178ff79726d5"
