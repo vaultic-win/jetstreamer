@@ -12,16 +12,27 @@ The actor drops to UID and GID 1000 with no supplementary groups, no capabilitie
 
 ## Operator sequence
 
-Use a clean published checkout containing this package, preserving the original parent ancestry and all existing aliases. Use the latest accepted report from the same controls generation as v1048, with E212 and E266 active and E264 fully closed. The staged E253 projection and all other current consumers must pass the inherited V7 validator. A changed roster, authority set, boot or source mapping requires a new reviewed binding. Keep the operator checkout and stage separate.
+Use a clean published checkout that contains this package, `epoch229_after256_v1049/current256.py`, the original parent ancestry and all existing aliases. Keep the operator checkout and fresh staging directory separate.
+
+Use the latest accepted report with E212 and E266 active and E264 fully closed. Preserve the recorded generation even when the report predates both E256 switches. The live admission always uses E256 roster release `3148ea00` after the switches. It validates the qualified controls, both idle dispatchers, the retained original workers and their collectors. A report from the newer generation must also bind its E256 evidence. Never omit either switch or substitute a prior dispatcher. The earlier admission path remains available only before either switch.
+
+The command below assumes E253 is still uploading and E256 has no new upload. Once E253 closes, append `--completion253 "$COMPLETION253_SHA"` with its verified completion. If E256 then starts, also append `--shipment256 "$CLAIM256_SHA"` with the active recovery pipeline claim. The report must retain the E253 completion and deletion evidence when it records that closure. Admission checks any later transition against current receipts and a fresh roster, including E256's actual invocation, start ticks, CPUs 52–55, 32 GiB memory and 1 GiB storage charge. A partial switch, omitted claim, completed E256 or closed E212 or E266 requires a fresh review.
 
 ```sh
 PACKAGE=scripts/horizon_foundation_delivery247_20261124/epoch229_postincident_v1048
+sudo -n /usr/bin/python3 -IB "$PACKAGE/../epoch229_after256_v1049/test_offline.py" -v
 sudo -n /usr/bin/python3 -IB "$PACKAGE/test_offline.py" -v
 sudo -n --preserve-env=SSH_AUTH_SOCK,GIT_SSH_COMMAND /usr/bin/python3 -IB "$PACKAGE/prepare.py" \
-  --revision "$(git rev-parse HEAD)" --report "$REPORT_PATH" "$REPORT_SHA" --stage "$FRESH_STAGE"
+  --revision "$(git rev-parse HEAD)" --report "$REPORT_PATH" "$REPORT_SHA" --stage "$FRESH_STAGE" \
+  --recovery256 \
+  3052c7210904fe97269ca3de6faaa3789ff2b23ffa7c0f46adf7316f51b3d66a \
+  38477df3e0dc38758887bdd09aa44c6be3a348a844ffa35ba9482d1ad06a374f \
+  d2d89cc09443a9c0d5e3e93694d89c98d61de21123dba467d37b70eaa44c3021
 ```
 
-Check the returned digest of `prepared.json`. Execute its exact `seal` vector and then its `run` vector once. The latter reauthenticates the source, controls, history, held identities and idle state, checks the report deadline, obtains a fresh native roster, and rechecks under the shared lock. The controller starts with unrestricted affinity through the full fit before pinning to 0 and 6. Reserve their SMT siblings 64 and 70. Limits are 2 GiB for the actor, 1 GiB for a guard, 512 MiB for the controller, zero swap and 144 MiB total incremental persistent storage. The fixture lasts at most 90 seconds with 90 seconds of report headroom. Serialize other unregistered admissions until physical exit.
+Allow more than 180 seconds before the report deadline. For example, v1049 was sampled at 14:22:20 UTC on 13 December 2026 and cannot support this fixture from 14:49:20 onward. Use a new accepted observation for the next window. The operator does not create observations.
+
+Check the returned digest of `prepared.json` and its 36 planned members, including `current256.py` and `request.json`. Execute its exact `seal` vector and then its `run` vector once. The latter reauthenticates the source, controls, history, held identities and idle state, checks the report deadline, obtains a fresh native roster, and rechecks under the shared lock. The controller starts with unrestricted affinity through the full fit before pinning to 0 and 6. Reserve their SMT siblings 64 and 70. Limits are 2 GiB for the actor, 1 GiB for a guard, 512 MiB for the controller, zero swap and 144 MiB total incremental persistent storage. The fixture lasts at most 90 seconds with 90 seconds of report headroom. Serialize other unregistered admissions until physical exit.
 
 Require `/var/lib/jetstreamer/horizon229-99001853-postincident-view-dec13-v2/verified-drain.json` and its digest. It must identify two guard successes, actor exit, empty consumer scans, the unchanged old directory and the new fixture tree retained by no-replace rename inside the kit. Preserve all results on failure. If a guard cannot identify the copied worker under the compiled literal, stop. A fresh root-specific parent build and matching fresh qualification would then be necessary.
 

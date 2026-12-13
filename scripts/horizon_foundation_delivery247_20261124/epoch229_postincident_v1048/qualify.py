@@ -238,19 +238,19 @@ def qualify(sha):
     assert I['namespace']('/proc/self/ns/mnt')==host and Path('/proc/sys/kernel/random/boot_id').read_text().strip()==BOOT
     ref,r,seal,root,tip=checked(sha)
     old=vacant()
-    j=A['helpers']()
-    pair=A['review'](j,r['report'],root)
+    j=A['selected'](r,I['read'])
+    pair=A['review'](j,r['report'],root,r['control_activation'])
     assert pair['original']['checked_source']==tip
     census,basis=A['census'](j,pair)
     with C['LOCK'].open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         assert checked(sha)==(ref,r,seal,root,tip)
-        assert A['review'](j,r['report'],root)==pair
+        assert A['review'](j,r['report'],root,r['control_activation'])==pair
         assert vacant()==old
         idle=[I['no_consumers'](HOST,TRACE),I['no_consumers'](ROOT,H['OLD_TRACE'])]
         fit=A['fit_then_pin'](lambda:A['price'](j,pair,basis))
         floor=basis['capacity']['required_disk_bytes']
-        f=C['record'](KIT/'fit.json',dict(fit=fit,policy=C['policy'](),report=r['report'],release=C['RELEASE'],
+        f=C['record'](KIT/'fit.json',dict(fit=fit,policy=C['policy'](),report=r['report'],release=r['release'],
                       pair=pair,census=census,minimum_free_bytes=floor,replay_admitted=False,publication_authorized=False),0o400)
         s=dict(schema='foundation-229-postincident-view-scope-v2',policy=C['policy'](),request=ref,fit=f,
                floor=floor,host_mount_namespace=host,profile=r['profile'],boot_id=BOOT,**skeleton())

@@ -61,7 +61,7 @@ class Check(unittest.TestCase):
     def test_preserved_sources(self):
         bridge=A['bridge'](git,git('rev-parse','HEAD').decode().strip())
         self.assertEqual((bridge['verified_files'],bridge['restored_paths']),(1014,13))
-        self.assertEqual(len(A['source_set'](TREE)),34)
+        self.assertEqual(len(A['source_set'](TREE)),35)
         for name,p in A['source_set'](TREE).items():
             if name.endswith('.py'):
                 ast.parse(p.read_bytes())
@@ -80,6 +80,106 @@ class Check(unittest.TestCase):
                   publication_authorized=False,roster=rr['roster'])
         A['report_lineage'](pair,pair['report'],H['read'])
         self.reject(A['report_lineage'],dict(pair,version=1047),pair['report'],H['read'])
+
+    def test_exact_post_switch_controls_and_report(self):
+        j=A['helpers'](True)
+        switches=['38477df3e0dc38758887bdd09aa44c6be3a348a844ffa35ba9482d1ad06a374f',
+                  'd2d89cc09443a9c0d5e3e93694d89c98d61de21123dba467d37b70eaa44c3021']
+        selected=[j['QUAL']['sha256'],*switches]
+        read=A['I']['read']
+        b=A['binding'](j,read,None,selected)
+        x=j['scope'](b,read)
+        controls={k:read(v) for k,v in j['BUILDS'].items()}
+        release=read(j['RELEASE'])
+        request=dict(control_activation=b,release=j['RELEASE'])
+        self.assertEqual(A['selected'](request,read)['RELEASE'],j['RELEASE'])
+        self.reject(A['selected'],dict(request,release=C['RELEASE']),read)
+        self.reject(A['binding'],j,read,None,selected,'3'*64)
+        proofs={}
+        for e,r in j['routes'](TREE,j['PUBLIC'],j['D'].git).items():
+            ref=b['switches'][e]
+            doc=read(ref)
+            self.assertTrue(doc['switched'] and doc['original_files_unchanged'] and doc['original_link_retained'])
+            self.assertEqual(doc['installed_tip'],j['PUBLIC'])
+            prepared=read(doc['prepared'])
+            self.assertEqual(prepared['controls'],x)
+            self.assertEqual(prepared['controls_binding'],b['qualified'])
+            self.assertEqual(prepared['source_operator'],j['OPERATORS'][j['WORKER']]['transition.py'])
+            sc=read(doc['scope'])
+            r['validate_scope'](sc,controls,release,read(doc['worker_scope']))
+            refs={k:doc[k] for k in ('scope','registration','watcher','prior_installation','worker_scope',
+                                     'installation','seal','prepared')}
+            refs.update(j['BUILDS'],verified_installation=ref,worker_collector=sc['worker_collector'],
+                        qualified_controls=b['qualified'],roster_release=j['RELEASE'])
+            proofs[e]=dict(schema=r['SCHEMA']+'-report-v1',installed_only=True,publication_authorized=False,
+                           additive_references=refs,managers=doc['managers'],controls=x,installed_tip=doc['installed_tip'])
+            j['peer_fields'](e,r,proofs[e],x,b)
+            bad=A['binding'](j,read,None,[selected[0],*reversed(switches)])
+            self.reject(j['peer_fields'],e,r,proofs[e],x,bad)
+            for unit,folder in [(r['A'].DISPATCH,r['NEW']),(r['A'].COLLECTION,r['OLD'])]:
+                r['validate_handler'](doc['managers'][unit],unit,folder,doc['scope']['sha256'])
+        report=j['pin'](j['A']['DIAG']/'horizon-foundation-seven-lane-v1049/completion.json',
+             '36488d82c5aa1b4c166a4c3370e7b72d2d766cafc19640b3b6a6b062bc0c62b8')
+        doc=read(report)
+        cfg=read(doc['configuration'])
+        prior=j['K']
+        live=j['A']['launch'](b['prior']['activation'],read,read(prior['PEERS']['212'])['watcher'])
+        pair=dict(report=report,activation=b,scope_bindings=x,roster=release['roster'],publication_authorized=False,
+                  prior_scope=read(prior['QUAL'])['scope_bindings'],prior_proof=cfg['joint_115174703']['review']['proof'],
+                  active212=live,active266=prior['launch266'](read),peer264=prior['peers'](read),
+                  switches=proofs,delivery256=None,completion253=None)
+        pair.update(j['report_fields'](report,b,pair,read,j['Q']['timestamp']('2026-12-13T14:22:20Z')))
+        self.assertEqual(j['archived'](pair,report,b,read),b)
+        A['report_lineage'](pair,report,read)
+        self.reject(A['report_lineage'],dict(pair,sampled_controls=j['BUILDS']),report,read)
+        self.reject(j['archived'],dict(pair,switches={'212':proofs['212']}),report,b,read)
+        self.reject(j['archived'],dict(pair,roster=read(C['RELEASE'])['roster']),report,b,read)
+
+        # Exercise the newer report's configuration in memory. This is not a new sample.
+        tip=j['PUBLIC']
+        gate=r['GATE']
+        check=gate['validate_controls'](x,read,j['source_inputs'](gate,read,tip,j['D'].git),tip)
+        shared=[b['qualified'],*[v for k,v in x.items() if k!='drains'],*x['drains'].values()]
+        refs={e:[v for v in proof['additive_references'].values() if v['path'].endswith('.json')]
+              for e,proof in proofs.items()}
+        packet=dict(qualified=b['qualified'],switches=b['switches'],shipment=None)
+        rv=dict(tip=tip,proof=check['proof'],release=j['RELEASE'],builds=j['BUILDS'],access=x['access'],
+                peers=proofs,shared=shared,evidence=refs,artifacts={k:v['artifact'] for k,v in controls.items()})
+        synthetic=deepcopy(cfg)
+        synthetic['recovery_delivery256']=dict(activation=deepcopy(packet),review=deepcopy(rv))
+        for e in proofs:
+            synthetic['evidence_additions'][e].extend(shared+refs[e])
+        def check_config(configuration):
+            j['configured256'](configuration,b,dict(pair,proof=check['proof']),None,tip)
+        check_config(synthetic)
+        bad=deepcopy(synthetic)
+        bad['recovery_delivery256']['activation']['switches']['266']=b['switches']['212']
+        self.reject(check_config,bad)
+        for e in proofs:
+            bad=deepcopy(synthetic)
+            bad['recovery_delivery256']['review']['evidence'][e].remove(b['switches'][e])
+            self.reject(check_config,bad)
+            bad=deepcopy(synthetic)
+            bad['evidence_additions'][e]=[v for v in bad['evidence_additions'][e] if v!=b['qualified']]
+            self.reject(check_config,bad)
+
+    def test_flat_operator_seal(self):
+        files=A['source_set'](TREE)
+        hashes={k:H['digest'](p.read_bytes()) for k,p in files.items()}
+        request=dict(schema='foundation-229-postincident-view-request-v2',policy=C['policy'](),
+                     control_activation=dict(schema='foundation-current256-after266-controls-binding-v1'),
+                     operator_hashes=hashes,production_authorized=False,publication_authorized=False)
+        ref=dict(path=str(C['KIT']/'request.json'),sha256='c'*64)
+        members=[dict(name=k,sha256=v,mode='0444',bytes=files[k].stat().st_size) for k,v in hashes.items()]
+        members.append(dict(name='request.json',sha256=ref['sha256'],mode='0444',bytes=1))
+        seal=dict(schema='jetstreamer-sealed-deployment-receipt-v1',destination=str(C['KIT']),
+                  sealer_sha256=C['SEALER']['sha256'],members=members,replay_launch_authorized=False,
+                  publication_authorized=False,r2_mutations=False,remote_mutations=False)
+        self.assertEqual(len(R['seal_fields'](request,ref,seal)),36)
+        kept=[m for m in members if m['name']!='current256.py']
+        self.reject(R['seal_fields'],request,ref,dict(seal,members=kept))
+        self.reject(R['seal_fields'],request,ref,dict(seal,members=kept+[kept[0]]))
+        self.reject(R['seal_fields'],request,ref,dict(seal,members=kept+[dict(kept[0],name='current256.py')]))
 
     def test_fit_then_pin(self):
         full=set(range(128))

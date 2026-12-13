@@ -35,7 +35,9 @@ def source_set(root):
                 b'retained-disk-v1-worker-eof',b'retained-disk-v1')
             assert original.count(old)==1
             assert original.replace(old,new)==(own/name).read_bytes()
-    return {k:root/v['file'] for k,v in donors.items() if k not in OWN} | {k:own/k for k in OWN}
+    files={k:root/v['file'] for k,v in donors.items() if k not in OWN} | {k:own/k for k in OWN}
+    assert len(files)==34
+    return files | {'current256.py':own.with_name('epoch229_after256_v1049')/'current256.py'}
 
 
 def bridge(git,tip):
@@ -122,11 +124,15 @@ def success(unit,iid,cursor,boot):
     return event
 
 
-def binding(j,read):
+def binding(j,read,completion253=None,recovery256=None,shipment256=None):
     activation=read(read(j['HISTORY'])['configuration'])['joint_91692166']['activation']
     args=[activation[k]['sha256'] for k in j['A']['KEYS']]
     previous=dict(schema='foundation-227-eof5-joint-controls-binding-v2',
-                  activation=j['A']['arguments'](*args),release=j['G']['PRIOR_RELEASE'])
+                  activation=j['A']['arguments'](*args,completion253),release=j['G']['PRIOR_RELEASE'])
+    if recovery256 is not None:
+        assert len(recovery256)==3 and 'RELEASE_PATH' in j
+        return j['checked'](j['binding'](previous,*recovery256,shipment256))
+    assert shipment256 is None and 'RELEASE_PATH' not in j
     return j['checked'](j['binding'](previous))
 
 
@@ -139,10 +145,19 @@ def window(pair,now):
 
 def report_lineage(pair,report,read):
     historical=H['pins']()
-    assert pair['report']==report and pair['scope_bindings']['roster_release']==C['RELEASE']
+    assert pair['report']==report
+    x=pair['scope_bindings']
+    release=x['roster_release']
     assert pair['version']>=1048 and pair['publication_authorized'] is False
-    assert read(report)['controls']==read(historical['report'])['controls']
-    assert pair['roster']==read(C['RELEASE'])['roster']
+    top=read(report)['controls']
+    original=read(historical['report'])['controls']
+    if release==C['RELEASE']:
+        assert top==original
+    else:
+        shared=helpers(True)
+        assert shared['scope'](pair['activation'],read)==x and top==pair['sampled_controls']
+        assert top in (original,{role:x[role] for role in original})
+    assert pair['roster']==read(release)['roster']
     fleet=read(read(report)['fleet'])
     H['observed_units'](fleet['unit_census'])
     assert [x['state'] for x in fleet['epochs'] if x['epoch']==229]==['failed-needs-repair']
@@ -151,19 +166,38 @@ def report_lineage(pair,report,read):
     assert report==historical['report']
 
 
-def helpers():
+def helpers(after256=False):
     # The 22 roster helpers are staged from the same accepted source. The
     # only pricing change selects CPUs 0 and 6. All original stages remain.
     path=HERE.parents[2]/DONOR if C['CHECKOUT'] else HERE
-    j=runpy.run_path(str(path/'current266.py'))
-    assert j['RELEASE']==C['RELEASE'] and j['BUILDS']==H['read'](H['pins']()['report'])['controls']
+    if after256:
+        adapter=HERE.with_name('epoch229_after256_v1049') if C['CHECKOUT'] else HERE
+        j=runpy.run_path(str(adapter/'current256.py'))
+        prior=j['K']
+    else:
+        j=prior=runpy.run_path(str(path/'current266.py'))
+    assert prior['RELEASE']==C['RELEASE'] and prior['BUILDS']==H['read'](H['pins']()['report'])['controls']
     if not C['CHECKOUT']:
         assert j['P']['CPUS']==C['CPUS']
     return j
 
 
-def review(j,report,root):
-    pair=j['validate'](binding(j,I['read']),report,root,I['read'],trusted,success)
+def selected(request,read):
+    b=request['control_activation']
+    j=helpers(b['schema']=='foundation-current256-after266-controls-binding-v1')
+    j['checked'](b)
+    if 'RELEASE_PATH' in j:
+        assert request['release']==j['scope'](b,read)['roster_release']
+    else:
+        assert request['release']==C['RELEASE']==b['release']
+    return j
+
+
+def review(j,report,root,activation):
+    if 'RELEASE_PATH' not in j:
+        helpers(True)['recorded'](None,activation['activation']['staged'])
+    pair=j['validate'](activation,report,root,I['read'],trusted,success)
+    assert pair['activation']==activation
     report_lineage(pair,report,I['read'])
     assert pair['peer264']['closed']==j['CLOSURE264']
     window(pair,time.time())
@@ -171,12 +205,19 @@ def review(j,report,root):
 
 
 def census(j,pair):
-    release=I['read'](C['RELEASE'])
-    assert release['build']==j['BUILDS']['native']
+    x=pair['scope_bindings']
+    release=I['read'](x['roster_release'])
+    assert release['build']==x['native']
+    if 'RELEASE_PATH' in j:
+        assert x==j['scope'](pair['activation'],I['read'])
+        private=j['PRIVATE']
+    else:
+        assert x['roster_release']==C['RELEASE'] and x['native']==j['BUILDS']['native']
+        private=j['G']['PRIVATE']
     b=I['read'](release['build'])
     assert b['tests_passed'] is True and b['publication_authorized'] is False
     assert release['producer_admitted'] is release['publication_authorized'] is False
-    assert release['source_revision']==b['source_revision']==j['G']['PRIVATE']
+    assert release['source_revision']==b['source_revision']==private
     assert release['roster']==pair['roster']==b['artifact']==trusted(b['artifact']['path'])
     launch=I['read'](b['launch'])
     assert b['invocation_id']==launch['owner']['InvocationID']

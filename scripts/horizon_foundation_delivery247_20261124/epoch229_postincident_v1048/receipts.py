@@ -11,13 +11,15 @@ EMPTY=dict(consumers=[],matching_mounts=[],namespace_handles=[],namespace_pids=[
 def seal_fields(request,ref,seal):
     assert ref['path']==str(KIT/'request.json') and C['exact'](ref['sha256'])
     assert request['schema']=='foundation-229-postincident-view-request-v2'
-    assert request['policy']==C['policy']() and request['release']==C['RELEASE']
+    assert request['policy']==C['policy']()
+    assert request['control_activation']['schema'] in (
+        'foundation-227-v5-current266-controls-binding-v1','foundation-current256-after266-controls-binding-v1')
     assert request['production_authorized'] is request['publication_authorized'] is False
     assert seal['schema']=='jetstreamer-sealed-deployment-receipt-v1'
     assert seal['destination']==str(KIT) and seal['sealer_sha256']==C['SEALER']['sha256']
     assert all(seal[k] is False for k in ('replay_launch_authorized','publication_authorized','r2_mutations','remote_mutations'))
     expected=dict(request['operator_hashes'],**{'request.json':ref['sha256']})
-    assert len(expected)==len(seal['members'])==35
+    assert len(expected)==len(seal['members'])==36 and 'current256.py' in expected
     assert all(m['mode']=='0444' and m['bytes']>0 for m in seal['members'])
     assert {m['name']:m['sha256'] for m in seal['members']}==expected
     assert expected['history.json']==H['PIN_SHA'] and expected['donors.json']==C['SOURCE']
@@ -71,9 +73,14 @@ def verify(d,read):
     assert s['trace_identity']!=s['placeholder']
     assert d['old_host']==request['old_host']
     assert d['old_host'][str(ROOT)][:2]==[66305,H['OLD_ROOT']['inode']]
-    assert fit['report']==request['report'] and fit['release']==C['RELEASE']
+    assert fit['report']==request['report'] and fit['release']==request['release']
+    admission=runpy.run_path(str(HERE/'admission.py'))
+    j=admission['selected'](request,read)
+    assert fit['pair']['scope_bindings']['roster_release']==fit['release']
+    admission['report_lineage'](fit['pair'],request['report'],read)
+    j['archived'](fit['pair'],request['report'],request['control_activation'],read)
     assert fit['policy']==C['policy']() and fit['minimum_free_bytes']==s['floor']>0
-    runpy.run_path(str(HERE/'admission.py'))['fit_fields'](fit['fit'])
+    admission['fit_fields'](fit['fit'])
     assert len(d['closure'])==3 and len(d['idle'])==2
     assert all(x==EMPTY for x in d['idle']+d['closure'])
     assert d['producer_drained'] is d['guard_drained'] is d['fixture_drained'] is True

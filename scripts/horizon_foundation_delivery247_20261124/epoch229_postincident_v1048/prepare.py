@@ -22,7 +22,12 @@ def main():
     parser.add_argument('--revision',required=True)
     parser.add_argument('--report',nargs=2,required=True)
     parser.add_argument('--stage',type=Path,required=True)
+    parser.add_argument('--completion253')
+    parser.add_argument('--recovery256',nargs=3,metavar=('QUALIFIED_SHA','SWITCH212_SHA','SWITCH266_SHA'))
+    parser.add_argument('--shipment256')
     args=parser.parse_args()
+    if args.shipment256 is not None and (args.recovery256 is None or args.completion253 is None):
+        parser.error('--shipment256 requires --recovery256 and --completion253')
     assert C['CHECKOUT'] and os.geteuid()==0 and __debug__
     stage=args.stage
     assert stage.is_absolute() and stage.resolve()==stage and stage.parent.is_dir()
@@ -36,12 +41,16 @@ def main():
     C['held'](profile)
     old=C['old_host']()
     report=C['at'](*args.report)
-    pair=A['review'](A['helpers'](),report,ROOT)
+    j=A['helpers'](args.recovery256 is not None)
+    activation=A['binding'](j,I['read'],args.completion253,args.recovery256,args.shipment256)
+    pair=A['review'](j,report,ROOT,activation)
     assert tip==pair['original']['checked_source']
     request=dict(schema='foundation-229-postincident-view-request-v2',history=history,profile=C['layout'](profile),
                  old_host=old,policy=C['policy'](),revision=args.revision,source_tree=str(ROOT),bridge=bridge,
-                 operator_hashes=hashes,report=report,release=C['RELEASE'],production_authorized=False,
+                 operator_hashes=hashes,report=report,control_activation=activation,
+                 release=pair['scope_bindings']['roster_release'],production_authorized=False,
                  publication_authorized=False)
+    A['selected'](request,I['read'])
     stage.mkdir(mode=0o700)
     rr=C['record'](stage/'request.json',request,0o444)
     members=[dict(name=k,source=str(v),sha256=hashes[k],mode=0o444) for k,v in sorted(A['source_set'](ROOT).items())]
