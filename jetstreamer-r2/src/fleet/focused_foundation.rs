@@ -3537,131 +3537,6 @@ fn sixth_causal229_shared_custody(key: &str, bound: &BoundFile, mode: u32, gid: 
     })
 }
 
-fn retained231_record(
-    publication: &Value,
-    key: &str,
-    bound: &BoundFile,
-    mode: u32,
-    gid: u32,
-) -> bool {
-    let (name, digest, expected_mode, group) = match key {
-        "admission" => (
-            "admitted/admission.json",
-            "6144740da02887a3494967a48d6b120e6c6eb93523f75f89d6bbfefe32352369",
-            0o440,
-            1000,
-        ),
-        "node_plan" => (
-            "admitted/node_plan.json",
-            "843d28de88f70053a55d26d618c365c835008e037f947da35430ce1ffcaa6ac5",
-            0o440,
-            1000,
-        ),
-        "guard_plan" => (
-            "guard-plan.json",
-            "a9485d7fbe611eed646488701974e98970c310b6af81056bab4dcd176adefe4b",
-            0o440,
-            1000,
-        ),
-        "guard_release_fit" => (
-            "guard-release-fit.json",
-            "cb2bffaa899e0c1b04bdadc8a86b86862324cd485705c19097a0d642c1c3be27",
-            0o440,
-            1000,
-        ),
-        "preflight" => (
-            "production-preflight.json",
-            RETAINED_99958116_231.preflight_sha,
-            0o444,
-            0,
-        ),
-        _ => return false,
-    };
-    let exact = if key == "preflight" {
-        publication["producer_unit"] == super::V4_231_UNIT
-            && publication["profile"]["sha256"] == RETAINED_99958116_231.profile_sha
-    } else {
-        publication["unit"] == super::V4_231_UNIT
-            && publication["invocation_id"] == super::V4_231_IID
-    };
-    exact
-        && bound.path == Path::new(RETAINED_99958116_231.state).join(name)
-        && bound.sha256 == digest
-        && mode & 0o7777 == expected_mode
-        && gid == group
-}
-
-// systemd retains the Python entry point after the same PID execs the admitted node.
-fn retained231_command(launch: &Value, argv: &str, cmdline: &[u8]) -> Result<String> {
-    let expected = format!("{} ", argv).replace(' ', "\0");
-    ensure!(
-        launch["unit"] == super::V4_231_UNIT
-            && launch["invocation_id"] == super::V4_231_IID
-            && launch["startup_scope"]["sha256"]
-                == "7820fd2d1fa1fef50c94e5ae2f43a1cf2b8639bb315776b09b9771413425b27b"
-            && cmdline == expected.as_bytes(),
-        "retained 231 live node arguments differ"
-    );
-    Ok(format!(
-        "{{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -IB {}/production/startup.py bootstrap {} ; ignore_errors=no ; ",
-        RETAINED_99958116_231.state,
-        launch["startup_scope"]["sha256"]
-            .as_str()
-            .context("231 startup digest missing")?
-    ))
-}
-
-#[cfg(test)]
-pub(super) fn check_v4_231_static_negatives(launch: &Value) {
-    let admission = evidence(launch, "admission").unwrap();
-    for key in [
-        "admission",
-        "node_plan",
-        "guard_plan",
-        "guard_release_fit",
-        "preflight",
-    ] {
-        let doc = if key == "preflight" {
-            &admission
-        } else {
-            launch
-        };
-        let mut bound: BoundFile = serde_json::from_value(doc[key].clone()).unwrap();
-        let (mode, gid) = if key == "preflight" {
-            (0o444, 0)
-        } else {
-            (0o440, 1000)
-        };
-        assert!(retained231_record(doc, key, &bound, mode, gid));
-        assert!(!retained231_record(doc, key, &bound, mode | 0o200, gid));
-        assert!(!retained231_record(doc, key, &bound, mode, gid + 1));
-        assert!(!retained231_record(&Value::Null, key, &bound, mode, gid));
-        bound.sha256.push('0');
-        assert!(!retained231_record(doc, key, &bound, mode, gid));
-        bound.sha256.pop();
-        bound.path.push("renamed");
-        assert!(!retained231_record(doc, key, &bound, mode, gid));
-    }
-    let s = super::bound_json(&serde_json::from_value(launch["startup_scope"].clone()).unwrap())
-        .unwrap();
-    let args = s["argv"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|x| x.as_str().unwrap())
-        .collect::<Vec<_>>();
-    let cmd = args.join(" ");
-    let real = format!("{}\0", args.join("\0"));
-    let prefix = retained231_command(launch, &cmd, real.as_bytes()).unwrap();
-    assert!(
-        launch["evidence"]["units"][0]["ExecStart"]
-            .as_str()
-            .unwrap()
-            .starts_with(&prefix)
-    );
-    assert!(retained231_command(launch, &cmd, &real.as_bytes()[1..]).is_err());
-}
-
 fn evidence(registration: &Value, key: &str) -> Result<Value> {
     let bound: BoundFile = serde_json::from_value(registration[key].clone())?;
     let meta = fs::symlink_metadata(&bound.path)?;
@@ -3951,7 +3826,6 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
             && (meta.mode() & 0o077 == 0
                 || window_evidence
                 || hourly_231_evidence
-                || retained231_record(registration, key, &bound, meta.mode(), meta.gid())
                 || adjacent_266_continuity || next_266_sealed || following_266_sealed || retained_266_sealed || following_retained_266_sealed || latest_retained_266_sealed || retained_115167580_266_sealed || next_retained_266_sealed
                 || retained_114149276_retry_profile || retained_114149276_startup3_profile || retained_114149276_profile || retained_114141852_profile || standalone_114135306_profile || standalone_114128536_profile || standalone_114121424_profile || recovered_91642648_profile || retained_91649763_profile || retained_91671049_source || retained_91671049_profile || retained_91677935_source || retained_91677935_profile || retained_91685157_profile || retained_91664048_source || retained_91664048_profile || retained_91656907_profile || retained_99689371_profile || retained_99689371_retry_profile || retained_99698428_profile || retained_99681184_profile || stock_99673304_profile || stock_99665644_profile || stock_99657573_profile || disk264_profile
                 || split_runner_plan
@@ -7713,9 +7587,7 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
         DISK_114086812_264_UNIT => Some(DISK_114086812_264_STATE),
         _ => None,
     };
-    let command = if claim.unit == super::V4_231_UNIT {
-        retained231_command(&launch, &argv, &fs::read(format!("/proc/{pid}/cmdline"))?)?
-    } else if let Some(disk_state) = disk_state {
+    let command = if let Some(disk_state) = disk_state {
         let plan: BoundFile = serde_json::from_value(launch["runner_plan"].clone())?;
         let state = Path::new("/var/lib/jetstreamer").join(disk_state);
         ensure!(plan.path == state.join("runner-plan.json"), "ext4 replay runner plan moved");
