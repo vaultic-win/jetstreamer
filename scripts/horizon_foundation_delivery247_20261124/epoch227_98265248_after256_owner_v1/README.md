@@ -1,0 +1,7 @@
+# Epoch 227 supervisor for the 98,265,248 checkpoint
+
+Use only with the original V7 launch plan and matching deployment seal. The production actor, verifier, registry, and private alias policy stay byte-identical. The separately sealed supervisor keeps the original launcher in the plan, records the supplemental operator, projector and deployment seal on the controller receipt, and authenticates the exact command of that service. The existing installer uses this projector for its deferred fit.
+
+The observed epoch 256 invocation retained its main process, start ticks, command and ExecMainStartTimestamp. Its ExecStart value lost two volatile fields after the system manager reloaded. Both known representations are checked against that invocation and a fresh native census. Other commands and partial substitutions fail. The historical 212 started record remains in the sealed plan. The successor proof requires the original dispatch chain, the final 212 collector receipt and the physical drain.
+
+Run test_owner on Foundation with access to the two immutable census records. Run the existing Git transport and verifier tests in the same directory. Seal the four runtime members in account_controller.FILES at OPERATOR using the approved Rust sealer and a separately hashed plan. The check and admit invocations take the original launch plan digest. The actual producer registration must precede separate verification preparation and installation. This operator has no publication authority.
