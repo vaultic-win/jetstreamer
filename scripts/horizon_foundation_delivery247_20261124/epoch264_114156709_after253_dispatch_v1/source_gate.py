@@ -78,7 +78,9 @@ def chain(role,reference,body,drain_ref,namespace,read):
   assert body[key]==pin(kit/leaf,body[key]['sha256'])
  launch=read(body['launch']);admit=read(body['admission']);proof=read(body['native_build'])
  unit='qa-foundation-'+kit.name.removeprefix('horizon')+'.service';owner=launch['owner']
- assert owner['Id']==unit and owner['ControlGroup']=='/system.slice/'+unit
+ # Compiler launches record six fields. The admission and PID 1 drain bind the service name.
+ assert set(owner)=={'AllowedCPUs','ControlGroup','InvocationID','MainPID','MemoryMax','MemorySwapMax'}
+ assert owner['ControlGroup']=='/system.slice/'+unit
  assert owner['AllowedCPUs']=='8-11' and owner['MemoryMax']==str(6<<30) and owner['MemorySwapMax']=='0'
  assert int(owner['MainPID'])>1 and owner['InvocationID']==body['invocation_id']==d['invocation_id']==proof['invocation_id']
  assert d['unit']==admit['unit']==unit and d['physically_drained'] is True

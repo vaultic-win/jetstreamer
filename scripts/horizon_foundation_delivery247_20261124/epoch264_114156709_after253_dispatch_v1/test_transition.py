@@ -111,7 +111,7 @@ class Review(unittest.TestCase):
     artifact=G['pin'](kit/('output/horizon-native262-foundation-roster' if role=='native' else 'output/jetstreamer-r2'),'b'*64))
   built=put('output/build.json',proof)
   owner=copy.deepcopy(read(old['launch'])['owner'])
-  owner.update(Id=admit['unit'],ControlGroup='/system.slice/'+admit['unit'],InvocationID=proof['invocation_id'])
+  owner.update(ControlGroup='/system.slice/'+admit['unit'],InvocationID=proof['invocation_id'])
   launch=put('launch.json',dict(admission=admission,owner=owner))
   drain=dict(unit=admit['unit'],invocation_id=proof['invocation_id'],launch=launch,build=built,
     physically_drained=True,publication_authorized=False,pid1_success='s=synthetic-test-only')
@@ -126,7 +126,11 @@ class Review(unittest.TestCase):
     namespace=G['STAGED'] if phase=='staged' else G['PREFIX']
     reader=lambda r:docs[r['path']]
     self.assertEqual(G['chain'](role,reference,body,drained,namespace,reader),drain)
-    for target,key,value in [(admit,'publication_authorized',True),(admit,'actor',G['pin'](kit/'foreign.py','a'*64)),
+    owner['Id']=admit['unit']
+    with self.assertRaises(AssertionError):G['chain'](role,reference,body,drained,namespace,reader)
+    del owner['Id']
+    for target,key,value in [(owner,'ControlGroup','/system.slice/wrong.service'),(owner,'MainPID','0'),
+      (admit,'unit','wrong.service'),(drain,'unit','wrong.service'),(admit,'publication_authorized',True),(admit,'actor',G['pin'](kit/'foreign.py','a'*64)),
       (admit,'source',G['pin'](kit/'foreign.json','a'*64)),(admit,'duration_seconds',1),
       (admit,'private_tmpfs_bytes',2<<30),(owner,'InvocationID','3'*32),(owner,'AllowedCPUs','12-15'),
       (drain,'physically_drained',False),(drain,'launch',G['pin'](kit/'other.json','a'*64)),
