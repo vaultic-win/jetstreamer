@@ -62,7 +62,7 @@ class Tests(unittest.TestCase):
   settings=P['startup_settings']()
   for s in ('--property=ReadOnlyPaths='+str(C['ROOT']),'--property=BindReadOnlyPaths='+str(C['ROOT'])+':'+str(C['ROOT'])+':norbind','--property=NoExecPaths='+str(C['ROOT'])):self.assertIn(s,settings)
   for name in ('alias_v7.py','failed_v4.py','eof_after_failure.py'):self.assertIn(name,C['IMMUTABLE'])
-  self.assertEqual(len(C['IMMUTABLE'])+len(C['ADMISSION_FILES'])+10,51)
+  self.assertEqual(len(C['IMMUTABLE'])+len(C['ADMISSION_FILES'])+10,52)
   for p in HERE.glob('*.py'):
    tree=ast.parse(p.read_bytes(),str(p))
    for node in ast.walk(tree):

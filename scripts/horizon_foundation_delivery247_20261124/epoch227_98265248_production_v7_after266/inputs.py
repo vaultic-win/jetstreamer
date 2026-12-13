@@ -8,6 +8,7 @@ import re,runpy
 HERE=Path(__file__).resolve().parent
 S=runpy.run_path(str(HERE/'startup_proof.py'))
 G=runpy.run_path(str(HERE/'guard_binding.py'))
+D=runpy.run_path(str(HERE/'guard_deployment.py'))
 
 V=Path('/var/lib/jetstreamer')
 H=Path('/home/ubuntu/.jetstreamer-private')
@@ -72,6 +73,7 @@ def validate(references,read):
     qualified=G['validate'](profile['guard_acceptance'],read)
     assert profile['guard']==qualified['guard'] and profile['guard_acceptance']==qualified['acceptance']
     assert profile['runtime_guard_qualification']==qualified and profile['guard_qualification']==p['guard_qualification']
+    assert profile['guard_deployment']==D['validate'](profile['guard_deployment']['seal'],profile['guard_acceptance'],read)
     assert inert['schema']=='foundation-epoch227-checkpoint-98265248-retained-startup-fixture-v7'
     assert inert['fixture_drained'] is inert['original_run_root_reusable'] is True
     assert inert['actual_historical_worker_started'] is False and inert['readonly_input_count']==7

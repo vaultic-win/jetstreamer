@@ -33,7 +33,10 @@ rejects all extra scratch views and hidden writable backing views. The index
 parent has explicit readonly bind and noexec declarations. The inert child
 provides the actual executable proof; no source test claims that this has run.
 
-There are 51 sealed members. `profile_draft` binds the exact bootstrap script,
+There are 52 sealed members. The extra `guard_deployment.py` authenticates the
+actual V7 guard sealer receipt, all38 guard members, source publication and
+admission against its accepted compiler. `guard_deployment` is a distinct
+profile field; the accepted guard compiler generation remains unchanged. `profile_draft` binds the exact bootstrap script,
 all failed-generation receipts, and the actual new V7 guard acceptance/drain/
 artifact/invocation in `runtime_guard_qualification`. The historical V4
 `guard_qualification` remains the unchanged EOF prerequisite. The matching
@@ -51,8 +54,10 @@ The current helper is byte-identical to shared closed-264 helper
 `9012c99a370d22bf2bf1c78434841d56b7b4a138ecec5b61fd14c20c1a2ac01b`
 from local commit `c7d74928e`. It requires verified full and strict 264 closure
 and its PID1 reconciliation, active exact E212/E266, and E253 independently of
-reader-child count. V1046 `d37bc877` and its 104 metadata references passed offline as historical
-controls evidence; its deadline is expired and cannot admit new work. The original full native census, pricing
+reader-child count. V1048 `5203e887` and111 immutable references pass offline, including E253
+public playback with exact E212/E266 owners and closed264. The unchanged
+controller handles this delivery transition. Actual admission still requires
+the latest unexpired observation and full current roster. The original full native census, pricing
 and fitter bytes remain unchanged. New E231/E256 owners require a further
 reviewed adapter before use.
 

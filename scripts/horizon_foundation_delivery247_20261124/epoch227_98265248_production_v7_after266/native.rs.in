@@ -764,6 +764,25 @@ pub(super) fn check_profile(
         && guard["guard"]==profile["guard"] && guard["guard"]==json!(Bound::new(guard_path,guard_sha))
         && profile["runtime_guard_qualification"]==json!({"acceptance":profile["guard_acceptance"],"drain":guard["verified_drain"],"guard":profile["guard"],"invocation_id":guard["invocation_id"]}),
         "E227 V7 guard did not qualify against the exact bootstrap producer and private alias");
+    let guard_root = guard_path.parent().unwrap().parent().unwrap();
+    let deployment = &profile["guard_deployment"];
+    let sealed = pinned(&deployment["seal"], guard_root.join("deployment-seal-receipt.json"), text(&deployment["seal"], "sha256")?)?;
+    let recipe = pinned(&deployment["recipe"], guard_root.join("compiler-recipe.json"), text(&deployment["recipe"], "sha256")?)?;
+    let publication = pinned(&deployment["publication"], guard_root.join("source-publication.json"), text(&deployment["publication"], "sha256")?)?;
+    let admitted = pinned(&deployment["admission"], guard_root.join("admission.json"), text(&deployment["admission"], "sha256")?)?;
+    let controls = pinned(&deployment["controls"], guard_root.join("controls-binding.json"), text(&deployment["controls"], "sha256")?)?;
+    ensure!(deployment["acceptance"] == profile["guard_acceptance"]
+        && deployment["recipe"] == guard["recipe"] && deployment["publication"] == recipe["publication"]
+        && sealed["schema"] == "jetstreamer-sealed-deployment-receipt-v1"
+        && sealed["destination"] == guard_root.to_str().context("guard kit utf8")?
+        && sealed["sealer_sha256"] == "2c939dde066672a13d6119d86dfb2bf460c428fd95e0854da726c6c6419f6853"
+        && ["remote_mutations", "r2_mutations", "publication_authorized", "replay_launch_authorized"].iter().all(|k| sealed[*k] == false)
+        && sealed["members"].as_array().context("guard deployment members")?.len() == 38
+        && recipe["source_revision"] == guard["source_revision"] && publication["revision"] == guard["source_revision"]
+        && publication["remote_contained"] == true && publication["publication_authorized"] == false
+        && admitted["recipe"] == deployment["recipe"] && admitted["source_publication"] == deployment["publication"]
+        && admitted["controls"]["controls"] == controls && admitted["control_pair"]["activation"] == controls,
+        "E227 V7 guard deployment does not match its actual accepted compiler");
     retained98233224::check_bootstrap(&profile["bootstrap"])?;
     startup(profile, fixture)?;
     prior_receipts(
