@@ -1,0 +1,28 @@
+const AFTER256_DISPATCH: &[Scope] = &[
+    Scope {
+        state: "horizon212-91692166-retained-after256-dispatch-dec13-v1",
+        runtime: "horizon212-91692166-retained-disk-dec13-v2",
+        units: [
+            "foundation-212-91692166-retained-verification-dispatch-v2.service",
+            "qa-foundation-212-91692166-retained-private-verification-v2.service",
+            "foundation-212-91692166-retained-verification-collect-v2.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch256_delivery_recovery_v1/dispatch212.py"),
+        admin_cores: ("25", "25,89"),
+        verify_cores: ("20-21", "20-21,84-85"),
+        digest_admission: false,
+    },
+    Scope {
+        state: "horizon266-115174703-retained-after256-dispatch-dec13-v1",
+        runtime: "horizon266-115174703-retained-disk-dec13-v1",
+        units: [
+            "foundation-266-115174703-retained-verification-dispatch-v1.service",
+            "qa-foundation-266-115174703-retained-private-verification-v1.service",
+            "foundation-266-115174703-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch256_delivery_recovery_v1/dispatch266.py"),
+        admin_cores: ("63", "63,127"),
+        verify_cores: ("56-57", "56-57,120-121"),
+        digest_admission: false,
+    },
+];
