@@ -38,6 +38,7 @@ def bootstrap(sha):
     proof=M['bootstrap'](s,str(ROOT))
     proof.update(scope_sha256=sha,invocation=iid,pid=os.getpid())
     C['actor_view'](s)
+    assert C['fresh_directories'](ROOT)==s['directories']
     C['record'](BOOTSTRAP,proof)
     args=M['drop_argv'](HERE/'actor.py',sha)
     os.execv(args[0],args)
@@ -94,6 +95,7 @@ def observe(proc,copy):
 
 def inside(sha):
     s,iid=scope(sha,C['CPU'],UNIT)
+    assert C['fresh_directories'](ROOT)==s['directories']
     M['assert_dropped_credentials'](M['parse_status'](Path('/proc/self/status').read_text()))
     assert {name for _,name in socket.if_nameindex()}=={'lo'}
     p=s['profile']
@@ -113,6 +115,7 @@ def inside(sha):
                namespace=ns,view=C['actor_view'](s),remount=proof,dropped=True,private_network=True)
     C['record'](OBS/'ready.json',ready,0o400)
     before=release('before',s,ready)
+    assert C['fresh_directories'](ROOT)==s['directories']
     src=p['worker_binding']
     assert M['exact_metadata'](src) and src['size']==9129360 and src['sha256']==H['WORKER_SHA']
     assert src['destination']==p['environment']['JETSTREAMER_HISTORICAL_WORKER_EPOCH229_HOURLY_DEMOTION']

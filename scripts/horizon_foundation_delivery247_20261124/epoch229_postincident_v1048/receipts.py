@@ -85,6 +85,11 @@ def verify(d,read):
     assert ready['scope_sha256']==d['scope']['sha256'] and ready['dropped'] is ready['private_network'] is True
     assert ready['view']['root']['target']==str(ROOT) and ready['view']['root']['root']==str(C['HOST'])
     assert ready['view']['host_identity']==s['host_identity']
+    backing=ready['view']['backing']
+    assert backing['root']==backing['target']==str(C['HOST']) and {'ro','noexec'}<=set(backing['flags'])
+    assert 'rw' not in backing['flags'] and 'rw' in ready['view']['root']['flags']
+    assert s['directories']['']['inode']==s['host_identity']['inode']
+    assert s['directories']['trace']['inode']==s['trace_identity']['inode']
     M['validate_proof'](read(ready['remount']),s,ready['scope_sha256'],ready['invocation'],ready['pid'],ready['namespace'])
     assert ready['view']['files']==read(ready['remount'])['after']
     assert read(d['plan'])==C['guardspec'](s,owner['InvocationID'])

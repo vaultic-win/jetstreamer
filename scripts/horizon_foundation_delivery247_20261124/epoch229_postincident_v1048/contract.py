@@ -152,12 +152,54 @@ def mount_view(rows,folder_identity,role):
         assert nested=={str(VISIBLE)}
         return dict(root=root,host_identity=folder_identity)
     assert 'noexec' not in root['flags']
+    backing=mounted(HOST,HOST,'ro')
+    assert 'noexec' in backing['flags'] and backing['source']==root['source']
+    assert {r['target'] for r in rows if Path(r['target']).is_relative_to(HOST)}=={str(HOST)}
+    # Only the declared root and its exact trace alias can write into the new tree.
+    for row in rows:
+        if row['device']==device and Path(row['root']).is_relative_to(HOST):
+            if row['target'] not in (str(VISIBLE),str(TRACE)):
+                assert 'ro' in row['flags'] and 'rw' not in row['flags']
     trace=mounted(TRACE,HOST/'trace','rw')
     index=VISIBLE/'ledger/compact-indexes'
     assert nested=={str(VISIBLE),str(index),*(str(VISIBLE/p) for p in M['DESTINATIONS'])}
     mounted(index,HOST/'ledger/compact-indexes','ro')
     assert not any(Path(r['target'])!=TRACE and Path(r['target']).is_relative_to(TRACE) for r in rows)
-    return dict(root=root,host_identity=folder_identity,trace=trace)
+    return dict(root=root,host_identity=folder_identity,trace=trace,backing=backing)
+
+
+def directory_fields(root):
+    dirs={}
+    for name in ('','ledger','ledger/compact-indexes','ledger/compact-indexes/229','scratch','output','state','trace'):
+        st=(root/name).lstat()
+        assert stat.S_ISDIR(st.st_mode) and st.st_dev==66305
+        uid,mode=(0,0o555) if name.startswith('ledger/compact-indexes') else (1000,0o700)
+        assert st.st_uid==st.st_gid==uid and stat.S_IMODE(st.st_mode)==mode
+        dirs[name]=dict(inode=st.st_ino,device=st.st_dev,uid=uid,mode=mode)
+    assert len({v['inode'] for v in dirs.values()})==len(dirs)
+    assert OLD_INODE not in {v['inode'] for v in dirs.values()}
+    return dirs
+
+
+OLD_INODE=H['OLD_ROOT']['inode']
+
+
+def fresh_directories(root,proc=None):
+    # Mirror the exact parent fresh_filesystem preconditions before any worker copy.
+    if proc is None:
+        assert root in (HOST,VISIBLE) and root.resolve(strict=True)==root
+    else:
+        assert root==VISIBLE
+        root=proc/'root'/root.relative_to('/')
+    dirs=directory_fields(root)
+    for name in ('scratch','state','output','trace'):
+        assert not list((root/name).iterdir())
+    ledger={Path(p).name for p in M['DESTINATIONS'] if Path(p).parent==Path('ledger')}
+    assert {p.name for p in (root/'ledger').iterdir()}==ledger|{'compact-indexes'}
+    assert {p.name for p in (root/'ledger/compact-indexes').iterdir()}=={'229'}
+    assert {p.name for p in (root/'ledger/compact-indexes/229').iterdir()}=={
+        Path(p).name for p in M['DESTINATIONS'] if Path(p).parent==Path('ledger/compact-indexes/229')}
+    return dirs
 
 
 def actor_view(scope,proc=Path('/proc/self')):
@@ -165,7 +207,7 @@ def actor_view(scope,proc=Path('/proc/self')):
     M['assert_private_propagation'](rows)
     view=mount_view(rows,scope['host_identity'],'actor')
     view['files']=M['file_mounts'](bindings(scope['profile']),rows,True)
-    for location,key in ((VISIBLE,'host_identity'),(TRACE,'trace_identity')):
+    for location,key in ((VISIBLE,'host_identity'),(HOST,'host_identity'),(TRACE,'trace_identity')):
         assert I['namespace'](proc/'root'/location.relative_to('/'))==scope[key]
     for binding in bindings(scope['profile']):
         # /proc/<pid>/root/... deliberately has a different physical pathname.
@@ -185,6 +227,7 @@ def guard_sample(sample,scope,owner,plan,child=None):
     assert p['active']=='active' and p['sub']=='running' and p['restarts']==0 and p['kill_mode']=='control-group'
     assert sample['minimum_free_bytes']==scope['floor']<=sample['available_bytes']
     assert sample['producer_stop_enabled'] is True and sample['maximum_root_physical_bytes']==TREE
+    assert sample['maximum_worker_vmas']==3500000 and p['restart_policy']=='no' and p['delegated'] is False
     assert sample['worker_observation_error'] is sample['root_physical_observation_error'] is sample['trip_reason'] is None
     assert sample['remote_mutations'] is sample['r2_mutations'] is sample['scratch_deleted'] is False
     use=sample['root_physical_observation']

@@ -111,20 +111,32 @@ class Check(unittest.TestCase):
     def test_private_mounts(self):
         v,b,t=C['VISIBLE'],C['HOST'],C['TRACE']
         def row(target,base,mode):
-            return dict(target=str(target),root=str(base),flags=[mode],device='259:1',filesystem='ext4',optional=[])
+            return dict(target=str(target),root=str(base),flags=[mode],device='259:1',source='/dev/disk',filesystem='ext4',optional=[])
         guard=[row(v,b,'ro')]
         ident=self.s['host_identity']
         C['mount_view'](guard,ident,'guard')
         self.reject(C['mount_view'],guard,H['OLD_ROOT'],'guard')
         rows=[row(v,b,'rw'),row(t,b/'trace','rw'),row(v/'ledger/compact-indexes',b/'ledger/compact-indexes','ro')]
+        rows.append(dict(row(b,b,'ro'),flags=['ro','noexec']))
         rows.extend(row(v/k,path,'ro') for k,path in zip(M['DESTINATIONS'],M['PATHS'],strict=True))
         C['mount_view'](rows,ident,'actor')
         for idx,k,val in [(0,'root',str(v)),(0,'flags',['rw','noexec']),(2,'flags',['rw']),
-                          (1,'root',str(H['OLD_TRACE'])),(1,'optional',['shared:1'])]:
+                          (3,'flags',['ro']),(3,'flags',['rw','noexec']),(1,'root',str(H['OLD_TRACE'])),(1,'optional',['shared:1'])]:
             bad=deepcopy(rows)
             bad[idx][k]=val
             self.reject(C['mount_view'],bad,ident,'actor')
         self.reject(C['mount_view'],rows[:-1],ident,'actor')
+        self.reject(C['mount_view'],rows+[row('/escape',b/'scratch','rw')],ident,'actor')
+
+    def test_no_secondary_alias(self):
+        v,b,t=C['VISIBLE'],C['HOST'],C['TRACE']
+        p=Q['settings'](self.layout)
+        self.assertIn(f'ReadOnlyPaths={b} {v}/ledger/compact-indexes /tmp /var/tmp',p)
+        self.assertIn(f'ExecPaths={v}',p)
+        self.assertIn(f'BindPaths={b}:{v}:norbind {b}/trace:{t}:norbind',p)
+        self.assertIn('MountFlags=private',p)
+        self.assertTrue(any(s.startswith('BindReadOnlyPaths='+str(b)+':'+str(b)+':norbind ') for s in p))
+        self.assertFalse(any(s.startswith('ReadWritePaths=') and str(b) in s.split('=')[1].split() for s in p))
 
     def test_six(self):
         settings=Q['settings'](self.layout)
@@ -162,10 +174,10 @@ class Check(unittest.TestCase):
         m=dict(InvocationID='1'*32,MainPID='2')
         plan=dict(path='plan',sha256='9'*64)
         p=dict(invocation_id=m['InvocationID'],pid=2,cgroup='/system.slice/'+C['UNIT'],
-               active='active',sub='running',restarts=0,kill_mode='control-group')
+               active='active',sub='running',restarts=0,kill_mode='control-group',delegated=False,restart_policy='no')
         sample=dict(schema='jetstreamer-horizon-standalone-guard-sample-v1',producer_invocation_id=m['InvocationID'],
                     guard_sha256=H['GUARD_SHA'],plan_sha256=plan['sha256'],plan='plan',producer=p,minimum_free_bytes=200,
-                    available_bytes=201,producer_stop_enabled=True,maximum_root_physical_bytes=C['TREE'],
+                    available_bytes=201,producer_stop_enabled=True,maximum_worker_vmas=3500000,maximum_root_physical_bytes=C['TREE'],
                     worker_observation_error=None,root_physical_observation_error=None,trip_reason=None,
                     remote_mutations=False,r2_mutations=False,scratch_deleted=False,guard_invocation_id='3'*32,
                     root_physical_observation=dict(exceeds_budget=False,conservative_physical_bytes=15000),workers=[])

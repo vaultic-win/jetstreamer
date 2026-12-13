@@ -24,9 +24,9 @@ def settings(layout):
     assert layout['unit']==UNIT
     inputs=C['bindings'](layout)
     index='ledger/compact-indexes'
-    readonly=[f'{HOST/index}:{ROOT/index}:norbind']+[r['path']+':'+r['destination']+':norbind' for r in inputs]
+    readonly=[f'{HOST}:{HOST}:norbind',f'{HOST/index}:{ROOT/index}:norbind']+[r['path']+':'+r['destination']+':norbind' for r in inputs]
     env=['Environment='+k+'='+v for k,v in sorted(layout['environment'].items())]
-    return env+['Type=exec','RemainAfterExit=yes','User=0','Group=0','PrivateMounts=yes','PrivateNetwork=yes',
+    return env+['Type=exec','RemainAfterExit=yes','User=0','Group=0','PrivateMounts=yes','MountFlags=private','PrivateNetwork=yes',
                 'CapabilityBoundingSet='+M['CAPABILITY_NAMES'],'AmbientCapabilities='+M['CAPABILITY_NAMES'],
                 'AllowedCPUs=0','CPUAffinity=0','MemoryMax=2G','MemorySwapMax=0','RuntimeMaxSec=90','TasksMax=48',
                 'KillMode=control-group','OOMPolicy=kill','Restart=no','UMask=0077','NoNewPrivileges=yes',
@@ -34,8 +34,9 @@ def settings(layout):
                 'UnsetEnvironment=HORIZON_S3_ENDPOINT HORIZON_ACCESS_KEY_ID HORIZON_SECRET_ACCESS_KEY HORIZON_PUBLIC_BASE_URL',
                 f'BindPaths={HOST}:{ROOT}:norbind {HOST}/trace:{TRACE}:norbind',
                 'BindReadOnlyPaths='+' '.join(readonly),
-                'NoExecPaths='+str(HOST)+' /tmp /var/tmp '+' '.join(r['destination'] for r in inputs),
-                f'ReadWritePaths={KIT}/bootstrap-proof {OBS}']
+                f'ExecPaths={ROOT}','NoExecPaths='+str(HOST)+' /tmp /var/tmp '+' '.join(r['destination'] for r in inputs),
+                f'ReadOnlyPaths={HOST} {ROOT/index} /tmp /var/tmp',
+                f'ReadWritePaths={KIT}/bootstrap-proof {OBS} {ROOT} {TRACE}']
 
 
 def guard_settings():
@@ -99,7 +100,7 @@ def skeleton():
     I['mkdir'](OBS,1000,1000)
     I['mkdir'](KIT/'bootstrap-proof',0,1000,0o2750)
     return dict(host_identity=I['namespace'](HOST),trace_identity=I['namespace'](HOST/'trace'),
-                placeholder=I['namespace'](TRACE))
+                placeholder=I['namespace'](TRACE),directories=C['fresh_directories'](HOST))
 
 
 def owner():
@@ -165,6 +166,7 @@ def probe(scope,s):
         assert ready['namespace']==I['namespace'](proc/'ns/mnt')
         M['assert_dropped_credentials'](M['parse_status']((proc/'status').read_text()))
         assert ready['view']==C['actor_view'](s,proc)
+        assert s['directories']==C['fresh_directories'](ROOT,proc)
         assert ready['remount']==I['ref'](KIT/'bootstrap-proof/remount.json')
         M['validate_proof'](I['read'](ready['remount']),s,scope['sha256'],iid,pid,ready['namespace'])
         plan=C['record'](KIT/'guard-plan.json',C['guardspec'](s,iid))
@@ -200,6 +202,7 @@ def probe(scope,s):
 
 def retain(s,d):
     assert I['namespace'](HOST)==s['host_identity']!=H['OLD_ROOT'] and I['namespace'](TRACE)==s['placeholder']
+    assert C['directory_fields'](HOST)==s['directories']
     assert I['namespace'](HOST/'trace')==s['trace_identity'] and not list(TRACE.iterdir())
     assert I['identity'](C['PROBE_HOST'])==I['read'](d['child'])['copy']['identity']
     assert I['ref'](C['PROBE_HOST'])['sha256']==H['WORKER_SHA']
