@@ -32,3 +32,8 @@ binding for E253 staged or closed and E256 active. The old `current266.py` alone
 new peer/control state. Final control qualification, compiler adapter, successor installer gate and
 runtime packaging remain prerequisites. E231 requires a further explicit source addition before
 concurrency; its absence is not inferred here.
+
+`production_overlay()` provides the exact twelve E227 native selectors required by the existing
+V7 launch gate while retaining the complete union as `combined_selectors`. All source hashes and
+aliases remain identical. The final triple qualification must use the full combined union; this
+view must not reduce its actual required compiler tests.

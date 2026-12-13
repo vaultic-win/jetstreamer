@@ -36,6 +36,14 @@ class Tests(unittest.TestCase):
   formatter=Path('/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustfmt')
   parsed=subprocess.run([str(formatter),'--edition','2024','--config','skip_children=true','--emit','stdout'],input=values[R['HANDOFF']].encode(),stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
   self.assertEqual(parsed.returncode,0,parsed.stderr.decode())
+ def test_production_selector_view_keeps_every_combined_qualification_test(self):
+  value=R['production_overlay'](self.overlay)
+  gate=runpy.run_path(str(R['K']['PRODUCTION']/'source_proof.py'))
+  expected=R['K']['O']['render']()[1]['selectors']
+  plan=dict(source_overlay=value,required_tests={r:[[v['name'],v['ignored']] for v in rows] for r,rows in self.overlay['selectors'].items()})
+  self.assertTrue(gate['required_selectors'](plan,expected))
+  self.assertEqual(value['paths'],self.overlay['paths'])
+  self.assertEqual(value['combined_selectors'],self.overlay['selectors'])
  def test_all_generated_rust_parses_without_compilation(self):
   formatter=Path('/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustfmt')
   for path,text in self.values.items():

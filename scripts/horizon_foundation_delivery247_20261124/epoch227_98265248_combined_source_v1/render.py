@@ -95,3 +95,14 @@ def peer_maps(donor,mapping,generated):
  assert result['native'][K['LIB']]==result['fleet'][K['LIB']]
  assert len(K['merge']({role:K['merge'](rows) for role,rows in result.items()}))==936
  return result,overlay
+
+
+def production_overlay(overlay):
+ """The production guard checks its own selectors; the triple gate keeps the full union."""
+ own=json.loads((K['PRODUCTION']/'selectors.json').read_bytes())
+ assert set(own)==set(overlay['selectors'])==set(K['ROLES'])
+ for role,required in own.items():
+  offered={r['name']:r['ignored'] for r in overlay['selectors'][role]}
+  assert len(offered)==len(overlay['selectors'][role])
+  assert all(offered.get(r['name']) is r['ignored'] for r in required)
+ return dict(overlay,selectors=own,combined_selectors=overlay['selectors'])
