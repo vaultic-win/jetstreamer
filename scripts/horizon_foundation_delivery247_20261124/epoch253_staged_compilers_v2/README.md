@@ -1,0 +1,60 @@
+# Epoch 253 staged delivery compiler pair
+
+The native roster and fleet reader compile from a single private revision.
+The accepted E264 collector (6f773fc0) remains in service. Among its donor
+inputs only the native roster module changes, and one E253 source file joins
+each dependency file that contains that module. The 18 old public aliases,
+original verifier source and 967 historical paths must remain byte-identical.
+The new roster alias and leaf bring the public count to 969 paths. The union
+has 899 compiled inputs.
+
+Publish the restored descendant and this package together. Keep the private
+checkout clean at /home/ubuntu/.jetstreamer-private/foundation253-staged-private-dec13.
+Do not put the private revision at the public branch tip. From a checkout
+containing this package run the following commands as coordinator.
+
+```sh
+OPS=scripts/horizon_foundation_delivery247_20261124/epoch253_staged_compilers_v2
+BASE=19563f80da4a1d5902827627ea77e8243357d5d0
+PRIVATE=f0fc97ecafec8a6741eadf57f96fdbc1f0bfa524
+RESTORED=e406481c54874feb7f92028e2e27070d1252c7b8
+PRIOR=39c210c6b64f2684e50e051e2abb05c0b1439376b8cdefaacc70eed8b9839c82
+sudo -n /usr/bin/python3 -IB "$OPS/test_compilers.py"
+sudo -n /usr/bin/python3 -IB "$OPS/operators.py" review \
+  --base "$BASE" --private "$PRIVATE" --restored "$RESTORED" --prior-plan-sha "$PRIOR"
+```
+
+Check that prepared-kits.json has SHA-256
+`2f1501ca942a8a1de4b8e4f7750ac3578ed070ca3a2184ffd176d53126bb6627`.
+The aggregate includes the actual public tip. Supply aggregate_sha256 from
+that review to prepare. A later additive tip is permitted after preparation
+when the reviewed ancestor and all relevant public paths still match.
+
+```sh
+sudo -n /usr/bin/python3 -IB "$OPS/operators.py" prepare \
+  --base "$BASE" --private "$PRIVATE" --restored "$RESTORED" --prior-plan-sha "$PRIOR" \
+  --aggregate-sha "$AGGREGATE"
+sudo -n /usr/bin/python3 -IB "$OPS/qualify.py" seal
+sudo -n /usr/bin/python3 -IB "$OPS/qualify.py" native
+sudo -n /usr/bin/python3 -IB "$OPS/qualify.py" fleet
+```
+
+The phases may run in separate windows. Run them serially after any prior
+unregistered jobs and their readbacks have drained. Both use the accepted E264
+roster, the unchanged c64e projector and e38a live fitter, a fresh census and
+a cycle lock. The report must still bind the registered E264 producer. The
+five interrupted owners must remain drained. The report validation helpers
+are pinned to the E212 v3 control seal. No E212 compiler output is required.
+Each stage uses CPUs 8–11 with 72–75 excluded, 6 GiB RAM with swap disabled,
+1 GiB tmpfs inside RAM, and 128 MiB evidence. Native allows 180 seconds and
+fleet 240 seconds. Each requires the full allowance plus 90 seconds of
+remaining observation time. Native runs 238 inherited and 18 new exact tests,
+including the ignored real metadata fixture. Fleet retains 75 exact tests
+and checks the complete 217-selector native registry after native success.
+
+Each role publishes its own verified-drain.json and accepted-build.json only
+after successful PID 1 exit, physical drain and the final source recheck.
+The native role also publishes native-roster-release.json. The separate
+epoch253_staged_delivery_v2 operator consumes those receipts. This package
+does not start a delivery, grant publication authority, or change an active
+E264 verifier.
