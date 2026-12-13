@@ -1,0 +1,96 @@
+{
+  "collector": [
+    {
+      "ignored": false,
+      "name": "checkpoint227_overlap::retained98265248_v7::tests::retained_98265248_v7_plan_rejects_foreign_launch_and_incomplete_receipts"
+    },
+    {
+      "ignored": false,
+      "name": "checkpoint227_overlap::retained98265248_v7::tests::retained_98265248_v7_checks_every_checkpoint_field_and_rejects_missing_rows"
+    },
+    {
+      "ignored": false,
+      "name": "checkpoint227_overlap::retained98265248_v7::tests::retained_98265248_v7_rejects_any_raw_boundary_or_event_translation"
+    },
+    {
+      "ignored": false,
+      "name": "checkpoint227_overlap::retained98265248_v7::tests::retained_98265248_v7_pid1_requires_recorded_boot_iid_and_unique_success"
+    },
+    {
+      "ignored": false,
+      "name": "checkpoint227_overlap::retained98265248_v7::tests::retained_98265248_v7_proof_drain_binds_exact_counts_invocations_and_cursor"
+    },
+    {
+      "ignored": false,
+      "name": "checkpoint227_overlap::retained98265248_v7::tests::retained_98265248_v7_terminal_and_verifier_owner_refuse_foreign_receipts"
+    },
+    {
+      "ignored": false,
+      "name": "checkpoint227_overlap::retained98265248_v7::tests::retained_98265248_v7_log_requires_all_six_prior_checkpoints_and_exact_terminal"
+    },
+    {
+      "ignored": false,
+      "name": "checkpoint227_overlap::retained98265248_v7::tests::retained_98265248_v7_manifests_keep_complete_prior_and_raw_cursor_lineage"
+    },
+    {
+      "ignored": false,
+      "name": "checkpoint227_overlap::retained98265248_v7::tests::retained_98265248_v7_semantic_comparison_rejects_transaction_or_event_order_drift"
+    }
+  ],
+  "fleet": [
+    {
+      "ignored": false,
+      "name": "fleet::checkpoint227::tests::retained_98265248_v7_progress_is_bound_to_the_full_span_and_append_owner"
+    }
+  ],
+  "native": [
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::checkpoint227::retained98265248_v7::tests::retained_98265248_v7_exact_placement_preserves_every_predecessor"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::checkpoint227::retained98265248_v7::tests::retained_98265248_v7_rejects_any_raw_field_or_missing_checkpoint"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::checkpoint227::retained98265248_v7::tests::retained_98265248_v7_rejects_translation_and_coverage_or_budget_drift"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::checkpoint227::retained98265248_v7::tests::retained_98265248_v7_requires_exact_prior_boot_cursor_and_unit"
+    },
+    {
+      "ignored": true,
+      "name": "native262::foundation_roster::checkpoint227::retained98265248_v7::tests::retained_98265248_v7_revalidates_real_profile_and_both_namespace_paths"
+    },
+    {
+      "ignored": true,
+      "name": "native262::foundation_roster::checkpoint227::retained98265248_v7::tests::retained_98265248_v7_rejects_erasure_or_relabeling_of_the_original_timeout"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::checkpoint227::retained98265248_v7::alias::tests::retained_98265248_v7_rejects_shared_root_propagation_before_alias_credit"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::checkpoint227::retained98265248_v7::alias::tests::retained_98265248_v7_private_alias_rejects_original_host_and_foreign_mounts"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::verification_handoff::tests::retained227_98265248_v7_verification_and_strict_owners_are_sequential_and_exact"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::checkpoint227::retained98265248_v7::alias::tests::retained_98265248_v7_complete_table_rejects_hidden_writable_and_missing_mounts"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::checkpoint227::retained98265248_v7::alias::tests::retained_98265248_v7_mountinfo_is_lossless_and_historical_denial_stays_v4"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::checkpoint227::retained98265248_v7::alias::tests::retained_98265248_v7_generation_requires_original_eof_and_failed_inert"
+    }
+  ]
+}

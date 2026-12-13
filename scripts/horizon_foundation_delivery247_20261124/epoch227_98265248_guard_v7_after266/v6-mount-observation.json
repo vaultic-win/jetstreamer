@@ -1,0 +1,824 @@
+{
+  "anchor": {
+    "backing": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v6",
+    "backing_host": {
+      "": {
+        "birth": [
+          1797167550,
+          239104839
+        ],
+        "device": 66305,
+        "inode": 49998399,
+        "mount_id": 47,
+        "unique_mount_id": 2147483801
+      },
+      "output": {
+        "birth": [
+          1797167550,
+          239104839
+        ],
+        "device": 66305,
+        "inode": 49998428,
+        "mount_id": 47,
+        "unique_mount_id": 2147483801
+      },
+      "state": {
+        "birth": [
+          1797167550,
+          239104839
+        ],
+        "device": 66305,
+        "inode": 49998407,
+        "mount_id": 47,
+        "unique_mount_id": 2147483801
+      }
+    },
+    "host_mount": {
+      "device": "259:1",
+      "filesystem": "ext4",
+      "flags": [
+        "rw",
+        "relatime"
+      ],
+      "mount_id": 47,
+      "optional": [
+        "shared:1"
+      ],
+      "parent_id": 1,
+      "root": "/",
+      "source": "/dev/nvme0n1p1",
+      "target": "/"
+    },
+    "host_namespace": {
+      "device": 5,
+      "inode": 4026531832
+    },
+    "original_host": {
+      "": {
+        "birth": [
+          1797136359,
+          477677321
+        ],
+        "device": 66305,
+        "inode": 81835248,
+        "mount_id": 47,
+        "unique_mount_id": 2147483801
+      },
+      "output": {
+        "birth": [
+          1797136359,
+          477677321
+        ],
+        "device": 66305,
+        "inode": 81835252,
+        "mount_id": 47,
+        "unique_mount_id": 2147483801
+      },
+      "state": {
+        "birth": [
+          1797136359,
+          477677321
+        ],
+        "device": 66305,
+        "inode": 81835249,
+        "mount_id": 47,
+        "unique_mount_id": 2147483801
+      }
+    },
+    "source": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v6",
+    "visible": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1"
+  },
+  "declared_inputs": [
+    {
+      "source": "/var/lib/jetstreamer/horizon227-checkpoint-98095759-runtime-assets-v1/genesis.tar.bz2",
+      "stamp": [
+        66305,
+        177141943,
+        20144,
+        1796128354025779434,
+        1796128354024515465
+      ],
+      "target": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/genesis.tar.bz2"
+    },
+    {
+      "source": "/home/ubuntu/.jetstreamer-private/epoch227-98217355-single-copy-bootstrap-intake-v1/snapshot-98217355-GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx.tar.zst",
+      "stamp": [
+        66305,
+        209036250,
+        10215888051,
+        1796665223349887256,
+        1796665198422813705
+      ],
+      "target": "/home/ubuntu/.jetstreamer-private/epoch227-98217355-single-copy-bootstrap-intake-v1/snapshot-98217355-GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx.tar.zst"
+    },
+    {
+      "source": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/epoch-hashes.txt",
+      "stamp": [
+        66305,
+        85053989,
+        497,
+        1797123358022893573,
+        1797123358022893573
+      ],
+      "target": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/epoch-hashes.txt"
+    },
+    {
+      "source": "/home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-d01adb19-selection-v2/ledger/compact-indexes/226/epoch-226-bafyreiaa2colf7plaec6jvs7jciicjlb7dsnlcbx54lmtmatupa36zqwoy-mainnet-slot-to-cid.index",
+      "stamp": [
+        66305,
+        2279659,
+        15900490,
+        1792922525891964539,
+        1792922525886964558
+      ],
+      "target": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/compact-indexes/226/epoch-226-bafyreiaa2colf7plaec6jvs7jciicjlb7dsnlcbx54lmtmatupa36zqwoy-mainnet-slot-to-cid.index"
+    },
+    {
+      "source": "/home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-d01adb19-selection-v2/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-cid-to-offset-and-size.index",
+      "stamp": [
+        66305,
+        2280914,
+        10108939554,
+        1792922548669877652,
+        1792922546475886021
+      ],
+      "target": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-cid-to-offset-and-size.index"
+    },
+    {
+      "source": "/home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-d01adb19-selection-v2/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-slot-to-cid.index",
+      "stamp": [
+        66305,
+        2280496,
+        15715318,
+        1792922528689953866,
+        1792922528684953885
+      ],
+      "target": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-slot-to-cid.index"
+    },
+    {
+      "source": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/predecessor-segment.json",
+      "stamp": [
+        66305,
+        85053990,
+        1813,
+        1797123358022893573,
+        1797123358022893573
+      ],
+      "target": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/predecessor-segment.json"
+    }
+  ],
+  "mount_namespace": {
+    "device": 5,
+    "inode": 4026535113
+  },
+  "mount_table": [
+    {
+      "device": "259:1",
+      "filesystem": "ext4",
+      "flags": [
+        "ro",
+        "nosuid",
+        "relatime"
+      ],
+      "mount_id": 307,
+      "optional": [],
+      "parent_id": 120,
+      "root": "/",
+      "source": "/dev/nvme0n1p1",
+      "target": "/"
+    },
+    {
+      "device": "0:7",
+      "filesystem": "devtmpfs",
+      "flags": [
+        "rw",
+        "nosuid"
+      ],
+      "mount_id": 309,
+      "optional": [],
+      "parent_id": 307,
+      "root": "/",
+      "source": "devtmpfs",
+      "target": "/dev"
+    },
+    {
+      "device": "0:26",
+      "filesystem": "tmpfs",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev"
+      ],
+      "mount_id": 310,
+      "optional": [],
+      "parent_id": 309,
+      "root": "/",
+      "source": "tmpfs",
+      "target": "/dev/shm"
+    },
+    {
+      "device": "0:27",
+      "filesystem": "devpts",
+      "flags": [
+        "rw",
+        "nosuid",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 342,
+      "optional": [],
+      "parent_id": 309,
+      "root": "/",
+      "source": "devpts",
+      "target": "/dev/pts"
+    },
+    {
+      "device": "0:23",
+      "filesystem": "mqueue",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 344,
+      "optional": [],
+      "parent_id": 309,
+      "root": "/",
+      "source": "mqueue",
+      "target": "/dev/mqueue"
+    },
+    {
+      "device": "0:34",
+      "filesystem": "hugetlbfs",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "relatime"
+      ],
+      "mount_id": 346,
+      "optional": [],
+      "parent_id": 309,
+      "root": "/",
+      "source": "hugetlbfs",
+      "target": "/dev/hugepages"
+    },
+    {
+      "device": "0:24",
+      "filesystem": "proc",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 479,
+      "optional": [],
+      "parent_id": 307,
+      "root": "/",
+      "source": "proc",
+      "target": "/proc"
+    },
+    {
+      "device": "0:33",
+      "filesystem": "autofs",
+      "flags": [
+        "rw",
+        "nosuid",
+        "relatime"
+      ],
+      "mount_id": 480,
+      "optional": [],
+      "parent_id": 479,
+      "root": "/",
+      "source": "systemd-1",
+      "target": "/proc/sys/fs/binfmt_misc"
+    },
+    {
+      "device": "0:43",
+      "filesystem": "binfmt_misc",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 481,
+      "optional": [],
+      "parent_id": 480,
+      "root": "/",
+      "source": "binfmt_misc",
+      "target": "/proc/sys/fs/binfmt_misc"
+    },
+    {
+      "device": "0:28",
+      "filesystem": "tmpfs",
+      "flags": [
+        "ro",
+        "nosuid",
+        "nodev"
+      ],
+      "mount_id": 482,
+      "optional": [],
+      "parent_id": 307,
+      "root": "/",
+      "source": "tmpfs",
+      "target": "/run"
+    },
+    {
+      "device": "0:52",
+      "filesystem": "tmpfs",
+      "flags": [
+        "ro",
+        "nosuid",
+        "nodev",
+        "relatime"
+      ],
+      "mount_id": 486,
+      "optional": [],
+      "parent_id": 482,
+      "root": "/",
+      "source": "tmpfs",
+      "target": "/run/user/1000"
+    },
+    {
+      "device": "0:58",
+      "filesystem": "tmpfs",
+      "flags": [
+        "ro",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 492,
+      "optional": [],
+      "parent_id": 482,
+      "root": "/",
+      "source": "foundation-held-bootstrap",
+      "target": "/run/foundation-checkpoint-ram/230/payload"
+    },
+    {
+      "device": "0:59",
+      "filesystem": "tmpfs",
+      "flags": [
+        "ro",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 493,
+      "optional": [],
+      "parent_id": 482,
+      "root": "/",
+      "source": "foundation-held-bootstrap",
+      "target": "/run/foundation-checkpoint-ram/264/payload"
+    },
+    {
+      "device": "0:35",
+      "filesystem": "tmpfs",
+      "flags": [
+        "ro",
+        "nosuid",
+        "nodev"
+      ],
+      "mount_id": 494,
+      "optional": [],
+      "parent_id": 307,
+      "root": "/",
+      "source": "tmpfs",
+      "target": "/tmp"
+    },
+    {
+      "device": "259:3",
+      "filesystem": "ext4",
+      "flags": [
+        "ro",
+        "nosuid",
+        "relatime"
+      ],
+      "mount_id": 495,
+      "optional": [],
+      "parent_id": 307,
+      "root": "/",
+      "source": "/dev/nvme0n1p13",
+      "target": "/boot"
+    },
+    {
+      "device": "259:5",
+      "filesystem": "vfat",
+      "flags": [
+        "ro",
+        "nosuid",
+        "relatime"
+      ],
+      "mount_id": 496,
+      "optional": [],
+      "parent_id": 495,
+      "root": "/",
+      "source": "/dev/nvme0n1p15",
+      "target": "/boot/efi"
+    },
+    {
+      "device": "259:1",
+      "filesystem": "ext4",
+      "flags": [
+        "ro",
+        "nosuid",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 506,
+      "optional": [],
+      "parent_id": 307,
+      "root": "/home/ubuntu/.jetstreamer-private/epoch227-98217355-single-copy-bootstrap-intake-v1/snapshot-98217355-GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx.tar.zst",
+      "source": "/dev/nvme0n1p1",
+      "target": "/home/ubuntu/.jetstreamer-private/epoch227-98217355-single-copy-bootstrap-intake-v1/snapshot-98217355-GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx.tar.zst"
+    },
+    {
+      "device": "259:1",
+      "filesystem": "ext4",
+      "flags": [
+        "rw",
+        "nosuid",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 507,
+      "optional": [],
+      "parent_id": 307,
+      "root": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v6",
+      "source": "/dev/nvme0n1p1",
+      "target": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1"
+    },
+    {
+      "device": "259:1",
+      "filesystem": "ext4",
+      "flags": [
+        "ro",
+        "nosuid",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 508,
+      "optional": [],
+      "parent_id": 507,
+      "root": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v6/ledger/compact-indexes",
+      "source": "/dev/nvme0n1p1",
+      "target": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/compact-indexes"
+    },
+    {
+      "device": "259:1",
+      "filesystem": "ext4",
+      "flags": [
+        "ro",
+        "nosuid",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 509,
+      "optional": [],
+      "parent_id": 508,
+      "root": "/home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-d01adb19-selection-v2/ledger/compact-indexes/226/epoch-226-bafyreiaa2colf7plaec6jvs7jciicjlb7dsnlcbx54lmtmatupa36zqwoy-mainnet-slot-to-cid.index",
+      "source": "/dev/nvme0n1p1",
+      "target": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/compact-indexes/226/epoch-226-bafyreiaa2colf7plaec6jvs7jciicjlb7dsnlcbx54lmtmatupa36zqwoy-mainnet-slot-to-cid.index"
+    },
+    {
+      "device": "259:1",
+      "filesystem": "ext4",
+      "flags": [
+        "ro",
+        "nosuid",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 510,
+      "optional": [],
+      "parent_id": 508,
+      "root": "/home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-d01adb19-selection-v2/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-cid-to-offset-and-size.index",
+      "source": "/dev/nvme0n1p1",
+      "target": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-cid-to-offset-and-size.index"
+    },
+    {
+      "device": "259:1",
+      "filesystem": "ext4",
+      "flags": [
+        "ro",
+        "nosuid",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 511,
+      "optional": [],
+      "parent_id": 508,
+      "root": "/home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-d01adb19-selection-v2/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-slot-to-cid.index",
+      "source": "/dev/nvme0n1p1",
+      "target": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-slot-to-cid.index"
+    },
+    {
+      "device": "259:1",
+      "filesystem": "ext4",
+      "flags": [
+        "ro",
+        "nosuid",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 512,
+      "optional": [],
+      "parent_id": 507,
+      "root": "/var/lib/jetstreamer/horizon227-checkpoint-98095759-runtime-assets-v1/genesis.tar.bz2",
+      "source": "/dev/nvme0n1p1",
+      "target": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/genesis.tar.bz2"
+    },
+    {
+      "device": "259:1",
+      "filesystem": "ext4",
+      "flags": [
+        "ro",
+        "nosuid",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 513,
+      "optional": [],
+      "parent_id": 307,
+      "root": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v6",
+      "source": "/dev/nvme0n1p1",
+      "target": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v6"
+    },
+    {
+      "device": "0:28",
+      "filesystem": "tmpfs",
+      "flags": [
+        "ro",
+        "nosuid",
+        "nodev",
+        "noexec"
+      ],
+      "mount_id": 483,
+      "optional": [],
+      "parent_id": 482,
+      "root": "/systemd/inaccessible/dir",
+      "source": "tmpfs",
+      "target": "/run/credentials"
+    },
+    {
+      "device": "0:57",
+      "filesystem": "sysfs",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 484,
+      "optional": [],
+      "parent_id": 307,
+      "root": "/",
+      "source": "sysfs",
+      "target": "/sys"
+    },
+    {
+      "device": "0:31",
+      "filesystem": "efivarfs",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 350,
+      "optional": [],
+      "parent_id": 484,
+      "root": "/",
+      "source": "efivarfs",
+      "target": "/sys/firmware/efi/efivars"
+    },
+    {
+      "device": "0:32",
+      "filesystem": "bpf",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 354,
+      "optional": [],
+      "parent_id": 484,
+      "root": "/",
+      "source": "bpf",
+      "target": "/sys/fs/bpf"
+    },
+    {
+      "device": "0:29",
+      "filesystem": "cgroup2",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 355,
+      "optional": [],
+      "parent_id": 484,
+      "root": "/",
+      "source": "cgroup2",
+      "target": "/sys/fs/cgroup"
+    },
+    {
+      "device": "0:37",
+      "filesystem": "fusectl",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 377,
+      "optional": [],
+      "parent_id": 484,
+      "root": "/",
+      "source": "fusectl",
+      "target": "/sys/fs/fuse/connections"
+    },
+    {
+      "device": "0:30",
+      "filesystem": "pstore",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 396,
+      "optional": [],
+      "parent_id": 484,
+      "root": "/",
+      "source": "none",
+      "target": "/sys/fs/pstore"
+    },
+    {
+      "device": "0:21",
+      "filesystem": "configfs",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 432,
+      "optional": [],
+      "parent_id": 484,
+      "root": "/",
+      "source": "configfs",
+      "target": "/sys/kernel/config"
+    },
+    {
+      "device": "0:9",
+      "filesystem": "debugfs",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 458,
+      "optional": [],
+      "parent_id": 484,
+      "root": "/",
+      "source": "debugfs",
+      "target": "/sys/kernel/debug"
+    },
+    {
+      "device": "0:8",
+      "filesystem": "securityfs",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 459,
+      "optional": [],
+      "parent_id": 484,
+      "root": "/",
+      "source": "securityfs",
+      "target": "/sys/kernel/security"
+    },
+    {
+      "device": "0:14",
+      "filesystem": "tracefs",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 477,
+      "optional": [],
+      "parent_id": 484,
+      "root": "/",
+      "source": "tracefs",
+      "target": "/sys/kernel/tracing"
+    },
+    {
+      "device": "259:1",
+      "filesystem": "ext4",
+      "flags": [
+        "ro",
+        "nosuid",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 478,
+      "optional": [],
+      "parent_id": 307,
+      "root": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/epoch-hashes.txt",
+      "source": "/dev/nvme0n1p1",
+      "target": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/epoch-hashes.txt"
+    },
+    {
+      "device": "259:1",
+      "filesystem": "ext4",
+      "flags": [
+        "ro",
+        "nosuid",
+        "noexec",
+        "relatime"
+      ],
+      "mount_id": 485,
+      "optional": [],
+      "parent_id": 307,
+      "root": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/predecessor-segment.json",
+      "source": "/dev/nvme0n1p1",
+      "target": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/predecessor-segment.json"
+    },
+    {
+      "device": "0:60",
+      "filesystem": "tmpfs",
+      "flags": [
+        "rw",
+        "nosuid",
+        "nodev",
+        "relatime"
+      ],
+      "mount_id": 128,
+      "optional": [],
+      "parent_id": 507,
+      "root": "/",
+      "source": "foundation-227-v6-private-scratch",
+      "target": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/scratch"
+    }
+  ],
+  "mountinfo": "307 120 259:1 / / ro,nosuid,relatime - ext4 /dev/nvme0n1p1 rw,discard,errors=remount-ro,commit=30\n309 307 0:7 / /dev rw,nosuid - devtmpfs devtmpfs rw,size=4096k,nr_inodes=138360573,mode=755,inode64\n310 309 0:26 / /dev/shm rw,nosuid,nodev - tmpfs tmpfs rw,inode64,usrquota\n342 309 0:27 / /dev/pts rw,nosuid,noexec,relatime - devpts devpts rw,gid=5,mode=600,ptmxmode=000\n344 309 0:23 / /dev/mqueue rw,nosuid,nodev,noexec,relatime - mqueue mqueue rw\n346 309 0:34 / /dev/hugepages rw,nosuid,nodev,relatime - hugetlbfs hugetlbfs rw,pagesize=2M\n479 307 0:24 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw\n480 479 0:33 / /proc/sys/fs/binfmt_misc rw,nosuid,relatime - autofs systemd-1 rw,fd=37,pgrp=1,timeout=0,minproto=5,maxproto=5,direct,pipe_ino=41014\n481 480 0:43 / /proc/sys/fs/binfmt_misc rw,nosuid,nodev,noexec,relatime - binfmt_misc binfmt_misc rw\n482 307 0:28 / /run ro,nosuid,nodev - tmpfs tmpfs rw,size=236745496k,nr_inodes=819200,mode=755,inode64\n486 482 0:52 / /run/user/1000 ro,nosuid,nodev,relatime - tmpfs tmpfs rw,size=118372744k,nr_inodes=29593186,mode=700,uid=1000,gid=1000,inode64\n492 482 0:58 / /run/foundation-checkpoint-ram/230/payload ro,nosuid,nodev,noexec,relatime - tmpfs foundation-held-bootstrap ro,size=11534336k,mode=700,uid=1000,gid=1000,inode64,noswap\n493 482 0:59 / /run/foundation-checkpoint-ram/264/payload ro,nosuid,nodev,noexec,relatime - tmpfs foundation-held-bootstrap ro,size=15728640k,mode=700,uid=1000,gid=1000,inode64,noswap\n494 307 0:35 / /tmp ro,nosuid,nodev - tmpfs tmpfs rw,nr_inodes=1048576,inode64,usrquota\n495 307 259:3 / /boot ro,nosuid,relatime - ext4 /dev/nvme0n1p13 rw\n496 495 259:5 / /boot/efi ro,nosuid,relatime - vfat /dev/nvme0n1p15 rw,fmask=0077,dmask=0077,codepage=437,iocharset=iso8859-1,shortname=mixed,errors=remount-ro\n506 307 259:1 /home/ubuntu/.jetstreamer-private/epoch227-98217355-single-copy-bootstrap-intake-v1/snapshot-98217355-GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx.tar.zst /home/ubuntu/.jetstreamer-private/epoch227-98217355-single-copy-bootstrap-intake-v1/snapshot-98217355-GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx.tar.zst ro,nosuid,noexec,relatime - ext4 /dev/nvme0n1p1 rw,discard,errors=remount-ro,commit=30\n507 307 259:1 /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v6 /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1 rw,nosuid,noexec,relatime - ext4 /dev/nvme0n1p1 rw,discard,errors=remount-ro,commit=30\n508 507 259:1 /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v6/ledger/compact-indexes /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/compact-indexes ro,nosuid,noexec,relatime - ext4 /dev/nvme0n1p1 rw,discard,errors=remount-ro,commit=30\n509 508 259:1 /home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-d01adb19-selection-v2/ledger/compact-indexes/226/epoch-226-bafyreiaa2colf7plaec6jvs7jciicjlb7dsnlcbx54lmtmatupa36zqwoy-mainnet-slot-to-cid.index /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/compact-indexes/226/epoch-226-bafyreiaa2colf7plaec6jvs7jciicjlb7dsnlcbx54lmtmatupa36zqwoy-mainnet-slot-to-cid.index ro,nosuid,noexec,relatime - ext4 /dev/nvme0n1p1 rw,discard,errors=remount-ro,commit=30\n510 508 259:1 /home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-d01adb19-selection-v2/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-cid-to-offset-and-size.index /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-cid-to-offset-and-size.index ro,nosuid,noexec,relatime - ext4 /dev/nvme0n1p1 rw,discard,errors=remount-ro,commit=30\n511 508 259:1 /home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-d01adb19-selection-v2/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-slot-to-cid.index /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/compact-indexes/227/epoch-227-bafyreieendgdc5an6f6khgbkagbtvxmuzgrtthxiwatpytxivqadtph36q-mainnet-slot-to-cid.index ro,nosuid,noexec,relatime - ext4 /dev/nvme0n1p1 rw,discard,errors=remount-ro,commit=30\n512 507 259:1 /var/lib/jetstreamer/horizon227-checkpoint-98095759-runtime-assets-v1/genesis.tar.bz2 /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/ledger/genesis.tar.bz2 ro,nosuid,noexec,relatime - ext4 /dev/nvme0n1p1 rw,discard,errors=remount-ro,commit=30\n513 307 259:1 /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v6 /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v6 ro,nosuid,noexec,relatime - ext4 /dev/nvme0n1p1 rw,discard,errors=remount-ro,commit=30\n483 482 0:28 /systemd/inaccessible/dir /run/credentials ro,nosuid,nodev,noexec - tmpfs tmpfs rw,size=236745496k,nr_inodes=819200,mode=755,inode64\n484 307 0:57 / /sys rw,nosuid,nodev,noexec,relatime - sysfs sysfs rw\n350 484 0:31 / /sys/firmware/efi/efivars rw,nosuid,nodev,noexec,relatime - efivarfs efivarfs rw\n354 484 0:32 / /sys/fs/bpf rw,nosuid,nodev,noexec,relatime - bpf bpf rw,mode=700\n355 484 0:29 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot,memory_hugetlb_accounting\n377 484 0:37 / /sys/fs/fuse/connections rw,nosuid,nodev,noexec,relatime - fusectl fusectl rw\n396 484 0:30 / /sys/fs/pstore rw,nosuid,nodev,noexec,relatime - pstore none rw\n432 484 0:21 / /sys/kernel/config rw,nosuid,nodev,noexec,relatime - configfs configfs rw\n458 484 0:9 / /sys/kernel/debug rw,nosuid,nodev,noexec,relatime - debugfs debugfs rw\n459 484 0:8 / /sys/kernel/security rw,nosuid,nodev,noexec,relatime - securityfs securityfs rw\n477 484 0:14 / /sys/kernel/tracing rw,nosuid,nodev,noexec,relatime - tracefs tracefs rw\n478 307 259:1 /var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/epoch-hashes.txt /var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/epoch-hashes.txt ro,nosuid,noexec,relatime - ext4 /dev/nvme0n1p1 rw,discard,errors=remount-ro,commit=30\n485 307 259:1 /var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/predecessor-segment.json /var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/predecessor-segment.json ro,nosuid,noexec,relatime - ext4 /dev/nvme0n1p1 rw,discard,errors=remount-ro,commit=30\n128 507 0:60 / /home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1/scratch rw,nosuid,nodev,relatime - tmpfs foundation-227-v6-private-scratch rw,size=167772160k,nr_inodes=1048576,mode=700,uid=1000,gid=1000,inode64,noswap\n",
+  "producer_pid": 2648433,
+  "visible_descriptors": {
+    "": {
+      "birth": [
+        1797167550,
+        239104839
+      ],
+      "device": 66305,
+      "inode": 49998399,
+      "mount_id": 507,
+      "unique_mount_id": 2148126793
+    },
+    "output": {
+      "birth": [
+        1797167550,
+        239104839
+      ],
+      "device": 66305,
+      "inode": 49998428,
+      "mount_id": 507,
+      "unique_mount_id": 2148126793
+    },
+    "state": {
+      "birth": [
+        1797167550,
+        239104839
+      ],
+      "device": 66305,
+      "inode": 49998407,
+      "mount_id": 507,
+      "unique_mount_id": 2148126793
+    }
+  }
+}
