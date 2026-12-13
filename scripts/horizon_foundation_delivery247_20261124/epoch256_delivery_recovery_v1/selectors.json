@@ -1,0 +1,86 @@
+[
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::exact_sync"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::exact_reader"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::committed_only"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::correct_sample"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::publisher_only"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::missing_only"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::exact_capacity"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::matched_playback"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::whole_readback"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::current_build"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::private_frame_rejects_wrong_origins_or_key_shapes"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::same_frame_handshake_is_directional"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::multipart_proof_must_be_complete"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::access_plan_uses_the_committed_pair"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::service_identity_requires_exact_sandbox"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::reader_login_and_trial"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::frame_errors_never_disclose_supplied_secrets"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::registry_requires_prior_selectors_and_the_new_leaf"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::predecessor_requires_physical_drain_and_isolated_scratch"
+  },
+  {
+    "ignored": false,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::staged_peer_must_be_charged_but_never_reused"
+  },
+  {
+    "ignored": true,
+    "selector": "native262::foundation_roster::publication256_recovery_v1::tests::genuine_failed_attempts_and_local_reader_are_distinct_and_bound"
+  }
+]
