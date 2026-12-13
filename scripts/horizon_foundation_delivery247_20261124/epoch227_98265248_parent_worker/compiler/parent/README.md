@@ -1,12 +1,19 @@
 # E227 parent and independent target through slot 98,265,248
 
-This source uses the 98,257,605 parent as the compiler and cache donor. Its
-last accepted writer was `08c5422cc1f74a588d63f6690adf91d3`. The 12 GiB
-shared image must still have that final writer's device, inode, allocation,
-filesystem UUID and exact Cargo contents. The copy step checks all 1,981
-recorded final paths using the prior release and test manifests. It keeps
-the old image unchanged. The new copy gets a different inode and UUID. Any
-change of writer requires an independent qualification of the new receipt.
+The E227 parent at 98,257,605 supplies the recipe and source lineage.
+E231 at 99,950,049 last wrote the shared Cargo image under invocation
+`d5c021dfa7114abf88d77805bf96f78f`. Its target custody links back to
+E227 invocation `08c5422cc1f74a588d63f6690adf91d3`. V2 stopped after
+the fit and before staging because the image allocation changed from
+5,576,830,976 to 5,688,086,528 bytes. Keep the original refusal
+`227-cache-copy-refusal-v1024-dec13-v2.json` with SHA-256
+`bd3d12ad9367e0c1f25fac572032256fa6d2dfef4b205d48fe499db326b2a08d`.
+
+V3 checks both generation receipts and the exact final image stamp.
+It rehashes both E231 Cargo streams and all 1,981 final files before
+copying the 12 GiB image to a distinct inode and UUID. The two rebuilt
+protocol artifacts must match the E231 manifests if Cargo reuses them.
+Any later writer requires a fresh custody review.
 
 Only the final operator descendant may be merged into the publication branch.
 Keep the private compiler tree, the worker checkout and the parent checkout
@@ -55,10 +62,10 @@ V1 stopped before admission when its preassigned CPU mask conflicted with
 the shared fitter. Keep the original refusal evidence and the v1 scope
 history. The original refusal receipt is `227-cache-copy-refusal-v1023-dec13-v1.json`
 with SHA-256 `3e3238761e993e90b30563705093a527f1d2a9f72f550682a0ba07181b0cae5a`.
-The v2 command enters the memory and runtime limited scope with
+The v3 command enters the memory and runtime limited scope with
 the full inherited CPU mask. After the locked fit succeeds, the copy
 process restricts itself and its children to CPUs 38–41 before reading
-the cache. Preparation and launch recheck the v2 scope's PID 1 completion
+the cache. Preparation and launch recheck the v3 scope's PID 1 completion
 and physical drain. The worker and parent compiler entrypoints already
 apply their CPU limits only to the admitted child.
 
@@ -72,7 +79,7 @@ headroom are separate. A failed staging directory remains available for
 diagnosis.
 
 ```sh
-sudo -n systemd-run --scope --quiet --unit=foundation227-98265248-cache-copy-v2.scope \
+sudo -n systemd-run --scope --quiet --unit=foundation227-98265248-cache-copy-v3.scope \
   --property=MemoryMax=1G --property=MemorySwapMax=0 \
   --property=RuntimeMaxSec=300 -- /usr/bin/python3 -IB "$A/seed_cache.py" \
   "$REPORT" "$SHA" "$REV" "$NATIVE" "$RELEASE"

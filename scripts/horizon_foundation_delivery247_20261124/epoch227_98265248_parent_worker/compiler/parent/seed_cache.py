@@ -48,26 +48,25 @@ def confirm_scope(pinned=False):
 def original_evidence(d):
     image=M['SEED_IMAGE'];original=C['metadata'](image)
     assert (original['device'],original['inode'],original['bytes'],original['mode'],original['uid'],original['gid'],original['links'])==(66305,6275088,M['IMAGE_BYTES'],0o100600,0,0,1)
-    assert original['allocated_bytes']==d['target_image_postexit_allocated_bytes']==5576830976
+    last=runpy.run_path(str(HERE/'donor.py'))
+    latest,build,writer=last['writer'](M,d)
+    assert original==last['WRITER_IMAGE'] and original['allocated_bytes']==latest['target_image_postexit_allocated_bytes']
+    assert latest['image_filesystem_uuid']==M['SEED_UUID']
     C['no_consumers'](original)
     uuid=M['run']('blkid','-p','-s','UUID','-o','value',image)
     assert uuid==M['SEED_UUID']==d['image_filesystem_uuid']
     # Confirm the last owner's actual release/test streams and Cargo products inside this image.
-    R=runpy.run_path(str(HERE/'cargo_readback.py'));build=M['bound'](d['build'])
+    R=runpy.run_path(str(HERE/'cargo_readback.py'))
     subprocess.run(['/usr/sbin/e2fsck','-fn',str(image)],check=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=90)
     with image.open('rb') as inp:
         assert C['is_image_stat'](os.fstat(inp.fileno()),original)
         rd=R['Readback'](inp.fileno())
-        proof=R['artifact_readback'](build,rd,d['invocation'],previous=True)
-        assert proof==d['cargo_artifact_readback'] and proof['unique_final_paths']==1981
+        verified=last['writer_readback'](latest,build,writer,rd,M)
         assert rd.sha(Path('sealed-native/librocksdb.a'))==M['C']['TEMPLATE']['static_rocksdb']['sha256']
-        for item in build['artifacts'].values():
-            assert rd.sha(Path(item['cargo_stream_image_path']))==item['cargo_stream_sha256']
-        assert rd.sha(Path('target/release/jetstreamer-node'))==d['parent']['sha256']
-        assert rd.sha(Path(build['test_harness']['image_relative_path']))==build['test_harness']['sha256']
+        assert C['is_image_stat'](os.fstat(inp.fileno()),original)
     assert C['metadata'](image)==original
     C['no_consumers'](original)
-    return original|dict(filesystem_uuid=uuid)
+    return verified,original|dict(filesystem_uuid=uuid)
 
 
 def seed(report, revision, release_ref):
@@ -94,7 +93,7 @@ def seed(report, revision, release_ref):
         assert time.time()+360<before
         os.sched_setaffinity(0,M['CPUS'])
         assert confirm_scope(pinned=True)==scope_iid
-        proof=original_evidence(d)
+        verified,proof=original_evidence(d)
         staging=Path(tempfile.mkdtemp(prefix='.'+directory.name+'.staging-',dir=directory.parent))
         clone=staging/destination.name
         try:
@@ -117,7 +116,7 @@ def seed(report, revision, release_ref):
             assert confirm_scope(pinned=True)==scope_iid
             result=dict(scope=SCOPE,scope_iid=scope_iid,affinity_applied_after_fit=True,schema='foundation-227-98265248-private-cache-copy-v1',donor=M['CACHE_DONOR'],donor_invocation=d['invocation'],
                 operator_revision=revision,source_revision=M['REV'],qualified_controls=checks['qualified_controls'],
-                donor_readback=d['cargo_artifact_readback'],prefix=checks['prefix'],fresh_uuid=True,compiler_donor=M['COMPILER_DONOR'],boot_id=d['boot_id'],original_image=proof,image=result_image|dict(path=str(destination),filesystem_uuid=M['IMAGE_UUID']),
+                writer_readback=verified,donor_readback=d['cargo_artifact_readback'],prefix=checks['prefix'],fresh_uuid=True,compiler_donor=M['COMPILER_DONOR'],boot_id=d['boot_id'],original_image=proof,image=result_image|dict(path=str(destination),filesystem_uuid=M['IMAGE_UUID']),
                 original_sha256=source_sha,clone_sha256_before_uuid_change=copy_sha,report=report,native_census=census_ref,release=release_ref,fit=fit,
                 unmounted_filesystem_check=checked,consumer_check=consumers,replay_admitted=False,publication_authorized=False,
                 seed_actor=ref(__file__),capture_actor=ref(HERE/'custody.py'),capture_common=ref(HERE/'common.py'))
