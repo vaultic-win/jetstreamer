@@ -55,15 +55,51 @@ def compare_published_sources(git,build,tip,release):
     aliases=policy["aliases"]
     assert len(aliases)==len(set(aliases.values())) and all(k!=v for k,v in aliases.items())
     manifest=policy["published"]
-    assert build["source_hashes"] and policy["compiled_unique"]==946 and len(manifest)==1068
+    assert build["source_hashes"] and policy["compiled_unique"]==947 and len(manifest)==1070
+    selected={}
     for path,digest in build["source_hashes"].items():
         assert path==str(Path(path)) and not Path(path).is_absolute() and ".." not in Path(path).parts
         published=aliases.get(path,path)
-        assert digest==manifest[published]
-        assert hashlib.sha256(git("show",rev+":"+path)).hexdigest()==digest
-        for ref in (restored,tip):
-            assert hashlib.sha256(git("show",ref+":"+published)).hexdigest()==digest
+        assert published not in selected and digest==manifest[published]
+        selected[published]=digest
+    verify_objects(git,rev,build["source_hashes"])
+    for ref in (restored,tip):
+        verify_objects(git,ref,selected)
     return True
+
+
+def verify_objects(git,revision,expected):
+    """Stream Git blobs so repeatedly verifying large compiled maps stays bounded."""
+    assert expected and re.fullmatch("[0-9a-f]{40}",revision)
+    for p,h in expected.items():
+        assert str(Path(p))==p and not Path(p).is_absolute() and ".." not in Path(p).parts
+        assert p.isprintable() and ":" not in p and re.fullmatch("[0-9a-f]{64}",h)
+    if git is not LOCAL_GIT:
+        for path,digest in expected.items():
+            assert hashlib.sha256(git("show",revision+":"+path)).hexdigest()==digest
+        return
+    with subprocess.Popen(["git","-c","safe.directory="+REPO,"-C",REPO,"cat-file","--batch"],
+                          stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
+        try:
+            for p,digest in expected.items():
+                proc.stdin.write((revision+":"+p+"\\n").encode())
+                proc.stdin.flush()
+                key,kind,n=proc.stdout.readline(160).split()
+                assert re.fullmatch(rb"[a-f0-9]{40}",key) and kind==b"blob"
+                remain=int(n)
+                assert 0<=remain<=512<<20
+                h=hashlib.sha256()
+                while remain:
+                    data=proc.stdout.read(min(remain,1024*1024))
+                    assert data
+                    h.update(data)
+                    remain-=len(data)
+                assert proc.stdout.read(1)==b"\\n" and h.hexdigest()==digest,p
+            proc.stdin.close()
+            assert proc.wait(timeout=30)==0 and proc.stdout.read(1)==b""
+        except BaseException:
+            if proc.poll() is None:proc.kill()
+            raise
 
 
 def file_sha(path):
@@ -88,6 +124,9 @@ def run(*parts):
 def git(*args):
     return subprocess.check_output(["git","-c","safe.directory="+REPO,"-C",REPO,*args],timeout=90)
 
+LOCAL_GIT=git
+
+
 def helper():
     assert ref(HELPER)["sha256"] == HELPER_SHA
     return runpy.run_path(str(HELPER))
@@ -111,8 +150,7 @@ def plan(*,preflight=False):
     scope = pinned(COMPARISON_PATHS,"94882ecf9c50b475b609983f9d8a529d9540fd931678ea6cd30cf983c6e28eb5")
     assert scope["reader"] == build["revision"]
     assert not git("diff","--name-only",build["revision"],tip,"--",*scope["compared_paths"])
-    for path,digest in build["compiled_sources"].items():
-        assert hashlib.sha256(git("show",f"{tip}:{path}")).hexdigest() == digest, path
+    verify_objects(git,tip,build["compiled_sources"])
     checked = semantic("qualify-retained229-99001853-v5-poh-source",preflight=preflight)
     assert checked["profile"] == ref(RUNTIME/"profile.json") and checked["profile"]["sha256"] == BIND
     return dict(reader=reader,build=ref(READER_BUILD),tip=tip,compiled_paths=len(build["compiled_sources"]),
