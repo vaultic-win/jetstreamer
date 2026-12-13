@@ -1,0 +1,569 @@
+{
+  "batches": {
+    "264": {
+      "candidate_invocation": "3c075d1056bb4db78dfad2212c3bb237",
+      "manifest": {
+        "actor_sha256": "fc0ba3df38857752e28c6e304cd73d42b4d13247f73192ed9e2da07744e4f5db",
+        "batch": "264",
+        "controls": {
+          "accepted": {
+            "path": "/var/lib/jetstreamer/horizon264-114163221-compact-diagnosis-dec13-v1/accepted-build.json",
+            "sha256": "16cba0739ac8ab6b931735fff1a990a9f62debfd4178ee121a1ad762123fe492"
+          },
+          "build": {
+            "path": "/var/lib/jetstreamer/horizon264266-compact-diagnosis-build-dec13-v1/accepted-build.json",
+            "sha256": "6de5a61ec0bc76eec405f2fcb28bd37fe2bc16c823f74784cf584b59307fa044"
+          },
+          "build_drain": {
+            "path": "/var/lib/jetstreamer/horizon264266-compact-diagnosis-build-dec13-v1/verified-drain.json",
+            "sha256": "ec84e3839f843d0ccf63323904f8bd0936347711a829314dd6f538ae38aa1fcc"
+          },
+          "drain": {
+            "path": "/var/lib/jetstreamer/horizon264-114163221-compact-diagnosis-dec13-v1/verified-drain.json",
+            "sha256": "fda6116d2a561f5ed6b40f48d8863616aeab90b54ea9113ef5b697c7257062a3"
+          },
+          "headers": {
+            "path": "/home/ubuntu/.jetstreamer-private/epoch264-compact-candidates-finality-dec13-v1/retrieval.json",
+            "sha256": "1d83c7944657d03c1a11931541814009c4c31a0318b9d14fb97b1fd36c374da5"
+          },
+          "headers_drain": {
+            "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-compact-candidates-finality-owner-dec13-v1/drain.json",
+            "sha256": "ebe1dc449c52c5912a30e4914076dc7ae4f2b29d1845ddc2852018a08b13fe91"
+          },
+          "packet": {
+            "path": "/var/lib/jetstreamer/horizon264-114163221-compact-diagnosis-dec13-v1/output/diagnostic.json",
+            "sha256": "451f6d5fd8cdf96172b57e10574fb2431f1b79c3e1c688014768920fb092665e"
+          }
+        },
+        "endpoint": "https://api.mainnet-beta.solana.com",
+        "epoch": 264,
+        "files": [
+          "00.json",
+          "01.json",
+          "02.json",
+          "03.json",
+          "04.json",
+          "05.json",
+          "retrieval.json"
+        ],
+        "max_bytes": 2097152,
+        "maximum_seconds": 90,
+        "options": {
+          "commitment": "finalized",
+          "maxSupportedTransactionVersion": 0,
+          "rewards": false,
+          "transactionDetails": "none"
+        },
+        "pairs": {
+          "114136033": 114261275,
+          "114158848": 114096100
+        },
+        "parent_lookback": 256,
+        "requests": 6,
+        "root": "/home/ubuntu/.jetstreamer-private/epoch264-alternate-finality-headers-dec13-v1",
+        "schema": "foundation-264266-alternate-finality-release-v1",
+        "slots": [
+          114096100,
+          114261275
+        ],
+        "spacing_seconds": 4
+      },
+      "release_sha256": "053515f80b7de9ab5c9e7d22d5f69966fcd240c668c58e870969a7ec12c80bfa"
+    },
+    "266a": {
+      "candidate_invocation": "7de834959b4947a4b46bc75b70c5f7a9",
+      "manifest": {
+        "actor_sha256": "a038b33f3193e69dac34709801741e5a3e9cca0afbbb70cebc3c664e3fe11c07",
+        "batch": "266a",
+        "controls": {
+          "accepted": {
+            "path": "/var/lib/jetstreamer/horizon266-115181040-compact-diagnosis-dec13-v1/accepted-build.json",
+            "sha256": "23d84b517326e67941b7342e614d01111a055e37ee4d508bec855ab4a460217e"
+          },
+          "build": {
+            "path": "/var/lib/jetstreamer/horizon264266-compact-diagnosis-build-dec13-v1/accepted-build.json",
+            "sha256": "6de5a61ec0bc76eec405f2fcb28bd37fe2bc16c823f74784cf584b59307fa044"
+          },
+          "build_drain": {
+            "path": "/var/lib/jetstreamer/horizon264266-compact-diagnosis-build-dec13-v1/verified-drain.json",
+            "sha256": "ec84e3839f843d0ccf63323904f8bd0936347711a829314dd6f538ae38aa1fcc"
+          },
+          "drain": {
+            "path": "/var/lib/jetstreamer/horizon266-115181040-compact-diagnosis-dec13-v1/verified-drain.json",
+            "sha256": "1d1d3c51cbc8923c33ba8f42655f59638d3f7773331fb81907547714899face9"
+          },
+          "headers": {
+            "path": "/home/ubuntu/.jetstreamer-private/epoch266a-compact-candidates-finality-dec13-v1/retrieval.json",
+            "sha256": "ae36c8a7ec4e1096f57b548b01c4a875a8b0c6280090bb15c01ca70ecf771862"
+          },
+          "headers_drain": {
+            "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/266a-compact-candidates-finality-owner-dec13-v1/drain.json",
+            "sha256": "9a66c284867302c4fa6c5bf2c3c4b66d94e0aaa3fc2e453cfa46a5e88aa16777"
+          },
+          "packet": {
+            "path": "/var/lib/jetstreamer/horizon266-115181040-compact-diagnosis-dec13-v1/output/diagnostic.json",
+            "sha256": "43524a0ec03dece8b06437ecc50629f77693a5ff6f801fcde903f49d663cd69f"
+          }
+        },
+        "endpoint": "https://api.mainnet-beta.solana.com",
+        "epoch": 266,
+        "files": [
+          "00.json",
+          "01.json",
+          "02.json",
+          "03.json",
+          "04.json",
+          "05.json",
+          "06.json",
+          "07.json",
+          "08.json",
+          "09.json",
+          "10.json",
+          "11.json",
+          "retrieval.json"
+        ],
+        "max_bytes": 2097152,
+        "maximum_seconds": 90,
+        "options": {
+          "commitment": "finalized",
+          "maxSupportedTransactionVersion": 0,
+          "rewards": false,
+          "transactionDetails": "none"
+        },
+        "pairs": {
+          "115135272": 115212034,
+          "115137250": 114916455,
+          "115137824": 114972707,
+          "115145692": 115084028
+        },
+        "parent_lookback": 256,
+        "requests": 12,
+        "root": "/home/ubuntu/.jetstreamer-private/epoch266a-alternate-finality-headers-dec13-v2",
+        "schema": "foundation-264266-alternate-finality-release-v1",
+        "slots": [
+          114916455,
+          114972707,
+          115084028,
+          115212034
+        ],
+        "spacing_seconds": 4
+      },
+      "release_sha256": "a92e094600918661e1aa430cd6e61aa39e56628fba33d84d3279c58b57e68651"
+    },
+    "266b": {
+      "candidate_invocation": "9eada63a6c3141b792a6ef32692dbaaa",
+      "manifest": {
+        "actor_sha256": "a038b33f3193e69dac34709801741e5a3e9cca0afbbb70cebc3c664e3fe11c07",
+        "batch": "266b",
+        "controls": {
+          "accepted": {
+            "path": "/var/lib/jetstreamer/horizon266-115181040-compact-diagnosis-dec13-v1/accepted-build.json",
+            "sha256": "23d84b517326e67941b7342e614d01111a055e37ee4d508bec855ab4a460217e"
+          },
+          "build": {
+            "path": "/var/lib/jetstreamer/horizon264266-compact-diagnosis-build-dec13-v1/accepted-build.json",
+            "sha256": "6de5a61ec0bc76eec405f2fcb28bd37fe2bc16c823f74784cf584b59307fa044"
+          },
+          "build_drain": {
+            "path": "/var/lib/jetstreamer/horizon264266-compact-diagnosis-build-dec13-v1/verified-drain.json",
+            "sha256": "ec84e3839f843d0ccf63323904f8bd0936347711a829314dd6f538ae38aa1fcc"
+          },
+          "drain": {
+            "path": "/var/lib/jetstreamer/horizon266-115181040-compact-diagnosis-dec13-v1/verified-drain.json",
+            "sha256": "1d1d3c51cbc8923c33ba8f42655f59638d3f7773331fb81907547714899face9"
+          },
+          "headers": {
+            "path": "/home/ubuntu/.jetstreamer-private/epoch266b-compact-candidates-finality-dec13-v1/retrieval.json",
+            "sha256": "91f89108bbad9ed96a912477f6c05100553bb7e3eae57590f72da3ae77fb2ceb"
+          },
+          "headers_drain": {
+            "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/266b-compact-candidates-finality-owner-dec13-v1/drain.json",
+            "sha256": "72e8efa3b3a8b8bce9f4dfbb69c8549abcff289c2066e62dfc1677fc1ed6254b"
+          },
+          "packet": {
+            "path": "/var/lib/jetstreamer/horizon266-115181040-compact-diagnosis-dec13-v1/output/diagnostic.json",
+            "sha256": "43524a0ec03dece8b06437ecc50629f77693a5ff6f801fcde903f49d663cd69f"
+          }
+        },
+        "endpoint": "https://api.mainnet-beta.solana.com",
+        "epoch": 266,
+        "files": [
+          "00.json",
+          "01.json",
+          "02.json",
+          "03.json",
+          "04.json",
+          "05.json",
+          "06.json",
+          "07.json",
+          "08.json",
+          "retrieval.json"
+        ],
+        "max_bytes": 2097152,
+        "maximum_seconds": 90,
+        "options": {
+          "commitment": "finalized",
+          "maxSupportedTransactionVersion": 0,
+          "rewards": false,
+          "transactionDetails": "none"
+        },
+        "pairs": {
+          "115155809": 115262296,
+          "115168248": 115019506,
+          "115173324": 115002014
+        },
+        "parent_lookback": 256,
+        "requests": 9,
+        "root": "/home/ubuntu/.jetstreamer-private/epoch266b-alternate-finality-headers-dec13-v2",
+        "schema": "foundation-264266-alternate-finality-release-v1",
+        "slots": [
+          115002014,
+          115019506,
+          115262296
+        ],
+        "spacing_seconds": 4
+      },
+      "release_sha256": "b7292540642701a122d75b8db350cd0536f4b93dfeacde04cd4c27c54972fa3a"
+    }
+  },
+  "epochs": {
+    "264": {
+      "compiler": {
+        "accepted": {
+          "path": "/var/lib/jetstreamer/horizon264266-compact-diagnosis-build-dec13-v1/accepted-build.json",
+          "sha256": "6de5a61ec0bc76eec405f2fcb28bd37fe2bc16c823f74784cf584b59307fa044"
+        },
+        "drain": {
+          "path": "/var/lib/jetstreamer/horizon264266-compact-diagnosis-build-dec13-v1/verified-drain.json",
+          "sha256": "ec84e3839f843d0ccf63323904f8bd0936347711a829314dd6f538ae38aa1fcc"
+        }
+      },
+      "controls": {
+        "accepted": {
+          "path": "/var/lib/jetstreamer/horizon264-114163221-compact-diagnosis-dec13-v1/accepted-build.json",
+          "sha256": "16cba0739ac8ab6b931735fff1a990a9f62debfd4178ee121a1ad762123fe492"
+        },
+        "drain": {
+          "path": "/var/lib/jetstreamer/horizon264-114163221-compact-diagnosis-dec13-v1/verified-drain.json",
+          "sha256": "fda6116d2a561f5ed6b40f48d8863616aeab90b54ea9113ef5b697c7257062a3"
+        },
+        "packet": {
+          "path": "/var/lib/jetstreamer/horizon264-114163221-compact-diagnosis-dec13-v1/output/diagnostic.json",
+          "sha256": "451f6d5fd8cdf96172b57e10574fb2431f1b79c3e1c688014768920fb092665e"
+        }
+      },
+      "pairs": [
+        {
+          "alternate": 114261275,
+          "bucket": 31,
+          "cid": "01711220068756c79ea60d09fa3ee84ffab9ddc8b3a06b3ec79f23ac69d04485c058e4b3",
+          "gap": 114136033,
+          "hashes": [
+            3858440756356085169,
+            9305343362779215281
+          ],
+          "raw": [
+            225960171585,
+            880939
+          ],
+          "row": 12238468,
+          "section": {
+            "end_exclusive": 225961052524,
+            "length": 19862,
+            "matched_row_offset": 5573939502,
+            "offset": 225961032662
+          },
+          "truncated": 8287665
+        },
+        {
+          "alternate": 114096100,
+          "bucket": 27,
+          "cid": "017112208028bd586afc00d02a682c06cd850b113ef0b117571e5f063a453ea669b694e7",
+          "gap": 114158848,
+          "hashes": [
+            11137002309715108892,
+            16474405681815233564
+          ],
+          "raw": [
+            51363168716,
+            1181571
+          ],
+          "row": 10828657,
+          "section": {
+            "end_exclusive": 51364350287,
+            "length": 14741,
+            "matched_row_offset": 5491191078,
+            "offset": 51364335546
+          },
+          "truncated": 4596764
+        }
+      ]
+    },
+    "266": {
+      "compiler": {
+        "accepted": {
+          "path": "/var/lib/jetstreamer/horizon264266-compact-diagnosis-build-dec13-v1/accepted-build.json",
+          "sha256": "6de5a61ec0bc76eec405f2fcb28bd37fe2bc16c823f74784cf584b59307fa044"
+        },
+        "drain": {
+          "path": "/var/lib/jetstreamer/horizon264266-compact-diagnosis-build-dec13-v1/verified-drain.json",
+          "sha256": "ec84e3839f843d0ccf63323904f8bd0936347711a829314dd6f538ae38aa1fcc"
+        }
+      },
+      "controls": {
+        "accepted": {
+          "path": "/var/lib/jetstreamer/horizon266-115181040-compact-diagnosis-dec13-v1/accepted-build.json",
+          "sha256": "23d84b517326e67941b7342e614d01111a055e37ee4d508bec855ab4a460217e"
+        },
+        "drain": {
+          "path": "/var/lib/jetstreamer/horizon266-115181040-compact-diagnosis-dec13-v1/verified-drain.json",
+          "sha256": "1d1d3c51cbc8923c33ba8f42655f59638d3f7773331fb81907547714899face9"
+        },
+        "packet": {
+          "path": "/var/lib/jetstreamer/horizon266-115181040-compact-diagnosis-dec13-v1/output/diagnostic.json",
+          "sha256": "43524a0ec03dece8b06437ecc50629f77693a5ff6f801fcde903f49d663cd69f"
+        }
+      },
+      "pairs": [
+        {
+          "alternate": 115212034,
+          "bucket": 5,
+          "cid": "01711220d4689ab4607cede9e67247168158075718d6945ed41407ddc16e95ec8d003dad",
+          "gap": 115135272,
+          "hashes": [
+            4552798945274225556,
+            7795258311608624020
+          ],
+          "raw": [
+            269921079032,
+            525975
+          ],
+          "row": 1966873,
+          "section": {
+            "end_exclusive": 269921605007,
+            "length": 16031,
+            "matched_row_offset": 8670269258,
+            "offset": 269921588976
+          },
+          "truncated": 14148500
+        },
+        {
+          "alternate": 114916455,
+          "bucket": 27,
+          "cid": "01711220c7d969dcf23dc9bafc9dc1b0f6faacaa7e582ddcad04be5efd20a9f705aa53b2",
+          "gap": 115137250,
+          "hashes": [
+            3819348936966079762,
+            17110322448347235602
+          ],
+          "raw": [
+            4569041977,
+            645260
+          ],
+          "row": 10699558,
+          "section": {
+            "end_exclusive": 4569687237,
+            "length": 26990,
+            "matched_row_offset": 1716185966,
+            "offset": 4569660247
+          },
+          "truncated": 2163986
+        },
+        {
+          "alternate": 114972707,
+          "bucket": 1,
+          "cid": "017112204d79606e7481989f9845f78ae4aa0b9484c2b2876183ecaf56ad36381ef13d5c",
+          "gap": 115137824,
+          "hashes": [
+            11953918779641960624,
+            16002009291517991088
+          ],
+          "raw": [
+            56633784946,
+            1049497
+          ],
+          "row": 587521,
+          "section": {
+            "end_exclusive": 56634834443,
+            "length": 13400,
+            "matched_row_offset": 6719609666,
+            "offset": 56634821043
+          },
+          "truncated": 7215280
+        },
+        {
+          "alternate": 115084028,
+          "bucket": 18,
+          "cid": "01711220637f58b4b569558b3cd16e14b1e6b383c36a708d81de337d862dd6777826d070",
+          "gap": 115145692,
+          "hashes": [
+            10336507401379048353,
+            6561649242105244577
+          ],
+          "raw": [
+            161252323069,
+            975605
+          ],
+          "row": 7022989,
+          "section": {
+            "end_exclusive": 161253298674,
+            "length": 22011,
+            "matched_row_offset": 3368844650,
+            "offset": 161253276663
+          },
+          "truncated": 6613921
+        },
+        {
+          "alternate": 115262296,
+          "bucket": 22,
+          "cid": "01711220ce235c43b19afdaf38441f5c5766946ff00d3c4fe14875b61206c555f3f3f76b",
+          "gap": 115155809,
+          "hashes": [
+            920566716536158860,
+            11844704766425791116
+          ],
+          "raw": [
+            311791558584,
+            2063516
+          ],
+          "row": 8813323,
+          "section": {
+            "end_exclusive": 311793622100,
+            "length": 35583,
+            "matched_row_offset": 330553046,
+            "offset": 311793586517
+          },
+          "truncated": 3111564
+        },
+        {
+          "alternate": 115019506,
+          "bucket": 32,
+          "cid": "017112208806ab027ebed6add1646f44006a1bbc01e2e01808e42f5c366b5d0775bba5fc",
+          "gap": 115168248,
+          "hashes": [
+            13141542744818590873,
+            747990861878797465
+          ],
+          "raw": [
+            101724117525,
+            703548
+          ],
+          "row": 12387712,
+          "section": {
+            "end_exclusive": 101724821073,
+            "length": 20267,
+            "matched_row_offset": 6506056286,
+            "offset": 101724800806
+          },
+          "truncated": 8791193
+        },
+        {
+          "alternate": 115002014,
+          "bucket": 28,
+          "cid": "017112208797f1a5bba2da1da2aeffb8ef923939d80a8f3800510480c84c23b4f6e7204d",
+          "gap": 115173324,
+          "hashes": [
+            1095878146746879524,
+            10324180681771847204
+          ],
+          "raw": [
+            84468472094,
+            1169655
+          ],
+          "row": 10779274,
+          "section": {
+            "end_exclusive": 84469641749,
+            "length": 33146,
+            "matched_row_offset": 6629676794,
+            "offset": 84469608603
+          },
+          "truncated": 16125476
+        }
+      ]
+    }
+  },
+  "recovery264": {
+    "manifest": {
+      "actor_sha256": "4c6ee29e5bf6f6bb81d0adb997cd6a8fab4535a2192af40057262bc1fdcb7658",
+      "cpus": [
+        30,
+        31
+      ],
+      "failed_capture": {
+        "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-alternate-finality-owner-dec13-v1/failed-drain.json",
+        "sha256": "6085b2480dc829c07e2717c014506c308c626a799cb989db9dc29582d567ae49"
+      },
+      "headroom_seconds": 90,
+      "kit": "/var/lib/jetstreamer/horizon264266-alternate-recovery-dec13-v2",
+      "memory_bytes": 134217728,
+      "original_actor_sha256": "fc0ba3df38857752e28c6e304cd73d42b4d13247f73192ed9e2da07744e4f5db",
+      "output_bytes": 2097152,
+      "payload_bytes": 0,
+      "policy_sha256": "7fc186828378c29345e79fc5ec1674a1c1fbf8d034130858def92f2781fa06ae",
+      "retrieval": {
+        "path": "/home/ubuntu/.jetstreamer-private/epoch264-alternate-finality-headers-dec13-v1/retrieval.json",
+        "sha256": "9d3e9456ab1b466098ff0365536755d39aad417e44d6d180803e241241a7c884"
+      },
+      "rpc_requests": 0,
+      "schema": "foundation-264-alternate-collector-release-v2",
+      "seconds": 60,
+      "unit": "foundation-264-alternate-recovery-dec13-v2.service"
+    },
+    "policy": {
+      "batch": "264",
+      "boot": "6d947943ee2d44eaa0b5bf86f46c9f1f",
+      "collector_owner": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-alternate-collector-owner-dec13-v2/drain.json",
+      "cpus": [
+        30,
+        31
+      ],
+      "epoch": 264,
+      "excluded_siblings": [
+        94,
+        95
+      ],
+      "headroom_seconds": 90,
+      "kit": "/var/lib/jetstreamer/horizon264266-alternate-recovery-dec13-v2",
+      "memory_bytes": 134217728,
+      "original_actor_sha256": "fc0ba3df38857752e28c6e304cd73d42b4d13247f73192ed9e2da07744e4f5db",
+      "original_invocation": "fd841d5db9b24a34a3566250b636381d",
+      "original_pid": 4138186,
+      "original_release": "053515f80b7de9ab5c9e7d22d5f69966fcd240c668c58e870969a7ec12c80bfa",
+      "original_ticks": 33375346,
+      "original_unit": "foundation-264-alternate-finality-v1064.service",
+      "output_bytes": 2097152,
+      "payload_bytes": 0,
+      "publication_authorized": false,
+      "references": {
+        "admission.json": {
+          "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-alternate-finality-owner-dec13-v1/admission.json",
+          "sha256": "334380b3ad931ee322f372028976f28c6be36e98c28c7cb947fb7a4c31d668a4"
+        },
+        "exit.json": {
+          "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-alternate-finality-owner-dec13-v1/exit.json",
+          "sha256": "ad1ccaeec819f58d6c6bad47afc08b9c3d71d8d0c72036bada2d3c6977395ce0"
+        },
+        "failed-drain.json": {
+          "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-alternate-finality-owner-dec13-v1/failed-drain.json",
+          "sha256": "6085b2480dc829c07e2717c014506c308c626a799cb989db9dc29582d567ae49"
+        },
+        "launch.json": {
+          "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-alternate-finality-owner-dec13-v1/launch.json",
+          "sha256": "e659f60589ab0ce80a1373fafbcb748dbc9fa13bce45d47ba08416887a315e3c"
+        },
+        "retrieval.json": {
+          "path": "/home/ubuntu/.jetstreamer-private/epoch264-alternate-finality-headers-dec13-v1/retrieval.json",
+          "sha256": "9d3e9456ab1b466098ff0365536755d39aad417e44d6d180803e241241a7c884"
+        }
+      },
+      "replay_admitted": false,
+      "rpc_requests": 0,
+      "schema": "foundation-264-alternate-recovery-policy-v2",
+      "seconds": 60,
+      "source_qualified": false,
+      "unit": "foundation-264-alternate-recovery-dec13-v2.service"
+    },
+    "release_sha256": "d8fac1dfa384fdbec5933fddad9b70ff066e195cf7ded4daf276d30dc1151fb2"
+  },
+  "schema": "foundation-264266-alternate-native-basis-v1"
+}

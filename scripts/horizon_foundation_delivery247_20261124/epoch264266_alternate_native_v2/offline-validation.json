@@ -1,0 +1,39 @@
+{
+  "actual_e264_requests": 0,
+  "actual_named_metadata_rehashed": true,
+  "basis_sha256": "e8c5605597d892fc189945516d6eeaf4d57b720284af311c4407b9d3c46d29e5",
+  "native_compiled": false,
+  "native_parse_tool_run": false,
+  "native_source": {
+    "path": "tools/horizon257-source-profile/src/bin/epoch264266_alternate_finality_v2.rs",
+    "sha256": "13e4a5670b972da22e9d9be09115ad5ae78dccbf1a3fc3b1a33ee981aefb8b88"
+  },
+  "native_tests_declared": {
+    "explicit_genuine": 2,
+    "ordinary": 20
+  },
+  "native_tests_run": false,
+  "new_actor_sha256": "a038b33f3193e69dac34709801741e5a3e9cca0afbbb70cebc3c664e3fe11c07",
+  "new_collector_sha256": "4c6ee29e5bf6f6bb81d0adb997cd6a8fab4535a2192af40057262bc1fdcb7658",
+  "ops_performed": false,
+  "originals_unchanged": true,
+  "push_performed": false,
+  "python_ast_files": 20,
+  "python_tests_passed": 30,
+  "recorded_at": "2026-12-13T23:24:51.389385+00:00",
+  "schema": "foundation-264266-alternate-recovery-offline-review-v2",
+  "tests": [
+    {
+      "exit": 0,
+      "sha256": "13773d2fc5409b43e6c59a1b2e2c7066ce4dca4a0f0164fa46a446eeea51976e",
+      "stdout": "y_and_timing) ... ok\n\n----------------------------------------------------------------------\nRan 23 tests in 0.130s\n\nOK\n",
+      "test": "scripts/horizon_foundation_delivery247_20261124/epoch264266_alternate_recovery/test_recovery.py"
+    },
+    {
+      "exit": 0,
+      "sha256": "e4cb1173549f0117ecfeaa21f288253d6eb2899bcc41ea8d5d56dc13236c47d8",
+      "stdout": "_and_all_pins) ... ok\n\n----------------------------------------------------------------------\nRan 7 tests in 0.125s\n\nOK\n",
+      "test": "scripts/horizon_foundation_delivery247_20261124/epoch264266_alternate_native_v2/test_native.py"
+    }
+  ]
+}

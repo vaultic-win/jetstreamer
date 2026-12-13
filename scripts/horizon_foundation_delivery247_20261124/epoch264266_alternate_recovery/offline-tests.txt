@@ -1,0 +1,28 @@
+test_actual_collector_success_schema_distinguishes_old_failure (__main__.Recovery.test_actual_collector_success_schema_distinguishes_old_failure) ... ok
+test_collector_has_no_transport_or_reexecution (__main__.Recovery.test_collector_has_no_transport_or_reexecution) ... ok
+test_collector_never_accepts_wrong_report_or_foreign_custody (__main__.Recovery.test_collector_never_accepts_wrong_report_or_foreign_custody) ... ok
+test_e264_cannot_enter_v2_capture (__main__.Recovery.test_e264_cannot_enter_v2_capture) ... ok
+test_entire_original_response_sequence_revalidated (__main__.Recovery.test_entire_original_response_sequence_revalidated) ... ok
+test_fitter_and_original_source_preserved (__main__.Recovery.test_fitter_and_original_source_preserved) ... ok
+test_named_failed_receipts_remain_failure (__main__.Recovery.test_named_failed_receipts_remain_failure) ... ok
+test_original_failure_cannot_be_promoted (__main__.Recovery.test_original_failure_cannot_be_promoted) ... ok
+test_original_ledger_identity_is_exact (__main__.Recovery.test_original_ledger_identity_is_exact) ... ok
+test_pure_collector_plan (__main__.Recovery.test_pure_collector_plan) ... ok
+test_query_functions_unchanged (__main__.Recovery.test_query_functions_unchanged) ... ok
+test_v2_json_roundtrip_all_batches (__main__.Recovery.test_v2_json_roundtrip_all_batches) ... ok
+test_deadline_refusal_and_redirect_never_retried (<run_path>.Metadata.test_deadline_refusal_and_redirect_never_retried) ... ok
+test_exact_queries_and_resume (<run_path>.Metadata.test_exact_queries_and_resume) ... ok
+test_missing_parent_and_intervening_page (<run_path>.Metadata.test_missing_parent_and_intervening_page) ... ok
+test_mock_fetch_only_permitted_transient_retry (<run_path>.Metadata.test_mock_fetch_only_permitted_transient_retry) ... ok
+test_payload_errors_duplicates_and_hashes (<run_path>.Metadata.test_payload_errors_duplicates_and_hashes) ... ok
+test_precreated_fd_identity_and_empty_members (<run_path>.Metadata.test_precreated_fd_identity_and_empty_members) ... ok
+test_precreated_rechecks_after_inventory (<run_path>.Metadata.test_precreated_rechecks_after_inventory) ... ok
+test_prefix_and_actor_custody (<run_path>.Metadata.test_prefix_and_actor_custody) ... ok
+test_request_scope_and_order (<run_path>.Metadata.test_request_scope_and_order) ... ok
+test_resume_fetches_only_unfinished_requests (<run_path>.Metadata.test_resume_fetches_only_unfinished_requests) ... ok
+test_spacing_identity_and_timing (<run_path>.Metadata.test_spacing_identity_and_timing) ... ok
+
+----------------------------------------------------------------------
+Ran 23 tests in 0.130s
+
+OK
