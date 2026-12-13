@@ -89,7 +89,7 @@ class Retry(unittest.TestCase):
         self.assertEqual((HERE/'joint.py').read_bytes(),(HERE.with_name('epoch266_115174703_source_inhibited_v2')/'joint.py').read_bytes())
         self.assertEqual((HERE/'transition_runner.py').read_bytes(),(HERE.with_name('epoch264_114156709_after212_dispatch_v1')/'transition_runner.py').read_bytes())
         self.assertEqual(J['P']['CPUS'],{20,21})
-        for name in ('fit.py','fixture.py','contract.py','account_controller.py','parent_gate.py','staged253.py','epoch-hashes.txt'):
+        for name in ('fit.py','fixture.py','contract.py','account_controller.py','parent_gate.py','epoch-hashes.txt'):
             self.assertEqual((HERE/name).read_bytes(),(DONOR/name).read_bytes())
         self.assertEqual((HERE/'mount_namespace.py').read_text(),(DONOR/'mount_namespace.py').read_text().replace(BEFORE['run_root'],str(ROOT)))
 
@@ -135,5 +135,32 @@ class Retry(unittest.TestCase):
             self.assertIn("mkdir(HERE/'bootstrap-proof',0,1000,0o2750)",(HERE/'qualify.py').read_text())
             self.assertIn("if (st.st_uid,st.st_gid)!=(0,1000)",(HERE/'common.py').read_text())
 
+
+    def test_exact_253_reload(self):
+        b=J['B'];read=M['bound']
+        claim=read(REFS['staged']['claim'])
+        launch=read(claim['evidence'][1])
+        fleet=read(read(REPORT)['fleet'])
+        observed=fleet['unit_census'][b['UNIT']]
+        prior=launch['owner']
+        self.assertEqual(launch['process_start_ticks'],28016816)
+        self.assertEqual(claim['expected_exec_start'],prior['ExecStart'])
+        self.assertNotEqual(prior['ExecStart'],observed['ExecStart'])
+        b['owner'](prior,prior)
+        b['owner'](observed,prior,sampled=True)
+        b['owner'](dict(prior,ExecStart=observed['ExecStart']),prior)
+        with patch.dict(b['sample'].__globals__,dict(delivery=lambda *args:launch)):
+            self.assertEqual(b['sample'](fleet,REFS['staged'],read)['unit'],observed)
+        for field in ('Id','MainPID','InvocationID','ControlGroup','NRestarts','ActiveState','SubState','LoadState','Result'):
+            with self.assertRaises(EXCEPT):b['owner'](dict(observed,**{field:'other'}),prior,sampled=True)
+        for field in ('AllowedCPUs','MemoryMax','MemorySwapMax'):
+            with self.assertRaises(EXCEPT):b['owner'](dict(prior,**{field:'0x0'}),prior)
+        for old,new in [(' ; pid=0 ;',' ; pid=1571588 ;'),('start_time=[n/a]','start_time=[other]'),
+                        ('--delivery253','--delivery252'),('argv[]=','argv[]=foreign '),('path=/','path=/tmp/'),
+                        ('ignore_errors=no','ignore_errors=yes'),('status=0/0','status=1/1'),(b['BOOKED'],'1'*64)]:
+            cmd=observed['ExecStart'].replace(old,new)
+            self.assertNotEqual(cmd,observed['ExecStart'])
+            with self.assertRaises(EXCEPT):b['owner'](dict(observed,ExecStart=cmd),prior,sampled=True)
+        with self.assertRaises(EXCEPT):b['owner'](observed,dict(prior,ExecStart=observed['ExecStart']),sampled=True)
 
 if __name__=='__main__':unittest.main()

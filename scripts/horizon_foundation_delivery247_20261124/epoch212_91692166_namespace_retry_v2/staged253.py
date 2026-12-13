@@ -1,6 +1,7 @@
 """Verify staged E253 controls without changing the original E264 admission or E212 parent."""
 from pathlib import Path
 import re
+import hashlib
 import runpy
 import time
 
@@ -253,13 +254,35 @@ def controls253(pair,reader,success=None,tip=None,ref=None):
         publication_authorized=False)
 
 
+LAUNCH_EXEC='61790aa83770c10eb2268f03f65a3f78b8b2a6cf05ebf7d69aa34324c7a86522'
+RELOAD_EXEC='5ef6a648b631bcb747fd0c92b6841b3a876674a7e4dc2ab5b056a50a1cb0d498'
+LAUNCH_IID='c3bb745e256642c9a1d7aa581ce7c88f'
+DISPATCHER='/var/lib/jetstreamer/horizon253-staged-controls-dec13-v3-native/output/horizon-native262-foundation-roster'
+BOOKED='8d5a0cbe865f83843a7f31691b845d62c96f50ff382d67b631143faf97185b00'
+
+
+def same_exec(actual,record):
+    # The v1040 runtime view lost only PID1's embedded status suffix. Require
+    # both complete fingerprints and the exact executable and submitted argv.
+    before,after=record['ExecStart'],actual['ExecStart']
+    assert record['MainPID']==actual['MainPID']=='1571588'
+    assert record['InvocationID']==actual['InvocationID']==LAUNCH_IID
+    assert hashlib.sha256(before.encode()).hexdigest()==LAUNCH_EXEC
+    prefix='{ path='+DISPATCHER+' ; argv[]='+DISPATCHER+' --delivery253-staged-exec '+BOOKED+' ; ignore_errors=no ; '
+    assert before.startswith(prefix) and after.startswith(prefix)
+    if before!=after:
+        assert hashlib.sha256(after.encode()).hexdigest()==RELOAD_EXEC
+        assert after==before.replace('start_time=[Sun 2026-12-13 08:12:34 UTC]', 'start_time=[n/a]').replace('pid=1571588 ;','pid=0 ;')
+
+
 def owner(actual,record,sampled=False):
     # Live systemd fields used here are the intersection of fleet and roster owner views.
-    keys=('Id','InvocationID','MainPID','ControlGroup','ExecStart','ActiveState','SubState',
-        'NRestarts')
+    keys=('Id','InvocationID','MainPID','ControlGroup','ActiveState','SubState',
+        'NRestarts','LoadState','Result')
     if not sampled:
         keys+=('AllowedCPUs','MemoryMax','MemorySwapMax')
     assert all(actual[k]==record[k] for k in keys)
+    same_exec(actual,record)
     assert actual['Id']==UNIT and actual['ControlGroup']=='/system.slice/'+UNIT
     assert int(actual['MainPID'])>1 and actual['ActiveState']=='active' and actual['SubState']=='running'
     assert actual['NRestarts']=='0' and record['AllowedCPUs']=='48-51'
@@ -277,7 +300,7 @@ def delivery(pair,read):
     a=read(path(booked,STATE/'admission.json'))
     assert launch['schema']=='foundation-epoch253-staged-delivery-launch-v1'
     assert launch['admission']==booked and launch['argv']==a['argv']
-    assert type(launch['process_start_ticks']) is int and launch['process_start_ticks']>0
+    assert type(launch['process_start_ticks']) is int and launch['process_start_ticks']==28016816
     row=launch['owner']
     owner(row,row)
     iid=scalar(row['InvocationID'],32)
