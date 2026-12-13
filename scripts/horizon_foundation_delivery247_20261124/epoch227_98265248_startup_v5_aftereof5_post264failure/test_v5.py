@@ -13,6 +13,15 @@ class Tests(unittest.TestCase):
  def test_real_failed_v4_metadata(self):
   proof=F['evidence'](read)
   self.assertEqual(proof['failure'],F['FAILURE']);self.assertFalse(proof['qualification_accepted'])
+ def test_immutable_ready_copy_and_actual_runner_identity(self):
+  f=read(F['FAILURE']);r=f['evidence'];copies=f['copies']
+  def only_root(ref):
+   self.assertNotEqual(ref,r['ready'])
+   return C['bound'](ref)
+  self.assertEqual(F['ready_evidence'](r,copies,only_root),read(r['ready']))
+  for a,b in ((copies,copies),(r,r),(dict(ready=dict(r['ready'],sha256='0'*64)),copies),
+              (r,dict(ready=dict(copies['ready'],sha256='0'*64)))):
+   with self.assertRaises(AssertionError):F['ready_evidence'](a,b,only_root)
  def test_failure_cannot_become_qualification(self):
   original=read(F['FAILURE'])
   for key,value in [('worker_started',True),('guard_released',True),('physically_drained',False),('controller_exit_status',0),('invocation_id','0'*32)]:
@@ -65,6 +74,23 @@ class Tests(unittest.TestCase):
   self.assertLess(text.index('alias_proof = C["private_alias"]'),text.index('released = issuer.issue('))
   text=(HERE/'contract.py').read_text()
   self.assertIn("save(FIXTURE/'private-alias-observation.json',encode(observed))",text)
+ def test_handoff_source_link_and_global_names(self):
+  import builtins,symtable
+  def referenced(table):
+   for sub in table.get_children():yield from referenced(sub)
+   for symbol in table.get_symbols():
+    if symbol.is_global() and symbol.is_referenced():yield symbol.get_name()
+  files=list(HERE.glob('*.py'))
+  self.assertIn(HERE/'eof_after_failure.py',files)
+  for p in files:
+   tree=symtable.symtable(p.read_text(),str(p),'exec')
+   known={s.get_name() for s in tree.get_symbols() if s.is_assigned() or s.is_imported()}
+   self.assertFalse(set(referenced(tree))-known-set(dir(builtins))-{'__file__','__name__'},p)
+  prereq=read(C['prerequisite_ref']('be38dd5344c40df64bb8287dabcb8073391e90c78a16ee1c1d24adfc0cb57c0e'))
+  link=prereq['source_controls'];source=read(link)
+  legacy=runpy.run_path(str(C['EOFCODE']/'handoff.py'))
+  self.assertEqual(legacy['source_link'](source),link['sha256'])
+  self.assertNotEqual(legacy['source_link'](dict(source,revision='0'*40)),link['sha256'])
  def test_all_original_eof_and_negative_checks_retained(self):
   def body(file,name):return next(n for n in ast.parse(file.read_bytes()).body if isinstance(n,ast.FunctionDef) and n.name==name)
   original=body(C['NS']/'handoff.py','real');new=body(HERE/'eof_after_failure.py','recheck')

@@ -1,6 +1,6 @@
 """Authenticate the retained pre-guard V4 refusal; no qualification credit."""
 from pathlib import Path
-import os,stat
+import hashlib,os,stat
 A=Path('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/227-v4-inert-startup-alias-failure-dec13-v1')
 FAILURE=dict(path=str(A/'failure.json'),sha256='d102503f63aa7fcd9751d91c34373df80f53f5872979c08cc1da023c716369d7')
 ROOT=Path('/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v4')
@@ -12,6 +12,26 @@ PINS=dict(admission='94b5f6bbb799b9ef1902488794c9e120b7eb5719418e30b90926e30c782
  plan='11c86427e310b305369b4ba31bdf2516119a57302182cd10e506f1c8f006dae7',
  ready='3c74479d53cd0dba720cb46d787fb8430612b48584b0627762c7f60a48069f33')
 
+def ready_evidence(records,copies,read):
+ """Use the root-sealed copy, checking the original UID 1000 receipt byte for byte."""
+ seal={'path':str(A/'ready.json'),'sha256':PINS['ready']}
+ original={'path':str(ROOT/'receipts/startup-ready.json'),'sha256':PINS['ready']}
+ assert copies['ready']==seal and records['ready']==original
+ ready=read(seal)
+ def content(r,identity):
+  p=Path(r['path'])
+  def fields(m):return (m.st_dev,m.st_ino,m.st_uid,m.st_gid,m.st_size,m.st_nlink,m.st_mode,m.st_ctime_ns,m.st_mtime_ns)
+  assert p.resolve(strict=True)==p and fields(p.lstat())==identity
+  with os.fdopen(os.open(p,os.O_RDONLY|os.O_CLOEXEC|os.O_NOFOLLOW),'rb') as stream:
+   assert fields(os.fstat(stream.fileno()))==identity
+   b=stream.read(identity[4]+1)
+   assert fields(os.fstat(stream.fileno()))==fields(p.lstat())==identity
+  assert len(b)==identity[4] and hashlib.sha256(b).hexdigest()==PINS['ready']
+  return b
+ assert content(original,(66305,100376865,1000,1000,685,1,0o100400,1797162978843132931,1797162978843132931))==content(
+  seal,(66305,105642456,0,0,685,1,0o100400,1797163129194382433,1797163129194382433))
+ return ready
+
 def evidence(read):
  f=read(FAILURE)
  assert f['schema']=='foundation-227-98265248-v4-inert-startup-alias-failure-v1'
@@ -22,7 +42,8 @@ def evidence(read):
  assert all(f[k] is False for k in ('worker_started','guard_released','guard_sample_observed','production_admitted','profile_accepted','publication_authorized'))
  assert f['guard_unit']==GUARD+'.service' and f['producer_stopped_by_controller'] is True
  records=f['evidence'];assert all(records[k]['sha256']==sha for k,sha in PINS.items())
- admission,layout,plan,ready=(read(records[k]) for k in ('admission','layout','plan','ready'))
+ admission,layout,plan=(read(records[k]) for k in ('admission','layout','plan'))
+ ready=ready_evidence(records,f['copies'],read)
  assert records['ready']['path']==str(ROOT/'receipts/startup-ready.json')
  assert read(f['copies']['ready'])==ready and f['copies']['ready']['sha256']==records['ready']['sha256']
  assert ready['unit']==plan['unit']==UNIT and ready['producer_invocation_id']==IID
@@ -62,7 +83,7 @@ def retained_root(read,reference):
  assert {str(p.relative_to(ROOT)):identity(p) for p in (state,*sorted(state.rglob('*')))}==layout['preserved_state']
  assert {p.name for p in (ROOT/'receipts').iterdir()}=={'startup-ready.json'}
  assert reference(ROOT/'receipts/startup-ready.json')==f['evidence']['ready']
- assert read(f['evidence']['ready'])==read(f['copies']['ready'])
+ assert ready_evidence(f['evidence'],f['copies'],read)==read(f['copies']['ready'])
  expected={ROOT/'ledger/historical-worker'}
  for row in layout['inputs']:
   target=Path(row['target'])

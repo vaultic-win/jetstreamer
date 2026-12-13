@@ -10,6 +10,7 @@ import os,json,runpy
 def recheck(legacy,failed,source_sha,denial_sha,eof_sha):
     HERE,CODE,R,S,C,NEG,KIT,UNIT,BASE,M,P,G,pin,ref,bound,check_receipt,startup_inputs=\
         (legacy[k] for k in ("HERE","CODE","R","S","C","NEG","KIT","UNIT","BASE","M","P","G","pin","ref","bound","check_receipt","startup_inputs"))
+    source_link=legacy["source_link"]
     assert __debug__ and os.geteuid()==0 and HERE==CODE
     retry,_=R['publication']()
     q=S['root_gate']()
