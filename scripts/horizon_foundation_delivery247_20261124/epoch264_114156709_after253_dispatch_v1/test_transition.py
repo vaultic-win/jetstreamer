@@ -1,6 +1,8 @@
 """Offline source and immutable metadata checks; never call any operational function."""
 from pathlib import Path
-import ast,copy,hashlib,json,runpy,unittest
+import ast,copy,hashlib,json,runpy,unittest,sys
+from unittest.mock import patch
+from types import SimpleNamespace
 from types import FunctionType
 HERE=Path(__file__).resolve().parent
 R=runpy.run_path(str(HERE/'render.py'));A=runpy.run_path(str(HERE/'dispatch.py'))
@@ -37,7 +39,7 @@ class Review(unittest.TestCase):
   for name in ('AFTER231_DISPATCH','AFTER229_DISPATCH','AFTER227_DISPATCH','AFTER264_DISPATCH'):
    self.assertIn('const '+name+':',module)
  def test_frozen_source_and_all_aliases_match(self):
-  core=json.loads(Path('/tmp/foundation264-after253-dispatch-source-core.json').read_text())
+  core=json.loads(Path('/tmp/foundation264-after253-dispatch-source-core-v3.json').read_text())
   self.assertEqual(R['source'](core['base'],core['private'],core['restored'],core['restored']),core['source_overlay'])
  def test_real_original_metadata_matches_prior_without_enumeration(self):
   h=dict(bound=read,reference=ref)
@@ -91,6 +93,112 @@ class Review(unittest.TestCase):
   self.assertEqual(T['switch_layout'](intent,old,new),'pending')
   self.assertEqual(T['switch_layout'](intent,new,old),'exchanged')
   with self.assertRaises(AssertionError):T['switch_layout'](intent,new,new)
+ def synthetic_chain(self,role,phase):
+  """In-memory semantic fixture only; never emit a claimed native acceptance."""
+  kit=G['V']/((G['STAGED'] if phase=='staged' else G['PREFIX'])+role)
+  docs={}
+  def put(name,doc):
+   raw=(json.dumps(doc,sort_keys=True)+'\n').encode();reference=dict(path=str(kit/name),sha256=sha(raw));docs[reference['path']]=doc;return reference
+  old=self.old[role];facts=(self.stage if phase=='staged' else self.next)[role]
+  original_admit=read(old['admission']);sources=copy.deepcopy(read(original_admit['source']))
+  sources['source_revision']=facts['source_revision'];sources['sources'].update(facts['source_hashes'])
+  inputs=put('sources.json',sources)
+  admit=dict(copy.deepcopy(original_admit),unit='qa-foundation-'+kit.name.removeprefix('horizon')+'.service',
+    actor=G['pin'](kit/'build.py','a'*64),source=inputs)
+  admission=put('admission.json',admit)
+  proof={k:copy.deepcopy(v) for k,v in facts.items() if k not in ('native_build','launch','pid1_success')}
+  proof.update(admission=admission,inputs=inputs,invocation_id=('1' if phase=='staged' else '2')*32,
+    artifact=G['pin'](kit/('output/horizon-native262-foundation-roster' if role=='native' else 'output/jetstreamer-r2'),'b'*64))
+  built=put('output/build.json',proof)
+  owner=copy.deepcopy(read(old['launch'])['owner'])
+  owner.update(Id=admit['unit'],ControlGroup='/system.slice/'+admit['unit'],InvocationID=proof['invocation_id'])
+  launch=put('launch.json',dict(admission=admission,owner=owner))
+  drain=dict(unit=admit['unit'],invocation_id=proof['invocation_id'],launch=launch,build=built,
+    physically_drained=True,publication_authorized=False,pid1_success='s=synthetic-test-only')
+  drained=put('verified-drain.json',drain)
+  accepted=dict(proof,launch=launch,native_build=built,pid1_success=drain['pid1_success'])
+  accepted_ref=put('accepted-build.json',accepted)
+  return kit,docs,accepted_ref,accepted,drained,admit,proof,owner,drain
+ def test_entire_compiler_chain_and_negative_bindings(self):
+  for role in ('native','fleet'):
+   for phase in ('staged','next'):
+    kit,docs,reference,body,drained,admit,proof,owner,drain=self.synthetic_chain(role,phase)
+    namespace=G['STAGED'] if phase=='staged' else G['PREFIX']
+    reader=lambda r:docs[r['path']]
+    self.assertEqual(G['chain'](role,reference,body,drained,namespace,reader),drain)
+    for target,key,value in [(admit,'publication_authorized',True),(admit,'actor',G['pin'](kit/'foreign.py','a'*64)),
+      (admit,'source',G['pin'](kit/'foreign.json','a'*64)),(admit,'duration_seconds',1),
+      (admit,'private_tmpfs_bytes',2<<30),(owner,'InvocationID','3'*32),(owner,'AllowedCPUs','12-15'),
+      (drain,'physically_drained',False),(drain,'launch',G['pin'](kit/'other.json','a'*64)),
+      (proof,'admission',G['pin'](kit/'other-admission.json','a'*64))]:
+     before=target[key];target[key]=value
+     with self.assertRaises((AssertionError,KeyError)):G['chain'](role,reference,body,drained,namespace,reader)
+     target[key]=before
+    sources=docs[admit['source']['path']];before=sources['sources'][G['ORIGINAL']]
+    sources['sources'][G['ORIGINAL']]='f'*64
+    with self.assertRaises(AssertionError):G['chain'](role,reference,body,drained,namespace,reader)
+    sources['sources'][G['ORIGINAL']]=before
+ def synthetic_controls(self):
+  docs={};scope={};bodies={}
+  def put(path,doc):
+   r=dict(path=str(path),sha256=sha(json.dumps(doc,sort_keys=True).encode()));docs[r['path']]=doc;return r
+  for phase,label in [('staged','staged_'),('next','')]:
+   bodies[phase]={}
+   for role in ('native','fleet'):
+    kit,chain,reference,body,drained,*_=self.synthetic_chain(role,phase)
+    docs.update(chain);scope[label+role]=reference;bodies[phase][role]=body
+    scope.setdefault(label+'drains',{})[role]=drained
+   scope['staged_release' if label else 'roster_release']=G['pin'](G['V']/((G['STAGED'] if label else G['PREFIX'])+'native/native-roster-release.json'),'d'*64)
+  original=read(self.old['fleet']['native_registry_test_prerequisite'])
+  old=dict(original,source_revision=G['DONOR'],native_source_revision=G['DONOR'],native_acceptance=scope['staged_native'],
+    native_launch=bodies['staged']['native']['launch'],native_release=scope['staged_release'],
+    selectors=original['selectors']+G['STAGED_TESTS'],compiled_input_count=354)
+  scope['staged_registry']=put(G['V']/(G['STAGED']+'fleet/native-registry-tests.json'),old)
+  bodies['staged']['fleet']['native_registry_test_prerequisite']=scope['staged_registry']
+  docs[bodies['staged']['fleet']['native_build']['path']]['native_registry_test_prerequisite']=scope['staged_registry']
+  current=dict(old,source_revision=G['PRIVATE'],native_source_revision=G['PRIVATE'],native_acceptance=scope['native'],
+    native_launch=bodies['next']['native']['launch'],native_release=scope['roster_release'],selectors=old['selectors']+G['NEW_TESTS'],compiled_input_count=355)
+  scope['registry']=put(G['V']/(G['PREFIX']+'fleet/native-registry-tests.json'),current)
+  bodies['next']['fleet']['native_registry_test_prerequisite']=scope['registry']
+  docs[bodies['next']['fleet']['native_build']['path']]['native_registry_test_prerequisite']=scope['registry']
+  reader=lambda r:docs[r['path']] if r['path'] in docs else read(r)
+  return scope,bodies,docs,old,current,reader
+ def test_registry_extends_actual_donor_and_rejects_laundered_launch(self):
+  scope,bodies,docs,old,current,reader=self.synthetic_controls()
+  self.assertEqual(G['registry'](scope,bodies['next'],{},reader),current)
+  for target,key,value in [(old,'native_launch',G['pin']('/wrong/launch.json','d'*64)),
+     (old,'selectors',old['selectors'][::-1]),(current,'selectors',current['selectors'][:-1]),
+     (current,'compiled_input_count',354),(current,'fleet_test_execution_claimed',True),
+     (bodies['staged']['fleet'],'native_registry_test_prerequisite',G['pin']('/wrong/registry.json','d'*64))]:
+   before=target[key];target[key]=value
+   with self.assertRaises(AssertionError):G['registry'](scope,bodies['next'],{},reader)
+   target[key]=before
+ def test_complete_gate_uses_actual_frozen_sources_and_in_memory_receipts(self):
+  scope,bodies,docs,old,current,reader=self.synthetic_controls()
+  scope.update(private=G['PRIVATE'],published=G['RESTORED'],actor=dict(path=str(A['NEW']/'verify-private.py'),sha256=T['ACTOR']))
+  for phase,key in [('staged','staged_release'),('next','roster_release')]:
+   prefix='staged_' if phase=='staged' else ''
+   docs[scope[key]['path']]=dict(schema='foundation-private-verification-roster-release-v1',
+     source_revision=G['DONOR'] if phase=='staged' else G['PRIVATE'],build=scope[prefix+'native'],
+     roster=bodies[phase]['native']['artifact'],producer_admitted=False,publication_authorized=False)
+  result=G['verify'](scope,bodies['next'],reader(scope['roster_release']),reader,R['git'],G['RESTORED'])
+  self.assertEqual(result['compiled'],900)
+  self.assertTrue(result['collector_unchanged'])
+  for key,value in [('private',G['DONOR']),('actor',dict(scope['actor'],sha256='f'*64))]:
+   bad=dict(scope);bad[key]=value
+   with self.assertRaises(AssertionError):G['verify'](bad,bodies['next'],reader(scope['roster_release']),reader,R['git'],G['RESTORED'])
+ def test_cli_help_and_arguments_reach_only_inert_stubs(self):
+  calls=[]
+  actor=SimpleNamespace(**vars(T['A']));actor.original=lambda:{'helper':lambda:{}}
+  handler=clone_function(T['main'],A=actor,os=SimpleNamespace(geteuid=lambda:0,path=SimpleNamespace(lexists=lambda p:False)),prepare_data=lambda a,v,h:(calls.append((a.action,a.controls,a.revision,a.published)) or ({A['DISPATCH']:(b'service',0o444)}, {}, {})),
+    persist=lambda h,s,r,p,d:{'synthetic':'prepare'},install=lambda v,h,a,r,p,d:{'synthetic':'install'})
+  for action in ('prepare','install'):
+   argv=['transition.py',action,'--controls','/synthetic/control.json','--controls-sha','a'*64,
+    '--stage','/home/ubuntu/.jetstreamer-private/inert-e264-synthetic-stage',
+    '--revision',G['PRIVATE'],'--published',G['RESTORED']]
+   if action=='install':argv+=['--prepared-sha','b'*64]
+   with patch.object(sys,'argv',argv):self.assertEqual(handler(),{'synthetic':action})
+  self.assertEqual([r[0] for r in calls],['prepare','install'])
  def test_production_does_not_redefine_or_patch_original_worker(self):
   s=(HERE/'dispatch.py').read_text()
   for forbidden in ('def verify(', 'def collect(', '__globals__', 'monkeypatch', 'os.environ['):self.assertNotIn(forbidden,s)

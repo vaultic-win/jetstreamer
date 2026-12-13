@@ -1,0 +1,60 @@
+{
+  "admission_issued": false,
+  "base": "df6406b8fac687198ea5ea296e106d4e97572c56",
+  "collector_unchanged": true,
+  "compiler_envelope": {
+    "cpus": [
+      8,
+      9,
+      10,
+      11
+    ],
+    "maximum_seconds": {
+      "fleet": 240,
+      "native": 180
+    },
+    "memory_bytes": 6442450944,
+    "persistent_bytes": 134217728,
+    "private_tmpfs_bytes": 1073741824,
+    "siblings": [
+      72,
+      73,
+      74,
+      75
+    ]
+  },
+  "compiler_started": false,
+  "exact_test_counts": {
+    "fleet": 75,
+    "native": 258,
+    "registry": 219
+  },
+  "kit_prefix": "horizon264-114156709-after253-controls-dec13-v1-",
+  "new_selectors": [
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::verification_handoff::tests::retained264_after253_dispatch_preserves_v4_worker_and_collect"
+    },
+    {
+      "ignored": false,
+      "selector": "native262::foundation_roster::verification_handoff::tests::retained264_after253_dispatch_rejects_foreign_argv_and_keeps_other_routes"
+    }
+  ],
+  "original_verifier_unchanged": true,
+  "private": "14a09b4da38fbcfcb41b207c401e09756ddd914a",
+  "private_checkout": "/home/ubuntu/.jetstreamer-private/foundation264-after253-v3-private-dec13",
+  "publication_authorized": false,
+  "qualified": false,
+  "restored": "90a224a26295b601eac539326500838a7d9b54b1",
+  "schema": "foundation-264-after253-dispatch-qualification-contract-v1",
+  "source_counts": {
+    "collector": 159,
+    "fleet": 725,
+    "native": 355,
+    "published": 973,
+    "unique": 900
+  },
+  "staged_pair_unchanged": true,
+  "staged_private": "3059499cd61d3c9e7cfbf2a0d111b0f59496d714",
+  "staged_restored": "cb0683afdea385845ad10a6348c067f9ed79ddae"
+}
