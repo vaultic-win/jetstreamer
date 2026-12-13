@@ -55,7 +55,7 @@ class Tests(unittest.TestCase):
    with self.subTest(key=key),self.assertRaises(AssertionError):FAIL['check'](lambda _:actual|{key:value})
  def test_sealed_source_members_and_cli(self):
   files=P['render']({k:(ROOT/k).read_bytes() for k in P['sources']()})
-  self.assertEqual(len(files),31)
+  self.assertEqual(len(files),32)
   self.assertIn('joint.py',files);self.assertIn('failure.py',files)
   self.assertNotIn('node',files);self.assertNotIn('worker',files)
   for p in HERE.glob('*.py'):ast.parse(p.read_bytes())

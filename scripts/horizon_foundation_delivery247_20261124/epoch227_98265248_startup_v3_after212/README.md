@@ -15,3 +15,5 @@ Parent-only preparation from a clean published checkout:
     sudo -n /usr/bin/python3 -IB scripts/horizon_foundation_delivery247_20261124/epoch227_98265248_startup_v3_after212/prepare_startup.py review --revision REV --startup-sha ACTUAL_V3_NAMESPACE_HANDOFF_SHA
 
 Repeat as `seal --aggregate AGGREGATE --stage /home/ubuntu/.jetstreamer-private/227-98265248-inert-startup-stage-dec13-v3` after reviewing the exact files. This inherits the namespace kit's immutable control binding. Actual inert fixture acceptance and a separately qualified full native/collector/fleet generation remain necessary before any production admission.
+
+The admission uses three exact controls (`--qualified`, `--dispatch`, `--handoff`) with no E212 registration. It requires the recorded failed E212 invocation, its immutable drain receipt, all units still drained at each fresh fit, and a completed joint212d observation. A newly running E212 generation requires a separately qualified gate; it cannot be silently treated as absent.

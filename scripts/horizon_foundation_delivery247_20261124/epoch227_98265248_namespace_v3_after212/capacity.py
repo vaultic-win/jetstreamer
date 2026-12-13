@@ -1,4 +1,4 @@
-"""Fresh full-roster pricing through the exact post-E212 qualification gate."""
+"""Fresh full-roster pricing through the exact inhibited-E212 qualification gate."""
 from datetime import datetime
 from pathlib import Path
 import hashlib,json,runpy,stat,time
@@ -54,11 +54,18 @@ def archived(reviewed,read):
  assert pair['scope_bindings']==read(refs['qualified'])['scope_bindings']
  assert pair['roster']==read(pair['scope_bindings']['roster_release'])['roster']
  assert pair['publication_authorized'] is False
- assert pair['producer_invocation']==read(refs['registration'])['invocation_id']
+ assert 'registration' not in refs and pair['failed_invocation']==J['IID']
+ assert pair['drain_212']==J['PROOF']
+ assert pair['inhibited_212']==J['failed_inert'](read(refs['handoff']),read)
+ J['historical_failure'](read)
  J['report_lineage'](reviewed['report'],read)
  completed=read(reviewed['report']);obs=read(completed['observer']);cfg=read(completed['configuration'])
- expected=dict(builds={r:pair['scope_bindings'][r] for r in J['S']['ROLES']},release=pair['scope_bindings']['roster_release'],**{k:refs[k] for k in J['KEYS']})
+ expected=dict(builds={r:pair['scope_bindings'][r] for r in J['S']['ROLES']},release=pair['scope_bindings']['roster_release'],registration=None,**{k:refs[k] for k in J['KEYS']})
  assert cfg['joint_91692166']['activation']==expected
+ live=cfg['joint_91692166']['review']['212']
+ assert live['registration'] is None and 'watcher' not in live and 'invocation' not in live
+ assert all(live['startup_failure'][k]==v for k,v in pair['inhibited_212'].items())
+ assert live['startup_failure']['ready_observed'] is live['startup_failure']['replay_credit'] is False
  assert cfg['staged_delivery253']==cfg['staged_controls253']['activation']['shipment']
  assert cfg['staged_delivery253']['claim']==refs['staged']['claim']
  assert pair['sampled_at_utc']==obs['recorded_at_utc']

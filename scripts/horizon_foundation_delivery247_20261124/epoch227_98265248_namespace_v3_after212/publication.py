@@ -15,7 +15,7 @@ BASE='f55eff14ce459e9ca0a917e896839588722484b3'
 RETRY=('publication.py','capacity.py','contract.py','selection.py','alias.py','lineage.py',
        'fixture.py','fixture_eof.py','handoff.py','worker_exec_probe.py','mount_namespace.py',
        'parent_compatibility.py','epoch212_presence.rs.blob','failure.py',
-       'joint.py','source_gate.py','transition.py','dispatch.py','pricing.py','fit.py','account_controller.py',
+       'joint.py','source_gate.py','transition.py','transition_runner.py','dispatch.py','pricing.py','fit.py','account_controller.py',
        'incident.py','source_proof.py','epoch227.py','qualified_release.py','staged253.py')
 REUSE=('previous-scope.json','recipe-template.json','source-preparation.json','guard_proof.py')
 BRIDGE=('history.py',)

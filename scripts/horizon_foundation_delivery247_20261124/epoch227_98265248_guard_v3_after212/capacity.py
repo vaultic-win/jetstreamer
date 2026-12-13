@@ -1,4 +1,4 @@
-"""Fresh full-roster pricing through the exact post-E212 qualification gate."""
+"""Fresh full-roster pricing through the exact inhibited-E212 qualification gate."""
 from datetime import datetime
 from pathlib import Path
 import hashlib,json,runpy,stat,time

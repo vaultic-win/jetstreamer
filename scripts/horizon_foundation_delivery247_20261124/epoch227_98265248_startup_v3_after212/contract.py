@@ -32,7 +32,7 @@ IMMUTABLE=('contract.py','startup-controller.py','fixture_support.py','epoch227_
  'epoch227_split_startup.py','source-preparation.json','prepare_startup.py','capacity.py','predecessor.py','candidate-envelope.json','publication.py')
 # Admission helpers have an independent literal source mapping in publication.py.
 GUARD_FILES={}
-ADMISSION_FILES=('joint.py','source_gate.py','transition.py','dispatch.py','pricing.py','fit.py','account_controller.py',
+ADMISSION_FILES=('joint.py','source_gate.py','transition.py','transition_runner.py','dispatch.py','pricing.py','fit.py','account_controller.py',
  'incident.py','source_proof.py','epoch227.py','qualified_release.py','staged253.py')
 
 

@@ -1,4 +1,4 @@
-"""Prepare an operator-reviewed, metadata-only V2 seal. No producer operation here."""
+"""Prepare an operator-reviewed, metadata-only V3 seal. No producer operation here."""
 import argparse
 import json
 import os
@@ -93,12 +93,12 @@ if __name__=='__main__':
     p.add_argument('--revision',required=True)
     p.add_argument('--aggregate')
     p.add_argument('--stage',type=Path)
-    for key in ('qualified','dispatch','handoff','registration'):p.add_argument('--'+key,required=True)
+    for key in ('qualified','dispatch','handoff'):p.add_argument('--'+key,required=True)
     p.add_argument('--completion253')
     args=p.parse_args()
     assert (args.action=='seal')==bool(args.aggregate)==bool(args.stage)
     j=runpy.run_path(str(HERE/'joint.py'))
-    activation=j['arguments'](args.qualified,args.dispatch,args.handoff,args.registration,args.completion253)
+    activation=j['arguments'](args.qualified,args.dispatch,args.handoff,args.completion253)
     files,q=make(args.revision,activation)
     result=summary(files)
     if args.action=='seal':

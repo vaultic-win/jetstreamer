@@ -33,7 +33,7 @@ class Tests(unittest.TestCase):
   for key in ('unit','run_root','visible_root','production_receipts','scratch_bytes','home_cap_bytes'):
    with self.subTest(key=key),self.assertRaises(AssertionError):C['envelope'](C['BUDGET']|{key:None},old)
  def test_prepared_members_and_commands(self):
-  self.assertEqual(len(C['SEALED']),29)
+  self.assertEqual(len(C['SEALED']),30)
   for name in C['PREPARED']:
    self.assertTrue((HERE/name).is_file())
    if name.endswith('.py'):ast.parse((HERE/name).read_bytes())
@@ -42,7 +42,7 @@ class Tests(unittest.TestCase):
   self.assertEqual(C['commands']()['test'][-1],'/tmp/guard-tests')
  def test_binding_rejects_wrong_release(self):
   cap=runpy.run_path(str(HERE/'capacity.py'));j=cap['J']
-  refs=j['arguments'](*[str(x)*64 for x in range(1,5)])
+  refs=j['arguments'](*j['ACTUAL'])
   release={'path':'/verified/native-roster-release.json','sha256':'a'*64}
   value=dict(schema='foundation-227-v3-joint-controls-binding-v1',activation=refs,release=release)
   pin={'path':str(HERE/'controls-binding.json'),'sha256':'b'*64}

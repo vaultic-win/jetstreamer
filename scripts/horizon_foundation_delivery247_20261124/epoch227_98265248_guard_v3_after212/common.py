@@ -220,7 +220,7 @@ def source_confirmation(root, revision):
 PREPARED=('common.py','enroll.py','build.py','qualify.py','capacity.py','prepare.py',
           'candidate-envelope.json','method-donor.json','history.py','restart_checks.py',
           'bridge.py','donor.py','bind_alias.rs','bind_alias_tests.rs','enroll_v2.py','private_routes.rs','borrowed-sources.json','joint.py',
-          'source_gate.py','transition.py','dispatch.py','pricing.py','fit.py','account_controller.py',
+          'source_gate.py','transition.py','transition_runner.py','dispatch.py','pricing.py','fit.py','account_controller.py',
           'incident.py','source_proof.py','epoch227.py','qualified_release.py','staged253.py')
 SEALED=PREPARED+tuple(BRIDGE['ORIGINAL'])
 

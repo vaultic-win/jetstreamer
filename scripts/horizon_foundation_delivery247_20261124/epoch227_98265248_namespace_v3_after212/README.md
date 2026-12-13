@@ -10,10 +10,12 @@ The source-only offline tests are:
 
     sudo -n /usr/bin/python3 -IB scripts/horizon_foundation_delivery247_20261124/epoch227_98265248_namespace_v3_after212/test_v3.py
 
-Parent-only preparation requires the actual V3 guard acceptance, original compiler receipts and four exact current control bindings:
+Parent-only preparation requires the actual V3 guard acceptance, original compiler receipts and three exact current control bindings:
 
-    sudo -n /usr/bin/python3 -IB scripts/horizon_foundation_delivery247_20261124/epoch227_98265248_namespace_v3_after212/prepare.py review --revision REV --qualified QUALIFIED --dispatch DISPATCH --handoff HANDOFF --registration REGISTRATION
+    sudo -n /usr/bin/python3 -IB scripts/horizon_foundation_delivery247_20261124/epoch227_98265248_namespace_v3_after212/prepare.py review --revision REV --qualified QUALIFIED --dispatch DISPATCH --handoff HANDOFF
 
 Then repeat as `seal --aggregate AGGREGATE --stage /home/ubuntu/.jetstreamer-private/227-retained-98265248-namespace-after253-dec13-v3`. This legacy stage basename is an exact distinct attempt identity; the source package and admission are E212-aware. Do not run the fixtures until the current E212 state is supported by the admission gate and a new complete observation exists.
 
 The denial still budgets 3 GiB combined no-swap RAM, 12 GiB bootstrap-copy output plus 144 MiB evidence, CPUs 38–41 and excluded siblings, and 180 seconds plus reporting headroom. The EOF attempt uses the same CPU/RAM scope, 144 MiB evidence and 90 seconds. The frozen source does not grant replay or publication. Actual mount behavior, guard release, denial, EOF and physical drains remain separate parent-only qualification steps.
+
+The admission uses three exact controls (`--qualified`, `--dispatch`, `--handoff`) with no E212 registration. It requires the recorded failed E212 invocation, its immutable drain receipt, all units still drained at each fresh fit, and a completed joint212d observation. A newly running E212 generation requires a separately qualified gate; it cannot be silently treated as absent.
