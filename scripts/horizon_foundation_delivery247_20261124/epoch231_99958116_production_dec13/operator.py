@@ -129,7 +129,7 @@ ADJACENT=PREFIX+'epoch231_99958116_adjacent_actor_v3/'
 GATE_DIR=PREFIX+'epoch229_99001853_postincident_enrollment_v5/'
 ACTOR_ALIAS=ENROLLMENT+'verify_private_after231_retained229_v5_dec13.py'
 ORIGINAL_ACTOR_SHA='b58af55bd1a23e9e59a3af3cb26de4ad4dd2b19b4f96b982cff87405e473b5cc'
-JOINT_ACTOR_SHA='98ab2ca20df374ff24151e7fc8a39dac14f9cfa927878c448440dc633d201989'
+JOINT_ACTOR_SHA='b7ca9242a905ff35eca29fef578f159f8c5e20e9a4d20a7f9b411df04f6a78ac'
 MEMBERS={
     **{n:PACKAGE+n for n in ('operator.py','launch.py','lifecycle.py','fit.py','controls.py','prepare_deployment.py',
                             'seal_release.py','finish_controls.py','prepare_verification.py','source_cache.py','peer227.py')},

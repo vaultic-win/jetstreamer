@@ -16,7 +16,8 @@ SOURCE="scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_enroll
 DISPATCH="foundation-231-99958116-retained-verification-dispatch-dec13-v2.service"
 COLLECT="foundation-231-99958116-retained-verification-collect-dec13-v2.service"
 
-PROJECTOR_PACKAGE="scripts/horizon_foundation_delivery247_20261124/epoch227_98265248_after256_peers_v1/"
+PROJECTOR_PACKAGE="scripts/horizon_foundation_delivery247_20261124/epoch227_98265248_after256_owner_v1/"
+LEGACY_PROJECTORS="scripts/horizon_foundation_delivery247_20261124/epoch227_98265248_after256_peers_v1/"
 
 def render(scope_sha):
     if not re.fullmatch(r"[0-9a-f]{64}",scope_sha):
@@ -81,7 +82,7 @@ def main():
     tip=git("rev-parse","origin/account-updates").decode().strip();git("merge-base","--is-ancestor",a.actor_revision,tip)
     actor_data=git("show",f"{a.actor_revision}:{SOURCE}")
     assert git("show",f"{tip}:{SOURCE}")==actor_data
-    assert hashlib.sha256(actor_data).hexdigest()=="98ab2ca20df374ff24151e7fc8a39dac14f9cfa927878c448440dc633d201989"
+    assert hashlib.sha256(actor_data).hexdigest()=="b7ca9242a905ff35eca29fef578f159f8c5e20e9a4d20a7f9b411df04f6a78ac"
     actor=STATE/"verify-private.py"
     actor_ref={"path":str(actor),"sha256":hashlib.sha256(actor_data).hexdigest()}
     if a.stage:
@@ -101,8 +102,9 @@ def main():
     assert v["STATE"]==STATE and v["RUNTIME"]==RUNTIME
     assert set(v["PROJECTORS"])=={"account_controller.py","account_controller_previous.py","account_controller_v1.py"}
     for name,digest in v["PROJECTORS"].items():
-        data=git("show",a.actor_revision+":"+PROJECTOR_PACKAGE+name)
-        assert git("show",tip+":"+PROJECTOR_PACKAGE+name)==data and hashlib.sha256(data).hexdigest()==digest
+        source=(PROJECTOR_PACKAGE if name=="account_controller.py" else LEGACY_PROJECTORS)+name
+        data=git("show",a.actor_revision+":"+source)
+        assert git("show",tip+":"+source)==data and hashlib.sha256(data).hexdigest()==digest
         if a.stage:
             create(stage/name,data,0o444)
         else:

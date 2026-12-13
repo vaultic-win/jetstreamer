@@ -32,7 +32,7 @@ def helpers():
         'current227.py':CURRENT/'current227.py',
         'pricing227.py':CURRENT/'pricing227.py',
         'report227.py':C['PARENT']/'epoch227_98265248_reporting_v7/report.py',
-        'account_controller_227.py':P['PEERS']/'account_controller.py',
+        'account_controller_227.py':HERE.with_name('epoch227_98265248_after256_owner_v1')/'account_controller.py',
         'account_controller_previous.py':P['PEERS']/'account_controller_previous.py',
         'account_controller_v1.py':P['PEERS']/'account_controller_v1.py',
     }

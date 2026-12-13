@@ -318,7 +318,7 @@ def drained_inputs():
         assert path.resolve()==path and stat.S_ISREG(st.st_mode) and st.st_uid==1000 and h["ident"](st)==item["identity"]
     return dict(terminal=t_ref,registration=t["launch"],watcher=h["reference"](RUNTIME/"terminal-watcher.json"),pid1_success=journal)
 
-PROJECTORS = {'account_controller.py': '8764662b89645f9f9ad351f1d08e83cdc380b398a8c9cd782e6082ebf3350aff', 'account_controller_previous.py': '714f80cc3d71ec50900062bd5d0246193760452873564752eac6e30693fa6f5a', 'account_controller_v1.py': 'c64eeb5a45f8ce6e77567d6afc8da67485698f69c9aaa03eb78fd5d27bc1363c'}
+PROJECTORS = {'account_controller.py': '3775dac894a0d9ff3c35685697d125afa9aa454db7b907e31ac06a7694f8ce3e', 'account_controller_previous.py': '714f80cc3d71ec50900062bd5d0246193760452873564752eac6e30693fa6f5a', 'account_controller_v1.py': 'c64eeb5a45f8ce6e77567d6afc8da67485698f69c9aaa03eb78fd5d27bc1363c'}
 
 
 def project_registered_controller(census):

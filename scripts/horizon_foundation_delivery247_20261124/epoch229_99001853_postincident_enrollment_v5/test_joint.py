@@ -37,7 +37,7 @@ class Joint(unittest.TestCase):
         self.assertEqual(SHA(old),Q['ORIGINAL'])
         active=self.active[Q['NAME']]
         self.assertEqual(active,self.public[Q['ALIAS']])
-        self.assertEqual(SHA(active),'98ab2ca20df374ff24151e7fc8a39dac14f9cfa927878c448440dc633d201989')
+        self.assertEqual(SHA(active),'b7ca9242a905ff35eca29fef578f159f8c5e20e9a4d20a7f9b411df04f6a78ac')
         self.assertEqual(SHA(self.active[Q['NAME227']]),'4ff7ce5c3d3ea61ba7a4dbc971cbc5833579a03be14b3de8bd83202c1a7f6f1e')
         for src in (self.public,self.active):
             for n,raw in src.items():

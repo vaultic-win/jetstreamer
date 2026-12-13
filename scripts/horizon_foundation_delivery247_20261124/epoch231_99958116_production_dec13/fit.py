@@ -23,7 +23,7 @@ def projector():
     assert io['read'](io['ref'](VERIFY/'installation.json'))['actor']==io['ref'](actor)
     assert io['identity'](actor)['mode']==0o400 and digest(actor)==T['JOINT_ACTOR_SHA']
     declared=runpy.run_path(str(actor))['PROJECTORS']
-    assert declared['account_controller.py']=='8764662b89645f9f9ad351f1d08e83cdc380b398a8c9cd782e6082ebf3350aff'
+    assert declared['account_controller.py']=='3775dac894a0d9ff3c35685697d125afa9aa454db7b907e31ac06a7694f8ce3e'
     for name,sha in declared.items():
         item=VERIFY/name
         info=io['identity'](item)

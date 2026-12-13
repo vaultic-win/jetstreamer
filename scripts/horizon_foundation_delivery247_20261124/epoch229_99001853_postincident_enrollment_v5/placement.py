@@ -24,7 +24,7 @@ ORIGINAL227=dict(path=str(QUALIFIED.parent.with_name('227-98265248-joint-control
 PHYSICAL=set(range(8))|set(range(64,72))
 RAM=(195<<30)+(512<<20)
 DISK=(394<<30)+(128<<20)
-PROJECT='8764662b89645f9f9ad351f1d08e83cdc380b398a8c9cd782e6082ebf3350aff'
+PROJECT='3775dac894a0d9ff3c35685697d125afa9aa454db7b907e31ac06a7694f8ce3e'
 ACTOR227='scripts/horizon_foundation_delivery247_20261124/epoch227_98265248_after231_229_dec13/dispatch.py'
 REPOSITORY='/home/ubuntu/workspace/jetstreamer'
 

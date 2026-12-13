@@ -36,8 +36,8 @@ Y=module('epoch256_peer_lifecycle_v1','lifecycle256.py','lifecycle256.py',
          'bde235e3cf6ab2d4cd06cc30ff66fc7f6d374438aeedce1e994c541dffc06247')
 R=module('epoch227_98265248_reporting_v7','report.py','report227.py',
          'bc5e1e8ea0e8f07b513d0d1fe62bde141599ef8020bf3093c537a51bdb380a89')
-PROJECT=module(ROUTE,'account_controller.py','account_controller_227.py',
-               '8764662b89645f9f9ad351f1d08e83cdc380b398a8c9cd782e6082ebf3350aff')
+PROJECT=module('epoch227_98265248_after256_owner_v1','account_controller.py','account_controller_227.py',
+               '3775dac894a0d9ff3c35685697d125afa9aa454db7b907e31ac06a7694f8ce3e')
 K,A,G,J,B,P,Q,I,H,D,V,pin,HEX=(Y[k] for k in ('K','A','G','J','B','P','Q','I','H','D','V','pin','HEX'))
 CONTROLLER,PRODUCER,STATE,KEY,ROLES=(R[k] for k in ('CONTROLLER','PRODUCER','STATE','KEY','ROLES'))
 assert (CONTROLLER,PRODUCER)==(PROJECT['CONTROLLER'],PROJECT['PRODUCER'])

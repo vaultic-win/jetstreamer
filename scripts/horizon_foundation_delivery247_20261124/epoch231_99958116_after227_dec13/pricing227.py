@@ -11,7 +11,7 @@ if HERE.name == 'epoch266_115174703_source_qualification':
 Q = runpy.run_path(str((HERE.with_name('epoch227_98265248_startup_v7_aftereof5_postguardfailure') if HERE.name=='epoch231_99958116_after227_dec13' else HERE)/'qualified_release.py'))
 CONTROLLER='qa-227-checkpoint-98265248-retained-controller-v7.service'
 CPUS={8,9,10,11}
-ACTOR='8764662b89645f9f9ad351f1d08e83cdc380b398a8c9cd782e6082ebf3350aff'
+ACTOR='3775dac894a0d9ff3c35685697d125afa9aa454db7b907e31ac06a7694f8ce3e'
 FITTER = V/'horizon227-checkpoint-98257605-retained-fixture-tools-v1/fit.py'
 
 
@@ -93,7 +93,7 @@ def mask(value):
 
 
 def reconcile(census,fit,report_ref,bound,cpus,ram,disk):
-    """Reconcile the already authenticated 8764662b projection and e38a73d5 live fit."""
+    """Reconcile the authenticated additive E227 projection and e38a73d5 live fit."""
     assert set(cpus)==CPUS and ram>0 and disk>0
     c=bound(report_ref)
     assert len(census['checkpoint_227_controllers'])==1 and census['active_diagnostic_227_registration']

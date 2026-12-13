@@ -3,6 +3,10 @@
 This operator uses the accepted V3 adjacent parent and 20 read-only startup bindings.
 Its publication gate checks the exact joint E231 and E229 control generation, including the original E227 and E256 receipts. The installed verification actor comes from the additive E231 source alias. Its compiler entry remains keyed by the canonical source path.
 
+The compiler and both installed verifiers use the E227 owner projector from `epoch227_98265248_after256_owner_v1`. Keep the launch plan and its original launcher reference unchanged. The controller receipt also binds the operator, projector and deployment seal. The projector verifies the four sealed members before comparing the live command with the separate operator path. Earlier controller generations retain their original projectors.
+
+For the recorded E256 reader, the joint comparison accepts either the launch command or the exact form observed after the service manager reloaded. The second form clears only the serialized start time and PID. The claim, admission, invocation, main PID, start ticks, remaining unit fields and capacity charges still have to match.
+
 ## Order of operations
 
 Use the published revision that contains the generated joint source gate. The V3 preflight, joint contract, three compiler acceptances, full compiler drains, automatic E227 verification installation and active V7 registration must all be genuine. Resolve the values below from those receipts. Every staging directory must be fresh and absolute.
@@ -36,4 +40,4 @@ The startup scope uses 512 MiB. The native candidate totals 209,916,526,592 byte
 
 ## Offline checks
 
-Run `test_controls.py` and `test_launch.py` with Python 3 and `-IB`. The additional adjacent actor test uses `METADATA_V1051=1` and read access to the exact accepted V3 qualification only. The tests never launch a producer, verifier or guard.
+Run `test_controls.py` and `test_launch.py` with Python 3 and `-IB`. Use `../epoch231_99958116_after227_dec13/test_owner.py` for the synthetic E227 owner and installer checks. The additional adjacent actor test uses `METADATA_V1051=1` and read access to the exact accepted V3 qualification only. The tests never launch a producer, verifier or guard.

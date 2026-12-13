@@ -31,7 +31,8 @@ INSTALL=S/"verification-installation.json"
 PREPARED="foundation-epoch229-99001853-postincident-prepared-verification-v5"
 INTENT="foundation-epoch229-99001853-postincident-install-intent-v5"
 QUALIFIED=Q["BASE"]/"qualified-controls.json"
-PEER227=HERE.with_name("epoch227_98265248_after256_peers_v1")
+PEER227=HERE.with_name("epoch227_98265248_after256_owner_v1")
+LEGACY227=HERE.with_name("epoch227_98265248_after256_peers_v1")
 PEER231=HERE.with_name("epoch231_99958116_production_dec13")
 STABLE=("verify-private.py","verification-release.json","dispatch-scope.json",
         "source_gate.py","source_cache.py",*V["PROJECTORS"],*HANDLERS)
@@ -72,7 +73,7 @@ ReadOnlyPaths={protected}
 def source_files(get):
     entries={"verify-private.py":HERE/"verify_private.py","source_gate.py":HERE/"source_gate.py",
              "source_cache.py":PEER231/"source_cache.py"}
-    entries.update({key:PEER227/key for key in V["PROJECTORS"]})
+    entries.update({key:(PEER227 if key=="account_controller.py" else LEGACY227)/key for key in V["PROJECTORS"]})
     files={n:get(path) for n,path in entries.items()}
     assert {n:SHA(files[n]) for n in V["PROJECTORS"]}==V["PROJECTORS"]
     assert str(entries["verify-private.py"].relative_to(TREE))==V["ACTOR_SOURCE"]

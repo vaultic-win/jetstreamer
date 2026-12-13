@@ -45,7 +45,9 @@ def patch(raw,edits):
 def actor(raw):
     """Keep the private include path canonical and publish all changed bytes separately."""
     assert SHA(raw.encode())==ORIGINAL
-    changes=[('policy["schema"]=="foundation-231-99958116-after227-source-policy-v1"',
+    changes=[('8764662b89645f9f9ad351f1d08e83cdc380b398a8c9cd782e6082ebf3350aff',
+              '3775dac894a0d9ff3c35685697d125afa9aa454db7b907e31ac06a7694f8ce3e'),
+             ('policy["schema"]=="foundation-231-99958116-after227-source-policy-v1"',
               'policy["schema"]=="'+Q['POLICY']+'"'),
              ('policy["compiled_unique"]==940 and len(manifest)==1054',
               'policy["compiled_unique"]=='+str(Q['UNIQUE'])+' and len(manifest)=='+str(Q['PUBLISHED'])),
