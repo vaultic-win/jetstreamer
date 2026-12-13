@@ -1,0 +1,154 @@
+"""Apply the sealed helper kit and verify its exact one-shot qualification."""
+import hashlib,json,os,runpy,subprocess,sys,time
+from pathlib import Path
+BASE=Path(@BASE@)
+COMMON=Path('/var/lib/jetstreamer/horizon212-91635541-private-verification-v1/dispatch-v2.py')
+COMMON_SHA='c07d3c22dc345023817301fe3870811d303984231039c4374187496dd542e1ba'
+SEALER=Path('/var/lib/jetstreamer/horizon-sealer-umask-fixed-candidate-v1/jetstreamer-seal-deployment')
+SEALER_SHA='2c939dde066672a13d6119d86dfb2bf460c428fd95e0854da726c6c6419f6853'
+@GATE@
+ACCESS_REV=@ACCESS@
+ACCOUNT=Path(@ACCOUNT@)
+def simple(p):
+    p=Path(p);s=p.lstat()
+    assert p.resolve(strict=True)==p and p.is_file() and s.st_uid==0 and s.st_nlink==1 and not s.st_mode&0o222
+    with p.open("rb") as f:return dict(path=str(p),sha256=hashlib.file_digest(f,"sha256").hexdigest())
+def publish(p,value):
+    with p.open("x") as f:
+        os.fchmod(f.fileno(),0o400);json.dump(value,f,sort_keys=True,indent=2);f.write("\n");f.flush();os.fsync(f.fileno())
+    d=os.open(p.parent,os.O_DIRECTORY);os.fsync(d);os.close(d)
+    return simple(p)
+def create(p):
+    p.mkdir(mode=0o700)
+    assert p.resolve(strict=True)==p and p.stat().st_uid==0 and p.stat().st_mode&0o777==0o700
+def install(h,b,drain,accepted):
+    v=Path("/var/lib/jetstreamer")
+    name="epoch253-r2-write-preflight"
+    assert not os.path.lexists(ACCOUNT)
+    assert simple(SEALER)["sha256"]==SEALER_SHA
+    assert simple(b["artifact"]["path"])==b["artifact"]
+    plan=dict(schema="jetstreamer-sealed-deployment-plan-v1",destination=str(ACCOUNT),
+              members=[dict(name=name,source=b["artifact"]["path"],sha256=b["artifact"]["sha256"],mode=0o555)])
+    pr=publish(BASE/"helper-runtime-plan.json",plan)
+    subprocess.run([str(SEALER),pr["path"],"--plan-sha256",pr["sha256"],"--self-sha256",SEALER_SHA],check=True,timeout=120)
+    seal=simple(ACCOUNT/"deployment-seal-receipt.json")
+    r=h["bound"](seal)
+    assert r["schema"]=="jetstreamer-sealed-deployment-receipt-v1" and r["sealer_sha256"]==SEALER_SHA
+    assert r["plan_sha256"]==pr["sha256"] and r["destination"]==str(ACCOUNT)
+    assert all(r[k] is False for k in ("publication_authorized","replay_launch_authorized","r2_mutations","remote_mutations"))
+    path=ACCOUNT/name
+    assert r["members"]==[dict(plan["members"][0],bytes=path.stat().st_size,mode="0555")]
+    artifact=simple(path)
+    assert artifact["sha256"]==b["artifact"]["sha256"] and path.stat().st_mode&0o777==0o555
+    create(ACCOUNT/"output")
+    create(ACCOUNT/"state")
+    # Preserve the compiler record and publish a separate deployed-path record.
+    # The compiled SHA, tests, source hashes, launch and original PID 1 drain
+    # are checked before and after the path translation.
+    q=h["bound"](accepted)
+    d=h["bound"](drain)
+    assert d["build"]==q["native_build"] and h["bound"](q["native_build"])==b
+    assert q["artifact"]==b["artifact"] and d["launch"]==q["launch"]
+    deployed=publish(ACCOUNT/"output/build.json",dict(b,
+        schema="foundation-epoch253-deployed-write-helper-build-v1",
+        artifact=artifact,build_output=q["native_build"],compiler_acceptance=accepted,installation=seal))
+    custody=publish(ACCOUNT/"verified-drain.json",dict(d,build=deployed,compiler_drain=drain))
+    verified=publish(ACCOUNT/"accepted-build.json",dict(q,
+        schema="foundation-epoch253-write-helper-acceptance-v1",
+        artifact=artifact,build=deployed,drain=custody,compiler_acceptance=accepted,installation=seal))
+    assert Path(verified["path"]).stat().st_mode&0o777==0o400
+    assert simple(path)==artifact and simple(q["artifact"]["path"])==q["artifact"]
+    assert h["bound"](verified)["source_hashes"]==h["bound"](deployed)["source_hashes"]
+    scratch=v/"horizon253-reader-scratch-dec12-v1"
+    if not os.path.lexists(scratch):create(scratch)
+    assert scratch.resolve()==scratch and scratch.is_dir() and scratch.stat().st_uid==0
+    assert scratch.stat().st_mode&0o7777==0o700 and not list(scratch.iterdir())
+    publish(BASE/"helper-installed.json",dict(
+        installation=seal,compiler_acceptance=accepted,compiler_drain=drain,
+        deployed_acceptance=verified,deployed_drain=custody,preflight_started=False,
+        publication_authorized=False))
+    print(json.dumps({"access_acceptance":verified,"preflight_started":False}),flush=True)
+def qualify(h,row):
+    bound=h["bound"]
+    kit=Path(row["kit"])
+    unit=row["unit"]
+    assert simple(kit/"deployment-seal-receipt.json")==row["seal"]
+    assert bound(row["seal"])["plan_sha256"]==row["plan"]["sha256"]
+    plan=bound(row["plan"])
+    assert plan["destination"]==str(kit)
+    for m in plan["members"]:assert simple(kit/m["name"])["sha256"]==m["sha256"]
+    assert not os.path.lexists(ACCOUNT) and not (kit/"accepted-build.json").exists()
+    assert not (kit/"admission.json").exists() and not (kit/"launch.json").exists()
+    assert not list((kit/"output").iterdir())
+    descriptor=bound(simple(kit/"sources.json"))
+    assert descriptor["source_revision"]==ACCESS_REV and descriptor["donor"]==row["donor_acceptance"]
+    assert len(descriptor["dependency_hashes"])==9 and len(descriptor["commands"])==2
+    assert len(descriptor["sources"])==3
+    subprocess.run(["/usr/bin/python3","-IB",str(kit/"admit.py")],check=True)
+    launch=simple(kit/"launch.json");l=bound(launch);owner=l["owner"];iid=owner["InvocationID"]
+    deadline=time.monotonic()+row["maximum_seconds"]+30
+    while h["props"](unit,"ActiveState")["ActiveState"] in ("active","activating","deactivating"):
+        assert time.monotonic()<deadline,unit
+        time.sleep(2)
+    h["drained"](unit)
+    cursor=h["clean_success"](unit,iid,Path("/proc/sys/kernel/random/boot_id").read_text().strip().replace("-",""))
+    assert cursor and owner["ControlGroup"]=="/system.slice/"+unit and int(owner["MainPID"])>1
+    assert owner["AllowedCPUs"]=="48-51" and owner["MemorySwapMax"]=="0" and owner["MemoryMax"]==str(6<<30)
+    assert l["admission"]==simple(kit/"admission.json")
+    admit=bound(l["admission"])
+    assert admit["roster_release"]==row["admission_release"] and admit["actor"]==simple(kit/"build.py")
+    assert admit["unit"]==unit and admit["source"]==simple(kit/"sources.json")
+    proof=simple(kit/"output/build.json");b=bound(proof)
+    assert b["schema"]=="foundation-epoch253-write-helper-build-v1" and b["tests_passed"] is True
+    assert b["admission"]==l["admission"] and b["invocation_id"]==iid and b["publication_authorized"] is False
+    assert b["artifact"]==simple(kit/"output/epoch253-r2-write-preflight")
+    assert b["source_revision"]==ACCESS_REV and b["inputs"]==admit["source"]
+    assert b["manifest_sha256"]==descriptor["manifest"]["sha256"]
+    assert b["donor"]==descriptor["donor"] and b["recipe"]==descriptor["recipe"]
+    assert b["source_hashes"]==descriptor["sources"]
+    assert b["per_depfile_source_hashes"]=={
+        name+".d":descriptor["sources"] for name in ("epoch253-r2-write-preflight","epoch253-write-tests")}
+    assert "test result: ok. 14 passed; 0 failed; 0 ignored;" in b["suite"]
+    expected={x["name"] for x in row["additional_tests"]}
+    assert len(expected)==14 and expected==set(b["additional_exact_tests"])
+    for name,output in b["additional_exact_tests"].items():
+        assert "test "+name+" ... ok" in output.splitlines() and "1 passed; 0 failed; 0 ignored" in output
+    current_sources()
+    drain=publish(kit/"verified-drain.json",dict(unit=unit,invocation_id=iid,launch=launch,build=proof,
+                       pid1_success=cursor,physically_drained=True,publication_authorized=False))
+    accepted=publish(kit/"accepted-build.json",dict(b,launch=launch,native_build=proof,pid1_success=cursor))
+    install(h,b,drain,accepted)
+def check_helper(h,helper):
+    h["drained"](helper["unit"])
+    bundle=h["bound"](simple(BASE/"helper-installed.json"))
+    approved=h["bound"](bundle["deployed_acceptance"])
+    assert approved["artifact"]==simple(ACCOUNT/"epoch253-r2-write-preflight")
+    assert approved["installation"]==bundle["installation"]==simple(ACCOUNT/"deployment-seal-receipt.json")
+    assert approved["source_revision"]==ACCESS_REV and approved["tests_passed"] and not approved["publication_authorized"]
+    assert approved["drain"]==bundle["deployed_drain"]==simple(ACCOUNT/"verified-drain.json")
+    original=h["bound"](bundle["compiler_acceptance"])
+    drain=h["bound"](bundle["compiler_drain"])
+    assert drain["physically_drained"] and drain["pid1_success"]==approved["pid1_success"]==original["pid1_success"]
+    assert drain["invocation_id"]==original["invocation_id"]==approved["invocation_id"]
+    assert original["artifact"]["sha256"]==approved["artifact"]["sha256"]
+    assert original["source_hashes"]==approved["source_hashes"]
+def main():
+    roles=sys.argv[1:]
+    assert __debug__ and os.geteuid()==0 and roles in (["helper"],["native"],["fleet"],["native","fleet"],["helper","native","fleet"])
+    current_sources()
+    assert simple(COMMON)["sha256"]==COMMON_SHA
+    h=runpy.run_path(str(COMMON))
+    records=h["bound"](simple(BASE/"sealed-kits.json"))
+    assert set(records)=={"helper","native","fleet"}
+    prepared=h["bound"](simple(BASE/"prepared-kits.json"))
+    for key,value in prepared.items():
+        assert records[key]==dict(value,sealed=True,seal=records[key]["seal"])
+    if roles[0]=="helper":
+        qualify(h,records["helper"])
+        roles=roles[1:]
+    if roles:
+        check_helper(h,records["helper"])
+        current_sources()
+        assert simple(BASE/"qualify-pair.py")["sha256"]==@PAIR@
+        subprocess.run(["/usr/bin/python3","-IB",str(BASE/"qualify-pair.py"),*roles],check=True)
+if __name__=="__main__":main()
