@@ -10,7 +10,9 @@ A successful actual inert run remains mandatory. Only then may a separately enro
 
 ## Capacity timing
 
-The unchanged capacity adapter still requires the original E212 V2 controls, active E212, reconciled E253, and the original failed E264 dispatcher/guard with no verifier admitted. It must obtain a fresh authoritative native census after every compiler drains. It cannot admit after the E266/E264 transitions activate or if E266/E264 verification is running. That state requires a separately prepared adapter bound to the new qualified E266 controls, actual peer installations/launches and the next accepted report. It will fail closed rather than project owners or reuse a prior fit.
+The current266 adapter requires the exact qualified E266 V2 controls (6036d43e), native release151a6008, E266 registration46f11120, both replacement peer installations, active E212, the actual E264 verifier470cb7a5 and reconciled E253. The original EOF controls-binding is preserved separately as previous-controls-binding.json; it never supplies the current native release. All three new build qualifications and source-policy mappings are revalidated. The full native census and original resource arithmetic are unchanged.
+
+A genuine accepted V1045-or-later report with the current control generation is mandatory, including both active replay invocations and the exact verifier. V1044 remains historical provenance only. Current census checks bind all owner PIDs, invocations, CPU/RAM constraints and periodic guards, while physically checking E264 producer, watcher, guard and both dispatcher histories are closed. A stale report, changed owner or new unhandled transition refuses admission. New E231 replay or E256 delivery requires a further explicit control adapter before this fit can be reused.
 
 ## Parent-only preparation
 
@@ -20,4 +22,4 @@ After publishing a clean checkout, run:
 sudo -n /usr/bin/python3 -IB SOURCE/prepare_startup.py review --revision REVISION --startup-sha be38dd5344c40df64bb8287dabcb8073391e90c78a16ee1c1d24adfc0cb57c0e
 ```
 
-Use its actual aggregate for the separate seal operation at `/home/ubuntu/.jetstreamer-private/227-98265248-inert-startup-stage-dec13-v5-eof5-post264failure`. The tools target is `/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-fixture-tools-v5-eof5-post264failure` (43 members). The sealed controller accepts the latest genuinely accepted report path/hash. Budget remains CPUs38/44, 2GiB combined RAM, 144MiB evidence, 120s maximum plus90s report headroom. No fixture or production work is started by source preparation.
+Use its actual aggregate for the separate seal operation at `/home/ubuntu/.jetstreamer-private/227-98265248-inert-startup-stage-dec13-v5-eof5-post264failure`. The tools target is `/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-fixture-tools-v5-eof5-post264failure` (46 members). The sealed controller accepts the latest genuinely accepted report path/hash. Budget remains CPUs38/44, 2GiB combined RAM, 144MiB evidence, 120s maximum plus90s report headroom. No fixture or production work is started by source preparation.

@@ -36,7 +36,7 @@ class Tests(unittest.TestCase):
  def test_budget_and_joined_sources(self):
   m=C['M'];self.assertEqual(m['CPUS'],{38,44});self.assertEqual(m['RAM'],2<<30);self.assertEqual(m['DISK'],{120:144<<20})
   self.assertEqual(F['SCRATCH'],160<<30)
-  self.assertEqual(len(C['ADMISSION_FILES']),20)
+  self.assertEqual(len(C['ADMISSION_FILES']),22)
   pub=runpy.run_path(str(HERE/'publication.py'));files,_=pub['admission'](ROOT)
   self.assertEqual(set(files),set(C['ADMISSION_FILES']))
   self.assertEqual(files['joint.py'],(HERE.with_name('epoch227_98265248_namespace_v4_after212')/'joint.py').read_bytes())

@@ -36,7 +36,7 @@ IMMUTABLE=('contract.py','startup-controller.py','fixture_support.py','epoch227_
 # Admission helpers have an independent literal source mapping in publication.py.
 GUARD_FILES={}
 ADMISSION_FILES=('joint.py','source_gate.py','transition.py','transition_runner.py','dispatch.py','pricing.py','fit.py','account_controller.py',
- 'incident.py','source_proof.py','epoch227.py','qualified_release.py','staged253.py','active212.py','retry_transition.py','retry_source_gate.py','retry_dispatch.py','retry_account_controller.py','retry_account_controller_v1.py','post264.py')
+ 'incident.py','source_proof.py','epoch227.py','qualified_release.py','staged253.py','active212.py','retry_transition.py','retry_source_gate.py','retry_dispatch.py','retry_account_controller.py','retry_account_controller_v1.py','post264.py','current266.py','current266_gate.py')
 
 
 def encode(body):return (json.dumps(body,sort_keys=True,indent=2)+'\n').encode()

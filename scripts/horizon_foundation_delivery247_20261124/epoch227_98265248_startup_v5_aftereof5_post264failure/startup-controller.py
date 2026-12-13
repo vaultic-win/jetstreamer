@@ -109,7 +109,7 @@ def checked_assets(ops, support):
     ref,bound=ops['ref'],ops['bound']
     assets=bound(ref(KIT/'asset-bindings.json'))
     expected=set(C["GUARD_FILES"])|set(C["IMMUTABLE"])|{
-        "inert","profile-inputs.json","layout-intent.json","capability.json","guard-link.json","source-publication.json","prerequisite-binding.json","controls-binding.json",*C['ADMISSION_FILES']}
+        "inert","profile-inputs.json","layout-intent.json","capability.json","guard-link.json","source-publication.json","prerequisite-binding.json","controls-binding.json","previous-controls-binding.json",*C['ADMISSION_FILES']}
     assert set(assets)==expected
     assert assets["inert"]==C["INERT"]["sha256"]
     assert all(assets[k]==h for k,h in C["GUARD_FILES"].items())

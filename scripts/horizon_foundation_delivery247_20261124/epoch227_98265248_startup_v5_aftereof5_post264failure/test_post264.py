@@ -98,7 +98,7 @@ class Tests(unittest.TestCase):
    f,o,c=self.report();mut(f,o,c)
    with self.assertRaises(AssertionError):H['report_owner'](H['REG'],r,f,o,c,self.read)
  def test_unchanged_execution_and_genuine_handoff(self):
-  for name in ('candidate-envelope.json','source-preparation.json','predecessor.py','capacity.py','fit.py','pricing.py'):
+  for name in ('candidate-envelope.json','source-preparation.json','predecessor.py','fit.py','pricing.py'):
    self.assertEqual((HERE/name).read_bytes(),(OLD/name).read_bytes(),name)
   def funcs(p):return {n.name:ast.dump(n,include_attributes=False) for n in ast.parse(p.read_bytes()).body if isinstance(n,ast.FunctionDef)}
   before,after=funcs(OLD/'contract.py'),funcs(HERE/'contract.py')

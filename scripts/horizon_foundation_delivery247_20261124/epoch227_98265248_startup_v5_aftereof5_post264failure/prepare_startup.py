@@ -34,7 +34,8 @@ def render(revision,startup_sha):
   'layout-intent.json':encode(dict(schema='foundation-epoch227-98265248-retained-layout-intent-v5',root=str(C['ROOT']),visible_root=str(C['VISIBLE']),inputs=draft['inputs'],initial_empty=C['INITIAL'])),
   'capability.json':encode(p['expected_capability']),'guard-link.json':encode(dict(acceptance=C['acceptance'](),guard=C['guard']())),
   'source-publication.json':encode(source),'inert':Path(C['INERT']['path']).read_bytes(),
-  'controls-binding.json':Path(C['EOFCODE']/'controls-binding.json').read_bytes()})
+  'previous-controls-binding.json':Path(C['EOFCODE']/'controls-binding.json').read_bytes(),
+  'controls-binding.json':encode(C['M']['J']['binding'](json.loads((C['EOFCODE']/'controls-binding.json').read_bytes())))})
  assert C['sha'](files['inert'])==C['INERT']['sha256']
  for name,raw in files.items():
   if name.endswith('.py'):ast.parse(raw,name)

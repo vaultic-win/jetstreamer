@@ -25,5 +25,6 @@ def check(source):
  if HERE==TOOLS:
   for name,digest in source['operator_hashes'].items():assert c['ref'](HERE/name)['sha256']==digest
   for name,raw in files.items():assert (HERE/name).read_bytes()==raw
-  assert (HERE/'controls-binding.json').read_bytes()==(c['EOFCODE']/'controls-binding.json').read_bytes()
+  assert (HERE/'previous-controls-binding.json').read_bytes()==(c['EOFCODE']/'controls-binding.json').read_bytes()
+  assert c['bound'](c['ref'](HERE/'controls-binding.json'))==c['M']['J']['binding'](c['bound'](c['ref'](HERE/'previous-controls-binding.json')))
  return True
