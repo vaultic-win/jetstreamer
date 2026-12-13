@@ -25,6 +25,13 @@ def module(plan,read,ref,tip):
  assert '..' not in Path(source['path']).parts and source['path'].endswith('/source_gate.py')
  for rev in (plan['operator_revision'],tip):
   assert digest(git('show',rev+':'+source['path']))==gate['sha256']
+ companions=plan['joint_source_gate_dependencies']
+ assert set(companions)=={'qualification.py','prior_gate.py','peers.py'}
+ for name,row in companions.items():
+  reference=pin(row['binding'],TOOLS/name);source_path=row['source']
+  assert source_path.endswith('/'+name) and not Path(source_path).is_absolute() and '..' not in Path(source_path).parts
+  assert ref(reference['path'])==reference
+  for rev in (plan['operator_revision'],tip):assert digest(git('show',rev+':'+source_path))==reference['sha256']
  return runpy.run_path(gate['path'])
 
 def required_selectors(plan,expected):
