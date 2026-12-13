@@ -1,0 +1,51 @@
+    #[test]
+    fn retained227_after231_229_preserves_both_original_workers_and_collectors() {
+        let base = Path::new("/var/lib/jetstreamer");
+        assert_eq!(AFTER231_229_DISPATCH.len(), 2);
+        for (i, stem) in ["verification", "overlap"].iter().enumerate() {
+            let new = &AFTER231_229_DISPATCH[i];
+            let (old, stage) = route(new.units[0]).unwrap();
+            assert_eq!(stage, Stage::Dispatch);
+            assert_eq!(old.state, format!("horizon227-98265248-private-{stem}-v7"));
+            assert_eq!(new.state, format!("horizon227-98265248-private-{stem}-after231-229-dec13-v1"));
+            assert_eq!(old.runtime, new.runtime);
+            assert_eq!(new.runtime, "horizon227-checkpoint-98265248-retained-production-v7");
+            assert_eq!(old.units, new.units);
+            assert_eq!(digest(old.actor), "OLD_SHA");
+            assert_eq!(digest(new.actor), "NEW_SHA");
+            assert!(!new.digest_admission && !old.digest_admission);
+            let target = base.join(new.state).join(old.units[0]);
+            let select = |path: &Path| old.selected_after231_229(stage, path);
+            assert_eq!(select(&target).unwrap().state, new.state);
+            assert_eq!(select(&base.join(old.state).join(old.units[0])).unwrap().state, old.state);
+            assert_eq!(new.envelope(stage), (1 << 30, 4 << 20, ("45", "45,109")));
+            assert_eq!(old.envelope(Stage::Verify), (16 << 30, 128 << 20, ("38-39", "38-39,102-103")));
+            for action in [Stage::Dispatch, Stage::Verify, Stage::Collect] {
+                let (original, actual) = route(old.units[action.index()]).unwrap();
+                assert_eq!(actual, action);
+                assert_eq!(new.envelope(action), original.envelope(action));
+                if action != Stage::Dispatch {
+                    let picked = original.selected_after231_229(action, &target).unwrap();
+                    assert_eq!(picked.actor, old.actor);
+                    assert_eq!(picked.state, old.state);
+                }
+            }
+            for bad in [
+                base.join(new.state).join(".").join(old.units[0]),
+                base.join(new.state).join("child/..").join(old.units[0]),
+                base.join(AFTER231_229_DISPATCH[1-i].state).join(old.units[0]),
+                base.join(new.state).join(old.units[2]),
+                PathBuf::from(old.units[0]),
+            ] {
+                assert!(select(&bad).is_err());
+            }
+            let actor = new.actor_path();
+            let hash = "a".repeat(64);
+            let raw = format!("/usr/bin/python3\0-IB\0{}\0dispatch\0{}\0", actor.display(), hash);
+            assert_eq!(new.active_arguments(raw.as_bytes(), stage, &actor).unwrap(), Some(hash.as_str()));
+            for bad in [raw.replace("dispatch", "verify"), raw.replace("-IB", "-I"),
+                        raw.replace(&hash, "bad"), raw.replace(new.state, old.state)] {
+                assert!(new.active_arguments(bad.as_bytes(), stage, &actor).is_err());
+            }
+        }
+    }
