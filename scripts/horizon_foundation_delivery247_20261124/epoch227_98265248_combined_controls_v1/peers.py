@@ -25,6 +25,10 @@ def successor(epoch,bindings,record,contract,op,read,ref):
  proof=op['evidence'](dict(bound=read,reference=ref),record['sha256'])
  refs=proof['additive_references'];scope=read(refs['scope'])
  assert refs['verified_installation']==record and scope['previous_dispatch']==prior['receipt']
+ installation=read(refs['installation'])
+ op['preceding'](dict(bound=read,reference=ref),True)
+ assert op['link_id'](op['LINK'],op['NEW']/op['A'].DISPATCH)==installation['replacement_link']
+ assert op['link_id'](op['SYSTEM']/op['A'].COLLECTION,op['OLD']/op['A'].COLLECTION)==installation['collection_link']
  assert scope['control_bindings']==bindings and proof['controls']==bindings
  assert scope['collector']==contract['peer_collector']
  assert scope['joint_collector']==bindings['collector']
