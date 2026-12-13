@@ -13,7 +13,7 @@ STARTUP_SCOPE='foundation231-99958116-retained-startup-dec13-v1.scope'
 KIND='epoch231-private-hourly-checkpoint'
 FLAG='--retained231-99958116-quote'
 RAM=209916526592;DISK=26038239232
-OPERATOR_FILES=('contract.py','controls.py','fit.py','launch.py','lifecycle.py','operator_io.py','preflight.py','token.py','projection.py',
+OPERATOR_FILES=('contract.py','controls.py','fit.py','launch.py','lifecycle.py','operator_io.py','preflight.py','token.py','projection.py','projection_v3.py',
                 'prepare_deployment.py','prepare_verification.py','seal_release.py','finish_controls.py','install_preflight.py')
 need=C['need']
 
