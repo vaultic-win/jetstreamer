@@ -323,7 +323,169 @@ def incident(document,read,fleet,closed):
     return I['history'](read)
 
 
-def sampled227(cfg,b,rv,obs,fleet,read):
+def report_evidence(review,read,ref=None):
+    """Reproduce the E227 V7d evidence order without modifying the sealed V7 module.
+
+    The original review rehashes both verifier actors. Fleet accepts JSON in
+    its gate, so the report stores those two hashes beside the four controller
+    sources and adds the actual deployment receipt to the evidence list.
+    """
+    claim=review['claim']
+    ctl=read(claim['controller_launch'])
+    assert ctl['plan']==claim['launch_plan']==review['plan']==pin(R['PLAN'],PROJECT['PLAN_DIGEST'])
+    root=PROJECT['OPERATOR']
+    sealed=pin(root/'deployment-seal-receipt.json','f312003f9a4eb3ea69aefdadbbf88c682d757964777d36aaa51b5b3b27345a64')
+    assert ctl['operator_seal']==sealed
+    receipt=read(sealed)
+    assert receipt['schema']=='jetstreamer-sealed-deployment-receipt-v1'
+    assert receipt['destination']==str(root) and receipt['sealer_sha256']==PROJECT['SEALER_DIGEST']
+    for k in ('publication_authorized','replay_launch_authorized','remote_mutations','r2_mutations'):
+        assert receipt[k] is False
+    assert tuple(m['name'] for m in receipt['members'])==PROJECT['FILES']
+    sources=[]
+    for member in receipt['members']:
+        assert member['mode']=='0444'
+        sources.append(R['pin'](root/member['name'],member['sha256']))
+    assert ctl['operator']==sources[-1] and ctl['projector']==sources[0]
+    actors=[pin(d/'verify-private.py','ae564430ae15c405048e19e0aed04963173f718b1d137e2e5354d3e37af1228b')
+            for d in (R['VERIFY'],R['OVERLAP'])]
+    docs=[r for r in review['shared'] if r not in actors]
+    assert [r for r in review['shared'] if r in actors]==actors
+    assert sealed not in docs and docs.count(claim['private_alias'])==1
+    docs.insert(docs.index(claim['private_alias']),sealed)
+    assert all(Path(r['path']).suffix=='.json' for r in docs)
+    sources.extend(actors)
+    if ref is not None:
+        for item in [sealed,*sources]:
+            assert ref(item['path'])==item
+    return docs,sources
+
+
+SPLIT_LAUNCH=pin(R['REG'],'89d955b36aa5d16d9bd68f2391432f050e5adf89ac2608e5e412096fd8c70105')
+SPLIT_PRODUCER=('9f3f51a8e6d1402f9788c99b40d50907',3825430,31492329)
+SPLIT_WORKER=(3840127,31496676)
+SPLIT_VISIBLE=ROOT227.with_name('qualification-227-v1625-retained-98265248-v1')
+
+
+def guard_document(reference):
+    """Reauthenticate the hashed V7 guard sample, whose root owner may retain write permission."""
+    import json,stat
+    path=Path(reference['path'])
+    assert path.parent==STATE227/'guard-receipts' and path.resolve(strict=True)==path
+    assert re.fullmatch(r'sample-[0-9a-f]{32}\.json',path.name)
+    R['exact'](reference,path)
+    before=path.lstat()
+    assert stat.S_ISREG(before.st_mode) and before.st_uid==0 and before.st_nlink==1
+    assert not before.st_mode&0o022 and 0<before.st_size<=1<<20
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK)
+    try:
+        stamp=lambda st:(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+        assert stamp(os.fstat(fd))==stamp(before)
+        raw=os.pread(fd,before.st_size+1,0)
+        assert len(raw)==before.st_size and sha256(raw).hexdigest()==reference['sha256']
+        assert stamp(os.fstat(fd))==stamp(before)==stamp(path.lstat())
+    finally:
+        os.close(fd)
+    return json.loads(raw)
+
+
+def split227(claim,obs,report,supplement,read,guard_read=guard_document):
+    """Validate the original split-worker observation without reading a current process or log."""
+    from datetime import datetime
+    import math
+    assert Path(report['path']).name=='completion.json'
+    receipt=R['exact'](supplement,Path(report['path']).with_name('joined-227.json'))
+    if Path(report['path']).parent.name=='horizon-foundation-seven-lane-v1056':
+        assert report['sha256']=='9233a094f51854b41e25b9d318c718c51f5f72261a060db92c876bb54147304a'
+        assert receipt['sha256']=='c9e1c675182554c4edfeb9afe2978b06d22c195967f40b1f73a14a6b5fdcfb82'
+    assert read(report)['split_worker_evidence']==receipt
+    proof=read(receipt)
+    assert proof['schema']=='foundation-227-split-log-and-guard-join-v1'
+    assert proof['launch']==SPLIT_LAUNCH
+    assert all(claim[k]==v for k,v in read(SPLIT_LAUNCH).items())
+    r,=[m for m in obs['diagnostic_replays'] if m['range']=='227-227']
+    assert r['status']=='unavailable' and r['observation'] is None
+    assert r['error']==proof['native_error']==f'expected exactly one historical-worker beneath {ROOT227}, found 0'
+    assert r['producer_unit']==claim['unit']==PRODUCER and r['scratch_path']==claim['run_root']==str(ROOT227)
+    iid,pid,ticks=SPLIT_PRODUCER
+    assert r['expected_producer_invocation_id']==claim['invocation_id']==proof['invocation']==iid
+    assert claim['main_pid']==proof['main_pid']==pid and claim['process_start_ticks']==ticks
+    assert (proof['worker_pid'],proof['worker_start_ticks'])==SPLIT_WORKER
+    assert claim['profile']==PROFILE227 and claim['terminal_slot']==98265248
+    profile=read(PROFILE227)
+    assert profile['node']==claim['executable'] and profile['argv']==claim['argv']
+    assert proof['worker_sha256']==profile['worker']['sha256']
+    assert proof['alias']==claim['private_alias'] and proof['append_log']==claim['append_log']
+    alias=read(proof['alias'])
+    assert alias['main_pid']==pid and alias['anchor']['backing']==profile['run_root']==str(ROOT227)
+    assert alias['anchor']['visible']==profile['visible_root']==str(SPLIT_VISIBLE)
+    path=Path(proof['worker'])
+    assert path.parent.name=='bound-worker' and path.name=='historical-worker'
+    assert path.parent.parent.parent==SPLIT_VISIBLE/'scratch/.historical-runtime'
+    assert path.parent.parent.name.startswith('jetstreamer-historical-parent-')
+    assert proof['archive']==str(ROOT227/'output/epoch-227-through-98265248.jet')
+    assert all(type(proof[k]) is int and proof[k]>0 for k in ('device','inode','prefix_bytes'))
+    assert proof['prefix_bytes']<64<<20 and HEX(proof['prefix_sha256'],64)
+    assert proof['observed_at']==obs['recorded_at_utc']
+    cut=int(datetime.fromisoformat(proof['observed_at']).timestamp())
+    first,last=proof['points']
+    for when,slot,end,rate in (first,last):
+        assert type(when) is type(slot) is type(end) is int
+        assert (cut-300)*1000000<=when<=cut*1000000 and 98217356<=slot<=end==98265248
+        assert type(rate) in (int,float) and math.isfinite(rate) and rate>=0
+    assert last[0]-first[0]>=10000000 and first[1]<last[1] and cut*1000000-last[0]<30000000
+    guard=read(claim['guard_plan'])
+    split=guard['epoch227_split_storage'];scope=split['scope']
+    assert (scope['invocation_id'],scope['main_pid'],scope['unit'])==(iid,pid,PRODUCER)
+    assert guard['receipt_directory']==str(STATE227/'guard-receipts')
+    earlier,later=proof['guard_receipts']
+    assert earlier!=later
+    for item,prior in ((earlier,True),(later,False)):
+        path=Path(item['path'])
+        assert path.parent==STATE227/'guard-receipts' and re.fullmatch(r'sample-[0-9a-f]{32}\.json',path.name)
+        g=guard_read(R['exact'](item,path))
+        assert path.name=='sample-'+g['guard_invocation_id']+'.json'
+        assert g['schema']=='jetstreamer-horizon-standalone-guard-sample-v1'
+        assert pin(g['plan'],g['plan_sha256'])==claim['guard_plan'] and g['epoch227_split_storage']['binding']==split
+        assert g['epoch227_split_storage']['error'] is None
+        assert all(g[k] is None for k in ('worker_observation_error','trip_reason','root_physical_observation_error'))
+        when=g['recorded_unix_seconds']
+        assert (0<cut-when<30 if prior else 0<when-cut<30)
+        (worker,maps),=g['workers']
+        assert worker==SPLIT_WORKER[0] and 0<maps<guard['maximum_worker_vmas']
+        u=g['producer']
+        assert u['pid']==pid and u['invocation_id']==iid==g['producer_invocation_id']
+        assert u['active']=='active' and u['sub']=='running' and u['restarts']==0
+        assert u['cgroup']=='/system.slice/'+PRODUCER
+    return proof
+
+
+def report_fleet227(cfg,plan,obs,fleet,report,supplement,read,guard_read=guard_document):
+    """Retain V7 fleet ownership checks when the authenticated diagnostic is unavailable."""
+    sample,=[x for x in obs['diagnostic_replays'] if x['range']=='227-227']
+    if sample['status']=='observed':
+        assert supplement is None
+        return R['fleet'](cfg,plan,obs,fleet)
+    r=cfg[KEY]['review'];claim=r['claim'];registration=cfg[KEY]['activation']['registration']
+    assert registration==SPLIT_LAUNCH and report and supplement
+    assert split227(claim,obs,report,supplement,read,guard_read)['launch']==registration
+    diagnostic,=[x for x in plan['diagnostics'] if x['epoch']==227]
+    status,=[x for x in fleet['diagnostics'] if x['epoch']==227]
+    assert diagnostic['launch_receipt']==registration==pin(status['launch_receipt'],status['launch_receipt_sha256'])
+    assert diagnostic['unit']==claim['unit']==sample['producer_unit']==PRODUCER
+    assert diagnostic['invocation_id']==claim['invocation_id']==sample['expected_producer_invocation_id']==status['launch_invocation_id']
+    row,=[x for x in fleet['active'] if x['epoch']==227]
+    assert status['live'] is True
+    assert row['phase']=='diagnostic-qualification' and row['ordinary_replay_claim'] is False
+    assert row['scope_first_epoch']==row['scope_last_epoch']==227 and row['scratch_path']==str(ROOT227)
+    assert pin(row['launch_receipt'],row['launch_receipt_sha256'])==registration
+    owner=row['producer'];assert owner==fleet['unit_census'][PRODUCER]
+    assert (owner['Id'],owner['InvocationID'],owner['MainPID'])==(PRODUCER,claim['invocation_id'],str(claim['main_pid']))
+    assert [owner[k] for k in ('ActiveState','SubState','NRestarts')]==['active','running','0']
+    assert all(v in plan['gates']['227']['evidence'] for v in r['shared'])
+
+
+def sampled227(cfg,b,rv,obs,fleet,read,report=None,supplement=None):
     a=b['activation']
     stored=cfg[KEY]
     assert stored['activation']==a and R['registered'](cfg)
@@ -331,17 +493,20 @@ def sampled227(cfg,b,rv,obs,fleet,read):
     assert cfg['verification_states']['227']==str(R['VERIFY'])
     saved=stored['review']
     tip=HEX(saved['tip'],40)
-    assert all(saved[k]==rv[k] for k in ('qualified','plan','release','builds','artifacts','shared','publication_authorized'))
+    docs,sources=report_evidence(rv,read)
+    assert saved['shared']==docs and saved['checked_source_files']==sources
+    assert all(saved[k]==rv[k] for k in ('qualified','plan','release','builds','artifacts','publication_authorized'))
     assert saved['proof']==dict(rv['proof'],checked_tip=tip)
     assert saved['peers']==dict(rv['peers'],source_tip=tip)
     assert saved['claim']==rv['claim']
     for e in ('212','227','264','266'):
         refs=cfg['evidence_additions'][e]
-        assert all(r in refs for r in rv['shared'])
+        assert all(r in refs for r in docs)
+        assert not any(r in refs for r in sources)
         if e!='227':
             assert all(r in refs for r in rv['peers']['peers'][e]['evidence'])
     plan=read(pin(fleet['plan'],fleet['plan_sha256']))
-    R['fleet'](cfg,plan,obs,fleet)
+    report_fleet227(cfg,plan,obs,fleet,report,supplement,read)
     active,=[r for r in fleet['active'] if r['epoch']==227]
     assert active['producer']['InvocationID']==rv['claim']['invocation_id']
     return dict(fleet,active=[r for r in fleet['active'] if r is not active]),tip
@@ -360,7 +525,7 @@ def report_fields(report,b,pair,read,now):
     version=J['report_lineage'](report,read)
     Y['history'](report,version,read)
     cfg,obs,fleet=[read(d[k]) for k in ('configuration','observer','fleet')]
-    subset,tip=sampled227(cfg,b,rv,obs,fleet,read)
+    subset,tip=sampled227(cfg,b,rv,obs,fleet,read,report,d.get('split_worker_evidence'))
     prev=R['prior'](cfg)
     assert KEY not in prev
     assert {k:prev[k+'_acceptance'] for k in ROLES}==Y['BUILDS']
@@ -426,6 +591,7 @@ def validate(b,report,root,read,ref,success):
     source_ref=metadata(root,ref)
     git=source_cache(b,read,D.git,tip)
     review=R['review'](b['activation'],read,source_ref,git,tip,claims=live_claim)
+    report_evidence(review,read,source_ref)
     assert tuple(review['proof'][k] for k in ('base','private','restored'))==REVISIONS
     x=review['peers']['scope_bindings']
     plan=read(review['plan'])
