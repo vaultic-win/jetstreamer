@@ -1,0 +1,10 @@
+def source_gate():
+    path=Path(__file__).resolve().parent/'source_gate.py'
+    plan_path=Path('/var/lib/jetstreamer/horizon264-114156709-membership-incident-recovery-dec13-v2/controls-plan.json')
+    control=bound(ref(plan_path))
+    assert control['schema']=='foundation-264-114156709-membership-controls-plan-v2'
+    assert control['publication_authorized'] is control['replay_admitted'] is False
+    expected=control['source_gate']
+    assert expected['path']==str(plan_path.parent/'source_gate.py')
+    assert ref(expected['path'])==expected and ref(path)['sha256']==expected['sha256']
+    return runpy.run_path(str(path))
