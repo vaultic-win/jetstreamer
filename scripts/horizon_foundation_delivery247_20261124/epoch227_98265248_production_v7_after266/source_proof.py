@@ -53,7 +53,7 @@ def controls(reference,read,ref):
  for key in ('source_revision','restored','operator_revision'):
   assert re.fullmatch('[0-9a-f]{40}',plan[key])
   git('merge-base','--is-ancestor',plan[key],tip)
- for name,key in (('launch.py','launcher'),('source_proof.py','source_gate'),('account_controller.py','projector'),('account_controller_v1.py','original_projector'),('account_controller_previous.py','previous_projector'),('startup_proof.py','startup_proof_checker'),('inputs.py','qualification_inputs_checker'),('guard_binding.py','guard_binding_checker')):
+ for name,key in (('launch.py','launcher'),('source_proof.py','source_gate'),('account_controller.py','projector'),('account_controller_v1.py','original_projector'),('account_controller_previous.py','previous_projector'),('startup_proof.py','startup_proof_checker'),('inputs.py','qualification_inputs_checker'),('guard_binding.py','guard_binding_checker'),('guard_deployment.py','guard_deployment_checker')):
   value=pin(plan[key],TOOLS/name)
   assert ref(value['path'])==value
   for rev in (plan['operator_revision'],tip):assert digest(git('show',rev+':'+PACKAGE+name))==value['sha256']

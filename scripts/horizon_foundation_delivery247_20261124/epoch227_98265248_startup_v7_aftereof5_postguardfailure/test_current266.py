@@ -106,6 +106,14 @@ class Tests(unittest.TestCase):
   b=args[1];pair=dict(rv,activation=b,report=REPORT1046,scope_bindings=args[2],proof=args[3]['proof'],
     roster=self.read(M['RELEASE'])['roster'],active212=args[4],active266=args[5],peer264=args[6],publication_authorized=False)
   self.assertEqual(M['archived'](pair,REPORT1046,b,self.read),b)
+ def test_actual_v1048_delivery_child_transition_and_closed264(self):
+  ref=dict(path='/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1048/completion.json',sha256='5203e88769cffecf9dbb94cb291181e9070bf5b66742d28978033c724a8947c0')
+  doc=self.read(ref);cfg=self.read(doc['configuration']);obs=self.read(doc['observer']);old,_=originals(self.read);b=M['binding'](old)
+  live=M['A']['launch'](old['activation'],self.read,cfg['joint_91692166']['review']['212']['watcher'])
+  args=[ref,b,self.read(M['QUAL'])['scope_bindings'],dict(proof=cfg['joint_115174703']['review']['proof']),live,M['launch266'](self.read),M['peers'](self.read),self.read,M['Q']['timestamp'](obs['recorded_at_utc'])]
+  result=M['report_fields'](*args)
+  self.assertEqual((result['version'],result['sampled_at_utc'],result['deadline']),(1048,'2026-12-13T13:51:26Z','2026-12-13T14:21:26Z'))
+  self.assertGreaterEqual(len(self.seen),110)
  def test_actual_report_foreign_controls_owner_and_deadline_rejected(self):
   args,doc,cfg,obs=report_arguments(self.read)
   for mutate in [lambda c:c['joint_115174703']['activation'].update(registration=M['HISTORY']),

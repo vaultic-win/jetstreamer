@@ -20,6 +20,7 @@ STATE=BASE/'horizon227-checkpoint-98265248-retained-production-v7'
 NEGATIVE=NSKIT/'verified-drain.json'
 PREREQ_PATH=Path('/home/ubuntu/.jetstreamer-private/227-retained-98265248-receipts-v4-eof5-after212v2/startup-prerequisites.json')
 def qualified_guard():return runpy.run_path(str(HERE/'guard_binding.py'))['qualified'](C['bound'],C['ref'])
+def guard_seal():return runpy.run_path(str(HERE/'guard_deployment.py'))['qualified'](acceptance(),bound,ref)
 def guard():return qualified_guard()['guard']
 def acceptance():return qualified_guard()['acceptance']
 INERT=C['pin'](BASE/'horizon227-checkpoint-98257605-retained-fixture-tools-v1/inert',
@@ -32,7 +33,7 @@ M=runpy.run_path(str(HERE/'capacity.py'))
 BUDGET=json.loads((HERE/'candidate-envelope.json').read_bytes())
 INITIAL=['scratch','output','ledger/compact-indexes/226','ledger/compact-indexes/227']
 IMMUTABLE=('contract.py','startup-controller.py','fixture_support.py','epoch227_checkpoint_startup.py',
- 'epoch227_split_startup.py','source-preparation.json','prepare_startup.py','capacity.py','predecessor.py','candidate-envelope.json','publication.py','alias_v7.py','failed_v4.py','failed_v5.py','failed_v6.py','guard_binding.py','startup_cleanup.py','scratch_bootstrap.py','eof_after_failure.py')
+ 'epoch227_split_startup.py','source-preparation.json','prepare_startup.py','capacity.py','predecessor.py','candidate-envelope.json','publication.py','alias_v7.py','failed_v4.py','failed_v5.py','failed_v6.py','guard_binding.py','guard_deployment.py','startup_cleanup.py','scratch_bootstrap.py','eof_after_failure.py')
 # Admission helpers have an independent literal source mapping in publication.py.
 GUARD_FILES={}
 ADMISSION_FILES=('joint.py','source_gate.py','transition.py','transition_runner.py','dispatch.py','pricing.py','fit.py','account_controller.py',
@@ -122,7 +123,7 @@ def profile_draft(p,prior,old,ref_a,guard,prereq=None):
   alias_generation=dict(source_unit=EOF_UNIT,source_host=str(EOF_ROOT),unit=UNIT,host=str(ROOT),visible=str(VISIBLE),
    preserved_eof_prerequisites=prereq or prerequisite_ref(),failed_inert=runpy.run_path(str(HERE/'failed_v4.py'))['FAILURE'],failed_scratch_inert=runpy.run_path(str(HERE/'failed_v5.py'))['FAILURE'],failed_guard_inert=runpy.run_path(str(HERE/'failed_v6.py'))['FAILURE'],
    readonly_backing=True,noexec_backing=True,writable_view_count=1,undeclared_writable_views_allowed=False),
-  source=pin(TOOLS/'source-preparation.json',SOURCE_SHA),guard_acceptance=ref_a,guard=guard,runtime_guard_qualification=qualified_guard(),
+  source=pin(TOOLS/'source-preparation.json',SOURCE_SHA),guard_acceptance=ref_a,guard=guard,runtime_guard_qualification=qualified_guard(),guard_deployment=guard_seal(),
   scratch_bootstrap=pin(TOOLS/'scratch_bootstrap.py',sha((HERE/'scratch_bootstrap.py').read_bytes())),
   bootstrap=old['bootstrap'],bootstrap_stamp=p['inputs'][1]['stamp'],genesis=old['genesis'],bootstrap_footprint=old['bootstrap_footprint'],
   predecessor_profile=BUDGET['basis_evidence']['previous_profile'],predecessor_launch=prior['launch'],predecessor_terminal=prior['terminal'],

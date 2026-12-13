@@ -40,7 +40,10 @@ The original V4 denial and historical accepted V4 guard remain exact EOF pins.
 The runtime V7 guard must separately satisfy the actual new compiler acceptance,
 selected/full tests and physical drain through `guard_binding.py`.
 `guard_qualification` preserves EOF history; `runtime_guard_qualification` binds
-the new guard acceptance, drain, executable and invocation. V7 generation
+the new guard acceptance, drain, executable and invocation. The separate
+`guard_deployment` profile field checks all38 actual guard-kit members, the
+sealer plan, published operator sources and the exact compiler admission; the
+startup kit now has52 members. Neither seal adds qualification credit. V7 generation
 mapping explicitly binds that historical V4 host to the new V7 host and the
 original failed V4 inert, V5 scratch failure and V6 guard-failure receipts. The current fixture tools use a separate V7
 path (`horizon227-checkpoint-98265248-retained-fixture-tools-v7-eof5-postguardfailure`)
@@ -88,6 +91,7 @@ The source gate and first-launch plan must bind `qualification_inputs`,
 `qualification_inputs_checker` (the sealed `inputs.py`),
 `startup_proof_checker` (the sealed `startup_proof.py`),
 `guard_binding_checker` (the sealed `guard_binding.py`),
+`guard_deployment_checker` (the sealed `guard_deployment.py`),
 `new_compiler_environment`, `peer_bindings`, every actual role acceptance/drain,
 the complete overlay and all runtime source members. The projector package
 includes both the byte-identical previous V3 projector and its V1 fallback.

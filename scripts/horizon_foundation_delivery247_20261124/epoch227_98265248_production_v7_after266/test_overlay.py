@@ -32,8 +32,9 @@ def sample():
     p['inputs']=alias_sample['proof']['declared_inputs']
     guard_ref,guard_docs=runpy.run_path(str(HERE.with_name('epoch227_98265248_guard_v7_after266')/'test_guard.py'))['model']()
     qualified=I['G']['validate'](guard_ref,lambda r:guard_docs[r['path']])
+    deployment=runpy.run_path(str(HERE/'test_guard_deployment.py'))['model'](guard_ref,guard_docs)
     profile=dict(p,unit=I['UNIT'],run_root=str(I['HOST']),schema='foundation-epoch227-checkpoint-98265248-prepared-profile-v7',prerequisites=refs['prerequisites'],startup_fixture=refs['inert'],
-        guard=qualified['guard'],guard_acceptance=guard_ref,runtime_guard_qualification=qualified)
+        guard=qualified['guard'],guard_acceptance=guard_ref,runtime_guard_qualification=qualified,guard_deployment=deployment)
     profile['alias_generation']=dict(source_unit=I['S']['OLD_UNIT'],source_host=str(I['S']['OLD']),unit=I['UNIT'],host=str(I['HOST']),visible=str(I['VISIBLE']),preserved_eof_prerequisites=refs['prerequisites'],failed_inert=I['S']['FAILED'],failed_scratch_inert=I['S']['SCRATCH_FAILURE'],failed_guard_inert=I['S']['GUARD_FAILURE'],readonly_backing=True,noexec_backing=True,writable_view_count=1,undeclared_writable_views_allowed=False)
     profile.update({k:False for k in ('production_authorized','publication_authorized','launch_admitted','translation_authorized','strict_overlap_verified','bank_witness')})
     inert=dict(schema='foundation-epoch227-checkpoint-98265248-retained-startup-fixture-v7',fixture_drained=True,
@@ -130,7 +131,7 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(env['JETSTREAMER_EPOCH227_98265248_V7_PROFILE_SHA256'],refs['profile']['sha256'])
         changes=[('eof','replay_requested',True),('eof','guard_drained',False),('eof','stdin_bytes_sent',1),
                  ('inert','actual_historical_worker_started',True),('inert','fixture_drained',False),('inert','invocation','1'*32),
-                 ('profile','runtime_guard_qualification',{}),('profile','guard_qualification',{}),
+                 ('profile','guard_deployment',{}),('profile','runtime_guard_qualification',{}),('profile','guard_qualification',{}),
                  ('profile','publication_authorized',True),('profile','run_root',str(I['VISIBLE'])),
                  ('prerequisites','copied_worker_eof_drain',dict(path='/other',sha256='d'*64))]
         for name,key,value in changes:
