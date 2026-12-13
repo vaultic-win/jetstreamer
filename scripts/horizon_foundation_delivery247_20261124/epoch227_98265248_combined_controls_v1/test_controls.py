@@ -76,6 +76,21 @@ class Tests(unittest.TestCase):
   for epoch in ('212','266'):
    g=copy.deepcopy(self.generated);g[int(epoch)]['predecessor']['receipt']['sha256']='f'*64
    with self.assertRaises(AssertionError):P['prepare'](self.donor,self.mapping,self.inputs,T['read'],'a'*40,'b'*40,'c'*40,self.controls,self.controller,C256.read_bytes(),g)
+ def test_service_names_match_both_actors_and_build_reports_selected_environment(self):
+  x=self.prepared()
+  for role,files in x['roles'].items():
+   unit=json.loads(x['metadata']['prepared-kits.json'])[role]['unit']
+   self.assertEqual(unit,'qa-foundation-'+Q['kit'](role).name.removeprefix('horizon')+'.service')
+   for actor in ('admit.py','build.py'):
+    raw=files[actor].decode()
+    self.assertEqual(raw.count(unit),1)
+    self.assertNotIn(K['unit'](role),raw)
+   body=files['build.py'].decode()
+   names="inputs" if role=='collector' else "bound"
+   self.assertIn("{name:env[name] for name in "+names+"['additional_env']}",body)
+   self.assertEqual(body.count("{name:env[name] for name in "),1)
+   self.assertTrue(set(Q['ENV'])<=set(json.loads(files['sources.json'])['additional_env']))
+   with self.assertRaises(AssertionError):P['bind_build'](role,body)
  def test_existing_delivery_publication_and_all_aliases_retained(self):
   v=self.prepared();p=json.loads(v['metadata']['source-policy.json'])
   old=T['read'](T['read'](self.controls['qualified'])['scope_bindings']['source_policy'])
