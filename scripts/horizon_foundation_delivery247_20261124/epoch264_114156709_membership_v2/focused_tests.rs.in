@@ -1,0 +1,26 @@
+    #[test]
+    fn retained264_114156709_control_memory_preserves_prior_producers() {
+        let scope = by_unit(retained264_114156709::UNIT).expect("registered successor");
+        let hourly = first_hourly(scope.unit).expect("registered successor watcher");
+        assert_eq!(scope.control_memory(), 2_u64 << 30);
+        assert_eq!(hourly.replay.control_memory(), disk230::TERMINAL_MEMORY);
+        assert_eq!(scope.producer_memory, 160_u64 << 30);
+        for unit in [retained264_114149276_retry::UNIT, retained264_114149276_startup3::UNIT] {
+            let prior = by_unit(unit).expect("original retained route");
+            assert_eq!(prior.control_memory(), 2_u64 << 30);
+            assert_eq!(prior.producer_memory, 144_u64 << 30);
+        }
+    }
+
+    #[test]
+    fn retained264_114156709_terminal_requires_actual_producer_drain() {
+        for unit in [retained264_114156709::UNIT, retained264_114149276_retry::UNIT,
+                     retained264_114149276_startup3::UNIT] {
+            let scope = by_unit(unit).expect("registered E264 generation");
+            assert!(disk_terminal_producer_drained(scope, &json!({"producer_drained":true})));
+            for bad in [json!({}), json!({"producer_drained":false}), json!({"producer_drained":null}),
+                        json!({"producer_drained":"true"}), json!({"producer_drained":1})] {
+                assert!(!disk_terminal_producer_drained(scope, &bad), "accepted {unit} {bad}");
+            }
+        }
+    }
