@@ -375,7 +375,17 @@ def report_fields(census,report,config,observer,fleet,donor,now,window):
     assert fleet['observer_receipt']==census['observer']['path'] and fleet['observer_sha256']==census['observer']['sha256']
     assert fleet['sampled_at_utc']==observer['recorded_at_utc'] and (fleet['first_epoch'],fleet['last_epoch'])==(201,300)
     assert report['controls']=={key:config[key+'_acceptance'] for key in ('native','collector','fleet')}
-    assert report['controls']==donor['builds']
+    expected=donor['builds']
+    if 'delivery256' in donor:
+        assert report['controls'] in (expected,donor['preceding_report_controls'])
+        launchref,launch=donor['delivery256']
+        assert census['active_delivery_256_launch']==launchref
+        assert 'horizon-upload-253-staged-reader-dec13-v2.service' not in census['owners']
+        actual=census['owners']['horizon-upload-256-recovery-reader-dec13-v1.service']
+        assert all(actual['systemd'][k]==v for k,v in launch['owner'].items())
+        assert actual['process_start_ticks']==launch['process_start_ticks']
+        assert cap['active_delivery_256_evidence_bytes']==1<<30
+    else:assert report['controls']==expected
     return cadence(observer,now,window)
 
 
@@ -427,8 +437,12 @@ def peer_bindings(reference,plan):
 
 
 def admission_controls(reference,plan):
-    return dict(builds=plan['accepted_controls'],release=plan['native_release'],roster=plan['roster'],
+    result=dict(builds=plan['accepted_controls'],release=plan['native_release'],roster=plan['roster'],
         overlay=plan['source_overlay'],peers=peer_bindings(reference,plan))
+    if plan.get('joint_source_gate_family')=='after256-self-contained-v1':
+        claim=bound(plan['delivery256_claim']);launch=claim['evidence'][1]
+        result.update(preceding_report_controls=plan['preceding_report_controls'],delivery256=(launch,bound(launch)))
+    return result
 
 
 def fit_now(fitter,census,quote,PROFILE,donor,own_controller=False):

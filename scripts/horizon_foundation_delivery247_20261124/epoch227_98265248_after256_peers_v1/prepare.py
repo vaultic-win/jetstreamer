@@ -73,7 +73,7 @@ def render(epoch,prior):
  assert prior['members']['verified-installation.json']==prior['receipt']['sha256']
  new=str(a['NEW']).replace('-after256-', '-after227v7-')
  text=(OLD/f'dispatch{epoch}.py').read_text()
- replacements=dict(NEW='Path('+repr(new)+')',PREVIOUS='Path('+repr(str(a['NEW']))+')',PRIOR=repr(prior['members']),
+ replacements=dict(NEW='Path('+repr(new)+')',PREVIOUS='Path('+repr(str(a['NEW']))+')',PRIOR=repr(dict(sorted(prior['members'].items()))),
   PRIOR_RECEIPT=repr('verified-installation.json'),SOURCE=repr(PREFIX+f'dispatch{epoch}.py'),
   SELECTOR=repr(a['SELECTOR'].replace('_after256_','_after227v7_')),PROJECTOR_SHA=repr(sha((PROD/'account_controller.py').read_bytes())))
  for name,value in replacements.items():text=assignment(text,name,value)
@@ -88,6 +88,14 @@ def render(epoch,prior):
  needle='    if PREVIOUS!=STATE:\n'
  assert text.count(needle)==1
  text=text.replace(needle,'    for path,digest in '+repr(history)+'.items():checked(Path(path),digest)\n'+needle)
+ # Authenticate the immediately preceding switch, not the original installation.
+ initial='    assert previous==initial and scope["worker_scope"]==initial["scope"]' if epoch==266 else '    assert previous["prior_installation"]==ref(STATE/"installation.json",V1["installation.json"])'
+ assert text.count(initial)==1
+ prior_installation=a['ref'](a['PREVIOUS']/a['PRIOR_RECEIPT'],a['PRIOR'][a['PRIOR_RECEIPT']])
+ history_check='    assert previous["prior_installation"]=='+repr(prior_installation)
+ if epoch==266:
+  history_check += '\n    assert previous["registration"]==scope["registration"] and previous["watcher"]==scope["watcher"]\n    assert previous["worker_scope"]==scope["worker_scope"] and previous["switched"] is True\n    assert previous["original_files_unchanged"] is previous["original_link_retained"] is True\n    assert previous["unit_started_by_operator"] is False'
+ text=text.replace(initial,history_check)
  ast.parse(text)
  # Only the new dispatcher and projector generation changes; worker launch and collect remain exact.
  original=ast.parse((OLD/f'dispatch{epoch}.py').read_text());changed=ast.parse(text)

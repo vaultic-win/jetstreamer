@@ -26,7 +26,11 @@ def module(plan,read,ref,tip):
  for rev in (plan['operator_revision'],tip):
   assert digest(git('show',rev+':'+source['path']))==gate['sha256']
  companions=plan['joint_source_gate_dependencies']
- assert set(companions)=={'qualification.py','prior_gate.py','peers.py'}
+ family=plan.get('joint_source_gate_family','original-v7')
+ assert family in ('original-v7','after256-self-contained-v1')
+ if family=='after256-self-contained-v1':
+  assert companions=={} and source['path']=='scripts/horizon_foundation_delivery247_20261124/epoch227_98265248_after256_peers_v1/source_gate.py'
+ else:assert set(companions)=={'qualification.py','prior_gate.py','peers.py'}
  for name,row in companions.items():
   reference=pin(row['binding'],TOOLS/name);source_path=row['source']
   assert source_path.endswith('/'+name) and not Path(source_path).is_absolute() and '..' not in Path(source_path).parts
@@ -74,6 +78,23 @@ def controls(reference,read,ref):
  gate=module(plan,read,ref,tip)
  expected=plan['scope_bindings']
  result=gate['validate_controls'](expected,read,git,tip)
+ if plan.get('joint_source_gate_family')=='after256-self-contained-v1':
+  assert plan['delivery256_controls']==expected['delivery256_controls']
+  delivery=read(plan['delivery256_controls'])['scope_bindings']
+  assert plan['preceding_report_controls']=={r:delivery[r] for r in ROLES}
+  state=V/'horizon256-recovery-reader-delivery-dec13-v1'
+  claim=pin(plan['delivery256_claim'],state/'pipeline-claim.json');assert ref(claim['path'])==claim
+  claimed=read(claim);admission,launchref=claimed['evidence']
+  pin(admission,state/'admission.json');pin(launchref,state/'launch.json')
+  launch=read(launchref);booked=read(admission)
+  assert launch['schema']=='foundation-epoch256-recovery-delivery-launch-v1' and launch['admission']==admission
+  assert claimed==dict(epoch=256,unit='horizon-upload-256-recovery-reader-dec13-v1.service',invocation_id=launch['owner']['InvocationID'],phase='upload-readback',expected_exec_start=launch['owner']['ExecStart'],evidence=[admission,launchref])
+  assert booked['schema']=='foundation-epoch256-recovery-delivery-admission-v1'
+  assert booked['qualification']['native']==delivery['native'] and booked['qualification']['fleet']==delivery['fleet']
+  assert booked['qualification']['release']==delivery['roster_release']
+  assert launch['owner']['Id']==claimed['unit'] and launch['owner']['MemoryMax']==str(32<<30)
+  assert launch['owner']['MemorySwapMax']=='0' and launch['owner']['AllowedCPUs']=='52-55'
+  assert type(launch['process_start_ticks']) is int and launch['process_start_ticks']>0
  assert result['release']['roster']==plan['roster']
  assert expected['roster_release']==plan['native_release']
  assert set(plan['accepted_controls'])==set(plan['control_drains'])==set(ROLES)

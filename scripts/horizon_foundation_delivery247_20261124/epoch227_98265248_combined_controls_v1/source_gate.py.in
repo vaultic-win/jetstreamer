@@ -1,0 +1,35 @@
+def load(name,**shared):
+ source=MODULES[name]
+ assert hashlib.sha256(source.encode()).hexdigest()==MODULE_HASHES[name]
+ namespace=dict(__file__=str(Path(__file__).with_name(name)),__name__='sealed_'+name.replace('.','_'),**shared)
+ exec(compile(source,namespace['__file__'],'exec'),namespace)
+ return namespace
+D=load('prior_gate.py')
+E=load('delivery256_gate.py')
+Q=load('qualification.py',D=D,E=E)
+P=load('peers.py')
+BASE_DIR=Q['BASE'];ROLES=Q['ROLES'];KEYS=Q['KEYS'];hex_id=D['hex_id'];exact=D['exact']
+SCHEMA='foundation-227-98265248-after256-qualified-controls-v1'
+def validate_controls(bindings,read,git,tip):
+ result=Q['validate_controls'](bindings,read,git,tip,EXPECTED_CONTRACT)
+ contract=result['contract']
+ assert (contract['private'],contract['restored'])==(PRIVATE,RESTORED)
+ assert contract['delivery256_controls']==DELIVERY256_CONTROLS and contract['peer_collector']==PEER_COLLECTOR
+ assert read(contract['source_policy'])['private']==PRIVATE and read(contract['source_policy'])['restored']==RESTORED
+ return result
+
+def verify(scope,builds,release,read,git,tip):
+ bindings=scope['control_bindings']
+ assert scope['private']==PRIVATE and scope['restored']==scope['published']==RESTORED
+ approved=exact(scope['qualified'],BASE_DIR/'qualified-controls.json')
+ assert read(approved)==dict(schema=SCHEMA,private=PRIVATE,restored=RESTORED,scope_bindings=bindings,admission_issued=False,publication_authorized=False)
+ result=validate_controls(bindings,read,git,tip)
+ assert scope['collector']==PEER_COLLECTOR and scope['joint_collector']==bindings['collector']
+ expected={role:result['builds'][role] for role in ('native','fleet')}
+ expected['collector']=read(PEER_COLLECTOR)
+ assert builds==expected and release==result['release']
+ return result['proof']
+
+def validate_peers(bindings,refs,read,ref,git,tip):
+ result=validate_controls(bindings,read,git,tip)
+ return P['validate'](bindings,refs,read,ref,git,tip,result['contract'],Path(__file__))

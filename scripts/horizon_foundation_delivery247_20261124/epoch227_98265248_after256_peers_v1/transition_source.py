@@ -69,7 +69,7 @@ def render(generated):
  source=once(source,"assert {k:scope[k] for k in GATE['KEYS']}==prepared['controls']","assert scope['control_bindings']==prepared['controls']")
  source=once(source, 'assert scope[role] == prepared["controls"][role]', 'assert scope[role] == (GATE["PEER_COLLECTOR"] if role=="collector" else prepared["controls"][role])')
  source=once(source,'assert set(prepared["controls"]["drains"])==set(GATE["ROLES"])|{"collector"}','assert set(prepared["controls"]["drains"])==set(GATE["ROLES"])')
- source=once(source,"    critical={str(OLD/name):value for name,value in A.V1.items()}\n    if EPOCH==212:critical.update({str(PREVIOUS/name):digest for name,digest in A.PRIOR.items()})", "    critical={p:r['sha256'] for p,r in OLD_GATE['preserved'](h).items()}\n    critical.update({str(PREVIOUS/name):digest for name,digest in A.PRIOR.items()})")
+ source=once(source,"    critical={str(OLD/name):value for name,value in A.V1.items()}\n    if EPOCH==212:critical.update({str(PREVIOUS/name):digest for name,digest in A.PRIOR.items()})", "    critical={p:r['sha256'] for p,r in OLD_GATE['evidence'](h,PREVIOUS_REF['sha256'])['protected'].items()}\n    critical.update({str(PREVIOUS/name):digest for name,digest in A.PRIOR.items()})")
  # The earlier E256 proof remains exact; its own old-current status assertions are not reused.
  source=once(source,"    assert scope['qualified']==approved and scope['restored']==scope['published']==GATE['RESTORED']", "    assert scope['qualified']==approved and scope['restored']==scope['published']==GATE['RESTORED']\n    assert scope['joint_collector']==prepared['controls']['collector']")
  ast.parse(source)

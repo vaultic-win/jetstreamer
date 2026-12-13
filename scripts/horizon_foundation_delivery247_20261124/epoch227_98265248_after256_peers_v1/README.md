@@ -25,12 +25,21 @@ It preserves the original atomic exchange, active-producer check, no-attempt che
 comparison, install, and drain logic. It requires all eighteen original compiler drains plus the
 three new combined drains. The old collector remains `scope.collector`; the combined collector
 is separately bound as `scope.joint_collector`. Original worker and collection files are preserved.
-The final control gate must export `DELIVERY256_CONTROLS`, `PEER_COLLECTOR`, `PRIVATE`, `RESTORED`,
-`BASE_DIR`, `ROLES`, `KEYS`, `validate_controls`, and `verify` with the new contract. Its sealed
-runtime companions must be enrolled in the deployment before this generated installer is usable.
-That companion packaging and the final combined qualification gate remain pending.
+The final control gate is produced by
+`../epoch227_98265248_combined_controls_v1/materialize_gate.py` after the genuine
+compiler contract is prepared. It is self-contained, so the ordinary deployment
+contains its complete authenticated dependency bytes. No placeholder gate is
+provided. The original three V7 projector modules are the only additional runtime
+companions required by this dispatcher generation.
 
-The tests use synthetic future metadata only in memory. They do not create a receipt, actor file,
-private deployment, compiler, service, census, or runtime claim. Generated code still requires
-publication, exact actual E256 switch receipts, native compilation/tests, the completed combined
-gate, a compatible reporting/admission helper, immutable deployment and parent-owned fresh fit.
+`predecessors.json` now records the authenticated actual E256 switches
+`38477df3e0dc38758887bdd09aa44c6be3a348a844ffa35ba9482d1ad06a374f` and
+`d2d89cc09443a9c0d5e3e93694d89c98d61de21123dba467d37b70eaa44c3021`.
+The checked-in actor, installer and wrapper source was generated from those
+receipts. These are ordinary source files in an isolated checkout, not sealed
+runtime files or evidence of a new installation.
+
+Tests use in-memory models for future installations. They do not create a runtime
+receipt, private deployment, compiler, service, census or claim. Actual source
+publication, native compilation/tests, shared current256 admission qualification,
+immutable deployment and a fresh parent-owned fit remain required.
