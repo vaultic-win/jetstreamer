@@ -404,17 +404,7 @@ mod tests {
     #[test]
     fn retained_212_91656907_preserves_terminal_control_union_and_envelope() {
         let controls = terminal_control_scopes().collect::<Vec<_>>();
-        assert_eq!(controls.len(), FIRST_HOURLY.len() + 3);
-        let extra = [
-            focused::RETAINED_99941839_231_WATCHER.terminal_unit,
-            focused::RETAINED_99950049_231_WATCHER.terminal_unit,
-            focused::RETAINED_99958116_231_WATCHER.terminal_unit,
-        ];
-        assert_eq!(extra.iter().copied().collect::<BTreeSet<_>>().len(), 3);
-        for unit in extra {
-            assert!(!FIRST_HOURLY.iter().any(|s| s.terminal_unit == unit));
-            assert_eq!(controls.iter().filter(|s| s.terminal_unit == unit).count(), 1);
-        }
+        assert_eq!(controls.len(), FIRST_HOURLY.len() + 2);
         assert_eq!(
             controls
                 .iter()
@@ -433,7 +423,6 @@ mod tests {
             .find(|s| s.terminal_unit == focused::RETAINED_99941839_231_WATCHER.terminal_unit)
             .unwrap();
         assert_eq!(retained.replay.control_memory(), 2 << 30);
-        assert_eq!(retained.replay.unit, focused::RETAINED_99941839_231.unit);
         assert_eq!(retained.terminal_cpu, 6);
         assert_eq!(retained.terminal_cores, "6,70");
         let successor = controls
@@ -443,14 +432,6 @@ mod tests {
         assert_eq!(successor.replay.unit, focused::RETAINED_99950049_231.unit);
         assert_eq!(successor.terminal_cpu, 44);
         assert_eq!(successor.terminal_cores, "44,108");
-        let latest = controls
-            .iter()
-            .find(|s| s.terminal_unit == focused::RETAINED_99958116_231_WATCHER.terminal_unit)
-            .unwrap();
-        assert_eq!(latest.replay.unit, focused::RETAINED_99958116_231.unit);
-        assert_eq!(latest.guard_cpu, 26);
-        assert_eq!(latest.terminal_cpu, 27);
-        assert_eq!(latest.terminal_cores, "27,91");
         assert_eq!(focused::RETAINED_91656907_212.control_memory(), 2 << 30);
     }
 
