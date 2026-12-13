@@ -60,7 +60,6 @@
     ],
     "verified_normalized_history": false
   },
-  "prior_runtime_exported_later_snapshot": false,
   "export_evidence": "Exact previous producer argv includes only snapshot114128536 and endpoint114156709; no snapshot-export option. Terminal private output binds archive+manifest, not later snapshot custody.",
   "original_source_and_cap_policy_changed": false,
   "required_gates": [
@@ -99,5 +98,7 @@
   "new_runtime_admitted": false,
   "source_qualified": false,
   "normalization_authorized": false,
-  "publication_authorized": false
+  "publication_authorized": false,
+  "later_snapshot_export_demonstrated_in_reviewed_records": false,
+  "actual_unrecorded_export_state": "unknown; no live or filesystem query authorized"
 }
