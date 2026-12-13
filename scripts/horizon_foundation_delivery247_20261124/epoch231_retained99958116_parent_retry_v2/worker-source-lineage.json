@@ -1,0 +1,34 @@
+{
+  "base": "3ff0969e0dac897765f4673e6d13fd9b2415e73a",
+  "build": "43f84c29889102144895948481056aea80bd9ab5",
+  "copies": {
+    "historical-runtime/v1_6_20/worker/Cargo.toml": {
+      "compiled_sha256": "e1bfb99d8c54642f1f266325fbce2ed5e3d9ebf865bee3d8eb7c083c9a2437ce",
+      "copy": "scripts/horizon_foundation_delivery247_20261124/epoch231_retained99958116_worker/compiled-inputs/Cargo.toml",
+      "restored_sha256": "c02ed8c271c689c1e667d5e13665efad7e2640bdcabba28ab7eebeb9e5c85338"
+    },
+    "historical-runtime/v1_6_20/worker/src/epoch231_profile.rs": {
+      "compiled_sha256": "377057fec0ef3d080425b45b67c216685c4ea4dda9588eb7a0e3aeb582ff7d69",
+      "copy": "scripts/horizon_foundation_delivery247_20261124/epoch231_retained99958116_worker/compiled-inputs/epoch231_profile.rs",
+      "restored_sha256": "45a2e24645bfd7d2621ae02216e3899752079ed6314b0049f32de46c76356aba"
+    },
+    "historical-runtime/v1_6_20/worker/src/runtime.rs": {
+      "compiled_sha256": "fceb0e3bb37a2b765352a076d9b4ac71b2a8d145ccbdbe48f4b51047550dd6aa",
+      "copy": "scripts/horizon_foundation_delivery247_20261124/epoch231_retained99958116_worker/compiled-inputs/runtime.rs",
+      "restored_sha256": "74a9f5e56dcc06db63e90b1f01d71b242fc53bcc736f281ec71251afe966c28d"
+    }
+  },
+  "source_acceptance": {
+    "path": "/var/lib/jetstreamer/horizon231-99958116-retained-source-build-dec12-v1/accepted-build.json",
+    "sha256": "827ec6a27059b06c1d54173dc59cdf081355d3f68e0f0f6a2d085d37a412c909"
+  },
+  "source_proposal": {
+    "path": "/var/lib/jetstreamer/horizon231-99958116-retained-source-build-dec12-v1/output/source-candidate.json",
+    "sha256": "42f3a8e8a841a20ddd021f156715adf847eea9d7597918f943049cd96905e9a7"
+  },
+  "worker_manifest": {
+    "bytes": 4924701,
+    "files": 291,
+    "sha256": "d3b43928e8b2720a4bb61ef369254aa5beb65dd2677b1095d26f7ee3266ddff7"
+  }
+}
