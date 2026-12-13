@@ -105,7 +105,7 @@ def publication(spec, online=False):
     git(tree,'merge-base','--is-ancestor',spec['revision'],tip)
     if online:
         remote = subprocess.check_output(['sudo','-n','-u','ubuntu','--preserve-env=SSH_AUTH_SOCK',
-                 'git','-C',str(tree),'ls-remote','origin','refs/heads/account-updates'],timeout=45).decode().split()
+                 'git','-c','safe.directory='+str(tree),'-C',str(tree),'ls-remote','origin','refs/heads/account-updates'],timeout=45).decode().split()
         assert remote == [tip,'refs/heads/account-updates']
     assert set(spec['members']) == set(MEMBERS)
     hashes = {str(source_path(name)):sha for name,sha in spec['members'].items()}
