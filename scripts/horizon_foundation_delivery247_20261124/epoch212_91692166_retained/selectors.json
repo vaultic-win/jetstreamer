@@ -1,0 +1,72 @@
+{
+  "collector": [
+    {
+      "ignored": true,
+      "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_rejects_prior_completion_and_cursor_drift"
+    },
+    {
+      "ignored": false,
+      "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_bitmap_proves_the_entire_prefix_and_extension"
+    },
+    {
+      "ignored": false,
+      "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_full_poh_requires_every_count_and_edge"
+    },
+    {
+      "ignored": false,
+      "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_poh_rejects_foreign_invocation_and_partial_overlap"
+    },
+    {
+      "ignored": false,
+      "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_terminal_requires_same_successful_producer_and_full_extent"
+    },
+    {
+      "ignored": false,
+      "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_final_completion_requires_both_full_poh_and_strict_overlap"
+    },
+    {
+      "ignored": false,
+      "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_finalized_pages_allow_bounded_contiguous_chunks"
+    },
+    {
+      "ignored": true,
+      "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_actual_source_and_prior_closure_revalidate"
+    },
+    {
+      "ignored": false,
+      "name": "terminal::hourly::tests::retained_212_91692166_requires_the_complete_extent_and_eight_checkpoints"
+    }
+  ],
+  "fleet": [
+    {
+      "ignored": false,
+      "name": "fleet::focused_foundation::tests::retained212_91692166_limits_bootstrap_to_new_unit"
+    },
+    {
+      "ignored": true,
+      "name": "fleet::focused_foundation::tests::retained_212_91692166_binds_both_namespace_phases_and_prefix"
+    }
+  ],
+  "native": [
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::verification_handoff::tests::retained_212_91692166_verifier_prices_the_exact_chain"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::retained212_91692166::tests::retained_212_91692166_preserves_ownership_and_cost"
+    },
+    {
+      "ignored": true,
+      "name": "native262::foundation_roster::retained212_91692166::tests::retained_212_91692166_validates_actual_replay_inputs"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::verification_handoff::tests::retained264_after212_dispatch_preserves_v4_worker_and_collect"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::verification_handoff::tests::retained264_after212_dispatch_rejects_foreign_argv_and_keeps_other_routes"
+    }
+  ]
+}
