@@ -19,7 +19,7 @@ Run from the coordinating shell after publishing the restored descendant. Never 
 ```bash
 P=/home/ubuntu/.jetstreamer-private
 D=scripts/horizon_foundation_delivery247_20261124
-OP="$P/foundation212-264-266-joint-dispatch-installer-dec13/$D/joint_dispatch_212_264_266"
+OP="$P/foundation212-264-266-joint-dispatch-recovery-dec13/$D/joint_dispatch_212_264_266"
 Q="$P/queue-audit-20261210.vrXfEf6g/231-99958116-controls-v1023-dec13-v1"
 TREE="$P/foundation212-264-266-joint-dispatch-private-dec13"
 BUILD=a3e46e4c435112bcfa716f604a305508a9ce3084
