@@ -18,19 +18,36 @@ def helpers(controller_source,lifecycle_source=None):
   ast.parse(lifecycle_source);out['lifecycle256.py']=lifecycle_source
  return out
 
+def combined_unit(role):
+ assert role in K['ROLES']
+ return 'qa-foundation-'+Q['kit'](role).name.removeprefix('horizon')+'.service'
+
+def bind_build(role,source):
+ # A service name omits the horizon prefix used by the sealed directory.
+ source=K['once'](source,K['unit'](role),combined_unit(role))
+ # Capture only the generator's declared compile constants in the actual result.
+ if role=='collector':
+  source=K['once'](source,'additional_exact_tests=additional_tests,commands=commands))',
+    "additional_exact_tests=additional_tests,commands=commands,additional_env={name:env[name] for name in inputs['additional_env']}))")
+ else:
+  source=K['once'](source,"result={'source_revision':revision,",
+    "result={'additional_env':{name:env[name] for name in bound['additional_env']},'source_revision':revision,")
+ assert K['unit'](role) not in source and source.count(combined_unit(role))==1
+ return source
+
 def child(role,raw,member_hashes):
  controller_name='lifecycle256.py' if 'lifecycle256.py' in member_hashes else 'current256.py'
  # All controller modules are hash checked before importing the flat sealed API.
  checks={n:h for n,h in member_hashes.items() if n.endswith('.py') and n not in ('build.py','admit.py')}
  prelude="from pathlib import Path as _Path\nimport hashlib as _hashlib,runpy as _runpy\n_kit=_Path(__file__).resolve().parent\n_expected=MEMBERS\nfor _name,_sha in _expected.items():\n _p=_kit/_name;_s=_p.lstat()\n assert _p.resolve(strict=True)==_p and _s.st_uid==_s.st_gid==0 and _s.st_mode&0o7777==0o444\n assert _hashlib.sha256(_p.read_bytes()).hexdigest()==_sha\n_m=_runpy.run_path(str(_kit/'metadata.py'))\n_controls=_runpy.run_path(str(_kit/'current256.py'))\n_admission=_m['bound'](_m['reference'](_kit/'admission.json'))\nassert _admission['actor']==_m['reference'](_Path(__file__))\nassert _admission['controls']==_m['bound'](_m['reference'](_kit/'controls-binding.json'))\n_controls['archived'](_admission['control_pair'],_admission['completed_report'],_admission['controls'],_m['bound'])\n"
  prelude=prelude.replace('MEMBERS',repr(checks)).replace("_kit/'current256.py'","_kit/"+repr(controller_name))
- text=raw.decode();tree=ast.parse(text);doc=tree.body[0];assert isinstance(doc,ast.Expr) and isinstance(doc.value,ast.Constant)
+ text=bind_build(role,raw.decode());tree=ast.parse(text);doc=tree.body[0];assert isinstance(doc,ast.Expr) and isinstance(doc.value,ast.Constant)
  lines=text.splitlines(True);lines[doc.end_lineno:doc.end_lineno]=[prelude];out=''.join(lines);ast.parse(out)
  return out.encode()
 
 def actor(role,private,restored,members):
  controller_name='lifecycle256.py' if 'lifecycle256.py' in members else 'current256.py'
- source=P['actor'](role,private,restored,members).decode()
+ source=K['once'](P['actor'](role,private,restored,members).decode(),K['unit'](role),combined_unit(role))
  source=source.replace(str(K['BASE']),str(Q['BASE'])).replace(K['PREFIX'],Q['PREFIX']).replace(str(K['TREE']),str(TREE))
  source=source.replace("with_name('current266.py')","with_name("+repr(controller_name)+")")
  source=source.replace("controls.exact(census,census_path/'roster.json')","controls.G['exact'](census,census_path/'roster.json')")
@@ -76,7 +93,7 @@ def prepare(donor,mapping,inputs,read,base,private,restored,current_controls,con
   for n,b in members.items():
    if n.endswith('.py'):ast.parse(b,n)
   plan=dict(schema='jetstreamer-sealed-deployment-plan-v1',destination=str(Q['kit'](role)),members=[dict(name=n,source=str(Q['BASE']/role/n),sha256=K['sha'](b),mode=0o444) for n,b in sorted(members.items())])
-  row=dict(source_revision=private,kit=str(Q['kit'](role)),unit='qa-foundation-'+Q['kit'](role).name.removeprefix('horizon')+'.service',plan=Q['pin'](Q['BASE']/role/'deployment-plan.json',K['sha'](K['encode'](plan))),
+  row=dict(source_revision=private,kit=str(Q['kit'](role)),unit=combined_unit(role),plan=Q['pin'](Q['BASE']/role/'deployment-plan.json',K['sha'](K['encode'](plan))),
    member_hashes={n:K['sha'](b) for n,b in members.items()},compiled_depfiles=maps[role],required_tests=[[r['name'],r['ignored']] for r in rows],source_manifest=json.loads(build['manifest']),
    donor_acceptance=donor['scope'][role],admission_release=binding['roster_release'])
   roles[role]=row;files[role]=dict(members,**{'deployment-plan.json':K['encode'](plan)})
