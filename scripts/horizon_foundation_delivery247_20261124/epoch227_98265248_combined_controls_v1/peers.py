@@ -1,7 +1,7 @@
 """Authenticate exact installed successors while retaining all original worker receipts."""
 from pathlib import Path
 import hashlib,runpy
-ROOT=Path('/home/ubuntu/workspace/jetstreamer')
+ROOT=Path('/home/ubuntu/.jetstreamer-private/foundation227-joint-operator-v1052-dec13')
 PACKAGE='scripts/horizon_foundation_delivery247_20261124/epoch227_98265248_after256_peers_v1/'
 if 'OLD' not in globals():OLD=runpy.run_path(str(Path(__file__).resolve().parent.with_name('epoch227_98265248_joint_compilers_v7')/'peers.py'))
 
