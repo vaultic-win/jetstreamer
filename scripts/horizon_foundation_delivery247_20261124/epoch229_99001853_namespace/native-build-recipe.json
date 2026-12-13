@@ -1,0 +1,205 @@
+{
+  "build_root": "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output",
+  "commands": [
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "--crate-name",
+      "epoch229_namespace",
+      "-C",
+      "opt-level=1",
+      "-C",
+      "link-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+      "--extern",
+      "libc=/home/ubuntu/workspace/jetstreamer/target/release/deps/liblibc-1353d01eceea9c4e.rlib",
+      "/home/ubuntu/.jetstreamer-private/foundation229-99001853-startup-v1023-dec13/scripts/horizon_foundation_delivery247_20261124/epoch229_99001853_namespace/main.rs",
+      "--emit=link,dep-info",
+      "-o",
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/epoch229-namespace"
+    ],
+    [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "--crate-name",
+      "epoch229_namespace",
+      "-C",
+      "opt-level=1",
+      "-C",
+      "link-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+      "--extern",
+      "libc=/home/ubuntu/workspace/jetstreamer/target/release/deps/liblibc-1353d01eceea9c4e.rlib",
+      "/home/ubuntu/.jetstreamer-private/foundation229-99001853-startup-v1023-dec13/scripts/horizon_foundation_delivery247_20261124/epoch229_99001853_namespace/main.rs",
+      "--test",
+      "--emit=link,dep-info",
+      "-o",
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "tests::kernel_denial_requires_the_exact_worker"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "tests::guard_requires_actual_healthy_current_backing_and_invocations"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "tests::network_rejects_every_non_loopback_or_invalid_enumeration"
+    ],
+    [
+      "/usr/bin/env",
+      "EPOCH229_EXPECT_LOOPBACK=yes",
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "tests::kernel_network_namespace_probe",
+      "--ignored",
+      "--nocapture"
+    ],
+    [
+      "/usr/bin/nsenter",
+      "--net=/proc/1/ns/net",
+      "--",
+      "/usr/bin/env",
+      "EPOCH229_EXPECT_LOOPBACK=no",
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "tests::kernel_network_namespace_probe",
+      "--ignored",
+      "--nocapture"
+    ],
+    [
+      "/usr/bin/unshare",
+      "--net",
+      "--",
+      "/bin/sh",
+      "-ec",
+      "/usr/sbin/ip link add extra229 type dummy; exec /usr/bin/env EPOCH229_EXPECT_LOOPBACK=no \"$@\"",
+      "epoch229-test",
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "tests::kernel_network_namespace_probe",
+      "--ignored",
+      "--nocapture"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "preparation::tests::namespace_gate_requires_denial_all_bindings_and_real_drain"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "preparation::tests::qualified_parent_scope_rejects_predecessor_and_unbound_receipts"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "preparation::tests::actual_retained_source_requires_all_three_checkpoint_names_and_complete_overlap"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "preparation::tests::real_donor_namespace_and_argv_preserve_readonly_sources"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "preparation::tests::real_fifth_candidate_preserves_closed_prefix_and_signed_witness"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "preparation::tests::sixth_parent_confirmation_rejects_drift"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "preparation::tests::sixth_signed_wires_and_worker_match"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "preparation::tests::sixth_selection_refuses_foreign_parent_and_worker"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "preparation::tests::retained_99001853_rejects_every_checkpoint_field_and_edge_mutation"
+    ],
+    [
+      "/var/lib/jetstreamer/horizon229-99001853-retained-namespace-build-dec13-v1/output/native-tests",
+      "--exact",
+      "preparation::tests::retained_99001853_exact_new_command_and_four_names"
+    ]
+  ],
+  "compiler_admitted": false,
+  "compiler_proposal": {
+    "cpus": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "disk_bytes": 134217728,
+    "hard_ram_bytes": 1073741824,
+    "maximum_seconds": 120,
+    "network": false,
+    "requires_fresh_full_roster": true,
+    "siblings": [
+      64,
+      65,
+      66,
+      67
+    ],
+    "swap_bytes": 0
+  },
+  "dependencies": {
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib": "90f06f773ac88133929fe4290dae13bcac1c7723018d3bb6134ed66efb731f6b",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/liblibc-1353d01eceea9c4e.rlib": "2b0a48e5c00b94ced601be883dfeb7f258ba193b94a502a5bfab02774e043936",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib": "37a3e71a8345706eb51352810e7129289f8e06e3fc28ea851bef62c0282a3074",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib": "495dc81f6c49f9482401e64c2f54ae61ec7a6fb364125c934ea83e4d44515cb0"
+  },
+  "donor": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-control-review/donor.json",
+    "sha256": "113f1b435b340af92df15593d7ea3f30590350660dc6c3dbd4cf608889101ff0"
+  },
+  "namespace_admitted": false,
+  "parent_build_not_consumed_until_prepare": false,
+  "required_passes": 16,
+  "rustc": {
+    "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+  },
+  "schema": "foundation-229-99001853-retained-namespace-native-compilation-proposal-v1",
+  "sources": {
+    "/home/ubuntu/.jetstreamer-private/foundation229-99001853-startup-v1023-dec13/historical-runtime/fixtures/epoch229-98989675-tx469.bin": "a3026794c9625e90ddf3b7c38291481e19b7c64278c76a9e1e762e6698a07d87",
+    "/home/ubuntu/.jetstreamer-private/foundation229-99001853-startup-v1023-dec13/historical-runtime/fixtures/epoch229-98989676-tx0.bin": "25bb7e51c9792631e58dd7d3d0603749e737fcbcc7fcc21db31d7d6f1f269697",
+    "/home/ubuntu/.jetstreamer-private/foundation229-99001853-startup-v1023-dec13/historical-runtime/v1_6_20/worker/src/main.rs": "6c73f14d712e7e82cad2e9c78417a31ddc87286e99af5d8f639f42d23320dcd4",
+    "/home/ubuntu/.jetstreamer-private/foundation229-99001853-startup-v1023-dec13/jetstreamer-node/src/historical.rs": "b703a57f4e7590065e8e7693290a747d73ee5b0ca52b420f7884e8d844eebaa6",
+    "/home/ubuntu/.jetstreamer-private/foundation229-99001853-startup-v1023-dec13/scripts/horizon_foundation_delivery247_20261124/epoch229_98989676_candidate/sixth-source-fixture.json": "d7ebd620c441eef735036e209fbbe004a0c35ca3b5e5fa2c14b4c7e62295751f",
+    "/home/ubuntu/.jetstreamer-private/foundation229-99001853-startup-v1023-dec13/scripts/horizon_foundation_delivery247_20261124/epoch229_99001853_namespace/host.rs": "5ec506409f859ef04edbb2db857c3274ae0aa1e520da858186ffa4265aae8861",
+    "/home/ubuntu/.jetstreamer-private/foundation229-99001853-startup-v1023-dec13/scripts/horizon_foundation_delivery247_20261124/epoch229_99001853_namespace/main.rs": "3ac613bcd280a29d904069bd9192fa7878e138e856932bbfef3d85630ed5bf6b",
+    "/home/ubuntu/.jetstreamer-private/foundation229-99001853-startup-v1023-dec13/scripts/horizon_foundation_delivery247_20261124/epoch229_99001853_namespace/preparation.rs": "7da9471a2728aa0ae71ff1665e2252ada080819d0c9ae277fc21dd99f606a954",
+    "/home/ubuntu/.jetstreamer-private/foundation229-99001853-startup-v1023-dec13/scripts/horizon_foundation_delivery247_20261124/epoch229_99001853_parent_worker/epoch-hashes.txt": "7092c889c558778553be3419e60b6633c10e3802c1a4a0914fab50d13a9799cb"
+  },
+  "verified_parent_and_scope_confirmation_required": true
+}
