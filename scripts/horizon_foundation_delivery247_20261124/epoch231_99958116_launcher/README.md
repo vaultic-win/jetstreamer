@@ -129,3 +129,10 @@ checking PID 1 success and physical drain. Its offline regression checks all
 three immutable E266 donor chains and compares collector reconstruction to
 the independently reviewed joint transition implementation. Those offline
 checks mock PID 1 and cgroup queries; actual launch still performs them.
+
+The frozen-actor V2 retry uses the exact seven-reference mapping from
+`epoch231_99958116_actor_qualification_v2/projection.py`. Its byte-identical
+launcher copy is included in the sealed operator map. Both preflight qualification
+and release-time actor scope reads use it; direct host reads of logical V1 scope
+references are forbidden for a V2 acceptance. The unchanged actor reads the actual
+V2 acceptance through its root:1000 0440 custody. No original failure is replaced.

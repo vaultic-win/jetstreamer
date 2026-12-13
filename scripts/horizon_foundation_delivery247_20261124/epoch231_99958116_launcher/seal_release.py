@@ -31,7 +31,8 @@ def main():
     preflight_ref=I['ref'](STATE/'production-preflight.json');preflight=read(preflight_ref)
     expected_preflight,accepted,source=P['qualify'](preflight['production_namespace_qualification'],read)
     assert expected_preflight==preflight
-    scope=read(accepted['scope']);helper=scope['mount_helper']
+    actor_read=runpy.run_path(str(HERE/'projection.py'))['mapped_reader'](accepted,read) if 'metadata_projection' in accepted else read
+    scope=actor_read(accepted['scope']);helper=scope['mount_helper']
     assert helper['sha256']==C['MOUNT_HELPER_SHA'] and I['ref'](helper['path'])==helper
     joint={}
     for epoch,path,digest in a.joint_scope:

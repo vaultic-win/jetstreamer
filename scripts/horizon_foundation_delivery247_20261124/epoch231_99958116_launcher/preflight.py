@@ -6,7 +6,10 @@ T=runpy.run_path(str(HERE/'contract.py'));C=T['C'];R=runpy.run_path(str(T['PRODU
 FRESH=C['ref']('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/231-next-99958116-gcs-v1020.json',
 'ef8362ca30698df516f5a365e4bbb74601a1d19928a251e522f6a8276f2d97dd')
 def qualify(acceptance_ref,readfn):
-    accepted=readfn(acceptance_ref);e=accepted['execution_evidence']
+    accepted=readfn(acceptance_ref)
+    if 'metadata_projection' in accepted:
+        readfn=runpy.run_path(str(HERE/'projection.py'))['mapped_reader'](accepted,readfn)
+    e=accepted['execution_evidence']
     need(set(e)=={'scope','attempt','stderr','terminal','drain','guard_samples','source_containment'}, 'complete independent actor evidence')
     scope=readfn(e['scope']);observed=readfn(e['attempt']);stderr=readfn(e['stderr'],binary=True)
     terminal=readfn(e['terminal']);drain=readfn(e['drain']);guards=[readfn(r) for r in e['guard_samples']]
