@@ -21,6 +21,7 @@ COLLECTOR='foundation-264-114156709-retained-verification-collect-v1.service'
 PRODUCER_IID='34d0f4c7ae774ccaa4ac91a853bcd76b'
 WATCHER_IID='aed371f831594c8395019833e58e6d9c'
 DISPATCH_IID='a0c1dcea8069446290b6fa181689c29a'
+GUARD_IID='7e91eea9385b4dbeba38e421519867e0'
 def pin(path,sha):return dict(path=str(path),sha256=sha)
 REG=pin(R/'cadence-registration.json','0888d74a6cee9410198e675257cbba6754d9394f6f0606358df79be720ea4536')
 TERMINAL=pin(R/'terminal.json','0e91a50b6a5d26163c4fbf0113d17c5e85e2c2685fcb925bfe47c8c8c9b11a60')
@@ -39,10 +40,14 @@ NO_WORKER=('admission.json','launch.json','poh-completion.json','strict-overlap.
 
 def stamp(s):return datetime.fromisoformat(s.replace('Z','+00:00')).timestamp()
 
-def drained(m,unit,iid=None):
+def drained(m,unit,iid=None,retired_success=False):
     assert m['Id']==unit and m['ActiveState'] in ('inactive','failed')
     assert all(m[k]==v for k,v in dict(MainPID='0',ControlPID='0',ControlGroup='',Job='').items())
-    if iid is not None:assert m['InvocationID']==iid
+    if retired_success:
+        assert (unit,iid) in ((PRODUCER,PRODUCER_IID),(WATCHER,WATCHER_IID))
+        assert m['ActiveState']=='inactive' and m['Result']=='success' and m['ExecMainStatus']=='0'
+        assert m['InvocationID'] in (iid,'')
+    elif iid is not None:assert m['InvocationID']==iid
 
 
 def evidence(read):
@@ -54,7 +59,7 @@ def evidence(read):
     assert t['boot_id']==BOOT and t['state']=='checkpoint-verified' and t['failure'] is None
     assert t['producer_drained'] is t['guard_drained'] is True and t['publication_authorized'] is False
     assert (t['bootstrap_slot'],t['first_slot'],t['first_recorded_slot'],t['last_slot'],t['recorded_positions'])==(114128536,114128537,114128537,114156709,28173)
-    drained(t['producer'],PRODUCER,PRODUCER_IID);drained(t['guard'],GUARD+'.service')
+    drained(t['producer'],PRODUCER,PRODUCER_IID);drained(t['guard'],GUARD+'.service',GUARD_IID)
     assert t['producer']['Result']=='success' and t['producer']['ExecMainStatus']=='0'
     assert t['timer']['Id']==GUARD+'.timer' and t['timer']['ActiveState']=='inactive' and t['timer']['Job']==''
     assert x['schema']=='foundation-epoch264-114156709-retained-disk-pid1-exit-v1'
@@ -114,7 +119,7 @@ def report_owner(reference,registration,fleet,observer,config,read,staged=None):
     assert row['expected_producer_invocation_id']==PRODUCER_IID
     producer=fleet['unit_census'][PRODUCER]
     # Fleet stores the manager properties it sampled; no fabricated native projection.
-    assert producer['Id']==PRODUCER and producer['InvocationID']==PRODUCER_IID
+    assert producer['Id']==PRODUCER and producer['InvocationID'] in (PRODUCER_IID,'')
     assert producer['ActiveState']=='inactive' and producer['MainPID']=='0' and producer['ControlGroup']==''
     assert producer['Result']=='success' and producer['ExecMainStatus']=='0'
     assert all(r in config['evidence_additions']['264'] for r in REFS.values())
@@ -132,9 +137,13 @@ def live(census,proof,read,props,exists=os.path.lexists,boot=lambda:Path("/proc/
     assert proof==evidence(read)
     no_owners(census)
     for unit,iid in ((PRODUCER,PRODUCER_IID),(WATCHER,WATCHER_IID),(DISPATCH,DISPATCH_IID),
-                     (GUARD+'.service',None),(VERIFIER,None),(COLLECTOR,None)):
-        fields=['Id','ActiveState','MainPID','ControlPID','ControlGroup','Job','InvocationID']
-        m=props(unit,fields);drained(m,unit,iid)
+                     (GUARD+'.service',GUARD_IID),(VERIFIER,''),(COLLECTOR,'')):
+        fields=['Id','ActiveState','MainPID','ControlPID','ControlGroup','Job','InvocationID','Result','ExecMainStatus']
+        m=props(unit,fields);drained(m,unit,iid,retired_success=unit in (PRODUCER,WATCHER))
+        if unit in (DISPATCH,GUARD+'.service'):
+            assert m['ActiveState']=='failed' and m['Result']=='exit-code' and m['ExecMainStatus']=='1'
+        if unit in (VERIFIER,COLLECTOR):
+            assert m['ActiveState']=='inactive' and m['Result']=='success' and m['ExecMainStatus']=='0'
         assert not exists('/sys/fs/cgroup/system.slice/'+unit)
     timer=props(GUARD+'.timer',['Id','ActiveState','Job'])
     assert timer==dict(Id=GUARD+'.timer',ActiveState='inactive',Job='')

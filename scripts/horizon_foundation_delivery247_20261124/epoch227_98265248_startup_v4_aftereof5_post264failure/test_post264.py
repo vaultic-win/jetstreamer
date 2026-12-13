@@ -37,13 +37,34 @@ class Tests(unittest.TestCase):
    with self.subTest(key=key,path=path),self.assertRaises(AssertionError):H['evidence'](lambda r:data[r['path']])
  def census(self):return dict(owners={},verification_handoffs={},periodic_guards={},active_hourly_264_registration=None)
  def props(self,unit,fields):
-  value=dict(Id=unit,ActiveState='inactive',MainPID='0',ControlPID='0',ControlGroup='',Job='',InvocationID='')
-  value['InvocationID']={H['PRODUCER']:H['PRODUCER_IID'],H['WATCHER']:H['WATCHER_IID'],H['DISPATCH']:H['DISPATCH_IID']}.get(unit,'')
-  if unit in (H['DISPATCH'],H['GUARD']+'.service'):value['ActiveState']='failed'
+  value=dict(Id=unit,ActiveState='inactive',MainPID='0',ControlPID='0',ControlGroup='',Job='',InvocationID='',Result='success',ExecMainStatus='0')
+  value['InvocationID']={H['PRODUCER']:H['PRODUCER_IID'],H['WATCHER']:H['WATCHER_IID'],H['DISPATCH']:H['DISPATCH_IID'],H['GUARD']+'.service':H['GUARD_IID']}.get(unit,'')
+  if unit in (H['DISPATCH'],H['GUARD']+'.service'):value.update(ActiveState='failed',Result='exit-code',ExecMainStatus='1')
   return {k:value[k] for k in fields}
  def test_genuine_failed_but_drained_live_shape(self):
   proof=H['evidence'](self.read)
   self.assertEqual(H['live'](self.census(),proof,self.read,self.props,lambda p:False,lambda:H['BOOT']),proof)
+ def test_retired_success_empty_identity_only(self):
+  proof=H['evidence'](self.read)
+  def empty(unit,fields):
+   m=self.props(unit,fields)
+   if unit in (H['PRODUCER'],H['WATCHER']):m['InvocationID']=''
+   return m
+  H['live'](self.census(),proof,self.read,empty,lambda p:False,lambda:H['BOOT'])
+  for unit in (H['PRODUCER'],H['WATCHER'],H['DISPATCH'],H['GUARD']+'.service',H['VERIFIER'],H['COLLECTOR']):
+   for key,val in [('InvocationID','f'*32),('Result','exit-code'),('ExecMainStatus','1'),('ActiveState','failed')]:
+    if unit in (H['DISPATCH'],H['GUARD']+'.service') and key!='InvocationID':continue
+    def altered(name,fields):
+     m=empty(name,fields)
+     if name==unit:m[key]=val
+     return m
+    with self.subTest(unit=unit,key=key),self.assertRaises(AssertionError):H['live'](self.census(),proof,self.read,altered,lambda p:False,lambda:H['BOOT'])
+  for unit in (H['DISPATCH'],H['GUARD']+'.service'):
+   def missing(name,fields):
+    m=empty(name,fields)
+    if name==unit:m['InvocationID']=''
+    return m
+   with self.assertRaises(AssertionError):H['live'](self.census(),proof,self.read,missing,lambda p:False,lambda:H['BOOT'])
  def test_no_active_owner_or_worker_credit(self):
   for field in ('owners','verification_handoffs'):
    for unit in H['ABSENT']:
