@@ -1,0 +1,70 @@
+{
+  "actual_predecessor_checkpoint": {
+    "accounts_hash": "GDpwM5cr8gLtKUbu2RL5ebccKv6772Pf97A2Zc1cohLs",
+    "bank_hash": "FUbWbuxsHWMHDau6vxj2QcHmDJqwdUxqsGM7fm3uZARK",
+    "capitalization": 512822522790300802,
+    "last_blockhash": "DoYByMoXYK8KTxehATCHacbJZzCq5Pjv9k1rRkZzWibQ",
+    "next_write_version": 188318781042,
+    "slot": 115167580,
+    "slot_complete": true,
+    "tick_height": 7370725184,
+    "transaction_count": 50058106231,
+    "write_count": 1611
+  },
+  "all_ten_checkpoint_fields_required": true,
+  "cold_checkpoint": {
+    "accounts_hash": "SRsecfKeWwM78dEJWopuTWussjjjeHtRMm7Kr32vutR",
+    "bank_hash": "5P5bC85j4vkp15C11ne6c38XSRmgBbaVcNGi3GhKHwr2",
+    "capitalization": 512822620773657099,
+    "last_blockhash": "6VTMvAicfXjQb25av4uQRATANSTBwP6y6Kw6e1ZvvPYd",
+    "next_write_version": 188195934302,
+    "slot": 115133733,
+    "slot_complete": true,
+    "tick_height": 7368558976,
+    "transaction_count": 50028315420,
+    "write_count": 0
+  },
+  "output_custody_rechecked": false,
+  "producer_invocation": "b2a851cce4094015bf98df5d67debdb2",
+  "publication_authorized": false,
+  "raw_write_end_exclusive": 188318781042,
+  "raw_write_start": 188195934302,
+  "receipts": {
+    "closure": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/266-strict-collector-closure-v1033.json",
+      "sha256": "bf4c620baba0930c0b306fb75fc08fe36b76b0836cb66d58d8f0aaca9aba1ecb"
+    },
+    "completion": {
+      "path": "/var/lib/jetstreamer/horizon266-115167580-retained-private-verification-v1/completion.json",
+      "sha256": "72c8e685e67abc1950b0749bdc3214759355fad163bbd4ff9c7a517f11f62b39"
+    },
+    "drain": {
+      "path": "/var/lib/jetstreamer/horizon266-115167580-retained-private-verification-v1/verified-drain.json",
+      "sha256": "bde175714c82c9b4cafee441ffce94d0507dfd0a5e13a0ccfed257868f8496c7"
+    },
+    "full_poh": {
+      "path": "/var/lib/jetstreamer/horizon266-115167580-retained-private-verification-v1/poh-completion.json",
+      "sha256": "d4b9f5a0438d282928049909b54f8d29791b18bd2c8bf560ec5647781ab59426"
+    },
+    "launch": {
+      "path": "/var/lib/jetstreamer/horizon266-115167580-retained-private-verification-v1/launch.json",
+      "sha256": "51930d884e9a7dd9140a411d60d991f2ab322d718f7b4ee572fc4ae9b199d830"
+    },
+    "strict_overlap": {
+      "path": "/var/lib/jetstreamer/horizon266-115167580-retained-private-verification-v1/strict-overlap.json",
+      "sha256": "065f874b0dc7208d6be1b8a886c3aa667a05f84b3227f02e8b4fadaf8ed4eb14"
+    },
+    "terminal": {
+      "path": "/var/lib/jetstreamer/horizon266-115167580-retained-disk-dec12-v1/terminal.json",
+      "sha256": "34845c38635c4327289eb6f0cd6e7a9664a816b33e40c8ebc0241c1993f2a906"
+    }
+  },
+  "schema": "foundation-266-115174703-predecessor-closure-binding-v1",
+  "source_inputs": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation266-independent115174703-joint-dec13-v1/scripts/horizon_foundation_delivery247_20261124/epoch266_115174703_retained_source/source-prospect.json",
+    "sha256": "88d10faf58ed34b1d3797133a548061ada0775f7bcd0f0878ed90db6d1f4ea65"
+  },
+  "strict_overlap_required_positions": 33847,
+  "successor_replay_admitted": false,
+  "verifier_invocation": "508043d430504282a9470835c457aa88"
+}
