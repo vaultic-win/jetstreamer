@@ -31,7 +31,11 @@ def membership(text, joint):
     call = ('checked_replays_after227(cut_controls,locations,closed_locations,all_locations,'
             'claims,owners,fleet,ref,_r266.after227v7')
     call += ',_r266.joint_after227)' if joint else ')'
-    return once(text, ANCHOR, source + '\n' + call)
+    if ANCHOR in text:
+        return once(text, ANCHOR, source + '\n' + call)
+    old = call.removesuffix(',_r266.joint_after227)') + ')'
+    assert joint and text.count(source + '\n' + old) == 1
+    return once(text, old, call)
 
 
 def rebind(roles, changes, suffix, destination):
@@ -74,7 +78,10 @@ def adapt(roles, pins, *, joint=True, expected=V1055, suffix=DONOR):
         base, original = roles, suffix
     publisher = key(base, 'publish-scheduled-v')
     core = key(base, 'reporting-v')
-    changed = {publisher: membership(base[publisher], joint), core: v7_review(base[core])}
+    main = checked_v7(base[core])
+    if joint:
+        main = adapt_package_evidence(main)
+    changed = {publisher: membership(base[publisher], joint), core: main}
     return rebind(base, changed, original, JOINT if joint else V7)
 
 
@@ -105,12 +112,21 @@ def inspect(roles, transformed, *, joint=True, expected=V1055, suffix=DONOR):
     assert text.index('_r266.incident_fleet(') < text.index('checked_replays_after227(cut_controls,') < text.index('for epoch in sorted(locations):')
     assert ('owners,fleet,ref,_r266.after227v7,_r266.joint_after227)' in text) == joint
     assert text.count('checked_replays_after227(cut_controls,') == 1
+    engine = transformed[key(transformed, 'reporting-v')]
+    assert checked_v7(engine) == engine
+    owner = literal(engine, '_after227_source')
+    assert owner.count('checked_source_files=assets') == 1
+    assert owner.count('once(refs,[sr])') == 1
+    assert owner.count((HERE/'operator_evidence.py').read_text()) == 1
+    ast.parse(owner)
     if joint:
         core = transformed[key(transformed, 'reporting-v')]
-        literal, = (i for i in ast.parse(core).body if isinstance(i, ast.Assign) and
+        embedded, = (i for i in ast.parse(core).body if isinstance(i, ast.Assign) and
                     any(getattr(t, 'id', None) == '_after227_inputs' for t in i.targets))
-        modules = ast.literal_eval(literal.value)
+        modules = ast.literal_eval(embedded.value)
         assert len(modules) == 10
+        assert modules['report'][1].count((HERE/'evidence.py').read_text()) == 1
+        assert modules['report'][1].count('split_checked_sources(') == 3
         for name, (digest, content) in modules.items():
             assert sha(content) == digest
             ast.parse(content, name)
@@ -143,3 +159,44 @@ def v7_review(reporter):
     ast.parse(body)
     reporter = once(reporter, '_after227_source='+repr(original), '_after227_source='+repr(body))
     return once(reporter, sha(original), sha(body))
+
+
+def literal(reporter, field):
+    node, = (i for i in ast.parse(reporter).body if isinstance(i, ast.Assign) and
+             any(getattr(t, 'id', None) == field for t in i.targets))
+    return ast.literal_eval(node.value)
+
+
+def adapt_package_evidence(reporter):
+    modules = literal(reporter, '_after227_inputs')
+    digest, text = modules['report']
+    assert digest == sha(text) and text == (PRIOR/'report_joint.py').read_text()
+    revised = once(text,
+        """    for item in shared+[r for row in claims.values() for r in row['evidence']]:
+        assert ref(item['path'])==item""",
+        """    shared,package_files=split_checked_sources(shared,package_sources(BRIDGE),ref)
+    for e,entry in claims.items():
+        only={PEERS[e]['VERIFY']/'verify-private.py'}
+        entry['evidence'],entry['checked_source_files']=split_checked_sources(entry['evidence'],only,ref)""")
+    revised = once(revised, 'release=x[\'roster_release\'],shared=shared,claims=claims,',
+                   'release=x[\'roster_release\'],shared=shared,checked_source_files=package_files,claims=claims,')
+    revised = once(revised, '    for e in (212,227,264,266):\n        row=rows[e]',
+                   """    for e in (212,227,229,231,264,266):
+        if str(e) in checked['claims']:continue
+        row=rows[e]""")
+    revised += '\n' + (HERE/'evidence.py').read_text()
+    ast.parse(revised)
+    replacement = dict(modules, report=(sha(revised), revised))
+    return once(reporter, '_after227_inputs='+repr(modules), '_after227_inputs='+repr(replacement))
+
+
+def checked_v7(reporter):
+    """Also accept a generation already rolled from the E227-only transform."""
+    embedded = literal(reporter, '_after227_source')
+    old = (PRIOR.with_name('epoch227_98265248_reporting_v7')/'report.py').read_text()
+    if embedded == old:
+        return v7_review(reporter)
+    standalone = '_after227_source=' + repr(old) + '\n_digest=' + repr(sha(old))
+    expected = literal(v7_review(standalone), '_after227_source')
+    assert embedded == expected and reporter.count(sha(expected)) == 1
+    return reporter
