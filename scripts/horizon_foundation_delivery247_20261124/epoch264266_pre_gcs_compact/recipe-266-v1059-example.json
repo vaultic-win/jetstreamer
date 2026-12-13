@@ -1,0 +1,471 @@
+{
+  "schema": "foundation-264266-pre-gcs-qualification-template-v1",
+  "epoch": 266,
+  "source_revision": null,
+  "source_publication_still_required": true,
+  "accepted_observation": {
+    "completion": {
+      "path": "/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1059/completion.json",
+      "sha256": "9b7471aa6060925aa7f9a5e828416aaaa6971d56f65e626f8dc5bde401bd4e7c"
+    },
+    "observer": {
+      "path": "/home/ubuntu/.codex/diagnostics/horizon-resume-observer-20261120-v1059.json",
+      "sha256": "44c789cec46576e3826ac49b35c23f729ff52bd44da7f3b80404d587c23c4ca3"
+    },
+    "fleet": {
+      "path": "/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1059/fleet.json",
+      "sha256": "022910b86de1ba3679323969034de7fd14b3bb060edc12788e5cf9c66c0aa7f6"
+    },
+    "plan": {
+      "path": "/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1059/fleet-plan.json",
+      "sha256": "2c9d420d1a437db894d01eb6240b12e462e9009d72022f71200c9fe2059ed9ea"
+    },
+    "configuration": {
+      "path": "/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1059/reporting-config.json",
+      "sha256": "b7c0a70270f8e74ea918ca6cc7f08bce2f343b7253cc846dc872fa0f5836f527"
+    },
+    "controls": {
+      "native": {
+        "path": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5b-native/accepted-build.json",
+        "sha256": "4e4fd749758c57d92e28d053451c0763e68215403042f797f213eb7d44b25831"
+      },
+      "collector": {
+        "path": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5b-collector/accepted-build.json",
+        "sha256": "610a5f3fe9c25b21ff1f432063e0952e6974955e09dd05975a2366f1e19c4a13"
+      },
+      "fleet": {
+        "path": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5b-fleet/accepted-build.json",
+        "sha256": "b477442e192455e7e4781fae44a00ecf7c3f482b499d118677ec94ba13067081"
+      }
+    },
+    "deadline": 1797193119.0,
+    "sample": 1797191319.0,
+    "pinned": {
+      "horizon-qualify-227-v1625-checkpoint-retained-98265248-v7.service": {
+        "iid": "9f3f51a8e6d1402f9788c99b40d50907",
+        "pid": "3825430",
+        "ticks": 31492329
+      },
+      "horizon-qualify-229-99001853-retained-disk-v5.service": {
+        "iid": "2402d10cd5884ddcb55eb3f7ce3473d3",
+        "pid": "1330286",
+        "ticks": 32134479
+      },
+      "horizon-qualify-checkpoint-continuation-231-99958116-retained-dec13-v2.service": {
+        "iid": "22f75f1359874c27b608da9a88310ad5",
+        "pid": "1316008",
+        "ticks": 32112365
+      },
+      "horizon-upload-256-recovery-reader-dec13-v1.service": {
+        "iid": "9090da0046434fa5892be998b79f78f6",
+        "pid": "3236557",
+        "ticks": 31200480
+      }
+    },
+    "qualified": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-99001853-joint-controls-after227-dec13-v5/qualified-controls.json",
+      "sha256": "46e32d80b2db3b7197a1d7201bd623490540bde5a4bbe0eca086b87bbaee025b"
+    },
+    "transition": {
+      "path": "/var/lib/jetstreamer/horizon227-98265248-private-verification-after231-229-dec13-v1/installation.json",
+      "sha256": "abf30b048de88e81b6af4b8c648c4caff4d0c4caa7bf02b07a435ac46194aa4d"
+    }
+  },
+  "qualified_controls": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-99001853-joint-controls-after227-dec13-v5/qualified-controls.json",
+    "sha256": "46e32d80b2db3b7197a1d7201bd623490540bde5a4bbe0eca086b87bbaee025b"
+  },
+  "native_release": {
+    "path": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5b-native/native-roster-release.json",
+    "sha256": "1c08201823e49f9835d963a67218466e30f41cf62ac90d432b616a6a71aca7db"
+  },
+  "source_files": {
+    "/home/ubuntu/.jetstreamer-private/foundation264266-pre-gcs-compact-dec13/scripts/horizon_foundation_delivery247_20261124/epoch264266_pre_gcs_compact/pins.json": "1c7bddff59dbae296145ad8aa29cca420d468d4e3ed269e8a57758bfbc786236",
+    "/home/ubuntu/.jetstreamer-private/foundation264266-pre-gcs-compact-dec13/scripts/horizon_foundation_delivery247_20261124/epoch264266_pre_gcs_compact/contract.py": "41df723bda87d5c8f95a3bf7ee2966cd66875f49412df0d936d0237767f741e0",
+    "/home/ubuntu/.jetstreamer-private/foundation264266-pre-gcs-compact-dec13/scripts/horizon_foundation_delivery247_20261124/epoch264266_pre_gcs_compact/qualification.py": "8b99702561c2878b9818673f73aef4be7b8bc56b3de7d900a1fea7628ddb4bc0",
+    "/home/ubuntu/.jetstreamer-private/foundation264266-pre-gcs-compact-dec13/scripts/horizon_foundation_delivery247_20261124/epoch264266_pre_gcs_compact/pricing266.py": "511190b89018b95a5b665f124c9ddd210e7230446841838bede05fca551402e0",
+    "/home/ubuntu/.jetstreamer-private/foundation264266-pre-gcs-compact-dec13/tools/horizon257-source-profile/src/bin/epoch264266_pre_gcs_compact.rs": "e6cd44f1d64325614cceaa3db684c8747feaf8820e8e8593bdb2ee9540cd9d7d"
+  },
+  "donor_recipe": {
+    "path": "/var/lib/jetstreamer/horizon266-115174703-retained-source-build-dec13-v3/recipe.json",
+    "sha256": "c9e7abbc56fbb31001a9a36a533ac38d59912d109ae3647a00a5700b70782512"
+  },
+  "rustc": {
+    "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+  },
+  "dependencies": {
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib": "90f06f773ac88133929fe4290dae13bcac1c7723018d3bb6134ed66efb731f6b",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib": "37a3e71a8345706eb51352810e7129289f8e06e3fc28ea851bef62c0282a3074",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib": "495dc81f6c49f9482401e64c2f54ae61ec7a6fb364125c934ea83e4d44515cb0"
+  },
+  "commands": [
+    {
+      "phase": "test-compile",
+      "argv": [
+        "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+        "--edition=2024",
+        "-C",
+        "opt-level=1",
+        "-C",
+        "link-arg=-Wl,--threads=1",
+        "-L",
+        "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+        "--extern",
+        "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+        "--extern",
+        "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+        "--extern",
+        "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+        "/home/ubuntu/.jetstreamer-private/foundation264266-pre-gcs-compact-dec13/tools/horizon257-source-profile/src/bin/epoch264266_pre_gcs_compact.rs",
+        "--test",
+        "--emit=link,dep-info",
+        "-o",
+        "/var/lib/jetstreamer/horizon266-115181040-pre-gcs-compact-v1/output/compare-tests"
+      ]
+    },
+    {
+      "phase": "tests",
+      "argv": [
+        "/var/lib/jetstreamer/horizon266-115181040-pre-gcs-compact-v1/output/compare-tests",
+        "--test-threads=1"
+      ],
+      "required_passed": 8,
+      "required_selectors": [
+        "tests::xxhash_reference_vectors",
+        "tests::compiled_pins",
+        "tests::compact_present_and_absent",
+        "tests::malformed_compact_rejected",
+        "tests::raw_bounds_and_skip",
+        "tests::exact_public_page",
+        "tests::wrong_commitment_or_id_rejected",
+        "tests::duplicate_unsorted_or_outside_slots_rejected"
+      ]
+    },
+    {
+      "phase": "compile",
+      "argv": [
+        "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+        "--edition=2024",
+        "-C",
+        "opt-level=1",
+        "-C",
+        "link-arg=-Wl,--threads=1",
+        "-L",
+        "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+        "--extern",
+        "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+        "--extern",
+        "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+        "--extern",
+        "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+        "/home/ubuntu/.jetstreamer-private/foundation264266-pre-gcs-compact-dec13/tools/horizon257-source-profile/src/bin/epoch264266_pre_gcs_compact.rs",
+        "--emit=link,dep-info",
+        "-o",
+        "/var/lib/jetstreamer/horizon266-115181040-pre-gcs-compact-v1/output/compare"
+      ]
+    },
+    {
+      "phase": "actual-comparison",
+      "argv": [
+        "/var/lib/jetstreamer/horizon266-115181040-pre-gcs-compact-v1/output/compare",
+        "266",
+        "/var/lib/jetstreamer/horizon266-115181040-pre-gcs-compact-v1/output/comparison.json"
+      ]
+    }
+  ],
+  "read_only_inputs": [
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/finalized-census.json",
+      "sha256": "ca7463d2ba6c17f6b97bc7fc6fc215c504b1ca8813f5cec4fdfaf6b8241388c0"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/266-strict-collector-closure-v1056.json",
+      "sha256": "b4901575a3b2fa41d7fbf91b7fed5ac0f631c102a8de24277550eff8466548aa"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/266-next-115133733/epoch-266-slot-ranges.raw",
+      "sha256": "9a78c74ecedbaf592c7650a32148b478a1ef937eb9c19fc7b4e70435d6759b75"
+    },
+    {
+      "path": "/var/lib/jetstreamer/horizon266-index-acquire-v1/cache/sealed/epoch-266-bafyreihxdx3dwzmgzbfpzo7z4n744c6cjnn63j3mg2mewkauxoa2tgxxqu-mainnet-slot-to-cid.index",
+      "sha256": "9be621a54768e2d22aafd0d639bbf7ae546e7e4eb6610c3dbf2723cf06c8a0b6",
+      "bytes": 14576860
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115174704-115174959.request.json",
+      "sha256": "b587c31169f6b7a9bfbe92e3a5cdb45637a7767df3419762c1b2ebd722e51f97"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115174704-115174959.response.json",
+      "sha256": "38d4cb15d3859b7a235aa4114d17c596ce2f96df91a8f648501d88d1d858d653"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115174960-115175215.request.json",
+      "sha256": "d3ca9cc1ea690ee14586863ea64e553aa37bf11a144d1c88b17d83ec5e89a2e7"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115174960-115175215.response.json",
+      "sha256": "eba890688af64de6a34c9fbc88f6e4b87975ef667f2c80ee27d56c349cf4d181"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115175216-115175471.request.json",
+      "sha256": "0fba8f327b5d9807e16e0ed2008f94ed5bbdb6ce8df2a12545f954a622a6582f"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115175216-115175471.response.json",
+      "sha256": "1492f817207155665c113cb371aa48487f278e920b88a3d53f89f9194a537791"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115175472-115175727.request.json",
+      "sha256": "3508b72690e501aae5e957711b8664ae34416897138a988dea74a328ed7f615e"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115175472-115175727.response.json",
+      "sha256": "cbb4ab80b1533fa487ac2cebbb69528e9b4585c8db9fe937287a52469b011276"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115175728-115175983.request.json",
+      "sha256": "ab34b58143b223ff4400ebb167f652795c7f1fc29a08d7d23f7ee5e75a10a4b4"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115175728-115175983.response.json",
+      "sha256": "e118daebba4d6cfea9526906fe8116aea7b391a4cb9e3d722ce5a82331ced127"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115175984-115176239.request.json",
+      "sha256": "c919260cece9afca25e1a36b5b4c72209eb8661fc1d3b19222f0908495fa0f10"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115175984-115176239.response.json",
+      "sha256": "9a1c249e7bed86557e7502cffb41149b058c93069d35acaf23590cae9214a088"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115176240-115176495.request.json",
+      "sha256": "e608cc22489114855affe5a18899416c8e5722b0504aea61f208671a15020e25"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115176240-115176495.response.json",
+      "sha256": "d2815d618c35173a4b126f7eae1425b051eab6f13b2584e70dba92b10a87697c"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115176496-115176751.request.json",
+      "sha256": "9ffa1f1f586c90332787170901d2ae0c99debf71afe5755c1fc833148d1aa802"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115176496-115176751.response.json",
+      "sha256": "6b370700aea39fe9e808957118e65a426a671d6c2c520b2d0c2fce8e31384236"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115176752-115177007.request.json",
+      "sha256": "6ca72b359162262775c3d6d1c16c65de75f94482ccc2506f403d163f477f10ab"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115176752-115177007.response.json",
+      "sha256": "0735770e405701b3895c567c98736171ec44eb8217ac84458835f78a93e253f1"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115177008-115177263.request.json",
+      "sha256": "473e64fbce318113aeb856bfe65efd3ddcaccd6cdd1d5edc50aca08971200da6"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115177008-115177263.response.json",
+      "sha256": "cb1e9026a471805695725d01eee46f4a470e308f3bf3e2ee7c57b4b335a2a67f"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115177264-115177519.request.json",
+      "sha256": "4c9181a7f208107de42109296510d97e3a026b23a73bba743555f3b8b8bd63ce"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115177264-115177519.response.json",
+      "sha256": "363bb876e46051fcce402654d14c337b53726f3acca04e3991c53f561e27bde4"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115177520-115177775.request.json",
+      "sha256": "ce0f63d4c0bdd5410bb430d7d8323c8a0eb37d5e4507c46b5f1d3b4e081af577"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115177520-115177775.response.json",
+      "sha256": "17fe30749f14c2398a8ee1eb6314b24c3e848c18166d8364d5be4734ec3c88f6"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115177776-115178031.request.json",
+      "sha256": "7971c29f849406be1dfc28f2f6cb5bd4ab7bb442beb81c907ebefe53232626c0"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115177776-115178031.response.json",
+      "sha256": "306c63b909a9ebd32c2bf26a4022c479d735589f720b480d6a88e4c8ba772c5b"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115178032-115178287.request.json",
+      "sha256": "62f76c525014673d6a631198e033cafd44d67f5f10cf451179b43bded30bf824"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115178032-115178287.response.json",
+      "sha256": "d21763aec643ae7c1367f656fd1553dd1afae89b1e4a034972b7ca24db538947"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115178288-115178543.request.json",
+      "sha256": "ae4ae22dec06c447ec638429833804a2601e8abe6dbb9fcecb0cb3b4fdf18432"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115178288-115178543.response.json",
+      "sha256": "5bad49a971bbe19d5f900f45cea2d765859dcfe6a511e0536154b0b763d12394"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115178544-115178799.request.json",
+      "sha256": "52fced70a7a154af4dc6a3f4bcefb172bcf80ed559ab7d59856a7a67d878fa0e"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115178544-115178799.response.json",
+      "sha256": "7720ef1b79b8ebd4c9974c0edb0794783f0defc1999d318de6538d80af340ff1"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115178800-115179055.request.json",
+      "sha256": "d078b199ee800eb9a54bb60498a5ba555637fa8c955f128457ed74d5ca88785c"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115178800-115179055.response.json",
+      "sha256": "ebc88a5fb3ce88f1d40835ceafb121964e010d25e9c9d7245489acc08aa01968"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115179056-115179311.request.json",
+      "sha256": "707de0cdc4881716d7d96a07b21affe093c0f147054a31fde36b9cf972642e84"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115179056-115179311.response.json",
+      "sha256": "48dc2db7742dc278a449a79d58f11d0be4450dd7b39185ddd7806e5538bcc113"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115179312-115179567.request.json",
+      "sha256": "29659739f9c7ab59ffabc381d672379378e04b912cb98f58571125c854dc74c5"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115179312-115179567.response.json",
+      "sha256": "bbe7eba949c87f18cd9edbf1479533e0ff58e72fb6df3ced4f241648a56ac7c8"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115179568-115179823.request.json",
+      "sha256": "33727ba627004a24085a415b7f8f1c28a23b555866cd622c8cf7f5027264ddf4"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115179568-115179823.response.json",
+      "sha256": "9f9e1f3142d53c3e5660a7274d05b82f49948679ed9f82257ca0a4e0924ede3e"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115179824-115180079.request.json",
+      "sha256": "af48d4e68084e5fed81bd36682cea352c3f7fd2597f4510fd5c9668184c0b87b"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115179824-115180079.response.json",
+      "sha256": "caf79d40ec4aa17f210d6daaaa1122934badc1aceaa3ab7effc10ada1dfb2dd3"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115180080-115180335.request.json",
+      "sha256": "85e84ef6bc83012f094131c6c3267113c39bec839015cf478d553803b03f4e18"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115180080-115180335.response.json",
+      "sha256": "e266657b19c7245ab9b8afa4b76830883b12dc0c14adf8ede18c04f38fefa3ad"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115180336-115180591.request.json",
+      "sha256": "163a2a267abb3c26b02ff3f2e141e8209ec90fbf27cabc987dd69e4128c649ca"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115180336-115180591.response.json",
+      "sha256": "279e004520a374e0c1a9f7470b030d8bfc0559e7cc3dc55abf31a33c0bf17c9c"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115180592-115180847.request.json",
+      "sha256": "ee6a0432e077d579396f314022c436dc6982d218ee425be606110f6fbf79ec89"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115180592-115180847.response.json",
+      "sha256": "01725fbc39b7f4867663794635a8454467b3394fe45f84257e7eb5337520ef11"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115180848-115181040.request.json",
+      "sha256": "f3a7db5f40bdcece4b6327c192a50e81baf2e882b2ad3a012f063815d23d146e"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/blocks-115180848-115181040.response.json",
+      "sha256": "8fed7e761463d90ca2ee1cfbb0d427265400b541f26a4cff2296d0fdb76b8d80"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/block-seam-115174703.request.json",
+      "sha256": "805b234df7217a4d9feda4345eeaa9d741dd3087b8418f694b86ed0eae44f64f"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/block-seam-115174703.response.json",
+      "sha256": "8a4947d07b9df342cfe07f76662a7468f8b57723dcbc74913bcc804233b65825"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/block-first-115174705.request.json",
+      "sha256": "1867fdd66d414419ddbc85eb1e865a428dc3a5de353ffdc341ff1d891f5a76a6"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/block-first-115174705.response.json",
+      "sha256": "b1c86cc9531809ebba2376e86e02a72aa3f7944de4979c71370086e9de1b2285"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/block-parent-115181035.request.json",
+      "sha256": "f5b7ab4484eb7be9478f128759e44702bc50767642e2766ecd4d44cf472ca674"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/block-parent-115181035.response.json",
+      "sha256": "b732acc962f90b0b0a63bac6f85ab3da3f6431410e7811db09ab724cee4aa5fb"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/block-last-115181040.request.json",
+      "sha256": "47d6342a3ef69cde35130c25b649d6b4a5248d5aa1004a9caeaadb55ead223ca"
+    },
+    {
+      "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/block-last-115181040.response.json",
+      "sha256": "6a875b76a9b9d630399b0a33480e90f28a6fd9c7b56b08922e8ccb11676b3481"
+    }
+  ],
+  "result_path": "/var/lib/jetstreamer/horizon266-115181040-pre-gcs-compact-v1/output/comparison.json",
+  "proposed_resources": {
+    "cpus": [
+      60,
+      61
+    ],
+    "excluded_siblings": [
+      124,
+      125
+    ],
+    "ram_bytes": 1073741824,
+    "swap_bytes": 0,
+    "private_tmpfs_bytes": 134217728,
+    "private_tmpfs_included": true,
+    "evidence_bytes": 134217728,
+    "seconds": 120,
+    "report_headroom_seconds": 90,
+    "reserved": false
+  },
+  "root_gate": {
+    "pricing_source": {
+      "path": "/home/ubuntu/.jetstreamer-private/foundation264266-pre-gcs-compact-dec13/scripts/horizon_foundation_delivery247_20261124/epoch264266_pre_gcs_compact/pricing266.py",
+      "sha256": "511190b89018b95a5b665f124c9ddd210e7230446841838bede05fca551402e0"
+    },
+    "required_calls": [
+      "checked_controls(I)",
+      "report(completion,I.read)",
+      "fresh_census via accepted native release",
+      "live(I, unmodified_census, report, checked_controls_result)"
+    ],
+    "all_original_owners_and_26gib_held_ram_charged": true,
+    "run_under_existing_cycle_lock": true,
+    "source_and_artifact_seal_required": true,
+    "real_prestart_guard_and_pid1_permit_required": true
+  },
+  "qualified": false,
+  "comparison_executed": false,
+  "source_qualified": false,
+  "authenticated_gcs": false,
+  "replay_admitted": false,
+  "publication_authorized": false,
+  "fit_issued": false,
+  "example_only": true
+}
