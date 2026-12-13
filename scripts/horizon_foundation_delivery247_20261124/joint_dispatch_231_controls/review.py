@@ -22,13 +22,16 @@ BUILD="a3e46e4c435112bcfa716f604a305508a9ce3084"
 RESTORED="b20ed5ad6b2bb61cb6864e5e7daa5c99dbfaf9b0"
 E229="4168ff8e6520f7b6eaa55aed9fc91c6afa2c2cc9"
 BASELINE="0b57b334b903e45ce14735429daad8d3ad85f80c"
+E227_SEED="a44bd65effb5b85b61dc1902b4bd88018a24edef"
+RECOVERY_READER="cb3d2be959f91661a77c9e9df4be9c880128a7b4297df142dc8d8ac821802d56"
+PROJECTION=D+"/epoch231_99958116_actor_qualification_v2/projection.py"
 E227_PARENT="ad33bbe946faef843aff198adf348353a09531a1"
 BEFORE_PARENT="7fd7fa088293b5153285ded9f4b67f4c39c67f7c"
 MERGED="72bfd3f7f553edd3db9dd1501491da4444594f42"
 JOINT="c65a5d419f745ee952aadd1c79f74d1926d83172"
 STARTUP="b446ee3a562b6b70b64a0eebc0cf0784e1abe2ca"
 TREE=W/"foundation212-264-266-joint-dispatch-private-dec13"
-OP_TREE=W/"foundation212-264-266-joint-dispatch-operator-dec13"
+OP_TREE=W/"foundation212-264-266-joint-dispatch-recovery-dec13"
 BASE=A/"231-99958116-controls-v1023-dec13-v1"
 STEM="horizon"+BASE.name
 ACTOR=SOURCE+"/dispatch.py"
@@ -103,24 +106,104 @@ def preflight_document(digest):
     assert re.fullmatch("[0-9a-f]{64}",digest)
     return ref(PREFLIGHT,digest)
 
-def preflight_proof(digest):
-    """Use the same complete acceptance check when preparing, sealing and starting each build."""
-    proof=preflight_document(digest)
+
+def frozen_preflight():
+    """Use only the qualifier packaged with the exact private build."""
     name=dispatch["ROOT231"]+"prepare_preflight.py"
-    reader=blob(BUILD,name,"a1a6aaf31d6902a0cd22311ec043bb2cd00bd93991967fd26b03346842ccd11e")
-    assert reader==(TREE/name).read_bytes() and not git(TREE,"status","--porcelain")
-    module=runpy.run_path(str(TREE/name))
-    readfn=module["read"]
-    document=readfn(proof)
-    validated,accepted,source=module["qualify"](document["production_namespace_qualification"],readfn)
-    assert document==validated and sha(module["C"]["encode"](validated))==digest
-    assert readfn(document["terminal_metadata"],binary=True)==readfn(module["FRESH"],binary=True)
+    body=blob(BUILD,name,"a1a6aaf31d6902a0cd22311ec043bb2cd00bd93991967fd26b03346842ccd11e")
+    assert body==(TREE/name).read_bytes() and not git(TREE,"status","--porcelain")
+    return runpy.run_path(str(TREE/name))
+
+def recovery_reader():
+    path=OP_TREE/KITS/"recovery_reader.py"
+    assert path.resolve(strict=True)==path and path.is_file() and path.stat().st_nlink==1
+    source=path.read_bytes()
+    assert sha(source)==RECOVERY_READER
+    ns=dict(__file__=str(path),__name__="_retained231_recovery")
+    exec(compile(source,str(path),"exec"),ns)
+    return ns
+
+
+def mapped_input(module,projection,acceptance,readfn):
+    """The attempt references its mounted logical scope. Root reads the retained physical bytes."""
+    assert projection["LOGICAL"]==module["C"]["REHEARSAL"]
+    root=V/"horizon231-99958116-production-actor-qualification-dec13-v2"
+    assert projection["PHYSICAL"]==root
+    assert acceptance==ref(root/"accepted-actor.json",acceptance["sha256"])
+    accepted=readfn(acceptance)
+    view=projection["mapped_reader"](accepted,readfn)
+    assert accepted["scope"]==accepted["execution_evidence"]["scope"]
+    scope=view(accepted["scope"])
+    assert scope["admission"]==accepted["admission"]
+    assert accepted["prior_failed_attempt"]==projection["FAILED"]
+    assert scope["production_profile"]==module["C"]["PROFILE"]
+    assert scope["publication_authorized"] is False and scope["replay_admitted"] is False
+    assert scope["properties"]["MountFlags"]=="private"
+    assert len(scope["profile"]["file_bindings"])==20
+    assert scope["node_plan"]==next(r["logical"] for r in accepted["metadata_projection"]["files"]
+        if r["physical"]["path"]==str(root/"admitted/node_plan.json"))
+    assert view(scope["node_plan"])["admission"]==scope["admission"]
+    proof=view(accepted["bootstrap_proof"])
+    assert proof["invocation"]==accepted["invocation_id"]
+    assert proof["guarded_token"]==accepted["guarded_token"]
+    assert proof["scope_sha256"]==accepted["scope"]["sha256"]
+    assert proof["node_exec_binding"]==accepted["node_exec_binding"]==scope["node_exec_binding"]
+    assert proof["root_propagation_private"] is True and len(proof["after"])==20
+    for row,source in zip(proof["after"],scope["profile"]["file_bindings"],strict=True):
+        assert row["target"]==source["destination"]
+        assert {"ro","nosuid","nodev","noexec"}<=set(row["flags"])
+        assert not any(v.startswith(("shared:","master:","propagate_from:")) for v in row["optional"])
+    return accepted,view
+
+def dropped_access(path):
+    import stat
+    root=V/"horizon231-99958116-production-actor-qualification-dec13-v2"
+    assert path==root/"accepted-actor.json" and path.resolve(strict=True)==path
+    entry=path.lstat()
+    assert (entry.st_uid,entry.st_gid,stat.S_IMODE(entry.st_mode))==(0,1000,0o440)
+    assert entry.st_nlink==1 and stat.S_ISREG(entry.st_mode)
+    for parent in path.parents:
+        status=parent.lstat()
+        assert status.st_uid==0 and stat.S_ISDIR(status.st_mode) and not status.st_mode&0o022
+        assert status.st_mode & (0o010 if status.st_gid==1000 else 0o001)
+
+def actor_preflight(acceptance):
+    """Read the two exact host-side aliases through the V2 custody proof."""
+    module=frozen_preflight()
+    read=module["read"]
+    dropped_access(Path(acceptance["path"]))
+    original,view=mapped_input(module,recovery_reader(),acceptance,read)
+    validated,accepted,source=module["qualify"](acceptance,view)
+    assert accepted==original
     for actor in REHEARSAL:
         binding=source["production_sources"][actor]
         assert binding["path"]==str(PREFLIGHT.parent/"production"/actor)
-        raw=readfn(binding,binary=True)
+        raw=read(binding,binary=True)
         assert raw==git(TREE,"show",BUILD+":"+PRODUCTION+actor)
+    fresh=read(module["FRESH"],binary=True)
+    assert sha(fresh)==validated["terminal_metadata"]["sha256"]
+    return module["C"]["encode"](validated),fresh,source
+
+def preflight_proof(digest):
+    """Revalidate the full V2 acceptance on every preparation and admission."""
+    proof=preflight_document(digest)
+    module=frozen_preflight()
+    read=module["read"]
+    document=read(proof)
+    valid,fresh,_=actor_preflight(document["production_namespace_qualification"])
+    assert read(proof,binary=True)==valid and sha(valid)==digest
+    assert read(document["terminal_metadata"],binary=True)==fresh
     return proof
+
+def seed_successor(joint_rows,prior,successor,published,worker_rows,protected):
+    """Only the six named E227 seed-copy operator files can advance from ad33."""
+    directory=D+"/epoch227_98265248_parent_worker/compiler/parent/"
+    names={directory+name for name in ("README.md","common.py","launch.py","prepare.py","seed_cache.py","test_offline.py")}
+    assert prior.keys()==successor.keys()==names
+    assert names<=worker_rows.keys() and names.isdisjoint(published) and names.isdisjoint(protected)
+    assert prior.items()<=worker_rows.items() and prior.items()<=joint_rows.items()
+    assert all(prior[path]!=successor[path] for path in names)
+    return {**joint_rows,**successor}
 
 def delta(left,right):
     return set(git(TREE,"diff","--no-renames","--name-only",left,right).decode().splitlines())
@@ -225,6 +308,12 @@ def review(online=False):
     assert not release["producer_admitted"] and not release["publication_authorized"]
     registry=pinned(kit_for("fleet")/"native-registry-tests.json",FLEET_REGISTRY_SHA)
     assert len(set(registry["selectors"]))==158 and registry["native_acceptance"]==release["build"]
+    assert git(TREE,"show","-s","--format=%P",E227_SEED).decode().strip()==E227_PARENT
+    seed_names=delta(E227_PARENT,E227_SEED)
+    seed_initial=blobs(TREE,E227_PARENT,seed_names)
+    seed_new=blobs(TREE,E227_SEED,seed_names)
+    successor=seed_successor(joint_rows,seed_initial,seed_new,published,worker_rows,protected)
+    seed_change=dict(previous=E227_PARENT,current=E227_SEED,before=seed_initial,after=seed_new)
     if online:
         assert os.geteuid()==0
         tip=git(TREE,"rev-parse","origin/account-updates^{commit}").decode().strip()
@@ -234,13 +323,15 @@ def review(online=False):
         git(TREE,"merge-base","--is-ancestor",MERGED,tip)
         assert blobs(TREE,tip,protected)==protected
         assert not git(TREE,"diff","--name-only",rb["revision"],tip,"--",*cmp["compared_paths"])
-        assert blobs(TREE,tip,joint_rows)==joint_rows
+        git(TREE,"merge-base","--is-ancestor",E227_SEED,tip)
+        assert blobs(TREE,tip,successor)==successor
         git(TREE,"merge-base","--is-ancestor",JOINT,tip)
         assert not git(OP_TREE,"status","--porcelain")
+        assert sha(git(TREE,"show",tip+":"+PROJECTION))==RECOVERY_READER
         operators=git(OP_TREE,"ls-files","--",KITS,SOURCE).decode().splitlines()
         assert operators and blobs(OP_TREE,tip,operators,True)==blobs(OP_TREE,"HEAD",operators)
     return dict(schema="foundation-231-99958116-joint-build-scope-v1",build=BUILD,restored=RESTORED,
-        history=dict(donors=history),coverage=counts,selectors=selections,release=ref(RELEASE,RELEASE_SHA),
+        history=dict(donors=history),seed_successor=seed_change,recovery_reader=RECOVERY_READER,coverage=counts,selectors=selections,release=ref(RELEASE,RELEASE_SHA),
         aliases=paths,relocation=change,prior_paths=928,e229_preserved=len(e229),e227_preserved=len(e227),
         e227_parent_preserved=len(e227_parent),e227_parent_revision=E227_PARENT,changed_operators=sorted(changed),
         reader_inputs=77,reader_scope=28,merge=MERGED,integrated=JOINT,published_paths=len(published),predecessor_inputs=len(rows),active_inputs=len(new),
