@@ -45,7 +45,7 @@ def pricing_source(body):
     old = b"x['epoch']==230"
     new = b"x['epoch']==C['EPOCH']"
     assert C['digest'](body)==PRICING[1] and body.count(old)==1
-    assert C['digest'](member('role229.py').read_bytes())=='839fb84cdb161b4324ae5e3292d24a15c8bfabfdd38df59fb874b7df285c0467'
+    assert C['digest'](member('role229.py').read_bytes())=='d0ef465f9845a0309ffad9fad8c56db0df160c4a3bca535becf2f14524ae8b60'
     return runpy.run_path(str(member('role229.py')))['derivative'](body.replace(old,new))
 
 

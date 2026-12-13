@@ -1,4 +1,5 @@
-"""Bind E229 V5b replay and its later roles without altering the capacity ledger."""
+"""Admit a V5b peer only after the exact post-cut E229 failure, without discounting any capacity."""
+from datetime import datetime
 from pathlib import Path
 import os
 import re
@@ -17,287 +18,185 @@ STRICT = 'foundation-229-99001853-retained-strict-prefix-v5.service'
 GUARD = 'horizon-229-99001853-retained-disk-protective-v5.service'
 TIMER = GUARD.removesuffix('.service')+'.timer'
 REPLAY = {PRODUCER, WATCHER}
-LATER = {
-    WORKER: ('0-1', 5 << 30, 64 << 20, VERIFY/'admission.json'),
-    COLLECT: ('7', 1 << 30, 4 << 20, VERIFY/'completion.json'),
-    STRICT: ('0-1', 6 << 30, 64 << 20, STATE/'strict-overlap-plan.json'),
-}
-TRACKED = REPLAY | {DISPATCH} | LATER.keys()
+TRACKED = REPLAY | {DISPATCH,WORKER,COLLECT,STRICT}
+CLOSED = TRACKED | {GUARD}
+SAMPLE = 1797199378
+EXIT_US = 1797199669629067
+TAG = '2402d10cd5884ddcb55eb3f7ce3473d3'
+WATCH_TAG = '3c49fb1a37fe4500a0c26f2b5fff0383'
+BOOT = '6d947943ee2d44eaa0b5bf86f46c9f1f'
 ACTOR = '38ef890dbaea36be2ecbe1a99d655cdd59a27e3d4a23645c2e7b42d4504a9e71'
-READER = '123872884e702f43e6f756842aa84e6fdb47547e53fb5f4d56697c877338242a'
-SOURCE = dict(path=str(STATE.with_name('horizon229-99001853-retained-source-build-dec12-v1')/'output/source-candidate.json'),
-              sha256='2affaee6e68a9200e3bd6afb1e72f9dc371c0f46226b9e1d3d1f569f04fe3b94')
-ARCHIVE = '/home/ubuntu/.jetstreamer-private/qualification-229-99001853-retained-disk-v5/output/epoch-229-slots-98978469-99001853.jet'
-
-
-def iid(value):
-    assert isinstance(value,str) and re.fullmatch('[a-f0-9]{32}',value) and int(value,16)
-    return value
+OWNER = dict(iid=TAG,pid='1330286',ticks=32134479)
+SEEN = {PRODUCER:dict(unit=PRODUCER,iid=TAG,pid=OWNER['pid']),
+        WATCHER:dict(unit=WATCHER,iid=WATCH_TAG,pid='1330991')}
+FILES = {
+    'terminal':(STATE/'terminal.json','51c8e3c4192b7068d367d55feaf52294ef766938d964f4656222f2c4a76b6202',6526,0o400,0),
+    'exit':(STATE/'exit/pid1-exit.json','df32a20cf5559eb686de5fe10c043dbf4d3213b32f5d26651b5ebff66ad79543',980,0o400,0),
+    'registration':(STATE/'cadence-registration.json','d1cf634991631338a98284bdc635a7b40af34a05026fce9f15c2a04fd84e0779',5026,0o400,0),
+    'watcher':(STATE/'terminal-watcher.json','d916ec62a0f3889c51931e4f437d51a98bf3566019d4c78b973ad2e27b3770c3',1127,0o400,0),
+    'installation':(STATE/'verification-installation.json','5c588990152e1e38a3d6682b231985f47b12c9ca05d0966ee66d9009c72b4bfb',9022,0o400,0),
+    'guard':(STATE/'guard-plan.json','c7c8ab4fd53aadfba9488c399ea546dd38c2f7566a5221152211ddb2d86ea7f8',532,0o440,1000),
+    'scope':(VERIFY/'dispatch-scope.json','c41b7288823329bbc102400d6a9aa1eadb2fa1e9356db0569baa150cfe9d3e11',1974,0o444,0),
+    'verification':(VERIFY/'verification-release.json','a44dc7835c068ff9c9a7d431be5ac6e682699cfc0c77826da9a0b44346a79776',2829,0o444,0),
+    'release':(STATE/'release.json','b400b73cbfc9f3e92de4c032c037451a957c9b21235af304e80365a08ccead9e',18331,0o400,0),
+}
+REFS = {key:dict(path=str(path),sha256=sha) for key,(path,sha,*_) in FILES.items()}
+FORBIDDEN = [VERIFY/name for name in ('admission.json','launch.json','completion.json','verified-drain.json')] + [
+    STATE/name for name in ('strict-overlap-plan.json','strict-launch.json','strict-overlap-verified-drain.json')]
 
 
 def identity(row,unit):
     assert row['Id']==unit and row['ControlGroup']=='/system.slice/'+unit
     assert int(row['MainPID'])>1
-    return dict(unit=unit,iid=iid(row['InvocationID']),pid=row['MainPID'])
+    return dict(unit=unit,iid=row['InvocationID'],pid=row['MainPID'])
 
 
 def observed(fleet,obs,plan,claim,diagnostic,registration):
-    """Capture the accepted cut as history. Do not consider a closed replay a live producer."""
+    """The historical V1063 replay is immutable. Subsequent cuts must show the same owner retired."""
     row=claim['claim']
-    assert row['unit']==PRODUCER and claim['registration']==registration
+    assert row['unit']==PRODUCER and claim['registration']==registration==REFS['registration']
+    assert claim['watcher']==REFS['watcher'] and identity(claim['manager'],WATCHER)==SEEN[WATCHER]
+    assert (row['invocation_id'],str(row['main_pid']),row['process_start_ticks'])==(TAG,OWNER['pid'],OWNER['ticks'])
     assert diagnostic['unit']==fleet['unit_census'][PRODUCER]
-    assert diagnostic['launch_invocation_id']==row['invocation_id']
+    assert diagnostic['launch_invocation_id']==TAG
     assert registration==dict(path=diagnostic['launch_receipt'],sha256=diagnostic['launch_receipt_sha256'])
     assert TRACKED<=set(plan['tracked_units'])
     sample,=[x for x in obs['diagnostic_replays'] if x['range']=='229-229']
-    assert sample['producer_unit']==PRODUCER and sample['expected_producer_invocation_id']==row['invocation_id']
+    assert sample['producer_unit']==PRODUCER and sample['expected_producer_invocation_id']==TAG
+    stamp=datetime.fromisoformat(obs['recorded_at_utc']).timestamp()
+    historical=stamp==SAMPLE
+    assert historical or stamp>=SAMPLE+1800
+    assert diagnostic['live'] is historical and historical is any(x['epoch']==229 for x in fleet['active'])
     state={}
     for name in sorted(TRACKED):
         current=fleet['unit_census'][name]
         assert current['Id']==name
-        if current['ActiveState']=='active':
-            assert (current['LoadState'],current['SubState'],current['NRestarts'])==('loaded','running','0')
+        if historical and name in REPLAY:
+            assert (current['LoadState'],current['ActiveState'],current['SubState'],current['NRestarts'])==('loaded','active','running','0')
             state[name]=identity(current,name)
         else:
             assert current['ActiveState'] in ('inactive','failed') and current['MainPID']=='0'
-    assert diagnostic['live'] is (PRODUCER in state)
-    assert diagnostic['live'] is any(x['epoch']==229 for x in fleet['active'])
-    assert len({x['iid'] for x in state.values()})==len(state)
-    if diagnostic['live']:
-        assert state.keys()==REPLAY and sample['status']=='observed'
-        assert sample['observation']['invocation_binding_stable'] is True
-        assert state[PRODUCER]==dict(unit=PRODUCER,iid=iid(row['invocation_id']),pid=str(row['main_pid']))
-        assert state[WATCHER]==identity(claim['manager'],WATCHER)
+            if name in REPLAY:
+                assert current.get('InvocationID','') in ('',SEEN[name]['iid'])
+                if current['ActiveState']=='failed' and name==PRODUCER:
+                    assert (current['InvocationID'],current['Result'],current['ExecMainStatus'])==(TAG,'exit-code','1')
+    assert state==(SEEN if historical else {})
+    if historical:
+        assert sample['status']=='observed' and sample['observation']['invocation_binding_stable'] is True
     else:
-        assert sample['status']=='unavailable' and len(state)<=1
-        assert WATCHER not in state
-    return dict(registration=registration,producer=iid(row['invocation_id']),active=state)
+        assert sample['status']=='unavailable'
+    return dict(registration=registration,producer=TAG,active=state,sample=stamp)
+
+
+def validate_cut(cut):
+    assert cut['registration']==REFS['registration'] and cut['producer']==TAG
+    if cut['sample']==SAMPLE:
+        assert cut['active']==SEEN
+    else:
+        assert cut['sample']>=SAMPLE+1800 and cut['active']=={}
 
 
 def topology(census,cut):
-    """Select the actual role from the native roster. A disappearing unit alone never proves a drain."""
-    owners=census['owners']
-    handoffs=census['verification_handoffs']
-    names={name for name in owners.keys() | handoffs.keys() if re.search('(^|[-]|^epoch)229-',name)}
-    assert names<=TRACKED and names==owners.keys() & TRACKED
-    assert GUARD not in owners and DISPATCH not in owners
-    assert set(handoffs)<=set(owners)
-    current=census.get('active_diagnostic_229_registration')
-    if current is not None:
-        assert cut['active'].keys()==REPLAY and current==cut['registration']
-        assert names==REPLAY and not (handoffs.keys() & TRACKED)
-        for name in REPLAY:
-            assert identity(owners[name]['systemd'],name)==cut['active'][name]
-        assert set(census['periodic_guards'])=={'227','229','231'}
-        return PRODUCER
+    validate_cut(cut)
+    assert census.get('active_diagnostic_229_registration') is None
     assert set(census['periodic_guards'])=={'227','231'}
-    assert names<=LATER.keys() and len(names)<=1
-    assert names==handoffs.keys() & TRACKED
-    if not names:
-        return None
-    name,=names
-    cpus,ram,disk,path=LATER[name]
-    entry=owners[name]
-    unit=entry['systemd']
-    current=identity(unit,name)
-    assert current['iid']!=cut['producer']
-    # Collection has no self-issued launch receipt. It needs a matching fleet observation.
-    if name==COLLECT:
-        assert name in cut['active']
-    if name in cut['active']:
-        assert current==cut['active'][name]
-    elif cut['active'].keys() & LATER.keys():
-        old,=cut['active']
-        assert list(LATER).index(old)<list(LATER).index(name)
-    assert (unit['LoadState'],unit['ActiveState'],unit['SubState'],unit['Job'])==('loaded','active','running','')
-    assert unit['Result']=='success' and unit['NRestarts']=='0'
-    assert (unit['AllowedCPUs'],unit['MemoryMax'],unit['MemorySwapMax'])==(cpus,str(ram),'0')
-    assert entry['process_start_ticks']>0 and 0<=entry['memory_current_bytes']<=ram
-    assert handoffs[name]['path']==str(path)
-    cap=census['capacity']
-    assert disk<=cap['verification_handoff_disk_bytes']<=cap['required_disk_bytes']
-    if len(handoffs)==1:
-        assert cap['verification_handoff_disk_bytes']==disk
-    return name
+    names=census['owners'].keys() | census['verification_handoffs'].keys()
+    assert not names & CLOSED and not any(re.search('(^|-|^epoch)229-',name) for name in names)
+    assert census['verification_handoffs'].keys()<=census['owners'].keys()
+    assert census['recorded_unix_seconds']*1_000_000>=EXIT_US
 
 
 def pins(census,report,proof):
-    """Keep every active pin. A former producer pin can retire only with authenticated terminal evidence."""
+    """Only the original E229 replay pin is historical. Retain all current owners and native debits."""
     cut=report['e229']
-    role=topology(census,cut)
-    assert proof['role']==role and proof['cut']==cut
-    pinned=dict(report['pinned'])
-    assert (PRODUCER in pinned)==(PRODUCER in cut['active'])
-    if role==PRODUCER:
-        assert proof['state']=='replay' and not proof['refs']
+    topology(census,cut)
+    assert proof==dict(cut=cut,role=None,state='failed-terminal',refs=REFS)
+    assert report['sample']==cut['sample']
+    path=Path(report['completion']['path'])
+    if cut['sample']==SAMPLE:
+        assert path.parent.name=='horizon-foundation-seven-lane-v1063'
     else:
-        assert proof['refs']['terminal']['path']==str(STATE/'terminal.json')
-        if PRODUCER in pinned:
-            prior=pinned.pop(PRODUCER)
-            assert prior['iid']==cut['producer'] and prior['pid']==cut['active'][PRODUCER]['pid']
-        if role is not None:
-            assert proof['refs'][{WORKER:'admission',COLLECT:'completion',STRICT:'strict_plan'}[role]]==census['verification_handoffs'][role]
-            owner=census['owners'][role]
-            s=owner['systemd']
-            pinned[role]=dict(iid=s['InvocationID'],pid=s['MainPID'],ticks=owner['process_start_ticks'])
+        assert int(re.fullmatch('horizon-foundation-seven-lane-v([1-9][0-9]*)',path.parent.name)[1])>1063
+    pinned=dict(report['pinned'])
+    if cut['active']:
+        assert pinned.pop(PRODUCER)==OWNER
+    assert len(pinned)==3 and not pinned.keys() & CLOSED
     return pinned
 
 
-def terminal(t,exit_doc,row,reg,boot):
+def static(I,P):
+    """Read only the nine named original control records, never replay outputs or a worker tree."""
+    data={}
+    for key,(path,_,size,mode,gid) in FILES.items():
+        before=I['identity'](path)
+        assert (before['uid'],before['gid'],before['size'],before['mode'])==(0,gid,size,mode)
+        data[key]=I['read'](REFS[key])
+        assert I['identity'](path)==before
+    check(data,P)
+    return data
+
+
+def check(d,P):
+    r,w,t,x,g,s,v,i,h=(d[k] for k in ('registration','watcher','terminal','exit','guard','scope','verification','installation','release'))
+    assert P['REGS']['229']==REFS['registration'] and P['WATCH']['229']==REFS['watcher']
+    assert P['INST']==REFS['installation'] and P['SETUP']==REFS['release'] and P['BOOT']==BOOT
+    assert (r['unit'],r['invocation_id'],str(r['main_pid']),r['process_start_ticks'])==(PRODUCER,TAG,OWNER['pid'],OWNER['ticks'])
+    assert r['guard_plan']==REFS['guard'] and r['release']==REFS['release'] and r['profile']==P['PEER']['PROFILE']
+    assert w['unit']==WATCHER and w['registration']==REFS['registration']
+    assert identity(w['watcher'],WATCHER)==SEEN[WATCHER] and w['watcher']['OnSuccess']==DISPATCH
+    assert w['artifact']==h['retained229_99001853_v5']['collector']
+    assert g['unit']==PRODUCER and g['invocation_id']==TAG and g['maximum_root_physical_bytes']==384<<30
+    assert g['receipt_directory']==str(STATE/'guard-receipts')
     assert t['schema']=='foundation-epoch229-99001853-retained-disk-terminal-v5' and t['epoch']==229
-    assert t['unit']==row['unit']==PRODUCER and t['invocation_id']==iid(row['invocation_id']) and t['launch']==reg
-    assert t['producer_drained'] is t['guard_drained'] is True and t['publication_authorized'] is False
-    assert t['boot_id']==exit_doc['boot_id']==boot and t['producer']==exit_doc['properties']
-    assert exit_doc['launch']==reg and exit_doc['producer_invocation']==row['invocation_id']
-    assert t['producer_pid']==exit_doc['producer_pid']==row['main_pid']
+    assert t['unit']==PRODUCER and t['invocation_id']==TAG and t['producer_drained'] is t['guard_drained'] is True
+    assert t['launch']==REFS['registration']==x['launch'] and t['pid1_exit']==REFS['exit']
+    assert t['state']=='failed-needs-repair' and t['failure'] and t['private_output'] is None
+    assert t['boot_id']==x['boot_id']==BOOT and t['producer']==x['properties']
+    assert x['schema']=='foundation-epoch229-99001853-retained-disk-pid1-exit-v5'
+    assert x['producer_invocation']==TAG and x['producer_pid']==t['producer_pid']==r['main_pid']
     p=t['producer']
-    assert (p['Id'],p['InvocationID'],p['ExecMainPID'])==(PRODUCER,row['invocation_id'],str(row['main_pid']))
-    assert t['timer']['Id']==TIMER and t['guard']['Id']==GUARD
-    assert (t['timer']['ActiveState'],t['timer']['Job'],t['timer']['InvocationID'])==('inactive','','')
-    assert t['guard']['ActiveState'] in ('inactive','failed')
-    if t['state']=='failed-needs-repair':
-        assert t['failure'] and t['private_output'] is None
-        return False
-    assert t['state']=='checkpoint-verified' and t['failure'] is None
-    assert (p['Result'],p['ExecMainStatus'])==('success','0')
-    assert (t['bootstrap_slot'],t['first_recorded_slot'],t['last_slot'],t['recorded_positions'])==(98978468,98978469,99001853,23385)
-    body=t['private_output']
-    assert body['native_manifest_complete_verified'] is True and body['independent_full_poh_verified'] is False
-    assert body['archive']['path']==ARCHIVE and body['manifest']['path']==ARCHIVE+'.segment.json'
-    return True
+    assert (p['Id'],p['InvocationID'],p['ExecMainPID'])==(PRODUCER,TAG,OWNER['pid'])
+    assert (p['ActiveState'],p['Result'],p['ExecMainStatus'],p['NRestarts'])==('failed','exit-code','1','0')
+    assert t['timer']==dict(Id=TIMER,ActiveState='inactive',InvocationID='',Job='',Unit='')
+    assert t['guard']['Id']==GUARD and t['guard']['ActiveState']=='inactive'
+    for z in (p,t['guard']):
+        assert (z['MainPID'],z['ControlPID'],z['ControlGroup'],z['Job'])==('0','0','','')
+    event,=[e for e in t['manager_events'] if int(e['__REALTIME_TIMESTAMP'])==EXIT_US]
+    assert (event['UNIT'],event['INVOCATION_ID'],event['_BOOT_ID'],event['_PID'],event['_UID'])==(PRODUCER,TAG,BOOT,'1','0')
+    assert event['MESSAGE'].endswith('status=1/FAILURE')
+    assert i['release']==REFS['release']==v['producer_release'] and i['scope']==REFS['scope']
+    assert i['admission_issued'] is i['strict_automatic'] is False
+    assert i['verification_release']==REFS['verification']==s['roster_release']
+    assert i['qualified_controls']==h['qualified_controls']==v['qualified_controls']==P['Q']
+    assert h['native_release']==v['native_release']==P['RELEASE']
+    assert s['producer']==PRODUCER and s['guarded_replay_profile']==r['profile']
+    assert s['actor']==v['actor']==i['actor']==dict(path=str(VERIFY/'verify-private.py'),sha256=ACTOR)
+    assert s['verification_roster']==P['ACCEPTED']['native']
+    assert s['handback_unit']==DISPATCH and s['collection_unit']==COLLECT and s['verifier_cpus']==[0,1]
+    assert all(doc['publication_authorized'] is False for doc in (r,w,t,s,v,i,h))
 
 
-def completed(doc,refs,launch,term,reader):
-    assert doc['schema']=='foundation-epoch229-99001853-retained-independent-private-poh-v5'
-    assert doc['launch']==refs['launch'] and doc['terminal']==refs['terminal'] and doc['reader']==reader
-    assert doc['verifier_invocation']==iid(launch['owner']['InvocationID']) and doc['producer_invocation']==term['invocation_id']
-    assert doc['full_poh_verified'] is True and doc['publication_authorized'] is False
-    assert (doc['positions'],doc['blocks'],doc['skipped_slots'])==(23385,21800,1585)
-    assert all(doc[key]==term['private_output'][key] for key in ('archive','manifest'))
-
-
-def strict_plan(p,refs,collector):
-    assert p['schema']=='foundation-229-99001853-retained-strict-prefix-plan-v5' and p['epoch']==229
-    assert p['strict_overlap_required'] is True and p['history_exception_allowed'] is p['publication_authorized'] is False
-    assert (p['memory_bytes'],p['evidence_bytes'],p['cpus'],p['siblings'],p['maximum_seconds'])==(6<<30,64<<20,[0,1],[64,65],1800)
-    assert p['source']==SOURCE and p['collector']==collector
-    assert all(p[k]==refs[k] for k in ('dispatch_release','registration','terminal','completion','drain'))
+def absent(I):
+    for name in sorted(CLOSED):
+        assert I['closed'](name),name
+        if name in REPLAY:
+            view=I['props'](name,['ActiveState','InvocationID'])
+            assert view['ActiveState'] in ('inactive','failed') and view['InvocationID'] in ('',SEEN[name]['iid'])
+    assert I['props'](TIMER,['ActiveState','Job','InvocationID'])==dict(ActiveState='inactive',Job='',InvocationID='')
+    assert not any(I.get('exists',os.path.lexists)(path) for path in FORBIDDEN)
 
 
 def bind(I,P,row,watched,census,cut,saved=None):
-    """Rebind small immutable receipts. At collection, authenticate the original fit without requiring a still-live peer."""
-    peer=P['PEER']
-    reg=P['REGS']['229']
-    assert row['qualified_controls']==P['Q'] and row['dispatch_release']==P['SETUP']
-    assert reg==cut['registration']==watched['registration'] and cut['producer']==row['invocation_id']
-    assert peer['STATE']==STATE and peer['VERIFY']==VERIFY and watched['unit']==WATCHER
-    role=topology(census,cut)
-    refs={}
-    out=dict(cut=cut,role=role,state='replay',refs=refs)
-    def get(key,path,expected=None):
-        info=I['identity'](path)
-        assert info['uid']==0 and info['size']<=32<<20 and not info['mode'] & 0o222
-        r=peer['exact'](I['ref'](path),path)
-        if expected is not None:
-            assert r==expected
-        if saved is not None:
-            assert r==saved['refs'][key]
-        refs[key]=r
-        return I['read'](r)
-    def present(key,path):
-        return key in saved['refs'] if saved is not None else I.get('exists',os.path.lexists)(path)
-    def observe(name,record):
-        actual=identity(record,name)
-        assert actual['iid'] not in (cut['producer'],watched['watcher']['InvocationID'])
-        if name in cut['active']:
-            assert actual==cut['active'][name]
-        if role==name:
-            current=census['owners'][name]['systemd']
-            assert actual==identity(current,name)
-            assert all(record[k]==current[k] for k in ('AllowedCPUs','MemoryMax','MemorySwapMax','ControlGroup'))
-        return actual['iid']
-    def success(name,tag):
-        cursor=I['success'](name,iid(tag),P['BOOT'])['__CURSOR']
-        assert cursor.startswith('s=')
-        return cursor
-    if role==PRODUCER:
-        assert not present('terminal',STATE/'terminal.json')
-        return out
+    topology(census,cut)
+    d=static(I,P)
+    assert all(row[k]==v for k,v in d['registration'].items()) and watched==d['watcher']
+    assert row['qualified_controls']==P['Q'] and row['dispatch_release']==REFS['release']
+    outcome=dict(cut=cut,role=None,state='failed-terminal',refs=REFS)
     if saved is None:
-        assert all(I['closed'](name) for name in sorted(TRACKED | {GUARD}) if name!=role)
-        assert I['props'](TIMER,['ActiveState','Job','InvocationID'])==dict(ActiveState='inactive',Job='',InvocationID='')
-    t=get('terminal',STATE/'terminal.json')
-    ex=get('exit',STATE/'exit/pid1-exit.json',t['pid1_exit'])
-    if not terminal(t,ex,row,reg,P['BOOT']):
-        assert role is None and not (cut['active'].keys() & LATER.keys())
-        if saved is None:
-            assert all(not present('',p) for p in (VERIFY/'admission.json',VERIFY/'launch.json',VERIFY/'completion.json',
-                VERIFY/'verified-drain.json',STATE/'strict-overlap-plan.json',STATE/'strict-launch.json'))
-        return dict(out,state='failed-terminal')
-    refs.update(registration=reg,dispatch_release=P['SETUP'])
-    scope=get('scope',VERIFY/'dispatch-scope.json',I['read'](P['INST'])['scope'])
-    assert scope['schema']=='foundation-epoch229-99001853-private-verification-scope-v5'
-    assert scope['producer']==PRODUCER and scope['guarded_replay_profile']==peer['PROFILE']
-    assert scope['actor']==dict(path=str(VERIFY/'verify-private.py'),sha256=ACTOR)
-    assert scope['reader']['sha256']==READER and scope['verification_roster']==P['ACCEPTED']['native']
-    assert scope['handback_unit']==DISPATCH and scope['collection_unit']==COLLECT
-    assert scope['verifier_cpus']==[0,1] and scope['publication_authorized'] is False
-    a=get('admission',VERIFY/'admission.json')
-    assert a['scope']==refs['scope'] and a['terminal']==refs['terminal'] and a['actor']==scope['actor']
-    assert a['publication_authorized'] is False and a['verifier']==scope['reader']
-    assert a['fit']['memory_bytes']==5<<30 and a['fit']['evidence_bytes']==64<<20
-    assert a['fit']['roster_release']==scope['roster_release'] and a['fit']['verification_roster']==P['ACCEPTED']['native']
-    name=Path(a['dispatch']['path']).name
-    assert re.fullmatch('dispatch-[0-9a-f]{32}[.]json',name)
-    d=get('dispatch',VERIFY/name,a['dispatch'])
-    di=observe(DISPATCH,d['owner'])
-    assert name=='dispatch-'+di+'.json' and d['scope']==a['scope'] and d['actor']==a['actor']
-    assert d['closure']==a['closure'] and d['publication_authorized'] is False
-    closure=d['closure']
-    assert closure['terminal']==refs['terminal'] and closure['registration']==reg and closure['watcher']==P['WATCH']['229']
-    expected={PRODUCER:success(PRODUCER,cut['producer']),WATCHER:success(WATCHER,watched['watcher']['InvocationID'])}
-    assert closure['pid1_success']==expected
-    launch=get('launch',VERIFY/'launch.json')
-    assert launch['terminal']==refs['terminal'] and launch['admission']==refs['admission']
-    vi=observe(WORKER,launch['owner'])
-    assert vi!=di
-    if role==WORKER:
-        assert not present('completion',VERIFY/'completion.json')
-        return dict(out,state='full-poh-running')
-    c=get('completion',VERIFY/'completion.json')
-    completed(c,refs,launch,t,scope['reader'])
-    if role==COLLECT:
-        success(WORKER,vi)
-        assert not present('drain',VERIFY/'verified-drain.json')
-        return dict(out,state='collecting')
-    drain=get('drain',VERIFY/'verified-drain.json')
-    assert drain['completion']==refs['completion'] and drain['launch']==refs['launch']
-    assert drain['verifier_invocation']==vi and drain['pid1_success_cursor']==success(WORKER,vi)
-    assert drain['guarded_producer_closed'] is True and drain['publication_authorized'] is False
-    if COLLECT in cut['active']:
-        success(COLLECT,cut['active'][COLLECT]['iid'])
-    if role is None and not present('strict_plan',STATE/'strict-overlap-plan.json'):
-        assert STRICT not in cut['active']
-        if saved is None:
-            assert not any(present('',STATE/n) for n in ('strict-launch.json','strict-overlap-verified-drain.json'))
-        return dict(out,state='full-poh-drained')
-    plan=get('strict_plan',STATE/'strict-overlap-plan.json')
-    strict_plan(plan,refs,watched['artifact'])
-    sl=get('strict_launch',STATE/'strict-launch.json')
-    assert sl['plan']==refs['strict_plan'] and sl['boot']==P['BOOT'] and sl['publication_authorized'] is False
-    si=observe(STRICT,sl['owner'])
-    assert si not in (vi,di)
-    if role==STRICT:
-        assert not present('strict_drain',STATE/'strict-overlap-verified-drain.json')
-        return dict(out,state='strict-running')
-    s=get('strict_drain',STATE/'strict-overlap-verified-drain.json')
-    assert s['launch']==refs['strict_launch'] and s['pid1_success_cursor']==success(STRICT,si)
-    assert s['strict_overlap_verified'] is True and s['publication_authorized'] is False
-    result=s['result']
-    assert result['plan']==sl['plan'] and result['successor']==refs['terminal'] and result['successor_drain']==refs['drain']
-    assert (result['positions'],result['blocks'],result['skips'])==(15636,14500,1136)
-    assert result['strict_overlap_accepted'] is True and result['publication_authorized'] is False
-    return dict(out,state='strict-drained')
+        absent(I)
+    else:
+        assert outcome==saved
+    return outcome
 
 
 def derivative(body):

@@ -43,7 +43,7 @@ class Offline(unittest.TestCase):
     def test_exact_pricing_derivative_and_role_pin(self):
         donor=HERE.parent/H['PRICING'][0]
         self.assertEqual(H['pricing_source'](donor.read_bytes()),(HERE/'fit.py').read_bytes())
-        self.assertEqual(E['digest']((HERE/'role229.py').read_bytes()),'839fb84cdb161b4324ae5e3292d24a15c8bfabfdd38df59fb874b7df285c0467')
+        self.assertEqual(E['digest']((HERE/'role229.py').read_bytes()),'d0ef465f9845a0309ffad9fad8c56db0df160c4a3bca535becf2f14524ae8b60')
         q=ast.parse((HERE/'qualify.py').read_bytes())
         fns={n.name:ast.get_source_segment((HERE/'qualify.py').read_text(),n) for n in q.body if isinstance(n,ast.FunctionDef)}
         self.assertIn("P['confirm'](I,census,report,fit)",fns['authorize'])

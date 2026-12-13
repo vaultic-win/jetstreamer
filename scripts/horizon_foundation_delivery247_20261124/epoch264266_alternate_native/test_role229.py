@@ -1,10 +1,11 @@
-"""No disk receipts, process reads or authority. All role changes use synthetic controls."""
+"""Synthetic cut tests and an optional nine-record immutable metadata audit. No live calls."""
 from copy import deepcopy
 from pathlib import Path
 import ast
 import hashlib
 import runpy
 import unittest
+import os
 
 HERE=Path(__file__).resolve().parent
 P=runpy.run_path(str(HERE/'fit.py'))
@@ -13,13 +14,13 @@ U,W,D,V,C,S,G,T=(R[k] for k in ('PRODUCER','WATCHER','DISPATCH','WORKER','COLLEC
 A,B=R['STATE'],R['VERIFY']
 REG=P['REGS']['229']
 BOOT=P['BOOT']
-TAG={u:str(i+1)*32 for i,u in enumerate((U,W,D,V,C,S))}
+TAG={U:R['TAG'],W:R['WATCH_TAG']}
 CPUS={U:'0-5',W:'7',D:'7',V:'0-1',C:'7',S:'0-1'}
 RAM={U:192,W:2,D:1,V:5,C:1,S:6}
 
 
 def owner(u):
-    return dict(Id=u,MainPID='10'+TAG[u][0],ControlGroup='/system.slice/'+u,InvocationID=TAG[u],
+    return dict(Id=u,MainPID=R['SEEN'][u]['pid'],ControlGroup='/system.slice/'+u,InvocationID=TAG[u],
                 Job='',LoadState='loaded',ActiveState='active',SubState='running',Result='success',
                 NRestarts='0',MemoryMax=str(RAM[u]<<30),MemorySwapMax='0',AllowedCPUs=CPUS[u])
 
@@ -34,104 +35,20 @@ def history(role):
     f=dict(unit_census=rows,active=[dict(epoch=229)] if role==U else [])
     sample=dict(range='229-229',status='observed' if role==U else 'unavailable',producer_unit=U,
                 expected_producer_invocation_id=TAG[U],observation=dict(invocation_binding_stable=True))
-    claim=dict(registration=REG,manager=owner(W),claim=dict(unit=U,invocation_id=TAG[U],main_pid=101))
+    claim=dict(registration=REG,manager=owner(W),watcher=R['REFS']['watcher'],
+               claim=dict(unit=U,invocation_id=TAG[U],main_pid=1330286,process_start_ticks=32134479))
     diag=dict(unit=rows[U],live=role==U,launch_invocation_id=TAG[U],
               launch_receipt=REG['path'],launch_receipt_sha256=REG['sha256'])
-    return [f,dict(diagnostic_replays=[sample]),dict(tracked_units=list(R['TRACKED'])),claim,diag,REG]
-
-
-class Model:
-    def __init__(self,phase,previous='auto'):
-        if previous=='auto': previous=C if phase==C else U
-        self.docs={}
-        self.pid1={u:'s=cursor-'+TAG[u] for u in TAG}
-        self.drained={u:True for u in [*TAG,G]}
-        self.cut=R['observed'](*history(previous))
-        self.row=dict(unit=U,invocation_id=TAG[U],main_pid=101,qualified_controls=P['Q'],dispatch_release=P['SETUP'])
-        self.watch=dict(registration=REG,unit=W,watcher=owner(W),artifact=reference('/collector'))
-        self.timer=dict(ActiveState='inactive',InvocationID='',Job='')
-        self.io=dict(read=lambda r:self.docs[Path(r['path'])],exists=self.docs.__contains__,ref=reference,
-            identity=lambda path:dict(uid=0,mode=0o400,size=1000),closed=self.drained.__getitem__,
-            props=lambda name,keys:self.timer,
-            success=lambda name,tag,boot:dict(__CURSOR=self.pid1[name] if tag==TAG[name] and boot==BOOT else ''))
-        self.census=c=dict(owners={},periodic_guards={'227':{},'231':{}},verification_handoffs={},
-                           capacity=dict(verification_handoff_disk_bytes=0,required_disk_bytes=200<<30))
-        if phase==U:
-            c.update(active_diagnostic_229_registration=REG)
-            c['periodic_guards']['229']={}
-            for k in (U,W):
-                c['owners'][k]=dict(systemd=owner(k),process_start_ticks=430)
-            return
-        if phase in R['LATER']:
-            _,_,disk,path=R['LATER'][phase]
-            c['owners'][phase]=dict(systemd=owner(phase),process_start_ticks=608,memory_current_bytes=112000)
-            c['verification_handoffs'][phase]=reference(path)
-            c['capacity']['verification_handoff_disk_bytes']=disk
-            self.drained[phase]=False
-        def add(path,**record):
-            self.docs[path]=record
-            return reference(path)
-        producer=dict(Id=U,InvocationID=TAG[U],ExecMainPID='101',Result='success',ExecMainStatus='0')
-        ex=add(A/'exit/pid1-exit.json',launch=REG,producer_invocation=TAG[U],producer_pid=101,boot_id=BOOT,properties=producer)
-        art=dict(native_manifest_complete_verified=True,independent_full_poh_verified=False,
-                 archive=reference(R['ARCHIVE']),manifest=reference(R['ARCHIVE']+'.segment.json'))
-        fail=phase=='failed'
-        term=add(A/'terminal.json',schema='foundation-epoch229-99001853-retained-disk-terminal-v5',epoch=229,unit=U,
-            invocation_id=TAG[U],launch=REG,producer_drained=True,guard_drained=True,publication_authorized=False,
-            producer=producer,producer_pid=101,boot_id=BOOT,pid1_exit=ex,timer=dict(Id=T,**self.timer),
-            guard=dict(Id=G,ActiveState='inactive'),state='failed-needs-repair' if fail else 'checkpoint-verified',
-            failure='failed' if fail else None,bootstrap_slot=98978468,first_recorded_slot=98978469,
-            last_slot=99001853,recorded_positions=23385,private_output=None if fail else art)
-        if fail:return
-        actor=dict(path=str(B/'verify-private.py'),sha256=R['ACTOR'])
-        reader=dict(path='/reader',sha256=R['READER'])
-        release=reference(B/'verification-release.json')
-        native=P['ACCEPTED']['native']
-        scope=add(B/'dispatch-scope.json',schema='foundation-epoch229-99001853-private-verification-scope-v5',
-            producer=U,guarded_replay_profile=P['PEER']['PROFILE'],actor=actor,reader=reader,verification_roster=native,
-            handback_unit=D,collection_unit=C,verifier_cpus=[0,1],publication_authorized=False,roster_release=release)
-        self.docs[Path(P['INST']['path'])]=dict(scope=scope)
-        closure=dict(terminal=term,registration=REG,watcher=P['WATCH']['229'],
-                     pid1_success={k:self.pid1[k] for k in (U,W)})
-        dispatch=add(B/('dispatch-'+TAG[D]+'.json'),scope=scope,closure=closure,actor=actor,owner=owner(D),
-                     publication_authorized=False)
-        admission=add(B/'admission.json',scope=scope,terminal=term,actor=actor,verifier=reader,closure=closure,dispatch=dispatch,
-            fit=dict(memory_bytes=5<<30,evidence_bytes=64<<20,roster_release=release,verification_roster=native),
-            publication_authorized=False)
-        launch=add(B/'launch.json',admission=admission,owner=owner(V),terminal=term)
-        if phase==V:return
-        completed=add(B/'completion.json',schema='foundation-epoch229-99001853-retained-independent-private-poh-v5',
-            launch=launch,terminal=term,reader=reader,producer_invocation=TAG[U],verifier_invocation=TAG[V],
-            full_poh_verified=True,publication_authorized=False,archive=art['archive'],manifest=art['manifest'],
-            positions=23385,blocks=21800,skipped_slots=1585)
-        if phase==C:return
-        drain=add(B/'verified-drain.json',completion=completed,launch=launch,verifier_invocation=TAG[V],
-            pid1_success_cursor=self.pid1[V],guarded_producer_closed=True,publication_authorized=False)
-        if phase=='done':return
-        sp=add(A/'strict-overlap-plan.json',schema='foundation-229-99001853-retained-strict-prefix-plan-v5',epoch=229,
-            strict_overlap_required=True,history_exception_allowed=False,publication_authorized=False,
-            memory_bytes=6<<30,evidence_bytes=64<<20,cpus=[0,1],siblings=[64,65],maximum_seconds=1800,
-            source=R['SOURCE'],collector=self.watch['artifact'],dispatch_release=P['SETUP'],registration=REG,
-            terminal=term,completion=completed,drain=drain)
-        sl=add(A/'strict-launch.json',owner=owner(S),plan=sp,boot=BOOT,publication_authorized=False)
-        if phase==S:return
-        result=dict(plan=sp,successor=term,successor_drain=drain,positions=15636,blocks=14500,skips=1136,
-                    strict_overlap_accepted=True,publication_authorized=False)
-        add(A/'strict-overlap-verified-drain.json',launch=sl,pid1_success_cursor=self.pid1[S],result=result,
-            strict_overlap_verified=True,publication_authorized=False)
-
-    def check(self,saved=None):
-        proof=R['bind'](self.io,P,self.row,self.watch,self.census,self.cut,saved)
-        if saved is not None:assert proof==saved
-        pinned={U:dict(iid=TAG[U],pid='101',ticks=430)} if U in self.cut['active'] else {}
-        active=R['pins'](self.census,dict(pinned=pinned,e229=self.cut),proof)
-        assert set(active)==({proof['role']} if proof['role'] else set())
-        return proof
+    when='2026-12-13T22:02:58Z' if role==U else '2026-12-13T22:32:58Z'
+    if role is None:
+        rows[U].update(ActiveState='failed',Result='exit-code',ExecMainStatus='1',InvocationID=TAG[U])
+    return [f,dict(diagnostic_replays=[sample],recorded_at_utc=when),dict(tracked_units=list(R['TRACKED'])),claim,diag,REG]
 
 
 def fixture(role):
     """Exercise the complete accepted-cut parser with no production reads."""
-    folder=P['R']/'horizon-foundation-seven-lane-v9999'
+    number=1063 if role==U else 1064
+    folder=P['R']/f'horizon-foundation-seven-lane-v{number}'
     records={}
     def put(path,doc):
         ref=reference(path) if isinstance(path,Path) else path
@@ -142,11 +59,12 @@ def fixture(role):
         assert expected==ref
         return doc
     fleet,obs,plan,claim,diagnostic,_=history(role)
-    when='2030-01-01T10:00:00+00:00'
+    when=obs['recorded_at_utc']
+    next_time='2026-12-13T22:32:58Z' if role==U else '2026-12-13T23:02:58Z'
     obs.update(recorded_at_utc=when,cadence=dict(routine_minimum_interval_enforced=True,minimum_interval_seconds=1800,
         observation_reason='routine',effective_not_before_utc=when,
-        next_routine_observation_not_before_utc='2030-01-01T10:30:00+00:00'))
-    observed=put(P['R']/'horizon-resume-observer-20261120-v9999.json',obs)
+        next_routine_observation_not_before_utc=next_time))
+    observed=put(P['R']/f'horizon-resume-observer-20261120-v{number}.json',obs)
     plan.update(observer=observed,diagnostics=[],gates={})
     bound=put(folder/'fleet-plan.json',plan)
     fleet.update(sampled_at_utc=when,producer_mutations=False,remote_mutations=False,publication_authorized=False,
@@ -158,10 +76,10 @@ def fixture(role):
                 builds=P['ACCEPTED'],proof=dict(checked_tip='aaa'),tip='aaa',
                 original227=dict(registration=P['REGS']['227']),claims={})
     for e,reg in P['REGS'].items():
-        tag={'227':'a','229':'1','231':'c'}[e]*32
+        tag={'227':'a'*32,'229':TAG[U],'231':'c'*32}[e]
         unit=U if e=='229' else 'example-epoch'+e+'.service'
-        pid=101 if e=='229' else int(e)
-        doc=dict(unit=unit,invocation_id=tag,main_pid=pid,process_start_ticks=700)
+        pid=1330286 if e=='229' else int(e)
+        doc=dict(unit=unit,invocation_id=tag,main_pid=pid,process_start_ticks=32134479 if e=='229' else 700)
         put(reg,doc)
         if e in P['WATCH']:
             review['claims'][e]=dict(claim=doc,registration=reg,watcher=P['WATCH'][e],manager=owner(W))
@@ -184,99 +102,28 @@ def fixture(role):
     return done,read,fleet,plan
 
 
+def model(phase=U):
+    report,read,_,_=fixture(phase)
+    evidence=P['report'](report,read)
+    census=dict(recorded_unix_seconds=evidence['sample']+800,owners={name:{} for name in evidence['pinned'] if name!=U},
+        verification_handoffs={},periodic_guards={'227':{},'231':{}},capacity=dict(required_disk_bytes=99999))
+    proof=dict(cut=evidence['e229'],role=None,state='failed-terminal',refs=deepcopy(R['REFS']))
+    return evidence,census,proof
+
+
+def simulated_io():
+    state={name:True for name in R['CLOSED']}
+    props={n:dict(ActiveState='inactive',InvocationID='') for n in (U,W,T)}
+    props[U].update(ActiveState='failed',InvocationID=TAG[U])
+    props[T]['Job']=''
+    files=set()
+    io=dict(closed=state.__getitem__,props=lambda name,keys:props[name],exists=files.__contains__)
+    return state,props,files,io
+
+
 class RoleChecks(unittest.TestCase):
-    def test_bound_successor_states_keep_full_census(self):
-        for phase,label in [(U,'replay'),('failed','failed-terminal'),(V,'full-poh-running'),
-                            (C,'collecting'),('done','full-poh-drained'),(S,'strict-running'),
-                            ('compared','strict-drained')]:
-            m=Model(phase)
-            before=deepcopy(m.census)
-            proof=m.check()
-            self.assertEqual(proof['state'],label)
-            self.assertEqual(before,m.census)
-            self.assertEqual(m.check(proof),proof)
-
-    def test_cut_identities(self):
-        for phase in (U,V,C,S,None):
-            R['observed'](*history(phase))
-        for phase in (V,C,S):
-            m=Model(phase,phase)
-            m.check()
-            c=m.census['owners'][phase]['systemd']
-            c['MainPID']='10'
-            with self.assertRaises(AssertionError):m.check()
-        for x,y in ((C,V),(S,C),(S,V),(S,'done'),(V,'failed'),(None,U),(U,C)):
-            with self.assertRaises(AssertionError):Model(y,x).check()
-
-    def test_dispatch_and_topology_drift(self):
-        for phase in (V,C,S):
-            m=Model(phase)
-            c=m.census
-            entry=c['owners'][phase]
-            for row,bad in [(entry,dict(process_start_ticks=0,memory_current_bytes=20<<30)),
-                            (entry['systemd'],dict(MemoryMax='10',MemorySwapMax='1',ControlGroup='',AllowedCPUs='20-21',
-                             InvocationID=TAG[U],MainPID='3',Id=S if phase!=S else V,ActiveState='inactive',NRestarts='1')),
-                            (c['capacity'],dict(verification_handoff_disk_bytes=1)),
-                            (c,dict(active_diagnostic_229_registration=REG,verification_handoffs={},
-                                    periodic_guards={'227':{},'229':{},'231':{}}))]:
-                for key,value in bad.items():
-                    old=row.get(key)
-                    row[key]=value
-                    with self.assertRaises(AssertionError,msg=key):m.check()
-                    row[key]=old
-            for name in [D,W,U,G,'foundation-229-unknown.service']:
-                c['owners'][name]={}
-                with self.assertRaises(AssertionError):m.check()
-                del c['owners'][name]
-            c['verification_handoffs'][phase]=dict(reference(R['LATER'][phase][-1]),sha256='f'*64)
-            with self.assertRaises(AssertionError):m.check()
-
-    def test_closure_missing_or_forged(self):
-        for phase in (V,C,S,'compared'):
-            for path in list(Model(phase).docs):
-                m=Model(phase)
-                del m.docs[path]
-                with self.assertRaises((AssertionError,KeyError)):m.check()
-        for p,keys in [(A/'terminal.json',('boot_id','launch','unit','guard_drained','producer_drained','producer_pid','epoch','recorded_positions')),
-                       (B/'admission.json',('actor','scope','terminal','verifier','publication_authorized')),
-                       (B/'completion.json',('launch','reader','full_poh_verified','positions','blocks','skipped_slots','manifest')),
-                       (B/'verified-drain.json',('completion','verifier_invocation','guarded_producer_closed','pid1_success_cursor')),
-                       (A/'strict-overlap-plan.json',('collector','source','strict_overlap_required','completion','history_exception_allowed')),
-                       (A/'strict-launch.json',('plan','boot','publication_authorized')),
-                       (A/'strict-overlap-verified-drain.json',('launch','strict_overlap_verified','pid1_success_cursor'))]:
-            for key in keys:
-                m=Model('compared')
-                m.docs[p][key]=None
-                with self.assertRaises((AssertionError,KeyError,TypeError),msg=key):m.check()
-
-    def test_current_and_saved_roles_are_distinct(self):
-        m=Model(V)
-        proof=m.check()
-        for name in (U,W,S,D,G,C):
-            m.drained[name]=False
-            with self.assertRaises(AssertionError):m.check()
-            m.drained[name]=True
-        m.timer['ActiveState']='active'
-        with self.assertRaises(AssertionError):m.check()
-        # Reader may have finished during the candidate. Preserve original launch and role.
-        m=Model('done')
-        m.census=Model(V).census
-        self.assertEqual(m.check(proof),proof)
-        with self.assertRaises(AssertionError):m.check()
-        proof['refs']['launch']['sha256']='7'*64
-        with self.assertRaises(AssertionError):m.check(proof)
-
-    def test_report_rejects_unknown_lineage_or_cut(self):
-        for pos,key in ((1,'diagnostic_replays'),(2,'tracked_units'),(3,'registration'),(4,'live'),(4,'launch_invocation_id')):
-            args=history(V)
-            args[pos][key]=[]
-            with self.assertRaises((AssertionError,ValueError)):R['observed'](*args)
-        args=history(V)
-        args[0]['unit_census'][D]=owner(D)
-        with self.assertRaises(AssertionError):R['observed'](*args)
-
-    def test_complete_report_parser_and_membership(self):
-        for phase in (U,D,V,C,S,None):
+    def test_historical_and_closed_report_membership(self):
+        for phase in (U,None):
             done,read,fleet,plan=fixture(phase)
             result=P['report'](done,read)
             self.assertEqual(result['e229'],R['observed'](*history(phase)))
@@ -288,31 +135,95 @@ class RoleChecks(unittest.TestCase):
             fleet['active'].pop()
             with self.assertRaises(AssertionError):P['report'](done,read)
 
-    def test_cut_replay_cannot_substitute_another_guard_or_predecessor(self):
-        for phase in (U,V,'done',S):
-            model=Model(phase)
-            role=model.check()
-            before=deepcopy(model.census)
-            for key in ('227','231'):
-                model.census['periodic_guards'].pop(key)
-                with self.assertRaises(AssertionError):model.check()
-                model.census=deepcopy(before)
-            if phase!=U:
-                model.census['periodic_guards']['229']={}
-                with self.assertRaises(AssertionError):model.check()
-            model.census=deepcopy(before)
-            self.assertEqual(role,model.check())
-            if phase==U:continue
-            for key in ('producer_invocation','launch','boot_id','producer_pid'):
-                ex=model.docs[A/'exit/pid1-exit.json']
-                old=ex[key]
-                ex[key]=None
-                with self.assertRaises(AssertionError):model.check()
-                ex[key]=old
+    def test_each_epoch_requires_its_missing_inventory_and_exact_role(self):
+        # Model the per-kit epoch selection used by each sealed contract.
+        contract=P['report'].__globals__['C']
+        original=contract['EPOCH']
+        try:
+            for epoch in (264,266):
+                contract['EPOCH']=epoch
+                for phase in (U,None):
+                    done,read,fleet,_=fixture(phase)
+                    result=P['report'](done,read)
+                    self.assertEqual(result['e229'],R['observed'](*history(phase)))
+                    self.assertEqual(len(result['pinned']),4 if phase==U else 3)
+                    chosen,=[x for x in fleet['inventory']['entries'] if x['epoch']==epoch]
+                    chosen['state']='present'
+                    with self.assertRaises(AssertionError):P['report'](done,read)
+        finally:
+            contract['EPOCH']=original
 
-    def test_derivative_is_exact_and_does_not_relax_resource_arithmetic(self):
+    def test_historical_and_future_stale_or_foreign_roles(self):
+        for phase in (U,None):
+            for pos,key in ((1,'diagnostic_replays'),(2,'tracked_units'),(3,'registration'),(4,'live'),(4,'launch_invocation_id')):
+                args=history(phase)
+                args[pos][key]=[]
+                with self.assertRaises((AssertionError,ValueError)):R['observed'](*args)
+            for name in R['TRACKED']:
+                args=history(phase)
+                args[0]['unit_census'][name]['MainPID']='70'
+                with self.assertRaises(AssertionError):R['observed'](*args)
+            for time in ('2026-12-13T21:32:58Z','2026-12-13T22:07:49Z','2026-12-13T22:32:57Z'):
+                args=history(phase)
+                args[1]['recorded_at_utc']=time
+                with self.assertRaises(AssertionError):R['observed'](*args)
+        args=history(None)
+        args[0]['unit_census'][U]['InvocationID']='e'*32
+        with self.assertRaises(AssertionError):R['observed'](*args)
+
+    def test_historical_pin_can_retire_only_once(self):
+        for phase in (U,None):
+            e,c,f=model(phase)
+            before=deepcopy((e,c,f))
+            self.assertEqual(set(R['pins'](c,e,f)),set(c['owners']))
+            self.assertEqual((e,c,f),before)
+            for key in R['REFS']:
+                bad=deepcopy(f)
+                bad['refs'][key]['sha256']='e'*64
+                with self.assertRaises(AssertionError):R['pins'](c,e,bad)
+            for key in e['pinned']:
+                bad=deepcopy(e)
+                del bad['pinned'][key]
+                with self.assertRaises((KeyError,AssertionError)):R['pins'](c,bad,f)
+        e,c,f=model()
+        e['pinned'][U]['ticks']+=1
+        with self.assertRaises(AssertionError):R['pins'](c,e,f)
+
+    def test_no_stale_owner_no_extra_guard_no_handoff(self):
+        for phase in (U,None):
+            e,c,f=model(phase)
+            for name in [*R['CLOSED'],'horizon-qualify-229-foreign.service','epoch229-foreign.service']:
+                for field in ('owners','verification_handoffs'):
+                    bad=deepcopy(c)
+                    bad[field][name]={}
+                    with self.assertRaises(AssertionError):R['pins'](bad,e,f)
+            for mutation in (dict(active_diagnostic_229_registration=REG),dict(recorded_unix_seconds=1797199669),
+                dict(periodic_guards={'227':{},'229':{},'231':{}}),dict(periodic_guards={'227':{}}),
+                dict(periodic_guards={'231':{}})):
+                with self.assertRaises(AssertionError):R['pins'](dict(c,**mutation),e,f)
+
+    def test_physical_and_no_verification_checks(self):
+        state,props,files,io=simulated_io()
+        R['absent'](io)
+        for name in state:
+            state[name]=False
+            with self.assertRaises(AssertionError):R['absent'](io)
+            state[name]=True
+        for name in props:
+            old=props[name]['InvocationID']
+            props[name]['InvocationID']='f'*32
+            with self.assertRaises(AssertionError):R['absent'](io)
+            props[name]['InvocationID']=old
+        for path in R['FORBIDDEN']:
+            files.add(path)
+            with self.assertRaises(AssertionError):R['absent'](io)
+            files.clear()
+
+    def test_derivative_changes_only_role_hooks(self):
         source=(HERE.parent/'epoch230_99695961_matrix_v1059/pricing.py').read_bytes()
+        self.assertEqual(hashlib.sha256(source).hexdigest(),'c16e4869dbb9b80fe3d685ad82bca2e04717b7804df80b773683d3a818b10e62')
         source=source.replace(b"x['epoch']==230",b"x['epoch']==C['EPOCH']")
+        self.assertEqual(hashlib.sha256(source).hexdigest(),'906d488d72f4c4e2adf86745832d398d55bdb8f7b1829e2efcb4b6d19e0d2c0b')
         self.assertEqual(source,(HERE.parent/'epoch264266_compact_diagnosis/fit.py').read_bytes())
         result=R['derivative'](source)
         self.assertEqual(result,(HERE/'fit.py').read_bytes())
@@ -322,6 +233,53 @@ class RoleChecks(unittest.TestCase):
             self.assertEqual(fn(source,key),fn(result,key))
         a,b=(x[x.index(b"    cap=census['capacity']"):x.index(b"def fresh(")] for x in (source,result))
         self.assertEqual(a,b)
+
+
+@unittest.skipUnless(os.environ.get('E229_APPROVED_POLICY')=='1','named nine completed records only')
+class ApprovedRole(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.io=runpy.run_path(str(HERE.parent/'epoch231_99958116_launcher_v4/operator_io.py'))
+        cls.data=R['static'](cls.io,P)
+
+    def test_genuine_failed_terminal_and_cross_links(self):
+        self.assertEqual(len(self.data),9)
+        R['check'](self.data,P)
+        for key,fields in (('terminal',('private_output','unit','guard_drained','producer_drained','producer_pid','boot_id','state')),
+                           ('exit',('launch','producer_invocation','producer_pid','properties','schema','boot_id')),
+                           ('registration',('unit','main_pid','process_start_ticks','guard_plan','invocation_id')),
+                           ('guard',('unit','invocation_id','maximum_root_physical_bytes','receipt_directory')),
+                           ('watcher',('artifact','registration','unit')),
+                           ('scope',('actor','producer','verification_roster','verifier_cpus','roster_release')),
+                           ('installation',('scope','release','verification_release','strict_automatic')),
+                           ('verification',('actor','producer_release','native_release')),
+                           ('release',('qualified_controls','native_release'))):
+            for field in fields:
+                bad=deepcopy(self.data)
+                bad[key][field]=True if bad[key][field] is None else None
+                with self.assertRaises((AssertionError,KeyError,TypeError),msg=field):R['check'](bad,P)
+
+    def test_static_plus_simulated_absence_and_saved_result(self):
+        data=self.data
+        row=dict(data['registration'],dispatch_release=P['SETUP'],qualified_controls=P['Q'])
+        for phase in (U,None):
+            e,c,f=model(phase)
+            state,props,files,simulated=simulated_io()
+            # Only the fixed record reads are real. All live manager checks use the fake functions.
+            io=dict(simulated,identity=self.io['identity'],read=self.io['read'])
+            bound=R['bind'](io,P,row,data['watcher'],c,e['e229'])
+            self.assertEqual(bound,f)
+            self.assertEqual(R['bind'](self.io,P,row,data['watcher'],c,e['e229'],bound),f)
+            state[U]=False
+            with self.assertRaises(AssertionError):R['bind'](io,P,row,data['watcher'],c,e['e229'])
+
+    def test_immutable_metadata_not_substitutable(self):
+        for key,(path,*_) in R['FILES'].items():
+            for field in ('uid','size','mode','gid'):
+                def identity(target):
+                    row=self.io['identity'](target)
+                    return dict(row,**{field:1}) if path==target else row
+                with self.assertRaises(AssertionError):R['static'](dict(identity=identity,read=self.io['read']),P)
 
 
 if __name__=='__main__':

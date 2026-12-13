@@ -39,14 +39,19 @@ headroom. The build and E264 use CPUs 30–31 and E266 uses 60–61. The full na
 roster, siblings, exact guards, controller, retained RAM, disk and handoffs are
 priced at actual admission. No resources are reserved by this source package.
 
-E229 transition support is the exact reviewed `role229.py` SHA-256
-`839fb84cdb161b4324ae5e3292d24a15c8bfabfdd38df59fb874b7df285c0467`.
-The complete native ledger remains the pricing input. A former producer is
-removed only through matched terminal/drain evidence; later verification,
-collection and strict roles retain their actual debits and exact bindings.
-Admission confirms the role immediately before releasing the inert actor.
-Collection rechecks the saved immutable role proof, allowing a peer to finish
-while this short task runs. An active dispatcher is not an admitted peer.
+The E229 role check uses the reviewed `role229.py` SHA-256
+`d0ef465f9845a0309ffad9fad8c56db0df160c4a3bca535becf2f14524ae8b60`.
+The V1063 sample records E229 running. Its original launch and watcher remain
+bound to that report. Subsequent reports must retain the same registration and
+mark that diagnostic unavailable. Both paths require the exact failed E229
+terminal `51c8e3c4` and its PID 1 exit `df32a20c` across nine immutable records.
+
+Before releasing the waiting process, admission rechecks all seven E229
+services and its guard timer for physical shutdown and refuses any E229
+verification claims. The full current native ledger prices every remaining
+owner, guard, controller and held mount. Collection verifies the saved role
+proof and its immutable references again. A new E229 owner requires separate
+qualification.
 
 For V1063's 22:02:58 UTC observation, the cadence deadline is 22:32:58 and actual
 admission must be before 22:29:28. This is a prospective constraint only; the
@@ -136,11 +141,11 @@ retained original disagreement alongside the independently established pairs.
 
 ## Checks performed during preparation
 
-Seven controller/source tests and nine role tests pass offline. They cover all
-approved real candidate and diagnostic metadata, source-preserving reuse,
-exact native test/dependency vectors, sealed package rendering, exact evidence
-and authority negatives, all role changes and unchanged resource arithmetic.
-The 15 capture tests from commit 53f547d83 remain unchanged. Rust 2024 parsing
-passes. No native build or proof, source index or payload read, host observation,
-RPC/GCS request, service, fit, sealing or publication was performed by this
-source-preparation task.
+The original seven controller tests retain every proof and evidence check.
+The updated ten role tests cover historical and later reports with both
+inventory targets, the approved nine E229 records, rejected substitutions and
+unchanged resource arithmetic. Run the role suite with
+`sudo -n env E229_APPROVED_POLICY=1 /usr/bin/python3 -IB test_role229.py`
+to include the three immutable-record tests. All process checks in this suite
+use synthetic inputs. The fifteen capture tests from commit 53f547d83 and the
+native source from commit ed144c2bf remain unchanged.
