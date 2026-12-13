@@ -46,6 +46,8 @@ mod hourly231;
 pub(super) mod retained231_poh;
 #[path = "terminal/hourly231_retained_99950049_poh.rs"]
 pub(super) mod retained231_99950049_poh;
+#[path = "terminal/hourly231_retained_99958116_poh.rs"]
+pub(super) mod retained231_99958116_poh;
 #[path = "terminal/hourly271.rs"]
 mod hourly271;
 #[path = "terminal/predecessor.rs"]
@@ -2036,6 +2038,9 @@ pub(crate) fn monitor_hourly229_98994104_sixth_disk_terminal(launch_sha: &str) -
 
 pub(super) fn monitor_hourly231_99941839_retained(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::RETAINED_99941839, launch_sha)
+}
+pub(super) fn monitor_hourly231_99958116_retained(launch_sha: &str) -> Result<Value> {
+    hourly231::monitor(&hourly231::RETAINED_99958116, launch_sha)
 }
 pub(super) fn monitor_hourly231_99950049_retained(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::RETAINED_99950049, launch_sha)

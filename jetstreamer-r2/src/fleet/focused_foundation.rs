@@ -1908,8 +1908,25 @@ fn retained_231_99950049_profile(p: &Value) -> Result<()> {
     Ok(())
 }
 
+const RETAINED_99958116_231: Hourly231 = Hourly231 {
+    unit: "horizon-qualify-checkpoint-continuation-231-99958116-retained-dec12-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99958116-retained-dec12-v1",
+    state: "/var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec12-v1",
+    profile_sha: "591a120c8846df8eed2987ea147b065f51aeb9ef46335d0d0d496193eaa95313",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH231_99958116_PREFLIGHT_SHA256") {Some(v)=>v,None=>""},
+    last_slot: 99_958_116, cap: 20 << 30,
+};
+fn retained_231_99958116_profile(p:&Value)->Result<()> {
+    let expected:Value=serde_json::from_slice(include_bytes!("../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_enrollment/profile-contract.json"))?;
+    ensure!(*p==expected && p["lifecycle"]["candidate_total_memory_bytes"]==209916526592u64
+        && p["lifecycle"]["complete_future_home_bytes"]==26038239232u64
+        && p["lifecycle"]["scratch_charged_inside_producer"]==true,
+        "retained231 source, namespace or complete resource contract changed");
+    Ok(())
+}
+
 fn hourly231_scope(unit: &str) -> Option<&'static Hourly231> {
-    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231, &ADJACENT_99865367_231, &ADJACENT_99873490_231, &ADJACENT_99881173_231, &RETAINED_99888826_231, &RETAINED_99888826_RETRY_231, &RETAINED_99896114_231, &RETAINED_99904088_231, &RETAINED_99911642_231, &RETAINED_99919374_231, &RETAINED_99919374_REPAIR_231, &RETAINED_99926737_231, &DIRECT_99926737_231, &RETAINED_99934488_231, &RETAINED_99941839_231, &RETAINED_99950049_231]
+    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231, &ADJACENT_99865367_231, &ADJACENT_99873490_231, &ADJACENT_99881173_231, &RETAINED_99888826_231, &RETAINED_99888826_RETRY_231, &RETAINED_99896114_231, &RETAINED_99904088_231, &RETAINED_99911642_231, &RETAINED_99919374_231, &RETAINED_99919374_REPAIR_231, &RETAINED_99926737_231, &DIRECT_99926737_231, &RETAINED_99934488_231, &RETAINED_99941839_231, &RETAINED_99950049_231, &RETAINED_99958116_231]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -2166,6 +2183,13 @@ const SCOPES: &[Scope] = &[
         unit: RETAINED_99941839_231.unit,
         attempt: "epoch231-99941839-retained-dec11-v1",
         state: "horizon231-99941839-retained-runtime-dec11-v1",
+        kind: "epoch231-private-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 231,
+        unit: RETAINED_99958116_231.unit,
+        attempt: "epoch231-99958116-retained-dec12-v1",
+        state: "horizon231-99958116-retained-runtime-dec12-v1",
         kind: "epoch231-private-hourly-checkpoint",
     },
     Scope {
@@ -4031,11 +4055,12 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     if let Some(hourly) = hourly231_scope(&claim.unit) {
         if hourly.unit == RETAINED_99941839_231.unit { retained_231_99941839_profile(&profile)?; }
         if hourly.unit == RETAINED_99950049_231.unit { retained_231_99950049_profile(&profile)?; }
+        if hourly.unit == RETAINED_99958116_231.unit { retained_231_99958116_profile(&profile)?; }
         let node_plan = evidence(launch, "node_plan")?;
         let release = evidence(launch, "guard_release_fit")?;
         let mut expected_plan = profile["node_plan_inputs"].clone();
         let adjacent_start = match hourly.unit {
-            unit if [DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit, RETAINED_99950049_231.unit].contains(&unit) => {
+            unit if [DIRECT_99926737_231.unit, RETAINED_99934488_231.unit, RETAINED_99941839_231.unit, RETAINED_99950049_231.unit, RETAINED_99958116_231.unit].contains(&unit) => {
                 Some(99_919_375)
             }
             unit if unit == ADJACENT_99857650_231.unit => Some(99_849_804),
@@ -4061,13 +4086,13 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         ensure!(
             launch["profile"]["path"] == format!("{}/profile.json", hourly.state)
                 && launch["profile"]["sha256"] == hourly.profile_sha
-                && profile["schema"] == profile_schema
+                && profile["schema"] == if hourly.unit == RETAINED_99958116_231.unit { "foundation-231-99958116-production-candidate-v1" } else { profile_schema }
                 && profile["first_slot"] == first_slot
                 && profile["last_slot"] == hourly.last_slot
                 && plan["maximum_root_physical_bytes"] == hourly.cap
                 && plan["receipt_directory"] == format!("{}/guard-receipts", hourly.state)
                 && admission["schema"] == admission_schema
-                && admission["preflight"]["path"] == format!("{}/preflight.json", hourly.state)
+                && admission["preflight"]["path"] == format!("{}/{}", hourly.state, if hourly.unit==RETAINED_99958116_231.unit { "production-preflight.json" } else { "preflight.json" })
                 && admission["preflight"]["sha256"] == hourly.preflight_sha
                 && node_plan == expected_plan
                 && release["schema"] == "foundation-epoch231-hourly-guard-release-fit-v1"
@@ -4078,6 +4103,16 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && release["publication_authorized"] == false,
             "epoch 231 hourly checkpoint bindings differ"
         );
+        if hourly.unit==RETAINED_99958116_231.unit {
+            let preflight=evidence(&admission,"preflight")?;
+            let roster=evidence(&admission,"roster")?;
+            ensure!(preflight["schema"]=="foundation-231-99958116-production-preflight-v1"
+                && preflight["production_namespace_qualification"]==admission["production_namespace_qualification"]
+                && preflight["terminal_metadata"]["sha256"]=="ef8362ca30698df516f5a365e4bbb74601a1d19928a251e522f6a8276f2d97dd"
+                && roster["capacity"]["candidate_total_memory_bytes"]==209916526592u64
+                && roster["capacity"]["candidate_disk_bytes"]==26038239232u64,
+                "retained231 production authority or complete candidate charge changed");
+        }
     }
     if claim.unit == SUCCESSOR_230_UNIT {
         let state = format!("/var/lib/jetstreamer/{SUCCESSOR_230_STATE}");
@@ -7688,6 +7723,21 @@ mod tests {
         assert!(super::evidence(&foreign,"profile").is_err());
     }
 
+    #[test]
+    fn retained_231_99958116_exact_profile_keeps_pending_authority_and_complete_prices() {
+        let p:Value=serde_json::from_slice(include_bytes!("../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_enrollment/profile-contract.json")).unwrap();
+        super::retained_231_99958116_profile(&p).unwrap();
+        for key in ["node","worker","readonly_bindings","source","lifecycle","production_namespace_qualified","consumer_qualification_pending","strict_overlap","verification"] {
+            let mut bad=p.clone();bad[key]=Value::Null;assert!(super::retained_231_99958116_profile(&bad).is_err(),"{key}");
+        }
+        assert!(super::hourly231_scope(super::RETAINED_99958116_231.unit).is_some());
+    }
+    #[test] #[ignore="requires root exact sealed profile, metadata only"]
+    fn retained_231_99958116_actual_profile_revalidates() {
+        let scope=&super::RETAINED_99958116_231;
+        let r=serde_json::json!({"unit":scope.unit,"profile":{"path":format!("{}/profile.json",scope.state),"sha256":scope.profile_sha}});
+        super::retained_231_99958116_profile(&super::evidence(&r,"profile").unwrap()).unwrap();
+    }
     #[test]
     fn causal_229_shared_receipts_require_exact_key_path_digest_mode_and_group() {
         for &(key, path, sha, mode, gid) in CAUSAL229_SHARED_EVIDENCE {
