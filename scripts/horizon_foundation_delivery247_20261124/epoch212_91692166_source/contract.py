@@ -24,12 +24,21 @@ def request(name,method,params):return dict(jsonrpc='2.0',id=name,method=method,
 def pages():return [request(f'blocks-{a}-{b}','getBlocks',[a,b,{'commitment':'finalized'}]) for a,b in ranges()]
 def boundary(slot):return request(f'block-{slot}','getBlock',[slot,HEADER])
 def object_identity(role,row):
- r=OBJECTS[role]
- assert row['storage_url']==uri(role)
- assert row['bucket']=='mainnet-beta-ledger-us-ny5' and row['name']=='91583512/hourly/'+r['name']
- assert str(row['generation'])==r['generation'] and int(row['size'])==r['size']
- assert row['crc32c_hash']==r['crc32c'] and row['md5_hash']==r['md5']
- return dict(bucket=row['bucket'],name=row['name'],generation=str(row['generation']),size=int(row['size']),crc32c=row['crc32c_hash'],md5=row['md5_hash'],etag=row.get('etag'))
+ r=OBJECTS[role];name='91583512/hourly/'+r['name'];bucket='mainnet-beta-ledger-us-ny5'
+ assert row['bucket']==bucket and row['name']==name
+ def decimal(value):
+  assert type(value) is int or (type(value) is str and value.isascii() and value.isdecimal())
+  return int(value)
+ assert decimal(row['generation'])==int(r['generation']) and decimal(row['size'])==r['size']
+ identities={'storage_url':uri(role),'id':bucket+'/'+name+'/'+r['generation']}
+ assert any(key in row for key in identities),'missing versioned object identity'
+ for key,expected in identities.items():
+  if key in row:assert row[key]==expected,'conflicting object identity alias'
+ for aliases,expected in [(('crc32c_hash','crc32c'),r['crc32c']),(('md5_hash','md5Hash'),r['md5'])]:
+  assert any(key in row for key in aliases),'missing required digest'
+  for key in aliases:
+   if key in row:assert row[key]==expected,'conflicting digest alias'
+ return dict(bucket=bucket,name=name,generation=r['generation'],size=r['size'],crc32c=r['crc32c'],md5=r['md5'],etag=row.get('etag'))
 def finalized_page(query,response):
  assert response['jsonrpc']=='2.0' and response['id']==query['id'] and 'error' not in response
  value=response['result'];assert type(value) is list and len(value)<=500

@@ -32,6 +32,26 @@ class Metadata(unittest.TestCase):
    for key in ('generation','size','name','crc32c_hash','md5_hash','storage_url'):
     r,d,read=fixture();obj=d[r['objects'][role]['metadata']['path']];obj[key]='0'
     with self.subTest(role=role,key=key),self.assertRaises((AssertionError,ValueError)):R['validate'](r,read)
+ def test_raw_and_normalized_gcs_shapes(self):
+  for role,row in C['OBJECTS'].items():
+   _,docs,_=fixture();normalized=docs[str(C['CAPTURE']/(role+'.gcs-metadata.json'))];normalized['size']=row['size']
+   expected=C['object_identity'](role,normalized)
+   raw=copy.deepcopy(normalized);raw['id']=raw['bucket']+'/'+raw['name']+'/'+row['generation'];raw.pop('storage_url')
+   raw['size']=str(raw['size']);raw['crc32c']=raw.pop('crc32c_hash');raw['md5Hash']=raw.pop('md5_hash')
+   self.assertEqual(C['object_identity'](role,raw),expected)
+   self.assertEqual(C['object_identity'](role,raw|normalized),expected)
+ def test_conflicting_or_missing_gcs_aliases_are_rejected(self):
+  for role,row in C['OBJECTS'].items():
+   _,docs,_=fixture();normal=docs[str(C['CAPTURE']/(role+'.gcs-metadata.json'))]
+   for key in ('id','crc32c','md5Hash'):
+    bad=copy.deepcopy(normal);bad[key]='changed'
+    with self.subTest(role=role,key=key),self.assertRaises(AssertionError):C['object_identity'](role,bad)
+   for key in ('storage_url','crc32c_hash','md5_hash'):
+    bad=copy.deepcopy(normal);del bad[key]
+    with self.subTest(role=role,key=key),self.assertRaises(AssertionError):C['object_identity'](role,bad)
+   for value in (True,1.25,None):
+    bad=copy.deepcopy(normal);bad['size']=value
+    with self.assertRaises(AssertionError):C['object_identity'](role,bad)
  def test_pages_and_edges_reject_invalid_continuity(self):
   for mutation in ('missing_page','duplicate','wrong_request','wrong_id','wrong_seam','wrong_parent','wrong_height','wrong_summary','terminal_missing'):
    r,d,read=fixture()
