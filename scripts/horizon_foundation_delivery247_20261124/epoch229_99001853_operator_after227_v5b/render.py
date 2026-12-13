@@ -13,7 +13,7 @@ NATIVE='horizon229-99001853-joint-controls-after227-dec13-v5b-native'
 PINS={'launch.py':'0013c25c4da017e99bb9d1bd2849b0df0f3ea4e461d4b1f214c22d177b6b386f',
       'placement.py':'f42406274504e289ad93e0ff89a0e32f3723ac35dd3eb8f4ebb1fc7ce1fdadb0',
       'strict_prefix.py':'d78ac69c1a6f9cb6d7fd3fd874b56c94ecc018a4e9186af2313e381676c3072f',
-      'prepare_verification.py':'d7673e0102cc2bbd9b2862a1bdbd9a274e2cd1a7d1f836d1b91b4abd6e3c457c'}
+      'prepare_verification.py':'7187adcc94c99cded2a7d75571758993e3f7acfacdc4e9ac032f9f84261c6e10'}
 STARTUP=[
     ('Path(__file__)==STATE/"launch.py"','Path(__file__)==OPERATOR/"startup.py"'),
     ('peer=runpy.run_path(str(STATE/"placement.py"))','peer=runpy.run_path(str(OPERATOR/"placement.py"))'),
@@ -27,7 +27,7 @@ PREPARE=[
     ('assert X["QUALIFIED"]==QUALIFIED and V["ACTOR_SOURCE"]==Q["NAME229"]', 'assert X["QUALIFIED"]==QUALIFIED==Q["ENTRY"]/"qualified-controls.json" and V["ACTOR_SOURCE"]==Q["NAME229"]'),
     ('HERE=Path(__file__).resolve().parent','OPERATOR_SOURCE=Path(__file__).resolve().parent\nHERE=OPERATOR_SOURCE.with_name("epoch229_99001853_postincident_enrollment_v5")\nREPLACEMENT_AUDIT=Path('+repr(str(AUDIT))+')'),
     ('X=runpy.run_path(str(HERE/"placement.py"))','X=runpy.run_path(str(OPERATOR_SOURCE/"placement.py"))'),
-    ('QUALIFIED=Q["BASE"]/"qualified-controls.json"','QUALIFIED=Path('+repr(str(QUALIFIED))+')'),
+    ('QUALIFIED=Q["ENTRY"]/"qualified-controls.json"','QUALIFIED=Path('+repr(str(QUALIFIED))+')'),
     ('ref(Q["BASE"]/"contract.json",Q["encode"](contract))','ref(REPLACEMENT_AUDIT/"contract.json",Q["encode"](contract))'),
     ('ref(Q["BASE"]/"source-policy.json",policy)','ref(REPLACEMENT_AUDIT/"source-policy.json",policy)'),
     ('    D["checked_revision"](revision)','    D["checked_revision"](revision)\n    for member in ("prepare_verification.py","render.py","binding.py","startup.py","strict_prefix.py","placement.py","scope.json"):\n        get(OPERATOR_SOURCE/member)\n    selected_operator=operator_proof()\n    for member,reference in selected_operator["members"].items():\n        assert SHA(get(OPERATOR_SOURCE/member))==reference["sha256"]'),

@@ -87,6 +87,8 @@ def material_fixture():
 
 class Operator(unittest.TestCase):
     def test_exact_inverse_and_runtime_main_preserved(self):
+        self.assertIn(b'QUALIFIED=Q["ENTRY"]/"qualified-controls.json"',ORIGINALS['prepare_verification.py'])
+        self.assertEqual(R['PINS']['prepare_verification.py'],'7187adcc94c99cded2a7d75571758993e3f7acfacdc4e9ac032f9f84261c6e10')
         output=R['render'](ORIGINALS)
         self.assertEqual(output,{n:(HERE/n).read_bytes() for n in output})
         old,new=functions(ORIGINALS['launch.py']),functions(output['startup.py'])
