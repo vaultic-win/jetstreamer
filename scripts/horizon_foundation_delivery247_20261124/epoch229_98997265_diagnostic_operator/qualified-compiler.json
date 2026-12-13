@@ -1,0 +1,56 @@
+{
+  "acceptance": {
+    "path": "/var/lib/jetstreamer/horizon229-98997265-diagnostic-ab-build-dec13-v1/accepted-build.json",
+    "sha256": "49f2975a80c2f8fd91131fb19902efa312e41578e9cecb63cd2fa4eb5eb8ea46"
+  },
+  "artifact": {
+    "path": "/var/lib/jetstreamer/horizon229-98997265-diagnostic-ab-build-dec13-v1/output/diagnostic-ab",
+    "sha256": "f9fca9cd7dde08470cad870f6c02becf70cd447f2389a0cf407bd84a6517f97c"
+  },
+  "drain": {
+    "path": "/var/lib/jetstreamer/horizon229-98997265-diagnostic-ab-build-dec13-v1/verified-drain.json",
+    "sha256": "fe2749b9cb3d78c08417d3d9db57a99ff06ccd9e00b2f4057961ee8bf4716714"
+  },
+  "invocation_id": "4eecd5c6fcf548b187ba0152cf17fe4a",
+  "refs": {
+    "admission.json": {
+      "path": "/var/lib/jetstreamer/horizon229-98997265-diagnostic-ab-build-dec13-v1/admission.json",
+      "sha256": "caba55c4064832ee1b5ad4f0214dc2aba0a9c41202e30fbd5e9fb559f73196ba"
+    },
+    "deployment-seal-receipt.json": {
+      "path": "/var/lib/jetstreamer/horizon229-98997265-diagnostic-ab-build-dec13-v1/deployment-seal-receipt.json",
+      "sha256": "622d295c4ff2f37b51a35941385b5393e99975592a1c85c21864105d8a164ec4"
+    },
+    "exit.json": {
+      "path": "/var/lib/jetstreamer/horizon229-98997265-diagnostic-ab-build-dec13-v1/exit.json",
+      "sha256": "cd5547a6f5809dd655b50a607b679383f6daae22de7388f42f1adf8cd05f2e6d"
+    },
+    "launch.json": {
+      "path": "/var/lib/jetstreamer/horizon229-98997265-diagnostic-ab-build-dec13-v1/launch.json",
+      "sha256": "be0ab3508931e75845f9c8f54ab3daa11fc1ec037c42fea67ac7ca3328259e42"
+    },
+    "output/build.json": {
+      "path": "/var/lib/jetstreamer/horizon229-98997265-diagnostic-ab-build-dec13-v1/output/build.json",
+      "sha256": "d5b6784d8da4464e7b90775a65c2df356110b2aa40b60016cbd0e566347537e8"
+    },
+    "sources.json": {
+      "path": "/var/lib/jetstreamer/horizon229-98997265-diagnostic-ab-build-dec13-v1/sources.json",
+      "sha256": "81d9975d1f1e680bcd9f0c7be4d84213462f41eb6fad85aabbb9f6465a96431c"
+    }
+  },
+  "report": {
+    "path": "/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1065/completion.json",
+    "sha256": "ae5d2466bc3eee2b37ac336eabb4eb2275a18ee855a63d2a8316ae9ba2dda5ab"
+  },
+  "reviewer_artifact_rehashed": false,
+  "root_reported_native_tests": {
+    "explicit_backend": 1,
+    "ordinary": 14
+  },
+  "schema": "foundation-229-98997265-ab-qualified-compiler-binding-v1",
+  "source": {
+    "path": "/var/lib/jetstreamer/horizon229-98997265-diagnostic-ab-build-dec13-v1/sources.json",
+    "sha256": "81d9975d1f1e680bcd9f0c7be4d84213462f41eb6fad85aabbb9f6465a96431c"
+  },
+  "source_revision": "8da0a48b706a46019bb39113c2fbfff18fb8b4b4"
+}
