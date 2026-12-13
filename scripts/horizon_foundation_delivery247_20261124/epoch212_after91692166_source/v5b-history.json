@@ -1,0 +1,211 @@
+{
+  "admission_issued": false,
+  "builds": {
+    "collector": {
+      "path": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5b-collector/accepted-build.json",
+      "sha256": "610a5f3fe9c25b21ff1f432063e0952e6974955e09dd05975a2366f1e19c4a13"
+    },
+    "fleet": {
+      "path": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5b-fleet/accepted-build.json",
+      "sha256": "b477442e192455e7e4781fae44a00ecf7c3f482b499d118677ec94ba13067081"
+    },
+    "native": {
+      "path": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5b-native/accepted-build.json",
+      "sha256": "4e4fd749758c57d92e28d053451c0763e68215403042f797f213eb7d44b25831"
+    }
+  },
+  "completion": {
+    "path": "/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1059/completion.json",
+    "sha256": "9b7471aa6060925aa7f9a5e828416aaaa6971d56f65e626f8dc5bde401bd4e7c"
+  },
+  "configuration": {
+    "path": "/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1059/reporting-config.json",
+    "sha256": "b7c0a70270f8e74ea918ca6cc7f08bce2f343b7253cc846dc872fa0f5836f527"
+  },
+  "control_lineage": {
+    "base": "50de01e35ac90eed793326b102e9767fd48a934f",
+    "checked_tip": "ad88137b4b4b3e7700154a1fa7d769b46e44fbe5",
+    "compiled_unique": 947,
+    "private": "624db48629b5c878ec88e8c446ce28f48d895694",
+    "publication_authorized": false,
+    "published_paths": 1070,
+    "restored": "ef72a040f8242e2cd9f5e42e5f7deedcfff88b67"
+  },
+  "controller227": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-production-v7/controller-launch.json",
+    "sha256": "2643adeb69c2b707f461929a0f44352af72093be85bd8c0678ea23efba1dfacb"
+  },
+  "delivery256_claim": {
+    "path": "/var/lib/jetstreamer/horizon256-recovery-reader-delivery-dec13-v1/pipeline-claim.json",
+    "sha256": "47025e9c672d74f757ab3087e3f544cf5fdd5d5c00d39945f17aa865ac091612"
+  },
+  "dispatch_scopes227_ref_only": {
+    "poh": {
+      "path": "/var/lib/jetstreamer/horizon227-98265248-private-verification-after231-229-dec13-v1/dispatch-scope.json",
+      "sha256": "46beaf40750c171cb0d0dab195282ec139d9eaff32f6996830c05a653b82c5c7"
+    },
+    "strict": {
+      "path": "/var/lib/jetstreamer/horizon227-98265248-private-overlap-after231-229-dec13-v1/dispatch-scope.json",
+      "sha256": "79dd28de0ebef914955a39d0ff29f146394a0d04feb50f74fc5e46ceb6d31218"
+    }
+  },
+  "drains": {
+    "collector": {
+      "path": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5b-collector/verified-drain.json",
+      "sha256": "2d4583b60692dc2346e66788e455213caf397fd0ac8cbf58a201417f79597f7e"
+    },
+    "fleet": {
+      "path": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5b-fleet/verified-drain.json",
+      "sha256": "0554420165fb1bdb795a2798d0b307c443ce3d8cf35bdc5813d81eb6b4628d5e"
+    },
+    "native": {
+      "path": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5b-native/verified-drain.json",
+      "sha256": "45d87101012614a6c0d24a580e5c9c0cdfdf921207cf5372262d19d796e38ea8"
+    }
+  },
+  "fleet_ref_only": {
+    "path": "/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1059/fleet.json",
+    "sha256": "022910b86de1ba3679323969034de7fd14b3bb060edc12788e5cf9c66c0aa7f6"
+  },
+  "historical_admission229": {
+    "path": "/var/lib/jetstreamer/horizon229-99001853-retained-disk-v5/focused-admission.json",
+    "sha256": "13a46ebc85bc692e1ca490e1ed330f52ba4f680012c7e512e316a6fe59e85d73"
+  },
+  "historical_admission231": {
+    "path": "/var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec13-v2/admitted/admission.json",
+    "sha256": "f783affbadf32a633568cb9994224414b6cb5533ff4a7ef15ef85401432fb2a5"
+  },
+  "native_release": {
+    "path": "/var/lib/jetstreamer/horizon229-99001853-joint-controls-after227-dec13-v5b-native/native-roster-release.json",
+    "sha256": "1c08201823e49f9835d963a67218466e30f41cf62ac90d432b616a6a71aca7db"
+  },
+  "observer": {
+    "path": "/home/ubuntu/.codex/diagnostics/horizon-resume-observer-20261120-v1059.json",
+    "sha256": "44c789cec46576e3826ac49b35c23f729ff52bd44da7f3b80404d587c23c4ca3"
+  },
+  "prior_completion229_ref_only": {
+    "path": "/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1058/completion.json",
+    "sha256": "04d127c906de84d2761de3807b6a289251fb0bcc88003f4677ccbcbf2494ff14"
+  },
+  "profiles": {
+    "227": {
+      "path": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-production-v7/profile.json",
+      "sha256": "a6e31b610e52e62f6f8f3ab30060898de7ce57063a37d907fbabe600b8c98d88"
+    },
+    "229": {
+      "path": "/var/lib/jetstreamer/horizon229-99001853-retained-disk-v5/profile.json",
+      "sha256": "19c7f6f5d6b8cab3aecf8ec1f3e3910b1d0789d9addd7fbabdb41d5afcae86c1"
+    },
+    "231": {
+      "path": "/var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec13-v2/profile.json",
+      "sha256": "5310d21b66eec20380c791e77283716160de967428300f872a19784a62b54e02"
+    }
+  },
+  "projector227_ref_only": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-controller-owner-v1/account_controller.py",
+    "sha256": "3775dac894a0d9ff3c35685697d125afa9aa454db7b907e31ac06a7694f8ce3e"
+  },
+  "prospective_only": {
+    "historical_production": [
+      20,
+      21,
+      22,
+      23,
+      24,
+      25
+    ],
+    "two_core_source": [
+      20,
+      21
+    ]
+  },
+  "publication_authorized": false,
+  "qualified_controls": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-99001853-joint-controls-after227-dec13-v5/qualified-controls.json",
+    "sha256": "46e32d80b2db3b7197a1d7201bd623490540bde5a4bbe0eca086b87bbaee025b"
+  },
+  "recorded_at": "2026-12-13T19:48:39Z",
+  "recorded_owners": {
+    "227": {
+      "cpus": [
+        38,
+        39,
+        40,
+        41,
+        44,
+        45
+      ],
+      "invocation_id": "9f3f51a8e6d1402f9788c99b40d50907",
+      "unit": "horizon-qualify-227-v1625-checkpoint-retained-98265248-v7.service"
+    },
+    "229": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "invocation_id": "2402d10cd5884ddcb55eb3f7ce3473d3",
+      "unit": "horizon-qualify-229-99001853-retained-disk-v5.service"
+    },
+    "231": {
+      "cpus": [
+        16,
+        17,
+        18,
+        19,
+        26,
+        27
+      ],
+      "invocation_id": "22f75f1359874c27b608da9a88310ad5",
+      "unit": "horizon-qualify-checkpoint-continuation-231-99958116-retained-dec13-v2.service"
+    },
+    "256": {
+      "cpus": [
+        52,
+        53,
+        54,
+        55
+      ],
+      "invocation_id": "9090da0046434fa5892be998b79f78f6",
+      "unit": "horizon-upload-256-recovery-reader-dec13-v1.service"
+    }
+  },
+  "recorded_retained_ram_bytes": 27917287424,
+  "registration227": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-production-v7/launch.json",
+    "sha256": "89d955b36aa5d16d9bd68f2391432f050e5adf89ac2608e5e412096fd8c70105"
+  },
+  "registrations": {
+    "229": {
+      "registration": {
+        "path": "/var/lib/jetstreamer/horizon229-99001853-retained-disk-v5/cadence-registration.json",
+        "sha256": "d1cf634991631338a98284bdc635a7b40af34a05026fce9f15c2a04fd84e0779"
+      },
+      "watcher": {
+        "path": "/var/lib/jetstreamer/horizon229-99001853-retained-disk-v5/terminal-watcher.json",
+        "sha256": "d916ec62a0f3889c51931e4f437d51a98bf3566019d4c78b973ad2e27b3770c3"
+      }
+    },
+    "231": {
+      "registration": {
+        "path": "/var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec13-v2/cadence-registration.json",
+        "sha256": "0a79ad887d15d5043ae054631f1903537f3afafd3738e547ad1b7c724c51bbd3"
+      },
+      "watcher": {
+        "path": "/var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec13-v2/terminal-watcher.json",
+        "sha256": "eea02f6152bff5db25a3b670b881669b694b8e0810f5b55202485c90a16c5f2d"
+      }
+    }
+  },
+  "reserved": false,
+  "schema": "foundation-212-after91692166-v5b-historical-qualification-scope-v1",
+  "transition227": {
+    "path": "/var/lib/jetstreamer/horizon227-98265248-private-verification-after231-229-dec13-v1/installation.json",
+    "sha256": "abf30b048de88e81b6af4b8c648c4caff4d0c4caa7bf02b07a435ac46194aa4d"
+  }
+}
