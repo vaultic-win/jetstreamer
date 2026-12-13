@@ -120,3 +120,12 @@ post-token failures, frozen actor identity, automatic terminal handoff and
 complete deployed source coverage. It starts no service and does no census,
 fit, seal, payload read or transfer. Actual new compiler, rehearsal, installation
 and production receipts remain separate root-owned operational gates.
+
+Collector build acceptance uses its original normalized schema: admission is bound
+through launch and raw compiler proof, source_inputs becomes source_hashes,
+per_depfile_source_inputs becomes compiled_depfiles, and tests becomes
+retained_tests. The launcher reconstructs the entire normalized document before
+checking PID 1 success and physical drain. Its offline regression checks all
+three immutable E266 donor chains and compares collector reconstruction to
+the independently reviewed joint transition implementation. Those offline
+checks mock PID 1 and cgroup queries; actual launch still performs them.

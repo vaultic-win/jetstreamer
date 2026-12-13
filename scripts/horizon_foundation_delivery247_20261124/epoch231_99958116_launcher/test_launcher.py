@@ -144,6 +144,51 @@ class Launcher(unittest.TestCase):
             self.assertIn('bootstrap',calls[0][1]);self.assertTrue(calls[-1][1][1])
             self.assertNotIn(str(C['STATE']/'cadence-registration.json'),saved)
 
+    def test_actual_three_donor_schemas_match_transition_reconstruction(self):
+        # Only specifically approved immutable small JSON metadata; no binaries,
+        # source payloads, PID 1 calls, service state, fits or census are read.
+        source=Path('/home/ubuntu/.jetstreamer-private/foundation212-264-266-joint-dispatch-installer-dec13/scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266/transition.py')
+        raw=source.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'72775c64ddc794e853dea18489398a0f31fa8fe7d27501b923fcfc342231f76a')
+        tree=ast.parse(raw);fn=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='build_links')
+        branch=next(n for n in fn.body if isinstance(n,ast.If) and ast.unparse(n.test)=="kind == 'collector'")
+        assertion=next(n for n in branch.body if isinstance(n,ast.Assert) and isinstance(n.test,ast.Compare) and isinstance(n.test.left,ast.Name) and n.test.left.id=='b')
+        expression=compile(ast.Expression(assertion.test.comparators[0]),str(source),'eval')
+        m=definitions('controls.py')
+        for kind in ('native','collector','fleet'):
+            base=Path('/var/lib/jetstreamer')/('horizon266-115167580-controls-v1020-dec12-v1-'+kind)
+            def ref(p):
+                meta=p.lstat();self.assertEqual(meta.st_uid,0);self.assertFalse(meta.st_mode&0o222)
+                raw=p.read_bytes();self.assertLess(len(raw),4<<20)
+                return dict(path=str(p),sha256=hashlib.sha256(raw).hexdigest())
+            def read(r):
+                path=Path(r['path']);self.assertTrue(path.is_relative_to(base))
+                self.assertEqual(ref(path),r);return json.loads(path.read_bytes())
+            reference=ref(base/'accepted-build.json')
+            self.assertEqual(reference['sha256'],dict(native='91df41ffff0ef85aa0fb0db06c8b88d8f9a8588ebbd8dc9714b50580845fd3a8',collector='1b2c760e426611e3dc043be3e2eaa6c35cc5dff16650e0cdd0d6cb73f5f0b75b',fleet='4566edd27d3221c53938c8ce63a6fed67e218ea99182ddceea59d2b503ee7f5d')[kind])
+            accepted=read(reference)
+            proof=read(accepted['native_build']);launch=read(accepted['launch'])
+            drain_ref=ref(base/'verified-drain.json');drain=read(drain_ref)
+            h=dict(bound=read,reference=ref,clean_success=Mock(return_value=drain['pid1_success']),drained=Mock())
+            self.assertEqual(m['build_chain'](h,reference,accepted,'offline-schema-comparison',kind),drain_ref)
+            if kind=='collector':
+                refs={'output/build.json':accepted['native_build'],'launch.json':accepted['launch']}
+                other=eval(expression,dict(proof=proof,refs=refs,iid=accepted['invocation_id'],drain=drain,BUILD=accepted['source_revision']))
+                self.assertEqual(other,accepted)
+                self.assertEqual(other,m['normalized_acceptance'](kind,proof,accepted['launch'],accepted['native_build'],accepted['pid1_success'],accepted['source_revision']))
+                self.assertNotIn('admission',accepted)
+                for key in ('source_inputs','per_depfile_source_inputs','tests','artifact','additional_exact_tests'):
+                    bad=copy.deepcopy(proof);bad[key]={} if isinstance(bad[key],dict) else []
+                    try:result=m['normalized_acceptance'](kind,bad,accepted['launch'],accepted['native_build'],accepted['pid1_success'],accepted['source_revision'])
+                    except AssertionError:continue
+                    self.assertNotEqual(result,accepted,key)
+                for key in ('compiled_checkout','final_checkout','invocation_id'):
+                    bad=copy.deepcopy(proof);bad[key]='0'*40
+                    try:result=m['normalized_acceptance'](kind,bad,accepted['launch'],accepted['native_build'],accepted['pid1_success'],accepted['source_revision'])
+                    except AssertionError:continue
+                    self.assertNotEqual(result,accepted,key)
+                with self.assertRaises((AssertionError,KeyError)):m['build_chain'](h,reference,accepted,'offline-schema-comparison','native')
+
     def test_no_replace_install_fails_before_host_call_for_wrong_destination(self):
         m=definitions('install_preflight.py',CUSTODY=C['STATE']/'preflight-custody-dec13-v1',STATE=C['STATE'],NAMES=('production-preflight.json','fresh-terminal-metadata.json'))
         with patch.object(m['ctypes'],'CDLL',side_effect=RuntimeError('must not execute')) as call:

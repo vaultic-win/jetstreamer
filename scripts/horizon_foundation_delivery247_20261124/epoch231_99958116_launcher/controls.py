@@ -17,14 +17,37 @@ def common():
     return runpy.run_path(COMMON['path'])
 
 
-def build_chain(h,reference,b,boot):
+def normalized_acceptance(kind,proof,launch,native_build,cursor,revision):
+    """Reconstruct each compiler's actual receipt schema, without relabelling it."""
+    assert kind in ('native','collector','fleet')
+    if kind=='collector':
+        assert proof['compiled_checkout']==proof['final_checkout']==revision
+        assert proof['tests'] and all('test result: ok.' in out and '0 failed;' in out
+            and 'running 0 tests' not in out for out in proof['tests'])
+        assert proof['producer_admitted'] is False and proof['publication_authorized'] is False
+        return dict(schema='foundation-epoch230-joint-native-build-acceptance-v1',
+            invocation_id=proof['invocation_id'],tests_passed=True,source_revision=revision,
+            native_build=native_build,artifact=proof['artifact'],source_hashes=proof['source_inputs'],
+            retained_tests=proof['tests'],additional_exact_tests=proof['additional_exact_tests'],
+            compiled_depfiles=proof['per_depfile_source_inputs'],launch=launch,pid1_success=cursor,
+            publication_authorized=False)
+    assert proof['source_revision']==revision
+    return dict(proof,launch=launch,native_build=native_build,pid1_success=cursor)
+
+
+def build_chain(h,reference,b,boot,kind="native"):
     """Bind compiled acceptance to real PID 1 completion and physical closure."""
     base=Path(reference['path']).parent
     assert b['launch']['path']==str(base/'launch.json') and b['native_build']['path']==str(base/'output/build.json')
-    assert b['admission']['path']==str(base/'admission.json')
-    launch=h['bound'](b['launch']);compiled=h['bound'](b['native_build']);admission=h['bound'](b['admission'])
-    assert compiled=={k:v for k,v in b.items() if k not in ('launch','native_build','pid1_success')}
-    assert launch['admission']==b['admission'] and launch['owner']['InvocationID']==b['invocation_id']
+    launch=h['bound'](b['launch']);compiled=h['bound'](b['native_build'])
+    admission_ref=launch['admission'];assert admission_ref['path']==str(base/'admission.json')
+    admission=h['bound'](admission_ref)
+    assert compiled['admission']==admission_ref and launch['owner']['InvocationID']==b['invocation_id']
+    assert b==normalized_acceptance(kind,compiled,b['launch'],b['native_build'],b['pid1_success'],b['source_revision'])
+    if kind=='collector':
+        assert compiled['source_manifest']==h['reference'](base/'sources.json')
+    else:
+        assert b['admission']==admission_ref
     unit=admission['unit'];assert launch['owner']['ControlGroup']=='/system.slice/'+unit
     assert int(launch['owner']['MainPID'])>1 and admission['publication_authorized'] is False
     drain_ref=h['reference'](base/'verified-drain.json');drain=h['bound'](drain_ref)
@@ -57,7 +80,7 @@ def verify_release(reference,r,verify_installed=True):
         assert r['native_builds'][role]['path']==str(V/(CONTROL_ROOT+kind)/'accepted-build.json')
         assert b['source_revision']==PRIVATE and b['tests_passed'] and not b['publication_authorized']
         assert b['artifact']==h['reference'](b['artifact']['path'])
-        build_chain(h,r['native_builds'][role],b,r['boot_id'])
+        build_chain(h,r['native_builds'][role],b,r['boot_id'],kind)
     assert r['roster']==native['artifact'] and r['fleet']==fleet['artifact']
     assert r['retained231_99958116']['collector']==collector['artifact']
     assert r['retained231_99958116']['profile']==C['PROFILE']
