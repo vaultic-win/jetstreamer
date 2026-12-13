@@ -194,9 +194,64 @@ def checked_v7(reporter):
     """Also accept a generation already rolled from the E227-only transform."""
     embedded = literal(reporter, '_after227_source')
     old = (PRIOR.with_name('epoch227_98265248_reporting_v7')/'report.py').read_text()
+    if sha(embedded) == SPLIT_227:
+        assert reporter.count(SPLIT_227) == 1
+        return reporter
     if embedded == old:
         return v7_review(reporter)
     standalone = '_after227_source=' + repr(old) + '\n_digest=' + repr(sha(old))
     expected = literal(v7_review(standalone), '_after227_source')
     assert embedded == expected and reporter.count(sha(expected)) == 1
     return reporter
+
+
+# A dedicated opt-in keeps the historical V1055 transform reproducible.
+V1056_G = '71a43996405da2df09f4b4cd43affff7646136390651f7a716404ca810fb508b'
+SPLIT_227 = 'd913f94ec0f427ad55959c709b0b4b2494f4f5b467e3e1782ba94f272560a2b5'
+SPLIT_SUFFIX = '-joint227v7g.py'
+
+
+def check_split(roles):
+    """Check the repaired prior-context call and the complete split chain as source only."""
+    engine = roles[key(roles, 'reporting-v')]
+    embedded = literal(engine, '_after227_source')
+    assert sha(embedded) == SPLIT_227 and engine.count(SPLIT_227) == 1
+    ast.parse(embedded)
+    assert embedded.count('else:assert split_worker_evidence(claim,observed)[\'launch\']==registration') == 1
+    prior = GEN['source_function'](engine, '_configure_joint266')
+    assert prior.count('    _original_recheck_joint266(c,j,old,ref,bound)') == 1
+    assert '    recheck_joint266(c,j,old,ref,bound)' not in prior
+    assert engine.count('    after227v7.recorded(c)\n    proof=_original_configure_joint266(after227v7.prior(c),old,j,tip,ref,bound)') == 1
+    acceptance = roles[key(roles, 'accept-native-v')]
+    publisher = roles[key(roles, 'publish-scheduled-v')]
+    for text, markers in [
+        (acceptance, (
+            "sample227['status']=='unavailable' and any(r['epoch']==227 for r in result['active'])",
+            "extra=_r266.after227v7.split_worker_evidence(cut_controls[_r266.after227v7.KEY]['review']['claim'],observed)",
+            "supplement=save(NEW/'joined-227.json',extra)",
+            'split_worker_evidence=supplement,')),
+        (publisher, (
+            "split_proof=config_helper['bound'](accepted['split_worker_evidence'])",
+            "assert json.loads(json.dumps(_r266.after227v7.split_worker_evidence(claims[epoch],observed)))==split_proof",
+            "points=split_proof['points']",
+            "assert (f.st_dev,f.st_ino)==(split_proof['device'],split_proof['inode'])",
+            "measurements[epoch]['split_worker_evidence']=accepted['split_worker_evidence']")),
+    ]:
+        assert all(text.count(m) == 1 for m in markers)
+        positions = [text.index(m) for m in markers]
+        assert positions == sorted(positions)
+
+
+def adapt_split(roles, pins, *, expected=V1056_G, suffix=SPLIT_SUFFIX):
+    """An authenticated future cadence may choose new names but must preserve this evidence."""
+    assert CHECK['manifest'](roles) == expected
+    assert {n: sha(text) for n, text in roles.items()} == pins
+    check_split(roles)
+    settings = dict(expected=expected, suffix=suffix, joint=True)
+    result = adapt(roles, pins, **settings)
+    receipt = inspect(roles, result, **settings)
+    check_split(result)
+    original = literal(roles[key(roles, 'reporting-v')], '_after227_source')
+    assert literal(result[key(result, 'reporting-v')], '_after227_source') == original
+    return result, dict(receipt, split_worker_sha256=SPLIT_227,
+                        historical_recheck_retained=True, source_only=True)

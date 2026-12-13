@@ -35,3 +35,33 @@ Each substituted producer must match its registration, process, invocation and a
 The fleet reads evidence as JSON. The E227 review independently hashes the four supplemental files and two original verifier actors, keeping their references under `checked_source_files`. The joint review also verifies the 19 original and replacement non-JSON members and one verifier actor per registered replacement. The JSON scopes, seals, and all existing acceptance evidence stay bound.
 
 Run `test_live.py` and `test_joint_live.py` with `/usr/bin/python3 -IB` for ten offline cases. These use source and synthetic metadata only. The resulting tests and static hashes do not establish an observed cut, a dispatcher change, replay progress or completed verification.
+
+## Use the E227 split-worker supplement
+
+For V1056g use only the eleven entries ending in `-joint227v7g.py` in
+`outputs-v1056-joint227v7g.json`, SHA-256
+`05ed8da6c17a64275a5c31b2f3b359a629b8c51d170b487bbc1ddce309fe081f`.
+The independent digest of their sorted source map is
+`71a43996405da2df09f4b4cd43affff7646136390651f7a716404ca810fb508b`.
+
+```python
+new, receipt = t['adapt_split'](roles, pins)
+```
+
+This is an in-memory static test vector. V1056 retains its own reuse-only
+and late-publication branches. For a genuine subsequent cadence, first
+perform the ordinary roll, removing the V1056-only branches. Independently
+authenticate the new source map and pass its exact suffix and digest.
+
+```python
+new, receipt = t['adapt_split'](roles, pins, suffix=approved_suffix, expected=approved_digest)
+```
+
+The split source stays byte-identical to the V1056g module, SHA-256
+`d913f94ec0f427ad55959c709b0b4b2494f4f5b467e3e1782ba94f272560a2b5`.
+Both the original historical recheck and current outer check are required.
+The verified E227 launch, original unavailable diagnostic, two guard
+samples, process and archive identities, log prefix and same-cut progress
+remain mandatory. The V1055 vectors above are for historical regression
+tests only. They predate both the historical recheck correction and the
+E227 supplement.
