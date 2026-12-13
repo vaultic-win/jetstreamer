@@ -1,0 +1,21 @@
+{
+  "current_fit_issued": false,
+  "native_explicit_ignored_tests": 1,
+  "native_ordinary_tests": 14,
+  "native_tests_compiled": false,
+  "native_tests_executed": false,
+  "operations_executed": false,
+  "passed": true,
+  "python_synthetic_tests": 14,
+  "rust_2024_parsing_passed": true,
+  "schema": "foundation-229-98997265-ab-source-validation-v1",
+  "source_pins": {
+    "fit": "a712d5b607a2bf476440e4a9adea31aabe1b9c621e4fae5a7c6e04854376644c",
+    "native": "5aa0ee78f446442215ecc516fd691ffa03a73173ef11d9cf83e79d70169bb2a5",
+    "peer229": "c8f1317f728c9de3fa8900d21ae6d2095b2febeb2d6007dfb0a75ea86652d994",
+    "plan": "6f699639d79e4089502d5570be397ff0f3c5275d81eb565336ef431f31457b96",
+    "review": "5cc0d5583290034b6f81714915076e0f430265405f55d0a50342a42114f7552b",
+    "role229": "d0ef465f9845a0309ffad9fad8c56db0df160c4a3bca535becf2f14524ae8b60"
+  },
+  "tests_sha256": "4c1e876c397a5675e6b045db1b6ddfe214cab11a03cf07cb548a0e683620fa62"
+}
