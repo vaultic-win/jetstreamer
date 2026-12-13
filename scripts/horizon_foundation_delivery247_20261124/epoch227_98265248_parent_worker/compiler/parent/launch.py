@@ -38,6 +38,7 @@ def check():
         p=REPO/row['file'];data=os.readlink(p).encode() if p.is_symlink() else p.read_bytes();assert hashlib.sha256(data).hexdigest()==row['sha256'],p
     assert M['worker_binding']()==b['worker_binding']==read(CONTROL/'verified-worker-input.json')
     d=M['donor_binding'](b['donor_drain']);c=bound(b['released_custody']);M['released_fields'](c,b['donor_drain'],d)
+    assert M['copy_exit'](c)==b['copy_pid1_success_cursor']
     assert c['operator_revision']==b['operator_revision'] and c['source_revision']==REV and c['prefix']==b['prefix']
     assert c['capture_actor']['sha256']==ref(CONTROL/'custody.py')['sha256'] and c['capture_common']['sha256']==ref(CONTROL/'common.py')['sha256']
     assert runpy.run_path(str(CONTROL/'retained_protocol.py'))['binding_from_receipts'](b['donor_drain'])==read(CONTROL/'protocol-cache-binding.json')

@@ -23,7 +23,7 @@ def clone():
                   mtime_ns=1,ctime_ns=1)
     donor=dict(boot_id=H['BOOT'],target_image_postexit_allocated_bytes=5576830976,invocation='a'*32,
                cargo_artifact_readback=dict(unique_final_paths=1981))
-    record=dict(schema='foundation-227-98265248-private-cache-copy-v1',donor=M['CACHE_DONOR'],
+    record=dict(scope=M['COPY_SCOPE'],scope_iid='c'*32,affinity_applied_after_fit=True,schema='foundation-227-98265248-private-cache-copy-v1',donor=M['CACHE_DONOR'],
         donor_invocation=donor['invocation'],boot_id=H['BOOT'],compiler_donor=M['COMPILER_DONOR'],
         original_image=dict(metadata,path=str(M['SEED_IMAGE']),inode=6275088,filesystem_uuid=M['SEED_UUID']),
         image=dict(metadata,path=str(M['IMAGE']),inode=6275089,filesystem_uuid=M['IMAGE_UUID']),
@@ -77,7 +77,7 @@ class Parent(unittest.TestCase):
     def test_custody_mutations(self):
         data,donor=clone()
         f=M['released_fields']
-        with patch.dict(f.__globals__,current_boot=lambda:H['BOOT']):
+        with patch.dict(f.__globals__,current_boot=lambda:H['BOOT'],FOLDER=HERE.parent):
             self.assertEqual(f(data,H['PARENT'],donor),data)
             for group,key,bad in [('image','inode',6275088),('image','filesystem_uuid',M['SEED_UUID']),
                 ('original_image','allocated_bytes',5494366208),('original_image','links',2),
@@ -86,9 +86,55 @@ class Parent(unittest.TestCase):
                 ('fit','ram_bytes',0),('fit','margins',{'disk':-1})]:
                 item=deepcopy(data);item[group][key]=bad
                 with self.assertRaises(AssertionError):f(item,H['PARENT'],donor)
-            for key,bad in [('source_revision','a'*40),('donor',{}),('replay_admitted',True),
+            for key,bad in [('scope','foreign'),('scope_iid','0'*32),('affinity_applied_after_fit',False),('source_revision','a'*40),('donor',{}),('replay_admitted',True),
                             ('publication_authorized',True),('original_sha256','2'*64),('release',{})]:
                 with self.assertRaises(AssertionError):f(dict(data,**{key:bad}),H['PARENT'],donor)
+
+    @patch('os.cpu_count',return_value=128)
+    def test_scope_rejects_pre_fit_affinity(self,_):
+        sf=runpy.run_path(str(HERE/'seed_cache.py'))['scope_fields']
+        scope='foundation227-98265248-cache-copy-v2.scope'
+        d=dict(ActiveState='active',ControlGroup='/system.slice/'+scope,RuntimeMaxUSec='5min',AllowedCPUs='',
+               MemoryMax=str(1<<30),MemorySwapMax='0',InvocationID='1'*32)
+        for pinned,mask in [(False,set(range(128))),(True,{38,39,40,41})]:
+            self.assertEqual(sf(d,mask,pinned),d['InvocationID'])
+            for field,bad in [('AllowedCPUs','38-41'),('InvocationID','0'*32),('ActiveState','inactive'),
+                              ('ControlGroup','foreign'),('MemoryMax','1'),('MemorySwapMax','1'),('RuntimeMaxUSec','6min')]:
+                with self.assertRaises(AssertionError):sf(dict(d,**{field:bad}),mask,pinned)
+            with self.assertRaises(AssertionError):sf(d,mask,not pinned)
+
+    def test_copy_exit_matches_the_same_successful_scope(self):
+        record,_=clone()
+        f=M['copy_exit']
+        clean=dict(ActiveState='inactive',ControlGroup='',Job='')
+        event=dict(_PID='1',_UID='0',UNIT=M['COPY_SCOPE'],INVOCATION_ID=record['scope_iid'],
+                   MESSAGE=M['COPY_SCOPE']+': Deactivated successfully.',_BOOT_ID=H['BOOT'].replace('-',''))
+        event['__CURSOR']='test-cursor'
+        def check(value=event,state=clean,live=False):
+            with patch.dict(f.__globals__,current_boot=lambda:H['BOOT'],
+                            props=lambda *_:state,run=lambda *_:json.dumps(value)),patch.object(Path,'exists',return_value=live):
+                return f(record)
+        self.assertEqual(check(),'test-cursor')
+        for key,bad in [('_PID','10'),('_UID','1000'),('UNIT','foreign'),('INVOCATION_ID','b'*32),
+                        ('MESSAGE','failed'),('_BOOT_ID','0'*32),('__CURSOR','')]:
+            with self.assertRaises(AssertionError):check(dict(event,**{key:bad}))
+        with self.assertRaises(AssertionError):check(state=dict(clean,ActiveState='active'))
+        with self.assertRaises(AssertionError):check(live=True)
+
+    def test_no_pre_fit_self_pin(self):
+        actor=(HERE/'seed_cache.py').read_text()
+        self.assertEqual(actor.count('os.sched_setaffinity('),1)
+        self.assertLess(actor.index("fit=fitter['live']("),actor.index('os.sched_setaffinity('))
+        self.assertLess(actor.index('os.sched_setaffinity('),actor.index('proof=original_evidence('))
+        self.assertEqual(actor.count('assert confirm_scope(pinned=True)==scope_iid'),2)
+        command=(HERE/'README.md').read_text().split('--unit=foundation227-98265248-cache-copy-v2.scope')[1].split('```')[0]
+        self.assertNotIn('AllowedCPUs=',command)
+        self.assertNotIn('CPUAffinity=',command)
+        for path,fit in [(HERE.parent/'worker/admit.py','fit=live('),(HERE/'launch.py',"fit=fitter['live'](")]:
+            body=path.read_text()
+            self.assertNotIn('sched_setaffinity',body)
+            self.assertLess(body.index(fit),body.index('AllowedCPUs='))
+            self.assertLess(body.index(fit),body.index('CPUAffinity='))
 
     def test_sealed_operator_names(self):
         actual=set(H['files']('parent'))|P['DYNAMIC']

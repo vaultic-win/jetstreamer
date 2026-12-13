@@ -55,6 +55,7 @@ def prepare(revision,stage,worker,clone,report,seal):
     donor=M['donor_binding'](M['CACHE_DONOR'])
     custody=bound(clone)
     M['released_fields'](custody,M['CACHE_DONOR'],donor)
+    scope_cursor=M['copy_exit'](custody)
     assert custody['operator_revision']==revision and custody['source_revision']==REV
     assert custody['qualified_controls']['accepted']==Q['ACCEPTED']
     group=source_manifest(bound(donor['source_manifest']))
@@ -77,7 +78,7 @@ def prepare(revision,stage,worker,clone,report,seal):
         operator_revision=revision,remote_tip_verified=checks['qualified_controls']['published_tip'],
         operator_sources=checks['operator_sources'],prefix=checks['prefix'],qualified_controls=checks['qualified_controls'],
         release=Q['RELEASE'],report_completion=report,donor_drain=M['CACHE_DONOR'],released_custody=clone,
-        worker_binding=wb,source_packet=M['SOURCE'],next_routine_not_before_utc=deadline,
+        copy_pid1_success_cursor=scope_cursor,worker_binding=wb,source_packet=M['SOURCE'],next_routine_not_before_utc=deadline,
         maximum_seconds=M['MAXIMUM'],postexit_allowance_seconds=M['CUSTODY_ALLOWANCE'],
         controls={n:Q['pin'](CONTROL/n,ref(src)['sha256']) for n,src in sorted(paths.items())},
         metadata_files={'verified-worker-input.json':Q['pin'](CONTROL/'verified-worker-input.json',ref(stage/'verified-worker-input.json')['sha256'])},

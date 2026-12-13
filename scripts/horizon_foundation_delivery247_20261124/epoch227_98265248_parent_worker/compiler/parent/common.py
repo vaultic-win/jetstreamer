@@ -13,6 +13,7 @@ REV='95ed5df146e3eb9f8309b7d61ef773392c31d46c'
 OP=Path('/home/ubuntu/.jetstreamer-private/foundation227-parent-worker-v1022-dec12')
 FOLDER=OP/'scripts/horizon_foundation_delivery247_20261124/epoch227_98265248_parent_worker/compiler'
 CPUS={38,39,40,41}
+COPY_SCOPE='foundation227-98265248-cache-copy-v2.scope'
 CACHE_DONOR={'path':str(V/'horizon227-98257605-parent-build-dec12-v1/verified-drain.json'),'sha256':'71911aa342ac22ffbee746409c510d1d6fab27b0a0a84f76dc9d397d905a53fd'}
 COMPILER_DONOR=CACHE_DONOR
 SEED_IMAGE=V/'horizon230-99641735-parent-cargo-dec10-v1/target.raw'
@@ -119,6 +120,8 @@ def donor_binding(r):
 
 def released_fields(c,donor_ref,d):
     assert c['schema']=='foundation-227-98265248-private-cache-copy-v1'
+    assert c['scope']==COPY_SCOPE and c['affinity_applied_after_fit'] is True
+    assert re.fullmatch('[a-f0-9]{32}',c['scope_iid']) and int(c['scope_iid'],16)
     assert c['donor']==donor_ref==CACHE_DONOR and c['donor_invocation']==d['invocation']
     assert c['boot_id']==d['boot_id'] and c['compiler_donor']==COMPILER_DONOR
     original=c['original_image'];clone=c['image']
@@ -146,3 +149,17 @@ def released_fields(c,donor_ref,d):
 
 def current_boot():
     return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
+
+def copy_exit(record):
+    assert record['scope']==COPY_SCOPE and record['boot_id']==current_boot()
+    iid=record['scope_iid']
+    assert re.fullmatch('[a-f0-9]{32}',iid) and int(iid,16)
+    assert props(COPY_SCOPE,['ActiveState','ControlGroup','Job'])==dict(ActiveState='inactive',ControlGroup='',Job='')
+    assert not (Path('/sys/fs/cgroup/system.slice')/COPY_SCOPE).exists()
+    events=[json.loads(line) for line in run('journalctl','-b','-u',COPY_SCOPE,'-o','json','--no-pager').splitlines()]
+    successes=[e for e in events if e.get('_PID')=='1' and e.get('_UID')=='0' and e.get('UNIT')==COPY_SCOPE
+        and e.get('INVOCATION_ID')==iid and e.get('MESSAGE','').endswith('Deactivated successfully.')]
+    assert len(successes)==1 and successes[0]['_BOOT_ID']==record['boot_id'].replace('-','')
+    assert successes[0]['__CURSOR']
+    return successes[0]['__CURSOR']

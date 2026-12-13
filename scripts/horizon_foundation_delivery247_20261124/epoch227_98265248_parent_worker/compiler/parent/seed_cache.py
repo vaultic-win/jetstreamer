@@ -4,6 +4,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import subprocess
@@ -16,20 +17,32 @@ M = runpy.run_path(str(HERE/'common.py'))
 H = runpy.run_path(str(HERE.parent/'history.py'))
 Q = H['Q']
 C = runpy.run_path(str(HERE/'custody.py'))
-SCOPE = 'foundation227-98265248-cache-copy-v1.scope'
+SCOPE = M['COPY_SCOPE']
 
 
-def confirm_scope():
+def scope_fields(unit,affinity,pinned):
+    assert unit['ActiveState']=='active' and unit['ControlGroup']=='/system.slice/'+SCOPE
+    assert not unit.get('AllowedCPUs')
+    assert int(unit['MemoryMax'])==1<<30 and unit['MemorySwapMax']=='0'
+    assert unit['RuntimeMaxUSec'] in ('5min','300s','5min 0s')
+    iid=unit['InvocationID']
+    assert re.fullmatch('[0-9a-f]{32}',iid) and int(iid,16)
+    # A pinned caller is itself a contested owner in the accepted full fit.
+    # Enter with the entire host mask, then pin this process and its children.
+    if pinned:
+        assert affinity==M['CPUS']
+    else:
+        assert len(affinity)==os.cpu_count() and M['CPUS']<=affinity
+    return iid
+
+
+def confirm_scope(pinned=False):
     assert Path('/proc/self/cgroup').read_text().strip()=='0::/system.slice/'+SCOPE
     cg=Path('/sys/fs/cgroup/system.slice')/SCOPE
     assert (cg/'memory.max').read_text().strip()==str(1<<30)
     assert (cg/'memory.swap.max').read_text().strip()=='0'
-    assert (cg/'cpuset.cpus.effective').read_text().strip()=='38-41'
-    assert os.sched_getaffinity(0)==M['CPUS']
-    unit=M['props'](SCOPE,['ActiveState','RuntimeMaxUSec','AllowedCPUs','MemoryMax','MemorySwapMax'])
-    assert unit['ActiveState']=='active' and unit['AllowedCPUs']=='38-41'
-    assert int(unit['MemoryMax'])==1<<30 and unit['MemorySwapMax']=='0'
-    assert unit['RuntimeMaxUSec'] in ('5min','300s','5min 0s')
+    unit=M['props'](SCOPE,['ActiveState','InvocationID','ControlGroup','RuntimeMaxUSec','AllowedCPUs','MemoryMax','MemorySwapMax'])
+    return scope_fields(unit,os.sched_getaffinity(0),pinned)
 
 
 def original_evidence(d):
@@ -59,7 +72,7 @@ def original_evidence(d):
 
 def seed(report, revision, release_ref):
     assert __debug__ and os.geteuid()==0
-    confirm_scope()
+    scope_iid=confirm_scope()
     assert HERE==M['FOLDER']/'parent' and release_ref==M['NATIVE_RELEASE']==Q['RELEASE']
     ref,bound=M['ref'],M['bound']
     tip=Q['origin']()
@@ -76,10 +89,11 @@ def seed(report, revision, release_ref):
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         assert not directory.exists() and not directory.is_symlink()
         fitter=runpy.run_path(str(HERE.parent/'fit.py'))
+        assert confirm_scope()==scope_iid
         fit=fitter['live'](census,M['V'],M['CPUS'],1<<30,M['IMAGE_BYTES']+(16<<20),report)
         assert time.time()+360<before
         os.sched_setaffinity(0,M['CPUS'])
-        assert os.sched_getaffinity(0)==M['CPUS']
+        assert confirm_scope(pinned=True)==scope_iid
         proof=original_evidence(d)
         staging=Path(tempfile.mkdtemp(prefix='.'+directory.name+'.staging-',dir=directory.parent))
         clone=staging/destination.name
@@ -100,7 +114,8 @@ def seed(report, revision, release_ref):
             C['no_consumers'](proof)
             assert C['metadata'](clone)==result_image
             assert time.time()+60<before
-            result=dict(schema='foundation-227-98265248-private-cache-copy-v1',donor=M['CACHE_DONOR'],donor_invocation=d['invocation'],
+            assert confirm_scope(pinned=True)==scope_iid
+            result=dict(scope=SCOPE,scope_iid=scope_iid,affinity_applied_after_fit=True,schema='foundation-227-98265248-private-cache-copy-v1',donor=M['CACHE_DONOR'],donor_invocation=d['invocation'],
                 operator_revision=revision,source_revision=M['REV'],qualified_controls=checks['qualified_controls'],
                 donor_readback=d['cargo_artifact_readback'],prefix=checks['prefix'],fresh_uuid=True,compiler_donor=M['COMPILER_DONOR'],boot_id=d['boot_id'],original_image=proof,image=result_image|dict(path=str(destination),filesystem_uuid=M['IMAGE_UUID']),
                 original_sha256=source_sha,clone_sha256_before_uuid_change=copy_sha,report=report,native_census=census_ref,release=release_ref,fit=fit,
