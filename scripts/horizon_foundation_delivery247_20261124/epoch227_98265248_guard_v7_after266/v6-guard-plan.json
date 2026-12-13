@@ -1,0 +1,55 @@
+{
+  "epoch227_split_storage": {
+    "home_run_root": {
+      "birth": [
+        1797167550,
+        239104839
+      ],
+      "device": 66305,
+      "inode": 49998399
+    },
+    "maximum_scratch_used_bytes": 171731582976,
+    "minimum_free_scratch_inodes": 1024,
+    "scope": {
+      "home_output": {
+        "birth": [
+          1797167550,
+          239104839
+        ],
+        "device": 66305,
+        "inode": 49998428,
+        "mount_id": 507,
+        "unique_mount_id": 2148126793
+      },
+      "invocation_id": "2fff00621b684c57b9dd5545663e2bc8",
+      "main_pid": 2648433,
+      "mount_namespace_inode": 4026535113,
+      "schema": "jetstreamer-epoch227-split-layout-check-v1",
+      "scratch": {
+        "birth": [
+          1797167550,
+          323105079
+        ],
+        "device": 60,
+        "inode": 1,
+        "mount_id": 128,
+        "unique_mount_id": 2148126813
+      },
+      "unit": "horizon-qualify-227-v1625-checkpoint-retained-98265248-v6.service"
+    },
+    "startup": {
+      "exec_main_start_monotonic_usec": 298164399906,
+      "main_pid_start_ticks": 29816439,
+      "maximum_seconds": 90
+    }
+  },
+  "filesystem": "/home/ubuntu",
+  "invocation_id": "2fff00621b684c57b9dd5545663e2bc8",
+  "maximum_root_physical_bytes": 21558722560,
+  "maximum_worker_vmas": 3500000,
+  "minimum_free_bytes": 612789370880,
+  "receipt_directory": "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-startup-fixture-v6/guard-receipts",
+  "schema": "jetstreamer-horizon-standalone-guard-plan-v1",
+  "unit": "horizon-qualify-227-v1625-checkpoint-retained-98265248-v6.service",
+  "worker_root": "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v6"
+}
