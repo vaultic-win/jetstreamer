@@ -5,6 +5,8 @@ pub(super) mod retained98233224;
 pub(super) mod retained98241655;
 pub(super) mod retained98249569;
 pub(super) mod retained98257605;
+pub(super) mod retained98265248;
+pub(super) mod retained98265248_v7;
 pub(super) mod verification;
 
 pub struct Scope {
@@ -413,12 +415,46 @@ pub const RETAINED_98257605: Scope = Scope {
     blockhash: "AVqobLi8bFSFg5QTr1tafgkvpQxfGeUSEthp2NVyBPwW",
 };
 
+pub const RETAINED_98265248: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-retained-98265248-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98265248-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98265248-roster-v1",
+    quote_flag: "--checkpoint227-98265248-retained-quote",
+    guard: "horizon-227-checkpoint-98265248-retained-protective-v1",
+    guard_service: "horizon-227-checkpoint-98265248-retained-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98265248-retained-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-guard-build-dec13-v1/output/guard",
+    controller: "qa-227-checkpoint-98265248-retained-controller-v1.service",
+    last: 98_265_248,
+    accounts_hash: "DvghQiGPuwA2Z9vaxgY298VVLyjq7JJhcUu4tW4Tp4YV",
+    blockhash: "Dbjf3DebiWT17uTxAQ9qt83a1QSeVaVmPrpd4YmDb4aH",
+};
+pub const RETAINED_98265248_V7: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-retained-98265248-v7.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98265248-v7",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-production-v7",
+    launch_schema: "foundation-epoch227-checkpoint-98265248-launch-v7",
+    roster_schema: "foundation-epoch227-checkpoint-98265248-roster-v7",
+    quote_flag: "--checkpoint227-98265248-retained-v7-quote",
+    guard: "horizon-227-checkpoint-98265248-retained-protective-v7",
+    guard_service: "horizon-227-checkpoint-98265248-retained-protective-v7.service",
+    guard_timer: "horizon-227-checkpoint-98265248-retained-protective-v7.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-guard-build-dec13-v7/output/guard",
+    controller: "qa-227-checkpoint-98265248-retained-controller-v7.service",
+    last: 98_265_248,
+    accounts_hash: "DvghQiGPuwA2Z9vaxgY298VVLyjq7JJhcUu4tW4Tp4YV",
+    blockhash: "Dbjf3DebiWT17uTxAQ9qt83a1QSeVaVmPrpd4YmDb4aH",
+};
+
 impl Scope {
     pub(super) fn memory(&self) -> u64 {
         self.producer_memory() + GUARD_MEMORY + CONTROLLER_MEMORY
     }
 
     fn producer_memory(&self) -> u64 {
+        if [RETAINED_98265248.unit, RETAINED_98265248_V7.unit].contains(&self.unit) { return 208 << 30; }
         if [RETAINED_98249569.unit, RETAINED_98257605.unit].contains(&self.unit) {
             176 << 30
         } else if self.unit == RETAINED_98241655.unit {
@@ -429,10 +465,11 @@ impl Scope {
     }
 
     pub(super) fn uses_live_floor(&self) -> bool {
-        [RETAINED_98233224.unit, RETAINED_98241655.unit, RETAINED_98249569.unit, RETAINED_98257605.unit].contains(&self.unit)
+        [RETAINED_98233224.unit, RETAINED_98241655.unit, RETAINED_98249569.unit, RETAINED_98257605.unit, RETAINED_98265248.unit, RETAINED_98265248_V7.unit].contains(&self.unit)
     }
 
     fn home_bytes(&self) -> u64 {
+        if [RETAINED_98265248.unit, RETAINED_98265248_V7.unit].contains(&self.unit) { return (20 << 30) + (80 << 20); }
         if [RETAINED_98249569.unit, RETAINED_98257605.unit].contains(&self.unit) {
             (16 << 30) + (80 << 20)
         } else if self.unit == RETAINED_98241655.unit {
@@ -460,11 +497,17 @@ impl Scope {
         }
     }
 
+    pub(super) fn evidence_bytes(&self) -> u64 {
+        // Book sampling and external control growth both before launch and while live.
+        if [RETAINED_98265248.unit, RETAINED_98265248_V7.unit].contains(&self.unit) { (10 << 30) + (128 << 20) } else { EVIDENCE_BYTES }
+    }
+
     pub(super) fn disk(&self) -> u64 {
-        self.home_bytes() + EVIDENCE_BYTES
+        self.home_bytes() + self.evidence_bytes()
     }
 
     fn producer_cpus(&self) -> &'static str {
+        if [RETAINED_98265248.unit, RETAINED_98265248_V7.unit].contains(&self.unit) { return "38-41"; }
         if self.unit == RETAINED_98257605.unit { "16-19,28-31" } else if self.unit == RETAINED_98249569.unit {
             "28-35"
         } else if self.unit == RETAINED_98241655.unit {
@@ -480,7 +523,12 @@ impl Scope {
         }
     }
 
+    pub(super) fn quote_width(&self) -> usize {
+        if [RETAINED_98265248.unit, RETAINED_98265248_V7.unit].contains(&self.unit) { 6 } else { 10 }
+    }
+
     pub(super) fn cpu_group(&self) -> (&'static str, &'static str) {
+        if [RETAINED_98265248.unit, RETAINED_98265248_V7.unit].contains(&self.unit) { return ("38-41,44-45", "38-41,44-45,102-105,108-109"); }
         if self.unit == RETAINED_98257605.unit { ("16-19,26-31", "16-19,26-31,80-83,90-95") } else if self.unit == RETAINED_98249569.unit {
             ("28-37", "28-37,92-101")
         } else if self.unit == RETAINED_98241655.unit {
@@ -497,14 +545,17 @@ impl Scope {
     }
 
     pub(super) fn guard_cpu(&self) -> u64 {
+        if [RETAINED_98265248.unit, RETAINED_98265248_V7.unit].contains(&self.unit) { return 44; }
         if self.unit == RETAINED_98257605.unit { 26 } else if self.unit == RETAINED_98249569.unit { 36 } else { GUARD_CPU }
     }
 
     pub(super) fn controller_cpu(&self) -> (&'static str, &'static str) {
+        if [RETAINED_98265248.unit, RETAINED_98265248_V7.unit].contains(&self.unit) { return ("45", "45,109"); }
         if self.unit == RETAINED_98257605.unit { ("27", "27,91") } else if self.unit == RETAINED_98249569.unit { ("37", "37,101") } else { ("8", CONTROLLER_EXCLUSIVE) }
     }
 
     fn tmpfs_bytes(&self) -> u64 {
+        if [RETAINED_98265248.unit, RETAINED_98265248_V7.unit].contains(&self.unit) { return 160 << 30; }
         if [RETAINED_98249569.unit, RETAINED_98257605.unit].contains(&self.unit) { 128 << 30 } else { TMPFS }
     }
 
@@ -541,6 +592,8 @@ impl Scope {
 pub const ROUTES: &[&Scope] = &[
     &RETAINED_98249569,
     &RETAINED_98257605,
+    &RETAINED_98265248,
+    &RETAINED_98265248_V7,
     &PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT, &FOLLOWING, &EXTENSION, &CHECKPOINT_98133478,
     &CHECKPOINT_98140845, &CHECKPOINT_98148166, &CHECKPOINT_98155903, &CHECKPOINT_98163407,
     &CHECKPOINT_98170549, &CHECKPOINT_98178132, &CHECKPOINT_98186081, &CHECKPOINT_98193743, &CHECKPOINT_98201772, &CHECKPOINT_98209556, &CHECKPOINT_98217355, &CHECKPOINT_98225281, &RETAINED_98233224, &RETAINED_98241655,
@@ -1041,7 +1094,13 @@ fn verify_retained_overlap(checkpoint: &Scope, window: &Value, poh: &Bound, veri
 }
 
 fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)> {
-    let profile_sha = if route.unit == RETAINED_98257605.unit {
+    let profile_sha = if route.unit == RETAINED_98265248_V7.unit {
+        option_env!("JETSTREAMER_EPOCH227_98265248_V7_PROFILE_SHA256")
+            .context("compile the roster with the genuinely qualified E227 V7 profile")?
+    } else if route.unit == RETAINED_98265248.unit {
+        option_env!("JETSTREAMER_EPOCH227_98265248_RETAINED_PROFILE_SHA256")
+            .context("compile the roster with the sealed epoch 227 98265248 retained profile")?
+    } else if route.unit == RETAINED_98257605.unit {
         option_env!("JETSTREAMER_EPOCH227_98257605_RETAINED_PROFILE_SHA256")
             .context("compile the roster with the sealed epoch 227 98257605 retained profile")?
     } else if route.unit == RETAINED_98249569.unit {
@@ -1109,7 +1168,7 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
     let profile = reference.sealed()?;
     let capability = binding(&profile["capability"])?.sealed()?;
     let fixture = binding(&profile["startup_fixture"])?.sealed()?;
-    let fixture_mount_count = if [RETAINED_98241655.unit, RETAINED_98249569.unit, RETAINED_98257605.unit].contains(&route.unit) {
+    let fixture_mount_count = if [RETAINED_98241655.unit, RETAINED_98249569.unit, RETAINED_98257605.unit, RETAINED_98265248.unit, RETAINED_98265248_V7.unit].contains(&route.unit) {
         7
     } else if route.unit == RETAINED_98233224.unit {
         6
@@ -1117,7 +1176,7 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
         3
     };
     ensure!(
-        profile["schema"] == format!("foundation-epoch227-checkpoint-{}-prepared-profile-v1", route.last)
+        profile["schema"] == format!("foundation-epoch227-checkpoint-{}-prepared-profile-v{}", route.last, if route.unit == RETAINED_98265248_V7.unit {7} else {1})
             && profile["unit"] == route.unit
             && profile["run_root"] == route.run_root
             && profile["terminal_slot"] == route.last
@@ -1139,7 +1198,11 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
         binding(&profile[field])?.artifact()?;
     }
     let launch = binding(&profile["predecessor_launch"])?;
-    let predecessor = if route.unit == RETAINED_98257605.unit {
+    let predecessor = if route.unit == RETAINED_98265248_V7.unit {
+        retained98265248_v7::check_profile(&profile, &capability, &fixture, &launch)?
+    } else if route.unit == RETAINED_98265248.unit {
+        retained98265248::check_profile(&profile, &capability, &fixture, &launch)?
+    } else if route.unit == RETAINED_98257605.unit {
         retained98257605::check_profile(&profile, &capability, &fixture, &launch)?
     } else if route.unit == RETAINED_98249569.unit {
         retained98249569::check_profile(&profile, &capability, &fixture, &launch)?
@@ -1293,11 +1356,17 @@ pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
         evidence["namespace_preflight"] = scope["namespace_preflight"].clone();
         evidence["predecessor_poh_drain"] = scope["predecessor_poh_drain"].clone();
     }
+    if [RETAINED_98265248.unit, RETAINED_98265248_V7.unit].contains(&route.unit) {
+        for name in ["copied_worker_eof_drain", "predecessor_strict_overlap", "predecessor_strict_drain",
+                     "predecessor_strict_recovery", "predecessor_strict_original_failure", "predecessor_strict_collector"] {
+            evidence[name] = scope[name].clone();
+        }
+    }
     Ok(evidence)
 }
 
 pub(super) fn quote(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> {
-    let minimum = if route.uses_live_floor() { EVIDENCE_BYTES } else { MINIMUM_FREE };
+    let minimum = if route.uses_live_floor() { route.evidence_bytes() } else { MINIMUM_FREE };
     ensure!(
         floor >= minimum && inputs(route, &binding(&prepared["profile"])?)? == *prepared,
         "epoch 227 checkpoint source or protected floor changed during pricing"
@@ -1315,7 +1384,7 @@ fn quote_evidence(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> 
         "controller_cpu":route.controller_cpu().0.parse::<u64>()?, "exclusive_online_cpus":units::parse_cpu_list(route.cpu_group().1)?,
         "producer_memory_bytes":route.producer_memory(), "guard_memory_bytes":GUARD_MEMORY,
         "controller_memory_bytes":CONTROLLER_MEMORY, "tmpfs_bytes_inside_producer_cgroup":route.tmpfs_bytes(),
-        "maximum_swap_bytes":0, "home_tree_bytes":route.home_bytes(), "external_evidence_bytes":EVIDENCE_BYTES,
+        "maximum_swap_bytes":0, "home_tree_bytes":route.home_bytes(), "external_evidence_bytes":route.evidence_bytes(),
         "minimum_free_bytes":floor, "natural_completion":true, "publication_authorized":false,
         "entry_replay_authorized":false,
     }))
@@ -1378,7 +1447,7 @@ fn registration(route: &Scope, reference: &Bound) -> Result<Value> {
     let issued = &release["producer"];
     let protected_start = &startup_sample["epoch227_startup"];
     let append = &launch["append_log"];
-    let minimum = if route.uses_live_floor() { EVIDENCE_BYTES } else { MINIMUM_FREE };
+    let minimum = if route.uses_live_floor() { route.evidence_bytes() } else { MINIMUM_FREE };
     let booked_floor = roster["capacity"]["checkpoint_227_worker_guard_floor_bytes"]
         .as_u64()
         .or_else(|| roster["capacity"]["guard_floor_bytes"].as_u64());
@@ -1452,6 +1521,7 @@ fn registration(route: &Scope, reference: &Bound) -> Result<Value> {
             && num(append, "inode")? > 0,
         "epoch 227 checkpoint launch, complete fit or invocation-bound startup proof changed"
     );
+    if route.unit == RETAINED_98265248_V7.unit { retained98265248_v7::registration_alias(&launch)?; }
     Ok(launch)
 }
 
@@ -1501,6 +1571,7 @@ pub fn check_live_process(launch: &Value, owner: &Value) -> Result<()> {
             && process_ticks(pid)? == ticks,
         "epoch 227 checkpoint live node, append log or producer limits changed"
     );
+    if route.unit == RETAINED_98265248_V7.unit { retained98265248_v7::live_alias(launch)?; }
     Ok(())
 }
 
@@ -1540,7 +1611,7 @@ pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> 
         guard_booking: json!({
             "sample":launch["active_guard"], "floor_bytes":plan["minimum_free_bytes"], "cap_bytes":route.home_bytes(),
         }),
-        receipt_disk: EVIDENCE_BYTES,
+        receipt_disk: route.evidence_bytes(),
     })
 }
 
