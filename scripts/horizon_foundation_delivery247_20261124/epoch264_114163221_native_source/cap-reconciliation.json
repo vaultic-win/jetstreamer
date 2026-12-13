@@ -1,0 +1,170 @@
+{
+  "schema": "foundation-264-114163221-offline-cap-reconciliation-v1",
+  "source_only": true,
+  "observed_live": false,
+  "admission_issued": false,
+  "allocated_or_reserved": false,
+  "resource_policy_changed": false,
+  "root_latest_preserved_tree_cap_bytes": 519691042816,
+  "cap_history": [
+    {
+      "endpoint": 114149276,
+      "cap_bytes": 519691042816,
+      "evidence": {
+        "path": "/var/lib/jetstreamer/horizon264-114149276-retained-disk-v3/profile.json",
+        "sha256": "c98249c84aa6236bf4b110cc06f5cb0f5a91fece1c5ca899480301204b3df7d8"
+      },
+      "meaning": "actual prior profile ceiling, not a measured final tree"
+    },
+    {
+      "endpoint": 114156709,
+      "cap_bytes": 755914244096,
+      "evidence": {
+        "path": "/var/lib/jetstreamer/horizon264-114156709-retained-disk-v1/profile.json",
+        "sha256": "32181df1e7e5ede8e8734421e221769acbe049bff10d9e5fec01b56ae09ba8e0"
+      },
+      "guard_evidence": {
+        "path": "/var/lib/jetstreamer/horizon264-114156709-retained-disk-v1/guard-plan.json",
+        "sha256": "d18f89964d31ccbdd649e1ae5252a216d75c6568742baf03459ea10c525029c4"
+      },
+      "meaning": "actual succeeding replay cap, successful producer and full/strict closure; late guard failure retained"
+    },
+    {
+      "endpoint": 114163221,
+      "cap_bytes": 927712935936,
+      "meaning": "earlier root-approved inert forecast candidate, not admission or current occupancy"
+    }
+  ],
+  "forecast_input": {
+    "latest_measured_slot": 114147593,
+    "latest_measured_bytes": 463752302592,
+    "latest_delta_bytes": 68796940288,
+    "latest_delta_slots": 3532,
+    "failed_anchor_slot": 114144636,
+    "failed_anchor_bytes": 412978851840,
+    "target_slot": 114163221,
+    "bootstrap_slot": 114128536,
+    "new_positions": 6512,
+    "full_positions": 34685
+  },
+  "forecasts_bytes": {
+    "recent_slope": 768157337366,
+    "anchored_max": 808357696886,
+    "proportional_stress": 889700091682
+  },
+  "options": [
+    {
+      "tree_gib": 484,
+      "tree_bytes": 519691042816,
+      "sampling_and_evidence_bytes": 10871635968,
+      "total_candidate_incremental_bytes": 530562678784,
+      "forecast_margins_bytes": {
+        "recent_slope": -248466294550,
+        "anchored_max": -288666654070,
+        "proportional_stress": -370009048866
+      }
+    },
+    {
+      "tree_gib": 704,
+      "tree_bytes": 755914244096,
+      "sampling_and_evidence_bytes": 10871635968,
+      "total_candidate_incremental_bytes": 766785880064,
+      "forecast_margins_bytes": {
+        "recent_slope": -12243093270,
+        "anchored_max": -52443452790,
+        "proportional_stress": -133785847586
+      }
+    },
+    {
+      "tree_gib": 804,
+      "tree_bytes": 863288426496,
+      "sampling_and_evidence_bytes": 10871635968,
+      "total_candidate_incremental_bytes": 874160062464,
+      "forecast_margins_bytes": {
+        "recent_slope": 95131089130,
+        "anchored_max": 54930729610,
+        "proportional_stress": -26411665186
+      }
+    },
+    {
+      "tree_gib": 832,
+      "tree_bytes": 893353197568,
+      "sampling_and_evidence_bytes": 10871635968,
+      "total_candidate_incremental_bytes": 904224833536,
+      "forecast_margins_bytes": {
+        "recent_slope": 125195860202,
+        "anchored_max": 84995500682,
+        "proportional_stress": 3653105886
+      }
+    },
+    {
+      "tree_gib": 864,
+      "tree_bytes": 927712935936,
+      "sampling_and_evidence_bytes": 10871635968,
+      "total_candidate_incremental_bytes": 938584571904,
+      "forecast_margins_bytes": {
+        "recent_slope": 159555598570,
+        "anchored_max": 119355239050,
+        "proportional_stress": 38012844254
+      }
+    }
+  ],
+  "actual_final_tree_at114156709_known": false,
+  "new_snapshot_bytes": 0,
+  "existing_inputs_and_retained_archives_counted_only_in_measured_free_space": true,
+  "closed_lane_future_growth_charge": 0,
+  "reclamation_credited_bytes": 0,
+  "required_before_runtime": [
+    "root resolves latest484GiB instruction against actual704GiB predecessor and independent114163221 forecasts; preserve original pins until explicit choice",
+    "named last successful late guard physical-tree sample and final tree/memory event receipt if already recorded; do not infer from cap or terminal success",
+    "fresh current owner-inclusive fit using the selected new candidate only; existing closed bytes are filesystem baseline",
+    "actual no-consumer cleanup or authorized scratch holding only earns space after retirement; none assumed here",
+    "fresh exact GCS metadata and native source qualification, new guard/ledger/runtime envelope qualification before launch"
+  ],
+  "recommendation": "484GiB is not supported for full114163221 by any retained forecast.864GiB remains a defensible explicitly uncertain forecast candidate (35.4GiB above proportional stress), requiring root selection and fresh fit; no live or production cap changed. Alternative continuation/reclaim route would require separate qualified checkpoint/ledger evidence.",
+  "evidence": {
+    "/home/ubuntu/.jetstreamer-private/foundation264-114163221-source-v5b-dec13/scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_retained_v3/prospective-budget.json": {
+      "sha256": "e54458bb562e5ae55c08cbfd9ea3f24235a938911a7dec7f40f301310a010466",
+      "bytes": 3678
+    },
+    "/home/ubuntu/.jetstreamer-private/foundation264-114163221-source-v5b-dec13/scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/budget-review.json": {
+      "sha256": "ca1e12500423cb305f096e8215cf202f0f829158fbf87168e850fc52da915a9c",
+      "bytes": 6976
+    },
+    "/home/ubuntu/.jetstreamer-private/foundation264-114163221-source-v5b-dec13/scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/resource-selection.json": {
+      "sha256": "6b3b7dc81bd82166dab68fea8d8af78a3b3bf8333a768aaf0ebdc81877eead6f",
+      "bytes": 878
+    },
+    "/home/ubuntu/.jetstreamer-private/foundation264-114163221-source-v5b-dec13/scripts/horizon_foundation_delivery247_20261124/epoch264_114163221_source/budget-review.json": {
+      "sha256": "47ef0d6eac4f95aaf717a1d501e83e3952e0d83116c72b4a1187297cb4956a9e",
+      "bytes": 3741
+    },
+    "/var/lib/jetstreamer/horizon264-114156709-retained-disk-v1/profile.json": {
+      "sha256": "32181df1e7e5ede8e8734421e221769acbe049bff10d9e5fec01b56ae09ba8e0",
+      "bytes": 17463
+    },
+    "/var/lib/jetstreamer/horizon264-114156709-retained-disk-v1/guard-plan.json": {
+      "sha256": "d18f89964d31ccbdd649e1ae5252a216d75c6568742baf03459ea10c525029c4",
+      "bytes": 528
+    },
+    "/var/lib/jetstreamer/horizon264-114156709-retained-disk-v1/terminal.json": {
+      "sha256": "0e91a50b6a5d26163c4fbf0113d17c5e85e2c2685fcb925bfe47c8c8c9b11a60",
+      "bytes": 16241
+    },
+    "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-strict-collector-closure-v1046.json": {
+      "sha256": "d75bd6a030a2af9968c63e11fd36550e417e5949bacffab7982a1ba46781745e",
+      "bytes": 4740
+    },
+    "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-114163221-metadata-v1047-dec13-v1/rpc-only/index-only.json": {
+      "sha256": "2c62ed7194cb282bd3e215e3cc9f357e01ca6a3ea63e5c750622053a91aa7f33",
+      "bytes": 2085
+    }
+  },
+  "validation": {
+    "nine_anchor_models_recomputed": 9,
+    "all_three_forecasts_match_published_budget": true,
+    "actual704GiB_profile_and_guard_equal": true,
+    "strict_and_source_positions_reconciled": true,
+    "tests_native_or_runtime": false
+  }
+}

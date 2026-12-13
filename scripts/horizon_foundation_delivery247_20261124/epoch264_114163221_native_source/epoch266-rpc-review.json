@@ -1,0 +1,71 @@
+{
+  "captured_at": "2026-12-13T18:48:06.066707+00:00",
+  "census": {
+    "path": "/home/ubuntu/.jetstreamer-private/266-next-115181040-metadata-dec13-v1/finalized-census.json",
+    "sha256": "ca7463d2ba6c17f6b97bc7fc6fc215c504b1ca8813f5cec4fdfaf6b8241388c0"
+  },
+  "checked_rpc_files": 58,
+  "compiler_started": false,
+  "edges": {
+    "first": {
+      "blockHeight": 103885601,
+      "blockTime": 1641552096,
+      "blockhash": "HiwqBNe9f51ZNysHsndbEHAriZLDAQBaKu6iMi8JmxCo",
+      "parentSlot": 115174703,
+      "previousBlockhash": "6Ntwmsk5qKkEeQs6Y5HkEmoksV7zFDGChrTmoeQGiBnc",
+      "slot": 115174705
+    },
+    "last": {
+      "blockHeight": 103891000,
+      "blockTime": 1641556085,
+      "blockhash": "FRR1EMU3HiJhWFN8VeD5A1z9zRuuUppYzHFo6R1etejL",
+      "parentSlot": 115181035,
+      "previousBlockhash": "DvEeWoBDwh4CHfxZrfVdGvaJCFc9wZUtTHXQ8JCcysfz",
+      "slot": 115181040
+    },
+    "parent": {
+      "blockHeight": 103890999,
+      "blockTime": 1641556083,
+      "blockhash": "DvEeWoBDwh4CHfxZrfVdGvaJCFc9wZUtTHXQ8JCcysfz",
+      "parentSlot": 115181034,
+      "previousBlockhash": "A4FQHXo2WPTL9azNMpGt92KhoGkZQnCP2KHQieAFCEDY",
+      "slot": 115181035
+    },
+    "seam": {
+      "blockHeight": 103885600,
+      "blockTime": 1641552095,
+      "blockhash": "6Ntwmsk5qKkEeQs6Y5HkEmoksV7zFDGChrTmoeQGiBnc",
+      "parentSlot": 115174702,
+      "previousBlockhash": "FYcz7Wb7zSGShB4uQj7Gg7SrqC4UjKBomA2Vksq2kTz9",
+      "slot": 115174703
+    }
+  },
+  "fresh_gcs_checked": false,
+  "full": {
+    "blocks": 39400,
+    "positions": 47307,
+    "skips": 7907
+  },
+  "native_original_index_checked": false,
+  "new": {
+    "blocks": 5400,
+    "positions": 6337,
+    "skips": 937
+  },
+  "operational_receipt": false,
+  "prior_gcs": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/266-115174703-gcs-headers-v1031-v1/verified.json",
+    "sha256": "558d10f6f0e7c96b7b05fa2d424cabca927e388f02b8d9eacb0386f7db3b504e"
+  },
+  "prior_gcs_does_not_include_target": true,
+  "publication_authorized": false,
+  "replay_admitted": false,
+  "schema": "foundation-266-115181040-offline-census-review-v1",
+  "source_commit": "e8e2de28241ee66476d48a620399f3c8b26ca34c",
+  "source_files": {
+    "/home/ubuntu/.jetstreamer-private/foundation266-next115181040-source-dec13/scripts/horizon_foundation_delivery247_20261124/epoch266_115181040_retained_source/capture_plan.py": "437c45a2ea83e448411eedd0426063aa8f1acb0367ed5743d4413e12eea33b50",
+    "/home/ubuntu/.jetstreamer-private/foundation266-next115181040-source-dec13/scripts/horizon_foundation_delivery247_20261124/epoch266_115181040_retained_source/common.py": "13ffd49f3bf6fac9a62661b7e77a6da359d2348adb9ab1f178710b1715344fb3",
+    "/home/ubuntu/.jetstreamer-private/foundation266-next115181040-source-dec13/scripts/horizon_foundation_delivery247_20261124/epoch266_115181040_retained_source/metadata.py": "88134df1092036bc1ae44443839672316a086e815a20744088ad5830dd396910",
+    "/home/ubuntu/.jetstreamer-private/foundation266-next115181040-source-dec13/scripts/horizon_foundation_delivery247_20261124/epoch266_115181040_retained_source/pins.json": "20b43a37d9862b8b1ac2e964b7d04522586ff58b4c5b895bf7243325ed40358f"
+  }
+}
