@@ -10,6 +10,8 @@ The actual V1 failure was a UID-1000 PermissionError opening root-only
 `parent-exec-view-dec12-v3/verified-drain.json`. V2 copies only that receipt and
 its exact parser-source receipt into a new root-only metadata directory. The
 copies are root:1000, mode 0440, new inodes, with the originals' exact digests.
+PID1 MountFlags=private makes the namespace private before the first guard; the
+frozen actor retains its own later recursive MS_PRIVATE operation and checks.
 Private tmpfs parent overlays plus individual read-only/noexec file binds expose
 them only at the actor's required paths. The original 18 source views and two
 admitted views retain every existing mount/custody check. The two added regular

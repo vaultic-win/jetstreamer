@@ -47,9 +47,9 @@ class Projection(unittest.TestCase):
         scope=json.loads(PRIOR);before=scope['properties'];after=P['properties'](before,mirrors())
         self.assertEqual(scope['profile']['file_bindings'],json.loads(PRIOR)['profile']['file_bindings'])
         self.assertEqual(len(scope['profile']['file_bindings']),20)
-        allowed={'BindReadOnlyPaths','BindPaths','TemporaryFileSystem','NoExecPaths'}
+        allowed={'BindReadOnlyPaths','BindPaths','TemporaryFileSystem','NoExecPaths','MountFlags'}
         self.assertEqual({k: v for k,v in before.items() if k not in allowed},{k:v for k,v in after.items() if k not in allowed})
-        self.assertEqual(after['MemoryMax'],str(192<<30));self.assertEqual(after['AllowedCPUs'],'16-19')
+        self.assertEqual(after['MountFlags'],'private');self.assertEqual(after['MemoryMax'],str(192<<30));self.assertEqual(after['AllowedCPUs'],'16-19')
         self.assertEqual(after['BindPaths'],str(PHYSICAL/'bootstrap-proof')+':'+str(LOGICAL/'bootstrap-proof'))
         self.assertNotIn(str(LOGICAL/'guard-plan.json'),after['BindReadOnlyPaths'])
         self.assertIn(str(PHYSICAL/'guard-proof-readable')+':'+str(LOGICAL/'guard-proof-readable'),after['BindReadOnlyPaths'])
