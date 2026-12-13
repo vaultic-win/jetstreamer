@@ -1,0 +1,426 @@
+"""Mount seven held227 inputs and exercise the exact retained CLI through its kernel-denied worker exec."""
+
+import datetime
+import fcntl
+import hashlib
+import json
+import os
+import re
+import resource
+import runpy
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+BASE = Path("/var/lib/jetstreamer")
+CONTRACT = runpy.run_path(str(Path(__file__).resolve().parent / 'contract.py'))
+KIT=CONTRACT['KIT'];ROSTER=Path(CONTRACT['NATIVE']['path'])
+PRODUCTION=CONTRACT['ROOT'];FIXTURE=PRODUCTION
+UNIT=CONTRACT['UNIT'];GUARD_UNIT=UNIT.removesuffix('.service')+'-guard.service'
+CPU,GUARD_CPU=CONTRACT['CPU'],CONTRACT['GUARD_CPU']
+SELECTOR=runpy.run_path(str(Path(__file__).resolve().parent/'selection.py'))
+common=runpy.run_path(str(Path(__file__).resolve().parent/'fixture_eof.py'))
+ref,bound,save,cmd,props,until,flags,identity,mkdir,systemd,pid1=(
+    common[k] for k in ('ref','bound','save','cmd','props','until','flags','identity','mkdir','systemd','pid1'))
+
+
+def checked(path,expected):
+    return bound(dict(path=str(path),sha256=expected))
+
+
+def denied_worker_exec(log, trace, root):
+    """Require the terminal diagnostic and the one kernel exec attempt to name the same path."""
+    pattern = (
+        re.escape(str(root)) + r"/jetstreamer-historical-parent-[a-zA-Z0-9_-]+/bound-worker/historical-worker"
+    )
+    [error] = [line for line in log.splitlines() if line.startswith("error:")]
+    match = re.fullmatch(
+        r"error: historical worker startup failed: failed to spawn historical worker ("
+        + pattern
+        + r"): Permission denied \(os error 13\)",
+        error,
+    )
+    assert match and error == log.rstrip().splitlines()[-1], error
+    executable = match.group(1)
+    [attempt] = [
+        line for line in trace.splitlines() if 'execve("' in line and '/bound-worker/historical-worker"' in line
+    ]
+    assert 'execve("' + executable + '",' in attempt and attempt.endswith("= -1 EACCES (Permission denied)"), (
+        attempt
+    )
+    return executable
+
+
+def metadata_aliases(d):
+    # Exact parent argv hard-pins these canonical paths; no alternate path is accepted.
+    assert d['metadata_aliases']==[]
+    assert d['checkpoint_names']==CONTRACT['TEMPLATE']['checkpoint_names']
+    assert d['argv'][6]=='--epoch-hashes='+d['checkpoint_names']['path']
+    return []
+
+
+def readonly_bind_assignment(d):
+    # systemd-run's bind transport treats an empty source token as an error.
+    # Include only these eight declared binds.
+    assert d["metadata_aliases"] == []
+    pairs = [(r["path"], r["destination"]) for r in d["bindings"]]
+    pairs.append((d["worker"]["path"], d["worker"]["path"]))
+    assert len(pairs) == 8
+    for pair in pairs:
+        for path in pair:
+            assert isinstance(path, str) and Path(path).is_absolute()
+            assert not any(c.isspace() for c in path) and ":" not in path
+    value = " ".join(a + ":" + b for a, b in pairs)
+    assert value.split(" ") == [a + ":" + b for a, b in pairs]
+    return value
+
+
+def inside(expected):
+    d = checked(KIT / "scope.json", expected)
+    metadata_aliases(d)
+    LIMITS=d["resources"]; LIMIT=LIMITS["file_size_bytes"]
+    assert LIMITS==CONTRACT["limits"](Path(d["worker"]["path"]).stat().st_size)
+    assert (
+        os.getuid() == 1000
+        and os.sched_getaffinity(0) == {CPU}
+        and {i for _, i in socket.if_nameindex()} == {"lo"}
+    )
+    assert Path("/proc/self/cgroup").read_text().strip() == "0::/system.slice/" + UNIT
+    group = Path("/sys/fs/cgroup/system.slice") / UNIT
+    assert (group / "memory.max").read_text().strip() == str(2 << 30) and (
+        group / "memory.swap.max"
+    ).read_text().strip() == "0"
+    assert resource.getrlimit(resource.RLIMIT_FSIZE) == (LIMIT, LIMIT)
+    for row in d["bindings"]:
+        p = Path(row["destination"])
+        assert identity(p) == {k: row[k] for k in identity(p)} and {"ro","noexec"}<=flags(p), p
+    for name in ("scratch", "state", "output"):
+        p = FIXTURE / name
+        assert {"noexec", "rw"} <= flags(p) and cmd(["findmnt", "-T", p, "-n", "-o", "FSTYPE"]) == "ext4"
+    assert "ro" in flags(FIXTURE / "ledger" / "compact-indexes")
+    assert d["environment"]["JETSTREAMER_HISTORICAL_WORKER_V1_6_25"] == d["worker"]["path"]
+    worker_flags = flags(d["worker"]["path"])
+    assert {"ro", "noexec"} <= worker_flags, worker_flags
+    assert ref(d["worker"]["path"]) == d["worker"]
+    assert ref(d["argv"][0]) == d["node"] and ref(d["checkpoint_names"]["path"]) == d["checkpoint_names"]
+    # Exact canonical metadata and all seven inputs are opened by the real service UID.
+    for r in (d['checkpoint_names'],d['predecessor_segment']):
+        assert {'ro','noexec'}<=flags(r['path']) and ref(r['path'])==r
+    for row in d["bindings"]:
+        with Path(row["destination"]).open("rb") as readable:
+            assert readable.fileno() >= 0  # Zero payload bytes read.
+    capability_env=dict(d['environment'],PATH='/usr/bin:/bin')
+    cap=subprocess.run([d['node']['path'],'--epoch227-98265248-retained-capability'],env=capability_env,check=True,capture_output=True,text=True,timeout=15)
+    assert json.loads(cap.stdout)==d['expected_capability']
+    ready = {
+        "invocation": os.environ["INVOCATION_ID"],
+        "pid": os.getpid(),
+        "scope_sha256": expected,
+        "namespace": Path("/proc/self/ns/mnt").stat().st_ino,
+    }
+    save(FIXTURE / "receipts/ready.json", ready, 0o400)
+    until(lambda: (KIT / "release.json").exists(), 35)
+    assert json.loads((KIT / "release.json").read_bytes())["ready"] == ready
+    env = dict(d["environment"], PATH="/usr/bin:/bin", HOME=str(FIXTURE / "scratch"))
+    trace = FIXTURE / "receipts/exec.trace"
+    tracer = ["/usr/bin/strace", "-f", "-qq", "-e", "trace=execve", "-s", "512", "-o", str(trace), "--"]
+    cli = subprocess.run(tracer + d["argv"], check=False, capture_output=True, timeout=LIMITS['copy_and_exec_timeout_seconds'], env=env, text=True)
+    log = cli.stdout + cli.stderr
+    save(FIXTURE / "receipts/node.json", {"returncode": cli.returncode, "log": log}, 0o400)
+    assert cli.returncode == 1, (cli.returncode, log[-1800:])
+    for marker in (
+        "bootstrap 98217355",
+        "98217356..=98265248",
+        "snapshot verification: 7 snapshot hash(es)",
+        "selected execution profile solana-v1.6.25 (Candidate) for slots 98217356..98265249",
+        "6 post-bootstrap checkpoint(s) in replay range",
+        "starting isolated solana-v1.6.25 worker " + d["worker"]["path"],
+    ):
+        assert marker in log, marker
+    exec_root = FIXTURE / "scratch/.historical-runtime"
+    denied_path = denied_worker_exec(log, trace.read_text(), exec_root)
+    assert not list((FIXTURE / "output").iterdir()) and not list(exec_root.iterdir())
+    assert ref(d["worker"]["path"]) == d["worker"] and "noexec" in flags(exec_root)
+    print(
+        json.dumps(
+            {
+                "invocation": ready["invocation"],
+                "node_log": log,
+                "returncode": cli.returncode,
+                "readonly_inputs": len(d["bindings"]),
+                "metadata_aliases": d["metadata_aliases"],
+                "uid1000_input_opens": True,
+                "metadata_readonly_noexec": True,
+                "worker_source_sha256": d["worker"]["sha256"],
+                "kernel_worker_execve_errno": "EACCES",
+                "denied_bound_executable": denied_path,
+                "bound_worker_noexec": True,
+                "exec_trace_sha256": ref(trace)["sha256"],
+                "worker_started": False,
+                "bootstrap_copy_completed_before_denial": True,
+                "bootstrap_copy_bytes": LIMITS["bootstrap_copy_bytes"],
+                "resources": LIMITS,
+            }
+        ),
+        flush=True,
+    )
+
+
+def launch(source_sha, report):
+    assert os.geteuid() == 0 and Path(__file__).resolve() == KIT / "fixture.py"
+    selected,d=SELECTOR["selection"](source_sha,report,180)
+    LIMITS=d["resources"]; LIMIT=LIMITS["file_size_bytes"]
+    boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    metadata_aliases(d)
+    assert not os.path.lexists(FIXTURE) and not os.path.lexists(KIT/"scope.json") and d["source"]["runner"] == ref(__file__)
+    release = bound(d["source"]["native_release"])
+    assert d["source"]["native_release"] == ref(ROSTER)
+    image = release["roster"]
+    assert ref(image["path"]) == image
+    folder = BASE / f"horizon262-foundation-roster-227-98265248-namespace-{time.time_ns()}"
+    census = json.loads(cmd([image["path"], folder, "--active-census-ready-226"], 90))
+    assert census == ref(folder / "roster.json")
+    with (BASE / "horizon-seven-publication-controller-v222/cycle.lock").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # The stock compiler fitter also checks held noswap bootstrap mounts and all live SMT siblings.
+        pricer = Path(d["source"]["fit_helper"]["path"])
+        assert ref(pricer) == d["source"]["fit_helper"]
+        native = bound(census)
+        quote=SELECTOR['live'](native,KIT,LIMITS['combined_memory_bytes'],LIMITS['incremental_disk_bytes'],selected)
+        quote.update(selection=selected,census=census, release=ref(ROSTER), minimum_free_bytes=native["capacity"]["required_disk_bytes"],
+                     memory=LIMITS['combined_memory_bytes'], disk=LIMITS['incremental_disk_bytes'], resources=LIMITS)
+        admission = save(KIT / "fit.json", quote)
+        for unit in (UNIT, GUARD_UNIT):
+            assert props(unit, ["LoadState", "ActiveState", "Job"]) == {
+                "LoadState": "not-found",
+                "ActiveState": "inactive",
+                "Job": "",
+            }
+        assert not os.path.lexists(FIXTURE)
+        assert not os.path.lexists(KIT/'verified-drain.json')
+        for unit in (UNIT, GUARD_UNIT):
+            assert not Path('/sys/fs/cgroup/system.slice',unit).exists()
+        mkdir(FIXTURE)
+        for leaf in ("ledger", "input", "state", "scratch", "output", "receipts", "metadata"):
+            mkdir(FIXTURE / leaf)
+        index = FIXTURE / "ledger/compact-indexes"
+        mkdir(index, 0o555, 0, 0)
+        mkdir(index / "226", 0o555, 0, 0)
+        mkdir(index / "227", 0o555, 0, 0)
+        for r in d["bindings"]:
+            target=Path(r['destination'])
+            if target.is_relative_to(FIXTURE):target.touch(mode=0o400,exist_ok=False)
+            else:assert target==Path(r['path']) and target.exists()
+        for alias in d["metadata_aliases"]:
+            assert alias["original"] == d["checkpoint_names"]
+            raise AssertionError('no metadata alias is permitted')
+        guarddir = KIT / "guard"
+        mkdir(guarddir, 0o700, 0, 0)
+        sealed=save(KIT/"scope.json",d)
+        assert bound(sealed)==bound(selected["scope"])==d
+        binds = readonly_bind_assignment(d)
+        metadata_noexec = " ".join(r["destination"] for r in d["bindings"])
+        settings = [
+            "Type=exec",
+            "RemainAfterExit=yes",
+            "User=1000",
+            "Group=1000",
+            f"AllowedCPUs={CPU}",
+            f"CPUAffinity={CPU}",
+            "MemoryMax=2G",
+            "MemorySwapMax=0",
+            "TasksMax=48",
+            f"RuntimeMaxSec={LIMITS['maximum_seconds']}",
+            "KillMode=control-group",
+            "OOMPolicy=kill",
+            "PrivateNetwork=yes",
+            "NoNewPrivileges=yes",
+            "ProtectSystem=strict",
+            "ProtectHome=read-only",
+            "PrivateDevices=yes",
+            f"ReadWritePaths={FIXTURE}",
+            f"ReadOnlyPaths={index}",
+            f"NoExecPaths={FIXTURE} {d['worker']['path']} {metadata_noexec} /tmp /var/tmp",
+            f"BindReadOnlyPaths={binds}",
+            f"LimitFSIZE={LIMIT}",
+            "UMask=0077",
+            "Restart=no",
+            f"StandardOutput=append:{KIT}/stdout",
+            f"StandardError=append:{KIT}/stderr",
+        ]
+        launch_id=None
+        try:
+            SELECTOR["deadline"](selected)
+            assert 0<=time.time()-native["recorded_unix_seconds"]<90
+            systemd(UNIT, settings, ["/usr/bin/python3", "-IB", __file__, "inside", sealed["sha256"]])
+            launch_id=props(UNIT,["InvocationID"])["InvocationID"]
+            assert re.fullmatch("[0-9a-f]{32}",launch_id) and int(launch_id,16)
+            ready_file = FIXTURE / "receipts/ready.json"
+            ready = until(lambda: json.loads(ready_file.read_bytes()) if ready_file.exists() else None, 15)
+            owner = props(
+                UNIT,
+                [
+                    "ActiveState",
+                    "InvocationID",
+                    "MainPID",
+                    "AllowedCPUs",
+                    "MemoryMax",
+                    "MemorySwapMax",
+                    "ControlGroup",
+                ],
+            )
+            assert owner == {
+                "ActiveState": "active",
+                "InvocationID": ready["invocation"],
+                "MainPID": str(ready["pid"]),
+                "AllowedCPUs": str(CPU),
+                "MemoryMax": str(2 << 30),
+                "MemorySwapMax": "0",
+                "ControlGroup": "/system.slice/" + UNIT,
+            }
+            assert ready["scope_sha256"]==sealed["sha256"] and ready["invocation"]==launch_id
+            assert Path(f"/proc/{ready['pid']}/ns/mnt").stat().st_ino==ready["namespace"]!=Path('/proc/1/ns/mnt').stat().st_ino
+            plan = save(
+                KIT / "guard-plan.json",
+                {
+                    "schema": "jetstreamer-horizon-standalone-guard-plan-v1",
+                    "unit": UNIT,
+                    "invocation_id": ready["invocation"],
+                    "filesystem": "/home/ubuntu",
+                    "minimum_free_bytes": quote["minimum_free_bytes"],
+                    "worker_root": str(FIXTURE),
+                    "maximum_root_physical_bytes": LIMITS['root_physical_bytes'],
+                    "maximum_worker_vmas": 3500000,
+                    "receipt_directory": str(guarddir),
+                },
+            )
+            guard = d["guard"]
+            argv = [
+                guard["path"],
+                plan["path"],
+                "--plan-sha256",
+                plan["sha256"],
+                "--self-sha256",
+                guard["sha256"],
+            ]
+            cmd(argv + ["--validate-plan-only"])
+            systemd(
+                GUARD_UNIT,
+                [
+                    "Type=exec",
+                    f"AllowedCPUs={GUARD_CPU}",
+                    f"CPUAffinity={GUARD_CPU}",
+                    "MemoryMax=1G",
+                    "MemorySwapMax=0",
+                    "RuntimeMaxSec=20",
+                ],
+                argv,
+                wait=True,
+            )
+            [sample_path] = guarddir.glob("sample-*.json")
+            sample = bound(ref(sample_path))
+            assert (sample["producer_invocation_id"], sample["plan_sha256"], sample["guard_sha256"]) == (
+                ready["invocation"],
+                plan["sha256"],
+                guard["sha256"],
+            )
+            assert (
+                sample["producer_stop_enabled"]
+                and sample["trip_reason"] is None
+                and sample["workers"] == []
+                and not sample["root_physical_observation"]["exceeds_budget"]
+            )
+            assert sample["maximum_root_physical_bytes"]==LIMITS["root_physical_bytes"]
+            assert sample["minimum_free_bytes"]==quote["minimum_free_bytes"]
+            assert sample["producer"]["pid"]==ready["pid"]
+            assert sample["producer"]["cgroup"]=="/system.slice/"+UNIT
+            guard_cursor=pid1(GUARD_UNIT,sample["guard_invocation_id"],boot)
+            assert 0<=time.time()-sample["recorded_unix_seconds"]<18
+            assert props(GUARD_UNIT,["MainPID","ControlPID","ControlGroup","Job"])==dict(MainPID="0",ControlPID="0",ControlGroup="",Job="")
+            release_ref=save(KIT / "release.json", {"ready": ready, "guard_sample": ref(sample_path)})
+
+            def result():
+                fields = props(UNIT, ["SubState", "ExecMainStatus", "Result", "InvocationID", "MainPID"])
+                return fields if fields["SubState"] in ("exited", "failed", "dead") else None
+
+            done = until(result, LIMITS['copy_and_exec_timeout_seconds']+20)
+            assert done == {
+                "SubState": "exited",
+                "ExecMainStatus": "0",
+                "Result": "success",
+                "InvocationID": ready["invocation"],
+                "MainPID": "0",
+            }, done
+        finally:
+            active=props(UNIT,["InvocationID","ActiveState"])
+            if launch_id and active["ActiveState"]=="active" and active["InvocationID"]==launch_id:
+                cmd(["systemctl","stop",UNIT])
+        for unit in (UNIT,GUARD_UNIT):
+            assert props(unit,["MainPID","ControlPID","ControlGroup","Job"])==dict(MainPID="0",ControlPID="0",ControlGroup="",Job="")
+            assert not Path("/sys/fs/cgroup/system.slice",unit).exists()
+        observed = bound(ref(KIT / "stdout"))
+        assert observed["invocation"] == owner["InvocationID"] and not observed["worker_started"]
+        assert not list((FIXTURE / "output").iterdir())
+        assert not any(
+            str(FIXTURE) in line.split()[4] for line in Path("/proc/self/mountinfo").read_text().splitlines()
+        )
+        success=pid1(UNIT,launch_id,boot)
+        assert guard_cursor==pid1(GUARD_UNIT,sample["guard_invocation_id"],boot)
+        assert bound(admission)==quote and bound(sealed)==d
+        assert ref(d["worker"]["path"])==d["worker"] and ref(d["node"]["path"])==d["node"]
+        assert CONTRACT["held_rows"]()==d["bindings"]
+        for file in ("stdout","stderr"):
+            path=KIT/file
+            assert path.resolve()==path and path.stat().st_uid==0 and path.stat().st_nlink==1
+            path.chmod(0o400)
+        assert (KIT/'stderr').stat().st_size==0
+        saved=FIXTURE.stat()
+        assert saved.st_dev==KIT.stat().st_dev and FIXTURE.resolve()==FIXTURE and saved.st_uid==1000
+        retained=KIT/'consumed-fixture-root'
+        assert not os.path.lexists(retained)
+        FIXTURE.rename(retained)
+        assert not os.path.lexists(PRODUCTION) and os.path.samestat(saved,retained.stat())
+        drain={
+                        "schema": "foundation-227-98265248-retained-namespace-drain-v1",
+                        "utc": datetime.datetime.now(datetime.UTC).isoformat(),
+                        "scope": sealed,
+                        "parent_verified_drain":d['source']['parent_verified_drain'],
+                        "resources":LIMITS,
+                        "kernel_worker_execve_errno":"EACCES",
+                        "bootstrap_copy_completed_before_denial":True,
+                        "bank_witness":False,
+                        "retained_fixture_root":str(retained),
+                        "compiled_root_absent":True,
+                        "fit": admission,
+                        "invocation": ready["invocation"],
+                        "guard": ref(sample_path),
+                        "guard_drained": True,
+                        "producer_drained": True,
+                        "pid1_success_cursor": success,
+                        "guard_invocation":sample['guard_invocation_id'],
+                        "guard_pid1_success_cursor":guard_cursor,
+                        "worker_acceptance":selected['worker_acceptance'],
+                        "guard_plan":plan,"release":release_ref,"boot_id":boot,
+                        "retained_inode":saved.st_ino,"retained_device":saved.st_dev,
+                        "node": d["node"],
+                        "worker": d["worker"],
+                        "stdout": ref(KIT / "stdout"),
+                        "stderr": ref(KIT / "stderr"),
+                        "worker_started": False,
+                        "production_admitted": False,
+                        "publication_authorized": False,
+                    }
+        CONTRACT["denial_fields"](drain,d,sealed,sample,observed)
+        print(json.dumps(save(KIT/"verified-drain.json",drain,0o400)))
+
+
+if __name__ == "__main__":
+    assert __debug__ and Path(__file__).resolve()==KIT/'fixture.py'
+    if len(sys.argv)==5 and sys.argv[1]=="qualify":
+        launch(sys.argv[2],CONTRACT['pin'](sys.argv[3],sys.argv[4]))
+    elif len(sys.argv)==3 and sys.argv[1]=="inside":
+        inside(sys.argv[2])
+    else:
+        raise SystemExit("qualify SOURCE_SHA REPORT_PATH REPORT_SHA or inside SCOPE_SHA")
