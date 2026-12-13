@@ -1,0 +1,474 @@
+"""Admission and sealed-child checks for the E227 V7 generation.
+
+The original producers, workers, collectors and prior control receipts are
+immutable. Each peer independently authenticates its actual dispatcher.
+"""
+from hashlib import sha256
+from pathlib import Path
+from types import FunctionType, SimpleNamespace
+import os
+import re
+import runpy
+import time
+
+if not __debug__:
+    raise RuntimeError('Assertions required')
+
+HERE=Path(__file__).resolve().parent
+TREE=HERE.name=='epoch231_99958116_after227_dec13'
+PARENT=HERE.parent
+ROUTE='epoch227_98265248_after256_peers_v1'
+GUARD='horizon-227-checkpoint-98265248-retained-protective-v7'
+PACKAGE=Path('scripts/horizon_foundation_delivery247_20261124')
+REPO=Path('/home/ubuntu/workspace/jetstreamer')
+
+
+def module(folder,name,local,digest):
+    source=PARENT/folder/name if TREE else HERE/local
+    assert sha256(source.read_bytes()).hexdigest()==digest
+    return runpy.run_path(str(source))
+
+
+Y=module('epoch256_peer_lifecycle_v1','lifecycle256.py','lifecycle256.py',
+         'bde235e3cf6ab2d4cd06cc30ff66fc7f6d374438aeedce1e994c541dffc06247')
+R=module('epoch227_98265248_reporting_v7','report.py','report227.py',
+         'bc5e1e8ea0e8f07b513d0d1fe62bde141599ef8020bf3093c537a51bdb380a89')
+PROJECT=module(ROUTE,'account_controller.py','account_controller_227.py',
+               '8764662b89645f9f9ad351f1d08e83cdc380b398a8c9cd782e6082ebf3350aff')
+K,A,G,J,B,P,Q,I,H,D,V,pin,HEX=(Y[k] for k in ('K','A','G','J','B','P','Q','I','H','D','V','pin','HEX'))
+CONTROLLER,PRODUCER,STATE,KEY,ROLES=(R[k] for k in ('CONTROLLER','PRODUCER','STATE','KEY','ROLES'))
+assert (CONTROLLER,PRODUCER)==(PROJECT['CONTROLLER'],PROJECT['PRODUCER'])
+SCHEMA='foundation-current227-after256-controls-binding-v1'
+REVISIONS=('37bd5a1c3447f12e3bb20b0a7eefe9d75e80256b','59ae57f4e689415471f171ed5345bc65149a3c19','dcc50c16cf295830353815d39f7df87e8bf0f66e')
+
+
+def binding(previous,activation):
+    Y['checked'](previous)
+    assert previous['claim'] and previous['prior']['activation']['staged']['completion']
+    R['explicit'](activation)
+    assert activation['registration'] and activation['installation']
+    assert activation['peers']['264']==Y['CLOSURE264']
+    return dict(schema=SCHEMA,prior=previous,activation=activation)
+
+
+def checked(b):
+    assert b==binding(b['prior'],b['activation'])
+    return b
+
+
+def scoped(original,**bindings):
+    """Give a complete helper call graph its own constants without global edits."""
+    env=dict(original,**bindings)
+    for key,value in original.items():
+        if key in bindings or not isinstance(value,FunctionType):
+            continue
+        # run_path returns a shallow copy, so compare filenames, not dict identity.
+        if value.__code__.co_filename!=original['__file__']:
+            continue
+        fn=FunctionType(value.__code__,env,key,value.__defaults__,value.__closure__)
+        fn.__kwdefaults__=value.__kwdefaults__
+        env[key]=fn
+    return env
+
+
+def generation(e,peer,scope):
+    assert e in Y['LANES'] and peer['epoch']==int(e)
+    assert peer['publication_authorized'] is False
+    assert peer['native_release']==scope['roster_release']
+    assert peer['accepted_controls']=={k:scope[k] for k in ROLES}
+    if peer['mode']!='qualified-dispatch':
+        assert peer['mode'] in ('verification-started','verified-closed')
+        return Y
+    paths=dict(Y['LANES'])
+    paths[e]=dict(paths[e],overlay=R['PEER_DIR'][e])
+    assert peer['dispatch_scope']['path']==str(paths[e]['overlay']/'dispatch-scope.json')
+    return scoped(Y,LANES=paths,BUILDS=peer['accepted_controls'],RELEASE=scope['roster_release'])
+
+
+def switch(e,peer,b):
+    if peer['mode']=='qualified-dispatch':
+        assert peer['installed_dispatch']==b['activation']['peers'][e]
+        return peer['installed_dispatch']
+    return b['prior']['switches'][e]
+
+
+def phase(e,peer,state):
+    if peer['mode']=='verified-closed':
+        assert state['phase']=='verified'
+    if peer['mode']!='qualified-dispatch':
+        assert state['phase'] in ('verifier','verified')
+        assert state['admission']==peer['verifier_admission']
+        assert state['launch']==peer['verifier_launch'] and state['owner']==peer['verifier_owner']
+    return state
+
+
+def metadata(root,ref):
+    """Only published operator source can be user-owned. Evidence stays root sealed."""
+    roots=(REPO/PACKAGE/ROUTE,Path(root)/PACKAGE/ROUTE)
+    def reference(path):
+        p=Path(path)
+        if p.parent in roots and p.suffix=='.py':
+            st=p.lstat()
+            assert p.resolve(strict=True)==p and p.is_file() and st.st_nlink==1
+            assert st.st_uid in (0,1000) and not st.st_mode&0o002 and 0<st.st_size<8<<20
+            out=pin(p,sha256(p.read_bytes()).hexdigest())
+            assert st==p.lstat()
+            return out
+        return ref(path)
+    return reference
+
+
+# Exact c876f6fbe V7 claim rendering from the V1050 reporter's claim227.
+import stat
+ROOT227,STATE227,PLAN227,PRODUCER227,CONTROLLER227,PROFILE227,STARTUP227,GUARD227=(
+    R[k] for k in ('ROOT','STATE','PLAN','PRODUCER','CONTROLLER','PROFILE','STARTUP','GUARD'))
+SCHEMA227='foundation-epoch227-checkpoint-98265248'
+
+
+def current227(epoch,claim):
+    return str(epoch)=='227' and claim.get('schema')==SCHEMA227+'-launch-v7'
+
+
+def valid_iid227(iid):
+    return bool(HEX(iid,32))
+
+
+
+def claim227(claim,bound,lstat=Path.lstat):
+    assert current227(227,claim) and claim['epoch']==227 and claim['unit']==PRODUCER227
+    assert claim['run_root']==str(ROOT227) and claim['profile']==PROFILE227 and claim['publication_authorized'] is False
+    profile=bound(PROFILE227)
+    assert (profile['bootstrap_slot'],profile['first_replay_slot'],profile['terminal_slot'])==(98217355,98217356,98265248)
+    assert (profile['output_positions'],profile['finalized_blocks'],profile['skips'])==(47893,44900,2993)
+    assert profile['unit']==PRODUCER227 and profile['run_root']==str(ROOT227)
+    assert profile['node']==claim['executable'] and profile['argv']==claim['argv']
+    assert profile['startup_fixture']==STARTUP227 and profile['guard_acceptance']==GUARD227
+    assert valid_iid227(claim['invocation_id']) and claim['main_pid']>1 and claim['process_start_ticks']>0
+    assert claim['launch_plan']['path']==str(PLAN227)
+    for k,file in [('controller_launch','controller-launch.json'),('startup_release','startup-release.json'),
+                   ('active_guard','active-guard.json'),('guard_plan','guard-plan.json')]:
+        assert claim[k]['path']==str(STATE227/file)
+    plan=bound(claim['launch_plan'])
+    assert plan['schema']==SCHEMA227+'-first-launch-plan-v7'
+    assert plan['profile']==PROFILE227 and plan['startup_fixture']==STARTUP227 and plan['guard_acceptance']==GUARD227
+    assert plan['same_worker_bootstrap_check_required'] is plan['previous_strict_timeout_retained'] is plan['raw_cursors_only'] is True
+    assert plan['new_worker_bank_observed'] is plan['replay_admitted'] is plan['publication_authorized'] is False
+    assert set(plan['accepted_controls'])==set(plan['control_drains'])==set(ROLES)
+    c=bound(claim['controller_launch']);o=c['owner']
+    assert c['plan']==claim['launch_plan'] and c['unit']==CONTROLLER227 and c['publication_authorized'] is False
+    assert o['ControlGroup']=='/system.slice/'+CONTROLLER227 and o['ActiveState']=='active' and o['AllowedCPUs']=='45'
+    assert o['MemoryMax']==str(512<<20) and o['MemorySwapMax']=='0'
+    assert valid_iid227(o['InvocationID']) and claim['invocation_id']!=o['InvocationID']
+    assert int(o['MainPID'])>1 and int(o['MainPID'])!=claim['main_pid'] and c['process_start_ticks']>0
+    assert c['fit']['path']==str(STATE227/'precontroller-fit.json')
+    fit=bound(c['fit'])
+    assert fit['plan']==claim['launch_plan'] and fit['publication_authorized'] is False
+    release=bound(claim['startup_release']);owner=release['producer'];guard=bound(claim['active_guard'])
+    assert (owner['unit'],owner['producer_invocation_id'],owner['main_pid'],owner['main_pid_start_ticks'])==(
+        PRODUCER227,claim['invocation_id'],claim['main_pid'],claim['process_start_ticks'])
+    assert (guard['producer_invocation_id'],guard['producer']['pid'],guard['trip_reason'])==(
+        claim['invocation_id'],claim['main_pid'],None)
+    assert claim['guard_plan']==release['guard_plan']==pin(guard['plan'],guard['plan_sha256'])
+    log=STATE227/'replay.log';s=lstat(log)
+    assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==0 and not s.st_mode&0o077
+    assert claim['append_log']==dict(path=str(log),device=s.st_dev,inode=s.st_ino)
+    return dict(claim,launched=True,bootstrap_slot=98217355,first_replay_slot=98217356,
+                terminal_slot=98265248,admission=c['fit'],node_path=profile['node']['path'])
+
+
+live_claim=claim227
+
+
+def current(old,prior,root,read,ref,success,tip):
+    operators=Y['routes'](root,tip,D.git)
+    x,result=Y['controls'](old,read,ref,success,tip,operators['212']['GATE'])
+    # Validate each actual historical proof without requiring its current link.
+    # The V7 verifier validates the current dispatch and collector links below.
+    previous={}
+    for e,op in operators.items():
+        v=op['evidence'](dict(bound=read,reference=ref),old['switches'][e]['sha256'])
+        Y['peer_fields'](e,op,v,x,old)
+        D.git('merge-base','--is-ancestor',v['installed_tip'],tip)
+        previous[e]=v
+    completed=Y['closed253'](old['prior']['activation']['staged'],read,success)
+    shipment=Y['delivery'](old,x,read)
+    assert completed and shipment
+    D.git('merge-base','--is-ancestor',HEX(read(shipment['admission'])['qualification']['published_head'],40),tip)
+    return dict(prior,activation=old,scope_bindings=x,proof=result['proof'],roster=result['release']['roster'],
+                source_tree=str(root),switches=previous,completion253=completed,delivery256=shipment)
+
+
+def operators(root,previous,review,contract,tip):
+    routes=dict(previous)
+    for e,peer in review['peers']['peers'].items():
+        if e=='264' or peer['mode']!='qualified-dispatch':
+            continue
+        for path,digest in contract['peer_source_hashes'].items():
+            p=Path(root)/path
+            assert p.resolve(strict=True)==p
+            assert sha256(p.read_bytes()).hexdigest()==digest==sha256(D.git('show',tip+':'+path)).hexdigest()
+        p=Path(root)/PACKAGE/ROUTE/'source_gate.py'
+        assert p.resolve(strict=True)==p and p.read_bytes()==D.git('show',tip+':'+str(PACKAGE/ROUTE/'source_gate.py'))
+        routes[e]=runpy.run_path(str(p.with_name('transition'+e+'.py')))['operator']
+    return routes
+
+
+def active_switches(root,b,base,review,read,ref,success,tip):
+    x=review['peers']['scope_bindings']
+    routes=operators(root,Y['routes'](root,tip,D.git),review,read(x['contract']),tip)
+    proofs,states={},{}
+    for e,op in routes.items():
+        peer=review['peers']['peers'][e]
+        lane=generation(e,peer,x)
+        target=switch(e,peer,b)
+        proof=op['evidence'](dict(bound=read,reference=ref),target['sha256'])
+        assert proof['additive_references']['verified_installation']==target
+        assert proof['controls']==(x if lane is not Y else base['scope_bindings'])
+        if lane is Y:
+            assert proof==base['switches'][e]
+        D.git('merge-base','--is-ancestor',proof['installed_tip'],tip)
+        state=lane['lifecycle'](e,base['active'+e],proof,read,ref,success)
+        lane['unchanged'](e,op,state)
+        proofs[e],states[e]=proof,phase(e,peer,state)
+    return proofs,states
+
+
+def incident(document,read,fleet,closed):
+    """The retired 227 V1 claim and the active V7 owner are distinct units."""
+    old=read(I['INCIDENT'])
+    sample=read(document['observer'])
+    assert not fleet['active'] and document['observer']!=read(I['CUT'])['observer']
+    assert sample['recorded_at_utc']==fleet['sampled_at_utc'] and not sample['replays']
+    assert Q['timestamp'](sample['recorded_at_utc'])>=Q['timestamp'](old['observed_at'])
+    cfg=read(document['configuration'])
+    assert closed==H['report_owner'](H['REG'],read(H['REG']),fleet,sample,cfg,read)
+    assert fleet['publication_authorized'] is False
+    for label,r in old['epochs'].items():
+        refs=cfg['evidence_additions'][label]
+        assert I['INCIDENT'] in refs and r['registration'] in refs
+        if label in I['WATCHERS']:
+            assert I['GUARDS'] in refs
+            row,=[d for d in sample['diagnostic_replays'] if d['range']==label+'-'+label]
+            if label=='227':
+                assert row['producer_unit']==PRODUCER!=r['unit']
+            else:
+                assert row['status']=='unavailable' and row['producer_unit']==r['unit']
+                assert row['expected_producer_invocation_id']==r['original_iid']
+        # All old owners are still checked by the current systemd absence gate.
+        if label=='227' and r['unit'] not in fleet['unit_census']:
+            assert r['unit']==I['REGISTRY']['227']!=PRODUCER
+            continue
+        owner=fleet['unit_census'][r['unit']]
+        assert (owner['Id'],owner['MainPID'],owner['ControlGroup'])==(r['unit'],'0','')
+        assert (owner['ActiveState'],owner['InvocationID'])==('failed',r['replacement_iid'])
+        assert owner['Result']=='exit-code' and owner['ExecMainStatus']=='1'
+    return I['history'](read)
+
+
+def sampled227(cfg,b,rv,obs,fleet,read):
+    a=b['activation']
+    stored=cfg[KEY]
+    assert stored['activation']==a and R['registered'](cfg)
+    assert cfg['live_diagnostics']['227']==a['registration']
+    assert cfg['verification_states']['227']==str(R['VERIFY'])
+    saved=stored['review']
+    tip=HEX(saved['tip'],40)
+    assert all(saved[k]==rv[k] for k in ('qualified','plan','release','builds','artifacts','shared','publication_authorized'))
+    assert saved['proof']==dict(rv['proof'],checked_tip=tip)
+    assert saved['peers']==dict(rv['peers'],source_tip=tip)
+    assert saved['claim']==rv['claim']
+    for e in ('212','227','264','266'):
+        refs=cfg['evidence_additions'][e]
+        assert all(r in refs for r in rv['shared'])
+        if e!='227':
+            assert all(r in refs for r in rv['peers']['peers'][e]['evidence'])
+    plan=read(pin(fleet['plan'],fleet['plan_sha256']))
+    R['fleet'](cfg,plan,obs,fleet)
+    active,=[r for r in fleet['active'] if r['epoch']==227]
+    assert active['producer']['InvocationID']==rv['claim']['invocation_id']
+    return dict(fleet,active=[r for r in fleet['active'] if r is not active]),tip
+
+
+def report_fields(report,b,pair,read,now):
+    checked(b)
+    d=read(report);top=d['controls']
+    old=b['prior']
+    before=dict(pair['previous'],report=report,peer_states=pair['peer_states'])
+    if top==Y['BUILDS']:
+        # An earlier cut remains valid only for its original deadline.
+        return Y['report_fields'](report,old,before,read,now)
+    rv=pair['review']
+    assert top==rv['builds']
+    version=J['report_lineage'](report,read)
+    Y['history'](report,version,read)
+    cfg,obs,fleet=[read(d[k]) for k in ('configuration','observer','fleet')]
+    subset,tip=sampled227(cfg,b,rv,obs,fleet,read)
+    prev=R['prior'](cfg)
+    assert KEY not in prev
+    assert {k:prev[k+'_acceptance'] for k in ROLES}==Y['BUILDS']
+    original_tip=Y['joint266'](prev,subset,obs,old,before['prior_proof'],before['active212'],before['active266'],before['peer264'],read)
+    assert original_tip==tip
+    row=Y['sampled256'](fleet,before['delivery256'])
+    Y['configured256'](prev,old,before,row,tip)
+    assert prev['recovery_delivery256']['review']['artifacts']=={k:read(v)['artifact'] for k,v in Y['BUILDS'].items()}
+    for e in Y['LANES']:
+        subset=Y['sampled'](e,subset,obs,before['active'+e],pair['peer_states'][e])
+    staged=old['prior']['activation']['staged']
+    assert B['sample'](fleet,staged,read) is None
+    B['configured253'](prev,staged,None,read)
+    if row:
+        subset=dict(subset,active=[r for r in subset['active'] if r is not row])
+    assert not subset['active']
+    closed=H['report_owner'](H['REG'],read(H['REG']),subset,obs,cfg,read)
+    rec=incident(d,read,subset,closed)
+    deadline=Q['report_fields'](report,A['OLD'],d,obs,subset,cfg,read,now,top,None,closed)
+    return dict(version=version,deadline=deadline,reviewed_tip=tip,sampled_at_utc=obs['recorded_at_utc'],
+                incident=rec,sampled_controls=top,sampled_delivery256=bool(row))
+
+
+def source_cache(b,read,git,tip):
+    """Batch all immutable blob checks without caching any systemd observation."""
+    revisions={}
+    scope=read(b['activation']['qualified'])['scope_bindings']
+    for s in (scope,read(Y['QUAL'])['scope_bindings'],read(K['QUAL'])['scope_bindings']):
+        policy=read(s['source_policy'])
+        for revision in (policy['restored'],tip):
+            target=revisions.setdefault(revision,{})
+            for path,digest in policy['published'].items():
+                assert target.setdefault(path,digest)==digest
+        for role in ROLES:
+            build=read(s[role])
+            target=revisions.setdefault(build['source_revision'],{})
+            for path,digest in build['source_hashes'].items():
+                assert target.setdefault(path,digest)==digest
+    cache=Y['batched_git'](revisions,git)
+    def lookup(*args,**kw):
+        if len(args)==2 and args[0]=='show' and ':' in args[1]:
+            rev,path=args[1].split(':',1)
+            if path in revisions.get(rev,{}):
+                return cache(*args)
+        return git(*args,**kw)
+    return lookup
+
+
+def recorded(b,exists=os.path.lexists):
+    old=b['prior']
+    Y['recorded'](old,old['prior']['activation']['staged'],exists)
+    R['recorded']({KEY:{'activation':b['activation']}},exists)
+    assert not exists(STATE/'terminal.json') and not exists(STATE/'failure.json')
+
+
+def validate(b,report,root,read,ref,success):
+    checked(b)
+    recorded(b)
+    old=b['prior']
+    prior=Y['old_sources'](old['prior']['activation'],read,ref,success,root)
+    tip=prior['original']['checked_source']
+    base=current(old,prior,root,read,ref,success,tip)
+    source_ref=metadata(root,ref)
+    git=source_cache(b,read,D.git,tip)
+    review=R['review'](b['activation'],read,source_ref,git,tip,claims=live_claim)
+    assert tuple(review['proof'][k] for k in ('base','private','restored'))==REVISIONS
+    x=review['peers']['scope_bindings']
+    plan=read(review['plan'])
+    assert x['delivery256_controls']==old['qualified'] and plan['delivery256_claim']==old['claim']
+    assert plan['preceding_report_controls']==Y['BUILDS']
+    for role in ROLES:
+        drain=read(x['drains'][role])
+        assert drain['physically_drained'] is True and drain['invocation_id']==read(x[role])['invocation_id']
+        success(drain['unit'],drain['invocation_id'],drain['pid1_success'],I['BOOT'])
+        assert ref(review['artifacts'][role]['path'])==review['artifacts'][role]
+    proofs,states=active_switches(root,b,base,review,read,source_ref,success,tip)
+    pair=dict(report=report,activation=b,previous=dict(base,report=report),review=review,
+              scope_bindings=x,proof=review['proof'],roster=review['artifacts']['native'],
+              source_tree=str(root),switches=proofs,peer_states=states,delivery256=base['delivery256'],
+              completion253=base['completion253'],publication_authorized=False)
+    result=report_fields(report,b,pair,read,time.time())
+    D.git('merge-base','--is-ancestor',result['reviewed_tip'],tip)
+    assert Q['origin']()==tip
+    return dict(pair,**result)
+
+
+def bound_pair(pair,report,b,read):
+    checked(b)
+    assert pair['activation']==b and pair['report']==report and pair['publication_authorized'] is False
+    base=pair['previous'];raw=b['activation'];review=pair['review']
+    Y['ORIGINAL']['bound_pair'](base,report,b['prior'],read)
+    assert pair['completion253']==base['completion253'] and pair['delivery256']==base['delivery256']
+    x=read(raw['qualified'])['scope_bindings']
+    assert x==review['peers']['scope_bindings']==pair['scope_bindings']
+    assert review['builds']=={k:x[k] for k in ROLES}
+    assert x['roster_release']==review['release'] and x['delivery256_controls']==b['prior']['qualified']
+    assert pair['proof']==review['proof'] and pair['roster']==read(x['roster_release'])['roster']
+    assert review['claim']==live_claim(read(raw['registration']),read)
+    assert read(raw['plan'])['delivery256_claim']==b['prior']['claim']
+    assert set(pair['switches'])==set(pair['peer_states'])=={'212','266'}
+    for e,state in pair['peer_states'].items():
+        peer=review['peers']['peers'][e]
+        lane=generation(e,peer,x)
+        proof=pair['switches'][e]
+        assert proof['additive_references']['verified_installation']==switch(e,peer,b)
+        assert proof['controls']==(x if lane is not Y else base['scope_bindings'])
+        lane['checked_state'](e,base['active'+e],proof,phase(e,peer,state),read)
+    return pair
+
+
+def archived(pair,report,b,read):
+    bound_pair(pair,report,b,read)
+    actual=report_fields(report,b,pair,read,Q['timestamp'](pair['sampled_at_utc']))
+    assert all(pair[k]==v for k,v in actual.items())
+    return b
+
+
+def census_active(census,claim,reference):
+    """A new 227 replaces only the V1 role. Its 512 MiB debit stays in the native reserve."""
+    assert I['INTERRUPTED'].isdisjoint(census['owners'])
+    assert I['INTERRUPTED'].isdisjoint(census['verification_handoffs'])
+    assert I['INTERRUPTED'].isdisjoint(r['unit'] for r in census['periodic_guards'].values())
+    assert I['PROTECTION'].keys() & {str(e) for e in census['periodic_guards']}=={'227'}
+    for k in ('active_diagnostic_229_registration','active_hourly_231_registration','active_delivery_253_launch'):
+        assert census.get(k) is None
+    assert census['capacity'].get('active_delivery_253_evidence_bytes',0)==0
+    assert B['UNIT'] not in census['owners']
+    assert census['active_diagnostic_227_registration']==R['exact'](reference,R['REG'])
+    assert census['capacity']['checkpoint_227_controller_memory_bytes']==512<<20
+    supervisor,=census['checkpoint_227_controllers']
+    assert supervisor['Id']==CONTROLLER and CONTROLLER not in census['owners']
+    assert supervisor['AllowedCPUs']=='45' and supervisor['MemoryMax']==str(512<<20)
+    assert supervisor['MemorySwapMax']=='0' and supervisor['ActiveState']=='active'
+    K['owner'](census,PRODUCER,claim['invocation_id'],claim['main_pid'],range(38,42),208<<30,claim['process_start_ticks'])
+    g=census['periodic_guards']['227']
+    assert g['unit']==GUARD+'.service' and g['timer']==GUARD+'.timer'
+    assert g['plan']==claim['guard_plan'] and g['retained_guard_sample']==claim['active_guard']
+    assert HEX(g['timer_invocation_id'],32)
+    assert [g['producer'][k] for k in ('Id','InvocationID','MainPID')]==[PRODUCER,claim['invocation_id'],str(claim['main_pid'])]
+    sample=g['latest_guard_sample']
+    p=Path(sample['path'])
+    assert p.parent==STATE/'guard-receipts' and re.fullmatch(r'sample-[0-9a-f]{32}\.json',p.name)
+    R['exact'](sample,p)
+
+
+def check_fit(census,fit,report,read,cpus,ram,disk,pair,props):
+    J['fresh'](census,time.time())
+    b=pair['activation']
+    recorded(b)
+    bound_pair(pair,report,b,read)
+    root=pair['source_tree']
+    tip=pair['review']['tip']
+    ops=operators(root,Y['routes'](root,tip,D.git),pair['review'],read(pair['scope_bindings']['contract']),tip)
+    for e,op in ops.items():
+        peer=pair['review']['peers']['peers'][e]
+        lane=generation(e,peer,pair['scope_bindings'])
+        lane['managers']({e:op},pair['switches'],pair['peer_states'],props)
+    Y['charged_peers'](census,dict(pair['previous'],peer_states=pair['peer_states']),read)
+    K['drained264'](props)
+    Y['charged256'](census,pair['delivery256'])
+    J['drained'](props,os.path.lexists,J['historical_failure'](read))
+    I['no_interrupted_owners'](read(I['INCIDENT']),props,lambda name:(Path('/sys/fs/cgroup/system.slice')/name).exists())
+    census_active(census,pair['review']['claim'],b['activation']['registration'])
+    price=runpy.run_path(str(HERE/'pricing227.py'))
+    price['reconcile'](census,fit,report,read,cpus,ram,disk)
+    assert fit['registered_controller_227'] and fit['registered_controller_227']['invocations']==[
+        read(pair['review']['claim']['controller_launch'])['owner']['InvocationID']]
+    J['fresh'](census,time.time())
+    return fit
