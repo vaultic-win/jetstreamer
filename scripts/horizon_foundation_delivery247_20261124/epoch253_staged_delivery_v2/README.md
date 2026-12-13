@@ -86,3 +86,10 @@ requires exact SHA/length/ETag, four-worker local and public plugin equality,
 full local verification, retained-local stream equality, current-reader branch
 proofs, same-invocation scratch and PID 1 success. Independent public playback
 work gives this controller no credit. No publication readiness is claimed early.
+
+To print all three command vectors without executing them, call `vectors.py
+--release-sha ACTUAL_NATIVE_RELEASE_SHA --fleet-sha ACTUAL_FLEET_ACCEPTANCE_SHA`
+(and later `--launch-sha ACTUAL_LAUNCH_SHA`). The launch command runs submit.py in
+the trusted operator environment; only its private stdin frame receives the three
+required HORIZON credential settings. The operator package is additive and does
+not change the frozen private controls. No new credential file is needed.
