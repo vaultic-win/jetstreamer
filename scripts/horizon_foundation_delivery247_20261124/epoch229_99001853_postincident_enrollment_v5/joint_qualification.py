@@ -189,7 +189,7 @@ def validate_controls(bindings,read,git,tip,expected_contract):
     assert c['delivery256_controls']==bindings['delivery256_controls']==before['delivery256_controls']
     assert c['donor_controls']==bindings['donor_controls']==before['donor_controls']==P['DONOR']
     assert c['admission_release']==before['roster_release']
-    original=read(P['DONOR'])['scope_bindings']
+    donor_bindings=read(P['DONOR'])['scope_bindings']
     assert c['qualification_inputs']==before_contract['qualification_inputs']
     assert c['new_compiler_environment']==before_contract['new_compiler_environment']
     assert c['source_policy']==bindings['source_policy'] and c['prepared']==bindings['prepared']
@@ -220,7 +220,7 @@ def validate_controls(bindings,read,git,tip,expected_contract):
         a,proof=D['receipt'](role,bindings[role],accepted,bindings['drains'][role],read,kit(role),policy['private'])
         assert a['actor']==members['build.py'] and a['source']==members['sources.json']
         D['source_manifest'](role,accepted,a,proof,read)
-        builds[role]=role_fields(role,row,accepted,read(original[role]),prior['builds'][role],a,proof,read(a['source']),c)
+        builds[role]=role_fields(role,row,accepted,read(donor_bindings[role]),prior['builds'][role],a,proof,read(a['source']),c)
     assert len({b['invocation_id'] for b in builds.values()})==3
     assert roles['native']['source_manifest']['sources']==roles['collector']['source_manifest']['source_paths']
     assert roles['native']['source_manifest']['sources']==roles['fleet']['source_manifest']['sources']

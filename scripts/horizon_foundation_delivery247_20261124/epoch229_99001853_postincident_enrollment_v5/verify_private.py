@@ -82,7 +82,7 @@ def verify_objects(git,revision,expected):
                           stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
         try:
             for p,digest in expected.items():
-                proc.stdin.write((revision+":"+p+"\\n").encode())
+                proc.stdin.write((revision+":"+p+"\n").encode())
                 proc.stdin.flush()
                 key,kind,n=proc.stdout.readline(160).split()
                 assert re.fullmatch(rb"[a-f0-9]{40}",key) and kind==b"blob"
@@ -94,7 +94,7 @@ def verify_objects(git,revision,expected):
                     assert data
                     h.update(data)
                     remain-=len(data)
-                assert proc.stdout.read(1)==b"\\n" and h.hexdigest()==digest,p
+                assert proc.stdout.read(1)==b"\n" and h.hexdigest()==digest,p
             proc.stdin.close()
             assert proc.wait(timeout=30)==0 and proc.stdout.read(1)==b""
         except BaseException:

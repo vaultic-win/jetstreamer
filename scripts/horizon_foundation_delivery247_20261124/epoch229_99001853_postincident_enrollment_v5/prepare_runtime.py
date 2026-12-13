@@ -55,13 +55,14 @@ def runtime_members(get):
     profiles={"profile.json":HERE/"profile-contract.json","preflight.json":HERE/"preflight-contract.json"}
     files.update(profiles)
     files["peer231.py"]=HERE.with_name("epoch231_99958116_after227_dec13")/"peer231.py"
+    files["peer227.py"]=HERE.with_name("epoch231_99958116_production_dec13")/"peer227.py"
     values={key:get(path) for key,path in files.items()}
     for key,name in (("profile.json","PROFILE"),("preflight.json","PREFLIGHT")):
         assert A["reference"](S/key,values[key])==A[name]
     assert SHA(values["history.json"])==H["PIN_SHA"]
     profile=json.loads(values["profile.json"])
     assert {k:SHA(values[k]) for k in C["ACTOR_FILES"]}==profile["actor_hashes"]
-    assert len(values)==13 and "release.json" not in values
+    assert len(values)==14 and "release.json" not in values
     return values
 
 

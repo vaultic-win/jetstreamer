@@ -216,7 +216,7 @@ SEALER_SHA = "2c939dde066672a13d6119d86dfb2bf460c428fd95e0854da726c6c6419f6853"
 RUNTIME_FILES = ("fit.json","focused-admission.json","admission.json","scope.json","observer",
                  "bootstrap-proof","guard-receipts","guard-alias","startup","tokens","guard-plan.json",
                  "guard-admission.json","initial-guard.json","initial-alias.json","ready-attested.json",
-                 "attempt-attested.json","startup-release.json","guard-release-fit.json",
+                 "attempt-attested.json","startup-release.json","guard-release-fit.json","pre-guard-held-fit.json",
                  "cadence-registration.json","producer-binding.json","terminal-watcher.json",
                  "terminal.json","failed-startup.json","strict-launch.json","strict-output.json")
 
@@ -347,7 +347,7 @@ def standing(ops,digest):
     C=L["C"]
     H,I=C["H"],C["I"]
     assert C["BOOT"]==release["boot_id"] and L["PHASE"]==C["PRODUCTION"]
-    assert members["peer231.py"]==release["peer231"]
+    assert members["peer231.py"]==release["peer231"] and members["peer227.py"]==release["peer227"]
     assert members["history.json"]["sha256"]==H["PIN_SHA"]
     assert set(profile["actor_hashes"])==set(C["ACTOR_FILES"])
     new_layout=C["layout"](H["validate"](),C["PRODUCTION"])
@@ -423,6 +423,30 @@ def copied_worker(L,s,ready,pid):
                 namespace=ready["namespace"],sha256=expected,allocated_bytes=allocated,relative_path=str(relative))
 
 
+def completed_sample(I,path,meta,raw):
+    """Freeze only this newly produced, PID 1-confirmed first worker sample."""
+    assert path.parent==STATE/"guard-receipts"
+    assert re.fullmatch("sample-[0-9a-f]{32}[.]json",path.name)
+    assert meta["uid"]==meta["gid"]==0 and meta["mode"]==0o600
+    assert meta["size"]==len(raw)<=1<<20 and I["identity"](path)==meta
+    ref=reference(path,raw)
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        info=os.fstat(fd)
+        assert stat.S_ISREG(info.st_mode) and info.st_nlink==1
+        assert (info.st_dev,info.st_ino,info.st_uid,info.st_gid,stat.S_IMODE(info.st_mode),info.st_size)==(
+            meta["device"],meta["inode"],0,0,0o600,len(raw))
+        assert os.pread(fd,len(raw)+1,0)==raw and I["identity"](path)==meta
+        os.fchmod(fd,0o400)
+        os.fsync(fd)
+        after=I["identity"](path)
+        assert after==dict(meta,mode=0o400,ctime_ns=after["ctime_ns"])
+        assert I["ref"](path)==ref and I["read"](ref)==json.loads(raw)
+        return ref
+    finally:
+        os.close(fd)
+
+
 def worker_guard(L,s,ready,owner,guard,timer):
     I,C=L["I"],L["C"]
     assert L["owner"]()==owner and L["timer_active"](s["phase"])==timer
@@ -459,7 +483,8 @@ def worker_guard(L,s,ready,owner,guard,timer):
         assert I["ref"](path)==reference(path,raw) and I["identity"](path)==meta
         assert 0<=time.time()-event["recorded_unix_seconds"]<=14
         assert L["timer_active"](s["phase"])==timer
-        return dict(sample=reference(path,raw),alias=alias,worker=worker,guard_invocation=iid,
+        frozen=completed_sample(I,path,meta,raw)
+        return dict(sample=frozen,alias=alias,worker=worker,guard_invocation=iid,
                     guard_success_cursor=cursor,timer=timer)
     return None
 
@@ -619,7 +644,7 @@ def watcher(I,collector,registration,captured):
                 artifact=collector,watcher=manager,publication_authorized=False)
 
 
-def launch(session,quote_ref,quote,fit,network,host):
+def launch(session,quote_ref,quote,fit,network,host,ops,V,project):
     L,release_ref,release,profile,peer,installation=session
     C,I,H=L["C"],L["I"],L["H"]
     floor=protected_floor(quote,profile)
@@ -648,6 +673,10 @@ def launch(session,quote_ref,quote,fit,network,host):
         assert I["read"](scope)==s and I["ref"](STATE/"profile.json")==PROFILE
         peer["fresh"](quote,fit)
         owner,ready_ref,ready=L["start"](scope,s,captured)
+        held=peer["held"](I,ops,V,quote,profile,fit,owner,project)
+        assert L["owner"]()==owner and I["read"](scope)==s
+        C["record"](STATE/"pre-guard-held-fit.json",dict(check=held,roster=quote_ref,scope=scope),0o400)
+        peer["fresh"](quote,fit)
         guard,token,accepted,proof=guard_evidence(L,s,scope,ready_ref,ready,owner,admission,quote_ref,captured)
         manager=I["props"](UNIT,["ActiveState","SubState","InvocationID","MainPID","NRestarts","LoadState","Result"])
         row=registration(s,scope,profile,ready,guard,token,admission,accepted,proof,manager)
@@ -704,7 +733,8 @@ def main():
         closure=[I["no_consumers"](ROOT,TRACE),I["no_consumers"](VISIBLE,C["H"]["OLD_TRACE"])]
         assert os.sched_getaffinity(0)==set(range(128))
         V=runpy.run_path(str(VERIFY/"verify-private.py"))
-        fit=peer["price"](I,ops,V,quote,profile,release,pair)
+        project=peer["controller"](I,V,dict(quote,schema="foundation-active-capacity-census-v1"))
+        fit=peer["price"](I,ops,V,quote,profile,release,pair,project)
         assert os.sched_getaffinity(0)==set(range(128))
         assert fit["cpus"]==list(range(8)) and fit["siblings"]==list(range(64,72))
         assert fit["ram_bytes"]==C["RAM"] and fit["persistent_bytes"]==C["DISK"]
@@ -715,7 +745,7 @@ def main():
             result=dict(quote=quote_ref,release=release_ref,fit=fit,production_admitted=False,publication_authorized=False)
         else:
             os.sched_setaffinity(0,C["CPUS"])
-            result=launch(session,quote_ref,quote,fit,network,host)
+            result=launch(session,quote_ref,quote,fit,network,host,ops,V,project)
     print(json.dumps(result,sort_keys=True))
 
 

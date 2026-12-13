@@ -94,41 +94,11 @@ def modules(I,release):
 
 def old_dispatch(I,release):
     """Check the two E227 placements before adding E229 to their future census."""
-    ref,read=I['ref'],I['read']
-    install=ref(DISPATCH227/'installation.json')
-    record=read(install)
-    assert record['schema']=='foundation-epoch227-98265248-dispatch-installed-after231-229-dec13-v1'
-    assert record['qualified_controls']==release['qualified_controls'] and record['native_release']==release['native_release']
-    assert record['worker_unchanged'] is record['collector_unchanged'] is True
-    assert record['admission_issued'] is record['publication_authorized'] is False
-    assert set(record['scopes'])=={'poh','strict'}
-    native=read(release['native_builds']['roster'])
-    for stage,folder in (('poh',DISPATCH227),('strict',STRICT227)):
-        sr=exact(record['scopes'][stage],folder/'dispatch-scope.json')
-        scope=read(sr)
-        assert scope['schema']=='foundation-epoch227-98265248-dispatch-after231-229-dec13-v1'
-        assert scope['phase']==stage and scope['publication_authorized'] is False
-        assert scope['producer_launch']==release['compiler_controls']['activation']['registration']
-        assert scope['qualified_controls']==release['qualified_controls']
-        assert scope['native_release']==release['native_release']
-        assert ref(folder/'deployment-seal-receipt.json')==record['seals'][stage]
-        assert scope['actor']==ref(folder/'verify-private.py')
-        assert ref(folder/'source_gate.py')==scope['gate'] and ref(folder/'source_cache.py')==scope['cache']
-        assert scope['actor']['sha256']==native['source_hashes'][ACTOR227]
-        assert scope['gate']['sha256']==release['gate']['sha256']
-        assert scope['cache']['sha256']==release['source_cache']['sha256']
-        name=scope['handback_unit']
-        link=Path('/run/systemd/system')/name
-        assert link.is_symlink() and link.lstat().st_uid==0 and link.readlink()==folder/name
-        assert link.resolve(strict=True)==folder/name and ref(folder/name)==record['units'][name]
-        owner=I['props'](name,['ActiveState','Id','LoadState','Job','NeedDaemonReload','ExecStart','DropInPaths','FragmentPath'])
-        assert owner['Id']==name and owner['LoadState']=='loaded' and owner['ActiveState']=='inactive'
-        assert owner['Job']=='' and owner['NeedDaemonReload']=='no' and I['closed'](name)
-        assert owner['DropInPaths']=='' and Path(owner['FragmentPath']).resolve(strict=True)==folder/name
-        argv='argv[]=/usr/bin/python3 -IB '+scope['actor']['path']+' dispatch '+sr['sha256']+' ;'
-        assert owner['ExecStart'].count('argv[]=')==1 and argv in owner['ExecStart']
-    assert ref(DISPATCH227/'installation.json')==install
-    return install
+    verifier=verified_module(I,STATE,'peer227.py',release['peer227']['sha256'])
+    assert verifier['INSTALL']==DISPATCH227/'installation.json' and verifier['SOURCE']==ACTOR227
+    native=I['read'](release['native_builds']['roster'])
+    return verifier['installed'](I,release['qualified_controls'],release['compiler_controls'],
+        native,release['gate']['sha256'],release['source_cache']['sha256'])
 
 
 def current(I,release):
@@ -141,8 +111,14 @@ def current(I,release):
     row=peer['claim'](read(reg),read)
     peer['watcher'](row,reg,watcher,read)
     assert row['qualified_controls']==release['qualified_controls']
-    assert read(row['release'] if 'release' in row else row['dispatch_release'])['native_builds']==release['native_builds']
-    return dict(controls=activation,transition=old_dispatch(I,release),
+    original=read(row['dispatch_release'])
+    installed=old_dispatch(I,release)
+    for key in ('native_builds','source_policy','compiler_controls','contract','qualified_controls','native_release'):
+        if key=='source_policy':
+            assert original[key]['sha256']==release[key]['sha256']
+        else:assert original[key]==release[key]
+    assert original['transition227']==installed
+    return dict(controls=activation,transition=installed,
                 active231=dict(registration=reg,watcher=watcher),qualified=release['qualified_controls'])
 
 
@@ -206,6 +182,7 @@ def report_fields(I,census):
     assert len(inventory)==100 and {r['epoch'] for r in inventory}==set(range(201,301))
     [row]=[r for r in inventory if r['epoch']==229]
     assert row['state']=='missing'
+    assert all(census[k] is False for k in ('remote_mutations','r2_mutations'))
     assert census['epoch']==229 and census['publication_authorized'] is census['admission_issued'] is False
     assert census['schema']=='foundation-epoch229-99001853-retained-disk-roster-v5'
     assert census['candidate_held'] is False and not census.get('active_diagnostic_229_registration')
@@ -268,10 +245,17 @@ def previous(I,census,pair,controls,peer):
     return evidence,claim,delivery
 
 
-def cpu_checks(ops,census,owners,guards):
+def cpu_checks(ops,census,owners,guards,held=None):
     cpus=ops['support_tools']()['cpus']
     assert cpus(census['capacity']['cpus'])==set(range(6))
-    assert os.sched_getaffinity(0)==set(range(128))
+    if held:
+        assert held['Id']=='horizon-qualify-229-99001853-retained-disk-v5.service'
+        assert held['ControlGroup']=='/system.slice/'+held['Id']
+        assert held['AllowedCPUs']=='0-5' and held['MemoryMax']==str(192<<30)
+        assert held['MemorySwapMax']=='0' and held['ActiveState']=='active' and held['NRestarts']=='0'
+        assert os.sched_getaffinity(0)==set(range(8))
+    else:
+        assert os.sched_getaffinity(0)==set(range(128))
     for cpu in range(8):
         mask=Path(f'/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list').read_text()
         assert cpus(mask)=={cpu,cpu+64}
@@ -282,37 +266,71 @@ def cpu_checks(ops,census,owners,guards):
         assert cpus(ops['props'](name,'AllowedCPUs')['AllowedCPUs']).isdisjoint(PHYSICAL),name
     for task in Path('/proc').glob('[0-9]*/task/[0-9]*'):
         try:
-            pinned=os.sched_getaffinity(int(task.name))
-            assert len(pinned)==128 or pinned.isdisjoint(PHYSICAL) or not (task/'cmdline').read_bytes(),task
+            tid=int(task.name)
+            pinned=os.sched_getaffinity(tid)
+            if len(pinned)==128 or pinned.isdisjoint(PHYSICAL) or not (task/'cmdline').read_bytes():continue
+            assert held,task
+            if tid==os.getpid():
+                assert pinned==set(range(8))
+                continue
+            assert tid==int(held['MainPID']) and pinned==set(range(6)),task
+            assert (task/'cgroup').read_text().strip()=='0::'+held['ControlGroup']
         except (FileNotFoundError,ProcessLookupError):
             continue
 
 
-def price(I,ops,V,census,profile,release,pair):
+def controller(I,V,census):
+    # Reuse the original V7 source/release gate once per quote. A changed
+    # process or stale start time is rejected by each fresh capture.
+    assert V['PROJECTORS']['account_controller.py']==PROJECT
+    for name,sha in V['PROJECTORS'].items():
+        assert I['ref'](VERIFY/name)==dict(path=str(VERIFY/name),sha256=sha)
+    module=verified_module(I,VERIFY,'account_controller.py',PROJECT)
+    path=module['CAPTURE']
+    info=I['identity'](path)
+    assert info['uid']==0 and not info['mode']&0o222 and I['ref'](path)['sha256']==module['CAPTURE_SHA']
+    helper=runpy.run_path(str(path))
+    boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip().replace('-','')
+    config=module['config'](census,helper['bound'],boot)
+    assert config['producer_launch']==census['active_diagnostic_227_registration']
+    assert config['controller_memory_bytes']==512<<20
+    assert config['delivery_booking']==census['capacity']['delivery_booking']
+    def project():
+        snapshot=helper['capture'](config)
+        view=module['project'](census,config,snapshot)
+        assert helper['capture'](config)==snapshot
+        assert I['ref'](path)['sha256']==module['CAPTURE_SHA']
+        return view,snapshot
+    return project
+
+
+def space_now(census):
+    assert ROOT.parent.stat().st_dev==census['filesystem_device']
+    space=os.statvfs(ROOT.parent)
+    memory={line.split()[0]:int(line.split()[1])<<10 for line in Path('/proc/meminfo').read_text().splitlines()
+            if line.startswith(('MemAvailable:','MemTotal:'))}
+    return memory,space.f_bavail*space.f_frsize
+
+
+def price(I,ops,V,census,profile,release,pair,project):
     fresh(census)
     when,remote=report_fields(I,census)
     controls,peer=modules(I,release)
     sampled=controls['Q']['timestamp'](when)
     deadline=sampled+1800
-    assert sampled<=census['recorded_unix_seconds']<=time.time()<deadline
+    assert int(sampled)<=census['recorded_unix_seconds']<=time.time()<deadline
     e231,e227,e256=previous(I,census,pair,controls,peer)
     # Only the common live-owner accountant expects the census discriminator.
     # The native focused quote remains intact and already includes E229.
-    view=dict(census,schema='foundation-active-capacity-census-v1')
-    projected,witness=V['project_registered_controller'](view)
+    projected,witness=project()
     controller_check(census,projected,witness,e227,I['read'])
     support=ops['support_tools']()
     owners,guards,auxiliary,extra_disk,extra_ram=support['live_scope'](projected)
     cpu_checks(ops,census,owners,guards)
     mounts,charge=V['held_receiver_ram'](owners)
-    assert ROOT.parent.stat().st_dev==census['filesystem_device']
-    space=os.statvfs(ROOT.parent)
-    memory={line.split()[0]:int(line.split()[1])<<10 for line in Path('/proc/meminfo').read_text().splitlines()
-            if line.startswith(('MemAvailable:','MemTotal:'))}
-    margins=cost(census,profile,projected,owners,guards,mounts,charge,extra_ram,extra_disk,
-                 memory,space.f_bavail*space.f_frsize)
+    margins=cost(census,profile,projected,owners,guards,mounts,charge,extra_ram,extra_disk,*space_now(census))
     support['assert_same_running'](owners,projected)
-    assert V['project_registered_controller'](view)==(projected,witness)
+    assert project()==(projected,witness)
     assert I['read'](census['completion'])['fleet']==census['fleet']
     assert current(I,release)==pair and previous(I,census,pair,controls,peer)==(e231,e227,e256)
     assert os.sched_getaffinity(0)==set(range(128))
@@ -325,3 +343,39 @@ def price(I,ops,V,census,profile,release,pair):
         production_admitted=False,publication_authorized=False)
     fresh(census,result)
     return result
+
+
+def held(I,ops,V,census,profile,fit,owner,project):
+    # The dropped actor is still inert. Do the full task check before arming
+    # the 10-second guard timer. No other owner may cross either SMT sibling.
+    fresh(census,fit)
+    projected,witness=project()
+    assert witness==fit['registered_controller_227']
+    assert I['ref'](fit['transition227']['path'])==fit['transition227']
+    assert I['ref'](fit['active231']['registration']['path'])==fit['active231']['registration']
+    assert I['ref'](fit['registration227']['path'])==fit['registration227']
+    assert I['ref'](fit['delivery256_claim']['path'])==fit['delivery256_claim']
+    owners=fit['owners']
+    guards=fit['guard_units']
+    assert owner['Id'] not in owners and set(owners)==projected['owners'].keys()
+    cpu_checks(ops,census,owners,guards,owner)
+    live={row.split()[0] for row in I['run']('systemctl','list-units','--type=service',
+        '--state=running,activating','--plain','--no-pager','--no-legend').splitlines()
+        if row.startswith(('horizon-','epoch','foundation-','qa-','archive-','jetstreamer-','gent-foundation'))}
+    assert owner['Id'] in live and live<=set(owners)|set(guards)|{owner['Id']}
+    for name,record in owners.items():
+        assert I['props'](name,list(record))==record
+        pid=int(record['MainPID'])
+        ticks=int((Path('/proc')/str(pid)/'stat').read_text().rsplit(') ',1)[1].split()[19])
+        assert ticks==projected['owners'][name]['process_start_ticks']
+    for g in census['periodic_guards'].values():
+        assert I['props'](g['timer'],['ActiveState','InvocationID','Unit'])==dict(
+            ActiveState='active',InvocationID=g['timer_invocation_id'],Unit=g['unit'])
+    mounts,charge=V['held_receiver_ram'](owners)
+    assert mounts==fit['ram_custody'] and charge==fit['additional_mount_ram_bytes']
+    margins=cost(census,profile,projected,owners,guards,mounts,charge,fit['additional_ram_bytes'],
+                 fit['additional_disk_bytes'],*space_now(census))
+    assert project()==(projected,witness)
+    fresh(census,fit)
+    return dict(held_unit=owner,completion=census['completion'],sampled=fit['sampled'],margins=margins,
+                registered_controller_227=witness,checked_ns=time.time_ns(),publication_authorized=False)
