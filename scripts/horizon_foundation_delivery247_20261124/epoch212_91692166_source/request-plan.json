@@ -1,0 +1,326 @@
+{
+  "admission_issued": false,
+  "boundary_request_rule": {
+    "parameters": {
+      "commitment": "finalized",
+      "maxSupportedTransactionVersion": 0,
+      "rewards": false,
+      "transactionDetails": "none"
+    },
+    "slots": [
+      91685157,
+      "first finalized slot returned",
+      91692166
+    ]
+  },
+  "bounds": {
+    "gcs_timeout_seconds": 45,
+    "maximum_attempts_per_rpc": 2,
+    "maximum_disk_bytes": 33554432,
+    "maximum_gcs_calls": 3,
+    "maximum_logical_rpc_calls": 18,
+    "maximum_metadata_response_bytes": 1048576,
+    "proposed_ram_bytes": 268435456,
+    "rpc_timeout_seconds": 20,
+    "seconds": 900
+  },
+  "capture_path": "/home/ubuntu/.jetstreamer-private/epoch212-91692166-header-capture-dec13-v1",
+  "closure_required": {
+    "files": [
+      "poh-completion.json",
+      "strict-overlap.json",
+      "completion.json",
+      "verified-drain.json",
+      "launch.json",
+      "admission.json"
+    ],
+    "full_blocks": 43300,
+    "full_positions": 49616,
+    "full_skips": 6316,
+    "full_ten_field_checkpoints": 8,
+    "late_guard_failure_must_be_explained_and_retained": true,
+    "late_guard_invocation": "f7a887374881495bb31ba194c79171bd",
+    "new_strict_positions": 49616,
+    "new_strict_raw_end_exclusive": 92134885252,
+    "new_strict_raw_start": 92024232604,
+    "old_strict_blocks": 37000,
+    "old_strict_positions": 42394,
+    "old_strict_raw_end_exclusive": 92118811955,
+    "old_strict_raw_start": 92024232604,
+    "old_strict_skips": 5394,
+    "physical_pid1_guards_mounts_consumers_required": true,
+    "producer_registration": {
+      "path": "/var/lib/jetstreamer/horizon212-91685157-retained-disk-dec12-v1/cadence-registration.json",
+      "sha256": "b8a7087c07ec6c67292783079496b9a9895b09b41e8a013adb06489b044025ce"
+    },
+    "terminal": {
+      "path": "/var/lib/jetstreamer/horizon212-91685157-retained-disk-dec12-v1/terminal.json",
+      "sha256": "b32b82d43f6b270b5344234f115920fda3d6697abfc5c87cdddfc91e46bf3b12"
+    },
+    "verifier_directory": "/var/lib/jetstreamer/horizon212-91685157-retained-private-verification-v1"
+  },
+  "index_request": {
+    "compare_original_section_offsets": true,
+    "decoder_source": "scripts/horizon_foundation_delivery247_20261124/epoch212_91671049_source/verify_prospect.py",
+    "donor_lookup_source": "scripts/horizon_foundation_delivery247_20261124/epoch212_91685157_source/prepare_source.py:index_rows",
+    "first": 91685157,
+    "forbid_normalization": true,
+    "helper": {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch212-91642648-prepare.o66pESkd/audit_compact_presence.py",
+      "sha256": "8fd9108b50a7d47fec45778eade79b9fc1d9d436aa515a91b9ec79a099ca97d2"
+    },
+    "last": 91692166,
+    "legacy_cid_to_offset": {
+      "ctime_ns": 1796423007446023493,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-212-91685157-retained-v1/ledger/compact-indexes/212/epoch-212-bafyreigcp4joykz3vbl4ducrqyz3r6dkpaoasray4dca44btxnh2thscdy-mainnet-cid-to-offset-and-size.index",
+      "device": 66305,
+      "gid": 1000,
+      "inode": 43699489,
+      "kind": "cid-to-offset-and-size",
+      "mode": 384,
+      "mtime_ns": 1796423007367023255,
+      "path": "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91600651-v1/output/compact-indexes/212/epoch-212-bafyreigcp4joykz3vbl4ducrqyz3r6dkpaoasray4dca44btxnh2thscdy-mainnet-cid-to-offset-and-size.index",
+      "sha256": "27cfc6c27e96fff045146bc081cf3afa7910c01674a00c6164e4942ad54591f2",
+      "size": 7736993734,
+      "uid": 1000
+    },
+    "legacy_slot_to_cid": {
+      "ctime_ns": 1796422892169676685,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-212-91685157-retained-v1/ledger/compact-indexes/212/epoch-212-bafyreigcp4joykz3vbl4ducrqyz3r6dkpaoasray4dca44btxnh2thscdy-mainnet-slot-to-cid.index",
+      "device": 66305,
+      "gid": 1000,
+      "inode": 43699488,
+      "kind": "slot-to-cid",
+      "mode": 384,
+      "mtime_ns": 1796422892165676673,
+      "path": "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91600651-v1/output/compact-indexes/212/epoch-212-bafyreigcp4joykz3vbl4ducrqyz3r6dkpaoasray4dca44btxnh2thscdy-mainnet-slot-to-cid.index",
+      "sha256": "64e38cb36f20b1a305655ba29952009380eed2b23d43d613b3b93c5fda2313f9",
+      "size": 14609503,
+      "uid": 1000
+    },
+    "not_executed": true,
+    "prior_indexed_car_end_exclusive": 57098682501,
+    "prior_indexed_full_bytes": 28108978241,
+    "read_held_index_body": true,
+    "separate_parent_admission_required": true,
+    "slot_positions": 7010
+  },
+  "objects": {
+    "bootstrap": {
+      "expected": {
+        "crc32c": "nhIyuw==",
+        "generation": "1629232349262936",
+        "md5": "EWCDVnSuRohQ5QCPfSqOyA==",
+        "name": "snapshot-91635541-FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4.tar.zst",
+        "size": 8615654334
+      },
+      "uri": "gs://mainnet-beta-ledger-us-ny5/91583512/hourly/snapshot-91635541-FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4.tar.zst#1629232349262936"
+    },
+    "seam": {
+      "expected": {
+        "crc32c": "euDULw==",
+        "generation": "1629232332809949",
+        "md5": "V6XTAEPqDAIp528eWU812w==",
+        "name": "snapshot-91685157-GcoNPvZGV2UMG4zxrNKpk2Ne6rgXmYjYZ7QVewGMDKVG.tar.zst",
+        "size": 8666033767
+      },
+      "uri": "gs://mainnet-beta-ledger-us-ny5/91583512/hourly/snapshot-91685157-GcoNPvZGV2UMG4zxrNKpk2Ne6rgXmYjYZ7QVewGMDKVG.tar.zst#1629232332809949"
+    },
+    "terminal": {
+      "expected": {
+        "crc32c": "YoSOhQ==",
+        "generation": "1629232342933916",
+        "md5": "F142sHRkFxmwdAljjdqJNw==",
+        "name": "snapshot-91692166-5FXBLFkMpTiTTJjDhZxsd2prANdjUbWPkiq9D2x2Jy2t.tar.zst",
+        "size": 8672408392
+      },
+      "uri": "gs://mainnet-beta-ledger-us-ny5/91583512/hourly/snapshot-91692166-5FXBLFkMpTiTTJjDhZxsd2prANdjUbWPkiq9D2x2Jy2t.tar.zst#1629232342933916"
+    }
+  },
+  "publication_authorized": false,
+  "requests": [
+    {
+      "id": "blocks-91685158-91685657",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91685158,
+        91685657,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91685658-91686157",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91685658,
+        91686157,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91686158-91686657",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91686158,
+        91686657,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91686658-91687157",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91686658,
+        91687157,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91687158-91687657",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91687158,
+        91687657,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91687658-91688157",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91687658,
+        91688157,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91688158-91688657",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91688158,
+        91688657,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91688658-91689157",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91688658,
+        91689157,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91689158-91689657",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91689158,
+        91689657,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91689658-91690157",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91689658,
+        91690157,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91690158-91690657",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91690158,
+        91690657,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91690658-91691157",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91690658,
+        91691157,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91691158-91691657",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91691158,
+        91691657,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91691658-91692157",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91691658,
+        91692157,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91692158-91692166",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91692158,
+        91692166,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    }
+  ],
+  "rpc": "https://api.mainnet-beta.solana.com",
+  "schema": "foundation-212-91692166-metadata-request-plan-v1",
+  "source_qualified": false
+}

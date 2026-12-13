@@ -1,0 +1,282 @@
+{
+  "admitted": false,
+  "bootstrap_bank_witness": {
+    "path": "/var/lib/jetstreamer/horizon212-91642648-frozen-bank-dec11-v1/verified-drain.json",
+    "sha256": "8c2f57b12c76e2880aed92f54f37412697c31ad7f133e73dd017e5c7565d03b7"
+  },
+  "bootstrap_custody": {
+    "path": "/var/lib/jetstreamer/horizon212-91635541-successor-bootstrap-intake-v1/custody.json",
+    "sha256": "005a6e74a24acde7abf899cd697fa741e7bbf0fe9f65c362f3202a73ca8ac12b"
+  },
+  "checkpoint_obligations": {
+    "91635541": {
+      "accounts_hash": "FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4",
+      "bank_hash": "7v2FdWtSevgXBe3WzqmZX3KGNB6SR4iT2ABut6eKeiZ3",
+      "capitalization": 501828442860406455,
+      "last_blockhash": "J1ENJgBHz2eMXYZYJ2ugBTvFNdZpNtEsXJSqJNr4m1Js",
+      "next_write_version": 92024232604,
+      "slot": 91635541,
+      "slot_complete": true,
+      "tick_height": 5864674688,
+      "transaction_count": 23987072839,
+      "write_count": 0
+    },
+    "91642648": {
+      "accounts_hash": "6wNCfEE4AbYLwAC6wErPUJoG4X8UrCfsV45Kqc1TtSiV",
+      "bank_hash": "HumHVscGX6vTAwU1zmx647L1b2GLk9UHpMdu3aE34VBx",
+      "capitalization": 501828428675968836,
+      "last_blockhash": "2pJVcMm9QfBatt3vyLZq8XqWBYaLRrd2kcHpA1P8EBdY",
+      "next_write_version": 92039891862,
+      "slot": 91642648,
+      "slot_complete": true,
+      "tick_height": 5865129536,
+      "transaction_count": 23992052087,
+      "write_count": 193
+    },
+    "91649763": {
+      "accounts_hash": "BTG5t8meqsasTXvbiM431oAUWh4Pew1sGWrhWbjD1YiE",
+      "bank_hash": "FkHaEHvtKyAY27r5b9vVawNDQeF84pX7fiMWo7oVzaJe",
+      "capitalization": 501828414054654318,
+      "last_blockhash": "9rkncL58KyV2MwPbEyFykjpd8EGCWGBS1F3Yadqso9pr",
+      "next_write_version": 92055904684,
+      "slot": 91649763,
+      "slot_complete": true,
+      "tick_height": 5865584896,
+      "transaction_count": 23997213201,
+      "write_count": 189
+    },
+    "91656907": {
+      "accounts_hash": "7E1tXvqcRziVUJ7RkodBHPgTvxkHg8AJkMjYBmJwp3RN",
+      "bank_hash": "2VjY7XgfZ5MptSmJL5tS7bDo5NipmiWtKpwkq7JoJeEr",
+      "capitalization": 501828399796563486,
+      "last_blockhash": "3scJNdSk68LAF1X3KRbKSGGTrPpt8CXuyFgjRDSjCUdc",
+      "next_write_version": 92071525255,
+      "slot": 91656907,
+      "slot_complete": true,
+      "tick_height": 5866042112,
+      "transaction_count": 24002237065,
+      "write_count": 607
+    },
+    "91664048": {
+      "accounts_hash": "HeDnUEcZAnJR5GiSRyTgv42TE2fdPWiRVoC4HHUCamuz",
+      "bank_hash": "74eXEe6JxHxGCAzN3aA3nSketvfWvUWXeTXFd8rNozWP",
+      "capitalization": 501828385394000867,
+      "last_blockhash": "6Di3Q9EuiMQd7cr1DGqPf67UdHWSbRQ7poYw3kvd6opH",
+      "next_write_version": 92087357381,
+      "slot": 91664048,
+      "slot_complete": true,
+      "tick_height": 5866499136,
+      "transaction_count": 24007286546,
+      "write_count": 173
+    },
+    "91671049": {
+      "accounts_hash": "32Z3mKoFxobUUN5G8N9Xfc9Si2NBAi3eTLsEo6B4fShR",
+      "bank_hash": "D7TFENa6r2TqXGtbCwhUVxwaWR5TMqR1s3zbfuqJoTR9",
+      "capitalization": 501828370998159762,
+      "last_blockhash": "7x5nFEx6fbqx6ysMANxSvbbnci4vabY3xp4T94JoHenh",
+      "next_write_version": 92103290853,
+      "slot": 91671049,
+      "slot_complete": true,
+      "tick_height": 5866947200,
+      "transaction_count": 24012347723,
+      "write_count": 168
+    },
+    "91677935": {
+      "accounts_hash": "3cpU6paXhwpZjMGAJY4xhqCMrAimgxDa3Csn34uFtZBe",
+      "bank_hash": "AV35hFRKf9nJYJ2s3gFYyPSinxNwhnoojMsxjHQVNKum",
+      "capitalization": 501828356966834471,
+      "last_blockhash": "7g8r7adSscK8sCLKHQRGqgmyxsz9ScJs8Adq8exfS65B",
+      "next_write_version": 92118811955,
+      "slot": 91677935,
+      "slot_complete": true,
+      "tick_height": 5867387904,
+      "transaction_count": 24017276722,
+      "write_count": 591
+    }
+  },
+  "existing_guard": {
+    "ActiveState": "failed",
+    "ControlGroup": "",
+    "ControlPID": "0",
+    "ExecMainCode": "1",
+    "ExecMainExitTimestampMonotonic": "266941837187",
+    "ExecMainPID": "966196",
+    "ExecMainStartTimestampMonotonic": "266941781168",
+    "ExecMainStatus": "1",
+    "Id": "horizon-212-91685157-retained-disk-protective-v1.service",
+    "InvocationID": "f7a887374881495bb31ba194c79171bd",
+    "Job": "",
+    "LoadState": "loaded",
+    "MainPID": "0",
+    "NRestarts": "0",
+    "Restart": "no",
+    "Result": "exit-code",
+    "SubState": "failed"
+  },
+  "held_inputs": [
+    {
+      "ctime_ns": 1796783542498919980,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-212-91685157-retained-v1/input/snapshot-91635541-FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4.tar.zst",
+      "device": 66305,
+      "gid": 1000,
+      "inode": 2076424,
+      "kind": "bootstrap",
+      "mode": 288,
+      "mtime_ns": 1796783523272863511,
+      "path": "/home/ubuntu/.jetstreamer-private/epoch212-91635541-single-copy-bootstrap-intake-v1/snapshot-91635541-FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4.tar.zst",
+      "sha256": "8bb6912db78f09d25c05184fefa0d80434a97c71cbc53450e3d6e01318990b10",
+      "size": 8615654334,
+      "uid": 0
+    },
+    {
+      "ctime_ns": 1792210032991347480,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-212-91685157-retained-v1/ledger/genesis.tar.bz2",
+      "device": 66305,
+      "gid": 0,
+      "inode": 99850306,
+      "kind": "genesis",
+      "mode": 292,
+      "mtime_ns": 1792210032991347480,
+      "path": "/var/lib/jetstreamer/horizon-focused-212-complete-span-store8-ca2e38b-v1/genesis.tar.bz2",
+      "sha256": "133f7eaefcd59466f3b291aadd1b0d3522432072cf5b539445218c6c125ea945",
+      "size": 20144,
+      "uid": 0
+    },
+    {
+      "ctime_ns": 1796422892169676685,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-212-91685157-retained-v1/ledger/compact-indexes/212/epoch-212-bafyreigcp4joykz3vbl4ducrqyz3r6dkpaoasray4dca44btxnh2thscdy-mainnet-slot-to-cid.index",
+      "device": 66305,
+      "gid": 1000,
+      "inode": 43699488,
+      "kind": "slot-to-cid",
+      "mode": 384,
+      "mtime_ns": 1796422892165676673,
+      "path": "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91600651-v1/output/compact-indexes/212/epoch-212-bafyreigcp4joykz3vbl4ducrqyz3r6dkpaoasray4dca44btxnh2thscdy-mainnet-slot-to-cid.index",
+      "sha256": "64e38cb36f20b1a305655ba29952009380eed2b23d43d613b3b93c5fda2313f9",
+      "size": 14609503,
+      "uid": 1000
+    },
+    {
+      "ctime_ns": 1796423007446023493,
+      "destination": "/home/ubuntu/.jetstreamer-private/qualification-212-91685157-retained-v1/ledger/compact-indexes/212/epoch-212-bafyreigcp4joykz3vbl4ducrqyz3r6dkpaoasray4dca44btxnh2thscdy-mainnet-cid-to-offset-and-size.index",
+      "device": 66305,
+      "gid": 1000,
+      "inode": 43699489,
+      "kind": "cid-to-offset-and-size",
+      "mode": 384,
+      "mtime_ns": 1796423007367023255,
+      "path": "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91600651-v1/output/compact-indexes/212/epoch-212-bafyreigcp4joykz3vbl4ducrqyz3r6dkpaoasray4dca44btxnh2thscdy-mainnet-cid-to-offset-and-size.index",
+      "sha256": "27cfc6c27e96fff045146bc081cf3afa7910c01674a00c6164e4942ad54591f2",
+      "size": 7736993734,
+      "uid": 1000
+    }
+  ],
+  "incremental_snapshot_payload_bytes": 0,
+  "listing": {
+    "fragment_length": 4300,
+    "fragment_offset": 51457261,
+    "fragment_sha256": "dfebc74edb386dd1df36022ded15f5719e718c38c9253f78afc061796e07f4d8",
+    "path": "/home/ubuntu/.jetstreamer-private/gcs-hourly-inventory-20261006T011447Z.json",
+    "previously_recorded_sha256": "53598bcbb0685e3c660c107816f5822370b41bbef52c7459c033acdd6c514b36",
+    "whole_listing_rehashed": false
+  },
+  "new_blocks": null,
+  "new_positions": 7009,
+  "node": {
+    "path": "/var/lib/jetstreamer/horizon212-91685157-workerless-joint-dec12-v1/node",
+    "sha256": "0ca9d54a664e14f952919204e94f0587d654e557c8cb9ba27af5a3791f486d4c"
+  },
+  "old_checkpoint_names": {
+    "path": "/var/lib/jetstreamer/horizon212-91685157-workerless-joint-dec12-v1/epoch-hashes.txt",
+    "sha256": "14e2731a80b2ae0842b3c5416bed2f0a1fd8e758651e9b4da6434f1ef52923c3"
+  },
+  "old_compiled_source": {
+    "path": "/var/lib/jetstreamer/horizon212-91685157-retained-disk-dec12-v1/compiled-source.json",
+    "sha256": "478257fb01e818fbb4058968973e5533051829f504a2322f65b23bf7dc1e1e37"
+  },
+  "old_prefix": {
+    "blocks": 43300,
+    "first": 91635542,
+    "last": 91685157,
+    "positions": 49616,
+    "raw_end_exclusive": 92134885252,
+    "raw_start": 92024232604,
+    "skips": 6316
+  },
+  "old_source": {
+    "path": "/home/ubuntu/.jetstreamer-private/epoch212-91685157-source-dec12-v1/source.json",
+    "sha256": "b1667651de1bff6945cb1e583d6c65eeb7fa62fbbbab389e2d38c0dacf3a4d10"
+  },
+  "parent_drain": {
+    "path": "/var/lib/jetstreamer/horizon212-91685157-parent-build-dec12-v1/verified-drain.json",
+    "sha256": "6c0f8679ef01d64362a6f5146e48492a60edd6a000be78da9da4479f4b1c8abe"
+  },
+  "parent_qualification": {
+    "path": "/var/lib/jetstreamer/horizon212-91685157-parent-build-dec12-v1/qualification.json",
+    "sha256": "bb528739faa3b9c545a0ba6b195067f8b6b237ed3f5ee9a47df39451966e919d"
+  },
+  "pending_archive": {
+    "identity": {
+      "bytes": 13740466293,
+      "ctime_ns": 1797136199971783440,
+      "device": 66305,
+      "inode": 81331307,
+      "mtime_ns": 1797136199971783440
+    },
+    "path": "/home/ubuntu/.jetstreamer-private/qualification-212-91685157-retained-v1/output/epoch-212-slots-91635542-91685157.jet",
+    "sha256": "4d2029449af58ba927270c61d2ee7d2bcbde89b9e6f13fe72d07b308ea0869c6"
+  },
+  "pending_manifest": {
+    "identity": {
+      "bytes": 1808,
+      "ctime_ns": 1797136246783914261,
+      "device": 66305,
+      "inode": 81331297,
+      "mtime_ns": 1797136246782914259
+    },
+    "path": "/home/ubuntu/.jetstreamer-private/qualification-212-91685157-retained-v1/output/epoch-212-slots-91635542-91685157.jet.segment.json",
+    "sha256": "32e7d189019d841004ea1f26dd32abf3647454c894f892aa18bb5e596de48146"
+  },
+  "pending_seam": {
+    "accounts_hash": "GcoNPvZGV2UMG4zxrNKpk2Ne6rgXmYjYZ7QVewGMDKVG",
+    "bank_hash": "sAPQnUjyMThLt43kbpFJQHD9V5dRKTFQFTGYbvLCnWa",
+    "capitalization": 501828342304546011,
+    "last_blockhash": "5ShUefjqEzrQchwCqT4f5Lp9ZP642EuSV93YdPWrdMaS",
+    "next_write_version": 92134885252,
+    "slot": 91685157,
+    "slot_complete": true,
+    "tick_height": 5867850112,
+    "transaction_count": 24022442487,
+    "write_count": 381
+  },
+  "predecessor_independent_closed": false,
+  "prior": {
+    "cadence-registration.json": {
+      "path": "/var/lib/jetstreamer/horizon212-91685157-retained-disk-dec12-v1/cadence-registration.json",
+      "sha256": "b8a7087c07ec6c67292783079496b9a9895b09b41e8a013adb06489b044025ce"
+    },
+    "preflight.json": {
+      "path": "/var/lib/jetstreamer/horizon212-91685157-retained-disk-dec12-v1/preflight.json",
+      "sha256": "13de8a6e226fd44e356589c4880050cebc51ea7a0e12f04db371ad659edcb27d"
+    },
+    "profile.json": {
+      "path": "/var/lib/jetstreamer/horizon212-91685157-retained-disk-dec12-v1/profile.json",
+      "sha256": "489de47930ed288d2515d1e8b64cc32756f94ca35a54f361dbba330ebc475e40"
+    },
+    "terminal.json": {
+      "path": "/var/lib/jetstreamer/horizon212-91685157-retained-disk-dec12-v1/terminal.json",
+      "sha256": "b32b82d43f6b270b5344234f115920fda3d6697abfc5c87cdddfc91e46bf3b12"
+    }
+  },
+  "publication_authorized": false,
+  "published_base": "829c9958314e",
+  "retained_inputs_logical_bytes": 16367277715,
+  "schema": "foundation-212-91692166-source-preparation-basis-v1",
+  "successor_source_qualified": false,
+  "total_blocks": null,
+  "total_positions": 56625,
+  "worker": {
+    "path": "/var/lib/jetstreamer/horizon-focused-212-complete-span-store8-ca2e38b-v1/jetstreamer-historical-worker-v1-6-16-store8",
+    "sha256": "3f5e8efec328b3e00dd9ce5ae396fc4067e6be6554e4da8831a13273186a748a"
+  }
+}
