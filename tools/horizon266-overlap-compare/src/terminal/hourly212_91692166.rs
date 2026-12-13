@@ -454,9 +454,9 @@ mod tests {
         assert_eq!(current[49398],END-1);
         assert_eq!(current[49399],END);
         assert!(slots(&BITMAP[1..],END).is_err());
-        let mut bad=PREFIX_BITS.to_vec();
+        let mut bad=BITMAP.to_vec();
         *bad.last_mut().unwrap() |= 0x80;
-        assert!(slots(&bad,OVERLAP_END).is_err());
+        assert!(slots(&bad,END).is_err());
     }
     fn full_transcript() -> String {
         format!(

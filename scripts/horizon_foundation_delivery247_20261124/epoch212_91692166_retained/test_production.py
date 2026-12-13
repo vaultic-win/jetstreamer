@@ -81,6 +81,8 @@ class Contract(unittest.TestCase):
   self.assertTrue(set((91638123,91647491,91659980,91686820)).isdisjoint(new))
   self.assertEqual([len(v) for v in self.p['checkpoint_obligations'].values()],[10]*8)
   self.assertEqual(sha((HERE/'epoch-hashes.txt').read_bytes()),self.p['checkpoint_names']['sha256'])
+  self.assertEqual(49616%8,0);self.assertEqual(56625%8,1)
+  rust=(HERE/'collector.rs.in').read_text();self.assertIn('let mut bad=BITMAP.to_vec();',rust);self.assertIn('slots(&bad,END).is_err()',rust)
  def test_predecessor_guard_and_closure(self):
   ref=self.p['verified_overlap']['terminal'];terminal=next(v['document'] for v in B['retained_documents'] if v['reference']==ref)
   call=Mock();LAUNCH['predecessor_guard']({'drained':call},terminal);call.assert_called_once()

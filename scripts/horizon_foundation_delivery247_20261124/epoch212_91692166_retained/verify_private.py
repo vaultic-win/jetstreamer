@@ -100,7 +100,7 @@ def plan(release=None):
 
 def source_helper():
     path=RUNTIME/'source_policy.py'
-    assert hashlib.sha256(path.read_bytes()).hexdigest()=='789db4e0b06364af7ec086b73c6ff6c6c4527547f549c1391a59084afa0b858d'
+    assert hashlib.sha256(path.read_bytes()).hexdigest()=='b1f8166703a74510f9942d922f8a53052fb29c52b7d314a903c33ab9d818fe42'
     return runpy.run_path(str(path))
 
 def check_sources(git,build,tip):
