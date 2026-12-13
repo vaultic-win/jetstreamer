@@ -13,7 +13,7 @@ REV='95ed5df146e3eb9f8309b7d61ef773392c31d46c'
 OP=Path('/home/ubuntu/.jetstreamer-private/foundation227-parent-worker-v1022-dec12')
 FOLDER=OP/'scripts/horizon_foundation_delivery247_20261124/epoch227_98265248_parent_worker/compiler'
 CPUS={38,39,40,41}
-COPY_SCOPE='foundation227-98265248-cache-copy-v2.scope'
+COPY_SCOPE='foundation227-98265248-cache-copy-v3.scope'
 CACHE_DONOR={'path':str(V/'horizon227-98257605-parent-build-dec12-v1/verified-drain.json'),'sha256':'71911aa342ac22ffbee746409c510d1d6fab27b0a0a84f76dc9d397d905a53fd'}
 COMPILER_DONOR=CACHE_DONOR
 SEED_IMAGE=V/'horizon230-99641735-parent-cargo-dec10-v1/target.raw'
@@ -118,6 +118,11 @@ def worker_binding(acceptance=None):
 def donor_binding(r):
     return runpy.run_path(str(HERE/'donor.py'))['inspect_donor'](r,globals())
 
+def writer_proof(previous):
+    module=runpy.run_path(str(HERE/'donor.py'))
+    _,_,proof=module['writer'](globals(),previous)
+    return dict(proof,all_declared_files_verified=True)
+
 def released_fields(c,donor_ref,d):
     assert c['schema']=='foundation-227-98265248-private-cache-copy-v1'
     assert c['scope']==COPY_SCOPE and c['affinity_applied_after_fit'] is True
@@ -126,7 +131,9 @@ def released_fields(c,donor_ref,d):
     assert c['boot_id']==d['boot_id'] and c['compiler_donor']==COMPILER_DONOR
     original=c['original_image'];clone=c['image']
     assert (original['path'],original['device'],original['inode'],original['filesystem_uuid'])==(str(SEED_IMAGE),66305,6275088,SEED_UUID)
-    assert original['allocated_bytes']==d['target_image_postexit_allocated_bytes']
+    assert d['target_image_postexit_allocated_bytes']==5576830976
+    assert original==dict(runpy.run_path(str(HERE/'donor.py'))['WRITER_IMAGE'],filesystem_uuid=SEED_UUID)
+    assert c['writer_readback']==writer_proof(d)
     assert clone['path']==str(IMAGE) and clone['device']==original['device'] and clone['inode']!=original['inode']
     assert clone['filesystem_uuid']==IMAGE_UUID and IMAGE_UUID!=SEED_UUID
     for image in (original,clone):
@@ -134,7 +141,7 @@ def released_fields(c,donor_ref,d):
         assert 0<image['allocated_bytes']<=IMAGE_BYTES and image['mtime_ns']>0 and image['ctime_ns']>0
     assert c['boot_id']==current_boot()
     assert c['fresh_uuid'] is True and c['source_revision']==REV
-    assert c['release']==NATIVE_RELEASE and c['original_image']['allocated_bytes']==5576830976
+    assert c['release']==NATIVE_RELEASE and c['original_image']['allocated_bytes']==5688086528
     assert c['capture_actor']['sha256']==ref(HERE/'custody.py')['sha256']
     assert c['capture_common']['sha256']==ref(HERE/'common.py')['sha256']
     assert c['seed_actor']==ref(FOLDER/'parent/seed_cache.py')

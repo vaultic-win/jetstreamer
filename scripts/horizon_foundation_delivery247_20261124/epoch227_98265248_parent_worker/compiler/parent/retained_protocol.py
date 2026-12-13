@@ -1,4 +1,4 @@
-"""Authenticate the accepted227 cache and its sole permitted protocol include alias."""
+"""Authenticate the E227 recipe and the final E231 protocol bytes in its cache."""
 import hashlib,os,re,runpy,shlex
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
@@ -86,7 +86,30 @@ def prepare_binding(donor_ref,donor,build,source,manifests,source_group):
 def binding_from_receipts(donor_ref):
     donor=M['donor_binding'](donor_ref);build=M['bound'](donor['build']);source=M['bound'](donor['source'])
     manifests={kind:M['bound'](build['artifacts'][kind]['manifest']) for kind in ('release','test')}
-    return prepare_binding(donor_ref,donor,build,source,manifests,M['bound'](donor['source_manifest']))
+    previous=prepare_binding(donor_ref,donor,build,source,manifests,M['bound'](donor['source_manifest']))
+    last=runpy.run_path(str(HERE/'donor.py'))
+    d,b,proof=last['writer'](M,donor)
+    group=M['bound'](d['source_manifest'])
+    registered_sources(group,last['REV'])
+    manifests={kind:M['bound'](b[key]) for kind,_,key,_ in last['PASSES']}
+    return writer_protocol(previous,last,d,b,proof,manifests)
+
+def writer_protocol(previous,last,d,b,proof,manifests):
+    root=last['ROOT']
+    assert d['native_registered_checkout_inputs'][SCHEMA]==SOURCE_HASHES[SCHEMA]
+    assert d.get('retained_protocol_dependency') is None and proof['drain']==last['DONOR']
+    expected={
+        'target/release/deps/libjetstreamer_historical_protocol_current-6981d2f778d550fa.rlib':'67c8e7f20ae73a0a47aa19e9984177a205487fca387e3b4dd9ca6a986c748c4a',
+        'target/release/deps/libjetstreamer_historical_protocol_current-6981d2f778d550fa.rmeta':'f48f953ba4767cc98e2d6aae423d3a9e7692af989ce78d61b2f6ade8ee5cafbf',
+    }
+    for kind in ('release','test'):
+        row=protocol_row(manifests[kind],root)
+        assert row['fresh'] is (kind=='test') and artifact_map(row,root,'filenames')==expected
+    return dict(schema='foundation-227-98265248-current-protocol-cache-binding-v3',compiler_donor=previous,
+        donor=last['DONOR'],donor_build=d['build'],donor_source=b['source_receipt'],donor_source_group=d['source_manifest'],
+        donor_artifacts={kind:b[key] for kind,_,key,_ in last['PASSES']},donor_root=str(root),
+        donor_revision=last['REV'],donor_invocation=last['IID'],source_hashes=SOURCE_HASHES,
+        artifacts=expected,original_include_path=str(root/ALIAS),inherited_provenance=None)
 
 def normalize_depfile(data,root,binding):
     head,names=data.decode().split(': ',1);assert head=='/work/target/release/jetstreamer-node'

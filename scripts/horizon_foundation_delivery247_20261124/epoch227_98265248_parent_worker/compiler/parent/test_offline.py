@@ -1,5 +1,6 @@
 """Exercise the new parent recipe and clone receipt checks using source and synthetic records."""
 import ast
+import hashlib
 from copy import deepcopy
 from datetime import datetime
 import json
@@ -23,7 +24,8 @@ def clone():
                   mtime_ns=1,ctime_ns=1)
     donor=dict(boot_id=H['BOOT'],target_image_postexit_allocated_bytes=5576830976,invocation='a'*32,
                cargo_artifact_readback=dict(unique_final_paths=1981))
-    record=dict(scope=M['COPY_SCOPE'],scope_iid='c'*32,affinity_applied_after_fit=True,schema='foundation-227-98265248-private-cache-copy-v1',donor=M['CACHE_DONOR'],
+    metadata.update(allocated_bytes=5688086528,mtime_ns=1797048083542190176,ctime_ns=1797048083542190176)
+    record=dict(writer_readback={'all_declared_files_verified':True},scope=M['COPY_SCOPE'],scope_iid='c'*32,affinity_applied_after_fit=True,schema='foundation-227-98265248-private-cache-copy-v1',donor=M['CACHE_DONOR'],
         donor_invocation=donor['invocation'],boot_id=H['BOOT'],compiler_donor=M['COMPILER_DONOR'],
         original_image=dict(metadata,path=str(M['SEED_IMAGE']),inode=6275088,filesystem_uuid=M['SEED_UUID']),
         image=dict(metadata,path=str(M['IMAGE']),inode=6275089,filesystem_uuid=M['IMAGE_UUID']),
@@ -77,23 +79,23 @@ class Parent(unittest.TestCase):
     def test_custody_mutations(self):
         data,donor=clone()
         f=M['released_fields']
-        with patch.dict(f.__globals__,current_boot=lambda:H['BOOT'],FOLDER=HERE.parent):
+        with patch.dict(f.__globals__,current_boot=lambda:H['BOOT'],FOLDER=HERE.parent,writer_proof=lambda d:{'all_declared_files_verified':True}):
             self.assertEqual(f(data,H['PARENT'],donor),data)
             for group,key,bad in [('image','inode',6275088),('image','filesystem_uuid',M['SEED_UUID']),
-                ('original_image','allocated_bytes',5494366208),('original_image','links',2),
+                ('original_image','allocated_bytes',5494366208),('original_image','links',2),('original_image','ctime_ns',1),('original_image','allocated_bytes',5576830976),
                 ('image','bytes',11<<30),('fit','cpus',[0,1,2,3]),('fit','siblings',[64,65,66,67]),
                 ('consumer_check','loops',1),('consumer_check','matching_consumers',2),
                 ('fit','ram_bytes',0),('fit','margins',{'disk':-1})]:
                 item=deepcopy(data);item[group][key]=bad
                 with self.assertRaises(AssertionError):f(item,H['PARENT'],donor)
-            for key,bad in [('scope','foreign'),('scope_iid','0'*32),('affinity_applied_after_fit',False),('source_revision','a'*40),('donor',{}),('replay_admitted',True),
+            for key,bad in [('writer_readback',{}),('scope','foreign'),('scope_iid','0'*32),('affinity_applied_after_fit',False),('source_revision','a'*40),('donor',{}),('replay_admitted',True),
                             ('publication_authorized',True),('original_sha256','2'*64),('release',{})]:
                 with self.assertRaises(AssertionError):f(dict(data,**{key:bad}),H['PARENT'],donor)
 
     @patch('os.cpu_count',return_value=128)
     def test_scope_rejects_pre_fit_affinity(self,_):
         sf=runpy.run_path(str(HERE/'seed_cache.py'))['scope_fields']
-        scope='foundation227-98265248-cache-copy-v2.scope'
+        scope='foundation227-98265248-cache-copy-v3.scope'
         d=dict(ActiveState='active',ControlGroup='/system.slice/'+scope,RuntimeMaxUSec='5min',AllowedCPUs='',
                MemoryMax=str(1<<30),MemorySwapMax='0',InvocationID='1'*32)
         for pinned,mask in [(False,set(range(128))),(True,{38,39,40,41})]:
@@ -121,13 +123,47 @@ class Parent(unittest.TestCase):
         with self.assertRaises(AssertionError):check(state=dict(clean,ActiveState='active'))
         with self.assertRaises(AssertionError):check(live=True)
 
+    def test_last_writer_artifacts(self):
+        module=runpy.run_path(str(HERE/'donor.py'))
+        exe='/work/target/release/jetstreamer-node'
+        sample={'reason':'compiler-artifact','package_id':'a','target':{'name':'a'},'features':[],
+            'filenames':['/work/target/deps/test'],'fresh':True}
+        node=dict(sample,package_id='path+'+(module['ROOT']/'jetstreamer-node').as_uri()+'#0.9.0',
+            target={'name':'jetstreamer-node','kind':['bin']},features=module['FEATURES'],fresh=False,
+            executable=exe,filenames=[exe],profile={'test':False})
+        rows=[sample]*961+[node]
+        end={'reason':'build-finished','success':True}
+        manifest=[dict(package=e['package_id'],features=e['features'],fresh=e['fresh'],
+            filenames=[dict(image_relative_path=e['filenames'][0][6:],sha256='1'*64)]) for e in rows]
+        def check(events,records,sha=None):
+            data=b'\n'.join(json.dumps(e).encode() for e in events)
+            files={}
+            module['writer_manifest']('release',data,sha or hashlib.sha256(data).hexdigest(),records,exe,files)
+            return files
+        self.assertEqual(len(check(rows+[end],manifest)),2)
+        for events,records,digest in [
+                (rows+[end,end],manifest,None),(rows+[end],manifest,'2'*64),
+                (rows+[end],manifest[:-1],None),(rows+[end],[dict(manifest[0],fresh=False),*manifest[1:]],None),
+                (rows[:-1]+[dict(node,profile={'test':True}),end],manifest,None),
+                (rows[:-1]+[dict(node,executable='/work/other'),end],manifest,None),
+                (rows+[end],[dict(manifest[0],filenames=[dict(manifest[0]['filenames'][0],sha256='3'*64)]),*manifest[1:]],None)]:
+            with self.assertRaises(AssertionError):check(events,records,digest)
+
+    def test_last_writer_only_after_fit(self):
+        t=(HERE/'seed_cache.py').read_text()
+        self.assertIn("last['writer_readback'](latest,build,writer,rd,M)",t)
+        self.assertLess(t.index('verified,proof=original_evidence(d)'),t.index('staging=Path('))
+        self.assertIn('writer_readback=verified',t)
+        self.assertIn("donor_readback=d['cargo_artifact_readback']",t)
+        self.assertNotIn('previous=True',t)
+
     def test_no_pre_fit_self_pin(self):
         actor=(HERE/'seed_cache.py').read_text()
         self.assertEqual(actor.count('os.sched_setaffinity('),1)
         self.assertLess(actor.index("fit=fitter['live']("),actor.index('os.sched_setaffinity('))
         self.assertLess(actor.index('os.sched_setaffinity('),actor.index('proof=original_evidence('))
         self.assertEqual(actor.count('assert confirm_scope(pinned=True)==scope_iid'),2)
-        command=(HERE/'README.md').read_text().split('--unit=foundation227-98265248-cache-copy-v2.scope')[1].split('```')[0]
+        command=(HERE/'README.md').read_text().split('--unit=foundation227-98265248-cache-copy-v3.scope')[1].split('```')[0]
         self.assertNotIn('AllowedCPUs=',command)
         self.assertNotIn('CPUAffinity=',command)
         for path,fit in [(HERE.parent/'worker/admit.py','fit=live('),(HERE/'launch.py',"fit=fitter['live'](")]:
