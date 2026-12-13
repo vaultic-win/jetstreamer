@@ -1,0 +1,231 @@
+{
+  "acceptance": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-guard-build-dec12-v1/accepted-build.json",
+    "sha256": "e8a14737c16c497bfb6a3adaa3261326b7ace5943ae501ba22ee47b24c781787"
+  },
+  "admission": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-guard-build-dec12-v1/admission.json",
+    "sha256": "3bbc339026faabe6f2e84e99027aeb4a8d458783820d81505616d45d8df1f63d"
+  },
+  "commands": {
+    "production": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-Ccodegen-units=1",
+      "-Cdebuginfo=0",
+      "-Cstrip=debuginfo",
+      "-Clink-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps",
+      "/home/ubuntu/.jetstreamer-private/foundation227-guard-98257605-build-dec12/jetstreamer-utils/src/horizon_standalone_guard_bin.rs",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "--extern",
+      "libc=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/liblibc-fbf8bc28fcf89111.rlib",
+      "--extern",
+      "serde=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde-541e2db10b0e9548.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde_json-8c8777d9e161d5d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libsha2-71ab3698e33ef019.rlib",
+      "--extern",
+      "tempfile=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libtempfile-14a62d79de27a9bb.rlib",
+      "--cfg",
+      "feature=\"epoch227-split-layout-check\"",
+      "--cfg",
+      "feature=\"epoch227-split-periodic-guard\"",
+      "-o",
+      "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-guard-build-dec12-v1/output/guard"
+    ],
+    "test": [
+      "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+      "--edition=2024",
+      "-Ccodegen-units=1",
+      "-Cdebuginfo=0",
+      "-Cstrip=debuginfo",
+      "-Clink-arg=-Wl,--threads=1",
+      "-L",
+      "dependency=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps",
+      "/home/ubuntu/.jetstreamer-private/foundation227-guard-98257605-build-dec12/jetstreamer-utils/src/horizon_standalone_guard_bin.rs",
+      "--extern",
+      "anyhow=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "--extern",
+      "libc=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/liblibc-fbf8bc28fcf89111.rlib",
+      "--extern",
+      "serde=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde-541e2db10b0e9548.rlib",
+      "--extern",
+      "serde_json=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde_json-8c8777d9e161d5d8.rlib",
+      "--extern",
+      "sha2=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libsha2-71ab3698e33ef019.rlib",
+      "--extern",
+      "tempfile=/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libtempfile-14a62d79de27a9bb.rlib",
+      "--cfg",
+      "feature=\"epoch227-split-layout-check\"",
+      "--cfg",
+      "feature=\"epoch227-split-periodic-guard\"",
+      "--test",
+      "-o",
+      "/tmp/guard-tests"
+    ]
+  },
+  "compiler": {
+    "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+  },
+  "dependencies": [
+    {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libanyhow-57cee97fa7b587ba.rlib",
+      "sha256": "37a5b2a5bde59d173270fd057511aa3f4b276ddddb0a050aa80b5bdde825f1f5"
+    },
+    {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/liblibc-fbf8bc28fcf89111.rlib",
+      "sha256": "cc735c8cf8ebd2877bae85a9a98e611897ccb405090a6a8cdb1b998d0bcfca33"
+    },
+    {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde-541e2db10b0e9548.rlib",
+      "sha256": "f0b7be13e63f11533600303ea54cc7e70be4e0a5064d54d1e4bdd6527deeb7e2"
+    },
+    {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libserde_json-8c8777d9e161d5d8.rlib",
+      "sha256": "055c3db4ddd98fbedba0908d5441c4100b69118583d01fe61d466ae2d7b6f57d"
+    },
+    {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libsha2-71ab3698e33ef019.rlib",
+      "sha256": "689434a4dbd9da45d188e35cb7af20638f0957a3bca54e895ec49437093dd04a"
+    },
+    {
+      "path": "/home/ubuntu/workspace/jetstreamer/target/horizon275-scratch-retire/debug/deps/libtempfile-14a62d79de27a9bb.rlib",
+      "sha256": "ad3f9003ebd7de4f9bbb7ed92622d0d461489e0cea1dc56adb814171596bdc3f"
+    }
+  ],
+  "guard": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-guard-build-dec12-v1/output/guard",
+    "sha256": "6266b63f12370a39e9586b98c0cad5e42f3f7e792ef16ee9a94b7be48c7446b1"
+  },
+  "inv": "e6a751ec1f0f4da49bdac3afd875d4c0",
+  "launch": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-guard-build-dec12-v1/launch.json",
+    "sha256": "38c58008e9bb7a1abf429556757c2be16592b6eb50cab530d697ce378bb2a1d3"
+  },
+  "original_suite": {
+    "handoff::tests::missing_stale_foreign_pretarget_external_signal_or_unmeasured_handoff_fails": "ok",
+    "handoff::tests::unsafe_owner_mode_links_symlink_and_oversized_inputs_fail_closed": "ok",
+    "handoff::tests::valid_handoff_has_exact_scope_and_a_nonextendable_drain_deadline": "ok",
+    "native227::tests::epoch207_requires_its_complete_registered_tuple_and_preserves227": "ok",
+    "native227::tests::epoch251_exact_native_profile_requires_its_full_tuple": "ok",
+    "native227::tests::native_plan_cannot_borrow_an_ordinary_worker_or_another_unit": "ok",
+    "native227::tests::native_route_requires_exact_mainpid_mapped_executable_and_unique_cgroup_owner": "ok",
+    "root_budget::tests::measures_own_allocations_not_apparent_size_or_other_lanes": "ok",
+    "root_budget::tests::never_follows_symlinks_and_rejects_symlink_root": "ok",
+    "root_budget::tests::unexpected_depth_fails_closed_instead_of_partial_accounting": "ok",
+    "split227::tests::direct_epoch296_split_requires_both_caps_and_exact_receipts": "ok",
+    "split227::tests::epoch227_98125998_checkpoint_keeps_its_own_archive_budget": "ok",
+    "split227::tests::epoch227_98133478_checkpoint_keeps_its_own_archive_budget": "ok",
+    "split227::tests::epoch227_98148166_checkpoint_uses_the_adjacent_archive_budget": "ok",
+    "split227::tests::epoch227_98155903_checkpoint_uses_the_adjacent_archive_budget": "ok",
+    "split227::tests::epoch227_98163407_checkpoint_uses_the_adjacent_archive_budget": "ok",
+    "split227::tests::epoch227_98170549_checkpoint_uses_the_retained_archive_budget": "ok",
+    "split227::tests::epoch227_98178132_checkpoint_uses_the_retained_archive_budget": "ok",
+    "split227::tests::epoch227_98186081_checkpoint_uses_the_retained_archive_budget": "ok",
+    "split227::tests::epoch227_98193743_checkpoint_uses_the_retained_archive_budget": "ok",
+    "split227::tests::epoch227_98201772_checkpoint_uses_the_retained_archive_budget": "ok",
+    "split227::tests::epoch227_98217355_checkpoint_uses_the_adjacent_archive_budget": "ok",
+    "split227::tests::epoch227_98225281_checkpoint_uses_the_adjacent_archive_budget": "ok",
+    "split227::tests::epoch227_98233224_retained_checkpoint_uses_its_exact_mount_and_ceiling": "ok",
+    "split227::tests::epoch227_98241655_retained_checkpoint_uses_its_exact_mount_and_ceiling": "ok",
+    "split227::tests::epoch227_98249569_rejects_foreign_identity_storage_and_startup_bindings": "ok",
+    "split227::tests::epoch227_98249569_retained_checkpoint_uses_its_exact_mount_and_ceiling": "ok",
+    "split227::tests::epoch227_98257605_rejects_foreign_identity_storage_and_startup_bindings": "ok",
+    "split227::tests::epoch227_98257605_retained_checkpoint_uses_its_exact_mount_and_ceiling": "ok",
+    "split227::tests::epoch227_checkpoint_requires_its_exact_mount_and_natural_completion": "ok",
+    "split227::tests::epoch227_following_checkpoint_keeps_its_own_archive_budget": "ok",
+    "split227::tests::epoch227_next_checkpoint_requires_its_separately_sized_archive_budget": "ok",
+    "split227::tests::epoch229_requires_its_smaller_mount_and_natural_completion": "ok",
+    "split227::tests::epoch229_scratch96_requires_its_own_root_and_exact_94_gib_trip": "ok",
+    "split227::tests::epoch230_adjacent_checkpoint_uses_the_exact_split_budget": "ok",
+    "split227::tests::epoch264_adjacent_split_requires_both_caps_and_exact_receipt_directory": "ok",
+    "split227::tests::epoch264_larger_split_requires_both_caps_and_exact_receipt_directory": "ok",
+    "split227::tests::epoch264_oom_retry_requires_320_gib_and_the_exact_receipt_directory": "ok",
+    "split227::tests::epoch264_retained_split_requires_both_caps_and_exact_receipt_directory": "ok",
+    "split227::tests::epoch264_scratch384_split_requires_both_caps_and_exact_receipt_directory": "ok",
+    "split227::tests::epoch264_split_requires_both_caps_and_the_exact_receipt_directory": "ok",
+    "split227::tests::epoch296_128258593_requires_the_larger_exact_caps": "ok",
+    "split227::tests::epoch296_retained_split_requires_the_exact_unit_and_both_caps": "ok",
+    "split227::tests::only_the_bound_producer_and_its_private_paths_match": "ok",
+    "split227::tests::periodic_plan_requires_both_storage_budgets_the_exact_canary_and_one_owner": "ok",
+    "split227::tests::producer_namespace_descriptor_and_replacement_fixture": "ignored",
+    "split227::tests::scratch_and_home_use_distinct_bound_mounts": "ok",
+    "split227::tests::startup_deadline_is_fixed_to_the_systemd_main_start": "ok",
+    "split227::tests::transaction_demotion_has_one_exact_guarded_root": "ok",
+    "tests::actual_stop_callsite_never_signals_replacement_or_restarted_invocation": "ok",
+    "tests::canary_capture_then_intent_handoff_is_atomic_and_substitution_fails": "ok",
+    "tests::canary_evidence_is_private_readonly_and_never_a_symlink": "ok",
+    "tests::canary_target_binds_scope_time_capture_and_absence_of_external_signal": "ok",
+    "tests::canary_zero_worker_exception_requires_fresh_valid_target_evidence": "ok",
+    "tests::changed_invocation_or_restart_policy_is_never_stopped": "ok",
+    "tests::collected_exception_cannot_match_a_replacement_or_live_process": "ok",
+    "tests::complete_native_plans_pass_the_same_validator_used_before_runtime_observation": "ok",
+    "tests::epoch203_target_cannot_borrow_epoch225_handoff_or_renew_it": "ok",
+    "tests::epoch205_handoff_is_exact_fresh_and_cannot_borrow_other_canaries": "ok",
+    "tests::epoch224_target_handoff_is_separate_bounded_and_cannot_be_renewed": "ok",
+    "tests::epoch228_demotion_full_guard_preserves_disjoint_root_and_snapshot_copy_budget": "ok",
+    "tests::epoch229_bank_delta_guard_requires_its_enrolled_tmpfs_scope": "ok",
+    "tests::epoch229_slot_hash_guard_requires_its_enrolled_tmpfs_scope": "ok",
+    "tests::epoch230_program_demotion_guard_has_its_own_ram_budget": "ok",
+    "tests::epoch239_import_guard_requires_exact_unit_root_and_budget": "ok",
+    "tests::epoch239_import_guard_tracks_the_real_node_after_start_pre": "ok",
+    "tests::epoch239_import_prestart_still_measures_its_physical_root": "ok",
+    "tests::epoch244_import_guard_requires_exact_unit_root_and_budget": "ok",
+    "tests::epoch271_repaired_tail_guard_requires_its_enrolled_scope": "ok",
+    "tests::epoch271_reward_tuple_guard_requires_its_enrolled_scope": "ok",
+    "tests::epoch288_shrink_debt_compare_uses_exact_root_filesystem_and_original_cap": "ok",
+    "tests::first_workerless_handoff_is_pinned_and_cannot_be_renewed_or_transferred": "ok",
+    "tests::full209_plan_requires_its_own_feature_and_exact_private_cohort_root": "ok",
+    "tests::full211_plan_requires_its_own_feature_and_complete_resource_tuple": "ok",
+    "tests::full227_plan_requires_its_separate_feature_and_complete_resource_tuple": "ok",
+    "tests::interrupted_stop_is_bound_to_exact_plan_and_producer": "ok",
+    "tests::native203_guard_namespace_is_exact_and_keeps_all_resource_gates": "ok",
+    "tests::native20_full223_prefix_guard_requires_its_own_feature_and_exact_whole_root": "ok",
+    "tests::nested_cgroup_census_recognizes_the_actual_copied_worker_and_maps": "ok",
+    "tests::nested_fake_cgroup_recognizes_bound_copy_and_rejects_unreadable_or_escaped_workers": "ok",
+    "tests::no_clobber_receipts_preserve_existing_evidence": "ok",
+    "tests::pinned_canary_target_cannot_renew_its_timestamp": "ok",
+    "tests::reserve_vma_and_multiple_worker_trips": "ok",
+    "tests::root_capability_never_falls_through_to_the_producer_stop_path": "ok",
+    "tests::split227_workerless_handoff_requires_the_exact_cooperative_target": "ok",
+    "tests::target_handoff_only_relaxes_zero_worker_draining_not_any_safety_trip": "ok"
+  },
+  "original_tree": "/home/ubuntu/.jetstreamer-private/foundation227-guard-98257605-build-dec12",
+  "pid1_success_cursor": "s=d048fb8ccd4e4326a91b8c5edb351816;i=efc2e6;b=6d947943ee2d44eaa0b5bf86f46c9f1f;m=28413bd68d;t=6626682afaa66;x=8d4e6514979b9c78",
+  "recipe": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-guard-build-dec12-v1/compiler-recipe.json",
+    "sha256": "13755417d6590d45a34c1ccdcf2abebb08d70033f1717833cb35013821a22848"
+  },
+  "rendered_sha256": {
+    "horizon_standalone_guard_bin.rs": "e9ade39ec2397eb05cec1662830b39b9b2032c1ade335ed8e7f36a308a44e3b7",
+    "horizon_standalone_guard_handoff.rs": "8398eca5b4edd6dc4c67ae5860ad1bcb0da28afe337865f2a64f9c64ba4a7027",
+    "horizon_standalone_guard_native227.rs": "77eeb85678f9c6c6b520cfb3689f5461e4666a9ed6924ed8736ca72b7711f10d",
+    "horizon_standalone_guard_root.rs": "d52579995b7062ab7fa9f0ec33e6d78c3c2b56566a900cbf56afd6c08d86254d",
+    "horizon_standalone_guard_split227.rs": "b6de7cf490bbb705ad8b536417655b2ac44023e7c246e1e013e8050601b154f6"
+  },
+  "schema": "foundation-227-98265248-guard-method-v1",
+  "selected_tests": [
+    "split227::tests::epoch227_98241655_retained_checkpoint_uses_its_exact_mount_and_ceiling",
+    "split227::tests::epoch227_98249569_retained_checkpoint_uses_its_exact_mount_and_ceiling",
+    "split227::tests::epoch227_98249569_rejects_foreign_identity_storage_and_startup_bindings",
+    "split227::tests::epoch227_98257605_retained_checkpoint_uses_its_exact_mount_and_ceiling",
+    "split227::tests::epoch227_98257605_rejects_foreign_identity_storage_and_startup_bindings"
+  ],
+  "source_hashes": {
+    "jetstreamer-utils/src/horizon_standalone_guard_bin.rs": "eeedc32ac02945485b733f82f4ceb1d88d212de51662c59372058ae03c6e8458",
+    "jetstreamer-utils/src/horizon_standalone_guard_handoff.rs": "8398eca5b4edd6dc4c67ae5860ad1bcb0da28afe337865f2a64f9c64ba4a7027",
+    "jetstreamer-utils/src/horizon_standalone_guard_native227.rs": "77eeb85678f9c6c6b520cfb3689f5461e4666a9ed6924ed8736ca72b7711f10d",
+    "jetstreamer-utils/src/horizon_standalone_guard_root.rs": "d52579995b7062ab7fa9f0ec33e6d78c3c2b56566a900cbf56afd6c08d86254d",
+    "jetstreamer-utils/src/horizon_standalone_guard_split227.rs": "0e926a0c0b78704a2f0630bf4af5d247cefb3aba5cf3e7fd74c7d6d878f07875"
+  },
+  "source_revision": "b344184f4bedcd33d34c906238fb38a39fb793a6",
+  "verified_drain": {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-guard-build-dec12-v1/verified-drain.json",
+    "sha256": "a14e5ae75e239131a643099a96ca9318e00dc93d809fe3ec35bb49284d702b24"
+  }
+}
