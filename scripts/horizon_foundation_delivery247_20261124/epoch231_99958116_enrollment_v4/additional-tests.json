@@ -1,0 +1,89 @@
+{
+  "all_prior_selectors_required": true,
+  "executed": false,
+  "roles": {
+    "collector": [
+      {
+        "ignored": false,
+        "selector": "terminal::hourly231::tests::retained_99958116_keeps_bootstrap_worker_and_all_four_prior_seams"
+      },
+      {
+        "ignored": false,
+        "selector": "terminal::retained231_99958116_poh::tests::retained231_full_poh_requires_every_count_and_edge"
+      },
+      {
+        "ignored": false,
+        "selector": "terminal::retained231_99958116_poh::tests::retained231_99958116_poh_rejects_foreign_invocation_and_partial_overlap"
+      },
+      {
+        "ignored": false,
+        "selector": "terminal::retained231_99958116_poh::tests::retained231_final_completion_requires_both_full_poh_and_strict_overlap"
+      },
+      {
+        "ignored": false,
+        "selector": "terminal::retained231_99958116_poh::tests::retained231_exact_bootstrap_and_raw_overlap_boundaries_are_required"
+      },
+      {
+        "ignored": false,
+        "selector": "terminal::retained231_99958116_poh::tests::retained231_terminal_rejects_partial_extent_and_foreign_owner"
+      },
+      {
+        "ignored": false,
+        "selector": "terminal::retained231_99958116_poh::tests::retained231_finalized_pages_require_contiguous_finalized_bounds"
+      },
+      {
+        "ignored": false,
+        "selector": "terminal::retained231_99958116_poh::tests::retained231_finalized_pair_rejects_identity_digest_and_file_drift"
+      },
+      {
+        "ignored": true,
+        "selector": "terminal::retained231_99958116_poh::tests::retained231_actual_source_and_prior_closure_revalidate"
+      }
+    ],
+    "fleet": [
+      {
+        "ignored": false,
+        "selector": "fleet::focused_foundation::tests::retained_231_99958116_exact_profile_keeps_pending_authority_and_complete_prices"
+      },
+      {
+        "ignored": true,
+        "selector": "fleet::focused_foundation::tests::retained_231_99958116_actual_profile_revalidates"
+      }
+    ],
+    "native": [
+      {
+        "ignored": false,
+        "selector": "native262::foundation_roster::retained231_99958116::tests::retained_231_99958116_view_policy_rejects_source_exec_and_parent_noexec"
+      },
+      {
+        "ignored": false,
+        "selector": "native262::foundation_roster::retained231_99958116::tests::retained_231_99958116_preserves_exact_source_profile_and_complete_cost"
+      },
+      {
+        "ignored": false,
+        "selector": "native262::foundation_roster::retained231_99958116::tests::retained_231_99958116_genuine_parent_view_is_only_parent_authority"
+      },
+      {
+        "ignored": true,
+        "selector": "native262::foundation_roster::retained231_99958116::tests::retained_231_99958116_actual_preflight_requires_production_qualification"
+      },
+      {
+        "ignored": false,
+        "selector": "native262::foundation_roster::retained231_99958116::tests::retained_231_99958116_rejects_parent_view_as_production_acceptance"
+      },
+      {
+        "ignored": false,
+        "selector": "native262::foundation_roster::retained231_99958116::tests::retained_231_99958116_metadata_requires_exact_authenticated_generation"
+      },
+      {
+        "ignored": false,
+        "selector": "native262::foundation_roster::focused::tests::retained_99958116_scope_prices_startup_once_and_preserves_noexec_profile"
+      },
+      {
+        "ignored": false,
+        "selector": "native262::foundation_roster::verification_handoff::tests::retained231_99958116_full_strict_handoff_keeps_bounded_roles"
+      }
+    ]
+  },
+  "schema": "foundation-231-99958116-additional-selectors-v1"
+}
