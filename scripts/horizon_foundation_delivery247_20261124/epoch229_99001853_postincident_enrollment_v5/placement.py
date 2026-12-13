@@ -35,6 +35,30 @@ def exact(r,path):
     return r
 
 
+def compiler_drains(I,scope,builds,boot):
+    """Match every accepted build to its own manager event and physical exit."""
+    actions=('native','collector','fleet')
+    assert set(scope['drains'])==set(builds)==set(actions)
+    observed={}
+    for role in actions:
+        folder=CURRENT.with_name(CURRENT.name.removesuffix('native')+role)
+        assert I['read'](exact(scope[role],folder/'accepted-build.json'))==builds[role]
+        b=builds[role]
+        unit='qa-foundation-'+folder.name.removeprefix('horizon')+'.service'
+        invocation=b['invocation_id']
+        assert re.fullmatch('[0-9a-f]{32}',invocation) and int(invocation,16)
+        assert invocation not in observed and b['tests_passed'] is True and b['publication_authorized'] is False
+        actual=I['read'](exact(scope['drains'][role],folder/'verified-drain.json'))
+        assert actual['unit']==unit and actual['invocation_id']==invocation
+        assert actual['physically_drained'] is True and actual['publication_authorized'] is False
+        assert actual['launch']==b['launch'] and actual['build']==b['native_build']
+        assert I['closed'](unit)
+        event=I['success'](unit,invocation,boot)
+        assert actual['pid1_success']==b['pid1_success']==event['__CURSOR'] and event['__CURSOR']
+        observed[invocation]=unit
+    return observed
+
+
 def validate_source(I,V,release,verification,installation):
     assert release['qualified_controls']==exact(verification['qualified_controls'],QUALIFIED)
     assert installation['qualified_controls']==release['qualified_controls']
@@ -58,6 +82,7 @@ def validate_source(I,V,release,verification,installation):
     checks=gate['qualified'](release['qualified_controls'],read,fast,tip)
     assert checks['proof']['checked_tip']==tip and checks['contract']==contract
     assert checks['release']['roster']==release['roster']
+    compiler_drains(I,x,checks['builds'],release['boot_id'])
     for role in ('native','collector','fleet'):
         build=checks['builds'][role]
         image=build['artifact']
@@ -209,7 +234,7 @@ def controller_check(census,projected,witness,claim,read):
     assert witness['cpus']==[45] and witness['uids']==['0']*4
     assert all(ctl[k]==v for k,v in witness['owner'].items())
     controller=read(claim['controller_launch'])
-    assert controller['owner']['InvocationID']==ctl['InvocationID']
+    assert controller['owner']==witness['owner'] and controller['owner']['InvocationID']==ctl['InvocationID']
     assert controller['process_start_ticks']==witness['process_start_ticks']==witness['end_start_ticks']>0
     assert projected['owners'][CTRL]==dict(systemd=ctl,process_start_ticks=witness['process_start_ticks'])
 
@@ -312,6 +337,18 @@ def space_now(census):
     return memory,space.f_bavail*space.f_frsize
 
 
+def permanent_owners(projected,running,guards):
+    """Only the guard service can disappear while its independently checked timer remains."""
+    guard_names={g['unit'] for g in projected['periodic_guards'].values()}
+    assert set(guards)==guard_names and guard_names.isdisjoint(projected['owners'])
+    assert set(running)-guard_names==projected['owners'].keys()
+    for name,row in running.items():
+        assert row['Id']==name
+        if name not in guard_names:
+            assert row=={k:projected['owners'][name]['systemd'][k] for k in row}
+    return {k:v for k,v in running.items() if k not in guard_names}
+
+
 def price(I,ops,V,census,profile,release,pair,project):
     fresh(census)
     when,remote=report_fields(I,census)
@@ -325,7 +362,9 @@ def price(I,ops,V,census,profile,release,pair,project):
     projected,witness=project()
     controller_check(census,projected,witness,e227,I['read'])
     support=ops['support_tools']()
-    owners,guards,auxiliary,extra_disk,extra_ram=support['live_scope'](projected)
+    running,guards,auxiliary,extra_disk,extra_ram=support['live_scope'](projected)
+    assert not auxiliary and extra_disk==extra_ram==0
+    owners=permanent_owners(projected,running,guards)
     cpu_checks(ops,census,owners,guards)
     mounts,charge=V['held_receiver_ram'](owners)
     margins=cost(census,profile,projected,owners,guards,mounts,charge,extra_ram,extra_disk,*space_now(census))
@@ -361,7 +400,7 @@ def held(I,ops,V,census,profile,fit,owner,project):
     cpu_checks(ops,census,owners,guards,owner)
     live={row.split()[0] for row in I['run']('systemctl','list-units','--type=service',
         '--state=running,activating','--plain','--no-pager','--no-legend').splitlines()
-        if row.startswith(('horizon-','epoch','foundation-','qa-','archive-','jetstreamer-','gent-foundation'))}
+        if row.startswith(('horizon-','epoch','foundation-','qa-','archive-','jetstreamer-','checkpoint-foundation-','gent-foundation'))}
     assert owner['Id'] in live and live<=set(owners)|set(guards)|{owner['Id']}
     for name,record in owners.items():
         assert I['props'](name,list(record))==record

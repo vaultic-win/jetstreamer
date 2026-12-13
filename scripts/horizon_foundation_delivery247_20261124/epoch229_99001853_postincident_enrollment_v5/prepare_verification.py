@@ -162,6 +162,7 @@ def checked(revision,qualified):
     proof=gate["qualified"](qualified,read,fast,tip)
     assert proof["proof"]["checked_tip"]==tip and proof["proof"]["private"]==doc["private"]
     assert proof["contract"]["restored"]==doc["restored"]
+    X["compiler_drains"](I,x,proof["builds"],C["BOOT"])
     for role,build in proof["builds"].items():
         artifact=build["artifact"]
         assert I["ref"](artifact["path"])==artifact

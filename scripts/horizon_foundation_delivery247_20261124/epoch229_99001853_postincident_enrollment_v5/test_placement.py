@@ -104,6 +104,131 @@ class Fit(unittest.TestCase):
                           (140,dict(f,margins={'ram':-1}))]:
             with self.assertRaises(FAIL):B['fresh'](c,fit,clock)
 
+    def test_guard_service_may_exit_but_timer_must_match(self):
+        owner=dict(Id='owner',MemoryMax='1024',InvocationID='a'*32)
+        projected=dict(owners={'owner':dict(systemd=owner)},periodic_guards={'1':{'unit':'guard'}})
+        check=B['permanent_owners']
+        stable={'owner':owner}
+        running=dict(stable,guard=dict(Id='guard'))
+        for live in [stable,running]:
+            self.assertEqual(check(projected,live,{'guard'}),stable)
+        for live,timers in [(running,[]),(stable,{'foreign'}),({'guard':dict(Id='guard')},{'guard'}),
+                (dict(stable,other=dict(Id='other')),{'guard'}),({'owner':dict(owner,MemoryMax='0')},{'guard'})]:
+            with self.assertRaises(FAIL):check(projected,live,timers)
+
+    def test_controller_identity(self):
+        sample=price_example()
+        before=sample['census']
+        after=sample['projected']
+        owner=dict(Id=CTRL,InvocationID='7'*32,MainPID='123',ActiveState='active',ControlGroup='/system.slice/'+CTRL,
+                   MemoryMax=str(512<<20),AllowedCPUs='45',MemorySwapMax='0')
+        witness=dict(invocations=[owner['InvocationID']],uids=['0']*4,cpus=[45],owner=owner,
+                     process_start_ticks=921,end_start_ticks=921,cgroup='0::/system.slice/'+CTRL+'\n')
+        before['checkpoint_227_controllers']=[owner]
+        after['owners'][CTRL]=dict(systemd=owner,process_start_ticks=921)
+        get=lambda item:dict(owner=owner,process_start_ticks=921)
+        def invoke(witness=witness,after=after,get=get):
+            B['controller_check'](before,after,witness,{'controller_launch':'receipt'},get)
+        invoke()
+        for key,bad in [('cpus',[44]),('end_start_ticks',920),('invocations',['8'*32]),('uids',['1000']*4),
+                        ('cgroup','0::/wrong'),('owner',dict(owner,MainPID='9'))]:
+            with self.assertRaises(FAIL):invoke(dict(witness,**{key:bad}))
+        with self.assertRaises(FAIL):invoke(get=lambda r:dict(owner=owner,process_start_ticks=101))
+        broken=deepcopy(after)
+        broken['capacity']['required_hard_memory_bytes']-=512<<20
+        with self.assertRaises(FAIL):invoke(after=broken)
+
+    def test_report_shape(self):
+        inventory=[dict(epoch=e,state='missing') for e in range(201,301)]
+        stamp='2026-12-13T12:00:00Z'
+        table={'done':dict(observer='obs',fleet='fleet'),'obs':dict(recorded_at_utc=stamp),
+               'fleet':dict(first_epoch=201,last_epoch=300,inventory={'entries':inventory})}
+        focused=dict(first_slot=98978469,first_recorded_slot=98978469,last_slot=99001853,
+            candidate_cpus=list(range(6)),exclusive_online_cpus=sorted(B['PHYSICAL']),
+            guard_cpu=6,control_cpu=7,candidate_memory_bytes=RAM,candidate_disk_bytes=DISK)
+        census=dict(completion='done',observer='obs',fleet='fleet',epoch=229,remote_mutations=False,
+            r2_mutations=False,admission_issued=False,publication_authorized=False,candidate_held=False,
+            schema='foundation-epoch229-99001853-retained-disk-roster-v5',owners={},focused_229_quote=focused,capacity={})
+        check=lambda view=census:B['report_fields']({'read':table.__getitem__},view)
+        self.assertEqual(check(),(stamp,inventory[28]))
+        for key,bad in [('remote_mutations',True),('active_diagnostic_229_registration',{'unit':'active'}),
+                        ('active_delivery_253_launch',{'unit':'active'}),('schema','v1'),('epoch',227),
+                        ('owners',{'foundation-227-verification-dispatch-v1.service':{}})]:
+            with self.assertRaises(FAIL):check(dict(census,**{key:bad}))
+        for key,bad in [('guard_cpu',5),('candidate_cpus',list(range(8))),('candidate_disk_bytes',DISK-1)]:
+            with self.assertRaises(FAIL):check(dict(census,focused_229_quote=dict(focused,**{key:bad})))
+        inventory[28]['state']='ready-pair'
+        with self.assertRaises(FAIL):check()
+        inventory[28]['state']='missing'
+        inventory[99]=inventory[0]
+        with self.assertRaises(FAIL):check()
+
+
+    def test_all_three_pid1_lifetimes(self):
+        scope=dict(drains={})
+        docs,builds,expected={},{},{}
+        def put(path,data):
+            docs[str(path)]=data
+            return A['reference'](path,A['encoded'](data))
+        for no,role in enumerate(('native','collector','fleet'),1):
+            root=B['CURRENT'].with_name(B['CURRENT'].name.removesuffix('native')+role)
+            unit='qa-foundation-'+root.name.removeprefix('horizon')+'.service'
+            iid=str(no)*32
+            b=dict(invocation_id=iid,tests_passed=True,publication_authorized=False,
+                launch=role+'-launch',native_build=role+'-build',pid1_success='s='+iid)
+            scope[role]=put(root/'accepted-build.json',b)
+            d=dict(invocation_id=iid,launch=b['launch'],build=b['native_build'],unit=unit,
+                   publication_authorized=False,pid1_success=b['pid1_success'],physically_drained=True)
+            scope['drains'][role]=put(root/'verified-drain.json',d)
+            expected[iid]=unit
+            builds[role]=b
+        def success(unit,iid,boot):
+            self.assertEqual('current',boot)
+            self.assertEqual(unit,expected[iid])
+            return {'__CURSOR':'s='+iid}
+        io=dict(read=lambda r:docs[r['path']],closed=lambda u:u in expected.values(),success=success)
+        def check(io=io):
+            return B['compiler_drains'](io,scope,builds,'current')
+        self.assertEqual(check(),expected)
+        for role in ('native','collector','fleet'):
+            key=scope['drains'][role]['path']
+            original=docs[key]
+            for field,value in [('invocation_id','1'*31),('physically_drained',False),('publication_authorized',True),
+                             ('unit','foreign.service'),('launch','other'),('build','changed'),('pid1_success','wrong')]:
+                docs[key]=dict(original,**{field:value})
+                with self.assertRaises(FAIL):check()
+            docs[key]=original
+        with self.assertRaises(FAIL):check(dict(io,closed=lambda unit:False))
+        with self.assertRaises(FAIL):check(dict(io,success=lambda *a:{'__CURSOR':'mismatch'}))
+
+    def test_own_guard_freeze(self):
+        from types import FunctionType,SimpleNamespace
+        from unittest.mock import MagicMock
+        path=A['STATE']/'guard-receipts'/('sample-'+'b'*32+'.json')
+        raw=b'{"input":true}'
+        meta=dict(mode=0o600,device=66305,inode=8001,uid=0,gid=0,size=len(raw),ctime_ns=2,mtime_ns=1)
+        info=dict(st_dev=66305,st_ino=8001,st_mode=0o100600,st_nlink=1,st_uid=0,st_gid=0,st_size=len(raw))
+        def freeze(props=info,body=raw,p=path):
+            kernel=MagicMock()
+            kernel.open.return_value=3
+            kernel.pread.return_value=body
+            kernel.fstat.return_value=SimpleNamespace(**props)
+            def identity(_):
+                if kernel.fchmod.called:return dict(meta,mode=0o400,ctime_ns=3)
+                return meta
+            io=dict(identity=identity,ref=lambda src:A['reference'](src,raw),read=lambda r:json.loads(raw))
+            f=A['completed_sample']
+            check=FunctionType(f.__code__,dict(f.__globals__,os=kernel))
+            self.assertEqual(check(io,p,meta,raw),A['reference'](p,raw))
+            kernel.fchmod.assert_called_once_with(3,0o400)
+            kernel.fsync.assert_called_once_with(3)
+            kernel.close.assert_called_once_with(3)
+        freeze()
+        for key,bad in [('st_ino',8002),('st_uid',1000),('st_nlink',2),('st_mode',0o100400)]:
+            with self.assertRaises(FAIL):freeze(dict(info,**{key:bad}))
+        with self.assertRaises(FAIL):freeze(body=b'changed')
+        with self.assertRaises(FAIL):freeze(p=path.parent.parent/path.name)
+
     def test_handlers(self):
         scope=dict(path=str(A['VERIFY']/'dispatch-scope.json'),sha256='d'*64)
         for unit,action in [(A['DISPATCH'],'dispatch '+scope['sha256']),(A['COLLECT'],'collect')]:
