@@ -1,0 +1,164 @@
+{
+  "admission_issued": false,
+  "baseline": "0b57b334b903e45ce14735429daad8d3ad85f80c",
+  "compilation_performed": false,
+  "dispatch": {
+    "epochs": [
+      "212",
+      "264",
+      "266"
+    ],
+    "sha256": "259529cd80ee02deb3d3bb45122fe59fc6391b305bb00c020be45a887d57decc",
+    "source": "scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266/dispatch.py"
+  },
+  "enrollment": "1170b252196153ae2a96c48c34351769e29671ef",
+  "history": {
+    "scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_enrollment/aliases.json": {
+      "before": "3b044d6a31f3d14f15357da07cee7c3eebdfb1ee",
+      "current": "b05d0fbb9b83bcef1aa9e15ec5bebdaf4be3c89f0448c0b525cb66c85c345349",
+      "retained": "scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266/history/aliases.json.source",
+      "sha256": "60e2e51bd5602ba050c3d697f6cffa33f59be5e30a8952dd2ec6ec6e97e4549c"
+    },
+    "scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_production/contract.py": {
+      "before": "0b57b334b903e45ce14735429daad8d3ad85f80c",
+      "current": "6cf1a2afcc809e88fa4588a3454265a864855ea1078d51e919e3ace0b47bed9c",
+      "retained": "scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266/history/contract.py.source",
+      "sha256": "470f050d5819bded77388f7898813c435d0122eb569e95df32976b04a8b34ac0"
+    },
+    "scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_production/namespace.py": {
+      "before": "0b57b334b903e45ce14735429daad8d3ad85f80c",
+      "current": "38c5425ec6158a34deb171eced82b5a7c2c288e7937e8b9cce1c6dc3148044df",
+      "retained": "scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266/history/namespace.py.source",
+      "sha256": "425fb8aea3d9312eb97eb421060ce68c4311d4d29f4b5a840fe3613ad9854e42"
+    },
+    "scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_production/startup.py": {
+      "before": "0b57b334b903e45ce14735429daad8d3ad85f80c",
+      "current": "92175ffbf37ff99a815084fd9ae0869f6d1beaea4d5b1dcbe2fe9b013b50855e",
+      "retained": "scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266/history/startup.py.source",
+      "sha256": "a554929353441a555b17880088e89d55afdbe6fc445eed3907d9e53901aee74e"
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained231_99958116.rs": {
+      "before": "3b044d6a31f3d14f15357da07cee7c3eebdfb1ee",
+      "current": "90e346b05c1d47bc2d89d38bdd039e7d0698d89c9d72e4bd6ea3cacf0afa9108",
+      "retained": "scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266/history/verification_handoff_retained231_99958116.rs.source",
+      "sha256": "dc0876075a8c3a4519ba0c42e1b793eddc97513bca5ad4e84339905fee16125a"
+    }
+  },
+  "pre_joint": "3b044d6a31f3d14f15357da07cee7c3eebdfb1ee",
+  "prior_accepted": {
+    "collector": "1b2c760e426611e3dc043be3e2eaa6c35cc5dff16650e0cdd0d6cb73f5f0b75b",
+    "fleet": "4566edd27d3221c53938c8ce63a6fed67e218ea99182ddceea59d2b503ee7f5d",
+    "native": "91df41ffff0ef85aa0fb0db06c8b88d8f9a8588ebbd8dc9714b50580845fd3a8"
+  },
+  "prior_release": "894c4c99dd33a66fdc932a989fe7a4cf4cebde3d35bdbae155fe2b798f64f76e",
+  "private": "a3e46e4c435112bcfa716f604a305508a9ce3084",
+  "private_donor": "6b498d6dec992c7fe0cb22d18623f52b16ede9c9",
+  "publication_authorized": false,
+  "registry": {
+    "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained231_99958116.rs",
+    "compiled_sha256": "90e346b05c1d47bc2d89d38bdd039e7d0698d89c9d72e4bd6ea3cacf0afa9108",
+    "donor_copy": "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained264_after212_v1.rs",
+    "donor_sha256": "912e1afb71253f285fad4af123f0c18e95ffff2ad10d40ba330772ebcec08ce1",
+    "original_sha256": "96627cd3225eeaf234d7445fb99da63c5fd1c0edbe88a5551adb5a8c8f166a09",
+    "retained": {
+      "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_delivery253_retained212_v1.rs": "466047bd7d25481bc4b79c5ee49ca0d47c49f5a8855eb5be432f879ecd32edb6",
+      "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_joint230_dispatch_v1.rs": "724b1dc098a922b8c3b3bae7d33b30763a55d74599327edef334b59a623f3953",
+      "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained230_after212_v1.rs": "87a7c0f46ed4d901d8be23b744f13de04a6f19ce779e90ef60b2f3b5f274ffa9",
+      "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained264_after212_v1.rs": "912e1afb71253f285fad4af123f0c18e95ffff2ad10d40ba330772ebcec08ce1"
+    }
+  },
+  "restored_aliases": {
+    "path": "scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_enrollment/aliases.json",
+    "sha256": "b05d0fbb9b83bcef1aa9e15ec5bebdaf4be3c89f0448c0b525cb66c85c345349"
+  },
+  "retained_union": "15f3aacc2f1022335a732a1538c0599f41465183",
+  "schema": "foundation-retained-212-264-266-after231-source-v1",
+  "selectors": {
+    "collector": [
+      {
+        "ignored": false,
+        "name": "terminal::hourly231::tests::retained_99958116_keeps_bootstrap_worker_and_all_four_prior_seams"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly231_retained_99958116_poh::tests::retained231_full_poh_requires_every_count_and_edge"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly231_retained_99958116_poh::tests::retained231_99958116_poh_rejects_foreign_invocation_and_partial_overlap"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly231_retained_99958116_poh::tests::retained231_final_completion_requires_both_full_poh_and_strict_overlap"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly231_retained_99958116_poh::tests::retained231_exact_bootstrap_and_raw_overlap_boundaries_are_required"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly231_retained_99958116_poh::tests::retained231_terminal_rejects_partial_extent_and_foreign_owner"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly231_retained_99958116_poh::tests::retained231_finalized_pages_require_contiguous_finalized_bounds"
+      },
+      {
+        "ignored": true,
+        "name": "terminal::hourly231_retained_99958116_poh::tests::retained231_actual_source_and_prior_closure_revalidate"
+      }
+    ],
+    "fleet": [
+      {
+        "ignored": false,
+        "name": "fleet::focused_foundation::tests::retained_231_99958116_exact_profile_keeps_pending_authority_and_complete_prices"
+      },
+      {
+        "ignored": true,
+        "name": "fleet::focused_foundation::tests::retained_231_99958116_actual_profile_revalidates"
+      }
+    ],
+    "native": [
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::retained231_99958116::tests::retained_231_99958116_view_policy_rejects_source_exec_and_parent_noexec"
+      },
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::retained231_99958116::tests::retained_231_99958116_preserves_exact_source_profile_and_complete_cost"
+      },
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::retained231_99958116::tests::retained_231_99958116_genuine_parent_view_is_only_parent_authority"
+      },
+      {
+        "ignored": true,
+        "name": "native262::foundation_roster::retained231_99958116::tests::retained_231_99958116_actual_preflight_requires_production_qualification"
+      },
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::retained231_99958116::tests::retained_231_99958116_rejects_parent_view_as_production_acceptance"
+      },
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::retained231_99958116::tests::retained_231_99958116_metadata_requires_exact_authenticated_generation"
+      },
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::focused::tests::retained_99958116_scope_prices_startup_once_and_preserves_noexec_profile"
+      },
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::verification_handoff::tests::retained231_99958116_full_strict_handoff_keeps_bounded_roles"
+      },
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::verification_handoff::tests::after231_dispatch_preserves_all_three_workers_and_collectors"
+      },
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::verification_handoff::tests::after231_dispatch_rejects_cross_epoch_and_indirect_routes"
+      }
+    ]
+  }
+}
