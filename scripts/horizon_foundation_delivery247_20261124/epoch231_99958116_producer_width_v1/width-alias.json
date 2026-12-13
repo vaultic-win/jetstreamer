@@ -1,0 +1,40 @@
+{
+  "alias": "tools/singleton211-launch/src/native262/foundation_roster_retained231_width_v1.rs",
+  "candidate_cpus": [
+    16,
+    17,
+    18,
+    19,
+    26,
+    27
+  ],
+  "change": "Only the 99958116 retained quote uses six CPUs. Earlier retained quotes continue to require eight.",
+  "donor_private": "cd11aaf27616d08e8a229750a4f1dc4b8e615c45",
+  "exclusive_cpus": [
+    16,
+    17,
+    18,
+    19,
+    26,
+    27,
+    80,
+    81,
+    82,
+    83,
+    90,
+    91
+  ],
+  "ignored": false,
+  "original_path": "tools/singleton211-launch/src/native262/foundation_roster.rs",
+  "original_sha256": "5e891ed16c7fda1d2fd00752012dd102d63520035ed2297020e17189fe44be40",
+  "private": "e52553e48fd3be46d680eee16fdfed5a1753b62f",
+  "publication_authorized": false,
+  "published_parent": "060b04430ed007ec833e4b4ed581c2ff3a55cb93",
+  "refusal": {
+    "path": "/var/lib/jetstreamer/horizon262-foundation-roster-231-99958116-launch-1797130914513896412/failure.json",
+    "sha256": "674a36c990581fb58af4f171db0408e84a6dafceb2cf152408c2d9f70659d872"
+  },
+  "schema": "foundation-epoch231-retained-99958116-width-alias-v1",
+  "selector": "native262::foundation_roster::roster_tests::retained231_99958116_quote_charges_the_four_producers_guard_and_watcher",
+  "sha256": "590e3f3cd18d674ed1bdc467840482de6a05ba2e3ba8fb477bda5edb30912769"
+}
