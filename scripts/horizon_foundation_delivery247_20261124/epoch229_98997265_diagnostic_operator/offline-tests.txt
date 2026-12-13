@@ -1,0 +1,22 @@
+test_actual_qualified_compiler_metadata_chain (__main__.Operator.test_actual_qualified_compiler_metadata_chain) ... ok
+test_compiler_chain_rejects_dropped_links (__main__.Operator.test_compiler_chain_rejects_dropped_links) ... ok
+test_complete_successful_output_joins (__main__.Operator.test_complete_successful_output_joins) ... ok
+test_effective_manager_all_properties (__main__.Operator.test_effective_manager_all_properties) ... ok
+test_exact_original_admission_formatter (__main__.Operator.test_exact_original_admission_formatter) ... ok
+test_full_pricing_and_role_unmodified (__main__.Operator.test_full_pricing_and_role_unmodified) ... ok
+test_later_report_does_not_require_build_rerun (__main__.Operator.test_later_report_does_not_require_build_rerun) ... ok
+test_missing_foreign_or_changed_output_refused (__main__.Operator.test_missing_foreign_or_changed_output_refused) ... ok
+test_output_does_not_claim_cause_or_repair (__main__.Operator.test_output_does_not_claim_cause_or_repair) ... ok
+test_permit_bounds (__main__.Operator.test_permit_bounds) ... ok
+test_recursive_reference_custody (__main__.Operator.test_recursive_reference_custody) ... ok
+test_release_and_saved_physical_checks_present (__main__.Operator.test_release_and_saved_physical_checks_present) ... ok
+test_render_is_pure_and_preserves_artifact (__main__.Operator.test_render_is_pure_and_preserves_artifact) ... ok
+test_service_start_is_measured (__main__.Operator.test_service_start_is_measured) ... ok
+test_tmpfs_requires_exact_noswap_private_cap (__main__.Operator.test_tmpfs_requires_exact_noswap_private_cap) ... ok
+test_whole_compiler_chain (__main__.Operator.test_whole_compiler_chain) ... ok
+test_window_keeps_complete_headroom (__main__.Operator.test_window_keeps_complete_headroom) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.036s
+
+OK
