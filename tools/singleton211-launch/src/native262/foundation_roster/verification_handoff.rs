@@ -109,7 +109,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-231-99958116-retained-private-verification-v1.service",
             "foundation-231-99958116-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_enrollment_v2/verify_private.py"),
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_enrollment_v3/verify_private.py"),
         admin_cores: ("27", "27,91"), verify_cores: ("16-19", "16-19,80-83"), digest_admission: false,
     },
     Scope {
@@ -1010,40 +1010,40 @@ const RETAINED264_AFTER212: Scope = Scope {
 // dispatch link selects the new actor after its individual exchange.
 const AFTER231_DISPATCH: &[Scope] = &[
     Scope {
-        state: "horizon212-91685157-retained-after231-dispatch-v2",
+        state: "horizon212-91685157-retained-after231-dispatch-v3",
         runtime: "horizon212-91685157-retained-disk-dec12-v1",
         units: [
             "foundation-212-91685157-retained-verification-dispatch-v1.service",
             "qa-foundation-212-91685157-retained-private-verification-v1.service",
             "foundation-212-91685157-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266_v2/dispatch.py"),
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266_v3/dispatch.py"),
         admin_cores: ("25", "25,89"),
         verify_cores: ("20-21", "20-21,84-85"),
         digest_admission: false,
     },
     Scope {
-        state: "horizon264-114149276-retained-after231-dispatch-v2",
+        state: "horizon264-114149276-retained-after231-dispatch-v3",
         runtime: "horizon264-114149276-retained-disk-v3",
         units: [
             "foundation-264-114149276-retained-verification-dispatch-v3.service",
             "qa-foundation-264-114149276-retained-private-verification-v3.service",
             "foundation-264-114149276-retained-verification-collect-v3.service",
         ],
-        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266_v2/dispatch.py"),
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266_v3/dispatch.py"),
         admin_cores: ("35", "35,99"),
         verify_cores: ("28-29", "28-29,92-93"),
         digest_admission: false,
     },
     Scope {
-        state: "horizon266-115167580-retained-after231-dispatch-v2",
+        state: "horizon266-115167580-retained-after231-dispatch-v3",
         runtime: "horizon266-115167580-retained-disk-dec12-v1",
         units: [
             "foundation-266-115167580-retained-verification-dispatch-v1.service",
             "qa-foundation-266-115167580-retained-private-verification-v1.service",
             "foundation-266-115167580-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266_v2/dispatch.py"),
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/joint_dispatch_212_264_266_v3/dispatch.py"),
         admin_cores: ("63", "63,127"),
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: false,
@@ -1469,7 +1469,7 @@ mod tests {
                 assert_eq!(selected.envelope(action), worker.envelope(action));
             }
             let actor = std::str::from_utf8(new.actor).unwrap();
-            for pin in ["joint_dispatch_212_264_266_v2/dispatch.py", "scope=scope[\"worker_scope\"]",
+            for pin in ["joint_dispatch_212_264_266_v3/dispatch.py", "scope=scope[\"worker_scope\"]",
                 "joint_scope=scope_ref", "admission_census", "assert_same_running",
                 "d8ec55236571bf3a35079d832e41d72caa18959c1103aa6faebf768d1e19d6ae",
                 "8cde570eb7b49883b1cb9c3ab68c2c3ea04c40ae0f63907067020d5c151edd71",

@@ -1,0 +1,161 @@
+{
+  "compiled": false,
+  "first_attempt": "a3e46e4c435112bcfa716f604a305508a9ce3084",
+  "paths": {
+    "jetstreamer-r2/src/fleet/focused_foundation.rs": {
+      "compiled_copy": "jetstreamer-r2/src/fleet/focused_foundation_retained231_99958116.rs",
+      "compiled_sha256": "e2b69621a0deafe4dbd92bc72c1f658c10737f6e97c81a6bb9105bc3be5c1349",
+      "donor_copy": "jetstreamer-r2/src/fleet/focused_foundation_retained266_115167580.rs",
+      "donor_sha256": "678f07a24b1f2aec47dbb9def4539f14fa99ed7dede98de3a5cfe0c6ca7eeadd",
+      "original_sha256": "65456930f1b643834cffdad15e7307bc0fd435e5920c69e084dd62343f051eba",
+      "retained": {
+        "jetstreamer-r2/src/fleet/focused_foundation_delivery253_retained212_v1.rs": "9c858522b8b0018bc6789285a2ca1e6de7f04b128523f4f5c9fdcf26025f5437",
+        "jetstreamer-r2/src/fleet/focused_foundation_retained266_115167580.rs": "678f07a24b1f2aec47dbb9def4539f14fa99ed7dede98de3a5cfe0c6ca7eeadd",
+        "jetstreamer-r2/src/fleet/focused_foundation_startup264_v3.rs": "be80663782ca7265a55515e8b9fb4b0137e0d5393e999fb2144eb9bff51a9782"
+      }
+    },
+    "tools/horizon266-overlap-compare/src/main_retained230_next.rs": {
+      "compiled_copy": "tools/horizon266-overlap-compare/src/main_retained230_next_retained231_99958116.rs",
+      "compiled_sha256": "2d5f7386d907f5f07eec6eb9db673a2fd4aba809cf05c700604baf53e287af1b",
+      "donor_copy": "tools/horizon266-overlap-compare/src/main_retained230_next_retained266_115167580.rs",
+      "donor_sha256": "196151ea96b214057273700abf68afa3d3bda2c0eb6198790cd56716993d8005",
+      "original_sha256": "725429c69407c5bf27f9241399ec4c6a4f09686a8c89a5c219570bf9119edf0a",
+      "retained": {
+        "tools/horizon266-overlap-compare/src/main_retained230_next_delivery253_retained212_v1.rs": "e10b0f1177ccd268df130e41384ced432e9eb7dcd810d22e73e50fe6eb59e1fa",
+        "tools/horizon266-overlap-compare/src/main_retained230_next_retained266_115167580.rs": "196151ea96b214057273700abf68afa3d3bda2c0eb6198790cd56716993d8005",
+        "tools/horizon266-overlap-compare/src/main_retained230_next_startup264_v3.rs": "28f284cdfbf3160fd7422e704e685ec7480edafcb95bffb7cb7ed98d848ebd2e"
+      }
+    },
+    "tools/horizon266-overlap-compare/src/terminal/hourly231.rs": {
+      "compiled_copy": "tools/horizon266-overlap-compare/src/terminal/hourly231_retained231_99958116.rs",
+      "compiled_sha256": "bd02c11b05400e78e1bde2009bd367755e01afcb1290aea62ccdbc9d0242ba60",
+      "donor_copy": "tools/horizon266-overlap-compare/src/terminal/hourly231_before_retained231_99958116.rs",
+      "donor_sha256": "cf327f589bcc9ea9059d2429f89f2372efc7342ee8144d97b4572ec06967161b",
+      "original_sha256": "cf327f589bcc9ea9059d2429f89f2372efc7342ee8144d97b4572ec06967161b",
+      "retained": {
+        "tools/horizon266-overlap-compare/src/terminal/hourly231_before_retained231_99958116.rs": "cf327f589bcc9ea9059d2429f89f2372efc7342ee8144d97b4572ec06967161b"
+      }
+    },
+    "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next.rs": {
+      "compiled_copy": "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next_retained231_99958116.rs",
+      "compiled_sha256": "042dd1381d1c76100e592ed867fafbb897f3fb55ee730bd42c0b15ca8ed9d8ba",
+      "donor_copy": "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next_retained266_115167580.rs",
+      "donor_sha256": "042dd1381d1c76100e592ed867fafbb897f3fb55ee730bd42c0b15ca8ed9d8ba",
+      "original_sha256": "2cc47d902224864530ea3993253d99d40d10ce4e60aade49bb86f82fc2fb3ef9",
+      "retained": {
+        "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next_delivery253_retained212_v1.rs": "2f8b7cdd37d73710081f3258f712443c988e89c8614d5f8fa3583c2c42e3dbc6",
+        "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next_retained266_115167580.rs": "042dd1381d1c76100e592ed867fafbb897f3fb55ee730bd42c0b15ca8ed9d8ba",
+        "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next_startup264_v3.rs": "8a1aadb405cce6f2aa7f844928d50ccaa47dda5bd7d7ad9f9cbde9c00feb708b"
+      }
+    },
+    "tools/horizon266-overlap-compare/src/terminal_retained230_next.rs": {
+      "compiled_copy": "tools/horizon266-overlap-compare/src/terminal_retained230_next_retained231_99958116.rs",
+      "compiled_sha256": "91515398e9a7ca1f427be3ae018f463b6f06bf5f99f372f7eff48420bd902fe4",
+      "donor_copy": "tools/horizon266-overlap-compare/src/terminal_retained230_next_retained266_115167580.rs",
+      "donor_sha256": "0320c91bf88ac603edd513c05937c2d4d6c95e915c0f3f4ec26091e4c4e69f8c",
+      "original_sha256": "9a65e2d205c7de2e775b0439db88d32b18310e06b609645944612acaf7808465",
+      "retained": {
+        "tools/horizon266-overlap-compare/src/terminal_retained230_next_delivery253_retained212_v1.rs": "e865be9f1a90f01f7d8751ce2c89e58af597c9665b59a13a171fa022cfc7a48f",
+        "tools/horizon266-overlap-compare/src/terminal_retained230_next_retained266_115167580.rs": "0320c91bf88ac603edd513c05937c2d4d6c95e915c0f3f4ec26091e4c4e69f8c",
+        "tools/horizon266-overlap-compare/src/terminal_retained230_next_startup264_v3.rs": "40b2ab2af252e658bbca33d6cf5bf7080119b80bfc13ce2f517c08738ca9137c"
+      }
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster_retained231_99958116.rs",
+      "compiled_sha256": "5e891ed16c7fda1d2fd00752012dd102d63520035ed2297020e17189fe44be40",
+      "donor_copy": "tools/singleton211-launch/src/native262/foundation_roster_retained266_115167580.rs",
+      "donor_sha256": "9cac0218ea2bd419872cd2a484af04a7cbbbc777c468812d454475f33ccc8fd6",
+      "original_sha256": "a66761cef700270927ac9bca0452201220c31f9ce5143fa5e1a9d43d8493aead",
+      "retained": {
+        "tools/singleton211-launch/src/native262/foundation_roster_delivery253.rs": "ada0ecb93416982c02cf942e5f3ec1697c8539b24375992121af0c9898f3c478",
+        "tools/singleton211-launch/src/native262/foundation_roster_delivery253_retained212_v1.rs": "109f3c4ba49bb89aa6080280c8d36f7dde75de6d9fc5525507e11eeb5e8991b3",
+        "tools/singleton211-launch/src/native262/foundation_roster_retained266_115167580.rs": "9cac0218ea2bd419872cd2a484af04a7cbbbc777c468812d454475f33ccc8fd6"
+      }
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/disk230.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/disk230_retained231_99958116.rs",
+      "compiled_sha256": "3bcb5103e22bf5be6195d25031c040b60025c3ecb0a388d80aa40068624859a1",
+      "donor_copy": "tools/singleton211-launch/src/native262/foundation_roster/disk230_retained266_115167580.rs",
+      "donor_sha256": "3bcb5103e22bf5be6195d25031c040b60025c3ecb0a388d80aa40068624859a1",
+      "original_sha256": "ef18f2e33596a7b50b2f04412cd8b862ac378574629af8855b67032f5e0a10e2",
+      "retained": {
+        "tools/singleton211-launch/src/native262/foundation_roster/disk230_retained266_115167580.rs": "3bcb5103e22bf5be6195d25031c040b60025c3ecb0a388d80aa40068624859a1",
+        "tools/singleton211-launch/src/native262/foundation_roster/disk230_startup264_v3.rs": "334ce44f105142cec11de45ef3b22e14108510796884a96a09a43286e03531b5"
+      }
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/focused.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/focused_retained231_99958116.rs",
+      "compiled_sha256": "99ca9d954840e0df7cf2db5871516d6f381001338365406b70f55094dc192d33",
+      "donor_copy": "tools/singleton211-launch/src/native262/foundation_roster/focused_retained266_115167580.rs",
+      "donor_sha256": "b6cab2f7bcc74322b7fe49106bbdf335e283ffeb88d9b81d24ce515c6d6369d2",
+      "original_sha256": "fa9bd931395d2895c2a052c65a76f3f3976520f11ffc92c5151548ab15f97a6a",
+      "retained": {
+        "tools/singleton211-launch/src/native262/foundation_roster/focused_delivery253_retained212_v1.rs": "b4873a0585c781112c8c3f427b9e3a207b5c61c4419ab00e9dfa18e8999d3799",
+        "tools/singleton211-launch/src/native262/foundation_roster/focused_retained266_115167580.rs": "b6cab2f7bcc74322b7fe49106bbdf335e283ffeb88d9b81d24ce515c6d6369d2",
+        "tools/singleton211-launch/src/native262/foundation_roster/focused_startup264_charges_v1.rs": "909548a5142626088ef1cbfcd5f1034408204bbe9fbf2752e04b67ed2288b6fb"
+      }
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91656907.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91656907_retained231_99958116.rs",
+      "compiled_sha256": "21509bbb5e57c4c5a698bcb268ba07074e6edbf6c79a1e4b2abcb1feec44d420",
+      "donor_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91656907.rs",
+      "donor_sha256": "eb12c20dc8bf0bb8df041abd526a4fd900d8e0d71572c54f1302794b1a646c5c",
+      "original_sha256": "eb12c20dc8bf0bb8df041abd526a4fd900d8e0d71572c54f1302794b1a646c5c",
+      "retained": {
+        "tools/singleton211-launch/src/native262/foundation_roster/retained212_91656907.rs": "eb12c20dc8bf0bb8df041abd526a4fd900d8e0d71572c54f1302794b1a646c5c"
+      }
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91664048.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91664048_retained231_99958116.rs",
+      "compiled_sha256": "6fabcc31cf692af9f93c7b78b456c99bce0a6808298c408b0c1cb99e3900de70",
+      "donor_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91664048.rs",
+      "donor_sha256": "bba44b505fc309de29a099d55508194fd10101fcc3948fa6631df0c48e2975c3",
+      "original_sha256": "bba44b505fc309de29a099d55508194fd10101fcc3948fa6631df0c48e2975c3",
+      "retained": {
+        "tools/singleton211-launch/src/native262/foundation_roster/retained212_91664048.rs": "bba44b505fc309de29a099d55508194fd10101fcc3948fa6631df0c48e2975c3"
+      }
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91671049.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91671049_retained231_99958116.rs",
+      "compiled_sha256": "1d5d7e9cda8034c544bc97f3f210ee8e21d4982c493f954ad2f470c4703a5a93",
+      "donor_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91671049.rs",
+      "donor_sha256": "6f09ad919a68e85715a694051c3cdc3b5ccba7614ed8992418eac08c503195bb",
+      "original_sha256": "6f09ad919a68e85715a694051c3cdc3b5ccba7614ed8992418eac08c503195bb",
+      "retained": {
+        "tools/singleton211-launch/src/native262/foundation_roster/retained212_91671049.rs": "6f09ad919a68e85715a694051c3cdc3b5ccba7614ed8992418eac08c503195bb"
+      }
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91677935.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91677935_retained231_99958116.rs",
+      "compiled_sha256": "0ce691886f4f36d5a4e697fcc7aeb06fdd6c73d9861efa153205a72882ef097b",
+      "donor_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91677935.rs",
+      "donor_sha256": "16de17e2c86e1020f1aa89f640deabb2bc8f8089c5241c4ac98cfc85bec7e548",
+      "original_sha256": "16de17e2c86e1020f1aa89f640deabb2bc8f8089c5241c4ac98cfc85bec7e548",
+      "retained": {
+        "tools/singleton211-launch/src/native262/foundation_roster/retained212_91677935.rs": "16de17e2c86e1020f1aa89f640deabb2bc8f8089c5241c4ac98cfc85bec7e548"
+      }
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained231_99958116_v3.rs",
+      "compiled_sha256": "ac7c6a70bbdba460b722667fcab6fb270a96b1c5a42c63c2fb54e873e43ac01f",
+      "donor_copy": "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained264_after212_v1.rs",
+      "donor_sha256": "912e1afb71253f285fad4af123f0c18e95ffff2ad10d40ba330772ebcec08ce1",
+      "original_sha256": "96627cd3225eeaf234d7445fb99da63c5fd1c0edbe88a5551adb5a8c8f166a09",
+      "retained": {
+        "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_delivery253_retained212_v1.rs": "466047bd7d25481bc4b79c5ee49ca0d47c49f5a8855eb5be432f879ecd32edb6",
+        "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_joint230_dispatch_v1.rs": "724b1dc098a922b8c3b3bae7d33b30763a55d74599327edef334b59a623f3953",
+        "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained230_after212_v1.rs": "87a7c0f46ed4d901d8be23b744f13de04a6f19ce779e90ef60b2f3b5f274ffa9",
+        "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained231_99958116.rs": "90e346b05c1d47bc2d89d38bdd039e7d0698d89c9d72e4bd6ea3cacf0afa9108",
+        "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained231_99958116_v2.rs": "c451ee08776848d9a2128dc323b62bc42d4a88f8e1eb780393474c462dd4cefb",
+        "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained264_after212_v1.rs": "912e1afb71253f285fad4af123f0c18e95ffff2ad10d40ba330772ebcec08ce1"
+      }
+    }
+  },
+  "preserved_public": "6ec447441da7b8a0d20d8ff641db7ce555ff25b3",
+  "private_donor": "6b498d6dec992c7fe0cb22d18623f52b16ede9c9",
+  "publication_authorized": false,
+  "retained_restoration": "b20ed5ad6b2bb61cb6864e5e7daa5c99dbfaf9b0",
+  "schema": "foundation-231-99958116-retained-source-mapping-v3",
+  "second_attempt": "bd1a8366c2c4bbc78d172bd4662f8e9686ff271b",
+  "second_restoration": "8bf64896e887054824df687f3133f0570cce3940"
+}
