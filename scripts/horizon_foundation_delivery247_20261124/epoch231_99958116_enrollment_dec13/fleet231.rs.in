@@ -1,0 +1,61 @@
+fn retry231_bound(root:&Value,key:&str,bound:&BoundFile,mode:u32,gid:u32)->bool {
+    let unit=RETAINED_99958116_RETRY_231.unit;
+    let state=Path::new(RETAINED_99958116_RETRY_231.state);
+    if root[key]["sha256"]!=bound.sha256 || root[key]["path"]!=serde_json::json!(bound.path) {return false}
+    let readonly=mode&0o7777==0o440 && gid==1000;
+    if key=="preflight" {
+        return root["producer_unit"]==unit && root["profile"]["sha256"]==RETAINED_99958116_RETRY_231.profile_sha
+            && mode&0o7777==0o444 && gid==0
+            && bound.path==state.join("preflight.json") && bound.sha256==RETAINED_99958116_RETRY_231.preflight_sha;
+    }
+    if root["unit"]!=unit || root["profile"]["sha256"]!=RETAINED_99958116_RETRY_231.profile_sha {
+        return false;
+    }
+    let Some(iid)=root["invocation_id"].as_str() else{return false};
+    if iid.len()!=32 || !iid.bytes().all(|b|b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {return false}
+    readonly && match key {
+        "admission"|"node_plan" => bound.path==state.join(format!("admitted/{key}.json")),
+        "startup_scope" => bound.path==state.join("admitted/startup.json"),
+        "startup_bootstrap_proof" => bound.path==state.join(format!("bootstrap-proof/{iid}.json")),
+        "launch_token" => bound.path==state.join(format!("tokens/{iid}/guard-admission.json")),
+        _ => false,
+    }
+}
+
+fn retry231_command(launch:&Value,argv:&str,cmdline:&[u8])->Result<String>{
+    let state=RETAINED_99958116_RETRY_231.state;
+    let hash=launch["startup_scope"]["sha256"].as_str().context("retry startup digest")?;
+    ensure!(launch["unit"]==RETAINED_99958116_RETRY_231.unit
+        && hash.len()==64 && hash.bytes().all(|b|b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && launch["startup_scope"]["path"]==format!("{state}/admitted/startup.json")
+        && cmdline==format!("{argv}\0").replace(' ',"\0").as_bytes(),
+        "retained231 retry startup and live argv differ");
+    Ok(format!("{{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -IB {state}/production-v3/startup.py bootstrap {hash} ; ignore_errors=no ; "))
+}
+
+fn retry231_authority(launch:&Value,admission:&Value)->Result<()> {
+    let pre=evidence(admission,"preflight")?;
+    let startup=evidence(launch,"startup_scope")?;
+    let boot=evidence(launch,"startup_bootstrap_proof")?;
+    let token=evidence(launch,"launch_token")?;
+    let roster=evidence(admission,"roster")?;
+    ensure!(pre["schema"]=="foundation-231-99958116-production-preflight-retry-v3"
+        && pre["production_namespace_qualification"]==admission["production_namespace_qualification"]
+        && pre["profile"]==launch["profile"] && admission["replay_admitted"]==true
+        && pre["terminal_metadata"]["sha256"]=="ef8362ca30698df516f5a365e4bbb74601a1d19928a251e522f6a8276f2d97dd"
+        && pre["production_actor"]["sha256"]=="658e0fcb8cc4c7c922b14c4fad3092e11056c47099e1c7fd888615eeea803483"
+        && startup["schema"]=="foundation-231-99958116-production-startup-retry-v3"
+        && startup["actor"]==pre["production_actor"] && startup["production_sources"]==pre["production_sources"]
+        && startup["production_namespace_qualification"]==pre["production_namespace_qualification"]
+        && startup["admission"]==launch["admission"] && startup["node_plan"]==launch["node_plan"]
+        && boot["pid"]==launch["main_pid"] && boot["invocation"]==launch["invocation_id"]
+        && boot["node_exec_binding"]==startup["node_exec_binding"]
+        && boot["scope_sha256"]==launch["startup_scope"]["sha256"] && boot["guarded_token"]==launch["launch_token"]
+        && token["unit"]==launch["unit"] && token["invocation_id"]==launch["invocation_id"]
+        && token["guard_plan"]==launch["guard_plan"] && token["admission"]==launch["admission"]
+        && token["guard_timer_invocation"]==token["guard_timer"]["InvocationID"]
+        && roster["capacity"]["candidate_total_memory_bytes"]==209916526592u64
+        && roster["capacity"]["candidate_disk_bytes"]==26038239232u64,
+        "retained231 retry producer, adjacent proof, or capacity differs");
+    Ok(())
+}

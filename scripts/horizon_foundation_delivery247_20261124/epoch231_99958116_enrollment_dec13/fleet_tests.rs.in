@@ -1,0 +1,20 @@
+    #[test]
+    fn retry_231_evidence_and_live_argv_are_exact() {
+        let unit=super::RETAINED_99958116_RETRY_231;
+        let iid="1".repeat(32);
+        let hash="2".repeat(64);
+        let mut launch=serde_json::json!({"unit":unit.unit,"invocation_id":iid,
+            "profile":{"sha256":unit.profile_sha},"startup_scope":{"path":format!("{}/admitted/startup.json",unit.state),"sha256":hash}});
+        let bound:super::BoundFile=serde_json::from_value(launch["startup_scope"].clone()).unwrap();
+        assert!(super::retry231_bound(&launch,"startup_scope",&bound,0o440,1000));
+        for (mode,gid) in [(0o640,1000),(0o444,1000),(0o440,0)] {
+            assert!(!super::retry231_bound(&launch,"startup_scope",&bound,mode,gid));
+        }
+        assert!(!super::retry231_bound(&launch,"admission",&bound,0o440,1000));
+        let command=super::retry231_command(&launch,"node 231",b"node\x00231\x00").unwrap();
+        assert!(command.contains("/production-v3/startup.py bootstrap "));
+        assert!(super::retry231_command(&launch,"node 231",b"node\x00231").is_err());
+        launch["unit"]=serde_json::json!(super::RETAINED_99958116_231.unit);
+        assert!(super::retry231_command(&launch,"node 231",b"node\x00231\x00").is_err());
+        assert!(!super::retry231_bound(&launch,"startup_scope",&bound,0o440,1000));
+    }

@@ -1,0 +1,60 @@
+fn closed_parent_view(view: &Value, profile: &Value) -> Result<()> {
+    let node=&view["node_exec_binding"];
+    ensure!(view["schema"]=="foundation-231-99958116-retry-exec-verdict-v2"
+        && view["phase"]=="parent-view"
+        && view["accepted"]==true && view["parent_view_exec_proven"]==true
+        && view["production_actor_qualified"]==false && view["replay_started"]==false
+        && view["producer_drained"]==true && view["guard_drained"]==true
+        && view["mounts_drained"]==true && view["guard_kept_until_physical_drain"]==true
+        && view["same_pid_exec"]==true && view["source_mounts_noexec"]==true
+        && view["original_view_count"]==18 && view["parser_exit"]==2
+        && view["profile"]==json!(Bound::new(Path::new(STATE).join("profile.json"),PROFILE_SHA))
+        && view["scope_confirmation"]==profile["scope_confirmation"]
+        && view["rejection_source"]["sha256"]=="ad29e133eed40c0b7139faeb6f688c89a0d864d087f864c9eb83e60f45e4e8a0"
+        && view["guarded_profile"]==profile["lifecycle"]
+        && view["parent_sha256"]==profile["node"]["sha256"]
+        && node["path"]==profile["node"]["path"] && node["destination"]==node["path"]
+        && node["sha256"]==view["parent_sha256"] && node["kind"]=="node-exec"
+        && node["device"]==66305 && node["inode"]==113147459 && node["size"]==49777536
+        && node["uid"]==0 && node["gid"]==1000 && node["mode"]==365,
+        "retained231 requires the held parent-view proof");
+    Ok(())
+}
+
+const REHEARSAL: &str = "/var/lib/jetstreamer/horizon231-99958116-actor-rehearsal-retry-dec13-v3/accepted-actor.json";
+const ORIGINAL: &str = "/var/lib/jetstreamer/horizon231-99958116-actor-rehearsal-retry-dec13-v2/accepted-actor.json";
+const ORIGINAL_SHA: &str = "2699501406da5ea36609dd77c66576c2e29bf43d5451c4188ca2b875f165ebfe";
+const ACTOR_SHA: &str = "658e0fcb8cc4c7c922b14c4fad3092e11056c47099e1c7fd888615eeea803483";
+
+fn production_acceptance(accepted:&Value,view:&Value,profile:&Value)->Result<()> {
+    closed_parent_view(view,profile)?;
+    let route=&accepted["parent_route"];
+    ensure!(accepted["schema"]=="foundation-231-99958116-retry-exec-verdict-v3"
+        && accepted["phase"]=="actor-rehearsal"
+        && accepted["accepted"]==true && accepted["production_actor_qualified"]==true
+        && accepted["unit"]=="horizon-qualify-231-99958116-actor-rehearsal-retry-dec13-v3.service"
+        && accepted["profile"]==view["profile"] && accepted["same_pid_exec"]==true
+        && accepted["scope_confirmation"]==profile["scope_confirmation"]
+        && accepted["rejection_source"]==view["rejection_source"]
+        && accepted["parent_view"]==json!(Bound::new(PARENT_VIEW,PARENT_VIEW_SHA))
+        && accepted["previous_actor"]==json!(Bound::new(ORIGINAL,ORIGINAL_SHA))
+        && accepted["actor"]==json!(Bound::new(Path::new(STATE).join("production-v3/startup.py"),ACTOR_SHA))
+        && accepted["production_sources"]["startup.py"]==ACTOR_SHA
+        && accepted["node_exec_binding"]==view["node_exec_binding"]
+        && accepted["image_seal"]==view["image_seal"] && accepted["parent_sha256"]==view["parent_sha256"]
+        && accepted["source_mounts_noexec"]==true && accepted["parent_view_exec_proven"]==true
+        && accepted["producer_drained"]==true && accepted["guard_drained"]==true
+        && accepted["mounts_drained"]==true && accepted["replay_started"]==false
+        && accepted["worker_started"]==false && accepted["replay_admitted"]==false
+        && accepted["publication_authorized"]==false && accepted["parser_exit"]==2
+        && accepted["guard_kept_until_physical_drain"]==true
+        && accepted["original_view_count"]==18 && accepted["guarded_profile"]==profile["lifecycle"]
+        && accepted["invocation_id"].as_str().is_some_and(|i|hex(i,32))
+        && accepted["invocation_id"]!=view["invocation_id"]
+        && route["parent"]==profile["node"] && route["fields"].as_array().is_some_and(|x|x.len()==13)
+        && route["plan_schema"]=="jetstreamer-private-epoch231-adjacent-plan-v1"
+        && route["admission_schema"]=="jetstreamer-epoch231-adjacent-admission-v1"
+        && route["execution_authorized"]==false && route["plan_opened"]==false,
+        "retained231 requires the executed adjacent startup qualification");
+    Ok(())
+}
