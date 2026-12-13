@@ -1,0 +1,102 @@
+{
+  "admission_issued": false,
+  "basis": "Extend each recorded post-restore growth slope to successor 114156709, count fixed restore once; retain unadjusted proportional stress estimate. Historical samples only; root refines against actual V3 closure.",
+  "bootstrap_slot": 114128536,
+  "closure_may_enable_scratch_retirement_but_not_yet_counted": true,
+  "current_fit": false,
+  "current_predecessor_invocation": "b89da0d1590444719e8a5f9fd574f6a4",
+  "duplicate_held_inputs_bytes": 0,
+  "evidence_bytes": 134217728,
+  "final_guard_anchor": {
+    "parent_cursor": "s=d048fb8ccd4e4326a91b8c5edb351816;i=f1a8f9;b=6d947943ee2d44eaa0b5bf86f46c9f1f;m=2c6fd423b7;t=6626ab147f78f;x=f575b4d16544729c",
+    "parent_slot": 114144636,
+    "physical_bytes": 412978851840,
+    "sample": {
+      "path": "/var/lib/jetstreamer/horizon264-114149276-retained-disk-v1/guard-receipts/sample-988a9d1b8d224d2eb6d833d1ced8af7d.json",
+      "sha256": "bc6698d4b3fa2f6b642f7f8b3bd0199092fe40558c12de489135424ec2cddf95"
+    },
+    "unix_seconds": 1797060240
+  },
+  "guard_sampling_bytes": 10737418240,
+  "historical_invocation": "51bc42829c2a405aaee31939f6417dc9",
+  "largest_anchored_projection_bytes": 669820864013,
+  "minimum_tree_cap_bytes": 519691042816,
+  "old_tree_cap_bytes": 412316860416,
+  "placement_bytes": 766785880064,
+  "projections": [
+    {
+      "anchor_bytes": 85762170880,
+      "anchor_slot": 114129255,
+      "growth_bytes": 327216680960,
+      "observed_slot_gap": 15381,
+      "successor_tree_projection_bytes": 669820864013
+    },
+    {
+      "anchor_bytes": 129150754816,
+      "anchor_slot": 114130977,
+      "growth_bytes": 283828097024,
+      "observed_slot_gap": 13659,
+      "successor_tree_projection_bytes": 663850556604
+    },
+    {
+      "anchor_bytes": 181419274240,
+      "anchor_slot": 114132647,
+      "growth_bytes": 231559577600,
+      "observed_slot_gap": 11989,
+      "successor_tree_projection_bytes": 646160833688
+    },
+    {
+      "anchor_bytes": 211982049280,
+      "anchor_slot": 114134240,
+      "growth_bytes": 200996802560,
+      "observed_slot_gap": 10396,
+      "successor_tree_projection_bytes": 646398859277
+    },
+    {
+      "anchor_bytes": 250746867712,
+      "anchor_slot": 114135811,
+      "growth_bytes": 162231984128,
+      "observed_slot_gap": 8825,
+      "successor_tree_projection_bytes": 634919559419
+    },
+    {
+      "anchor_bytes": 281350864896,
+      "anchor_slot": 114137570,
+      "growth_bytes": 131627986944,
+      "observed_slot_gap": 7066,
+      "successor_tree_projection_bytes": 637879033892
+    },
+    {
+      "anchor_bytes": 316765941760,
+      "anchor_slot": 114139240,
+      "growth_bytes": 96212910080,
+      "observed_slot_gap": 5396,
+      "successor_tree_projection_bytes": 628245431417
+    },
+    {
+      "anchor_bytes": 347032928256,
+      "anchor_slot": 114141080,
+      "growth_bytes": 65945923584,
+      "observed_slot_gap": 3556,
+      "successor_tree_projection_bytes": 636872309498
+    },
+    {
+      "anchor_bytes": 376932982784,
+      "anchor_slot": 114142769,
+      "growth_bytes": 36045869056,
+      "observed_slot_gap": 1867,
+      "successor_tree_projection_bytes": 646070323245
+    }
+  ],
+  "proportional_stress_bytes": 722661688999,
+  "proposed_tree_cap_bytes": 755914244096,
+  "publication_authorized": false,
+  "requested_minimum_increase_bytes": 107374182400,
+  "reserved": false,
+  "schema": "foundation-264-114156709-prospective-tree-budget-v1",
+  "source": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/epoch264-budget-484gib-dec12-v1.json",
+    "sha256": "5d038094a9797871a4eef7d796c5dab32fce066d568be7235ced68e21300f5ef"
+  },
+  "terminal_slot": 114156709
+}
