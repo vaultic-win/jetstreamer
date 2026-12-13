@@ -23,15 +23,15 @@ RESTORED="b20ed5ad6b2bb61cb6864e5e7daa5c99dbfaf9b0"
 E229="4168ff8e6520f7b6eaa55aed9fc91c6afa2c2cc9"
 BASELINE="0b57b334b903e45ce14735429daad8d3ad85f80c"
 E227_SEED="a44bd65effb5b85b61dc1902b4bd88018a24edef"
-RECOVERY_READER="cb3d2be959f91661a77c9e9df4be9c880128a7b4297df142dc8d8ac821802d56"
-PROJECTION=D+"/epoch231_99958116_actor_qualification_v2/projection.py"
+RECOVERY_READER="3a9d2cf65a43c329376b7c4965f266012fc45bfbef59843df2cfe7e2b675e9ea"
+PROJECTION=D+"/epoch231_99958116_actor_qualification_v3/projection.py"
 E227_PARENT="ad33bbe946faef843aff198adf348353a09531a1"
 BEFORE_PARENT="7fd7fa088293b5153285ded9f4b67f4c39c67f7c"
 MERGED="72bfd3f7f553edd3db9dd1501491da4444594f42"
 JOINT="c65a5d419f745ee952aadd1c79f74d1926d83172"
 STARTUP="b446ee3a562b6b70b64a0eebc0cf0784e1abe2ca"
 TREE=W/"foundation212-264-266-joint-dispatch-private-dec13"
-OP_TREE=W/"foundation212-264-266-joint-dispatch-recovery-dec13"
+OP_TREE=W/"foundation212-264-266-joint-dispatch-recovery-v3-dec13"
 BASE=A/"231-99958116-controls-v1023-dec13-v1"
 STEM="horizon"+BASE.name
 ACTOR=SOURCE+"/dispatch.py"
@@ -101,6 +101,92 @@ def compare_compiled(k,donor,result,revision):
     assert result["source_revision"]==revision==BUILD and donor["source_revision"]==prior(k)
     dispatch["check_compiled"](k,result,donor,aliases(),ACTOR_SHA)
 
+V1_REFUSAL=ref(A/"231-startup-refusal-v1023-dec13-v1.json","0750a29c0215d89ce1c4f1f5d1f3ed9f1cc7b5b42a055487fa76b72387cf785f")
+V2_REFUSAL=ref(A/"231-startup-refusal-v1024-dec13-v2.json","e2e834df65c61003080531f2ab74fe3b20a2273417b5aeabbc678a1a0c47aa71")
+V1_INVOCATION="0f0fad6c0fa348d6b6c74d5944dbb535"
+V2_INVOCATION="072e0dc9e14e449aa9368d58185ff3a6"
+PRIOR_GUARDS={"bae3a32ad3e44ad88da9bdfe0056ae3f","8a276bca51ff4e64bfd2f429b1801d6c","1492dca3a96e4eed83b8ed62470602c9"}
+LAUNCHER_PROJECTION=D+"/epoch231_99958116_launcher/projection_v3.py"
+E227_V3="b549d8f2781f32a9727435d89d367cae5db8f9b3"
+
+def seed_revision3(rows,prior,successor,published,worker_rows,protected):
+    """Bind the changed E227 seed donor and the reused protocol to their reviewed revision."""
+    directory=D+"/epoch227_98265248_parent_worker/compiler/parent/"
+    names={directory+name for name in ("README.md","common.py","donor.py","retained_protocol.py","seed_cache.py","test_offline.py")}
+    assert prior.keys()==successor.keys()==names
+    assert names<=worker_rows.keys() and names.isdisjoint(published) and names.isdisjoint(protected)
+    assert prior.items()<=rows.items()
+    assert all(prior[path]!=successor[path] for path in names)
+    return {**rows,**successor}
+
+
+def refusals(previous,original):
+    """Require two different closed, unsuccessful rehearsals and their exact guard history."""
+    assert previous["schema"]=="foundation-231-production-actor-failed-drain-v2"
+    assert previous["original_failure"]==V1_REFUSAL
+    assert previous["invocation_id"]==V2_INVOCATION and previous["actor_pid"]==483625
+    assert previous["guard_after_producer_exit"] is True and previous["expected_usage"] is True
+    assert previous["guard_failure"]=="guarded producer disappeared without a stop intent"
+    assert previous["first_guard"]=="8a276bca51ff4e64bfd2f429b1801d6c"
+    assert previous["failed_guard"]=="1492dca3a96e4eed83b8ed62470602c9"
+    assert previous["guard_service"]["InvocationID"]==previous["failed_guard"]
+    assert previous["guard_service"]["ExecMainStatus"]=="1"
+    assert original["invocation_id"]==V1_INVOCATION
+    assert original["failure"]=="Parent view receipt unreadable after privilege drop"
+    for f in (previous,original):
+        assert f["physically_drained"] is f["guard_drained"] is f["timer_inactive"] is True
+        assert f["startup_accepted"] is f["replay_started"] is f["publication_authorized"] is False
+        assert not any(f["consumers"].values())
+
+
+def actual_third(acceptance,guard_ids):
+    assert acceptance["prior_failed_attempt"]==V2_REFUSAL
+    assert acceptance["invocation_id"] not in (V1_INVOCATION,V2_INVOCATION)
+    assert guard_ids and len(guard_ids)==len(set(guard_ids)) and not PRIOR_GUARDS.intersection(guard_ids)
+
+
+def confirmed_closure(physical,terminal,drain,token,sample,journal,actor_event,guard_event):
+    """Bind the retained terminal and the typed timer deadline to the guard through physical drain."""
+    assert physical==drain["closure"]
+    held=physical["retained_terminal"]
+    shared=("Id","InvocationID","ExecMainPID","Result","ExecMainCode","ExecMainStatus","MainPID","ControlPID","Job","ActiveState","SubState")
+    assert all(terminal[k]==held[k] for k in shared)
+    assert held["InvocationID"]==token["invocation_id"]==drain["producer_invocation_id"]
+    assert token["unit"]==held["Id"]==drain["producer_unit"]
+    timer=token["guard_timer"]
+    assert physical["armed_at_producer_drain"]=={k:timer[k] for k in ("Id","ActiveState","Unit","InvocationID")}
+    assert timer["Unit"]==drain["guard_unit"]==token["completed_guard"]["Id"]
+    assert timer["next_elapse_monotonic_usec"]==token["next_guard_monotonic_usec"]==physical["actual_guard_deadline_usec"]
+    assert timer["typed_deadline_reply"].split()==["t",str(physical["actual_guard_deadline_usec"])]
+    assert 8_000_000<=physical["actual_guard_deadline_usec"]-timer["observed_monotonic_usec"]<=11_000_000
+    second=physical["pre_stop_timer"]
+    assert timer["observed_monotonic_usec"]<=second["observed_monotonic_usec"]<=physical["final_stop_started_monotonic_usec"]
+    assert {k:v for k,v in second.items() if k!="observed_monotonic_usec"}=={k:v for k,v in timer.items() if k!="observed_monotonic_usec"}
+    assert physical["deadline_satisfied"] is True
+    assert 0<physical["producer_drained_monotonic_usec"]<=physical["protection_retired_monotonic_usec"]<physical["actual_guard_deadline_usec"]
+    assert sample["guard_invocation_id"]==token["completed_guard"]["InvocationID"]
+    assert sample["producer_invocation_id"]==held["InvocationID"]
+    assert str(sample["producer"]["pid"])==held["ExecMainPID"]
+    assert sample["guard_invocation_id"] in drain["journal_guard_invocations"]
+    assert {r["INVOCATION_ID"] for r in journal if r.get("INVOCATION_ID")}==PRIOR_GUARDS|set(drain["journal_guard_invocations"])
+    for event,unit,identifier in ((actor_event,held["Id"],held["InvocationID"]),(guard_event,timer["Unit"],sample["guard_invocation_id"])):
+        assert event["UNIT"]==unit and event["INVOCATION_ID"]==identifier
+        assert event["_PID"]=="1" and event["_UID"]=="0" and event["MESSAGE"].endswith("Deactivated successfully.")
+    assert guard_event in journal
+    assert all(e["_BOOT_ID"]==actor_event["_BOOT_ID"] and e["UNIT"]==timer["Unit"] and e["_UID"]=="0" and e["_PID"]=="1" for e in journal)
+
+
+def third_attempt(accepted,view):
+    evidence=accepted["execution_evidence"]
+    guards=[view(r) for r in evidence["guard_samples"]]
+    actual_third(accepted,[r["guard_invocation_id"] for r in guards])
+    token=view(accepted["guarded_token"])
+    sample,=[row for row in guards if row["guard_invocation_id"]==token["completed_guard"]["InvocationID"]]
+    physical=view(accepted["metadata_projection"]["guard_closure"])
+    confirmed_closure(physical,view(evidence["terminal"]),view(evidence["drain"]),
+        token,sample,view(accepted["guard_journal"]),
+        accepted["producer_pid1"],accepted["initial_guard_pid1"])
+
 def preflight_document(digest):
     import re
     assert re.fullmatch("[0-9a-f]{64}",digest)
@@ -127,7 +213,7 @@ def recovery_reader():
 def mapped_input(module,projection,acceptance,readfn):
     """The attempt references its mounted logical scope. Root reads the retained physical bytes."""
     assert projection["LOGICAL"]==module["C"]["REHEARSAL"]
-    root=V/"horizon231-99958116-production-actor-qualification-dec13-v2"
+    root=V/"horizon231-99958116-production-actor-qualification-dec13-v3"
     assert projection["PHYSICAL"]==root
     assert acceptance==ref(root/"accepted-actor.json",acceptance["sha256"])
     accepted=readfn(acceptance)
@@ -157,7 +243,7 @@ def mapped_input(module,projection,acceptance,readfn):
 
 def dropped_access(path):
     import stat
-    root=V/"horizon231-99958116-production-actor-qualification-dec13-v2"
+    root=V/"horizon231-99958116-production-actor-qualification-dec13-v3"
     assert path==root/"accepted-actor.json" and path.resolve(strict=True)==path
     entry=path.lstat()
     assert (entry.st_uid,entry.st_gid,stat.S_IMODE(entry.st_mode))==(0,1000,0o440)
@@ -168,13 +254,15 @@ def dropped_access(path):
         assert status.st_mode & (0o010 if status.st_gid==1000 else 0o001)
 
 def actor_preflight(acceptance):
-    """Read the two exact host-side aliases through the V2 custody proof."""
+    """Read the two exact host-side aliases through the V3 custody proof."""
     module=frozen_preflight()
     read=module["read"]
     dropped_access(Path(acceptance["path"]))
+    refusals(read(V2_REFUSAL),read(V1_REFUSAL))
     original,view=mapped_input(module,recovery_reader(),acceptance,read)
     validated,accepted,source=module["qualify"](acceptance,view)
     assert accepted==original
+    third_attempt(accepted,view)
     for actor in REHEARSAL:
         binding=source["production_sources"][actor]
         assert binding["path"]==str(PREFLIGHT.parent/"production"/actor)
@@ -185,7 +273,7 @@ def actor_preflight(acceptance):
     return module["C"]["encode"](validated),fresh,source
 
 def preflight_proof(digest):
-    """Revalidate the full V2 acceptance on every preparation and admission."""
+    """Revalidate the full V3 acceptance on every preparation and admission."""
     proof=preflight_document(digest)
     module=frozen_preflight()
     read=module["read"]
@@ -314,6 +402,12 @@ def review(online=False):
     seed_new=blobs(TREE,E227_SEED,seed_names)
     successor=seed_successor(joint_rows,seed_initial,seed_new,published,worker_rows,protected)
     seed_change=dict(previous=E227_PARENT,current=E227_SEED,before=seed_initial,after=seed_new)
+    assert git(TREE,"show","-s","--format=%P",E227_V3).decode().strip()==E227_SEED
+    third_names=delta(E227_SEED,E227_V3)
+    before_third=blobs(TREE,E227_SEED,third_names)
+    after_third=blobs(TREE,E227_V3,third_names)
+    successor=seed_revision3(successor,before_third,after_third,published,worker_rows,protected)
+    seed_v3=dict(previous=E227_SEED,current=E227_V3,before=before_third,after=after_third)
     if online:
         assert os.geteuid()==0
         tip=git(TREE,"rev-parse","origin/account-updates^{commit}").decode().strip()
@@ -324,14 +418,16 @@ def review(online=False):
         assert blobs(TREE,tip,protected)==protected
         assert not git(TREE,"diff","--name-only",rb["revision"],tip,"--",*cmp["compared_paths"])
         git(TREE,"merge-base","--is-ancestor",E227_SEED,tip)
+        git(TREE,"merge-base","--is-ancestor",E227_V3,tip)
         assert blobs(TREE,tip,successor)==successor
         git(TREE,"merge-base","--is-ancestor",JOINT,tip)
         assert not git(OP_TREE,"status","--porcelain")
         assert sha(git(TREE,"show",tip+":"+PROJECTION))==RECOVERY_READER
+        assert sha(git(TREE,"show",tip+":"+LAUNCHER_PROJECTION))==RECOVERY_READER
         operators=git(OP_TREE,"ls-files","--",KITS,SOURCE).decode().splitlines()
         assert operators and blobs(OP_TREE,tip,operators,True)==blobs(OP_TREE,"HEAD",operators)
     return dict(schema="foundation-231-99958116-joint-build-scope-v1",build=BUILD,restored=RESTORED,
-        history=dict(donors=history),seed_successor=seed_change,recovery_reader=RECOVERY_READER,coverage=counts,selectors=selections,release=ref(RELEASE,RELEASE_SHA),
+        history=dict(donors=history),seed_successor=seed_change,seed_v3=seed_v3,recovery_reader=RECOVERY_READER,prior_refusals=[V1_REFUSAL,V2_REFUSAL],coverage=counts,selectors=selections,release=ref(RELEASE,RELEASE_SHA),
         aliases=paths,relocation=change,prior_paths=928,e229_preserved=len(e229),e227_preserved=len(e227),
         e227_parent_preserved=len(e227_parent),e227_parent_revision=E227_PARENT,changed_operators=sorted(changed),
         reader_inputs=77,reader_scope=28,merge=MERGED,integrated=JOINT,published_paths=len(published),predecessor_inputs=len(rows),active_inputs=len(new),

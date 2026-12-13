@@ -10,22 +10,22 @@ Use the private checkout exclusively to build. Only publish the restored descend
 - An accepted rehearsal must bind the exact production startup, rehearsal, namespace and contract files, plus the expected production preflight and terminal metadata. A parent-only fixture cannot provide this evidence.
 - Acceptance includes all prior selectors and runs all 20 additional selectors individually, including three ignored real-input tests. The native registry grows to 168 entries. It is a prerequisite for fleet qualification. The collector keeps its own executable and depfile schema.
 
-## Verify the second startup rehearsal
+## Verify the third startup rehearsal
 
-The first service exited while reading the parent-view receipt after dropping privileges. Preserve its control files and the failure record with digest `0750a29c`. The second rehearsal uses the same production code. Only the seven named metadata references inside the private mount namespace are mapped to their physical files. Each mapping must preserve the original digest. The two new parent-view mirrors must be distinct immutable regular files. The host retains its original parent-only proof. The accepted receipt itself must be readable by the dropped process.
+The first service exited while reading the parent-view receipt after dropping privileges. Preserve its control files and the failure record with digest `0750a29c`. The second service reached the expected parser exit. A guard fired after the producer had exited and produced no sample. Keep its refusal with digest `e2e834df` and all prior evidence. Require a fresh third attempt, a distinct producer invocation and a complete new guard invocation set. Every invocation must still have a genuine sample identifying the producer PID. The third attempt uses the same production code. Only the seven named metadata references inside the private mount namespace are mapped to their physical files. Each mapping must preserve the original digest. The two new parent-view mirrors must be distinct immutable regular files. The host retains its original parent-only proof. The accepted receipt itself must be readable by the dropped process.
 
-Use the reviewed operator checkout below. Publish the restored branch with this operator, the matching V2 rehearsal helper, the launcher and E227 seed correction `a44bd65effb5b85b61dc1902b4bd88018a24edef`. The six E227 changes are checked against their predecessor. All other original E227 and E229 worker and parent paths retain their prior digests.
+Use the reviewed operator checkout below. Publish the restored branch with this operator, the matching V3 rehearsal helper, the launcher and E227 seed correction `b549d8f2781f32a9727435d89d367cae5db8f9b3`. Each of the two E227 revisions must match its predecessor and its exact six changed files. All other original E227 and E229 worker and parent paths retain their prior digests.
 
 ```bash
-O=/home/ubuntu/.jetstreamer-private/foundation212-264-266-joint-dispatch-recovery-dec13
+O=/home/ubuntu/.jetstreamer-private/foundation212-264-266-joint-dispatch-recovery-v3-dec13
 C="$O/scripts/horizon_foundation_delivery247_20261124/joint_dispatch_231_controls"
 sudo -n /usr/bin/python3 -IB "$C/test_recovery.py"
 sudo -n /usr/bin/python3 -IB "$C/stage_preflight.py" \
-  --actor-acceptance /var/lib/jetstreamer/horizon231-99958116-production-actor-qualification-dec13-v2/accepted-actor.json "$ACCEPTANCE_SHA" \
-  --source-revision "$PUBLISHED_V2" --stage "$NEW_STAGE"
+  --actor-acceptance /var/lib/jetstreamer/horizon231-99958116-production-actor-qualification-dec13-v3/accepted-actor.json "$ACCEPTANCE_SHA" \
+  --source-revision "$PUBLISHED_V3" --stage "$NEW_STAGE"
 ```
 
-Supply the actual V2 acceptance digest and the published revision containing that rehearsal. Use an absent private directory for the two inert documents. The launcher operator installs these exact preflight bytes with its independent V2 reader and the Rust sealer. Use the resulting `production-preflight.json` digest below. Each of the three compiler phases revalidates the same complete V2 record.
+Supply the actual V3 acceptance digest and the published revision containing that rehearsal. Use an absent private directory for the two inert documents. The launcher operator installs these exact preflight bytes with its independent V3 reader and the Rust sealer. Use the resulting `production-preflight.json` digest below. Each of the three compiler phases revalidates the same complete V3 record.
 
 
 ## Commands for the coordinating operator
@@ -33,7 +33,7 @@ Supply the actual V2 acceptance digest and the published revision containing tha
 The checkout in `O` is a permanent source for this generation. Keep it clean and pinned. The review and qualification routines check every protected path against the published descendant. Do not substitute a different checkout in the emitted compiler descriptors.
 
 ```sh
-O=/home/ubuntu/.jetstreamer-private/foundation212-264-266-joint-dispatch-recovery-dec13
+O=/home/ubuntu/.jetstreamer-private/foundation212-264-266-joint-dispatch-recovery-v3-dec13
 C="$O/scripts/horizon_foundation_delivery247_20261124/joint_dispatch_231_controls"
 Q=/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/231-99958116-controls-v1023-dec13-v1
 sudo -n /usr/bin/python3 -IB "$C/test_prepare.py"
