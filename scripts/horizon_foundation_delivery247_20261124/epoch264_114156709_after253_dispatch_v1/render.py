@@ -3,9 +3,9 @@ from pathlib import Path
 import hashlib,json,re,runpy,subprocess
 HERE=Path(__file__).resolve().parent
 REPO=HERE.parents[2]
-PRIOR=runpy.run_path(str(HERE.with_name('epoch253_staged_delivery_v2')/'render.py'))
-DONOR='f0fc97ecafec8a6741eadf57f96fdbc1f0bfa524'
-RESTORED_DONOR='e406481c54874feb7f92028e2e27070d1252c7b8'
+PRIOR=runpy.run_path(str(HERE.with_name('epoch253_staged_delivery_v3')/'render.py'))
+DONOR='3059499cd61d3c9e7cfbf2a0d111b0f59496d714'
+RESTORED_DONOR='cb0683afdea385845ad10a6348c067f9ed79ddae'
 MODULE='tools/singleton211-launch/src/native262/foundation_roster/verification_handoff.rs'
 ALIAS=MODULE[:-3]+'_after253_dispatch_dec13_v1.rs'
 SOURCE=HERE.relative_to(REPO).as_posix()+'/dispatch.py'
@@ -56,9 +56,12 @@ def source(base,private,restored,tip):
   if name!=PRIOR['SOURCE']:
    assert git('show',restored+':'+name)==git('show',base+':'+name)==git('show',tip+':'+name),name
   for rev in (restored,tip):assert git('show',rev+':'+prior_overlay['paths'][name]['compiled_copy'])==prior_values[name].encode(),name
- for name,alias,digest,canonical in json.loads((HERE.with_name('epoch253_staged_delivery_v2')/'donor-overlay.json').read_text())['aliases']:
+ for name,alias,digest,canonical in json.loads((HERE.with_name('epoch253_staged_delivery_v3')/'donor-overlay.json').read_text())['aliases']:
   for rev in (restored,tip):assert SHA(git('show',rev+':'+alias))==digest,alias
- assert git('diff','--name-only',base,restored).decode().splitlines()==[ALIAS]
+ assert git('diff','--name-only',base,restored).decode().splitlines()==[]
+ for retained in ('tools/singleton211-launch/src/native262/foundation_roster_publication253_staged_v2.rs',
+                  'tools/singleton211-launch/src/native262/foundation_roster/publication253_staged_v2.rs'):
+  for rev in (private,restored,tip):assert git('show',rev+':'+retained)==git('show',base+':'+retained),retained
  out.update(base=base,private=private,restored=restored,checked_tip=tip,
   retained_aliases={v['compiled_copy']:v['compiled_sha256'] for v in prior_overlay['paths'].values()},
   required_tests=[r['selector'] for r in out['selectors']])
