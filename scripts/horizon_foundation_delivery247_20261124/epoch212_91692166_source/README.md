@@ -129,18 +129,18 @@ Run offline checks with:
 sudo -n /usr/bin/python3 -IB "$source_package/test_metadata.py"
 ```
 
-Eight tests pass, covering actual small immutable prior metadata and explicitly
+Ten tests pass, covering actual small immutable prior metadata and explicitly
 synthetic future capture cases. No network, payload, service, seal, build,
 admission, reservation or publication was performed by this source review.
 
 ## Native source compiler and invocation contract
 
 The Rust validator is source only: it has not been compiled or executed by this
-task. Seven Rust unit tests are drafted for exact closure joins, missing evidence,
+task. Eight Rust unit tests are drafted for exact closure joins, missing evidence,
 late guard identity and monotonic order, checkpoint shape, compact bounds and the
-byte-aligned prefix bitmap. The existing eight offline metadata tests remain the
+byte-aligned prefix bitmap. The existing ten offline metadata tests remain the
 only executed tests in this preparation. A fresh bounded compiler must retain
-`anyhow`, `libc`, `serde_json`, `sha2` and the existing `libxxhash.so.0` ABI. No
+`anyhow`, `serde_json`, `sha2`, the libc `geteuid` ABI and the existing `libxxhash.so.0` ABI. No
 Cargo dependency changes are proposed. Record actual compiler vectors, dependency
 hashes, binary hash, test output and PID1 drain before sealing the source tool.
 
@@ -176,11 +176,11 @@ PID1 success events joined by their recorded cursors. The late guard event is
 required separately and must prove the specific failure occurred after successful
 producer exit; no event has been inferred from the E264 precedent.
 
-The current-control operator remains pending root's selected actual reporting
-cohort. The V4 `f6c93bf1` release must not be carried across E229 adoption. The
+The adjacent `epoch212_91692166_qualification` package selects the actual
+reporting cohort explicitly; its README describes the remaining parent-owned gates. The V4 `f6c93bf1` release must not be carried across E229 adoption. The
 reported new E229 native/collector/fleet acceptances are `ece92f40`, `c8ccaa1f`,
 `bdd4cab2`, with native release `e1857897`; the root's then-current report must
 join those actual proofs and preserve any retained E212/E266 verifier. A later
-E227 native/fleet transition must be bound separately with the unchanged E229
-collector. This source package provides no admission bypass, reservation, timer
-or executable live operator until the parent supplies that exact cohort.
+E227 native/collector/fleet transition must be bound separately. This source package provides no admission bypass, reservation or timer.
+The qualifier remains uncompiled and cannot run until root selects and verifies
+the exact current cohort, publishes the source and admits the bounded service.

@@ -221,6 +221,21 @@ fn request(pair:&Value,name:&str,method:&str,params:Value,inputs:&mut Inputs)->R
  ensure!(r["jsonrpc"]=="2.0" && r["id"]==name && r.get("error").is_none() && !r["result"].is_null(),"bound response");
  Ok(r["result"].clone())
 }
+fn object_identity(m:&Value,name:&str,generation:&str,size:u64,crc:&str,md5:&str)->Result<()> {
+ let bucket="mainnet-beta-ledger-us-ny5";
+ ensure!(m.is_object() && m["bucket"]==bucket && m["name"]==name && decimal(&m["generation"])==Some(generation.parse()?) && decimal(&m["size"])==Some(size),"exact GCS object fields");
+ let mut identified=false;
+ for (key,expected) in [("storage_url",format!("gs://{bucket}/{name}#{generation}")),("id",format!("{bucket}/{name}/{generation}"))] {
+  if let Some(value)=m.get(key) {ensure!(value.as_str()==Some(expected.as_str()),"GCS identity alias {key}");identified=true;}
+ }
+ ensure!(identified,"missing GCS version identity");
+ for (keys,expected) in [(["crc32c_hash","crc32c"],crc),(["md5_hash","md5Hash"],md5)] {
+  let mut found=false;
+  for key in keys {if let Some(value)=m.get(key) {ensure!(value.as_str()==Some(expected),"GCS digest alias {key}");found=true;}}
+  ensure!(found,"missing mandatory GCS digest");
+ }
+ Ok(())
+}
 fn capture(inputs:&mut Inputs,r:&Value)->Result<(Value,Vec<u64>,Value)> {
  ensure!(r["path"]==format!("{CAPTURE}/retrieval.json"),"fixed capture receipt");let c=inputs.json(r)?;
  ensure!(c["schema"]=="foundation-212-91692166-finalized-capture-v1" && c["source"]=="https://api.mainnet-beta.solana.com" && c["network_metadata_only"]==true,"capture schema");
@@ -231,7 +246,7 @@ fn capture(inputs:&mut Inputs,r:&Value)->Result<(Value,Vec<u64>,Value)> {
   let g=&c["objects"][role];let name=format!("91583512/hourly/snapshot-{slot}-{accounts}.tar.zst");let uri=format!("gs://mainnet-beta-ledger-us-ny5/{name}#{generation}");
   ensure!(g["target"]==uri && g["authenticated"]==true && g["payload_bytes_read"]==0 && g["metadata"]["path"]==format!("{CAPTURE}/{role}.gcs-metadata.json"),"GCS receipt");
   let m=inputs.json(&g["metadata"])?;
-  ensure!(m["storage_url"]==uri && m["bucket"]=="mainnet-beta-ledger-us-ny5" && m["name"]==name && decimal(&m["generation"])==Some(generation.parse()?) && decimal(&m["size"])==Some(size) && m["crc32c_hash"]==crc && m["md5_hash"]==md5,"exact GCS identity");
+  object_identity(&m,&name,generation,size,crc,md5)?;
  }
  let pages=c["pages"].as_array().context("capture pages")?;ensure!(pages.len()==15,"all finalized pages");let mut slots=Vec::new();
  for (pair,start) in pages.iter().zip((SEAM+1..=LAST).step_by(500)) {
@@ -569,8 +584,9 @@ fn close(prepared_ref:&Value,closure_ref:&Value,out:&Path)->Result<Value> {
  ensure!(held.iter().map(stamp).collect::<Result<Vec<_>>>()?==held_before && output_stamp(&full["archive"],&archive)?==archive_before && output_stamp(&full["manifest"],&native_path)?==manifest_before,"held or output identity changed before write");
  output(out,&encoded(&result)?)
 }
+unsafe extern "C" { fn geteuid()->u32; }
 fn main()->Result<()> {
- ensure!(unsafe{libc::geteuid()}==0,"root-owned qualification required");
+ ensure!(unsafe{geteuid()}==0,"root-owned qualification required");
  let args=std::env::args().skip(1).collect::<Vec<_>>();
  let result=match args.first().map(String::as_str) {
   Some("prepare") if args.len()==4 => {let out=Path::new(&args[3]);let value=static_packet(&reference(&args[1],&args[2]),out,true)?;output(&out.join("static-source.json"),&encoded(&value)?)?},
@@ -636,6 +652,23 @@ mod tests {
   let (r,t,f,s,c,d,l,p)=closure_fixture();
   for key in ["guarded_producer_closed","pid1_success_cursor","verifier_invocation","launch","completion"] {let mut bad=d.clone();bad[key]=Value::Null;assert!(closure_policy(&r,&t,&f,&s,&c,&bad,&l,&p).is_err());}
   for key in ["full_poh_verified","strict_overlap_verified","overlap_positions","verifier_invocation","full_poh","strict_overlap"] {let mut bad=c.clone();bad[key]=Value::Null;assert!(closure_policy(&r,&t,&f,&s,&bad,&d,&l,&p).is_err());}
+ }
+ #[test]
+ fn raw_and_normalized_gcs_require_every_provided_identity_and_hash_alias() {
+  let name="91583512/hourly/snapshot-91692166-5FXBLFkMpTiTTJjDhZxsd2prANdjUbWPkiq9D2x2Jy2t.tar.zst";
+  let generation="1629232342933916";let size=8672408392u64;let crc="YoSOhQ==";let md5="F142sHRkFxmwdAljjdqJNw==";
+  let check=|v:&Value|object_identity(v,name,generation,size,crc,md5);
+  let normal=json!({"bucket":"mainnet-beta-ledger-us-ny5","name":name,"storage_url":format!("gs://mainnet-beta-ledger-us-ny5/{name}#{generation}"),"generation":generation,"size":size.to_string(),"crc32c_hash":crc,"md5_hash":md5});
+  let raw=json!({"bucket":"mainnet-beta-ledger-us-ny5","name":name,"id":format!("mainnet-beta-ledger-us-ny5/{name}/{generation}"),"generation":1629232342933916u64,"size":size,"crc32c":crc,"md5Hash":md5});
+  assert!(check(&normal).is_ok());assert!(check(&raw).is_ok());
+  let mut both=normal.clone();for key in ["id","crc32c","md5Hash"] {both[key]=raw[key].clone();}assert!(check(&both).is_ok());
+  for key in ["bucket","name","generation","size","storage_url","id","crc32c_hash","crc32c","md5_hash","md5Hash"] {
+   for value in [Value::Null,json!("changed")] {let mut bad=both.clone();bad[key]=value;assert!(check(&bad).is_err(),"{key}");}
+  }
+  for (source,keys) in [(&normal,["storage_url","crc32c_hash","md5_hash"]),(&raw,["id","crc32c","md5Hash"])] {
+   for key in keys {let mut bad=source.clone();bad.as_object_mut().unwrap().remove(key);assert!(check(&bad).is_err());}
+  }
+  for key in ["generation","size"] {for value in [json!(true),json!(1.0),json!("+1"),json!(" 1"),json!("١")] {let mut bad=normal.clone();bad[key]=value;assert!(check(&bad).is_err());}}
  }
  #[test]
  fn compact_bounds_and_unknown_layouts_fail_closed() {
