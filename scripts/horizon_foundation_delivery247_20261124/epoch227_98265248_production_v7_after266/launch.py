@@ -581,7 +581,7 @@ def settings(legacy,profile):
         'TOKIO_WORKER_THREADS':'2'}
     # Use exactly the parent-view qualification's environment. The old 8-thread
     # defaults and stale archive credentials must not leak into this launch.
-    extra='GOOGLE_APPLICATION_CREDENTIALS CLOUDSDK_AUTH_ACCESS_TOKEN AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY'
+    extra='SSH_AUTH_SOCK GOOGLE_APPLICATION_CREDENTIALS CLOUDSDK_AUTH_ACCESS_TOKEN AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY'
     result=[v+' '+extra if v.startswith('--property=UnsetEnvironment=') else v for v in result]
     assert sum(v.startswith('--property=UnsetEnvironment=') for v in result)==1
     result.extend('--setenv='+key+'='+value for key,value in sorted(env.items()))
@@ -746,18 +746,36 @@ def admit_controller(reference,plan,profile,assets,support,fitter):
         assert not (STATE/'controller-launch.json').exists()
         fit_ref=document(STATE/'precontroller-fit.json',dict(schema=SCHEMA+'-first-controller-fit-v1',plan=reference,census=census_ref,quote=quote_ref,fit=fit,publication_authorized=False))
         command=['/usr/bin/python3','-IB',str(DEPLOYED/'launch.py'),'run',reference['sha256']]
-        run('/usr/bin/systemd-run','--quiet','--service-type=exec','--unit='+CONTROLLER,
+        run('/usr/bin/systemd-run','--quiet','--service-type=exec','--unit='+CONTROLLER,'--setenv=SSH_AUTH_SOCK',
             '--property=AllowedCPUs=45','--property=CPUAffinity=45','--property=MemoryMax=512M','--property=MemorySwapMax=0',
             '--property=RuntimeMaxSec='+str(DURATION+600),'--property=Restart=no','--property=KillMode=control-group','--property=UMask=0077','--',*command)
+        os.environ.pop('SSH_AUTH_SOCK')
         owner=props(CONTROLLER,OWNER_KEYS);controller_identity(owner,int(owner['MainPID']),owner['InvocationID'])
         return document(STATE/'controller-launch.json',dict(unit=CONTROLLER,owner=owner,process_start_ticks=startticks(Path('/proc')/owner['MainPID']),fit=fit_ref,plan=reference,publication_authorized=False))
+
+
+def check_git_agent():
+    # The sealed asset checker verifies origin as the operator. The replay
+    # itself must never need the Git transport or any cloud credentials.
+    value=os.environ.get('SSH_AUTH_SOCK','')
+    assert re.fullmatch(r'/[a-zA-Z0-9_@.+-]+(?:/[a-zA-Z0-9_@.+-]+)*',value)
+    agent=Path(value)
+    assert str(agent)==value and agent.resolve(strict=True)==agent
+    sock=agent.lstat();parent=agent.parent.lstat()
+    assert stat.S_ISSOCK(sock.st_mode) and stat.S_ISDIR(parent.st_mode)
+    assert sock.st_uid==parent.st_uid==1000 and not (sock.st_mode|parent.st_mode)&0o022
+    return sock.st_dev,sock.st_ino,sock.st_ctime_ns,parent.st_dev,parent.st_ino
 
 
 def main():
     assert os.geteuid()==0 and __debug__ and Path(__file__).resolve()==DEPLOYED/'launch.py'
     assert len(sys.argv)==3 and sys.argv[1] in ('check','admit','run') and re.fullmatch('[0-9a-f]{64}',sys.argv[2])
     os.umask(0o077)
+    agent=check_git_agent()
     reference,plan,profile,assets,support,fitter=load_plan(sys.argv[2])
+    assert check_git_agent()==agent
+    if sys.argv[1]!='admit':
+        os.environ.pop('SSH_AUTH_SOCK')
     if sys.argv[1]=='check':
         layout_check(profile,assets);legacy=configure_legacy(profile,support);settings(legacy,profile)
         print(json.dumps(dict(plan=reference,profile=plan["profile"],worker_started=False,admission_issued=False)))
