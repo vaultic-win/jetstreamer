@@ -1,0 +1,2 @@
+pub(super) const MANIFEST_SHA: &str = "f8a102d894f9c1b16d6f489ce884a5f5d5a76e0637a9a66052e1e7043df6181d";
+pub(super) const ARCHIVE_SHA: &str = "006f74d7ec2928b83b2f268298f8238997411f9a971c2f6ba2d55afc86125d15";
