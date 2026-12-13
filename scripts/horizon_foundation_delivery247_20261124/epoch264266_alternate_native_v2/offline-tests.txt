@@ -1,0 +1,12 @@
+test_all_modes_render_exact_private_controls (__main__.Offline.test_all_modes_render_exact_private_controls) ... ok
+test_build_is_independent_and_foreign_plan_cannot_enter (__main__.Offline.test_build_is_independent_and_foreign_plan_cannot_enter) ... ok
+test_exact_compiler_tests_and_deps (__main__.Offline.test_exact_compiler_tests_and_deps) ... ok
+test_exact_pricing_derivative_and_role_pin (__main__.Offline.test_exact_pricing_derivative_and_role_pin) ... ok
+test_original_native_functions_preserved (__main__.Offline.test_original_native_functions_preserved) ... ok
+test_packet_exact_nine_pairs_and_authority_negatives (__main__.Offline.test_packet_exact_nine_pairs_and_authority_negatives) ... ok
+test_same_capture_actor_and_all_pins (__main__.Offline.test_same_capture_actor_and_all_pins) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.125s
+
+OK

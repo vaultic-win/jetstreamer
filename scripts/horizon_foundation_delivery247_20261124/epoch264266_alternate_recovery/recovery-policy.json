@@ -1,0 +1,54 @@
+{
+  "batch": "264",
+  "boot": "6d947943ee2d44eaa0b5bf86f46c9f1f",
+  "collector_owner": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-alternate-collector-owner-dec13-v2/drain.json",
+  "cpus": [
+    30,
+    31
+  ],
+  "epoch": 264,
+  "excluded_siblings": [
+    94,
+    95
+  ],
+  "headroom_seconds": 90,
+  "kit": "/var/lib/jetstreamer/horizon264266-alternate-recovery-dec13-v2",
+  "memory_bytes": 134217728,
+  "original_actor_sha256": "fc0ba3df38857752e28c6e304cd73d42b4d13247f73192ed9e2da07744e4f5db",
+  "original_invocation": "fd841d5db9b24a34a3566250b636381d",
+  "original_pid": 4138186,
+  "original_release": "053515f80b7de9ab5c9e7d22d5f69966fcd240c668c58e870969a7ec12c80bfa",
+  "original_ticks": 33375346,
+  "original_unit": "foundation-264-alternate-finality-v1064.service",
+  "output_bytes": 2097152,
+  "payload_bytes": 0,
+  "publication_authorized": false,
+  "references": {
+    "admission.json": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-alternate-finality-owner-dec13-v1/admission.json",
+      "sha256": "334380b3ad931ee322f372028976f28c6be36e98c28c7cb947fb7a4c31d668a4"
+    },
+    "exit.json": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-alternate-finality-owner-dec13-v1/exit.json",
+      "sha256": "ad1ccaeec819f58d6c6bad47afc08b9c3d71d8d0c72036bada2d3c6977395ce0"
+    },
+    "failed-drain.json": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-alternate-finality-owner-dec13-v1/failed-drain.json",
+      "sha256": "6085b2480dc829c07e2717c014506c308c626a799cb989db9dc29582d567ae49"
+    },
+    "launch.json": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-alternate-finality-owner-dec13-v1/launch.json",
+      "sha256": "e659f60589ab0ce80a1373fafbcb748dbc9fa13bce45d47ba08416887a315e3c"
+    },
+    "retrieval.json": {
+      "path": "/home/ubuntu/.jetstreamer-private/epoch264-alternate-finality-headers-dec13-v1/retrieval.json",
+      "sha256": "9d3e9456ab1b466098ff0365536755d39aad417e44d6d180803e241241a7c884"
+    }
+  },
+  "replay_admitted": false,
+  "rpc_requests": 0,
+  "schema": "foundation-264-alternate-recovery-policy-v2",
+  "seconds": 60,
+  "source_qualified": false,
+  "unit": "foundation-264-alternate-recovery-dec13-v2.service"
+}
