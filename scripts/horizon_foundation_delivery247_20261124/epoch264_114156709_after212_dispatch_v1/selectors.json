@@ -1,0 +1,10 @@
+[
+  {
+    "selector": "native262::foundation_roster::verification_handoff::tests::retained264_after212_dispatch_preserves_v4_worker_and_collect",
+    "ignored": false
+  },
+  {
+    "selector": "native262::foundation_roster::verification_handoff::tests::retained264_after212_dispatch_rejects_foreign_argv_and_keeps_other_routes",
+    "ignored": false
+  }
+]
