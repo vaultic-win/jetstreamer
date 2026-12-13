@@ -104,6 +104,16 @@ class Gate(unittest.TestCase):
         x['capacity']['checkpoint_227_controller_memory_bytes']-=1
         self.reject(C['census_active'],x,claim,r)
 
+    def test_only_exact_227_source_receives_operator_metadata_exception(self):
+        f=C['metadata']('/test/private',lambda p:'sealed')
+        folder=C['OPERATOR227']/C['PACKAGE']/C['ROUTE']
+        for k in ('source_gate.py','transition.py','dispatch266.py'):
+            self.assertEqual(f(Path('/test/private')/C['PACKAGE']/C['ROUTE']/k),'sealed')
+        for k in ('installation.json','foreign.py','../foreign.py','launch-plan.json'):
+            self.assertEqual(f(folder/k),'sealed')
+        self.assertEqual(len(C['NAMES227']),9)
+        self.assertEqual(str(C['OPERATOR227']),'/home/ubuntu/.jetstreamer-private/foundation227-joint-operator-v1052-dec13')
+
     def test_cannot_substitute_active_peers(self):
         t,part,peer,q=synthetic_lane('212',False)
         load,_,_,_,_=t['fixture']('212','verifier')

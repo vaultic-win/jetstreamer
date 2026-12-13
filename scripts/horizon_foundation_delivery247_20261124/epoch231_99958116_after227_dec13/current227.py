@@ -20,7 +20,10 @@ PARENT=HERE.parent
 ROUTE='epoch227_98265248_after256_peers_v1'
 GUARD='horizon-227-checkpoint-98265248-retained-protective-v7'
 PACKAGE=Path('scripts/horizon_foundation_delivery247_20261124')
-REPO=Path('/home/ubuntu/workspace/jetstreamer')
+OPERATOR227=Path('/home/ubuntu/.jetstreamer-private/foundation227-joint-operator-v1052-dec13')
+GATE227='0cfa38d87f256ed0a0889f3cb7d423a162d0a47cea2234e21c3d58dd763a890a'
+NAMES227={'transition.py','transition212.py','transition266.py','dispatch212.py','dispatch266.py',
+          'account_controller.py','account_controller_previous.py','account_controller_v1.py','source_gate.py'}
 
 
 def module(folder,name,local,digest):
@@ -104,14 +107,15 @@ def phase(e,peer,state):
 
 def metadata(root,ref):
     """Only published operator source can be user-owned. Evidence stays root sealed."""
-    roots=(REPO/PACKAGE/ROUTE,Path(root)/PACKAGE/ROUTE)
+    deployed=OPERATOR227/PACKAGE/ROUTE
     def reference(path):
         p=Path(path)
-        if p.parent in roots and p.suffix=='.py':
+        if p.parent==deployed and p.name in NAMES227:
             st=p.lstat()
             assert p.resolve(strict=True)==p and p.is_file() and st.st_nlink==1
             assert st.st_uid in (0,1000) and not st.st_mode&0o002 and 0<st.st_size<8<<20
             out=pin(p,sha256(p.read_bytes()).hexdigest())
+            if p.name=='source_gate.py':assert out['sha256']==GATE227
             assert st==p.lstat()
             return out
         return ref(path)
@@ -204,10 +208,11 @@ def operators(root,previous,review,contract,tip):
         if e=='264' or peer['mode']!='qualified-dispatch':
             continue
         for path,digest in contract['peer_source_hashes'].items():
-            p=Path(root)/path
+            p=OPERATOR227/path
             assert p.resolve(strict=True)==p
             assert sha256(p.read_bytes()).hexdigest()==digest==sha256(D.git('show',tip+':'+path)).hexdigest()
-        p=Path(root)/PACKAGE/ROUTE/'source_gate.py'
+        p=OPERATOR227/PACKAGE/ROUTE/'source_gate.py'
+        assert sha256(p.read_bytes()).hexdigest()==GATE227
         assert p.resolve(strict=True)==p and p.read_bytes()==D.git('show',tip+':'+str(PACKAGE/ROUTE/'source_gate.py'))
         routes[e]=runpy.run_path(str(p.with_name('transition'+e+'.py')))['operator']
     return routes
