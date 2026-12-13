@@ -1,0 +1,200 @@
+{
+  "admission_issued": false,
+  "changed": [
+    "jetstreamer-r2/src/fleet/focused_foundation.rs",
+    "tools/horizon266-overlap-compare/src/main_retained230_next.rs",
+    "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next.rs",
+    "tools/horizon266-overlap-compare/src/terminal_retained230_next.rs",
+    "tools/singleton211-launch/src/native262/foundation_roster.rs",
+    "tools/singleton211-launch/src/native262/foundation_roster/focused.rs",
+    "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff.rs"
+  ],
+  "compiled": false,
+  "donor": "14a09b4da38fbcfcb41b207c401e09756ddd914a",
+  "paths": {
+    "jetstreamer-r2/src/fleet.rs": {
+      "compiled_copy": "jetstreamer-r2/src/fleet_retained229_99001853.rs",
+      "compiled_sha256": "4006d65b880b2adbf633608b98f50b51269130b146ca86dd50b9c00dbcec5eb7"
+    },
+    "jetstreamer-r2/src/fleet/checkpoint227.rs": {
+      "compiled_copy": "jetstreamer-r2/src/fleet/checkpoint227_retained227_98265248.rs",
+      "compiled_sha256": "0a881404daabba509f549ace602618b75df1cb755bbf55929bd282f67dc4a382"
+    },
+    "jetstreamer-r2/src/fleet/focused_foundation.rs": {
+      "compiled_copy": "jetstreamer-r2/src/fleet/focused_foundation_retained212_91692166_dec13_v1.rs",
+      "compiled_sha256": "2192ace9edf655962f7138207429650a64aa8bd186ab9d6301e53ef34b504647"
+    },
+    "scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_after253_dispatch_v1/dispatch.py": {
+      "compiled_copy": "scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_after253_dispatch_v1/dispatch.py",
+      "compiled_sha256": "3da170ace9234311274ff240791b1e937539149cf35d85e6087e8168bdba1fe3"
+    },
+    "scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/verify_private.py": {
+      "compiled_copy": "scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/verify_private_membership_v4.py",
+      "compiled_sha256": "4e1baa7c910abebea31a758caa90d1d82ce62089edc88218aceeb254fcabe2dd"
+    },
+    "tools/horizon266-overlap-compare/src/checkpoint227_overlap.rs": {
+      "compiled_copy": "tools/horizon266-overlap-compare/src/checkpoint227_overlap_after227_98265248.rs",
+      "compiled_sha256": "a46cdc04ea923fa252419e23763a678685390548e4c53dc166150da997064494"
+    },
+    "tools/horizon266-overlap-compare/src/main_retained230_next.rs": {
+      "compiled_copy": "tools/horizon266-overlap-compare/src/main_retained230_next_retained212_91692166_dec13_v1.rs",
+      "compiled_sha256": "db3efb71a097f95e50c3881fcc921ec312ac6caa7e8b6181ff70ed14de6e1e8f"
+    },
+    "tools/horizon266-overlap-compare/src/terminal/hourly212_91692166.rs": {
+      "compiled_copy": "tools/horizon266-overlap-compare/src/terminal/hourly212_91692166.rs",
+      "compiled_sha256": "2e9aa8338acf15e5bff541028abfecb1de2d350a6fdf8903262fb7f410ad9ef9"
+    },
+    "tools/horizon266-overlap-compare/src/terminal/hourly231.rs": {
+      "compiled_copy": "tools/horizon266-overlap-compare/src/terminal/hourly231_retained231_99958116.rs",
+      "compiled_sha256": "bd02c11b05400e78e1bde2009bd367755e01afcb1290aea62ccdbc9d0242ba60"
+    },
+    "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next.rs": {
+      "compiled_copy": "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next_retained212_91692166_dec13_v1.rs",
+      "compiled_sha256": "186876e0ee0dc7cbf7f123ceaa89a906da40d7d4522cd210713b7316f6d89e60"
+    },
+    "tools/horizon266-overlap-compare/src/terminal_retained230_next.rs": {
+      "compiled_copy": "tools/horizon266-overlap-compare/src/terminal_retained230_next_retained212_91692166_dec13_v1.rs",
+      "compiled_sha256": "6a7c18ac233f9059e4415cad519694314c8e337feb98d611038ec8559a6fb899"
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster_retained212_91692166_dec13_v1.rs",
+      "compiled_sha256": "ae3c2e1ca7b844ea9089cf8424e18d1ada2c9a3dc8391042da66093b00125511"
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/checkpoint227.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/checkpoint227_retained227_98265248.rs",
+      "compiled_sha256": "bd0df6e9eb9a00becfb72dce9af5755abc51f925466b4ad6fe74b0b57eca3df6"
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/disk230.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/disk230_retained231_99958116.rs",
+      "compiled_sha256": "3bcb5103e22bf5be6195d25031c040b60025c3ecb0a388d80aa40068624859a1"
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/focused.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/focused_retained212_91692166_dec13_v1.rs",
+      "compiled_sha256": "e919c10923617eec7f7625e6771d22121f2b15dbf2637c03967b78d09595bc7e"
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/publication253_staged_v3.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/publication253_staged_v3.rs",
+      "compiled_sha256": "552ff234a90ec6f732a58fd2fc2253d50a0320bb4a39e68d62c5640f10d5f629"
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91656907.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91656907_retained231_99958116.rs",
+      "compiled_sha256": "21509bbb5e57c4c5a698bcb268ba07074e6edbf6c79a1e4b2abcb1feec44d420"
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91664048.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91664048_retained231_99958116.rs",
+      "compiled_sha256": "6fabcc31cf692af9f93c7b78b456c99bce0a6808298c408b0c1cb99e3900de70"
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91671049.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91671049_retained231_99958116.rs",
+      "compiled_sha256": "1d5d7e9cda8034c544bc97f3f210ee8e21d4982c493f954ad2f470c4703a5a93"
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91677935.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91677935_retained231_99958116.rs",
+      "compiled_sha256": "0ce691886f4f36d5a4e697fcc7aeb06fdd6c73d9861efa153205a72882ef097b"
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91692166.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/retained212_91692166.rs",
+      "compiled_sha256": "84bced2a127d2c382f2a8f754f5a20f9187cc35a974ec3cb95d53f318692e9c3"
+    },
+    "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff.rs": {
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained212_91692166_dec13_v1.rs",
+      "compiled_sha256": "672734adddb017026d4ed3505fe409fb2affe0c56289ae3738f2af3af4326f7a"
+    }
+  },
+  "restored_donor": "90a224a26295b601eac539326500838a7d9b54b1",
+  "retained_aliases": {
+    "jetstreamer-r2/src/fleet/checkpoint227_retained227_98265248.rs": "0a881404daabba509f549ace602618b75df1cb755bbf55929bd282f67dc4a382",
+    "jetstreamer-r2/src/fleet/focused_foundation_after264_114156709.rs": "72c061776b174d87650e09e2cc6021c3091ce6290a746bb3e00d996df21b76d9",
+    "jetstreamer-r2/src/fleet_retained229_99001853.rs": "4006d65b880b2adbf633608b98f50b51269130b146ca86dd50b9c00dbcec5eb7",
+    "scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_after253_dispatch_v1/dispatch.py": "3da170ace9234311274ff240791b1e937539149cf35d85e6087e8168bdba1fe3",
+    "scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/verify_private_membership_v4.py": "4e1baa7c910abebea31a758caa90d1d82ce62089edc88218aceeb254fcabe2dd",
+    "tools/horizon266-overlap-compare/src/checkpoint227_overlap_after227_98265248.rs": "a46cdc04ea923fa252419e23763a678685390548e4c53dc166150da997064494",
+    "tools/horizon266-overlap-compare/src/main_retained230_next_after264_114156709.rs": "5be139c4845f11860a4dee0ffa8998559409600328ad478d9420b4e54392124f",
+    "tools/horizon266-overlap-compare/src/terminal/hourly231_retained231_99958116.rs": "bd02c11b05400e78e1bde2009bd367755e01afcb1290aea62ccdbc9d0242ba60",
+    "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next_after264_114156709.rs": "ed32ae2f59a9f0fe68683287f15829fb84787072a1b235e3768ce6560a1ca3e3",
+    "tools/horizon266-overlap-compare/src/terminal_retained230_next_after264_114156709.rs": "7aaf5677c4229ec088a75abedf4c803c72d08043bfca662f9f4d4410c00f3884",
+    "tools/singleton211-launch/src/native262/foundation_roster/checkpoint227_retained227_98265248.rs": "bd0df6e9eb9a00becfb72dce9af5755abc51f925466b4ad6fe74b0b57eca3df6",
+    "tools/singleton211-launch/src/native262/foundation_roster/disk230_retained231_99958116.rs": "3bcb5103e22bf5be6195d25031c040b60025c3ecb0a388d80aa40068624859a1",
+    "tools/singleton211-launch/src/native262/foundation_roster/focused_membership264_114156709_v2.rs": "febd39c823fc077d37090d6bf88b08e8a21a4a919e92d93cb9cd1309634a2483",
+    "tools/singleton211-launch/src/native262/foundation_roster/publication253_staged_v3.rs": "552ff234a90ec6f732a58fd2fc2253d50a0320bb4a39e68d62c5640f10d5f629",
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91656907_retained231_99958116.rs": "21509bbb5e57c4c5a698bcb268ba07074e6edbf6c79a1e4b2abcb1feec44d420",
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91664048_retained231_99958116.rs": "6fabcc31cf692af9f93c7b78b456c99bce0a6808298c408b0c1cb99e3900de70",
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91671049_retained231_99958116.rs": "1d5d7e9cda8034c544bc97f3f210ee8e21d4982c493f954ad2f470c4703a5a93",
+    "tools/singleton211-launch/src/native262/foundation_roster/retained212_91677935_retained231_99958116.rs": "0ce691886f4f36d5a4e697fcc7aeb06fdd6c73d9861efa153205a72882ef097b",
+    "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_after253_dispatch_dec13_v1.rs": "8fc31fb7d4ea0a82b43d141995c5d2558265d28a555adaa5a74641fd8c1ea9fe",
+    "tools/singleton211-launch/src/native262/foundation_roster_publication253_staged_v3.rs": "a4f51ecb0ebcf67e8a72b98aceaf08bbb57d9e7a2cfa1faf858941926a60771c"
+  },
+  "schema": "foundation-212-91692166-production-overlay-v1",
+  "selectors": {
+    "collector": [
+      {
+        "ignored": true,
+        "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_rejects_prior_completion_and_cursor_drift"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_bitmap_proves_the_entire_prefix_and_extension"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_full_poh_requires_every_count_and_edge"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_poh_rejects_foreign_invocation_and_partial_overlap"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_terminal_requires_same_successful_producer_and_full_extent"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_final_completion_requires_both_full_poh_and_strict_overlap"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_finalized_pages_allow_bounded_contiguous_chunks"
+      },
+      {
+        "ignored": true,
+        "name": "terminal::hourly::retained212_91692166_poh::tests::retained212_91692166_actual_source_and_prior_closure_revalidate"
+      },
+      {
+        "ignored": false,
+        "name": "terminal::hourly::tests::retained_212_91692166_requires_the_complete_extent_and_eight_checkpoints"
+      }
+    ],
+    "fleet": [
+      {
+        "ignored": false,
+        "name": "fleet::focused_foundation::tests::retained212_91692166_limits_bootstrap_to_new_unit"
+      },
+      {
+        "ignored": true,
+        "name": "fleet::focused_foundation::tests::retained_212_91692166_binds_both_namespace_phases_and_prefix"
+      }
+    ],
+    "native": [
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::verification_handoff::tests::retained_212_91692166_verifier_prices_the_exact_chain"
+      },
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::retained212_91692166::tests::retained_212_91692166_preserves_ownership_and_cost"
+      },
+      {
+        "ignored": true,
+        "name": "native262::foundation_roster::retained212_91692166::tests::retained_212_91692166_validates_actual_replay_inputs"
+      },
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::verification_handoff::tests::retained264_after212_dispatch_preserves_v4_worker_and_collect"
+      },
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::verification_handoff::tests::retained264_after212_dispatch_rejects_foreign_argv_and_keeps_other_routes"
+      }
+    ]
+  }
+}
