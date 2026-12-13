@@ -1,0 +1,49 @@
+{
+  "actual_prior_failure_validated": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/229-98997265-diagnostic-ab-v1-inert-failure-dec13.json",
+    "sha256": "165fdebf0c2d5ca9dffe6e36c15cbfb787e1e60a0f09c4d958a766aac11bc24e"
+  },
+  "base_revision": "d4e15464e9c252f0835a716e2ea3b42722dafd4e",
+  "fit_census": false,
+  "live_probes": false,
+  "native": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation229-98997265-diagnostic-v2-dec13/tools/horizon257-source-profile/src/bin/epoch229_98997265_diagnostic_ab_v2.rs",
+    "sha256": "553ae497b9d97acd8717dae9a90a152ea4ce3c4e529d0d67f83ff89fda576e8f"
+  },
+  "native_compiled": false,
+  "native_difference": "exact substitution of V1 KIT and UNIT strings to V2 only",
+  "native_tests_run": false,
+  "network": false,
+  "new_generation_artifact_read": false,
+  "new_native_tests_required": {
+    "explicit_backend": 1,
+    "ordinary": 14
+  },
+  "push": false,
+  "python_ast_files": 21,
+  "schema": "foundation-229-98997265-v2-offline-validation-v1",
+  "services": false,
+  "staging_sealing": false,
+  "tests": [
+    {
+      "command": [
+        "/usr/bin/python3",
+        "-IB",
+        "/home/ubuntu/.jetstreamer-private/foundation229-98997265-diagnostic-v2-dec13/scripts/horizon_foundation_delivery247_20261124/epoch229_98997265_diagnostic_compiler_v2/test_compiler.py"
+      ],
+      "failed": 0,
+      "passed": 14
+    },
+    {
+      "command": [
+        "sudo",
+        "-n",
+        "/usr/bin/python3",
+        "-IB",
+        "/home/ubuntu/.jetstreamer-private/foundation229-98997265-diagnostic-v2-dec13/scripts/horizon_foundation_delivery247_20261124/epoch229_98997265_diagnostic_operator_v2/test_operator.py"
+      ],
+      "failed": 0,
+      "passed": 20
+    }
+  ]
+}
