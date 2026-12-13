@@ -23,7 +23,7 @@ SHARED = {
     'operator_io.py': ('epoch231_99958116_launcher_v4/operator_io.py',
                        '471175a4d3b080dfa6b25ec8d3e367777b2051595a2a3415b0ac4df25cd75a61'),
 }
-MEMBERS = ('compare.py', 'runtime.py', 'prepare.py', 'contract.py', 'fit.py', 'actor.py', 'qualify.py', *SHARED)
+MEMBERS = ('compare.py', 'runtime.py', 'prepare.py', 'contract.py', 'fit.py', 'role229.py', 'actor.py', 'qualify.py', *SHARED)
 PACKAGE = C['PACKAGE'].with_name('epoch212_source_qualification_v1063')
 PRIOR = C['REVISION']
 SEALER = Path('/var/lib/jetstreamer/horizon-sealer-umask-fixed-candidate-v1/jetstreamer-seal-deployment')
@@ -46,7 +46,8 @@ def pricing_source(body):
     old = b"x['epoch']==230"
     new = b"x['epoch']==212"
     assert C['digest'](body)==PRICING[1] and body.count(old)==1
-    return body.replace(old,new)
+    assert C['digest'](member('role229.py').read_bytes())=='d0ef465f9845a0309ffad9fad8c56db0df160c4a3bca535becf2f14524ae8b60'
+    return runpy.run_path(str(member('role229.py')))['derivative'](body.replace(old,new))
 
 
 def encoded(doc):

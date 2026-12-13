@@ -180,6 +180,7 @@ def authorize(spec,plan_sha,published,report,binding,census,fit,admission,argv):
     assert H['sealed'](HERE,plan_sha)==spec and H['publication'](spec)==published
     H['prior'](spec,True)
     assert I['read'](binding)==census and P['report'](spec['report'],I['read'])==report
+    P['confirm'](I,census,report,fit)
     assert actor(mode,owner)==current
     now=time.time()
     P['fresh'](census,report,now)
@@ -221,7 +222,7 @@ def finish(plan_sha,exit_ref):
     assert report==a['evidence']
     for timestamp in [a['created'],launch['authorized']]:
         P['fresh'](census,report,timestamp)
-    P['reconcile'](census,a['fit'],report)
+    P['confirm'](I,census,report,a['fit'],saved=True)
     H['prior'](spec,True)
     A['recheck'](spec)
     build_ref=ref(HERE/'output/build.json')
