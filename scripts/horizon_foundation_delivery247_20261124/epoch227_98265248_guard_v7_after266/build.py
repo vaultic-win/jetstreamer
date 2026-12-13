@@ -26,7 +26,11 @@ def main():
  assert a['roster_release']['sha256']=='151a600843db6137593ce1b69bdaa5d623f3a2f81670412c936c4f258588ed30'
  assert a['control_pair']['activation']['closed264']['drain']['sha256']=='0805c1cbf2aa62004a2da6123e4f9df7c539dfc44d983e0918407bdce1379cb5'
  assert a['control_pair']['active266']['registration']['sha256']=='46f11120373478f81d0bf9d85520e7219208b27887f9e965ddfbfeed81a7c91a'
- assert a['publication_authorized'] is False
+ assert a['publication_authorized'] is a['production_admitted'] is False
+ C=runpy.run_path(str(KIT/'common.py'));C['verify_source'](r,bound(C['ref'](KIT/'source-publication.json')))
+ Q=runpy.run_path(str(KIT/'qualify.py'))
+ Q['admission_fields'](a,ref(KIT/'compiler-recipe.json'),ref(__file__),a['controls'],ref(KIT/'source-publication.json'))
+ assert Q['M']['archived'](a['controls'],bound)==Q['M']['binding'](bound)
  assert r['schema']=='foundation-227-98265248-guard-compiler-recipe-v7' and r['kit']==str(KIT) and r['unit']==UNIT
  for item in [r['compiler'],*r['dependency_identities'],*r['sources'].values()]:assert ref(item['path'])==item
  G=runpy.run_path(str(KIT/'guard_binding.py'));old=bound(G['OLD'])

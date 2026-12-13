@@ -26,13 +26,13 @@ plus 90 seconds report headroom. Kit and compiler service are:
 - `/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-guard-build-dec13-v7`
 - `qa-foundation-227-98265248-retained-guard-build-dec13-v7.service`
 
-This package does not provide a new operational admission/sealing wrapper.
-The parent must integrate the recipe and child with its qualified admission
-path, a fresh full-roster fit, current reporting deadline and exact active266/
-closed264 control bindings before any compiler service. Source publication,
-immutable deployment, private-tmpfs setup, launch, PID1 success and physical
-drain remain parent-owned operations. No fixed historical observation can
-admit a new compiler. Additional owners must be accounted for before admission.
+The additive `epoch227_98265248_guard_operator_v7_after266` package supplies
+prepare, aggregate-checked seal, fresh native admission, exact PID1/physical
+closure collection and independent confirmation. Its README gives the parent
+commands. Those operations remain unexecuted by this source preparation. The
+operator preserves the current closed264/E212/E266/E253 controls and requires
+a fresh complete roster and unexpired observation before the compiler. No fixed
+historical observation or offline model authorizes new work.
 
 `recipe.accepted` assembles the future build/launch/drain references;
 `guard_binding.validate` authenticates those documents, all source hashes,
