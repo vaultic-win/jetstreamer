@@ -53,6 +53,15 @@ const PREDECESSOR_FIRST: u64 = if super::BOOTSTRAP_98155903 {
 };
 
 fn retained_manifest() -> Result<HistoricalSegmentManifest, String> {
+    #[cfg(feature = "epoch227-v1-6-25-retained-98265248")]
+    let (path, digest, worker, archive, terminal_slot) = (
+        "/var/lib/jetstreamer/horizon227-checkpoint-98265248-retained-runtime-inputs-v1/predecessor-segment.json",
+        super::retained_98265248::MANIFEST_SHA,
+        "141f213ab0454ccc15bb58f37fc340a409c75ff6b12bb551f3246ef0b6becd81",
+        super::retained_98265248::ARCHIVE_SHA,
+        98_257_605,
+    );
+    #[cfg(not(feature = "epoch227-v1-6-25-retained-98265248"))]
     let (path, digest, worker, archive, terminal_slot) = if super::RETAINED_98257605 {
         (
             "/var/lib/jetstreamer/horizon227-checkpoint-98257605-retained-runtime-inputs-v1/predecessor-segment.json",
@@ -110,6 +119,8 @@ fn retained_manifest() -> Result<HistoricalSegmentManifest, String> {
     super::retained_98249569::validate_predecessor(&manifest)?;
     #[cfg(feature = "epoch227-v1-6-25-retained-98257605")]
     super::retained_98257605::validate_predecessor(&manifest)?;
+    #[cfg(feature = "epoch227-v1-6-25-retained-98265248")]
+    super::retained_98265248::validate_predecessor(&manifest)?;
     Ok(manifest)
 }
 
@@ -143,7 +154,7 @@ pub(super) fn predecessor_checkpoint() -> Result<SegmentCheckpointSummary, Strin
     Ok(manifest.terminal)
 }
 
-#[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655", feature = "epoch227-v1-6-25-retained-98249569", feature = "epoch227-v1-6-25-retained-98257605"))]
+#[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081", feature = "epoch227-v1-6-25-retained-98233224", feature = "epoch227-v1-6-25-retained-98241655", feature = "epoch227-v1-6-25-retained-98249569", feature = "epoch227-v1-6-25-retained-98257605", feature = "epoch227-v1-6-25-retained-98265248"))]
 pub(super) fn overlap_checkpoint() -> Result<SegmentCheckpointSummary, String> {
     if super::BOOTSTRAP_98217355 {
         return Ok(retained_manifest()?.terminal);

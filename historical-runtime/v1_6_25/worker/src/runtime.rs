@@ -104,13 +104,15 @@ const EPOCH227_98233224_END_EXCLUSIVE: u64 = 98_233_225;
 const EPOCH227_98241655_END_EXCLUSIVE: u64 = 98_241_656;
 const EPOCH227_98249569_END_EXCLUSIVE: u64 = 98_249_570;
 const EPOCH227_98257605_END_EXCLUSIVE: u64 = 98_257_606;
+const EPOCH227_98265248_END_EXCLUSIVE: u64 = 98_265_249;
 
 fn epoch227_snapshot_slot() -> u64 {
     if cfg!(any(
         feature = "epoch227-v1-6-25-retained-98233224",
         feature = "epoch227-v1-6-25-retained-98241655",
         feature = "epoch227-v1-6-25-retained-98249569",
-        feature = "epoch227-v1-6-25-retained-98257605"
+        feature = "epoch227-v1-6-25-retained-98257605",
+        feature = "epoch227-v1-6-25-retained-98265248"
     )) {
         EPOCH227_98233224_SNAPSHOT_SLOT
     } else if cfg!(any(
@@ -200,7 +202,8 @@ compile_error!("select only one bounded epoch 227 checkpoint");
         feature = "epoch227-v1-6-25-retained-98233224",
         feature = "epoch227-v1-6-25-retained-98241655",
         feature = "epoch227-v1-6-25-retained-98249569",
-        feature = "epoch227-v1-6-25-retained-98257605"
+        feature = "epoch227-v1-6-25-retained-98257605",
+        feature = "epoch227-v1-6-25-retained-98265248"
     ),
     any(
         feature = "epoch227-v1-6-25-diagnostic",
@@ -219,7 +222,8 @@ compile_error!("the adjacent epoch 227 route cannot combine earlier windows");
         feature = "epoch227-v1-6-25-retained-98233224",
         feature = "epoch227-v1-6-25-retained-98241655",
         feature = "epoch227-v1-6-25-retained-98249569",
-        feature = "epoch227-v1-6-25-retained-98257605"
+        feature = "epoch227-v1-6-25-retained-98257605",
+        feature = "epoch227-v1-6-25-retained-98265248"
     ),
     any(
         feature = "epoch227-v1-6-25-adjacent-98148166",
@@ -250,6 +254,16 @@ compile_error!("select only one retained epoch 227 checkpoint");
         feature = "epoch227-v1-6-25-retained-98233224",
         feature = "epoch227-v1-6-25-retained-98241655",
         feature = "epoch227-v1-6-25-retained-98249569"
+    )
+))]
+compile_error!("select only one retained epoch 227 checkpoint");
+#[cfg(all(
+    feature = "epoch227-v1-6-25-retained-98265248",
+    any(
+        feature = "epoch227-v1-6-25-retained-98233224",
+        feature = "epoch227-v1-6-25-retained-98241655",
+        feature = "epoch227-v1-6-25-retained-98249569",
+        feature = "epoch227-v1-6-25-retained-98257605"
     )
 ))]
 compile_error!("select only one retained epoch 227 checkpoint");
@@ -1337,6 +1351,8 @@ fn effective_max_supported_entry_slot_exclusive() -> u64 {
         EPOCH227_98249569_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-retained-98257605") {
         EPOCH227_98257605_END_EXCLUSIVE
+    } else if cfg!(feature = "epoch227-v1-6-25-retained-98265248") {
+        EPOCH227_98265248_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-retained-98241655") {
         EPOCH227_98241655_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-retained-98233224") {
@@ -2429,6 +2445,8 @@ mod tests {
                 98_249_570
             } else if cfg!(feature = "epoch227-v1-6-25-retained-98257605") {
                 98_257_606
+            } else if cfg!(feature = "epoch227-v1-6-25-retained-98265248") {
+                98_265_249
             } else if cfg!(feature = "epoch227-v1-6-25-retained-98241655") {
                 98_241_656
             } else if cfg!(feature = "epoch227-v1-6-25-retained-98233224") {
@@ -2604,6 +2622,62 @@ mod tests {
             // A valid-range prefix followed by an out-of-range slot must be
             // rejected before even trying to decode the deliberately invalid wire.
             let mut prefix = request_for(&state, 98_249_570, 0, 1, &[]);
+            prefix.transactions = vec![vec![255]];
+            let tail = request_for(&state, *rejected, 0, 1, &[]);
+            let error = state.process_entries(vec![prefix, tail]).unwrap_err();
+            assert!(error.contains("outside"), "{}", error);
+            assert_eq!(
+                (
+                    state.bank.slot(),
+                    state.bank.hash(),
+                    state.bank.transaction_count(),
+                    state.bank.tick_height(),
+                    state.write_cursor,
+                    state.next_entry_index,
+                ),
+                before
+            );
+        }
+    }
+
+    #[cfg(feature = "epoch227-v1-6-25-retained-98265248")]
+    #[test]
+    fn epoch227_retained_98265248_keeps_bootstrap_and_all_previous_checkpoints() {
+        assert_eq!(epoch227_snapshot_slot(), 98_217_355);
+        assert_eq!(effective_min_supported_entry_slot(), 98_217_356);
+        assert_eq!(effective_max_supported_entry_slot_exclusive(), 98_265_249);
+        assert!(validate_candidate_snapshot_slot(98_217_355).is_ok());
+        // Later checkpoints are replay obligations, never replacement bootstrap inputs.
+        for checkpoint in &[98_225_281, 98_233_224, 98_241_655, 98_249_569, 98_257_605, 98_265_248] {
+            assert!(validate_candidate_snapshot_slot(*checkpoint).is_err());
+            assert!(validate_candidate_entry_slot(*checkpoint).is_ok());
+        }
+        assert!(validate_candidate_entry_slot(98_257_606).is_ok());
+        assert!(validate_candidate_entry_slot(98_257_607).is_ok());
+        assert!(validate_candidate_entry_slot(98_217_355).is_err());
+        assert!(validate_candidate_entry_slot(98_265_249).is_err());
+        assert_eq!(98_265_249 - effective_min_supported_entry_slot(), 47_893);
+        assert_eq!(98_257_606 - effective_min_supported_entry_slot(), 40_250);
+        assert_eq!(98_265_249 - 98_257_606, 7_643);
+    }
+
+    #[cfg(feature = "epoch227-v1-6-25-retained-98265248")]
+    #[test]
+    fn epoch227_retained_98265248_rejects_mixed_batch_before_any_bank_mutation() {
+        let (mut state, _) = test_state(2, Some(4));
+        state.enforce_candidate_range = true;
+        let before = (
+            state.bank.slot(),
+            state.bank.hash(),
+            state.bank.transaction_count(),
+            state.bank.tick_height(),
+            state.write_cursor,
+            state.next_entry_index,
+        );
+        for rejected in &[98_217_355, 98_265_249] {
+            // A valid-range prefix followed by an out-of-range slot must be
+            // rejected before even trying to decode the deliberately invalid wire.
+            let mut prefix = request_for(&state, 98_257_606, 0, 1, &[]);
             prefix.transactions = vec![vec![255]];
             let tail = request_for(&state, *rejected, 0, 1, &[]);
             let error = state.process_entries(vec![prefix, tail]).unwrap_err();
@@ -3693,7 +3767,8 @@ mod tests {
             feature = "epoch227-v1-6-25-retained-98233224",
             feature = "epoch227-v1-6-25-retained-98241655",
             feature = "epoch227-v1-6-25-retained-98249569",
-            feature = "epoch227-v1-6-25-retained-98257605"
+            feature = "epoch227-v1-6-25-retained-98257605",
+            feature = "epoch227-v1-6-25-retained-98265248"
         )),
         any(
             feature = "epoch227-v1-6-25-diagnostic",
