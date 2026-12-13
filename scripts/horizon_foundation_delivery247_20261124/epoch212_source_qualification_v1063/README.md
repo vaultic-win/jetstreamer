@@ -49,8 +49,45 @@ base=scripts/horizon_foundation_delivery247_20261124
 pkg="$base/epoch212_source_qualification_v1063"
 policy="$base/epoch212_after91692166_source"
 sudo -n env E212_APPROVED_POLICY=1 /usr/bin/python3 -IB "$pkg/test_policy.py"
+sudo -n env E229_APPROVED_POLICY=1 /usr/bin/python3 -IB "$pkg/test_role229.py"
 rustfmt --edition 2024 --check tools/horizon257-source-profile/src/bin/epoch212_source_qualification_v1063.rs
 ```
+
+## Admission after the epoch 229 exit
+
+The routine V1063 observation at 22:02:58 UTC on December 13 captured
+the epoch 229 producer and terminal watcher. PID 1 recorded exit status 1
+at 22:07:49.629067 UTC. The terminal receipt `51c8e3c4` and captured
+exit `df32a20c` bind this failure to invocation
+`2402d10cd5884ddcb55eb3f7ce3473d3`. The terminal gives no replay or
+verification credit. Its endpoint describes the requested range.
+
+The original reader and all earlier evidence remain unchanged. The
+additional sealed member `role229.py` checks nine immutable receipts,
+including the exact registration, watcher, guard plan, installation and
+verification controls. The operator verifies their owner, group, mode,
+size and SHA-256. Its source is pinned by `runtime.py`, which reconstructs
+the complete pricing module from the original V5b donor and the reviewed
+changes. The deployment plan now has 14 members including `sources.json`.
+
+Use the actual accepted V1063 completion or a later compatible routine
+completion. A later report must show no active epoch 229 owner. Only
+the V1063 report may contain the original epoch 229 producer and watcher.
+The fresh census must follow the recorded failure and have no epoch 229
+registration, owner, guard or verification handoff. The controller also
+checks all seven services, cgroups and the timer, and requires the absence
+of new verifier or strict-comparison admissions. A different owner, a
+partial drain or renewed work blocks admission. Every check of the live
+state in this package belongs to the operator at actual admission.
+
+The original report stays intact. Only the exact historical producer
+pin is retired during reconciliation. The native capacity ledger,
+including all owners, the two remaining guarded replays, the epoch 227
+controller, epoch 256 delivery and 26 GiB of held RAM, is never reduced.
+The prior checks of epoch 231 and epoch 227 membership still apply.
+Before authorizing the inert service, the controller checks the current
+role again. At collection, it rebinds the historical proof and the
+original admission ledger. No subsequent live status is inferred.
 
 ## Owner execution after publication
 
@@ -120,7 +157,10 @@ sudo -n /usr/bin/python3 -IB "$policy/review_capture.py" --through 91720454 "$re
 
 Supply a current compatible report and the same source revision used for
 the offline build. Use a new stage directory, a fresh fit and the actual
-new `plan_sha`. The second task executes only the accepted binary. It
+new `plan_sha`. The report path and digest may advance independently of the accepted
+build. The same source revision, checkout, member digests, proven prior
+controls and recipes are required. Each stage uses its own fresh fit.
+The second task executes only the accepted binary. It
 repeats the full evidence comparison, checks the accepted build and output
 digests, and reuses the authenticated result without network access.
 

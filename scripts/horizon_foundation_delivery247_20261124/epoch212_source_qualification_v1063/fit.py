@@ -14,6 +14,7 @@ R=Path('/home/ubuntu/.codex/diagnostics')
 PEER=runpy.run_path(str((HERE if HERE==C['CONTROL'] else HERE.with_name(
     'epoch229_99001853_postincident_enrollment_v5'))/'peer229.py'))
 pin=C['pin']
+ROLE=runpy.run_path(str(HERE/'role229.py'))
 BASE='horizon229-99001853-joint-controls-after227-dec13-v5b-'
 ACCEPTED={k:pin(V/(BASE+k)/'accepted-build.json',digest) for k,digest in (
     ('native','4e4fd749758c57d92e28d053451c0763e68215403042f797f213eb7d44b25831'),
@@ -86,7 +87,8 @@ def report(ref,read):
     assert checked['original227']['registration']==REGS['227'] and checked['claims'].keys()==WATCH.keys()
     assert {e:cfg['live_diagnostics'][e] for e in REGS}==REGS
     active={str(x['epoch']):x for x in fleet['active']}
-    assert len(active)==len(fleet['active'])==4 and set(active)==set(REGS)|{'256'}
+    assert len(active)==len(fleet['active'])
+    assert set(active) in (set(REGS)|{'256'},(set(REGS)-{'229'})|{'256'})
     pinned={}
     for e,registration in REGS.items():
         launch=read(registration)
@@ -97,6 +99,12 @@ def report(ref,read):
         p,=[x for x in plan['diagnostics'] if str(x['epoch'])==e]
         d,=[x for x in fleet['diagnostics'] if str(x['epoch'])==e]
         unit=launch['unit']
+        if e=='229':
+            cut=ROLE['observed'](fleet,obs,plan,claim,d,registration)
+            assert p['launch_receipt']==registration and registration in plan['gates'][e]['evidence']
+            assert p['unit']==d['unit']['Id']==unit and p['invocation_id']==launch['invocation_id']
+            if e not in active:
+                continue
         a=active[e]
         assert d['live'] is True and a['phase']=='diagnostic-qualification'
         assert a['producer']==d['unit']==fleet['unit_census'][unit]
@@ -112,9 +120,9 @@ def report(ref,read):
     assert a['expected_invocation_id']==launch['owner']['InvocationID']==a['unit']['InvocationID']
     assert a['unit']['MainPID']==launch['owner']['MainPID']
     pinned[a['unit']['Id']]=dict(iid=a['expected_invocation_id'],pid=a['unit']['MainPID'],ticks=launch['process_start_ticks'])
-    assert len(pinned)==4
+    assert len(pinned)==len(active)
     return dict(completion=ref,observer=done['observer'],fleet=done['fleet'],plan=plan_ref,configuration=done['configuration'],
-                controls=ACCEPTED,deadline=deadline,sample=stamp,pinned=pinned,qualified=Q,transition=TRANSITION)
+                controls=ACCEPTED,deadline=deadline,sample=stamp,pinned=pinned,e229=cut,qualified=Q,transition=TRANSITION)
 
 
 def checked_controls(I):
@@ -191,11 +199,11 @@ def reconcile(census,fit,report):
     assert census['schema']=='foundation-active-capacity-census-v1'
     assert all(census[x]==report[x] for x in ('completion','fleet','observer'))
     assert all(census[k] is False for k in ('publication_authorized','admission_issued','remote_mutations','r2_mutations','candidate_held'))
-    assert set(census['periodic_guards'])==set(REGS)
+    pinned=ROLE['pins'](census,report,fit['e229'])
     owners=census['owners']
     assert set(census['verification_handoffs'])<=owners.keys()
     assert not any('verification-dispatch-' in name for name in owners)
-    for unit,expected in report['pinned'].items():
+    for unit,expected in pinned.items():
         current=owners[unit]
         actual=current['systemd']
         assert expected==dict(pid=actual['MainPID'],iid=actual['InvocationID'],ticks=current['process_start_ticks'])
@@ -245,6 +253,15 @@ def fresh(census,evidence,now):
     C['window'](evidence['deadline'],now)
 
 
+def confirm(I,census,evidence,fit,*,saved=False):
+    read=I['read']
+    row=PEER['claim'](read(REGS['229']),read)
+    watch=PEER['watcher'](row,REGS['229'],WATCH['229'],read)
+    original=fit['e229']
+    assert ROLE['bind'](I,globals(),row,watch,census,evidence['e229'],original if saved else None)==original
+    return reconcile(census,fit,evidence)
+
+
 def live(I,census,evidence,verified):
     """Caller holds the shared cycle lock. The only fit input is the unmodified census."""
     P,release,pair,controls,peer=verified
@@ -252,7 +269,9 @@ def live(I,census,evidence,verified):
     fresh(census,evidence,time.time())
     row=PEER['claim'](read(REGS['229']),read)
     watch=PEER['watcher'](row,REGS['229'],WATCH['229'],read)
-    historical=membership(census,row,watch,read(row['admission'])['minimum_free_bytes'],peer['owner_fields'])
+    role=ROLE['bind'](I,globals(),row,watch,census,evidence['e229'])
+    historical=(membership(census,row,watch,read(row['admission'])['minimum_free_bytes'],peer['owner_fields'])
+                if role['role']==PEER['UNIT'] else census)
     prior,claim,delivery=P['previous'](I,historical,pair,controls,peer)
     assert prior['registration']==REGS['231'] and delivery['launch']==HAND
     controls['Y']['charged256'](census,delivery)
@@ -260,7 +279,8 @@ def live(I,census,evidence,verified):
     assert fitter['FITTER_SHA']=='e38a73d58981541444021e1753f3c8a52194f1b6988550952956a04627e054a8'
     copied=deepcopy(census)
     fit=fitter['live'](census,C['ROOT'],set(C['CPUS']),C['RAM'],C['DISK'])
-    assert copied==census
+    assert copied==census and 'e229' not in fit
+    fit['e229']=role
     reconcile(census,fit,evidence)
     projected,witness=fitter['verified'](P['CURRENT']/'account_controller_227.py',P['PROJECT'])['projected'](census)
     assert witness==fit['registered_controller_227']

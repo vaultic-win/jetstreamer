@@ -114,6 +114,25 @@ class Offline(unittest.TestCase):
             owners=sorted([arb,P['CTRL']]),guards=['guard227','guard229','guard231'],cpus=C['CPUS'],siblings=[84,85],
             ram_bytes=G,persistent_bytes=128<<20,extra_266_disk=0,
             margins=dict(hard_ram=811*G,available_ram=716*G,disk=500*G-(128<<20)))
+        role=P['ROLE']
+        for j,name in enumerate(('example-227.service','example-231.service')):
+            dummy=deepcopy(entry)
+            dummy.update(memory_current_bytes=0)
+            dummy['systemd'].update(Id=name,MainPID=str(50+j),InvocationID=str(j+1)*32,
+                                    ControlGroup='/system.slice/'+name,MemoryMax=str(G))
+            census['owners'][name]=dummy
+            report['pinned'][name]=dict(iid=str(j+1)*32,pid=str(50+j),ticks=99)
+        cut=report['e229']=dict(registration=P['REGS']['229'],active=deepcopy(role['SEEN']),
+                                sample=role['SAMPLE'],producer=role['TAG'])
+        report['sample']=role['SAMPLE']
+        report['completion']=census['completion']=pin(P['R']/'horizon-foundation-seven-lane-v1063/completion.json')
+        report['pinned'][role['PRODUCER']]=deepcopy(role['OWNER'])
+        census['recorded_unix_seconds']=role['SAMPLE']+800
+        del census['periodic_guards']['229']
+        fit.update(owners=sorted(census['owners'].keys()|{P['CTRL']}),guards=['guard227','guard231'],
+                   e229=dict(cut=cut,state='failed-terminal',role=None,refs=role['REFS']))
+        cap.update(required_hard_memory_bytes=164*G,required_remaining_memory_bytes=159*G)
+        fit['margins'].update(hard_ram=809*G,available_ram=714*G)
         self.assertEqual(P['reconcile'](census,fit,report),fit)
         for record,changes in [(fit,dict(owners=[arb],siblings=[84],held_and_auxiliary_ram_bytes=0,registered_controller_227=None)),
               (witness,dict(invocations=['2'*32],end_start_ticks=76)), (entry['systemd'],dict(AllowedCPUs='85',MemorySwapMax='1')),
@@ -332,7 +351,7 @@ class Approved(unittest.TestCase):
             plan=json.loads(members['deployment-plan.json'])
             self.assertEqual(review['plan_sha256'],E['digest'](members['deployment-plan.json']))
             self.assertEqual(plan['destination'],str(E['KITS'][mode]))
-            self.assertEqual(len(plan['members']),13)
+            self.assertEqual(len(plan['members']),14)
             self.assertEqual({r['name'] for r in plan['members']},set(H['MEMBERS'])|{'sources.json'})
             for item in plan['members']:
                 self.assertEqual(item['sha256'],E['digest'](members[item['name']]))
