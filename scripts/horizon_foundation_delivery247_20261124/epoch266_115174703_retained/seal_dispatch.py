@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import runpy
 
+OPERATOR=Path('/var/lib/jetstreamer/horizon266-115174703-operator-dec13-v2')
 STATE=Path('/var/lib/jetstreamer/horizon266-115174703-retained-disk-dec13-v1')
 
 REQUIRED_TESTS = {'collector': ('terminal::hourly::retained266_115174703_poh::tests::retained_266_validates_the_complete_source_and_previous_full_poh',
@@ -28,7 +29,9 @@ REQUIRED_TESTS = {'collector': ('terminal::hourly::retained266_115174703_poh::te
             'native262::foundation_roster::roster_tests::retained_266_115174703_production_cpu_quote_and_guard_route_are_exact',
             'native262::foundation_roster::disk230::tests::retained_266_115174703_active_service_affinity_preserves_the_exact_six_cores',
             'native262::foundation_roster::verification_handoff::tests::retained266_115174703_preserves_after212_dispatch_and_active_verifiers',
-            'native262::foundation_roster::retained266_115174703::tests::retained_266_115174703_complete_memory_and_tree_reservation')}
+            'native262::foundation_roster::retained266_115174703::tests::retained_266_115174703_complete_memory_and_tree_reservation',
+            'native262::foundation_roster::focused::tests::startup264_control_memory_matches_the_exact_launch_and_retry',
+            'native262::foundation_roster::focused::tests::retained264_114156709_closes_exact_v1043_actor_and_rejects_startup3')}
 
 def recorded_test_outputs(value):
     if isinstance(value, str):
@@ -54,12 +57,12 @@ def main():
     cli.add_argument("--qualified-controls",required=True,type=Path)
     args=cli.parse_args()
     assert __debug__ and os.geteuid()==0
-    v=runpy.run_path(str(STATE/'launch.py'))
+    v=runpy.run_path(str(OPERATOR/'launch.py'))
     h=v['common']()
     tip=h['git']('rev-parse','origin/account-updates').decode().strip()
     assert re.fullmatch('[0-9a-f]{40}',args.revision)
     h['git']('merge-base','--is-ancestor',args.revision,tip)
-    assert h['git']('show',args.revision+':scripts/horizon_foundation_delivery247_20261124/epoch266_115174703_retained/launch.py') == (STATE/'launch.py').read_bytes()
+    assert h['git']('show',args.revision+':scripts/horizon_foundation_delivery247_20261124/epoch266_115174703_retained/launch.py') == (OPERATOR/'launch.py').read_bytes()
     assert not v['ROOT'].exists() and not (STATE/'admission.json').exists()
     images={};receipts={}
     for label,path in [('roster',args.roster),('collector',args.collector),('fleet',args.fleet)]:
@@ -109,10 +112,10 @@ def main():
         assert 'scripts/horizon_foundation_delivery247_20261124/epoch266_115174703_retained/production-contract.json' in b['source_hashes']
         receipts[label]=proof;images[label]=b['artifact']
     controls=h["reference"](args.qualified_controls)
-    body=dict(qualified_controls=controls,controls_source_gate=h["reference"](STATE/"source_gate.py"),schema='foundation-epoch266-115174703-retained-dispatch-release-v1',operator_revision=args.revision,
+    body=dict(operator_seals=v["source_helper"]()["deployed"](h),qualified_controls=controls,controls_source_gate=h["reference"](OPERATOR/"source_gate.py"),schema='foundation-epoch266-115174703-retained-dispatch-release-v1',operator_revision=args.revision,
         boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),publication_authorized=False,
         admission_issued=False,roster=images['roster'],fleet=images['fleet'],native_builds=receipts,
-        retained266_115174703=dict(collector=images['collector'],launcher=h['reference'](STATE/'launch.py'),
+        retained266_115174703=dict(collector=images['collector'],launcher=h['reference'](OPERATOR/'launch.py'),
         profile=v['PROFILE'],preflight=v['PREFLIGHT'],startup=v['STARTUP']))
     result=v["source_helper"]()["qualified_controls"](h,body)
     assert result["builds"]["collector"]["artifact"]==images["collector"]

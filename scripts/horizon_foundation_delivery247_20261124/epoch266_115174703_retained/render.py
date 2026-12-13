@@ -95,9 +95,67 @@ def focused(s):
  s=dup_line(s,'    &RETAINED_115167580_266,')
  count=0
  for line in list(s.splitlines()):
-  if 'retained266_115167580::UNIT' in line and ('contains(' in line or line.endswith('UNIT] {')):
+  if 'retained266_115167580::UNIT' in line and 'contains(' in line:
    s=s.replace(line,include(line,'retained266_115167580::UNIT',1),1);count+=1
- assert count==5,count
+ assert count==4,count
+ # The 114156709 collector emitted V1. Only the older startup3 route emits V3.
+ branch='''            } else if scope.unit == retained264_114156709::UNIT {
+                format!("foundation-epoch264-{}-retained-disk-terminal-v3", scope.last)'''
+ s=once(s,branch,branch.replace('terminal-v3','terminal-v1'))
+ assert '''} else if scope.unit == retained264_114149276_startup3::UNIT {
+                format!("foundation-epoch264-{}-retained-disk-terminal-v3", scope.last)''' in s
+ test='''    #[test]
+    #[ignore = "requires the original v1043 E264 sample and its sealed checkpoint terminal"]
+    fn retained264_114156709_closes_exact_v1043_actor_and_rejects_startup3() {
+        let path = Path::new("/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v1043/fleet.json");
+        let fleet = Bound::new(path, "cf3f97a817990f020da6f57679a81b7bdf3bb4f97082b38cd737038a3d7cc492").json().unwrap();
+        let rows: Vec<_> = fleet["active"].as_array().unwrap().iter()
+            .filter(|v| v["producer"]["Id"] == retained264_114156709::UNIT).collect();
+        assert_eq!(rows.len(), 1);
+        let row = rows[0];
+        let hourly = first_hourly(retained264_114156709::UNIT).unwrap();
+        let reference = Bound::new(Path::new(hourly.replay.state).join("terminal.json"),
+            "0e91a50b6a5d26163c4fbf0113d17c5e85e2c2685fcb925bfe47c8c8c9b11a60");
+        let terminal = reference.sealed().unwrap();
+        let boot = text(&terminal, "boot_id").unwrap();
+        assert_eq!(terminal["schema"], "foundation-epoch264-114156709-retained-disk-terminal-v1");
+        assert_eq!(terminal["state"], "checkpoint-verified");
+        assert_eq!(terminal["pid1_exit"]["sha256"], "cbb41fe6da985e1bfa101bb71065467a5cb5aaf54434f5d3146246b70a704633");
+        assert_eq!(row["launch_receipt_sha256"], "0888d74a6cee9410198e675257cbba6754d9394f6f0606358df79be720ea4536");
+        first_hourly_terminal_policy(hourly, row, &terminal, boot).unwrap();
+        for (key, value) in [
+            ("schema", json!("foundation-epoch264-114156709-retained-disk-terminal-v3")),
+            ("schema", json!("foundation-epoch264-114149276-retained-disk-terminal-v3")),
+            ("guard_drained", json!(false)), ("producer_drained", json!(false)),
+            ("publication_authorized", json!(true)), ("last_slot", json!(114149276)),
+        ] {
+            let mut bad = terminal.clone();
+            bad[key] = value;
+            assert!(first_hourly_terminal_policy(hourly, row, &bad, boot).is_err());
+        }
+        for pointer in ["/producer/InvocationID", "/producer/MainPID", "/launch_receipt_sha256"] {
+            let mut bad = row.clone();
+            *bad.pointer_mut(pointer).unwrap() = json!("0");
+            assert!(first_hourly_terminal_policy(hourly, &bad, &terminal, boot).is_err());
+        }
+    }
+
+'''
+ marker="    #[test]\n    fn startup264_control_memory_matches_the_exact_launch_and_retry() {"
+ s=once(s,marker,test+marker)
+ # This scope has 224 GiB, while the five older owners still have 192 GiB.
+ # Preserve the donor test and independently validate the new registration.
+ marker="                209_916_526_592_u64);\n        }"
+ s=once(s,marker,marker+'''
+        let scope = by_unit(retained266_115174703::UNIT).expect("registered 224 GiB producer");
+        let hourly = first_hourly(scope.unit).expect("registered E266 terminal watcher");
+        assert_eq!(scope.producer_memory, 224_u64 << 30);
+        assert_eq!(scope.control_memory(), 2_u64 << 30);
+        assert_eq!(hourly.replay.control_memory(), disk230::TERMINAL_MEMORY);
+        let charged = scope.producer_memory + (1_u64 << 30)
+            + scope.control_memory() + disk230::CONTROLLER_MEMORY;
+        assert_eq!(charged, 244_276_264_960_u64);
+        assert_ne!(charged, 209_916_526_592_u64);''')
  for op in ('preflight()','live(n)'):
   s=add(s,f'''        if self.unit == retained266_115167580::UNIT {{
             return retained266_115167580::{op};

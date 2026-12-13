@@ -78,8 +78,8 @@
       "compiled_sha256": "b000f14b0f9cc877c4e4d8bc7cc8a275419c88e8eebcbbfee9a71ba136dcd46a"
     },
     "tools/singleton211-launch/src/native262/foundation_roster/focused.rs": {
-      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/focused_retained266_115174703_dec13_v1.rs",
-      "compiled_sha256": "aed9e7e399fdb492c304e3b92267e2ea33e5573e3fcce366b5e75fba9bdd0bd5"
+      "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/focused_retained266_115174703_dec13_v2.rs",
+      "compiled_sha256": "42ea0dd750890d204d2f073bcc8d423dee893950212630bb8690dbdf7d635b51"
     },
     "tools/singleton211-launch/src/native262/foundation_roster/publication253_staged_v3.rs": {
       "compiled_copy": "tools/singleton211-launch/src/native262/foundation_roster/publication253_staged_v3.rs",
@@ -245,6 +245,14 @@
       {
         "ignored": false,
         "name": "native262::foundation_roster::retained266_115174703::tests::retained_266_115174703_complete_memory_and_tree_reservation"
+      },
+      {
+        "ignored": false,
+        "name": "native262::foundation_roster::focused::tests::startup264_control_memory_matches_the_exact_launch_and_retry"
+      },
+      {
+        "ignored": true,
+        "name": "native262::foundation_roster::focused::tests::retained264_114156709_closes_exact_v1043_actor_and_rejects_startup3"
       },
       {
         "ignored": false,

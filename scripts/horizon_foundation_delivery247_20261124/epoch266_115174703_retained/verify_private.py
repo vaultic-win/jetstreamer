@@ -14,6 +14,7 @@ import tempfile
 
 V = Path("/var/lib/jetstreamer")
 RUNTIME = V / "horizon266-115174703-retained-disk-dec13-v1"
+OPERATOR=Path('/var/lib/jetstreamer/horizon266-115174703-operator-dec13-v2')
 STATE = V / "horizon266-115174703-retained-private-verification-v1"
 PRODUCER = "horizon-qualify-266-115174703-retained-disk-v1.service"
 WATCHER = "epoch266-115174703-retained-disk-terminal-v1.service"
@@ -34,8 +35,8 @@ COMPARISON_PATHS = Path("/home/ubuntu/.jetstreamer-private/queue-audit-20261210.
 BIND = "8572c18eabef0ea3a95a92e8dd5987792148fcd46078ac41520053b23dcd5c48"
 
 def source_helper():
-    path=RUNTIME/'source_policy.py'
-    assert hashlib.sha256(path.read_bytes()).hexdigest()=='9fb7d0f57dfbcf61652331b18d5897ec96ff569abe8de43c079cc49019d9547a'
+    path=OPERATOR/'source_policy.py'
+    assert hashlib.sha256(path.read_bytes()).hexdigest()=='073351460a3a16392160a36f11110dbf376d1d9f34037cd09e179b5e414cdc23'
     return runpy.run_path(str(path))
 
 def check_sources(git,build,tip):

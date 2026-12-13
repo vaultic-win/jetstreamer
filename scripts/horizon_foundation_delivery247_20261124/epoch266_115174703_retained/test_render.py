@@ -74,7 +74,7 @@ class TestOverlay(unittest.TestCase):
     def test_compiler_selectors_and_handoff(self):
         bodies='\n'.join(self.values.values())+'\n'+(HERE/'contract.rs').read_text()
         selectors=json.loads((HERE/'selectors.json').read_bytes())
-        self.assertEqual({k:len(t) for k,t in selectors.items()},dict(native=11,fleet=3,collector=6))
+        self.assertEqual({k:len(t) for k,t in selectors.items()},dict(native=13,fleet=3,collector=6))
         for kind,rows in selectors.items():
             self.assertEqual(tuple(row['name'] for row in rows),REQ['roster' if kind=='native' else kind])
             for row in rows:

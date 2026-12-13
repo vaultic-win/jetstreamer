@@ -85,6 +85,9 @@ def render():
     values[MODULE]=apply(values[MODULE])
     aliases={k:v['compiled_copy'] for k,v in old['paths'].items()}
     aliases.update({name:name[:-3]+'_retained266_115174703_dec13_v1.rs' for name in changed})
+    focus='tools/singleton211-launch/src/native262/foundation_roster/focused.rs'
+    assert focus in changed
+    aliases[focus]=focus[:-3]+'_retained266_115174703_dec13_v2.rs'
     aliases.update({name:name for name in added})
     assert aliases.keys()==values.keys() and len(aliases)==len(set(aliases.values()))
     paths={k:dict(compiled_copy=aliases[k],compiled_sha256=hashlib.sha256(v.encode()).hexdigest()) for k,v in values.items()}

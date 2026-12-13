@@ -11,8 +11,8 @@ V = Path('/var/lib/jetstreamer')
 AUDIT = Path('/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g')
 DONOR_DIR = AUDIT/'212-91692166-joint-controls-dec13-v2'
 DONOR_PREFIX = 'horizon212-91692166-joint-controls-dec13-v2-'
-BASE_DIR = AUDIT/'266-115174703-joint-controls-dec13-v1'
-PREFIX = 'horizon266-115174703-joint-controls-dec13-v1-'
+BASE_DIR = AUDIT/'266-115174703-joint-controls-dec13-v2'
+PREFIX = 'horizon266-115174703-joint-controls-dec13-v2-'
 ROLES = ('native', 'collector', 'fleet')
 NAMES = {'native':'horizon-native262-foundation-roster', 'collector':'horizon266-overlap-compare', 'fleet':'jetstreamer-r2'}
 DEPFILES = {'collector':'compiled_depfiles', 'native':'per_depfile_source_hashes', 'fleet':'per_depfile_source_hashes'}
@@ -36,9 +36,9 @@ PEERS = {
 }
 KEYS = {'native','collector','fleet','drains','registry','roster_release','source_policy','prepared','sealed','contract','donor_controls'}
 SCHEMA = 'foundation-266-115174703-joint-qualified-controls-v1'
-PRIVATE = '9965bb3dbdcbc18e1de4588af053a7327a6a9bda'
-RESTORED = '84d7e833557c528f3d4d0b40e24b270c139531ab'
-POLICY_SHA = 'bd312d965ea1c96682ce672b27ed2a45b259bf59852b3fdc74a7cf94fe1a9d3c'
+PRIVATE = '193fab2bed0e012df625708740d1bcf4f7509e97'
+RESTORED = '5b70ef935b43296a983d3e21f98e9f81ea5971ed'
+POLICY_SHA = '9077668c61db15df4e5db3afb71cdc8e64c9bcecfd3bf6149b9bfbdb67375f88'
 
 
 def hex_id(value, length):
@@ -206,7 +206,7 @@ def seal(role, row, sealed, read):
                             'source_proof.py','epoch227.py','account_controller.py','staged253.py','joint.py',
                             'metadata.py','dispatch.py','source_gate.py','transition_runner.py',
                             'transition.py','fit.py','pricing.py','active212.py','retry_transition.py','retry_source_gate.py',
-                            'retry_dispatch.py','retry_account_controller.py','retry_account_controller_v1.py'}
+                            'retry_dispatch.py','retry_account_controller.py','retry_account_controller_v1.py','phase264.py'}
     assert len(members)==len(plan['members'])==len(receipt['members'])
     assert members.keys()=={item['name'] for item in plan['members']}
     for item in plan['members']:
@@ -425,7 +425,14 @@ def validate_controls(bindings, read, git, tip):
         assert admitted['controls']['handoff']==policy['peers']['handoff']
         assert pair['active212']['watcher']==policy['peers']['watcher']
         assert pair['active212']['invocation']==policy['peers']['invocation']
-        assert pair['publication_authorized'] is False and pair['version']>=1041
+        assert pair['publication_authorized'] is False and pair['version']>=1044
+        assert pair['closed264']==dict(failure={'path': '/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-114156709-dispatch-after212v2-failure-v1043/failure.json', 'sha256': '095f6dca1df49f726459fc4be0f57c0f117c92974d4b161dfbd01af8bf3029d0'},
+            dispatch={'path': '/var/lib/jetstreamer/horizon264-114156709-retained-after212-dispatch-dec13-v2/dispatch-a0c1dcea8069446290b6fa181689c29a.json', 'sha256': '9294264e4a598037dacbff999f552986b2717d3832980afd21be2a8e8017fc4a'},closure=read({'path': '/var/lib/jetstreamer/horizon264-114156709-retained-after212-dispatch-dec13-v2/dispatch-a0c1dcea8069446290b6fa181689c29a.json', 'sha256': '9294264e4a598037dacbff999f552986b2717d3832980afd21be2a8e8017fc4a'})['closure'],
+            prior_installation=admitted['controls']['dispatch'],dispatcher='a0c1dcea8069446290b6fa181689c29a',
+            verification_accepted=False,publication_authorized=False)
+        failure=read(pair['closed264']['failure'])
+        assert failure['dispatch']==pair['closed264']['dispatch'] and failure['physically_drained'] is True
+        assert failure['terminal']==pair['closed264']['closure']['terminal'] and failure['verifier_started'] is False
         assert pair['drain_212']['sha256']=='4d93ec500a1e6c8db3aa3a10b96e4eac9b6e3a30c7e69a1c38fb71db51595f46'
         assert admitted['control_pair']['report']==admitted['completed_report']
         assert admitted['control_pair']['activation']==admitted['controls']
