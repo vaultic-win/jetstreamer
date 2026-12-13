@@ -1,0 +1,117 @@
+{
+  "212": {
+    "original": {
+      "SHA256SUMS": "4662f7b93660d3321cd77f5f9a52dc4ddc19f428a58c7efcca6ba88a6ee80f4c",
+      "deployment-seal-receipt.json": "a458aec1acc9b621938ea318a83c91b6808367e3761e537563c74a4a5a49a69d",
+      "dispatch-scope.json": "d8ec55236571bf3a35079d832e41d72caa18959c1103aa6faebf768d1e19d6ae",
+      "foundation-212-91685157-retained-verification-collect-v1.service": "df40aab4f6af896dcf39246ab66e204a4493696565d031ac01fe9e1997c69c94",
+      "foundation-212-91685157-retained-verification-dispatch-v1.service": "5969a03eca4bb49e988416917eb3fde42e4ef4bbcfec3c754d78aad2803dc7ea",
+      "installation.json": "0c5d90bf966ed8b0d49d6284e7bedc3de1dfab20181b514125a3676bca0f5f3b",
+      "verify-private.py": "344e811072aaff62020cd5877e655691af092a3f649083b44c6f50f544530a5e"
+    },
+    "registration": {
+      "path": "/var/lib/jetstreamer/horizon212-91685157-retained-disk-dec12-v1/cadence-registration.json",
+      "sha256": "b8a7087c07ec6c67292783079496b9a9895b09b41e8a013adb06489b044025ce"
+    },
+    "replaced": {
+      "SHA256SUMS": "ffdcece32cb21014e12c1bddb671e51ca473c3b46cf42cac9a96315289a962de",
+      "deployment-seal-receipt.json": "6d444dc51a085831f52b55875b7cc711fec9b73d528e15f1e6a4931695c455c6",
+      "dispatch-scope.json": "9cab3a9b1864a73a7972f2285005bf61eff9fb85cf9f4716b86c56d20ceafdc2",
+      "foundation-212-91685157-retained-verification-dispatch-v1.service": "efb935e352d37f55773b47a49bde7fe349fc8cb4c6b8fae3210b9a2fa997277d",
+      "installation.json": "5622f993a4ebae5a8ad2922231f43818165095b2ca8693f224de075305a3a31b",
+      "source-gate.py": "e8ba527851a7ba972c1656d373ceefeebb0c85ebf93dd49a56a33d37de7d18f4",
+      "verified-installation.json": "fa8c761ab3a6aa7b0644889733ba4993b27667a202eab7216ed0e17bbba43a07",
+      "verify-private.py": "ca8f1bf1be3faad0667934769864ed2f011c03d3b49e85727af56c010a6621da"
+    },
+    "watcher": {
+      "path": "/var/lib/jetstreamer/horizon212-91685157-retained-disk-dec12-v1/terminal-watcher.json",
+      "sha256": "7fb1739ab70785a7b398e4e63e8141927f2776770d8326ba70e2751f3342f6a9"
+    }
+  },
+  "231": {
+    "original": {
+      "SHA256SUMS": "53dd4e1ec1ee015fa39647dd1d3305e1e75cead120987c1529e533c3e76f8b99",
+      "deployment-seal-receipt.json": "77206ad781ddb64e0db748b89b7f183700c763b1fdf8fda3aa5442b3f3a52298",
+      "dispatch-scope.json": "fe86204b0abbbf564395b4abf188fffe90d943e75772986adddad1f39bd9a426",
+      "foundation-231-99958116-retained-verification-collect-v1.service": "fc5fdc4ec29070fb417724c26be6db22e5b44f9f74cd612c046b2be72447c23a",
+      "foundation-231-99958116-retained-verification-dispatch-v1.service": "7235c99feb7740086e4396d0fb0fbabd21790942b88df17950c808e44d4f5dfc",
+      "installation.json": "b2907ae95d8e7c030f1f5d4c8925fc406e3b137aa1f04aa0cd02171bf8f21d60",
+      "verify-private.py": "c005689553157f6c39889cd535bb852a18b5031f1efebd73e833e8e64b3b982d"
+    },
+    "registration": {
+      "path": "/var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec12-v1/cadence-registration.json",
+      "sha256": "7936ac98654034c32d46d28507ffcb72cb81c888199e573a79f2824c23d729c8"
+    },
+    "replaced": {
+      "SHA256SUMS": "53dd4e1ec1ee015fa39647dd1d3305e1e75cead120987c1529e533c3e76f8b99",
+      "deployment-seal-receipt.json": "77206ad781ddb64e0db748b89b7f183700c763b1fdf8fda3aa5442b3f3a52298",
+      "dispatch-scope.json": "fe86204b0abbbf564395b4abf188fffe90d943e75772986adddad1f39bd9a426",
+      "foundation-231-99958116-retained-verification-collect-v1.service": "fc5fdc4ec29070fb417724c26be6db22e5b44f9f74cd612c046b2be72447c23a",
+      "foundation-231-99958116-retained-verification-dispatch-v1.service": "7235c99feb7740086e4396d0fb0fbabd21790942b88df17950c808e44d4f5dfc",
+      "installation.json": "b2907ae95d8e7c030f1f5d4c8925fc406e3b137aa1f04aa0cd02171bf8f21d60",
+      "verify-private.py": "c005689553157f6c39889cd535bb852a18b5031f1efebd73e833e8e64b3b982d"
+    },
+    "watcher": {
+      "path": "/var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec12-v1/terminal-watcher.json",
+      "sha256": "66c30a12ca89aacdb29bfa772ac0961019431afa611474752137eeffaed44aa9"
+    }
+  },
+  "264": {
+    "original": {
+      "SHA256SUMS": "33d51c32b5d65cd93cb9e336a6fd898aaac8454aa3c93356c3a534b9037780d4",
+      "deployment-seal-receipt.json": "fa45e0357f3474fb4acc2b123df3b5a34c1c70f5a48beae44c082eb0079858cc",
+      "dispatch-scope.json": "8cde570eb7b49883b1cb9c3ab68c2c3ea04c40ae0f63907067020d5c151edd71",
+      "foundation-264-114149276-retained-verification-collect-v3.service": "77b36ca0daec96d1d7e42cb6268ad1c7d27d7438a811af21a3a0bc1d6d9edacb",
+      "foundation-264-114149276-retained-verification-dispatch-v3.service": "2d33e7040d760d6b623fb09f1ef271675d9de8c3496c6f6ff293ce5fb0e993b1",
+      "installation.json": "fa4164a1bdf93c3067a0766ca79ab103057f31cb86aa35c9142a5e426ae68eb5",
+      "verify-private.py": "6f01c175e4c013e7d917551ec7c38956b68baf5698232721ef6f98a99ade445b"
+    },
+    "registration": {
+      "path": "/var/lib/jetstreamer/horizon264-114149276-retained-disk-v3/cadence-registration.json",
+      "sha256": "e2a709a7062c64fa7692075fdb5cf7a93d2d8621601b357ee10c11874e93c75e"
+    },
+    "replaced": {
+      "SHA256SUMS": "3e7e78aba951a142979960172c0bb71b160c6f22d64f8030098e1fd28ee73acc",
+      "deployment-seal-receipt.json": "e3e807d3e1373b68bf01e1a3ecb0ec10cb334cc7852f3b6f298037619d891220",
+      "dispatch-scope.json": "78af6f3549767509ee9f7eae890e420144094fa450805edae89c1d2dbd5fc772",
+      "foundation-264-114149276-retained-verification-dispatch-v3.service": "da65fb0ff313c1788762d9c4e54d1faf214921376e7fe789619714583c867dfb",
+      "installation.json": "af972032efed044682cdfc871951aeb508dac3b20e6d7347a50072aa1dada404",
+      "source-gate.py": "e8ba527851a7ba972c1656d373ceefeebb0c85ebf93dd49a56a33d37de7d18f4",
+      "verified-installation.json": "fa83d9ec4da812e0fb7f605877df1a3171da8dd7924ea355e946714b2e87f2db",
+      "verify-private.py": "ca8f1bf1be3faad0667934769864ed2f011c03d3b49e85727af56c010a6621da"
+    },
+    "watcher": {
+      "path": "/var/lib/jetstreamer/horizon264-114149276-retained-disk-v3/terminal-watcher.json",
+      "sha256": "70a94033ce6294b192ad238f03fb515a153a990d5a513936c9818a71ab885407"
+    }
+  },
+  "266": {
+    "original": {
+      "SHA256SUMS": "9cc330aacc8a414b517a930f95897c4b2899ca4cd52a86a1df3a727f8cc66e28",
+      "deployment-seal-receipt.json": "7401fac59e1a59c2dfff524ee809d3bf695e4b0d16b41ef5996931ff05f40d1a",
+      "dispatch-scope.json": "161001c245f86ccc02dfb55602ef23e1bfb0b567aaef8b4034778910e5e09f73",
+      "foundation-266-115167580-retained-verification-collect-v1.service": "9d73a2e6f3709a6b19c28b285be3e89068ec38147780317a0d388d3ce7ef5590",
+      "foundation-266-115167580-retained-verification-dispatch-v1.service": "8d75ddeab0536a2a8f99142771a33efd1f693ff1e3d240bf800b95aa0ab87ee2",
+      "installation.json": "020702ce8165bc056ceb57863b3f1add16e3556250e9a1758c60b1bc4a570f74",
+      "verify-private.py": "3a07eeeffab97ddbdd4695dd2b26363088139853585b8744fa7075e7f645cc72"
+    },
+    "registration": {
+      "path": "/var/lib/jetstreamer/horizon266-115167580-retained-disk-dec12-v1/cadence-registration.json",
+      "sha256": "1d905246e4d3ff5a8b6c70d006aae2d20811ef13dcb0ba78a27e99bb4670673e"
+    },
+    "replaced": {
+      "SHA256SUMS": "d5826beeff701d9132dad7fb0f45f1365ca29fbeb0e458753447c32159f1f257",
+      "deployment-seal-receipt.json": "aeeef43d4b75be041393fdf2cbbd948984ec50ed6035cd956604dd11ccb718b9",
+      "dispatch-scope.json": "ff4cfdedf025a6dd3e574c787d2c50fbbd9a52f214bea8bd0029d815e015639f",
+      "foundation-266-115167580-retained-verification-dispatch-v1.service": "fa44c4fe1eb805070c31f63766128e661c85aa0fdf7c409307b038026e5d071d",
+      "installation.json": "8fc3ba901beb2c940be859d1401756918df63ebd8ad407c09a97a09b2be0d597",
+      "source-gate.py": "e8ba527851a7ba972c1656d373ceefeebb0c85ebf93dd49a56a33d37de7d18f4",
+      "verified-installation.json": "c4412904a262be46a25e2d1eddf1ab2f8482d49236c70476264c2b68541ad454",
+      "verify-private.py": "ca8f1bf1be3faad0667934769864ed2f011c03d3b49e85727af56c010a6621da"
+    },
+    "watcher": {
+      "path": "/var/lib/jetstreamer/horizon266-115167580-retained-disk-dec12-v1/terminal-watcher.json",
+      "sha256": "fd44bebf9b347d844027f394b0f94658d282561022b0f75cf91b788284ce67a5"
+    }
+  }
+}
