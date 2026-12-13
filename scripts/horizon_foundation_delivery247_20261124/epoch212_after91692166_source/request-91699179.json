@@ -1,0 +1,271 @@
+{
+  "admission_issued": false,
+  "basis_sha256": "605d8a3975f1f83706715467498eeec2dc9c7b0e7644b7ace32e5273269a7e25",
+  "capture": "/home/ubuntu/.jetstreamer-private/epoch212-after91692166-to-91699179-headers-dec13-v1",
+  "first_finalized_rule": "First result in concatenated validated finalized pages",
+  "full_positions": 63638,
+  "headers": [
+    {
+      "id": "block-91692166",
+      "jsonrpc": "2.0",
+      "method": "getBlock",
+      "params": [
+        91692166,
+        {
+          "commitment": "finalized",
+          "maxSupportedTransactionVersion": 0,
+          "rewards": false,
+          "transactionDetails": "none"
+        }
+      ]
+    },
+    {
+      "id": "block-$FIRST_FINALIZED",
+      "jsonrpc": "2.0",
+      "method": "getBlock",
+      "params": [
+        "$FIRST_FINALIZED",
+        {
+          "commitment": "finalized",
+          "maxSupportedTransactionVersion": 0,
+          "rewards": false,
+          "transactionDetails": "none"
+        }
+      ]
+    },
+    {
+      "id": "block-91699179",
+      "jsonrpc": "2.0",
+      "method": "getBlock",
+      "params": [
+        91699179,
+        {
+          "commitment": "finalized",
+          "maxSupportedTransactionVersion": 0,
+          "rewards": false,
+          "transactionDetails": "none"
+        }
+      ]
+    }
+  ],
+  "max_file_bytes": 1048576,
+  "max_seconds": 900,
+  "max_total_bytes": 33554432,
+  "new_positions": 7013,
+  "new_snapshot_bytes": 0,
+  "objects": [
+    [
+      "gcloud",
+      "storage",
+      "objects",
+      "describe",
+      "gs://mainnet-beta-ledger-us-ny5/91583512/hourly/snapshot-91635541-FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4.tar.zst#1629232349262936",
+      "--format=json",
+      "--quiet"
+    ],
+    [
+      "gcloud",
+      "storage",
+      "objects",
+      "describe",
+      "gs://mainnet-beta-ledger-us-ny5/91583512/hourly/snapshot-91692166-5FXBLFkMpTiTTJjDhZxsd2prANdjUbWPkiq9D2x2Jy2t.tar.zst#1629232342933916",
+      "--format=json",
+      "--quiet"
+    ],
+    [
+      "gcloud",
+      "storage",
+      "objects",
+      "describe",
+      "gs://mainnet-beta-ledger-us-ny5/91583512/hourly/snapshot-91699179-6AuXihobeqMwmqPy9pZhdVYsbtoxh6Rt2tT3idejjj1v.tar.zst#1629232332105640",
+      "--format=json",
+      "--quiet"
+    ]
+  ],
+  "pages": [
+    {
+      "id": "blocks-91692167-91692666",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91692167,
+        91692666,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91692667-91693166",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91692667,
+        91693166,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91693167-91693666",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91693167,
+        91693666,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91693667-91694166",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91693667,
+        91694166,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91694167-91694666",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91694167,
+        91694666,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91694667-91695166",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91694667,
+        91695166,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91695167-91695666",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91695167,
+        91695666,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91695667-91696166",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91695667,
+        91696166,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91696167-91696666",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91696167,
+        91696666,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91696667-91697166",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91696667,
+        91697166,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91697167-91697666",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91697167,
+        91697666,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91697667-91698166",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91697667,
+        91698166,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91698167-91698666",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91698167,
+        91698666,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91698667-91699166",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91698667,
+        91699166,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    },
+    {
+      "id": "blocks-91699167-91699179",
+      "jsonrpc": "2.0",
+      "method": "getBlocks",
+      "params": [
+        91699167,
+        91699179,
+        {
+          "commitment": "finalized"
+        }
+      ]
+    }
+  ],
+  "publication_authorized": false,
+  "schema": "foundation-212-after91692166-request-v1",
+  "source": "https://api.mainnet-beta.solana.com",
+  "through": 91699179
+}
