@@ -1,0 +1,15 @@
+const AFTER253_DISPATCH: &[Scope] = &[
+    Scope {
+        state: "horizon264-114156709-retained-after253-dispatch-dec13-v1",
+        runtime: "horizon264-114156709-retained-disk-v1",
+        units: [
+            "foundation-264-114156709-retained-verification-dispatch-v1.service",
+            "qa-foundation-264-114156709-retained-private-verification-v1.service",
+            "foundation-264-114156709-retained-verification-collect-v1.service",
+        ],
+        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_after253_dispatch_v1/dispatch.py"),
+        admin_cores: ("35", "35,99"),
+        verify_cores: ("28-29", "28-29,92-93"),
+        digest_admission: false,
+    },
+];
