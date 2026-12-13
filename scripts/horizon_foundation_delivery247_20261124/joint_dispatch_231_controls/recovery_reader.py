@@ -7,12 +7,15 @@ from pathlib import Path
 import copy,hashlib,os,re,stat
 V=Path('/var/lib/jetstreamer')
 LOGICAL=V/'horizon231-99958116-production-actor-qualification-dec13-v1'
-PHYSICAL=V/'horizon231-99958116-production-actor-qualification-dec13-v2'
+PHYSICAL=V/'horizon231-99958116-production-actor-qualification-dec13-v3'
 PARENT=V/'horizon231-99958116-parent-exec-view-dec12-v3'
-FAILED=dict(path='/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/231-startup-refusal-v1023-dec13-v1.json',
+FIRST_FAILURE=dict(path='/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/231-startup-refusal-v1023-dec13-v1.json',
     sha256='0750a29c0215d89ce1c4f1f5d1f3ed9f1cc7b5b42a055487fa76b72387cf785f')
-FAILED_IID='0f0fad6c0fa348d6b6c74d5944dbb535'
-PRIOR_GUARDS={'bae3a32ad3e44ad88da9bdfe0056ae3f'}
+FIRST_IID='0f0fad6c0fa348d6b6c74d5944dbb535'
+FAILED=dict(path='/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/231-startup-refusal-v1024-dec13-v2.json',sha256='e2e834df65c61003080531f2ab74fe3b20a2273417b5aeabbc678a1a0c47aa71')
+FAILED_IID='072e0dc9e14e449aa9368d58185ff3a6'
+FAILED_GUARD='1492dca3a96e4eed83b8ed62470602c9'
+PRIOR_GUARDS={'bae3a32ad3e44ad88da9bdfe0056ae3f','8a276bca51ff4e64bfd2f429b1801d6c',FAILED_GUARD}
 UNIT='horizon-qualify-231-99958116-production-actor-dec13-v1.service'
 GUARD='horizon-231-99958116-production-actor-protective-dec13-v1.service'
 ORIGINALS=[dict(path=str(PARENT/'verified-drain.json'),sha256='850c859d2996cc6116d5f2c7e6dc51913bb7fe141878648824fb25277c2d7db1'),
@@ -21,16 +24,19 @@ IDENTITY=('device','inode','size','mtime_ns','ctime_ns','uid','gid','mode')
 
 
 def failure(value):
-    assert value['schema']=='foundation-231-production-actor-failed-drain-v1'
+    assert value['schema']=='foundation-231-production-actor-failed-drain-v2'
     assert value['invocation_id']==FAILED_IID and value['unit']==UNIT
+    assert value['original_failure']==FIRST_FAILURE
     assert value['physically_drained'] is value['guard_drained'] is value['timer_inactive'] is True
     assert value['startup_accepted'] is value['replay_started'] is value['publication_authorized'] is False
-    assert value['failure']=='Parent view receipt unreadable after privilege drop'
-    assert value['service']['InvocationID']==FAILED_IID and value['service']['ExecMainStatus']=='1'
-    assert value['service']['MainPID']==value['service']['ControlPID']=='0'
-    assert value['service']['ControlGroup']==value['service']['Job']==''
+    assert value['guard_after_producer_exit'] is value['expected_usage'] is True
+    assert value['guard_failure']=='guarded producer disappeared without a stop intent'
+    assert value['failed_guard']==FAILED_GUARD and value['first_guard']=='8a276bca51ff4e64bfd2f429b1801d6c'
+    assert value['guard_service']['InvocationID']==FAILED_GUARD and value['guard_service']['ExecMainStatus']=='1'
+    assert value['guard_service']['MainPID']==value['guard_service']['ControlPID']=='0'
+    assert value['guard_service']['ControlGroup']==value['guard_service']['Job']==''
     assert all(not v for v in value['consumers'].values())
-    assert {Path(r['path']).stem.removeprefix('sample-') for r in value['samples']}==PRIOR_GUARDS
+    assert {Path(r['path']).stem.removeprefix('sample-') for r in value['samples']}=={value['first_guard']}
     return value
 
 
@@ -47,7 +53,7 @@ def physical(reference):
 
 
 def names(iid):
-    assert re.fullmatch('[0-9a-f]{32}',iid) and iid!=FAILED_IID
+    assert re.fullmatch('[0-9a-f]{32}',iid) and iid not in (FIRST_IID,FAILED_IID)
     return ['admitted/startup.json','admitted/admission.json','admitted/node_plan.json',
             'guard-proof-readable/plan.json','guard-proof-readable/sample.json',
             'tokens/'+iid+'/guard-admission.json','bootstrap-proof/'+iid+'.json']
@@ -135,7 +141,7 @@ def observed_projection(io,ready,scope,parser):
         assert hashlib.sha256(raw).hexdigest()==mirror['original']['sha256']
         checked.append(dict(destination=dest,identity=value,mount=row,sha256=mirror['original']['sha256']))
     assert io['namespace'](proc/'ns/mnt')==ready['private_mount_namespace']
-    return dict(schema='foundation-231-actor-metadata-mount-observation-v2',invocation_id=ready['invocation_id'],
+    return dict(schema='foundation-231-actor-metadata-mount-observation-v3',invocation_id=ready['invocation_id'],
                 pid=pid,private_mount_namespace=ready['private_mount_namespace'],files=checked,
                 original_host_paths_unchanged=True,publication_authorized=False)
 
@@ -154,28 +160,45 @@ def retire_failed_units(io):
     io['absent_units']([UNIT,GUARD,GUARD.removesuffix('.service')+'.timer'])
 
 
-def receipt(io,iid,mirrors,observation):
+def receipt(io,iid,mirrors,observation,closure):
     mirror_policy(mirrors)
     for r in mirrors:
         assert io['identity'](r['original']['path'])==r['original_identity'] and io['ref'](r['original']['path'])==r['original']
         assert io['identity'](r['mirror']['path'])==r['mirror_identity'] and io['ref'](r['mirror']['path'])==r['mirror']
     refs=[io['ref'](PHYSICAL/name) for name in names(iid)]
-    return dict(schema='foundation-231-actor-metadata-projection-v2',logical_root=str(LOGICAL),physical_root=str(PHYSICAL),
-                invocation_id=iid,prior_failed_attempt=FAILED,originals_unchanged=True,mirrors=mirrors,mount_observation=observation,
+    return dict(schema='foundation-231-actor-metadata-projection-v3',logical_root=str(LOGICAL),physical_root=str(PHYSICAL),
+                invocation_id=iid,prior_failed_attempt=FAILED,originals_unchanged=True,mirrors=mirrors,mount_observation=observation,guard_closure=closure,
                 files=[dict(logical=logical(r),physical=r) for r in refs])
+
+
+def closure_policy(closure,iid,pid):
+    assert closure['deadline_satisfied'] is True and closure['guard_cadence_usec']==10_000_000
+    assert closure['final_stop_margin_usec']==2_000_000
+    assert closure['final_stop_started_monotonic_usec']+2_000_000<closure['actual_guard_deadline_usec']
+    assert closure['final_stop_started_monotonic_usec']<=closure['producer_drained_monotonic_usec']<=closure['protection_retired_monotonic_usec']<closure['actual_guard_deadline_usec']
+    assert closure['pre_stop_timer']['next_elapse_monotonic_usec']==closure['actual_guard_deadline_usec']
+    assert closure['pre_stop_timer']['typed_deadline_reply']=='t '+str(closure['actual_guard_deadline_usec'])
+    assert all(not v for v in closure['rows'].values())
+    held=closure['retained_terminal']
+    assert held==dict(Id=UNIT,LoadState='loaded',InvocationID=iid,ActiveState='active',SubState='exited',Result='success',
+        MainPID='0',ControlPID='0',Job='',ExecMainPID=str(pid),ExecMainCode='1',ExecMainStatus='2',NRestarts='0')
+    timer=closure['armed_at_producer_drain']
+    assert timer['Id']==GUARD.removesuffix('.service')+'.timer' and timer['ActiveState']=='active' and timer['Unit']==GUARD
+    assert re.fullmatch('[0-9a-f]{32}',timer['InvocationID'])
+    assert all(closure['pre_stop_timer'][k]==v for k,v in timer.items())
 
 
 def mapped_reader(accepted,readfn):
     """Validate the complete real map, then expose only enumerated same-byte refs."""
     projection=accepted['metadata_projection'];iid=accepted['invocation_id']
-    assert projection['schema']=='foundation-231-actor-metadata-projection-v2'
+    assert projection['schema']=='foundation-231-actor-metadata-projection-v3'
     assert projection['logical_root']==str(LOGICAL) and projection['physical_root']==str(PHYSICAL)
     assert projection['invocation_id']==iid and projection['originals_unchanged'] is True
     assert projection['prior_failed_attempt']==accepted['prior_failed_attempt']==FAILED
     failure(readfn(FAILED));mirror_policy(projection['mirrors'])
     assert projection['mount_observation']['path']==str(PHYSICAL/'projection-mount-observation.json')
     mount=readfn(projection['mount_observation'])
-    assert mount['schema']=='foundation-231-actor-metadata-mount-observation-v2' and mount['invocation_id']==iid
+    assert mount['schema']=='foundation-231-actor-metadata-mount-observation-v3' and mount['invocation_id']==iid
     assert mount['original_host_paths_unchanged'] is True and mount['publication_authorized'] is False
     assert type(mount['pid']) is int and mount['pid']>1
     assert set(mount['private_mount_namespace'])=={'device','inode'}
@@ -187,6 +210,9 @@ def mapped_reader(accepted,readfn):
         assert observed['mount']['target']==mirror['destination']
         assert {'ro','noexec'}<=set(observed['mount']['flags'])
         assert not any(v.startswith(('shared:','master:','propagate_from:')) for v in observed['mount']['optional'])
+    assert projection['guard_closure']['path']==str(PHYSICAL/'physical-closure.json')
+    closure=readfn(projection['guard_closure'])
+    closure_policy(closure,iid,mount['pid'])
     expected=names(iid);rows=projection['files'];assert len(rows)==len(expected)
     mapping={}
     for row,name in zip(rows,expected):
@@ -202,6 +228,10 @@ def mapped_reader(accepted,readfn):
     scope=readfn(mapping[str(LOGICAL/'admitted/startup.json')]['physical'])
     assert scope['metadata_mirrors']==projection['mirrors']
     assert scope['admission']==accepted['admission'] and scope['node_plan']==mapping[str(LOGICAL/'admitted/node_plan.json')]['logical']
+    token=readfn(mapping[str(LOGICAL/'tokens'/iid/'guard-admission.json')]['physical'])
+    assert token['next_guard_monotonic_usec']==closure['actual_guard_deadline_usec']
+    assert token['guard_timer']['next_elapse_monotonic_usec']==closure['actual_guard_deadline_usec']
+    assert 8_000_000<=token['next_guard_monotonic_usec']-token['guard_timer']['observed_monotonic_usec']<=11_000_000
     attempt=readfn(accepted['execution_evidence']['attempt'])
     assert attempt['invocation_id']==iid and attempt['pid']==mount['pid']
     assert attempt['private_mount_namespace']==mount['private_mount_namespace']

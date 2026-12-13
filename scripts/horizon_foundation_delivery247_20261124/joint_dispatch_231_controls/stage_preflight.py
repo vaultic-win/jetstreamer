@@ -1,4 +1,4 @@
-"""Render the two preflight files from a real V2 rehearsal and the frozen qualifier."""
+"""Render the two preflight files from a real V3 rehearsal and the frozen qualifier."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -8,7 +8,7 @@ import re
 import runpy
 
 HERE=Path(__file__).resolve().parent
-REVIEW_SHA="98c2af2374cb10cd7f5bd5c9085e996add38c05066f56ff9b71f3f50d47a094d"
+REVIEW_SHA="5b8a835be565c2bc0b2f417c8b056178dedbf6b0747ddfced6b530491333383e"
 
 def main():
     assert __debug__ and os.geteuid()==0
