@@ -1,0 +1,175 @@
+{
+  "archive": {
+    "conservative_component_bytes": 17179869184,
+    "included_in_tree_cap": true,
+    "linear_compressed_estimate_bytes": 12860504174,
+    "separate_archive_reservation_bytes": 0
+  },
+  "candidate_retirement_roots": [
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v3/ledger",
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v3/scratch",
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v3/state"
+  ],
+  "conditional_holding": "If a fresh fit needs space, root may select proven closed no-consumer scratch for its existing authorized native holding/readback/retirement lifecycle, retaining manifest and restore dependency. No new transfer or holding authority is granted here.",
+  "current_archive_required": {
+    "archive": {
+      "identity": {
+        "bytes": 9467463762,
+        "ctime_ns": 1797130949900272481,
+        "device": 66305,
+        "inode": 83305199,
+        "mtime_ns": 1797130949900272481
+      },
+      "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v3/output/epoch-264-slots-114128537-114149276.jet",
+      "sha256": "844bde343cf9537dddbd657cac9a494f7fa0867017d7392054e105630ff99177"
+    },
+    "manifest": {
+      "identity": {
+        "bytes": 1817,
+        "ctime_ns": 1797130996578410163,
+        "device": 66305,
+        "inode": 83306307,
+        "mtime_ns": 1797130996576410157
+      },
+      "path": "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v3/output/epoch-264-slots-114128537-114149276.jet.segment.json",
+      "sha256": "46695c529f838b0ab86ed953e9d5dc1336ec21b9d5e7877990672cb341cc2959"
+    },
+    "terminal_checkpoint": {
+      "accounts_hash": "3YMXU9ESaBYJUNSfbNv22h4dycNrFi3uV1uELpBs13bD",
+      "bank_hash": "2fsJ84fxgtMyj7mmVrxFkFiYNiPubZL8sYsehcxFrkTo",
+      "capitalization": 512421695646171724,
+      "last_blockhash": "E9xUvXjrDE78Xuf55fXHoAVqKkbwSfCcTMXddKtd9A2Q",
+      "next_write_version": 183047151723,
+      "slot": 114149276,
+      "slot_complete": true,
+      "tick_height": 7305553728,
+      "transaction_count": 48739594875,
+      "write_count": 1587
+    }
+  },
+  "current_fit": false,
+  "disk_accounting": "Current closed occupancy is already in filesystem availability. Reserve only exact new candidate and executing growth; never reserve old484GiB cap again. No projected retirement reduces admission until actual verified retirement.",
+  "existing_limit_changed": false,
+  "keep_exact": [
+    "/home/ubuntu/.jetstreamer-private/epoch264-114128536-successor-bootstrap-intake-v1/snapshot-114128536-8RAsqGL6Z5sW26dJebY1BCNGswogb6wGt4eDxZm3Xfh2.tar.zst",
+    "/var/lib/jetstreamer/horizon-foundation-holding-probe-input-v1/genesis.tar.bz2",
+    "/var/lib/jetstreamer/horizon263-source-qualified-v1/epoch-263-slot-ranges.candidate.raw",
+    "/var/lib/jetstreamer/horizon264-114058310-slot-ranges-v1/epoch-264-slot-ranges.raw",
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-v4/ledger/compact-indexes/263/epoch-263-bafyreigxrmfqit5ucwl5kvsoqzxsy5cac2zythn24mqaszbyup7xb75erm-mainnet-slot-to-cid.index",
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-v4/ledger/compact-indexes/264/epoch-264-bafyreidjr3q2eqeytn3eyapobwzwrb6iw5tiu3ovsrc5akqblbysgzahgi-mainnet-cid-to-offset-and-size.index",
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-v4/ledger/compact-indexes/264/epoch-264-bafyreidjr3q2eqeytn3eyapobwzwrb6iw5tiu3ovsrc5akqblbysgzahgi-mainnet-slot-to-cid.index",
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v3/output/epoch-264-slots-114128537-114149276.jet",
+    "/home/ubuntu/.jetstreamer-private/qualification-264-114149276-retained-v3/output/epoch-264-slots-114128537-114149276.jet.segment.json",
+    "/var/lib/jetstreamer/horizon264-114149276-retained-disk-v3",
+    "/var/lib/jetstreamer/horizon264-114149276-retained-private-verification-v3"
+  ],
+  "overlap_options": [
+    {
+      "candidate_incremental_home_bytes": 698066403328,
+      "known_overlap_after_verified_scratch_retirement_bytes": 734629810237,
+      "known_overlap_with_closed_tree_estimate_bytes": 1221696428254,
+      "known_overlap_with_old_cap_and_sample_allowance_bytes": 1255590805714,
+      "label": "measured-growth option",
+      "margin_above_historical_anchored_max_bytes": 17373903347,
+      "margin_above_latest_forecast_bytes": 45879353877,
+      "margin_above_proportional_stress_bytes": -35466921639,
+      "tree_bytes": 687194767360,
+      "tree_gib": 640
+    },
+    {
+      "candidate_incremental_home_bytes": 732426141696,
+      "known_overlap_after_verified_scratch_retirement_bytes": 768989548605,
+      "known_overlap_with_closed_tree_estimate_bytes": 1256056166622,
+      "known_overlap_with_old_cap_and_sample_allowance_bytes": 1289950544082,
+      "label": "intermediate option",
+      "margin_above_historical_anchored_max_bytes": 51733641715,
+      "margin_above_latest_forecast_bytes": 80239092245,
+      "margin_above_proportional_stress_bytes": -1107183271,
+      "tree_bytes": 721554505728,
+      "tree_gib": 672
+    },
+    {
+      "candidate_incremental_home_bytes": 749606010880,
+      "known_overlap_after_verified_scratch_retirement_bytes": 786169417789,
+      "known_overlap_with_closed_tree_estimate_bytes": 1273236035806,
+      "known_overlap_with_old_cap_and_sample_allowance_bytes": 1307130413266,
+      "label": "stress-covering option",
+      "margin_above_historical_anchored_max_bytes": 68913510899,
+      "margin_above_latest_forecast_bytes": 97418961429,
+      "margin_above_proportional_stress_bytes": 16072685913,
+      "tree_bytes": 738734374912,
+      "tree_gib": 688
+    },
+    {
+      "candidate_incremental_home_bytes": 766785880064,
+      "known_overlap_after_verified_scratch_retirement_bytes": 803349286973,
+      "known_overlap_with_closed_tree_estimate_bytes": 1290415904990,
+      "known_overlap_with_old_cap_and_sample_allowance_bytes": 1324310282450,
+      "label": "original conservative option",
+      "margin_above_historical_anchored_max_bytes": 86093380083,
+      "margin_above_latest_forecast_bytes": 114598830613,
+      "margin_above_proportional_stress_bytes": 33252555097,
+      "tree_bytes": 755914244096,
+      "tree_gib": 704
+    }
+  ],
+  "phase_order": [
+    "source compiler",
+    "source-close after physical export",
+    "two sequential scoped namespace fixtures",
+    "fresh full roster admission and guarded successor replay",
+    "full PoH plus strict overlap against retained current archive",
+    "only then predecessor archive retirement after consumer reconciliation"
+  ],
+  "placement": {
+    "guard": 34,
+    "producer": [
+      28,
+      29,
+      30,
+      31,
+      32,
+      33
+    ],
+    "terminal": 35
+  },
+  "producer": {
+    "evidence_bytes": 134217728,
+    "guard_ram_bytes": 1073741824,
+    "incremental_candidate_bytes": 749606010880,
+    "peak_lifecycle_ram_bytes": 192736657408,
+    "ram_bytes": 188978561024,
+    "sampling_allowance_bytes": 10737418240,
+    "startup_ram_bytes": 536870912,
+    "terminal_ram_bytes": 2147483648,
+    "tree_cap_bytes": 738734374912
+  },
+  "prospective_only": true,
+  "publication_authorized": false,
+  "reclamation_credited_bytes": 0,
+  "reserved": false,
+  "retained": {
+    "archive_and_manifest_bytes": 9467465579,
+    "closed_tree_estimate_bytes": 496534083596,
+    "closed_tree_measurement": false,
+    "old_metadata_allowance_bytes": 134217728,
+    "seven_shared_inputs_bytes": 26961723602
+  },
+  "retirement_gate": [
+    "genuine current full PoH/strict/PID1 drain accepted",
+    "actual parent physical closure export and late guard event accepted by Rust close",
+    "held inputs and current archive custody rechecked",
+    "exact no-consumer and no-mount proof for each selected root",
+    "owner-approved exact native retirement and measured byte receipt; never delete any keep_exact path"
+  ],
+  "schema": "foundation-264-114156709-staging-retirement-plan-v1",
+  "staging": {
+    "fixture_each_cap_bytes": 150994944,
+    "fixture_max_live_ram_bytes": 3221225472,
+    "fixtures_serial": true,
+    "new_snapshot_bytes": 0,
+    "shared_inputs_incremental_bytes": 0,
+    "source_close_disk_bytes": 134217728,
+    "source_compile_disk_bytes": 134217728
+  }
+}
