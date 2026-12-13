@@ -1,0 +1,88 @@
+{
+  "collector": [
+    {
+      "ignored": true,
+      "name": "terminal::hourly::retained266_115174703_poh::tests::retained_266_validates_the_complete_source_and_previous_full_poh"
+    },
+    {
+      "ignored": false,
+      "name": "terminal::hourly::retained266_115174703_poh::tests::retained_266_completion_rejects_partial_or_foreign_full_and_strict_evidence"
+    },
+    {
+      "ignored": false,
+      "name": "terminal::hourly::retained266_115174703_poh::tests::retained_266_transcript_rejects_foreign_coverage_anchor_and_terminal"
+    },
+    {
+      "ignored": false,
+      "name": "terminal::hourly::retained266_115174703_poh::contract266::tests::complete_checkpoint_chain_rejects_every_field_and_missing_seam"
+    },
+    {
+      "ignored": false,
+      "name": "terminal::hourly::tests::retained_266_115174703_requires_exact_warm_seam_and_full_extent"
+    },
+    {
+      "ignored": false,
+      "name": "terminal::hourly::retained266_115174703_poh::tests::exact_266_115174703_counts_and_raw_range_reject_prior_generation"
+    }
+  ],
+  "fleet": [
+    {
+      "ignored": true,
+      "name": "fleet::focused_foundation::tests::retained_115174703_recorder_266_binds_the_measured_bank_and_rejects_foreign_profile_and_cold_cursor"
+    },
+    {
+      "ignored": false,
+      "name": "fleet::focused_foundation::tests::retained_266_115174703_exact_cap_and_old_producer_routes"
+    },
+    {
+      "ignored": false,
+      "name": "fleet::focused_foundation::contract266_115174703::tests::complete_checkpoint_chain_rejects_every_field_and_missing_seam"
+    }
+  ],
+  "native": [
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::retained266_115174703::tests::retained_266_production_release_rejects_mount_or_privilege_drift"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::retained266_115174703::tests::retained_266_worker_execution_rejects_noexec_source_or_unreaped_child"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::retained266_115174703::tests::retained_266_live_receipt_schemas_match_the_launcher"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::retained266_115174703::tests::retained_266_rejects_consensus_and_cursor_drift"
+    },
+    {
+      "ignored": true,
+      "name": "native262::foundation_roster::retained266_115174703::tests::retained_266_accepts_the_verified_predecessor_and_workerless_fixture"
+    },
+    {
+      "ignored": true,
+      "name": "native262::foundation_roster::retained266_115174703::tests::retained_266_115174703_quote_emits_the_guard_floor_and_profile_lineage"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::contract266_115174703::tests::complete_checkpoint_chain_rejects_every_field_and_missing_seam"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::roster_tests::retained_266_115174703_production_cpu_quote_and_guard_route_are_exact"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::disk230::tests::retained_266_115174703_active_service_affinity_preserves_the_exact_six_cores"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::verification_handoff::tests::retained266_115174703_preserves_after212_dispatch_and_active_verifiers"
+    },
+    {
+      "ignored": false,
+      "name": "native262::foundation_roster::retained266_115174703::tests::retained_266_115174703_complete_memory_and_tree_reservation"
+    }
+  ]
+}
