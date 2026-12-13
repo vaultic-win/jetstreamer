@@ -88,6 +88,9 @@ def properties(original,mirrors):
     """Project only this attempt's metadata; never remount the host originals."""
     mirror_policy(mirrors)
     result=copy.deepcopy(original)
+    # The frozen actor waits for its first guard before recursively privatizing
+    # mounts. Make propagation private in PID1 before the pre-guard observation.
+    result['MountFlags']='private'
     assert 'BindPaths' not in result
     # Read-only directory binds follow the private tmpfs overlay. Individual
     # admitted bindings keep identical destinations and metadata inode identities.

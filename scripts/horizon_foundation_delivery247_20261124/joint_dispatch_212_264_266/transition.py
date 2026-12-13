@@ -100,7 +100,7 @@ def verify_sources(v, tree, private, published):
     assert sha((HERE / "dispatch-relocations.json").read_bytes()) == LEDGER
     assert git("show", private + ":" + A.SOURCE) == (tree / A.SOURCE).read_bytes() == (HERE / "dispatch.py").read_bytes()
     for name,digest in (("prepare.py", "7a2731e8cb4aa60abbc925c38696d1a71ba5fd76ea21617cceb86534822b025b"),
-                        ("review.py", "4d2402742573ffac770a84e910c61ab5d9357dde6dc6a2cb306f6236bb5847fe")):
+                        ("review.py", "98c2af2374cb10cd7f5bd5c9085e996add38c05066f56ff9b71f3f50d47a094d")):
         path = PREFIX+"joint_dispatch_231_controls/"+name
         assert sha((CONTROLS/name).read_bytes()) == digest == sha(git("show",tip+":"+path))
     gate = tree / GATE_PATH
@@ -219,7 +219,7 @@ def prepared_kits(digest):
 def authenticate_kits(h, packet, approved):
     # Bind all emitted files to the exact published operator and genuine preflight.
     assert sha((CONTROLS/"prepare.py").read_bytes()) == "7a2731e8cb4aa60abbc925c38696d1a71ba5fd76ea21617cceb86534822b025b"
-    assert sha((CONTROLS/"review.py").read_bytes()) == "4d2402742573ffac770a84e910c61ab5d9357dde6dc6a2cb306f6236bb5847fe"
+    assert sha((CONTROLS/"review.py").read_bytes()) == "98c2af2374cb10cd7f5bd5c9085e996add38c05066f56ff9b71f3f50d47a094d"
     generator = runpy.run_path(str(CONTROLS/"prepare.py"))
     assert generator["BASE"] == KITS_DIRECTORY
     preflight = approved["native"]["preflight"]

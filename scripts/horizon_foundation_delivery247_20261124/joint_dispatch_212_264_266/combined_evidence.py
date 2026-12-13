@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 HERE=Path(__file__).resolve().parent
 EPOCHS=("212","264","266")
-TRANSITION_SHA="174850cfb06c094b2807d8561ebd1fef747bc6a05290a20e0a96624d6cafd70e"
+TRANSITION_SHA="0e93c1141ebd67c2355e4658bdde3e528a9420cd4b26ed1566a674c3c819f933"
 
 def receipts(epoch, digest):
     assert __debug__ and epoch in EPOCHS and re.fullmatch("[a-f0-9]{64}",digest)

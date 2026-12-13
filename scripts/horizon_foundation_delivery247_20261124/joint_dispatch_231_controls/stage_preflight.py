@@ -8,7 +8,7 @@ import re
 import runpy
 
 HERE=Path(__file__).resolve().parent
-REVIEW_SHA="4d2402742573ffac770a84e910c61ab5d9357dde6dc6a2cb306f6236bb5847fe"
+REVIEW_SHA="98c2af2374cb10cd7f5bd5c9085e996add38c05066f56ff9b71f3f50d47a094d"
 
 def main():
     assert __debug__ and os.geteuid()==0

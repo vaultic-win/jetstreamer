@@ -39,10 +39,13 @@ def mock_view():
     mapped("guard-proof-readable/plan.json",dict(iid=IID))
     mapped("guard-proof-readable/sample.json",dict(trip_reason=None))
     token=mapped("tokens/"+IID+"/guard-admission.json",dict(admission=admission))
+    views=[dict(destination=f"/fixture/{i}") for i in range(20)]
     scope=mapped("admitted/startup.json",dict(production_profile=Q["C"]["PROFILE"],node_plan=node,metadata_mirrors=mirrors,
+                 properties=dict(MountFlags="private"),profile=dict(file_bindings=views),
                  publication_authorized=False,replay_admitted=False,admission=admission,node_exec_binding=bind))
     proof=mapped("bootstrap-proof/"+IID+".json",dict(invocation=IID,scope_sha256=scope["sha256"],guarded_token=token,
-                 node_exec_binding=bind))
+                 node_exec_binding=bind,root_propagation_private=True,
+                 after=[dict(target=row["destination"],flags=["ro","nosuid","nodev","noexec"],optional=[]) for row in views]))
     rows=[]
     for name in P["names"](IID):
         origin=str(ROOT/name)

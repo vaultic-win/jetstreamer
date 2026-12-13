@@ -23,7 +23,7 @@ RESTORED="b20ed5ad6b2bb61cb6864e5e7daa5c99dbfaf9b0"
 E229="4168ff8e6520f7b6eaa55aed9fc91c6afa2c2cc9"
 BASELINE="0b57b334b903e45ce14735429daad8d3ad85f80c"
 E227_SEED="a44bd65effb5b85b61dc1902b4bd88018a24edef"
-RECOVERY_READER="62430cd89c42df88bfdedb1ba7d9dfd4c5b7433265d455e98ce9efa731b162b6"
+RECOVERY_READER="cb3d2be959f91661a77c9e9df4be9c880128a7b4297df142dc8d8ac821802d56"
 PROJECTION=D+"/epoch231_99958116_actor_qualification_v2/projection.py"
 E227_PARENT="ad33bbe946faef843aff198adf348353a09531a1"
 BEFORE_PARENT="7fd7fa088293b5153285ded9f4b67f4c39c67f7c"
@@ -138,6 +138,8 @@ def mapped_input(module,projection,acceptance,readfn):
     assert accepted["prior_failed_attempt"]==projection["FAILED"]
     assert scope["production_profile"]==module["C"]["PROFILE"]
     assert scope["publication_authorized"] is False and scope["replay_admitted"] is False
+    assert scope["properties"]["MountFlags"]=="private"
+    assert len(scope["profile"]["file_bindings"])==20
     assert scope["node_plan"]==next(r["logical"] for r in accepted["metadata_projection"]["files"]
         if r["physical"]["path"]==str(root/"admitted/node_plan.json"))
     assert view(scope["node_plan"])["admission"]==scope["admission"]
@@ -146,6 +148,11 @@ def mapped_input(module,projection,acceptance,readfn):
     assert proof["guarded_token"]==accepted["guarded_token"]
     assert proof["scope_sha256"]==accepted["scope"]["sha256"]
     assert proof["node_exec_binding"]==accepted["node_exec_binding"]==scope["node_exec_binding"]
+    assert proof["root_propagation_private"] is True and len(proof["after"])==20
+    for row,source in zip(proof["after"],scope["profile"]["file_bindings"],strict=True):
+        assert row["target"]==source["destination"]
+        assert {"ro","nosuid","nodev","noexec"}<=set(row["flags"])
+        assert not any(v.startswith(("shared:","master:","propagate_from:")) for v in row["optional"])
     return accepted,view
 
 def dropped_access(path):
