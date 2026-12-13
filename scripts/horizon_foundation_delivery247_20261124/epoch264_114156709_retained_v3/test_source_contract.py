@@ -121,7 +121,7 @@ class SourceContract(unittest.TestCase):
         self.assertIsNone(recipe['compiler_admission']['qualified_current_roster'])
         self.assertIsNone(recipe['compiler_admission']['fresh_full_fit'])
         for index in [0, 2]:
-            self.assertIn(str(SOURCE), recipe['commands'][index]['argv'])
+            self.assertIn(recipe['source']['path'], recipe['commands'][index]['argv'])
             self.assertIn('--emit=link,dep-info', recipe['commands'][index]['argv'])
             self.assertEqual(recipe['commands'][index]['argv'][0], recipe['rustc']['path'])
 

@@ -488,7 +488,7 @@ fn closure(
     launch: &Value,
 ) -> Result<()> {
     ensure!(
-        t["schema"] == "foundation-epoch264-114149276-retained-disk-terminal-v1"
+        t["schema"] == "foundation-epoch264-114149276-retained-disk-terminal-v3"
             && t["epoch"] == 264
             && t["unit"] == "horizon-qualify-264-114149276-retained-disk-v3.service"
             && t["invocation_id"] == PRODUCER
@@ -1336,7 +1336,7 @@ mod tests {
         let seam = json!({"slot":SEAM,"bank_hash":"bank","accounts_hash":"3YMXU9ESaBYJUNSfbNv22h4dycNrFi3uV1uELpBs13bD",
             "last_blockhash":"E9xUvXjrDE78Xuf55fXHoAVqKkbwSfCcTMXddKtd9A2Q","capitalization":1,"transaction_count":2,
             "tick_height":3,"slot_complete":true,"next_write_version":183010474164u64,"write_count":4});
-        let t = json!({"schema":"foundation-epoch264-114149276-retained-disk-terminal-v1","epoch":264,"unit":UNIT,
+        let t = json!({"schema":"foundation-epoch264-114149276-retained-disk-terminal-v3","epoch":264,"unit":UNIT,
             "invocation_id":PRODUCER,"state":"checkpoint-verified","failure":null,"producer_drained":true,"guard_drained":true,
             "producer":drained(UNIT,PRODUCER),"guard":drained(GUARD,&"a".repeat(32)),"first_recorded_slot":FIRST,
             "bootstrap_slot":BOOT,"last_slot":SEAM,"recorded_positions":20740,"publication_authorized":false,"launch":p["registration"],
@@ -1394,6 +1394,10 @@ mod tests {
             )
         };
         check(&docs)?;
+        let mut old_schema = docs.clone();
+        old_schema.get_mut("terminal").unwrap()["schema"] =
+            json!("foundation-epoch264-114149276-retained-disk-terminal-v1");
+        assert!(check(&old_schema).is_err());
         for (doc, field) in [
             ("terminal", "invocation_id"),
             ("terminal", "guard_drained"),
