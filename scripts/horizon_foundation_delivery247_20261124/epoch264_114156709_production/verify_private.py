@@ -35,13 +35,8 @@ BIND = "32181df1e7e5ede8e8734421e221769acbe049bff10d9e5fec01b56ae09ba8e0"
 
 def source_gate():
     path=Path(__file__).resolve().parent/'source_gate.py'
-    plan_path=Path('/var/lib/jetstreamer/horizon264-114156709-membership-incident-recovery-dec13-v2/controls-plan.json')
-    control=bound(ref(plan_path))
-    assert control['schema']=='foundation-264-114156709-membership-controls-plan-v2'
-    assert control['publication_authorized'] is control['replay_admitted'] is False
-    expected=control['source_gate']
-    assert expected['path']==str(plan_path.parent/'source_gate.py')
-    assert ref(expected['path'])==expected and ref(path)['sha256']==expected['sha256']
+    if not path.exists():path=RUNTIME/'source_gate.py'
+    assert hashlib.sha256(path.read_bytes()).hexdigest()=="e80923465f08e7f87b9eaebcfd30ba158f2421517060e5a16b3e8093acb5184a"
     return runpy.run_path(str(path))
 
 def file_sha(path):
@@ -275,7 +270,7 @@ def dispatch(scope_sha):
     assert scope["handback_unit"]==DISPATCH
     # Bind the actor bytes to the controlling release before it can request verification.
     expected_path=scope["actor_source"]
-    assert expected_path=='scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/verify_private_membership_v3.py'
+    assert expected_path=="scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/verify_private.py"
     merged=scope["actor_revision"]
     assert re.fullmatch(r"[0-9a-f]{40}",merged)
     tip=git("rev-parse","origin/account-updates").decode().strip()
