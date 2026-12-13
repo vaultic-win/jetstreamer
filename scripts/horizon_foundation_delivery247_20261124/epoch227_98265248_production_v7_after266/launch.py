@@ -221,7 +221,7 @@ def qualified_assets(profile,fixture_ref):
     seal=bound(ref(TOOLS/'deployment-seal-receipt.json'))
     assert seal['destination']==str(TOOLS) and seal['publication_authorized'] is False
     dependencies={m['name']:dict(path=str(TOOLS/m['name']),sha256=m['sha256']) for m in seal['members']}
-    assert len(dependencies)==len(seal['members'])==51
+    assert len(dependencies)==len(seal['members'])==52
     assert dependencies['asset-bindings.json']==ASSET_BINDING
     assert {k:v['sha256'] for k,v in dependencies.items() if k!='asset-bindings.json'}==bound(ASSET_BINDING)
     for key,item in dependencies.items():

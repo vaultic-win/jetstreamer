@@ -1,0 +1,177 @@
+{
+  "admission_issued": false,
+  "aliases": [
+    [
+      "jetstreamer-r2/src/fleet.rs",
+      "jetstreamer-r2/src/fleet_retained229_99001853.rs",
+      "4006d65b880b2adbf633608b98f50b51269130b146ca86dd50b9c00dbcec5eb7",
+      "0e2369c89b3b77de2d211cbc834f0acc3e7d4c63eb82b46813f007082970b968"
+    ],
+    [
+      "jetstreamer-r2/src/fleet/checkpoint227.rs",
+      "jetstreamer-r2/src/fleet/checkpoint227_retained227_98265248.rs",
+      "0a881404daabba509f549ace602618b75df1cb755bbf55929bd282f67dc4a382",
+      "8be88452ab139e450f889ef96fd2c2287e6ba92a46b17f2574510d3701d5622d"
+    ],
+    [
+      "jetstreamer-r2/src/fleet/focused_foundation.rs",
+      "jetstreamer-r2/src/fleet/focused_foundation_retained266_115174703_dec13_v1.rs",
+      "1a380c359abbd55a29fe028ae0d89855b1de5a1eb52905f2aba3a010dcfe1e20",
+      "65456930f1b643834cffdad15e7307bc0fd435e5920c69e084dd62343f051eba"
+    ],
+    [
+      "scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/verify_private.py",
+      "scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_production/verify_private_membership_v4.py",
+      "4e1baa7c910abebea31a758caa90d1d82ce62089edc88218aceeb254fcabe2dd",
+      "7ea3a935d5ad841e46dcd797b8cb007e49dfd764c89c51fe1ab3b849ead370be"
+    ],
+    [
+      "tools/horizon266-overlap-compare/src/checkpoint227_overlap.rs",
+      "tools/horizon266-overlap-compare/src/checkpoint227_overlap_after227_98265248.rs",
+      "a46cdc04ea923fa252419e23763a678685390548e4c53dc166150da997064494",
+      "7a7d059c6cc44587d057ca77cd9f0a66e51143546861ddeda7d7ea999d59ac8e"
+    ],
+    [
+      "tools/horizon266-overlap-compare/src/main_retained230_next.rs",
+      "tools/horizon266-overlap-compare/src/main_retained230_next_retained266_115174703_dec13_v1.rs",
+      "58cb67aa712a484d85c3fdde7ab95ac0ac323c25e8c8560cc05023f47cc16f2b",
+      "725429c69407c5bf27f9241399ec4c6a4f09686a8c89a5c219570bf9119edf0a"
+    ],
+    [
+      "tools/horizon266-overlap-compare/src/terminal/hourly231.rs",
+      "tools/horizon266-overlap-compare/src/terminal/hourly231_retained231_99958116.rs",
+      "bd02c11b05400e78e1bde2009bd367755e01afcb1290aea62ccdbc9d0242ba60",
+      "cf327f589bcc9ea9059d2429f89f2372efc7342ee8144d97b4572ec06967161b"
+    ],
+    [
+      "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next.rs",
+      "tools/horizon266-overlap-compare/src/terminal/hourly_retained230_next_retained266_115174703_dec13_v1.rs",
+      "2707ea23296cd48548ee62d2ab1b741ba0872beed58fc36ca3f3c4661f336e16",
+      "2cc47d902224864530ea3993253d99d40d10ce4e60aade49bb86f82fc2fb3ef9"
+    ],
+    [
+      "tools/horizon266-overlap-compare/src/terminal_retained230_next.rs",
+      "tools/horizon266-overlap-compare/src/terminal_retained230_next_retained266_115174703_dec13_v1.rs",
+      "7af9c12dbeeb73912174141622595b76b5339501aef14b229beff4e6277b6ba2",
+      "9a65e2d205c7de2e775b0439db88d32b18310e06b609645944612acaf7808465"
+    ],
+    [
+      "tools/singleton211-launch/src/native262/foundation_roster.rs",
+      "tools/singleton211-launch/src/native262/foundation_roster_retained266_115174703_dec13_v1.rs",
+      "f63a8cc9bcfe4c7b971e10a69522e50ccd2da37adbcce38014d6e4bc8b1b5689",
+      "a66761cef700270927ac9bca0452201220c31f9ce5143fa5e1a9d43d8493aead"
+    ],
+    [
+      "tools/singleton211-launch/src/native262/foundation_roster/checkpoint227.rs",
+      "tools/singleton211-launch/src/native262/foundation_roster/checkpoint227_retained227_98265248.rs",
+      "bd0df6e9eb9a00becfb72dce9af5755abc51f925466b4ad6fe74b0b57eca3df6",
+      "26c3bcef2ea279c6e48ff4e6cb80cd958172015ea4ee04b12606b94eae90d3ad"
+    ],
+    [
+      "tools/singleton211-launch/src/native262/foundation_roster/disk230.rs",
+      "tools/singleton211-launch/src/native262/foundation_roster/disk230_retained266_115174703_dec13_v1.rs",
+      "b000f14b0f9cc877c4e4d8bc7cc8a275419c88e8eebcbbfee9a71ba136dcd46a",
+      "ef18f2e33596a7b50b2f04412cd8b862ac378574629af8855b67032f5e0a10e2"
+    ],
+    [
+      "tools/singleton211-launch/src/native262/foundation_roster/focused.rs",
+      "tools/singleton211-launch/src/native262/foundation_roster/focused_retained266_115174703_dec13_v2.rs",
+      "42ea0dd750890d204d2f073bcc8d423dee893950212630bb8690dbdf7d635b51",
+      "fa9bd931395d2895c2a052c65a76f3f3976520f11ffc92c5151548ab15f97a6a"
+    ],
+    [
+      "tools/singleton211-launch/src/native262/foundation_roster/retained212_91656907.rs",
+      "tools/singleton211-launch/src/native262/foundation_roster/retained212_91656907_retained231_99958116.rs",
+      "21509bbb5e57c4c5a698bcb268ba07074e6edbf6c79a1e4b2abcb1feec44d420",
+      "eb12c20dc8bf0bb8df041abd526a4fd900d8e0d71572c54f1302794b1a646c5c"
+    ],
+    [
+      "tools/singleton211-launch/src/native262/foundation_roster/retained212_91664048.rs",
+      "tools/singleton211-launch/src/native262/foundation_roster/retained212_91664048_retained231_99958116.rs",
+      "6fabcc31cf692af9f93c7b78b456c99bce0a6808298c408b0c1cb99e3900de70",
+      "bba44b505fc309de29a099d55508194fd10101fcc3948fa6631df0c48e2975c3"
+    ],
+    [
+      "tools/singleton211-launch/src/native262/foundation_roster/retained212_91671049.rs",
+      "tools/singleton211-launch/src/native262/foundation_roster/retained212_91671049_retained231_99958116.rs",
+      "1d5d7e9cda8034c544bc97f3f210ee8e21d4982c493f954ad2f470c4703a5a93",
+      "6f09ad919a68e85715a694051c3cdc3b5ccba7614ed8992418eac08c503195bb"
+    ],
+    [
+      "tools/singleton211-launch/src/native262/foundation_roster/retained212_91677935.rs",
+      "tools/singleton211-launch/src/native262/foundation_roster/retained212_91677935_retained231_99958116.rs",
+      "0ce691886f4f36d5a4e697fcc7aeb06fdd6c73d9861efa153205a72882ef097b",
+      "16de17e2c86e1020f1aa89f640deabb2bc8f8089c5241c4ac98cfc85bec7e548"
+    ],
+    [
+      "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff.rs",
+      "tools/singleton211-launch/src/native262/foundation_roster/verification_handoff_retained266_115174703_dec13_v1.rs",
+      "4518232e966264a738801bca40321683621dee242652276ba528230ed918b361",
+      "96627cd3225eeaf234d7445fb99da63c5fd1c0edbe88a5551adb5a8c8f166a09"
+    ]
+  ],
+  "base": "cd6d0ea26eb68f57e05fd2f46d91688e8fde720c",
+  "donor": "193fab2bed0e012df625708740d1bcf4f7509e97",
+  "donor_plan": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/266-115174703-joint-controls-dec13-v2/qualified-controls.json",
+    "sha256": "6036d43ed74675502f1399205855e5a37b81cff37fb19e128ff54bc00c31f76a"
+  },
+  "publication_authorized": false,
+  "restored": "5b70ef935b43296a983d3e21f98e9f81ea5971ed",
+  "scope_bindings": {
+    "collector": {
+      "path": "/var/lib/jetstreamer/horizon266-115174703-joint-controls-dec13-v2-collector/accepted-build.json",
+      "sha256": "727c1fc18d470ae0887ef3e0611b1ca8c21467f20af9f4731ae286129690f9a8"
+    },
+    "contract": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/266-115174703-joint-controls-dec13-v2/contract.json",
+      "sha256": "e825e60f62daf0911af0fee71ebb2f629ffe1d1c4640b799380e50bf859fd098"
+    },
+    "donor_controls": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/212-91692166-joint-controls-dec13-v2/qualified-controls.json",
+      "sha256": "d9b8b1670105dfead3d216efbbadc252d2da4b1333ee33f36f7baeccdeea2fd8"
+    },
+    "drains": {
+      "collector": {
+        "path": "/var/lib/jetstreamer/horizon266-115174703-joint-controls-dec13-v2-collector/verified-drain.json",
+        "sha256": "0ca82827de63eea1f471321820e4457f578332340497239553a7cf22a81efe54"
+      },
+      "fleet": {
+        "path": "/var/lib/jetstreamer/horizon266-115174703-joint-controls-dec13-v2-fleet/verified-drain.json",
+        "sha256": "9917da9237c54497ab1b6ff2e0d5c6f41f1c936dfcd9bb866ae5b0ba4d914edc"
+      },
+      "native": {
+        "path": "/var/lib/jetstreamer/horizon266-115174703-joint-controls-dec13-v2-native/verified-drain.json",
+        "sha256": "16b7c9e2515db98a7a29a8313fc2ac3d0ef2462bc39c76515d02019ccd364ead"
+      }
+    },
+    "fleet": {
+      "path": "/var/lib/jetstreamer/horizon266-115174703-joint-controls-dec13-v2-fleet/accepted-build.json",
+      "sha256": "40ebfc65cb738facbd856d53cb9bf118403df35963de213c271f93f84de6a526"
+    },
+    "native": {
+      "path": "/var/lib/jetstreamer/horizon266-115174703-joint-controls-dec13-v2-native/accepted-build.json",
+      "sha256": "351a09e7863fcba509043f4c70219b86fcde191535f6eb0847d8eb474563b726"
+    },
+    "prepared": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/266-115174703-joint-controls-dec13-v2/prepared-kits.json",
+      "sha256": "398c1ca70a3757290ddb3163e91d3545a70081c2761c67c960c7114067e59111"
+    },
+    "registry": {
+      "path": "/var/lib/jetstreamer/horizon266-115174703-joint-controls-dec13-v2-fleet/native-registry-tests.json",
+      "sha256": "f949b1e6754156912212fff7a4480b2e4eaa280b9b5b417c0f42bc1e9144a2e6"
+    },
+    "roster_release": {
+      "path": "/var/lib/jetstreamer/horizon266-115174703-joint-controls-dec13-v2-native/native-roster-release.json",
+      "sha256": "151a600843db6137593ce1b69bdaa5d623f3a2f81670412c936c4f258588ed30"
+    },
+    "sealed": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/266-115174703-joint-controls-dec13-v2/sealed-kits.json",
+      "sha256": "d14dd095ac4bc0cf97afcd1eee46d3691ff6dedc06bbe5bf9eb3c2fdd194cd47"
+    },
+    "source_policy": {
+      "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/266-115174703-joint-controls-dec13-v2/source-policy.json",
+      "sha256": "9077668c61db15df4e5db3afb71cdc8e64c9bcecfd3bf6149b9bfbdb67375f88"
+    }
+  }
+}

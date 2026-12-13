@@ -1,0 +1,65 @@
+{
+  "212": {
+    "destination": "horizon212-91692166-retained-after256-dispatch-dec13-v1",
+    "original": {
+      "SHA256SUMS": "28816f1e5c0f9e80e0062ae8dc4afbdd4a039782ce122b0aa0812adafd435153",
+      "deployment-seal-receipt.json": "b7f4bd552a037e75ce9c77433063a5143d317d1dd142ce3c688731dbf1e5e464",
+      "dispatch-scope.json": "b324a8bbd8e555cc5c3998d55169b70f9a21e5933d51687ffe5e8a056d4d8548",
+      "foundation-212-91692166-retained-verification-collect-v2.service": "609d7a685d4ef02167d2f87cc92bd382aeb2c1d03911bbdd9ada8a3245f26bb7",
+      "foundation-212-91692166-retained-verification-dispatch-v2.service": "4530e2b6a96e70afa9cab665c3b9be38a04a334f80d6a03f1c67abf24a4f6664",
+      "installation.json": "a97d210695088e7cfeac814f83dad4590322f162164097e94622bb5a0a3b017d",
+      "verify-private.py": "c98b30022afed680f3bb0140ce44ff7f9f2fe6fd730148aaf4aa25aced9ffe43"
+    },
+    "previous": "horizon212-91692166-retained-after266-dispatch-dec13-v1",
+    "previous_receipt": "verified-installation.json",
+    "prior": {
+      "SHA256SUMS": "51a735aea17091d4486fc199abe58c0d2aaface2708a953078119e7d5b844e29",
+      "account_controller.py": "714f80cc3d71ec50900062bd5d0246193760452873564752eac6e30693fa6f5a",
+      "account_controller_v1.py": "c64eeb5a45f8ce6e77567d6afc8da67485698f69c9aaa03eb78fd5d27bc1363c",
+      "deployment-seal-receipt.json": "41035924f62e5e7be9f696273b875c27264bdf77570be0e2ad3d5df0305dd124",
+      "dispatch-scope.json": "fbe59cec77a2e4b706d6898f3fbc028d3ad502b503d0a322a5768b13596d9e34",
+      "foundation-212-91692166-retained-verification-dispatch-v2.service": "00f04a08968bfab9e3db261175a249de299570cde11dc766dadfe9682abc3224",
+      "installation.json": "600ffd739a130332ba9fce31e9e2bc8c7c0ce3febc074b97d55bcd3a47c57a27",
+      "source-gate.py": "8c951da7631e1a5cc3f5ee06af63ddf4c68df8eb62a6cffe5ca037d73a94ea35",
+      "verified-installation.json": "0df630111b77910d712698c55dfb99d15c27d0e440cdf001ab191dcdb0961879",
+      "verify-private.py": "cd58e06757ae92dc5828ae79680f5119a3b68069d85d1fa0a44f7567f7620ab1"
+    },
+    "producer_iid": "a3582e9404984d6f8ab3671779b28b79",
+    "registration": "4f7a19bb041948e3abe523d4b2c0277db7f2fad120366a2bfe3b63c1f760d29e",
+    "state": "horizon212-91692166-retained-private-verification-v2",
+    "watch_leaf": "installation.json",
+    "watcher": "164df502f124cd737cdb0f3b8db95f237587851fcd510ba51919a9bf64dd3aef",
+    "watcher_iid": "1afdcca448734780971611bd2607ac8a",
+    "worker_collector": "a43786915dc71c6684f504602c732d93e56e69377df5ab8bfa101881d3d3af60"
+  },
+  "266": {
+    "destination": "horizon266-115174703-retained-after256-dispatch-dec13-v1",
+    "original": {
+      "SHA256SUMS": "f0a084bd5e7a177304bae6dcf827c22e5a10935bc754c33bfa184fc16dac136e",
+      "deployment-seal-receipt.json": "d53cc1ba721513c59636b2e1d94a4533c86ddcfbf5c6477a6d9e936acb9e5e37",
+      "dispatch-scope.json": "452d841631bda2b44875c5633406a7d7ae3099c12f6c4d8d5202a5f4ae6eb6ca",
+      "foundation-266-115174703-retained-verification-collect-v1.service": "b4451d4dd9f09f1e532e8157daa26031836a46a87b978dca655f6bc3a8fa77b0",
+      "foundation-266-115174703-retained-verification-dispatch-v1.service": "cb1b929dcf6b0ea28f5899f99c0b46571c1aa92e72746f44dbab6025eb3cea59",
+      "installation.json": "3527e0160fe1cb98de694e3cd4f92064ecad3f38b7a8cff863a302f1f83272f7",
+      "verify-private.py": "a022c06982fe6116614f8d1bc7e973ee871b357e079d1b7908c44bb82fc938dc"
+    },
+    "previous": "horizon266-115174703-retained-private-verification-v1",
+    "previous_receipt": "installation.json",
+    "prior": {
+      "SHA256SUMS": "f0a084bd5e7a177304bae6dcf827c22e5a10935bc754c33bfa184fc16dac136e",
+      "deployment-seal-receipt.json": "d53cc1ba721513c59636b2e1d94a4533c86ddcfbf5c6477a6d9e936acb9e5e37",
+      "dispatch-scope.json": "452d841631bda2b44875c5633406a7d7ae3099c12f6c4d8d5202a5f4ae6eb6ca",
+      "foundation-266-115174703-retained-verification-collect-v1.service": "b4451d4dd9f09f1e532e8157daa26031836a46a87b978dca655f6bc3a8fa77b0",
+      "foundation-266-115174703-retained-verification-dispatch-v1.service": "cb1b929dcf6b0ea28f5899f99c0b46571c1aa92e72746f44dbab6025eb3cea59",
+      "installation.json": "3527e0160fe1cb98de694e3cd4f92064ecad3f38b7a8cff863a302f1f83272f7",
+      "verify-private.py": "a022c06982fe6116614f8d1bc7e973ee871b357e079d1b7908c44bb82fc938dc"
+    },
+    "producer_iid": "cec0bc6cd31440a1830a7b1211e1f574",
+    "registration": "46f11120373478f81d0bf9d85520e7219208b27887f9e965ddfbfeed81a7c91a",
+    "state": "horizon266-115174703-retained-private-verification-v1",
+    "watch_leaf": "dispatch-scope.json",
+    "watcher": "3de9f9cb65966f08aba970628d4a3b9f1f5d4bc54cfe3df7d263aa6de8bbce9e",
+    "watcher_iid": "0abc75bee6e647d590f281c79f6b994e",
+    "worker_collector": "727c1fc18d470ae0887ef3e0611b1ca8c21467f20af9f4731ae286129690f9a8"
+  }
+}
