@@ -29,6 +29,21 @@ class Retry(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 J['report_fields'](*args[:-2],wrong,args[-1])
 
+    def test_observed_native_verifier_admission(self):
+        read,_=T['reader']()
+        ref=dict(path='/var/lib/jetstreamer/horizon262-foundation-roster-227-98265248-retained-inert-1797165327762822932/roster.json',
+                 sha256='d9842132674dd2060600670f8e9e4b9b7cf431fcb63dace2c499fcd765cd226c')
+        actual=read(ref)
+        _,a,b=T['census'](read)
+        J['live_owners'](actual,a,b,read)
+        prior=Q['binding'](read)['activation']
+        J['B']['stage253'](actual,dict(J['A']['OLD'],staged=prior['staged']),read)
+        name=J['H']['VERIFIER']
+        self.assertEqual(actual['verification_handoffs'],{name:J['ADMISSION264']})
+        for bad in (J['LAUNCH264'],J['REG'],dict(J['ADMISSION264'],sha256='0'*64)):
+            with self.assertRaises(AssertionError):
+                J['live_owners'](dict(actual,verification_handoffs={name:bad}),a,b,read)
+
     def test_window(self):
         pair = dict(deadline='2026-12-13T12:48:36Z')
         cut = J['Q']['timestamp'](pair['deadline'])
@@ -49,6 +64,8 @@ class Retry(unittest.TestCase):
     def test_active_owners(self):
         read,_ = T['reader']()
         census,a,b = T['census'](read)
+        with self.assertRaises(AssertionError): J['live_owners'](census,a,b,read)
+        census['verification_handoffs'][J['H']['VERIFIER']]=J['ADMISSION264']
         J['live_owners'](census,a,b,read)
         for unit in (J['UNIT'],J['A']['UNIT'],J['H']['VERIFIER']):
             changed=copy.deepcopy(census)

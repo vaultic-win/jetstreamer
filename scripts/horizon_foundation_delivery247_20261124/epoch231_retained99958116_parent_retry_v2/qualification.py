@@ -19,7 +19,7 @@ HELPERS = HERE.with_name(DONOR) if CHECKOUT else HERE
 FILES = {
     "account_controller.py": "c64eeb5a45f8ce6e77567d6afc8da67485698f69c9aaa03eb78fd5d27bc1363c",
     "active212.py": "ca64273a646ff36cf8bdb2f5ef45f173878c90fdc0175ccb1a567b71d088ae57",
-    "current266.py": "f46b97e13d8038b3e044cd2561190bc7e9c20b79abff841ab2aa19ac77fd77f8",
+    "current266.py": "4bd41da7797ccbe758bff8f0f4e2d3ba27e02402b1ef2cab6f63227ee3e5e045",
     "current266_gate.py": "8c951da7631e1a5cc3f5ee06af63ddf4c68df8eb62a6cffe5ca037d73a94ea35",
     "dispatch.py": "1cffec7d9df25a3fca6958e353b35cd328009da54e3089b8dd1200d057266d68",
     "epoch227.py": "4202df05a2049bc96e96d1b5248f94b9ce0ce76f09edddf17ed09b8913e53818",
@@ -56,7 +56,7 @@ WINDOWS = {'copy': (360, 90), 'build': (900, 180), 'readback': (180, 0)}
 
 
 def sources():
-    return {name: (HERE if name == 'pricing.py' else HELPERS) / name for name in FILES}
+    return {name: (HERE if name in ('pricing.py','current266.py') else HELPERS) / name for name in FILES}
 
 
 def checked_sources():
@@ -82,6 +82,11 @@ def public_sources(root, tip):
         if name == 'pricing.py':
             assert raw.count(b'CPUS={38,44}') == 1
             raw = raw.replace(b'CPUS={38,44}',b'CPUS={16,17}')
+        if name == 'current266.py':
+            marker = b'HERE=Path(__file__).resolve().parent'
+            old = b"assert census['verification_handoffs'][H['VERIFIER']]==LAUNCH264"
+            assert raw.count(marker) == raw.count(old) == 1
+            raw = raw.replace(marker,marker+b'\n'+b"if HERE.name=='epoch231_retained99958116_parent_retry_v2':HERE=HERE.with_name('epoch227_98265248_startup_v5_aftereof5_post264failure')").replace(old,b"assert census['verification_handoffs'][H['VERIFIER']]==ADMISSION264")
         assert raw == path.read_bytes() == git('show', tip+':'+str(path.relative_to(root))), name
     return paths
 
