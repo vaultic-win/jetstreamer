@@ -35,6 +35,13 @@ def physical(unit,iid):
  assert not cgroup.exists()
  return dict(cgroup=True,invocation_processes=True)
 
+def journal_for_boot(unit,boot):
+ # Filter only this unit and boot, never the expected invocation. Any successor refuses.
+ argv=['/usr/bin/journalctl','--no-pager','--output=json','--lines=64','_PID=1','_UID=0','_BOOT_ID='+boot,'UNIT='+unit]
+ rows=[json.loads(line) for line in subprocess.check_output(argv,timeout=20).splitlines() if line]
+ assert 2<=len(rows)<=4
+ return rows
+
 def success(unit,iid,boot):
  rows=[json.loads(line) for line in subprocess.check_output(['/usr/bin/journalctl','--no-pager','--output=json','--lines=64','_PID=1','_UID=0','_BOOT_ID='+boot,'UNIT='+unit,'INVOCATION_ID='+iid],timeout=20).splitlines() if line]
  assert 0<len(rows)<64
@@ -60,6 +67,10 @@ def prepare(epoch,mode,bindings,contract,op,read,ref,*,manager=props,absent=phys
  assert manager(unit,FIELDS)==before
  drain=dict(schema='foundation-227-v7-peer-dispatch-closure-v1',unit=unit,invocation_id=iid,dispatch=dispatch_ref,
   manager=before,physically_drained=True,physical_absence=gone,publication_authorized=False,boot_id=boot,pid1_success=event)
+ if before['InvocationID']=='':
+  rows=journal_for_boot(unit,boot)
+  assert P['OLD']['archived_manager'](before,unit,iid,boot,event,rows)
+  drain['boot_journal']=rows
  target=P['disposition_path'](epoch,mode);drain_path=target.with_name(f'epoch-{epoch}-dispatcher-{iid}-drain.json')
  dr=reference(drain_path,drain)
  record=dict(schema='foundation-227-v7-after256-peer-disposition-v1',epoch=int(epoch),mode=mode,publication_authorized=False,
@@ -69,11 +80,17 @@ def prepare(epoch,mode,bindings,contract,op,read,ref,*,manager=props,absent=phys
  if mode=='verified-closed':
   record['verified_drain']=ref(state/'verified-drain.json')
   worker=manager(base['worker'],FIELDS);P['OLD']['inactive'](worker)
-  assert worker['Id']==base['worker'] and worker['InvocationID']==launch['owner']['InvocationID']
+  assert worker['Id']==base['worker'] and worker['InvocationID'] in ('',launch['owner']['InvocationID'])
   assert worker['Result']=='success' and worker['ExecMainStatus']=='0'
-  closed_event=pid1(base['worker'],worker['InvocationID'],boot)
+  worker_iid=launch['owner']['InvocationID']
+  closed_event=pid1(base['worker'],worker_iid,boot)
+  if worker['InvocationID']=='':
+   record['worker_boot_journal']=journal_for_boot(base['worker'],boot)
+   assert P['OLD']['archived_manager'](worker,base['worker'],worker_iid,boot,closed_event,record['worker_boot_journal'])
+   record['worker_manager']=worker
+   assert manager(base['worker'],FIELDS)==worker
   assert closed_event['__CURSOR']==read(record['verified_drain'])['pid1_success_cursor']
-  assert absent(base['worker'],worker['InvocationID'])==dict(cgroup=True,invocation_processes=True)
+  assert absent(base['worker'],worker_iid)==dict(cgroup=True,invocation_processes=True)
  else:
   assert manager(base['worker'],tuple(launch['owner']))==launch['owner']
  rr=reference(target,record);extra={dr['path']:drain,rr['path']:record}
@@ -83,6 +100,8 @@ def prepare(epoch,mode,bindings,contract,op,read,ref,*,manager=props,absent=phys
   return read(r)
  validated=P['preceding_worker'](epoch,bindings,rr,contract,op,read_capture,ref)
  assert manager(unit,FIELDS)==before and absent(unit,iid)==gone
+ if 'boot_journal' in drain:assert journal_for_boot(unit,boot)==drain['boot_journal']
+ if 'worker_boot_journal' in record:assert journal_for_boot(base['worker'],boot)==record['worker_boot_journal']
  return dict(schema='foundation-227-v7-peer-capture-v1',epoch=int(epoch),mode=mode,disposition=rr,
   records=[dict(reference=dr,value=drain),dict(reference=rr,value=record)],validated=validated,
   written=False,admission_issued=False,publication_authorized=False)
