@@ -39,6 +39,19 @@ class Tests(unittest.TestCase):
    self.assertNotIn(b'os.sched_setaffinity',files['admit.py'])
    self.assertEqual(files['current256.py'],C256.read_bytes())
    self.assertEqual(K['sha'](files['current266.py']),'9012c99a370d22bf2bf1c78434841d56b7b4a138ecec5b61fd14c20c1a2ac01b')
+ def test_additive_lifecycle_member_keeps_original_helper_and_child_recheck(self):
+  lifecycle=Path('/home/ubuntu/.jetstreamer-private/foundation253-status-compiler-v1049-dec13/scripts/horizon_foundation_delivery247_20261124/epoch256_peer_lifecycle_v1/lifecycle256.py').read_bytes()
+  value=P['prepare'](self.donor,self.mapping,self.inputs,T['read'],'a'*40,'b'*40,'c'*40,self.controls,self.controller,C256.read_bytes(),self.generated,lifecycle)
+  contract=json.loads(value['metadata']['contract.json'])
+  self.assertEqual(contract['controller_module'],'lifecycle256.py')
+  self.assertEqual(contract['lifecycle_sha256'],K['sha'](lifecycle))
+  for role,files in value['roles'].items():
+   self.assertEqual(files['current256.py'],C256.read_bytes());self.assertEqual(files['lifecycle256.py'],lifecycle)
+   self.assertEqual(len(contract['roles'][role]['member_hashes']),29)
+   self.assertIn(b"with_name('lifecycle256.py')",files['admit.py'])
+   self.assertIn(b"len(FILES)==29",files['admit.py'])
+   self.assertIn(b"_kit/'lifecycle256.py'",files['build.py'])
+   self.assertIn(b"_controls['archived']",files['build.py'])
  def test_all_sealed_members_and_old_collector_remain_exact(self):
   value=self.prepared();c=json.loads(value['metadata']['contract.json'])
   self.assertEqual(c['peer_collector'],self.donor['scope']['collector'])

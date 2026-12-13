@@ -73,6 +73,17 @@ def role_fields(role,row,body,donor,admitted,proof,spec,contract):
  assert admitted['controls']==contract['compiler_controls'] and admitted['deployment_plan']==row['plan']
  assert admitted['private_tmpfs_included_in_memory_max'] is True
  pair=admitted['control_pair'];prior=contract['compiler_controls']
+ controller=contract.get('controller_module','current256.py')
+ assert controller in ('current256.py','lifecycle256.py')
+ assert row['member_hashes']['current256.py']==contract['controller_sha256']
+ if controller=='lifecycle256.py':
+  assert row['member_hashes']['lifecycle256.py']==contract['lifecycle_sha256']
+  assert pair['peer_states'].keys()=={'212','266'}
+  for epoch,state in pair['peer_states'].items():
+   assert state['phase'] in ('replay','verifier','verified')
+   assert state['registration']==contract['peer_baselines'][epoch]['registration']
+ else:assert contract.get('lifecycle_sha256') is None
+
  assert pair['report']==admitted['completed_report'] and pair['activation']==prior and pair['publication_authorized'] is False
  assert pair['scope_bindings']['roster_release']==contract['admission_release']
  assert pair['active266']['registration']==contract['peer_baselines']['266']['registration']

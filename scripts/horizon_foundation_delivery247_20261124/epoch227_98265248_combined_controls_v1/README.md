@@ -114,3 +114,34 @@ Parent still owns source publication, helper qualification, all seals, actual
 compilation/drains, peer installation, reporting integration and final production
 admission. E231 and E229 production additions must use separate exact composition
 and qualification; they are not implicitly enrolled by this package.
+
+## Peers whose after256 dispatcher has already run
+
+A used dispatcher must remain installed. Pass each actual peer independently as
+either the new after227 verified-installation reference or the original-after256
+disposition returned by the sealed gate's `capture_peer`. A terminal receipt
+alone does not authorize this branch. It requires the original verifier launch,
+admission, successful dispatcher PID 1 event and physical drain. Full closure
+additionally requires the matching full PoH, strict overlap and verified drain.
+Both old E256 controls and the new E227 triple/release remain bound.
+
+The parent holds the campaign lock and calls
+`gate['capture_peer'](bindings, epoch_string, mode, bound, reference, git, tip)`
+for mode `verification-started` or `verified-closed`. It returns metadata only:
+no files, service, link or reservation is changed. Persist its two records
+exclusively at the returned canonical paths with the normal durable immutable
+writer, revalidate the gate and readbacks, and include the returned disposition
+reference in `plan['peer_bindings']`. Preserve the recorded original dispatcher
+and collector symlinks. The producer launcher then requires the fresh native
+census's exact original verifier admission, unit, PID and invocation. A closing
+collector remains fully charged if it is still active. A changed phase between
+capture and launch refuses admission until the actual disposition is updated.
+
+For compiler admission after either peer turns over, use the shared additive
+`epoch256_peer_lifecycle_v1/lifecycle256.py` controller API and pass its exact
+source as the optional last `lifecycle_source` argument to `prepare`. The old
+`controller_source` argument remains the original current256.py bytes. This
+produces 29 members, preserving original current256.py and adding lifecycle256.py.
+Both the admission and child archived check use the additive helper; the contract
+and acceptance pin both member digests. The 28-member mode remains available only
+for its original live-producer preconditions. No new native build was run here.

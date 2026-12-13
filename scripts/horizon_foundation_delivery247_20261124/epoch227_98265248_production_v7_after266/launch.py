@@ -409,6 +409,10 @@ def peer_binding_fields(plan,proof):
         assert row['epoch']==int(epoch) and row['publication_authorized'] is False
         assert row['mode'] in ('qualified-dispatch','verification-started','verified-closed')
         assert row['evidence'] and all(set(r)=={'path','sha256'} for r in row['evidence'])
+        if row.get('original_dispatch_retained'):
+            assert row['accepted_controls']==plan['accepted_controls']
+            assert row['native_release']==plan['native_release']
+            assert row['preceding_controls']==plan['delivery256_controls']
         if epoch=='264':
             assert row['mode']=='verified-closed'
             assert row['strict_verified'] is row['collector_drained'] is True
@@ -445,10 +449,37 @@ def admission_controls(reference,plan):
     return result
 
 
+
+def peer_census_fields(rows,census):
+    """A stored launch is historical; the fresh native census proves current use."""
+    for epoch,row in rows.items():
+        if not row.get('original_dispatch_retained'):continue
+        owners=census['owners'];handoffs=census['verification_handoffs']
+        assert row['producer_unit'] not in owners and row['dispatcher_unit'] not in owners
+        worker=row['worker_unit'];collector=row['collector_unit']
+        if row['mode']=='verification-started':
+            assert worker in owners and collector not in owners
+            assert handoffs[worker]==row['verifier_admission']
+            current=owners[worker]['systemd'];original=row['verifier_owner']
+            assert all(current[k]==original[k] for k in ('Id','InvocationID','MainPID','ControlGroup','AllowedCPUs','MemoryMax','MemorySwapMax'))
+            assert current['ActiveState']=='active'
+            assert owners[worker]['process_start_ticks']>0
+        else:
+            assert row['mode']=='verified-closed' and worker not in owners
+            # The collector may still be finishing its verified-drain receipt;
+            # it remains an exactly enrolled, fully charged native census owner.
+            if collector in owners:
+                assert handoffs[collector]==row['completion']
+                assert owners[collector]['systemd']['ActiveState']=='active'
+            else:assert collector not in handoffs
+    return rows
+
+
 def fit_now(fitter,census,quote,PROFILE,donor,own_controller=False):
     quote_fields(quote,PROFILE)
     assert 0<=time.time()-quote['recorded_unix_seconds']<90
     deadline=report_deadline(census,donor,own_controller)
+    peer_census_fields(donor['peers'],census)
     if own_controller:
         witness=bound(ref(STATE/'controller-launch.json'));row=props(CONTROLLER,OWNER_KEYS)
         controller_identity(row,os.getpid(),os.environ['INVOCATION_ID'])

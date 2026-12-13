@@ -7,7 +7,7 @@ def load(name,**shared):
 D=load('prior_gate.py')
 E=load('delivery256_gate.py')
 Q=load('qualification.py',D=D,E=E)
-P=load('peers.py')
+P=load('peers.py',OLD=load('old_peers.py'))
 BASE_DIR=Q['BASE'];ROLES=Q['ROLES'];KEYS=Q['KEYS'];hex_id=D['hex_id'];exact=D['exact']
 SCHEMA='foundation-227-98265248-after256-qualified-controls-v1'
 def validate_controls(bindings,read,git,tip):
@@ -33,3 +33,10 @@ def verify(scope,builds,release,read,git,tip):
 def validate_peers(bindings,refs,read,ref,git,tip):
  result=validate_controls(bindings,read,git,tip)
  return P['validate'](bindings,refs,read,ref,git,tip,result['contract'],Path(__file__))
+
+def capture_peer(bindings,epoch,mode,read,ref,git,tip):
+ # Parent must hold the campaign lock. Capture itself never writes a receipt.
+ result=validate_controls(bindings,read,git,tip)
+ contract=result['contract']
+ op=P['operators'](contract,read,ref,git,tip,Path(__file__))[epoch]
+ return load('capture_peer.py',P=P)['prepare'](epoch,mode,bindings,contract,op,read,ref)
