@@ -42,7 +42,7 @@ def compare_published_sources(git,build,tip,release):
     reference=release["source_policy"]
     assert reference["path"]==str(RUNTIME/"control-source-policy.json")
     policy=bound(reference)
-    assert policy["schema"]=="foundation-229-99001853-after231-source-policy-v5"
+    assert policy["schema"]=="foundation-231-99958116-after227-source-policy-v1"
     rev=build["source_revision"]
     assert rev==policy["private"]==release["source_revision"]
     base,restored=policy["base"],policy["restored"]
@@ -54,7 +54,7 @@ def compare_published_sources(git,build,tip,release):
     aliases=policy["aliases"]
     assert len(aliases)==len(set(aliases.values())) and all(k!=v for k,v in aliases.items())
     manifest=policy["published"]
-    assert build["source_hashes"] and policy["compiled_unique"]==947 and len(manifest)==1070
+    assert build["source_hashes"] and policy["compiled_unique"]==940 and len(manifest)==1054
     for path,digest in build["source_hashes"].items():
         assert path==str(Path(path)) and not Path(path).is_absolute() and ".." not in Path(path).parts
         published=aliases.get(path,path)
@@ -259,7 +259,7 @@ def drained_inputs():
         assert path.resolve()==path and stat.S_ISREG(st.st_mode) and st.st_uid==1000 and h["ident"](st)==item["identity"]
     return dict(terminal=t_ref,registration=t["launch"],watcher=h["reference"](RUNTIME/"terminal-watcher.json"),pid1_success=journal)
 
-PROJECTORS = {'account_controller.py': '3775dac894a0d9ff3c35685697d125afa9aa454db7b907e31ac06a7694f8ce3e', 'account_controller_previous.py': '714f80cc3d71ec50900062bd5d0246193760452873564752eac6e30693fa6f5a', 'account_controller_v1.py': 'c64eeb5a45f8ce6e77567d6afc8da67485698f69c9aaa03eb78fd5d27bc1363c'}
+PROJECTORS = {'account_controller.py': '8764662b89645f9f9ad351f1d08e83cdc380b398a8c9cd782e6082ebf3350aff', 'account_controller_previous.py': '714f80cc3d71ec50900062bd5d0246193760452873564752eac6e30693fa6f5a', 'account_controller_v1.py': 'c64eeb5a45f8ce6e77567d6afc8da67485698f69c9aaa03eb78fd5d27bc1363c'}
 
 
 def project_registered_controller(census):
@@ -345,7 +345,7 @@ def dispatch(scope_sha):
     assert scope["handback_unit"]==DISPATCH
     # Bind the actor bytes to the controlling release before it can request verification.
     expected_path=scope["actor_source"]
-    assert expected_path=="scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_enrollment_dec13/verify_private_after231_retained229_v5_dec13.py"
+    assert expected_path=="scripts/horizon_foundation_delivery247_20261124/epoch231_99958116_enrollment_dec13/verify_private.py"
     merged=scope["actor_revision"]
     assert re.fullmatch(r"[0-9a-f]{40}",merged)
     tip=git("rev-parse","origin/account-updates").decode().strip()

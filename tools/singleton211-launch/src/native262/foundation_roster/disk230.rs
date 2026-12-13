@@ -308,12 +308,6 @@ pub(super) fn ext4_receipt_schemas(scope: &focused::Focused) -> (String, String)
         (recorder266_115133733::ADMISSION_SCHEMA.to_owned(), recorder266_115133733::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == retained266_115155416::UNIT {
         (retained266_115155416::ADMISSION_SCHEMA.to_owned(), retained266_115155416::RELEASE_SCHEMA.to_owned())
-    } else if scope.unit == retained266_115161723::UNIT {
-        (retained266_115161723::ADMISSION_SCHEMA.to_owned(), retained266_115161723::RELEASE_SCHEMA.to_owned())
-    } else if scope.unit == retained266_115167580::UNIT {
-        (retained266_115167580::ADMISSION_SCHEMA.to_owned(), retained266_115167580::RELEASE_SCHEMA.to_owned())
-    } else if scope.unit == retained266_115174703::UNIT {
-        (retained266_115174703::ADMISSION_SCHEMA.to_owned(), retained266_115174703::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == retained266_115150480::UNIT {
         (retained266_115150480::ADMISSION_SCHEMA.to_owned(), retained266_115150480::RELEASE_SCHEMA.to_owned())
     } else if scope.unit == retained266_115143762::UNIT {
@@ -326,12 +320,6 @@ pub(super) fn ext4_receipt_schemas(scope: &focused::Focused) -> (String, String)
         (format!("foundation-epoch{}-focused-admission-v1", scope.epoch),
          format!("foundation-epoch{}-{}-disk-guard-release-fit-v1", scope.epoch, scope.last))
     }
-}
-
-pub(super) fn checked_ext4_owner_affinity(scope: &focused::Focused, owner: &Value) -> Result<()> {
-    ensure!(units::parse_cpu_list(text(owner, "AllowedCPUs")?)? == units::parse_cpu_list(scope.cpus)?
-        && owner["MemorySwapMax"] == "0", "ext4 producer CPU or swap limit changed");
-    Ok(())
 }
 
 pub(super) fn live_ext4(
@@ -356,13 +344,7 @@ pub(super) fn live_ext4(
     let plan_ref = binding(&launch["guard_plan"])?;
     let plan = plan_ref.sealed()?;
     let active = binding(&launch["active_guard"])?;
-    let guard=if scope.unit==retained229_99001853_v5::UNIT {
-        let value=active.json()?;
-        let id=text(&value,"guard_invocation_id")?;
-        ensure!(hex(id,32) && active.path==state.join(format!("guard-receipts/sample-{id}.json")),
-            "V5 guard evidence path changed");
-        value
-    } else { active.sealed()? };
+    let guard = active.sealed()?;
     let release = binding(&launch["guard_release_fit"])?.sealed()?;
     let startup = binding(&release["startup_release"])?.sealed()?;
     let held = binding(&startup["source_sample"])?.json()?;
@@ -433,7 +415,7 @@ pub(super) fn live_ext4(
             && focused_quote["minimum_free_bytes"] == floor
             && plan_ref.path == state.join("guard-plan.json")
             && plan["filesystem"] == "/home/ubuntu"
-            && plan["worker_root"] == (if scope.unit == retained229_99001853_v5::UNIT { retained229_99001853_v5::VISIBLE } else { scope.root })
+            && plan["worker_root"] == scope.root
             && plan["unit"] == scope.unit
             && plan["invocation_id"] == invocation
             && plan["maximum_root_physical_bytes"] == scope.scratch_cap
@@ -463,6 +445,9 @@ pub(super) fn live_ext4(
             && guard["plan_sha256"] == plan_ref.sha256
             && guard["producer_invocation_id"] == invocation
             && guard["producer"]["pid"] == pid
+            && units::parse_cpu_list(text(&owner, "AllowedCPUs")?)?
+                == units::parse_cpu_list(scope.cpus)?
+            && owner["MemorySwapMax"] == "0"
             && (mapped.dev(), mapped.ino()) == (sealed.dev(), sealed.ino())
             && (scratch.dev(), scratch.ino()) == (backing.dev(), backing.ino())
             && scratch.dev() == DEVICE
@@ -473,20 +458,7 @@ pub(super) fn live_ext4(
     if scope.unit == retained266_115155416::UNIT {
         retained266_115155416::live_startup(&startup, &profile, invocation, pid, mount_ns)?;
     }
-    if scope.unit == retained266_115161723::UNIT {
-        retained266_115161723::live_startup(&startup, &profile, invocation, pid, mount_ns)?;
-    }
-    if scope.unit == retained266_115167580::UNIT {
-        retained266_115167580::live_startup(&startup, &profile, invocation, pid, mount_ns)?;
-    }
-    if scope.unit == retained266_115174703::UNIT {
-        retained266_115174703::live_startup(&startup, &profile, invocation, pid, mount_ns)?;
-    }
-    if scope.unit == retained229_99001853_v5::UNIT {
-        retained229_99001853_v5::live_startup(&launch, &startup, &profile, invocation, pid, mount_ns)?;
-    }
     focused::Focused::verify_live_readonly_inputs(&profile, pid)?;
-    checked_ext4_owner_affinity(scope, &owner)?;
     let memory = live::finite_owner(&owner, scope.unit, invocation, scope.producer_memory)?;
     Ok(LiveReplay {
         reference,
@@ -502,58 +474,6 @@ pub(super) fn live_ext4(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn retained_266_115161723_active_service_affinity_preserves_the_exact_six_cores() -> Result<()> {
-        let scope = &focused::RETAINED_115161723_266;
-        let owner = json!({"AllowedCPUs":"56-61","MemorySwapMax":"0"});
-        checked_ext4_owner_affinity(scope, &owner)?;
-        for cpus in ["56-60", "56-62", "56-63", "56-61,120-125", "0-5"] {
-            let mut changed=owner.clone();changed["AllowedCPUs"]=json!(cpus);
-            assert!(checked_ext4_owner_affinity(scope,&changed).is_err(), "{cpus}");
-        }
-        for swap in [Value::Null,json!("1"),json!("max")] {
-            let mut changed=owner.clone();changed["MemorySwapMax"]=swap;
-            assert!(checked_ext4_owner_affinity(scope,&changed).is_err());
-        }
-        assert_eq!(scope.producer_memory,192 << 30);
-        assert_eq!(scope.scratch_cap,160 << 30);
-        Ok(())
-    }
-    #[test]
-    fn retained_266_115167580_active_service_affinity_preserves_the_exact_six_cores() -> Result<()> {
-        let scope = &focused::RETAINED_115167580_266;
-        let owner = json!({"AllowedCPUs":"56-61","MemorySwapMax":"0"});
-        checked_ext4_owner_affinity(scope, &owner)?;
-        for cpus in ["56-60", "56-62", "56-63", "56-61,120-125", "0-5"] {
-            let mut changed=owner.clone();changed["AllowedCPUs"]=json!(cpus);
-            assert!(checked_ext4_owner_affinity(scope,&changed).is_err(), "{cpus}");
-        }
-        for swap in [Value::Null,json!("1"),json!("max")] {
-            let mut changed=owner.clone();changed["MemorySwapMax"]=swap;
-            assert!(checked_ext4_owner_affinity(scope,&changed).is_err());
-        }
-        assert_eq!(scope.producer_memory,192 << 30);
-        assert_eq!(scope.scratch_cap,208 << 30);
-        Ok(())
-    }
-    #[test]
-    fn retained_266_115174703_active_service_affinity_preserves_the_exact_six_cores() -> Result<()> {
-        let scope = &focused::RETAINED_115174703_266;
-        let owner = json!({"AllowedCPUs":"56-61","MemorySwapMax":"0"});
-        checked_ext4_owner_affinity(scope, &owner)?;
-        for cpus in ["56-60", "56-62", "56-63", "56-61,120-125", "0-5"] {
-            let mut changed=owner.clone();changed["AllowedCPUs"]=json!(cpus);
-            assert!(checked_ext4_owner_affinity(scope,&changed).is_err(), "{cpus}");
-        }
-        for swap in [Value::Null,json!("1"),json!("max")] {
-            let mut changed=owner.clone();changed["MemorySwapMax"]=swap;
-            assert!(checked_ext4_owner_affinity(scope,&changed).is_err());
-        }
-        assert_eq!(scope.producer_memory,224 << 30);
-        assert_eq!(scope.scratch_cap,272 << 30);
-        Ok(())
-    }
 
     #[test]
     fn candidate_cpu_and_guard_charges_match_the_ext4_trial() -> Result<()> {
