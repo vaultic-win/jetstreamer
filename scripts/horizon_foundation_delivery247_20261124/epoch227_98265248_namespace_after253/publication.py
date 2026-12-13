@@ -13,7 +13,8 @@ OLD=S/'epoch227_98265248_namespace'
 GUARD=S/'epoch227_98265248_guard_after253'
 BASE='5f6e51effb96345feb473d5c5ae1fbbac8c0416f'
 RETRY=('publication.py','capacity.py','contract.py','selection.py','alias.py','lineage.py',
-       'fixture.py','fixture_eof.py','handoff.py','worker_exec_probe.py','mount_namespace.py')
+       'fixture.py','fixture_eof.py','handoff.py','worker_exec_probe.py','mount_namespace.py',
+       'parent_compatibility.py','epoch212_presence.rs.blob')
 REUSE=('previous-scope.json','recipe-template.json','source-preparation.json','guard_proof.py')
 BRIDGE=('bridge.py','history.py')
 B=runpy.run_path(str((HERE if HERE==KIT else HERE.parents[2]/GUARD)/'bridge.py'))

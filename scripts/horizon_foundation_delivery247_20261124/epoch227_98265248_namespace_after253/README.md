@@ -122,3 +122,17 @@ sudo -n /usr/bin/python3 -IB "$KIT/handoff.py" --source-sha "$SOURCE_SHA" --deni
 
 A failed check leaves its evidence in place. Do not repeat an occupied
 generation, reset the old units, remove evidence or change V1 permissions.
+
+### Historical parent source compatibility
+
+The original sealed parent and worker controls remain unchanged. The namespace
+package adapts only their source lookup at the actual current published tip:
+`jetstreamer-node/src/epoch212_presence.rs` retains its current E212 digest,
+and the original E227 compiler input is verified through the exact
+`epoch212_presence.rs.blob` copy in this package. All historical commits,
+other source inputs, receipts, artifact hashes and physical drain checks keep
+the original validators. No old tip substitutes for the current tip.
+
+Run `sudo -n /usr/bin/python3 -IB "$W/test_parent_compatibility.py"` for the
+closed-metadata comparison and mutation regressions. This test starts no
+process, compiler, fixture or replay service and reads no payload.

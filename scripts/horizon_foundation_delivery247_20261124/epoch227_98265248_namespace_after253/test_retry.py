@@ -148,7 +148,7 @@ class Metadata(unittest.TestCase):
     def test_namespace_sources(self):
         blobs={n:(ROOT/n).read_bytes() for n in P['sources']()}
         files=P['render'](blobs)
-        self.assertEqual(len(files),25)
+        self.assertEqual(len(files),27)
         self.assertNotIn('node',files)
         self.assertNotIn('worker',files)
         for name in P['B']['ORIGINAL']:

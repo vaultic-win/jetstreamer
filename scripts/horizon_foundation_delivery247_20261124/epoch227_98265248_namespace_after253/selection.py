@@ -60,7 +60,7 @@ def parent_inputs(drain_ref,worker_ref,q):
         expected=binding['controls'][name]
         assert ref(CONTROL/name)==expected and expected['sha256'] in op.values()
     real=runpy.run_path(str(CONTROL/'launch.py'))
-    installed,release=real['check']()
+    installed,release=runpy.run_path(str(HERE/'parent_compatibility.py'))['check'](real)
     assert installed==binding and release['build']==q['ACCEPTED']['native']
     reader=real['M']
     assert reader['current_boot']()==w['boot_id']==d['boot_id']
