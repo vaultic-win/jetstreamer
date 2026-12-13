@@ -1,0 +1,134 @@
+{
+  "commands": [
+    {
+      "argv": [
+        "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+        "--edition=2024",
+        "-C",
+        "opt-level=1",
+        "-C",
+        "link-arg=-Wl,--threads=1",
+        "-L",
+        "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+        "--extern",
+        "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+        "--extern",
+        "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+        "--extern",
+        "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+        "/home/ubuntu/.jetstreamer-private/foundation264-successor114156709-v3-dec13/tools/horizon257-source-profile/src/bin/epoch264_114156709_retained_v3_source.rs",
+        "--test",
+        "--emit=link,dep-info",
+        "-o",
+        "/var/lib/jetstreamer/horizon264-114156709-retained-v3-source-build-dec13-v1/output/source-tests"
+      ],
+      "phase": "test-compile"
+    },
+    {
+      "argv": [
+        "/var/lib/jetstreamer/horizon264-114156709-retained-v3-source-build-dec13-v1/output/source-tests",
+        "--test-threads=1"
+      ],
+      "phase": "tests",
+      "required_passed": 11,
+      "required_selectors": [
+        "tests::exact_v3_transition_retains_input_identity_and_pending_gates",
+        "tests::stale_or_failed_registration_cannot_be_promoted",
+        "tests::only_exact_held_destination_relocation_is_allowed",
+        "tests::wrong_fresh_gcs_identity_is_rejected",
+        "tests::raw_zero_overflow_skip_and_noncontiguous_extents_are_rejected",
+        "tests::post_success_late_guard_requires_exact_event_and_order",
+        "tests::normal_guard_requires_drain_and_cannot_mask_failed_branch",
+        "tests::full_strict_and_pid1_closure_are_independent_required_gates",
+        "tests::closed_unit_rejects_live_or_foreign_owner",
+        "tests::rpc_page_is_finalized_ordered_and_request_bound",
+        "tests::physical_closure_requires_actual_pid1_and_all_drains"
+      ]
+    },
+    {
+      "argv": [
+        "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+        "--edition=2024",
+        "-C",
+        "opt-level=1",
+        "-C",
+        "link-arg=-Wl,--threads=1",
+        "-L",
+        "dependency=/home/ubuntu/workspace/jetstreamer/target/release/deps",
+        "--extern",
+        "anyhow=/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib",
+        "--extern",
+        "serde_json=/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib",
+        "--extern",
+        "sha2=/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib",
+        "/home/ubuntu/.jetstreamer-private/foundation264-successor114156709-v3-dec13/tools/horizon257-source-profile/src/bin/epoch264_114156709_retained_v3_source.rs",
+        "--emit=link,dep-info",
+        "-o",
+        "/var/lib/jetstreamer/horizon264-114156709-retained-v3-source-build-dec13-v1/output/source"
+      ],
+      "phase": "source-compile"
+    },
+    {
+      "argv": [
+        "/var/lib/jetstreamer/horizon264-114156709-retained-v3-source-build-dec13-v1/output/source",
+        "prepare",
+        "/var/lib/jetstreamer/horizon264-114156709-retained-v3-source-build-dec13-v1/output/static-source.json"
+      ],
+      "phase": "actual-static-source-validation"
+    }
+  ],
+  "compiler_admission": {
+    "all_rustc_and_dependency_hashes_rechecked": true,
+    "exact_current_owners_including_231_required": true,
+    "fresh_full_fit": null,
+    "parent_timing_required": true,
+    "proof_required_before_any_command": true,
+    "qualified_current_roster": null
+  },
+  "compiler_started": false,
+  "dependencies": {
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libanyhow-5e6d7aa3e78d5ad7.rlib": "90f06f773ac88133929fe4290dae13bcac1c7723018d3bb6134ed66efb731f6b",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libserde_json-6ff4b8d59ee742d8.rlib": "37a3e71a8345706eb51352810e7129289f8e06e3fc28ea851bef62c0282a3074",
+    "/home/ubuntu/workspace/jetstreamer/target/release/deps/libsha2-104d7c128ea151cf.rlib": "495dc81f6c49f9482401e64c2f54ae61ec7a6fb364125c934ea83e4d44515cb0"
+  },
+  "donor_build": {
+    "path": "/var/lib/jetstreamer/horizon264-114149276-retained-source-build-dec12-v1/accepted-build.json",
+    "sha256": "da65e9dc33e1f31b68bab0f4ac59f3e03f8529c3529639d10bb6461663034df7"
+  },
+  "inherited_recipe": {
+    "path": "/home/ubuntu/.jetstreamer-private/queue-audit-20261210.vrXfEf6g/264-next-114156709/source-qualification-recipe-c9f50b70c94e.json",
+    "sha256": "3d8aa0a45cdc98c4ec0046feca070a6abce8d141562e5fc48a81f46e58a90571"
+  },
+  "predecessor_closed": false,
+  "proposed_envelope": {
+    "logical_cpus": "root selects from fresh full roster",
+    "memory_max_bytes": 1073741824,
+    "memory_swap_max_bytes": 0,
+    "persistent_growth_bytes": 134217728,
+    "physical_cpus": 2,
+    "reserved": false,
+    "runtime_max_seconds": 120
+  },
+  "publication_authorized": false,
+  "replay_admitted": false,
+  "rust_tests_executed": false,
+  "rustc": {
+    "path": "/home/ubuntu/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc",
+    "sha256": "3690cc576ede140504698405d5d8fa3826aaadbe71699c6c4ed0a565d6f493e2"
+  },
+  "schema": "foundation-264-114156709-retained-v3-inert-source-recipe-v1",
+  "separate_future_closure_command": [
+    "/var/lib/jetstreamer/horizon264-114156709-retained-v3-source-build-dec13-v1/output/source",
+    "close",
+    "/var/lib/jetstreamer/horizon264-114156709-retained-v3-source-build-dec13-v1/output/static-source.json",
+    "ACTUAL_STATIC_PACKET_SHA256",
+    "ACTUAL_CLOSURE_REFERENCES_PATH",
+    "ACTUAL_CLOSURE_REFERENCES_SHA256",
+    "/var/lib/jetstreamer/horizon264-114156709-retained-v3-source-build-dec13-v1/output/source-candidate.json"
+  ],
+  "source": {
+    "path": "/home/ubuntu/.jetstreamer-private/foundation264-successor114156709-v3-dec13/tools/horizon257-source-profile/src/bin/epoch264_114156709_retained_v3_source.rs",
+    "sha256": "4ccff308e0bcaefdef120e0bf54b699f8efcdbfdf265cbdc8b133a61d0e8ed82"
+  },
+  "source_prepared": false
+}
