@@ -51,6 +51,17 @@ A future E231 owner requires corresponding enrollment before overlap.
 
 ## Independent copy
 
+V1 stopped before admission when its preassigned CPU mask conflicted with
+the shared fitter. Keep the original refusal evidence and the v1 scope
+history. The original refusal receipt is `227-cache-copy-refusal-v1023-dec13-v1.json`
+with SHA-256 `3e3238761e993e90b30563705093a527f1d2a9f72f550682a0ba07181b0cae5a`.
+The v2 command enters the memory and runtime limited scope with
+the full inherited CPU mask. After the locked fit succeeds, the copy
+process restricts itself and its children to CPUs 38–41 before reading
+the cache. Preparation and launch recheck the v2 scope's PID 1 completion
+and physical drain. The worker and parent compiler entrypoints already
+apply their CPU limits only to the admitted child.
+
 Root may schedule this after publication, separately from the worker and
 any other admission. It requires CPUs 38–41 and excludes siblings 102–105,
 1 GiB RAM, zero swap, 12 GiB plus 16 MiB disk and strictly more than 360
@@ -61,8 +72,8 @@ headroom are separate. A failed staging directory remains available for
 diagnosis.
 
 ```sh
-sudo -n systemd-run --scope --quiet --unit=foundation227-98265248-cache-copy-v1.scope \
-  --property=AllowedCPUs=38-41 --property=MemoryMax=1G --property=MemorySwapMax=0 \
+sudo -n systemd-run --scope --quiet --unit=foundation227-98265248-cache-copy-v2.scope \
+  --property=MemoryMax=1G --property=MemorySwapMax=0 \
   --property=RuntimeMaxSec=300 -- /usr/bin/python3 -IB "$A/seed_cache.py" \
   "$REPORT" "$SHA" "$REV" "$NATIVE" "$RELEASE"
 ```
