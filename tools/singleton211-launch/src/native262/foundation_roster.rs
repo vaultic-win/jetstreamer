@@ -2063,6 +2063,43 @@ fn physical_stop_288(n: &mut Native, booking: &Value) -> Result<Option<Bound>> {
 #[cfg(test)]
 mod roster_tests {
     #[test]
+    fn retained231_99958116_quote_charges_the_four_producers_guard_and_watcher() -> Result<()> {
+        use super::*;
+        let flag = std::ffi::OsStr::new("--retained231-99958116-quote");
+        assert!(controller_for_command(Some(flag), &mut std::iter::empty())?.is_none());
+        let spec = focused_for_command(flag).context("retained epoch 231 quote")?;
+        let watcher = &focused::RETAINED_99958116_231_WATCHER;
+        assert_eq!(spec.unit, retained231_99958116::UNIT);
+        assert_eq!(watcher.replay.unit, spec.unit);
+        assert!(spec.is_hourly_231() && focused::first_hourly(spec.unit).is_none());
+        assert_eq!(spec.cpus, "16-19");
+        assert_eq!((watcher.guard_cpu, watcher.terminal_cpu), (26, 27));
+        let mut reserved = units::parse_cpu_list(spec.cpus)?;
+        assert!(reserved.insert(26) && reserved.insert(27));
+        assert_eq!(reserved, units::parse_cpu_list(watcher.all_cpus)?);
+        let quote = json!({"cpu_affinity": reserved});
+        let width = retained_231_quote_width(spec.unit);
+        assert_eq!(width, 6);
+        assert_eq!(units::affinity_width(&quote, width)?, "16 17 18 19 26 27");
+        assert!(units::affinity_width(&quote, 8).is_err());
+        assert!(units::affinity_width(&json!({"cpu_affinity":[16,17,18,19,26]}), width).is_err());
+        let physical = units::parse_cpu_list(watcher.exclusive)?;
+        assert_eq!(physical, units::parse_cpu_list("16-19,26-27,80-83,90-91")?);
+        replay296::verify_cpu_group(watcher.all_cpus, &physical)?;
+        for cpu in &physical {
+            assert!(require_disjoint_cpus(231, &physical, "other", &json!({"AllowedCPUs":cpu.to_string()})).is_err());
+        }
+        let old = &focused::RETAINED_99950049_231_WATCHER;
+        let old_width = retained_231_quote_width(old.replay.unit);
+        assert_eq!(old_width, 8);
+        let old_quote = json!({"cpu_affinity":units::parse_cpu_list(old.all_cpus)?});
+        units::affinity_width(&old_quote, old_width)?;
+        assert!(units::affinity_width(&old_quote, width).is_err());
+        assert!(units::affinity_width(&quote, old_width).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn startup264_production_cli_dispatch_preserves_retry_and_rejects_unknown() -> Result<()> {
         use super::*;
         let production = std::ffi::OsStr::new("--retained264-114149276-startup3-disk-quote");
@@ -2429,6 +2466,11 @@ mod roster_tests {
         split_sample["active"].as_array_mut().unwrap().last_mut().unwrap()["phase"] = json!("replay");
         assert!(fleet_roster(&split_sample, &booking, &none, &deliveries, &registered).is_err());
     }
+}
+
+// The retained quote includes the producer, guard and terminal watcher.
+fn retained_231_quote_width(unit: &str) -> usize {
+    if unit == retained231_99958116::UNIT { 6 } else { 8 }
 }
 
 fn check_first_hourly_placement(scope: &focused::FirstHourly, all_cpus: &str) -> Result<()> {
@@ -4261,7 +4303,12 @@ fn measure(
     };
     let cpu_width = if census { 0 }
         else if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
-        else if retained_231 || extension_231 { 8 }
+        else if retained_231 || extension_231 {
+            let Some(Quote::Focused(scope, _)) = &quote else {
+                bail!("retained epoch 231 requires its focused quote")
+            };
+            retained_231_quote_width(scope.unit)
+        }
         else if hourly_231 { 7 }
         else if first_hourly_quote.is_some_and(|scope| six_cpu_hourly_producer(scope.replay.unit)) { 6 }
         else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || [disk264::UNIT, disk264::successor::UNIT, disk264_standalone::UNIT, disk264_standalone::RETRY_UNIT, standalone264_114121424::UNIT, standalone264_114128536::UNIT, standalone264_114135306::UNIT, disk229_standalone::UNIT, causal229_98986209::UNIT, later229_98986209::UNIT, third229_98986209::UNIT, fourth229_98986209::UNIT, retained229_98994104::UNIT, fifth229_98994104::UNIT, disk229_trace::UNIT, recovered212_91642648::UNIT, retained212_91649763::UNIT, retained212_91656907::UNIT, retained212_91664048::UNIT, retained212_91671049::UNIT, retained212_91677935::UNIT, retained212_91685157::UNIT].contains(&scope.replay.unit) || focused::corrected_212(scope.replay.unit)) { 4 }
