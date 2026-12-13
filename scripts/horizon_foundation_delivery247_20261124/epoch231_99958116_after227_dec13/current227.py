@@ -20,8 +20,8 @@ PARENT=HERE.parent
 ROUTE='epoch227_98265248_after256_peers_v1'
 GUARD='horizon-227-checkpoint-98265248-retained-protective-v7'
 PACKAGE=Path('scripts/horizon_foundation_delivery247_20261124')
-OPERATOR227=Path('/home/ubuntu/.jetstreamer-private/foundation227-joint-operator-v1052-dec13')
-GATE227='0cfa38d87f256ed0a0889f3cb7d423a162d0a47cea2234e21c3d58dd763a890a'
+OPERATOR227=Path('/home/ubuntu/.jetstreamer-private/foundation227-sealed-peer-lifetime-v1053-dec13')
+GATE227='6d8d83be9ff34df6599f1abb1d19f41c866e38e0b3acea8b93962f5a29f057de'
 NAMES227={'transition.py','transition212.py','transition266.py','dispatch212.py','dispatch266.py',
           'account_controller.py','account_controller_previous.py','account_controller_v1.py','source_gate.py'}
 

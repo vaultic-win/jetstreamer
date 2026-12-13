@@ -112,7 +112,7 @@ class Gate(unittest.TestCase):
         for k in ('installation.json','foreign.py','../foreign.py','launch-plan.json'):
             self.assertEqual(f(folder/k),'sealed')
         self.assertEqual(len(C['NAMES227']),9)
-        self.assertEqual(str(C['OPERATOR227']),'/home/ubuntu/.jetstreamer-private/foundation227-joint-operator-v1052-dec13')
+        self.assertEqual(str(C['OPERATOR227']),'/home/ubuntu/.jetstreamer-private/foundation227-sealed-peer-lifetime-v1053-dec13')
 
     def test_cannot_substitute_active_peers(self):
         t,part,peer,q=synthetic_lane('212',False)
