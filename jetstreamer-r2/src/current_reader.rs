@@ -338,6 +338,10 @@ pub(crate) fn hash_file(path: &Path) -> Result<(String, u64)> {
 }
 
 pub(crate) fn bound_file(binding: &Bound) -> Result<()> {
+    bound_file_as(binding, 0)
+}
+
+fn bound_file_as(binding: &Bound, owner: u32) -> Result<()> {
     ensure!(
         hex(&binding.sha256, 64)
             && binding.path.is_absolute()
@@ -346,8 +350,8 @@ pub(crate) fn bound_file(binding: &Bound) -> Result<()> {
     );
     let m = fs::symlink_metadata(&binding.path)?;
     ensure!(
-        m.is_file() && m.uid() == 0 && m.mode() & 0o222 == 0,
-        "evidence must be root-owned and immutable"
+        m.is_file() && m.uid() == owner && m.mode() & 0o222 == 0,
+        "evidence must have its expected owner and be immutable"
     );
     ensure!(
         hash_file(&binding.path)?.0 == binding.sha256,
@@ -378,8 +382,8 @@ fn private_directory(path: &Path) -> Result<()> {
     );
     let m = fs::symlink_metadata(path)?;
     ensure!(
-        m.is_dir() && m.uid() == 0 && m.mode() & 0o077 == 0,
-        "reader scratch must be a root-owned private directory"
+        m.is_dir() && m.uid() == super::supervised::output_owner() && m.mode() & 0o077 == 0,
+        "reader scratch must be private and owned by the reader"
     );
     Ok(())
 }
@@ -406,7 +410,12 @@ fn git(plan: &Plan, args: &[&str]) -> Result<String> {
     // Verification runs as root, but a fetch must not leave root-owned objects
     // in the operator's repository and prevent subsequent commits or pushes.
     let owner = fs::metadata(&plan.repository)?;
+    let uid = unsafe { libc::geteuid() };
+    ensure!(uid == 0 || uid == owner.uid(), "wrong repository owner");
     let output = Command::new("/usr/bin/git")
+        .env_remove("HORIZON_ACCESS_KEY_ID")
+        .env_remove("HORIZON_SECRET_ACCESS_KEY")
+        .env_remove("HORIZON_S3_ENDPOINT")
         .uid(owner.uid())
         .gid(owner.gid())
         .arg("-c")
@@ -475,6 +484,12 @@ fn current_branch(plan: &Plan) -> Result<(String, Value)> {
             "current account-updates reader changed; qualify new artifacts and repeat full playback",
         )?
     };
+    if super::supervised::active().is_some() {
+        ensure!(
+            equivalence["schema"] == "horizon-reader-byte-identical-source-v1",
+            "supervised reader change requires a new qualification"
+        );
+    }
     Ok((head, equivalence))
 }
 
@@ -837,8 +852,8 @@ impl Gate {
         foundation_296_verification: Option<String>,
     ) -> Result<Self> {
         ensure!(
-            unsafe { libc::geteuid() } == 0,
-            "current-reader verification requires root"
+            unsafe { libc::geteuid() } == super::supervised::output_owner(),
+            "current-reader verification requires root or a supervised session"
         );
         let plan: Plan = serde_json::from_value(bound_json(&binding)?)?;
         ensure!(
@@ -935,6 +950,11 @@ impl Gate {
         bound_file(executable)?;
         let mut command = Command::new(&executable.path);
         command.args(args).stdin(Stdio::null());
+        // Public playback is deliberately anonymous. Neither it nor the
+        // local reader needs the uploader's authenticated R2 authority.
+        if super::supervised::active().is_some() {
+            command.env_clear().env("PATH", "/usr/bin:/bin");
+        }
         configure_thread_stack(&mut command, self.minimum_thread_stack_bytes)?;
         let status = command.status()?;
         ensure!(
@@ -957,7 +977,9 @@ impl Gate {
             path.to_str().context("non-UTF8 report")?.into(),
         ];
         if let Some(binding) = inventory {
-            bound_file(binding)?;
+            // Only this self-generated inventory belongs to the writer.
+            // All externally supplied plans, code and evidence remain root pins.
+            bound_file_as(binding, super::supervised::output_owner())?;
             args.extend([
                 "--archive-inventory".into(),
                 binding.path.to_str().context("non-UTF8 inventory")?.into(),
@@ -975,11 +997,17 @@ impl Gate {
         invocation.extend(args);
         let metadata = fs::symlink_metadata(&path)?;
         ensure!(
-            metadata.is_file() && metadata.uid() == 0 && metadata.len() <= 1024 * 1024,
+            metadata.is_file() && metadata.uid() == super::supervised::output_owner() && metadata.len() <= 1024 * 1024,
             "invalid plugin result file"
         );
         let report: Value = serde_json::from_slice(&fs::read(&path)?)?;
         validate_report(&report, self.epoch, source, &invocation)?;
+        if super::supervised::active().is_some() {
+            ensure!(
+                report["report"]["worker_count"] == self.plan.threads && metadata.nlink() == 1,
+                "plugin report or parallelism differs from the supervised plan"
+            );
+        }
         fs::set_permissions(&path, fs::Permissions::from_mode(0o400))?;
         File::open(&path)?.sync_all()?;
         let binding = Bound {
@@ -1042,6 +1070,19 @@ impl Gate {
             .context("full remote plugin playback is missing")?;
         let reuse = self.retained.as_ref().map(|r| r.proof()).transpose()?;
         let (current, source_equivalence) = current_branch(&self.plan)?;
+        if super::supervised::active().is_some() {
+            bound_file(&self.plan_binding)?;
+            qualified_reader(&self.plan)?;
+            let expected = self.plan.epoch_expectations.get(&self.epoch).context("epoch")?;
+            let e: EpochExpectation = serde_json::from_value(bound_json(expected)?)?;
+            for item in &e.independent_evidence {
+                bound_file(item)?;
+            }
+            for proof in [&self.local_playback["report_binding"], &remote["playback"]["report_binding"],
+                &remote["archive_inventory"]] {
+                bound_file_as(&serde_json::from_value(proof.clone())?, super::supervised::output_owner())?;
+            }
+        }
         bound_file(&self.plan.pipeline)?;
         bound_file(&self.plan.full_verifier)?;
         let mut receipt = json!({

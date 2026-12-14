@@ -1,0 +1,938 @@
+//! Parent foreground adapter. No timer or background inventory: use the
+//! already accepted cut, or target an affected epoch on a handoff event.
+use super::journal::{existing, private_dir};
+use super::*;
+use crate::{
+    planner::{self, Plan},
+    state::{self, Epoch, Owner, Phase, State},
+};
+use anyhow::bail;
+use chrono::{DateTime, Utc};
+use rusqlite::params;
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, fs};
+use uuid::Uuid;
+
+#[derive(Serialize, Deserialize)]
+struct Pending {
+    op: StatusOperation,
+    attempt: u64,
+    operation_id: Uuid,
+    origin_started: i64,
+    producer_clock: bool,
+    sample: Option<EpochStatus>,
+    previous: Option<OwnedStatus>,
+    landing: Option<PathBuf>,
+}
+
+fn dir(db: &State, effect: Uuid) -> PathBuf {
+    db.dir.join("ops").join(effect.to_string()).join("delivery")
+}
+
+fn delivery_phase(e: &Epoch, directory: &Path) -> Result<Option<StatusPhase>> {
+    let Some(binding) = existing(&directory.join("plan.json"))? else {
+        return Ok(None);
+    };
+    private_dir(directory)?;
+    let v: Value = serde_json::from_slice(&binding.read()?)?;
+    let p: SupervisorPlan = serde_json::from_value(v["plan"].clone())?;
+    let verify = v["args"][0] == "verify";
+    ensure!(
+        p.epoch == e.epoch
+            && p.archive_length == e.archive_bytes
+            && p.operation_id == e.operation.context("no delivery")?.to_string()
+            && binding.sha256 == digest(&p.body(verify)?.1),
+        "wrong delivery plan"
+    );
+    if verify
+        || directory.join("commit-intent.json").try_exists()?
+        || directory.join("receipt.json").try_exists()?
+    {
+        return Ok(None);
+    }
+    let event = |kind: &str| -> Result<Option<Value>> {
+        let Some(file) = existing(&directory.join(format!("{kind}.json")))? else {
+            return Ok(None);
+        };
+        let data: Value = serde_json::from_slice(&file.read()?)?;
+        ensure!(
+            data["plan_sha256"] == binding.sha256
+                && data["event"] == kind
+                && data["at_unix_millis"].as_u64().is_some_and(|v| v > 0),
+            "unbound delivery event"
+        );
+        Ok(Some(data["detail"].clone()))
+    };
+    let Some(start) = event("started")? else {
+        return Ok(None);
+    };
+    ensure!(
+        start["pid"].as_u64().is_some_and(|id| id > 1),
+        "invalid delivery PID"
+    );
+    let staged = event("staged")?;
+    let intent = event("create-intent")?;
+    if staged.is_none() && intent.is_none() {
+        return Ok(Some(StatusPhase::Verification));
+    }
+    let local = event("local-accepted")?.context("no local acceptance")?;
+    ensure!(
+        local["sha256"] == p.archive_sha256 && local["archive"]["length"] == p.archive_length,
+        "delivery local identity mismatch"
+    );
+    if let Some(i) = intent {
+        ensure!(
+            p.staged_etag.is_none()
+                && i == json!({
+                    "key":archive_key(e.epoch)?, "length":p.archive_length, "sha256":p.archive_sha256,
+                    "part_size":p.delivery.part_size_mib << 20
+                }),
+            "unbound multipart upload"
+        );
+    } else {
+        ensure!(p.staged_etag.is_some(), "missing multipart intent");
+    }
+    let Some(staged) = staged else {
+        return Ok(Some(StatusPhase::Upload));
+    };
+    let tag = staged["etag"].as_str().context("missing staged ETag")?;
+    etag(tag)?;
+    ensure!(staged["length"] == p.archive_length, "wrong staged length");
+    if let Some(original) = p.staged_etag {
+        ensure!(tag == original, "changed staged ETag");
+    } else {
+        let complete = event("complete-intent")?.context("missing multipart completion")?;
+        ensure!(
+            complete["key"] == archive_key(e.epoch)?
+                && complete["etag"] == tag
+                && complete["if_none_match"] == "*",
+            "different staged archive"
+        );
+    }
+    Ok(Some(StatusPhase::Readback))
+}
+
+fn active_phase(e: &Epoch, directory: &Path) -> Result<Option<StatusPhase>> {
+    Ok(Some(match e.phase {
+        Phase::Warmup | Phase::Generate => StatusPhase::Replay,
+        Phase::Preflight | Phase::Acquire => StatusPhase::Verification,
+        Phase::LocalChecks | Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit => {
+            // The first potentially multi-hour phase inside sync is local
+            // verification. Do not infer transfer from its process name.
+            return delivery_phase(e, directory);
+        }
+        _ => return Ok(None),
+    }))
+}
+
+fn storage_output(db: &State, e: &Epoch) -> Result<(u64, Option<Value>)> {
+    let id = e
+        .artifacts
+        .get(2)
+        .context("missing private output registration")?;
+    let raw: String = db.conn.query_row(
+        "SELECT data FROM storage_artifacts WHERE id=?1 AND node=?2",
+        params![id.to_string(), db.config.node],
+        |r| r.get(0),
+    )?;
+    let record: Value = serde_json::from_str(&raw)?;
+    let store = crate::storage::Store::open(
+        &db.conn,
+        &db.config.node,
+        &db.config.root,
+        db.generation.try_into()?,
+    )?;
+    let dir = store.path(*id)?;
+    private_dir(&dir)?;
+    let m = dir.symlink_metadata()?;
+    ensure!(
+        record["kind"] == "Archive"
+            && record["id"] == json!(id)
+            && record["epoch"] == e.epoch
+            && record["creator"] == format!("e{}-a{}", e.epoch, e.attempt)
+            && record["dir"]["dev"] == m.dev()
+            && record["dir"]["inode"] == m.ino()
+            && matches!(
+                record["phase"].as_str(),
+                Some("Writing" | "Retained" | "Restored" | "Cleared")
+            ),
+        "unavailable or replaced managed output"
+    );
+    let path = dir.join(archive_key(e.epoch)?);
+    let prior = e
+        .status
+        .as_ref()
+        .filter(|v| v["origin_attempt"] == e.attempt)
+        .map(|v| &v["file"]);
+    let sealed = matches!(
+        e.phase,
+        Phase::LocalChecks | Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit
+    );
+    let (expected, pin) = match path.symlink_metadata() {
+        Ok(m) => {
+            ensure!(
+                !matches!(e.phase, Phase::Preflight | Phase::Acquire),
+                "archive present before the producer started"
+            );
+            let identity = json!({"dev":m.dev(),"inode":m.ino(),"artifact":id});
+            if let Some(old) = prior.filter(|v| !v.is_null()) {
+                ensure!(old == &identity, "archive replaced since previous sample");
+            }
+            let output = if sealed {
+                let a = state::get::<crate::replay::Archive>(
+                    &db.conn,
+                    &format!("archive:{}", e.epoch),
+                )?
+                .context("missing archive seal")?;
+                ensure!(
+                    a.path == path
+                        && a.epoch == e.epoch
+                        && a.bytes == e.archive_bytes
+                        && a.identity == (&m).into(),
+                    "archive no longer matches producer closure"
+                );
+                Output::Sealed {
+                    device: m.dev(),
+                    inode: m.ino(),
+                    length: e.archive_bytes,
+                }
+            } else {
+                Output::Growing {
+                    device: m.dev(),
+                    inode: m.ino(),
+                }
+            };
+            (output, Some(identity))
+        }
+        Err(err)
+            if err.kind() == std::io::ErrorKind::NotFound
+                && !sealed
+                && prior.is_none_or(Value::is_null) =>
+        {
+            (Output::Uncreated, None)
+        }
+        Err(err) => return Err(err).context("expected archive is inaccessible or missing"),
+    };
+    let size = measure_output(&dir, e.epoch, expected)?;
+    ensure!(
+        store.path(*id)? == dir,
+        "managed root moved during measurement"
+    );
+    Ok((size, pin))
+}
+
+fn prior(e: &Epoch) -> Result<Option<OwnedStatus>> {
+    e.status
+        .as_ref()
+        .map(|v| serde_json::from_value(v["owned"].clone()).context("unmanaged status owner"))
+        .transpose()
+}
+
+fn assert_current(db: &State, e: &Epoch, live: Option<&Owner>) -> Result<()> {
+    db.transaction(|c| {
+        let current = db.epoch(e.epoch)?;
+        ensure!(
+            current == *e && !current.held && !current.imported,
+            "claim changed"
+        );
+        let Some(o) = live else {
+            ensure!(
+                e.phase == Phase::Landed
+                    && e.landed.is_some()
+                    && e.operation.is_none()
+                    && e.owner.is_none(),
+                "not a settled landing"
+            );
+            return Ok(());
+        };
+        ensure!(
+            o.matched
+                && !o.remote
+                && o.host == db.config.node
+                && lower_hex(&o.iid, 32)
+                && o.pid > 1
+                && o.ticks > 0
+                && !o.unit.is_empty()
+                && crate::executor::is_live(o),
+            "unconfirmed current invocation"
+        );
+        let id = e.operation.context("effect")?;
+        let (kind, started, generation, spec): (String, i64, i64, String) = c.query_row(
+            "SELECT kind,started,generation,spec FROM effects
+             WHERE epoch=? AND id=? AND result IS NULL AND generation<=?",
+            params![e.epoch, id.to_string(), db.generation],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        let order: crate::executor::Order = serde_json::from_str(&spec)?;
+        let initial = match e.phase {
+            Phase::Preflight | Phase::Acquire => e.phase,
+            Phase::Warmup | Phase::Generate => Phase::Warmup,
+            Phase::LocalChecks
+            | Phase::Upload
+            | Phase::Readback
+            | Phase::Playback
+            | Phase::Commit => Phase::LocalChecks,
+            _ => bail!("no active phase"),
+        };
+        ensure!(
+            order.plan.epoch == e.epoch
+                && order.attempt == e.attempt
+                && order.id == id
+                && order.node == o.host
+                && order.boot == o.boot
+                && order.issued == started
+                && order.generation == generation
+                && order.dir == db.dir.join("ops").join(id.to_string())
+                && started <= o.observed
+                && o.observed <= state::now()
+                && order.action.initial() == initial
+                && json!(initial) == kind
+                && o.phase == initial.name(),
+            "missing or expired effect"
+        );
+        if let crate::executor::Action::Deliver { plan, verify, .. } = order.action {
+            ensure!(
+                !verify
+                    && plan.generation == u64::try_from(generation)?
+                    && plan.operation_id == id.to_string()
+                    && plan.epoch == e.epoch,
+                "wrong delivery claim"
+            );
+            Bound {
+                path: dir(db, id).join("plan.json"),
+                sha256: digest(&plan.body(verify)?.1),
+            }
+            .verify()?;
+        }
+        Ok(())
+    })
+}
+
+fn timestamp(ts: i64) -> Result<DateTime<Utc>> {
+    DateTime::from_timestamp(ts, 0).context("invalid clock")
+}
+
+// Match the guardian's actual result and the controller's independent
+// cgroup-drain evidence. Mere absence from the active queue is insufficient.
+fn drained(db: &State, n: u64, id: Uuid, attempt: u64, iid: Option<&str>) -> Result<Value> {
+    let (spec, raw): (String, String) = db.conn.query_row(
+        "SELECT spec,result FROM effects WHERE epoch=? AND id=? AND result IS NOT NULL",
+        params![n, id.to_string()],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let order: crate::executor::Order = serde_json::from_str(&spec)?;
+    let result: crate::executor::ResultFile = serde_json::from_str(&raw)?;
+    let root = db.dir.join("ops").join(id.to_string());
+    private_dir(&root)?;
+    ensure!(
+        order.id == id
+            && order.plan.epoch == n
+            && order.node == db.config.node
+            && order.dir == root
+            && order.attempt == attempt
+            && result.id == id
+            && result.spec_sha256 == order.digest()?
+            && result.owner.host == order.node
+            && result.owner.boot == order.boot
+            && result.owner.matched
+            && !result.owner.remote
+            && iid.is_none_or(|owner| owner == result.owner.iid),
+        "different predecessor attempt"
+    );
+    let terminal = Bound {
+        path: root.join("result.json"),
+        sha256: digest(raw.as_bytes()),
+    };
+    terminal.verify()?;
+    let expected = json!({"id":id,"epoch":n,"owner":result.owner,"exit":result.exit,"physically_drained":true,"result_sha256":terminal.sha256});
+    let drain = Bound {
+        path: root.join("drain.json"),
+        sha256: digest(&serde_json::to_vec(&expected)?),
+    };
+    drain.verify()?;
+    let recorded: String = db.conn.query_row(
+        "SELECT data FROM evidence WHERE epoch=? AND kind='drain' AND sha=?",
+        params![n, drain.sha256],
+        |row| row.get(0),
+    )?;
+    ensure!(
+        digest(recorded.as_bytes()) == drain.sha256,
+        "missing controller drain"
+    );
+    Ok(json!({"owner":result.owner,"terminal":terminal,"drain":drain}))
+}
+
+fn candidate(
+    db: &State,
+    e: &Epoch,
+    plan: &Plan,
+    cycle: bool,
+) -> Result<Option<(Pending, Option<Value>)>> {
+    let old = prior(e)?;
+    let last = e.status.as_ref();
+    let old_sample = old.as_ref().map(|p| p.validated()).transpose()?;
+    let epoch = e.epoch;
+    let now = state::now();
+    let (operation_id, owner, origin, origin_started, producer_clock, sample, landing, file) =
+        if e.phase == Phase::Landed {
+            let Some(o) = &old else { return Ok(None) };
+            assert_current(db, e, None)?;
+            let data: String =
+                db.conn
+                    .query_row("SELECT proof FROM landings WHERE epoch=?", [epoch], |r| {
+                        r.get(0)
+                    })?;
+            let proof: Value = serde_json::from_str(&data)?;
+            let mut matched = None;
+            let mut stmt = db.conn.prepare(
+                "SELECT id FROM effects WHERE epoch=? AND result IS NOT NULL ORDER BY started DESC",
+            )?;
+            for id in stmt.query_map([epoch], |r| r.get::<_, String>(0))? {
+                let id: Uuid = id?.parse()?;
+                let path = dir(db, id).join("landing.json");
+                if let Some(b) = existing(&path)? {
+                    let v: Value = serde_json::from_slice(&b.read()?)?;
+                    if v["delivery"] == proof {
+                        ensure!(
+                            matched.replace((id, path)).is_none(),
+                            "ambiguous landing operation"
+                        );
+                    }
+                }
+            }
+            let (id, path) = matched.context("missing owned landing")?;
+            (
+                id,
+                o.owner.clone(),
+                o.owner.clone(),
+                0,
+                false,
+                None,
+                Some(path),
+                None,
+            )
+        } else {
+            let (Some(id), Some(o)) = (e.operation, e.owner.as_ref()) else {
+                return Ok(None);
+            };
+            let Some(phase) = active_phase(e, &dir(db, id))? else {
+                return Ok(None);
+            };
+            let row = plan
+                .epochs
+                .iter()
+                .find(|f| f.epoch == epoch)
+                .context("incomplete status forecast")?;
+            let forecast = timestamp(row.eta)?;
+            if !cycle && let Some(previous) = old_sample.as_ref() {
+                let eta = previous.landing()?;
+                if old.as_ref().is_some_and(|p| p.owner == o.iid)
+                    && previous.phase == phase
+                    && eta.timestamp() > now
+                    && eta.timestamp().abs_diff(row.eta) < 1800
+                {
+                    return Ok(None);
+                }
+            }
+            ensure!(
+                row.eta > now && plan.at <= now && now - plan.at <= 1800,
+                "stale forecast; replan"
+            );
+            assert_current(db, e, Some(o))?;
+            let producer = matches!(e.phase, Phase::Warmup | Phase::Generate);
+            let retain = last.filter(|v| {
+                v["origin_attempt"] == e.attempt
+                    && (v["owner_iid"] == o.iid || (!producer && v["producer_clock"] == true))
+            });
+            let origin = retain
+                .and_then(|s| s["origin_iid"].as_str())
+                .unwrap_or(&o.iid)
+                .to_owned();
+            let origin_started = retain
+                .and_then(|s| s["origin_started"].as_i64())
+                .unwrap_or(o.observed);
+            ensure!(
+                origin_started > 0 && origin_started <= now,
+                "invalid origin"
+            );
+            let (size, file) = storage_output(db, e)?;
+            let status = EpochStatus::measured(
+                epoch,
+                size,
+                timestamp(origin_started)?,
+                timestamp(now)?,
+                forecast,
+                phase,
+            )?;
+            if let Some(previous) = &old_sample {
+                ensure!(
+                    previous.sampled_at_utc < status.sampled_at_utc,
+                    "coalesce at the next measured second"
+                );
+            }
+            (
+                id,
+                o.iid.clone(),
+                origin,
+                origin_started,
+                producer || retain.is_some_and(|v| v["producer_clock"] == true),
+                Some(status),
+                None,
+                file,
+            )
+        };
+    let pending = db.transaction(|c| {
+        let model = plan.epochs.iter().find(|f| f.epoch == epoch);
+        let model_sha256 = state::evidence(c, epoch, "status_model", &model)?;
+        let plan_sha256 = state::sha(serde_json::to_vec(plan)?);
+        let event = json!({
+            "campaign":db.config.id, "epoch":e.epoch, "phase":e.phase,
+            "version":e.version, "attempt":e.attempt, "operation":operation_id,
+            "owner":e.owner, "origin":origin, "sample":sample, "file":file, "landing":landing
+        });
+        let evidence_sha256 = state::evidence(c, epoch, "status_event", &event)?;
+        let transfer = old
+            .as_ref()
+            .filter(|p| p.owner != owner || landing.is_some());
+        let handoff_sha256 = if let Some(previous) = transfer {
+            let prior = last.context("handoff")?;
+            let prior_id = serde_json::from_value(prior["operation_id"].clone())?;
+            let attempt = prior["origin_attempt"].as_u64().context("attempt")?;
+            let predecessor = drained(db, epoch, prior_id, attempt, Some(&previous.owner))?;
+            let completed = if landing.is_some() {
+                Some(drained(db, epoch, operation_id, e.attempt, None)?)
+            } else {
+                None
+            };
+            let handoff = json!({
+                "predecessor":predecessor, "completed":completed, "next":evidence_sha256
+            });
+            Some(state::evidence(c, epoch, "status_handoff", &handoff)?)
+        } else {
+            None
+        };
+        let op = StatusOperation {
+            epoch,
+            generation: db.generation.try_into()?,
+            operation_id: Uuid::new_v4().to_string(),
+            owner,
+            origin,
+            evidence_sha256,
+            model_sha256,
+            plan_sha256,
+            handoff_sha256,
+        };
+        let pending = Pending {
+            op,
+            operation_id,
+            origin_started,
+            producer_clock,
+            sample,
+            previous: old,
+            landing,
+            attempt: e.attempt,
+        };
+        state::put(c, &format!("pending_status_{epoch}"), &(&pending, &file))?;
+        Ok(pending)
+    })?;
+    Ok(Some((pending, file)))
+}
+
+// The uploader checks this file under the very same flock. Remove it only
+// after a durable receipt or proof that no request was possible. If the
+// controller dies, its successor reconciles this exact UUID first.
+fn clear_barrier(dir: &Path, id: Uuid) -> Result<()> {
+    if let Some(b) = existing(&dir.join("status-pending"))? {
+        ensure!(b.read()? == id.as_bytes(), "foreign pending publication");
+        fs::remove_file(b.path)?;
+        File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
+fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> Result<bool> {
+    let epoch = e.epoch;
+    let pending_key = format!("pending_status_{epoch}");
+    let saved = state::get::<Option<(Pending, Option<Value>)>>(&db.conn, &pending_key)?.flatten();
+    let (p, file) = if let Some(saved) = saved {
+        saved
+    } else if let Some(action) = candidate(db, e, plan, cycle)? {
+        action
+    } else {
+        return Ok(false);
+    };
+    let current_id: Uuid = p.op.operation_id.parse()?;
+    let log = db.dir.join("status").join(current_id.to_string());
+    state::private(&log)?;
+    let opdir = dir(db, p.operation_id);
+    let _lock = if opdir.try_exists()? {
+        private_dir(&opdir)?;
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(opdir.join("status-commit.lock"))?;
+        fs2::FileExt::try_lock_exclusive(&lock).context("commit in progress")?;
+        Some(lock)
+    } else {
+        None
+    };
+    let prior = prior(e)?;
+    let generation = u64::try_from(db.generation)?;
+    ensure!(
+        prior == p.previous && p.op.epoch == epoch && p.op.generation <= generation,
+        "pending operation conflicts with current ownership"
+    );
+    let sent = existing(&log.join("request.json"))?.is_some();
+    let (receipt, record) = if let Some(status) = &p.sample {
+        let current = e.operation == Some(p.operation_id)
+            && e.owner.as_ref().is_some_and(|o| o.iid == p.op.owner)
+            && p.attempt == e.attempt
+            && p.op.generation == generation;
+        if !sent
+            && (!current
+                || active_phase(e, &opdir)? != Some(status.phase)
+                || status.landing()?.timestamp() <= state::now())
+        {
+            if _lock.is_some() {
+                clear_barrier(&opdir, current_id)?;
+            }
+            db.transaction(|c| state::put(c, &pending_key, &Value::Null))?;
+            return Ok(true);
+        }
+        let mut check = || {
+            if current {
+                assert_current(db, e, e.owner.as_ref())?;
+            } else {
+                // An older generation may only observe identical bytes and
+                // recover the corresponding private receipt. Never resend.
+                ensure!(sent, "stale write");
+                db.transaction(|_| Ok(()))?;
+            }
+            Ok(())
+        };
+        check()?;
+        if _lock.is_some() && !sent {
+            ensure!(
+                !opdir.join("commit-intent.json").try_exists()?,
+                "marker commit in progress"
+            );
+        }
+        if _lock.is_some() {
+            super::journal::commit(&opdir, "status-pending", current_id.as_bytes())?;
+        }
+        let outcome = p.op.publish(&log, live, status, prior.as_ref(), &mut check);
+        if _lock.is_some() && (outcome.is_ok() || existing(&log.join("request.json"))?.is_none()) {
+            clear_barrier(&opdir, current_id)?;
+        }
+        let owned = outcome?;
+        let record = json!({"payload":status,"sampled_at_utc":status.sampled_at_utc,"owned":owned,
+            "etag":owned.object.etag,"sha256":digest(&owned.object.bytes),"origin_iid":p.op.origin,
+            "owner_iid":p.op.owner,"origin_started":p.origin_started,"origin_attempt":p.attempt,
+            "operation_id":p.operation_id,"producer_clock":p.producer_clock,"file":file});
+        (owned.receipt, Some(record))
+    } else {
+        if p.op.generation != generation && !sent {
+            db.transaction(|c| state::put(c, &pending_key, &Value::Null))?;
+            return Ok(true);
+        }
+        let old = prior.as_ref().context("missing publication")?;
+        let path = p.landing.as_ref().context("missing landing")?;
+        let receipt =
+            p.op.retire_verified(&log, live, old, path, || assert_current(db, e, None))?;
+        (receipt, None)
+    };
+    e.status = record;
+    db.transaction(|c| {
+        state::evidence(c, epoch, "status_result", &receipt)?;
+        state::put(c, &pending_key, &Value::Null)?;
+        state::record(c, e, "status_reconciled")
+    })?;
+    Ok(true)
+}
+
+/// Foreground owner only. `cycle` consumes the parent's one coordinated
+/// inventory cut. Events otherwise issue targeted reads, never a second poll.
+/// Individual errors stay visible without preventing independent work.
+pub fn report(db: &State, dest: &Destination, cycle: bool) -> Result<()> {
+    dest.validate()?;
+    db.transaction(|_| Ok(()))?;
+    let now = state::now();
+    let cut = if cycle {
+        let at = state::get::<i64>(&db.conn, "inventory_at")?.context("no accepted cut")?;
+        let previous = state::get::<i64>(&db.conn, "status_inventory_at")?;
+        ensure!(
+            at <= now && now - at < 1800 && previous.is_none_or(|prev| at - prev >= 1800),
+            "early or stale status cycle"
+        );
+        let rows = state::get::<Vec<Observation>>(&db.conn, "inventory")?
+            .context("missing scope inventory")?;
+        ensure!(
+            rows.iter()
+                .map(|r| r.pair.epoch)
+                .eq(db.config.first..=db.config.last)
+                && rows.iter().all(|r| &r.destination == dest),
+            "incomplete scope inventory"
+        );
+        let mut audit = Vec::new();
+        for row in &rows {
+            let entry = row.pair.classify()?;
+            audit.push(json!({"epoch":entry.epoch,"pair":entry.state,"etag":row.status.as_ref().map(|s|&s.etag),
+                "status_sha256":row.status.as_ref().map(|s|digest(&s.bytes))}));
+        }
+        db.transaction(|c| {
+            state::evidence(c, 0, "status_inventory", &json!({"at":at,"audit":audit}))?;
+            state::put(c, "status_inventory_at", &at)
+        })?;
+        Some(rows)
+    } else {
+        None
+    };
+    let plan = planner::latest(&db.conn)?.context("missing current plan")?;
+    let mut failures =
+        state::get::<BTreeMap<u64, String>>(&db.conn, "status_failures")?.unwrap_or_default();
+    let mut client = None;
+    for mut e in db.epochs()? {
+        let n = e.epoch;
+        let result = (|| -> Result<bool> {
+            let pending = state::get::<Value>(&db.conn, &format!("pending_status_{n}"))?
+                .is_some_and(|v| !v.is_null());
+            if let Some(rows) = &cut {
+                let o = &rows[(n - db.config.first) as usize];
+                if let Some(s) = &o.status {
+                    s.validate(STATUS_LIMIT)?;
+                    EpochStatus::decode(
+                        n,
+                        &s.bytes,
+                        o.pair.classify()?.state == InventoryState::ReadyPair,
+                    )?;
+                }
+                if !pending && !e.imported && !e.held {
+                    let owned = prior(&e)?;
+                    if let Some(old) = &owned {
+                        old.validated()?;
+                    }
+                    ensure!(
+                        owned.as_ref().map(|old| &old.object) == o.status.as_ref(),
+                        "foreign, changed or unexpectedly absent status"
+                    );
+                }
+            }
+            if e.imported
+                || e.held
+                || (!pending
+                    && e.operation.is_none()
+                    && (e.phase != Phase::Landed || e.status.is_none()))
+            {
+                return Ok(cycle);
+            }
+            if client.is_none() {
+                client = Some(LiveR2::from_env(dest)?);
+            }
+            next(
+                db,
+                client.as_ref().context("credential binding")?,
+                &mut e,
+                cycle,
+                &plan,
+            )
+        })();
+        if let Err(err) = result {
+            let why = err.to_string();
+            if failures.get(&n) != Some(&why) {
+                db.transaction(|c| state::event(c, Some(n), "status_blocked", &why))?;
+            }
+            failures.insert(n, why);
+        } else if result? || cycle {
+            failures.remove(&n);
+        }
+    }
+    db.transaction(|c| state::put(c, "status_failures", &failures))?;
+    ensure!(
+        failures.is_empty(),
+        "{} status discrepancies pending reconciliation",
+        failures.len()
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{dest, object, status, tmp};
+    use super::*;
+
+    #[test]
+    fn uploader_phase_uses_matching_events_and_stops_before_commit() -> Result<()> {
+        let root = tmp();
+        let d = root.path();
+        let mut e = Epoch::new(227, state::now());
+        let id = Uuid::new_v4();
+        e.operation = Some(id);
+        e.phase = Phase::LocalChecks;
+        e.archive_bytes = 1234;
+        let plan = SupervisorPlan {
+            epoch: e.epoch,
+            generation: 3,
+            attempt_id: "227-1".into(),
+            operation_id: id.to_string(),
+            destination: dest(),
+            delivery: Delivery {
+                epoch: e.epoch,
+                directory: d.join("output"),
+                receipt_directory: d.join("receipts"),
+                reader_plan: journal::commit(d, "reader.json", b"{}")?,
+                part_size_mib: 64,
+                concurrency: 8,
+            },
+            archive_length: e.archive_bytes,
+            archive_sha256: "a".repeat(64),
+            staged_etag: None,
+            uploader_sha256: "b".repeat(64),
+        };
+        let args = plan.prepare(d)?;
+        let emit = |kind: &str, detail: Value| {
+            let event = json!({
+                "event":kind, "plan_sha256":args.last().unwrap(),
+                "at_unix_millis":42, "detail":detail
+            });
+            journal::commit(
+                d,
+                &format!("{kind}.json"),
+                &serde_json::to_vec(&event).unwrap(),
+            )
+        };
+        assert_eq!(active_phase(&e, d)?, None);
+        emit("started", json!({"pid":42}))?;
+        assert_eq!(active_phase(&e, d)?, Some(StatusPhase::Verification));
+        emit(
+            "local-accepted",
+            json!({
+                "sha256":plan.archive_sha256, "archive":{"length":e.archive_bytes}
+            }),
+        )?;
+        let staged = json!({"length":e.archive_bytes, "etag":"abcdef-1"});
+        let premature = emit("staged", staged.clone())?;
+        assert!(active_phase(&e, d).is_err());
+        fs::remove_file(premature.path)?;
+        let intent = json!({
+            "key":"epoch-227.jet", "length":e.archive_bytes, "part_size":64 << 20,
+            "sha256":plan.archive_sha256
+        });
+        let corrupt = journal::commit(d, "create-intent.json", b"{}")?;
+        assert!(active_phase(&e, d).is_err());
+        fs::remove_file(corrupt.path)?;
+        emit("create-intent", intent)?;
+        assert_eq!(active_phase(&e, d)?, Some(StatusPhase::Upload));
+        emit("staged", staged)?;
+        assert!(active_phase(&e, d).is_err());
+        emit(
+            "complete-intent",
+            json!({
+                "key":"epoch-227.jet", "etag":"abcdef-1", "if_none_match":"*"
+            }),
+        )?;
+        assert_eq!(active_phase(&e, d)?, Some(StatusPhase::Readback));
+        e.operation = Some(Uuid::new_v4());
+        assert!(active_phase(&e, d).is_err());
+        e.operation = Some(id);
+        emit("commit-intent", json!({}))?;
+        assert_eq!(active_phase(&e, d)?, None);
+        let verify = tmp();
+        let audit = SupervisorPlan {
+            staged_etag: Some("abcdef-1".into()),
+            ..plan
+        };
+        audit.prepare_verify(verify.path())?;
+        assert_eq!(active_phase(&e, verify.path())?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn accepted_idle_cut_is_covered_once_even_after_a_restart() -> Result<()> {
+        let root = tmp();
+        let dir = root.path().join("state");
+        let db = State::open(
+            &dir,
+            Some(state::Campaign::new(
+                "test".into(),
+                201,
+                300,
+                root.path().join("artifacts"),
+            )?),
+            true,
+        )?;
+        let t = state::now();
+        let plan = Plan {
+            id: 1,
+            at: t,
+            p10: t,
+            eta: t,
+            p90: t,
+            previous: None,
+            assumed_release: t,
+            slots: 0,
+            free: 0,
+            floor: 0,
+            growth: 0,
+            epochs: vec![],
+            bottleneck: "idle".into(),
+            conditional: false,
+        };
+        db.conn.execute(
+            "INSERT INTO plans(at,data) VALUES(?,?)",
+            params![t, serde_json::to_string(&plan)?],
+        )?;
+        let mut rows = (201..=300)
+            .map(|epoch| Observation {
+                destination: dest(),
+                status: None,
+                pair: Pair {
+                    epoch,
+                    archive: None,
+                    checksum: None,
+                },
+            })
+            .collect::<Vec<_>>();
+        state::put(&db.conn, "inventory_at", &t)?;
+        state::put(&db.conn, "inventory", &&rows[..99])?;
+        assert!(report(&db, &dest(), true).is_err());
+        assert_eq!(state::get::<i64>(&db.conn, "status_inventory_at")?, None);
+        state::put(&db.conn, "inventory", &rows)?;
+        report(&db, &dest(), true)?;
+        let count: i64 = db.conn.query_row(
+            "SELECT json_array_length(data,'$.audit') FROM evidence WHERE kind='status_inventory'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(count, 100);
+        drop(db);
+        let db = State::open(&dir, None, true)?;
+        assert!(report(&db, &dest(), true).is_err());
+        report(&db, &dest(), false)?;
+        state::put(&db.conn, "status_inventory_at", &(t - 1800))?;
+        rows[26].status = Some(object(status().encode()?));
+        state::put(&db.conn, "inventory", &rows)?;
+        assert!(report(&db, &dest(), true).is_err());
+        let errors = state::get::<BTreeMap<u64, String>>(&db.conn, "status_failures")?.unwrap();
+        assert_eq!(errors.keys().copied().collect::<Vec<_>>(), vec![227]);
+        assert!(report(&db, &dest(), false).is_err());
+        assert!(!db.dir.join("status").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn checkpoint_barrier_recovery_is_operation_exact() -> Result<()> {
+        let d = tmp();
+        let id = Uuid::new_v4();
+        super::super::journal::commit(d.path(), "status-pending", id.as_bytes())?;
+        assert!(clear_barrier(d.path(), Uuid::new_v4()).is_err());
+        assert!(d.path().join("status-pending").exists());
+        clear_barrier(d.path(), id)?;
+        clear_barrier(d.path(), id)?;
+        assert!(!d.path().join("status-pending").exists());
+        Ok(())
+    }
+}

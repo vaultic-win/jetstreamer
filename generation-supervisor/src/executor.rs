@@ -1,0 +1,860 @@
+//! A single-use, signed work order goes to an independent systemd scope.
+//! The scope has no queue, cannot grant resources and may not start another
+//! phase. A matching un-drained scope wins over every timeout.
+use crate::{
+    auth, r2,
+    replay::{self, CommandSpec, Gcloud, ReplayPlan},
+    state::*,
+};
+use anyhow::{Context, Result, bail, ensure};
+use fs2::FileExt;
+use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::Sha256;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+mod telemetry;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Action {
+    Probe(Gcloud),
+    Download(Gcloud, Value),
+    Replay,
+    Deliver {
+        publisher: r2::Bound,
+        plan: Box<r2::SupervisorPlan>,
+        verify: bool,
+    },
+}
+impl Action {
+    pub fn initial(&self) -> Phase {
+        match self {
+            Self::Probe(_) => Phase::Preflight,
+            Self::Download(..) => Phase::Acquire,
+            Self::Replay => Phase::Warmup,
+            Self::Deliver { .. } => Phase::LocalChecks,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Order {
+    pub id: Uuid,
+    pub generation: i64,
+    pub attempt: u64,
+    pub plan: ReplayPlan,
+    pub action: Action,
+    pub node: String,
+    pub boot: String,
+    pub dir: PathBuf,
+    pub issued: i64,
+    pub cpus: Vec<usize>,
+    pub memory: u64,
+    pub runtime: u64,
+    pub disk_floor: u64,
+    pub budget: u64,
+    pub image: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Progress {
+    pub phase: Phase,
+    pub sample: Sample,
+    pub child: u32,
+    pub child_ticks: u64,
+    pub exe: PathBuf,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ResultFile {
+    pub id: Uuid,
+    pub owner: Owner,
+    pub spec_sha256: String,
+    pub exit: Option<i32>,
+    pub safe: bool,
+    pub result: Value,
+    pub error: Option<String>,
+    pub observed: i64,
+}
+#[derive(Debug)]
+pub enum Check {
+    Starting,
+    Running(Box<Owner>, Option<Box<Progress>>),
+    DrainPending,
+    Closed(Box<ResultFile>),
+    Lost,
+}
+fn systemctl(unit: &str) -> Result<Value> {
+    let r = Command::new("/usr/bin/systemctl")
+        .args([
+            "--user",
+            "show",
+            "--no-pager",
+            "--property=InvocationID,LoadState,ActiveState,ControlGroup,Result",
+            "--",
+            unit,
+        ])
+        .output()?;
+    let mut val = json!({});
+    for line in std::str::from_utf8(&r.stdout)?.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            val[k] = json!(v)
+        }
+    }
+    ensure!(
+        r.status.success() || val["LoadState"] == "not-found",
+        "user manager unavailable"
+    );
+    Ok(val)
+}
+fn cgroup(pid: u32) -> Result<String> {
+    let x = fs::read_to_string(format!("/proc/{pid}/cgroup"))?;
+    let p = x
+        .trim()
+        .strip_prefix("0::/")
+        .context("cgroup v2 required")?;
+    ensure!(
+        !p.contains("..") && !p.contains('\n') && !p.is_empty(),
+        "invalid cgroup"
+    );
+    Ok(format!("/{p}"))
+}
+fn groupdir(group: &str) -> Result<PathBuf> {
+    ensure!(
+        group.starts_with("/user.slice/") && !group.contains("..") && !group.contains("//"),
+        "invalid scope"
+    );
+    Ok(Path::new("/sys/fs/cgroup").join(&group[1..]))
+}
+fn empty(group: &str) -> Result<bool> {
+    let p = groupdir(group)?.join("cgroup.events");
+    match fs::read_to_string(p) {
+        Ok(s) => Ok(s.lines().any(|x| x == "populated 0")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e.into()),
+    }
+}
+pub fn is_live(o: &Owner) -> bool {
+    (|| -> Result<bool> {
+        if o.remote
+            || o.pid < 2
+            || o.boot != boot()?
+            || o.ticks != ticks(o.pid)?
+            || o.cgroup != cgroup(o.pid)?
+        {
+            return Ok(false);
+        }
+        let s = systemctl(&o.unit)?;
+        Ok(s["InvocationID"] == o.iid
+            && s["ActiveState"] == "active"
+            && s["ControlGroup"] == o.cgroup
+            && fs::read_link(format!("/proc/{}/exe", o.pid))? == Path::new(&o.exe)
+            && ticks(o.pid)? == o.ticks)
+    })()
+    .unwrap_or(false)
+}
+fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let m = file.metadata()?;
+    ensure!(
+        m.is_file()
+            && m.uid() == unsafe { libc::geteuid() }
+            && m.mode() & 0o077 == 0
+            && m.len() < 16 << 20,
+        "untrusted operation metadata"
+    );
+    Ok(serde_json::from_reader(file)?)
+}
+fn cpu_set(cpus: &[usize]) -> Result<()> {
+    let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+    ensure!(
+        !cpus.is_empty() && cpus.iter().all(|n| *n < (libc::CPU_SETSIZE as usize)),
+        "cpu range"
+    );
+    unsafe {
+        libc::CPU_ZERO(&mut set);
+        for &n in cpus {
+            libc::CPU_SET(n, &mut set)
+        }
+        ensure!(
+            libc::sched_setaffinity(0, std::mem::size_of_val(&set), &set) == 0,
+            "CPU affinity refused"
+        );
+    }
+    let status = fs::read_to_string("/proc/self/status")?;
+    ensure!(
+        crate::planner::parse_cpu(
+            status
+                .lines()
+                .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))
+                .context("affinity")?
+        )?
+        .into_iter()
+        .eq(cpus.iter().copied()),
+        "partial CPU allocation"
+    );
+    Ok(())
+}
+fn mac(key: &[u8], bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut h = Hmac::<Sha256>::new_from_slice(key)?;
+    h.update(bytes);
+    Ok(h.finalize().into_bytes().to_vec())
+}
+fn lock(path: &Path) -> Result<File> {
+    let f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .create(true)
+        .truncate(false)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    FileExt::try_lock_exclusive(&f)?;
+    Ok(f)
+}
+pub fn image() -> Result<String> {
+    Ok(sha(fs::read("/proc/self/exe")?))
+}
+impl Order {
+    fn unit(&self) -> String {
+        format!(
+            "generation-supervisor-{}-{}.scope",
+            self.plan.epoch,
+            self.id.simple()
+        )
+    }
+    pub fn digest(&self) -> Result<String> {
+        Ok(sha(serde_json::to_vec(self)?))
+    }
+    /// Called only after committing the SQLite intent and the reservation.
+    pub fn dispatch(&self) -> Result<()> {
+        private(&self.dir)?;
+        let bytes = serde_json::to_vec(self)?;
+        let mut key = [0u8; 32];
+        File::open("/dev/urandom")?.read_exact(&mut key)?;
+        publish(&self.dir.join("order.json"), &bytes)?;
+        let token = mac(&key, &bytes)?;
+        let mut cmd = Command::new("/usr/bin/systemd-run");
+        cmd.env_clear().env("PATH", "/usr/bin:/bin");
+        for name in [
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "HOME",
+            "USER",
+        ] {
+            if let Some(v) = std::env::var_os(name) {
+                cmd.env(name, v);
+            }
+        }
+        if matches!(self.action, Action::Deliver { .. }) {
+            for name in [
+                "HORIZON_S3_ENDPOINT",
+                "HORIZON_ACCESS_KEY_ID",
+                "HORIZON_SECRET_ACCESS_KEY",
+                "HORIZON_PUBLIC_BASE_URL",
+                "SSH_AUTH_SOCK",
+            ] {
+                if let Some(v) = std::env::var_os(name) {
+                    cmd.env(name, v);
+                }
+            }
+        }
+        cmd.args([
+            "--user",
+            "--scope",
+            "--quiet",
+            "--collect",
+            "--unit",
+            &self.unit(),
+            &format!("--property=MemoryMax={}", self.memory),
+            "--property=MemorySwapMax=0",
+            "--property=TasksMax=4096",
+            &format!("--property=RuntimeMaxSec={}", self.runtime),
+            "--",
+        ])
+        .arg(std::env::current_exe()?)
+        .arg("executor")
+        .arg(&self.dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::umask(0o077);
+                Ok(())
+            });
+        }
+        let mut child = cmd.spawn()?;
+        let mut pipe = child.stdin.take().context("handoff pipe")?;
+        let id = child.id();
+        publish(
+            &self.dir.join("spawn.json"),
+            &serde_json::to_vec(&json!({"pid":id,"ticks":ticks(id)?,"boot":self.boot}))?,
+        )?;
+        pipe.write_all(&key)?;
+        pipe.write_all(&token)?;
+        drop(pipe);
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+    pub fn check(&self) -> Result<Check> {
+        let dir = &self.dir;
+        let unit = self.unit();
+        if !dir.join("owner.json").try_exists()? {
+            // The handoff token is written only after a durable spawn receipt.
+            // With no receipt the worker can never enter the job.
+            if !dir.join("spawn.json").try_exists()? {
+                return Ok(Check::Lost);
+            }
+            if now() <= self.issued + 125 && self.boot == boot()? {
+                return Ok(Check::Starting);
+            }
+            if self.boot == boot()? {
+                let spawned: Value = read(&dir.join("spawn.json"))?;
+                if let Some(pid) = spawned["pid"].as_u64()
+                    && ticks(pid as u32).ok() == spawned["ticks"].as_u64()
+                {
+                    return Ok(Check::DrainPending);
+                }
+                let u = systemctl(&unit)?;
+                if !matches!(u["ActiveState"].as_str(), Some("inactive" | "failed")) {
+                    return Ok(Check::DrainPending);
+                }
+                if let Some(group) = u["ControlGroup"].as_str().filter(|s| !s.is_empty())
+                    && !empty(group)?
+                {
+                    return Ok(Check::DrainPending);
+                }
+            }
+            return Ok(Check::Lost);
+        }
+        let owner: Owner = read(&dir.join("owner.json"))?;
+        ensure!(
+            owner.boot == self.boot
+                && owner.unit == unit
+                && owner.host == self.node
+                && owner.cgroup.ends_with(&format!("/{unit}")),
+            "wrong owner"
+        );
+        if is_live(&owner) {
+            let p = if dir.join("progress.json").try_exists()? {
+                let p: Progress = read(&dir.join("progress.json"))?;
+                let expected = match &self.action {
+                    Action::Download(g, _) | Action::Probe(g) => &g.executable,
+                    Action::Replay => &self.plan.node.path,
+                    Action::Deliver { publisher, .. } => &publisher.path,
+                };
+                ensure!(
+                    &p.exe == expected && p.child > 1 && p.sample.at >= self.issued,
+                    "unexpected child identity"
+                );
+                if ticks(p.child).ok() == Some(p.child_ticks) {
+                    ensure!(cgroup(p.child)? == owner.cgroup, "child escaped scope")
+                }
+                Some(p)
+            } else {
+                None
+            };
+            return Ok(Check::Running(Box::new(owner), p.map(Box::new)));
+        }
+        if self.boot == boot()? {
+            if ticks(owner.pid).ok() == Some(owner.ticks) || !empty(&owner.cgroup)? {
+                return Ok(Check::DrainPending);
+            }
+            let s = systemctl(&unit)?;
+            if s["ActiveState"] != "inactive" && s["ActiveState"] != "failed" {
+                return Ok(Check::DrainPending);
+            }
+            if s["InvocationID"]
+                .as_str()
+                .is_some_and(|i| !i.is_empty() && i != owner.iid)
+            {
+                bail!("unit was reused")
+            }
+            if !empty(&owner.cgroup)? {
+                return Ok(Check::DrainPending);
+            }
+        }
+        if !dir.join("result.json").try_exists()? {
+            return Ok(Check::Lost);
+        }
+        let data: ResultFile = read(&dir.join("result.json"))?;
+        ensure!(
+            data.id == self.id && data.owner == owner && data.spec_sha256 == self.digest()?,
+            "result belongs to a different attempt"
+        );
+        Ok(Check::Closed(Box::new(data)))
+    }
+    fn job(&self) -> Result<CommandSpec> {
+        match &self.action {
+            Action::Probe(g) => {
+                auth::ensure_login(g)?;
+                self.plan.preflight(g)
+            }
+            Action::Download(g, obj) => self.plan.download(g, &serde_json::to_vec(obj)?),
+            Action::Replay => self.plan.replay(),
+            Action::Deliver {
+                publisher,
+                plan,
+                verify,
+            } => {
+                ensure!(
+                    plan.operation_id == self.id.to_string()
+                        && plan.epoch == self.plan.epoch
+                        && plan.generation == self.generation as u64,
+                    "uploader binding"
+                );
+                publisher.verify()?;
+                let live = r2::LiveR2::from_env(&plan.destination)?;
+                let row = live.pair(plan.epoch)?.classify()?;
+                use r2::InventoryState::*;
+                ensure!(
+                    matches!(
+                        (row.state, *verify),
+                        (Missing, false) | (ArchiveOnly, false) | (ReadyPair, true)
+                    ) && row.archive_etag == plan.staged_etag,
+                    "destination changed before execution"
+                );
+                let dir = self.dir.join("delivery");
+                private(&dir)?;
+                private(&plan.delivery.receipt_directory)?;
+                let args = if *verify {
+                    plan.prepare_verify(&dir)?
+                } else {
+                    plan.prepare(&dir)?
+                };
+                Ok(CommandSpec {
+                    program: publisher.path.clone(),
+                    args,
+                    env: Default::default(),
+                })
+            }
+        }
+    }
+}
+/// Measure allocated blocks, once per inode, without following links.
+fn allocated(dir: &Path) -> Result<u64> {
+    use std::collections::HashSet;
+    let mut paths = vec![dir.to_owned()];
+    let mut size = 0u64;
+    let mut seen = HashSet::new();
+    while let Some(path) = paths.pop() {
+        let m = match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            m => m?,
+        };
+        if !seen.insert((m.dev(), m.ino())) {
+            continue;
+        }
+        size = size.saturating_add(m.blocks().saturating_mul(512));
+        if m.is_dir() {
+            for d in fs::read_dir(path)? {
+                paths.push(d?.path());
+            }
+        }
+    }
+    Ok(size)
+}
+fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Result<()> {
+    let plan = &order.plan;
+    let mut s = p.sample.clone();
+    let before = s.clone();
+    let old_phase = p.phase;
+    let delivery = matches!(order.action, Action::Deliver { .. });
+    let cache = if delivery {
+        0
+    } else {
+        allocated(&plan.cache_path())?
+    };
+    let size = allocated(&plan.output_dir())?
+        + if delivery {
+            0
+        } else {
+            allocated(&plan.snapshot_dir())? + cache
+        };
+    s.at = now();
+    s.cache = cache.max(s.cache);
+    s.resident = size;
+    s.peak = size.max(s.peak);
+    match &order.action {
+        Action::Probe(_) => {}
+        Action::Download(..) => {
+            s.total = Some(plan.snapshot.size);
+            s.bytes = Some(
+                fs::metadata(plan.staging_path())
+                    .map(|m| m.len())
+                    .unwrap_or_else(|_| allocated(&plan.snapshot_dir()).unwrap_or_default())
+                    .min(plan.snapshot.size),
+            );
+        }
+        Action::Replay => {
+            if let Some(x) = counters
+                .lock()
+                .map_err(|_| anyhow::anyhow!("telemetry unavailable"))?
+                .replay
+                .as_ref()
+                && (!x.warmup || p.phase != Phase::Generate)
+            {
+                p.phase = if x.warmup {
+                    Phase::Warmup
+                } else {
+                    Phase::Generate
+                };
+                s.target = Some(if x.warmup {
+                    plan.epoch * 432000 - 1
+                } else {
+                    (plan.epoch + 1) * 432000 - 1
+                });
+                s.sps = x.slots_per_sec;
+                s.slot = x.slot;
+                s.tx = x.transactions;
+            }
+        }
+        Action::Deliver { .. } => {
+            let d = order.dir.join("delivery");
+            p.phase = if d.join("playback-verified.json").is_file() {
+                Phase::Commit
+            } else if d.join("bytes-verified.json").is_file() {
+                Phase::Playback
+            } else if d.join("staged.json").is_file() {
+                Phase::Readback
+            } else if d.join("create-intent.json").is_file() {
+                Phase::Upload
+            } else {
+                Phase::LocalChecks
+            };
+            counters
+                .lock()
+                .map_err(|_| anyhow::anyhow!("telemetry unavailable"))?
+                .measure(p.phase, &mut s);
+        }
+    }
+    telemetry::rates(&before, &mut s, old_phase != p.phase);
+    p.sample = s;
+    let temp = order.dir.join("progress.tmp");
+    let mut f = File::create(&temp)?;
+    f.write_all(&serde_json::to_vec(p)?)?;
+    drop(f);
+    fs::rename(temp, order.dir.join("progress.json"))?;
+    Ok(())
+}
+fn rate_limit_exceeded(order: &Order, p: &Progress) -> Result<bool> {
+    Ok(
+        fs2::available_space(order.plan.output_dir())? <= order.disk_floor
+            || (!matches!(order.action, Action::Deliver { .. })
+                && p.sample.resident > order.budget),
+    )
+}
+fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
+    if let Action::Download(_, metadata) = &order.action {
+        order
+            .plan
+            .accept_preflight(&serde_json::to_vec(metadata)?)?;
+        if let Some(file) = order.plan.recover_download()? {
+            ensure!(is_live(owner), "guardian changed during download recovery");
+            rf.exit = Some(0);
+            rf.result = serde_json::to_value(&file)?;
+            rf.safe = true;
+            return Ok(());
+        }
+    }
+    let spec = order.job()?;
+    ensure!(
+        is_live(owner) && fs2::available_space(order.plan.output_dir())? > order.disk_floor,
+        "lost guardian or protected disk floor"
+    );
+    let mut cmd = Command::new(&spec.program);
+    cmd.current_dir(&order.plan.root)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .envs(spec.env)
+        .args(&spec.args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    if matches!(order.action, Action::Deliver { .. }) {
+        for k in [
+            "HORIZON_ACCESS_KEY_ID",
+            "HORIZON_SECRET_ACCESS_KEY",
+            "HORIZON_S3_ENDPOINT",
+            "HORIZON_PUBLIC_BASE_URL",
+            "HOME",
+            "SSH_AUTH_SOCK",
+        ] {
+            if let Some(v) = std::env::var_os(k) {
+                cmd.env(k, v);
+            }
+        }
+    }
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
+    let pid = child.id();
+    let start = ticks(pid)?;
+    let mut p = Progress {
+        phase: order.action.initial(),
+        sample: Sample::default(),
+        child: pid,
+        child_ticks: start,
+        exe: spec.program.clone(),
+    };
+    let counters = telemetry::Counters::new(&order.action);
+    let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let a = counters.clone();
+    let b = counters.clone();
+    let probe = matches!(order.action, Action::Probe(_));
+    let gcs = probe || matches!(order.action, Action::Download(..));
+    let stdout = thread::spawn(move || telemetry::stream(out, a, probe, false));
+    let replay_job = matches!(order.action, Action::Replay);
+    let stderr = thread::spawn(move || telemetry::stream(err, b, gcs || replay_job, true));
+    let begin = Instant::now();
+    let mut next = 0;
+    let kill = |pid: u32| unsafe {
+        libc::kill(-(pid as i32), libc::SIGKILL);
+    };
+    // A manifest walk over a large cache can take many seconds. The free
+    // space guard must keep running while a single sampler works in parallel.
+    let mut sampler: Option<thread::JoinHandle<Result<Progress>>> = None;
+    let gather = |h: thread::JoinHandle<Result<Progress>>| -> Result<Progress> {
+        h.join()
+            .map_err(|_| anyhow::anyhow!("allocation sampler panicked"))?
+    };
+    let exit = loop {
+        let secs = begin.elapsed().as_secs();
+        if sampler.as_ref().is_some_and(|h| h.is_finished()) {
+            match gather(sampler.take().unwrap()) {
+                Ok(measured) => p = measured,
+                Err(_) => {
+                    kill(pid);
+                    let _ = child.wait();
+                    bail!("guard measurement failed")
+                }
+            }
+        }
+        if rate_limit_exceeded(order, &p).unwrap_or(true) || secs + 2 >= order.runtime {
+            kill(pid);
+            let _ = child.wait();
+            if let Some(h) = sampler.take() {
+                let _ = h.join();
+            }
+            bail!("resource guard stopped operation")
+        }
+        if let Some(s) = child.try_wait()? {
+            break s;
+        }
+        if secs >= next && sampler.is_none() {
+            let job = order.clone();
+            let mut snap = p.clone();
+            let samples = counters.clone();
+            sampler = Some(thread::spawn(move || {
+                snapshot(&job, &mut snap, &samples)?;
+                Ok(snap)
+            }));
+            next = secs + 10;
+        }
+        thread::sleep(Duration::from_secs(1));
+    };
+    if let Some(h) = sampler {
+        p = gather(h)?;
+    }
+    let stdout = stdout
+        .join()
+        .map_err(|_| anyhow::anyhow!("stdout reader stopped"))?;
+    let stderr = stderr
+        .join()
+        .map_err(|_| anyhow::anyhow!("stderr reader stopped"))?;
+    rf.exit = exit.code();
+    let cg = groupdir(&owner.cgroup)?;
+    let remaining = fs::read_to_string(cg.join("cgroup.procs"))?;
+    ensure!(
+        remaining
+            .split_whitespace()
+            .all(|s| s.parse::<u32>().ok() == Some(owner.pid)),
+        "children not drained"
+    );
+    snapshot(order, &mut p, &counters)?;
+    ensure!(!rate_limit_exceeded(order, &p)?, "final disk overrun");
+    if !exit.success() {
+        if gcs {
+            bail!("{}", auth::classify(&stderr))
+        }
+        if replay_job
+            && exit.code() == Some(1)
+            && crate::repair::transient_replay_for(order.plan.epoch, &stderr)
+            && fs::read_dir(order.plan.output_dir())?
+                .all(|f| f.is_ok_and(|x| x.file_name() == "genesis.bin"))
+            && is_live(owner)
+        {
+            rf.error = Some("temporary_transport".into());
+            return Ok(());
+        }
+        bail!(
+            "{} engine returned {:?}, outputs retained",
+            order.action.initial().name(),
+            rf.exit
+        )
+    }
+    rf.result = match &order.action {
+        Action::Probe(_) => {
+            order.plan.accept_preflight(&stdout)?;
+            serde_json::from_slice(&stdout)?
+        }
+        Action::Download(..) => serde_json::to_value(order.plan.install_snapshot()?)?,
+        Action::Replay => serde_json::to_value(order.plan.finish()?)?,
+        Action::Deliver { plan, .. } => serde_json::to_value(plan.accept(
+            &order.dir.join("delivery"),
+            &r2::LiveR2::from_env(&plan.destination)?,
+        )?)?,
+    };
+    ensure!(is_live(owner), "guardian identity changed");
+    rf.safe = true;
+    Ok(())
+}
+pub fn worker(dir: &Path) -> Result<()> {
+    let mut key = [0u8; 32];
+    let mut tag = [0u8; 32];
+    let mut input = std::io::stdin().lock();
+    input.read_exact(&mut key)?;
+    input.read_exact(&mut tag)?;
+    drop(input);
+    let bytes = fs::read(dir.join("order.json"))?;
+    let mut auth = Hmac::<Sha256>::new_from_slice(&key)?;
+    auth.update(&bytes);
+    auth.verify_slice(&tag)?;
+    let order: Order = serde_json::from_slice(&bytes)?;
+    ensure!(
+        order.dir == dir
+            && order.issued <= now()
+            && now() <= order.issued + 120
+            && order.boot == boot()?
+            && order.image == image()?,
+        "wrong or expired order"
+    );
+    let _lock = lock(&dir.join("run.lock"))?;
+    // A surviving guardian fences competing controllers after Ctrl+C, even
+    // if the operator accidentally selects another database on restart.
+    let uid = unsafe { libc::geteuid() };
+    let root = PathBuf::from(format!("/run/user/{uid}/generation-supervisor"));
+    private(&root)?;
+    let _lane = lock(&root.join(format!("executing-{}.lock", order.plan.epoch)))?;
+    let _publisher = if let Action::Deliver { plan, .. } = &order.action {
+        plan.destination.validate()?;
+        Some(lock(&root.join(format!(
+            "publishing-{}.lock",
+            plan.destination.account
+        )))?)
+    } else {
+        None
+    };
+    let _epoch = lock(
+        &dir.parent()
+            .context("operations")?
+            .join(format!("epoch-{}.lock", order.plan.epoch)),
+    )?;
+    ensure!(
+        !dir.join("owner.json").try_exists()? && !dir.join("result.json").try_exists()?,
+        "refuse duplicate executor"
+    );
+    cpu_set(&order.cpus)?;
+    let pid = std::process::id();
+    let group = cgroup(pid)?;
+    let unit = order.unit();
+    ensure!(
+        group.ends_with(&format!("/{unit}")),
+        "wrong execution scope"
+    );
+    let system = systemctl(&unit)?;
+    let base = groupdir(&group)?;
+    let limit = |k: &str| -> Result<u64> { Ok(fs::read_to_string(base.join(k))?.trim().parse()?) };
+    ensure!(
+        limit("memory.max")? == order.memory
+            && limit("memory.swap.max")? == 0
+            && limit("pids.max")? == 4096,
+        "ineffective resource limits"
+    );
+    let owner = Owner {
+        host: order.node.clone(),
+        unit,
+        boot: order.boot.clone(),
+        iid: system["InvocationID"].as_str().context("scope IID")?.into(),
+        pid,
+        ticks: ticks(pid)?,
+        cgroup: group,
+        exe: std::env::current_exe()?.display().to_string(),
+        ram: order.memory,
+        cpus: order
+            .cpus
+            .iter()
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+        phase: order.action.initial().name().into(),
+        observed: now(),
+        matched: true,
+        remote: false,
+    };
+    ensure!(
+        owner.iid.len() == 32 && is_live(&owner),
+        "guardian could not bind scope"
+    );
+    publish(&dir.join("owner.json"), &serde_json::to_vec(&owner)?)?;
+    let mut result = ResultFile {
+        id: order.id,
+        owner: owner.clone(),
+        spec_sha256: order.digest()?,
+        exit: None,
+        safe: false,
+        result: Value::Null,
+        error: None,
+        observed: 0,
+    };
+    if let Err(e) = execute(&order, &owner, &mut result) {
+        // All output is private. Do not pass command lines, cloud SDK responses
+        // or unbounded excerpts to the repair broker.
+        result.error = Some(
+            if matches!(order.action, Action::Probe(_) | Action::Download(..)) {
+                e.to_string().chars().take(320).collect()
+            } else {
+                format!(
+                    "{} failed: {}",
+                    order.action.initial().name(),
+                    e.to_string()
+                        .split(['\r', '\n'])
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(240)
+                        .collect::<String>()
+                )
+            },
+        );
+    }
+    result.observed = now();
+    publish(&dir.join("result.json"), &serde_json::to_vec(&result)?)?;
+    Ok(())
+}

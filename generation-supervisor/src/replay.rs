@@ -1,0 +1,325 @@
+//! Historical replay via jetstreamer-node's production root-checkpoint protocol.
+//!
+//! Import an audited v4 snapshot inventory with [ReplayTemplate::expand]. A lane
+//! owns one whole singleton cohort and a fresh private root. Never split a
+//! multi-epoch cohort or turn a diagnostic segment into a complete epoch.
+//!
+//! The caller records and reserves the root **before** staging. Run each [Job]
+//! in its own supervised scope with a clean environment and closed stdin. Only
+//! gcloud uses the login owner's SDK configuration. Verify returned metadata,
+//! stage an exact generation, then install it. Require a successful drained
+//! invocation and guard before [ReplayPlan::finish] or [ReplayPlan::accept_local].
+//! Reconciliation can re-read these proofs without starting the producer again.
+//! Ordinary jetstreamer-r2 sync performs both local checks internally. The
+//! separate [ReplayPlan::local_checks] entry point is for standalone verification.
+//!
+//! [example_template] shows the input format. Supply the actual node and worker
+//! build hashes, canonical mainnet genesis.bin and reviewed report fingerprint.
+//! A changed build or source selection requires a new attempt root.
+use std::{collections::BTreeMap, fs, os::unix::fs::MetadataExt, path::PathBuf};
+
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+
+mod checks;
+mod files;
+mod source;
+pub use checks::Archive;
+pub use files::{Bound, FileProof};
+use files::{absolute, ensure_private, utf8};
+pub use source::{ReplayTemplate, Snapshot, example_template, runtime};
+
+const SLOTS: u64 = 432_000;
+const GENESIS: &str = "45296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef0";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandSpec {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+pub type Job = CommandSpec;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gcloud {
+    pub executable: PathBuf,
+    pub config: PathBuf,
+    pub account: String,
+    pub billing_project: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplayPlan {
+    pub epoch: u64,
+    pub root: PathBuf,
+    pub snapshot: Snapshot,
+    pub manifest: PathBuf,
+    pub manifest_fingerprint: String,
+    pub node: Bound,
+    pub worker: Bound,
+    pub genesis: PathBuf,
+    pub threads: usize,
+    /// Same bound current-reader plan consumed by jetstreamer-r2 sync.
+    #[serde(default)]
+    pub reader: Option<Bound>,
+    /// Byte length observed for this epoch's Old Faithful CAR (planning only).
+    #[serde(default)]
+    pub car_bytes: Option<u64>,
+    #[serde(default)]
+    pub storage: Option<StorageDirs>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorageDirs {
+    pub snapshot: PathBuf,
+    pub cache: PathBuf,
+    pub output: PathBuf,
+}
+
+impl ReplayPlan {
+    pub fn with_storage(
+        mut self,
+        snapshot_dir: PathBuf,
+        cache_dir: PathBuf,
+        output_dir: PathBuf,
+    ) -> Result<Self> {
+        self.storage = Some(StorageDirs {
+            snapshot: snapshot_dir,
+            cache: cache_dir,
+            output: output_dir,
+        });
+        self.validate()?;
+        Ok(self)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        runtime(self.epoch)?;
+        for path in [&self.root, &self.manifest, &self.genesis] {
+            absolute(path)?;
+        }
+        self.node.validate()?;
+        self.worker.validate()?;
+        if let Some(s) = &self.storage {
+            for p in [&s.snapshot, &s.cache, &s.output] {
+                absolute(p)?;
+            }
+            ensure!(
+                s.snapshot != s.cache
+                    && s.snapshot != s.output
+                    && s.cache != s.output
+                    && s.snapshot.parent() == s.cache.parent()
+                    && s.snapshot.parent() == s.output.parent(),
+                "artifact directories must be disjoint siblings"
+            );
+        }
+        ensure!(
+            (1..=256).contains(&self.threads),
+            "invalid replay thread budget"
+        );
+        ensure!(self.car_bytes != Some(0), "zero-sized CAR");
+        if let Some(reader) = &self.reader {
+            reader.validate()?;
+        }
+        let cohort = self.cohort()?;
+        ensure!(
+            cohort.bootstrap == self.snapshot,
+            "snapshot differs from audited cohort"
+        );
+        Ok(())
+    }
+
+    pub fn car_bytes(&self) -> Option<u64> {
+        self.car_bytes
+    }
+    pub fn snapshot_uri(&self) -> String {
+        self.snapshot.uri()
+    }
+    pub fn snapshot_dir(&self) -> PathBuf {
+        self.storage
+            .as_ref()
+            .map_or_else(|| self.root.clone(), |s| s.snapshot.clone())
+    }
+    pub fn snapshot_path(&self) -> PathBuf {
+        self.snapshot_dir()
+            .join(self.snapshot.name.rsplit('/').next().unwrap_or_default())
+    }
+    pub fn staging_path(&self) -> PathBuf {
+        self.snapshot_dir().join("snapshot.partial")
+    }
+    pub fn cache_path(&self) -> PathBuf {
+        self.storage
+            .as_ref()
+            .map_or_else(|| self.root.join("state"), |s| s.cache.clone())
+    }
+    pub fn output_dir(&self) -> PathBuf {
+        self.storage
+            .as_ref()
+            .map_or_else(|| self.root.join("ledger"), |s| s.output.clone())
+    }
+    pub fn archive_path(&self) -> PathBuf {
+        self.output_dir().join(format!("epoch-{}.jet", self.epoch))
+    }
+
+    fn producer_inputs(&self) -> Result<Vec<u8>> {
+        self.validate()?;
+        self.node.executable()?;
+        self.worker.executable()?;
+        let bytes = files::small(&self.genesis, 132_347)?;
+        ensure!(
+            bytes.len() == 132_347 && files::digest(&bytes) == GENESIS,
+            "wrong mainnet genesis"
+        );
+        Ok(bytes)
+    }
+
+    /// Verify immutable inputs without fetching a branch, contacting a cloud
+    /// service, executing binaries, creating directories or requiring an archive.
+    /// The qualified publisher still performs live branch and capacity checks.
+    pub fn verify_enrollment(&self) -> Result<()> {
+        self.producer_inputs()?;
+        self.verify_reader()?;
+        Ok(())
+    }
+
+    /// Construct a producer command only after all immutable inputs have been
+    /// checked. No fallback to unpinned gcloud downloads or ambient worker paths.
+    pub fn replay(&self) -> Result<Job> {
+        let bytes = self.producer_inputs()?;
+        if self.reader.is_some() {
+            self.verify_reader()?;
+        }
+        self.verify_snapshot()?;
+        let out = self.output_dir();
+        let cache = self.cache_path();
+        ensure_private(&out, self.storage.is_none())?;
+        ensure_private(&cache, self.storage.is_none())?;
+        ensure!(
+            fs::metadata(&out)?.dev() == fs::metadata(&cache)?.dev(),
+            "node private run root must share output filesystem"
+        );
+        for entry in fs::read_dir(&out)? {
+            ensure!(
+                entry?.file_name() == "genesis.bin",
+                "existing producer output requires reconciliation"
+            );
+        }
+        ensure!(
+            fs::read_dir(&cache)?.next().is_none(),
+            "existing node state requires reconciliation or a new attempt"
+        );
+        // The node otherwise fetches genesis implicitly, outside the login broker.
+        files::put_once(&out.join("genesis.bin"), &bytes)?;
+        self.node_job()
+    }
+
+    fn node_job(&self) -> Result<Job> {
+        let out = self.output_dir();
+        let cache = self.cache_path();
+        let private = utf8(&cache)?.to_owned();
+        let threads = self.threads.to_string();
+        let mut env = BTreeMap::from([
+            ("JETSTREAMER_ALLOW_CANDIDATE_RUNTIME".into(), "yes".into()),
+            ("JETSTREAMER_PRIVATE_RUN_ROOT".into(), private.clone()),
+            ("JETSTREAMER_EPOCH_ATTEMPTS".into(), "1".into()),
+            ("TMPDIR".into(), private.clone()),
+            ("HOME".into(), private),
+            ("RUST_LOG".into(), "info".into()),
+        ]);
+        let ver = runtime(self.epoch)?
+            .trim_start_matches("solana-v")
+            .replace('.', "_");
+        env.insert(
+            format!("JETSTREAMER_HISTORICAL_WORKER_V{ver}"),
+            utf8(&self.worker.path)?.into(),
+        );
+        for key in [
+            "JETSTREAMER_THREADS",
+            "JETSTREAMER_REPLAY_THREADS",
+            "JETSTREAMER_HISTORICAL_POH_THREADS",
+            "JETSTREAMER_RIPGET_THREADS",
+            "RAYON_NUM_THREADS",
+            "TOKIO_WORKER_THREADS",
+        ] {
+            env.insert(key.into(), threads.clone());
+        }
+        Ok(Job {
+            program: self.node.path.clone(),
+            args: vec![
+                self.epoch.to_string(),
+                utf8(&out)?.into(),
+                "--verify".into(),
+                "--root-checkpoint-cohort".into(),
+                format!("--cohort-manifest={}", utf8(&self.manifest)?),
+                format!(
+                    "--cohort-manifest-fingerprint={}",
+                    self.manifest_fingerprint
+                ),
+                format!("--snapshot-archive={}", utf8(&self.snapshot_path())?),
+            ],
+            env,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Progress {
+    pub warmup: bool,
+    pub slot: Option<u64>,
+    pub transactions: Option<u64>,
+    pub accounts: Option<u64>,
+    pub slots_per_sec: Option<f64>,
+}
+
+/// jetstreamer-node resets its counters between warmup and recording. A final
+/// progress line is never evidence of a successful publication.
+pub fn parse_progress(line: &str) -> Option<Progress> {
+    if line.len() > 16 * 1024 {
+        return None;
+    }
+    let mut words = line.split_ascii_whitespace();
+    let phase = words.find(|word| matches!(*word, "warmup" | "progress"))?;
+    if words.next()? != "slot" {
+        return None;
+    }
+    let (slot, target) = words.next()?.split_once('/')?;
+    let slot = slot.parse::<u64>().ok()?;
+    if slot == 0 || slot > target.parse().ok()? {
+        return None;
+    }
+    let percent = words
+        .next()?
+        .strip_prefix('(')?
+        .strip_suffix("%)")?
+        .parse::<f64>()
+        .ok()?;
+    if !(0.0..=100.0).contains(&percent) {
+        return None;
+    }
+    let transactions = words.next()?.strip_prefix("txs=")?.parse().ok()?;
+    let accounts = words.next()?.strip_prefix("accounts=")?.parse().ok()?;
+    let rate = words.next()?.strip_prefix("slots_per_sec=")?;
+    let slots_per_sec = if rate == "n/a" {
+        None
+    } else {
+        let r = rate.parse::<f64>().ok()?;
+        if !r.is_finite() || r < 0. {
+            return None;
+        }
+        Some(r)
+    };
+    Some(Progress {
+        warmup: phase == "warmup",
+        slot: Some(slot),
+        transactions: Some(transactions),
+        accounts: Some(accounts),
+        slots_per_sec,
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -1,0 +1,889 @@
+//! Isolated SQLite, throwaway managed trees and an in-memory object endpoint.
+//! No host scans, process launches, credential discovery or network calls.
+use super::*;
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+};
+use tempfile::TempDir;
+
+struct Host {
+    tmp: TempDir,
+    db: Connection,
+}
+impl Host {
+    fn new() -> Result<Self> {
+        let tmp = tempfile::tempdir()?;
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700))?;
+        let db = Connection::open_in_memory()?;
+        init(&db)?;
+        init(&db)?;
+        Ok(Self { tmp, db })
+    }
+    fn open(&self, generation: u64) -> Result<Store<'_>> {
+        let mut s = Store::open(&self.db, "test-node", self.tmp.path(), generation)?;
+        s.probe = Some(|_| Ok(()));
+        Ok(s)
+    }
+}
+fn closed(s: &Store<'_>, kind: Kind) -> Result<Uuid> {
+    let id = s.allocate(229, kind, "integration-1")?;
+    let root = s.begin(id)?;
+    let sub = root.join("cache");
+    fs::create_dir(&sub)?;
+    fs::write(sub.join("part"), "some data")?;
+    fs::write(root.join("another"), "some data")?;
+    fs::write(root.join("empty"), "")?;
+    fs::set_permissions(root.join("another"), fs::Permissions::from_mode(0o400))?;
+    let frozen = s.close(id)?;
+    assert_eq!(s.close(id)?, frozen);
+    s.prove(id, Gate::Drained, &sha(b"drain"))?;
+    s.prove(id, Gate::NoStagedUsers, &sha(b"review"))?;
+    s.prove(id, Gate::SafeForScratch, &sha(b"safe"))?;
+    s.prove(id, Gate::RestartQualified, &sha(b"qualified"))?;
+    Ok(id)
+}
+
+fn reserve() -> Reservation {
+    Reservation {
+        receipt: sha(b"admission"),
+        expires_at: now() + 600,
+        staging: 4096,
+        other_growth: 0,
+        floor: 0,
+    }
+}
+fn plan() -> Parking {
+    Parking {
+        consumers: BTreeSet::from(["future-1".into(), "future-2".into()]),
+        restart_cursor: sha(b"restart"),
+        reservation: reserve(),
+    }
+}
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum ErrorAt {
+    PutReply,
+    DeleteReply,
+    ConcurrentDelete,
+    Readback,
+    RestoreFetch,
+}
+struct Backend {
+    scope: ScratchScope,
+    objects: RefCell<BTreeMap<String, Download>>,
+    fail: Cell<Option<ErrorAt>>,
+    authority: Cell<bool>,
+    puts: RefCell<Vec<String>>,
+    deletes: RefCell<Vec<String>>,
+}
+impl Backend {
+    fn new() -> Self {
+        Self {
+            scope: ScratchScope {
+                node: "test-node".into(),
+                bucket: "scratch-test".into(),
+                account: "a".repeat(32),
+                owner_sha256: sha(b"marker"),
+                private_scope_receipt: sha(b"broker"),
+            },
+            objects: Default::default(),
+            fail: Default::default(),
+            authority: Cell::new(true),
+            puts: Default::default(),
+            deletes: Default::default(),
+        }
+    }
+    fn fail_once(&self, at: ErrorAt) -> bool {
+        if self.fail.get() == Some(at) {
+            self.fail.set(None);
+            return true;
+        }
+        false
+    }
+}
+impl ScratchBackend for Backend {
+    fn scope(&self) -> &ScratchScope {
+        &self.scope
+    }
+    fn authenticate_owner(&self) -> Result<()> {
+        self.scope.validate()
+    }
+    fn fetch(&self, o: &Object) -> Result<Option<Download>> {
+        assert_eq!(self.scope, o.scope);
+        let data = self.objects.borrow();
+        let Some(d) = data.get(&o.key()) else {
+            return Ok(None);
+        };
+        if !o.manifest && self.fail_once(ErrorAt::RestoreFetch) {
+            bail!("restore timeout")
+        }
+        let mut body = d.body.clone();
+        if self.fail_once(ErrorAt::Readback) {
+            body.push(0)
+        }
+        Ok(Some(Download {
+            etag: d.etag.clone(),
+            body,
+        }))
+    }
+    fn put_if_absent(&self, o: &Object, body: &[u8]) -> Result<String> {
+        let key = o.key();
+        assert!(key.starts_with("generation-supervisor-test-node-scratch/"));
+        assert!(!key.contains(".jet"));
+        assert!(!self.objects.borrow().contains_key(&key));
+        let etag = format!("\"{}\"", sha(body));
+        self.objects.borrow_mut().insert(
+            key.clone(),
+            Download {
+                etag: etag.clone(),
+                body: body.to_vec(),
+            },
+        );
+        self.puts.borrow_mut().push(key);
+        if self.fail_once(ErrorAt::PutReply) {
+            bail!("lost PUT reply")
+        }
+        Ok(etag)
+    }
+    fn cleanup_authority(&self) -> Result<String> {
+        ensure!(self.authority.get(), "append-only grant");
+        Ok(sha(b"conditional test and separate authority"))
+    }
+    fn remove_restored(&self, cap: Removal<'_>) -> Result<()> {
+        let key = cap.object().key();
+        check_hash(cap.receipt())?;
+        assert!(!cap.intent().is_nil());
+        let mut data = self.objects.borrow_mut();
+        if self.fail_once(ErrorAt::ConcurrentDelete) {
+            data.get_mut(&key).unwrap().etag = "\"new\"".into();
+        }
+        ensure!(
+            data.get(&key).unwrap().etag == cap.etag(),
+            "412 changed identity"
+        );
+        data.remove(&key);
+        self.deletes.borrow_mut().push(key);
+        if self.fail_once(ErrorAt::DeleteReply) {
+            bail!("lost delete reply")
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn superseded_output_only_after_exact_registered_failure() -> Result<()> {
+    use crate::state::{self, Campaign, State};
+    let tmp = tempfile::tempdir()?;
+    let cfg = Campaign::new("test-node".into(), 229, 229, tmp.path().join("data"))?;
+    let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+    let mut s = Store::open(&db.conn, "test-node", &db.config.root, db.generation as u64)?;
+    s.probe = Some(|_| Ok(()));
+    let mut e = db.epoch(229)?;
+    let creator = "e229-a1";
+    e.attempt = 1;
+    for kind in [Kind::Snapshot, Kind::Cache, Kind::Archive] {
+        let id = s.allocate(e.epoch, kind, creator)?;
+        s.begin(id)?;
+        s.pin(id, creator)?;
+        e.artifacts.push(id);
+    }
+    db.save(&mut e, "allocated")?;
+    let id = e.artifacts[2];
+    let path = s.path(id)?;
+    let preserved = serde_json::json!({"attempt":1,"artifacts":e.artifacts,"epoch":229,
+        "reason":"approved repair","sample":e.sample});
+    let key = "superseded:229:1";
+    state::put(&db.conn, key, &preserved)?;
+    assert!(s.abandon_empty_output(id).is_err());
+    let digest = state::evidence(&db.conn, 229, "superseded", &preserved)?;
+    assert!(s.abandon_empty_output(id).is_err());
+    e.artifacts.clear();
+    db.save(&mut e, "superseded")?;
+    let mut wrong = preserved.clone();
+    wrong["artifacts"][2] = serde_json::json!(Uuid::new_v4());
+    state::put(&db.conn, key, &wrong)?;
+    state::evidence(&db.conn, 229, "superseded", &wrong)?;
+    assert!(s.abandon_empty_output(id).is_err());
+    state::put(&db.conn, key, &preserved)?;
+    db.conn.execute(
+        "INSERT INTO effects VALUES ('x',229,1,1,'replay',?,NULL)",
+        [r#"{"attempt":1}"#],
+    )?;
+    assert!(s.abandon_empty_output(id).is_err());
+    db.conn
+        .execute("UPDATE effects SET result='{}' WHERE id='x'", [])?;
+    for f in ["epoch-229.jet", ".hidden", "genesis.bin"] {
+        let p = path.join(f);
+        fs::write(&p, vec![0u8; if f == "genesis.bin" { 132_347 } else { 0 }])?;
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o400))?;
+        assert!(s.abandon_empty_output(id).is_err());
+        assert_eq!(s.load(id)?.kind, Kind::Archive);
+        assert_eq!(s.load(id)?.phase, Writing);
+        fs::remove_file(p)?;
+    }
+    symlink(&path, path.join("genesis.bin"))?;
+    assert!(s.abandon_empty_output(id).is_err());
+    fs::remove_file(path.join("genesis.bin"))?;
+    let frozen = s.abandon_empty_output(id)?;
+    assert_eq!(s.abandon_empty_output(id)?, frozen);
+    assert_eq!(s.load(id)?.kind, Kind::Failure);
+    for gate in [
+        Gate::DiagnosticsPreserved,
+        Gate::RetryEnded,
+        Gate::NoStagedUsers,
+        Gate::Drained,
+        Gate::Obsolete,
+    ] {
+        s.prove(id, gate, &digest)?;
+    }
+    s.sweep()?;
+    assert_eq!(s.load(id)?.phase, Retained);
+    s.release(id, creator)?;
+    s.sweep()?;
+    assert_eq!(s.load(id)?.phase, Removed);
+    Ok(())
+}
+
+#[test]
+fn cached_archive_proofs_still_need_a_fresh_inventory() -> Result<()> {
+    use crate::state::{Campaign, State};
+    let tmp = tempfile::tempdir()?;
+    let cfg = Campaign::new("test-node".into(), 229, 229, tmp.path().join("data"))?;
+    let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+    let mut s = Store::open(&db.conn, "test-node", &db.config.root, db.generation as u64)?;
+    s.probe = Some(|_| Ok(()));
+    let id = closed(&s, Kind::Archive)?;
+    for g in required(Kind::Archive)
+        .iter()
+        .chain([Gate::Obsolete].iter())
+    {
+        s.prove(id, *g, &sha(b"cached"))?;
+    }
+    let rows = s.sweep()?;
+    assert_eq!(rows[0].phase, Retained);
+    assert!(rows[0].reason.contains("inventory"));
+    assert!(s.path(id)?.exists());
+    assert_eq!(
+        db.conn.query_row(
+            "SELECT count(*) FROM storage_journal WHERE event='local removal intent'",
+            [],
+            |r| r.get::<_, usize>(0)
+        )?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn snapshot_intent_checks_assignment_and_exact_replay_schema() -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    for variant in [
+        "extra",
+        "other_cache",
+        "generation",
+        "inode",
+        "fingerprint",
+        "valid",
+    ] {
+        let host = Host::new()?;
+        let s = host.open(1)?;
+        let id = s.allocate(229, Kind::Snapshot, "e229-a1")?;
+        let path = s.begin(id)?;
+        let meta = fs::metadata(&path)?;
+        let cache = s.allocate(229, Kind::Cache, "e229-a1")?;
+        let output = s.allocate(229, Kind::Archive, "e229-a1")?;
+        let dirs = crate::replay::StorageDirs {
+            snapshot: path.clone(),
+            cache: s.begin(cache)?,
+            output: s.begin(output)?,
+        };
+        let name = "snapshot-98978468-test.tar.zst";
+        let snapshot = crate::replay::Snapshot {
+            bucket: "mainnet-beta-ledger-us-ny5".into(),
+            name: format!("98928278/hourly/{name}"),
+            generation: "1633247540234587".into(),
+            size: 4,
+            crc32c: "qBoX8Q==".into(),
+            md5_hash: None,
+        };
+        let mut claim = serde_json::json!({"schema":"generation-supervisor-gcs-intent-v1",
+            "epoch":229,"manifest":format!("sha256:{}",sha(b"manifest")),"snapshot":snapshot,
+            "attempt":"/test/attempts/229-1","directory":path,"device":meta.dev(),"inode":meta.ino(),
+            "managed":dirs,"staging":path.join("snapshot.partial"),"gcloud_staging":path.join("snapshot.partial_.gstmp")});
+        match variant {
+            "extra" => claim["unexpected"] = true.into(),
+            "other_cache" => claim["managed"]["cache"] = serde_json::json!(dirs.output),
+            "generation" => claim["snapshot"]["generation"] = 123.into(),
+            "inode" => claim["inode"] = 0.into(),
+            "fingerprint" => claim["manifest"] = "unknown".into(),
+            _ => {}
+        }
+        let intent = path.join(".snapshot-intent-v1.json");
+        fs::write(&intent, serde_json::to_vec(&claim)?)?;
+        fs::set_permissions(&intent, fs::Permissions::from_mode(0o400))?;
+        fs::write(path.join(name), b"data")?;
+        let frozen = s.close(id)?;
+        for gate in [
+            Gate::Drained,
+            Gate::NoStagedUsers,
+            Gate::RestartQualified,
+            Gate::SafeForScratch,
+        ] {
+            s.prove(id, gate, &frozen)?;
+        }
+        let b = Backend::new();
+        let result = s.park(id, plan(), &b);
+        if variant == "valid" {
+            let set = result?;
+            let installed = s.restore(id, set, reserve(), &b)?;
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&fs::read(
+                    installed.join(".snapshot-intent-v1.json")
+                )?)?,
+                claim
+            );
+        } else {
+            assert!(result.is_err(), "{variant}");
+            assert!(b.puts.borrow().is_empty());
+            assert_eq!(s.load(id)?.phase, Retained);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cleanup_after_last_pin_and_proofs_only() -> Result<()> {
+    let host = Host::new()?;
+    let s = host.open(1)?;
+    let id = closed(&s, Kind::Archive)?;
+    s.pin(id, "plugin")?;
+    s.pin(id, "boundary")?;
+    s.prove(id, Gate::Obsolete, &sha(b"obsolete"))?;
+    for gate in required(Kind::Archive) {
+        s.prove(id, *gate, &sha(format!("{gate:?}").as_bytes()))?;
+        assert_eq!(s.sweep()?[0].phase, Retained);
+    }
+    s.release(id, "plugin")?;
+    s.release(id, "plugin")?;
+    assert_eq!(s.sweep()?[0].phase, Retained);
+    s.release(id, "boundary")?;
+    assert_eq!(s.sweep()?[0].phase, Retained);
+    s.prove(id, Gate::NoStagedUsers, &sha(b"reviewed again"))?;
+    let item = &s.sweep()?[0];
+    assert_eq!(item.phase, Removed);
+    assert!(item.measured_free.is_some());
+    assert!(s.pin(id, "new").is_err());
+    assert_eq!(s.sweep()?[0].phase, Removed);
+    assert!(!host.tmp.path().join(id.to_string()).exists());
+    Ok(())
+}
+
+#[test]
+fn strict_artifact_release_matrix() -> Result<()> {
+    let host = Host::new()?;
+    let s = host.open(1)?;
+    for kind in [
+        Kind::Failure,
+        Kind::Build,
+        Kind::Evidence,
+        Kind::Temporary,
+        Kind::Archive,
+    ] {
+        let id = closed(&s, kind)?;
+        s.prove(id, Gate::Obsolete, &sha(b"obsolete"))?;
+        for gate in required(kind) {
+            s.sweep()?;
+            assert_eq!(s.load(id)?.phase, Retained);
+            s.prove(id, *gate, &sha(format!("{gate:?}").as_bytes()))?;
+        }
+        s.sweep()?;
+        assert_eq!(s.load(id)?.phase, Removed);
+    }
+    Ok(())
+}
+
+#[test]
+fn registry_does_not_grant_arbitrary_paths() -> Result<()> {
+    let host = Host::new()?;
+    let s = host.open(5)?;
+    assert!(host.open(6).is_err());
+    assert!(s.allocate(0, Kind::Temporary, "owner").is_err());
+    assert!(s.allocate(300, Kind::Temporary, "../main").is_err());
+    assert!(s.path(Uuid::new_v4()).is_err());
+    let id = s.allocate(201, Kind::Worktree, "repair")?;
+    assert!(s.begin(id).is_err());
+    assert!(s.checkout(id, host.tmp.path(), "--force").is_err());
+    let ordinary = s.allocate(201, Kind::Build, "build")?;
+    assert!(
+        s.checkout(ordinary, host.tmp.path(), &"a".repeat(40))
+            .is_err()
+    );
+    drop(s);
+    assert!(host.open(4).is_err());
+    assert_eq!(host.open(6)?.load(id)?.phase, Allocated);
+    Ok(())
+}
+
+#[test]
+fn hard_links_symlinks_and_unknown_children_protect_tree() -> Result<()> {
+    for mode in 0..4 {
+        let h = Host::new()?;
+        let s = h.open(1)?;
+        let id = closed(&s, Kind::Snapshot)?;
+        let path = s.path(id)?;
+        let extra = path.join("extra");
+        match mode {
+            0 => symlink(&path, &extra)?,
+            1 => fs::hard_link(path.join("empty"), &extra)?,
+            2 => fs::write(extra, b"do not touch")?,
+            _ => {
+                fs::rename(path.join("empty"), h.tmp.path().join("saved"))?;
+                fs::write(path.join("empty"), b"")?;
+            }
+        }
+        s.prove(id, Gate::Obsolete, &sha(b"obsolete"))?;
+        assert_eq!(s.sweep()?[0].phase, Retained);
+        assert!(path.join("another").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn partial_removal_requires_prior_intent_and_same_tree() -> Result<()> {
+    let host = Host::new()?;
+    let mut s = host.open(1)?;
+    let id = closed(&s, Kind::Cache)?;
+    let path = s.path(id)?;
+    s.prove(id, Gate::Obsolete, &sha(b"obsolete"))?;
+    s.probe = Some(|_| bail!("open process"));
+    assert_eq!(s.sweep()?[0].phase, Retained);
+    let mut a = s.load(id)?;
+    s.save(&mut a, Removing, "test interrupted removal intent", "")?;
+    fs::remove_file(path.join("empty"))?;
+    assert!(s.pin(id, "late").is_err());
+    // The owner may replay the last evidence transaction before it gets
+    // to sweep an interrupted intent. New or conflicting proofs stay blocked.
+    s.prove(id, Gate::Obsolete, &sha(b"obsolete"))?;
+    assert!(s.prove(id, Gate::Obsolete, &sha(b"replaced")).is_err());
+    assert!(s.prove(id, Gate::RecoveryProved, &sha(b"new")).is_err());
+    drop(s);
+    let resumed = host.open(2)?;
+    assert_eq!(resumed.sweep()?[0].phase, Removed);
+    resumed.prove(id, Gate::Obsolete, &sha(b"obsolete"))?;
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[test]
+fn changed_inode_after_intent_never_removed() -> Result<()> {
+    let host = Host::new()?;
+    let s = host.open(1)?;
+    let id = closed(&s, Kind::Cache)?;
+    let path = s.path(id)?;
+    s.prove(id, Gate::Obsolete, &sha(b"obsolete"))?;
+    let mut a = s.load(id)?;
+    s.save(&mut a, Removing, "test interrupted removal intent", "")?;
+    fs::rename(&path, host.tmp.path().join("saved"))?;
+    fs::create_dir(&path)?;
+    fs::write(path.join("new"), "foreign")?;
+    assert_eq!(s.sweep()?[0].phase, Removing);
+    assert_eq!(fs::read(path.join("new"))?, b"foreign");
+    Ok(())
+}
+#[test]
+fn full_round_trip_releases_remote_only_after_all_consumers() -> Result<()> {
+    let host = Host::new()?;
+    let s = host.open(1)?;
+    let id = closed(&s, Kind::Cache)?;
+    let backend = Backend::new();
+    let set = s.park(id, plan(), &backend)?;
+    assert_eq!(s.park(id, plan(), &backend)?, set);
+    assert_eq!(s.load(id)?.phase, RemoteOnly);
+    assert!(s.path(id).is_err());
+    let path = s.restore(id, set, reserve(), &backend)?;
+    assert_eq!(fs::read(path.join("cache/part"))?, b"some data");
+    assert_eq!(
+        fs::metadata(path.join("another"))?.permissions().mode() & 0o777,
+        0o400
+    );
+    assert_eq!(s.restore(id, set, reserve(), &backend)?, path);
+    assert!(
+        s.accept_restore(id, Uuid::new_v4(), "future-1", &sha(b"ok"), &backend)
+            .is_err()
+    );
+    assert!(
+        s.accept_restore(id, set, "stranger", &sha(b"ok"), &backend)
+            .is_err()
+    );
+    for _ in 0..2 {
+        s.accept_restore(id, set, "future-1", &sha(b"ok"), &backend)?;
+    }
+    assert!(backend.deletes.borrow().is_empty());
+    s.accept_restore(id, set, "future-2", &sha(b"ok2"), &backend)?;
+    assert_eq!(s.load(id)?.phase, Cleared);
+    assert!(backend.objects.borrow().is_empty());
+    assert_eq!(backend.puts.borrow().len(), 3);
+    assert_eq!(*backend.puts.borrow(), *backend.deletes.borrow());
+    assert!(
+        backend
+            .deletes
+            .borrow()
+            .last()
+            .unwrap()
+            .contains("/manifest-")
+    );
+    assert_eq!(s.sweep()?[0].consumers.len(), 2);
+    s.accept_restore(id, set, "future-2", &sha(b"ok2"), &backend)?;
+    Ok(())
+}
+
+#[test]
+fn crash_reconciliation_preserves_exact_keys() -> Result<()> {
+    let host = Host::new()?;
+    let s = host.open(1)?;
+    let id = closed(&s, Kind::Snapshot)?;
+    let backend = Backend::new();
+    backend.fail.set(Some(ErrorAt::PutReply));
+    assert!(s.park(id, plan(), &backend).is_err());
+    assert_eq!(s.load(id)?.phase, Uploading);
+    assert_eq!(backend.puts.borrow().len(), 1);
+    drop(s);
+    let s = host.open(2)?;
+    assert_eq!(s.recover(Some(&backend))?[0].phase, RemoteOnly);
+    assert_eq!(backend.puts.borrow().len(), 3);
+    let set = s.park(id, plan(), &backend)?;
+    backend.fail.set(Some(ErrorAt::RestoreFetch));
+    assert!(s.restore(id, set, reserve(), &backend).is_err());
+    assert_eq!(s.load(id)?.phase, Restoring);
+    drop(s);
+    let s = host.open(3)?;
+    assert_eq!(s.recover(Some(&backend))?[0].phase, Restored);
+    s.accept_restore(id, set, "future-1", &sha(b"ok"), &backend)?;
+    backend.fail.set(Some(ErrorAt::DeleteReply));
+    assert!(
+        s.accept_restore(id, set, "future-2", &sha(b"ok2"), &backend)
+            .is_err()
+    );
+    assert_eq!(s.load(id)?.phase, Deleting);
+    assert_eq!(backend.deletes.borrow().len(), 1);
+    drop(s);
+    let s = host.open(4)?;
+    for _ in 0..2 {
+        assert_eq!(s.recover(Some(&backend))?[0].phase, Cleared);
+    }
+    assert_eq!(backend.deletes.borrow().len(), 3);
+    Ok(())
+}
+
+#[test]
+fn changed_remote_object_is_protected_under_race() -> Result<()> {
+    let host = Host::new()?;
+    let s = host.open(1)?;
+    let id = closed(&s, Kind::Cache)?;
+    let backend = Backend::new();
+    let set = s.park(id, plan(), &backend)?;
+    s.restore(id, set, reserve(), &backend)?;
+    s.accept_restore(id, set, "future-1", &sha(b"ok"), &backend)?;
+    backend.fail.set(Some(ErrorAt::ConcurrentDelete));
+    assert!(
+        s.accept_restore(id, set, "future-2", &sha(b"ok2"), &backend)
+            .is_err()
+    );
+    let item = &s.recover(Some(&backend))?[0];
+    assert_eq!(item.phase, Deleting);
+    assert_eq!(item.consumers.len(), 2);
+    assert!(backend.deletes.borrow().is_empty());
+    Ok(())
+}
+#[test]
+fn append_only_or_changed_restores_never_clear_scratch() -> Result<()> {
+    let host = Host::new()?;
+    let s = host.open(1)?;
+    let id = closed(&s, Kind::Cache)?;
+    let backend = Backend::new();
+    let set = s.park(id, plan(), &backend)?;
+    let path = s.restore(id, set, reserve(), &backend)?;
+    s.accept_restore(id, set, "future-1", &sha(b"ok"), &backend)?;
+    backend.authority.set(false);
+    assert!(
+        s.accept_restore(id, set, "future-2", &sha(b"ok2"), &backend)
+            .is_err()
+    );
+    assert_eq!(s.load(id)?.phase, DeletePending);
+    fs::write(path.join("cache/part"), "changed")?;
+    backend.authority.set(true);
+    assert_eq!(s.recover(Some(&backend))?[0].phase, DeletePending);
+    assert_eq!(backend.deletes.borrow().len(), 0);
+    Ok(())
+}
+#[test]
+fn no_local_loss_on_corrupt_readback_or_unsafe_scope() -> Result<()> {
+    let host = Host::new()?;
+    let s = host.open(1)?;
+    let id = closed(&s, Kind::Ledger)?;
+    let path = s.path(id)?;
+    let mut backend = Backend::new();
+    backend.scope.node = "../bad".into();
+    assert!(s.park(id, plan(), &backend).is_err());
+    backend.scope.node = "another-node".into();
+    assert!(s.park(id, plan(), &backend).is_err());
+    let mut backend = Backend::new();
+    backend.scope.bucket = "solana-archive-with-accounts-data".into();
+    assert!(s.park(id, plan(), &backend).is_err());
+    let backend = Backend::new();
+    backend.fail.set(Some(ErrorAt::Readback));
+    assert!(s.park(id, plan(), &backend).is_err());
+    assert_eq!(s.load(id)?.phase, Verifying);
+    assert_eq!(fs::read(path.join("cache/part"))?, b"some data");
+    assert!(backend.deletes.borrow().is_empty());
+    Ok(())
+}
+#[test]
+fn reject_unreserved_and_clobbering_restore() -> Result<()> {
+    let h = Host::new()?;
+    let s = h.open(1)?;
+    let id = closed(&s, Kind::Cache)?;
+    let path = s.path(id)?;
+    let b = Backend::new();
+    let mut p = plan();
+    p.reservation.floor = u64::MAX;
+    assert!(s.park(id, p, &b).is_err());
+    let set = s.park(id, plan(), &b)?;
+    assert!(
+        s.restore(
+            id,
+            set,
+            Reservation {
+                staging: 0,
+                ..reserve()
+            },
+            &b
+        )
+        .is_err()
+    );
+    fs::write(&path, "unrelated")?;
+    assert!(s.restore(id, set, reserve(), &b).is_err());
+    assert_eq!(fs::read(path)?, b"unrelated");
+    assert_eq!(b.deletes.borrow().len(), 0);
+    Ok(())
+}
+#[test]
+fn pressure_replans_after_actual_relief_and_never_credits_future_eviction() {
+    let d = DiskPressure {
+        available: 200,
+        floor: 100,
+        forecast_growth: 180,
+        hysteresis: 10,
+        ..Default::default()
+    };
+    let c = ColdSet {
+        id: Uuid::new_v4(),
+        measured_relief: 140,
+        staging: 10,
+        upload_and_verify_secs: 10,
+        restore_secs: 5,
+        next_use_in_secs: 360,
+    };
+    let small = ColdSet {
+        id: Uuid::new_v4(),
+        measured_relief: 100,
+        ..c.clone()
+    };
+    let impossible = ColdSet {
+        staging: 101,
+        measured_relief: 90,
+        id: Uuid::new_v4(),
+        ..c.clone()
+    };
+    assert_eq!(plan_pressure(&d, true, &[]).next, PressureAction::Sweep);
+    assert_eq!(
+        plan_pressure(&d, false, &[c.clone(), small.clone(), impossible.clone()]).next,
+        PressureAction::ReserveSpill(small.id)
+    );
+    assert_eq!(
+        plan_pressure(&d, false, &[impossible]).next,
+        PressureAction::CheckpointOrGuardStop
+    );
+    assert!(
+        !plan_pressure(
+            &DiskPressure {
+                available: 337,
+                ..d.clone()
+            },
+            false,
+            &[]
+        )
+        .freeze
+    );
+    let fast = DiskPressure {
+        write_bytes_per_sec: 100,
+        safe_spill_secs: 2,
+        forecast_growth: 0,
+        ..d
+    };
+    assert!(plan_pressure(&fast, false, &[c]).freeze);
+}
+
+#[test]
+fn bounded_ticks_eventually_verify_restore_and_cleanup() -> Result<()> {
+    let h = Host::new()?;
+    let s = h.open(1)?;
+    let id = closed(&s, Kind::Ledger)?;
+    let b = Backend::new();
+    s.parts_left.set(Some(1));
+    let result = s.park(id, plan(), &b).unwrap_err();
+    assert!(result.is::<scratch::BatchComplete>());
+    let set = explain(&h.db, "test-node")?[0].scratch_set.unwrap();
+    let advance = |to: Phase| -> Result<()> {
+        for _ in 0..10 {
+            s.parts_left.set(Some(1));
+            if s.recover(Some(&b))?[0].phase == to {
+                return Ok(());
+            }
+        }
+        bail!("batch stalled")
+    };
+    advance(RemoteOnly)?;
+    assert_eq!(b.puts.borrow().len(), 3);
+    s.parts_left.set(Some(1));
+    s.parts_left.set(Some(1));
+    assert!(
+        s.restore(id, set, reserve(), &b)
+            .unwrap_err()
+            .is::<scratch::BatchComplete>()
+    );
+    let staged = s.load(id)?;
+    let copy = staged.set.as_ref().unwrap();
+    let used = copy.staged_bytes(&s.lock)?;
+    assert!(used > 0 && used < staged.manifest.logical());
+    advance(Restored)?;
+    s.accept_restore(id, set, "future-1", &sha(b"ok"), &b)?;
+    assert!(s.release(id, "future-1").is_err());
+    s.parts_left.set(Some(1));
+    assert!(
+        s.accept_restore(id, set, "future-2", &sha(b"ok2"), &b)
+            .unwrap_err()
+            .is::<scratch::BatchComplete>()
+    );
+    advance(Cleared)?;
+    assert_eq!(b.deletes.borrow().len(), 3);
+    Ok(())
+}
+
+#[test]
+fn automatic_park_repeats_with_a_new_set_and_a_new_consumer() -> Result<()> {
+    let host = Host::new()?;
+    let s = host.open(1)?;
+    let id = closed(&s, Kind::Snapshot)?;
+    let b = Backend::new();
+    let mut consumers = BTreeSet::new();
+    for _ in 0..2 {
+        let set = s.park_for_controller(id, sha(b"qualified"), reserve(), &b)?;
+        s.restore(id, set, reserve(), &b)?;
+        let a = s.load(id)?;
+        let user = a.set.as_ref().unwrap().controller()?.unwrap();
+        assert_eq!(user, format!("controller-{set}"));
+        assert!(consumers.insert(user.clone()));
+        s.accept_restore(id, set, &user, &sha(b"received"), &b)?;
+        s.release(id, &user)?;
+        for gate in [
+            Gate::Drained,
+            Gate::NoStagedUsers,
+            Gate::SafeForScratch,
+            Gate::RestartQualified,
+        ] {
+            s.prove(id, gate, &sha(b"qualified"))?;
+        }
+    }
+    let mut manual = plan();
+    manual.consumers = BTreeSet::from([format!("controller-{}", Uuid::new_v4())]);
+    s.park(id, manual, &b)?;
+    assert!(s.load(id)?.set.as_ref().unwrap().controller()?.is_none());
+    Ok(())
+}
+
+#[test]
+fn idle_maintenance_and_owner_fence_require_no_backend() -> Result<()> {
+    use crate::{
+        planner::{Forecast, Limits, Plan},
+        state::{self, Campaign, State},
+    };
+    let tmp = tempfile::tempdir()?;
+    let cfg = Campaign::new("test-node".into(), 301, 301, tmp.path().join("data"))?;
+    let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+    let now = now();
+    let forecast = Forecast {
+        epoch: 301,
+        lane: 1,
+        host: "test-node".into(),
+        start: now,
+        eta: now + 3600,
+        phase_eta: now + 60,
+        reserve: 0,
+        pct: 0.,
+        epoch_pct: 0.,
+        assumption: "".into(),
+        stages: vec![],
+    };
+    let plan = Plan {
+        id: 1,
+        at: now,
+        p10: now + 3400,
+        eta: now + 3600,
+        p90: now + 4000,
+        previous: None,
+        assumed_release: 0,
+        slots: 1,
+        free: 0,
+        floor: 0,
+        growth: 0,
+        epochs: vec![forecast],
+        bottleneck: "test".into(),
+        conditional: false,
+    };
+    db.conn.execute(
+        "INSERT INTO plans VALUES(1,?,?)",
+        params![now, serde_json::to_string(&plan)?],
+    )?;
+    let limits = Limits {
+        floor: 1_000_000_000,
+        guard_margin: 1_000_000_000,
+        ..Default::default()
+    };
+    maintain(&db, &limits, None)?;
+    assert_eq!(
+        state::get::<bool>(&db.conn, "pressure")?,
+        Some(fs2::available_space(&db.config.root)? < 2_000_000_000)
+    );
+    let mut e = db.epoch(301)?;
+    e.phase = state::Phase::LocalChecks;
+    e.sample.resident = limits.staging.saturating_mul(3);
+    db.save(&mut e, "queued")?;
+    state::put(&db.conn, "pause", &false)?;
+    let (d, _) = manage::fit(&db, &limits, &plan)?;
+    assert_eq!(d.candidate_peak, limits.staging);
+    e.operation = Some(Uuid::new_v4());
+    e.phase = state::Phase::Upload;
+    db.save(&mut e, "upload")?;
+    let (d, _) = manage::fit(&db, &limits, &plan)?;
+    assert_eq!(d.committed_growth, limits.staging);
+    let repairs = format!("gs-repair-{}", db.config.id);
+    let root = db.config.root.join(".repair");
+    state::private(&root)?;
+    let lock = Store::open(&db.conn, &repairs, &root, db.generation as u64)?;
+    lock.allocate(301, Kind::Worktree, "ticket")?;
+    maintain(&db, &limits, None)?;
+    drop(lock);
+    maintain(&db, &limits, None)?;
+    fs::rename(&root, db.config.root.join(".other"))?;
+    state::private(&root)?;
+    assert!(maintain(&db, &limits, None).is_err());
+    let s = Store::open(&db.conn, "test-node", &db.config.root, db.generation as u64)?;
+    let id = s.allocate(301, Kind::Cache, "test")?;
+    state::put(&db.conn, "generation", &(db.generation + 1))?;
+    assert!(s.begin(id).is_err());
+    drop(s);
+    assert!(maintain(&db, &limits, None).is_err());
+    Ok(())
+}

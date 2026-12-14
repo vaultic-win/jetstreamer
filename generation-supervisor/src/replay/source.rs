@@ -1,0 +1,512 @@
+//! Import reviewed jetstreamer-gcs-snapshot-preflight-v4 reports. Match the
+//! registry in jetstreamer-node/src/compatibility.rs including explicit gaps.
+//! The node independently repeats its registry and sealed-manifest checks.
+use super::{Bound, Gcloud, Job, ReplayPlan, SLOTS, files};
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+pub fn runtime(epoch: u64) -> Result<&'static str> {
+    Ok(match epoch {
+        201 | 202 | 204 | 206 | 213 => "solana-v1.6.16",
+        203 | 205 | 207..=212 => bail!(
+            "epoch {epoch} is a historical runtime gap requiring a separately qualified route"
+        ),
+        214..=215 => "solana-v1.6.17",
+        216..=232 => "solana-v1.6.20",
+        233..=265 => "solana-v1.7.15",
+        266..=300 => "solana-v1.8.11",
+        _ => bail!("epoch {epoch} outside Foundation range"),
+    })
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Snapshot {
+    pub bucket: String,
+    pub name: String,
+    pub generation: String,
+    pub size: u64,
+    pub crc32c: String,
+    pub md5_hash: Option<String>,
+}
+impl Snapshot {
+    pub fn uri(&self) -> String {
+        format!("gs://{}/{}#{}", self.bucket, self.name, self.generation)
+    }
+
+    /// Compare exact raw and normalized gcloud fields. An absent MD5 is only
+    /// admissible for a v4 manifest with explicit null. Do not log SDK output.
+    pub fn accept_metadata(&self, bytes: &[u8]) -> Result<()> {
+        ensure!(bytes.len() <= 64 * 1024, "oversized GCS response");
+        let reply: Metadata = serde_json::from_slice(bytes)
+            .map_err(|_| anyhow::anyhow!("invalid GCS object metadata"))?;
+        ensure!(
+            reply.bucket == self.bucket
+                && reply.name == self.name
+                && decimal(&reply.generation)? == self.generation
+                && decimal(&reply.size)? == self.size.to_string(),
+            "GCS object or generation changed"
+        );
+        let id = format!("{}/{}/{}", self.bucket, self.name, self.generation);
+        ensure!(
+            (reply.id.is_some() || reply.storage_url.is_some())
+                && reply.id.is_none_or(|x| x == id)
+                && reply.storage_url.is_none_or(|x| x == self.uri()),
+            "GCS response lacks exact generation-bound identity"
+        );
+        ensure!(
+            (reply.crc32c.is_some() || reply.crc32c_hash.is_some())
+                && [reply.crc32c, reply.crc32c_hash]
+                    .into_iter()
+                    .flatten()
+                    .all(|v| v == self.crc32c),
+            "GCS CRC32C changed"
+        );
+        let md5 = [reply.raw_md5, reply.md5_hash];
+        ensure!(
+            md5.iter().any(Option::is_some) == self.md5_hash.is_some()
+                && md5
+                    .iter()
+                    .flatten()
+                    .all(|v| Some(v) == self.md5_hash.as_ref()),
+            "GCS MD5 changed"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    bucket: String,
+    name: String,
+    generation: Value,
+    size: Value,
+    id: Option<String>,
+    storage_url: Option<String>,
+    crc32c: Option<String>,
+    crc32c_hash: Option<String>,
+    #[serde(rename = "md5Hash")]
+    raw_md5: Option<String>,
+    md5_hash: Option<String>,
+}
+
+fn decimal(v: &Value) -> Result<String> {
+    if let Some(n) = v.as_u64() {
+        return Ok(n.to_string());
+    }
+    let s = v.as_str().context("invalid GCS integer")?;
+    ensure!(
+        s.parse::<u64>()?.to_string() == s,
+        "invalid decimal GCS integer"
+    );
+    Ok(s.into())
+}
+pub(super) fn hash32(s: &str) -> Result<[u8; 32]> {
+    ensure!((32..=44).contains(&s.len()), "invalid hash length");
+    let mut hash = [0; 32];
+    ensure!(
+        bs58::decode(s).onto(&mut hash[..]).ok() == Some(32),
+        "invalid block or accounts hash"
+    );
+    Ok(hash)
+}
+fn base64(v: &str, bytes: usize) -> Result<()> {
+    ensure!(v.len() <= 24, "oversized checksum");
+    let hash = STANDARD.decode(v)?;
+    ensure!(
+        hash.len() == bytes && STANDARD.encode(hash) == v,
+        "invalid base64 checksum"
+    );
+    Ok(())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    accounts_hash: String,
+    anchor_slot: u64,
+    crc32c: String,
+    extension: String,
+    generation: u64,
+    md5_hash: Value,
+    size: u64,
+    slot: u64,
+    source: String,
+    uri: String,
+    versioned_uri: String,
+}
+impl Record {
+    fn snapshot(&self, bucket: &str, bootstrap: bool) -> Result<Snapshot> {
+        ensure!(
+            self.generation > 0 && self.size > 0 && self.size <= 5 * (1u64 << 40),
+            "invalid GCS object generation or length"
+        );
+        hash32(&self.accounts_hash)?;
+        ensure!(
+            matches!(self.extension.as_str(), ".tar.zst" | ".tar.bz2"),
+            "unsupported historical snapshot extension"
+        );
+        let name = format!(
+            "snapshot-{}-{}{}",
+            self.slot, self.accounts_hash, self.extension
+        );
+        let name = match self.source.as_str() {
+            "root" if self.anchor_slot == self.slot => format!("{}/{name}", self.slot),
+            "hourly" if bootstrap && self.anchor_slot <= self.slot => {
+                format!("{}/hourly/{name}", self.anchor_slot)
+            }
+            _ => bail!("invalid checkpoint or bootstrap anchor"),
+        };
+        ensure!(
+            self.uri == format!("{bucket}/{name}")
+                && self.versioned_uri == format!("{}#{}", self.uri, self.generation),
+            "unbound snapshot name or generation"
+        );
+        base64(&self.crc32c, 4)?;
+        let md5_hash = match &self.md5_hash {
+            Value::Null => None,
+            Value::String(s) => {
+                base64(s, 16)?;
+                Some(s.clone())
+            }
+            _ => bail!("invalid v4 MD5"),
+        };
+        Ok(Snapshot {
+            bucket: bucket
+                .strip_prefix("gs://")
+                .context("manifest bucket")?
+                .into(),
+            name,
+            generation: self.generation.to_string(),
+            size: self.size,
+            crc32c: self.crc32c.clone(),
+            md5_hash,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    accepted_extensions: Vec<String>,
+    bootstrap: Record,
+    first_epoch: u64,
+    last_epoch: u64,
+    publish_through_epoch: Option<u64>,
+    publication_gate: String,
+    root_checkpoints: Vec<Record>,
+    runtime: String,
+}
+#[derive(Deserialize)]
+struct Manifest {
+    bucket: String,
+    epoch_slots: u64,
+    first_epoch: u64,
+    last_epoch: u64,
+    schema: String,
+    publication_boundary_epoch: Option<u64>,
+    verification_cohorts: Vec<Entry>,
+}
+#[derive(Deserialize)]
+struct Envelope {
+    manifest: Value,
+    manifest_fingerprint: String,
+}
+
+pub(super) struct Cohort {
+    pub bootstrap: Snapshot,
+    pub slot: u64,
+    pub hash: [u8; 32],
+    pub checkpoints: Vec<(u64, [u8; 32])>,
+}
+
+// Mirror the node's ASCII and integer-only canonicalization, including when
+// another workspace dependency enables serde_json's preserve_order feature.
+fn canonical(v: &mut Value) -> Result<()> {
+    match v {
+        Value::Object(obj) => {
+            obj.sort_keys();
+            for (k, v) in obj.iter_mut() {
+                ensure!(k.is_ascii(), "non-ASCII manifest key");
+                canonical(v)?;
+            }
+        }
+        Value::Array(a) => {
+            for v in a {
+                canonical(v)?;
+            }
+        }
+        Value::String(s) => ensure!(s.is_ascii(), "non-ASCII manifest value"),
+        Value::Number(n) => ensure!(n.is_u64() || n.is_i64(), "non-integer manifest value"),
+        _ => {}
+    }
+    Ok(())
+}
+
+fn load(path: &Path, pin: &str) -> Result<Manifest> {
+    ensure!(
+        pin.strip_prefix("sha256:").is_some_and(files::sha),
+        "invalid manifest fingerprint"
+    );
+    let mut report: Envelope = serde_json::from_slice(&files::small(path, 16 << 20)?)?;
+    canonical(&mut report.manifest)?;
+    ensure!(
+        report.manifest_fingerprint == pin
+            && pin
+                == format!(
+                    "sha256:{}",
+                    files::digest(&serde_json::to_vec(&report.manifest)?)
+                ),
+        "audited manifest fingerprint mismatch"
+    );
+    let m: Manifest = serde_json::from_value(report.manifest)?;
+    ensure!(
+        m.schema == "jetstreamer-gcs-snapshot-preflight-v4"
+            && m.epoch_slots == SLOTS
+            && matches!(
+                m.bucket.as_str(),
+                "gs://mainnet-beta-ledger-us-ny5"
+                    | "gs://mainnet-beta-ledger-europe-fr2"
+                    | "gs://mainnet-beta-ledger-asia-sg1"
+            ),
+        "unsupported source registry"
+    );
+    Ok(m)
+}
+
+impl Manifest {
+    fn select(&self, epoch: u64) -> Result<Cohort> {
+        let route = runtime(epoch)?;
+        ensure!(
+            (self.first_epoch..=self.last_epoch).contains(&epoch)
+                && self
+                    .publication_boundary_epoch
+                    .is_none_or(|last| epoch <= last && last <= self.last_epoch),
+            "manifest excludes epoch {epoch} from publication"
+        );
+        let mut entries = self
+            .verification_cohorts
+            .iter()
+            .filter(|e| (e.first_epoch..=e.last_epoch).contains(&epoch));
+        let e = entries
+            .next()
+            .with_context(|| format!("no cohort for epoch {epoch}"))?;
+        ensure!(entries.next().is_none(), "overlapping manifest cohorts");
+        ensure!(
+            e.first_epoch == epoch && e.last_epoch == epoch,
+            "epoch {epoch} needs a jointly reserved multi-epoch cohort, cannot split it"
+        );
+        ensure!(
+            e.publish_through_epoch.unwrap_or(epoch) == epoch
+                && e.publication_gate == "all-archives-validated-and-final-root-verified"
+                && e.runtime == route
+                && e.accepted_extensions.len() == 2
+                && [".tar.zst", ".tar.bz2"]
+                    .iter()
+                    .all(|ext| e.accepted_extensions.iter().any(|s| s == ext)),
+            "incompatible runtime, extension or publication gate"
+        );
+        let bootstrap = e.bootstrap.snapshot(&self.bucket, true)?;
+        let first = epoch * SLOTS;
+        let slot = e.bootstrap.slot;
+        ensure!(
+            (first - SLOTS..first).contains(&slot),
+            "invalid predecessor snapshot"
+        );
+        let anchor = match epoch {
+            204 => Some(88_127_580),
+            206 => Some(88_991_050),
+            213 => Some(92_015_419),
+            214 => Some(92_447_542),
+            216 => Some(93_311_535),
+            233 => Some(100_655_540),
+            266 => Some(114_910_768),
+            _ => None,
+        };
+        ensure!(
+            anchor.is_none_or(|s| slot >= s),
+            "warmup outside registered runtime span"
+        );
+        let mut previous = slot;
+        let mut checkpoints = Vec::new();
+        for cp in &e.root_checkpoints {
+            cp.snapshot(&self.bucket, false)?;
+            ensure!(
+                cp.slot > previous && cp.slot < first + SLOTS,
+                "unordered or out-of-range root"
+            );
+            previous = cp.slot;
+            checkpoints.push((cp.slot, hash32(&cp.accounts_hash)?));
+        }
+        ensure!(previous >= first, "no terminal root in epoch {epoch}");
+        Ok(Cohort {
+            bootstrap,
+            slot,
+            hash: hash32(&e.bootstrap.accounts_hash)?,
+            checkpoints,
+        })
+    }
+}
+
+/// Reuse one sealed build set across a range. Each input report is indexed by
+/// its absolute path, mapped to the separately reviewed sha256: fingerprint.
+/// The parent directory must exist and each epoch gets a distinct child.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplayTemplate {
+    pub root: PathBuf,
+    pub manifests: BTreeMap<PathBuf, String>,
+    pub node: Bound,
+    pub workers: BTreeMap<String, Bound>,
+    pub genesis: PathBuf,
+    pub threads: usize,
+    #[serde(default)]
+    pub reader: Option<Bound>,
+    #[serde(default)]
+    pub car_bytes: BTreeMap<u64, u64>,
+}
+impl ReplayTemplate {
+    pub fn expand(&self, first: u64, last: u64) -> Result<Vec<ReplayPlan>> {
+        ensure!(
+            first >= 201 && first <= last && last <= 300,
+            "invalid Foundation range"
+        );
+        files::absolute(&self.root)?;
+        let mut manifests = Vec::new();
+        for (path, pin) in &self.manifests {
+            manifests.push((path, pin, load(path, pin)?));
+        }
+        let mut plans = Vec::new();
+        for epoch in first..=last {
+            let route = runtime(epoch)?;
+            let mut matching = manifests
+                .iter()
+                .filter(|(_, _, m)| (m.first_epoch..=m.last_epoch).contains(&epoch));
+            let &(path, pin, ref m) = matching
+                .next()
+                .with_context(|| format!("no reviewed manifest for epoch {epoch}"))?;
+            ensure!(
+                matching.next().is_none(),
+                "multiple manifests for epoch {epoch}"
+            );
+            let plan = ReplayPlan {
+                epoch,
+                root: self.root.join(format!("epoch-{epoch}")),
+                snapshot: m.select(epoch)?.bootstrap,
+                manifest: path.clone(),
+                manifest_fingerprint: pin.clone(),
+                node: self.node.clone(),
+                worker: self
+                    .workers
+                    .get(route)
+                    .with_context(|| format!("missing sealed worker {route}"))?
+                    .clone(),
+                genesis: self.genesis.clone(),
+                threads: self.threads,
+                reader: self.reader.clone(),
+                car_bytes: self.car_bytes.get(&epoch).copied(),
+                storage: None,
+            };
+            plan.validate()?;
+            plans.push(plan);
+        }
+        Ok(plans)
+    }
+}
+
+/// Fill the pins with independently reviewed hashes before expanding. Split a
+/// range at gaps. Worker map keys are the exact manifest runtime identities.
+pub fn example_template() -> Value {
+    json!({
+        "root":"/campaign/replay/attempt-001",
+        "manifests":{"/campaign/inputs/epochs-253-255.json":"sha256:<manifest-fingerprint>"},
+        "node":{"path":"/campaign/bin/jetstreamer-node","sha256":"<node-sha256>"},
+        "workers":{"solana-v1.7.15":{"path":"/campaign/bin/jetstreamer-historical-worker-v1-7-15","sha256":"<worker-sha256>"}},
+        "genesis":"/campaign/inputs/genesis.bin","threads":4,
+        "reader":{"path":"/campaign/inputs/current-reader.json","sha256":"<reader-plan-sha256>"},
+        "car_bytes":{}
+    })
+}
+
+impl Gcloud {
+    fn command(&self, argv: Vec<String>) -> Result<Job> {
+        files::absolute(&self.executable)?;
+        files::absolute(&self.config)?;
+        ensure!(
+            crate::auth::personal(&self.account),
+            "expected a named gcloud user login"
+        );
+        ensure!(
+            !self.billing_project.is_empty()
+                && !self.billing_project.starts_with('-')
+                && self
+                    .billing_project
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+            "invalid Requester Pays project"
+        );
+        let mut args = vec![
+            "--quiet".into(),
+            format!("--account={}", self.account),
+            format!("--billing-project={}", self.billing_project),
+            "storage".into(),
+        ];
+        args.extend(argv);
+        Ok(Job {
+            program: self.executable.clone(),
+            args,
+            env: crate::auth::sdk_env(&self.config)?,
+        })
+    }
+}
+impl ReplayPlan {
+    pub(super) fn cohort(&self) -> Result<Cohort> {
+        load(&self.manifest, &self.manifest_fingerprint)?.select(self.epoch)
+    }
+    pub fn describe(&self, gcloud: &Gcloud) -> Result<Job> {
+        self.preflight(gcloud)
+    }
+    pub fn preflight(&self, gcloud: &Gcloud) -> Result<Job> {
+        self.validate()?;
+        gcloud.command(vec![
+            "objects".into(),
+            "describe".into(),
+            self.snapshot_uri(),
+            "--raw".into(),
+            "--format=json(bucket,name,generation,id,size,crc32c,md5Hash)".into(),
+        ])
+    }
+    pub fn accept_preflight(&self, bytes: &[u8]) -> Result<()> {
+        self.validate()?;
+        self.snapshot.accept_metadata(bytes)
+    }
+    pub fn download(&self, gcloud: &Gcloud, metadata: &[u8]) -> Result<Job> {
+        self.accept_preflight(metadata)?;
+        let job = gcloud.command(vec![
+            "cp".into(),
+            "--no-clobber".into(),
+            self.snapshot_uri(),
+            files::utf8(&self.staging_path())?.into(),
+        ])?;
+        files::ensure_private(&self.snapshot_dir(), self.storage.is_none())?;
+        for p in [
+            self.snapshot_path(),
+            self.staging_path(),
+            self.sdk_staging_path(),
+        ] {
+            match std::fs::symlink_metadata(&p) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+                Ok(_) => bail!("snapshot path already exists, verify or reconcile before download"),
+            }
+        }
+        self.enroll_download()?;
+        Ok(job)
+    }
+}

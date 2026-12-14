@@ -1,0 +1,428 @@
+//! Scratch-only R2 client. Single conditional PUTs of bounded immutable chunks
+//! avoid S3 multipart ownership and make interrupted large uploads resumable.
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use hmac::{Hmac, Mac};
+use reqwest::{
+    Method, StatusCode,
+    blocking::{Client, Response},
+};
+use std::{io::Read, time::Duration};
+
+/// Immutable enrollment issued after private bucket and external access-policy
+/// verification. owner.json is a pre-provisioned, read-only capability marker.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScratchScope {
+    pub account: String,
+    pub bucket: String,
+    pub node: String,
+    pub owner_sha256: String,
+    pub private_scope_receipt: String,
+}
+impl ScratchScope {
+    pub(super) fn validate(&self) -> Result<()> {
+        check_node(&self.node)?;
+        check_hash(&self.owner_sha256)?;
+        check_hash(&self.private_scope_receipt)?;
+        ensure!(
+            self.account.len() == 32
+                && self
+                    .account
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "invalid R2 account"
+        );
+        check_node(&self.bucket)?;
+        ensure!(
+            self.bucket == self.bucket.to_ascii_lowercase(),
+            "invalid bucket name"
+        );
+        ensure!(
+            self.bucket.len() >= 3 && self.bucket != "solana-archive-with-accounts-data",
+            "dedicated private bucket required"
+        );
+        Ok(())
+    }
+    pub fn prefix(&self) -> String {
+        format!("generation-supervisor-{}-scratch/", self.node)
+    }
+}
+
+/// No public constructor or deserializer. The storage journal alone selects
+/// objects. Ordinals disambiguate repeated chunks, even inside a single file.
+pub struct Object {
+    pub(super) scope: ScratchScope,
+    pub(super) set: Uuid,
+    pub(super) ordinal: usize,
+    pub(super) digest: String,
+    pub(super) length: usize,
+    pub(super) manifest: bool,
+}
+impl Object {
+    pub fn key(&self) -> String {
+        let part = if self.manifest {
+            "manifest".to_owned()
+        } else {
+            format!("blob-{:08}", self.ordinal)
+        };
+        format!(
+            "{}{}/{}-{}",
+            self.scope.prefix(),
+            self.set,
+            part,
+            self.digest
+        )
+    }
+    pub(super) fn verify(&self, data: &[u8]) -> Result<()> {
+        ensure!(
+            data.len() == self.length && sha(data) == self.digest,
+            "scratch body changed"
+        );
+        Ok(())
+    }
+}
+pub struct Download {
+    pub etag: String,
+    pub body: Vec<u8>,
+}
+
+/// A deletion requires this additional linear capability, created only from a
+/// pending DB intent, exact-set receipt and a rechecked installed manifest.
+pub struct Removal<'a> {
+    pub(super) object: &'a Object,
+    pub(super) etag: &'a str,
+    pub(super) restore: &'a str,
+    pub(super) intent: Uuid,
+}
+impl Removal<'_> {
+    pub fn object(&self) -> &Object {
+        self.object
+    }
+    pub fn etag(&self) -> &str {
+        self.etag
+    }
+    pub fn intent(&self) -> Uuid {
+        self.intent
+    }
+    pub fn receipt(&self) -> &str {
+        self.restore
+    }
+}
+
+/// Trusted transport boundary. Missing means authenticated NoSuchKey only.
+/// Implementations must have independent node-scoped access controls.
+pub trait ScratchBackend {
+    fn scope(&self) -> &ScratchScope;
+    fn authenticate_owner(&self) -> Result<()>;
+    fn fetch(&self, object: &Object) -> Result<Option<Download>>;
+    fn put_if_absent(&self, object: &Object, body: &[u8]) -> Result<String>;
+    /// Digest of separate deletion authority and tested atomic conditional
+    /// delete capability. An append-only holding credential cannot supply it.
+    fn cleanup_authority(&self) -> Result<String>;
+    fn remove_restored(&self, capability: Removal<'_>) -> Result<()>;
+}
+
+pub(super) fn valid_tag(tag: &str) -> Result<()> {
+    ensure!(
+        tag.len() >= 3
+            && tag.len() <= 128
+            && tag.starts_with('"')
+            && tag.ends_with('"')
+            && tag[1..tag.len() - 1]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
+        "invalid strong ETag"
+    );
+    Ok(())
+}
+
+pub struct R2Scratch {
+    client: Client,
+    scope: ScratchScope,
+    access: String,
+    secret: String,
+    authority: Option<(String, i64)>,
+}
+impl R2Scratch {
+    /// Run from a blocking executor with a broker-issued private scratch role.
+    /// Credentials and signed headers are never serialized or included in errors.
+    pub fn new(scope: ScratchScope, access: String, secret: String) -> Result<Self> {
+        scope.validate()?;
+        ensure!(
+            !access.is_empty()
+                && access.bytes().all(|b| b.is_ascii_alphanumeric())
+                && !secret.is_empty(),
+            "invalid scratch credential"
+        );
+        let client = Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(600))
+            .build()?;
+        Ok(Self {
+            scope,
+            client,
+            access,
+            secret,
+            authority: None,
+        })
+    }
+    /// The parent validates both signed receipts against this exact role, account,
+    /// mapping and credential lease. Do not call on a historical holding grant.
+    pub(super) fn with_tested_cleanup(
+        mut self,
+        authority: &str,
+        conditional_probe: &str,
+        valid_until: i64,
+    ) -> Result<Self> {
+        check_hash(authority)?;
+        check_hash(conditional_probe)?;
+        ensure!(
+            authority != conditional_probe && valid_until > now(),
+            "separate current cleanup authority and conditional test required"
+        );
+        self.authority = Some((
+            sha(&serde_json::to_vec(&(
+                &self.scope,
+                authority,
+                conditional_probe,
+                valid_until,
+            ))?),
+            valid_until,
+        ));
+        Ok(self)
+    }
+    fn bound(&self, o: &Object) -> Result<()> {
+        ensure!(
+            self.scope == o.scope && o.length <= local::PART,
+            "wrong node or unexpected object size"
+        );
+        check_hash(&o.digest)
+    }
+
+    fn request(
+        &self,
+        method: Method,
+        key: &str,
+        body: &[u8],
+        condition: Option<(&str, &str)>,
+    ) -> Result<Response> {
+        self.scope.validate()?;
+        ensure!(
+            key.starts_with(&self.scope.prefix())
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/-._".contains(&b))
+                && !key.contains(".."),
+            "invalid scratch key"
+        );
+        let host = format!("{}.r2.cloudflarestorage.com", self.scope.account);
+        let path = format!("/{}/{}", self.scope.bucket, key);
+        let timestamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+        let date = &timestamp[..8];
+        let hash = sha(body);
+        let mut headers = BTreeMap::from([
+            ("host", host.clone()),
+            ("x-amz-content-sha256", hash.clone()),
+            ("x-amz-date", timestamp.clone()),
+        ]);
+        if let Some((name, value)) = condition {
+            headers.insert(name, value.to_owned());
+        }
+        if method == Method::PUT {
+            headers.insert("content-md5", STANDARD.encode(md5::Md5::digest(body)));
+            headers.insert("content-type", "application/octet-stream".to_owned());
+        }
+        let signed = headers.keys().copied().collect::<Vec<_>>().join(";");
+        let lines = headers
+            .iter()
+            .map(|(k, v)| format!("{k}:{v}\n"))
+            .collect::<String>();
+        let canonical = format!("{method}\n{path}\n\n{lines}\n{signed}\n{hash}");
+        let scope = format!("{date}/auto/s3/aws4_request");
+        let sign = format!(
+            "AWS4-HMAC-SHA256\n{timestamp}\n{scope}\n{}",
+            sha(canonical.as_bytes())
+        );
+        let mut key = format!("AWS4{}", self.secret).into_bytes();
+        for input in [date, "auto", "s3", "aws4_request", &sign] {
+            let mut h = Hmac::<Sha256>::new_from_slice(&key)?;
+            h.update(input.as_bytes());
+            key = h.finalize().into_bytes().to_vec();
+        }
+        let authorization = format!(
+            "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed}, Signature={}",
+            self.access,
+            hex::encode(key)
+        );
+        let mut request = self
+            .client
+            .request(method.clone(), format!("https://{host}{path}"));
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        if method == Method::PUT {
+            request = request.body(body.to_vec());
+        }
+        request
+            .header("authorization", authorization)
+            .send()
+            .map_err(|_| anyhow::anyhow!("scratch request unresolved, reconcile by exact key"))
+    }
+    fn get(&self, key: &str, limit: usize) -> Result<Option<Download>> {
+        let response = self.request(Method::GET, key, &[], None)?;
+        if response.status() == StatusCode::NOT_FOUND {
+            let mut reason = String::new();
+            response.take(8192).read_to_string(&mut reason)?;
+            ensure!(
+                reason.contains("<Code>NoSuchKey</Code>"),
+                "unconfirmed scratch absence"
+            );
+            return Ok(None);
+        }
+        ensure!(
+            response.status() == StatusCode::OK,
+            "scratch GET status {}",
+            response.status()
+        );
+        let etag = tag(&response)?;
+        let len = response.content_length().context("missing object length")?;
+        ensure!(
+            len <= limit as u64,
+            "scratch payload exceeds expected length"
+        );
+        let mut body = Vec::with_capacity(len as usize);
+        response.take(len + 1).read_to_end(&mut body)?;
+        ensure!(body.len() as u64 == len, "incomplete readback");
+        Ok(Some(Download { body, etag }))
+    }
+}
+fn tag(response: &Response) -> Result<String> {
+    let tag = response
+        .headers()
+        .get("etag")
+        .context("missing ETag")?
+        .to_str()?;
+    valid_tag(tag)?;
+    Ok(tag.to_owned())
+}
+
+impl ScratchBackend for R2Scratch {
+    fn scope(&self) -> &ScratchScope {
+        &self.scope
+    }
+    fn authenticate_owner(&self) -> Result<()> {
+        let data = self
+            .get(&format!("{}owner.json", self.scope.prefix()), 4096)?
+            .context("scratch prefix not enrolled")?;
+        ensure!(
+            sha(&data.body) == self.scope.owner_sha256,
+            "ownership proof changed"
+        );
+        let marker: serde_json::Value = serde_json::from_slice(&data.body)?;
+        ensure!(
+            marker["node"] == self.scope.node
+                && marker["account"] == self.scope.account
+                && marker["bucket"] == self.scope.bucket
+                && marker["prefix"] == self.scope.prefix(),
+            "wrong node marker"
+        );
+        Ok(())
+    }
+    fn fetch(&self, o: &Object) -> Result<Option<Download>> {
+        self.bound(o)?;
+        self.get(&o.key(), o.length)
+    }
+    fn put_if_absent(&self, o: &Object, body: &[u8]) -> Result<String> {
+        self.bound(o)?;
+        o.verify(body)?;
+        let response = self.request(Method::PUT, &o.key(), body, Some(("if-none-match", "*")))?;
+        ensure!(
+            response.status() == StatusCode::OK,
+            "conditional upload refused: {}",
+            response.status()
+        );
+        tag(&response)
+    }
+    fn cleanup_authority(&self) -> Result<String> {
+        let (receipt, expiry) = self
+            .authority
+            .as_ref()
+            .context("scratch retention: conditional deletion not authorized and tested")?;
+        ensure!(now() < *expiry, "cleanup capability expired");
+        Ok(receipt.clone())
+    }
+    fn remove_restored(&self, cap: Removal<'_>) -> Result<()> {
+        self.cleanup_authority()?;
+        self.bound(cap.object)?;
+        valid_tag(cap.etag)?;
+        check_hash(cap.restore)?;
+        let response = self.request(
+            Method::DELETE,
+            &cap.object.key(),
+            &[],
+            Some(("if-match", cap.etag)),
+        )?;
+        ensure!(
+            response.status() == StatusCode::NO_CONTENT,
+            "conditional scratch deletion refused: {}",
+            response.status()
+        );
+        Ok(())
+    }
+}
+
+impl R2Scratch {
+    pub(super) fn role_binding(&self) -> String {
+        // The durable record contains no credential material.
+        sha(format!("{}:{}", self.scope.owner_sha256, self.access).as_bytes())
+    }
+    pub(super) fn authorize_probe(&self, permission: &str) -> Result<()> {
+        self.authenticate_owner()?;
+        let owner = self
+            .get(&format!("{}owner.json", self.scope.prefix()), 4096)?
+            .context("owner unavailable")?;
+        ensure!(
+            sha(&owner.body) == self.scope.owner_sha256
+                && serde_json::from_slice::<serde_json::Value>(&owner.body)?["cleanup_authority"]
+                    == permission,
+            "no matching scratch cleanup grant"
+        );
+        Ok(())
+    }
+    pub(super) fn mismatch_probe(&self, o: &Object, tag: &str, authority: &str) -> Result<()> {
+        self.authorize_probe(authority)?;
+        self.bound(o)?;
+        ensure!(
+            o.manifest && o.ordinal == 0 && o.length <= 4096,
+            "invalid probe"
+        );
+        valid_tag(tag)?;
+        let wrong = format!("\"{}\"", Uuid::new_v4().simple());
+        ensure!(tag != wrong, "probe tag collision");
+        let r = self.request(Method::DELETE, &o.key(), &[], Some(("if-match", &wrong)))?;
+        ensure!(
+            r.status() == StatusCode::PRECONDITION_FAILED,
+            "conditional probe failed, keep all scratch"
+        );
+        Ok(())
+    }
+    pub(super) fn finish_probe(&self, o: &Object, tag: &str, authority: &str) -> Result<()> {
+        self.authorize_probe(authority)?;
+        self.bound(o)?;
+        ensure!(
+            o.manifest && o.ordinal == 0 && o.length <= 4096,
+            "invalid probe"
+        );
+        valid_tag(tag)?;
+        let r = self.request(Method::DELETE, &o.key(), &[], Some(("if-match", tag)))?;
+        ensure!(
+            r.status() == StatusCode::NO_CONTENT,
+            "positive probe refused"
+        );
+        Ok(())
+    }
+}

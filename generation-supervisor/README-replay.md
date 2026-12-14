@@ -1,0 +1,155 @@
+# Enroll a replay lane
+
+Use this guide for a fresh singleton epoch on an authorized Linux host. The examples use epoch 253. Replace each placeholder and path with approved values. An existing campaign must keep its original state and artifact root. Use the [storage guide](README-storage.md) for host and recovery prerequisites and the [publishing guide](README-publishing.md) for reader and R2 qualification.
+
+## Start paused
+
+Run as the operator who will own the controller and personal Google login. Keep state and artifacts in separate private directories on the designated campaign filesystem. Use canonical absolute paths, private mode `0700` directories and regular single-link inputs. Use a systemd user manager with delegated cgroup v2 resources. Keep one writer per campaign.
+
+```text
+generation-supervisor --state /srv/campaign/state init --range 253-253 --artifacts /srv/campaign/work
+generation-supervisor --state /srv/campaign/state doctor
+generation-supervisor template
+```
+
+Save the template locally as `/srv/campaign/config.json`. Keep credentials out of it. `doctor` shows the campaign UUID and node. The campaign range determines inventory coverage. The nonempty `assigned` array selects epochs authorized for execution.
+
+## Bind the inputs
+
+Keep the template's `limits` object and adjust it to measured host capacity. Set `assigned` to `[253]`. Leave `repairs.enabled` false, `existing_proofs` empty and `scratch` and `dashboard` null for this example. Set `destination` to the exact object in the release below. Supply `rules` for the reviewed Horizon R2 SKILL.md, `uploader` for the qualified nonwritable `jetstreamer-r2` executable, and `ownership` for the approved release file. These three bindings use the same `path` and `sha256` fields as `node` below. Use 64 lowercase hex digits computed over the file bytes, including any final newline.
+
+Example `replay` object
+
+```json
+{
+  "root": "/srv/campaign/replay",
+  "manifests": {
+    "/srv/campaign/inputs/epochs-253-255.json": "sha256:<canonical-manifest-digest>"
+  },
+  "node": {
+    "path": "/srv/campaign/bin/jetstreamer-node",
+    "sha256": "<qualified-node-digest>"
+  },
+  "workers": {
+    "solana-v1.7.15": {
+      "path": "/srv/campaign/bin/jetstreamer-historical-worker-v1-7-15",
+      "sha256": "<qualified-worker-digest>"
+    }
+  },
+  "genesis": "/srv/campaign/inputs/genesis.bin",
+  "reader": {
+    "path": "/srv/campaign/inputs/current-reader.json",
+    "sha256": "<reader-plan-digest>"
+  },
+  "threads": 4,
+  "car_bytes": {}
+}
+```
+
+* Use a reviewed `jetstreamer-gcs-snapshot-preflight-v4` report with `manifest` and `manifest_fingerprint`. Here the pin includes `sha256:` and hashes the canonical manifest inside the report. Match the separately approved fingerprint. Each epoch needs exactly one covering report, one whole singleton cohort, its exact predecessor generation, ordered root checkpoints including a root in the epoch, and the gate `all-archives-validated-and-final-root-verified`. A raw bucket listing cannot satisfy this. Never split a joint verification cohort.
+* Use the qualified historical worker matching the exact runtime key. Provide immutable executable builds and the canonical mainnet `genesis.bin` of 132,347 bytes with SHA-256 `45296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef0`.
+* The bound `horizon-current-reader-plan-v1` must cover the assigned epoch and its independent boundary evidence. Skipped tails require the v2 epoch expectation and successor evidence. Review the qualified branch, reader binaries and input bindings before execution.
+* Set `threads` from 1 through 256 and at most `limits.cpu_per_lane`. Optionally populate `car_bytes` with measured positive Old Faithful CAR sizes keyed by epoch for forecasting. The engine allocates distinct managed UUID directories for the snapshot, cache and output, plus an attempt directory in state. The template root is the base for standalone expansion.
+
+| Epochs supported by the singleton engine | Required worker key |
+| --- | --- |
+| 201, 202, 204, 206, 213 | `solana-v1.6.16` |
+| 214–215 | `solana-v1.6.17` |
+| 216–232 | `solana-v1.6.20` |
+| 233–265 | `solana-v1.7.15` |
+| 266–300 | `solana-v1.8.11` |
+
+Epochs 203, 205 and 207–212 require a separately qualified route. Leave gaps and joint cohorts outside the execution assignment. A supported runtime still requires valid warmup coverage and a publication boundary that includes the epoch.
+
+## Authorize a release
+
+Prepare `/srv/campaign/release.json` separately under operator control. Use `generation-supervisor --state /srv/campaign/state release-template --config /srv/campaign/config.json --revision <full-commit>` for a disabled scaffold. Example structure follows. The zero expiry intentionally fails validation. Set `valid_until` to the approved future Unix time in seconds. Use the current `/proc/sys/kernel/random/boot_id` and the exact reviewed Git revision. `exclusive` must equal `assigned`. Confirm physical drain of prior writers and independent qualification of conditional writes **before** attesting either fact. Host locks cannot exclude a remote writer. A transferred legacy owner needs its own bound terminal and drain handoff in `transfers`.
+
+```json
+{
+  "schema": "generation-supervisor-owner-v1",
+  "campaign": "<campaign-uuid>",
+  "node": "<node-from-doctor>",
+  "boot": "<current-boot-id>",
+  "destination": {
+    "account": "<32-lowercase-hex-account-id>",
+    "bucket": "solana-archive-with-accounts-data",
+    "public_origin": "https://pub-e7795f13d2d04a5f829e49e8f3ef3011.r2.dev/"
+  },
+  "exclusive": [253],
+  "rules_sha256": "<rules-file-digest>",
+  "uploader_sha256": "<qualified-uploader-digest>",
+  "source_revision": "<40-lowercase-hex-commit>",
+  "prior_writer_drained": true,
+  "conditional_writes_verified": true,
+  "valid_until": 0,
+  "transfers": {}
+}
+```
+
+Bind the finished release's path and digest under `ownership`. Review and hash the final config. Run the following checks as sole writer. The shadow run can update local scheduling state. Offline enrollment checks cannot establish host limits, network access or runtime integrity of all execution-time inputs.
+
+```text
+generation-supervisor --state /srv/campaign/state check --config /srv/campaign/config.json --sha256 <config-digest>
+generation-supervisor --state /srv/campaign/state run --once
+```
+
+## Set up Google Cloud
+
+Use the actual download user's canonical, writable `0700` SDK directory. Keep the SDK configuration private. Avoid impersonation, credential overrides, custom storage endpoints and Application Default Credentials. The following command accepts the config or its `replay` object. It makes a **real Requester Pays metadata request** against the exact snapshot generation. A successful check saves the binding locally.
+
+```text
+generation-supervisor --state /srv/campaign/state setup --template /srv/campaign/config.json --epoch 253 --account <approved-personal-email> --billing-project <approved-project> --gcloud /home/linuxbrew/.linuxbrew/bin/gcloud --sdk-config /home/ubuntu/.config/gcloud
+```
+
+If you omit `--account`, a single personal login is selected automatically. With multiple accounts, choose explicitly. With no usable login, run the suggested command in **your own terminal**, for example
+
+```sh
+CLOUDSDK_CONFIG="$HOME/.config/gcloud" /home/linuxbrew/.linuxbrew/bin/gcloud auth login --no-launch-browser
+```
+
+For reauthentication, put the approved email after `login`. Open the URL printed by gcloud, finish sign-in and MFA, and return any verification code only to that same gcloud prompt. Never send it to the supervisor, an agent or a log. Leave a live downloader's SDK configuration alone. Rerun setup with the controller stopped and existing SDK users drained if you need to change the binding.
+
+Normal noninteractive requests allow silent renewal. The controller schedules a check after 45 minutes while relevant work remains, defers it during active SDK operations, and backs off from one to fifteen minutes after failures. Use `generation-supervisor --state /srv/campaign/state control recheck` to request a fresh check of the saved binding in execute mode. A required browser challenge still needs the login owner.
+
+Billing denial requires `serviceusage.services.use` on the approved billing project. A denied object read requires `storage.objects.get` on the source. Contact the appropriate administrator. A missing or changed generation requires renewed source review. Do not substitute another snapshot or silently change projects.
+
+## Execute and inspect
+
+Supply the approved R2 endpoint and credentials only through the protected controller environment described in [Publishing](README-publishing.md). **Execute mode can publish production objects**, including reconciliation and status changes while admissions are paused. Use it only with a current release and confirmed exclusive ownership.
+
+```text
+generation-supervisor --state /srv/campaign/state run --execute /srv/campaign/config.json --sha256 <config-digest> --resume
+```
+
+In another terminal use `status`, `tui`, `doctor` or `explain --epoch 253 --evidence` with the same state path. Keep evidence private. Use `control pause` to suspend admissions or `control drain` for an orderly stop. Check for outstanding operations before changes. Controller exit alone does not prove a worker has drained.
+
+The executor rechecks the pinned generation. It verifies size, CRC32C and available MD5, records SHA-256 and installs without replacement. Under the same epoch lock after drain, a retry can rehash an installed snapshot or finish an exactly claimed download. Only provably owned short staging files are eligible for retirement. Unrecognized files, ambiguous staging or integrity conflicts require reconciliation. A fresh replay uses `--verify --root-checkpoint-cohort`, isolated state and a full checkpoint receipt. Progress and local output alone cannot establish a landing. The qualified sync path enforces local verification, readback and public playback.
+
+## Optional repair broker
+
+The default keeps tickets queued. Enabling repairs authorizes external disclosure of structured diagnostics, prior repair turns, pinned rule sections and the explicitly selected source blobs. Review the exact pinned revision and source files before enabling this. Use an absolute canonical `repairs.repository` and set `repairs.revision` to the release's full commit. Its Horizon R2 skill must match the approved rules digest. Set `enabled` to true and keep `model` exactly `gpt-astra-ultra`. Default `concurrency` is 1, `max_failures` 3 and `timeout_secs` 300. Provide `OPENAI_API_KEY` only to the trusted controller. The broker checks the official model endpoint and each Responses API model ID. An unavailable or unconfirmed model leaves the ticket queued. There is no alternate model or custom proxy.
+
+Use `allowed_files: []` for diagnosis only. A narrow automatic retry requires independent transient transport evidence, a matching transfer diagnosis, no patch, and fresh controller checks. A cold replay retry preserves the prior attempt and requires fresh private state. Generic timeouts, integrity errors and ambiguous failures do not qualify.
+
+For source proposals, select individual paths from `repair::EDITABLE`. Configure `sandbox_root` as a separate, root-owned, read-only tools image with the Rust toolchain, linker, libraries, `/usr/bin/cargo`, an offline dependency cache under `/cargo` and empty `/src`, `/dev`, `/tmp` and `/proc` mountpoints. Exclude home directories, credential files, sockets and campaign data. The unprivileged controller requires user systemd, bubblewrap and user namespaces. An isolated checkout tests one proposed file with frozen offline library tests, a single CPU quota, 8 GiB RAM, zero swap, 128 tasks and 4 GiB temporary storage. Budget for checkout space and the [storage census helper](README-storage.md). Back up the durable journal and evidence outside the disposable checkout.
+
+Review the latest ticket with `explain --epoch 253 --evidence`. A passing sandbox result still requires human review, a separately integrated and qualified rebuild, and a new config and ownership release. Pause admissions, drain the affected work, stop the controller and confirm the epoch is in `Attention`. Use the digests printed for the **repair_patch and repair_tests evidence records**. The patch record contains a separate digest of the raw diff.
+
+```text
+generation-supervisor --state /srv/campaign/state approve --config /srv/campaign/new-config.json --sha256 <new-config-digest> --epoch 253 --ticket <latest-ticket-id> --patch <patch-record-digest> --proof <test-record-digest>
+```
+
+Approval checks the tested postimage, Git ancestry, receipt and drain. Resume with the newly qualified config. The broker cannot commit, deploy or grant deletion rights.
+
+## Offline checks
+
+Run from the supervisor crate with cached dependencies and the repository's test fixtures.
+
+```text
+cargo test --offline --lib auth::
+cargo test --offline --lib replay::
+cargo test --offline --lib repair::
+```
+
+These tests exercise local fixtures and rejection paths. Live Google permissions, model availability, actual host isolation, historical replay, reader qualification and publication all require separate deployment validation.

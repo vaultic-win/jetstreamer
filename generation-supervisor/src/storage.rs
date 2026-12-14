@@ -1,0 +1,787 @@
+//! Host-local storage executor. The parent is the only caller permitted to record proofs.
+//! The journal and evidence live **outside** the managed root. Open one Store per device
+//! under the controller fence, from a blocking worker, with a private (0700) root.
+//!
+//! ```no_run
+//! # use generation_supervisor::storage::*;
+//! # fn example(db: &rusqlite::Connection, root: &std::path::Path, receipt: &str) -> anyhow::Result<()> {
+//! init(db)?;
+//! let store = Store::open(db, "dev-temp06", root, 1)?;
+//! let id = store.allocate(229, Kind::Temporary, "transfer-1")?;
+//! let path = store.begin(id)?; // assign only this directory to the producer
+//! store.pin(id, "checker-1")?; // commit before handing out the path
+//! // ... produce files, close all writers, reconcile the owner's actual drain ...
+//! store.close(id)?;
+//! store.prove(id, Gate::Drained, receipt)?; // validated SHA-256 in the parent receipt store
+//! // Also record OutputsDurable, RetryEnded, NoStagedUsers and Obsolete for this kind.
+//! store.release(id, "checker-1")?;
+//! store.sweep()?; // call on dependency changes and a <=10 s watchdog
+//! # Ok(()) }
+//! ```
+//!
+//! Allocate a Kind::Worktree and call `checkout` instead of `begin` for a detached
+//! supervisor checkout. Call `recover(Some(&backend))` on restart. A spill uses
+//! `park`, `restore`, then `accept_restore` per registered consumer. The last
+//! acknowledgement drives conditional deletion. Preserve active pins until use ends.
+//!
+//! ```no_run
+//! # use generation_supervisor::storage::*;
+//! # use uuid::Uuid;
+//! # fn cold(db: &generation_supervisor::state::State, store: &Store<'_>, id:Uuid, scope:ScratchScope,
+//! #   restart_cursor:String,
+//! #   upload:Reservation, download:Reservation, acceptance:&str) -> anyhow::Result<()> {
+//! // Use the parent-enrolled, dedicated private bucket. Its read-only owner.json
+//! // is bound to {account,bucket,node,prefix}. Never use the canonical uploader.
+//! let backend = R2Scratch::enrolled(db, &scope)?;
+//! store.recover(Some(&backend))?;
+//! // First close the cache and prove Drained, NoStagedUsers, SafeForScratch,
+//! // RestartQualified. The reservation covers verified upload and readback.
+//! let set = store.park(id, Parking {
+//!     consumers: ["next-run".to_owned()].into(), restart_cursor, reservation: upload,
+//! }, &backend)?;
+//! // Later, after booking complete local overlap, restore into fresh staging.
+//! let installed = store.restore(id, set, download, &backend)?;
+//! // Obtain the actual consumer's accepted proof for installed, then acknowledge.
+//! store.accept_restore(id, set, "next-run", acceptance, &backend)?;
+//! // ... consumer finishes using installed ...
+//! store.release(id, "next-run")?;
+//! # Ok(()) }
+//! ```
+use anyhow::{Context, Result, bail, ensure};
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+mod local;
+pub use local::privileged_census;
+mod manage;
+pub use manage::{maintain, probe};
+mod pressure;
+mod remote;
+mod scratch;
+use local::{Checkout, Identity, Manifest};
+pub use pressure::*;
+pub use remote::{Download, Object, R2Scratch, Removal, ScratchBackend, ScratchScope};
+use scratch::Set;
+pub use scratch::{Parking, Reservation};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Kind {
+    Temporary,
+    Worktree,
+    Build,
+    Cache,
+    Snapshot,
+    Ledger,
+    Failure,
+    Archive,
+    Evidence,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Gate {
+    Drained,
+    NoStagedUsers,
+    Obsolete,
+    RecoveryProved,
+    OutputsDurable,
+    RetryEnded,
+    Provenance,
+    TestsDrained,
+    BinariesIndependent,
+    DiagnosticsPreserved,
+    CanonicalLanding,
+    FullVerification,
+    PluginPlayback,
+    LeftBoundary,
+    RightBoundary,
+    AuditReleased,
+    SafeForScratch,
+    RestartQualified,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Phase {
+    Allocated,
+    Writing,
+    Retained,
+    Removing,
+    Removed,
+    Reserved,
+    Uploading,
+    Verifying,
+    Parked,
+    Evicting,
+    RemoteOnly,
+    Restoring,
+    Installing,
+    Restored,
+    DeletePending,
+    Deleting,
+    Cleared,
+}
+use Phase::*;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct StorageSummary {
+    pub id: Uuid,
+    pub node: String,
+    pub epoch: u64,
+    pub kind: Kind,
+    pub phase: Phase,
+    pub creator: String,
+    pub bytes: u64,
+    pub reason: String,
+    pub age_secs: u64,
+    pub consumers: Vec<String>,
+    pub measured_free: Option<u64>,
+    pub scratch_set: Option<Uuid>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Artifact {
+    id: Uuid,
+    kind: Kind,
+    epoch: u64,
+    creator: String,
+    generation: u64,
+    version: u64,
+    phase: Phase,
+    dir: Option<Identity>,
+    checkout: Option<Checkout>,
+    manifest: Manifest,
+    proofs: BTreeMap<Gate, String>,
+    consumers: BTreeSet<String>,
+    released: BTreeSet<String>,
+    set: Option<Set>,
+    before: Option<u64>,
+    after: Option<u64>,
+}
+
+fn required(kind: Kind) -> &'static [Gate] {
+    use Gate::*;
+    match kind {
+        Kind::Temporary => &[OutputsDurable, RetryEnded],
+        Kind::Worktree | Kind::Build => &[Provenance, TestsDrained, BinariesIndependent],
+        Kind::Failure => &[DiagnosticsPreserved, RetryEnded],
+        Kind::Archive => &[
+            CanonicalLanding,
+            FullVerification,
+            PluginPlayback,
+            LeftBoundary,
+            RightBoundary,
+        ],
+        Kind::Evidence => &[AuditReleased],
+        Kind::Cache | Kind::Snapshot | Kind::Ledger => &[],
+    }
+}
+
+impl Artifact {
+    fn blocker(&self, parking: bool) -> Option<String> {
+        use Gate::*;
+        if !self.consumers.is_empty() {
+            return Some(format!(
+                "{} active or planned consumers",
+                self.consumers.len()
+            ));
+        }
+        for gate in [Drained, NoStagedUsers].iter().chain(required(self.kind)) {
+            if !self.proofs.contains_key(gate) {
+                return Some(format!("awaiting {gate:?}"));
+            }
+        }
+        if parking {
+            for gate in [SafeForScratch, RestartQualified] {
+                if !self.proofs.contains_key(&gate) {
+                    return Some(format!("awaiting {gate:?}"));
+                }
+            }
+        } else if ![Obsolete, RecoveryProved]
+            .iter()
+            .any(|g| self.proofs.contains_key(g))
+        {
+            return Some("no obsolete or recoverable proof".into());
+        }
+        None
+    }
+
+    fn reason(&self) -> String {
+        match self.phase {
+            Retained | Cleared => self.blocker(false).unwrap_or_else(|| "eligible".into()),
+            Removed => "absence confirmed".into(),
+            Removing | Evicting => "reconcile removal intent".into(),
+            Parked => "remote custody verified, pending eviction".into(),
+            RemoteOnly => "awaiting restore reservation".into(),
+            Restored => "pinned for restore acknowledgements".into(),
+            Deleting | DeletePending => "pinned for conditional scratch cleanup".into(),
+            Allocated | Writing => "awaiting producer closure".into(),
+            _ => "transfer in progress".into(),
+        }
+    }
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+fn sha(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+fn check_hash(hash: &str) -> Result<()> {
+    ensure!(
+        hash.len() == 64
+            && hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && hash.bytes().any(|b| b != b'0'),
+        "invalid evidence digest"
+    );
+    Ok(())
+}
+fn check_name(s: &str) -> Result<()> {
+    ensure!(
+        !s.is_empty()
+            && s.len() <= 160
+            && s.as_bytes()[0].is_ascii_alphanumeric()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)),
+        "invalid owner name"
+    );
+    Ok(())
+}
+fn check_node(s: &str) -> Result<()> {
+    ensure!(
+        !s.is_empty()
+            && s.len() <= 63
+            && !s.starts_with('-')
+            && !s.ends_with('-')
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+        "invalid enrolled node"
+    );
+    Ok(())
+}
+
+pub fn init(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS storage_nodes(
+            node TEXT PRIMARY KEY, root TEXT UNIQUE NOT NULL, identity TEXT NOT NULL,
+            generation INTEGER NOT NULL, scope TEXT
+        );
+        CREATE TABLE IF NOT EXISTS storage_artifacts(
+            id TEXT PRIMARY KEY, node TEXT NOT NULL, version INTEGER NOT NULL,
+            data TEXT NOT NULL, changed INTEGER NOT NULL, blocker TEXT
+        );
+        CREATE INDEX IF NOT EXISTS storage_node_index ON storage_artifacts(node);
+        CREATE TABLE IF NOT EXISTS storage_journal(
+            id TEXT NOT NULL, version INTEGER NOT NULL, generation INTEGER NOT NULL,
+            at INTEGER NOT NULL, event TEXT NOT NULL, proof TEXT NOT NULL,
+            PRIMARY KEY(id,version)
+        );
+        CREATE TABLE IF NOT EXISTS storage_probes(
+            id TEXT PRIMARY KEY,binding TEXT NOT NULL,authority TEXT NOT NULL,
+            etag TEXT,restore_body BLOB,negative TEXT,intent TEXT,receipt TEXT,expires INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS storage_objects(
+            set_id TEXT NOT NULL, ordinal INTEGER NOT NULL, binding TEXT UNIQUE NOT NULL,
+            etag TEXT, delete_intent TEXT, absent_at INTEGER, verified INTEGER,
+            PRIMARY KEY(set_id,ordinal)
+        );
+    ",
+    )?;
+    Ok(())
+}
+
+pub fn explain(db: &Connection, node: &str) -> Result<Vec<StorageSummary>> {
+    check_node(node)?;
+    let mut query = db.prepare(
+        "SELECT data,changed,blocker FROM storage_artifacts WHERE node=? ORDER BY changed,id",
+    )?;
+    let mut rows = query.query([node])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        let a: Artifact = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        let reason = row
+            .get::<_, Option<String>>(2)?
+            .unwrap_or_else(|| a.reason());
+        out.push(StorageSummary {
+            id: a.id,
+            node: node.into(),
+            epoch: a.epoch,
+            kind: a.kind,
+            phase: a.phase,
+            creator: a.creator,
+            bytes: a.manifest.allocated(),
+            reason,
+            age_secs: now().saturating_sub(row.get(1)?).max(0) as u64,
+            consumers: a.consumers.iter().cloned().collect(),
+            measured_free: a.after,
+            scratch_set: a.set.as_ref().map(|s| s.id()).transpose()?,
+        });
+    }
+    Ok(out)
+}
+
+pub struct Store<'a> {
+    db: &'a Connection,
+    node: String,
+    root: PathBuf,
+    lock: File,
+    generation: u64,
+    parts_left: std::cell::Cell<Option<usize>>,
+    #[cfg(test)]
+    probe: Option<fn(&Path) -> Result<()>>,
+}
+
+impl<'a> Store<'a> {
+    pub fn open(db: &'a Connection, node: &str, root: &Path, generation: u64) -> Result<Self> {
+        check_node(node)?;
+        ensure!(
+            generation > 0 && db.is_autocommit(),
+            "require active fence and independent durable transactions"
+        );
+        let sync: i64 = db.pragma_query_value(None, "synchronous", |row| row.get(0))?;
+        ensure!(sync >= 2, "storage needs SQLite synchronous=FULL");
+        let lock = local::private_root(root)?;
+        fs2::FileExt::try_lock_exclusive(&lock).context("storage root already owned")?;
+        let identity = serde_json::to_string(&local::identity(&lock)?)?;
+        let path = root.to_str().context("root must be UTF-8")?;
+        let n=db.execute("INSERT INTO storage_nodes(node,root,identity,generation) VALUES(?1,?2,?3,?4)
+            ON CONFLICT(node) DO UPDATE SET generation=excluded.generation WHERE root=?2 AND identity=?3 AND generation<=?4",
+            params![node,path,identity,generation])?;
+        ensure!(n == 1, "stale lease or changed managed root");
+        Ok(Self {
+            db,
+            node: node.into(),
+            root: root.into(),
+            lock,
+            generation,
+            parts_left: std::cell::Cell::new(None),
+            #[cfg(test)]
+            probe: None,
+        })
+    }
+
+    fn fence(&self) -> Result<()> {
+        ensure!(self.db.is_autocommit(), "must persist intent before I/O");
+        let current: u64 = self.db.query_row(
+            "SELECT generation FROM storage_nodes WHERE node=?",
+            [&self.node],
+            |r| r.get(0),
+        )?;
+        ensure!(current == self.generation, "storage fence expired");
+        if self.db.table_exists(None, "settings")? {
+            ensure!(
+                crate::state::get::<u64>(self.db, "generation")? == Some(current),
+                "controller superseded"
+            );
+        }
+        ensure!(
+            local::identity(&local::private_root(&self.root)?)? == local::identity(&self.lock)?,
+            "managed root replaced"
+        );
+        Ok(())
+    }
+    fn load(&self, id: Uuid) -> Result<Artifact> {
+        self.fence()?;
+        let data: String = self.db.query_row(
+            "SELECT data FROM storage_artifacts WHERE id=? AND node=?",
+            params![id.to_string(), self.node],
+            |row| row.get(0),
+        )?;
+        let a: Artifact = serde_json::from_str(&data)?;
+        ensure!(a.id == id, "wrong artifact");
+        Ok(a)
+    }
+    fn save(&self, a: &mut Artifact, next: Phase, event: &str, detail: &str) -> Result<()> {
+        self.fence()?;
+        let current = a.phase;
+        ensure!(
+            current == next
+                || matches!(
+                    (current, next),
+                    (Allocated, Writing)
+                        | (Writing, Retained)
+                        | (Retained | Cleared, Removing | Reserved)
+                        | (Removing, Removed)
+                        | (Reserved, Uploading)
+                        | (Uploading, Verifying)
+                        | (Verifying, Parked)
+                        | (Parked, Evicting)
+                        | (Evicting, RemoteOnly)
+                        | (RemoteOnly, Restoring)
+                        | (Restoring, Installing)
+                        | (Installing, Restored)
+                        | (Restored, DeletePending)
+                        | (DeletePending, Deleting)
+                        | (Deleting, Cleared)
+                ),
+            "illegal storage transition"
+        );
+        let tx = self.db.unchecked_transaction()?;
+        let previous = a.version;
+        a.phase = next;
+        a.version += 1;
+        let id = a.id.to_string();
+        let t = now();
+        let data = serde_json::to_string(a)?;
+        if previous == 0 {
+            tx.execute(
+                "INSERT INTO storage_artifacts(id,node,version,data,changed) VALUES(?,?,?,?,?)",
+                params![id, self.node, a.version, data, t],
+            )?;
+        } else {
+            ensure!(tx.execute("UPDATE storage_artifacts SET version=?,data=?,changed=?,blocker=NULL WHERE id=? AND node=? AND version=?",
+                params![a.version,data,t,id,self.node,previous])?==1,"stale artifact");
+        }
+        tx.execute(
+            "INSERT INTO storage_journal(id,version,generation,at,event,proof) VALUES(?,?,?,?,?,?)",
+            params![id, a.version, self.generation, t, event, detail],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn allocate(&self, epoch: u64, kind: Kind, creator: &str) -> Result<Uuid> {
+        ensure!((1..=1_000_000).contains(&epoch), "invalid campaign epoch");
+        check_name(creator)?;
+        let id = Uuid::new_v4();
+        let mut a = Artifact {
+            id,
+            kind,
+            epoch,
+            creator: creator.into(),
+            generation: self.generation,
+            version: 0,
+            phase: Allocated,
+            dir: None,
+            checkout: None,
+            manifest: Manifest::default(),
+            proofs: BTreeMap::new(),
+            consumers: BTreeSet::new(),
+            released: BTreeSet::new(),
+            set: None,
+            before: None,
+            after: None,
+        };
+        self.save(&mut a, Allocated, "allocate", creator)?;
+        Ok(id)
+    }
+    pub fn begin(&self, id: Uuid) -> Result<PathBuf> {
+        let mut a = self.load(id)?;
+        ensure!(a.kind != Kind::Worktree, "use checkout for worktrees");
+        let name = id.to_string();
+        if a.phase == Allocated {
+            let dir = local::mkdir(&self.lock, &name)?;
+            a.dir = Some(local::identity(&dir)?);
+            self.save(&mut a, Writing, "created", "")?;
+        }
+        self.path(id)
+    }
+    pub fn path(&self, id: Uuid) -> Result<PathBuf> {
+        let a = self.load(id)?;
+        ensure!(
+            matches!(a.phase, Writing | Retained | Restored | Cleared),
+            "copy unavailable"
+        );
+        self.verify_dir(&a)?;
+        Ok(self.root.join(id.to_string()))
+    }
+    fn verify_dir(&self, a: &Artifact) -> Result<()> {
+        let dir = local::open_dir(&self.lock, &a.id.to_string())?;
+        ensure!(
+            a.dir == Some(local::identity(&dir)?),
+            "artifact root changed"
+        );
+        Ok(())
+    }
+
+    pub fn checkout(&self, id: Uuid, repository: &Path, revision: &str) -> Result<PathBuf> {
+        let mut a = self.load(id)?;
+        ensure!(a.kind == Kind::Worktree, "requires registered worktree");
+        let checkout = Checkout::new(repository, revision)?;
+        if let Some(c) = &a.checkout {
+            ensure!(c == &checkout, "different worktree registration");
+        }
+        let path = self.root.join(id.to_string());
+        if a.phase == Allocated {
+            if a.checkout.is_none() {
+                a.checkout = Some(checkout.clone());
+                self.save(
+                    &mut a,
+                    Allocated,
+                    "git add intent",
+                    &serde_json::to_string(&checkout)?,
+                )?;
+                checkout.add(&path)?;
+            }
+            checkout.verify(&path)?;
+            a.dir = Some(local::identity(&local::open_dir(
+                &self.lock,
+                &id.to_string(),
+            )?)?);
+            self.save(&mut a, Writing, "git add completed", revision)?;
+        }
+        self.path(id)
+    }
+
+    pub fn close(&self, id: Uuid) -> Result<String> {
+        let mut a = self.load(id)?;
+        ensure!(
+            matches!(a.phase, Writing | Retained),
+            "not a writable artifact"
+        );
+        self.verify_dir(&a)?;
+        if let Some(c) = &a.checkout {
+            c.verify(&self.root.join(id.to_string()))?;
+        }
+        let manifest = local::snapshot(&self.lock, &id.to_string())?;
+        self.verify_dir(&a)?;
+        if a.phase == Retained {
+            ensure!(a.manifest == manifest, "closed tree changed");
+        } else {
+            a.manifest = manifest;
+            let evidence = serde_json::to_string(&a.manifest)?;
+            self.save(&mut a, Retained, "closed", &evidence)?;
+        }
+        a.manifest.digest()
+    }
+
+    /// After the engine durably supersedes an attempt, close only its empty
+    /// output or the exact mainnet genesis file as a failed artifact. Keep all
+    /// pins. Ordinary failure evidence and a later census still gate removal.
+    pub fn abandon_empty_output(&self, id: Uuid) -> Result<String> {
+        let mut a = self.load(id)?;
+        ensure!(
+            matches!(
+                (a.kind, a.phase),
+                (Kind::Archive, Writing) | (Kind::Failure, Retained)
+            ),
+            "not a failed output candidate"
+        );
+        let n = a.epoch;
+        let attempt: u64 = a
+            .creator
+            .strip_prefix(&format!("e{n}-a"))
+            .context("invalid attempt owner")?
+            .parse()?;
+        ensure!(
+            attempt > 0 && a.creator == format!("e{n}-a{attempt}"),
+            "invalid attempt"
+        );
+        let key = format!("superseded:{n}:{attempt}");
+        let raw: String = self
+            .db
+            .query_row("SELECT v FROM settings WHERE k=?", [&key], |r| r.get(0))?;
+        let hash = sha(raw.as_bytes());
+        let recorded: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM evidence WHERE epoch=? AND kind='superseded' AND sha=? AND data=?)",
+            params![n,hash,raw], |r|r.get(0))?;
+        let proof: serde_json::Value = serde_json::from_str(&raw)?;
+        let ids: [Uuid; 3] = serde_json::from_value(proof["artifacts"].clone())?;
+        ensure!(
+            recorded
+                && proof["epoch"].as_u64() == Some(n)
+                && proof["attempt"].as_u64() == Some(attempt)
+                && ids[2] == id,
+            "missing or mismatched supersession"
+        );
+        for (other, kind) in [(ids[0], Kind::Snapshot), (ids[1], Kind::Cache)] {
+            let sibling = self.load(other)?;
+            ensure!(
+                sibling.epoch == n && sibling.creator == a.creator && sibling.kind == kind,
+                "superseded assignment mismatch"
+            );
+        }
+        let data: String =
+            self.db
+                .query_row("SELECT data FROM epochs WHERE epoch=?", [n], |r| r.get(0))?;
+        let e: crate::state::Epoch = serde_json::from_str(&data)?;
+        let pending: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=? AND result IS NULL
+              AND (json_type(spec,'$.attempt') IS NOT 'integer' OR json_extract(spec,'$.attempt')=?))",
+            params![n,attempt], |r|r.get(0))?;
+        ensure!(
+            e.epoch == n
+                && !e.imported
+                && !e.held
+                && !pending
+                && e.attempt >= attempt
+                && (e.attempt > attempt
+                    || (e.artifacts.is_empty() && e.owner.is_none() && e.operation.is_none()))
+                && !e.artifacts.iter().any(|i| ids.contains(i)),
+            "attempt still referenced or unresolved"
+        );
+        self.verify_dir(&a)?;
+        let manifest = local::empty_output(&self.lock, &id.to_string())?;
+        self.verify_dir(&a)?;
+        let detail = serde_json::to_string(&(Kind::Archive, key, hash, &manifest))?;
+        let event = "superseded empty output";
+        if a.phase == Retained {
+            let same: bool = self.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM storage_journal WHERE id=? AND event=? AND proof=?)",
+                params![id.to_string(), event, detail],
+                |r| r.get(0),
+            )?;
+            ensure!(same && a.manifest == manifest, "failed output changed");
+        } else {
+            a.kind = Kind::Failure;
+            a.manifest = manifest;
+            self.save(&mut a, Retained, event, &detail)?;
+        }
+        a.manifest.digest()
+    }
+
+    /// Parent-only boundary. Each digest is the independently validated, durable
+    /// receipt for this precise artifact id and frozen manifest, never an agent vote.
+    pub fn prove(&self, id: Uuid, gate: Gate, receipt: &str) -> Result<()> {
+        check_hash(receipt)?;
+        let mut a = self.load(id)?;
+        let phase = a.phase;
+        if let Some(prev) = a.proofs.get(&gate) {
+            ensure!(prev == receipt, "conflicting proof");
+        } else {
+            ensure!(
+                matches!(phase, Retained | Cleared),
+                "proof requires a stable local copy"
+            );
+            a.proofs.insert(gate, receipt.into());
+            self.save(&mut a, phase, &format!("proof:{gate:?}"), receipt)?;
+        }
+        Ok(())
+    }
+
+    pub fn pin(&self, id: Uuid, consumer: &str) -> Result<()> {
+        check_name(consumer)?;
+        let mut a = self.load(id)?;
+        let phase = a.phase;
+        ensure!(
+            matches!(phase, Writing | Retained | Cleared),
+            "copy frozen or absent"
+        );
+        ensure!(
+            !a.released.contains(consumer),
+            "released consumer must use a new invocation id"
+        );
+        if a.consumers.insert(consumer.into()) {
+            a.proofs.remove(&Gate::NoStagedUsers);
+            self.save(&mut a, phase, "pin", consumer)?;
+        }
+        Ok(())
+    }
+    pub fn release(&self, id: Uuid, consumer: &str) -> Result<()> {
+        let mut a = self.load(id)?;
+        let phase = a.phase;
+        if a.released.contains(consumer) {
+            return Ok(());
+        }
+        ensure!(
+            matches!(phase, Writing | Retained | Cleared),
+            "restore consumers stay pinned until remote cleanup"
+        );
+        ensure!(a.consumers.remove(consumer), "unknown consumer");
+        a.released.insert(consumer.into());
+        self.save(&mut a, phase, "release", consumer)
+    }
+
+    fn check_unused(&self, a: &Artifact) -> Result<()> {
+        self.fence()?;
+        let target = self.root.join(a.id.to_string());
+        #[cfg(test)]
+        if let Some(probe) = self.probe {
+            return probe(&target);
+        }
+        local::check_processes(&target, &a.manifest)
+    }
+
+    fn retire(&self, a: &mut Artifact, parked: bool) -> Result<()> {
+        if let Some(reason) = a.blocker(parked) {
+            bail!("{reason}")
+        }
+        let name = a.id.to_string();
+        let path = self.root.join(&name);
+        let intent = if parked { Evicting } else { Removing };
+        let resuming = matches!(a.phase, Removing | Evicting);
+        if !resuming {
+            self.verify_dir(a)?;
+            ensure!(
+                local::snapshot(&self.lock, &name)? == a.manifest,
+                "identity differs from frozen manifest"
+            );
+            self.check_unused(a)?;
+            a.before = Some(fs2::available_space(&self.root)?);
+            let proof = serde_json::to_string(&(a.manifest.digest()?, a.before, &a.proofs))?;
+            if a.kind == Kind::Archive && self.db.table_exists(None, "epochs")? {
+                crate::engine::archive_eligible(
+                    self.db,
+                    a.epoch,
+                    a.id,
+                    a.proofs
+                        .get(&Gate::CanonicalLanding)
+                        .context("missing archive landing")?,
+                )?;
+            }
+            self.save(a, intent, "local removal intent", &proof)?;
+        }
+        if let Some(c) = &a.checkout {
+            if local::present(&self.lock, &name)? {
+                self.verify_dir(a)?;
+                local::check_metadata(&self.lock, &name, &a.manifest)?;
+                self.check_unused(a)?;
+                c.remove(&path)?;
+            }
+            ensure!(!c.registered(&path)?, "Git removal pending");
+        } else {
+            local::remove_manifest(&self.lock, &name, &a.manifest, resuming, || {
+                self.check_unused(a)
+            })?;
+        }
+        self.lock.sync_all()?;
+        ensure!(!local::present(&self.lock, &name)?, "removal not confirmed");
+        a.after = Some(fs2::available_space(&self.root)?);
+        let detail = serde_json::to_string(&(a.before, a.after))?;
+        self.save(
+            a,
+            if parked { RemoteOnly } else { Removed },
+            "removal confirmed",
+            &detail,
+        )
+    }
+
+    pub fn sweep(&self) -> Result<Vec<StorageSummary>> {
+        self.recover(None)
+    }
+    /// Retry interrupted intents independently. Preserve the exact blocker on error.
+    pub fn recover(&self, backend: Option<&dyn ScratchBackend>) -> Result<Vec<StorageSummary>> {
+        self.fence()?;
+        for item in explain(self.db, &self.node)? {
+            let mut a = self.load(item.id)?;
+            let result = match a.phase {
+                Retained | Cleared if a.blocker(false).is_none() => self.retire(&mut a, false),
+                Removing => self.retire(&mut a, false),
+                Reserved | Uploading | Verifying | Parked | Evicting | Restoring | Installing
+                | Restored | DeletePending | Deleting
+                    if backend.is_some() =>
+                {
+                    self.resume(&mut a, backend.unwrap())
+                }
+                _ => continue,
+            };
+            if let Err(e) = result {
+                self.db.execute(
+                    "UPDATE storage_artifacts SET blocker=? WHERE id=? AND version=?",
+                    params![e.to_string(), item.id.to_string(), a.version],
+                )?;
+            }
+        }
+        explain(self.db, &self.node)
+    }
+}
+
+#[cfg(test)]
+mod tests;

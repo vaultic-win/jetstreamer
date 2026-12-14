@@ -1,0 +1,118 @@
+# generation-supervisor
+
+A Rust controller for generating and publishing Jetstreamer epochs on Linux. It owns a durable plan, worker admissions, recovery, proof collection and storage cleanup. The terminal renders the persisted plan. An optional repair agent can inspect a failure and propose a fix.
+
+**Start in shadow mode.** It refreshes local process identity, measures host capacity and saves forecasts. It never contacts R2, signs in to Google, calls a model, starts an epoch, cleans files or changes the dashboard. The display distinguishes imported audits, observed object pairs and accepted delivery proofs.
+
+## Try it
+
+Build the standalone workspace from the repository root. Use the operator's ordinary account, a private directory and an absolute state path. Keep the same path when you restart.
+
+```sh
+cargo build --locked --release --manifest-path generation-supervisor/Cargo.toml
+GS="$PWD/generation-supervisor/target/release/generation-supervisor"
+export GENERATION_SUPERVISOR_STATE="$HOME/.local/state/generation-supervisor/demo"
+mkdir -p "$(dirname "$GENERATION_SUPERVISOR_STATE")"
+"$GS" run --range 201-300
+```
+
+With `CARGO_TARGET_DIR` set, use the binary under that directory's `release/`. For an **existing imported campaign**, skip the demo and set `GENERATION_SUPERVISOR_STATE` to the original directory. Run `"$GS" run --sudo-read` on Foundation. The global `--state` flag overrides the environment variable.
+
+| Command or key | Effect |
+| --- | --- |
+| `run --once` | Reconcile once, save a whole-range plan and print a summary. |
+| `run --headless` and `tui` | Keep a controller running and attach from another terminal. |
+| `1` to `5`, Tab, arrows, Enter, Esc | Inspect lanes, the entire plan, storage, repairs and forecast history. Open or close the selected record. |
+| `q` or Ctrl+C | Exit this terminal. In `run` the controller stops after its current work. Independent workers may still be running. In `tui` only the view closes. |
+| `p`, `d`, `r`, `f` | Request pause, drain, resume or replan from the current controller. Shadow ignores resume. |
+| `status --all`, `plan`, `stats` | Print all rows, the full JSON schedule or observed CAR size statistics. |
+| `doctor`, `explain --epoch 231`, `explain-storage` | Inspect the import, gates, owner identity and resources. Use `--evidence` only in a private terminal. |
+| `backup --out /absolute/fresh.db` | Save and verify an online SQLite backup. Preserve the associated files separately. |
+
+Use **one controller per state directory**. On a second host, install the same build and initialize a fresh directory for a disjoint range. Each host schedules its own range. Never duplicate a live state directory to create a second writer. Enforce disjoint publication rights outside the program. The UI and plan support inclusive ranges of up to 1,000 epochs. Production replay adapters currently cover qualified singleton epochs in 201–300. Epochs 203, 205 and 207–212 require other historical routes. Joint cohorts and arbitrary ranges need their own qualified adapters.
+
+## Import the running Foundation campaign
+
+Use the private descriptor from the accepted observation. This command expects the three evidence trees and deployed launch receipts to be available on the original host. Set `GENERATION_SUPERVISOR_STATE` to a new private location or the same previously imported directory. Stop any controller for that directory first.
+
+```sh
+"$GS" import --from /absolute/cut.json --sha256 "$CUT_FILE_SHA256" --sudo-read
+"$GS" run --once --sudo-read
+"$GS" doctor
+```
+
+The descriptor is a `foundation::Cut`. A bound file is an object with `path` (canonical absolute path) and `sha256` (lowercase hex of the bytes). Keep the descriptor, all referenced files and unredacted evidence private.
+
+| Field | Required content |
+| --- | --- |
+| `observation`, `publication`, `board` | Bound records for the accepted observation, publication receipt and board frame. The adjacent `dashboard.html` must match its publication hash. |
+| `boot` | The original boot ID. |
+| `gaps` | Epoch to hold reason, including post-observation failures. |
+| `additional` | Epoch to list of bound supplementary records. |
+| `external` | Epoch to external report awaiting independent review. |
+| `audits` | Epoch to bound prior playback acceptance. |
+
+The last four are JSON maps keyed by decimal epoch. Use empty maps for absent data. The file digest protects the exact input. The normalized `cut` printed by `import` identifies that import inside SQLite. Repeating it returns the original summary. A different import cannot replace work. The transaction retains the original 100 rows and their evidence references. It authenticates the primary records and checks the shape of nested gate references. Those references still need their own checks before a related action.
+
+`--sudo-read` permits bounded noninteractive reads of named legacy receipts during import and reading the process executable symlink for identity checks. Do not run the supervisor as root. Reconciliation compares the original boot, unit, invocation, PID, start ticks, cgroup, executable and limits. An asterisk marks a matched external owner. Imported sample times stay historical. New rates require fresh measurements.
+
+**Imported ownership is observational.** Existing jobs keep their original controllers, artifacts and publication rights. The supervisor neither takes over their processes nor deletes their files. An outstanding local owner blocks new starts because its remaining disk growth is uncertain. A missing PID alone cannot release the claim.
+
+### Closing a legacy claim
+
+After collecting the actual terminal and physical drain evidence, run a shadow check to record that the original invocation no longer matches. With the campaign paused and controller stopped, use the following command to release only that resource claim.
+
+```sh
+"$GS" record-drain --epoch "$EPOCH" --handoff "$HANDOFF" --sha256 "$HANDOFF_SHA256"
+```
+
+The handoff is a reviewed JSON record with `schema` equal to `generation-supervisor-legacy-handoff-v1`, numeric `epoch`, `campaign` UUID, normalized `cut`, `physically_drained: true`, `approved_action` equal to `retire-observer` and a bound `drain`. Include the original `boot`, `unit`, `invocation_id`, numeric `pid` and numeric `ticks`. The bound drain repeats epoch, boot, unit and invocation. It must assert `physically_drained`, `no_staged_users` and `no_future_writer` as true and provide a bound `terminal`. These are operator attestations. Independently establish the underlying facts before issuing them.
+
+A second identical receipt is harmless. An active or mismatched owner, a surviving same-boot cgroup or conflicting receipt blocks retirement. This step grants no writer rights. A later authenticated ready pair with absent status can be recognized separately. To retry held, missing work from scratch, supply a separately reviewed `fresh-private-replay` handoff in the execution release's `transfers` map using the same evidence contract. No legacy paths are reused. A foreign status, a staged archive or conflicting remote evidence still blocks that start.
+
+
+## Execution and recovery
+
+The default invocation never launches a job. Execution requires a separate bounded release and all supporting artifacts. Use the [replay enrollment guide](README-replay.md), [publication contract](README-publishing.md) and [storage guide](README-storage.md) to prepare an isolated qualification first. The release is an operator authorization, not a substitute for physical checks.
+
+1. Generate an enrollment scaffold with `template`. Bind the exact reviewed source manifests, snapshot generations, node, historical workers, reader, uploader and rules. Build and qualify the separate supervised `jetstreamer-r2` binary and the read-only process census helper before deployment.
+2. Use `release-template --config "$CONFIG" --revision "$FULL_COMMIT"` with the same state path to print a **disabled** release. Set the reviewed expiry, prior-writer disposition and conditional-write evidence only after independent checks. Pin the finished release in the config. Run `check --config "$CONFIG" --sha256 "$CONFIG_SHA256"`.
+3. Use `setup` as the personal gcloud login owner to test a real billed read of the pinned object. The controller requests renewal after 45 minutes while needed. Interactive sign-in or MFA can still be required. It does not provision a service account.
+4. Only after exclusive handoff, start with `run --execute "$CONFIG" --sha256 "$CONFIG_SHA256" --resume`. This can make production writes. Pausing admissions still permits recovery, reporting and eligible cleanup in execute mode. For inspection without external writes, omit `--execute` entirely.
+
+| Lane state | Evidence needed to proceed |
+| --- | --- |
+| Reconcile → planned | Exclusive assignment, accepted full inventory, absent pair and clear status history. |
+| Preflight → acquire | Exact GCS generation, capacity reservation and credentials. Check snapshot size and checksums before installing. |
+| Warm up → generate | Verified snapshot, compatible worker and an isolated attempt. Warm up to the epoch boundary, then produce the archive and checkpoint receipts. |
+| Local checks → upload | Original sealed output, full verification and current Jetstreamer playback. Never replace an existing object. |
+| Readback → playback → commit | Authenticated byte verification, public playback, final source compatibility, conditional marker creation and readback. |
+| Landed | Durable proof, original result and physical drain. Cleanup and status retirement remain independent. |
+| Repair → validate fix | Failure evidence, scoped diagnosis, proposed patch and sandbox results. Retry transient failures only after independent checks. A source change requires a qualified release and `approve`. |
+| External, ready pair, attention | Observe foreign ownership, check an existing delivery proof or explain the missing authorization. None grants automatic regeneration. |
+
+A controller lock, durable SQLite transactions and operation UUIDs prevent duplicate starts. Each independently supervised worker writes receipts. After interruption, restart against the original state, config and root. Preserve `ops/`, `status/`, scratch manifests, reader evidence, keys and artifact identities. A SQLite backup alone cannot recover files. A lost response or unmatched process requires reconciliation. Avoid deleting a lock, receipt, staging file or state directory to force progress.
+
+### Planner and statistics
+
+The planner rebuilds the remaining schedule on events and at least once per minute while the controller is responsive. It begins with 250 GB for output, 850 GB for cache and the measured snapshot size. It charges staging, remaining live growth and free-space reserves. The forecast can use a snapshot prior until its generation is known. Admission requires measured inputs. Limits also account for RAM and CPU siblings.
+
+`stats` groups observations by runtime, 50 GB Old Faithful CAR bands and warmup length. It reports minimum, maximum, mean, median and P95 for successful output and peak cache sizes, ratios and failed attempts. Failures supply lower bounds. Repeated attempts at one epoch cannot establish enough history for a reduction. Forecasts use measured stage durations, current progress, recent rates and calibrated size projections. With no observations the controller uses three prior scenarios. With data it runs 21 simulations. The range finish and P10–P90 band are conditional when work is paused, blocked or requires unproven resources. Open an epoch to see assumptions and planned stages.
+
+### Deployment boundaries
+
+* The optional Astra Ultra broker retains the conversation per epoch. It has no upload, replay, verification, shell or cleanup authority. Deployment is disabled by default. Its source proposal can be tested in isolation, and operator qualification is required to integrate it.
+* Automatic local retirement is limited to registered, provably unused artifacts. The pressure controller can park closed restartable data under `generation-supervisor-<node>-scratch/` in private R2. The replay integration currently supplies parking evidence for eligible snapshots. Without an authorized safe candidate, it blocks admission. It never evicts live cache. Cleanup verifies restoration and deletes only the exact owned scratch versions.
+* Authenticated reporting in execute mode uses the accepted predecessor's 1,800-second minimum, including idle cycles. The optional dashboard publisher requires a separately enrolled board, revision and grant. No schedule is installed or retired by setup. Historical playback audits alone cannot establish full promotion.
+* Shadow operation and local tests do not qualify cloud behavior, an end-to-end production lane, an agent deployment or cross-host exclusion. Prove those independently before enabling live publication.
+
+## Checks
+
+```sh
+cd generation-supervisor
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
+The ignored `scope_drain` test uses an isolated systemd user scope to exercise a deliberately rejected order. Run it explicitly with `cargo test --locked --test restart scope_drain -- --ignored` where the user manager is available. The [original design](../docs/generation-supervisor.md) and [status and promotion specification](../docs/generation-supervisor-r2.md) include target behavior and qualification requirements beyond this release.

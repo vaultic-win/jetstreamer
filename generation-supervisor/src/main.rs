@@ -1,0 +1,492 @@
+use anyhow::{Context, Result, ensure};
+use clap::{Parser, Subcommand};
+use generation_supervisor::{auth, engine, foundation, planner, replay, state::*, storage, ui};
+use std::{
+    fs,
+    io::IsTerminal,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+#[derive(Parser)]
+#[command(version, about = "Durable Jetstreamer epoch orchestration")]
+struct Cli {
+    #[arg(long, env = "GENERATION_SUPERVISOR_STATE", global = true)]
+    state: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Cmd,
+}
+#[derive(Subcommand)]
+enum Cmd {
+    /// Create a paused campaign. Repeating with the same arguments is safe.
+    Init {
+        #[arg(long)]
+        range: String,
+        #[arg(long)]
+        node: Option<String>,
+        #[arg(long)]
+        artifacts: Option<PathBuf>,
+    },
+    /// Import an accepted Foundation cut into a new paused campaign.
+    Import {
+        #[arg(long)]
+        from: PathBuf,
+        #[arg(long)]
+        sha256: String,
+        #[arg(long)]
+        sudo_read: bool,
+        #[arg(long)]
+        artifacts: Option<PathBuf>,
+    },
+    /// Retire an imported resource claim with proof of exit. Never starts work.
+    RecordDrain {
+        #[arg(long)]
+        epoch: u64,
+        #[arg(long)]
+        handoff: PathBuf,
+        #[arg(long)]
+        sha256: String,
+    },
+    /// Inspect an epoch and the retained evidence references.
+    Explain {
+        #[arg(long)]
+        epoch: u64,
+        #[arg(long)]
+        evidence: bool,
+    },
+    /// Inspect managed artifacts, retirement gates and scratch copies.
+    ExplainStorage {
+        #[arg(long)]
+        node: Option<String>,
+    },
+    /// Render the latest persisted schedule.
+    Plan,
+    /// Inspect the current lanes without making any external calls.
+    Status {
+        #[arg(long)]
+        all: bool,
+    },
+    /// Attach a read-only terminal to the controller. Ctrl+C detaches.
+    Tui,
+    /// Run the scheduler. Without --execute the owner is read-only outside the state directory.
+    Run {
+        #[arg(long)]
+        range: Option<String>,
+        #[arg(long)]
+        once: bool,
+        #[arg(long)]
+        headless: bool,
+        #[arg(long)]
+        sudo_read: bool,
+        #[arg(long, requires = "sha256")]
+        execute: Option<PathBuf>,
+        #[arg(long, requires = "execute")]
+        sha256: Option<String>,
+        #[arg(long, requires = "execute")]
+        resume: bool,
+    },
+    /// Print an editable enrollment scaffold without discovering credentials.
+    Template,
+    /// Print a disabled release for local review. Does not authorize execution.
+    ReleaseTemplate {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        revision: String,
+    },
+    /// Authenticate a pinned GCS generation using an existing personal login.
+    Setup {
+        #[arg(long)]
+        template: PathBuf,
+        #[arg(long)]
+        epoch: u64,
+        #[arg(long)]
+        account: Option<String>,
+        #[arg(long)]
+        billing_project: String,
+        #[arg(long, default_value = "/home/linuxbrew/.linuxbrew/bin/gcloud")]
+        gcloud: PathBuf,
+        #[arg(long)]
+        sdk_config: Option<PathBuf>,
+    },
+    /// Confirm execution policy, destinations and all assigned replay source bindings, offline.
+    Check {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        sha256: String,
+    },
+    /// Test a disposable scratch key after separate explicit authorization.
+    ProbeScratch {
+        #[arg(long)]
+        scope: PathBuf,
+        #[arg(long)]
+        authority: String,
+    },
+    /// Submit a generation-bound UI request.
+    Control {
+        #[arg(value_parser=["pause","resume","drain","replan","recheck"])]
+        action: String,
+    },
+    /// Accept a separately qualified and reviewed code repair.
+    Approve {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        sha256: String,
+        #[arg(long)]
+        epoch: u64,
+        #[arg(long)]
+        ticket: String,
+        #[arg(long)]
+        patch: String,
+        #[arg(long)]
+        proof: String,
+    },
+    /// Last health gates, import details and durable controller state.
+    Doctor,
+    #[command(hide = true)]
+    Executor { dir: PathBuf },
+    /// Show archive and peak cache statistics by CAR size band.
+    Stats,
+    /// Save and integrity-check a fresh SQLite snapshot. Preserve operation files separately.
+    Backup {
+        #[arg(long)]
+        out: PathBuf,
+    },
+}
+fn range(s: &str) -> Result<(u64, u64)> {
+    let (l, r) = s.split_once('-').unwrap_or((s, s));
+    Ok((l.parse()?, r.parse()?))
+}
+fn print(x: &impl serde::Serialize) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(x)?);
+    Ok(())
+}
+fn main() -> Result<()> {
+    unsafe {
+        libc::umask(0o077);
+    }
+    let cli = Cli::parse();
+    if let Cmd::Executor { ref dir } = cli.command {
+        return executor_entry(dir);
+    }
+    if matches!(cli.command, Cmd::Template) {
+        return print(&serde_json::json!({
+        "destination":{"bucket":generation_supervisor::r2::BUCKET,"account":"<32 lowercase hex account id>","public_origin":generation_supervisor::r2::PUBLIC_ORIGIN},
+        "replay":replay::example_template(),"assigned":[253],"rules":{"path":"/absolute/path/to/SKILL.md","sha256":"<approved digest>"},
+        "ownership":{"path":"/absolute/path/to/release.json","sha256":"<approved digest>"},
+        "uploader":{"path":"/absolute/path/to/jetstreamer-r2","sha256":"<qualified digest>"},
+        "limits":planner::Limits::default(),"repairs":generation_supervisor::repair::Config::default(),"scratch":null,"dashboard":null,"existing_proofs":{}
+        }));
+    }
+    let dir = cli
+        .state
+        .context("pass --state /absolute/path or export GENERATION_SUPERVISOR_STATE")?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let interrupt = stop.clone();
+    ctrlc::set_handler(move || interrupt.store(true, Ordering::SeqCst))?;
+    let create = |first, last, node: String, root: Option<PathBuf>| -> Result<State> {
+        let root = root.unwrap_or_else(|| {
+            dir.with_file_name(format!(
+                "{}-artifacts",
+                dir.file_name().unwrap_or_default().to_string_lossy()
+            ))
+        });
+        State::open(&dir, Some(Campaign::new(node, first, last, root)?), true)
+    };
+    match cli.command {
+        Cmd::Init {
+            range: s,
+            node: name,
+            artifacts,
+        } => {
+            let (first, last) = range(&s)?;
+            let db = create(first, last, name.unwrap_or(node()?), artifacts)?;
+            planner::replan(&db, &Default::default())?;
+            print(&db.config)
+        }
+        Cmd::Import {
+            from,
+            sha256,
+            sudo_read,
+            artifacts,
+        } => {
+            let bytes = fs::read(from)?;
+            ensure!(
+                sha(&bytes) == sha256,
+                "import manifest digest does not match"
+            );
+            let cut: foundation::Cut = serde_json::from_slice(&bytes)?;
+            let db = create(201, 300, node()?, artifacts)?;
+            let initial = get::<String>(&db.conn, "import")?.is_none();
+            let report = cut.import(&db, sudo_read)?;
+            if initial || planner::latest(&db.conn)?.is_none() {
+                planner::replan(&db, &Default::default())?;
+            }
+            print(&report)
+        }
+        Cmd::Setup {
+            template,
+            epoch,
+            account,
+            billing_project,
+            gcloud,
+            sdk_config,
+        } => {
+            let db = State::open(&dir, None, true)?;
+            ensure!(
+                (db.config.first..=db.config.last).contains(&epoch),
+                "outside campaign"
+            );
+            let sdk = sdk_config.unwrap_or(
+                PathBuf::from(std::env::var_os("HOME").context("home")?).join(".config/gcloud"),
+            );
+            let json: serde_json::Value = serde_json::from_slice(&fs::read(template)?)?;
+            let t: replay::ReplayTemplate =
+                serde_json::from_value(json.get("replay").cloned().unwrap_or(json))?;
+            let p = t
+                .expand(epoch, epoch)?
+                .pop()
+                .context("no pinned generation")?;
+            let accounts = auth::discover(&gcloud, &sdk)?;
+            let selected = match account {
+                Some(name) => name,
+                None if accounts.len() == 1 => accounts[0].clone(),
+                None if accounts.is_empty() => anyhow::bail!(
+                    "Use your existing personal login. Run {}",
+                    auth::login_hint(&gcloud, &sdk, None)?
+                ),
+                None => anyhow::bail!("Choose one with --account from {}", accounts.join(", ")),
+            };
+            let g = replay::Gcloud {
+                executable: gcloud,
+                config: sdk,
+                account: selected,
+                billing_project,
+            };
+            engine::setup(&db, &g, &p)?;
+            println!("Personal login and object generation confirmed for epoch {epoch}.");
+            Ok(())
+        }
+        Cmd::RecordDrain {
+            epoch,
+            handoff,
+            sha256,
+        } => {
+            let db = State::open(&dir, None, true)?;
+            engine::record_drain(
+                &db,
+                epoch,
+                generation_supervisor::r2::Bound {
+                    path: handoff,
+                    sha256,
+                },
+            )
+        }
+        Cmd::Approve {
+            config,
+            sha256,
+            epoch,
+            ticket,
+            patch,
+            proof,
+        } => {
+            let db = State::open(&dir, None, true)?;
+            let c = engine::load_config(&db, &config, &sha256)?;
+            engine::approve(&db, &c, &sha256, epoch, &ticket, &patch, &proof)
+        }
+        Cmd::Check { config, sha256 } => {
+            let db = State::open(&dir, None, false)?;
+            let c = engine::load_config(&db, &config, &sha256)?;
+            c.verify_inputs(&db)?;
+            println!(
+                "{} source assignments passed offline enrollment checks.",
+                c.assigned.len()
+            );
+            Ok(())
+        }
+        Cmd::ProbeScratch { scope, authority } => {
+            let db = State::open(&dir, None, true)?;
+            print(&storage::probe(
+                &db,
+                &serde_json::from_slice(&fs::read(scope)?)?,
+                &authority,
+            )?)
+        }
+        Cmd::Run {
+            range: s,
+            once,
+            headless,
+            sudo_read,
+            execute,
+            sha256,
+            resume,
+        } => {
+            let db = if dir.join("state.db").is_file() {
+                State::open(&dir, None, true)?
+            } else {
+                let (first, last) = range(s.as_deref().context("new state requires --range")?)?;
+                create(first, last, node()?, None)?
+            };
+            if let Some(s) = s {
+                ensure!(
+                    range(&s)? == (db.config.first, db.config.last),
+                    "different range already enrolled"
+                )
+            }
+            let config = execute
+                .map(|path| engine::load_config(&db, &path, sha256.as_deref().unwrap_or_default()))
+                .transpose()?;
+            let opt = engine::Options {
+                config,
+                once,
+                sudo_read,
+                resume,
+            };
+            if once
+                || headless
+                || !std::io::stdout().is_terminal()
+                || !std::io::stdin().is_terminal()
+            {
+                engine::run(&db, opt, &stop)?;
+                if once {
+                    print!("{}", ui::text(&db, false)?)
+                }
+                Ok(())
+            } else {
+                let view = State::open(&dir, None, false)?;
+                let shutdown = stop.clone();
+                let handle = std::thread::spawn(move || {
+                    let res = engine::run(&db, opt, &shutdown);
+                    shutdown.store(true, Ordering::SeqCst);
+                    res
+                });
+                let display = ui::run(&view, &stop);
+                stop.store(true, Ordering::SeqCst);
+                handle
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("controller thread interrupted"))??;
+                display
+            }
+        }
+        cmd => {
+            let db = State::open(&dir, None, false)?;
+            match cmd {
+                Cmd::ReleaseTemplate { config, revision } => {
+                    let cfg: engine::Config = serde_json::from_slice(&fs::read(config)?)?;
+                    ensure!(
+                        revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()),
+                        "provide the full reviewed Git commit"
+                    );
+                    ensure!(
+                        !cfg.assigned.is_empty()
+                            && cfg
+                                .assigned
+                                .iter()
+                                .all(|e| (db.config.first..=db.config.last).contains(e)),
+                        "assignment outside campaign"
+                    );
+                    print(&engine::Release {
+                        schema: "generation-supervisor-owner-v1".to_string(),
+                        campaign: db.config.id,
+                        node: db.config.node.clone(),
+                        boot: boot()?,
+                        destination: cfg.destination,
+                        exclusive: cfg.assigned,
+                        rules_sha256: cfg.rules.sha256,
+                        uploader_sha256: cfg.uploader.sha256,
+                        source_revision: revision,
+                        prior_writer_drained: false,
+                        conditional_writes_verified: false,
+                        valid_until: 0,
+                        transfers: Default::default(),
+                    })
+                }
+                Cmd::Explain { epoch, evidence } => {
+                    let row = db.epoch(epoch)?;
+                    print(&row)?;
+                    if evidence {
+                        let mut stm = db.conn.prepare(
+                            "SELECT kind,sha,data FROM evidence WHERE epoch=? ORDER BY kind",
+                        )?;
+                        for row in stm.query_map([epoch], |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                            ))
+                        })? {
+                            let (key, sha, v) = row?;
+                            println!("{key} {sha} {v}");
+                        }
+                    }
+                    Ok(())
+                }
+                Cmd::ExplainStorage { node } => print(&storage::explain(
+                    &db.conn,
+                    node.as_ref().unwrap_or(&db.config.node),
+                )?),
+                Cmd::Status { all } => {
+                    print!("{}", ui::text(&db, all)?);
+                    Ok(())
+                }
+                Cmd::Control { action } => engine::request(&db, &action),
+                Cmd::Plan => print(&planner::latest(&db.conn)?.context("no plan yet")?),
+                Cmd::Tui => ui::run(&db, &stop),
+                Cmd::Doctor => {
+                    print(&db.config)?;
+                    if let Some(id) = get::<String>(&db.conn, "import")? {
+                        let raw: String = db.conn.query_row(
+                            "SELECT data FROM imports WHERE hash=?",
+                            [id],
+                            |row| row.get(0),
+                        )?;
+                        let cut: foundation::Summary = serde_json::from_str(&raw)?;
+                        let sampled = chrono::DateTime::from_timestamp(cut.sampled, 0)
+                            .context("invalid import timestamp")?;
+                        println!(
+                            "Imported snapshot from {sampled}, board revision {}",
+                            cut.board_revision
+                        );
+                        println!(
+                            "{} pairs, {} missing, {} statuses, {} playback audits, {} held at import",
+                            cut.pairs, cut.missing, cut.statuses, cut.historical_audits, cut.held
+                        );
+                    }
+                    let mut s=db.conn.prepare("SELECT k,v FROM settings WHERE k IN ('mode','pause','drain','generation','import','next_report','inventory_at','status_failures','pressure','gcloud_error','gcloud_checked') OR k LIKE 'gate:%' ORDER BY k")?;
+                    for r in
+                        s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                    {
+                        let (k, v) = r?;
+                        println!("{k} = {v}");
+                    }
+                    let count: i64 = db.conn.query_row(
+                        "SELECT count(*) FROM effects WHERE result IS NULL",
+                        [],
+                        |r| r.get(0),
+                    )?;
+                    println!("{count} outstanding effects");
+                    for e in db
+                        .epochs()?
+                        .into_iter()
+                        .filter(|e| e.held || e.operation.is_some())
+                    {
+                        println!("{} {:?} {}", e.epoch, e.phase, e.reason)
+                    }
+                    Ok(())
+                }
+                Cmd::Stats => print(&planner::statistics(&db.conn)?),
+                Cmd::Backup { out } => db.backup(&out),
+                _ => unreachable!(),
+            }
+        }
+    }
+}
+
+fn executor_entry(dir: &std::path::Path) -> Result<()> {
+    generation_supervisor::executor::worker(dir)
+}

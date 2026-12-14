@@ -1,0 +1,679 @@
+//! Purely local fixtures. Never start gcloud, a node, or a reader.
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use crc::{CRC_32_ISCSI, Crc};
+use md5::{Digest, Md5};
+use serde_json::{Value, json};
+use std::{
+    os::unix::fs::{PermissionsExt, symlink},
+    path::Path,
+};
+use tempfile::TempDir;
+
+const EPOCH: u64 = 253;
+const FIRST: u64 = EPOCH * SLOTS;
+const LAST: u64 = FIRST + SLOTS - 1;
+const BUCKET: &str = "mainnet-beta-ledger-us-ny5";
+const HASH: &str = "11111111111111111111111111111111";
+const BODY: &[u8] = b"snapshot bytes";
+
+pub(crate) fn login() -> Gcloud {
+    Gcloud {
+        executable: "/usr/bin/gcloud".into(),
+        config: "/owner/sdk".into(),
+        account: "user@example.org".into(),
+        billing_project: "project123".into(),
+    }
+}
+
+fn record(slot: u64) -> Value {
+    let name = format!("{slot}/snapshot-{slot}-{HASH}.tar.zst");
+    let uri = format!("gs://{BUCKET}/{name}");
+    json!({"source":"root","slot":slot,"anchor_slot":slot,"accounts_hash":HASH,
+        "uri":uri,"versioned_uri":format!("{uri}#987"),"generation":987,
+        "size":BODY.len(),"extension":".tar.zst","crc32c":STANDARD.encode(Crc::<u32>::new(&CRC_32_ISCSI).checksum(BODY).to_be_bytes()),"md5_hash":STANDARD.encode(Md5::digest(BODY))})
+}
+
+fn manifest() -> Value {
+    json!({"schema":"jetstreamer-gcs-snapshot-preflight-v4","bucket":format!("gs://{BUCKET}"),
+    "epoch_slots":SLOTS,"first_epoch":EPOCH,"last_epoch":EPOCH,
+    "verification_cohorts":[{
+        "accepted_extensions":[".tar.zst",".tar.bz2"],"first_epoch":EPOCH,"last_epoch":EPOCH,
+        "runtime":"solana-v1.7.15","publication_gate":"all-archives-validated-and-final-root-verified",
+        "bootstrap":record(FIRST-4),"root_checkpoints":[record(LAST-1)]
+    }]})
+}
+fn bind(path: &Path, body: &[u8]) -> Bound {
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    Bound {
+        path: path.to_path_buf(),
+        sha256: files::digest(body),
+    }
+}
+fn bind_json(path: &Path, doc: &Value) -> Bound {
+    bind(path, &serde_json::to_vec(doc).unwrap())
+}
+fn template(dir: &Path, mut m: Value) -> ReplayTemplate {
+    m.sort_all_objects();
+    let fingerprint = format!("sha256:{}", files::digest(&serde_json::to_vec(&m).unwrap()));
+    let path = dir.join("inventory.json");
+    bind_json(
+        &path,
+        &json!({"manifest":m,"manifest_fingerprint":fingerprint}),
+    );
+    let node = bind(&dir.join("jetstreamer-node"), b"node");
+    let worker = bind(
+        &dir.join("jetstreamer-historical-worker-v1-7-15"),
+        b"worker",
+    );
+    for p in [&node.path, &worker.path] {
+        fs::set_permissions(p, fs::Permissions::from_mode(0o500)).unwrap();
+    }
+    ReplayTemplate {
+        root: dir.to_owned(),
+        manifests: BTreeMap::from([(path, fingerprint)]),
+        node,
+        workers: BTreeMap::from([("solana-v1.7.15".into(), worker)]),
+        genesis: dir.join("genesis.bin"),
+        reader: None,
+        threads: 4,
+        car_bytes: BTreeMap::from([(EPOCH, 500)]),
+    }
+}
+pub(crate) fn fixture() -> (TempDir, ReplayPlan) {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = template(tmp.path(), manifest())
+        .expand(EPOCH, EPOCH)
+        .unwrap()
+        .pop()
+        .unwrap();
+    (tmp, p)
+}
+#[test]
+fn reviewed_v4_singleton_fixture() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut t = template(tmp.path(), manifest());
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../tools/horizon-old220-peers/fixtures/02-preflight-233-301-target1-offline-publish300.json"
+    );
+    let input = bind(
+        &tmp.path().join("reviewed.json"),
+        &fs::read(source).unwrap(),
+    );
+    let pin = "sha256:3f0e03105ba1e6b166091d3519e1aea1f432d81e51044c3a35f49fb3e8991970";
+    t.manifests = BTreeMap::from([(input.path, pin.into())]);
+    let plan = t.expand(233, 233).unwrap().pop().unwrap();
+    assert_eq!(plan.cohort().unwrap().slot, 100_655_540);
+    assert_eq!(plan.snapshot.generation, "1634136853781030");
+}
+pub(crate) fn metadata(p: &ReplayPlan) -> Value {
+    let s = &p.snapshot;
+    json!({"bucket":s.bucket,"name":s.name,"generation":s.generation,
+       "size":s.size.to_string(),"crc32c":s.crc32c,"md5Hash":s.md5_hash,
+       "id":format!("{}/{}/{}",s.bucket,s.name,s.generation)})
+}
+fn raw(v: &Value) -> Vec<u8> {
+    serde_json::to_vec(v).unwrap()
+}
+
+#[test]
+fn routes_are_bounded_and_gaps_never_skip() {
+    for e in 201..=300 {
+        assert_eq!(runtime(e).is_err(), matches!(e, 203 | 205 | 207..=212));
+    }
+    for e in [0, 200, 301, u64::MAX] {
+        assert!(runtime(e).is_err());
+    }
+    assert_eq!(runtime(214).unwrap(), "solana-v1.6.17");
+    assert_eq!(runtime(266).unwrap(), "solana-v1.8.11");
+    let _: ReplayTemplate = serde_json::from_value(example_template()).unwrap();
+}
+
+#[test]
+fn inventory_rejects_substitution_partial_cohorts_and_missing_composite_marker() {
+    for (path, bad) in [
+        ("/schema", json!("v3")),
+        ("/epoch_slots", json!(123)),
+        (
+            "/verification_cohorts/0/bootstrap/accounts_hash",
+            json!("../oops"),
+        ),
+        ("/verification_cohorts/0/bootstrap/source", json!("private")),
+        ("/verification_cohorts/0/bootstrap/uri", json!("gs://other")),
+        ("/verification_cohorts/0/bootstrap/generation", json!(123)),
+        ("/verification_cohorts/0/bootstrap/crc32c", json!("AAA=")),
+        ("/verification_cohorts/0/bootstrap/size", json!(0)),
+        ("/verification_cohorts/0/root_checkpoints", json!([])),
+        (
+            "/verification_cohorts/0/root_checkpoints",
+            json!([record(LAST + 1)]),
+        ),
+        (
+            "/verification_cohorts/0/root_checkpoints",
+            json!([record(LAST), record(LAST - 1)]),
+        ),
+        ("/verification_cohorts/0/bootstrap", record(FIRST)),
+        ("/verification_cohorts/0/last_epoch", json!(EPOCH + 1)),
+        ("/verification_cohorts/0/runtime", json!("solana-v1.8.11")),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut m = manifest();
+        *m.pointer_mut(path).unwrap() = bad;
+        assert!(
+            template(tmp.path(), m).expand(EPOCH, EPOCH).is_err(),
+            "{path}"
+        );
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let mut m = manifest();
+    m["verification_cohorts"][0]["bootstrap"]
+        .as_object_mut()
+        .unwrap()
+        .remove("md5_hash");
+    assert!(template(tmp.path(), m).expand(EPOCH, EPOCH).is_err());
+}
+
+#[test]
+fn snapshot_metadata_pins_raw_normalized_and_conflicting_aliases() {
+    let (_tmp, p) = fixture();
+    let mut m = metadata(&p);
+    p.accept_preflight(&raw(&m)).unwrap();
+    for (k, v) in [
+        ("id", json!("garbage")),
+        ("name", json!("wrong")),
+        ("size", json!(-1)),
+        ("size", json!("0014")),
+        ("generation", json!(988)),
+        ("storage_url", json!("wrong")),
+        ("md5_hash", json!("bad")),
+        ("crc32c_hash", json!("bad")),
+    ] {
+        let mut bad = m.clone();
+        bad[k] = v;
+        assert!(p.accept_preflight(&raw(&bad)).is_err(), "{k}");
+    }
+    for k in ["id", "crc32c", "md5Hash"] {
+        m.as_object_mut().unwrap().remove(k);
+    }
+    assert!(p.accept_preflight(&raw(&m)).is_err());
+    m["storage_url"] = json!(p.snapshot_uri());
+    m["generation"] = json!(987);
+    m["size"] = json!(BODY.len());
+    m["crc32c_hash"] = json!(p.snapshot.crc32c);
+    m["md5_hash"] = json!(p.snapshot.md5_hash);
+    p.accept_preflight(&raw(&m)).unwrap();
+    let mut wrong = p.clone();
+    wrong.snapshot.size += 1;
+    assert!(wrong.preflight(&login()).is_err());
+    fs::write(&p.manifest, b"{}").unwrap();
+    assert!(p.validate().is_err());
+}
+
+#[test]
+fn composite_download_uses_crc_and_exact_generation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut doc = manifest();
+    doc["verification_cohorts"][0]["bootstrap"]["md5_hash"] = Value::Null;
+    let p = template(tmp.path(), doc)
+        .expand(EPOCH, EPOCH)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let mut m = metadata(&p);
+    m.as_object_mut().unwrap().remove("md5Hash");
+    let job = p.download(&login(), &raw(&m)).unwrap();
+    assert!(job.args.contains(&"--no-clobber".to_owned()));
+    assert!(job.args.contains(&"--account=user@example.org".to_owned()));
+    assert!(
+        job.args
+            .contains(&"--billing-project=project123".to_owned())
+    );
+    assert!(job.args.contains(&p.snapshot_uri()));
+    assert_eq!(job.env["CLOUDSDK_CONFIG"], "/owner/sdk");
+    assert_eq!(job.env["CLOUDSDK_CORE_DISABLE_FILE_LOGGING"], "1");
+    bind(&p.staging_path(), BODY);
+    let proof = p.install_snapshot().unwrap();
+    assert_eq!(proof.sha256, files::digest(BODY));
+    assert_eq!(proof, p.install_snapshot().unwrap());
+    assert_eq!(proof.identity.mode & 0o777, 0o400);
+    assert!(p.download(&login(), &raw(&m)).is_err());
+}
+
+#[test]
+fn managed_directories_isolate_attempts_and_refuse_links_or_torn_downloads() {
+    let (tmp, p) = fixture();
+    let dirs = ["snapshot", "cache", "archive"].map(|n| tmp.path().join(n));
+    let [s, c, a] = dirs.clone();
+    assert!(
+        p.clone()
+            .with_storage(s.clone(), s.clone(), a.clone())
+            .is_err()
+    );
+    let p = p.with_storage(s.clone(), c.clone(), a.clone()).unwrap();
+    for path in &dirs {
+        files::ensure_private(path, true).unwrap();
+    }
+    p.download(&login(), &raw(&metadata(&p))).unwrap();
+    assert_eq!(p.staging_path().parent(), Some(s.as_path()));
+    assert_eq!(p.output_dir(), a);
+    assert_eq!(p.cache_path(), c);
+    for bytes in [&BODY[..3], &[0; BODY.len()]] {
+        bind(&p.staging_path(), bytes);
+        assert!(p.install_snapshot().is_err());
+        assert!(!p.snapshot_path().exists());
+    }
+    bind(&p.staging_path(), BODY);
+    let alias = s.join("foreign");
+    fs::hard_link(p.staging_path(), &alias).unwrap();
+    assert!(p.install_snapshot().is_err());
+    fs::remove_file(&alias).unwrap();
+    symlink(&alias, p.snapshot_path()).unwrap();
+    assert!(p.install_snapshot().is_err());
+    assert!(p.staging_path().exists());
+    assert!(p.snapshot_path().is_symlink());
+}
+
+#[test]
+fn node_invocation_uses_exact_worker_cache_and_verified_cohort() {
+    let (_tmp, p) = fixture();
+    let job = p.node_job().unwrap();
+    assert!(
+        job.args.contains(&"--verify".into())
+            && job.args.contains(&"--root-checkpoint-cohort".into())
+    );
+    assert!(job.args.contains(&format!(
+        "--cohort-manifest-fingerprint={}",
+        p.manifest_fingerprint
+    )));
+    assert!(job.args.contains(&format!(
+        "--snapshot-archive={}",
+        p.snapshot_path().display()
+    )));
+    assert_eq!(
+        job.env["JETSTREAMER_HISTORICAL_WORKER_V1_7_15"],
+        p.worker.path.to_str().unwrap()
+    );
+    assert_eq!(
+        job.env["JETSTREAMER_PRIVATE_RUN_ROOT"],
+        p.cache_path().to_str().unwrap()
+    );
+    assert!(!job.env.contains_key("CLOUDSDK_CONFIG"));
+    p.download(&login(), &raw(&metadata(&p))).unwrap();
+    bind(&p.staging_path(), BODY);
+    p.install_snapshot().unwrap();
+    bind(&p.genesis, b"bad");
+    assert!(p.replay().unwrap_err().to_string().contains("genesis"));
+}
+
+#[test]
+fn only_native_phase_pulses_are_progress() {
+    let q = parse_progress(
+        "[INFO] warmup slot 100/101 (50.00%) txs=50 accounts=32 slots_per_sec=n/a eta=unknown",
+    )
+    .unwrap();
+    assert!(q.warmup);
+    assert_eq!(q.slot, Some(100));
+    let q=parse_progress("INFO progress slot 300/500 (25.00%) txs=340 accounts=0 slots_per_sec=12.75 eta=00:00:10 horizon=3 mem=4").unwrap();
+    assert!(!q.warmup);
+    assert_eq!(q.transactions, Some(340));
+    assert_eq!(q.slots_per_sec, Some(12.75));
+    for line in [
+        "ERROR slot 10",
+        "progress slot 11/10 (20%) txs=1 accounts=2 slots_per_sec=3",
+        "progress slot 10/10 (100%) txs=-1 accounts=2 slots_per_sec=3",
+        "progress slot 10/10 (100%) txs=2 accounts=2 slots_per_sec=NaN",
+    ] {
+        assert!(parse_progress(line).is_none());
+    }
+}
+
+fn committed(p: &ReplayPlan) -> (PathBuf, Value) {
+    for dir in [p.root.clone(), p.output_dir(), p.cache_path()] {
+        files::ensure_private(&dir, true).unwrap();
+    }
+    let dir = p.receipt_dir().unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let archive = bind(&p.archive_path(), b"jet-content");
+    fs::set_permissions(&archive.path, fs::Permissions::from_mode(0o440)).unwrap();
+    let checksum = bind(
+        &p.output_dir().join("epoch-253.jet.sha256"),
+        format!("{}  epoch-253.jet\n", archive.sha256).as_bytes(),
+    );
+    let digest = "1".repeat(64);
+    let stamp = fs::metadata(p.output_dir()).unwrap();
+    let summary = |slot| {
+        json!({"slot":slot,"bank_hash":vec![5;32],"accounts_hash":vec![0;32],
+        "last_blockhash":vec![7;32],"capitalization":100,"transaction_count":slot,
+        "tick_height":slot,"slot_complete":true,"write_count":1,"next_write_version":slot})
+    };
+    let gate = json!({"kind":"sealed-root-checkpoint-cohort","version":1,
+        "verified_manifest_checkpoints":[{"slot":LAST-1,"accounts_hash":vec![0;32]}],
+        "members":[{"epoch":EPOCH,"bootstrap":summary(FIRST-4),"terminal":summary(LAST)}]});
+    let context = p.test_context(gate.clone()).unwrap();
+    let receipt = json!({"schema":"jetstreamer-root-cohort-publication-receipt-v2","transaction_id":digest,
+        "manifest_fingerprint":p.manifest_fingerprint,"epochs":[EPOCH],
+        "destination":{"path_base64":STANDARD.encode(p.output_dir().as_os_str().as_encoded_bytes()),"device":stamp.dev(),"inode":stamp.ino()},
+        "root_checkpoint_gate":gate,"publication_context_base64":context,
+        "outcome":{"kind":"committed","members":[{"epoch":EPOCH,
+            "archive_path_base64":STANDARD.encode(archive.path.as_os_str().as_encoded_bytes()),
+            "checksum_path_base64":STANDARD.encode(checksum.path.as_os_str().as_encoded_bytes()),
+            "manifest_path_base64":null, "archive_sha256":archive.sha256,
+            "initial_archive":null,"initial_manifest":null,"initial_checksum":null,
+            "committed_archive":files::identity(&archive.path).unwrap(),
+            "committed_manifest":null,"committed_checksum":files::identity(&checksum.path).unwrap()}]}});
+    let path = dir.join(format!("batch-{digest}.json"));
+    bind_json(&path, &receipt);
+    (path, receipt)
+}
+
+#[test]
+fn receipt_requires_both_checkpoints_rebound_context_and_stable_output() {
+    let (_tmp, p) = fixture();
+    let (receipt, doc) = committed(&p);
+    let result = p.finish().unwrap();
+    assert_eq!(result.sha256, files::digest(b"jet-content"));
+    assert_eq!(result, p.finish().unwrap());
+    for (path, v) in [
+        ("/destination/inode", json!(0)),
+        ("/transaction_id", json!("0".repeat(64))),
+        ("/manifest_fingerprint", json!("other")),
+        (
+            "/root_checkpoint_gate/members/0/terminal/slot_complete",
+            json!(false),
+        ),
+        (
+            "/root_checkpoint_gate/members/0/bootstrap/slot",
+            json!(FIRST),
+        ),
+        (
+            "/root_checkpoint_gate/verified_manifest_checkpoints",
+            json!([]),
+        ),
+        ("/outcome/kind", json!("rolled_back")),
+        ("/outcome/members/0/archive_sha256", json!("1".repeat(64))),
+        ("/outcome/members/0/committed_archive/inode", json!(1)),
+        ("/publication_context_base64", json!("AA==")),
+    ] {
+        let mut changed = doc.clone();
+        *changed.pointer_mut(path).unwrap() = v;
+        if path.starts_with("/root_checkpoint_gate/") {
+            changed["publication_context_base64"] = json!(
+                p.test_context(changed["root_checkpoint_gate"].clone())
+                    .unwrap()
+            );
+        }
+        bind_json(&receipt, &changed);
+        assert!(p.finish().is_err(), "{path}");
+    }
+    bind_json(&receipt, &doc);
+    let alias = p.archive_path().with_extension("stale");
+    fs::rename(p.archive_path(), alias).unwrap();
+    bind(&p.archive_path(), b"jet-content");
+    assert!(p.finish().is_err());
+}
+
+fn with_reader(tmp: &TempDir, p: &mut ReplayPlan, terminal: &str) {
+    let evidence = bind(&tmp.path().join("source"), b"independent");
+    let expectation = bind_json(
+        &tmp.path().join("expect"),
+        &json!({
+        "schema":"horizon-current-reader-epoch-expectation-v1","epoch":EPOCH,
+        "parent_slot":FIRST-1,"parent_blockhash":HASH,"terminal_slot":LAST,
+        "terminal_blockhash":terminal,"independent_evidence":[evidence]}),
+    );
+    let commit = "1".repeat(40);
+    let qual = bind_json(
+        &tmp.path().join("acceptance"),
+        &json!({
+        "schema":"horizon-current-reader-main-acceptance-v1","reader_commit":commit,
+        "pipeline":p.worker,"full_verifier":p.node,"cargo_features":[],"rustc_flags":[],
+        "source_build_evidence":[evidence],"source_artifact_correspondence_accepted":true,
+        "full_and_plugin_capabilities_accepted":true,"minimum_thread_stack_bytes":8388608}),
+    );
+    let scratch = tmp.path().join("reader-scratch");
+    files::ensure_private(&scratch, true).unwrap();
+    p.reader = Some(bind_json(
+        &tmp.path().join("reader"),
+        &json!({
+        "schema":"horizon-current-reader-plan-v1","reader_commit":commit,"pipeline":p.worker,
+        "repository":tmp.path(),"scratch_directory":scratch,"minimum_free_bytes":1,
+        "origin_url":"git@example.org:project/reader.git",
+        "full_verifier":p.node,"qualification":qual,"threads":4,"maximum_archive_bytes":1000,
+        "epoch_expectations":{"253":expectation}}),
+    ));
+}
+
+#[test]
+fn enrollment_rejects_drift_and_unsealed_binaries_before_staging() {
+    let (tmp, p) = fixture();
+    bind(&p.genesis, &vec![0; 132_347]);
+    assert!(
+        p.verify_enrollment()
+            .unwrap_err()
+            .to_string()
+            .contains("genesis")
+    );
+    for path in [&p.node.path, &p.worker.path] {
+        for mode in [0o700, 0o400, 0o5555] {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+            assert!(p.verify_enrollment().is_err());
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(0o500)).unwrap();
+    }
+    for changed in [true, false] {
+        let mut bad = p.clone();
+        if changed {
+            bad.node.sha256 = "f".repeat(64);
+        } else {
+            bad.worker.sha256 = "f".repeat(64);
+        }
+        assert!(
+            bad.verify_enrollment()
+                .unwrap_err()
+                .to_string()
+                .contains("executable")
+        );
+    }
+    let mut bad = p.clone();
+    bad.manifest_fingerprint = format!("sha256:{}", "f".repeat(64));
+    assert!(
+        bad.verify_enrollment()
+            .unwrap_err()
+            .to_string()
+            .contains("fingerprint")
+    );
+    assert!(!p.cache_path().exists() && !p.output_dir().exists() && tmp.path().is_dir());
+}
+
+#[test]
+fn enrollment_reader_requires_sealed_documents() {
+    let (tmp, mut p) = fixture();
+    assert!(p.verify_reader().is_err());
+    with_reader(&tmp, &mut p, HASH);
+    assert!(
+        p.verify_reader()
+            .unwrap_err()
+            .to_string()
+            .contains("immutable")
+    );
+    assert!(!p.cache_path().exists() && !p.output_dir().exists());
+}
+
+#[test]
+fn reader_scope_and_bound_inputs_reject_substitution() {
+    let (tmp, mut p) = fixture();
+    with_reader(&tmp, &mut p, HASH);
+    committed(&p);
+    let plan = p.reader.clone().unwrap();
+    let doc: Value = serde_json::from_slice(&plan.read().unwrap()).unwrap();
+    for (field, value) in [
+        ("origin_url", json!("https://example.org/repo")),
+        ("repository", json!("/missing-repo")),
+        ("minimum_free_bytes", json!(0)),
+        ("maximum_archive_bytes", json!(0)),
+        ("threads", json!(33)),
+        (
+            "epoch_expectations",
+            json!({"252":doc["epoch_expectations"]["253"]}),
+        ),
+        ("unexpected", json!("extra")),
+    ] {
+        let mut changed = doc.clone();
+        changed[field] = value;
+        p.reader = Some(bind_json(&plan.path, &changed));
+        assert!(p.local_checks().is_err(), "{field}");
+    }
+    p.reader = Some(bind_json(&plan.path, &doc));
+    p.local_checks().unwrap();
+    for file in ["source", "expect", "acceptance", "reader"] {
+        let path = tmp.path().join(file);
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, b"modified").unwrap();
+        assert!(p.local_checks().is_err(), "{file}");
+        fs::write(&path, original).unwrap();
+    }
+    p.local_checks().unwrap();
+}
+
+#[test]
+fn first_and_last_slot_plugin_digest_and_original_invocation_are_mandatory() {
+    let (tmp, mut p) = fixture();
+    committed(&p);
+    let archive = p.finish().unwrap();
+    with_reader(&tmp, &mut p, &archive.terminal_blockhash);
+    let jobs = p.local_checks().unwrap();
+    assert_eq!(jobs[0].args[1], "--full");
+    assert_eq!(jobs[0].env["RUST_MIN_STACK"], "8388608");
+    let mut invocation = vec![jobs[1].program.to_str().unwrap().to_string()];
+    invocation.extend(jobs[1].args.clone());
+    let report = json!({"schema":"jetstreamer-horizon-plugin-playback-v1",
+        "full_epoch_verified":true,"source":p.output_dir(),"invocation":invocation,
+        "expected_first_slot":FIRST,"expected_last_slot":LAST,
+        "report":{"epoch":EPOCH,"first_slot":FIRST,"last_slot":LAST,"slots":SLOTS,"worker_count":4,
+            "blocks":SLOTS-10,"skipped":10,"entries":10,"transactions":100,"transaction_updates":5,
+            "orphan_updates":0,"epoch_updates":2,"account_data_bytes":300,"stream_digest":vec![1;32]}});
+    let path = p.cache_path().join("local-plugin.json");
+    bind_json(&path, &report);
+    assert!(p.local_checks().is_err());
+    p.accept_local(&archive).unwrap();
+    let mut wrong = archive.clone();
+    wrong.sha256 = "a".repeat(64);
+    assert!(p.accept_local(&wrong).is_err());
+    wrong = archive.clone();
+    wrong.transaction_id = "b".repeat(64);
+    assert!(p.accept_local(&wrong).is_err());
+    for (pointer, val) in [
+        ("/full_epoch_verified", json!(false)),
+        ("/report/first_slot", json!(FIRST + 1)),
+        ("/report/stream_digest", json!([])),
+        ("/report/blocks", json!(10)),
+        ("/invocation", json!([])),
+    ] {
+        let mut bad = report.clone();
+        *bad.pointer_mut(pointer).unwrap() = val;
+        bind_json(&path, &bad);
+        assert!(p.accept_local(&archive).is_err(), "{pointer}");
+    }
+}
+
+fn managed() -> (TempDir, ReplayPlan) {
+    let (temp, p) = fixture();
+    let [s, c, o] = [0, 1, 2].map(|_| temp.path().join(uuid::Uuid::new_v4().to_string()));
+    files::ensure_private(&s, true).unwrap();
+    let p = p.with_storage(s, c, o).unwrap();
+    (temp, p)
+}
+
+#[test]
+fn recover_complete_sdk_or_partial_requires_exact_existing_claim() {
+    for sdk in [true, false] {
+        let (_tmp, p) = managed();
+        assert!(p.recover_download().unwrap().is_none());
+        let staged = if sdk {
+            p.sdk_staging_path()
+        } else {
+            p.staging_path()
+        };
+        bind(&staged, BODY);
+        assert!(p.recover_download().is_err());
+        assert!(p.download(&login(), &raw(&metadata(&p))).is_err());
+        fs::remove_file(&staged).unwrap();
+        let mut wrong = metadata(&p);
+        wrong["generation"] = json!(42);
+        assert!(p.download(&login(), &raw(&wrong)).is_err());
+        assert!(!p.snapshot_dir().join(".snapshot-intent-v1.json").exists());
+        p.download(&login(), &raw(&metadata(&p))).unwrap();
+        bind(&staged, BODY);
+        let mut foreign = p.clone();
+        foreign.root = p.root.join("new-attempt");
+        assert!(foreign.recover_download().is_err());
+        let proof = p.recover_download().unwrap().unwrap();
+        assert_eq!(proof.sha256, files::digest(BODY));
+        assert_eq!(proof, p.recover_download().unwrap().unwrap());
+        assert!(!staged.exists());
+        assert_eq!(proof.path, p.snapshot_path());
+        bind(&staged, b"some");
+        assert!(p.recover_download().is_err());
+        assert!(staged.exists() && proof.path.exists());
+    }
+}
+
+#[test]
+fn retry_discards_only_claimed_short_private_bytes_after_drain() {
+    for sdk in [true, false] {
+        let (_tmp, p) = managed();
+        let other = p.snapshot_dir().join("unrelated_.gstmp");
+        bind(&other, b"preserve");
+        let metadata = raw(&metadata(&p));
+        p.download(&login(), &metadata).unwrap();
+        let stage = if sdk {
+            p.sdk_staging_path()
+        } else {
+            p.staging_path()
+        };
+        bind(&stage, &BODY[..3]);
+        let held = fs::File::open(&stage).unwrap();
+        fs2::FileExt::try_lock_exclusive(&held).unwrap();
+        assert!(p.recover_download().is_err());
+        assert!(stage.exists());
+        drop(held);
+        assert!(p.recover_download().unwrap().is_none());
+        assert!(!stage.exists());
+        assert_eq!(fs::read(&other).unwrap(), b"preserve");
+        p.download(&login(), &metadata).unwrap();
+        bind(&p.staging_path(), BODY);
+        assert!(p.recover_download().unwrap().is_some());
+    }
+}
+
+#[test]
+fn recovery_retains_ambiguous_unknown_and_linked_data() {
+    let (tmp, p) = managed();
+    p.download(&login(), &raw(&metadata(&p))).unwrap();
+    let stage = p.staging_path();
+    let outside = tmp.path().join("outside");
+    bind(&outside, b"other");
+    symlink(&outside, &stage).unwrap();
+    assert!(p.recover_download().is_err());
+    assert_eq!(fs::read(&outside).unwrap(), b"other");
+    fs::remove_file(&stage).unwrap();
+    fs::hard_link(&outside, &stage).unwrap();
+    assert!(p.recover_download().is_err());
+    fs::remove_file(&stage).unwrap();
+    for bytes in [vec![0; BODY.len()], vec![0; BODY.len() + 1]] {
+        bind(&stage, &bytes);
+        assert!(p.recover_download().is_err());
+        assert_eq!(fs::read(&stage).unwrap(), bytes);
+    }
+    bind(&stage, b"abc");
+    fs::set_permissions(&stage, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(p.recover_download().is_err());
+    assert!(stage.exists());
+    let (_tmp, p) = fixture();
+    p.download(&login(), &raw(&metadata(&p))).unwrap();
+    bind(&p.staging_path(), b"short");
+    assert!(p.recover_download().is_err());
+    assert!(p.staging_path().exists());
+}

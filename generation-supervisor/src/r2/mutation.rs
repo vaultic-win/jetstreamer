@@ -1,0 +1,653 @@
+//! Status lives in a separate state machine from the landing. All callers
+//! must hold the parent's epoch queue and provide a live ownership check.
+//! The trait is deliberately private: a test backend cannot issue a live
+//! verified delivery or be passed to a public mutation method.
+use super::journal::{commit, existing, private_dir};
+use super::*;
+use serde_json::{Value, json};
+
+trait Backend {
+    fn observe(&self, n: u64) -> Result<Observation>;
+    fn change(
+        &self,
+        n: u64,
+        before: Option<&Object>,
+        after: Option<&EpochStatus>,
+    ) -> Result<Option<String>>;
+}
+impl Backend for LiveR2 {
+    fn observe(&self, n: u64) -> Result<Observation> {
+        self.inspect(n)
+    }
+    fn change(
+        &self,
+        n: u64,
+        before: Option<&Object>,
+        after: Option<&EpochStatus>,
+    ) -> Result<Option<String>> {
+        self.write_status(n, before, after)
+    }
+}
+
+/// Private immutable event identity. The controller owns these evidence
+/// digests and supplies the current cross-host claim/preflight under its lock.
+/// A handoff identifies a separately authenticated transfer of ownership.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusOperation {
+    pub epoch: u64,
+    pub generation: u64,
+    pub operation_id: String,
+    pub owner: String,
+    pub origin: String,
+    pub evidence_sha256: String,
+    pub model_sha256: String,
+    pub plan_sha256: String,
+    pub handoff_sha256: Option<String>,
+}
+
+enum Action<'a> {
+    Publish(&'a EpochStatus),
+    Ready(&'a Bound, &'a Pair),
+    Inactive(&'a Bound, &'a Bound),
+}
+
+impl Action<'_> {
+    fn proposal(&self) -> Option<&EpochStatus> {
+        if let Self::Publish(s) = self {
+            Some(*s)
+        } else {
+            None
+        }
+    }
+    fn reason(&self) -> Value {
+        match self {
+            Self::Publish(_) => json!({"kind":"publish"}),
+            Self::Ready(landing, pair) => json!({"kind":"verified","landing":landing,"pair":pair}),
+            Self::Inactive(terminal, drain) => {
+                json!({"kind":"inactive","terminal":terminal,"drain":drain})
+            }
+        }
+    }
+    fn allowed(&self, pair: &Pair) -> Result<()> {
+        let state = pair.classify()?.state;
+        match self {
+            Self::Ready(landing, ready) => {
+                landing.verify()?;
+                ensure!(
+                    state == InventoryState::ReadyPair && *ready == pair,
+                    "landing identity changed"
+                );
+            }
+            Self::Inactive(terminal, drain) => {
+                terminal.verify()?;
+                drain.verify()?;
+                ensure!(
+                    matches!(state, InventoryState::Missing | InventoryState::ArchiveOnly),
+                    "cannot bypass ready-pair reconciliation"
+                );
+            }
+            Self::Publish(_) => ensure!(
+                matches!(state, InventoryState::Missing | InventoryState::ArchiveOnly),
+                "marker appeared or destination disputed"
+            ),
+        }
+        Ok(())
+    }
+}
+
+fn read_json(bound: &Bound) -> Result<Value> {
+    Ok(serde_json::from_slice(&bound.read()?)?)
+}
+
+impl StatusOperation {
+    fn prior(&self, old: Option<&OwnedStatus>, action: &Action<'_>) -> Result<()> {
+        campaign(self.epoch)?;
+        ensure!(
+            self.generation > 0
+                && [&self.operation_id, &self.owner, &self.origin]
+                    .iter()
+                    .all(|s| !s.is_empty()
+                        && s.len() <= 256
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b)))
+                && lower_hex(&self.evidence_sha256, 64)
+                && lower_hex(&self.model_sha256, 64)
+                && lower_hex(&self.plan_sha256, 64)
+                && self
+                    .handoff_sha256
+                    .as_ref()
+                    .is_none_or(|v| lower_hex(v, 64)),
+            "incomplete status ownership"
+        );
+        if let Some(new) = action.proposal() {
+            new.validate(self.epoch, false)?;
+        }
+        if let Some(prior) = old {
+            let status = prior.validated()?;
+            ensure!(
+                prior.epoch == self.epoch
+                    && (prior.owner == self.owner
+                        || (action.proposal().is_some() && self.handoff_sha256.is_some())),
+                "foreign publication lacks handoff"
+            );
+            if let Some(next) = action.proposal() {
+                ensure!(
+                    status.sampled_at_utc < next.sampled_at_utc,
+                    "stale or same-second publication; obtain a new sample"
+                );
+            }
+        } else {
+            ensure!(action.proposal().is_some(), "missing prior publication");
+        }
+        Ok(())
+    }
+
+    /// Write a new status and return the exact read-back identity. The caller
+    /// must retain this receipt and resolve all earlier status effects first.
+    pub fn publish(
+        &self,
+        dir: &Path,
+        live: &LiveR2,
+        status: &EpochStatus,
+        previous: Option<&OwnedStatus>,
+        check: impl FnMut() -> Result<()>,
+    ) -> Result<OwnedStatus> {
+        let b = self.apply(dir, live, previous, Action::Publish(status), check)?;
+        self.owned(b)
+    }
+
+    fn owned(&self, receipt: Bound) -> Result<OwnedStatus> {
+        let record = read_json(&receipt)?;
+        let owned = OwnedStatus {
+            epoch: self.epoch,
+            owner: self.owner.clone(),
+            object: serde_json::from_value(record["object"].clone())?,
+            receipt,
+        };
+        owned.validated()?;
+        Ok(owned)
+    }
+
+    /// Re-open the exact independently accepted delivery and recheck the
+    /// remote identity. Retirement may take place after local cleanup.
+    pub fn retire_verified(
+        &self,
+        dir: &Path,
+        live: &LiveR2,
+        old: &OwnedStatus,
+        landing: &Path,
+        check: impl FnMut() -> Result<()>,
+    ) -> Result<Bound> {
+        let root = landing.parent().context("missing landing directory")?;
+        private_dir(root)?;
+        ensure!(
+            landing == root.join("landing.json"),
+            "not a landing receipt"
+        );
+        let b = existing(landing)?.context("missing durable landing")?;
+        let v = read_json(&b)?;
+        let d = &v["delivery"];
+        let pair: Pair = serde_json::from_value(d["pair"].clone())?;
+        ensure!(
+            v["schema"] == "generation-supervisor-landing-v1"
+                && v["epoch"] == self.epoch
+                && d["destination"] == json!(live.destination)
+                && d["epoch"] == self.epoch
+                && v["identity"] == digest(&serde_json::to_vec(&json!([live.destination, pair]))?)
+                && pair.classify()?.state == InventoryState::ReadyPair
+                && pair.epoch == self.epoch,
+            "wrong landing"
+        );
+        let plan: Bound = serde_json::from_value(v["plan"].clone())?;
+        let op: SupervisorPlan = serde_json::from_value(read_json(&plan)?["plan"].clone())?;
+        ensure!(
+            plan.path == root.join("plan.json")
+                && op.generation == v["writer_generation"]
+                && v["attempt_id"] == op.attempt_id
+                && v["operation_id"] == op.operation_id
+                && op.delivery.epoch == self.epoch
+                && op.destination == live.destination,
+            "unbound landing"
+        );
+        let mut playback = false;
+        let mut readback = false;
+        for event in v["events"].as_array().context("landing events")? {
+            let e: Bound = serde_json::from_value(event.clone())?;
+            let body = read_json(&e)?;
+            ensure!(
+                e.path.parent() == Some(root) && body["plan_sha256"] == plan.sha256,
+                "foreign landing event"
+            );
+            if body["event"] == "playback-verified" && body["detail"] == d["remote"] {
+                playback = true;
+            }
+            if body["event"] == "bytes-verified" && body["detail"]["sha256"] == op.archive_sha256 {
+                readback = true;
+            }
+        }
+        ensure!(playback && readback, "missing landing timeline");
+        let receipt: Bound = serde_json::from_value(d["receipt"].clone())?;
+        let r = parse_archive_receipt(&receipt.read()?, self.epoch)?;
+        super::promotion::verify_remote(&r, &pair)?;
+        let local: Bound = serde_json::from_value(d["local"].clone())?;
+        ensure!(
+            r.archive_sha256 == op.archive_sha256
+                && r.archive_length == op.archive_length
+                && json!(r.current_reader_playback) == d["remote"],
+            "different archive"
+        );
+        let playback_dir = r
+            .current_reader_playback
+            .path
+            .parent()
+            .context("acceptance parent")?;
+        ensure!(
+            local.path == playback_dir.join("local-acceptance.json"),
+            "wrong local evidence"
+        );
+        super::promotion::validate_acceptances(
+            &op.delivery,
+            &r,
+            &read_json(&r.current_reader_playback)?,
+            playback_dir,
+            &read_json(&local)?,
+        )?;
+        self.apply(dir, live, Some(old), Action::Ready(&b, &pair), check)
+    }
+
+    /// The caller checks a complete cross-host negative census *each time*
+    /// check runs, including recovery. Losing contact never permits deletion.
+    pub fn retire_inactive(
+        &self,
+        dir: &Path,
+        live: &LiveR2,
+        old: &OwnedStatus,
+        terminal: &Bound,
+        drain: &Bound,
+        check: impl FnMut() -> Result<()>,
+    ) -> Result<Bound> {
+        self.apply(
+            dir,
+            live,
+            Some(old),
+            Action::Inactive(terminal, drain),
+            check,
+        )
+    }
+
+    fn apply(
+        &self,
+        dir: &Path,
+        client: &impl Backend,
+        previous: Option<&OwnedStatus>,
+        action: Action<'_>,
+        mut check: impl FnMut() -> Result<()>,
+    ) -> Result<Bound> {
+        private_dir(dir)?;
+        self.prior(previous, &action)?;
+        check()?;
+        let n = self.epoch;
+        let before = previous.map(|o| &o.object);
+        let after = action.proposal().map(EpochStatus::encode).transpose()?;
+        let initial = client.observe(n)?;
+        initial.destination.validate()?;
+        ensure!(initial.pair.epoch == n, "wrong observation epoch");
+        if let Some(old) = previous {
+            let owned = read_json(&old.receipt)?;
+            if owned["schema"] == "generation-supervisor-status-publication-v1" {
+                ensure!(
+                    owned["destination"] == json!(initial.destination)
+                        && owned["operation"]["generation"]
+                            .as_u64()
+                            .is_some_and(|g| g <= self.generation),
+                    "foreign status generation"
+                );
+                if let Some(next) = action.proposal() {
+                    let prior = old.validated()?;
+                    if owned["operation"]["origin"] == self.origin {
+                        ensure!(
+                            next.elapsed_execution_millis >= prior.elapsed_execution_millis,
+                            "origin clock regressed"
+                        );
+                    } else {
+                        ensure!(
+                            self.handoff_sha256.is_some(),
+                            "origin changed without handoff"
+                        );
+                    }
+                }
+            }
+        }
+        let intent_bytes = serde_json::to_vec(&json!({
+            "schema":"generation-supervisor-status-intent-v1","operation":self,"key":status_key(n)?,
+            "destination":initial.destination,"previous":previous,"after":after,"after_sha256":after.as_ref().map(|v|digest(v)),"reason":action.reason()
+        }))?;
+        let pending = existing(&dir.join("intent.json"))?;
+        if pending.is_none() {
+            action.allowed(&initial.pair)?;
+            ensure!(
+                initial.status.as_ref() == before,
+                "status conflict, missing owned version or unexplained absence"
+            );
+        }
+        let intent = commit(dir, "intent.json", &intent_bytes)?;
+        if let Some(done) = existing(&dir.join("result.json"))? {
+            let d = read_json(&done)?;
+            ensure!(
+                d["intent"] == json!(intent)
+                    && d["object"] == json!(initial.status)
+                    && d["operation"] == json!(self),
+                "different result during recovery"
+            );
+            if after.is_none() {
+                action.allowed(&initial.pair)?;
+            }
+            check()?;
+            return Ok(done);
+        }
+
+        let current = client.observe(n)?;
+        ensure!(
+            current.destination == initial.destination && current.pair.epoch == n,
+            "destination changed"
+        );
+        check()?;
+        let sent = existing(&dir.join("request.json"))?;
+        let recovered = current.status.as_ref().map(|o| &o.bytes) == after.as_ref();
+        let mut acknowledgement = None;
+        if recovered {
+            let sent = sent.context("unexplained absence or unowned matching bytes")?;
+            ensure!(read_json(&sent)? == json!(intent), "foreign request");
+        } else {
+            action.allowed(&current.pair)?;
+            ensure!(
+                current.status.as_ref() == before,
+                "conditional version changed"
+            );
+            ensure!(
+                sent.is_none(),
+                "unresolved status request, recheck operation before retry"
+            );
+            commit(dir, "request.json", &serde_json::to_vec(&intent)?)?;
+            check()?;
+            let result = client.change(n, before, action.proposal())?;
+            commit(dir, "reply.json", &serde_json::to_vec(&result)?)?;
+            acknowledgement = Some(result);
+        }
+        let observed = client.observe(n)?;
+        ensure!(
+            observed.destination == initial.destination
+                && observed.pair.epoch == n
+                && observed.status.as_ref().map(|o| &o.bytes) == after.as_ref(),
+            "authenticated readback differs"
+        );
+        if let Some(object) = &observed.status {
+            object.validate(STATUS_LIMIT)?;
+        }
+        if acknowledgement.is_none() {
+            acknowledgement = existing(&dir.join("reply.json"))?
+                .map(|r| serde_json::from_slice(&r.read()?).map_err(anyhow::Error::from))
+                .transpose()?;
+        }
+        if let Some(tag) = &acknowledgement {
+            ensure!(
+                tag.as_ref() == observed.status.as_ref().map(|o| &o.etag),
+                "readback ETag differs"
+            );
+        }
+        check()?;
+        if after.is_none() {
+            action.allowed(&observed.pair)?;
+        }
+        let data = serde_json::to_vec(&json!({
+            "schema": if after.is_some(){"generation-supervisor-status-publication-v1"}else{"generation-supervisor-status-retirement-v1"},
+            "intent":intent,"owner":self.owner,"operation":self,"epoch":n,"key":status_key(n)?,
+            "bucket":BUCKET,"destination":observed.destination,"previous_etag":before.map(|o|&o.etag),
+            "object":observed.status,"readback_sha256":after.as_ref().map(|v|digest(v)),
+            "request_journaled":true,"response_definitive":acknowledgement.is_some(),"recovered":recovered,
+            "authenticated_readback":true,"marker_observed":observed.pair.checksum.is_some(),
+            "verified_at_utc":chrono::Utc::now().to_rfc3339()
+        }))?;
+        commit(dir, "result.json", &data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{dest, head, object, status, tmp};
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    // Private disposable store. The mutation interface has no archive key.
+    struct Disposable {
+        row: RefCell<Observation>,
+        writes: Cell<u32>,
+        reads: Cell<u32>,
+        lost: Cell<bool>,
+        unsupported: Cell<bool>,
+        race: Cell<bool>,
+    }
+    impl Disposable {
+        fn empty() -> Self {
+            Self {
+                row: RefCell::new(Observation {
+                    destination: dest(),
+                    pair: Pair {
+                        epoch: 227,
+                        archive: None,
+                        checksum: None,
+                    },
+                    status: None,
+                }),
+                reads: Cell::new(0),
+                writes: Cell::new(0),
+                lost: Cell::new(false),
+                unsupported: Cell::new(false),
+                race: Cell::new(false),
+            }
+        }
+    }
+    impl Backend for Disposable {
+        fn observe(&self, n: u64) -> Result<Observation> {
+            self.reads.set(self.reads.get() + 1);
+            let row = self.row.borrow();
+            ensure!(row.pair.epoch == n);
+            Ok(row.clone())
+        }
+        fn change(
+            &self,
+            n: u64,
+            before: Option<&Object>,
+            after: Option<&EpochStatus>,
+        ) -> Result<Option<String>> {
+            ensure!(!self.unsupported.get(), "unsupported conditional mutation");
+            let mut row = self.row.borrow_mut();
+            ensure!(n == row.pair.epoch && (after.is_some() || before.is_some()));
+            if self.race.replace(false) {
+                row.status = Some(object(b"other writer".to_vec()));
+            }
+            ensure!(row.status.as_ref() == before, "precondition failed");
+            if after.is_some() {
+                ensure!(row.pair.checksum.is_none(), "late status");
+            }
+            self.writes.set(self.writes.get() + 1);
+            row.status = after.map(|s| s.encode().map(object)).transpose()?;
+            ensure!(!self.lost.replace(false), "acknowledgement lost");
+            Ok(row.status.as_ref().map(|o| o.etag.clone()))
+        }
+    }
+    fn op(seq: u64) -> StatusOperation {
+        StatusOperation {
+            epoch: 227,
+            owner: "a".repeat(32),
+            origin: "a".repeat(32),
+            generation: 2,
+            operation_id: seq.to_string(),
+            evidence_sha256: "1".repeat(64),
+            model_sha256: "2".repeat(64),
+            plan_sha256: "3".repeat(64),
+            handoff_sha256: None,
+        }
+    }
+    fn put(
+        d: &Path,
+        b: &Disposable,
+        op: &StatusOperation,
+        s: &EpochStatus,
+        old: Option<&OwnedStatus>,
+    ) -> Result<OwnedStatus> {
+        op.owned(op.apply(d, b, old, Action::Publish(s), || Ok(()))?)
+    }
+    #[test]
+    fn disposable_publication_succession_lost_ack_and_verified_retirement() -> Result<()> {
+        let create = tmp();
+        let replace = tmp();
+        let retire = tmp();
+        let bucket = Disposable::empty();
+        let s = status();
+        bucket.lost.set(true);
+        assert!(put(create.path(), &bucket, &op(1), &s, None).is_err());
+        let first = put(create.path(), &bucket, &op(1), &s, None)?;
+        assert_eq!(read_json(&first.receipt)?["response_definitive"], false);
+        assert_eq!(first, put(create.path(), &bucket, &op(1), &s, None)?);
+        let mut next = op(2);
+        assert!(put(replace.path(), &bucket, &next, &s, Some(&first)).is_err());
+        let mut upload = s.clone();
+        upload.sampled_at_utc = "2026-12-13T21:00:01Z".into();
+        upload.phase = StatusPhase::Upload;
+        upload.elapsed_execution_millis += 1000;
+        next.owner = "b".repeat(32);
+        assert!(put(replace.path(), &bucket, &next, &upload, Some(&first)).is_err());
+        next.handoff_sha256 = Some("4".repeat(64));
+        let owned = put(replace.path(), &bucket, &next, &upload, Some(&first))?;
+        assert_eq!(owned.validated()?, upload);
+        assert_eq!(bucket.writes.get(), 2);
+        let landing = commit(retire.path(), "landing.json", b"fixture only")?;
+        let pair = Pair {
+            epoch: 227,
+            archive: Some(head()),
+            checksum: Some(object(checksum_bytes(227, &"a".repeat(64))?)),
+        };
+        bucket.row.borrow_mut().pair = pair.clone();
+        let mut late = upload.clone();
+        late.sampled_at_utc = "2026-12-13T21:00:02Z".into();
+        assert!(put(retire.path(), &bucket, &next, &late, Some(&owned)).is_err());
+        assert!(
+            next.apply(
+                retire.path(),
+                &bucket,
+                Some(&owned),
+                Action::Inactive(&landing, &landing),
+                || Ok(())
+            )
+            .is_err()
+        );
+        next.operation_id = "3".into();
+        bucket.lost.set(true);
+        let delete = || {
+            next.apply(
+                retire.path(),
+                &bucket,
+                Some(&owned),
+                Action::Ready(&landing, &pair),
+                || Ok(()),
+            )
+        };
+        assert!(delete().is_err());
+        let done = delete()?;
+        assert_eq!(read_json(&done)?["recovered"], true);
+        assert_eq!(delete()?, done);
+        assert_eq!(bucket.writes.get(), 3);
+        assert!(bucket.row.borrow().status.is_none());
+        assert_eq!(bucket.row.borrow().pair, pair);
+        bucket.row.borrow_mut().pair.archive.as_mut().unwrap().etag = "changed".into();
+        assert!(delete().is_err());
+        Ok(())
+    }
+    #[test]
+    fn disposable_only_proven_inactivity_permits_removal() -> Result<()> {
+        let create = tmp();
+        let retire = tmp();
+        let bucket = Disposable::empty();
+        let old = put(create.path(), &bucket, &op(1), &status(), None)?;
+        let terminal = commit(retire.path(), "terminal.json", b"closed")?;
+        let drain = commit(retire.path(), "drain.json", b"drained")?;
+        let try_retire = |i| {
+            let mut calls = 0;
+            op(2).apply(
+                retire.path(),
+                &bucket,
+                Some(&old),
+                Action::Inactive(&terminal, &drain),
+                || {
+                    calls += 1;
+                    ensure!(i != calls, "cross-host claim changed");
+                    Ok(())
+                },
+            )
+        };
+        assert!(try_retire(1).is_err());
+        assert!(try_retire(2).is_err());
+        assert_eq!(bucket.writes.get(), 1);
+        let present = bucket.row.borrow_mut().status.take();
+        assert!(try_retire(0).is_err()); // unexplained disappearance
+        bucket.row.borrow_mut().status = present;
+        assert!(try_retire(4).is_err()); // postcondition interrupted
+        assert_eq!(bucket.writes.get(), 2);
+        assert!(bucket.row.borrow().status.is_none());
+        assert_eq!(read_json(&try_retire(0)?)?["response_definitive"], true);
+        assert_eq!(bucket.writes.get(), 2);
+        Ok(())
+    }
+    #[test]
+    fn disposable_conditional_only_and_no_stale_writer_replay() -> Result<()> {
+        for failure in 0..5 {
+            let d = tmp();
+            let b = Disposable::empty();
+            let mut count = 0;
+            let operation = op(1);
+            let apply =
+                || operation.apply(d.path(), &b, None, Action::Publish(&status()), || Ok(()));
+            match failure {
+                0 => b.race.set(true),
+                1 => b.unsupported.set(true),
+                2 => {
+                    let res =
+                        operation.apply(d.path(), &b, None, Action::Publish(&status()), || {
+                            count += 1;
+                            ensure!(count != 3, "fenced");
+                            Ok(())
+                        });
+                    assert!(res.is_err());
+                }
+                3 => b.row.borrow_mut().status = Some(object(status().encode()?)),
+                _ => {
+                    b.row.borrow_mut().pair.checksum =
+                        Some(object(checksum_bytes(227, &"d".repeat(64))?))
+                }
+            }
+            assert!(apply().is_err());
+            b.unsupported.set(false);
+            assert!(apply().is_err());
+            assert_eq!(b.writes.get(), 0);
+        }
+        Ok(())
+    }
+    #[test]
+    fn disposable_rejects_changed_etag_or_unbound_receipt() -> Result<()> {
+        let create = tmp();
+        let replace = tmp();
+        let b = Disposable::empty();
+        let mut s = status();
+        let mut old = put(create.path(), &b, &op(1), &s, None)?;
+        s.sampled_at_utc = "2026-12-13T21:01:02Z".into();
+        b.row.borrow_mut().status.as_mut().unwrap().etag = "swapped".into();
+        assert!(put(replace.path(), &b, &op(2), &s, Some(&old)).is_err());
+        b.row.borrow_mut().status = Some(old.object.clone());
+        old.receipt.sha256 = "a".repeat(64);
+        assert!(put(replace.path(), &b, &op(2), &s, Some(&old)).is_err());
+        assert_eq!(b.writes.get(), 1);
+        Ok(())
+    }
+}

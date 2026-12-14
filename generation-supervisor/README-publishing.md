@@ -1,0 +1,144 @@
+# Publishing epochs to R2
+
+The foreground controller inventories the entire campaign. Its executor runs
+one qualified `jetstreamer-r2` process for one assigned epoch at a time.
+The controller writes progress separately. **A remote pair alone never earns
+landing credit.** Keep local bytes and evidence until the original operation
+has passed acceptance.
+
+## Install and enroll
+
+Build both binaries from the same reviewed checkout. From the repository root,
+run these commands with the locked dependencies available.
+
+```text
+cargo build --locked --release -p jetstreamer-r2 --bin jetstreamer-r2
+cargo build --locked --release --manifest-path generation-supervisor/Cargo.toml --bin generation-supervisor
+```
+
+Install the resulting binaries in a trusted directory on the operator's PATH.
+Use a nonwritable executable such as mode `0555` for the uploader. Record its
+absolute path and SHA-256 in the config and release. Execution requires Linux,
+a systemd user manager with delegated cgroup v2 resources, and private state,
+artifact and reader scratch directories owned by the service user (`0700`).
+Give that user read access to the root-owned immutable current-reader plan,
+qualification, boundary evidence and verifier binaries (for example `0440`
+for data and `0550` for executables). Use canonical paths and regular,
+single-link files. The user must own the reader repository and be able to
+fetch `origin/account-updates` over SSH. A supervised reader requires its
+qualified source paths to remain byte-identical. Requalify changed inputs.
+
+```text
+generation-supervisor template
+generation-supervisor --state /srv/campaign/state init --range 201-300
+generation-supervisor --state /srv/campaign/state run --once
+generation-supervisor --state /srv/campaign/state check --config /srv/campaign/config.json --sha256 <config-sha256>
+```
+
+`init` starts paused. A shadow run performs no R2 publishing. Fill the template
+with approved pins before `check`. Use `setup --template <config> --epoch <N>
+--billing-project <project>` with the same state for personal GCS access when
+acquiring new snapshots. Planning accepts inclusive ranges of up to 1,000 epochs
+within 1–1,000,000. Replay requires a supported Foundation runtime and singleton plan. The Foundation import uses 201–300. The
+nonempty `assigned` subset must match the `exclusive` set in the
+`generation-supervisor-owner-v1` release. It binds the campaign, node, boot,
+expiry, destination, revision, rules and uploader. Prior-writer drain and
+conditional-write qualification are independent operator attestations.
+The host locks and journal alone cannot fence a writer on another host.
+Arrange exclusive authorization and credential revocation externally.
+
+Pin the 32-character lowercase hexadecimal account ID, bucket
+`solana-archive-with-accounts-data` and public origin
+`https://pub-e7795f13d2d04a5f829e49e8f3ef3011.r2.dev/`. Supply the controller
+with `HORIZON_S3_ENDPOINT` matching
+`https://<account>.r2.cloudflarestorage.com/solana-archive-with-accounts-data`,
+`HORIZON_ACCESS_KEY_ID` and `HORIZON_SECRET_ACCESS_KEY` through a protected
+environment. Optional `HORIZON_PUBLIC_BASE_URL` must match the origin. Keep
+secrets out of arguments, config files, logs and evidence. Use separate
+credentials for scratch storage.
+
+**Execute mode can change production objects**, including during reconciliation
+while admissions are paused. Only after the external gates and replay setup
+pass, an authorized operator can start or reattach with the reviewed config.
+Include `--resume` to enable new admissions.
+
+```text
+generation-supervisor --state /srv/campaign/state run --execute /srv/campaign/config.json --sha256 <config-sha256> --resume
+generation-supervisor --state /srv/campaign/state doctor
+generation-supervisor --state /srv/campaign/state explain --epoch 227 --evidence
+```
+
+## What the controller writes
+
+| Key | Rule |
+| --- | --- |
+| `epoch-N.jet` | Immutable multipart archive. The controller requests 64 MiB parts and concurrency 8. |
+| `epoch-N.jet.sha256` | Immutable readiness marker. The exact body is the lowercase archive SHA-256, two spaces, the archive filename and one LF. |
+| `epoch-N.epoch-status.json` | Mutable progress. Create only if absent, replace or delete only with the exact owned prior bytes and strong ETag. |
+
+`r2::LiveR2::from_env` supplies signed `inspect` and `inventory` calls.
+`r2::report` consumes the controller's coordinated 1,800-second inventory,
+including idle epochs, and reconciles individual owner and phase changes
+between cycles. Progress uses the measured archive size, elapsed execution,
+forecast remaining milliseconds, sample time in UTC and phase
+(`verification`, `replay`, `upload` or `readback`). Imported, held and
+unowned jobs cannot publish. A matched executor and a fresh forecast are
+required. Repair tasks with no such executor do not get a fresh countdown.
+Foreign or conflicting statuses remain for investigation.
+
+`r2::StatusOperation` journals intent, conditional request and authenticated
+readback in `STATE/status/<uuid>/`. An unresolved request blocks the next
+owner. The uploader and reporter share a lock and a durable pending marker
+around readiness commit. Automatic retirement requires a verified landing
+and a fresh matching pair. The separate `retire_inactive` API requires
+terminal and drain evidence plus a caller-supplied all-host inactivity check,
+including on recovery. A missing local PID never authorizes removal.
+
+## Delivery and recovery
+
+The executor binds a `r2::SupervisorPlan` to the UUID, attempt, generation,
+destination, uploader hash, archive size and digest, reader plan and any owned
+staging ETag. Its `prepare` or `prepare_verify` builds the exact single-epoch
+`sync` or `verify` argv including `--supervisor-plan` and
+`--supervisor-plan-sha256`. The uploader validates the recipe and records
+multipart intent, its upload ID, part acknowledgements, readback, playback
+and marker observations. It checks local full verification and plugin
+playback, remote bytes and anonymous public plugin playback before creating
+the checksum. Keep these records together.
+
+* `STATE/ops/<uuid>/delivery/` holds `plan.json`, the private event journal
+  and `landing.json`.
+* `STATE/ops/<uuid>/receipts/epoch-N.r2.json` binds the native receipt to
+  the retained local and remote reports in the reader's scratch directory.
+* The operation's `result.json` and `drain.json` establish the executor
+  outcome and physical drain. SQLite retains accepted landing proofs.
+
+After interruption, preserve the original state directory, output and reader
+scratch. Reconcile that UUID first. Never clear pending files, launch a
+competing uploader or infer success from a public URL. With intact evidence
+`SupervisorPlan::accept` can repeat verification without sending another
+mutation. It rehashes the original archive and checksum, recomputes multipart
+identity, checks both playback reports and the journal, and requires the
+same authenticated pair before and after. A missing final journal
+acknowledgement can be tolerated when the native receipt and earlier required
+events exist. The parent separately requires a trusted result and drain.
+After accepted local cleanup, `r2::checked_boundary` can validate retained
+neighbor evidence offline. It cannot establish a new landing.
+
+Lost status replies can reconcile against the exact intended outcome.
+Unresolved sends, ambiguous multipart operations and unknown staged objects
+require review. There is no automatic resume or abort of unknown uploads.
+`disarm` blocks future mutation checks and cannot recall an in-flight request.
+Preserve the writer fence until the executor has drained.
+
+## Offline checks
+
+```text
+cargo test --locked --offline --manifest-path generation-supervisor/Cargo.toml --lib r2
+cargo check --locked --offline -p jetstreamer-r2 --bin jetstreamer-r2
+```
+
+Tests exercise local evidence and a disposable conditional store. They do
+not establish provider behavior, credential isolation, live throughput or
+safe cross-host handoff. The [design and acceptance matrix](../docs/generation-supervisor-r2.md)
+describe the additional deployment qualification.

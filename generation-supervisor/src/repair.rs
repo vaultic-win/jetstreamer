@@ -1,0 +1,1024 @@
+//! One durable conversation per campaign/epoch. The provider gets typed evidence
+//! and explicitly enrolled Git blobs. Its only possible output is advice and one
+//! proposed source diff. No CLI, tool or campaign access is delegated.
+//!
+//! Start with `Config::default()`. To enroll a provider, set enabled, repository
+//! and the full reviewed Git revision. Supply OPENAI_API_KEY to the controller
+//! only. The fixed provider must report the exact model before every turn.
+//! Empty allowed_files means diagnosis only. To test changes, also enroll
+//! specific files from [EDITABLE] and a dedicated read-only sandbox image.
+//! See [Config::sandbox_root]. A patch always stops for [review]. The operator
+//! integrates and qualifies a new release separately. Review, replacement of
+//! the qualified config and Attention -> Reconcile are one parent transaction.
+//! Export the patch via the repair_patch evidence row named in [Outcome::patch].
+//! Preserve the private SQLite backups off-host, including tickets and turns.
+use crate::state::{self, Campaign, Epoch, Phase, State, now, sha};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+    thread::{self, JoinHandle},
+};
+use uuid::Uuid;
+
+mod provider;
+mod sandbox;
+#[cfg(test)]
+mod tests;
+
+/// The spelling must also match the authenticated model and response IDs.
+/// Never translate an unavailable production deployment to a different model.
+pub const MODEL: &str = "gpt-astra-ultra";
+pub const EDITABLE: &[&str] = &[
+    "jetstreamer-node/src/segment_progress.rs",
+    "jetstreamer-node/src/slot_presence.rs",
+    "jetstreamer-firehose/src/entry.rs",
+    "jetstreamer-firehose/src/epoch.rs",
+    "jetstreamer-firehose/src/transaction.rs",
+    "jetstreamer-firehose/src/transaction_status_meta.rs",
+    "jetstreamer-plugin/src/metrics.rs",
+];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub enabled: bool,
+    pub model: String,
+    pub repository: PathBuf,
+    pub revision: String,
+    pub allowed_files: Vec<String>,
+    /// Dedicated, root-owned, immutable offline tools image. Include /usr/bin
+    /// (cargo, rustc, linker), libraries, vendored dependencies and /cargo
+    /// (no credentials). Include empty /src, /proc, /dev, /tmp mountpoints.
+    /// Never use the host root, a login home or ambient Cargo home.
+    pub sandbox_root: PathBuf,
+    pub concurrency: usize,
+    pub max_failures: u32,
+    pub timeout_secs: u64,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            model: MODEL.into(),
+            repository: PathBuf::new(),
+            revision: String::new(),
+            allowed_files: vec![],
+            sandbox_root: PathBuf::new(),
+            concurrency: 1,
+            max_failures: 3,
+            timeout_secs: 300,
+        }
+    }
+}
+fn digest(s: &str, n: usize) -> bool {
+    s.len() == n
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+impl Config {
+    /// Called while loading the execution release. The exact Git revision is
+    /// also used for every turn, independently of changes to the working tree.
+    pub fn verify_rules(&self, expected: &str) -> Result<()> {
+        if self.enabled {
+            self.validate()?;
+            ensure!(
+                digest(expected, 64)
+                    && sha(sandbox::blob(self, ".codex/skills/horizon-r2/SKILL.md")?) == expected,
+                "enrolled repair revision and released archive rules differ"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(self.model == MODEL, "repair model must be {MODEL}");
+        ensure!(
+            (1..=8).contains(&self.concurrency)
+                && (1..=12).contains(&self.max_failures)
+                && (5..=1800).contains(&self.timeout_secs),
+            "invalid repair limits"
+        );
+        ensure!(
+            self.allowed_files
+                .iter()
+                .all(|x| EDITABLE.contains(&x.as_str()))
+                && self.allowed_files.iter().collect::<BTreeSet<_>>().len()
+                    == self.allowed_files.len(),
+            "select distinct approved Rust source files"
+        );
+        if self.enabled {
+            ensure!(
+                self.repository.is_absolute()
+                    && self.repository.parent().is_some()
+                    && digest(&self.revision, 40),
+                "enroll an absolute repository and exact revision for repair"
+            );
+            if !self.allowed_files.is_empty() {
+                ensure!(
+                    self.sandbox_root.is_absolute()
+                        && self.sandbox_root.parent().is_some()
+                        && !self.repository.starts_with(&self.sandbox_root)
+                        && !self.sandbox_root.starts_with(&self.repository),
+                    "enroll a distinct offline repair sandbox image"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outcome {
+    pub epoch: u64,
+    pub ticket: String,
+    pub attempt: u64,
+    pub diagnosis: String,
+    pub retry_from: Phase,
+    pub reason: String,
+    /// Digest of a repair_patch evidence row, which includes the full diff and its raw SHA.
+    pub patch: Option<String>,
+    /// Digest of a repair_tests evidence row.
+    pub proof: Option<String>,
+    pub retry: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Ticket {
+    session: String,
+    id: String,
+    epoch: u64,
+    attempt: u64,
+    failed_phase: Phase,
+    incident: String,
+    class: String,
+    reason_sha: String,
+    evidence: String,
+    created: i64,
+}
+
+/// Parse only the node's final stderr diagnostic, never an internal Firehose
+/// retry. The caller must provide the whole stream, including the final newline,
+/// only after a normal exit(1) from the enrolled replay executable. This check
+/// alone never authorizes a retry. Preserve the old attempt and wait for drain.
+pub fn transient_replay(stderr: &[u8]) -> bool {
+    replay_source_epoch(stderr).is_some()
+}
+
+/// A singleton may warm up from the preceding epoch. No other CAR is in scope.
+pub fn transient_replay_for(epoch: u64, stderr: &[u8]) -> bool {
+    crate::replay::runtime(epoch).is_ok()
+        && replay_source_epoch(stderr).is_some_and(|n| n == epoch || n + 1 == epoch)
+}
+
+fn replay_source_epoch(stderr: &[u8]) -> Option<u64> {
+    if !(1..=65536).contains(&stderr.len()) {
+        return None;
+    }
+    let all = std::str::from_utf8(stderr).ok()?.strip_suffix('\n')?;
+    if all
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return None;
+    }
+    let (before, last) = all.rsplit_once('\n').unwrap_or(("", all));
+    let line = last.strip_prefix("error: ")?;
+    let prior = before.to_ascii_lowercase();
+    if [
+        "error:",
+        " error ",
+        "mismatch",
+        "panic",
+        "permission denied",
+        "unauthorized",
+        "forbidden",
+        "corrupt",
+        "out of memory",
+        "no space",
+        "killed",
+        "aborted",
+        "guard stopped",
+        "verification failed",
+        "invalid ",
+        "shutdown requested",
+    ]
+    .iter()
+    .any(|s| prior.contains(s))
+    {
+        return None;
+    }
+    // jetstreamer-node::fetch_url_range emits this message only after a
+    // non-success HTTP response. Require the standard reason and exact URL.
+    let epoch = if let Some(rest) = line.strip_prefix("unexpected HTTP status ") {
+        let (status, car) = rest.split_once(" fetching https://files.old-faithful.net/")?;
+        if !matches!(
+            status,
+            "429 Too Many Requests"
+                | "500 Internal Server Error"
+                | "502 Bad Gateway"
+                | "503 Service Unavailable"
+                | "504 Gateway Timeout"
+        ) {
+            return None;
+        }
+        let n = car.split_once('/')?.0.parse::<u64>().ok()?;
+        if car != format!("{n}/epoch-{n}.car") {
+            return None;
+        }
+        n
+    } else {
+        let (slot, op) = line
+            .strip_prefix("firehose error at slot ")?
+            .split_once(": Timeout while waiting for operation: ")?;
+        let n = slot.parse::<u64>().ok()?;
+        if slot != n.to_string()
+            || !matches!(
+                op,
+                "fetch_epoch_stream" | "read_raw_header" | "seek_to_slot" | "read_until_block"
+            )
+        {
+            return None;
+        }
+        n / 432_000
+    };
+    (200..=300).contains(&epoch).then_some(epoch)
+}
+
+// Only these diagnostics leave the controller. Raw commands, arbitrary logs,
+// URLs, environment values, paths and exception text never enter a turn.
+fn category(message: &str) -> &'static str {
+    let s = message.to_ascii_lowercase();
+    let has = |terms: &[&str]| terms.iter().any(|term| s.contains(term));
+    if has(&["conflict", "replace", "diverg", "canonical archive"]) {
+        "conflict"
+    } else if has(&[
+        "denied",
+        "permission",
+        "credential",
+        "sign-in",
+        "unauthorized",
+        "forbidden",
+    ]) {
+        "access"
+    } else if has(&[
+        "checksum",
+        "digest",
+        "mismatch",
+        "crc32",
+        "corrupt",
+        "invalid hash",
+    ]) {
+        "integrity"
+    } else if has(&["out of memory", "oom", "insufficient", "no space"]) {
+        "capacity"
+    } else if s == "gcs temporary transport failure: retry the same generation with bounded backoff"
+        || matches!(
+            s.as_str(),
+            "transport_timeout" | "connection_reset" | "rate_limited" | "temporary_transport"
+        )
+    {
+        "transport"
+    } else if has(&["snapshot", "bank", "index", "generation changed"]) {
+        "input"
+    } else if has(&["plugin", "reader", "playback", "poh"]) {
+        "reader"
+    } else if has(&["replay", "worker", "runtime"]) {
+        "replay"
+    } else {
+        "unknown"
+    }
+}
+
+fn journal(c: &Connection, t: &Ticket, role: &str, body: &Value) -> Result<()> {
+    c.execute(
+        "INSERT INTO turns(epoch,ticket,role,message) VALUES(?,?,?,?)",
+        params![t.epoch, t.id, role, serde_json::to_string(body)?],
+    )?;
+    Ok(())
+}
+fn lookup(c: &Connection, id: &str) -> Result<Ticket> {
+    let raw: String = c.query_row("SELECT request FROM tickets WHERE id=?", [id], |r| r.get(0))?;
+    let t: Ticket = serde_json::from_str(&raw)?;
+    ensure!(t.id == id, "mismatched repair ticket");
+    Ok(t)
+}
+fn loaded(c: &Connection, e: u64) -> Result<Epoch> {
+    let data: String = c.query_row("SELECT data FROM epochs WHERE epoch=?", [e], |r| r.get(0))?;
+    Ok(serde_json::from_str(&data)?)
+}
+
+/// Keep the exact prior action IDs, status and fingerprints without exporting
+/// command lines, environment, output payloads or untrusted stderr.
+fn diagnostics(c: &Connection, e: &Epoch, reason: &str) -> Result<Value> {
+    let mut stmt = c.prepare(
+        "SELECT id, json_extract(result,'$.exit'), json_extract(result,'$.safe'),
+                json_extract(result,'$.spec_sha256'), started
+         FROM effects WHERE epoch=? AND json_extract(spec,'$.attempt')=?
+         AND result IS NOT NULL ORDER BY rowid DESC LIMIT 8",
+    )?;
+    let mut actions = Vec::new();
+    for row in stmt.query_map(params![e.epoch, e.attempt], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<i32>>(1)?,
+            r.get::<_, Option<bool>>(2)?,
+            r.get::<_, Option<String>>(3)?,
+            r.get::<_, i64>(4)?,
+        ))
+    })? {
+        let (id, exit, safe, spec, started) = row?;
+        actions.push(
+            json!({"id":Uuid::parse_str(&id)?,"exit":exit,"guard_safe":safe,
+            "spec_sha":spec.filter(|h|digest(h,64)),"started":started}),
+        );
+    }
+    let text = reason.to_ascii_lowercase();
+    let signals: Vec<_> = [
+        "sign-in required",
+        "billing denied",
+        "listing denied",
+        "read denied",
+        "temporary transport",
+        "generation changed",
+        "snapshot",
+        "bootstrap",
+        "genesis",
+        "slot",
+        "checkpoint",
+        "terminal",
+        "timeout",
+        "timed out",
+        "connection reset",
+        "publication receipt",
+        "mapping",
+        "guard",
+        "budget",
+        "mismatch",
+        "out of memory",
+        "archive",
+        "checksum",
+        "readback",
+        "playback",
+        "permission denied",
+        "invalid",
+        "missing",
+        "unsupported",
+        "not found",
+        "insufficient",
+        "refused",
+        "ambiguous",
+        "conflict",
+    ]
+    .into_iter()
+    .filter(|term| text.contains(term))
+    .collect();
+    Ok(json!({"actions":actions,"signals":signals}))
+}
+
+/// Called after the parent has drained the failed operation. Correlation is
+/// deliberately independent of epoch for common login/transport incidents.
+pub fn issue(c: &Connection, e: &Epoch, failed_phase: Phase, reason: &str) -> Result<String> {
+    ensure!(
+        !c.is_autocommit() && e.phase == Phase::Repair && e.operation.is_none(),
+        "issue repair with failure transition"
+    );
+    let campaign = state::get::<Campaign>(c, "campaign")?.context("missing campaign")?;
+    ensure!(
+        (campaign.first..=campaign.last).contains(&e.epoch),
+        "outside enrolled range"
+    );
+    let class = category(reason);
+    let reason_sha = sha(reason);
+    let incident = if matches!(class, "access" | "transport") {
+        sha(format!("{}:{class}", campaign.id))
+    } else {
+        sha(format!(
+            "{}:{}:{failed_phase:?}:{class}:{reason_sha}",
+            campaign.id, e.epoch
+        ))
+    };
+    let pending: Option<String> = c
+        .query_row(
+            "SELECT id FROM tickets WHERE epoch=? AND result IS NULL ORDER BY rowid LIMIT 1",
+            [e.epoch],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let evidence = state::evidence(
+        c,
+        e.epoch,
+        "repair_failure",
+        &json!({
+            "campaign":campaign.id, "epoch":e.epoch,"attempt":e.attempt,"phase":failed_phase,"class":class,
+            "reason_sha":reason_sha,"diagnostics":diagnostics(c,e,reason)?,
+            "sample":e.sample,"artifacts":e.artifacts,
+            "archive_bytes":e.archive_bytes,"snapshot_bytes":e.snapshot_bytes
+        }),
+    )?;
+    if let Some(id) = pending {
+        let t = lookup(c, &id)?;
+        ensure!(t.attempt == e.attempt, "previous repair still pending");
+        if t.evidence != evidence {
+            journal(
+                c,
+                &t,
+                "evidence",
+                &json!({"class":class,"phase":failed_phase,"evidence":evidence}),
+            )?;
+        }
+        return Ok(id);
+    }
+    let id = format!("E{}-A{}-{}", e.epoch, e.attempt, Uuid::new_v4());
+    let t = Ticket {
+        session: format!("{}:{}", campaign.id, e.epoch),
+        id: id.clone(),
+        epoch: e.epoch,
+        attempt: e.attempt,
+        failed_phase,
+        incident,
+        class: class.into(),
+        reason_sha,
+        evidence,
+        created: now(),
+    };
+    c.execute(
+        "INSERT INTO tickets(id,epoch,incident,request) VALUES(?,?,?,?)",
+        params![t.id, t.epoch, t.incident, serde_json::to_string(&t)?],
+    )?;
+    journal(c, &t, "failure", &serde_json::to_value(&t)?)?;
+    state::event(
+        c,
+        Some(t.epoch),
+        "repair_queued",
+        &json!({"ticket":id,"incident":t.incident,"class":class}),
+    )?;
+    Ok(id)
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Queue {
+    sent: u32,
+    due: i64,
+    running: Option<i64>,
+    blocker: String,
+    config: String,
+    evidence_seq: i64,
+    ready: Option<Outcome>,
+}
+fn key(id: &str) -> String {
+    format!("repair:{id}")
+}
+fn queue(c: &Connection, id: &str) -> Result<Queue> {
+    Ok(state::get(c, &key(id))?.unwrap_or_default())
+}
+fn evidence_seq(c: &Connection, id: &str) -> Result<i64> {
+    Ok(c.query_row(
+        "SELECT COALESCE(MAX(seq),0) FROM turns WHERE ticket=? AND role='evidence'",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+fn pending(c: &Connection, t: &Ticket) -> Result<bool> {
+    let e = loaded(c, t.epoch)?;
+    Ok(e.attempt == t.attempt
+        && e.phase == Phase::Repair
+        && e.operation.is_none()
+        && e.owner.is_none()
+        && !e.held
+        && c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=? AND epoch=? AND result IS NULL)",
+            params![t.id, t.epoch],
+            |r| r.get::<_, bool>(0),
+        )?)
+}
+fn escalation(t: &Ticket, reason: &str) -> Outcome {
+    Outcome {
+        epoch: t.epoch,
+        ticket: t.id.clone(),
+        attempt: t.attempt,
+        diagnosis: "review".into(),
+        retry_from: Phase::Reconcile,
+        reason: reason.into(),
+        patch: None,
+        proof: None,
+        retry: false,
+    }
+}
+
+/// Consume exactly one staged completion inside the epoch transition. Reject a
+/// stale delivery, a substituted outcome or new evidence awaiting another turn.
+pub fn record(c: &Connection, out: &Outcome) -> Result<()> {
+    ensure!(!c.is_autocommit(), "record outcome in epoch transaction");
+    let t = lookup(c, &out.ticket)?;
+    let q = queue(c, &t.id)?;
+    ensure!(
+        pending(c, &t)?
+            && q.ready.as_ref() == Some(out)
+            && evidence_seq(c, &t.id)? == q.evidence_seq,
+        "stale or unvalidated repair outcome"
+    );
+    ensure!(
+        c.execute(
+            "UPDATE tickets SET result=? WHERE id=? AND result IS NULL",
+            params![serde_json::to_string(out)?, t.id]
+        )? == 1,
+        "repair already completed"
+    );
+    journal(c, &t, "parent", &serde_json::to_value(out)?)?;
+    state::event(c, Some(t.epoch), "repair_result", out)
+}
+
+/// External reviewer entry point. The caller owns qualification of the new
+/// release, matching the rebuilt executable and config, and activation. Do not
+/// expose this method to a model or run it in response to a model message.
+pub fn review(
+    c: &Connection,
+    epoch: u64,
+    ticket: &str,
+    patch_sha: &str,
+    proof_sha: &str,
+    new_revision: &str,
+    qualified_config_sha: &str,
+) -> Result<()> {
+    ensure!(
+        !c.is_autocommit() && digest(new_revision, 40) && digest(qualified_config_sha, 64),
+        "review requires qualified replacement"
+    );
+    let e = loaded(c, epoch)?;
+    let t = lookup(c, ticket)?;
+    ensure!(
+        t.epoch == epoch
+            && t.attempt == e.attempt
+            && e.phase == Phase::Attention
+            && e.operation.is_none()
+            && e.owner.is_none(),
+        "review requires the stopped affected attempt"
+    );
+    let raw:String=c.query_row("SELECT result FROM tickets WHERE id=? AND rowid=(SELECT MAX(rowid) FROM tickets WHERE epoch=?)",params![ticket,epoch],|r|r.get(0))?;
+    let out: Outcome = serde_json::from_str(&raw)?;
+    ensure!(
+        !out.retry
+            && out.patch.as_deref() == Some(patch_sha)
+            && out.proof.as_deref() == Some(proof_sha),
+        "different repair"
+    );
+    let tests = evidence(c, epoch, "repair_tests", proof_sha)?;
+    let patch = evidence(c, epoch, "repair_patch", patch_sha)?;
+    ensure!(
+        tests["ticket"] == ticket
+            && tests["passed"] == true
+            && tests["patch"] == patch_sha
+            && tests["revision"] == patch["revision"]
+            && patch["ticket"] == ticket
+            && patch["revision"] != new_revision,
+        "requires passing test receipt and new revision"
+    );
+    let base = patch["revision"].as_str().context("missing base")?;
+    let diff = patch["diff"].as_str().context("missing proposed diff")?;
+    let cfg: Config =
+        state::get(c, &format!("repair-policy:{ticket}"))?.context("missing review policy")?;
+    cfg.validate()?;
+    ensure!(
+        cfg.enabled
+            && base == cfg.revision
+            && patch["sha256"] == sha(diff)
+            && tests["tests"]["passed"] == true
+            && tests["tests"]["exit"] == 0
+            && tests["tests"]["drained"] == true,
+        "unqualified repair proof"
+    );
+    let path = sandbox::target(&cfg, diff)?;
+    sandbox::release(
+        &cfg,
+        new_revision,
+        path,
+        tests["tests"]["postimage"]
+            .as_str()
+            .context("missing postimage")?,
+    )?;
+    let marker = format!("repair-reviewed:{base}");
+    ensure!(
+        state::get::<Value>(c, &marker)?.is_none(),
+        "repair base already superseded, revalidate"
+    );
+    let approval = json!({"ticket":ticket,"revision":new_revision,"qualified_config_sha":qualified_config_sha,
+        "base":base,"patch":patch_sha,"proof":proof_sha});
+    state::put(c, &marker, &approval)?;
+    journal(c, &t, "human", &approval)?;
+    state::event(c, Some(epoch), "repair_release_reviewed", &approval)
+}
+
+fn evidence(c: &Connection, e: u64, kind: &str, hash: &str) -> Result<Value> {
+    let raw: String = c.query_row(
+        "SELECT data FROM evidence WHERE epoch=? AND kind=? AND sha=?",
+        params![e, kind, hash],
+        |r| r.get(0),
+    )?;
+    ensure!(sha(&raw) == hash, "repair evidence changed");
+    Ok(serde_json::from_str(&raw)?)
+}
+
+#[derive(Clone)]
+struct Task {
+    cfg: Config,
+    generation: i64,
+    db: PathBuf,
+    campaign: Campaign,
+    ticket: Ticket,
+    context: Value,
+    turn: u32,
+}
+
+#[derive(Debug)]
+enum Reply {
+    // Unavailability is never a failed epoch or permission to substitute.
+    Unavailable(&'static str),
+    Invalid(&'static str),
+    Advice {
+        advice: Box<provider::Advice>,
+        tests: Option<Box<sandbox::Proof>>,
+    },
+}
+fn run(task: Task) -> Reply {
+    let advice = match provider::ask(&task) {
+        Ok(a) => a,
+        Err(reply) => return reply,
+    };
+    let tests = if advice.patch.is_empty() {
+        None
+    } else {
+        // Never test two changes against the same source at once.
+        static VALIDATOR: Mutex<()> = Mutex::new(());
+        let Ok(_guard) = VALIDATOR.lock() else {
+            return Reply::Invalid("Repair validator lock unavailable");
+        };
+        Some(sandbox::exercise(&task, &advice.patch))
+    };
+    Reply::Advice {
+        advice: Box::new(advice),
+        tests: tests.map(Box::new),
+    }
+}
+
+/// Reconstruct the logical session even if a provider conversation expired.
+/// Older messages remain addressable by immutable transcript and receipt keys.
+fn history(c: &Connection, t: &Ticket) -> Result<Value> {
+    let mut q = c.prepare(
+        "SELECT seq,ticket,role,message FROM turns WHERE epoch=? ORDER BY seq DESC LIMIT 25",
+    )?;
+    let rows = q.query_map([t.epoch], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    })?;
+    let mut recent = vec![];
+    let mut before = None;
+    for row in rows {
+        let (seq, id, role, msg) = row?;
+        if recent.len() == 24 {
+            before = Some(seq);
+            break;
+        }
+        recent.push(
+            json!({"seq":seq,"ticket":id,"role":role,"body":serde_json::from_str::<Value>(&msg)?}),
+        );
+    }
+    recent.reverse();
+    let mut summary = vec![];
+    if let Some(seq) = before {
+        let mut q=c.prepare("SELECT role,COUNT(*),MIN(seq),MAX(seq) FROM turns WHERE epoch=? AND seq<=? GROUP BY role")?;
+        let rows = q.query_map(params![t.epoch, seq], |r| {
+            Ok(json!({
+            "role":r.get::<_,String>(0)?,"count":r.get::<_,u64>(1)?,
+            "first_seq":r.get::<_,i64>(2)?,"last_seq":r.get::<_,i64>(3)?}))
+        })?;
+        for row in rows {
+            summary.push(row?)
+        }
+    }
+    let mut refs = vec![];
+    let mut r =
+        c.prepare("SELECT kind,sha FROM evidence WHERE epoch=? ORDER BY rowid DESC LIMIT 24")?;
+    for item in r.query_map([t.epoch], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (kind, hash) = item?;
+        if digest(&hash, 64) {
+            refs.push(json!({"kind_sha":sha(kind),"sha":hash}));
+        }
+    }
+    let mut prior_patch = Value::Null;
+    if let Some(row) = recent.iter().rev().find(|x| x["role"] == "assistant")
+        && let Some(hash) = row["body"]["patch"].as_str()
+    {
+        prior_patch = evidence(c, t.epoch, "repair_patch", hash)?;
+    }
+    Ok(
+        json!({"session":t.session,"summary_v1":summary,"recent":recent,"previous_proposal":prior_patch,
+        "incident":t,"failure":evidence(c,t.epoch,"repair_failure",&t.evidence)?,"receipt_refs":refs}),
+    )
+}
+
+fn wait(c: &Connection, t: &Ticket, q: &mut Queue, message: &str, delay: i64) -> Result<()> {
+    q.running = None;
+    q.due = now() + delay;
+    if q.blocker != message {
+        state::event(
+            c,
+            Some(t.epoch),
+            "repair_waiting",
+            &json!({"ticket":t.id,"reason":message}),
+        )?;
+    }
+    q.blocker = message.into();
+    let mut e = loaded(c, t.epoch)?;
+    if e.reason != message || e.restart_after != q.due {
+        e.reason = message.into();
+        e.restart_after = q.due;
+        state::record(c, &mut e, "repair_waiting")?;
+    }
+    Ok(())
+}
+fn backoff(n: u32) -> i64 {
+    (15_i64 << n.saturating_sub(1).min(6)).min(900)
+}
+fn complete(c: &Connection, t: &Ticket, q: &mut Queue, cfg: &Config, reply: Reply) -> Result<()> {
+    q.running = None;
+    let mut out = escalation(t, "Repair needs independent diagnosis and review");
+    let mut retry_turn = None;
+    match reply {
+        Reply::Unavailable(reason) => {
+            journal(
+                c,
+                t,
+                "provider",
+                &json!({"status":"unavailable","reason":reason,"model":MODEL}),
+            )?;
+            let delay = backoff(q.sent);
+            state::put(c, "repair-provider-block", &(&q.config, now() + delay))?;
+            return wait(c, t, q, reason, delay);
+        }
+        Reply::Invalid(reason) => {
+            journal(c, t, "rejected", &json!({"reason":reason}))?;
+            out.reason = reason.into();
+            retry_turn = Some(reason)
+        }
+        Reply::Advice { advice, tests } => {
+            out.diagnosis = advice.diagnosis.clone();
+            if let Some(proof) = tests {
+                state::put(c, &format!("repair-policy:{}", t.id), cfg)?;
+                let patch = state::evidence(
+                    c,
+                    t.epoch,
+                    "repair_patch",
+                    &json!({"ticket":t.id,"revision":cfg.revision,
+                    "diff":advice.patch,"sha256":sha(&advice.patch)}),
+                )?;
+                let receipt = state::evidence(
+                    c,
+                    t.epoch,
+                    "repair_tests",
+                    &json!({"ticket":t.id,"patch":patch,
+                    "revision":cfg.revision,"passed":proof.passed,"tests":proof}),
+                )?;
+                out.patch = Some(patch);
+                out.proof = Some(receipt);
+                out.reason = proof.reason.into();
+                if proof.retry_turn {
+                    retry_turn = Some(proof.reason)
+                }
+            } else if advice.patch.is_empty()
+                && t.class == "transport"
+                && q.evidence_seq == 0
+                && advice.diagnosis == "transfer"
+                && (matches!(
+                    t.failed_phase,
+                    Phase::Preflight | Phase::Acquire | Phase::Upload | Phase::Readback
+                ) || (matches!(t.failed_phase, Phase::Warmup | Phase::Generate)
+                    && t.reason_sha == sha("temporary_transport")))
+            {
+                // Independent supervisor classification plus a fresh reconcile.
+                // Retain failed replay artifacts. The controller fences release,
+                // drain, destination and fresh attempt storage independently.
+                out.retry = true;
+                out.retry_from = t.failed_phase;
+                out.reason="Temporary transport failure. Reconcile pinned source and destination before retry".into();
+            }
+            journal(
+                c,
+                t,
+                "assistant",
+                &json!({"diagnosis":advice.diagnosis,"analysis":advice.summary,
+                "patch":out.patch,"proof":out.proof,"status":out.reason,"turn":q.sent}),
+            )?;
+        }
+    }
+    if let Some(reason) = retry_turn
+        && q.sent < cfg.max_failures
+    {
+        let delay = backoff(q.sent);
+        wait(c, t, q, reason, delay)?;
+    } else {
+        q.ready = Some(out);
+    }
+    Ok(())
+}
+
+struct Active {
+    handle: JoinHandle<Reply>,
+    incident: String,
+    campaign: Uuid,
+}
+type Workers = BTreeMap<String, Active>;
+static WORKERS: OnceLock<Mutex<Workers>> = OnceLock::new();
+
+/// Poll from the controller. No network, checkout, compiler or child wait runs
+/// on the UI thread. A pending result is returned again until [record] commits.
+pub fn tick(db: &State, cfg: &Config) -> Result<Vec<Outcome>> {
+    cfg.validate()?;
+    let cfg_sha = sha(serde_json::to_vec(cfg)?);
+    let mut workers = WORKERS
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|_| anyhow::anyhow!("repair broker failed"))?;
+    let mut results = vec![];
+    let mut q = db
+        .conn
+        .prepare("SELECT request FROM tickets WHERE result IS NULL ORDER BY rowid")?;
+    let pending_rows = q
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(q);
+    let paused = db.paused()?;
+    for raw in pending_rows {
+        let t: Ticket = serde_json::from_str(&raw)?;
+        ensure!(
+            t.session == format!("{}:{}", db.config.id, t.epoch),
+            "repair session mismatch"
+        );
+        let mut state = queue(&db.conn, &t.id)?;
+        let epoch = db.epoch(t.epoch)?;
+        if let Some(entry) = workers.get(&t.id) {
+            if !entry.handle.is_finished() {
+                continue;
+            }
+            let reply = workers
+                .remove(&t.id)
+                .unwrap()
+                .handle
+                .join()
+                .unwrap_or(Reply::Invalid("Repair worker stopped unexpectedly"));
+            if state.running == Some(db.generation)
+                && pending(&db.conn, &t)?
+                && state.config == cfg_sha
+                && state.evidence_seq == evidence_seq(&db.conn, &t.id)?
+            {
+                db.transaction(|c| {
+                    complete(c, &t, &mut state, cfg, reply)?;
+                    state::put(c, &key(&t.id), &state)
+                })?;
+            }
+        }
+        if !pending(&db.conn, &t)? {
+            continue;
+        }
+        if epoch.held || epoch.owner.is_some() {
+            continue;
+        }
+        let seq = evidence_seq(&db.conn, &t.id)?;
+        if state.running.is_some()
+            || state.evidence_seq != seq
+            || (!state.config.is_empty() && state.config != cfg_sha)
+        {
+            // An interrupted response never authorizes a retry. Rehydrate
+            // from the last committed turn and record the discontinuity.
+            state.ready = None;
+            state.running = None;
+            state.due = 0;
+            state.config = cfg_sha.clone();
+            state.evidence_seq = seq;
+            db.transaction(|c| {
+                journal(
+                    c,
+                    &t,
+                    "controller",
+                    &json!({"status":"rehydrated","generation":db.generation,
+                    "revision":cfg.revision,"evidence_seq":seq}),
+                )?;
+                state::put(c, &key(&t.id), &state)
+            })?;
+        }
+        if let Some(out) = state.ready {
+            results.push(out);
+            continue;
+        }
+        if paused || state.due > now() {
+            continue;
+        }
+        state.config = cfg_sha.clone();
+        if !cfg.enabled {
+            db.transaction(|c| {
+                wait(
+                    c,
+                    &t,
+                    &mut state,
+                    "Repair queued. Enable the pinned GPT Astra Ultra provider",
+                    300,
+                )?;
+                state::put(c, &key(&t.id), &state)
+            })?;
+            continue;
+        }
+        let failures: u32 = db.conn.query_row(
+            "SELECT COUNT(*) FROM tickets WHERE epoch=? AND incident=?",
+            params![t.epoch, t.incident],
+            |r| r.get(0),
+        )?;
+        if failures > cfg.max_failures {
+            let out = escalation(
+                &t,
+                "Identical failures reached the repair limit. Review preserved evidence",
+            );
+            state.ready = Some(out.clone());
+            db.transaction(|c| state::put(c, &key(&t.id), &state))?;
+            results.push(out);
+            continue;
+        }
+        if state.sent == 0 && failures > 1 && now() < t.created + backoff(failures - 1) {
+            continue;
+        }
+        if workers.len() >= cfg.concurrency || workers.values().any(|a| a.incident == t.incident) {
+            continue;
+        }
+        // Respect a provider-wide outage across all epochs of this campaign.
+        let provider_key = "repair-provider-block";
+        if let Some((key, until)) = state::get::<(String, i64)>(&db.conn, provider_key)?
+            && key == cfg_sha
+            && until > now()
+        {
+            continue;
+        }
+        let context = history(&db.conn, &t)?;
+        state.sent = state.sent.saturating_add(1);
+        state.running = Some(db.generation);
+        let task = Task {
+            cfg: cfg.clone(),
+            generation: db.generation,
+            db: db.dir.join("state.db"),
+            campaign: db.config.clone(),
+            ticket: t.clone(),
+            context,
+            turn: state.sent,
+        };
+        db.transaction(|c| {
+            state::put(c, &key(&t.id), &state)?;
+            journal(
+                c,
+                &t,
+                "controller",
+                &json!({"revision":cfg.revision,"turn":state.sent,"model":MODEL,
+                "generation":db.generation,"context_sha":sha(serde_json::to_vec(&task.context)?)}),
+            )
+        })?;
+        match thread::Builder::new()
+            .name(format!("repair-{}", t.epoch))
+            .spawn(move || run(task))
+        {
+            Ok(handle) => {
+                workers.insert(
+                    t.id.clone(),
+                    Active {
+                        handle,
+                        incident: t.incident,
+                        campaign: db.config.id,
+                    },
+                );
+            }
+            Err(_) => db.transaction(|c| {
+                wait(c, &t, &mut state, "Repair thread unavailable", 60)?;
+                state::put(c, &key(&t.id), &state)
+            })?,
+        }
+    }
+    Ok(results)
+}
+
+/// For parent admission and graceful drain accounting.
+pub fn active(db: &State) -> usize {
+    WORKERS
+        .get_or_init(Default::default)
+        .lock()
+        .map(|w| {
+            w.values()
+                .filter(|x| x.campaign == db.config.id && !x.handle.is_finished())
+                .count()
+        })
+        .unwrap_or(usize::MAX)
+}

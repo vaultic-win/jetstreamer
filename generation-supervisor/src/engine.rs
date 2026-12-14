@@ -1,0 +1,2041 @@
+//! The controller is the sole writer. Neither UI nor repair workers own an
+//! epoch. In particular, dropping the controller never hands off a live claim.
+use crate::{
+    auth,
+    executor::{self, Action, Check, Order, ResultFile},
+    foundation,
+    planner::{self, Limits, Observation},
+    r2, repair,
+    replay::{self, Gcloud, ReplayPlan},
+    state::*,
+    storage::{self, Gate, Kind, Store},
+};
+use anyhow::{Context, Result, bail, ensure};
+use fs2::FileExt;
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File, OpenOptions},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
+};
+use uuid::Uuid;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub destination: r2::Destination,
+    pub uploader: r2::Bound,
+    pub replay: replay::ReplayTemplate,
+    pub assigned: BTreeSet<u64>,
+    pub rules: r2::Bound,
+    pub ownership: r2::Bound,
+    /// Receipt bundles from a previous accepted deployment. They are checked
+    /// against each new authenticated cut and never counted as new landings.
+    #[serde(default)]
+    pub existing_proofs: BTreeMap<u64, r2::Bound>,
+    #[serde(default)]
+    pub limits: Limits,
+    #[serde(default)]
+    pub repairs: repair::Config,
+    #[serde(default)]
+    pub scratch: Option<storage::ScratchScope>,
+    #[serde(default)]
+    pub dashboard: Option<crate::dashboard::Board>,
+}
+/// An operator release is a separate input from a recommendation in a
+/// forecast. A transfer from another controller must name its drain.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Release {
+    pub schema: String,
+    pub campaign: Uuid,
+    pub node: String,
+    pub boot: String,
+    pub destination: r2::Destination,
+    pub exclusive: BTreeSet<u64>,
+    pub rules_sha256: String,
+    pub uploader_sha256: String,
+    pub source_revision: String,
+    pub prior_writer_drained: bool,
+    pub conditional_writes_verified: bool,
+    pub valid_until: i64,
+    pub transfers: BTreeMap<u64, r2::Bound>,
+}
+pub fn load_config(db: &State, path: &Path, hash: &str) -> Result<Config> {
+    let bytes = fs::read(path)?;
+    ensure!(sha(&bytes) == hash, "configuration digest changed");
+    let cfg: Config = serde_json::from_slice(&bytes)?;
+    cfg.validate(db)?;
+    Ok(cfg)
+}
+fn executable_volume(path: &Path) -> Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let dir = CString::new(path.as_os_str().as_bytes())?;
+    let mut info = std::mem::MaybeUninit::uninit();
+    // SAFETY: statvfs writes its result only on success and dir is NUL-terminated.
+    let stat = unsafe {
+        if libc::statvfs(dir.as_ptr(), info.as_mut_ptr()) != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        info.assume_init()
+    };
+    ensure!(
+        stat.f_flag & (libc::ST_NOEXEC | libc::ST_RDONLY) == 0,
+        "private historical worker needs an executable, writable artifact volume"
+    );
+    Ok(())
+}
+impl Config {
+    /// Bind reviewed code separately from the time-limited release. Renewing
+    /// the same host and artifact identities must not roll back a repair.
+    fn runtime_hash(&self, r: &Release) -> Result<String> {
+        Ok(sha(serde_json::to_vec(&json!([
+            self.uploader,
+            self.rules,
+            self.replay,
+            r.source_revision
+        ]))?))
+    }
+    pub fn verify_inputs(&self, db: &State) -> Result<()> {
+        executable_volume(&db.config.root)?;
+        for &n in &self.assigned {
+            self.plan(n)?.verify_enrollment()?;
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self, db: &State) -> Result<Release> {
+        self.destination.validate()?;
+        self.limits.validate()?;
+        self.repairs.validate()?;
+        ensure!(
+            self.replay.threads <= self.limits.cpu_per_lane,
+            "replay CPU request exceeds a lane"
+        );
+        let body = self.ownership.read()?;
+        let r: Release = serde_json::from_slice(&body)?;
+        ensure!(
+            r.schema == "generation-supervisor-owner-v1"
+                && r.campaign == db.config.id
+                && r.node == db.config.node
+                && r.boot == boot()?
+                && r.destination == self.destination
+                && r.exclusive == self.assigned
+                && r.prior_writer_drained
+                && r.conditional_writes_verified
+                && r.valid_until > now()
+                && r.rules_sha256 == self.rules.sha256
+                && r.uploader_sha256 == self.uploader.sha256
+                && r.source_revision.len() == 40
+                && r.source_revision.bytes().all(|x| x.is_ascii_hexdigit()),
+            "release does not authorize this campaign, boot, range or runtime"
+        );
+        ensure!(
+            self.assigned
+                .iter()
+                .all(|e| (db.config.first..=db.config.last).contains(e))
+                && !self.assigned.is_empty(),
+            "assignment outside campaign"
+        );
+        ensure!(
+            self.existing_proofs
+                .keys()
+                .all(|n| (db.config.first..=db.config.last).contains(n)),
+            "proof outside observed range"
+        );
+        for b in self.existing_proofs.values() {
+            b.validate()?;
+        }
+        if self.repairs.enabled {
+            self.repairs.verify_rules(&self.rules.sha256)?;
+            ensure!(
+                self.repairs.revision == r.source_revision,
+                "repair base differs from release"
+            )
+        }
+        self.rules.verify()?;
+        self.uploader.verify()?;
+        let m = fs::metadata(&self.uploader.path)?;
+        ensure!(
+            m.mode() & 0o111 != 0 && m.mode() & 0o222 == 0,
+            "publisher must be sealed executable"
+        );
+        if let Some(s) = &self.scratch {
+            ensure!(s.node == r.node, "foreign scratch node")
+        }
+        if let Some(b) = &self.dashboard {
+            b.validate(db)?;
+        }
+        Ok(r)
+    }
+    pub fn plan(&self, n: u64) -> Result<ReplayPlan> {
+        ensure!(self.assigned.contains(&n), "outside execution assignment");
+        let p = self
+            .replay
+            .expand(n, n)?
+            .pop()
+            .context("missing replay plan")?;
+        p.validate()?;
+        ensure!(
+            p.reader.is_some(),
+            "current-reader plan required at admission"
+        );
+        Ok(p)
+    }
+}
+pub fn setup(db: &State, g: &Gcloud, plan: &ReplayPlan) -> Result<()> {
+    ensure!(db.epochs()?.iter().all(|e|e.operation.is_none()||!matches!(e.phase,Phase::Preflight|Phase::Acquire)),"live SDK user, cannot change binding");
+    auth::refresh(g, plan)?;
+    db.transaction(|c|{
+ put(c,"gcloud",g)?;put(c,"gcloud_checked",&now())?;put(c,"gcloud_retry",&0)?;put(c,"gcloud_failures",&0)?;put(c,"gcloud_error",&Value::Null)?;
+ event(c,Some(plan.epoch),"personal_login_verified",&json!({"binding":sha(serde_json::to_vec(g)?),"snapshot":plan.snapshot_uri(),"uid":unsafe{libc::geteuid()},"host":db.config.node}))
+ })
+}
+// One login per campaign. Refresh only while source work remains. The
+// operation-specific preflight must still check the exact requested object.
+fn refresh_login(db: &State, cfg: &Config) -> Result<()> {
+    let at = now();
+    let Some(g) = get::<Gcloud>(&db.conn, "gcloud")? else {
+        if db.epochs()?.iter().any(|e| {
+            cfg.assigned.contains(&e.epoch) && matches!(e.phase, Phase::Planned | Phase::Acquire)
+        }) {
+            bail!("No personal GCS binding. Use setup to validate the account and billing project.")
+        }
+        return Ok(());
+    };
+    if get::<i64>(&db.conn, "gcloud_retry")?.unwrap_or_default() > at {
+        return Ok(());
+    }
+    if get::<i64>(&db.conn, "gcloud_checked")?
+        .is_some_and(|t| (0..auth::RENEWAL_INTERVAL.as_secs() as i64).contains(&(at - t)))
+    {
+        return Ok(());
+    }
+    let rows = db.epochs()?;
+    if rows
+        .iter()
+        .any(|e| e.operation.is_some() && matches!(e.phase, Phase::Preflight | Phase::Acquire))
+    {
+        return Ok(());
+    }
+    let Some(next) = rows
+        .iter()
+        .filter(|e| {
+            cfg.assigned.contains(&e.epoch)
+                && !e.held
+                && !e.imported
+                && matches!(
+                    e.phase,
+                    Phase::Planned | Phase::Acquire | Phase::Warmup | Phase::Generate
+                )
+        })
+        .min_by_key(|e| (e.operation.is_some(), e.epoch))
+    else {
+        return Ok(());
+    };
+    let plan = cfg.plan(next.epoch)?;
+    let result = auth::refresh(&g, &plan);
+    db.transaction(|c| {
+        if let Err(ref e) = result {
+            let msg = e.to_string();
+            let count = get::<u32>(c, "gcloud_failures")?
+                .unwrap_or(0)
+                .saturating_add(1);
+            put(c, "gcloud_failures", &count)?;
+            put(
+                c,
+                "gcloud_retry",
+                &(now() + (60i64 << count.saturating_sub(1).min(4)).min(900)),
+            )?;
+            put(c, "gcloud_error", &msg)?;
+            if count == 1 {
+                event(c, Some(next.epoch), "gcloud_refresh_blocked", &msg)?;
+            }
+        } else {
+            put(c, "gcloud_checked", &now())?;
+            put(c, "gcloud_failures", &0)?;
+            put(c, "gcloud_error", &Value::Null)?;
+            event(c, Some(next.epoch), "gcloud_renewed", &plan.snapshot_uri())?;
+        }
+        Ok(())
+    })?;
+    result
+}
+fn store(db: &State) -> Result<Store<'_>> {
+    Store::open(
+        &db.conn,
+        &db.config.node,
+        &db.config.root,
+        db.generation as u64,
+    )
+}
+fn effect(db: &State, id: Uuid) -> Result<Order> {
+    let txt: String = db.conn.query_row(
+        "SELECT spec FROM effects WHERE id=?",
+        [id.to_string()],
+        |r| r.get(0),
+    )?;
+    let o: Order = serde_json::from_str(&txt)?;
+    ensure!(
+        o.id == id && o.dir == db.dir.join("ops").join(id.to_string()),
+        "effect binding"
+    );
+    Ok(o)
+}
+fn lock(path: &Path) -> Result<File> {
+    let f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .create(true)
+        .truncate(false)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    FileExt::try_lock_exclusive(&f).context("destination or range owned by another controller")?;
+    Ok(f)
+}
+fn leases(db: &State, cfg: &Config) -> Result<Vec<File>> {
+    let uid = unsafe { libc::geteuid() };
+    let root = PathBuf::from(format!("/run/user/{uid}/generation-supervisor"));
+    private(&root)?;
+    let mut locks = vec![];
+    for n in db.config.first..=db.config.last {
+        locks.push(lock(
+            &root.join(format!("{}-{n}.lock", cfg.destination.account)),
+        )?);
+    }
+    Ok(locks)
+}
+fn recheck(db: &State, e: &mut Epoch, sudo: bool) -> Result<bool> {
+    let Some(old) = e.owner.as_mut() else {
+        return Ok(false);
+    };
+    if !e.imported || e.operation.is_some() || old.remote {
+        return Ok(false);
+    }
+    let matched = foundation::matches_process(old, sudo);
+    if old.matched == matched {
+        return Ok(false);
+    }
+    old.matched = matched;
+    e.reason = if matched {
+        format!("{} · legacy owner confirmed", old.phase)
+    } else {
+        "Prior invocation no longer matches. Original terminal, drain and handoff required.".into()
+    };
+    db.save(e, "external_identity")?;
+    Ok(true)
+}
+pub fn reconcile_legacy(db: &State, sudo: bool) -> Result<bool> {
+    let mut changed = false;
+    for mut e in db.epochs()? {
+        changed |= recheck(db, &mut e, sudo)?;
+    }
+    Ok(changed)
+}
+fn census(db: &State, sudo: bool) -> Result<Vec<(u64, String)>> {
+    let mut ids = vec![];
+    for e in db.epochs()? {
+        if let Some(o) = e.owner.as_ref() {
+            if e.operation.is_some() {
+                ensure!(executor::is_live(o), "epoch {} scope changed", e.epoch)
+            }
+            if e.imported && !o.remote {
+                ensure!(
+                    o.matched == foundation::matches_process(o, sudo),
+                    "legacy ownership changed during cut"
+                );
+            }
+            if o.matched {
+                ids.push((e.epoch, o.iid.clone()))
+            }
+        } else {
+            ensure!(e.operation.is_none(), "admission in progress")
+        }
+    }
+    Ok(ids)
+}
+fn refresh(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<i64> {
+    let before = census(db, sudo)?;
+    let at = now();
+    let last = get::<i64>(&db.conn, "next_report")?.unwrap_or_default();
+    ensure!(at >= last, "routine observation is not due until {last}");
+    let rows = live.inventory(db.config.first, db.config.last)?;
+    ensure!(
+        rows.iter()
+            .map(|x| x.pair.epoch)
+            .eq(db.config.first..=db.config.last)
+            && rows.iter().all(|x| x.destination == cfg.destination),
+        "wrong inventory scope"
+    );
+    let mut changes = Vec::new();
+    let mut prior_proofs = Vec::new();
+    for (o, mut e) in rows.iter().zip(db.epochs()?) {
+        let inventory = o.pair.classify()?;
+        let s = serde_json::to_value(inventory.state)?
+            .as_str()
+            .context("inventory state")?
+            .to_owned();
+        let prior = e.clone();
+        e.inventory = s;
+        if e.imported
+            && e.held
+            && e.owner.is_none()
+            && e.phase == Phase::Reconcile
+            && inventory.state == r2::InventoryState::ReadyPair
+            && o.status.is_none()
+            && get::<Owner>(&db.conn, &format!("retired_legacy_owner:{}", e.epoch))?.is_some()
+        {
+            // This changes only the inventory representation. A verified
+            // landing still needs its own independently accepted proof.
+            e.held = false;
+            e.status = None;
+        }
+        if let Some(b) = cfg.existing_proofs.get(&e.epoch)
+            && e.operation.is_none()
+            && e.owner.is_none()
+            && e.artifacts.is_empty()
+            && matches!(e.phase, Phase::Reconcile | Phase::ReadyPair)
+        {
+            let checked = (|| -> Result<Value> {
+                let wrapper: Value = serde_json::from_slice(&b.read()?)?;
+                let v = wrapper.get("delivery").unwrap_or(&wrapper);
+                ensure!(
+                    inventory.state == r2::InventoryState::ReadyPair
+                        && v["destination"] == json!(cfg.destination)
+                        && v["pair"] == json!(o.pair),
+                    "pair or destination differs from prior proof"
+                );
+                r2::checked_boundary(v, e.epoch)?;
+                Ok(v.clone())
+            })();
+            match checked {
+                Ok(v) if !e.held => {
+                    prior_proofs.push((e.epoch, v));
+                    e.prior_verified = true;
+                    e.transition(
+                        Phase::ReadyPair,
+                        "Earlier complete proof matched the current pair",
+                    )?;
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    if e.prior_verified {
+                        e.held = true;
+                    }
+                    e.prior_verified = false;
+                    e.reason = format!("Historical qualification pending. {err}");
+                }
+            }
+        } else if e.prior_verified {
+            e.prior_verified = false;
+            e.reason = "Prior proof no longer enrolled".into();
+        }
+
+        // A remote-ready row alone never increments landings. A lost marker
+        // freezes that identity, even after the local copy has been retired.
+        if e.phase == Phase::Landed {
+            let stored: String = db.conn.query_row(
+                "SELECT proof FROM landings WHERE epoch=?",
+                [e.epoch],
+                |row| row.get(0),
+            )?;
+            let proof: Value = serde_json::from_str(&stored)?;
+            if proof["pair"] != json!(o.pair) {
+                e.held = true;
+                e.reason = "Landed pair changed. Freeze and revalidate original proof.".into();
+            }
+        } else if e.operation.is_none() && e.owner.is_none() && !e.held {
+            use r2::InventoryState::*;
+            match inventory.state {
+                ReadyPair if e.artifacts.is_empty() => {
+                    if e.phase == Phase::Reconcile {
+                        e.transition(
+                            Phase::ReadyPair,
+                            "Authenticated pair, separate proof required for landing",
+                        )?
+                    }
+                    e.archive_bytes = inventory.archive_length.unwrap_or_default();
+                }
+                Missing if e.phase == Phase::ReadyPair => {
+                    e.held = true;
+                    e.transition(
+                        Phase::Attention,
+                        "Previously present canonical pair missing",
+                    )?
+                }
+                Missing => {}
+                ArchiveOnly | ReadyPair if !e.artifacts.is_empty() => {}
+                _ => {
+                    e.held = true;
+                    e.transition(
+                        Phase::Attention,
+                        "Conflicting remote identity. Reconciliation required",
+                    )?;
+                }
+            }
+        }
+        if e != prior {
+            changes.push(e);
+        }
+    }
+    ensure!(
+        before == census(db, sudo)?,
+        "ownership changed mid-observation"
+    );
+    db.transaction(|c| {
+        for (n, proof) in prior_proofs {
+            evidence(c, n, "earlier_verified", &proof)?;
+            put(c, &format!("prior_delivery:{n}"), &proof)?;
+        }
+        for mut e in changes {
+            record(c, &mut e, "inventory")?;
+        }
+        put(c, "inventory_dest", &cfg.destination.account)?;
+        put(c, "inventory", &rows)?;
+        put(c, "inventory_at", &at)?;
+        put(c, "next_report", &(at + 1800))?;
+        put(c, "report_pending", &true)?;
+        let digest = evidence(
+            c,
+            0,
+            "inventory_cycle",
+            &json!({"at":at,"owners":before,"entries":rows}),
+        )?;
+        event(c, None, "accepted_observation", &digest)
+    })?;
+    Ok(at)
+}
+fn snapshot_ok(db: &State, cfg: &Config) -> Result<bool> {
+    let at = get::<i64>(&db.conn, "inventory_at")?.unwrap_or(0);
+    let verified = get::<String>(&db.conn, "inventory_dest")?;
+    // Per-epoch reporting errors are isolated by status_failures. If the
+    // full status inventory was never accepted, no assignment can start.
+    Ok((0..1800).contains(&(now() - at))
+        && get::<i64>(&db.conn, "status_inventory_at")? == Some(at)
+        && verified.as_deref() == Some(&cfg.destination.account))
+}
+
+fn check_transfer(db: &State, e: &Epoch, release: &Release) -> Result<bool> {
+    if !e.imported {
+        return Ok(false);
+    }
+    let Some(binding) = release.transfers.get(&e.epoch) else {
+        return Ok(false);
+    };
+    validate_handoff(db, e, binding, "fresh-private-replay")?;
+    Ok(true)
+}
+fn validate_handoff(db: &State, e: &Epoch, binding: &r2::Bound, action: &str) -> Result<()> {
+    let retired = get::<Owner>(&db.conn, &format!("retired_legacy_owner:{}", e.epoch))?;
+    let original = e.owner.as_ref().or(retired.as_ref());
+    let v: Value = serde_json::from_slice(&binding.read()?)?;
+    ensure!(
+        v["schema"] == "generation-supervisor-legacy-handoff-v1"
+            && v["epoch"] == e.epoch
+            && v["campaign"] == db.config.id.to_string()
+            && v["cut"] == get::<String>(&db.conn, "import")?.context("missing imported cut")?
+            && v["physically_drained"] == true
+            && v["approved_action"] == action,
+        "unapproved legacy transition"
+    );
+    if let Some(o) = original {
+        ensure!(
+            !o.remote
+                && !o.matched
+                && v["boot"] == o.boot
+                && v["invocation_id"] == o.iid
+                && v["unit"] == o.unit
+                && v["pid"] == o.pid
+                && v["ticks"] == o.ticks
+                && !foundation::matches_process(o, false),
+            "legacy claim still active or wrong handoff"
+        );
+        let cgroup = Path::new("/sys/fs/cgroup").join(o.cgroup.trim_start_matches('/'));
+        ensure!(
+            boot()? != o.boot || (!cgroup.try_exists()? && ticks(o.pid).ok() != Some(o.ticks)),
+            "legacy process group not drained"
+        );
+    }
+    let receipt: r2::Bound = serde_json::from_value(v["drain"].clone())?;
+    let closed: Value = serde_json::from_slice(&receipt.read()?)?;
+    ensure!(
+        closed["epoch"] == e.epoch
+            && closed["physically_drained"] == true
+            && closed["no_staged_users"] == true
+            && closed["no_future_writer"] == true
+            && closed["terminal"].is_object(),
+        "legacy closure lacks disposition and physical evidence"
+    );
+    if let Some(o) = original {
+        ensure!(
+            closed["invocation_id"] == o.iid
+                && closed["boot"] == o.boot
+                && closed["unit"] == o.unit,
+            "legacy closure belongs to another job"
+        );
+    }
+    let terminal: r2::Bound = serde_json::from_value(closed["terminal"].clone())?;
+    terminal.verify()?;
+    Ok(())
+}
+
+/// A legacy job may have finished entirely outside the supervisor. Removing
+/// its resource claim grants no authority to publish, retry or clean its files.
+pub fn record_drain(db: &State, epoch: u64, binding: r2::Bound) -> Result<()> {
+    ensure!(db.paused()?, "pause before retiring an imported owner");
+    let mut e = db.epoch(epoch)?;
+    let key = format!("legacy_drain:{epoch}");
+    if let Some(prior) = get::<r2::Bound>(&db.conn, &key)? {
+        ensure!(prior == binding, "conflicting prior handoff");
+        return Ok(());
+    }
+    ensure!(
+        e.imported
+            && e.held
+            && e.phase == Phase::External
+            && e.operation.is_none()
+            && e.artifacts.is_empty()
+            && e.landed.is_none(),
+        "expected an imported external claim"
+    );
+    validate_handoff(db, &e, &binding, "retire-observer")?;
+    let owner = e.owner.take().context("missing imported owner")?;
+    e.transition(
+        Phase::Reconcile,
+        "Prior owner drained. Await authenticated pair or separate fresh replay release.",
+    )?;
+    db.transaction(|c| {
+        put(c, &format!("retired_legacy_owner:{epoch}"), &owner)?;
+        put(c, &key, &binding)?;
+        evidence(
+            c,
+            epoch,
+            "legacy_drain",
+            &json!({"owner":owner,"receipt":binding}),
+        )?;
+        record(c, &mut e, "legacy_owner_retired")
+    })
+}
+fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
+    let mut changed = false;
+    let inventory =
+        get::<Vec<r2::Observation>>(&db.conn, "inventory")?.context("missing host observation")?;
+    ensure!(
+        inventory
+            .iter()
+            .map(|r| r.pair.epoch)
+            .eq(db.config.first..=db.config.last),
+        "incomplete inventory"
+    );
+    for &n in &cfg.assigned {
+        let mut e = db.epoch(n)?;
+        if e.operation.is_some()
+            || matches!(
+                e.phase,
+                Phase::Landed | Phase::ReadyPair | Phase::Repair | Phase::ValidateFix
+            )
+        {
+            continue;
+        }
+        let seen = &inventory[(n - db.config.first) as usize];
+        if e.inventory != "missing" || seen.pair.classify()?.state != r2::InventoryState::Missing {
+            continue;
+        }
+        if e.imported {
+            if seen.status.is_some() {
+                continue;
+            }
+            if e.held || e.status.is_some() {
+                if !check_transfer(db, &e, release)? {
+                    continue;
+                }
+                e.held = false;
+                e.owner = None;
+                e.status = None;
+                e.transition(
+                    Phase::Reconcile,
+                    "Original execution retired, explicit private attempt release",
+                )?;
+                db.transaction(|c| {
+                    evidence(c, n, "fresh_replay_handoff", &release.transfers[&n])?;
+                    record(c, &mut e, "handoff")
+                })?;
+                changed = true;
+            }
+        }
+        if e.held || e.phase != Phase::Reconcile {
+            continue;
+        }
+        let plan = match cfg.plan(n) {
+            Ok(p) => p,
+            Err(err) => {
+                let msg = format!("Input qualification: {err}");
+                if e.reason != msg {
+                    e.reason = msg;
+                    db.save(&mut e, "configuration_gate")?;
+                    changed = true;
+                }
+                continue;
+            }
+        };
+        e.snapshot_bytes = plan.snapshot.size;
+        e.car_bytes = plan.car_bytes.unwrap_or(0);
+        e.warmup_slots = plan
+            .snapshot
+            .name
+            .rsplit('/')
+            .next()
+            .and_then(|s| s.strip_prefix("snapshot-"))
+            .and_then(|s| s.split('-').next())
+            .and_then(|s| s.parse::<u64>().ok())
+            .map(|s| (n * planner::SLOTS).saturating_sub(s + 1))
+            .unwrap_or_default();
+        e.profile = replay::runtime(n)?.into();
+        e.imported = false;
+        e.transition(
+            Phase::Planned,
+            "Awaiting fresh capacity and source qualification",
+        )?;
+        db.save(&mut e, "enrolled")?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+fn allocate(db: &State, e: &mut Epoch) -> Result<()> {
+    if !e.artifacts.is_empty() {
+        ensure!(e.artifacts.len() == 3, "incomplete artifact assignment");
+        return Ok(());
+    }
+    let s = store(db)?;
+    let attempt = e.attempt + 1;
+    let creator = format!("e{}-a{attempt}", e.epoch);
+    let mut ids = vec![];
+    let previous = storage::explain(&db.conn, &db.config.node)?;
+    for kind in [Kind::Snapshot, Kind::Cache, Kind::Archive] {
+        let id = if let Some(old) = previous
+            .iter()
+            .find(|p| p.epoch == e.epoch && p.kind == kind && p.creator == creator)
+        {
+            old.id
+        } else {
+            s.allocate(e.epoch, kind, &creator)?
+        };
+        s.begin(id)?;
+        s.pin(id, &creator)?;
+        ids.push(id)
+    }
+    e.artifacts = ids;
+    e.attempt = attempt;
+    db.save(e, "attempt_allocated")
+}
+fn plan_for(db: &State, cfg: &Config, e: &Epoch) -> Result<ReplayPlan> {
+    ensure!(e.artifacts.len() == 3, "missing managed artifacts");
+    let s = store(db)?;
+    let mut plan = cfg.plan(e.epoch)?;
+    plan.root = db
+        .dir
+        .join("attempts")
+        .join(format!("{}-{}", e.epoch, e.attempt));
+    private(&plan.root)?;
+    let p = |id| db.config.root.join(Uuid::to_string(&id));
+    let (snapshot, cache) = if e.phase == Phase::LocalChecks {
+        (p(e.artifacts[0]), p(e.artifacts[1]))
+    } else {
+        (s.path(e.artifacts[0])?, s.path(e.artifacts[1])?)
+    };
+    let p = plan.with_storage(snapshot, cache, s.path(e.artifacts[2])?)?;
+    Ok(p)
+}
+fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> Result<Action> {
+    let n = e.epoch;
+    let g = || get::<Gcloud>(&db.conn, "gcloud")?.context("enroll a personal login with setup");
+    match e.phase {
+        Phase::Planned | Phase::Preflight => Ok(Action::Probe(g()?)),
+        Phase::Acquire => Ok(Action::Download(
+            g()?,
+            get(&db.conn, &format!("metadata:{n}"))?.context("no confirmed object")?,
+        )),
+        Phase::Warmup => Ok(Action::Replay),
+        Phase::LocalChecks => {
+            let a: replay::Archive =
+                get(&db.conn, &format!("archive:{n}"))?.context("unproved archive")?;
+            ensure!(
+                a.epoch == n && plan.archive_path() == a.path,
+                "archive custody changed"
+            );
+            let reader = plan.reader.as_ref().context("missing reader")?;
+            let client = r2::LiveR2::from_env(&cfg.destination)?;
+            let status = client.inspect(n)?;
+            let row = status.pair.classify()?;
+            use r2::InventoryState::*;
+            // Do not forget a create intent if a second worker died before
+            // starting. Inspect every ordered predecessor for this attempt.
+            let mut owned = false;
+            let mut committed = false;
+            let mut priors=db.conn.prepare("SELECT id FROM effects WHERE epoch=? AND kind='local_checks' AND json_extract(spec,'$.attempt')=? AND result IS NOT NULL ORDER BY rowid")?;
+            for old_id in priors.query_map(params![n, e.attempt], |r| r.get::<_, String>(0))? {
+                let prior = effect(db, Uuid::parse_str(&old_id?)?)?;
+                let Action::Deliver {
+                    plan: prev, verify, ..
+                } = &prior.action
+                else {
+                    bail!("invalid predecessor action")
+                };
+                ensure!(
+                    prev.destination == cfg.destination
+                        && prev.epoch == n
+                        && prev.archive_sha256 == a.sha256
+                        && prev.archive_length == a.bytes
+                        && prev.operation_id == prior.id.to_string()
+                        && prev.attempt_id == format!("{}-{}", n, e.attempt),
+                    "wrong predecessor"
+                );
+                let (created, marker) =
+                    prev.predecessor(&prior.dir.join("delivery"), *verify, &row)?;
+                ensure!(
+                    !(owned && created || committed && marker),
+                    "multiple competing upload or commit intents"
+                );
+                owned |= created;
+                committed |= marker;
+            }
+            let verify = match row.state {
+                Missing if !owned && !committed => false,
+                ArchiveOnly if owned && !committed => false,
+                ReadyPair
+                    if owned && committed && row.sidecar_sha256.as_deref() == Some(&a.sha256) =>
+                {
+                    true
+                }
+                _ => bail!("canonical destination conflict or missing proof of prior upload"),
+            };
+            let delivery = r2::Delivery {
+                epoch: n,
+                directory: plan.output_dir(),
+                receipt_directory: db.dir.join("ops").join(id.to_string()).join("receipts"),
+                reader_plan: r2::Bound {
+                    path: reader.path.clone(),
+                    sha256: reader.sha256.clone(),
+                },
+                part_size_mib: 64,
+                concurrency: 8,
+            };
+            Ok(Action::Deliver {
+                publisher: cfg.uploader.clone(),
+                verify,
+                plan: Box::new(r2::SupervisorPlan {
+                    epoch: n,
+                    attempt_id: format!("{}-{}", n, e.attempt),
+                    operation_id: id.to_string(),
+                    generation: db.generation as u64,
+                    destination: cfg.destination.clone(),
+                    delivery,
+                    archive_sha256: a.sha256,
+                    archive_length: a.bytes,
+                    staged_etag: row.archive_etag,
+                    uploader_sha256: cfg.uploader.sha256.clone(),
+                }),
+            })
+        }
+        _ => bail!("phase does not allow a new execution"),
+    }
+}
+
+fn cpu_candidates(cores: &[usize], in_use: &BTreeSet<usize>) -> Result<Vec<usize>> {
+    let mut out = vec![];
+    for &c in cores {
+        let siblings = planner::parse_cpu(&fs::read_to_string(format!(
+            "/sys/devices/system/cpu/cpu{c}/topology/thread_siblings_list"
+        ))?)?;
+        if siblings.is_disjoint(in_use) {
+            out.push(c)
+        }
+    }
+    Ok(out)
+}
+/// Measure under the single writer lock, after including dispatched work that
+/// has yet to leave the Starting state. Never finance admission from a forecast.
+fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<(Vec<usize>, u64, u64)>> {
+    let h = planner::host(&db.config.root)?;
+    let l = &cfg.limits;
+    if (e.phase != Phase::LocalChecks && h.map_limit < l.vm_maps)
+        || get::<bool>(&db.conn, "pressure")?.unwrap_or(false)
+    {
+        return Ok(None);
+    }
+    if e.phase == Phase::Warmup {
+        let Some(&id) = e.artifacts.first() else {
+            bail!("missing download assignment")
+        };
+        let rows = storage::explain(&db.conn, &db.config.node)?;
+        let row = rows
+            .iter()
+            .find(|x| x.id == id && x.epoch == e.epoch && x.kind == Kind::Snapshot)
+            .context("lost snapshot ledger")?;
+        if !matches!(
+            row.phase,
+            storage::Phase::Retained | storage::Phase::Cleared
+        ) || row
+            .consumers
+            .iter()
+            .any(|c| c != &format!("replay-{}-{}", e.epoch, e.attempt))
+        {
+            return Ok(None);
+        }
+    }
+    let mut in_use = BTreeSet::new();
+    let mut ram = l.ram_floor;
+    let mut disk = l.floor + l.guard_margin;
+    let mut running = 0;
+    if repair::active(db) > 0 {
+        ram = ram.saturating_add(8 * planner::GIB);
+        disk = disk.saturating_add(l.staging);
+        if let Some(cpu) = h.cores.last() {
+            in_use.insert(*cpu);
+        }
+    }
+    let obs = planner::observations(&db.conn)?;
+    for other in db.epochs()? {
+        if other.epoch == e.epoch {
+            continue;
+        }
+        if let Some(id) = other.operation {
+            let job = effect(db, id)?;
+            if (matches!(job.action, Action::Deliver { .. }) && e.phase == Phase::LocalChecks)
+                || (matches!(job.action, Action::Probe(_) | Action::Download(..))
+                    && matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire))
+            {
+                return Ok(None);
+            }
+            in_use.extend(job.cpus);
+            ram = ram.saturating_add(job.memory);
+            disk = disk.saturating_add(job.budget.saturating_sub(
+                if matches!(job.action, Action::Deliver { .. }) {
+                    0
+                } else {
+                    other.sample.resident
+                },
+            ));
+            running += 1;
+        } else if let Some(o) = other.owner {
+            // Imported owners are read-only. A previous snapshot cannot exclude
+            // concurrent growth or establish the live high-water mark of its cache.
+            if !o.remote {
+                return Ok(None);
+            }
+        } else if matches!(
+            other.phase,
+            Phase::Acquire | Phase::Warmup | Phase::LocalChecks
+        ) && !matches!(e.phase, Phase::LocalChecks)
+            && (!matches!(e.phase, Phase::Warmup | Phase::Acquire)
+                || other.phase == Phase::LocalChecks
+                || other.since < e.since
+                || (other.since == e.since && other.epoch < e.epoch))
+        {
+            disk = disk.saturating_add(planner::reserve(&other, &obs, l).saturating_sub(
+                if other.phase == Phase::LocalChecks {
+                    0
+                } else {
+                    other.sample.resident
+                },
+            ));
+        }
+    }
+    let free = cpu_candidates(&h.cores, &in_use)?;
+    let cost = planner::reserve(e, &obs, l);
+    let ram_cost = match e.phase {
+        Phase::LocalChecks => l.ram_per_lane.min(32 * planner::GIB),
+        Phase::Planned | Phase::Acquire => l.ram_per_lane.min(4 * planner::GIB),
+        _ => l.ram_per_lane,
+    };
+    let peak = cost.saturating_sub(if e.phase == Phase::LocalChecks {
+        0
+    } else {
+        e.sample.resident
+    });
+    if running >= l.max_lanes
+        || free.len() < l.cpu_per_lane
+        || h.ram < ram.saturating_add(ram_cost)
+        || h.free < disk.saturating_add(peak)
+    {
+        return Ok(None);
+    }
+    Ok(Some((free[..l.cpu_per_lane].to_vec(), ram_cost, cost)))
+}
+fn admit(db: &State, cfg: &Config, release: &Release, hash: &str) -> Result<bool> {
+    if db.paused()?
+        || !snapshot_ok(db, cfg)?
+        || get::<bool>(&db.conn, "report_pending")?.unwrap_or(false)
+    {
+        return Ok(false);
+    }
+    ensure!(
+        now() < release.valid_until && release.boot == boot()?,
+        "expired release"
+    );
+    let plan = planner::latest(&db.conn)?.context("no plan")?;
+    if now() - plan.at > 70 {
+        return Ok(false);
+    }
+    let mut rows = db.epochs()?;
+    rows.sort_by_key(|e| {
+        (
+            e.phase != Phase::LocalChecks,
+            e.phase != Phase::Warmup,
+            e.phase != Phase::Acquire,
+            plan.epochs
+                .iter()
+                .find(|p| p.epoch == e.epoch)
+                .map(|p| p.start),
+            e.since,
+            e.epoch,
+        )
+    });
+    for mut e in rows {
+        if !matches!(
+            e.phase,
+            Phase::Planned | Phase::Preflight | Phase::Acquire | Phase::Warmup | Phase::LocalChecks
+        ) || e.owner.is_some()
+            || e.held
+            || e.imported
+            || e.operation.is_some()
+            || e.restart_after > now()
+            || !cfg.assigned.contains(&e.epoch)
+        {
+            continue;
+        }
+        if matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire)
+            && (get::<Gcloud>(&db.conn, "gcloud")?.is_none()
+                || get::<i64>(&db.conn, "gcloud_retry")?.unwrap_or(0) > now())
+        {
+            continue;
+        }
+        if get::<Value>(&db.conn, &format!("pending_status_{}", e.epoch))?
+            .is_some_and(|v| !v.is_null())
+        {
+            continue;
+        }
+        if get::<BTreeMap<u64, String>>(&db.conn, "status_failures")?
+            .is_some_and(|m| m.contains_key(&e.epoch))
+        {
+            continue;
+        }
+        let Some((cpus, memory, budget)) = fit(db, &e, cfg)? else {
+            continue;
+        };
+        let runtime = match e.phase {
+            Phase::Planned | Phase::Preflight => 180,
+            Phase::Acquire => 7200,
+            Phase::Warmup => cfg.limits.max_runtime_secs,
+            _ => 86400,
+        };
+        if release.valid_until.saturating_sub(now()) < runtime as i64 + 125 {
+            let reason = "Extend ownership through the full operation before dispatch";
+            if e.reason != reason {
+                e.reason = reason.into();
+                db.save(&mut e, "renewal_needed")?;
+            }
+            continue;
+        }
+        let id = Uuid::new_v4();
+        let prepare = (|| -> Result<Order> {
+            allocate(db, &mut e)?;
+            let replay = plan_for(db, cfg, &e)?;
+            if matches!(e.phase, Phase::Planned | Phase::Preflight) {
+                executable_volume(&db.config.root)?;
+                replay.verify_enrollment()?;
+            }
+            let action = author(db, cfg, &e, &replay, id)?;
+            if matches!(action, Action::Replay) {
+                store(db)?.pin(e.artifacts[0], &format!("replay-{}-{}", e.epoch, e.attempt))?;
+            }
+
+            Ok(Order {
+                id,
+                generation: db.generation,
+                attempt: e.attempt,
+                plan: replay,
+                action,
+                node: db.config.node.clone(),
+                boot: boot()?,
+                dir: db.dir.join("ops").join(id.to_string()),
+                issued: now(),
+                cpus,
+                memory,
+                runtime,
+                disk_floor: cfg.limits.floor,
+                budget,
+                image: hash.into(),
+            })
+        })();
+        let order = match prepare {
+            Ok(o) => o,
+            Err(err) => {
+                let failed = e.phase;
+                db.transaction(|c| fault(c, &mut e, failed, &err.to_string()))?;
+                return Ok(true);
+            }
+        };
+        e.transition(
+            order.action.initial(),
+            "Capacity granted, waiting for a matching scope",
+        )?;
+        e.operation = Some(id);
+        e.sample = Sample::default();
+        e.since = order.issued;
+        db.transaction(|c| {
+            c.execute(
+                "INSERT INTO effects(id,epoch,generation,started,kind,spec) VALUES(?,?,?,?,?,?)",
+                params![
+                    id.to_string(),
+                    e.epoch,
+                    db.generation,
+                    order.issued,
+                    serde_json::to_value(e.phase)?.as_str(),
+                    serde_json::to_string(&order)?
+                ],
+            )?;
+            if matches!(order.action, Action::Deliver { .. }) {
+                put(c, &format!("delivery:{}", e.epoch), &id)?;
+            }
+            record(c, &mut e, "dispatched")
+        })?;
+        if let Err(err) = order.dispatch() {
+            event(
+                &db.conn,
+                Some(e.epoch),
+                "dispatch_interrupted",
+                &err.to_string(),
+            )?;
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+fn fault(c: &Connection, e: &mut Epoch, phase: Phase, reason: &str) -> Result<()> {
+    e.transition(Phase::Repair, reason)?;
+    let ticket = repair::issue(c, e, phase, reason)?;
+    e.reason = format!(
+        "{} · ticket {ticket}",
+        reason.chars().take(300).collect::<String>()
+    );
+    record(c, e, "incident")
+}
+fn record_measurement(
+    c: &Connection,
+    e: &Epoch,
+    order: &Order,
+    outcome: &str,
+    success: bool,
+) -> Result<()> {
+    let mut seconds = BTreeMap::new();
+    let mut rows=c.prepare("SELECT started,kind,result FROM effects WHERE epoch=? AND json_extract(spec,'$.attempt')=? ORDER BY started")?;
+    for r in rows.query_map(params![e.epoch, e.attempt], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<String>>(2)?,
+        ))
+    })? {
+        let (t, k, x) = r?;
+        let end = x
+            .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+            .and_then(|v| v["observed"].as_i64())
+            .unwrap_or_else(now);
+        match k.as_str() {
+            "warmup" => {
+                let recording:Option<i64>=c.query_row("SELECT MIN(at) FROM events WHERE epoch=? AND json_extract(data,'$.op')=? AND json_extract(data,'$.phase')='generate'",params![e.epoch,order.id.to_string()],|r|r.get(0))?;
+                if let Some(a) = recording {
+                    seconds.insert(Phase::Warmup, (a - t).max(1) as u64);
+                    seconds.insert(Phase::Generate, (end - a).max(1) as u64);
+                } else if success {
+                    seconds.insert(Phase::Generate, (end - t).max(1) as u64);
+                }
+            }
+            "preflight" => {
+                seconds.insert(Phase::Preflight, (end - t).max(1) as u64);
+            }
+            "acquire" => {
+                seconds.insert(Phase::Acquire, (end - t).max(1) as u64);
+            }
+            _ => {}
+        }
+    }
+    let data = Observation {
+        epoch: e.epoch,
+        profile: e.profile.clone(),
+        car: e.car_bytes,
+        jet: e.archive_bytes,
+        cache: e.sample.cache,
+        peak: e.sample.peak,
+        warmup: e.warmup_slots,
+        snapshot: e.snapshot_bytes,
+        generation: order.plan.snapshot.generation.clone(),
+        success,
+        outcome: outcome.into(),
+        seconds,
+    };
+    c.execute(
+        "INSERT OR IGNORE INTO observations VALUES(?,?,?,?)",
+        params![
+            order.id.to_string(),
+            now(),
+            e.epoch,
+            serde_json::to_string(&data)?
+        ],
+    )?;
+    Ok(())
+}
+fn delivery_measurement(c: &Connection, order: &Order, end: i64) -> Result<()> {
+    use rusqlite::OptionalExtension;
+    let completed:Option<(String,String)>=c.query_row("SELECT o.id,o.data FROM observations o JOIN effects j USING(id) WHERE o.epoch=? AND json_extract(j.spec,'$.attempt')=? AND json_extract(o.data,'$.success')=1",params![order.plan.epoch,order.attempt],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    let Some((id, raw)) = completed else {
+        return Ok(());
+    };
+    let mut obs: Observation = serde_json::from_str(&raw)?;
+    let mut start = order.issued;
+    for (phase, file) in [
+        (Phase::LocalChecks, "local-accepted"),
+        (Phase::Upload, "staged"),
+        (Phase::Readback, "bytes-verified"),
+        (Phase::Playback, "playback-verified"),
+    ] {
+        let event = order.dir.join("delivery").join(format!("{file}.json"));
+        if let Ok(bytes) = fs::read(event)
+            && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
+            && let Some(ts) = v["at_unix_millis"].as_i64()
+        {
+            let t = ts / 1000;
+            if t >= start && t <= end {
+                obs.seconds.insert(phase, (t - start).max(1) as u64);
+                start = t;
+            }
+        }
+    }
+    if start != order.issued {
+        obs.seconds
+            .insert(Phase::Commit, (end - start).max(1) as u64);
+    }
+    obs.outcome = "verified".into();
+    c.execute(
+        "UPDATE observations SET data=? WHERE id=?",
+        params![serde_json::to_string(&obs)?, id],
+    )?;
+    Ok(())
+}
+fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<()> {
+    let n = e.epoch;
+    let phase = e.phase;
+    ensure!(
+        e.operation == Some(order.id)
+            && r.id == order.id
+            && e.attempt == order.attempt
+            && order.plan.epoch == n
+            && order.digest()? == r.spec_sha256,
+        "foreign result"
+    );
+    let drain = json!({"id":order.id,"epoch":n,"owner":r.owner,"exit":r.exit,"physically_drained":true,"result_sha256":sha(serde_json::to_vec(r)?)});
+    publish(&order.dir.join("drain.json"), &serde_json::to_vec(&drain)?)?;
+    if let Ok(raw) = fs::read(order.dir.join("progress.json")) {
+        let p: executor::Progress = serde_json::from_slice(&raw)?;
+        e.sample = p.sample;
+    }
+    let success = r.exit == Some(0) && r.safe && r.error.is_none();
+    if success && matches!(order.action, Action::Replay) {
+        let archive: replay::Archive = serde_json::from_value(r.result.clone())?;
+        ensure!(
+            archive.epoch == n && archive.path == order.plan.archive_path() && archive.bytes > 0,
+            "wrong producer receipt"
+        );
+        let bytes = fs::read(&archive.receipt.path)?;
+        ensure!(
+            sha(&bytes) == archive.receipt.sha256,
+            "producer receipt drift"
+        );
+        publish(&order.dir.join("archive-batch.json"), &bytes)?;
+    }
+    db.transaction(|c|{
+ let changed=c.execute("UPDATE effects SET result=? WHERE id=? AND result IS NULL AND epoch=?",params![serde_json::to_string(r)?,order.id.to_string(),n])?;
+ ensure!(changed==1,"duplicate result");e.operation=None;e.owner=None;
+ let hash=evidence(c,n,"drain",&drain)?;
+ if !success{
+ let message=r.error.as_deref().unwrap_or("unsuccessful closure");
+ if matches!(order.action,Action::Replay)&&message=="temporary_transport"{
+ ensure!(r.exit==Some(1)&&!order.plan.archive_path().try_exists()?,"interrupted replay has conflicting outputs");
+ put(c,&format!("transient:{n}:{}",e.attempt),&hash)?;
+ }
+ if matches!(order.action,Action::Download(..)|Action::Probe(_))&&
+ ["sign-in required","not signed in","billing denied","read denied","listing denied","login required","credential"].iter().any(|x|message.contains(x)){
+ let count=get::<u32>(c,"gcloud_failures")?.unwrap_or(0).saturating_add(1);
+ let until=now()+(60i64<<count.saturating_sub(1).min(4)).min(900);
+ put(c,"gcloud_retry",&until)?;put(c,"gcloud_failures",&count)?;
+ put(c,"gcloud_error",&message)?;
+ e.transition(Phase::Reconcile,message)?;e.restart_after=until;
+ return record(c,e,"login_gate")
+ }
+ if matches!(order.action,Action::Replay){record_measurement(c,e,order,message,false)?}
+ return fault(c,e,phase,message)
+ }
+ e.restart_after=0;
+ match &order.action{
+ Action::Probe(_)=>{
+ order.plan.accept_preflight(&serde_json::to_vec(&r.result)?)?;
+ put(c,&format!("metadata:{n}"),&r.result)?;
+ put(c,"gcloud_failures",&0)?;put(c,"gcloud_checked",&now())?;put(c,"gcloud_error",&Value::Null)?;
+ e.transition(Phase::Acquire,"Exact snapshot generation and billing checked")?;
+ }
+ Action::Download(..)=>{
+ let p:replay::FileProof=serde_json::from_value(r.result.clone())?;
+ ensure!(p.path==order.plan.snapshot_path()&&p.bytes==e.snapshot_bytes,"snapshot receipt mismatch");
+ let saved=evidence(c,n,"snapshot",&p)?;
+ put(c,&format!("snapshot:{n}:{}",e.attempt),&json!({"drain":hash,"file":saved,"manifest":order.plan.manifest_fingerprint,"size":p.bytes,"name":order.plan.snapshot_path().file_name().context("unnamed snapshot")?.to_str()}))?;
+ e.sample.resident=e.snapshot_bytes;
+ e.transition(Phase::Warmup,"Snapshot installed and checksummed")?;
+ }
+ Action::Replay=>{
+ let mut a:replay::Archive=serde_json::from_value(r.result.clone())?;
+ a.receipt.path=order.dir.join("archive-batch.json");e.archive_bytes=a.bytes;
+ put(c,&format!("archive:{n}"),&a)?;evidence(c,n,"archive",&a)?;
+ record_measurement(c,e,order,"completed",true)?;
+ put(c,&format!("cleanup:{n}:{}",e.attempt),&hash)?;
+ e.transition(Phase::LocalChecks,"Sealed archive waiting for the exclusive uploader")?;
+ }
+ Action::Deliver{plan,..}=>{
+ let v=&r.result;
+ ensure!(v["epoch"]==n&&v["archive_sha256"]==plan.archive_sha256&&v["destination"]==json!(plan.destination),"landing binding");
+ let marker=order.dir.join("delivery/landing.json");
+ let verified:Value=serde_json::from_slice(&fs::read(&marker)?)?;
+ ensure!(verified["delivery"]==*v&&verified["operation_id"]==order.id.to_string()&&verified["epoch"]==n,"unconfirmed landing receipt");
+ plan.check_landing(marker.parent().context("missing landing directory")?,&verified,v)?;
+ let identity=verified["identity"].as_str().context("landing identity")?;
+ let marker_at=verified["marker_first_observed_millis"].as_i64().context("missing first marker observation")?/1000;
+ let landed=if verified["marker_provenance"]=="acknowledged"{
+ verified["marker_modified_seconds"].as_i64().filter(|t|*t>=order.issued-1&&*t<=marker_at).unwrap_or(marker_at)
+ }else{marker_at};
+ ensure!(landed>0&&landed<=now()+1,"invalid landing timestamp");
+ c.execute("INSERT INTO landings VALUES(?,?,?,?)",params![n,identity,landed,serde_json::to_string(v)?])?;
+ e.inventory="ready-pair".into();e.landed=Some(landed);
+ delivery_measurement(c,order,r.observed)?;
+ advance_delivery(c,e,Phase::Commit)?;
+ e.transition(Phase::Landed,"R2 pair read back and verified")?;
+ }
+ }
+ record(c,e,"completed")
+ })
+}
+fn advance_delivery(c: &Connection, e: &mut Epoch, to: Phase) -> Result<()> {
+    for p in [
+        Phase::Upload,
+        Phase::Readback,
+        Phase::Playback,
+        Phase::Commit,
+    ] {
+        if e.phase < p && p <= to {
+            e.transition(p, p.name())?;
+            record(c, e, "delivery_stage")?;
+        }
+    }
+    Ok(())
+}
+fn poll(db: &State) -> Result<bool> {
+    let mut dirty = false;
+    for mut e in db.epochs()? {
+        let Some(id) = e.operation else { continue };
+        let order = effect(db, id)?;
+        ensure!(
+            order.plan.epoch == e.epoch && order.attempt == e.attempt,
+            "intent binding mismatch"
+        );
+        match order.check()? {
+            Check::Starting | Check::DrainPending => {}
+            Check::Running(o, p) => {
+                let o = *o;
+                let changed =
+                    e.owner.as_ref() != Some(&o) || p.as_ref().is_some_and(|x| x.phase != e.phase);
+                if changed || p.as_ref().is_some_and(|x| x.sample.at > e.sample.at) {
+                    db.transaction(|c| {
+                        e.owner = Some(o);
+                        if let Some(p) = p {
+                            if matches!(order.action, Action::Deliver { .. }) {
+                                advance_delivery(c, &mut e, p.phase)?;
+                            } else {
+                                e.transition(p.phase, p.phase.name())?;
+                            }
+                            e.sample = p.sample;
+                        } else {
+                            e.reason = format!("{} · guardian matched", e.phase.name());
+                        }
+                        record(c, &mut e, "progress")
+                    })?;
+                    dirty |= changed;
+                }
+            }
+            Check::Closed(r) => {
+                finished(db, &mut e, &order, &r)?;
+                dirty = true;
+            }
+            Check::Lost => {
+                let msg = "Interrupted job without a trusted terminal receipt. Inspect the attempt before retry.";
+                let before_entry = !order.dir.join("owner.json").try_exists()?;
+                let no_owned_status = e
+                    .status
+                    .as_ref()
+                    .is_none_or(|v| v["operation_id"] != json!(order.id))
+                    && get::<Value>(&db.conn, &format!("pending_status_{}", e.epoch))?
+                        .is_none_or(|v| v.is_null());
+                let read_only = matches!(order.action, Action::Probe(_) | Action::Download(..));
+                let can_retry = (before_entry || read_only) && no_owned_status;
+                db.transaction(|c| {
+                    c.execute(
+                        "UPDATE effects SET result=? WHERE id=? AND result IS NULL",
+                        params![
+                            json!({"error":msg,"observed":now()}).to_string(),
+                            id.to_string()
+                        ],
+                    )?;
+                    e.operation = None;
+                    e.owner = None;
+                    // A missing acknowledgement is never proof of failure. Preserve both sides.
+                    let key = format!("interrupted:{}:{}", e.epoch, e.attempt);
+                    let count = get::<u64>(c, &key)?.unwrap_or_default() + 1;
+                    put(c, &key, &count)?;
+                    if can_retry && count <= 3 {
+                        e.transition(
+                            Phase::Reconcile,
+                            "Interrupted before external writes. Revalidate before retry.",
+                        )?;
+                        if matches!(order.action, Action::Deliver { .. }) {
+                            e.transition(Phase::LocalChecks, "Revalidate original sealed output")?;
+                        } else if matches!(order.action, Action::Replay) {
+                            e.transition(
+                                Phase::Acquire,
+                                "Recheck installed snapshot and prior drain",
+                            )?;
+                            e.transition(Phase::Warmup, "Recover original replay reservation")?;
+                        }
+                        e.restart_after = now() + 30 * count as i64;
+                        record(c, &mut e, "effect_reconciled")
+                    } else {
+                        e.held = true;
+                        e.transition(Phase::Attention, msg)?;
+                        record(c, &mut e, "incomplete")
+                    }
+                })?;
+                dirty = true;
+            }
+        }
+    }
+    Ok(dirty)
+}
+
+/// Accept a boundary only from two independently qualified current-reader
+/// receipts. Both sides must describe exactly the same parent/block link.
+fn boundary(c: &Connection, left: u64, right: u64) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    let load = |epoch: u64| -> Result<Option<(Value, Value)>> {
+        let raw:Option<String>=c.query_row("SELECT proof FROM landings JOIN epochs USING(epoch) WHERE epoch=? AND json_extract(data,'$.held')=0",[epoch],|r|r.get(0)).optional()?;
+        let proof: Value = if let Some(s) = raw {
+            serde_json::from_str(&s)?
+        } else {
+            let row: Option<String> = c
+                .query_row("SELECT data FROM epochs WHERE epoch=?", [epoch], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            let Some(row) = row else { return Ok(None) };
+            let e: Epoch = serde_json::from_str(&row)?;
+            if !e.prior_verified || e.held || e.phase != Phase::ReadyPair {
+                return Ok(None);
+            }
+            get(c, &format!("prior_delivery:{epoch}"))?.context("missing earlier proof")?
+        };
+        let rows = get::<Vec<r2::Observation>>(c, "inventory")?.context("no accepted cut")?;
+        if !rows.iter().any(|o| {
+            o.pair.epoch == epoch
+                && proof["pair"] == json!(o.pair)
+                && proof["destination"] == json!(o.destination)
+        }) {
+            return Ok(None);
+        }
+        let endpoint = r2::checked_boundary(&proof, epoch)?;
+        ensure!(
+            endpoint["epoch"] == epoch && proof["epoch"] == epoch,
+            "wrong accepted boundary"
+        );
+        Ok(Some((proof, endpoint)))
+    };
+    let Some((a, end)) = load(left)? else {
+        return Ok(None);
+    };
+    let Some((b, next)) = load(right)? else {
+        return Ok(None);
+    };
+    ensure!(
+        right == left + 1
+            && end["terminal_slot"].is_u64()
+            && end["terminal_slot"] == next["parent_slot"]
+            && end["terminal_blockhash"].is_string()
+            && end["terminal_blockhash"] == next["parent_blockhash"],
+        "boundary mismatch for {left}/{right}"
+    );
+    let proof = json!({"schema":"generation-supervisor-boundary-v1","left":left,"right":right,"left_delivery":a["receipt"],"right_delivery":b["receipt"],"slot":end["terminal_slot"],"hash":end["terminal_blockhash"]});
+    Ok(Some(evidence(c, left, "boundary", &proof)?))
+}
+/// Recheck dependencies at the point where the local collector takes
+/// the first irreversible step, including after an interrupted sweep.
+pub fn archive_eligible(c: &Connection, n: u64, artifact: Uuid, proof: &str) -> Result<()> {
+    let cut = get::<i64>(c, "inventory_at")?.context("no authenticated inventory")?;
+    ensure!(
+        (0..1800).contains(&(now() - cut)),
+        "stale release inventory"
+    );
+    let (state, stored): (String, String) = c.query_row(
+        "SELECT e.data,l.proof FROM epochs e JOIN landings l USING(epoch) WHERE e.epoch=?",
+        [n],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let e: Epoch = serde_json::from_str(&state)?;
+    ensure!(
+        e.phase == Phase::Landed
+            && e.landed.is_some()
+            && !e.imported
+            && !e.held
+            && e.status.is_none()
+            && e.operation.is_none()
+            && e.owner.is_none()
+            && e.artifacts.get(2) == Some(&artifact)
+            && sha(&stored) == proof,
+        "unconfirmed archive release"
+    );
+    ensure!(
+        boundary(c, n - 1, n)?.is_some() && boundary(c, n, n + 1)?.is_some(),
+        "missing current adjacent boundary"
+    );
+    Ok(())
+}
+mod retirement;
+fn retire(db: &State, cfg: &Config) -> Result<()> {
+    let entries = storage::explain(&db.conn, &db.config.node)?;
+    retirement::sweep_failed(db, &entries)?;
+    // No implicit adoption of existing local directories, even if a legacy
+    // directory happens to have the right basename or its process disappears.
+    for e in db
+        .epochs()?
+        .into_iter()
+        .filter(|e| !e.imported && e.artifacts.len() == 3 && !e.held)
+    {
+        let n = e.epoch;
+        let creator = format!("e{n}-a{}", e.attempt);
+        let completed = get::<String>(&db.conn, &format!("cleanup:{n}:{}", e.attempt))?;
+        let snapshot = get::<Value>(&db.conn, &format!("snapshot:{n}:{}", e.attempt))?;
+        if let Some(ref v) = snapshot
+            && e.phase == Phase::Warmup
+            && e.operation.is_none()
+        {
+            let row = entries
+                .iter()
+                .find(|a| {
+                    a.id == e.artifacts[0] && a.creator == creator && a.kind == Kind::Snapshot
+                })
+                .context("snapshot storage identity")?;
+            if row.consumers.contains(&creator)
+                && matches!(
+                    row.phase,
+                    storage::Phase::Writing | storage::Phase::Retained
+                )
+            {
+                let s = store(db)?;
+                let manifest = s.close(row.id)?;
+                let name = v["name"].as_str().context("invalid snapshot file")?;
+                let path = s.path(row.id)?;
+                let mut names = BTreeSet::new();
+                for item in fs::read_dir(&path)? {
+                    names.insert(item?.file_name());
+                }
+                // A snapshot-only directory may be parked. An interrupted write
+                // with diagnostics, SDK files or extra names is never eligible.
+                if names == BTreeSet::from([name.into(), ".snapshot-intent-v1.json".into()])
+                    && fs::metadata(path.join(name))?.len()
+                        == v["size"].as_u64().context("snapshot size")?
+                {
+                    let authorization = evidence(
+                        &db.conn,
+                        n,
+                        "parkable_snapshot",
+                        &json!({"snapshot":v,"artifact":row.id,"closed":manifest}),
+                    )?;
+                    for g in [Gate::SafeForScratch, Gate::RestartQualified] {
+                        s.prove(row.id, g, &authorization)?;
+                    }
+                }
+                for g in [Gate::Drained, Gate::NoStagedUsers] {
+                    s.prove(row.id, g, v["drain"].as_str().context("download drain")?)?;
+                }
+                s.release(row.id, &creator)?;
+            }
+        }
+        if let Some(ref drain) = completed {
+            let s = store(db)?;
+            for &id in &e.artifacts[..2] {
+                let row = entries
+                    .iter()
+                    .find(|r| r.id == id && r.creator == creator)
+                    .context("wrong cache binding")?;
+                if row.phase == storage::Phase::Writing {
+                    s.close(id)?;
+                }
+                if matches!(
+                    row.phase,
+                    storage::Phase::Writing | storage::Phase::Retained | storage::Phase::Cleared
+                ) {
+                    let mut consumer = creator.clone();
+                    let first = if row.kind == Kind::Snapshot {
+                        consumer = format!("replay-{n}-{}", e.attempt);
+                        snapshot
+                            .as_ref()
+                            .and_then(|v| v["drain"].as_str())
+                            .context("snapshot closure missing")?
+                    } else {
+                        drain
+                    };
+                    s.prove(id, Gate::Drained, first)?;
+                    for g in [Gate::NoStagedUsers, Gate::Obsolete] {
+                        s.prove(id, g, drain)?
+                    }
+                    s.release(id, &consumer)?;
+                }
+            }
+        }
+        if e.phase == Phase::Landed && e.status.is_none() && completed.is_some() {
+            let id = e.artifacts[2];
+            let row = entries.iter().find(|a| a.id == id).context("archive")?;
+            if matches!(
+                row.phase,
+                storage::Phase::Removed | storage::Phase::Removing
+            ) {
+                continue;
+            }
+            let s = store(db)?;
+            if row.phase == storage::Phase::Writing {
+                s.close(id)?;
+            }
+            let receipt: String =
+                db.conn
+                    .query_row("SELECT proof FROM landings WHERE epoch=?", [n], |r| {
+                        r.get(0)
+                    })?;
+            let hash = sha(&receipt);
+            for g in [
+                Gate::CanonicalLanding,
+                Gate::FullVerification,
+                Gate::PluginPlayback,
+                Gate::Drained,
+                Gate::NoStagedUsers,
+                Gate::RecoveryProved,
+            ] {
+                s.prove(id, g, &hash)?;
+            }
+            s.release(id, &creator)?;
+            if let Some(h) = boundary(&db.conn, n - 1, n)? {
+                s.prove(id, Gate::LeftBoundary, &h)?
+            }
+            if let Some(h) = boundary(&db.conn, n, n + 1)? {
+                s.prove(id, Gate::RightBoundary, &h)?
+            }
+        }
+    }
+    storage::maintain(db, &cfg.limits, cfg.scratch.as_ref())
+}
+fn retain_failed(c: &Connection, e: &mut Epoch, reason: &str) -> Result<()> {
+    ensure!(
+        e.operation.is_none() && e.owner.is_none() && !e.imported,
+        "unsettled attempt"
+    );
+    if !e.artifacts.is_empty() {
+        ensure!(e.artifacts.len() == 3, "partial failed assignment");
+        let archived = json!({"approval":get::<String>(c,"approved_config")?,"attempt":e.attempt,"artifacts":e.artifacts,"epoch":e.epoch,"reason":reason,"sample":e.sample});
+        evidence(c, e.epoch, "superseded", &archived)?;
+        put(
+            c,
+            &format!("superseded:{}:{}", e.epoch, e.attempt),
+            &archived,
+        )?;
+        e.artifacts.clear();
+    }
+    e.sample = Sample::default();
+    e.archive_bytes = 0;
+    Ok(())
+}
+fn repair_tick(db: &State, cfg: &Config) -> Result<bool> {
+    let mut changed = false;
+    for out in repair::tick(db, &cfg.repairs)? {
+        let mut e = db.epoch(out.epoch)?;
+        ensure!(
+            e.phase == Phase::Repair && e.operation.is_none() && e.attempt == out.attempt,
+            "superseded ticket"
+        );
+        db.transaction(|c| {
+            repair::record(c, &out)?;
+            e.transition(Phase::ValidateFix, &out.reason)?;
+            record(c, &mut e, "validated_diagnosis")?;
+            if out.retry && out.patch.is_none() {
+                e.transition(Phase::Reconcile, "Recheck before retry")?;
+                record(c, &mut e, "repair_complete")?;
+                let sealed: Option<replay::Archive> = get(c, &format!("archive:{}", out.epoch))?;
+                if let Some(a) = sealed {
+                    ensure!(
+                        e.artifacts.len() == 3
+                            && a.path
+                                .starts_with(db.config.root.join(e.artifacts[2].to_string())),
+                        "unbound prior archive"
+                    );
+                    e.transition(
+                        Phase::LocalChecks,
+                        "Repeat delivery checks with original archive",
+                    )?;
+                } else if matches!(
+                    out.retry_from,
+                    Phase::Acquire | Phase::Preflight | Phase::Reconcile | Phase::Planned
+                ) {
+                    e.transition(Phase::Planned, "Revalidate before download")?;
+                } else if matches!(out.retry_from, Phase::Warmup | Phase::Generate)
+                    && out.diagnosis == "transfer"
+                    && get::<String>(c, &format!("transient:{}:{}", e.epoch, e.attempt))?.is_some()
+                {
+                    retain_failed(c, &mut e, "confirmed transport interruption")?;
+                } else {
+                    e.transition(
+                        Phase::Attention,
+                        "Replay attempt requires a reviewed restart point",
+                    )?
+                }
+                e.restart_after = now() + 60;
+            } else {
+                e.transition(Phase::Attention, &out.reason)?
+            }
+            record(c, &mut e, "repair_disposition")
+        })?;
+        changed = true;
+    }
+    Ok(changed)
+}
+pub fn approve(
+    db: &State,
+    config: &Config,
+    digest: &str,
+    epoch: u64,
+    ticket: &str,
+    patch: &str,
+    proof: &str,
+) -> Result<()> {
+    let mut e = db.epoch(epoch)?;
+    let release = config.validate(db)?;
+    let plan = config.plan(epoch)?;
+    plan.verify_enrollment()?;
+    ensure!(
+        db.paused()? && !e.imported && e.owner.is_none() && !e.held,
+        "pause and reconcile before replacing a release"
+    );
+    let archive = get::<replay::Archive>(&db.conn, &format!("archive:{epoch}"))?;
+    db.transaction(|c| {
+        repair::review(
+            c,
+            epoch,
+            ticket,
+            patch,
+            proof,
+            &release.source_revision,
+            digest,
+        )?;
+        put(c, "approved_config", &digest)?;
+        put(c, "approved_runtime", &config.runtime_hash(&release)?)?;
+        e.transition(Phase::Reconcile, "Qualified repair release approved")?;
+        record(c, &mut e, "reviewed_release")?;
+        if archive.is_some() {
+            ensure!(plan.reader.is_some(), "reader required");
+            e.transition(
+                Phase::LocalChecks,
+                "Recheck original archive with qualified replacement",
+            )?;
+        } else {
+            retain_failed(c, &mut e, "approved repair")?;
+        }
+
+        record(c, &mut e, "released")
+    })
+}
+fn requests(db: &State, live: bool) -> Result<bool> {
+    let mut files = vec![];
+    for x in fs::read_dir(&db.dir)? {
+        let entry = x?;
+        if let Some(id) = entry
+            .file_name()
+            .to_str()
+            .and_then(|s| s.strip_prefix("request-"))
+            .and_then(|s| s.strip_suffix(".json"))
+            && Uuid::parse_str(id).is_ok()
+        {
+            files.push((entry.metadata()?.modified()?, entry.path()))
+        }
+    }
+    files.sort();
+    let mut changed = false;
+    for (_, p) in files {
+        let m = fs::symlink_metadata(&p)?;
+        ensure!(
+            m.is_file() && m.nlink() == 1 && m.len() < 1024,
+            "invalid control request"
+        );
+        let v: Value = serde_json::from_slice(&fs::read(&p)?)?;
+        if v["generation"] == db.generation {
+            db.transaction(|c| {
+                match v["action"].as_str() {
+                    Some("drain" | "pause") => {
+                        put(c, "pause", &true)?;
+                        put(c, "drain", &(v["action"] == "drain"))?;
+                    }
+                    Some("resume") if live => {
+                        put(c, "pause", &false)?;
+                        put(c, "drain", &false)?;
+                    }
+                    Some("replan") => {}
+                    Some("recheck") if live => {
+                        put(c, "gcloud_retry", &0)?;
+                        put(c, "gcloud_checked", &0)?;
+                    }
+                    _ => return event(c, None, "ignored_control", &v["action"]),
+                }
+                event(c, None, "control", &v["action"])
+            })?;
+            changed = true;
+        }
+        fs::remove_file(&p)?;
+    }
+    Ok(changed)
+}
+pub fn request(db: &State, action: &str) -> Result<()> {
+    ensure!(
+        matches!(action, "pause" | "drain" | "resume" | "replan" | "recheck"),
+        "unknown control request"
+    );
+    publish(
+        &db.dir.join(format!("request-{}.json", Uuid::new_v4())),
+        &serde_json::to_vec(&json!({"action":action,"generation":db.generation}))?,
+    )
+}
+fn gate(c: &Connection, component: &str, out: Result<()>) -> Result<bool> {
+    let key = format!("gate:{component}");
+    let status = out
+        .err()
+        .map(|err| err.to_string().chars().take(384).collect::<String>());
+    if status != get::<Option<String>>(c, &key)?.flatten() {
+        put(c, &key, &status)?;
+        event(
+            c,
+            None,
+            "capability",
+            &json!({"component":component,"error":status}),
+        )?;
+    }
+    Ok(status.is_none())
+}
+fn cycle(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<()> {
+    let at = get::<i64>(&db.conn, "inventory_at")?.unwrap_or_default();
+    let pending = get::<bool>(&db.conn, "report_pending")?.unwrap_or(false);
+    if !pending && now() >= get::<i64>(&db.conn, "next_report")?.unwrap_or(0) {
+        refresh(db, cfg, live, sudo)?;
+    }
+    let accepted = get::<i64>(&db.conn, "inventory_at")?.unwrap_or(at);
+    if accepted == 0 {
+        return Ok(());
+    }
+    let ongoing = get::<bool>(&db.conn, "report_pending")?.unwrap_or(false);
+    let due = ongoing && get::<i64>(&db.conn, "status_inventory_at")? != Some(accepted);
+    if due {
+        planner::replan(db, &cfg.limits)?;
+    }
+    let statuses = r2::report(db, &cfg.destination, due);
+    let ok = gate(&db.conn, "statuses", statuses)?;
+    if ongoing {
+        if let Some(b) = &cfg.dashboard {
+            b.publish(db, accepted)?;
+        }
+        db.transaction(|c| {
+            put(c, "report_pending", &false)?;
+            event(
+                c,
+                None,
+                "reported",
+                &json!({"at":accepted,"unresolved":!ok,"dashboard":cfg.dashboard.is_some()}),
+            )
+        })?;
+    }
+    Ok(())
+}
+pub struct Options {
+    pub config: Option<Config>,
+    pub once: bool,
+    pub sudo_read: bool,
+    pub resume: bool,
+}
+pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
+    let enabled = options.config.as_ref();
+    ensure!(
+        !options.resume || enabled.is_some(),
+        "shadow mode cannot resume admissions"
+    );
+    let limits = enabled.map(|c| c.limits.clone()).unwrap_or_default();
+    let _locks = enabled.map(|c| leases(db, c)).transpose()?;
+    let release = enabled.map(|c| c.validate(db)).transpose()?;
+    let live = enabled
+        .map(|cfg| r2::LiveR2::from_env(&cfg.destination))
+        .transpose()?;
+    if let Some(c) = enabled {
+        let active = release.as_ref().context("missing release")?;
+        if let Some(reviewed) = get::<String>(&db.conn, "approved_runtime")? {
+            ensure!(
+                reviewed == c.runtime_hash(active)?,
+                "superseded or unreviewed runtime, restore the approved repair release"
+            );
+        }
+        for e in db.epochs()? {
+            if !e.imported
+                && (e.operation.is_some()
+                    || e.status.is_some()
+                    || matches!(e.phase, Phase::Repair | Phase::ValidateFix))
+            {
+                ensure!(
+                    c.assigned.contains(&e.epoch),
+                    "release omits unsettled epoch {}",
+                    e.epoch
+                );
+            }
+        }
+        let fingerprint = sha(serde_json::to_vec(&c.destination)?);
+        if let Some(previous) = get::<String>(&db.conn, "destination")? {
+            ensure!(previous == fingerprint, "campaign destination changed")
+        }
+        put(&db.conn, "destination", &fingerprint)?;
+        if options.resume {
+            put(&db.conn, "pause", &false)?;
+            put(&db.conn, "drain", &false)?;
+        }
+    } else {
+        ensure!(!options.resume, "cannot mutate in shadow mode")
+    }
+    put(
+        &db.conn,
+        "mode",
+        &if enabled.is_some() {
+            "execute"
+        } else {
+            "shadow"
+        },
+    )?;
+    let hash = executor::image()?;
+    let mut dirty = true;
+    let mut replanned = 0;
+    let mut last_legacy = 0;
+    let mut last_report = 0;
+    let mut last_gc = 0;
+    let mut maintenance: Option<thread::JoinHandle<Result<()>>> = None;
+    while !stop.load(Ordering::SeqCst) {
+        dirty |= requests(db, enabled.is_some())?;
+        if now() - last_legacy >= 60 {
+            dirty |= reconcile_legacy(db, options.sudo_read)?;
+            last_legacy = now();
+        }
+        if enabled.is_some() {
+            dirty |= poll(db)?;
+        }
+        if dirty || now() - replanned >= 60 {
+            planner::replan(db, &limits)?;
+            replanned = now();
+        }
+        if let (Some(cfg), Some(release), Some(client)) = (enabled, &release, &live) {
+            ensure!(
+                now() < release.valid_until,
+                "release expired, renew before restarting"
+            );
+            if maintenance.as_ref().is_some_and(|h| h.is_finished()) {
+                let res = maintenance
+                    .take()
+                    .unwrap()
+                    .join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("storage thread failed")));
+                gate(&db.conn, "storage", res)?;
+            }
+            if (dirty || now() - last_report >= 10) && !stop.load(Ordering::SeqCst) {
+                gate(
+                    &db.conn,
+                    "publication",
+                    cycle(db, cfg, client, options.sudo_read),
+                )?;
+                last_report = now();
+            }
+            dirty = false;
+            if !stop.load(Ordering::SeqCst) && maintenance.is_none() {
+                dirty |= repair_tick(db, cfg)?;
+                if !db.paused()? && snapshot_ok(db, cfg)? {
+                    dirty |= enroll(db, cfg, release)?;
+                    gate(&db.conn, "gcloud", refresh_login(db, cfg))?;
+                    if dirty {
+                        planner::replan(db, &limits)?;
+                        replanned = now();
+                    }
+                    if !stop.load(Ordering::SeqCst)
+                        && get::<Option<String>>(&db.conn, "gate:publication")?
+                            .flatten()
+                            .is_none()
+                    {
+                        dirty |= admit(db, cfg, release, &hash)?;
+                    }
+                }
+                if now() - last_gc >= 5 {
+                    let other = db.maintenance()?;
+                    let config = cfg.clone();
+                    maintenance = Some(thread::spawn(move || retire(&other, &config)));
+                    last_gc = now();
+                }
+            }
+            if get::<bool>(&db.conn, "drain")?.unwrap_or(false)
+                && db.epochs()?.iter().all(|e| e.operation.is_none())
+                && repair::active(db) == 0
+            {
+                break;
+            }
+        } else {
+            dirty = false;
+        }
+        if options.once {
+            break;
+        }
+        for _ in 0..5 {
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+    if let Some(h) = maintenance {
+        gate(
+            &db.conn,
+            "storage",
+            h.join()
+                .map_err(|_| anyhow::anyhow!("maintenance failed"))?,
+        )?;
+    }
+    db.conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE)")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
