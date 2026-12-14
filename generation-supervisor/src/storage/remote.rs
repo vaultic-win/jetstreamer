@@ -7,7 +7,7 @@ use reqwest::{
     Method, StatusCode,
     blocking::{Client, Response},
 };
-use std::{io::Read, time::Duration};
+use std::{io::Read, sync::OnceLock, time::Duration};
 mod envelope;
 pub(super) use envelope::Cipher;
 
@@ -212,8 +212,29 @@ pub(super) fn valid_tag(tag: &str) -> Result<()> {
     Ok(())
 }
 
+// Storage recreates the authorized backend for every batch. Only share the
+// credential-free transport. Reqwest pools connections by origin, and we
+// attach the signed headers to each request after checking its scope.
+fn scratch_client() -> Result<&'static Client> {
+    static HTTP: OnceLock<Client> = OnceLock::new();
+    if let Some(client) = HTTP.get() {
+        return Ok(client);
+    }
+    let client = Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .pool_max_idle_per_host(archive::BATCH)
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(600))
+        .build()?;
+    // A failed build must be retryable on the next pass.
+    Ok(HTTP.get_or_init(|| client))
+}
+
 pub struct R2Scratch {
-    client: Client,
+    client: &'static Client,
     scope: ScratchScope,
     access: String,
     secret: String,
@@ -257,17 +278,9 @@ impl R2Scratch {
                 && !secret.is_empty(),
             "invalid scratch credential"
         );
-        let client = Client::builder()
-            .https_only(true)
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(600))
-            .build()?;
         Ok(Self {
             scope,
-            client,
+            client: scratch_client()?,
             access,
             secret,
             authority: None,
@@ -740,6 +753,21 @@ mod tests {
             manifest: true,
             blocks: Vec::new(),
         }
+    }
+
+    #[test]
+    fn scratch_batches_share_transport_only() -> Result<()> {
+        let mut next = scope();
+        next.node = "second-node".into();
+        let prior = R2Scratch::new(scope(), "first".into(), "secret1".into())?;
+        let fresh = R2Scratch::new(next, "second".into(), "secret2".into())?;
+        assert!(std::ptr::eq(prior.client, fresh.client));
+        assert_ne!(prior.role_binding(), fresh.role_binding());
+        let old_key = object(scope(), ObjectSpace::Legacy).key();
+        prior.check_request(&Method::GET, &old_key, None)?;
+        assert!(fresh.check_request(&Method::GET, &old_key, None).is_err());
+        assert!(R2Scratch::new(scope(), String::new(), String::new()).is_err());
+        Ok(())
     }
 
     #[test]

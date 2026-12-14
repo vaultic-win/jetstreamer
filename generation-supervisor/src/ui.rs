@@ -1139,14 +1139,18 @@ impl View {
         }
         Some(counts)
     }
-    fn activity(&self) -> String {
+    fn lane_activity(&self) -> (usize, &'static str) {
         let active = self
             .epochs
             .iter()
             .filter(|e| self.in_scope(e) && admitted(e))
             .count();
-        let held = self.holds().count();
         let label = if self.stale() { "last seen" } else { "active" };
+        (active, label)
+    }
+    fn activity(&self) -> String {
+        let (active, label) = self.lane_activity();
+        let held = self.holds().count();
         let noun = if active == 1 { "lane" } else { "lanes" };
         let mut summary = format!("{active} {noun} {label}");
         if held > 0 {
@@ -2003,7 +2007,10 @@ impl Browser {
         } else {
             // The panel title carries page-specific context without moving
             // the first row or the dashboard when a tab is selected.
-            if framed {
+            if framed && self.tab == 0 {
+                // The leading lane group depends on the final scroll position.
+                rows.push(Line::default());
+            } else if framed {
                 let mut title = format!("{} · {}", TABS[self.tab], list.items.len());
                 match self.tab {
                     1 => {
@@ -2061,8 +2068,14 @@ impl Browser {
             let footer = footer_height(top);
             let room = room - footer;
             let group = list.items.get(top).map_or(Group::Other, |i| i.group);
-            if framed && self.tab == 0 && group != Group::Other {
-                rows[first - 1] = dashboard::top(w, &format!("Lanes · {}", group.title()), AQUA);
+            if framed && self.tab == 0 {
+                let (count, label) = v.lane_activity();
+                let mut title = format!("Lanes · {count} {label}");
+                if group != Group::Other {
+                    title.push_str(" · ");
+                    title.push_str(group.title());
+                }
+                rows[first - 1] = dashboard::top(w, &title, AQUA);
             }
             rows[first] = Line::from(format!("   {}", list.heading(group, width))).fg(MUTED);
             let mut used = 0;
@@ -3496,6 +3509,55 @@ mod tests {
     }
 
     #[test]
+    fn lanes_header_counts_all_workers_across_groups_and_scroll_positions() -> Result<()> {
+        let (mut view, mut remote) = traffic_fixture()?;
+        remote.epoch = 202;
+        remote.owner.as_mut().unwrap().remote = true;
+        let mut local = Epoch::new(201, view.at);
+        local.operation = Some(Uuid::new_v4());
+        view.epochs = vec![local, remote, Epoch::new(203, view.at)];
+        let header = |view: &View, scroll, width| {
+            let mut browser = Browser {
+                index: scroll,
+                scroll,
+                ..Default::default()
+            };
+            browser
+                .compose(view, width, 24)
+                .into_iter()
+                .find(|row| row.to_string().starts_with("╭─ Lanes"))
+                .unwrap()
+        };
+        for (scroll, group) in ["On server", "Remote workers", "Waiting & repair"]
+            .into_iter()
+            .enumerate()
+        {
+            let row = header(&view, scroll, 80);
+            assert!(
+                row.to_string()
+                    .starts_with(&format!("╭─ Lanes · 2 active · {group}"))
+            );
+        }
+        let narrow = header(&view, 2, 32);
+        assert_eq!(narrow.width(), 32);
+        assert!(narrow.to_string().contains("Lanes · 2 active"));
+        view.controller = None;
+        assert!(
+            header(&view, 0, 80)
+                .to_string()
+                .contains("Lanes · 2 last seen")
+        );
+        view.controller = Some(3);
+        view.epochs.clear();
+        assert!(
+            header(&view, 0, 80)
+                .to_string()
+                .contains("Lanes · 0 active")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn local_total_stays_with_scrolled_workers_and_cannot_be_selected() -> Result<()> {
         let (_dir, _db, reader) = sample()?;
         let mut view = View::read(&reader)?;
@@ -3626,7 +3688,7 @@ mod tests {
                 "10m 00s",
                 "4.0GB",
                 "15.0GB",
-                "╭─ Lanes",
+                "╭─ Lanes · 1 active",
                 "╭─ Free disk",
                 "━",
                 "203  Fix",
@@ -4142,7 +4204,7 @@ mod tests {
             .join("\n");
         assert!(rows.iter().all(|line| line.width() <= 80), "{page}");
         for expected in [
-            "On server",
+            "Lanes · 1 active · On server",
             "R2 transfers",
             "Uploading",
             "2/4 objects",
