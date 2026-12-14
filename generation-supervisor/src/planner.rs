@@ -37,6 +37,10 @@ pub struct Forecast {
     pub start: i64,
     pub eta: i64,
     pub phase_eta: i64,
+    /// The scheduler still needs a finite reservation when there is no
+    /// defensible live countdown (stale sample or exhausted timing data).
+    #[serde(default)]
+    pub plan_only: bool,
     pub reserve: u64,
     pub pct: f64,
     pub epoch_pct: f64,
@@ -338,6 +342,7 @@ struct Task<'a> {
     pct: f64,
     epoch_pct: f64,
     progress_note: &'static str,
+    plan_only: bool,
     failures: f64,
 }
 impl Task<'_> {
@@ -491,6 +496,7 @@ fn task<'a>(e: &'a Epoch, obs: &[Observation], l: &Limits, at: i64, paused: bool
     let mut stages = vec![];
     let mut pct_done = 0f64;
     let mut progress_note = "";
+    let mut plan_only = false;
     let mut completed = 0f64;
     let mut total = 0f64;
     for (i, (phase, fallback)) in sequence.into_iter().enumerate() {
@@ -525,6 +531,7 @@ fn task<'a>(e: &'a Epoch, obs: &[Observation], l: &Limits, at: i64, paused: bool
                 let weight = if s.at > 0 && (0..=180).contains(&at.saturating_sub(s.at)) {
                     0.8
                 } else {
+                    plan_only = true;
                     progress_note = "Last observed progress is stale. ETA uses mostly prior rates";
                     0.1
                 };
@@ -538,11 +545,6 @@ fn task<'a>(e: &'a Epoch, obs: &[Observation], l: &Limits, at: i64, paused: bool
                 }
             } else {
                 let elapsed = at.saturating_sub(e.since).max(0) as f64;
-                progress_note = if elapsed >= median {
-                    "No stage counter. Expected duration exceeded. ETA uses a remaining-time estimate"
-                } else {
-                    "No stage counter. ETA uses a duration estimate"
-                };
                 times.retain(|&t| t > elapsed);
                 for t in &mut times {
                     *t -= elapsed
@@ -550,7 +552,17 @@ fn task<'a>(e: &'a Epoch, obs: &[Observation], l: &Limits, at: i64, paused: bool
                 base = if times.len() >= 3 {
                     times[(times.len() - 1) / 2]
                 } else {
+                    // Once this floor is reached, each replan would otherwise
+                    // advertise the same few minutes left indefinitely.
+                    plan_only = elapsed >= median * 0.90;
                     (median - elapsed).max(median * 0.10)
+                };
+                progress_note = if plan_only && elapsed >= median {
+                    "No stage counter. Expected duration exceeded. Times are for planning only"
+                } else if plan_only {
+                    "No stage counter. Too few comparable runs to estimate time left"
+                } else {
+                    "No stage counter. ETA uses a duration estimate"
                 };
             }
         }
@@ -576,6 +588,7 @@ fn task<'a>(e: &'a Epoch, obs: &[Observation], l: &Limits, at: i64, paused: bool
         pct: pct_done,
         epoch_pct: (100. * completed / total.max(1.)).clamp(0., 99.9),
         progress_note,
+        plan_only,
         failures,
     }
 }
@@ -834,6 +847,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
             start,
             eta: if done { e.landed.unwrap_or(at) } else { time },
             phase_eta: stages.first().map_or(at, |s| s.end),
+            plan_only: j.plan_only,
             reserve: j.peak,
             pct: if done { 100. } else { j.pct },
             epoch_pct: if done { 100. } else { j.epoch_pct },
@@ -1262,11 +1276,16 @@ mod tests {
             ]
         );
         assert!(row.assumption.contains("duration exceeded"));
+        assert!(row.plan_only);
+        let later = forecast(&c, &rows, &l, &h, &[], true, AT + 60)?;
+        assert!(later.epochs[0].plan_only && later.eta > later.at);
         assert_eq!(row.observed_pct(&rows[0]), None);
         rows[0].sample.at = AT;
         rows[0].sample.bytes = Some(0);
         let measured = forecast(&c, &rows, &l, &h, &[], true, AT)?;
         assert_eq!(measured.epochs[0].observed_pct(&rows[0]), Some(0.));
+        assert!(!measured.epochs[0].plan_only);
+        assert!(forecast(&c, &rows, &l, &h, &[], true, AT + 181)?.epochs[0].plan_only);
         rows[0].sample.bytes = Some(GB);
         rows[0].sample.total = Some(2 * GB);
         let measured = forecast(&c, &rows, &l, &h, &[], true, AT)?;

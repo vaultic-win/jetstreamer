@@ -820,6 +820,7 @@ fn idle_maintenance_and_owner_fence_require_no_backend() -> Result<()> {
         start: now,
         eta: now + 3600,
         phase_eta: now + 60,
+        plan_only: false,
         reserve: 0,
         pct: 0.,
         epoch_pct: 0.,

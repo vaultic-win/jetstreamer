@@ -694,6 +694,9 @@ impl View {
         self.forecast(e).map_or_else(
             || "Unscheduled".into(),
             |f| {
+                if f.plan_only {
+                    return format!("Model {} · live ETA unknown", date(f.eta, self.at));
+                }
                 format!(
                     "{} → {}   {}",
                     date(f.start, self.at),
@@ -908,7 +911,11 @@ impl View {
                 size(f.reserve),
                 utc(f.eta)
             ));
-            if admitted(e) {
+            if f.plan_only {
+                lines.push(
+                    "Live ETA unknown. The schedule below reserves time for planning.".into(),
+                );
+            } else if admitted(e) {
                 let observed = self.progress(e);
                 lines.push(if observed == "—" {
                     "Stage progress unknown. Times below are estimates.".to_owned()
@@ -967,11 +974,21 @@ impl View {
         for e in self.active() {
             let f = self.forecast(e);
             let placement = lane(e, f);
-            let eta = f.map_or_else(|| "—".into(), |f| date(f.eta, self.at));
-            let remaining = f.map_or_else(|| "—".into(), |f| left(f.eta, self.at));
+            let plan_only = f.is_some_and(|f| f.plan_only);
+            let eta = if plan_only {
+                "Plan only".into()
+            } else {
+                f.map_or_else(|| "—".into(), |f| date(f.eta, self.at))
+            };
+            let remaining = f
+                .filter(|f| !f.plan_only)
+                .map_or_else(|| "—".into(), |f| left(f.eta, self.at));
             let phase_left = f.map_or_else(
                 || "—".into(),
                 |f| {
+                    if f.plan_only {
+                        return "unknown".into();
+                    }
                     let estimate = left(f.phase_eta, self.at);
                     if f.observed_pct(e).is_none() && f.phase_eta > self.at {
                         format!("~{estimate}")
@@ -1013,7 +1030,11 @@ impl View {
             } else {
                 vec![
                     format!("{:>4}  {:<16} {p:>6}", e.epoch, clip(&name, 16)),
-                    format!("      ETA {eta}"),
+                    if plan_only {
+                        "      ETA unknown".into()
+                    } else {
+                        format!("      ETA {eta}")
+                    },
                 ]
             };
             items.push(Item {
@@ -1121,7 +1142,9 @@ impl View {
                 vec![format!("{line}   {resource:>9}"), format!("    {info}")]
             } else {
                 let eta = f.map_or_else(|| "—".into(), |f| date(f.eta, self.at));
-                let when = if self.landed.contains_key(&e.epoch)
+                let when = if f.is_some_and(|f| f.plan_only) {
+                    format!("Model {eta}")
+                } else if self.landed.contains_key(&e.epoch)
                     || (ready(e) && e.prior_verified && !e.held)
                 {
                     info
@@ -1990,6 +2013,7 @@ mod tests {
                     start: at,
                     eta: at + 3000,
                     phase_eta: at + 60,
+                    plan_only: false,
                     reserve: 100,
                     pct: 20.,
                     epoch_pct: 15.,
@@ -2292,6 +2316,28 @@ mod tests {
         }
         assert_eq!(wrap("hello → world", 7), ["hello →", "world"]);
         assert_eq!(wrap("δοκιμή", 3), ["δοκ", "ιμή"]);
+        Ok(())
+    }
+    #[test]
+    fn exhausted_estimate_preserves_schedule_without_a_false_countdown() -> Result<()> {
+        let (_dir, db, r) = sample()?;
+        plan(&db)?;
+        let mut v = View::read(&r)?;
+        v.epochs[0].operation = Some(Uuid::new_v4());
+        let f = v.forecasts.get_mut(&201).unwrap();
+        let mut legacy = serde_json::to_value(&*f)?;
+        legacy.as_object_mut().unwrap().remove("plan_only");
+        assert!(!serde_json::from_value::<Forecast>(legacy)?.plan_only);
+        f.plan_only = true;
+        for width in [42, 77, 137] {
+            let lanes = v.lanes(width);
+            let row = &lanes.items[0];
+            let text = row.rows.join(" ");
+            assert!(text.contains("unknown") && !text.contains("1m 00s"));
+            assert!(row.detail.join(" ").contains("Live ETA unknown"));
+        }
+        assert!(v.schedule(&v.epochs[0]).contains("Model"));
+        assert!(v.range().contains("Finish"));
         Ok(())
     }
     #[test]

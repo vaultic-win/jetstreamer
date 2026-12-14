@@ -99,6 +99,8 @@ pub fn render(db: &State, at: i64) -> Result<String> {
         };
         let landing = if e.landed.is_some() {
             date(e.landed.unwrap_or(0))
+        } else if f.plan_only {
+            format!("{} (plan only)", date(f.eta))
         } else if f.stages.is_empty() {
             "—".into()
         } else {
