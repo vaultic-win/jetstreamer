@@ -1124,6 +1124,7 @@ mod tests {
     fn idle_plan(t: i64) -> Plan {
         Plan {
             observed_ratio: None,
+            measurements: Default::default(),
             id: 1,
             at: t,
             p10: t,

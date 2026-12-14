@@ -11,7 +11,10 @@ use std::{
 };
 
 mod ratio;
+mod sizes;
 pub use ratio::{ObservedRatio, replay_sizes};
+pub use sizes::Measurements;
+use sizes::Priors;
 
 pub const GB: u64 = 1_000_000_000;
 pub const SLOTS: u64 = 432000;
@@ -40,11 +43,28 @@ pub struct Plan {
     /// Weighted measured CAR bytes per JET byte across distinct epochs.
     #[serde(default)]
     pub observed_ratio: Option<ObservedRatio>,
+    /// The same measurement cut prices the calendar, orders and cohort reviews.
+    #[serde(default)]
+    pub measurements: Measurements,
     pub epochs: Vec<Forecast>,
     pub bottleneck: String,
     pub conditional: bool,
 }
 impl Plan {
+    pub(crate) fn size_priors(&self, e: &Epoch) -> Priors {
+        self.measurements.priors(e, self.observed_ratio)
+    }
+
+    pub(crate) fn estimate(&self, e: &Epoch, obs: &[Observation]) -> (u64, u64) {
+        estimate_bytes(e, obs, self.size_priors(e))
+    }
+
+    pub(crate) fn reserve(&self, e: &Epoch, obs: &[Observation], limits: &Limits) -> u64 {
+        let sizes = self.size_priors(e);
+        let (jet, cache) = estimate_bytes(e, obs, sizes);
+        lifetime(e, limits, jet, cache, sizes.snapshot)
+    }
+
     /// The exact remaining cohort at the time of measurement. A verified
     /// archive and checksum leave no stages unless the identity is disputed.
     pub fn unfinished(&self) -> impl Iterator<Item = &Forecast> {
@@ -183,6 +203,9 @@ pub struct Observation {
     pub car: u64,
     pub jet: u64,
     pub cache: u64,
+    /// Peak logical bytes sampled separately from allocated cache blocks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_apparent: Option<u64>,
     pub peak: u64,
     pub warmup: u64,
     pub snapshot: u64,
@@ -260,33 +283,38 @@ pub fn estimate_with_ratio(
     obs: &[Observation],
     observed: Option<ObservedRatio>,
 ) -> (u64, u64) {
-    estimate_bytes(e, obs, observed.and_then(|r| r.project(e.car_bytes)))
+    let measured = Measurements::history(obs);
+    estimate_bytes(e, obs, measured.priors(e, observed))
 }
 
-fn estimate_bytes(e: &Epoch, obs: &[Observation], prior: Option<u64>) -> (u64, u64) {
+fn estimate_bytes(e: &Epoch, obs: &[Observation], sizes: Priors) -> (u64, u64) {
+    let car = sizes.car;
+    let prior = sizes.jet;
     let mut rows = BTreeMap::new();
     let mut lower = (0, 0);
     for o in obs
         .iter()
         .filter(|o| o.profile == e.profile && (o.warmup > 43200) == (e.warmup_slots > 43200))
     {
-        if o.epoch != e.epoch
-            && (o.car == 0 || e.car_bytes == 0 || o.car.abs_diff(e.car_bytes) > e.car_bytes / 4)
-        {
+        if o.epoch != e.epoch && (o.car == 0 || car == 0 || o.car.abs_diff(car) > car / 4) {
             continue;
         }
         if !o.success {
-            lower = (lower.0.max(o.jet), lower.1.max(o.cache));
-        } else if o.car > 0 && e.car_bytes > 0 && o.jet > 0 && o.cache > 0 {
+            lower = (
+                lower.0.max(o.jet),
+                lower
+                    .1
+                    .max(o.cache)
+                    .max(o.cache_apparent.unwrap_or_default()),
+            );
+        } else if o.car > 0 && car > 0 && o.jet > 0 && o.cache > 0 {
             rows.insert(o.epoch, o);
         }
     }
     let fit = |base: u64, get: fn(&Observation) -> u64, lower: u64, prior: Option<u64>| {
         let mut projections = rows
             .values()
-            .map(|o| {
-                ((get(o) as u128 * e.car_bytes as u128).div_ceil(o.car as u128)).min(1 << 60) as u64
-            })
+            .map(|o| ((get(o) as u128 * car as u128).div_ceil(o.car as u128)).min(1 << 60) as u64)
             .collect::<Vec<_>>();
         let q = pct(&mut projections, 95);
         // Held-out maximum must also fit the proposed 5% reduction.
@@ -301,7 +329,8 @@ fn estimate_bytes(e: &Epoch, obs: &[Observation], prior: Option<u64>) -> (u64, u
             .max(lower)
             .max(worst)
     };
-    let jet = if e.owner.is_some() && e.operation.is_none() && !is_delivery(current_phase(e)) {
+    let external = e.owner.is_some() && e.operation.is_none() && !is_delivery(current_phase(e));
+    let jet = if external {
         // An imported producer has no renewable stage window. Its lifetime
         // reserve is a hard claim, so a forecast may only increase it.
         fit(250 * GB, |o| o.jet, lower.0, None)
@@ -312,7 +341,11 @@ fn estimate_bytes(e: &Epoch, obs: &[Observation], prior: Option<u64>) -> (u64, u
     } else {
         fit(250 * GB, |o| o.jet, lower.0, prior)
     };
-    (jet, fit(850 * GB, |o| o.cache, lower.1, None))
+    let cache = fit(850 * GB, |o| o.cache, lower.1, sizes.cache);
+    // Imported writers cannot renew a rolling guard. Preserve their previous
+    // lifetime claim even if nearby coordinated replays were inexpensive.
+    let cache = if external { cache.max(850 * GB) } else { cache };
+    (jet, cache)
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Host {
@@ -570,7 +603,7 @@ fn output_bytes(e: &Epoch, jet: u64) -> u64 {
 /// A download must finish, a transfer must have its whole staging area,
 /// and a replay writer renews its rolling window at every admission.
 pub(crate) fn stage_bytes(e: &Epoch, l: &Limits) -> u64 {
-    stage_bytes_at(e, e.phase, l, now())
+    stage_bytes_at(e, e.phase, l, now(), l.cold_snapshot)
 }
 
 fn fresh(e: &Epoch, at: i64) -> bool {
@@ -580,11 +613,11 @@ fn fresh(e: &Epoch, at: i64) -> bool {
         && (0..=20).contains(&at.saturating_sub(e.sample.at))
 }
 
-fn stage_bytes_at(e: &Epoch, phase: Phase, l: &Limits, at: i64) -> u64 {
+fn stage_bytes_at(e: &Epoch, phase: Phase, l: &Limits, at: i64, snapshot_prior: u64) -> u64 {
     match phase {
         Phase::Planned | Phase::Preflight | Phase::Acquire => {
             let size = if e.snapshot_bytes == 0 {
-                l.cold_snapshot
+                snapshot_prior
             } else {
                 e.snapshot_bytes
             };
@@ -612,11 +645,13 @@ pub fn reserve_with_ratio(
     limits: &Limits,
     observed: Option<ObservedRatio>,
 ) -> u64 {
-    let (jet, cache) = estimate_with_ratio(e, obs, observed);
-    lifetime(e, limits, jet, cache)
+    let measured = Measurements::history(obs);
+    let sizes = measured.priors(e, observed);
+    let (jet, cache) = estimate_bytes(e, obs, sizes);
+    lifetime(e, limits, jet, cache, sizes.snapshot)
 }
 
-fn lifetime(e: &Epoch, limits: &Limits, jet: u64, cache: u64) -> u64 {
+fn lifetime(e: &Epoch, limits: &Limits, jet: u64, cache: u64, snapshot: Option<u64>) -> u64 {
     if e.delivery_complete() {
         return 0;
     }
@@ -625,11 +660,10 @@ fn lifetime(e: &Epoch, limits: &Limits, jet: u64, cache: u64) -> u64 {
     }
     let output =
         output_bytes(e, jet).saturating_add(e.private_tail.map_or(0, |t| t.index_and_log_bytes));
-    let snapshot = if e.snapshot_bytes == 0 {
-        limits.cold_snapshot
-    } else {
-        e.snapshot_bytes
-    };
+    let mut snapshot = snapshot.unwrap_or(limits.cold_snapshot);
+    if e.operation.is_none() && e.owner.is_some() && e.snapshot_bytes == 0 {
+        snapshot = snapshot.max(limits.cold_snapshot);
+    }
     output
         .saturating_add(cache)
         .saturating_add(snapshot)
@@ -643,7 +677,7 @@ fn task<'a>(
     at: i64,
     paused: bool,
     storage: &[StorageSummary],
-    projected: Option<u64>,
+    sizes: Priors,
 ) -> Task<'a> {
     use Phase::*;
     let proof_only = proof_only(e);
@@ -661,19 +695,11 @@ fn task<'a>(
             )
             || (!is_delivery(current) && e.snapshot_bytes == 0)
             || (is_delivery(current) && e.archive_bytes == 0));
-    let (budget, cache) = estimate_bytes(e, obs, projected);
+    let (budget, cache) = estimate_bytes(e, obs, sizes);
     // Use a central estimate for timing. A P95 disk allowance is not the
     // number of bytes expected to traverse the network.
-    let jet = if e.archive_bytes > 0 {
-        e.archive_bytes
-    } else {
-        projected.unwrap_or(budget)
-    };
-    let cold = if e.snapshot_bytes == 0 {
-        l.cold_snapshot
-    } else {
-        e.snapshot_bytes
-    };
+    let jet = sizes.jet.unwrap_or(budget);
+    let cold = sizes.snapshot.unwrap_or(l.cold_snapshot);
     let sequence = [
         (Preflight, 30.),
         (Acquire, cold as f64 / l.transfer_bps),
@@ -694,9 +720,7 @@ fn task<'a>(
         .filter(|o| {
             o.profile == e.profile
                 && (o.warmup > 43200) == (e.warmup_slots > 43200)
-                && (o.car == 0
-                    || e.car_bytes == 0
-                    || o.car.abs_diff(e.car_bytes) <= e.car_bytes / 4)
+                && (o.car == 0 || sizes.car == 0 || o.car.abs_diff(sizes.car) <= sizes.car / 4)
         })
         .collect::<Vec<_>>();
     let failures =
@@ -715,9 +739,11 @@ fn task<'a>(
         let mut by_epoch = BTreeMap::new();
         for o in comparable.iter().filter(|o| o.success) {
             if let Some(&s) = o.seconds.get(&phase).filter(|v| **v > 0) {
-                let duration = if matches!(phase, LocalChecks | Upload | Readback | Playback)
+                let duration = if phase == Acquire && o.snapshot > 0 && sizes.snapshot.is_some() {
+                    (s as f64 * cold as f64 / o.snapshot as f64).max(1.)
+                } else if matches!(phase, LocalChecks | Upload | Readback | Playback)
                     && o.jet > 0
-                    && (e.archive_bytes > 0 || projected.is_some())
+                    && sizes.jet.is_some()
                 {
                     (s as f64 * jet as f64 / o.jet as f64).max(1.)
                 } else {
@@ -792,13 +818,9 @@ fn task<'a>(
     } else if restore.is_some() {
         // A progress sample may be stale or reset on retry. The installed
         // snapshot is the only resident credit justified for this warmup.
-        lifetime(e, l, budget, cache).saturating_sub(if e.snapshot_bytes == 0 {
-            l.cold_snapshot
-        } else {
-            e.snapshot_bytes
-        })
+        lifetime(e, l, budget, cache, sizes.snapshot).saturating_sub(e.snapshot_bytes)
     } else {
-        lifetime(e, l, budget, cache).saturating_sub(e.sample.resident)
+        lifetime(e, l, budget, cache, sizes.snapshot).saturating_sub(e.sample.resident)
     };
     let restore = restore.unwrap_or_default();
     let mut needs = [Use::default(); 3];
@@ -811,7 +833,7 @@ fn task<'a>(
                 REPLAY => l.ram_per_lane,
                 _ => publisher_ram(l),
             },
-            disk: stage_bytes_at(e, stage.phase, l, at).saturating_add(if i == REPLAY {
+            disk: stage_bytes_at(e, stage.phase, l, at, cold).saturating_add(if i == REPLAY {
                 restore.bytes
             } else {
                 0
@@ -1159,11 +1181,12 @@ fn scoped_forecast(
         "invalid restart horizon"
     );
     let observed_ratio = history.observe(cfg, rows, obs, &h.boot, at);
+    let measurements = Measurements::collect(rows, obs, history, &cfg.node, &h.boot, at);
     let mut jobs = rows
         .iter()
         .map(|e| {
-            let projected = observed_ratio.and_then(|r| history.project(e, r));
-            let mut j = task(e, obs, l, at, paused, storage, projected);
+            let sizes = measurements.priors(e, observed_ratio);
+            let mut j = task(e, obs, l, at, paused, storage, sizes);
             if !intake.includes(e.epoch) && !j.live() {
                 // Preserve one row per inventory member, but give inactive
                 // rows no duration, reservation or projected completion.
@@ -1380,6 +1403,7 @@ fn scoped_forecast(
         floor: l.floor + l.guard_margin,
         growth,
         observed_ratio,
+        measurements,
         epochs,
         bottleneck: format!(
             "{} · {} · {}",
@@ -1598,7 +1622,8 @@ mod tests {
             counters(&e, Phase::Generate),
             Some((2 * SLOTS, SLOTS, None))
         );
-        let t = task(&e, &[], &l, AT, false, &[], None);
+        let sizes = Measurements::default().priors(&e, None);
+        let t = task(&e, &[], &l, AT, false, &[], sizes);
         assert_eq!(t.stages[0].phase, Phase::Generate);
         assert_eq!(t.stages[0].base, SLOTS as f64 / l.prior_sps);
         e.sample.slot = Some(260 * SLOTS);
@@ -1638,6 +1663,7 @@ mod tests {
             car: 180 * GB,
             jet: 100 * GB,
             cache: 200 * GB,
+            cache_apparent: None,
             peak: 310 * GB,
             warmup: 0,
             snapshot: 10 * GB,
@@ -1693,6 +1719,78 @@ mod tests {
     }
 
     #[test]
+    fn nearby_samples_price_download_replay_and_delivery_without_qualifying_inputs() -> Result<()> {
+        let (cfg, mut rows, l, h) = fixture(4);
+        for (i, e) in rows[..3].iter_mut().enumerate() {
+            e.phase = Phase::ReadyPair;
+            e.inventory = "ready-pair".into();
+            e.car_bytes = 0;
+            e.archive_bytes = (170 + 10 * i as u64) * GB;
+            e.snapshot_bytes = (20 + i as u64) * GB;
+        }
+        rows[3] = Epoch::new(204, AT);
+        let p = forecast(&cfg, &rows, &l, &h, &[], false, AT)?;
+        assert!(p.observed_ratio.is_none());
+        assert!(p.conditional);
+        let f = &p.epochs[3];
+        let duration = |phase| {
+            let stage = f.stages.iter().find(|s| s.phase == phase).unwrap();
+            stage.end - stage.start
+        };
+        assert_eq!(
+            duration(Phase::Acquire),
+            (21 * GB).div_ceil(l.transfer_bps as u64) as i64
+        );
+        assert_eq!(
+            duration(Phase::Upload),
+            (180 * GB).div_ceil(l.transfer_bps as u64) as i64
+        );
+        assert_eq!(f.reserve, (180 + 850 + 21) * GB + l.staging);
+        assert_eq!(p.reserve(&rows[3], &[], &l), f.reserve);
+        assert_eq!((rows[3].snapshot_bytes, rows[3].archive_bytes), (0, 0));
+        let restored: Plan = serde_json::from_slice(&serde_json::to_vec(&p)?)?;
+        assert_eq!(restored.reserve(&rows[3], &[], &l), f.reserve);
+        let mut legacy = serde_json::to_value(&p)?;
+        legacy.as_object_mut().unwrap().remove("measurements");
+        let legacy: Plan = serde_json::from_value(legacy)?;
+        assert_eq!(
+            legacy.reserve(&rows[3], &[], &l),
+            reserve(&rows[3], &[], &l)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn matched_live_cache_uses_logical_lengths_and_old_guardians_use_blocks() -> Result<()> {
+        let (cfg, mut rows, l, h) = fixture(4);
+        measured(&mut rows[0], &l, SLOTS / 100, 400 * GB, 2 * GB);
+        rows[0].sample.cache = 95 * GB;
+        rows[0].sample.cache_apparent = Some(130 * GB);
+        rows[0].sample.resident = 105 * GB;
+        measured(&mut rows[1], &l, SLOTS / 10, 400 * GB, 20 * GB);
+        rows[1].sample.cache = 120 * GB;
+        rows[2].snapshot_bytes = 0;
+        rows[2].car_bytes = 0;
+        let p = forecast(&cfg, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(p.observed_ratio.unwrap().epochs, 2);
+        assert_eq!(p.estimate(&rows[2], &[]), (200 * GB, 125 * GB));
+        assert_eq!(p.epochs[2].reserve, (15 + 200 + 125) * GB + l.staging);
+        assert_eq!(p.epochs[0].reserve, (15 + 200 + 130 - 105) * GB + l.staging);
+        assert_eq!(p.growth, 2 * l.guard_margin);
+        assert_eq!(p.estimate(&rows[3], &[]), (90 * GB, 125 * GB));
+        let mut external = rows[3].clone();
+        external.phase = Phase::External;
+        active(&mut external, l.ram_per_lane);
+        external.operation = None;
+        assert_eq!(p.reserve(&external, &[], &l), reserve(&external, &[], &l));
+        rows[0].owner.as_mut().unwrap().matched = false;
+        rows[1].sample.at = AT - 21;
+        let stale = forecast(&cfg, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(stale.estimate(&rows[2], &[]), (250 * GB, 850 * GB));
+        Ok(())
+    }
+
+    #[test]
     fn total_ratio_prices_storage_and_transfer_by_paired_bytes() -> Result<()> {
         let (c, mut rows, l, h) = fixture(4);
         let cold = forecast(&c, &rows, &l, &h, &[], false, AT)?;
@@ -1727,7 +1825,9 @@ mod tests {
             p.epochs[2].reserve,
             reserve_with_ratio(&rows[2], &[], &l, p.observed_ratio)
         );
-        assert_eq!(p.epochs[3].reserve, cold.epochs[3].reserve);
+        // The missing CAR uses the median of 180, 240 and 280 GB.
+        assert_eq!(p.epochs[3].reserve, (120 + 850 + 15) * GB + l.staging);
+        assert_eq!(rows[3].car_bytes, 0);
         assert_eq!(p.growth, 2 * l.guard_margin);
         let stage = |f: &Forecast, phase| {
             let s = f.stages.iter().find(|s| s.phase == phase).unwrap();

@@ -452,11 +452,18 @@ impl Order {
         }
     }
 }
-/// Measure allocated blocks, once per inode, without following links.
-fn allocated(dir: &Path) -> Result<u64> {
+#[derive(Default)]
+struct DirectorySize {
+    allocated: u64,
+    apparent: u64,
+}
+
+/// Count each inode once without following links. Logical lengths track the
+/// same regular files as a storage manifest, even when they are sparse.
+fn directory_size(dir: &Path) -> Result<DirectorySize> {
     use std::collections::HashSet;
     let mut paths = vec![dir.to_owned()];
-    let mut size = 0u64;
+    let mut size = DirectorySize::default();
     let mut seen = HashSet::new();
     while let Some(path) = paths.pop() {
         let m = match fs::symlink_metadata(&path) {
@@ -466,8 +473,12 @@ fn allocated(dir: &Path) -> Result<u64> {
         if !seen.insert((m.dev(), m.ino())) {
             continue;
         }
-        size = size.saturating_add(m.blocks().saturating_mul(512));
-        if m.is_dir() {
+        size.allocated = size
+            .allocated
+            .saturating_add(m.blocks().saturating_mul(512));
+        if m.is_file() {
+            size.apparent = size.apparent.saturating_add(m.len());
+        } else if m.is_dir() {
             for d in fs::read_dir(path)? {
                 paths.push(d?.path());
             }
@@ -475,6 +486,19 @@ fn allocated(dir: &Path) -> Result<u64> {
     }
     Ok(size)
 }
+fn allocated(dir: &Path) -> Result<u64> {
+    Ok(directory_size(dir)?.allocated)
+}
+
+fn sample_cache(dir: &Path, s: &mut Sample, replay: bool) -> Result<u64> {
+    let size = directory_size(dir)?;
+    s.cache = s.cache.max(size.allocated);
+    if replay && size.apparent > 0 {
+        s.cache_apparent = s.cache_apparent.max(Some(size.apparent));
+    }
+    Ok(size.allocated)
+}
+
 fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Result<()> {
     let plan = &order.plan;
     let mut s = p.sample.clone();
@@ -484,7 +508,11 @@ fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Re
     let cache = if delivery {
         0
     } else {
-        allocated(&plan.cache_path())?
+        sample_cache(
+            &plan.cache_path(),
+            &mut s,
+            matches!(order.action, Action::Replay),
+        )?
     };
     let size = allocated(&plan.output_dir())?
         + if delivery {
@@ -498,7 +526,6 @@ fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Re
             .parse()?,
     );
     s.at = now();
-    s.cache = cache.max(s.cache);
     s.resident = size;
     s.peak = size.max(s.peak);
     match &order.action {
@@ -950,4 +977,75 @@ pub fn worker(dir: &Path) -> Result<()> {
     result.observed = now();
     publish(&dir.join("result.json"), &serde_json::to_vec(&result)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn cache_sizes_count_sparse_files_once_and_ignore_link_targets() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let cache = temp.path().join("cache");
+        let accounts = cache.join("accounts");
+        fs::create_dir_all(&accounts)?;
+        let sparse = accounts.join("sparse");
+        let bytes = 64 << 20;
+        File::create(&sparse)?.set_len(bytes)?;
+        fs::hard_link(&sparse, cache.join("alias"))?;
+        let index = cache.join("index");
+        fs::write(&index, b"abc")?;
+        fs::write(temp.path().join("outside"), b"outside the cache")?;
+        let link = cache.join("link");
+        symlink(temp.path(), &link)?;
+        let mut blocks = 0;
+        for path in [&cache, &accounts, &sparse, &index, &link] {
+            blocks += fs::symlink_metadata(path)?.blocks();
+        }
+        let mut sample = Sample::default();
+        let resident = sample_cache(&cache, &mut sample, true)?;
+        assert_eq!(resident, blocks * 512);
+        assert_eq!(sample.cache, resident);
+        assert_eq!(sample.cache_apparent, Some(bytes + 3));
+        Ok(())
+    }
+
+    #[test]
+    fn replay_cache_retains_independent_peaks_after_shrink() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let file = temp.path().join("entry");
+        fs::write(&file, b"initial data")?;
+        let mut sample = Sample::default();
+        sample_cache(temp.path(), &mut sample, false)?;
+        assert_eq!(sample.cache_apparent, None);
+        sample_cache(temp.path(), &mut sample, true)?;
+        fs::write(&file, b"x")?;
+        sample.cache = 1 << 40;
+        let current = sample_cache(temp.path(), &mut sample, true)?;
+        assert_eq!(current, allocated(temp.path())?);
+        assert_eq!(sample.cache, 1 << 40);
+        assert_eq!(sample.cache_apparent, Some(12));
+        let data = serde_json::to_value(&sample)?;
+        assert_eq!(serde_json::from_value::<Sample>(data)?, sample);
+        Ok(())
+    }
+
+    #[test]
+    fn older_guardians_and_journals_have_no_apparent_cache_measurement() -> Result<()> {
+        let old = json!(Sample {
+            cache: 42,
+            ..Default::default()
+        });
+        assert!(old.get("cache_apparent").is_none());
+        assert_eq!(serde_json::from_value::<Sample>(old)?.cache_apparent, None);
+        let row: crate::planner::Observation = serde_json::from_value(json!({
+            "epoch": 201, "profile": "default", "car": 100, "jet": 20, "cache": 42,
+            "peak": 90, "warmup": 0, "snapshot": 10, "generation": "1",
+            "success": true, "outcome": "completed", "seconds": {}
+        }))?;
+        assert_eq!(row.cache_apparent, None);
+        assert!(serde_json::to_value(row)?.get("cache_apparent").is_none());
+        Ok(())
+    }
 }

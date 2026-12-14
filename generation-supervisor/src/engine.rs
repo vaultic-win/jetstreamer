@@ -1094,6 +1094,7 @@ fn fit(
     db: &State,
     e: &Epoch,
     cfg: &Config,
+    plan: &planner::Plan,
     offload: Option<&storage::Offload>,
 ) -> Result<Option<Placement>> {
     ensure!(
@@ -1295,12 +1296,7 @@ fn fit(
     {
         return Ok(None);
     }
-    let cost = planner::reserve_with_ratio(
-        e,
-        &obs,
-        l,
-        planner::latest(&db.conn)?.and_then(|p| p.observed_ratio),
-    );
+    let cost = plan.reserve(e, &obs, l);
     let ram_cost = match e.phase {
         Phase::LocalChecks => l.ram_per_lane.min(32 * planner::GIB),
         Phase::Planned | Phase::Acquire => l.ram_per_lane.min(4 * planner::GIB),
@@ -1433,7 +1429,7 @@ fn admit(
     }
     for mut e in ready {
         let key = format!("fit:{}", e.epoch);
-        let checked = fit(db, &e, cfg, offload.as_ref());
+        let checked = fit(db, &e, cfg, &plan, offload.as_ref());
         let Ok(fitted) = checked else {
             gate(&db.conn, &key, checked.map(|_| ()))?;
             continue;
@@ -1617,6 +1613,7 @@ fn record_measurement(
         car: e.car_bytes,
         jet: e.archive_bytes,
         cache: e.sample.cache,
+        cache_apparent: e.sample.cache_apparent,
         peak: e.sample.peak,
         warmup: e.warmup_slots,
         snapshot: e.snapshot_bytes,

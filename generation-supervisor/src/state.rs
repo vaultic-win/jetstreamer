@@ -224,6 +224,9 @@ pub struct Sample {
     pub tps: Option<f64>,
     pub bps: Option<f64>,
     pub cache: u64,
+    /// Peak logical bytes in replay cache files. Older guardians measured only blocks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_apparent: Option<u64>,
     pub resident: u64,
     /// Current memory charged to the complete operation cgroup, including children.
     #[serde(default, skip_serializing_if = "Option::is_none")]

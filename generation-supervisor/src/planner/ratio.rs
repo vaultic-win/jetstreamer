@@ -61,6 +61,22 @@ struct Point {
     sampled: Option<i64>,
 }
 
+/// The guardian can keep its initial Warmup action through generation.
+pub(super) fn local_replay(e: &Epoch, node: &str, boot: &str, at: i64) -> bool {
+    fresh(e, at)
+        && !e.held
+        && !e.imported
+        && e.owner.as_ref().is_some_and(|owner| {
+            owner.matched
+                && !owner.remote
+                && owner.host == node
+                && owner.boot == boot
+                && (owner.phase == Phase::Warmup.name() || owner.phase == Phase::Generate.name())
+                && e.sample.at >= e.since
+                && e.sample.at >= owner.observed
+        })
+}
+
 impl Point {
     fn complete(car: u64, jet: u64) -> Self {
         Self {
@@ -73,20 +89,7 @@ impl Point {
     }
 
     fn live(e: &Epoch, node: &str, boot: &str, at: i64) -> Option<Self> {
-        let owner = e.owner.as_ref()?;
-        // The replay guardian keeps the name of its initial (warmup) action
-        // even when the authenticated worker sample advances to Generate.
-        if !fresh(e, at)
-            || e.held
-            || e.imported
-            || !owner.matched
-            || owner.remote
-            || owner.host != node
-            || owner.boot != boot
-            || (owner.phase != Phase::Warmup.name() && owner.phase != Phase::Generate.name())
-            || e.sample.at < e.since
-            || e.sample.at < owner.observed
-        {
+        if !local_replay(e, node, boot, at) {
             return None;
         }
         Some(Self {
@@ -112,14 +115,11 @@ pub(super) struct History(BTreeMap<u64, Point>);
 impl History {
     /// A peer-derived estimate cannot take back bytes already written by
     /// this attempt. An abandoned output never sets the next attempt's floor.
-    pub(super) fn project(&self, e: &Epoch, ratio: ObservedRatio) -> Option<u64> {
-        let projected = ratio.project(e.car_bytes)?;
-        let written = self
-            .0
+    pub(super) fn written(&self, e: &Epoch) -> u64 {
+        self.0
             .get(&e.epoch)
             .filter(|p| e.phase == Phase::Generate && p.sampled.is_some() && p.attempt == e.attempt)
-            .map_or(0, |p| p.jet);
-        Some(projected.max(written))
+            .map_or(0, |p| p.jet)
     }
 
     pub(super) fn observe(

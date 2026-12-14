@@ -130,11 +130,11 @@ pub(super) fn price(
     let mut by_epoch = std::collections::BTreeMap::new();
     let mut cache = 0;
     for i in first..=last {
-        let (jet, scratch) = rows
-            .iter()
-            .find(|e| e.epoch == i)
-            .map(|e| planner::estimate_with_ratio(e, obs, p.observed_ratio))
-            .unwrap_or((250 * GB, 850 * GB));
+        // A private look-ahead may extend beyond the public range. Give
+        // that output a price without creating an epoch or an assignment.
+        let unknown = Epoch::new(i, p.at);
+        let row = rows.iter().find(|e| e.epoch == i).unwrap_or(&unknown);
+        let (jet, scratch) = p.estimate(row, obs);
         outputs = outputs
             .checked_add(jet)
             .context("oversize archive estimate")?;
@@ -178,6 +178,7 @@ mod tests {
     fn example() -> Plan {
         Plan {
             observed_ratio: None,
+            measurements: Default::default(),
             id: 3,
             at: now(),
             p10: 0,

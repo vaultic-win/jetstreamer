@@ -52,7 +52,11 @@ The TUI uses AM/PM and localizes each timestamp independently, including the day
 
 **CAR:JET** compares the replayed fraction of the CAR with bytes already written. At 3% replay of a 500 GB CAR and 6 GB written it shows 2.50×. The fraction uses precise slot counts, capped at the end of the epoch for a private look-ahead. Slots can vary in size, so the ratio is approximate. The active total divides the sum of comparable processed bytes by the sum of their JET bytes. A pending or stale sample contributes to neither side.
 
-**Plan CAR:JET** also includes durable history. The planner keeps one pair per epoch across restarts and replaces a partial pair with final measurements. It divides each known CAR length by that ratio to forecast JET space and delivery time. Known output sizes take precedence. Missing inputs use the existing size model. Physical guardrails and the separate cache estimate still apply.
+**Plan CAR:JET** also includes durable history. The planner keeps one pair per epoch across restarts and replaces a partial pair with final measurements. When the CAR length is known, the planner divides it by this ratio to forecast JET space and delivery time. The actual archive length takes precedence.
+
+**Size model** in the epoch details shows the planner’s inputs. For each missing size the planner takes the median of up to five closest measured epochs, at most 100 epoch numbers away in either direction. Without a measured CAR length, it prefers nearby finished JET lengths before applying the ratio to an estimated CAR. Estimates never become observations, progress counters or proof of a download.
+
+Cache estimates use peak logical file lengths, counting each inode once. Older workers report allocated blocks as a proxy. The planner compares short and long warmups separately and learns from completed replays and fresh local generation samples with matched owners. It never scales the restored cache by replay percentage. The operating system’s available space and physical allocations still determine what can fit now.
 
 ### Change intake while running
 
@@ -194,7 +198,7 @@ Retain the original import, repair and probe flags where applicable. For fixed c
 
 ### Planner and statistics
 
-The planner rebuilds the remaining schedule on events and at least once per minute while the controller is responsive. It begins with 250 GB for output, 850 GB for cache and the measured snapshot size. It models the remaining stages separately. Admission reserves the current stage, simultaneous writers, staging and free-space floors. Future growth informs the spill target. The forecast can use a snapshot prior until its generation is known. Admission requires measured inputs. Limits also account for RAM and CPU siblings.
+The planner rebuilds the remaining schedule on events and at least once per minute while the controller is responsive. If measurements and nearby estimates are unavailable, it falls back to 250 GB for output, 850 GB for cache and the configured cold snapshot size. It models the remaining stages separately. Admission reserves the current stage, simultaneous writers, staging and free-space floors. Future growth informs the spill target. The forecast can use a snapshot prior until its generation is known. Admission requires measured inputs. Limits also account for RAM and CPU siblings.
 
 `stats` groups observations by runtime, 50 GB Old Faithful CAR bands and warmup length. It reports minimum, maximum, mean, median and P95 for successful output and peak cache sizes, ratios and failed attempts. Failures supply lower bounds. Repeated attempts at one epoch cannot establish enough history for a reduction. Forecasts use measured stage durations, current progress, recent rates and calibrated size projections. With no observations the controller uses three prior scenarios. With data it runs 21 simulations. The range finish and P10–P90 band are conditional when work is paused, blocked or requires unproven resources. Open an epoch to see assumptions and planned stages.
 

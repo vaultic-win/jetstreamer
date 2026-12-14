@@ -1599,6 +1599,21 @@ impl View {
                 if f.plan_only { "Model end" } else { "Finish" },
                 timestamp(f.eta)
             ));
+            if let Some(plan) = &self.plan {
+                let p = plan.size_priors(e);
+                let assumptions = [
+                    ("Snapshot", p.snapshot),
+                    ("CAR", (p.car > 0).then_some(p.car)),
+                    ("JET", p.jet),
+                    ("Cache", p.cache),
+                ]
+                .into_iter()
+                .filter_map(|(name, n)| n.map(|v| format!("{name} {}", size(v))))
+                .collect::<Vec<_>>();
+                if !assumptions.is_empty() {
+                    lines.push(format!("Size model    {}", assumptions.join("    ")));
+                }
+            }
             if f.plan_only {
                 lines.push(
                     "Live ETA unknown. The schedule below reserves time for planning.".into(),
@@ -2404,6 +2419,7 @@ mod tests {
         let at = state::now();
         let p = Plan {
             observed_ratio: None,
+            measurements: Default::default(),
             id: 1,
             at,
             p10: at + 1000,

@@ -972,6 +972,7 @@ pub(super) fn maintenance_plan() -> crate::planner::Plan {
     };
     Plan {
         observed_ratio: None,
+        measurements: Default::default(),
         id: 1,
         at: now,
         p10: now + 3400,
