@@ -183,6 +183,15 @@ impl View {
             .map(Vec::as_slice)
     }
 
+    fn planned_slots(&self) -> Option<(usize, usize)> {
+        let p = self
+            .plan
+            .as_ref()
+            .filter(|p| (0..=70).contains(&self.at.saturating_sub(p.at)))?;
+        let occupied = self.epochs.iter().filter(|e| e.operation.is_some()).count();
+        Some((occupied, p.slots))
+    }
+
     fn start_gate(&self) -> Option<&'static str> {
         if self.controller.is_none() {
             Some("controller offline")
@@ -206,15 +215,23 @@ impl View {
         } else if self
             .gates
             .iter()
-            .any(|g| g.starts_with("Gate storage   Recheck capacity"))
-        {
-            Some("R2 batch")
-        } else if self
-            .gates
-            .iter()
             .any(|g| g.starts_with("Gate storage   Disk pressure"))
         {
             Some("storage pressure")
+        } else if !self.stale()
+            && self.owners_checked.is_some()
+            && self
+                .planned_slots()
+                .is_some_and(|(used, slots)| slots > 0 && used == slots)
+        {
+            // The batch gate can clear between ticks without opening a lane.
+            Some("All planned slots busy")
+        } else if self
+            .gates
+            .iter()
+            .any(|g| g.starts_with("Gate storage   Recheck capacity"))
+        {
+            Some("R2 batch")
         } else {
             None
         }
@@ -229,16 +246,11 @@ impl View {
                 _ => queued += 1,
             }
         }
-        let occupied = self.epochs.iter().filter(|e| e.operation.is_some()).count();
-        let slots = self
-            .plan
-            .as_ref()
-            .filter(|p| (0..=70).contains(&self.at.saturating_sub(p.at)));
         // The planner's slot count is an estimate. Missing or expired measurements
         // must never read as idle hardware, even when no operation is recorded.
-        let idle = slots.map_or_else(
+        let idle = self.planned_slots().map_or_else(
             || "Idle unknown".to_string(),
-            |p| format!("Est. idle {}/{}", p.slots.saturating_sub(occupied), p.slots),
+            |(occupied, slots)| format!("Est. idle {}/{slots}", slots.saturating_sub(occupied)),
         );
         let gate = self.start_gate().unwrap_or("fit required");
         let disk = if self.routes["at"]
@@ -315,8 +327,18 @@ impl View {
             } else {
                 pct(n)
             }
-        } else if !current && e.sample.at > 0 {
+        } else if !recent && e.sample.at > 0 {
             "Stale".into()
+        } else if !current && e.operation.is_some() {
+            // The controller can observe a stage change a few seconds after
+            // the worker sampled it. Keep the previous counters hidden.
+            "Awaiting sample".into()
+        } else if current
+            && e.operation.is_some()
+            && e.phase == Phase::Warmup
+            && e.sample.slot.is_none()
+        {
+            "Awaiting first slot".into()
         } else {
             "—".into()
         };

@@ -3338,6 +3338,67 @@ mod tests {
     }
 
     #[test]
+    fn planned_slots_explain_waiting_downloads_even_during_a_transfer() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut view = View::read(&reader)?;
+        view.controller = Some(44);
+        view.owners_checked = Some(view.at);
+        view.mode = "EXECUTE";
+        view.gates
+            .push("Gate storage   Recheck capacity between R2 batches".into());
+        view.epochs[1].operation = Some(Uuid::new_v4());
+        view.epochs[1].phase = Phase::Generate;
+        view.epochs[2].phase = Phase::Acquire;
+        view.epochs[2].inventory = "missing".into();
+        let next = |v: &View| {
+            v.lanes(132)
+                .items
+                .into_iter()
+                .find(|r| r.key == "epoch:203")
+                .unwrap()
+                .rows
+                .join(" ")
+        };
+        assert!(next(&view).contains("All planned slots busy"));
+        assert!(view.capacity().contains("All planned slots busy"));
+        view.mode = "EXECUTE PAUSED";
+        assert!(next(&view).contains("admissions paused"));
+        view.mode = "EXECUTE";
+        view.plan.as_mut().unwrap().slots = 2;
+        assert!(next(&view).contains("R2 batch"));
+        view.plan.as_mut().unwrap().slots = 1;
+        view.at += 71;
+        assert!(next(&view).contains("R2 batch"));
+        Ok(())
+    }
+
+    #[test]
+    fn stage_change_distinguishes_pending_counters_from_expired_samples() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut view = View::read(&reader)?;
+        view.controller = Some(44);
+        view.owners_checked = Some(view.at);
+        let e = &mut view.epochs[1];
+        e.operation = Some(Uuid::new_v4());
+        e.phase = Phase::Generate;
+        e.since = view.at - 5;
+        e.sample.at = e.since - 3;
+        e.sample.tps = Some(9876.);
+        let line = |v: &View| v.lanes(132).items[0].rows.join(" ");
+        let changed = line(&view);
+        assert!(changed.contains("Awaiting sample") && !changed.contains("9876"));
+        view.epochs[1].phase = Phase::Warmup;
+        view.epochs[1].sample.at = view.at;
+        view.epochs[1].sample.tps = None;
+        assert!(line(&view).contains("Awaiting first slot"));
+        view.epochs[1].sample.at = view.at - 181;
+        assert!(line(&view).contains("Stale"));
+        Ok(())
+    }
+
+    #[test]
     fn retained_owner_records_do_not_override_this_generations_claims() -> Result<()> {
         let (mut view, mut prior) = traffic_fixture()?;
         prior.owner.as_mut().unwrap().matched = false;
