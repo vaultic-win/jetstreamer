@@ -164,6 +164,15 @@ fn routes_deduplicate_joint_inputs_and_charge_staging_without_admitting() -> Res
     routes::report(&db, None, &plan, true, true)?;
     let report = get::<Value>(&db.conn, "routes")?.unwrap();
     assert_eq!(report["after_reserves_bytes"], 90);
+    assert_eq!(
+        report["scratch_path"],
+        format!(
+            "s3://{}/generation-supervisor-{}-scratch/",
+            r2::BUCKET,
+            db.config.node
+        )
+    );
+    assert_eq!(report["scratch"], "R2 scratch unbound");
     assert_eq!(report["independent_input_checks"][0]["epoch"], 258);
     assert_eq!(report["joint_inputs"], json!([267, 268]));
     assert_eq!(report["import_holds"], json!([269]));
@@ -557,5 +566,149 @@ fn legacy_drain_releases_only_the_original_resource_claim() -> Result<()> {
     claim["ticks"] = json!(old.ticks);
     let good = bind("reviewed", claim)?;
     validate_handoff(&db, &closed, &good, "fresh-private-replay")?;
+    Ok(())
+}
+
+fn diagnosed_replay() -> Result<(TempDir, State, Epoch, ReplayPlan, Order)> {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, db, mut e, p) = campaign()?;
+    let n = e.epoch;
+    e.inventory = "missing".into();
+    e.transition(Phase::Preflight, "checked")?;
+    e.transition(Phase::Acquire, "fetched")?;
+    e.transition(Phase::Warmup, "installed")?;
+    let s = store(&db)?;
+    fs::write(p.snapshot_path(), b"snapshot bytes")?;
+    s.close(e.artifacts[0])?;
+    s.release(e.artifacts[0], &format!("e{n}-a1"))?;
+    s.pin(e.artifacts[0], &format!("replay-{n}-1"))?;
+    drop(s);
+    fs::create_dir(p.cache_path().join("accounts"))?;
+    fs::write(p.cache_path().join("accounts/100.1"), b"unusable cache")?;
+    fs::write(p.archive_path(), b"")?;
+    fs::set_permissions(p.archive_path(), fs::Permissions::from_mode(0o600))?;
+    let (o, mut r) = intent(&db, &mut e, &p, Action::Replay)?;
+    r.owner.unit = format!("generation-supervisor-{n}-{}.scope", o.id.simple());
+    r.owner.cgroup = format!("/user.slice/{}", r.owner.unit);
+    r.exit = Some(1);
+    r.safe = false;
+    r.error = Some("Warm up failed: Warm up engine returned Some(1), outputs retained".into());
+    publish(&o.dir.join("owner.json"), &serde_json::to_vec(&r.owner)?)?;
+    publish(&o.dir.join("result.json"), &serde_json::to_vec(&r)?)?;
+    finished(&db, &mut e, &o, &r)?;
+    // A repair completed on a later turn following a temporary outage.
+    e.restart_after = now() - 1;
+    db.save(&mut e, "repair_waiting")?;
+    let cfg = repair::Config::default();
+    let ticket: String = db
+        .conn
+        .query_row("SELECT id FROM tickets", [], |r| r.get(0))?;
+    let out = repair::Outcome {
+        epoch: n,
+        ticket,
+        attempt: 1,
+        retry_from: Phase::Reconcile,
+        retry: false,
+        patch: None,
+        proof: None,
+        diagnosis: "replay_bug".into(),
+        reason: "Repair needs independent diagnosis and review".into(),
+    };
+    db.transaction(|c| {
+        let advice = json!({"diagnosis":out.diagnosis,"analysis":"failed production run",
+                            "status":out.reason,"patch":null,"proof":null,"turn":1});
+        c.execute(
+            "INSERT INTO turns(epoch,ticket,role,message) VALUES(?,?,'assistant',?)",
+            params![n, out.ticket, advice.to_string()],
+        )?;
+        put(
+            c,
+            &format!("repair:{}", out.ticket),
+            &json!({"ready":out,"sent":1,"due":0,"running":null,"blocker":"",
+                "config":sha(serde_json::to_vec(&cfg)?),"evidence_seq":0}),
+        )
+    })?;
+    assert!(repair_tick(&db, &cfg)?);
+    e = db.epoch(n)?;
+    assert_eq!(e.restart_after, 0);
+    Ok((root, db, e, p, o))
+}
+
+#[test]
+fn diagnosed_failure_releases_only_unusable_cache_and_empty_output() -> Result<()> {
+    let (_root, db, e, p, order) = diagnosed_replay()?;
+    for _ in 0..2 {
+        retirement::sweep_failed(&db, &storage::explain(&db.conn, &db.config.node)?)?;
+    }
+    let after = db.epoch(e.epoch)?;
+    assert_eq!(after.phase, Phase::Attention);
+    assert!(after.artifacts.is_empty());
+    for row in storage::explain(&db.conn, &db.config.node)? {
+        if row.id == e.artifacts[0] {
+            assert!(!row.consumers.is_empty());
+        } else {
+            assert!(matches!(row.kind, Kind::Cache | Kind::Failure));
+            assert_eq!(row.reason, "eligible");
+        }
+    }
+    assert!(p.snapshot_path().exists() && order.dir.join("result.json").exists());
+    Ok(())
+}
+
+#[test]
+fn diagnosed_failure_preserves_ambiguous_or_referenced_attempts() -> Result<()> {
+    for case in [
+        "payload", "sidecar", "retry", "patch", "pending", "drain", "owner", "reader", "held",
+        "imported", "evidence", "landing", "future",
+    ] {
+        let (_root, db, mut e, p, order) = diagnosed_replay()?;
+        match case {
+            "payload" => fs::write(p.archive_path(), b"possibly usable")?,
+            "sidecar" => fs::write(p.archive_path().with_extension("jet.sha256"), b"x")?,
+            "retry" | "patch" => {
+                let field = if case == "retry" { "retry" } else { "patch" };
+                let replacement = if case == "retry" {
+                    json!(true)
+                } else {
+                    json!(sha("patch"))
+                };
+                db.conn.execute(
+                    "UPDATE tickets SET result=json_set(result,?,json(?))",
+                    params![format!("$.{field}"), replacement.to_string()],
+                )?;
+            }
+            "pending" => {
+                db.conn.execute("UPDATE tickets SET result=NULL", [])?;
+            }
+            "drain" => fs::write(order.dir.join("drain.json"), b"{}")?,
+            "owner" => fs::write(order.dir.join("owner.json"), b"{}")?,
+            "reader" => store(&db)?.pin(e.artifacts[2], "additional-reader")?,
+            "future" => {
+                e.restart_after = now() + 300;
+                db.save(&mut e, "deferred")?;
+            }
+            "held" | "imported" => {
+                e.held = case == "held";
+                e.imported = case == "imported";
+                db.save(&mut e, "protected")?;
+            }
+            "evidence" => fs::write(p.cache_path().join("receipt.json"), b"diagnostic")?,
+            "landing" => {
+                db.conn.execute(
+                    "INSERT INTO landings VALUES(?,?,?,?)",
+                    params![e.epoch, "landing", now(), "{}"],
+                )?;
+            }
+            _ => unreachable!(),
+        }
+        retirement::sweep_failed(&db, &storage::explain(&db.conn, &db.config.node)?)?;
+        assert_eq!(db.epoch(e.epoch)?.artifacts, e.artifacts, "{case}");
+        assert!(
+            storage::explain(&db.conn, &db.config.node)?
+                .iter()
+                .all(|r| !r.consumers.is_empty()),
+            "{case}"
+        );
+    }
     Ok(())
 }

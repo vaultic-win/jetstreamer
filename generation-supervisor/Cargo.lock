@@ -661,6 +661,7 @@ dependencies = [
  "md-5",
  "ratatui",
  "reqwest",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

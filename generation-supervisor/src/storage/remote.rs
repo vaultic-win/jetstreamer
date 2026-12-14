@@ -8,20 +8,54 @@ use reqwest::{
     blocking::{Client, Response},
 };
 use std::{io::Read, time::Duration};
+mod envelope;
+use envelope::Cipher;
 
-/// Immutable enrollment issued after private bucket and external access-policy
-/// verification. owner.json is a pre-provisioned, read-only capability marker.
+/// The campaign selects a derived production directory. The two marker
+/// fields retain byte-for-byte compatibility with legacy private manifests.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ScratchScope {
     pub account: String,
     pub bucket: String,
     pub node: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub owner_sha256: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub private_scope_receipt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub campaign: Option<Uuid>,
 }
 impl ScratchScope {
+    pub(crate) fn production(
+        dst: &crate::r2::Destination,
+        node: &str,
+        campaign: Uuid,
+    ) -> Result<Self> {
+        dst.validate()?;
+        let scope = Self {
+            account: dst.account.clone(),
+            bucket: dst.bucket.clone(),
+            node: node.into(),
+            owner_sha256: String::new(),
+            private_scope_receipt: String::new(),
+            campaign: Some(campaign),
+        };
+        scope.validate()?;
+        Ok(scope)
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         check_node(&self.node)?;
+        if let Some(id) = self.campaign {
+            ensure!(
+                !id.is_nil()
+                    && self.owner_sha256.is_empty()
+                    && self.private_scope_receipt.is_empty(),
+                "mixed scratch enrollment"
+            );
+            return self.destination().validate();
+        }
         check_hash(&self.owner_sha256)?;
         check_hash(&self.private_scope_receipt)?;
         ensure!(
@@ -38,13 +72,23 @@ impl ScratchScope {
             "invalid bucket name"
         );
         ensure!(
-            self.bucket.len() >= 3 && self.bucket != "solana-archive-with-accounts-data",
-            "dedicated private bucket required"
+            self.bucket.len() >= 3 && self.bucket != crate::r2::BUCKET,
+            "production scratch requires the derived campaign directory"
         );
         Ok(())
     }
     pub fn prefix(&self) -> String {
-        format!("generation-supervisor-{}-scratch/", self.node)
+        Self::node_prefix(&self.node)
+    }
+    pub fn node_prefix(node: &str) -> String {
+        format!("generation-supervisor-{node}-scratch/")
+    }
+    fn destination(&self) -> crate::r2::Destination {
+        crate::r2::Destination {
+            account: self.account.clone(),
+            bucket: self.bucket.clone(),
+            public_origin: crate::r2::PUBLIC_ORIGIN.into(),
+        }
     }
 }
 
@@ -110,7 +154,7 @@ impl Removal<'_> {
 }
 
 /// Trusted transport boundary. Missing means authenticated NoSuchKey only.
-/// Implementations must have independent node-scoped access controls.
+/// Implementations must confine every request to the enrolled node.
 pub trait ScratchBackend {
     fn scope(&self) -> &ScratchScope;
     fn authenticate_owner(&self) -> Result<()>;
@@ -142,12 +186,38 @@ pub struct R2Scratch {
     access: String,
     secret: String,
     authority: Option<(String, i64)>,
+    cipher: Option<Cipher>,
 }
 impl R2Scratch {
-    /// Run from a blocking executor with a broker-issued private scratch role.
-    /// Credentials and signed headers are never serialized or included in errors.
+    /// Compatibility for previously enrolled private stores. Explicit keys
+    /// cannot select production, even if they happen to work there.
     pub fn new(scope: ScratchScope, access: String, secret: String) -> Result<Self> {
+        ensure!(
+            scope.campaign.is_none(),
+            "production scratch requires a campaign release"
+        );
+        Self::connect(scope, access, secret, None)
+    }
+    pub(super) fn production(
+        db: &crate::state::State,
+        scope: &ScratchScope,
+        expires: i64,
+    ) -> Result<Self> {
+        let (access, secret) = scope.destination().credentials()?;
+        let cipher = Cipher::load(db, scope, expires)?;
+        Self::connect(scope.clone(), access, secret, Some(cipher))
+    }
+    fn connect(
+        scope: ScratchScope,
+        access: String,
+        secret: String,
+        cipher: Option<Cipher>,
+    ) -> Result<Self> {
         scope.validate()?;
+        ensure!(
+            scope.campaign.is_some() == cipher.is_some(),
+            "missing scratch encryption"
+        );
         ensure!(
             !access.is_empty()
                 && access.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -168,6 +238,7 @@ impl R2Scratch {
             access,
             secret,
             authority: None,
+            cipher,
         })
     }
     /// The parent validates both signed receipts against this exact role, account,
@@ -180,6 +251,12 @@ impl R2Scratch {
     ) -> Result<Self> {
         check_hash(authority)?;
         check_hash(conditional_probe)?;
+        if let Some(cipher) = &self.cipher {
+            ensure!(
+                authority == cipher.grant,
+                "different production scratch grant"
+            );
+        }
         ensure!(
             authority != conditional_probe && valid_until > now(),
             "separate current cleanup authority and conditional test required"
@@ -203,6 +280,44 @@ impl R2Scratch {
         check_hash(&o.digest)
     }
 
+    // Validate the final wire key independently of all journal lookups.
+    fn check_request(
+        &self,
+        method: &Method,
+        key: &str,
+        condition: Option<(&str, &str)>,
+    ) -> Result<()> {
+        self.scope.validate()?;
+        if let Some(cipher) = &self.cipher {
+            ensure!(now() < cipher.expires, "production scratch release expired");
+        }
+        let tail = key
+            .strip_prefix(&self.scope.prefix())
+            .context("foreign scratch prefix")?;
+        match (method, condition) {
+            (&Method::GET, None) if tail == "owner.json" && self.cipher.is_none() => return Ok(()),
+            (&Method::GET, None) | (&Method::PUT, Some(("if-none-match", "*"))) => {}
+            (&Method::DELETE, Some(("if-match", tag))) => valid_tag(tag)?,
+            _ => bail!("disallowed scratch request"),
+        }
+        let (set, leaf) = tail.split_once('/').context("missing scratch set")?;
+        let id = Uuid::parse_str(set)?;
+        ensure!(
+            id.get_version_num() == 4 && id.to_string() == set,
+            "invalid scratch set"
+        );
+        let (part, digest) = leaf.rsplit_once('-').context("missing scratch digest")?;
+        check_hash(digest)?;
+        if part != "manifest" {
+            let n = part
+                .strip_prefix("blob-")
+                .context("unexpected scratch member")?
+                .parse::<usize>()?;
+            ensure!(part == format!("blob-{n:08}"), "invalid scratch ordinal");
+        }
+        Ok(())
+    }
+
     fn request(
         &self,
         method: Method,
@@ -210,15 +325,7 @@ impl R2Scratch {
         body: &[u8],
         condition: Option<(&str, &str)>,
     ) -> Result<Response> {
-        self.scope.validate()?;
-        ensure!(
-            key.starts_with(&self.scope.prefix())
-                && key
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"/-._".contains(&b))
-                && !key.contains(".."),
-            "invalid scratch key"
-        );
+        self.check_request(&method, key, condition)?;
         let host = format!("{}.r2.cloudflarestorage.com", self.scope.account);
         let path = format!("/{}/{}", self.scope.bucket, key);
         let timestamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
@@ -315,6 +422,10 @@ impl ScratchBackend for R2Scratch {
         &self.scope
     }
     fn authenticate_owner(&self) -> Result<()> {
+        if let Some(cipher) = &self.cipher {
+            ensure!(now() < cipher.expires, "production scratch release expired");
+            return self.scope.validate();
+        }
         let data = self
             .get(&format!("{}owner.json", self.scope.prefix()), 4096)?
             .context("scratch prefix not enrolled")?;
@@ -334,11 +445,25 @@ impl ScratchBackend for R2Scratch {
     }
     fn fetch(&self, o: &Object) -> Result<Option<Download>> {
         self.bound(o)?;
+        if let Some(cipher) = &self.cipher {
+            let Some(mut data) = self.get(&o.key(), o.length + envelope::OVERHEAD)? else {
+                return Ok(None);
+            };
+            data.body = cipher.open(o, data.body)?;
+            return Ok(Some(data));
+        }
         self.get(&o.key(), o.length)
     }
     fn put_if_absent(&self, o: &Object, body: &[u8]) -> Result<String> {
         self.bound(o)?;
-        o.verify(body)?;
+        let encrypted;
+        let body = if let Some(cipher) = &self.cipher {
+            encrypted = cipher.seal(o, body)?;
+            encrypted.as_slice()
+        } else {
+            o.verify(body)?;
+            body
+        };
         let response = self.request(Method::PUT, &o.key(), body, Some(("if-none-match", "*")))?;
         ensure!(
             response.status() == StatusCode::OK,
@@ -378,10 +503,22 @@ impl ScratchBackend for R2Scratch {
 impl R2Scratch {
     pub(super) fn role_binding(&self) -> String {
         // The durable record contains no credential material.
+        if let Some(cipher) = &self.cipher {
+            return sha(
+                format!("{}:{}:{}", cipher.grant, cipher.fingerprint, self.access).as_bytes(),
+            );
+        }
         sha(format!("{}:{}", self.scope.owner_sha256, self.access).as_bytes())
+    }
+    pub(super) fn production_grant(&self) -> Option<&str> {
+        self.cipher.as_ref().map(|k| k.grant.as_str())
     }
     pub(super) fn authorize_probe(&self, permission: &str) -> Result<()> {
         self.authenticate_owner()?;
+        if let Some(grant) = self.production_grant() {
+            ensure!(grant == permission, "wrong production scratch permission");
+            return Ok(());
+        }
         let owner = self
             .get(&format!("{}owner.json", self.scope.prefix()), 4096)?
             .context("owner unavailable")?;

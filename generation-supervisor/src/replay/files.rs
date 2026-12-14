@@ -226,6 +226,20 @@ pub struct FileProof {
     pub identity: Identity,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BadChecksum {
+    sha256: String,
+    crc32c: String,
+    md5: Option<String>,
+}
+impl std::fmt::Display for BadChecksum {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("snapshot checksum mismatch")
+    }
+}
+impl std::error::Error for BadChecksum {}
+
 pub(super) fn measure(path: &Path, snapshot: Option<&Snapshot>) -> Result<FileProof> {
     let (mut file, stamp) = open(path)?;
     ensure!(
@@ -254,20 +268,23 @@ pub(super) fn measure(path: &Path, snapshot: Option<&Snapshot>) -> Result<FilePr
         left -= chunk as u64;
     }
     unchanged(path, &file, &stamp)?;
+    let sha256 = hex::encode(sha.finalize());
     if let Some(s) = snapshot {
-        ensure!(
-            STANDARD.encode(checksum.finalize().to_be_bytes()) == s.crc32c,
-            "snapshot CRC32C mismatch"
-        );
-        ensure!(
-            md5.map(|m| STANDARD.encode(m.finalize())) == s.md5_hash,
-            "snapshot MD5 mismatch"
-        );
+        let crc32c = STANDARD.encode(checksum.finalize().to_be_bytes());
+        let md5 = md5.map(|m| STANDARD.encode(m.finalize()));
+        if crc32c != s.crc32c || md5 != s.md5_hash {
+            return Err(BadChecksum {
+                sha256,
+                crc32c,
+                md5,
+            }
+            .into());
+        }
     }
     Ok(FileProof {
         path: path.to_owned(),
         bytes: stamp.length,
-        sha256: hex::encode(sha.finalize()),
+        sha256,
         identity: stamp,
     })
 }
@@ -314,6 +331,18 @@ pub(super) fn put_once(dest: &Path, bytes: &[u8]) -> Result<()> {
     publish(&staged, dest)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Interrupted {
+    intent_sha256: String,
+    #[serde(alias = "short")]
+    staged: Identity,
+    #[serde(default)]
+    rejected: Option<BadChecksum>,
+    path: PathBuf,
+    parked: PathBuf,
+}
+
 impl ReplayPlan {
     pub(super) fn sdk_staging_path(&self) -> PathBuf {
         self.snapshot_dir().join("snapshot.partial_.gstmp")
@@ -340,12 +369,140 @@ impl ReplayPlan {
         put_once(&path, &bytes)
     }
 
+    fn managed_download(&self) -> bool {
+        self.storage.is_some()
+            && self
+                .snapshot_dir()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| {
+                    uuid::Uuid::parse_str(n)
+                        .is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == n)
+                })
+    }
+
+    // The recovery journal precedes rename. A crash can leave the source,
+    // the isolated file, or just the journal. Keep the receipt in the
+    // attempt's private evidence directory so a later valid input can park.
+    fn finish_interruption(&self, directory: &File, token: uuid::Uuid) -> Result<()> {
+        let dir = self.snapshot_dir();
+        ensure!(
+            self.managed_download() && !self.root.starts_with(&dir),
+            "unmanaged download"
+        );
+        let name = format!(".interrupted-{token}.json");
+        let path = dir.join(&name);
+        let (intent, expected) = self.intent()?;
+        let (claim, claim_id) = open(&intent)?;
+        let (record, record_id) = open(&path)?;
+        let bytes = small(&path, 64 * 1024)?;
+        let r: Interrupted = serde_json::from_slice(&bytes)?;
+        let stamp = directory.metadata()?;
+        let owner = unsafe { libc::geteuid() };
+        let current_dir = || -> Result<()> {
+            let m = fs::symlink_metadata(&dir)?;
+            ensure!(
+                m.is_dir() && (m.dev(), m.ino()) == (stamp.dev(), stamp.ino()),
+                "snapshot directory rebound"
+            );
+            Ok(())
+        };
+        current_dir()?;
+        ensure!(
+            [&claim_id, &record_id]
+                .iter()
+                .all(|id| id.uid == owner && id.device == stamp.dev() && id.mode & 0o7777 == 0o400)
+                && small(&intent, 64 * 1024)? == expected
+                && r.intent_sha256 == digest(&expected)
+                && r.staged.uid == owner
+                && r.staged.device == stamp.dev()
+                && r.staged.link_count == 1
+                && r.staged.mode == (libc::S_IFREG | 0o600)
+                && (if r.rejected.is_some() {
+                    r.staged.length == self.snapshot.size
+                } else {
+                    r.staged.length < self.snapshot.size
+                })
+                && (r.path == self.staging_path()
+                    || (r.rejected.is_none() && r.path == self.sdk_staging_path()))
+                && r.parked == dir.join(format!(".interrupted-{token}")),
+            "foreign interrupted download journal"
+        );
+        // If the crash preceded the rename, the original inode must still
+        // match, including ctime. Never consume a journal for a replacement.
+        match fs::symlink_metadata(&r.path) {
+            Ok(_) => {
+                let (source, id) = open(&r.path)?;
+                let _held = RecoveryLock::acquire(&source)?;
+                ensure!(id == r.staged, "interrupted staging file changed");
+                unchanged(&intent, &claim, &claim_id)?;
+                unchanged(&path, &record, &record_id)?;
+                current_dir()?;
+                unchanged(&r.path, &source, &id)?;
+                publish(&r.path, &r.parked)?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+        let mut original = r.staged;
+        match fs::symlink_metadata(&r.parked) {
+            Ok(_) => {
+                let (file, id) = open(&r.parked)?;
+                let _held = RecoveryLock::acquire(&file)?;
+                original.changed_seconds = id.changed_seconds;
+                original.changed_nanoseconds = id.changed_nanoseconds;
+                ensure!(original == id, "isolated download changed");
+                if let Some(bad) = &r.rejected {
+                    let err = measure(&r.parked, Some(&self.snapshot))
+                        .err()
+                        .context("isolated snapshot has valid bytes")?;
+                    ensure!(
+                        err.downcast_ref::<BadChecksum>() == Some(bad),
+                        "checksum failure did not reproduce"
+                    );
+                }
+                unchanged(&intent, &claim, &claim_id)?;
+                unchanged(&path, &record, &record_id)?;
+                current_dir()?;
+                unchanged(&r.parked, &file, &id)?;
+                fs::remove_file(&r.parked)?;
+                directory.sync_all()?;
+                ensure!(
+                    file.metadata()?.nlink() == 0,
+                    "discarded download still linked"
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+        ensure_private(&self.root, true)?;
+        let archived = self.root.join(name);
+        put_once(&archived, &bytes)?;
+        File::open(&self.root)?.sync_all()?;
+        current_dir()?;
+        unchanged(&path, &record, &record_id)?;
+        fs::remove_file(&path)?;
+        directory.sync_all()?;
+        Ok(())
+    }
+
     /// Call in the replacement executor under its exclusive epoch lock, only
     /// after previous scope drain and a fresh accept_preflight. The intent
     /// binds the previous successful metadata probe to this same generation,
     /// attempt and private directory inode. Never trust the SDK's filename
     /// alone. Unknown files and full-sized checksum failures are preserved.
     pub fn recover_download(&self) -> Result<Option<FileProof>> {
+        self.reconcile_staging(false)
+    }
+
+    /// Only the executor that just drained this download can discard a
+    /// checksum-invalid full write. Keep the integrity failure visible.
+    pub(crate) fn completed_download(&self, metadata: &[u8]) -> Result<FileProof> {
+        self.accept_preflight(metadata)?;
+        self.reconcile_staging(true)?.context("incomplete download")
+    }
+
+    fn reconcile_staging(&self, just_downloaded: bool) -> Result<Option<FileProof>> {
         self.validate()?;
         let dir = self.snapshot_dir();
         let present = |p: &Path| -> Result<bool> {
@@ -366,6 +523,24 @@ impl ReplayPlan {
         let _directory_lock =
             RecoveryLock::acquire(&directory).context("snapshot recovery already active")?;
         let stamp = directory.metadata()?;
+        if self.managed_download() {
+            for entry in fs::read_dir(&dir)? {
+                let name = entry?.file_name();
+                let Some(id) = name
+                    .to_str()
+                    .and_then(|s| s.strip_prefix(".interrupted-"))
+                    .and_then(|s| s.strip_suffix(".json"))
+                else {
+                    continue;
+                };
+                if let Ok(token) = uuid::Uuid::parse_str(id)
+                    && token.get_version_num() == 4
+                    && token.to_string() == id
+                {
+                    self.finish_interruption(&directory, token)?;
+                }
+            }
+        }
         let target = self.snapshot_path();
         let mut files = Vec::new();
         for p in [target.clone(), self.staging_path(), self.sdk_staging_path()] {
@@ -380,6 +555,10 @@ impl ReplayPlan {
         if path == target {
             return self.verify_snapshot().map(Some);
         }
+        ensure!(
+            !just_downloaded || path == self.staging_path(),
+            "SDK staging still present after download"
+        );
         let (intent, expected) = self.intent()?;
         let (claim, claim_id) = open(&intent).context("missing or unsafe download intent")?;
         ensure!(
@@ -396,26 +575,27 @@ impl ReplayPlan {
             "foreign or executable staging file"
         );
         unchanged(&intent, &claim, &claim_id)?;
-        if id.length == self.snapshot.size {
-            return self.install_from(&path).map(Some);
-        }
+        let rejected = if id.length == self.snapshot.size {
+            match self.install_from(&path) {
+                Ok(proof) => return Ok(Some(proof)),
+                Err(err) if just_downloaded && err.is::<BadChecksum>() => {
+                    Some(err.downcast::<BadChecksum>()?)
+                }
+                Err(err) => return Err(err),
+            }
+        } else {
+            None
+        };
         ensure!(
-            id.length < self.snapshot.size
-                && id.mode & 0o7777 == 0o600
-                && self.storage.is_some()
-                && dir
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|s| uuid::Uuid::parse_str(s)
-                        .is_ok_and(|u| u.get_version_num() == 4 && u.to_string() == s)),
+            id.length <= self.snapshot.size && id.mode & 0o7777 == 0o600 && self.managed_download(),
             "retain oversized, non-private or unmanaged staging data"
         );
-        // Move the known short write to a fresh name before unlink. A changed
+        // Move the known bad write to a fresh name before unlink. A changed
         // inode, link count or any metadata mismatch preserves it for review.
         // An interruption leaves only this attempt's registered artifact.
         let token = uuid::Uuid::new_v4();
         let parked = dir.join(format!(".interrupted-{token}"));
-        let receipt = serde_json::json!({"intent_sha256":digest(&expected),"short":id,"path":path,"parked":parked});
+        let receipt = serde_json::json!({"intent_sha256":digest(&expected),"staged":id,"path":path,"parked":parked,"rejected":rejected});
         put_once(
             &dir.join(format!(".interrupted-{token}.json")),
             &serde_json::to_vec(&receipt)?,
@@ -423,20 +603,11 @@ impl ReplayPlan {
         unchanged(&intent, &claim, &claim_id)?;
         unchanged(&path, &file, &id)?;
         publish(&path, &parked)?;
-        let current = Identity::from(&file.metadata()?);
-        let mut before = id;
-        before.changed_seconds = current.changed_seconds;
-        before.changed_nanoseconds = current.changed_nanoseconds;
-        ensure!(before == current, "short download changed during isolation");
-        unchanged(&parked, &file, &current)?;
-        let m = fs::symlink_metadata(&dir)?;
-        ensure!(
-            (m.dev(), m.ino()) == (stamp.dev(), stamp.ino()),
-            "snapshot directory rebound"
-        );
-        fs::remove_file(&parked)?;
-        directory.sync_all()?;
-        ensure!(file.metadata()?.nlink() == 0, "short download still linked");
+        drop(_file_lock);
+        self.finish_interruption(&directory, token)?;
+        if let Some(err) = rejected {
+            return Err(err.into());
+        }
         Ok(None)
     }
 

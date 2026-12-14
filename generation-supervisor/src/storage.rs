@@ -30,8 +30,8 @@
 //! # fn cold(db: &generation_supervisor::state::State, store: &Store<'_>, id:Uuid, scope:ScratchScope,
 //! #   restart_cursor:String,
 //! #   upload:Reservation, download:Reservation, acceptance:&str) -> anyhow::Result<()> {
-//! // Use the parent-enrolled, dedicated private bucket. Its read-only owner.json
-//! // is bound to {account,bucket,node,prefix}. Never use the canonical uploader.
+//! // Legacy marker enrollment example. Production parking is handled by the
+//! // controller with an approved prefix, encryption and the destination login.
 //! let backend = R2Scratch::enrolled(db, &scope)?;
 //! store.recover(Some(&backend))?;
 //! // First close the cache and prove Drained, NoStagedUsers, SafeForScratch,
@@ -622,6 +622,53 @@ impl<'a> Store<'a> {
     /// output or the exact mainnet genesis file as a failed artifact. Keep all
     /// pins. Ordinary failure evidence and a later census still gate removal.
     pub fn abandon_empty_output(&self, id: Uuid) -> Result<String> {
+        self.abandon_output(id, None)
+    }
+
+    /// Freeze the candidate before detaching the epoch. A restored archive,
+    /// additional entry or exchanged inode invalidates this fingerprint.
+    pub(crate) fn failed_output_digest(&self, id: Uuid) -> Result<String> {
+        let a = self.load(id)?;
+        ensure!(
+            a.kind == Kind::Archive && a.phase == Writing,
+            "not an unfinished archive"
+        );
+        self.verify_dir(&a)?;
+        let manifest = local::failed_output(&self.lock, &id.to_string(), Some(a.epoch))?;
+        self.verify_dir(&a)?;
+        manifest.digest()
+    }
+
+    /// A private node cache can itself contain publication evidence. Never
+    /// classify it as disposable if a receipt, staged archive or log remains.
+    pub(crate) fn failed_cache_digest(&self, id: Uuid) -> Result<String> {
+        let a = self.load(id)?;
+        ensure!(a.kind == Kind::Cache, "not a replay cache");
+        if a.phase == Writing {
+            self.close(id)?;
+        }
+        let a = self.load(id)?;
+        ensure!(a.phase == Retained, "cache in use");
+        self.verify_dir(&a)?;
+        local::check_metadata(&self.lock, &id.to_string(), &a.manifest)?;
+        for entry in a.manifest.0.iter().filter(|e| !e.directory) {
+            let (parent, leaf) = entry.path.rsplit_once('/').context("unknown cache file")?;
+            let (slot, index) = leaf.split_once('.').context("unknown cache file")?;
+            let numeric = |s: &str| s.parse::<u64>().is_ok_and(|n| n.to_string() == s);
+            ensure!(
+                parent
+                    .split('/')
+                    .all(|part| part == "accounts" || numeric(part))
+                    && parent.split('/').any(|part| part == "accounts")
+                    && numeric(slot)
+                    && numeric(index),
+                "preserve unrecognized cache files and evidence"
+            );
+        }
+        a.manifest.digest()
+    }
+
+    pub(crate) fn abandon_output(&self, id: Uuid, failure: Option<&str>) -> Result<String> {
         let mut a = self.load(id)?;
         ensure!(
             matches!(
@@ -684,10 +731,20 @@ impl<'a> Store<'a> {
             "attempt still referenced or unresolved"
         );
         self.verify_dir(&a)?;
-        let manifest = local::empty_output(&self.lock, &id.to_string())?;
+        let manifest = local::failed_output(&self.lock, &id.to_string(), failure.map(|_| n))?;
         self.verify_dir(&a)?;
         let detail = serde_json::to_string(&(Kind::Archive, key, hash, &manifest))?;
-        let event = "superseded empty output";
+        let event = if let Some(expected) = failure {
+            ensure!(
+                proof["output"] == expected
+                    && proof["failure"]["drain"].as_str().is_some()
+                    && manifest.digest()? == expected,
+                "changed failed output or missing terminal proof"
+            );
+            "superseded incomplete output"
+        } else {
+            "superseded empty output"
+        };
         if a.phase == Retained {
             let same: bool = self.db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM storage_journal WHERE id=? AND event=? AND proof=?)",

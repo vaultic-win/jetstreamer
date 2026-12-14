@@ -1,16 +1,8 @@
 //! Owner-side storage scheduling. Only the authenticated campaign controller
 //! enters here. The pressure flag is committed *before* attempting relief.
 //!
-//! Example scope JSON (supply the real account and SHA-256s from enrollment):
-//! ```json
-//! {"node":"dev-temp06","account":"<32 hex>","bucket":"private-campaign-scratch",
-//!  "owner_sha256":"<hash of owner.json>","private_scope_receipt":"<policy proof hash>"}
-//! ```
-//! Keep credentials out of this record. Provision a private node-exclusive
-//! identity and a protected owner.json at the exact scratch prefix. In addition
-//! to account, bucket, node and prefix it must bind a separate cleanup_authority
-//! digest for destructive operations. Only an explicit probe enables cleanup.
-//! An outstanding restored set can renew that same tested capability.
+//! Production scratch uses a campaign-bound directory, encryption and the
+//! existing destination login. Older private marker enrollments stay separate.
 use super::*;
 use crate::{
     planner::{self, Limits, Plan},
@@ -68,6 +60,10 @@ fn sweep_repairs(db: &State) -> Result<()> {
 }
 
 fn client(cfg: &ScratchScope) -> Result<R2Scratch> {
+    ensure!(
+        cfg.campaign.is_none(),
+        "production scratch requires an execution release"
+    );
     let env = |k| {
         std::env::var(k).map_err(|_| anyhow::anyhow!("explicit scratch credential unavailable"))
     };
@@ -87,11 +83,10 @@ impl R2Scratch {
     }
 
     fn tested(self, db: &State) -> Result<Self> {
-        let scope_key = self.role_binding();
-        let tested:Option<(String,String,i64)>=db.conn.query_row(
-            "SELECT authority,receipt,expires FROM storage_probes WHERE binding=? AND receipt IS NOT NULL AND expires>? ORDER BY expires DESC LIMIT 1",
-            params![scope_key,now()],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
-        if let Some((grant, receipt, expiry)) = tested {
+        if let Some((grant, receipt, expiry)) =
+            checked_probe(&db.conn, self.scope(), &self.role_binding())?
+            && expiry > now()
+        {
             self.with_tested_cleanup(&grant, &receipt, expiry)
         } else {
             Ok(self)
@@ -102,8 +97,12 @@ impl R2Scratch {
         if self.cleanup_authority().is_ok() {
             return Ok(self);
         }
-        let Some(grant) = expired_grant(&db.conn, self.scope(), &self.role_binding(), now())?
-        else {
+        let grant = if let Some(grant) = self.production_grant() {
+            Some(grant.to_owned())
+        } else {
+            expired_grant(&db.conn, self.scope(), &self.role_binding(), now())?
+        };
+        let Some(grant) = grant else {
             // Preserve append-only behavior. The normal deletion gate reports
             // missing authority without creating a disposable probe object.
             return Ok(self);
@@ -151,6 +150,16 @@ fn expired_grant(
     binding: &str,
     at: i64,
 ) -> Result<Option<String>> {
+    Ok(checked_probe(c, scope, binding)?
+        .and_then(|(grant, _, expiry)| (expiry <= at).then_some(grant)))
+}
+
+// Always verify the complete journal, even when reusing an unexpired test.
+fn checked_probe(
+    c: &Connection,
+    scope: &ScratchScope,
+    binding: &str,
+) -> Result<Option<(String, String, i64)>> {
     let mut statement = c.prepare(
         "SELECT id,authority,etag,restore_body,negative,intent,receipt,expires
          FROM storage_probes WHERE binding=? AND receipt IS NOT NULL ORDER BY rowid DESC LIMIT 1",
@@ -160,9 +169,7 @@ fn expired_grant(
         return Ok(None);
     };
     let expires: i64 = row.get(7)?;
-    if expires > at {
-        return Ok(None);
-    }
+
     let key: String = row.get(0)?;
     let grant: String = row.get(1)?;
     let etag: String = row.get(2)?;
@@ -208,7 +215,7 @@ fn expired_grant(
             )?,
         "unconfirmed cleanup probe history"
     );
-    Ok(Some(grant))
+    Ok(Some((grant, receipt, expires)))
 }
 
 /// Test negative and positive If-Match behavior on one freshly created
@@ -851,7 +858,7 @@ fn retry_pressure(db: &State, store: &Store<'_>, limits: &Limits, retry: Retry) 
 /// transfer decision per iteration, then recompute from measured availability.
 /// No pressure condition alters an artifact's release policy.
 pub fn maintain(db: &State, limits: &Limits, cfg: Option<&ScratchScope>) -> Result<()> {
-    rotate(db, limits, cfg, None, None)
+    rotate(db, limits, cfg, None, None, None)
 }
 
 pub(crate) fn rotate(
@@ -860,6 +867,7 @@ pub(crate) fn rotate(
     cfg: Option<&ScratchScope>,
     assigned: Option<&BTreeSet<u64>>,
     preferred: Option<Uuid>,
+    release_until: Option<i64>,
 ) -> Result<()> {
     let store = managed_store(db)?;
     let mut retry = None;
@@ -1060,8 +1068,20 @@ pub(crate) fn rotate(
             );
             return Ok(());
         }
-        let mut b = R2Scratch::enrolled(db, cfg)?;
+        let mut b = if cfg.campaign.is_some() {
+            ensure!(
+                assigned.is_some() && !db.paused()?,
+                "production scratch requires active assignment"
+            );
+            R2Scratch::production(db, cfg, release_until.context("missing scratch release")?)?
+                .tested(db)?
+        } else {
+            R2Scratch::enrolled(db, cfg)?
+        };
         if !pending && due.is_none() && matches!(decision.next, PressureAction::ReserveSpill(_)) {
+            if cfg.campaign.is_some() {
+                b = b.renew_cleanup(db, &store)?;
+            }
             b.check_rotation(db)?;
         } else if pending_cleanup(&store, &rows)? {
             b = b.renew_cleanup(db, &store)?;
@@ -1303,6 +1323,7 @@ mod tests {
         init(&c)?;
         c.execute_batch("CREATE TABLE events(kind TEXT, data TEXT)")?;
         let scope = ScratchScope {
+            campaign: None,
             node: "test-node".into(),
             bucket: "private-test".into(),
             account: "a".repeat(32),

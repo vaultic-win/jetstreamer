@@ -282,16 +282,25 @@ pub(super) fn report(
     } else {
         "execution enabled"
     };
-    let location = if scratch.is_none() {
-        "scratch unbound"
-    } else if !["GS_SCRATCH_ACCESS_KEY_ID", "GS_SCRATCH_SECRET_ACCESS_KEY"]
-        .iter()
-        .all(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
-    {
-        "scratch login missing"
-    } else {
-        "scratch configured"
+    let (bucket, location) = match scratch {
+        Some(ScratchLocation::Legacy(s)) => {
+            let ready = ["GS_SCRATCH_ACCESS_KEY_ID", "GS_SCRATCH_SECRET_ACCESS_KEY"]
+                .iter()
+                .all(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
+            (
+                s.bucket.as_str(),
+                if ready {
+                    "legacy scratch configured"
+                } else {
+                    "legacy scratch login missing"
+                },
+            )
+        }
+        Some(ScratchLocation::Production) => (r2::BUCKET, "R2 scratch configured"),
+        None if cfg.is_some() => (r2::BUCKET, "scratch disabled"),
+        None => (r2::BUCKET, "R2 scratch unbound"),
     };
+    let prefix = storage::ScratchScope::node_prefix(&db.config.node);
     let mut summary = format!(
         "{bound} · {location} · {} cold sets ({} GB) · {} legacy claims",
         cold.len(),
@@ -305,7 +314,8 @@ pub(super) fn report(
     }
     let data = json!({"plan":plan.id,"at":now(),"plan_at":plan.at,"follow":follow,"paused":paused,"execution_release_current":active,
         "binding_valid": binding_valid, "controller_generation":db.generation, "release_sha256":runtime.map(|r| &r.cfg.ownership.sha256),
-        "release_valid_until":runtime.map(|r|r.release.valid_until),"scratch_prefix":format!("generation-supervisor-{}-scratch/",db.config.node),
+        "release_valid_until":runtime.map(|r|r.release.valid_until),"scratch_prefix":prefix,
+        "scratch_bucket":bucket,"scratch_path":format!("s3://{bucket}/{prefix}"),
         "assigned":cfg.map(|c|&c.assigned),"legacy_local_claims":legacy,"after_reserves_bytes":headroom,
         "managed_artifacts":inventory.len(),"scratch":location,"candidate_bytes_before_census":cold_bytes,
         "cold_sets_before_census":cold,"pressure":pressure,

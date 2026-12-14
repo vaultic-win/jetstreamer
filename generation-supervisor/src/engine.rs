@@ -28,6 +28,14 @@ use uuid::Uuid;
 mod routes;
 pub use routes::bind;
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ScratchLocation {
+    #[serde(rename = "production")]
+    Production,
+    #[serde(untagged)]
+    Legacy(storage::ScratchScope),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -46,7 +54,7 @@ pub struct Config {
     #[serde(default)]
     pub repairs: repair::Config,
     #[serde(default)]
-    pub scratch: Option<storage::ScratchScope>,
+    pub scratch: Option<ScratchLocation>,
     #[serde(default)]
     pub dashboard: Option<crate::dashboard::Board>,
 }
@@ -60,6 +68,10 @@ pub struct Release {
     pub node: String,
     pub boot: String,
     pub destination: r2::Destination,
+    /// Authorizes encrypted parking, a disposable conditional cleanup test
+    /// and removal of accepted sets under this exact directory only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratch_cleanup_prefix: Option<String>,
     pub exclusive: BTreeSet<u64>,
     pub rules_sha256: String,
     pub uploader_sha256: String,
@@ -94,6 +106,29 @@ fn executable_volume(path: &Path) -> Result<()> {
     Ok(())
 }
 impl Config {
+    pub fn production_prefix(&self, db: &State) -> Option<String> {
+        matches!(self.scratch, Some(ScratchLocation::Production))
+            .then(|| storage::ScratchScope::node_prefix(&db.config.node))
+    }
+
+    fn scratch_scope(&self, db: &State) -> Result<Option<storage::ScratchScope>> {
+        match &self.scratch {
+            Some(ScratchLocation::Production) => Ok(Some(storage::ScratchScope::production(
+                &self.destination,
+                &db.config.node,
+                db.config.id,
+            )?)),
+            Some(ScratchLocation::Legacy(scope)) => {
+                scope.validate()?;
+                ensure!(
+                    scope.campaign.is_none() && scope.node == db.config.node,
+                    "foreign or manually supplied production scope"
+                );
+                Ok(Some(scope.clone()))
+            }
+            None => Ok(None),
+        }
+    }
     /// Bind reviewed code separately from the time-limited release. Renewing
     /// the same host and artifact identities must not roll back a repair.
     fn runtime_hash(&self, r: &Release) -> Result<String> {
@@ -168,10 +203,11 @@ impl Config {
             m.mode() & 0o111 != 0 && m.mode() & 0o222 == 0,
             "publisher must be sealed executable"
         );
-        if let Some(s) = &self.scratch {
-            s.validate()?;
-            ensure!(s.node == r.node, "foreign scratch node")
-        }
+        self.scratch_scope(db)?;
+        ensure!(
+            r.scratch_cleanup_prefix == self.production_prefix(db),
+            "release scratch prefix differs from campaign"
+        );
         if let Some(b) = &self.dashboard {
             b.validate(db)?;
         }
@@ -932,7 +968,7 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
     let restore = if storage::warmup_ready(e, &rows)? {
         None
     } else {
-        let Some(scope) = &cfg.scratch else {
+        let Some(scope) = cfg.scratch_scope(db)? else {
             return Ok(None);
         };
         if get::<Option<String>>(&db.conn, "gate:storage")?
@@ -953,7 +989,7 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
         {
             return Ok(None);
         }
-        let Some(candidate) = store(db)?.resume_bytes(e, scope)? else {
+        let Some(candidate) = store(db)?.resume_bytes(e, &scope)? else {
             return Ok(None);
         };
         Some(candidate)
@@ -1695,7 +1731,7 @@ pub fn archive_eligible(c: &Connection, n: u64, artifact: Uuid, proof: &str) -> 
     Ok(())
 }
 mod retirement;
-fn retire(db: &State, cfg: &Config, preferred: Option<Uuid>) -> Result<()> {
+fn retire(db: &State, cfg: &Config, preferred: Option<Uuid>, release_until: i64) -> Result<()> {
     let entries = storage::explain(&db.conn, &db.config.node)?;
     retirement::sweep_failed(db, &entries)?;
     // No implicit adoption of existing local directories, even if a legacy
@@ -1828,9 +1864,10 @@ fn retire(db: &State, cfg: &Config, preferred: Option<Uuid>) -> Result<()> {
     storage::rotate(
         db,
         &cfg.limits,
-        cfg.scratch.as_ref(),
+        cfg.scratch_scope(db)?.as_ref(),
         Some(&cfg.assigned),
         preferred,
+        Some(release_until),
     )
 }
 fn retain_failed(c: &Connection, e: &mut Epoch, reason: &str) -> Result<()> {
@@ -1853,9 +1890,9 @@ fn retain_failed(c: &Connection, e: &mut Epoch, reason: &str) -> Result<()> {
     e.archive_bytes = 0;
     Ok(())
 }
-fn repair_tick(db: &State, cfg: &Config) -> Result<bool> {
+fn repair_tick(db: &State, cfg: &repair::Config) -> Result<bool> {
     let mut changed = false;
-    for out in repair::tick(db, &cfg.repairs)? {
+    for out in repair::tick(db, cfg)? {
         let mut e = db.epoch(out.epoch)?;
         ensure!(
             e.phase == Phase::Repair && e.operation.is_none() && e.attempt == out.attempt,
@@ -1898,6 +1935,11 @@ fn repair_tick(db: &State, cfg: &Config) -> Result<bool> {
                 }
                 e.restart_after = now() + 60;
             } else {
+                // A provider outage left a backoff on this ticket. Once a
+                // final diagnosis arrives, an expired wait is not a retry.
+                if e.restart_after <= now() {
+                    e.restart_after = 0;
+                }
                 e.transition(Phase::Attention, &out.reason)?
             }
             record(c, &mut e, "repair_disposition")
@@ -2341,7 +2383,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             dirty = false;
             if !stop.load(Ordering::SeqCst) && maintenance.is_none() {
                 let mut preferred = None;
-                let repair = repair_tick(db, cfg);
+                let repair = repair_tick(db, &cfg.repairs);
                 dirty |= matches!(repair, Ok(true));
                 gate(&db.conn, "repair", repair.map(|_| ()))?;
                 if !db.paused()? && snapshot_ok(db, cfg)? {
@@ -2367,7 +2409,10 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 if preferred.is_some() || now() - last_gc >= 5 {
                     let other = db.maintenance()?;
                     let config = cfg.clone();
-                    maintenance = Some(thread::spawn(move || retire(&other, &config, preferred)));
+                    let until = release.valid_until;
+                    maintenance = Some(thread::spawn(move || {
+                        retire(&other, &config, preferred, until)
+                    }));
                     last_gc = now();
                 }
             }

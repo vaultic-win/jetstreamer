@@ -53,8 +53,7 @@ with `HORIZON_S3_ENDPOINT` matching
 `https://<account>.r2.cloudflarestorage.com/solana-archive-with-accounts-data`,
 `HORIZON_ACCESS_KEY_ID` and `HORIZON_SECRET_ACCESS_KEY` through a protected
 environment. Optional `HORIZON_PUBLIC_BASE_URL` must match the origin. Keep
-secrets out of arguments, config files, logs and evidence. Use separate
-credentials for scratch storage.
+secrets out of arguments, config files, logs and evidence. The production scratch directory uses this same login. See [storage](README-storage.md) for the exact prefix, encryption key and conditional cleanup procedure.
 
 **Execute mode can change production objects**, including during reconciliation
 while admissions are paused. Only after the external gates and replay setup

@@ -35,51 +35,29 @@ operator ALL=(root) NOPASSWD: /usr/local/libexec/generation-supervisor-census ""
 
 The supervisor invokes `/usr/bin/sudo -n` with this fixed path. The helper accepts one bounded JSON request over stdin with the canonical root and a UUID. It verifies the caller’s ownership from `SUDO_UID`, derives the inode set itself, and returns only `unreferenced-v1` or a failure. It cannot remove files. An unreadable process, changed tree, missing helper or denied command protects the copy. Resolve the blocker and let the collector retry. Do not grant the supervisor or the repair worker a general root shell.
 
-## Private R2 scratch
+## R2 scratch in the production bucket
 
-Leave `scratch` set to `null` until the host’s scratch authorization, recovery procedure and destination have been reviewed. Use the approved stable per-node mapping. Historical holding grants remain subject to their own policies. This subsystem cannot delete canonical archives, sidecars, live status keys, other nodes’ data or historical holding objects.
+The execution template selects `"scratch": "production"`. The supervisor uses the existing authenticated R2 destination and login. Each node has one directory named `generation-supervisor-<node>-scratch/`. For example, Horizon Vaultic uses
 
-1. Provision a **dedicated private bucket** for this host or an equivalently isolated role. Check public access, other writers, retention, billing and restoration rights. Enforce access in the storage policy. A string prefix alone provides no isolation. Disable expiry and rewriting of outstanding sets.
-2. Restrict the scratch identity to reading the node marker and reading and creating this node’s immutable scratch objects. Require create-if-absent and exclusive ownership of never-reused object names. Deny modification of the marker. Grant conditional deletion of the supervisor’s own scratch keys only with separate explicit authority. If the provider cannot enforce this isolation, leave cleanup disabled.
-3. Have the administrator provision the exact read-only marker `generation-supervisor-dev-temp06-scratch/owner.json` for the example node. Replace all placeholders. Digests are 64 lowercase hex characters. Use the SHA-256 of the **actual marker bytes**, including any newline. Omit `cleanup_authority` for an append-only grant.
-
-```json
-{
-  "account": "<32 lowercase hex account id>",
-  "bucket": "campaign-dev-temp06-private",
-  "node": "dev-temp06",
-  "prefix": "generation-supervisor-dev-temp06-scratch/",
-  "cleanup_authority": "<separate signed cleanup authorization digest>"
-}
+```
+s3://solana-archive-with-accounts-data/generation-supervisor-horizon-vaultic-scratch/
 ```
 
-4. Prepare an operator-controlled local `scratch-scope.json`. The same object goes in the approved execution config’s `scratch` field. Bind `private_scope_receipt` to the independent policy review. The operator verifies those external grants. The client checks their digests and marker binding. A different mapping is refused once enrolled. Review future credential and marker changes before deployment.
+The supervisor derives the directory from the campaign's enrolled node. Check `routes` for `scratch_bucket`, `scratch_prefix` and `scratch_path`. The target is visible before activation. `scratch` and `execution_release_current` distinguish configuration from authority. The approved release must explicitly include the derived `scratch_cleanup_prefix`, including its trailing slash. The disabled scaffold from `release-template` fills this field automatically. Approving it allows parking, testing conditional cleanup on a disposable key, and removing this campaign's exact restored versions. To disable scratch, use `"scratch": null` and omit the release field. Older configs without scratch remain disabled.
 
-```json
-{
-  "account": "<same account id>",
-  "bucket": "campaign-dev-temp06-private",
-  "node": "dev-temp06",
-  "owner_sha256": "<sha256 of owner.json>",
-  "private_scope_receipt": "<private scope review digest>"
-}
-```
+The controller signs HTTPS requests with the same `HORIZON_S3_ENDPOINT`, `HORIZON_ACCESS_KEY_ID` and `HORIZON_SECRET_ACCESS_KEY` used for the enrolled destination. It needs no additional credentials, marker object, mount or bucket. An object key must be under the exact prefix, followed by a random set UUID and an immutable blob or manifest name with its SHA-256. Scratch requests cannot address a canonical archive, checksum, status, legacy holding key or another node's directory. No list-and-delete operation exists.
 
-5. Supply only the controller or probe with the dedicated `GS_SCRATCH_ACCESS_KEY_ID` and `GS_SCRATCH_SECRET_ACCESS_KEY` through a protected environment. Keep values out of config files, command arguments, logs, tickets and repair workers. The client signs HTTPS requests to the account’s R2 S3 endpoint. It has no public, canonical credential or generic AWS fallback.
+The production bucket has a public reader. The controller encrypts each chunk and manifest using AES-256-GCM with a fresh random nonce. Authentication binds the account, bucket, node, campaign, exact object key and plaintext length. Object names and sizes can still be visible. The random campaign key is independent of login rotation. **Protect and back up the private campaign database.** A backup made before the first transfer lacks the key. Preserve a current backup with the key, journal and other campaign evidence, including the attempt directories. Missing or mismatched key material stops the operation.
 
-### Qualify conditional cleanup
+Before the first automatic spill the active controller journals one disposable key. It tests create-if-absent, authenticated readback and durable local restoration. A mismatched ETag must return HTTP 412 and leave the bytes intact. The matching ETag must permit removal, followed by authenticated absence. The controller checks the complete receipt and event for this role and key, repeating the test on demand after 24 hours or a role change. Interrupted tests resume from the journal. Failure keeps the source or restored copy pinned.
 
-**This probe writes and deletes a real disposable object.** Run it only with explicit permission, while the campaign controller is stopped and its lock is available. It uses the same operator, state, scope, credentials and deployment as the intended execution controller. Supply the independent cleanup authority digest from the protected marker.
+Previously enrolled private stores retain their existing mapping, marker and `probe-scratch` procedure so outstanding sets can be restored. Never redirect those credentials or manifests to the production bucket. An existing legacy holding grant stays separate.
 
-```sh
-generation-supervisor --state /srv/campaign/state probe-scratch --scope /srv/campaign/scratch-scope.json --authority "$CLEANUP_AUTHORITY_SHA256"
-```
+## Unusable lane files
 
-The probe journals one random key and verifies its authenticated readback and durable local restoration. It tests a mismatched ETag, requires HTTP 412 and unchanged bytes, then tests the matching ETag and confirms authenticated absence. A returned digest records a successful test for that credential identity and marker for 24 hours. Reuse the identical command after interruption.
+The managed downloader isolates a known short write after matching the pinned generation, original intent, directory, inode, ownership and locks. For a full staging file just produced by the drained downloader, a checksum rejection must reproduce on the isolated inode with the same digest before removal. The integrity failure remains visible. Recovery finishes interrupted removals and keeps receipts in the attempt evidence directory. An installed snapshot, unknown file, oversize write or ambiguous previous checksum failure is preserved.
 
-Automatic parking requires a previously tested cleanup grant for the same role. An append-only grant cannot complete the automatic restore cycle. For a controller-owned restore that has been accepted and is still pinned for deletion, the controller can repeat the disposable probe after expiry. It requires the original successful probe journal, event, credential identity and cleanup grant. A marker alone never authorizes the first probe. A changed role requires explicit qualification. If the probe fails, the restored data stays pinned.
-
-Before authorizing production parking, test the whole upload, interruption, restore, conditional conflict and cleanup cycle on disposable data in an isolated scope. The capability probe covers the conditional primitive only. It cannot establish access isolation, future bandwidth, actual restore capacity or replay equivalence.
+A failed replay can release its unusable numeric account cache and empty output only after the parent matches the exact failed attempt, physical drain, repair records, and a final disposition without a retry, pending patch or landing. A zero-byte `epoch-N.jet` placeholder must belong to that attempt. Nonempty archives, diagnostics, unknown files and verified snapshot inputs stay protected. The normal consumer, metadata and process checks still apply before unlink. An idle lane alone never establishes that its files are unusable.
 
 ## Making room for more lanes
 

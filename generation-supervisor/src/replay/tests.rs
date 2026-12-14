@@ -699,3 +699,133 @@ fn recovery_retains_ambiguous_unknown_and_linked_data() {
     assert!(p.recover_download().is_err());
     assert!(p.staging_path().exists());
 }
+
+#[test]
+fn interrupted_cleanup_resumes_across_each_rename_and_keeps_snapshot_parkable() {
+    for phase in [
+        "before_rename",
+        "after_rename",
+        "after_unlink",
+        "after_receipt",
+        "replaced",
+        "locked",
+        "foreign",
+    ] {
+        let (_tmp, p) = managed();
+        p.download(&login(), &raw(&metadata(&p))).unwrap();
+        let dir = p.snapshot_dir();
+        let staged = p.sdk_staging_path();
+        bind(&staged, b"bad");
+        let token = uuid::Uuid::new_v4();
+        let parked = dir.join(format!(".interrupted-{token}"));
+        let record = format!(".interrupted-{token}.json");
+        let intent = fs::read(dir.join(".snapshot-intent-v1.json")).unwrap();
+        let mut receipt = json!({"intent_sha256":files::digest(&intent),"short":files::identity(&staged).unwrap(),"path":staged,"parked":parked});
+        if phase == "foreign" {
+            receipt["path"] = json!(p.archive_path());
+        }
+        let bytes = raw(&receipt);
+        files::put_once(&dir.join(&record), &bytes).unwrap();
+        if phase != "before_rename" {
+            fs::rename(&staged, &parked).unwrap();
+        }
+        if matches!(phase, "after_unlink" | "after_receipt") {
+            fs::remove_file(&parked).unwrap();
+        }
+        if phase == "after_receipt" {
+            files::ensure_private(&p.root, true).unwrap();
+            files::put_once(&p.root.join(&record), &bytes).unwrap();
+        }
+        if phase == "replaced" {
+            fs::write(&parked, b"changed").unwrap();
+        }
+        let _held = (phase == "locked").then(|| {
+            let f = fs::File::open(&parked).unwrap();
+            fs2::FileExt::try_lock_exclusive(&f).unwrap();
+            f
+        });
+        if matches!(phase, "foreign" | "replaced" | "locked") {
+            assert!(p.recover_download().is_err(), "{phase}");
+            assert!(parked.exists() && dir.join(&record).exists());
+            continue;
+        }
+        assert!(p.recover_download().unwrap().is_none());
+        assert!(p.recover_download().unwrap().is_none());
+        assert!(!parked.exists() && !staged.exists());
+        assert_eq!(fs::read(p.root.join(record)).unwrap(), bytes);
+        p.download(&login(), &raw(&metadata(&p))).unwrap();
+        bind(&p.staging_path(), BODY);
+        p.recover_download().unwrap().unwrap();
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        assert!(p.snapshot_path().exists() && dir.join(".snapshot-intent-v1.json").exists());
+    }
+}
+
+#[test]
+fn rejected_download_resumes_before_isolation_and_protects_a_replacement() {
+    for replace in [false, true] {
+        let (_tmp, p) = managed();
+        let approved = raw(&metadata(&p));
+        p.download(&login(), &approved).unwrap();
+        let dir = p.snapshot_dir();
+        let path = p.staging_path();
+        let bad = vec![b'x'; BODY.len()];
+        bind(&path, &bad);
+        let token = uuid::Uuid::new_v4();
+        let name = format!(".interrupted-{token}.json");
+        let parked = dir.join(format!(".interrupted-{token}"));
+        let intent = fs::read(dir.join(".snapshot-intent-v1.json")).unwrap();
+        let receipt = raw(&json!({
+            "intent_sha256":files::digest(&intent),
+            "staged":files::identity(&path).unwrap(),
+            "path":path, "parked":parked,
+            "rejected":{"sha256":files::digest(&bad),
+                "crc32c":STANDARD.encode(Crc::<u32>::new(&CRC_32_ISCSI).checksum(&bad).to_be_bytes()),
+                "md5":p.snapshot.md5_hash.as_ref().map(|_| STANDARD.encode(Md5::digest(&bad)))}
+        }));
+        files::put_once(&dir.join(&name), &receipt).unwrap();
+        if replace {
+            fs::rename(&path, dir.join("old")).unwrap();
+            bind(&path, BODY);
+            assert!(p.recover_download().is_err());
+            assert_eq!(fs::read(path).unwrap(), BODY);
+            assert_eq!(fs::read(dir.join(name)).unwrap(), receipt);
+        } else {
+            assert!(p.recover_download().unwrap().is_none());
+            assert!(p.recover_download().unwrap().is_none());
+            assert!(!path.exists() && !parked.exists());
+            assert_eq!(fs::read(p.root.join(name)).unwrap(), receipt);
+        }
+    }
+}
+
+#[test]
+fn checksum_disposition_requires_the_drained_download_and_exact_metadata() {
+    let (_tmp, p) = managed();
+    let approved = raw(&metadata(&p));
+    p.download(&login(), &approved).unwrap();
+    let path = p.staging_path();
+    let wrong = vec![b'x'; BODY.len()];
+    bind(&path, &wrong);
+    assert!(p.completed_download(b"{}").is_err());
+    assert!(p.recover_download().is_err());
+    assert_eq!(fs::read(&path).unwrap(), wrong);
+    let err = p.completed_download(&approved).unwrap_err();
+    assert!(err.to_string().contains("checksum mismatch"));
+    assert!(!path.exists() && !p.snapshot_path().exists());
+    let journal = fs::read_dir(&p.root)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let receipt: Value = serde_json::from_slice(&fs::read(journal).unwrap()).unwrap();
+    assert_eq!(receipt["rejected"]["sha256"], files::digest(&wrong));
+    p.download(&login(), &approved).unwrap();
+    bind(&path, BODY);
+    assert_eq!(
+        p.completed_download(&approved).unwrap().sha256,
+        files::digest(BODY)
+    );
+    assert_eq!(fs::read_dir(p.snapshot_dir()).unwrap().count(), 2);
+}

@@ -81,6 +81,7 @@ impl Backend {
     pub(super) fn new() -> Self {
         Self {
             scope: ScratchScope {
+                campaign: None,
                 node: "test-node".into(),
                 bucket: "scratch-test".into(),
                 account: "a".repeat(32),

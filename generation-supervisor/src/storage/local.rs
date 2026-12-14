@@ -296,31 +296,44 @@ pub(super) fn snapshot(root: &File, name: &str) -> Result<Manifest> {
     Ok(Manifest(items))
 }
 
-/// Freeze a failed replay output without walking or hashing any archives it
-/// may contain. A partial archive, extra directory or diagnostic is a veto.
-pub(super) fn empty_output(root: &File, name: &str) -> Result<Manifest> {
+/// A failed, uncommitted replay may leave an empty archive inode. Only
+/// the exact epoch name *and* zero length prove it cannot hold an archive.
+/// Never walk an unknown directory or hash a potentially useful archive.
+pub(super) fn failed_output(root: &File, name: &str, epoch: Option<u64>) -> Result<Manifest> {
     let mut dir = open_dir(root, name)?;
     let parent = Entry::inspect(&dir, String::new())?;
     ensure!(parent.mode == 0o700, "output root must remain private");
+    let archive = epoch.map(|n| format!("epoch-{n}.jet"));
     let mut entries = vec![];
     for entry in fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))? {
+        let leaf = entry?.file_name();
+        let leaf = leaf.to_str().context("unrecognized output")?;
         ensure!(
-            entry?.file_name() == "genesis.bin",
-            "nonempty replay output"
+            leaf == "genesis.bin" || archive.as_deref() == Some(leaf),
+            "unexpected replay output"
         );
-        let mut file = read_file(&dir, "genesis.bin")?;
-        let entry = Entry::inspect(&file, "genesis.bin".into())?;
-        ensure!(
-            entries.is_empty() && entry.size == 132_347 && entry.mode == 0o400,
-            "unexpected genesis metadata"
-        );
-        let entry = entry.freeze(&mut file)?;
-        ensure!(
-            entry.hash == "45296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef0",
-            "unrecognized mainnet genesis"
-        );
-        entries.push(entry);
+        let mut file = read_file(&dir, leaf)?;
+        let entry = Entry::inspect(&file, leaf.into())?;
+        if leaf == "genesis.bin" {
+            ensure!(
+                entry.size == 132_347 && entry.mode == 0o400,
+                "unexpected genesis metadata"
+            );
+            let entry = entry.freeze(&mut file)?;
+            ensure!(
+                entry.hash == "45296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef0",
+                "unrecognized mainnet genesis"
+            );
+            entries.push(entry);
+        } else {
+            ensure!(
+                entry.size == 0 && matches!(entry.mode, 0o400 | 0o600),
+                "retain potential archive"
+            );
+            entries.push(entry.freeze(&mut file)?);
+        }
     }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
     entries.insert(0, parent.freeze(&mut dir)?);
     Ok(Manifest(entries))
 }

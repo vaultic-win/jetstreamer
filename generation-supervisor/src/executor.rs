@@ -724,7 +724,11 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             order.plan.accept_preflight(&stdout)?;
             serde_json::from_slice(&stdout)?
         }
-        Action::Download(..) => serde_json::to_value(order.plan.install_snapshot()?)?,
+        Action::Download(_, metadata) => serde_json::to_value(
+            order
+                .plan
+                .completed_download(&serde_json::to_vec(metadata)?)?,
+        )?,
         Action::Replay => serde_json::to_value(order.plan.finish()?)?,
         Action::Deliver { plan, .. } => serde_json::to_value(plan.accept(
             &order.dir.join("delivery"),

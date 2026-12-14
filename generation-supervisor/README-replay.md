@@ -16,7 +16,7 @@ Save the template locally as `/srv/campaign/config.json`. Keep credentials out o
 
 ## Bind the inputs
 
-Keep the template's `limits` object and adjust it to measured host capacity. Set `assigned` to `[253]`. Leave `repairs.enabled` false, `existing_proofs` empty and `scratch` and `dashboard` null for this example. Set `destination` to the exact object in the release below. Supply `rules` for the reviewed Horizon R2 SKILL.md, `uploader` for the qualified nonwritable `jetstreamer-r2` executable, and `ownership` for the approved release file. These three bindings use the same `path` and `sha256` fields as `node` below. Use 64 lowercase hex digits computed over the file bytes, including any final newline.
+Keep the template's `limits` object and adjust it to measured host capacity. Set `assigned` to `[253]`. Leave `repairs.enabled` false, `existing_proofs` empty and `dashboard` null. This minimal example explicitly sets `scratch` to null. For normal automatic parking, keep the template's `"scratch": "production"` and its derived release field `scratch_cleanup_prefix`. Set `destination` to the exact object in the release below. Supply `rules` for the reviewed Horizon R2 SKILL.md, `uploader` for the qualified nonwritable `jetstreamer-r2` executable, and `ownership` for the approved release file. These three bindings use the same `path` and `sha256` fields as `node` below. Use 64 lowercase hex digits computed over the file bytes, including any final newline.
 
 Example `replay` object
 
@@ -126,7 +126,7 @@ generation-supervisor --state /srv/campaign/state run --execute /srv/campaign/co
 
 In another terminal use `status`, `tui`, `doctor` or `explain --epoch 253 --evidence` with the same state path. Keep evidence private. Use `control pause` to suspend admissions or `control drain` for an orderly stop. Check for outstanding operations before changes. Controller exit alone does not prove a worker has drained.
 
-The executor rechecks the pinned generation. It verifies size, CRC32C and available MD5, records SHA-256 and installs without replacement. Under the same epoch lock after drain, a retry can rehash an installed snapshot or finish an exactly claimed download. Only provably owned short staging files are eligible for retirement. Unrecognized files, ambiguous staging or integrity conflicts require reconciliation. A fresh replay uses `--verify --root-checkpoint-cohort`, isolated state and a full checkpoint receipt. Progress and local output alone cannot establish a landing. The qualified sync path enforces local verification, readback and public playback.
+The executor rechecks the pinned generation. It verifies size, CRC32C and available MD5, records SHA-256 and installs without replacement. Under the same epoch lock after drain, a retry can rehash an installed snapshot or finish an exactly claimed download. The controller retires proven short staging writes and reproducibly corrupt fresh downloads as described in the [storage guide](README-storage.md). Unrecognized files, ambiguous staging or integrity conflicts require reconciliation. A fresh replay uses `--verify --root-checkpoint-cohort`, isolated state and a full checkpoint receipt. Progress and local output alone cannot establish a landing. The qualified sync path enforces local verification, readback and public playback.
 
 ## Optional repair broker
 

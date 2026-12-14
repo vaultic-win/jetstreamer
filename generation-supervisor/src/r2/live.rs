@@ -64,11 +64,9 @@ fn length(headers: &HeaderMap) -> Result<u64> {
         .context("invalid object length")
 }
 
-impl LiveR2 {
-    /// Blocking API. Invoke on a blocking worker under the parent credential
-    /// broker, with credentials for the appropriate generation and scope.
-    pub fn from_env(destination: &Destination) -> Result<Self> {
-        let endpoint = destination.endpoint()?;
+impl Destination {
+    pub(crate) fn credentials(&self) -> Result<(String, String)> {
+        let endpoint = self.endpoint()?;
         let get = |name| std::env::var(name).map_err(|_| anyhow!("missing R2 credential binding"));
         ensure!(
             get("HORIZON_S3_ENDPOINT")? == endpoint,
@@ -88,6 +86,15 @@ impl LiveR2 {
                 && !secret.is_empty(),
             "invalid credential binding"
         );
+        Ok((access, secret))
+    }
+}
+
+impl LiveR2 {
+    /// Blocking API. Invoke on a blocking worker under the parent credential
+    /// broker, with credentials for the appropriate generation and scope.
+    pub fn from_env(destination: &Destination) -> Result<Self> {
+        let (access, secret) = destination.credentials()?;
         let client = Client::builder()
             .https_only(true)
             .no_proxy()

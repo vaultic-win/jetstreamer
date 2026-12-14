@@ -221,7 +221,7 @@ fn main() -> Result<()> {
         "replay":replay::example_template(),"assigned":[253],"rules":{"path":"/absolute/path/to/SKILL.md","sha256":"<approved digest>"},
         "ownership":{"path":"/absolute/path/to/release.json","sha256":"<approved digest>"},
         "uploader":{"path":"/absolute/path/to/jetstreamer-r2","sha256":"<qualified digest>"},
-        "limits":planner::Limits::default(),"repairs":generation_supervisor::repair::Config::default(),"scratch":null,"dashboard":null,"existing_proofs":{}
+        "limits":planner::Limits::default(),"repairs":generation_supervisor::repair::Config::default(),"scratch":"production","dashboard":null,"existing_proofs":{}
         }));
     }
     let dir = cli
@@ -454,6 +454,7 @@ fn main() -> Result<()> {
                         campaign: db.config.id,
                         node: db.config.node.clone(),
                         boot: boot()?,
+                        scratch_cleanup_prefix: cfg.production_prefix(&db),
                         destination: cfg.destination,
                         exclusive: cfg.assigned,
                         rules_sha256: cfg.rules.sha256,
