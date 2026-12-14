@@ -45,7 +45,12 @@ def flat():
 
 
 def funcs(path):
-    return {f.name:ast.dump(f) for f in ast.parse(path.read_bytes()).body if isinstance(f,ast.FunctionDef)}
+    source=path.read_bytes()
+    if path==C['V3']/'admit.py':
+        # The V3 plan used the receipt's string mode. Only the plan token may differ.
+        assert source.count(b"mode='0555'")==1
+        source=source.replace(b"mode='0555'",b"mode=0o555")
+    return {f.name:ast.dump(f) for f in ast.parse(source).body if isinstance(f,ast.FunctionDef)}
 
 
 class Tests(unittest.TestCase):
@@ -123,6 +128,31 @@ class Tests(unittest.TestCase):
             self.assertEqual(A['runtime'](C['unit'](role),lambda *_:'t '+str(limit*10**6)),limit*10**6)
             with self.assertRaises(AssertionError):A['runtime'](C['unit'](role),lambda *_:'t 0')
             self.assertNotIn(C['unit'](role),(X['UNIT'],C['F']['UNIT']))
+
+    def test_retained_worker_mode_contract(self):
+        folder=Path('/offline')
+        dest=folder/'retained'
+        binary=C['pin'](folder/'worker','1'*64)
+        plan=dict(schema='jetstreamer-sealed-deployment-plan-v1',destination=str(dest),
+                  members=[dict(name=C['WORKER'],source=binary['path'],sha256=binary['sha256'],mode=0o555)])
+        member=dict(name=C['WORKER'],mode='0555',sha256=binary['sha256'],bytes=17)
+        receipt=dict(schema='jetstreamer-sealed-deployment-receipt-v1',destination=str(dest),
+                     sealer_sha256=C['SEALER_HASH'],plan_sha256='2'*64,members=[member],
+                     replay_launch_authorized=False,publication_authorized=False,remote_mutations=False,r2_mutations=False)
+        records={folder/'handback-plan.json':plan,dest/'deployment-seal-receipt.json':receipt}
+        refs={C['SEALER']:C['pin'](C['SEALER'],C['SEALER_HASH']),dest/C['WORKER']:C['pin'](dest/C['WORKER'],'1'*64),
+              folder/'handback-plan.json':C['pin'](folder/'handback-plan.json','2'*64),
+              dest/'deployment-seal-receipt.json':C['pin'](dest/'deployment-seal-receipt.json','3'*64)}
+        io=dict(ref=refs.__getitem__,read=lambda r:records[Path(r['path'])],
+                identity=lambda p:dict(uid=0,gid=0,mode=0o555,size=17))
+        files=[dest/C['WORKER'],dest/'deployment-seal-receipt.json',dest/'SHA256SUMS']
+        with patch.dict(I,io),patch.object(Path,'iterdir',return_value=files),patch('subprocess.run') as run:
+            self.assertEqual(A['retain'](folder,binary,False)['binary'],refs[dest/C['WORKER']])
+            with patch.dict(plan['members'][0],mode='0555'):
+                with self.assertRaises(AssertionError):A['retain'](folder,binary,False)
+            with patch.dict(member,mode=0o555):
+                with self.assertRaises(AssertionError):A['retain'](folder,binary,False)
+            run.assert_not_called()
 
     def test_original_code(self):
         for op,names in [('build.py',('fs','qualified','writable_environment')),

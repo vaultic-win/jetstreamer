@@ -228,7 +228,7 @@ def split(raw):
 def retain(folder,binary,finish):
     dest=folder/'retained'
     plan=dict(schema='jetstreamer-sealed-deployment-plan-v1',destination=str(dest),
-              members=[dict(name=C['WORKER'],source=binary['path'],sha256=binary['sha256'],mode='0555')])
+              members=[dict(name=C['WORKER'],source=binary['path'],sha256=binary['sha256'],mode=0o555)])
     path=folder/'handback-plan.json'
     r=once(path,plan) if finish else I['ref'](path)
     assert I['read'](r)==plan
