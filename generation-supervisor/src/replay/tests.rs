@@ -80,6 +80,10 @@ fn template(dir: &Path, mut m: Value) -> ReplayTemplate {
         threads: 4,
         car_bytes: BTreeMap::from([(EPOCH, 500)]),
         private_tails: BTreeMap::new(),
+        slot_ranges: BTreeMap::new(),
+        manifest_for: BTreeMap::new(),
+        readers: BTreeMap::new(),
+        nodes: BTreeMap::new(),
     }
 }
 pub(crate) fn fixture() -> (TempDir, ReplayPlan) {
@@ -949,4 +953,53 @@ fn checksum_disposition_requires_the_drained_download_and_exact_metadata() {
         files::digest(BODY)
     );
     assert_eq!(fs::read_dir(p.snapshot_dir()).unwrap().count(), 2);
+}
+
+#[test]
+fn repaired_tables_cover_warmup_and_private_tail_and_are_pinned() -> Result<()> {
+    let (tmp, mut p) = tail_fixture();
+    assert!(
+        !p.node_job()?
+            .env
+            .contains_key("JETSTREAMER_SLOT_RANGES_OVERRIDE_MANIFEST")
+    );
+    let path = tmp.path().join("overrides.json");
+    let entries: Vec<_> = (258..=260)
+        .map(|epoch| {
+            let f = bind(
+                &tmp.path().join(format!("{epoch}.raw")),
+                &vec![epoch as u8; 12 * SLOTS as usize],
+            );
+            json!({"epoch":epoch,"path":f.path,"sha256":f.sha256})
+        })
+        .collect();
+    let manifest = json!({"schema":"jetstreamer-local-slot-ranges-overrides-v1","entries":entries});
+    let pin = bind_json(&path, &manifest);
+    p.slot_ranges = Some(pin.clone());
+    p.check_ranges()?;
+    assert_eq!(
+        p.node_job()?.env["JETSTREAMER_SLOT_RANGES_OVERRIDE_MANIFEST_SHA256"],
+        pin.sha256
+    );
+    fs::write(tmp.path().join("259.raw"), b"changed")?;
+    assert!(p.check_ranges().is_err());
+    Ok(())
+}
+
+#[test]
+fn explicit_routes_resolve_only_the_named_epoch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut t = template(tmp.path(), manifest());
+    let (path, pin) = t.manifests.first_key_value().unwrap();
+    let input = bind(&tmp.path().join("region.json"), &fs::read(path).unwrap());
+    t.manifests.insert(input.path.clone(), pin.clone());
+    assert!(t.expand(EPOCH, EPOCH).is_err());
+    t.manifest_for.insert(EPOCH, input.path.clone());
+    t.readers.insert(EPOCH, input.clone());
+    let plan = t.expand(EPOCH, EPOCH).unwrap().pop().unwrap();
+    assert_eq!(plan.manifest, input.path);
+    assert_eq!(plan.reader, Some(input));
+    t.manifest_for
+        .insert(EPOCH, tmp.path().join("unknown.json"));
+    assert!(t.expand(EPOCH, EPOCH).is_err());
 }

@@ -298,6 +298,20 @@ impl R2Scratch {
             (&Method::GET, None) if tail == "owner.json" && self.cipher.is_none() => return Ok(()),
             (&Method::GET, None) | (&Method::PUT, Some(("if-none-match", "*"))) => {}
             (&Method::DELETE, Some(("if-match", tag))) => valid_tag(tag)?,
+            // Only the negative CAS test can replace a PUT precondition.
+            // Derive its exact disposable key from the campaign grant. Real
+            // scratch chunks and manifests remain create-only.
+            (&Method::PUT, Some(("if-match", tag))) => {
+                valid_tag(tag)?;
+                let grant = self
+                    .production_grant()
+                    .context("probe requires encryption")?;
+                let id = Uuid::parse_str(tail.split_once('/').context("probe key")?.0)?;
+                ensure!(
+                    key == manage::probe_object(&self.scope, id, grant)?.0.key(),
+                    "replacement outside disposable probe"
+                );
+            }
             _ => bail!("disallowed scratch request"),
         }
         let (set, leaf) = tail.split_once('/').context("missing scratch set")?;
@@ -538,8 +552,42 @@ impl R2Scratch {
             "invalid probe"
         );
         valid_tag(tag)?;
+        // Verify both conditional writes on the disposable object. A service
+        // ignoring the condition must never be used to overwrite a public key.
+        if self.cipher.is_some() {
+            let data = self
+                .get(&o.key(), o.length + envelope::OVERHEAD)?
+                .context("missing probe")?;
+            ensure!(data.etag == tag, "probe changed before write test");
+            let collision = self.request(
+                Method::PUT,
+                &o.key(),
+                &data.body,
+                Some(("if-none-match", "*")),
+            )?;
+            ensure!(
+                collision.status() == StatusCode::PRECONDITION_FAILED,
+                "unconditional create detected"
+            );
+        }
         let wrong = format!("\"{}\"", Uuid::new_v4().simple());
         ensure!(tag != wrong, "probe tag collision");
+        if self.cipher.is_some() {
+            let data = self
+                .get(&o.key(), o.length + envelope::OVERHEAD)?
+                .context("missing probe")?;
+            ensure!(data.etag == tag, "probe changed during write test");
+            let stale = self.request(
+                Method::PUT,
+                &o.key(),
+                &data.body,
+                Some(("if-match", &wrong)),
+            )?;
+            ensure!(
+                stale.status() == StatusCode::PRECONDITION_FAILED,
+                "unconditional replace detected"
+            );
+        }
         let r = self.request(Method::DELETE, &o.key(), &[], Some(("if-match", &wrong)))?;
         ensure!(
             r.status() == StatusCode::PRECONDITION_FAILED,

@@ -1,7 +1,7 @@
 //! Price the complete retained cohort, including any already published or
 //! private look-ahead output. This screen never reserves space or admits a job.
 use crate::{
-    planner::{self, GB, GIB, Plan},
+    planner::{self, GB, Plan},
     state::{Epoch, now},
 };
 use anyhow::{Context, Result, ensure};
@@ -168,15 +168,6 @@ impl Budget {
             self.inputs["outputs"],
             self.inputs["total_jet_bytes"].as_u64().unwrap_or(0) as f64 / GB as f64,
             self.needed as f64 / GB as f64
-        )
-    }
-    pub fn reason(&self) -> String {
-        format!(
-            "{} private outputs · {} GiB before staging, {} GiB available after reserves · at least {} GiB short. Repricing every minute.",
-            self.inputs["outputs"],
-            self.needed.div_ceil(GIB),
-            self.available / GIB,
-            self.shortfall.div_ceil(GIB)
         )
     }
 }

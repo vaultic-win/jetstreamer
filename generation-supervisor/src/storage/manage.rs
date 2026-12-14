@@ -126,7 +126,11 @@ impl R2Scratch {
     }
 }
 
-fn probe_object(scope: &ScratchScope, id: Uuid, permission: &str) -> Result<(Object, Vec<u8>)> {
+pub(super) fn probe_object(
+    scope: &ScratchScope,
+    id: Uuid,
+    permission: &str,
+) -> Result<(Object, Vec<u8>)> {
     let body = serde_json::to_vec(&json!({"probe":id,"node":scope.node,"authority":permission}))?;
     Ok((
         Object {
@@ -224,6 +228,29 @@ fn checked_probe(
 pub fn probe(db: &State, scope: &ScratchScope, permission_sha: &str) -> Result<String> {
     let store = managed_store(db)?;
     probe_locked(db, &store, &client(scope)?, permission_sha)
+}
+
+/// Prove conditional operations before the first release is bound.
+/// Derive the entire keyspace from this campaign and require an explicit
+/// matching prefix. Repeated calls reuse the original journaled probe.
+pub fn probe_campaign(
+    db: &State,
+    destination: &crate::r2::Destination,
+    prefix: &str,
+) -> Result<String> {
+    let scope = ScratchScope::production(destination, &db.config.node, db.config.id)?;
+    ensure!(
+        db.paused()?
+            && prefix == scope.prefix()
+            && db.epochs()?.iter().all(|e| e.operation.is_none()),
+        "expected paused idle campaign and exact node scratch prefix"
+    );
+    let store = managed_store(db)?;
+    let client = R2Scratch::production(db, &scope, now() + 1800)?;
+    let grant = client
+        .production_grant()
+        .context("encrypted scratch required")?;
+    probe_locked(db, &store, &client, grant)
 }
 
 fn probe_locked(
@@ -364,8 +391,7 @@ pub(super) fn fit(db: &State, limits: &Limits, p: &Plan) -> Result<(DiskPressure
     measure(db, limits, p, false)
 }
 
-// A new order may postdate the forecast or carry a larger budget. On
-// recovery take the higher reserve for *each* writer before summing them.
+// Validate each active order even if it postdates the last forecast.
 fn committed_reserve(db: &State, e: &state::Epoch, reserve: u64) -> Result<u64> {
     let Some(id) = e.operation else {
         ensure!(
@@ -388,16 +414,9 @@ fn committed_reserve(db: &State, e: &state::Epoch, reserve: u64) -> Result<u64> 
             && job.dir == db.dir.join("ops").join(id.to_string()),
         "pending order mismatch"
     );
-    let resident = if matches!(job.action, crate::executor::Action::Deliver { .. }) {
-        0
-    } else {
-        e.sample.resident
-    };
-    ensure!(
-        job.budget > 0 && resident <= job.budget,
-        "writer budget exceeded"
-    );
-    Ok(reserve.max(job.budget - resident))
+    ensure!(job.budget > 0, "missing writer budget");
+    // The order budget is a peak forecast, never evidence of exhaustion.
+    Ok(reserve)
 }
 
 fn measure(db: &State, limits: &Limits, p: &Plan, retry: bool) -> Result<(DiskPressure, Sample)> {
@@ -416,9 +435,16 @@ fn measure(db: &State, limits: &Limits, p: &Plan, retry: bool) -> Result<(DiskPr
     };
     let mut growth = 0u64;
     let mut candidate = None;
-    let mut overrun = false;
+    let mut forecast_only = 0u64;
     let paused = db.paused()?;
+    let mut repair_disk = 0;
     for e in db.epochs()? {
+        if !paused
+            && !e.held
+            && let Some(request) = crate::repair::resource_request(db, &e)?
+        {
+            repair_disk = repair_disk.max(request.min_disk_bytes);
+        }
         let f = p
             .epochs
             .iter()
@@ -442,18 +468,24 @@ fn measure(db: &State, limits: &Limits, p: &Plan, retry: bool) -> Result<(DiskPr
         } else {
             f.reserve
         };
+        if e.owner.is_some() && crate::legacy_exit::idle_claim(db, &e) {
+            continue;
+        }
         if e.operation.is_some() || e.owner.is_some() {
-            let bytes = if retry {
-                committed_reserve(db, &e, reserve)?
+            let stage = if e.operation.is_some() {
+                planner::stage_bytes(&e, limits)
             } else {
                 reserve
+            };
+            forecast_only = forecast_only.saturating_add(reserve.saturating_sub(stage));
+            let bytes = if retry {
+                committed_reserve(db, &e, stage)?
+            } else {
+                stage
             };
             growth = growth
                 .checked_add(bytes)
                 .context("committed growth overflow")?;
-            overrun |= f.reserve == 0
-                && e.sample.resident > 0
-                && matches!(e.phase, state::Phase::Generate | state::Phase::Warmup);
         } else if !paused
             && waiting(&e, &rows, t)
             && reserve > 0
@@ -468,13 +500,17 @@ fn measure(db: &State, limits: &Limits, p: &Plan, retry: bool) -> Result<(DiskPr
             .floor
             .max(limits.floor.saturating_add(limits.guard_margin)),
         committed_growth: growth,
-        forecast_growth: p.growth,
-        candidate_peak: candidate.unwrap_or(0),
+        // Future phases inform the offload target, never the admission
+        // veto or the reserve required to make progress on a spill.
+        forecast_growth: growth,
+        candidate_peak: forecast_only
+            .saturating_add(candidate.unwrap_or(0))
+            .max(repair_disk),
         restore_overlap: 0,
         hysteresis: limits.guard_margin,
         write_bytes_per_sec: write_rate,
         safe_spill_secs: 60,
-        overrun,
+        overrun: false,
     };
     Ok((
         d,
@@ -575,7 +611,9 @@ fn plan_lanes(
     let epochs = db.epochs()?;
     let busy = epochs
         .iter()
-        .filter(|e| e.operation.is_some() || e.owner.is_some())
+        .filter(|e| {
+            e.operation.is_some() || (e.owner.is_some() && !crate::legacy_exit::idle_claim(db, e))
+        })
         .count();
     let mut candidates = Vec::new();
     for e in epochs.iter().filter(|e| waiting(e, rows, t)) {
@@ -664,6 +702,28 @@ fn restore_target(t: i64, d: &mut DiskPressure, restores: &[Restore], offers: &m
     }
 }
 
+// Only a drained machine can spend the emergency reserve on an
+// outbound transfer. Uploads stream from existing files. Keep at
+// least half the normal floor plus staging, and never fund a restore
+// or a new admission with that reserve.
+fn outbound_reserve(d: &mut DiskPressure, l: &Limits, rows: &[StorageSummary]) -> bool {
+    if d.committed_growth == 0
+        && d.forecast_growth == 0
+        && d.available < d.floor.saturating_add(l.staging)
+        && !rows.iter().any(|r| {
+            matches!(
+                r.phase,
+                Restoring | Installing | Restored | DeletePending | Deleting
+            )
+        })
+    {
+        d.floor = l.floor / 2;
+        true
+    } else {
+        false
+    }
+}
+
 fn seconds(bytes: u64, rate: f64) -> u64 {
     ((bytes as f64 / rate).ceil() as u64).max(1)
 }
@@ -688,7 +748,9 @@ fn offer(
     if !matches!(policy, policy::Intent::Dispatch | policy::Intent::Offload) {
         return Ok(None);
     }
-    let deadline = if a.portable_idle(&e) {
+    let deadline = if a.proofs.contains_key(&Gate::Yielded) && a.cold(&e) {
+        i64::MAX
+    } else if a.portable_idle(&e) {
         let Some(next) = s.lanes.get(&a.id) else {
             return Ok(None);
         };
@@ -1028,21 +1090,27 @@ pub(crate) fn rotate(
             sweep_repairs(db)?;
             release_cleared(&store, &swept)?;
         }
-        let Some(plan) = planner::latest(&db.conn)? else {
+        let Some(mut plan) = planner::latest(&db.conn)? else {
             return db.transaction(|c| state::put(c, "pressure", &true));
         };
         let active = cfg.is_some()
             && !lanes::paused(&db.conn)?
-            && !db
-                .epochs()?
-                .iter()
-                .any(|e| e.operation.is_none() && e.owner.as_ref().is_some_and(|o| !o.remote));
+            && !db.epochs()?.iter().any(|e| {
+                e.operation.is_none()
+                    && e.owner.as_ref().is_some_and(|o| !o.remote)
+                    && !crate::legacy_exit::idle_claim(db, e)
+            });
         if let Some(release) = offload {
             ensure!(cfg == Some(&release.scope()?), "mismatched storage release");
             if active {
                 store.enroll_lanes(db, release)?;
+                // A full tree fingerprint can take longer than the forecast TTL.
+                plan = planner::latest(&db.conn)?.context("missing refreshed plan")?;
+                let owner = preferred
+                    .map(|id| store.load(id).map(|a| a.epoch))
+                    .transpose()?;
                 for (&id, next) in &mut store.lanes {
-                    let epoch = release.lanes[&id].input.epoch;
+                    let Some(epoch) = owner else { break };
                     if assigned.is_some_and(|a| a.contains(&epoch))
                         && db.epoch(epoch)?.inventory == "missing"
                         && preferred == Some(id)
@@ -1084,6 +1152,8 @@ pub(crate) fn rotate(
                 .checked_add(limits.staging)
                 .context("repair forecast overflow")?;
         }
+        let admission_floor = d.floor;
+        let idle_spill = outbound_reserve(&mut d, limits, &rows);
         let mut local_reasons = BTreeMap::<Uuid, &str>::new();
         let mut offers = vec![];
         let mut pending = false;
@@ -1094,7 +1164,7 @@ pub(crate) fn rotate(
             let eligible = active
                 && (portable.is_some()
                     || (!storage_only && assigned.is_none_or(|a| a.contains(&item.epoch))));
-            if item.phase == RemoteOnly && eligible {
+            if item.phase == RemoteOnly && eligible && !idle_spill {
                 let a = store.load(item.id)?;
                 let e = db.epoch(a.epoch)?;
                 if a.lane.is_some() {
@@ -1148,7 +1218,7 @@ pub(crate) fn rotate(
                     peak: a
                         .manifest
                         .logical()
-                        .checked_add(limits.staging.max(forecast.reserve))
+                        .checked_add(planner::stage_bytes(&e, limits))
                         .context("restore peak overflow")?,
                 });
             }
@@ -1230,7 +1300,9 @@ pub(crate) fn rotate(
         // pressure and actual transfer intents can stall smaller fits.
         let hard = plan_pressure(
             &DiskPressure {
+                floor: admission_floor,
                 candidate_peak: 0,
+                safe_spill_secs: 60,
                 ..d.clone()
             },
             false,
@@ -1506,6 +1578,23 @@ fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drained_host_can_fund_outbound_relief_only() {
+        let l = Limits::default();
+        let mut d = DiskPressure {
+            available: l.floor - 1,
+            floor: l.floor + l.guard_margin,
+            committed_growth: 1,
+            ..Default::default()
+        };
+        let full = d.floor;
+        assert!(!outbound_reserve(&mut d, &l, &[]));
+        assert_eq!(d.floor, full);
+        d.committed_growth = 0;
+        assert!(outbound_reserve(&mut d, &l, &[]));
+        assert!(d.floor + l.staging < d.available && d.floor >= l.floor / 2);
+    }
 
     #[test]
     fn cleared_controller_snapshot_can_rotate_again_without_reviving_a_replay_pin() -> Result<()> {

@@ -410,6 +410,15 @@ pub struct ReplayTemplate {
     pub car_bytes: BTreeMap<u64, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub private_tails: BTreeMap<u64, PrivateTail>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub slot_ranges: BTreeMap<u64, Bound>,
+    /// Resolve overlaps between independent regional releases explicitly.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub manifest_for: BTreeMap<u64, PathBuf>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub readers: BTreeMap<u64, Bound>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub nodes: BTreeMap<u64, Bound>,
 }
 impl ReplayTemplate {
     pub(crate) fn validate_tails(&self, assigned: impl Fn(u64) -> bool) -> Result<()> {
@@ -437,9 +446,10 @@ impl ReplayTemplate {
         let mut plans = Vec::new();
         for epoch in first..=last {
             let route = runtime(epoch)?;
-            let mut matching = manifests
-                .iter()
-                .filter(|(_, _, m)| (m.first_epoch..=m.last_epoch).contains(&epoch));
+            let mut matching = manifests.iter().filter(|(path, _, m)| {
+                (m.first_epoch..=m.last_epoch).contains(&epoch)
+                    && self.manifest_for.get(&epoch).is_none_or(|p| p == *path)
+            });
             let &(path, pin, ref m) = matching
                 .next()
                 .with_context(|| format!("no reviewed manifest for epoch {epoch}"))?;
@@ -451,11 +461,12 @@ impl ReplayTemplate {
             let plan = ReplayPlan {
                 epoch,
                 private_tail,
+                slot_ranges: self.slot_ranges.get(&epoch).cloned(),
                 root: self.root.join(format!("epoch-{epoch}")),
                 snapshot: m.select(epoch, private_tail)?.bootstrap,
                 manifest: path.clone(),
                 manifest_fingerprint: pin.clone(),
-                node: self.node.clone(),
+                node: self.nodes.get(&epoch).unwrap_or(&self.node).clone(),
                 worker: self
                     .workers
                     .get(route)
@@ -463,7 +474,7 @@ impl ReplayTemplate {
                     .clone(),
                 genesis: self.genesis.clone(),
                 threads: self.threads,
-                reader: self.reader.clone(),
+                reader: self.readers.get(&epoch).or(self.reader.as_ref()).cloned(),
                 car_bytes: self.car_bytes.get(&epoch).copied(),
                 storage: None,
             };

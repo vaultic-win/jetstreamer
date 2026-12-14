@@ -314,16 +314,43 @@ fn walk(dir: &File, base: &str, items: &mut Vec<Entry>, freeze: bool) -> Result<
     }
     Ok(())
 }
+/// Enumerate a complete portable tree without opening any regular file for
+/// reading. Never use this as the content proof for parking or retirement.
+pub(super) fn portable_metadata(root: &File, name: &str) -> Result<Manifest> {
+    let dir = open_dir(root, name)?;
+    let mut m = Manifest(vec![Entry::inspect(&dir, String::new())?]);
+    walk(&dir, "", &mut m.0, false)?;
+    check_metadata(root, name, &m)?;
+    Ok(m)
+}
+
+impl Manifest {
+    /// renameat2 updates the moved directory's ctime, never its children.
+    pub(super) fn same_relocated_metadata(&self, before: &Self) -> bool {
+        let (Some(root), Some(old)) = (self.0.first(), before.0.first()) else {
+            return false;
+        };
+        let mut expected = old.clone();
+        expected.changed = root.changed;
+        root.directory && root.path.is_empty() && root == &expected && self.0[1..] == before.0[1..]
+    }
+}
+
 // Validate all entry names and types before reading any file contents.
 pub(super) fn portable_snapshot(
     root: &File,
     name: &str,
     validate: impl FnOnce(&Manifest) -> Result<()>,
 ) -> Result<Manifest> {
-    let mut dir = open_dir(root, name)?;
+    let dir = open_dir(root, name)?;
     let mut m = Manifest(vec![Entry::inspect(&dir, String::new())?]);
     walk(&dir, "", &mut m.0, false)?;
+    // The census checks this process too. Hold only the parent across
+    // that check, then reopen the candidate and revalidate its inode.
+    drop(dir);
     validate(&m)?;
+    let mut dir = open_dir(root, name)?;
+    ensure!(m.0[0].identity() == &identity(&dir)?, "candidate replaced");
     for item in m.0.iter_mut().skip(1).rev() {
         let mut f = if item.directory {
             open_dir(&dir, &item.path)?

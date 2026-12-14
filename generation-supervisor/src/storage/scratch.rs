@@ -270,7 +270,8 @@ impl Store<'_> {
                 && a.manifest.0.len() == 3,
             "invalid snapshot intent"
         );
-        let dir = local::open_dir(&self.lock, &a.id.to_string())?;
+        let (parent, name) = self.location(a)?;
+        let dir = local::open_dir(&parent, &name)?;
         let mut data = vec![];
         local::read_file(&dir, &entry.path)?
             .take(entry.size + 1)
@@ -279,12 +280,12 @@ impl Store<'_> {
         let raw: serde_json::Value = serde_json::from_slice(&data)?;
         let snapshot: crate::replay::Snapshot = serde_json::from_value(raw["snapshot"].clone())?;
         let managed: crate::replay::StorageDirs = serde_json::from_value(raw["managed"].clone())?;
-        let path = self.root.join(a.id.to_string());
+        let path = self.disk_path(a);
         ensure!(
             managed.snapshot == path
                 && [&managed.output, &managed.cache]
                     .iter()
-                    .all(|p| p.parent() == Some(self.root.as_path())),
+                    .all(|p| p.parent() == path.parent()),
             "invalid managed paths"
         );
         let name = snapshot.name.rsplit('/').next().context("snapshot name")?;
@@ -331,7 +332,7 @@ impl Store<'_> {
                 other.kind == kind
                     && other.creator == a.creator
                     && other.epoch == a.epoch
-                    && self.root.join(id.to_string()) == *dir,
+                    && self.disk_path(&other) == *dir,
                 "snapshot assignment changed"
             );
         }
@@ -439,7 +440,8 @@ impl Store<'_> {
             ensure!(!a.released.contains(c), "use fresh restore consumers");
         }
         ensure!(
-            matches!(a.kind, Kind::Snapshot | Kind::Cache | Kind::Ledger),
+            matches!(a.kind, Kind::Snapshot | Kind::Cache | Kind::Ledger)
+                || (controller.is_some() && a.auto_archive()),
             "only approved cold data is parkable"
         );
         if matches!(a.phase, Retained | Cleared) {
@@ -843,7 +845,7 @@ impl Store<'_> {
                         && c.source.same_data(&local::snapshot(&self.lock, &staging)?),
                     "staging changed before install"
                 );
-                if a.lane.is_some() {
+                if a.lane.is_some() || a.epoch_dir.is_some() {
                     // A long staging scan must not install into a detached
                     // parent directory whose path has since been replaced.
                     let (parent, name) = self.location(a)?;

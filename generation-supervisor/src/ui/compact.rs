@@ -1,0 +1,647 @@
+//! Live and repair lists. A plan can describe capacity, never supply a worker,
+//! a repair result, or a measured progress counter.
+use super::*;
+
+#[derive(serde::Deserialize)]
+pub(super) struct Budget {
+    shortfall: u64,
+}
+
+fn compact(s: &str) -> String {
+    label(s).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LaneState {
+    Seen,
+    External,
+    Operation,
+    Publishing,
+    Running,
+    Repairing,
+    Held,
+    Repair,
+    Waiting,
+}
+
+impl LaneState {
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Seen => "Seen",
+            Self::External => "Ext",
+            Self::Operation => "Op",
+            Self::Publishing => "Pub",
+            Self::Running => "Run",
+            Self::Repairing => "Work",
+            Self::Held => "Hold",
+            Self::Repair => "Fix",
+            Self::Waiting => "Wait",
+        }
+    }
+
+    fn tint(self) -> Color {
+        match self {
+            Self::Seen | Self::Repair => GOLD,
+            Self::Held => CORAL,
+            Self::Waiting => TEXT,
+            Self::Publishing => OK,
+            Self::External | Self::Operation | Self::Running | Self::Repairing => AQUA,
+        }
+    }
+}
+
+struct Metrics<'a> {
+    epoch: &'a str,
+    state: &'a str,
+    stage: &'a str,
+    disk: &'a str,
+    ram: &'a str,
+    tps: &'a str,
+    sps: &'a str,
+    elapsed: &'a str,
+    progress: &'a str,
+}
+
+impl Metrics<'_> {
+    fn row(&self, width: usize) -> String {
+        let stage_w = if width >= 86 { 16 } else { 12 };
+        let mut row = format!(
+            "{:>5}  {:<5} {:<stage_w$}",
+            self.epoch,
+            self.state,
+            clip(self.stage, stage_w)
+        );
+        if width >= 50 {
+            row.push_str(&format!(
+                " {:>7} {:>7}",
+                clip(self.disk, 7),
+                clip(self.ram, 7)
+            ));
+        }
+        if width >= 64 {
+            row.push_str(&format!(
+                " {:>6} {:>7}",
+                clip(self.tps, 6),
+                clip(self.sps, 7)
+            ));
+        }
+        row.push_str(&format!(" {:>7}", clip(self.elapsed, 7)));
+        if width >= 70 {
+            row.push_str(&format!("  {}", self.progress));
+        }
+        clip(&row, width)
+    }
+    fn header(width: usize) -> String {
+        Metrics {
+            epoch: "Epoch",
+            state: "State",
+            stage: "Stage",
+            disk: "Disk",
+            ram: "RAM",
+            tps: "TPS",
+            sps: "Slots/s",
+            elapsed: "Elapsed",
+            progress: "Progress",
+        }
+        .row(width)
+    }
+}
+
+fn columns(epoch: u64, state: &str, stage: &str, info: &str, width: usize) -> String {
+    let stage_width = if width < 45 { 12 } else { 16 };
+    clip(
+        &format!(
+            "{epoch:>5}  {state:<5}  {:<stage_width$}  {info}",
+            clip(stage, stage_width)
+        ),
+        width,
+    )
+}
+
+impl View {
+    fn lane_state(&self, e: &Epoch) -> LaneState {
+        if admitted(e) {
+            if self.stale() || e.owner.is_some() && self.owners_checked.is_none() {
+                LaneState::Seen
+            } else if e.phase == Phase::External {
+                LaneState::External
+            } else if e.owner.as_ref().is_none_or(|owner| !owner.matched) {
+                LaneState::Operation
+            } else if matches!(
+                e.phase,
+                Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit
+            ) {
+                LaneState::Publishing
+            } else {
+                LaneState::Running
+            }
+        } else if self.repairs.get(&e.epoch).is_some_and(|t| t.running) {
+            LaneState::Repairing
+        } else if e.held
+            || e.owner.is_some()
+            || self.failures.contains_key(&e.epoch)
+            || e.phase == Phase::Attention
+        {
+            LaneState::Held
+        } else if matches!(e.phase, Phase::Repair | Phase::ValidateFix) {
+            LaneState::Repair
+        } else {
+            LaneState::Waiting
+        }
+    }
+
+    pub(super) fn repair_minimums(&self, e: &Epoch) -> Option<String> {
+        let r = self.requests.get(&e.epoch)?;
+        let mut fields = vec![];
+        for (kind, n) in [("RAM", r.min_ram_bytes), ("disk", r.min_disk_bytes)] {
+            if n > 0 {
+                fields.push(format!("{kind} ≥{}", size(n)));
+            }
+        }
+        if r.until > self.at {
+            fields.push(format!("{} left", duration(r.until - self.at)));
+        } else if r.until > 0 {
+            fields.push("window expired".to_owned());
+        }
+        (!fields.is_empty()).then(|| format!("Need {}", fields.join("  ")))
+    }
+
+    fn start_gate(&self) -> Option<&'static str> {
+        if self.controller.is_none() {
+            Some("controller offline")
+        } else if self.shadow() {
+            Some("shadow mode")
+        } else if self.mode.starts_with("STORAGE") {
+            Some("storage only")
+        } else if self.mode.contains("DRAINING") {
+            Some("draining")
+        } else if self.mode.contains("PAUSED") {
+            Some("admissions paused")
+        } else if self.routes["binding_valid"] == false {
+            Some("check execution binding")
+        } else if self.routes["release_valid_until"]
+            .as_i64()
+            .is_some_and(|t| t <= self.at)
+        {
+            Some("renew release")
+        } else if self
+            .epochs
+            .iter()
+            .any(|e| e.imported && e.owner.as_ref().is_some_and(|o| !o.remote))
+        {
+            Some("confirm legacy drain")
+        } else if self.routes["pressure"] == true
+            || self
+                .gates
+                .iter()
+                .any(|g| g.starts_with("Gate storage   Disk pressure"))
+        {
+            Some("storage pressure")
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn capacity(&self) -> String {
+        let pending = self.epochs.iter().filter(|e| self.waiting(e)).count();
+        let occupied = self.epochs.iter().filter(|e| e.operation.is_some()).count();
+        let slots = self
+            .plan
+            .as_ref()
+            .filter(|p| (0..=70).contains(&self.at.saturating_sub(p.at)));
+        // The planner's slot count is an estimate. Missing or expired measurements
+        // must never read as idle hardware, even when no operation is recorded.
+        let idle = slots.map_or_else(
+            || "Idle unknown".to_string(),
+            |p| format!("Est. idle {}/{}", p.slots.saturating_sub(occupied), p.slots),
+        );
+        let gate = self.start_gate().unwrap_or("fit required");
+        let disk = if self.routes["at"]
+            .as_i64()
+            .is_some_and(|t| (0..=70).contains(&self.at.saturating_sub(t)))
+        {
+            self.routes["after_reserves_bytes"]
+                .as_u64()
+                .map(|n| format!("  {} after reserves", size(n)))
+        } else {
+            None
+        };
+        let n = self.epochs.iter().filter(|e| admitted(e)).count();
+        let label = if self.stale() { "last seen" } else { "active" };
+        format!(
+            "{n} {label}  {pending} waiting  {idle} · {gate}{}",
+            disk.unwrap_or_default()
+        )
+    }
+
+    fn waiting(&self, e: &Epoch) -> bool {
+        !admitted(e)
+            && !self.storage_lane(e)
+            && (e.held
+                || e.owner.is_some()
+                || self.failures.contains_key(&e.epoch)
+                || self.recovery.contains_key(&e.epoch)
+                || self.storage_step(e).is_some()
+                || !(ready(e) && (e.prior_verified || self.landed.contains_key(&e.epoch))))
+    }
+
+    fn live_item(&self, e: &Epoch, width: usize) -> Item {
+        let state = self.lane_state(e);
+        let stale = state == LaneState::Seen;
+        let (tps, sps, speed) = current_rates(e, self.at);
+        let recent = e.sample.at > 0 && (0..=180).contains(&self.at.saturating_sub(e.sample.at));
+        let measured = self
+            .forecast(e)
+            .and_then(|f| f.observed_pct(e))
+            .filter(|_| recent);
+        let name = self.row_phase(e);
+        let elapsed = if !stale && e.since > 0 && e.since <= self.at {
+            duration(self.at - e.since)
+        } else {
+            "—".into()
+        };
+        let current = recent && !stale && e.sample.at >= e.since;
+        let disk = if current && !(e.imported && e.sample.resident == 0) {
+            size(e.sample.resident)
+        } else {
+            "—".into()
+        };
+        let ram = e
+            .sample
+            .ram
+            .filter(|_| current)
+            .map(size)
+            .unwrap_or_else(|| "—".into());
+        let mut progress = if stale {
+            "Owner stale".to_owned()
+        } else if let Some(n) = measured.filter(|_| current) {
+            let bar = width
+                .saturating_sub(if width >= 86 { 77 } else { 73 })
+                .min(21);
+            if bar >= 2 {
+                format!("{} {:>6}", meter(n, bar), pct(n))
+            } else {
+                pct(n)
+            }
+        } else if !current && e.sample.at > 0 {
+            "Stale".into()
+        } else {
+            "—".into()
+        };
+        if current && speed != "—" {
+            progress.push_str(&format!("  {speed}"));
+        }
+        if width >= 125
+            && let Some(o) = &e.owner
+        {
+            progress.push_str(&format!("  {}  PID {}", clip(&label(&o.host), 12), o.pid));
+        }
+        let mut row = Metrics {
+            epoch: &e.epoch.to_string(),
+            state: state.tag(),
+            stage: &name,
+            disk: &disk,
+            ram: &ram,
+            tps: if current { &tps } else { "—" },
+            sps: if current { &sps } else { "—" },
+            elapsed: &elapsed,
+            progress: &progress,
+        }
+        .row(width);
+        if !stale && let Some((t, _)) = self.traffic_sample(e) {
+            // A public reader reports a service deadline and CPU, never a
+            // measured byte fraction from TCP traffic.
+            let mut fields = vec![];
+            if let Some(limit) = self.service_limit(e) {
+                fields.push(if limit.timestamp() <= self.at {
+                    "Check timer".into()
+                } else {
+                    format!("Limit {}", limit.format("%H:%M UTC"))
+                });
+            }
+            if self.live_reader(e).is_some()
+                && let Some(p) = t["reader_cpu"]["percent"].as_u64()
+            {
+                fields.push(if p == 0 {
+                    "CPU <1%".into()
+                } else {
+                    format!("CPU {p}%")
+                });
+            }
+            if width < 100 && elapsed != "—" {
+                fields.push(elapsed.clone());
+            }
+            for (dir, key, partial) in [
+                ("in", "rx_bps", "rx_partial"),
+                ("out", "tx_bps", "tx_partial"),
+            ] {
+                if let Some(n) = t[key].as_u64() {
+                    fields.push(format!(
+                        "TCP {dir} {}{}/s",
+                        if t[partial] == true { "partial " } else { "" },
+                        size(n)
+                    ));
+                }
+            }
+            if width < 50
+                && let Some(limit) = self.service_limit(e)
+                && limit.timestamp() > self.at
+            {
+                row = format!("{:>5}  {}  {}", e.epoch, name, limit.format("%H:%M UTC"));
+            } else if !fields.is_empty() {
+                let summary = fields.join("  ");
+                if width >= 100 {
+                    row = Metrics {
+                        epoch: &e.epoch.to_string(),
+                        state: state.tag(),
+                        stage: &name,
+                        disk: &disk,
+                        ram: &ram,
+                        tps: "—",
+                        sps: "—",
+                        elapsed: &elapsed,
+                        progress: &summary,
+                    }
+                    .row(width);
+                } else {
+                    row = columns(e.epoch, state.tag(), &name, &summary, width);
+                }
+            }
+        }
+        Item {
+            group: if e.owner.as_ref().is_some_and(|owner| owner.remote) {
+                Group::External
+            } else {
+                Group::Server
+            },
+            key: format!("epoch:{}", e.epoch),
+            rows: vec![clip(&row, width)],
+            tint: if self.failures.contains_key(&e.epoch) {
+                CORAL
+            } else {
+                state.tint()
+            },
+            detail: self.details(e),
+        }
+    }
+
+    // Model advice and reports are details only. The short action comes
+    // exclusively from the worker's state and the measured capacity record.
+    fn recovery_item(&self, e: &Epoch, r: &Recovery, width: usize) -> Item {
+        let action = match r.state() {
+            WorkState::Tested => "Review fix · no rollout".into(),
+            WorkState::Proposal => "Run tests · syntax only".into(),
+            WorkState::Reviewed => "Review · analysis only".into(),
+            WorkState::Failed => "Inspect failed check".into(),
+            WorkState::Queued => "Await source review".into(),
+            WorkState::Running if r.total > 0 && width < 105 => {
+                format!(
+                    "{} {}/{} receipts",
+                    meter(100. * r.verified as f64 / r.total as f64, 7),
+                    r.verified,
+                    r.total
+                )
+            }
+            WorkState::Running => "Await check result".into(),
+            WorkState::Retry => "Retry pending".into(),
+            WorkState::Recheck => "Recheck evidence".into(),
+            WorkState::Capacity => r
+                .budget
+                .as_ref()
+                .filter(|b| b.shortfall > 0)
+                .map(|b| format!("Free ≥{} GiB", b.shortfall.div_ceil(planner::GIB)))
+                .unwrap_or_else(|| "Recheck available storage".into()),
+            WorkState::Waiting => "Inspect prerequisites".into(),
+        };
+        let mut info = format!("{:<19}  {action}", r.timing(self.at));
+        if width >= 105 {
+            if r.total > 0 {
+                info.push_str(&format!(
+                    "  {}",
+                    meter(100. * r.verified as f64 / r.total as f64, 7)
+                ));
+            }
+            info.push_str(&format!("  {}", r.counts()));
+        }
+        Item {
+            group: Group::Queue,
+            key: format!("recovery:{}", e.epoch),
+            rows: vec![columns(e.epoch, "Check", &r.stage_name(), &info, width)],
+            tint: r.tint(),
+            detail: self.details(e),
+        }
+    }
+
+    fn storage_step(&self, e: &Epoch) -> Option<String> {
+        use storage::Phase::*;
+        for row in self.storage.iter().filter(|r| r.epoch == e.epoch) {
+            let action = match row.phase {
+                Reserved | Uploading => "Finish scratch upload",
+                Verifying | Parked => "Verify scratch custody",
+                Evicting => "Finish local retirement",
+                Installing | Restoring => "Finish restore",
+                Restored | DeletePending | Deleting => "Confirm return and cleanup",
+                _ => continue,
+            };
+            return Some(format!("{action} · {:?} {}", row.kind, size(row.bytes)));
+        }
+        None
+    }
+
+    fn next_step(&self, e: &Epoch) -> String {
+        if let Some(reason) = self.failures.get(&e.epoch) {
+            return format!("Resolve status · {}", compact(reason));
+        }
+        if let Some(gate) = self.gates.iter().find(|g| {
+            ["fit", "handoff"]
+                .iter()
+                .any(|k| g.starts_with(&format!("Gate {k}:{}   ", e.epoch)))
+        }) {
+            return compact(gate);
+        }
+        if e.owner.is_some() {
+            return "Confirm prior exit and physical drain".into();
+        }
+        if let Some(step) = self.storage_step(e) {
+            return step;
+        }
+        if e.restart_after > self.at {
+            return format!("Retry in {}", duration(e.restart_after - self.at));
+        }
+        let route = &self.routes["lane_policy"][e.epoch.to_string()];
+        if route["intent"]["state"] == "repair_local"
+            && let Some(deadline) = route["intent"]["until"].as_i64().filter(|&d| d > self.at)
+        {
+            return format!(
+                "Local repair window · {} left",
+                duration(deadline - self.at)
+            );
+        }
+        if let Some(t) = self.repairs.get(&e.epoch).filter(|t| t.pending > 0) {
+            if t.running {
+                return "Repair in progress".into();
+            }
+            if t.due > self.at {
+                return format!("Retry repair in {}", duration(t.due - self.at));
+            }
+            return "Review open repair ticket".into();
+        }
+        if e.held
+            || matches!(
+                e.phase,
+                Phase::Attention | Phase::Repair | Phase::ValidateFix
+            )
+        {
+            return compact(&e.reason);
+        }
+        if ready(e) {
+            return "Verify existing pair and playback proof".into();
+        }
+        if let Some(row) = self
+            .storage
+            .iter()
+            .find(|s| s.epoch == e.epoch && s.phase == storage::Phase::RemoteOnly)
+        {
+            return format!("Restore {:?} from scratch before use", row.kind);
+        }
+        if e.imported && e.status.is_some() {
+            return "Approve prior handoff".into();
+        }
+        if let Some(assigned) = self.routes["assigned"].as_array()
+            && !assigned.iter().any(|n| *n == e.epoch)
+        {
+            return "Add epoch to approved assignment".into();
+        }
+        if e.inventory == "unknown" {
+            return "Await authenticated inventory".into();
+        }
+        if e.reason.starts_with("Input qualification:") || e.reason.starts_with("Extend ownership")
+        {
+            return compact(&e.reason);
+        }
+        if let Some(reason) = self.start_gate() {
+            return reason.into();
+        }
+        match e.phase {
+            Phase::Planned | Phase::Preflight => "Check source and resource fit",
+            Phase::Acquire => "Await download slot and resource fit",
+            Phase::Warmup => "Check local snapshot and replay fit",
+            Phase::LocalChecks => "Await exclusive publisher and staging",
+            Phase::Reconcile if e.imported => "Qualify inputs and enroll replay",
+            _ => return compact(&e.reason),
+        }
+        .into()
+    }
+
+    fn queued_item(&self, e: &Epoch, width: usize, repairs: bool) -> Item {
+        let ticket = self.repairs.get(&e.epoch);
+        let state = self.lane_state(e);
+        let mut info = self.next_step(e);
+        let mut detail = self.details(e);
+        detail.insert(1, format!("Next   {info}"));
+        if let Some(r) = ticket {
+            if repairs {
+                info = format!("{} open  {} turns  {info}", r.pending, r.turns);
+            }
+            detail.insert(
+                1,
+                format!(
+                    "Ticket {}    {} requests   {} turns   {} open",
+                    clip(&label(&r.last), 36),
+                    r.count,
+                    r.turns,
+                    r.pending
+                ),
+            );
+        }
+        if let Some(minimums) = self.repair_minimums(e) {
+            info = format!("{minimums}  {info}");
+        }
+        Item {
+            group: if repairs { Group::Other } else { Group::Queue },
+            key: format!("epoch:{}", e.epoch),
+            rows: vec![columns(e.epoch, state.tag(), e.phase.name(), &info, width)],
+            tint: state.tint(),
+            detail,
+        }
+    }
+
+    pub(super) fn lanes(&self, width: usize) -> List {
+        let mut items: Vec<_> = self
+            .active()
+            .into_iter()
+            .map(|e| self.live_item(e, width))
+            .collect();
+        items.sort_by_key(|i| i.group);
+        items.extend(self.transfers(width));
+        items.extend(
+            self.recovery_rows()
+                .into_iter()
+                .filter(|(e, _)| !admitted(e) && !self.storage_lane(e))
+                .map(|(e, r)| self.recovery_item(e, r, width)),
+        );
+        let mut waiting: Vec<_> = self
+            .epochs
+            .iter()
+            .filter(|e| !self.recovery.contains_key(&e.epoch) && self.waiting(e))
+            .collect();
+        waiting.sort_by_key(|e| {
+            (
+                self.storage_step(e).is_none()
+                    && !self.repairs.get(&e.epoch).is_some_and(|r| r.running),
+                !e.held && e.owner.is_none() && !self.failures.contains_key(&e.epoch),
+                ready(e),
+                e.epoch,
+            )
+        });
+        items.extend(
+            waiting
+                .into_iter()
+                .map(|e| self.queued_item(e, width, false)),
+        );
+        items.extend(self.gates.iter().map(|g| Item {
+            group: Group::Queue,
+            key: format!("gate:{g}"),
+            rows: vec![clip(&compact(g), width)],
+            tint: CORAL,
+            detail: vec![g.clone()],
+        }));
+        let header = Metrics::header(width);
+        List {
+            header: clip(&header, width),
+            items,
+            empty: "No active work or pending epochs.",
+        }
+    }
+
+    pub(super) fn repair_list(&self, width: usize) -> List {
+        let mut items: Vec<_> = self
+            .recovery_rows()
+            .into_iter()
+            .map(|(e, r)| Item {
+                group: Group::Other,
+                ..self.recovery_item(e, r, width)
+            })
+            .collect();
+        items.extend(
+            self.epochs
+                .iter()
+                .filter(|e| {
+                    !self.recovery.contains_key(&e.epoch)
+                        && ((e.held && !admitted(e))
+                            || matches!(
+                                e.phase,
+                                Phase::Repair | Phase::Attention | Phase::ValidateFix
+                            )
+                            || self.repairs.contains_key(&e.epoch)
+                            || self.requests.contains_key(&e.epoch))
+                })
+                .map(|e| self.queued_item(e, width, true)),
+        );
+        List {
+            header: clip("Epoch  State  Repair            Timing / next step", width),
+            items,
+            empty: "No open incidents or repair history.",
+        }
+    }
+}

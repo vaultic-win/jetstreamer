@@ -338,6 +338,10 @@ pub(super) struct Proof {
     pub passed: bool,
     pub reason: &'static str,
     pub retry_turn: bool,
+    pub(super) exhausted_disk: bool,
+    pub(super) exhausted_ram: bool,
+    pub(super) disk_bytes: u64,
+    pub(super) ram_bytes: u64,
     worktree: Option<Uuid>,
     manifest: Option<String>,
     unit: String,
@@ -351,13 +355,12 @@ pub(super) struct Proof {
 
 // A successful direct command exit is insufficient if descendants outlive
 // the runner. The user scope must have the expected limits and be empty.
-fn limits(dir: &Path) -> Result<()> {
+fn limits(dir: &Path) -> Result<u64> {
     let read =
         |file: &str| -> Result<u64> { Ok(fs::read_to_string(dir.join(file))?.trim().parse()?) };
+    let ram = read("memory.max")?;
     ensure!(
-        read("memory.max")? == 8u64 << 30
-            && read("memory.swap.max")? == 0
-            && read("pids.max")? == 128,
+        ram == 8u64 << 30 && read("memory.swap.max")? == 0 && read("pids.max")? == 128,
         "missing sandbox resource limits"
     );
     let quota = fs::read_to_string(dir.join("cpu.max"))?
@@ -368,8 +371,58 @@ fn limits(dir: &Path) -> Result<()> {
         quota.len() == 2 && quota[0] > 0 && quota[0] <= quota[1],
         "missing CPU quota"
     );
-    Ok(())
+    Ok(ram)
 }
+
+// Only a kernel OOM event in this worktree's authenticated, unique scope
+// is evidence. Hitting memory.high or memory.max alone can be recoverable.
+fn observed_oom(group: &Path) -> Option<u64> {
+    let events = fs::read_to_string(group.join("memory.events")).ok()?;
+    let seen = events.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        matches!(fields.next(), Some("oom" | "oom_kill"))
+            && fields
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .is_some_and(|n| n > 0)
+            && fields.next().is_none()
+    });
+    if seen { limits(group).ok() } else { None }
+}
+
+// Cargo writes to a private tmpfs. Never treat its diagnostics, exit code,
+// or a generic Git error as proof that the host ran out of disk.
+fn out_of_disk(error: &anyhow::Error) -> bool {
+    matches!(
+        error
+            .downcast_ref::<std::io::Error>()
+            .and_then(|e| e.raw_os_error()),
+        Some(libc::ENOSPC | libc::EDQUOT)
+    )
+}
+
+// The failed worktree may not have a sealed manifest. Count allocated
+// blocks, ignoring links and refusing to cross filesystems.
+fn disk_usage(dir: &Path) -> std::io::Result<u64> {
+    let device = fs::symlink_metadata(dir)?.dev();
+    let mut pending = vec![dir.to_owned()];
+    let mut seen = std::collections::HashSet::new();
+    let mut bytes = 0_u64;
+    while let Some(path) = pending.pop() {
+        let m = fs::symlink_metadata(&path)?;
+        if m.dev() != device || m.is_symlink() || !seen.insert(m.ino()) {
+            continue;
+        }
+        bytes = bytes.saturating_add(m.blocks().saturating_mul(512));
+        if m.is_dir() {
+            for entry in fs::read_dir(path)? {
+                pending.push(entry?.path());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
 fn empty(group: &Path) -> Result<bool> {
     match fs::read_to_string(group.join("cgroup.events")) {
         Ok(text) => Ok(text.lines().any(|x| x == "populated 0")),
@@ -382,9 +435,6 @@ fn test_scope(cmd: &mut Command, proof: &mut Proof, timeout: u64) -> Result<()> 
     let mut child = cmd.spawn()?;
     let path = format!("/proc/{}/cgroup", child.id());
     let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
         if proof.group.is_none()
             && let Ok(text) = fs::read_to_string(&path)
             && let Some(name) = text.trim().strip_prefix("0::/")
@@ -395,6 +445,16 @@ fn test_scope(cmd: &mut Command, proof: &mut Proof, timeout: u64) -> Result<()> 
             if limits(&dir).is_ok() {
                 proof.group = Some(dir);
             }
+        }
+        // --collect can remove the scope immediately on exit.
+        if !proof.exhausted_ram
+            && let Some(bytes) = proof.group.as_deref().and_then(observed_oom)
+        {
+            proof.exhausted_ram = true;
+            proof.ram_bytes = bytes;
+        }
+        if let Some(status) = child.try_wait()? {
+            break status;
         }
         if start.elapsed() > Duration::from_secs(timeout + 10)
             || (proof.group.is_none() && start.elapsed() > Duration::from_secs(5))
@@ -522,7 +582,11 @@ fn validate(task: &Task, diff: &str, proof: &mut Proof) -> Result<()> {
     store.pin(id, &task.ticket.id)?;
     workspace(&dir, cfg, path)?;
     fence()?;
-    if apply(&dir, path, diff, "--check").is_ok() {
+    let check = apply(&dir, path, diff, "--check");
+    if check.as_ref().is_err_and(out_of_disk) {
+        return check;
+    }
+    if check.is_ok() {
         apply(&dir, path, diff, "")?;
         let patched = fs::read(dir.join(path))?;
         ensure!(patched != blob(cfg, path)?.as_bytes(), "empty diff");
@@ -537,9 +601,11 @@ fn validate(task: &Task, diff: &str, proof: &mut Proof) -> Result<()> {
             fs::read(dir.join(path))? == blob(cfg, path)?.as_bytes(),
             "worktree did not return to base"
         );
-        proof.passed = proof.exit == Some(0);
-        proof.retry_turn = proof.exit == Some(101);
-        proof.reason = if proof.passed {
+        proof.passed = proof.exit == Some(0) && !proof.exhausted_ram;
+        proof.retry_turn = proof.exit == Some(101) && !proof.exhausted_ram;
+        proof.reason = if proof.exhausted_ram {
+            "The isolated test scope recorded an out-of-memory event"
+        } else if proof.passed {
             "Offline tests passed. Review the patch and qualify a replacement release"
         } else if proof.retry_turn {
             "Offline Rust tests failed. Revise the proposed source fix"
@@ -579,6 +645,10 @@ pub(super) fn exercise(task: &Task, diff: &str) -> Proof {
     let mut p = Proof {
         passed: false,
         retry_turn: false,
+        exhausted_disk: false,
+        exhausted_ram: false,
+        disk_bytes: 0,
+        ram_bytes: 0,
         reason: "",
         worktree: None,
         manifest: None,
@@ -590,8 +660,17 @@ pub(super) fn exercise(task: &Task, diff: &str) -> Proof {
         drained: false,
         elapsed_ms: 0,
     };
-    if validate(task, diff, &mut p).is_err() {
-        p.reason = "Sandbox or worktree validation failed. Review preserved evidence";
+    if let Err(err) = validate(task, diff, &mut p) {
+        p.reason = if out_of_disk(&err) {
+            p.exhausted_disk = true;
+            if let Some(id) = p.worktree {
+                let dir = task.campaign.root.join(".repair").join(id.to_string());
+                p.disk_bytes = disk_usage(&dir).unwrap_or_default();
+            }
+            "The repair workspace exhausted available disk or quota"
+        } else {
+            "Sandbox or worktree validation failed. Review preserved evidence"
+        };
         p.passed = false;
         p.retry_turn = false;
     }
@@ -616,6 +695,22 @@ mod tests {
             fs::write(p.join(key), value).unwrap();
         }
         limits(p).unwrap();
+        assert_eq!(observed_oom(p), None);
+        let events = p.join("memory.events");
+        for text in [
+            "max 1",
+            "oom_kill 0",
+            "oom -1",
+            "oom 1 extra",
+            "oom_group_kill 1",
+        ] {
+            fs::write(&events, text).unwrap();
+            assert_eq!(observed_oom(p), None);
+        }
+        for text in ["oom 1", "oom 0\noom_kill 2\n"] {
+            fs::write(&events, text).unwrap();
+            assert_eq!(observed_oom(p), Some(8 << 30));
+        }
         assert!(!empty(p).unwrap());
         fs::write(p.join("cgroup.events"), "populated 0\nfrozen 0\n").unwrap();
         assert!(empty(p).unwrap());
@@ -624,8 +719,30 @@ mod tests {
             let original = fs::read(&path).unwrap();
             fs::write(&path, "max").unwrap();
             assert!(limits(p).is_err());
+            assert_eq!(observed_oom(p), None);
             fs::write(&path, original).unwrap();
         }
+    }
+
+    #[test]
+    fn disk_requires_kernel_error_and_measures_only_worktree_inodes() -> Result<()> {
+        for code in [libc::ENOSPC, libc::EDQUOT] {
+            let err = anyhow::Error::from(std::io::Error::from_raw_os_error(code));
+            assert!(out_of_disk(&err.context("worktree")));
+        }
+        assert!(!out_of_disk(&anyhow::anyhow!("No space left on device")));
+        assert!(!out_of_disk(
+            &std::io::Error::from_raw_os_error(libc::EIO).into()
+        ));
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().join("work");
+        fs::create_dir(&dir)?;
+        fs::write(dir.join("data"), [1; 4096])?;
+        fs::hard_link(dir.join("data"), dir.join("alias"))?;
+        std::os::unix::fs::symlink(temp.path(), dir.join("external"))?;
+        let expected = fs::metadata(&dir)?.blocks() + fs::metadata(dir.join("data"))?.blocks();
+        assert_eq!(disk_usage(&dir)?, expected * 512);
+        Ok(())
     }
 
     #[test]

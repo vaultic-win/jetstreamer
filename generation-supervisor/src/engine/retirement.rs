@@ -59,6 +59,32 @@ fn failed(
     );
     let (order, receipt, digest) = terminal(db, n, attempt, &ids)?;
     let permanent = v["reason"] == FAILED;
+    if v["reason"] == relief::REASON {
+        ensure!(
+            relief::confirmed(c, &order, &receipt)?,
+            "unproven pressure yield"
+        );
+        let roles = assignment(rows, n, attempt, ids)?;
+        let s = store(db)?;
+        // Preserve the partial output as data. It is never eligible for
+        // publication or ordinary deletion, even if it resembles an archive.
+        for row in roles {
+            if row.phase == Writing {
+                s.close(row.id)?;
+            }
+            if row.kind != Kind::Snapshot {
+                s.prove(row.id, Gate::Drained, &digest)?;
+                s.prove(row.id, Gate::SafeForScratch, hash)?;
+                s.prove(row.id, Gate::RestartQualified, hash)?;
+            }
+            s.prove(row.id, Gate::NoStagedUsers, &digest)?;
+            s.mark_yielded(row.id, hash)?;
+            for consumer in &row.consumers {
+                s.release(row.id, consumer)?;
+            }
+        }
+        return put(c, &format!("released:{hash}"), &true);
+    }
     match v["reason"].as_str() {
         Some("confirmed transport interruption") => ensure!(
             receipt.exit == Some(1)
@@ -203,11 +229,11 @@ fn terminal(
             && receipt.error.is_some(),
         "missing failed terminal receipt"
     );
-    let path = |i: usize| db.config.root.join(ids[i].to_string());
+    let path = |i: usize| store(db)?.recorded_path(ids[i]);
     ensure!(
-        order.plan.snapshot_dir() == path(0)
-            && order.plan.cache_path() == path(1)
-            && order.plan.output_dir() == path(2),
+        order.plan.snapshot_dir() == path(0)?
+            && order.plan.cache_path() == path(1)?
+            && order.plan.output_dir() == path(2)?,
         "wrong attempt storage"
     );
     let drain = metadata(&order.dir.join("drain.json"))?;

@@ -492,6 +492,11 @@ fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Re
         } else {
             allocated(&plan.snapshot_dir())? + cache
         };
+    s.ram = Some(
+        fs::read_to_string(groupdir(&cgroup(std::process::id())?)?.join("memory.current"))?
+            .trim()
+            .parse()?,
+    );
     s.at = now();
     s.cache = cache.max(s.cache);
     s.resident = size;
@@ -558,12 +563,8 @@ fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Re
     fs::rename(temp, order.dir.join("progress.json"))?;
     Ok(())
 }
-fn rate_limit_exceeded(order: &Order, p: &Progress) -> Result<bool> {
-    Ok(
-        fs2::available_space(order.plan.output_dir())? <= order.disk_floor
-            || (!matches!(order.action, Action::Deliver { .. })
-                && p.sample.resident > order.budget),
-    )
+fn disk_floor_reached(order: &Order) -> Result<bool> {
+    Ok(fs2::available_space(order.plan.output_dir())? <= order.disk_floor)
 }
 fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     if let Action::Download(_, metadata) = &order.action {
@@ -658,13 +659,41 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                 }
             }
         }
-        if rate_limit_exceeded(order, &p).unwrap_or(true) || secs + 2 >= order.runtime {
+        // The leader remains our unreaped child and group leader. Never
+        // signal another unit or a published/verification action.
+        if replay_job
+            && order.dir.join("yield").try_exists().unwrap_or(false)
+            && fs::read(order.dir.join("yield")).ok().as_deref() == Some(order.digest()?.as_bytes())
+            && is_live(owner)
+        {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            kill(pid);
+            let status = child.wait()?;
+            if let Some(h) = sampler.take() {
+                let _ = h.join();
+            }
+            if status.success() {
+                break status;
+            }
+            if std::os::unix::process::ExitStatusExt::signal(&status) == Some(libc::SIGKILL) {
+                rf.error = Some(crate::engine::relief::REASON.into());
+                return Ok(());
+            }
+            break status;
+        }
+        let limited = disk_floor_reached(order);
+        if limited.as_ref().is_ok_and(|hit| *hit) || limited.is_err() || secs + 2 >= order.runtime {
             kill(pid);
             let _ = child.wait();
             if let Some(h) = sampler.take() {
                 let _ = h.join();
             }
-            bail!("resource guard stopped operation")
+            if limited? {
+                bail!("final disk overrun")
+            }
+            bail!("runtime limit reached")
         }
         if let Some(s) = child.try_wait()? {
             break s;
@@ -700,8 +729,18 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         "children not drained"
     );
     snapshot(order, &mut p, &counters)?;
-    ensure!(!rate_limit_exceeded(order, &p)?, "final disk overrun");
+    ensure!(!disk_floor_reached(order)?, "final disk overrun");
     if !exit.success() {
+        if fs::read_to_string(cg.join("memory.events"))?
+            .lines()
+            .any(|line| {
+                line.strip_prefix("oom_kill ")
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .is_some_and(|n| n > 0)
+            })
+        {
+            bail!("memory limit exceeded")
+        }
         if gcs {
             bail!("{}", auth::classify(&stderr))
         }

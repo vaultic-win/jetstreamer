@@ -43,7 +43,8 @@ fn repair_deadline(db: &State, e: &Epoch) -> Result<Option<i64>> {
     } else {
         None
     };
-    Ok(started.map(|s| s.saturating_add(REPAIR_SECONDS)))
+    let progress = crate::repair::resource_request(db, e)?.unwrap_or_default();
+    Ok(started.map(|s| s.saturating_add(REPAIR_SECONDS).max(progress.until)))
 }
 
 pub(crate) fn intent(db: &State, e: &Epoch, t: i64) -> Result<Intent> {
@@ -93,6 +94,7 @@ pub(crate) fn decisions(
     let rotation = get::<Value>(&db.conn, "rotation_decisions")?.unwrap_or_default();
     for e in epochs {
         let policy = intent(db, e, t)?;
+        let request = crate::repair::resource_request(db, e)?;
         let mut items = BTreeMap::new();
         for row in rows.iter().filter(|r| r.epoch == e.epoch) {
             let id = row.id;
@@ -130,7 +132,7 @@ pub(crate) fn decisions(
                 _ if refusal.is_some() => ("protected", refusal.unwrap_or_default()),
                 _ if policy == Intent::Active => ("in_use", "active owner"),
                 _ if matches!(policy, Intent::RepairLocal { .. }) => {
-                    ("repair_local", "within three-hour code repair window")
+                    ("repair_local", "within active code repair budget")
                 }
                 _ if external && row.phase == Cleared => {
                     ("returned", "new handoff required for another rotation")
@@ -156,7 +158,7 @@ pub(crate) fn decisions(
         };
         lanes.insert(
             e.epoch,
-            json!({"intent":policy,"unregistered":unregistered,"artifacts":items}),
+            json!({"intent":policy,"unregistered":unregistered,"artifacts":items,"resources":request}),
         );
     }
     Ok(json!(lanes))

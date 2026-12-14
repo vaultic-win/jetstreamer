@@ -25,6 +25,7 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+pub(crate) mod relief;
 mod routes;
 pub use routes::bind;
 
@@ -140,6 +141,39 @@ impl Config {
             self.replay,
             r.source_revision
         ]))?))
+    }
+    /// Generate the release candidate from the whole inventory. The prior
+    /// template assignment is deliberately ignored. This never starts work.
+    pub fn catalog(&self, db: &State) -> Result<Value> {
+        let mut eligible = BTreeSet::new();
+        let mut skipped = BTreeMap::new();
+        for e in db.epochs()? {
+            if e.inventory != "missing" || e.landed.is_some() {
+                continue;
+            }
+            let n = e.epoch;
+            if e.owner.is_some() || e.operation.is_some() || e.held || e.status.is_some() {
+                skipped.insert(n, "prior claim or hold".to_string());
+                continue;
+            }
+            let result = (|| -> Result<()> {
+                let plan = self.replay.expand(n, n)?.pop().context("missing source")?;
+                ensure!(plan.reader.is_some(), "current reader missing");
+                plan.verify_enrollment()
+            })();
+            match result {
+                Ok(()) => {
+                    eligible.insert(n);
+                }
+                Err(error) => {
+                    skipped.insert(n, error.to_string());
+                }
+            }
+        }
+        self.replay.validate_tails(|n| eligible.contains(&n))?;
+        Ok(
+            json!({"assigned":eligible,"skipped":skipped,"campaign":db.config.id,"cut":get::<String>(&db.conn,"import")?}),
+        )
     }
     pub fn verify_inputs(&self, db: &State) -> Result<()> {
         executable_volume(&db.config.root)?;
@@ -393,6 +427,9 @@ pub fn reconcile_legacy(db: &State, sudo: bool) -> Result<bool> {
     let mut changed = false;
     for mut e in db.epochs()? {
         changed |= recheck(db, &mut e, sudo)?;
+        if e.imported && e.operation.is_none() && e.owner.as_ref().is_some_and(|o| !o.remote) {
+            crate::legacy_exit::sample_closed(db, &e, sudo)?;
+        }
     }
     Ok(changed)
 }
@@ -745,7 +782,7 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
                 changed = true;
             }
         }
-        if e.held || e.phase != Phase::Reconcile {
+        if e.held || e.phase != Phase::Reconcile || e.restart_after > now() {
             continue;
         }
         let plan = match cfg.plan(n) {
@@ -805,7 +842,7 @@ fn allocate(db: &State, e: &mut Epoch) -> Result<()> {
         {
             old.id
         } else {
-            s.allocate(e.epoch, kind, &creator)?
+            s.allocate_epoch(e.epoch, kind, &creator)?
         };
         s.begin(id)?;
         s.pin(id, &creator)?;
@@ -830,9 +867,9 @@ fn plan_for(db: &State, cfg: &Config, e: &Epoch) -> Result<ReplayPlan> {
         .join("attempts")
         .join(format!("{}-{}", e.epoch, e.attempt));
     private(&plan.root)?;
-    let p = |id| db.config.root.join(Uuid::to_string(&id));
+    let p = |id| s.recorded_path(id);
     let (snapshot, cache) = if e.phase == Phase::LocalChecks {
-        (p(e.artifacts[0]), p(e.artifacts[1]))
+        (p(e.artifacts[0])?, p(e.artifacts[1])?)
     } else {
         (s.path(e.artifacts[0])?, s.path(e.artifacts[1])?)
     };
@@ -1101,26 +1138,26 @@ fn fit(
         if let Some(id) = other.operation {
             let job = effect(db, id)?;
             publishing |= matches!(job.action, Action::Deliver { .. });
-            if (matches!(job.action, Action::Deliver { .. }) && e.phase == Phase::LocalChecks)
-                || (matches!(job.action, Action::Probe(_) | Action::Download(..))
-                    && matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire))
-            {
+            // SDK users have distinct immutable source names and epoch
+            // destinations. Only canonical delivery needs the global lock.
+            if matches!(job.action, Action::Deliver { .. }) && e.phase == Phase::LocalChecks {
                 return Ok(None);
             }
             in_use.extend(job.cpus);
-            ram = ram.saturating_add(job.memory);
-            disk = disk.saturating_add(job.budget.saturating_sub(
-                if matches!(job.action, Action::Deliver { .. }) {
-                    0
-                } else {
-                    other.sample.resident
-                },
-            ));
+            // MemAvailable already excludes the resident portion. Charge only
+            // the unused hard limit. Stale samples retain the full reservation.
+            let used = if (0..=20).contains(&(now() - other.sample.at)) && other.owner.is_some() {
+                other.sample.ram.unwrap_or_default()
+            } else {
+                0
+            };
+            ram = ram.saturating_add(job.memory.saturating_sub(used));
+            disk = disk.saturating_add(planner::stage_bytes(&other, l));
             running += 1;
-        } else if let Some(o) = other.owner {
+        } else if let Some(o) = &other.owner {
             // Imported owners are read-only. A previous snapshot cannot exclude
             // concurrent growth or establish the live high-water mark of its cache.
-            if !o.remote {
+            if !o.remote && !crate::legacy_exit::idle_claim(db, &other) {
                 return Ok(None);
             }
         } else if new_intake
@@ -1143,7 +1180,12 @@ fn fit(
         {
             // The controller reserved this return before intake. Hardware
             // beyond that reservation is still available for other lanes.
-            disk = disk.saturating_add(planner::reserve(&other, &obs, l));
+            disk = disk.saturating_add(
+                other
+                    .snapshot_bytes
+                    .max(l.cold_snapshot)
+                    .saturating_add(l.staging),
+            );
             ram = ram.saturating_add(l.ram_per_lane);
             running += 1;
             resuming += 1;
@@ -1173,17 +1215,7 @@ fn fit(
             // Keep the fitting resume ahead of new intake. Backfill excess
             // capacity. The transfer overlap already includes staging while
             // downloading and the snapshot itself is charged by the device.
-            let reserve = planner::reserve(&other, &obs, l)
-                .saturating_sub(if other.snapshot_bytes == 0 {
-                    l.cold_snapshot
-                } else {
-                    other.snapshot_bytes
-                })
-                .saturating_sub(if input.phase == storage::Phase::Restoring {
-                    l.staging
-                } else {
-                    0
-                });
+            let reserve = planner::stage_bytes(&other, l);
             disk = disk.saturating_add(reserve);
             ram = ram.saturating_add(l.ram_per_lane);
             running += 1;
@@ -1204,13 +1236,7 @@ fn fit(
                 || other.since < e.since
                 || (other.since == e.since && other.epoch < e.epoch))
         {
-            let bytes = planner::reserve(&other, &obs, l).saturating_sub(
-                if other.phase == Phase::LocalChecks {
-                    0
-                } else {
-                    other.sample.resident
-                },
-            );
+            let bytes = planner::stage_bytes(&other, l);
             pending.push((
                 other.phase != Phase::LocalChecks,
                 other.since,
@@ -1226,31 +1252,26 @@ fn fit(
     }
     disk = disk.saturating_add(queue_charge(h.free.saturating_sub(disk), &mut pending));
     let free = cpu_candidates(&h.cores, &in_use)?;
+    let request = repair::resource_request(db, e)?.unwrap_or_default();
+    if h.free.saturating_sub(disk) < request.min_disk_bytes
+        || h.ram.saturating_sub(ram) < request.min_ram_bytes
+    {
+        return Ok(None);
+    }
     let cost = planner::reserve(e, &obs, l);
     let ram_cost = match e.phase {
         Phase::LocalChecks => l.ram_per_lane.min(32 * planner::GIB),
         Phase::Planned | Phase::Acquire => l.ram_per_lane.min(4 * planner::GIB),
         _ => l.ram_per_lane,
     };
-    let remaining = cost.saturating_sub(if e.phase == Phase::LocalChecks || e.imported {
-        0
-    } else if restore.is_some() {
-        if e.snapshot_bytes == 0 {
-            l.cold_snapshot
-        } else {
-            e.snapshot_bytes
-        }
+    let remaining = if e.imported {
+        e.snapshot_bytes.saturating_add(l.staging)
     } else {
-        e.sample.resident
-    });
-    let peak = if let Some((_, bytes)) = restore {
-        remaining
-            .max(l.staging)
-            .checked_add(bytes)
-            .context("restore peak overflow")?
-    } else {
-        remaining
+        planner::stage_bytes(e, l)
     };
+    let peak = remaining
+        .checked_add(restore.map_or(0, |(_, bytes)| bytes))
+        .context("restore peak overflow")?;
     if running >= l.max_lanes
         || free.len() < l.cpu_per_lane * (1 + resuming)
         || h.ram < ram.saturating_add(ram_cost)
@@ -1639,6 +1660,13 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
  let hash=evidence(c,n,"drain",&drain)?;
  if !success{
  let message=r.error.as_deref().unwrap_or("unsuccessful closure");
+ if relief::confirmed(c,order,r)? {
+    record_measurement(c,e,order,message,false)?;
+    retain_failed(c,e,relief::REASON)?;
+    e.transition(Phase::Reconcile,"Yielded under host pressure. Queue a fresh replay after relief")?;
+    e.restart_after=now()+300;
+    return record(c,e,"pressure_yielded")
+ }
  if matches!(order.action,Action::Replay)&&message=="temporary_transport"{
  ensure!(r.exit==Some(1)&&!order.plan.archive_path().try_exists()?,"interrupted replay has conflicting outputs");
  put(c,&format!("transient:{n}:{}",e.attempt),&hash)?;
@@ -2143,7 +2171,7 @@ fn repair_tick(db: &State, cfg: &repair::Config) -> Result<bool> {
                     ensure!(
                         e.artifacts.len() == 3
                             && a.path
-                                .starts_with(db.config.root.join(e.artifacts[2].to_string())),
+                                .starts_with(store(db)?.recorded_path(e.artifacts[2])?),
                         "unbound prior archive"
                     );
                     e.transition(
@@ -2242,7 +2270,7 @@ fn resume_download(
     )?;
     let order = effect(db, Uuid::parse_str(&uuid)?)?;
     let r: ResultFile = serde_json::from_str(&raw)?;
-    let path = |i: &Uuid| db.config.root.join(i.to_string());
+    let path = |i: &Uuid| store(db)?.recorded_path(*i);
     let first = &order.plan;
     let download: replay::FileProof = serde_json::from_value(r.result)?;
     ensure!(
@@ -2259,9 +2287,9 @@ fn resume_download(
             && r.exit == Some(0)
             && r.error.is_none()
             && first.epoch == e.epoch
-            && first.snapshot_dir() == path(id)
-            && first.cache_path() == path(cache)
-            && first.output_dir() == path(output)
+            && first.snapshot_dir() == path(id)?
+            && first.cache_path() == path(cache)?
+            && first.output_dir() == path(output)?
             && download.path == first.snapshot_path()
             && download.bytes == e.snapshot_bytes
             && snapshot["file"] == sha(serde_json::to_vec(&download)?)
@@ -2767,6 +2795,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         // Preserve the worker and keep polling without starting new mutations.
         if let Some(r) = enabled.filter(|_| !workers.unresolved) {
             let (cfg, release, client) = (&r.cfg, &r.release, &r.client);
+            gate(&db.conn, "resource_relief", relief::check(db, cfg))?;
             if (dirty || now() - last_report >= 10) && !stop.load(Ordering::SeqCst) {
                 gate(
                     &db.conn,
@@ -2801,7 +2830,9 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                         gate(&db.conn, "admission", admitted.map(|_| ()))?;
                     }
                 }
-                if preferred.is_some() || now() - last_gc >= 5 {
+                // Fill free slots before a cold archive fingerprint occupies
+                // the storage lock. Reconcile a completed snapshot promptly.
+                if preferred.is_some() || (!dirty && now() - last_gc >= 5) {
                     let other = db.maintenance()?;
                     let config = cfg.clone();
                     let until = release.valid_until;

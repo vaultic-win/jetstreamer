@@ -8,7 +8,8 @@ const SEALER: &str = "jetstreamer-utils/src/seal_deployment_bin.rs";
 const READER: &str = "0ec25f2f7516aa52ea77a80c4a5f67d6b87cee19c24ec721342d76ca64c32b8e";
 const ACCOUNTS: &str = "historical-runtime/v1_6_20/vendor/solana-runtime-1.6.20/src/accounts.rs";
 const ACCOUNTS_HASH: &str = "5bd873faf65b08a90a2f81658cebf423d8039c7f2dc6ae6e49669326b1700b5e";
-const STORE_ORIGINAL: &str = "8ce798aa865ee843a5cd14ea456910fded08ada6329b85e4b9785d0d7994af2b";
+pub(super) const STORE_ORIGINAL: &str =
+    "8ce798aa865ee843a5cd14ea456910fded08ada6329b85e4b9785d0d7994af2b";
 const STORE_REVIEWED: &str = "f9c5e66fdb2d8a0ab869be4dc292105138fabc380acdf99512702c1285a02c85";
 const STORE_TEST: &str = "fn unchanged_executable_is_a_physical_write_under_stock_policy() {";
 const NEXT_TEST: &str = "#[test]\nfn vote_binds_parent_bank_not_poh_or_synthetic_sibling()";

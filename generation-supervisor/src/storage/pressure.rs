@@ -56,7 +56,7 @@ impl ColdSet {
                 .saturating_add(self.restore_secs)
                 < self.next_use_in_secs
             && (floor + self.staging as u128).saturating_add(
-                (d.write_bytes_per_sec as u128 * self.upload_and_verify_secs as u128)
+                (d.write_bytes_per_sec as u128 * self.upload_and_verify_secs.min(60) as u128)
                     .max(growth as u128),
             ) <= d.available as u128
     }
@@ -155,7 +155,8 @@ impl Store<'_> {
                 )?;
             }
             if matches!(a.phase, Retained | Cleared)
-                && matches!(a.kind, Kind::Cache | Kind::Snapshot | Kind::Ledger)
+                && (matches!(a.kind, Kind::Cache | Kind::Snapshot | Kind::Ledger)
+                    || a.auto_archive())
                 && a.blocker(true).is_none()
                 && let Some(c) = offers.iter().find(|c| c.id == a.id)
             {

@@ -363,6 +363,20 @@ fn due(w: &Work, g: i64, worker_running: bool) -> bool {
     // or a failed database write can otherwise strand a Coding row forever.
     !worker_running && (w.generation != g || w.stage == "Coding" || w.due <= now())
 }
+// The only reproduced, editable import defect is the wrong flag order in
+// the original synthetic store test. A source mapping, missing prerequisite
+// or narrative in an imported report is never a request for a model turn.
+fn needs_edit(e: &Epoch, w: &Work, source: Option<&str>) -> bool {
+    eligible(e)
+        && !e.held
+        && e.owner.is_none()
+        && e.epoch == 230
+        && w.tested
+        && w.verified > 0
+        && w.verified == w.total
+        && source == Some(checks::STORE_ORIGINAL)
+}
+
 struct Job {
     basis: String,
     worker: JoinHandle<Result<V>>,
@@ -414,7 +428,7 @@ impl Recovery {
             }
             for e in rows.iter().filter(|e|eligible(e)&&!e.owner.as_ref().is_some_and(|o|o.matched)){
                 let mut w=load(db,e.epoch)?;
-                w.stage="Queued".into(); w.detail="Inspect the imported evidence and source bindings".into();w.due=0;
+                w.stage="Auditing".into(); w.detail="Inspect the imported evidence and source bindings".into();w.due=0;
                 put(c,&key(e.epoch),&w)?;
             }
             event(c,None,"recovery_started",&json!({"generation":db.generation,"revision":cfg.revision,"client":cfg.cli_hash,"model":"gpt-6.3-astra","effort":"ultra","execution":false}))
@@ -521,7 +535,8 @@ impl Recovery {
         } else {
             V::Null
         };
-        if w.stage != "Queued" || w.context.is_empty() || w.generation != db.generation || w.refresh
+        // Revalidate even an old Queued row. Queues can outlive the
+        // controller, or acquire an ownership hold before a slot opens.
         {
             w.stage = "Auditing".into();
             w.checked = now();
@@ -604,26 +619,35 @@ impl Recovery {
             if closed || agent::source(n).is_none() {
                 w.stage = "Recheck".into();
                 w.detail = exit["summary"].as_str().unwrap_or(&e.reason).into();
-            } else if let Some(b) = &w.budget
-                && b.shortfall > 0
-            {
-                w.stage = "Capacity".into();
-                w.detail = b.reason();
-                w.due = w.checked + 60;
-            } else if let Some(id) = &w.result {
-                let answer =
-                    evidence_row(db, n, "recovery_advice", Some(id))?.context("missing result")?;
-                describe(&mut w, &answer);
-                if n == 230 && w.tested && w.stage == "Proposal" {
-                    let source = self
-                        .cfg
-                        .blob(agent::target(n, true).context("missing diagnostic")?.0)?;
-                    if answer["basis"] != w.basis
-                        || !agent::stored_diagnostic(&source, &answer).unwrap_or(false)
-                    {
-                        w.stage = "Check failed".into();
-                        w.summary = None;
-                        w.detail = "Archived proposal failed the current diagnostic checks. Original evidence preserved.".into();
+            } else {
+                if let Some(id) = &w.result {
+                    let answer = evidence_row(db, n, "recovery_advice", Some(id))?
+                        .context("missing result")?;
+                    describe(&mut w, &answer);
+                    if n == 230 && w.tested && w.stage == "Proposal" {
+                        let source = self
+                            .cfg
+                            .blob(agent::target(n, true).context("missing diagnostic")?.0)?;
+                        if answer["basis"] != w.basis
+                            || !agent::stored_diagnostic(&source, &answer).unwrap_or(false)
+                        {
+                            w.stage = "Check failed".into();
+                            w.summary = None;
+                            w.detail = "Archived proposal failed the current diagnostic checks. Original evidence preserved.".into();
+                        }
+                    }
+                } else if needs_edit(e, &w, source.map(String::as_str)) {
+                    w.stage = "Queued".into();
+                    w.detail = "Correct the synthetic store regression against the verified argument order".into();
+                    w.due = 0;
+                } else {
+                    w.stage = "Recheck".into();
+                    w.detail = exit["summary"].as_str().unwrap_or(problem).to_owned();
+                    if w.tested {
+                        w.detail = format!(
+                            "Handback fix tested in source. Divergence still open. {}",
+                            w.detail
+                        );
                     }
                 }
                 if let Some(b) = &w.budget {
@@ -662,17 +686,6 @@ impl Recovery {
                     w.detail = exit["summary"].as_str().unwrap_or_default().to_owned();
                     w.stage = "Recheck".into();
                 }
-            } else {
-                w.stage = "Queued".into();
-                w.detail = if exit.is_null() {
-                    format!("Source review for epoch {n}")
-                } else {
-                    exit["summary"]
-                        .as_str()
-                        .unwrap_or("Inspect verification failure")
-                        .to_owned()
-                };
-                w.due = 0;
             }
             save(db, n, &w)?;
         }
@@ -743,7 +756,8 @@ impl Recovery {
             if w.generation != db.generation
                 || job.basis != w.basis
                 || !eligible(&e)
-                || e.owner.is_some_and(|o| o.matched)
+                || e.held
+                || e.owner.is_some()
             {
                 continue;
             }
@@ -753,6 +767,10 @@ impl Recovery {
                     Ok(mut v)=>{
                         v["basis"]=json!(job.basis);
                         let id=evidence(c,n,"recovery_advice",&v)?;
+                        if n==230 && w.tested && v["status"]=="syntax_checked" {
+                            // The worker accepted the exact independently reproduced edit.
+                            crate::repair::resources::source_progress(c,&e,&w.basis,&id)?;
+                        }
                         if matches!(v["status"].as_str(),Some("edit_mismatch"|"syntax_error"|"contract_rejected")) && w.retries<2{
                             retry(&mut w,"Edit failed the parent’s source check. Revise against the original excerpt.");
                         }else{
@@ -1013,6 +1031,36 @@ mod tests {
     }
 
     #[test]
+    fn only_verified_unheld_store_regression_needs_an_edit() {
+        let mut e = Epoch::new(230, now());
+        e.imported = true;
+        e.inventory = "missing".into();
+        let mut w = Work {
+            tested: true,
+            verified: 1,
+            total: 1,
+            ..Default::default()
+        };
+        let original = Some(checks::STORE_ORIGINAL);
+        assert!(needs_edit(&e, &w, original));
+        assert!(!needs_edit(&e, &w, None));
+        assert!(!needs_edit(&e, &w, Some("other")));
+        w.verified = 0;
+        assert!(!needs_edit(&e, &w, original));
+        w.verified = 1;
+        w.tested = false;
+        assert!(!needs_edit(&e, &w, original));
+        w.tested = true;
+        e.held = true;
+        assert!(!needs_edit(&e, &w, original));
+        e.held = false;
+        for n in [212, 227, 231, 264, 281] {
+            e.epoch = n;
+            assert!(!needs_edit(&e, &w, original));
+        }
+    }
+
+    #[test]
     fn recheck_and_reopen_do_not_dispatch_duplicate_turns() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let campaign = Campaign::new(node()?, 201, 300, dir.path().join("data"))?;
@@ -1035,19 +1083,19 @@ mod tests {
         let mut r = offline(&path);
         r.sources
             .insert(agent::source(212).unwrap().0, "a".repeat(64));
-        // Six occupied slots keep this entirely offline.
-        for i in 1..=6 {
-            r.jobs.insert(
-                i,
-                Job {
-                    basis: String::new(),
-                    worker: thread::spawn(|| Ok(V::Null)),
-                },
-            );
-        }
         r.inspect(&db, &e, false)?;
         let mut w = load(&db, 212)?;
-        assert_eq!(w.stage, "Queued");
+        assert_eq!(w.stage, "Recheck");
+        assert_eq!(w.attempts, 0);
+        assert!(r.jobs.is_empty() && w.due > w.checked);
+        // A queued review from an older release must not bypass the new gate.
+        w.stage = "Queued".into();
+        w.due = 0;
+        save(&db, 212, &w)?;
+        r.inspect(&db, &e, false)?;
+        w = load(&db, 212)?;
+        assert_eq!(w.stage, "Recheck");
+        assert!(r.jobs.is_empty());
         let ctx = evidence_row(&db, 212, "recovery_context", Some(&w.context))?.unwrap();
         assert_eq!(ctx["observations"]["receipts"][0]["facts"]["positions"], 45);
         assert!(!ctx.to_string().contains("excluded"));

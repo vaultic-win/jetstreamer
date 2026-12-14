@@ -61,11 +61,11 @@ use uuid::Uuid;
 mod lanes;
 mod local;
 pub(crate) use lanes::awaiting_return;
-pub use lanes::{Offload, inspect_lane};
+pub use lanes::{Offload, inspect_lane, migrate_lanes};
 pub use local::privileged_census;
 mod manage;
 pub(crate) use manage::{can_prepare_resume, resuming, rotate};
-pub use manage::{maintain, probe};
+pub use manage::{maintain, probe, probe_campaign};
 pub(crate) mod policy;
 mod pressure;
 mod remote;
@@ -109,6 +109,7 @@ pub enum Gate {
     AuditReleased,
     SafeForScratch,
     RestartQualified,
+    Yielded,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -160,6 +161,9 @@ struct Artifact {
     phase: Phase,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lane: Option<lanes::Registration>,
+    // Absent on existing flat artifacts and standalone scratch clients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    epoch_dir: Option<Identity>,
     dir: Option<Identity>,
     checkout: Option<Checkout>,
     manifest: Manifest,
@@ -201,7 +205,14 @@ impl Artifact {
                 self.consumers.len()
             ));
         }
-        for gate in [Drained, NoStagedUsers].iter().chain(required(self.kind)) {
+        // A verified scratch relocation of a cold imported pair preserves
+        // custody. Permanent retirement still requires every archive proof.
+        let gates = if parking && self.auto_archive() {
+            &[][..]
+        } else {
+            required(self.kind)
+        };
+        for gate in [Drained, NoStagedUsers].iter().chain(gates) {
             if !self.proofs.contains_key(gate) {
                 return Some(format!("awaiting {gate:?}"));
             }
@@ -358,6 +369,18 @@ pub(crate) fn cold_candidates(
 }
 impl Artifact {
     fn cold(&self, e: &crate::state::Epoch) -> bool {
+        if self.proofs.contains_key(&Gate::Yielded) {
+            return self.epoch == e.epoch
+                && !e.held
+                && !e.imported
+                && self.epoch_dir.is_some()
+                && self.lane.is_none()
+                && !e.artifacts.contains(&self.id)
+                && self.phase == Retained
+                && self.manifest.logical() > 0
+                && self.blocker(true).is_none()
+                && self.blocker(false).is_some();
+        }
         matches!(self.phase, Retained | Cleared)
             && self.kind == Kind::Snapshot
             && self.lane.is_none()
@@ -536,6 +559,36 @@ impl<'a> Store<'a> {
     }
 
     pub fn allocate(&self, epoch: u64, kind: Kind, creator: &str) -> Result<Uuid> {
+        self.allocate_in(epoch, kind, creator, None)
+    }
+
+    pub(crate) fn allocate_epoch(&self, epoch: u64, kind: Kind, creator: &str) -> Result<Uuid> {
+        ensure!(
+            (1..=1_000_000).contains(&epoch)
+                && matches!(kind, Kind::Snapshot | Kind::Cache | Kind::Archive),
+            "invalid epoch allocation"
+        );
+        self.fence()?;
+        let name = format!("epoch-{epoch}");
+        if !local::present(&self.lock, &name)? {
+            local::mkdir(&self.lock, &name)?;
+        }
+        let dir = local::private_root(&self.root.join(&name))?;
+        let id = local::identity(&dir)?;
+        ensure!(
+            id == local::identity(&local::open_dir(&self.lock, &name)?)?,
+            "epoch parent changed"
+        );
+        self.allocate_in(epoch, kind, creator, Some(id))
+    }
+
+    fn allocate_in(
+        &self,
+        epoch: u64,
+        kind: Kind,
+        creator: &str,
+        epoch_dir: Option<Identity>,
+    ) -> Result<Uuid> {
         ensure!((1..=1_000_000).contains(&epoch), "invalid campaign epoch");
         check_name(creator)?;
         let id = Uuid::new_v4();
@@ -548,6 +601,7 @@ impl<'a> Store<'a> {
             version: 0,
             phase: Allocated,
             lane: None,
+            epoch_dir,
             dir: None,
             checkout: None,
             manifest: Manifest::default(),
@@ -564,13 +618,18 @@ impl<'a> Store<'a> {
     pub fn begin(&self, id: Uuid) -> Result<PathBuf> {
         let mut a = self.load(id)?;
         ensure!(a.kind != Kind::Worktree, "use checkout for worktrees");
-        let name = id.to_string();
         if a.phase == Allocated {
-            let dir = local::mkdir(&self.lock, &name)?;
+            let (parent, name) = self.location(&a)?;
+            let dir = local::mkdir(&parent, &name)?;
             a.dir = Some(local::identity(&dir)?);
             self.save(&mut a, Writing, "created", "")?;
         }
         self.path(id)
+    }
+    pub(crate) fn recorded_path(&self, id: Uuid) -> Result<PathBuf> {
+        let a = self.load(id)?;
+        self.location(&a)?;
+        Ok(self.disk_path(&a))
     }
     pub fn path(&self, id: Uuid) -> Result<PathBuf> {
         let a = self.load(id)?;
@@ -630,7 +689,7 @@ impl<'a> Store<'a> {
         if let Some(c) = &a.checkout {
             c.verify(&self.root.join(id.to_string()))?;
         }
-        let manifest = local::snapshot(&self.lock, &id.to_string())?;
+        let manifest = self.snapshot_tree(&a)?;
         self.verify_dir(&a)?;
         if a.phase == Retained {
             ensure!(a.manifest == manifest, "closed tree changed");
@@ -658,7 +717,8 @@ impl<'a> Store<'a> {
             "not an unfinished archive"
         );
         self.verify_dir(&a)?;
-        let manifest = local::failed_output(&self.lock, &id.to_string(), Some(a.epoch))?;
+        let (parent, name) = self.location(&a)?;
+        let manifest = local::failed_output(&parent, &name, Some(a.epoch))?;
         self.verify_dir(&a)?;
         manifest.digest()
     }
@@ -674,7 +734,7 @@ impl<'a> Store<'a> {
         let a = self.load(id)?;
         ensure!(a.phase == Retained, "cache in use");
         self.verify_dir(&a)?;
-        local::check_metadata(&self.lock, &id.to_string(), &a.manifest)?;
+        self.check_tree(&a)?;
         for entry in a.manifest.0.iter().filter(|e| !e.directory) {
             let (parent, leaf) = entry.path.rsplit_once('/').context("unknown cache file")?;
             let (slot, index) = leaf.split_once('.').context("unknown cache file")?;
@@ -755,7 +815,8 @@ impl<'a> Store<'a> {
             "attempt still referenced or unresolved"
         );
         self.verify_dir(&a)?;
-        let manifest = local::failed_output(&self.lock, &id.to_string(), failure.map(|_| n))?;
+        let (parent, name) = self.location(&a)?;
+        let manifest = local::failed_output(&parent, &name, failure.map(|_| n))?;
         self.verify_dir(&a)?;
         let detail = serde_json::to_string(&(Kind::Archive, key, hash, &manifest))?;
         let event = if let Some(expected) = failure {
@@ -787,6 +848,13 @@ impl<'a> Store<'a> {
     /// Parent-only boundary. Each digest is the independently validated, durable
     /// receipt for this precise artifact id and frozen manifest, never an agent vote.
     pub fn prove(&self, id: Uuid, gate: Gate, receipt: &str) -> Result<()> {
+        ensure!(gate != Gate::Yielded, "yield requires a drained replay");
+        self.prove_internal(id, gate, receipt)
+    }
+    pub(crate) fn mark_yielded(&self, id: Uuid, receipt: &str) -> Result<()> {
+        self.prove_internal(id, Gate::Yielded, receipt)
+    }
+    fn prove_internal(&self, id: Uuid, gate: Gate, receipt: &str) -> Result<()> {
         check_hash(receipt)?;
         let mut a = self.load(id)?;
         let phase = a.phase;
@@ -875,7 +943,10 @@ impl<'a> Store<'a> {
             self.check_unused(a)?;
             a.before = Some(fs2::available_space(&self.root)?);
             let proof = serde_json::to_string(&(a.manifest.digest()?, a.before, &a.proofs))?;
-            if a.kind == Kind::Archive && self.db.table_exists(None, "epochs")? {
+            if a.kind == Kind::Archive
+                && !(parked && a.auto_archive())
+                && self.db.table_exists(None, "epochs")?
+            {
                 crate::engine::archive_eligible(
                     self.db,
                     a.epoch,

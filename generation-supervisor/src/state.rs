@@ -220,6 +220,9 @@ pub struct Sample {
     pub bps: Option<f64>,
     pub cache: u64,
     pub resident: u64,
+    /// Current memory charged to the complete operation cgroup, including children.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram: Option<u64>,
     pub peak: u64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

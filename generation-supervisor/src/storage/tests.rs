@@ -1062,7 +1062,10 @@ fn failed_spill_and_cleanup_isolate_only_with_a_fresh_hard_fit() -> Result<()> {
     drop(s);
     check(&p, 0, false)?;
     p.growth = u64::MAX;
-    check(&p, 0, true)?;
+    check(&p, 0, false)?; // Lifetime forecasts are a spill target, not committed bytes.
+    p.floor = u64::MAX;
+    check(&p, 0, true)?; // The actual protected floor is still binding.
+    p.floor = 0;
     p.growth = 0;
     p.at -= 71;
     check(&p, 0, true)?;
@@ -1090,7 +1093,7 @@ fn failed_spill_and_cleanup_isolate_only_with_a_fresh_hard_fit() -> Result<()> {
         "INSERT INTO effects VALUES(?,301,?,?,'replay',?,NULL)",
         params![order.to_string(), db.generation, p.at, spec.to_string()],
     )?;
-    check(&p, 0, true)?; // True budget exceeds the forecast.
+    check(&p, 0, false)?; // Rolling stage reserve fits despite lifetime peak.
     spec["budget"] = serde_json::json!(1);
     db.conn
         .execute("UPDATE effects SET spec=?", [spec.to_string()])?;

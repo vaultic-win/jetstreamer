@@ -30,6 +30,19 @@ pub struct Plan {
     pub bottleneck: String,
     pub conditional: bool,
 }
+impl Plan {
+    /// The exact remaining cohort at the time of measurement. Unverified
+    /// pairs and disputed landings still have stages in the calendar.
+    pub fn unfinished(&self) -> impl Iterator<Item = &Forecast> {
+        self.epochs.iter().filter(|f| !f.stages.is_empty())
+    }
+
+    /// P50 backlog at an arbitrary UTC instant, including calendar month
+    /// boundaries. An epoch leaves the count only at its final commit.
+    pub fn remaining_at(&self, at: i64) -> usize {
+        self.unfinished().filter(|f| f.eta > at).count()
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Forecast {
     pub epoch: u64,
@@ -42,8 +55,8 @@ pub struct Forecast {
     /// defensible live countdown (stale sample or exhausted timing data).
     #[serde(default)]
     pub plan_only: bool,
-    /// Remaining operation budget. Storage adds its own restore bytes when
-    /// booking a parked input. The simulated peak includes those bytes.
+    /// Lifetime offload target. The calendar books only near-term stage
+    /// windows. Storage adds its own restore bytes for a parked input.
     pub reserve: u64,
     pub pct: f64,
     pub epoch_pct: f64,
@@ -379,8 +392,8 @@ struct Task<'a> {
     stages: Vec<Step>,
     restore: Restore,
     reserve: u64,
-    peak: u64,
-    retained: u64,
+    // Intake, generation and publication each own their own resources.
+    needs: [Use; 3],
     pct: f64,
     epoch_pct: f64,
     progress_note: &'static str,
@@ -388,6 +401,12 @@ struct Task<'a> {
     failures: f64,
 }
 impl Task<'_> {
+    fn current(&self) -> Option<Use> {
+        self.stages.first().map(|s| self.needs[window(s.phase)])
+    }
+    fn peak_disk(&self) -> u64 {
+        self.needs.iter().map(|n| n.disk).max().unwrap_or(0)
+    }
     fn delivery_only(&self) -> bool {
         self.stages.iter().all(|p| is_delivery(p.phase))
     }
@@ -486,6 +505,16 @@ fn is_delivery(p: Phase) -> bool {
         Phase::LocalChecks | Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit
     )
 }
+const INTAKE: usize = 0;
+const REPLAY: usize = 1;
+const PUBLISH: usize = 2;
+fn window(p: Phase) -> usize {
+    match p {
+        Phase::Planned | Phase::Preflight | Phase::Acquire => INTAKE,
+        Phase::Warmup | Phase::Generate => REPLAY,
+        _ => PUBLISH,
+    }
+}
 fn publisher_ram(l: &Limits) -> u64 {
     l.ram_per_lane.min(32 * GIB)
 }
@@ -498,6 +527,42 @@ fn output_bytes(e: &Epoch, jet: u64) -> u64 {
         jet
     }
 }
+/// Actual near-term space claims are separate from lifetime estimates.
+/// A download must finish, a transfer must have its whole staging area,
+/// and a replay writer renews its rolling window at every admission.
+pub(crate) fn stage_bytes(e: &Epoch, l: &Limits) -> u64 {
+    stage_bytes_at(e, e.phase, l, now())
+}
+
+fn fresh(e: &Epoch, at: i64) -> bool {
+    e.operation.is_some()
+        && e.owner.is_some()
+        && e.sample.at > 0
+        && (0..=20).contains(&at.saturating_sub(e.sample.at))
+}
+
+fn stage_bytes_at(e: &Epoch, phase: Phase, l: &Limits, at: i64) -> u64 {
+    match phase {
+        Phase::Planned | Phase::Preflight | Phase::Acquire => {
+            let size = if e.snapshot_bytes == 0 {
+                l.cold_snapshot
+            } else {
+                e.snapshot_bytes
+            };
+            // Written bytes already count against statvfs. A stale sample
+            // from a prior job must never reduce the next download.
+            let resident = if phase == Phase::Acquire && e.phase == phase && fresh(e, at) {
+                e.sample.resident
+            } else {
+                0
+            };
+            size.saturating_sub(resident).saturating_add(l.staging)
+        }
+        Phase::Warmup | Phase::Generate => l.guard_margin.max(l.staging),
+        _ => l.staging,
+    }
+}
+
 pub fn reserve(e: &Epoch, obs: &[Observation], limits: &Limits) -> u64 {
     if matches!(e.phase, Phase::ReadyPair | Phase::Landed) {
         return if e.held || (e.phase == Phase::ReadyPair && !e.prior_verified) {
@@ -676,19 +741,42 @@ fn task<'a>(
         reserve(e, obs, l).saturating_sub(e.sample.resident)
     };
     let restore = restore.unwrap_or_default();
-    let peak = reserve.saturating_add(restore.bytes);
+    let mut needs = [Use::default(); 3];
+    for stage in &stages {
+        let i = window(stage.phase);
+        needs[i] = Use {
+            lanes: 1,
+            ram: match i {
+                INTAKE => l.ram_per_lane.min(4 * GIB),
+                REPLAY => l.ram_per_lane,
+                _ => publisher_ram(l),
+            },
+            disk: stage_bytes_at(e, stage.phase, l, at).saturating_add(if i == REPLAY {
+                restore.bytes
+            } else {
+                0
+            }),
+            uploader: i == PUBLISH,
+            ..Use::default()
+        };
+    }
+    if live && let Some(stage) = stages.first() {
+        let need = &mut needs[window(stage.phase)];
+        if let Some(owner) = e.owner.as_ref().filter(|o| o.matched && o.ram > 0) {
+            need.ram = owner.ram;
+        }
+        // Imported producers lack a renewable local guard window.
+        if e.operation.is_none() {
+            need.disk = need.disk.max(reserve);
+        }
+    }
     Task {
         epoch: e,
         blocked,
         stages,
         restore,
         reserve,
-        peak,
-        retained: if is_delivery(current) || done {
-            0
-        } else {
-            output_bytes(e, jet).min(peak)
-        },
+        needs,
         pct: pct_done,
         epoch_pct: (100. * completed / total.max(1.)).clamp(0., 99.9),
         progress_note,
@@ -705,20 +793,24 @@ struct Use {
     lanes: usize,
     ram: u64,
     disk: u64,
-    intake: bool,
     restoring: bool,
     uploader: bool,
 }
 impl Use {
+    fn add(&mut self, need: Use) {
+        self.lanes += need.lanes;
+        self.disk = self.disk.saturating_add(need.disk);
+        self.ram = self.ram.saturating_add(need.ram);
+        self.restoring |= need.restoring;
+        self.uploader |= need.uploader;
+    }
     fn fits(self, need: Use, cap: Use) -> bool {
         // A single oversized request has an explicit assumed upgrade. Never
         // finance other simultaneous starts with that hypothetical increment.
         self.lanes.saturating_add(need.lanes) <= cap.lanes.max(need.lanes)
             && self.ram.saturating_add(need.ram) <= cap.ram.max(need.ram)
             && self.disk.saturating_add(need.disk) <= cap.disk.max(need.disk)
-            && !(self.intake && need.intake
-                || self.uploader && need.uploader
-                || self.restoring && need.restoring)
+            && !(self.uploader && need.uploader || self.restoring && need.restoring)
     }
 }
 struct Calendar {
@@ -740,31 +832,22 @@ impl Calendar {
         self.points.insert(end, self.at(end));
         self.points.insert(start, self.at(start));
         for (_, v) in self.points.range_mut(start..end) {
-            v.lanes += need.lanes;
-            v.disk = v.disk.saturating_add(need.disk);
-            v.ram = v.ram.saturating_add(need.ram);
-            v.intake |= need.intake;
-            v.restoring |= need.restoring;
-            v.uploader |= need.uploader;
+            v.add(need);
         }
     }
-    // On conflict jump to the end of the conflicting segment. The last
-    // interval is empty because every reservation has a finite end.
-    fn conflict(&self, start: i64, end: i64, need: Use) -> Option<i64> {
-        if start >= end {
-            return None;
-        }
+    // Scan each boundary at most once, even for a many-month queue.
+    // The last interval is empty because every reservation has an end.
+    fn earliest(&self, mut start: i64, duration: i64, need: Use) -> i64 {
         let mut usage = self.at(start);
         for (&t, &next) in self.points.range(start + 1..) {
             if !usage.fits(need, self.cap) {
-                return Some(t);
-            }
-            if t >= end {
+                start = t;
+            } else if t >= start + duration {
                 break;
             }
             usage = next;
         }
-        None
+        start
     }
 }
 #[derive(Clone, Copy)]
@@ -775,6 +858,7 @@ struct Inputs<'a> {
     release: i64,
     cap: Use,
     map_ok: bool,
+    pinned: &'a [bool],
 }
 fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> Vec<Forecast> {
     let Inputs {
@@ -784,31 +868,14 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         release,
         cap,
         map_ok,
+        pinned,
     } = inputs;
     let mut calendar = Calendar {
         points: BTreeMap::new(),
         cap,
     };
     let mut result = Vec::with_capacity(jobs.len());
-    let producer = |disk| Use {
-        lanes: 1,
-        ram: l.ram_per_lane,
-        disk,
-        ..Use::default()
-    };
-    let publisher = |disk| Use {
-        lanes: 1,
-        ram: publisher_ram(l),
-        disk,
-        uploader: true,
-        ..Use::default()
-    };
-    let intake = Use {
-        intake: true,
-        ..Use::default()
-    };
-    // Resample complete calendars at a shared quantile. This retains the
-    // effect of a slow host across lanes and the serialized delivery queue.
+    // Use one quantile for the entire host, including the delivery queue.
     let durations = |j: &Task| {
         let mut v = j.stages.iter().map(|s| s.duration(q)).collect::<Vec<_>>();
         if !v.is_empty() && q > 1. - j.failures {
@@ -816,54 +883,29 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         }
         v
     };
-    let split = |j: &Task, secs: &[i64]| {
-        let mut fetch = 0;
-        let mut produce = 0;
-        let mut publish = 0;
-        for (s, d) in j.stages.iter().zip(secs) {
-            if is_delivery(s.phase) {
-                publish += d
-            } else {
-                produce += d
-            }
-            if matches!(s.phase, Phase::Preflight | Phase::Acquire) {
-                fetch += d
-            }
-        }
-        (fetch, produce, publish)
-    };
-    // Pin all active work before considering future stages, irrespective of
-    // input epoch order. A current upload owns the publisher from 'at'.
-    for j in jobs.iter().filter(|j| j.live()) {
-        let (f, p, u) = split(j, &durations(j));
-        calendar.book(at, at + f, intake);
-        calendar.book(at, at + p, producer(j.peak));
-        if p == 0 {
-            calendar.book(at, at + u, publisher(j.peak))
+    // Book the first batch together. A short intake finishing early must
+    // wait for its peers to release enough RAM before it can start replay.
+    for (j, _) in jobs.iter().zip(pinned).filter(|(_, pinned)| **pinned) {
+        if let Some(need) = j.current() {
+            let duration = j
+                .stages
+                .iter()
+                .zip(durations(j))
+                .take_while(|(s, _)| window(s.phase) == window(j.stages[0].phase))
+                .map(|(_, d)| d)
+                .sum::<i64>();
+            calendar.book(at, at + duration, need);
         }
     }
     for &idx in order {
         let j = &jobs[idx];
         let e = j.epoch;
         let secs = durations(j);
-        let (fetch, produce, publish) = split(j, &secs);
         let done = secs.is_empty();
-        let live = j.live();
-        let delivery = publisher(j.retained.saturating_add(l.staging));
-        let replay = producer(j.peak);
-        let restoring = Use {
-            disk: j.peak,
-            restoring: true,
-            ..Use::default()
-        };
-        let queued = Use {
-            disk: j.retained,
-            ..Use::default()
-        };
         let mut reasons = vec![];
-        let mut start = at;
-        if !done && !live {
-            start = start.max(e.restart_after);
+        let mut time = at;
+        if !done && !j.live() {
+            time = time.max(e.restart_after);
             if j.blocked {
                 reasons.push(if proof_only(e) && !e.held {
                     "Requires authenticated receipt recovery or validation of the existing pair"
@@ -873,100 +915,95 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
                 } else {
                     "Awaiting inputs, handoff or resume".into()
                 });
-            }
-            if !map_ok && produce > 0 {
-                reasons.push("Requires higher vm.max_map_count".into());
-            }
-            if cap.lanes == 0
-                || cap.ram
-                    < if produce > 0 {
-                        replay.ram
-                    } else {
-                        delivery.ram
-                    }
-            {
-                reasons.push("Requires CPU or RAM capacity".into());
-            }
-            if j.peak.max(delivery.disk) > cap.disk {
-                reasons.push(format!(
-                    "Requires {} GB additional disk",
-                    (j.peak.max(delivery.disk) - cap.disk).div_ceil(GB)
-                ));
-            }
-            if !reasons.is_empty() {
-                start = start.max(release);
+                time = time.max(release);
             }
         }
         if !j.progress_note.is_empty() {
             reasons.push(j.progress_note.into());
         }
-        // Storage schedules backwards from the first replay stage. Model
-        // the transfer ahead of that timestamp, without taking a CPU lane.
-        let restore = j.restore.seconds;
-        if restore > 0 {
-            // A conditional upgrade or resume must precede the transfer.
-            let earliest = if reasons.is_empty() { at } else { release };
-            start = start.max(earliest + restore);
-            reasons.push(format!(
-                "Restore {} bytes from scratch before warmup ({} s)",
-                j.restore.bytes, restore
-            ));
-        }
-        let delivery_start = loop {
-            let finish = start + produce;
-            if restore > 0
-                && let Some(next) = calendar.conflict(start - restore, start, restoring)
-            {
-                start = next + restore;
-                continue;
-            }
-            if !live
-                && let Some(next) = calendar
-                    .conflict(start, start + fetch, intake)
-                    .or_else(|| calendar.conflict(start, finish, replay))
-            {
-                start = next;
-                continue;
-            }
-            let mut send = finish;
-            if !live || produce > 0 {
-                while let Some(next) = calendar.conflict(send, send + publish, delivery) {
-                    send = next
+        let mut stages = Vec::with_capacity(secs.len());
+        let mut offset = 0;
+        while offset < secs.len() {
+            let group = window(j.stages[offset].phase);
+            let count = j.stages[offset..]
+                .iter()
+                .take_while(|s| window(s.phase) == group)
+                .count();
+            let end = offset + count;
+            let duration = secs[offset..end].iter().sum();
+            let need = j.needs[group];
+            if offset != 0 || !pinned[idx] {
+                // Block only the phase which needs an upgrade. A small
+                // acquisition can still proceed while replay is constrained.
+                let mut require = |reason: String| {
+                    if !reasons.contains(&reason) {
+                        reasons.push(reason);
+                    }
+                    time = time.max(release);
+                };
+                if group != PUBLISH && !map_ok {
+                    require("Requires higher vm.max_map_count".into());
                 }
+                if cap.lanes == 0 || need.ram > cap.ram {
+                    require("Requires CPU or RAM capacity".into());
+                }
+                if need.disk > cap.disk {
+                    require(format!(
+                        "Requires {} GB additional disk",
+                        (need.disk - cap.disk).div_ceil(GB)
+                    ));
+                }
+                let restore = if group == REPLAY {
+                    j.restore.seconds
+                } else {
+                    0
+                };
+                if restore > 0 {
+                    // Work back from warmup so storage receives its real
+                    // deadline. A parked snapshot is charged just once.
+                    let restoring = Use {
+                        disk: need.disk,
+                        restoring: true,
+                        ..Use::default()
+                    };
+                    let earliest = if j.blocked
+                        || !map_ok
+                        || need.ram > cap.ram
+                        || need.disk > cap.disk
+                        || cap.lanes == 0
+                    {
+                        release
+                    } else {
+                        at
+                    };
+                    time = time.max(earliest + restore);
+                    loop {
+                        time = calendar.earliest(time, duration, need);
+                        let fetch = calendar.earliest(time - restore, restore, restoring);
+                        if fetch + restore == time {
+                            calendar.book(fetch, time, restoring);
+                            break;
+                        }
+                        time = fetch + restore;
+                    }
+                    reasons.push(format!(
+                        "Restore {} bytes from scratch before warmup ({} s)",
+                        j.restore.bytes, restore
+                    ));
+                } else {
+                    time = calendar.earliest(time, duration, need);
+                }
+                calendar.book(time, time + duration, need);
             }
-            if !live
-                && produce > 0
-                && let Some(next) = calendar.conflict(finish, send, queued)
-            {
-                start = next - produce;
-                continue;
+            for (step, seconds) in j.stages[offset..end].iter().zip(&secs[offset..end]) {
+                stages.push(Stage {
+                    phase: step.phase,
+                    start: time,
+                    end: time + seconds,
+                });
+                time += seconds;
             }
-            break send;
-        };
-        if !done {
-            if !live {
-                calendar.book(start - restore, start, restoring);
-                calendar.book(start, start + fetch, intake);
-                calendar.book(start, start + produce, replay);
-            }
-            calendar.book(start + produce, delivery_start, queued);
-            if !live || produce > 0 {
-                calendar.book(delivery_start, delivery_start + publish, delivery);
-            }
-        }
-        let mut stages = vec![];
-        let mut time = start;
-        for (step, duration) in j.stages.iter().zip(&secs) {
-            if is_delivery(step.phase) {
-                time = time.max(delivery_start)
-            }
-            let end = time + duration;
-            stages.push(Stage {
-                phase: step.phase,
-                start: time,
-                end,
-            });
-            time = end;
+            offset = end;
         }
         let start = stages.first().map_or(at, |s| s.start);
         result.push(Forecast {
@@ -990,10 +1027,11 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
     result
 }
 fn score(rows: &[Forecast]) -> (i64, i128) {
-    (
-        rows.iter().map(|r| r.eta).max().unwrap_or_default(),
-        rows.iter().map(|r| r.eta as i128).sum(),
-    )
+    rows.iter()
+        .filter(|f| !f.stages.is_empty())
+        .fold((0, 0), |(last, sum), f| {
+            (last.max(f.eta), sum + f.eta as i128)
+        })
 }
 pub fn forecast(
     cfg: &Campaign,
@@ -1038,40 +1076,75 @@ fn forecast_with_storage(
     let mut order: Vec<_> = (0..jobs.len()).collect();
     order.sort_by_key(|&i| {
         let j = &jobs[i];
-        (j.priority(), j.epoch.since, j.peak, j.epoch.epoch)
+        (j.priority(), j.epoch.since, j.peak_disk(), j.epoch.epoch)
     });
     let disk_free = h
         .free
         .saturating_sub(l.floor)
         .saturating_sub(l.guard_margin);
-    let growth = jobs
-        .iter()
-        .filter(|j| j.live())
-        .map(|j| j.peak)
-        .fold(0u64, u64::saturating_add);
+    let mut active = Use::default();
+    let mut available = h.ram;
+    for j in jobs.iter().filter(|j| j.live()) {
+        let Some(need) = j.current() else { continue };
+        active.add(need);
+        // MemAvailable already excludes active resident memory. Rebuild
+        // capacity before booking each hard limit, so only its remaining
+        // headroom competes with new placements until the stage ends.
+        let e = j.epoch;
+        if fresh(e, at)
+            && e.owner
+                .as_ref()
+                .is_some_and(|o| o.matched && !o.remote && o.host == cfg.node && o.boot == h.boot)
+        {
+            available = available.saturating_add(e.sample.ram.unwrap_or_default().min(need.ram));
+        }
+    }
+    let growth = active.disk;
     let cpu = h.cores.len() / l.cpu_per_lane;
-    let ram = h.ram.saturating_sub(l.ram_floor);
-    let mem = (ram / l.ram_per_lane) as usize;
-    let min_disk = jobs
-        .iter()
-        .filter(|j| !j.delivery_only())
-        .map(|j| j.peak)
-        .min()
-        .unwrap_or(1100 * GB)
-        .max(1);
-    let disk = (disk_free / min_disk) as usize;
+    let ram = available.saturating_sub(l.ram_floor);
     let map_ok = h.map_limit >= l.vm_maps;
-    let slots = if map_ok {
-        l.max_lanes.min(cpu).min(mem).min(disk)
-    } else {
-        0
-    };
     let cap = Use {
         lanes: cpu.min(l.max_lanes),
         ram,
         disk: disk_free,
         ..Use::default()
     };
+    // Estimate idle capacity using the current mix, in dispatch order.
+    // A publisher and an acquisition must not each cost a full replay lane.
+    let mut pinned = jobs.iter().map(Task::live).collect::<Vec<_>>();
+    let mut placed = active;
+    let mut limit = if cap.lanes == cpu { "CPU" } else { "lane cap" };
+    // Offer available capacity to eligible jobs first. Jobs behind a
+    // release gate can describe spare capacity but cannot book it now.
+    for &idx in order
+        .iter()
+        .filter(|&&idx| !jobs[idx].blocked && jobs[idx].epoch.restart_after <= at)
+        .chain(
+            order
+                .iter()
+                .filter(|&&idx| jobs[idx].blocked || jobs[idx].epoch.restart_after > at),
+        )
+    {
+        let j = &jobs[idx];
+        if j.live() || placed.lanes >= cap.lanes {
+            continue;
+        }
+        let Some(need) = j.current() else { continue };
+        if need.uploader && placed.uploader {
+            continue;
+        }
+        if !need.uploader && !map_ok {
+            limit = "vm.max_map_count";
+        } else if need.ram > cap.ram.saturating_sub(placed.ram) {
+            limit = "RAM";
+        } else if need.disk > cap.disk.saturating_sub(placed.disk) {
+            limit = "disk";
+        } else {
+            placed.add(need);
+            pinned[idx] = !j.blocked && j.epoch.restart_after <= at && j.restore.seconds == 0;
+        }
+    }
+    let slots = placed.lanes;
     let input = Inputs {
         cfg,
         limits: l,
@@ -1079,6 +1152,7 @@ fn forecast_with_storage(
         release: at + l.assume_unblock_secs,
         cap,
         map_ok,
+        pinned: &pinned,
     };
     let mut epochs = simulate(&jobs, &order, input, 0.5);
     // Bounded local search. Prioritize the range finish and then the sum of
@@ -1124,16 +1198,21 @@ fn forecast_with_storage(
     let p10 = simulations[trials / 10].0;
     let p90 = simulations[trials - 1 - trials / 10].0;
     let (eta, mut epochs) = simulations.swap_remove(trials / 2);
-    // Assign lane numbers in chronological order, including jobs backfilled
-    // into gaps. Delivery has its own lane number 0.
-    epochs.sort_by_key(|f| (f.start, f.epoch));
+    // A fetch can finish well before its replay has RAM. Label the replay
+    // lane only, so an idle gap never inflates the number of occupied lanes.
+    let replay_at = |f: &Forecast| {
+        f.stages
+            .iter()
+            .find(|s| window(s.phase) == REPLAY)
+            .map(|s| s.start)
+    };
+    epochs.sort_by_key(|f| (replay_at(f), f.epoch));
     let mut ends = Vec::new();
     for row in &mut epochs {
-        if let Some(s) = row.stages.iter().rev().find(|s| !is_delivery(s.phase)) {
-            let i = ends
-                .iter()
-                .position(|t| *t <= row.start)
-                .unwrap_or(ends.len());
+        if let Some(start) = replay_at(row)
+            && let Some(s) = row.stages.iter().rev().find(|s| window(s.phase) == REPLAY)
+        {
+            let i = ends.iter().position(|t| *t <= start).unwrap_or(ends.len());
             if i == ends.len() {
                 ends.push(s.end)
             } else {
@@ -1145,11 +1224,15 @@ fn forecast_with_storage(
     // Pair the authoritative rows with their own forecasts. Lane allocation
     // sorted by start, so queued lower-numbered epochs can follow live ones.
     epochs.sort_by_key(|f| f.epoch);
-    let conditional = epochs
-        .iter()
-        .zip(rows)
-        .any(|(j, e)| !live(e) && !j.assumption.is_empty())
-        || (slots == 0 && jobs.iter().any(|j| !j.delivery_only()))
+    let conditional = jobs.iter().any(|j| {
+        j.blocked
+            || j.restore.seconds > 0
+            || !j.delivery_only() && !map_ok
+            || j.needs
+                .iter()
+                .any(|n| n.lanes > cap.lanes || n.ram > cap.ram || n.disk > cap.disk)
+    }) || active.lanes > cap.lanes
+        || active.ram > cap.ram
         || growth > disk_free;
     let bottleneck = if jobs.iter().all(|j| j.stages.is_empty()) {
         "complete"
@@ -1163,16 +1246,8 @@ fn forecast_with_storage(
         } else {
             "serial delivery"
         }
-    } else if !map_ok {
-        "vm.max_map_count"
-    } else if slots == disk {
-        "disk"
-    } else if slots == cpu {
-        "CPU"
-    } else if slots == mem {
-        "RAM"
     } else {
-        "lane cap"
+        limit
     };
     ensure!(
         epochs.iter().map(|f| f.epoch).eq(cfg.first..=cfg.last)
@@ -1263,7 +1338,7 @@ mod tests {
     use uuid::Uuid;
     const AT: i64 = 1_800_000_000;
     #[test]
-    fn private_tail_stays_on_disk_while_the_prefix_is_delivered() -> Result<()> {
+    fn private_tail_remains_in_offload_target_while_stage_windows_bound_placement() -> Result<()> {
         let (_, mut rows, l, mut h) = fixture(3);
         let campaign = Campaign::new("host".into(), 259, 261, "/fixture".into())?;
         for (e, epoch) in rows.iter_mut().zip(campaign.first..=campaign.last) {
@@ -1276,14 +1351,23 @@ mod tests {
         rows[0].operation = Some(Uuid::new_v4());
         rows[1].phase = Phase::Landed;
         rows[1].landed = Some(AT - 1);
-        let t = task(&rows[0], &[], &l, AT, false, &[]);
-        assert_eq!(t.retained, 500 * GB);
-        h.free = l.floor + l.guard_margin + reserve(&rows[2], &[], &l) + t.retained + l.staging;
+        let full = reserve(&rows[0], &[], &l);
+        assert_eq!(full, reserve(&rows[2], &[], &l) + 257 * GB);
+        h.free = l.floor + l.guard_margin + 2 * l.guard_margin;
         let p = forecast(&campaign, &rows, &l, &h, &[], false, AT)?;
-        assert_eq!(p.epochs[2].start, end(&p.epochs[0], Phase::Generate));
+        assert_eq!(p.epochs[0].reserve, full);
+        assert_eq!(p.epochs[2].start, AT);
+        assert_eq!(p.growth, l.guard_margin);
+        assert_eq!(p.slots, 2);
+        assert!(!p.conditional);
         h.free -= 1;
         let tight = forecast(&campaign, &rows, &l, &h, &[], false, AT)?;
-        assert_eq!(tight.epochs[2].start, tight.epochs[0].eta);
+        assert_eq!(tight.slots, 1);
+        assert_eq!(
+            tight.epochs[2].start,
+            end(&tight.epochs[0], Phase::Generate)
+        );
+        assert!(tight.epochs[2].start < tight.epochs[0].eta);
         assert!(tight.epochs[1].stages.is_empty());
         Ok(())
     }
@@ -1360,6 +1444,134 @@ mod tests {
     fn end(f: &Forecast, p: Phase) -> i64 {
         f.stages.iter().find(|s| s.phase == p).unwrap().end
     }
+    fn active(e: &mut Epoch, ram: u64) {
+        e.operation = Some(Uuid::new_v4());
+        e.sample.at = AT;
+        e.owner = Some(Owner {
+            host: "host".into(),
+            unit: "worker.scope".into(),
+            boot: "boot".into(),
+            iid: "invocation".into(),
+            pid: 234,
+            ticks: 9,
+            cgroup: "group".into(),
+            exe: "worker".into(),
+            ram,
+            cpus: "0-7".into(),
+            phase: e.phase.name().into(),
+            observed: AT,
+            matched: true,
+            remote: false,
+        });
+    }
+
+    #[test]
+    fn live_ram_only_charges_unresident_headroom_for_a_fresh_local_scope() -> Result<()> {
+        let (c, mut rows, l, mut h) = fixture(2);
+        active(&mut rows[0], l.ram_per_lane);
+        rows[0].sample.ram = Some(100 * GIB);
+        h.ram = l.ram_floor + 2 * l.ram_per_lane - 100 * GIB;
+        let feasible = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(feasible.slots, 2);
+        assert_eq!(feasible.epochs[1].start, AT);
+        assert!(!feasible.conditional);
+        h.ram -= 1;
+        let tight = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(tight.slots, 1);
+        assert_eq!(
+            tight.epochs[1].start,
+            end(&tight.epochs[0], Phase::Generate)
+        );
+        h.ram += 1;
+        for i in 0..7 {
+            let mut other = rows.clone();
+            let e = &mut other[0];
+            match i {
+                0 => e.sample.at -= 21,
+                1 => e.sample.at += 1,
+                2 => e.owner.as_mut().unwrap().matched = false,
+                3 => e.owner.as_mut().unwrap().remote = true,
+                4 => e.owner.as_mut().unwrap().boot = "prior".into(),
+                5 => e.owner = None,
+                _ => e.sample.ram = None,
+            }
+            let p = forecast(&c, &other, &l, &h, &[], false, AT)?;
+            assert_eq!(p.slots, 1);
+            assert!(p.epochs[1].start > AT);
+        }
+        rows[0].sample.ram = Some(u64::MAX);
+        h.ram = l.ram_floor + l.ram_per_lane - 1;
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_intake_waits_for_replay_capacity_and_uses_the_sample_cut() -> Result<()> {
+        let (c, mut rows, l, mut h) = fixture(2);
+        for e in &mut rows {
+            e.phase = Phase::Acquire;
+        }
+        active(&mut rows[0], 4 * GIB);
+        rows[0].sample.resident = 9 * GB;
+        rows[0].sample.bytes = Some(9 * GB);
+        h.free = l.floor + l.guard_margin + 21 * GB + 2 * l.staging;
+        h.ram = l.ram_floor + l.ram_per_lane;
+        let p = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(p.growth, 6 * GB + l.staging);
+        assert_eq!(p.slots, 2);
+        assert!(p.epochs.iter().all(|f| f.start == AT && f.reserve > h.free));
+        assert_eq!(p.epochs[0].lane, p.epochs[1].lane);
+        let warmup = |f: &Forecast| {
+            f.stages
+                .iter()
+                .find(|s| s.phase == Phase::Warmup)
+                .unwrap()
+                .start
+        };
+        assert_eq!(warmup(&p.epochs[0]), end(&p.epochs[1], Phase::Acquire));
+        assert!(warmup(&p.epochs[1]) >= end(&p.epochs[0], Phase::Generate));
+        let stale = forecast(&c, &rows, &l, &h, &[], false, AT + 21)?;
+        assert_eq!(stale.growth, 15 * GB + l.staging);
+        assert_eq!(stale.slots, 1);
+        assert!(stale.epochs[1].start > stale.at);
+        Ok(())
+    }
+
+    #[test]
+    fn multi_month_range_tracks_every_unfinished_commit_including_held_proofs() -> Result<()> {
+        let (c, mut rows, mut l, h) = fixture(48);
+        l.max_lanes = 1;
+        rows[0].phase = Phase::Generate;
+        active(&mut rows[0], l.ram_per_lane);
+        rows[0].sample.slot = Some(rows[0].epoch * SLOTS + SLOTS / 2 - 1);
+        rows[1].phase = Phase::ReadyPair;
+        rows[1].prior_verified = true;
+        rows[2].phase = Phase::ReadyPair;
+        rows[3].phase = Phase::Landed;
+        rows[3].landed = Some(AT - 1);
+        rows[4].phase = Phase::Landed;
+        rows[4].held = true;
+        rows[4].landed = Some(AT - 2);
+        rows[5].phase = Phase::Repair;
+        let p = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert!(p.conditional && p.p10 > AT + 80 * 86400 && p.p10 < p.eta && p.eta < p.p90);
+        assert_eq!(p.epochs[0].pct, 50.);
+        assert_eq!(p.epochs[0].start, AT);
+        assert_eq!(p.epochs[2].stages[0].phase, Phase::Readback);
+        assert_eq!(p.epochs[4].stages[0].phase, Phase::Readback);
+        assert_eq!(p.epochs[5].stages[0].phase, Phase::Preflight);
+        assert!(p.epochs[5].start >= p.assumed_release);
+        assert_eq!(p.remaining_at(AT), 46);
+        let mut finishes: Vec<_> = p.unfinished().map(|f| end(f, Phase::Commit)).collect();
+        finishes.sort_unstable();
+        for (i, finish) in finishes.iter().enumerate() {
+            assert_eq!(p.remaining_at(*finish - 1), finishes.len() - i);
+            assert_eq!(p.remaining_at(*finish), finishes.len() - i - 1);
+        }
+        assert_eq!(finishes.last(), Some(&p.eta));
+        assert_eq!(p.remaining_at(p.p90), 0);
+        Ok(())
+    }
     #[test]
     fn one_lane_completes_and_resumes_before_a_fresh_epoch() -> Result<()> {
         let (c, mut rows, mut l, h) = fixture(5);
@@ -1412,7 +1624,7 @@ mod tests {
         let (c, mut rows, l, mut h) = fixture(1);
         let storage = [parked(&mut rows[0])];
         let full = reserve(&rows[0], &[], &l);
-        h.free = l.floor + l.guard_margin + full;
+        h.free = l.floor + l.guard_margin + storage[0].bytes + l.guard_margin;
         let local = forecast(&c, &rows, &l, &h, &[], false, AT)?;
         let p = forecast_with_storage(&c, &rows, &l, &h, &[], false, AT, &storage)?;
         let f = &p.epochs[0];
@@ -1522,7 +1734,7 @@ mod tests {
         let upload = &p.epochs[1];
         assert_eq!(upload.start, AT);
         assert_eq!(upload.reserve, l.staging);
-        assert_eq!(p.growth, l.staging + p.epochs[0].reserve);
+        assert_eq!(p.growth, l.staging + l.guard_margin);
         assert_eq!(p.epochs[2].start, upload.eta);
         assert!(p.epochs[2].eta < end(&p.epochs[0], Phase::Generate));
         assert!(!p.conditional);
@@ -1650,10 +1862,10 @@ mod tests {
             ..Default::default()
         };
         c.book(70, 90, need);
-        assert_eq!(c.conflict(20, 70, need), None);
-        assert_eq!(c.conflict(20, 71, need), Some(90));
-        assert_eq!(c.conflict(70, 80, need), Some(90));
-        assert_eq!(c.conflict(90, 92, need), None);
+        assert_eq!(c.earliest(20, 50, need), 20);
+        assert_eq!(c.earliest(20, 51, need), 90);
+        assert_eq!(c.earliest(70, 10, need), 90);
+        assert_eq!(c.earliest(90, 2, need), 90);
     }
     #[test]
     fn zero_capacity_releases_are_explicit_and_finite() -> Result<()> {

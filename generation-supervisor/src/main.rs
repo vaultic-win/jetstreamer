@@ -66,6 +66,24 @@ enum Cmd {
         #[arg(long)]
         directory: PathBuf,
     },
+    /// Move idle imports into private epoch directories. Dry run unless --apply.
+    MigrateLanes {
+        #[arg(long)]
+        offload: PathBuf,
+        #[arg(long)]
+        sha256: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        sudo_read: bool,
+    },
+    /// Select all qualified missing epochs inside the imported campaign.
+    Catalog {
+        #[arg(long)]
+        template: PathBuf,
+        #[arg(long)]
+        sha256: String,
+    },
     /// Inspect managed artifacts, retirement gates and scratch copies.
     ExplainStorage {
         #[arg(long)]
@@ -172,6 +190,15 @@ enum Cmd {
         #[arg(long)]
         sha256: String,
     },
+    /// Verify conditional writes on one encrypted disposable object under the exact node prefix.
+    ProbeCampaign {
+        #[arg(long)]
+        template: PathBuf,
+        #[arg(long)]
+        sha256: String,
+        #[arg(long)]
+        prefix: String,
+    },
     /// Test a disposable scratch key after separate explicit authorization.
     ProbeScratch {
         #[arg(long)]
@@ -241,7 +268,18 @@ fn main() -> Result<()> {
         .context("pass --state /absolute/path or export GENERATION_SUPERVISOR_STATE")?;
     let stop = Arc::new(AtomicBool::new(false));
     let interrupt = stop.clone();
-    ctrlc::set_handler(move || interrupt.store(true, Ordering::SeqCst))?;
+    // A disconnected PTY can leave crossterm inside its poll loop forever.
+    // A standalone viewer has no writer duties. Keep normal hangup handling
+    // there, even if the invoking shell has ignored SIGHUP.
+    if matches!(cli.command, Cmd::Tui) {
+        // SAFETY: restore a default disposition before starting any threads.
+        ensure!(
+            unsafe { libc::signal(libc::SIGHUP, libc::SIG_DFL) } != libc::SIG_ERR,
+            "cannot restore monitor hangup handling"
+        );
+    } else {
+        ctrlc::set_handler(move || interrupt.store(true, Ordering::SeqCst))?;
+    }
     let create = |first, last, node: String, root: Option<PathBuf>| -> Result<State> {
         let root = root.unwrap_or_else(|| {
             dir.with_file_name(format!(
@@ -362,6 +400,40 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
+        Cmd::MigrateLanes {
+            offload,
+            sha256,
+            apply,
+            sudo_read,
+        } => {
+            let db = State::open(&dir, None, true)?;
+            print(&storage::Offload::migrate(
+                &db,
+                &generation_supervisor::r2::Bound {
+                    path: offload,
+                    sha256,
+                },
+                apply,
+                sudo_read,
+            )?)
+        }
+        Cmd::ProbeCampaign {
+            template,
+            sha256,
+            prefix,
+        } => {
+            let db = State::open(&dir, None, true)?;
+            let pinned = generation_supervisor::r2::Bound {
+                path: template,
+                sha256,
+            };
+            let c: engine::Config = serde_json::from_slice(&pinned.read()?)?;
+            ensure!(
+                c.production_prefix(&db).as_deref() == Some(&prefix),
+                "production scratch scope mismatch"
+            );
+            print(&storage::probe_campaign(&db, &c.destination, &prefix)?)
+        }
         Cmd::ProbeScratch { scope, authority } => {
             let db = State::open(&dir, None, true)?;
             print(&storage::probe(
@@ -456,6 +528,14 @@ fn main() -> Result<()> {
         cmd => {
             let db = State::open(&dir, None, false)?;
             match cmd {
+                Cmd::Catalog { template, sha256 } => {
+                    let pin = generation_supervisor::r2::Bound {
+                        path: template,
+                        sha256,
+                    };
+                    let cfg: engine::Config = serde_json::from_slice(&pin.read()?)?;
+                    print(&cfg.catalog(&db)?)
+                }
                 Cmd::ReleaseTemplate { config, revision } => {
                     let cfg: engine::Config = serde_json::from_slice(&fs::read(config)?)?;
                     ensure!(

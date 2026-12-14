@@ -302,9 +302,11 @@ pub(super) fn report(
             && (storage_only || scratch.is_some())
             && until.is_some_and(|expiry| expiry > now())
             && !storage_pause
-            && !epochs
-                .iter()
-                .any(|e| e.operation.is_none() && e.owner.as_ref().is_some_and(|o| !o.remote)),
+            && !epochs.iter().any(|e| {
+                e.operation.is_none()
+                    && e.owner.as_ref().is_some_and(|o| !o.remote)
+                    && !crate::legacy_exit::idle_claim(db, e)
+            }),
         cfg.map(|c| &c.assigned),
         &portable,
         &cold,
@@ -360,7 +362,11 @@ pub(super) fn report(
     }
     let legacy = epochs
         .iter()
-        .filter(|e| e.imported && e.owner.as_ref().is_some_and(|o| !o.remote))
+        .filter(|e| {
+            e.imported
+                && e.owner.as_ref().is_some_and(|o| !o.remote)
+                && !crate::legacy_exit::idle_claim(db, e)
+        })
         .map(|e| e.epoch)
         .collect::<Vec<_>>();
     let active = binding_valid && runtime.is_some_and(|r| r.release.valid_until > now());

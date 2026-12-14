@@ -256,7 +256,12 @@ fn campaign() -> Result<(TempDir, State, Epoch, ReplayPlan)> {
     e.transition(Phase::Planned, "test")?;
     e.snapshot_bytes = plan.snapshot.size;
     allocate(&db, &mut e)?;
-    let p = |idx: usize| db.config.root.join(e.artifacts[idx].to_string());
+    let p = |idx: usize| {
+        db.config
+            .root
+            .join(format!("epoch-{}", e.epoch))
+            .join(e.artifacts[idx].to_string())
+    };
     plan = plan.with_storage(p(0), p(1), p(2))?;
     Ok((tmp, db, e, plan))
 }
@@ -625,7 +630,7 @@ fn legacy_drain_releases_only_the_original_resource_claim() -> Result<()> {
     Ok(())
 }
 
-fn diagnosed_replay() -> Result<(TempDir, State, Epoch, ReplayPlan, Order)> {
+fn replay_in_progress() -> Result<(TempDir, State, Epoch, ReplayPlan, Order, ResultFile)> {
     use std::os::unix::fs::PermissionsExt;
     let (root, db, mut e, p) = campaign()?;
     let n = e.epoch;
@@ -636,6 +641,14 @@ fn diagnosed_replay() -> Result<(TempDir, State, Epoch, ReplayPlan, Order)> {
     let s = store(&db)?;
     fs::write(p.snapshot_path(), b"snapshot bytes")?;
     s.close(e.artifacts[0])?;
+    for g in [
+        Gate::Drained,
+        Gate::NoStagedUsers,
+        Gate::SafeForScratch,
+        Gate::RestartQualified,
+    ] {
+        s.prove(e.artifacts[0], g, &sha("snapshot custody"))?;
+    }
     s.release(e.artifacts[0], &format!("e{n}-a1"))?;
     s.pin(e.artifacts[0], &format!("replay-{n}-1"))?;
     drop(s);
@@ -646,6 +659,51 @@ fn diagnosed_replay() -> Result<(TempDir, State, Epoch, ReplayPlan, Order)> {
     let (o, mut r) = intent(&db, &mut e, &p, Action::Replay)?;
     r.owner.unit = format!("generation-supervisor-{n}-{}.scope", o.id.simple());
     r.owner.cgroup = format!("/user.slice/{}", r.owner.unit);
+    Ok((root, db, e, p, o, r))
+}
+
+#[test]
+fn pressure_yield_only_releases_drained_replay_for_encrypted_parking() -> Result<()> {
+    let (_root, db, mut e, p, order, mut r) = replay_in_progress()?;
+    let ids = e.artifacts.clone();
+    fs::write(p.archive_path(), b"uncommitted replay")?;
+    r.exit = None;
+    r.safe = false;
+    r.error = Some(relief::REASON.into());
+    assert!(!relief::confirmed(&db.conn, &order, &r)?);
+    let digest = order.digest()?;
+    publish(&order.dir.join("yield"), digest.as_bytes())?;
+    assert!(!relief::confirmed(&db.conn, &order, &r)?);
+    put(&db.conn, &format!("yield:{}", order.id), &digest)?;
+    publish(
+        &order.dir.join("owner.json"),
+        &serde_json::to_vec(&r.owner)?,
+    )?;
+    publish(&order.dir.join("result.json"), &serde_json::to_vec(&r)?)?;
+    let first = now();
+    finished(&db, &mut e, &order, &r)?;
+    assert_eq!(e.phase, Phase::Reconcile);
+    assert!(e.restart_after >= first + 300 && e.artifacts.is_empty());
+    for _ in 0..2 {
+        retirement::sweep_failed(&db, &storage::explain(&db.conn, &db.config.node)?)?;
+    }
+    let cold = storage::cold_candidates(&db.conn, &db.config.node, &db.epochs()?)?;
+    for row in storage::explain(&db.conn, &db.config.node)? {
+        assert!(ids.contains(&row.id));
+        assert!(
+            row.consumers.is_empty() && cold.contains_key(&row.id),
+            "{row:?}"
+        );
+        assert_ne!(row.reason, "eligible");
+    }
+    assert_eq!(cold.len(), 3);
+    assert!(p.archive_path().exists() && p.snapshot_path().exists());
+    Ok(())
+}
+
+fn diagnosed_replay() -> Result<(TempDir, State, Epoch, ReplayPlan, Order)> {
+    let (root, db, mut e, p, o, mut r) = replay_in_progress()?;
+    let n = e.epoch;
     r.exit = Some(1);
     r.safe = false;
     r.error = Some("Warm up failed: Warm up engine returned Some(1), outputs retained".into());

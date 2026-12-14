@@ -46,7 +46,7 @@ fn patch() -> String {
 }
 fn envelope(task: &Task, diagnosis: &str, diff: &str) -> Value {
     let data = json!({"ticket":task.ticket.id,"attempt":task.ticket.attempt,"turn":task.turn,
-        "diagnosis":diagnosis,"summary":"Proposed narrow fix","patch":diff});
+        "diagnosis":diagnosis,"summary":"Proposed narrow fix","patch":diff,"min_disk_bytes":0,"min_ram_bytes":0});
     json!({"model":MODEL,"status":"completed","output":[{"type":"message","role":"assistant",
         "status":"completed","content":[{"type":"output_text","text":data.to_string()}]}]})
 }
@@ -91,7 +91,7 @@ fn consume(db: &State, out: &Outcome) {
 #[test]
 fn disabled_keeps_ticket_and_operator_blocker_without_inference() {
     let (_tmp, db) = init();
-    let t = fail(&db, 201, Phase::Generate, "test");
+    let t = fail(&db, 201, Phase::Generate, "replay panicked at entry.rs");
     assert!(tick(&db, &Config::default()).unwrap().is_empty());
     assert!(db.epoch(201).unwrap().reason.contains("GPT Astra Ultra"));
     assert!(pending(&db.conn, &t).unwrap());
@@ -178,35 +178,109 @@ fn replay_requires_whole_specific_terminal_diagnostic() {
     ));
 }
 #[test]
-fn fresh_replay_requires_exact_guard_classification_and_model_agreement() {
+fn fresh_replay_requires_exact_guard_classification_and_drain() {
     for phase in [Phase::Warmup, Phase::Generate] {
-        for (reason, diagnosis, retry) in [
-            ("temporary_transport", "transfer", true),
-            ("temporary_transport", "replay_bug", false),
-            ("temporary_transport", "unclear", false),
-            ("transport_timeout", "transfer", false),
-            ("TEMPORARY_TRANSPORT", "transfer", false),
-            ("temporary_transport error", "transfer", false),
+        for (reason, drained, retry) in [
+            ("temporary_transport", true, true),
+            ("temporary_transport", false, false),
+            ("transport_timeout", true, false),
+            ("TEMPORARY_TRANSPORT", true, false),
+            ("temporary_transport error", true, false),
         ] {
             let (_tmp, db) = init();
+            let actual = Uuid::new_v4();
+            db.conn
+                .execute(
+                    "INSERT INTO effects VALUES(?,201,1,100,'warmup',?,?)",
+                    params![
+                        actual.to_string(),
+                        json!({"attempt":0}).to_string(),
+                        json!({"exit":1}).to_string()
+                    ],
+                )
+                .unwrap();
             let t = fail(&db, 201, phase, reason);
-            let job = task(&db, &t);
-            let out = finish(&db, &job, advice(&job, diagnosis)).ready.unwrap();
-            assert_eq!(out.retry, retry);
-            assert!(out.patch.is_none() && out.proof.is_none());
+            if drained {
+                let hash = state::evidence(
+                    &db.conn,
+                    201,
+                    "drain",
+                    &json!({"id":actual,"epoch":201,"physically_drained":true,"exit":1}),
+                )
+                .unwrap();
+                state::put(&db.conn, &format!("transient:201:{}", t.attempt), &hash).unwrap();
+            }
+            let out = tick(&db, &Config::default()).unwrap().pop();
+            let q = queue(&db.conn, &t.id).unwrap();
+            assert_eq!(q.sent, 0);
             if retry {
+                let out = out.unwrap();
+                assert!(out.retry && out.patch.is_none() && out.proof.is_none());
                 assert_eq!(out.retry_from, phase);
+                assert_eq!(out.diagnosis, "transfer");
+            } else {
+                assert!(out.is_none() && q.due > now() && q.ready.is_none());
             }
         }
     }
 }
+
+#[test]
+fn operational_failures_never_use_the_provider_or_grant_replay() {
+    for reason in [
+        "worker permission denied",
+        "reader credential expired",
+        "replay capacity exhausted",
+        "plugin checksum mismatch",
+        "reader needs review",
+        "worker timeout",
+        "review replay panic",
+        "failed replay",
+        "worker",
+    ] {
+        let (_tmp, db) = init();
+        let t = fail(&db, 201, Phase::Generate, reason);
+        let cfg = task(&db, &t).cfg;
+        assert!(tick(&db, &cfg).unwrap().is_empty(), "{reason}");
+        let q = queue(&db.conn, &t.id).unwrap();
+        assert_eq!(q.sent, 0);
+        assert!(q.due > now() && q.ready.is_none());
+        assert_eq!(db.epoch(201).unwrap().restart_after, q.due);
+        assert!(tick(&db, &cfg).unwrap().is_empty());
+        assert!(pending(&db.conn, &t).unwrap());
+        assert_eq!(active(&db), 0);
+    }
+}
+
+#[test]
+fn source_defects_require_enrolled_files_and_an_unheld_local_attempt() {
+    let (_tmp, db) = init();
+    let t = fail(&db, 201, Phase::Generate, "replay panicked at entry.rs");
+    assert!(local_decision(&db.conn, &t, 0).unwrap().is_none());
+    let mut e = db.epoch(201).unwrap();
+    let mut cfg = task(&db, &t).cfg;
+    e.imported = true;
+    db.save(&mut e, "fixture").unwrap();
+    assert!(tick(&db, &cfg).unwrap().is_empty());
+    e.imported = false;
+    db.save(&mut e, "fixture").unwrap();
+    cfg.allowed_files.clear();
+    assert!(tick(&db, &cfg).unwrap().is_empty());
+    assert_eq!(queue(&db.conn, &t.id).unwrap().sent, 0);
+    assert!(pending(&db.conn, &t).unwrap());
+}
+
 #[test]
 fn journal_recovers_by_epoch_and_records_action_outcomes() {
     let (dir, db) = init();
     let t = fail(&db, 201, Phase::Acquire, "temporary_transport");
     let other = fail(&db, 202, Phase::Generate, "Bearer never-copy-this");
     let job = task(&db, &t);
-    let out = finish(&db, &job, advice(&job, "transfer")).ready.unwrap();
+    let out = tick(&db, &job.cfg)
+        .unwrap()
+        .into_iter()
+        .find(|o| o.ticket == t.id)
+        .unwrap();
     assert!(out.retry);
     consume(&db, &out);
     drop(db);
@@ -254,7 +328,7 @@ fn dedup_and_new_evidence_fence_late_messages() {
     let (_tmp, db) = init();
     let t = fail(&db, 201, Phase::Upload, "temporary_transport");
     let job = task(&db, &t);
-    let out = finish(&db, &job, advice(&job, "transfer")).ready.unwrap();
+    let out = tick(&db, &job.cfg).unwrap().pop().unwrap();
     assert_eq!(
         t.id,
         fail(&db, 201, Phase::Upload, "temporary_transport").id
@@ -265,8 +339,9 @@ fn dedup_and_new_evidence_fence_late_messages() {
         fail(&db, 201, Phase::Upload, "conflicting archive").id
     );
     assert!(db.transaction(|c| record(c, &out)).is_err());
-    let gated = finish(&db, &job, advice(&job, "transfer")).ready.unwrap();
-    assert!(!gated.retry);
+    assert!(tick(&db, &job.cfg).unwrap().is_empty());
+    let gated = queue(&db.conn, &t.id).unwrap();
+    assert!(gated.ready.is_none() && gated.due > now());
 }
 #[test]
 fn repeated_failure_trips_without_request() {
@@ -274,7 +349,7 @@ fn repeated_failure_trips_without_request() {
     let t = fail(&db, 201, Phase::Preflight, "temporary_transport");
     let mut job = task(&db, &t);
     job.cfg.max_failures = 1;
-    let out = finish(&db, &job, advice(&job, "transfer")).ready.unwrap();
+    let out = tick(&db, &job.cfg).unwrap().pop().unwrap();
     consume(&db, &out);
     let again = fail(&db, 201, Phase::Preflight, "temporary_transport");
     let blocked = tick(&db, &job.cfg).unwrap().pop().unwrap();
@@ -435,4 +510,226 @@ fn only_current_attempt_action_metadata_enters_a_prompt() {
     let text = request.to_string();
     assert!(text.contains("checkpoint"));
     assert!(!text.contains("secret-value") && !text.contains(&prior.to_string()));
+}
+
+fn resource_trial(db: &State, t: &Ticket, tests: Value) {
+    db.transaction(|c| {
+        let handle = state::evidence(
+            c,
+            t.epoch,
+            "repair_tests",
+            &json!({
+                "ticket":t.id,"revision":"a".repeat(40),"passed":tests["passed"],"tests":tests
+            }),
+        )?;
+        resources::trial(c, t, &handle)
+    })
+    .unwrap();
+}
+
+#[test]
+fn resource_requests_require_post_failure_evidence_per_dimension_and_attempt() {
+    let (tmp, db) = init();
+    let t = fail(&db, 201, Phase::Generate, "worker panic");
+    let e = db.epoch(201).unwrap();
+    let gib = crate::planner::GIB;
+    let ask = |disk, ram| {
+        db.transaction(|c| resources::request(c, &t, disk, ram))
+            .unwrap()
+    };
+    ask(3 * gib, 4 * gib);
+    assert!(resource_request(&db, &e).unwrap().is_none());
+    resource_trial(
+        &db,
+        &t,
+        json!({"exhausted_disk":false,"exhausted_ram":false,
+        "ram_bytes":2*gib,"disk_bytes":gib,"reason":"out of memory, disk full"}),
+    );
+    assert!(resource_request(&db, &e).unwrap().is_none());
+    resource_trial(
+        &db,
+        &t,
+        json!({"exhausted_disk":true,"exhausted_ram":false,"disk_bytes":gib}),
+    );
+    let read = || resource_request(&db, &e).unwrap().unwrap();
+    assert_eq!(read().min_disk_bytes, gib + 1);
+    ask(4 * gib, 2 * gib);
+    assert_eq!(read().min_ram_bytes, 0);
+    ask(5 * gib, 0);
+    assert_eq!(read().min_disk_bytes, 5 * gib);
+    ask(gib, 0);
+    assert_eq!(read().min_disk_bytes, 5 * gib);
+    resource_trial(&db, &t, json!({"exhausted_ram":true,"ram_bytes":8*gib}));
+    ask(0, 12 * gib);
+    assert_eq!(
+        read(),
+        ResourceRequest {
+            min_disk_bytes: 5 * gib,
+            min_ram_bytes: 12 * gib,
+            ..Default::default()
+        }
+    );
+    let mut next = e.clone();
+    next.attempt += 1;
+    assert!(resource_request(&db, &next).unwrap().is_none());
+    next = e.clone();
+    next.phase = Phase::Landed;
+    assert!(resource_request(&db, &next).unwrap().is_none());
+    drop(db);
+    let fresh = State::open(&tmp.path().join("state"), None, true).unwrap();
+    let persisted = resource_request(&fresh, &e).unwrap().unwrap();
+    assert_eq!(persisted.min_disk_bytes, 5 * gib);
+    assert_eq!(persisted.min_ram_bytes, 12 * gib);
+    assert_eq!(persisted.progress_at, None);
+    assert_eq!(persisted.until, 0);
+    fresh
+        .conn
+        .execute(
+            "UPDATE evidence SET data='{}' WHERE kind='repair_resources'",
+            [],
+        )
+        .unwrap();
+    assert!(resource_request(&fresh, &e).is_err());
+}
+
+#[test]
+fn verified_progress_extends_once_per_milestone() {
+    let (_tmp, db) = init();
+    let t = fail(&db, 201, Phase::Generate, "replay panic");
+    let e = db.epoch(201).unwrap();
+    let mut proof = json!({"drained":false,"passed":false,"exit":101,
+        "command_sha":sha("cmd"),"postimage":sha("post"),"manifest":sha("tree"),
+        "exhausted_disk":false,"exhausted_ram":false});
+    let count = || {
+        db.conn
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE kind='repair_resources'",
+                [],
+                |r| r.get::<_, u64>(0),
+            )
+            .unwrap()
+    };
+    resource_trial(&db, &t, proof.clone());
+    assert_eq!(count(), 0);
+    proof["drained"] = json!(true);
+    resource_trial(&db, &t, proof.clone());
+    let first = resource_request(&db, &e).unwrap().unwrap();
+    assert_eq!(first.until, first.progress_at.unwrap() + 3 * 3600);
+    assert_eq!(count(), 1);
+    proof["postimage"] = json!(sha("different code, same failing tests"));
+    resource_trial(&db, &t, proof.clone());
+    journal(
+        &db.conn,
+        &t,
+        "assistant",
+        &json!({"heartbeat":now(),"progress":"done"}),
+    )
+    .unwrap();
+    assert_eq!(count(), 1);
+    assert_eq!(resource_request(&db, &e).unwrap(), Some(first));
+    proof["passed"] = json!(true);
+    proof["exit"] = json!(0);
+    resource_trial(&db, &t, proof.clone());
+    assert_eq!(count(), 2);
+    resource_trial(&db, &t, proof);
+    assert_eq!(count(), 2);
+}
+
+#[test]
+fn an_exhausted_guardian_needs_the_exact_failed_operation_and_amount() {
+    let gib = crate::planner::GIB;
+    for (reason, hash_matches, disk, ram) in [
+        ("resource guard stopped operation", true, 5 * gib + 1, 0),
+        ("resource guard stopped operation", false, 0, 0),
+        ("Warm up failed: out of memory", true, 0, 8 * gib + 1),
+        ("lost guardian or protected disk floor", true, 0, 0),
+        ("review needed, insufficient budget", true, 0, 0),
+    ] {
+        let (_tmp, db) = init();
+        let mut e = db.epoch(201).unwrap();
+        e.sample.resident = 5 * gib;
+        e.sample.peak = 40 * gib; // Peak disk use must never inflate RAM.
+        db.save(&mut e, "test").unwrap();
+        let id = Uuid::new_v4();
+        let order = json!({"id":id,"attempt":e.attempt,"budget":4*gib,"memory":8*gib}).to_string();
+        let result = json!({"id":id,"exit":1,"safe":false,"error":reason,
+          "spec_sha256":if hash_matches {sha(&order)} else {sha("unrelated")}})
+        .to_string();
+        db.conn
+            .execute(
+                "INSERT INTO effects VALUES(?,201,1,100,'test',?,?)",
+                params![id.to_string(), order, result],
+            )
+            .unwrap();
+        fail(&db, 201, Phase::Warmup, reason);
+        let demand = resource_request(&db, &e).unwrap().unwrap_or_default();
+        assert_eq!((demand.min_disk_bytes, demand.min_ram_bytes), (disk, ram));
+        assert_eq!(demand.progress_at, None);
+    }
+}
+
+#[test]
+fn repair_protocol_accepts_bytes_only() {
+    let (_tmp, db) = init();
+    let j = task(&db, &fail(&db, 201, Phase::Playback, "reader panic"));
+    let mut env = envelope(&j, "reader_bug", "");
+    for amount in [
+        json!(123),
+        json!(-1),
+        json!(1.2),
+        json!("more"),
+        json!(u64::MAX),
+        Value::Null,
+    ] {
+        let text = &mut env["output"][0]["content"][0]["text"];
+        let mut response: Value = serde_json::from_str(text.as_str().unwrap()).unwrap();
+        response["min_disk_bytes"] = amount.clone();
+        *text = json!(response.to_string());
+        assert_eq!(provider::parse(&j, &env).is_ok(), amount == 123);
+    }
+}
+
+#[test]
+fn recoverable_intake_goes_back_through_existing_authority_checks() {
+    for reason in [
+        "permission denied",
+        "no space left on device",
+        "snapshot unavailable",
+    ] {
+        let (_tmp, db) = init();
+        let t = fail(&db, 201, Phase::Preflight, reason);
+        let outcome = tick(&db, &Config::default()).unwrap().pop().unwrap();
+        assert!(outcome.retry);
+        assert_eq!(outcome.retry_from, Phase::Preflight);
+        assert_eq!(queue(&db.conn, &t.id).unwrap().sent, 0);
+        consume(&db, &outcome);
+    }
+}
+
+#[test]
+fn a_foreign_drain_cannot_restart_replay() {
+    let (_tmp, db) = init();
+    let actual = Uuid::new_v4();
+    db.conn
+        .execute(
+            "INSERT INTO effects VALUES(?,201,1,100,'warmup',?,?)",
+            params![
+                actual.to_string(),
+                json!({"attempt":0}).to_string(),
+                json!({"exit":1}).to_string()
+            ],
+        )
+        .unwrap();
+    let t = fail(&db, 201, Phase::Warmup, "temporary_transport");
+    let marker = format!("transient:201:{}", t.attempt);
+    for other in [
+        json!({"id":Uuid::new_v4(),"epoch":201,"physically_drained":true,"exit":1}),
+        json!({"id":actual,"epoch":201,"physically_drained":false,"exit":1}),
+        json!({"id":actual,"epoch":202,"physically_drained":true,"exit":1}),
+        json!({"id":actual,"epoch":201,"physically_drained":true,"exit":0}),
+    ] {
+        let hash = state::evidence(&db.conn, 201, "drain", &other).unwrap();
+        state::put(&db.conn, &marker, &hash).unwrap();
+        assert!(!replay_drained(&db.conn, &t).unwrap());
+    }
 }

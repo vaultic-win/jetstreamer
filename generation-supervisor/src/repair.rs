@@ -5,7 +5,7 @@
 //! Start with `Config::default()`. To enroll a provider, set enabled, repository
 //! and the full reviewed Git revision. Supply OPENAI_API_KEY to the controller
 //! only. The fixed provider must report the exact model before every turn.
-//! Empty allowed_files means diagnosis only. To test changes, also enroll
+//! Empty allowed_files disables model calls. To test changes, also enroll
 //! specific files from [EDITABLE] and a dedicated read-only sandbox image.
 //! See [Config::sandbox_root]. A patch always stops for [review]. The operator
 //! integrates and qualifies a new release separately. Review, replacement of
@@ -26,7 +26,9 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod provider;
+pub(crate) mod resources;
 mod sandbox;
+pub use resources::{ResourceRequest, resource_request};
 #[cfg(test)]
 mod tests;
 
@@ -262,6 +264,9 @@ fn category(message: &str) -> &'static str {
         "sign-in",
         "unauthorized",
         "forbidden",
+        "login required",
+        "not signed in",
+        "unauthenticated",
     ]) {
         "access"
     } else if has(&[
@@ -273,7 +278,18 @@ fn category(message: &str) -> &'static str {
         "invalid hash",
     ]) {
         "integrity"
-    } else if has(&["out of memory", "oom", "insufficient", "no space"]) {
+    } else if has(&[
+        "out of memory",
+        "oom",
+        "insufficient",
+        "no space",
+        "capacity",
+        "disk overrun",
+        "budget exceeded",
+        "disk quota exceeded",
+        "memory limit exceeded",
+        "cannot allocate memory",
+    ]) {
         "capacity"
     } else if s == "gcs temporary transport failure: retry the same generation with bounded backoff"
         || matches!(
@@ -282,7 +298,36 @@ fn category(message: &str) -> &'static str {
         )
     {
         "transport"
-    } else if has(&["snapshot", "bank", "index", "generation changed"]) {
+    } else if has(&["snapshot", "bank", "generation changed"]) {
+        "input"
+    } else if has(&[
+        "timeout",
+        "timed out",
+        "connection reset",
+        "unavailable",
+        "review",
+        "qualification",
+        "hold",
+        "guard",
+    ]) {
+        "review"
+    } else if s == "warm up failed: warm up engine returned some(101), outputs retained"
+        || has(&[
+            "panicked at",
+            "assertion failed",
+            "index out of bounds",
+            "invariant violated",
+            "replay bug",
+            "reader bug",
+            "code defect",
+            "replay panic",
+            "reader panic",
+            "worker panic",
+            "plugin panic",
+        ])
+    {
+        "code"
+    } else if has(&["index"]) {
         "input"
     } else if has(&["plugin", "reader", "playback", "poh"]) {
         "reader"
@@ -450,6 +495,7 @@ pub fn issue(c: &Connection, e: &Epoch, failed_phase: Phase, reason: &str) -> Re
         params![t.id, t.epoch, t.incident, serde_json::to_string(&t)?],
     )?;
     journal(c, &t, "failure", &serde_json::to_value(&t)?)?;
+    resources::failed_action(c, &t, e)?;
     state::event(
         c,
         Some(t.epoch),
@@ -489,6 +535,7 @@ fn pending(c: &Connection, t: &Ticket) -> Result<bool> {
         && e.operation.is_none()
         && e.owner.is_none()
         && !e.held
+        && !e.imported
         && c.query_row(
             "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=? AND epoch=? AND result IS NULL)",
             params![t.id, t.epoch],
@@ -772,6 +819,7 @@ fn complete(c: &Connection, t: &Ticket, q: &mut Queue, cfg: &Config, reply: Repl
         }
         Reply::Advice { advice, tests } => {
             out.diagnosis = advice.diagnosis.clone();
+            resources::request(c, t, advice.min_disk_bytes, advice.min_ram_bytes)?;
             if let Some(proof) = tests {
                 state::put(c, &format!("repair-policy:{}", t.id), cfg)?;
                 let patch = state::evidence(
@@ -788,28 +836,13 @@ fn complete(c: &Connection, t: &Ticket, q: &mut Queue, cfg: &Config, reply: Repl
                     &json!({"ticket":t.id,"patch":patch,
                     "revision":cfg.revision,"passed":proof.passed,"tests":proof}),
                 )?;
+                resources::trial(c, t, &receipt)?;
                 out.patch = Some(patch);
                 out.proof = Some(receipt);
                 out.reason = proof.reason.into();
-                if proof.retry_turn {
+                if proof.retry_turn || proof.exhausted_disk || proof.exhausted_ram {
                     retry_turn = Some(proof.reason)
                 }
-            } else if advice.patch.is_empty()
-                && t.class == "transport"
-                && q.evidence_seq == 0
-                && advice.diagnosis == "transfer"
-                && (matches!(
-                    t.failed_phase,
-                    Phase::Preflight | Phase::Acquire | Phase::Upload | Phase::Readback
-                ) || (matches!(t.failed_phase, Phase::Warmup | Phase::Generate)
-                    && t.reason_sha == sha("temporary_transport")))
-            {
-                // Independent supervisor classification plus a fresh reconcile.
-                // Retain failed replay artifacts. The controller fences release,
-                // drain, destination and fresh attempt storage independently.
-                out.retry = true;
-                out.retry_from = t.failed_phase;
-                out.reason="Temporary transport failure. Reconcile pinned source and destination before retry".into();
             }
             journal(
                 c,
@@ -829,6 +862,93 @@ fn complete(c: &Connection, t: &Ticket, q: &mut Queue, cfg: &Config, reply: Repl
         q.ready = Some(out);
     }
     Ok(())
+}
+
+// Replay retries use the executor's typed classification, the physically
+// drained operation, and the failure ticket for this same attempt.
+fn replay_drained(c: &Connection, t: &Ticket) -> Result<bool> {
+    let Some(id) = state::get::<String>(c, &format!("transient:{}:{}", t.epoch, t.attempt))? else {
+        return Ok(false);
+    };
+    let failure = evidence(c, t.epoch, "repair_failure", &t.evidence)?;
+    let action = &failure["diagnostics"]["actions"][0];
+    if !digest(&id, 64) || action["exit"] != 1 || action["id"].is_null() {
+        return Ok(false);
+    }
+    let drain = evidence(c, t.epoch, "drain", &id)?;
+    Ok(drain["epoch"] == t.epoch
+        && drain["physically_drained"] == true
+        && drain["exit"] == 1
+        && drain["id"] == action["id"])
+}
+
+// None is reserved for an actionable source defect. Previously persisted
+// generic reader/replay tickets are deliberately not treated as proof of one.
+fn local_decision(c: &Connection, t: &Ticket, seq: i64) -> Result<Option<Outcome>> {
+    let reason = if seq != 0 {
+        "Failure evidence changed. Review all receipts before retrying"
+    } else {
+        match t.class.as_str() {
+            "code"
+                if matches!(
+                    t.failed_phase,
+                    Phase::Warmup | Phase::Generate | Phase::LocalChecks | Phase::Playback
+                ) =>
+            {
+                return Ok(None);
+            }
+            "transport" => {
+                let retry = match t.failed_phase {
+                    Phase::Preflight | Phase::Acquire | Phase::Upload | Phase::Readback => true,
+                    Phase::Warmup | Phase::Generate
+                        if t.reason_sha == sha("temporary_transport") =>
+                    {
+                        replay_drained(c, t)?
+                    }
+                    _ => false,
+                };
+                if retry {
+                    let mut out = escalation(
+                        t,
+                        "Temporary transport failure. Reconcile pinned source and destination before retry",
+                    );
+                    out.diagnosis = "transfer".into();
+                    out.retry_from = t.failed_phase;
+                    out.retry = true;
+                    return Ok(Some(out));
+                }
+                "Transport interruption lacks a verified retry point. Review the attempt"
+            }
+            "access" | "capacity" | "input"
+                if matches!(
+                    t.failed_phase,
+                    Phase::Planned | Phase::Preflight | Phase::Acquire
+                ) =>
+            {
+                // These stages can only read the remote source. Going back
+                // through planning rechecks the same permissions and budgets.
+                let mut out = escalation(
+                    t,
+                    match t.class.as_str() {
+                        "access" => "Recheck the configured login and permissions before intake",
+                        "capacity" => "Reprice the failed intake before requesting fresh capacity",
+                        _ => "Revalidate the pinned input generation before intake",
+                    },
+                );
+                out.retry = true;
+                out.retry_from = t.failed_phase;
+                out.diagnosis = t.class.clone();
+                return Ok(Some(out));
+            }
+            "access" => "Access required. Check account permissions and authentication",
+            "capacity" => "Insufficient capacity. Check resource limits and available space",
+            "input" => "Check the pinned input and its generation before retrying",
+            "integrity" => "Verify input and output integrity before retrying",
+            "conflict" => "Resolve conflicting evidence before retrying",
+            _ => "Review the failure receipt. No confirmed code defect or safe retry point",
+        }
+    };
+    Ok(Some(escalation(t, reason)))
 }
 
 struct Active {
@@ -858,7 +978,7 @@ pub fn tick(db: &State, cfg: &Config) -> Result<Vec<Outcome>> {
     drop(q);
     let paused = db.paused()?;
     // Try current code repairs with local inputs before cold investigations.
-    // Bound the preference by the original ticket, even across restarts.
+    // The original deadline moves only when checked code or tests advance.
     let mut jobs = Vec::new();
     for raw in pending_rows {
         let t: Ticket = serde_json::from_str(&raw)?;
@@ -880,7 +1000,6 @@ pub fn tick(db: &State, cfg: &Config) -> Result<Vec<Outcome>> {
             "repair session mismatch"
         );
         let mut state = queue(&db.conn, &t.id)?;
-        let epoch = db.epoch(t.epoch)?;
         if let Some(entry) = workers.get(&t.id) {
             if !entry.handle.is_finished() {
                 continue;
@@ -903,9 +1022,6 @@ pub fn tick(db: &State, cfg: &Config) -> Result<Vec<Outcome>> {
             }
         }
         if !pending(&db.conn, &t)? {
-            continue;
-        }
-        if epoch.held || epoch.owner.is_some() {
             continue;
         }
         let seq = evidence_seq(&db.conn, &t.id)?;
@@ -939,19 +1055,6 @@ pub fn tick(db: &State, cfg: &Config) -> Result<Vec<Outcome>> {
             continue;
         }
         state.config = cfg_sha.clone();
-        if !cfg.enabled {
-            db.transaction(|c| {
-                wait(
-                    c,
-                    &t,
-                    &mut state,
-                    "Repair queued. Enable the pinned GPT Astra Ultra provider",
-                    300,
-                )?;
-                state::put(c, &key(&t.id), &state)
-            })?;
-            continue;
-        }
         let failures: u32 = db.conn.query_row(
             "SELECT COUNT(*) FROM tickets WHERE epoch=? AND incident=?",
             params![t.epoch, t.incident],
@@ -967,7 +1070,42 @@ pub fn tick(db: &State, cfg: &Config) -> Result<Vec<Outcome>> {
             results.push(out);
             continue;
         }
-        if state.sent == 0 && failures > 1 && now() < t.created + backoff(failures - 1) {
+        if state.sent == 0
+            && failures > 1
+            && now() < t.created.saturating_add(backoff(failures - 1))
+        {
+            continue;
+        }
+        if let Some(out) = local_decision(&db.conn, &t, seq)? {
+            // Keep unresolved work on the controller's recheck schedule.
+            // Do not replay a writer, relax an ownership check or turn a
+            // diagnostic string into a permanent bad-source disposition.
+            if !out.retry {
+                db.transaction(|c| {
+                    wait(c, &t, &mut state, &out.reason, 300)?;
+                    state::put(c, &key(&t.id), &state)
+                })?;
+                continue;
+            }
+            state.ready = Some(out.clone());
+            db.transaction(|c| {
+                journal(c, &t, "controller", &json!({"status":"deterministic","class":t.class,"retry":out.retry,"reason":out.reason}))?;
+                state::put(c, &key(&t.id), &state)
+            })?;
+            results.push(out);
+            continue;
+        }
+        if !cfg.enabled || cfg.allowed_files.is_empty() {
+            db.transaction(|c| {
+                wait(
+                    c,
+                    &t,
+                    &mut state,
+                    "Code repair waiting for the pinned GPT Astra Ultra provider and enrolled source files",
+                    300,
+                )?;
+                state::put(c, &key(&t.id), &state)
+            })?;
             continue;
         }
         if workers.len() >= cfg.concurrency || workers.values().any(|a| a.incident == t.incident) {
@@ -981,7 +1119,8 @@ pub fn tick(db: &State, cfg: &Config) -> Result<Vec<Outcome>> {
         {
             continue;
         }
-        let context = history(&db.conn, &t)?;
+        let mut context = history(&db.conn, &t)?;
+        context["resources"] = json!(resource_request(db, &db.epoch(t.epoch)?)?);
         state.sent = state.sent.saturating_add(1);
         state.running = Some(db.generation);
         let task = Task {

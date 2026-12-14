@@ -201,6 +201,16 @@ mod tests {
         b.check_request(&Method::GET, &key, None)?;
         b.check_request(&Method::PUT, &key, Some(("if-none-match", "*")))?;
         b.check_request(&Method::DELETE, &key, delete)?;
+        assert!(b.check_request(&Method::PUT, &key, delete).is_err());
+        let probe = crate::storage::manage::probe_object(
+            b.scope(),
+            Uuid::new_v4(),
+            b.production_grant().unwrap(),
+        )?
+        .0;
+        b.check_request(&Method::PUT, &probe.key(), delete)?;
+        let wrong = crate::storage::manage::probe_object(b.scope(), probe.set, "wrong-grant")?.0;
+        assert!(b.check_request(&Method::PUT, &wrong.key(), delete).is_err());
         assert!(b.check_request(&Method::DELETE, &key, None).is_err());
         assert!(
             b.check_request(&Method::DELETE, &key, Some(("if-match", "*")))

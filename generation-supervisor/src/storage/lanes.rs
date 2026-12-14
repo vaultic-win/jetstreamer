@@ -8,6 +8,9 @@ use crate::{
 };
 use serde_json::{Value, json};
 
+mod auto;
+pub use auto::migrate_lanes;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
@@ -45,6 +48,8 @@ pub(super) struct Registration {
     pub input: Input,
     pub parent: Identity,
     pub restart: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    automatic: Option<auto::Custody>,
 }
 
 fn anchors(db: &State, path: &Path) -> Result<(File, String)> {
@@ -191,6 +196,10 @@ pub(super) fn idle(e: &state::Epoch) -> bool {
 }
 
 impl Offload {
+    pub fn automatic(&self) -> bool {
+        self.schema == "generation-supervisor-auto-offload-v1"
+    }
+
     pub fn load(db: &State, pin: &Bound) -> Result<Self> {
         let release: Self = serde_json::from_slice(&pin.read()?)?;
         release.validate(db)?;
@@ -201,14 +210,14 @@ impl Offload {
     }
     pub(crate) fn validate(&self, db: &State) -> Result<()> {
         ensure!(
-            self.schema == "generation-supervisor-offload-v1"
+            (self.automatic()
+                || (self.schema == "generation-supervisor-offload-v1" && !self.lanes.is_empty()))
                 && self.node == db.config.node
                 && self.campaign == db.config.id
                 && self.boot == state::boot()?
                 && self.valid_until > now()
                 && Some(&self.cut) == state::get::<String>(&db.conn, "import")?.as_ref()
-                && self.scratch_cleanup_prefix == self.scope()?.prefix()
-                && !self.lanes.is_empty(),
+                && self.scratch_cleanup_prefix == self.scope()?.prefix(),
             "wrong or expired lane storage release"
         );
         let mut paths = Vec::<&Path>::new();
@@ -219,7 +228,8 @@ impl Offload {
             ensure!(
                 !id.is_nil()
                     && (db.config.first..=db.config.last).contains(&i.epoch)
-                    && matches!(i.kind, Kind::Snapshot | Kind::Cache | Kind::Ledger)
+                    && (matches!(i.kind, Kind::Snapshot | Kind::Cache | Kind::Ledger)
+                        || (self.automatic() && i.kind == Kind::Archive))
                     && lane.next_use.is_none_or(|t| t >= 0)
                     && !paths
                         .iter()
@@ -277,12 +287,30 @@ impl Store<'_> {
                     .into(),
             ))
         } else {
+            if let Some(id) = &a.epoch_dir {
+                let name = format!("epoch-{}", a.epoch);
+                let dir = local::private_root(&self.root.join(&name))?;
+                ensure!(
+                    id == &local::identity(&dir)?
+                        && id == &local::identity(&local::open_dir(&self.lock, &name)?)?,
+                    "epoch parent replaced"
+                );
+                return Ok((dir, a.id.to_string()));
+            }
             Ok((self.lock.try_clone()?, a.id.to_string()))
         }
     }
     pub(super) fn disk_path(&self, a: &Artifact) -> PathBuf {
         a.lane.as_ref().map_or_else(
-            || self.root.join(a.id.to_string()),
+            || {
+                if a.epoch_dir.is_some() {
+                    self.root
+                        .join(format!("epoch-{}", a.epoch))
+                        .join(a.id.to_string())
+                } else {
+                    self.root.join(a.id.to_string())
+                }
+            },
             |r| r.input.directory.clone(),
         )
     }
@@ -295,9 +323,6 @@ impl Store<'_> {
         local::snapshot(&root, &name)
     }
     fn enroll_lane(&self, db: &State, id: Uuid, release: &Offload, input: &Input) -> Result<()> {
-        let restart = release.proof(db, id, input)?;
-        let (parent, name) = anchors(db, &input.directory)?;
-        let parent_id = local::identity(&parent)?;
         let prior: bool = self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM storage_artifacts WHERE id=?)",
             [id.to_string()],
@@ -306,8 +331,15 @@ impl Store<'_> {
         if prior {
             let a = self.load(id)?;
             let r = a.lane.as_ref().context("conflicting artifact id")?;
+            if r.automatic.is_some() {
+                ensure!(r.input == *input, "changed automatic lane");
+                return self.reopen_automatic(db, release, &a);
+            }
+            let restart = release.proof(db, id, input)?;
             ensure!(
-                r.input == *input && r.restart == restart && r.parent == parent_id,
+                r.input == *input
+                    && r.restart == restart
+                    && r.parent == local::identity(&anchors(db, &input.directory)?.0)?,
                 "changed lane handoff"
             );
             if matches!(a.phase, Retained | Cleared) {
@@ -315,6 +347,10 @@ impl Store<'_> {
             }
             return Ok(());
         }
+        ensure!(input.kind != Kind::Archive, "archives require discovery");
+        let (parent, name) = anchors(db, &input.directory)?;
+        let parent_id = local::identity(&parent)?;
+        let restart = release.proof(db, id, input)?;
         let mut q = self
             .db
             .prepare("SELECT data FROM storage_artifacts WHERE node=?")?;
@@ -354,6 +390,27 @@ impl Store<'_> {
             manifest.digest()? == input.manifest_sha256,
             "released input manifest changed"
         );
+        self.register_lane(
+            release,
+            id,
+            Registration {
+                input: input.clone(),
+                parent: parent_id,
+                restart,
+                automatic: None,
+            },
+            manifest,
+        )
+    }
+
+    fn register_lane(
+        &self,
+        release: &Offload,
+        id: Uuid,
+        registration: Registration,
+        manifest: Manifest,
+    ) -> Result<()> {
+        let input = &registration.input;
         let mut a = Artifact {
             id,
             epoch: input.epoch,
@@ -362,25 +419,22 @@ impl Store<'_> {
             generation: self.generation,
             version: 0,
             phase: Retained,
-            dir: Some(local::identity(&local::open_dir(&parent, &name)?)?),
+            dir: Some(manifest.0.first().context("empty lane")?.identity().clone()),
             checkout: None,
             manifest,
             proofs: BTreeMap::from([
                 (Gate::Drained, input.handoff.sha256.clone()),
                 (Gate::NoStagedUsers, input.handoff.sha256.clone()),
                 (Gate::SafeForScratch, input.handoff.sha256.clone()),
-                (Gate::RestartQualified, restart.clone()),
+                (Gate::RestartQualified, registration.restart.clone()),
             ]),
             consumers: BTreeSet::new(),
             released: BTreeSet::new(),
             set: None,
             before: None,
             after: None,
-            lane: Some(Registration {
-                input: input.clone(),
-                parent: parent_id,
-                restart,
-            }),
+            lane: Some(registration),
+            epoch_dir: None,
         };
         ensure!(
             a.controller_manifest_fits(&release.scope()?)?,
@@ -388,6 +442,10 @@ impl Store<'_> {
         );
         self.check_tree(&a)?;
         self.check_unused(&a)?;
+        if a.is_automatic_lane() {
+            self.automatic_fence(&a)?;
+            ensure!(release.valid_until > now(), "automatic release inactive");
+        }
         let detail = serde_json::to_string(&a.lane)?;
         self.save(&mut a, Retained, "released portable input", &detail)
     }
@@ -410,14 +468,17 @@ impl Store<'_> {
                 && r.creator.starts_with("offload-")
                 && !matches!(r.phase, Retained | Cleared)
         }) {
-            let Some(lane) = release.lanes.get(&item.id) else {
-                return Ok(None);
-            };
             if item.phase != RemoteOnly {
                 return Ok(None);
             }
-            self.enroll_lane(db, item.id, release, &lane.input)?;
             let a = self.load(item.id)?;
+            if let Some(lane) = release.lanes.get(&item.id) {
+                self.enroll_lane(db, item.id, release, &lane.input)?;
+            } else if release.automatic() && a.is_automatic_lane() {
+                self.reopen_automatic(db, release, &a)?;
+            } else {
+                return Ok(None);
+            }
             ensure!(
                 a.set
                     .as_ref()
@@ -447,6 +508,9 @@ impl Store<'_> {
                     })?;
             ensure!(idle(&serde_json::from_str(&row)?), "lane is in use");
             unclaimed(self.db, a.epoch)?;
+            if a.is_automatic_lane() {
+                self.automatic_fence(a)?;
+            }
         }
         Ok(())
     }
@@ -463,6 +527,9 @@ impl Store<'_> {
                     blocked.insert(id, json!({"epoch":lane.input.epoch,"reason":e.to_string()}));
                 }
             }
+        }
+        if release.automatic() {
+            self.automatic_lanes(db, release, &mut eligible, &mut blocked)?;
         }
         db.transaction(|c| {
             state::put(

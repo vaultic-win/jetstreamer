@@ -59,6 +59,8 @@ pub struct ReplayPlan {
     /// Last private member. Keep pre-existing singleton order hashes stable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_tail: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_ranges: Option<Bound>,
     pub root: PathBuf,
     pub snapshot: Snapshot,
     pub manifest: PathBuf,
@@ -175,6 +177,7 @@ impl ReplayPlan {
 
     fn producer_inputs(&self) -> Result<Vec<u8>> {
         self.validate()?;
+        self.check_ranges()?;
         self.node.executable()?;
         self.worker.executable()?;
         let bytes = files::small(&self.genesis, 132_347)?;
@@ -225,6 +228,46 @@ impl ReplayPlan {
         self.node_job()
     }
 
+    fn check_ranges(&self) -> Result<()> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Ranges {
+            schema: String,
+            entries: Vec<Entry>,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Entry {
+            epoch: u64,
+            path: PathBuf,
+            sha256: String,
+        }
+        let Some(pin) = &self.slot_ranges else {
+            return Ok(());
+        };
+        let ranges: Ranges = serde_json::from_slice(&pin.read()?)?;
+        ensure!(
+            ranges.schema == "jetstreamer-local-slot-ranges-overrides-v1"
+                && ranges
+                    .entries
+                    .iter()
+                    .map(|e| e.epoch)
+                    .eq(self.epoch - 1..=self.through()),
+            "slot range coverage differs from replay"
+        );
+        for row in ranges.entries {
+            let table = Bound {
+                path: row.path,
+                sha256: row.sha256,
+            };
+            ensure!(
+                table.read()?.len() == 12 * SLOTS as usize,
+                "wrong slot range table length"
+            );
+        }
+        Ok(())
+    }
+
     fn node_job(&self) -> Result<Job> {
         let out = self.output_dir();
         let cache = self.cache_path();
@@ -238,6 +281,16 @@ impl ReplayPlan {
             ("HOME".into(), private),
             ("RUST_LOG".into(), "info".into()),
         ]);
+        if let Some(pin) = &self.slot_ranges {
+            env.insert(
+                "JETSTREAMER_SLOT_RANGES_OVERRIDE_MANIFEST".into(),
+                utf8(&pin.path)?.into(),
+            );
+            env.insert(
+                "JETSTREAMER_SLOT_RANGES_OVERRIDE_MANIFEST_SHA256".into(),
+                pin.sha256.clone(),
+            );
+        }
         let ver = runtime(self.epoch)?
             .trim_start_matches("solana-v")
             .replace('.', "_");

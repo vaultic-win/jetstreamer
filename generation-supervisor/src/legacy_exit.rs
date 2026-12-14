@@ -690,6 +690,134 @@ pub fn inspect(db: &Db, e: &Epoch, sudo: bool) -> Result<V> {
     Ok(result)
 }
 
+// A physically absent writer is not a reservation against unrelated work.
+// Neither of these observations transfers a claim or authorizes its files.
+fn closed_observation(e: &Epoch, v: &V) -> bool {
+    let Some(o) = e.owner.as_ref() else {
+        return false;
+    };
+    if !e.held
+        || !e.imported
+        || e.operation.is_some()
+        || o.remote
+        || o.matched
+        || v["invocation_id"] != o.iid
+        || v["epoch"] != e.epoch
+        || v["release_authorized"] != false
+        || v["publication_authorized"] != false
+        || v["handoff_required"] != true
+    {
+        return false;
+    }
+    match (e.epoch, o.unit.as_str()) {
+        (231, PRODUCER) => {
+            v["terminal"]["producer_drained"] == true
+                && v["terminal"]["guard_drained"] == true
+                && v["terminal"]["timer_inactive"] == true
+                && v["terminal"]["checkpoint_recorded"] == true
+                && v["dispatch_bound"] == true
+                && v["dispatch_failed"] == true
+                && v["admission_bound"] == false
+                && v["launch_bound"] == false
+        }
+        (256, UPLOAD) => {
+            v["matching_reports_without_acceptance"] == true
+                && failed_uploader(o, &v["units"][UPLOAD])
+        }
+        _ => false,
+    }
+}
+
+fn silent(rows: &V, names: &[&str]) -> bool {
+    names.iter().all(|&name| {
+        let u = &rows[name];
+        u["Id"] == name
+            && u["Job"] == ""
+            && matches!(u["LoadState"].as_str(), Some("loaded" | "not-found"))
+            && if name == TIMER {
+                u["ActiveState"] == "inactive" && u["SubState"] == "dead"
+            } else {
+                drained(u)
+                    && u["Restart"] == "no"
+                    && u["NRestarts"] == "0"
+                    && matches!(u["SubState"].as_str(), Some("dead" | "failed"))
+            }
+    })
+}
+
+pub(crate) fn sample_closed(db: &Db, e: &Epoch, sudo: bool) -> Result<()> {
+    let key = format!("legacy_idle:{}", e.epoch);
+    let now = crate::state::now();
+    let proof = inspect(db, e, sudo)
+        .ok()
+        .filter(|v| closed_observation(e, v));
+    let record=proof.map(|v|json!({"generation":db.generation,"at":now,"owner":e.owner,"units":v["units"],"receipts":v["receipts"]}));
+    crate::state::put(&db.conn, &key, &record)
+}
+
+pub(crate) fn idle_claim(db: &Db, e: &Epoch) -> bool {
+    let Some(o) = e.owner.as_ref() else {
+        return false;
+    };
+    let names: &[&str] = match (e.epoch, o.unit.as_str()) {
+        (231, PRODUCER) => &[PRODUCER, WATCHER, GUARD, TIMER, DISPATCH, READER, COLLECT],
+        (256, UPLOAD) => &[UPLOAD],
+        _ => return false,
+    };
+    if o.matched
+        || o.remote
+        || !e.held
+        || !e.imported
+        || e.operation.is_some()
+        || boot().ok().as_ref() != Some(&o.boot)
+    {
+        return false;
+    }
+    let Ok(Some(proof)) = crate::state::get::<V>(&db.conn, &format!("legacy_idle:{}", e.epoch))
+    else {
+        return false;
+    };
+    if proof["generation"] != db.generation
+        || proof["owner"] != json!(o)
+        || !proof["at"]
+            .as_i64()
+            .is_some_and(|t| (0..=90).contains(&(crate::state::now() - t)))
+        || !silent(&proof["units"], names)
+    {
+        return false;
+    }
+    let absent = |p: String| matches!(fs::symlink_metadata(p),Err(e) if e.kind()==std::io::ErrorKind::NotFound);
+    (0..2).all(|_| {
+        absent(format!("/proc/{}", o.pid))
+            && names
+                .iter()
+                .all(|n| absent(format!("/sys/fs/cgroup/system.slice/{n}")))
+            && units(names).is_ok_and(|u| u == proof["units"])
+    })
+}
+
+#[test]
+fn inactive_status_needs_no_job_group_or_restart() {
+    let mut rows = json!({});
+    rows[UPLOAD] = json!({"Id":UPLOAD,"Job":"","LoadState":"loaded","ActiveState":"failed","SubState":"failed","MainPID":"0","ControlPID":"0","ControlGroup":"","Restart":"no","NRestarts":"0"});
+    assert!(silent(&rows, &[UPLOAD]));
+    for field in [
+        "Job",
+        "MainPID",
+        "ControlPID",
+        "ControlGroup",
+        "Restart",
+        "NRestarts",
+        "ActiveState",
+        "SubState",
+    ] {
+        let mut modified = rows.clone();
+        modified[UPLOAD][field] = json!("1");
+        assert!(!silent(&modified, &[UPLOAD]));
+    }
+    assert!(!silent(&rows, &[TIMER, UPLOAD]));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
