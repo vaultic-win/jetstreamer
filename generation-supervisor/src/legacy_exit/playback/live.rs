@@ -25,7 +25,7 @@ fn only_child(rows: &str, parent: u32) -> Option<u32> {
     }
 }
 
-fn start_ticks(stat: &str, parent: u32, parent_ticks: u64) -> Option<u64> {
+fn process_ticks(stat: &str, parent: u32, parent_ticks: u64) -> Option<(u64, Option<u64>)> {
     let fields = stat
         .rsplit_once(')')?
         .1
@@ -36,7 +36,13 @@ fn start_ticks(stat: &str, parent: u32, parent_ticks: u64) -> Option<u64> {
         return None;
     }
     let ticks = fields.get(19)?.parse::<u64>().ok()?;
-    (ticks >= parent_ticks && ticks != 0).then_some(ticks)
+    // Fields 14 and 15 cover the process's own user and system time across
+    // threads. Never add its children or include CPU time in process identity.
+    let cpu = fields[11]
+        .parse::<u64>()
+        .ok()
+        .and_then(|user| user.checked_add(fields[12].parse().ok()?));
+    (ticks >= parent_ticks && ticks != 0).then_some((ticks, cpu))
 }
 
 fn public_command(raw: &[u8], parent: u32) -> Option<&str> {
@@ -98,12 +104,19 @@ fn parse_stamp(text: &str) -> Option<&str> {
     .then_some(stamp)
 }
 
-fn observe(owner: &Owner, sudo: bool) -> Option<(Reader, String, String)> {
+#[derive(PartialEq, Eq)]
+struct Identity {
+    reader: Reader,
+    directory: String,
+    image: String,
+}
+
+fn observe(owner: &Owner, sudo: bool) -> Option<(Identity, Option<u64>)> {
     let rows = fs::read_to_string(format!("/sys/fs/cgroup{}/cgroup.procs", owner.cgroup)).ok()?;
     let pid = only_child(&rows, owner.pid)?;
     let proc = Path::new("/proc").join(pid.to_string());
     let stat = fs::read_to_string(proc.join("stat")).ok()?;
-    let ticks = start_ticks(&stat, owner.pid, owner.ticks)?;
+    let (ticks, cpu) = process_ticks(&stat, owner.pid, owner.ticks)?;
     if fs::read_to_string(proc.join("cgroup")).ok()?.trim() != format!("0::{}", owner.cgroup)
         || foundation::process_exe(pid, sudo).ok()? != Path::new(PLUGIN)
     {
@@ -120,18 +133,21 @@ fn observe(owner: &Owner, sudo: bool) -> Option<(Reader, String, String)> {
     }
     let dir = public_command(&argv, owner.pid)?;
     Some((
-        Reader { pid, ticks },
-        dir.to_owned(),
-        image_stamp(pid, sudo)?,
+        Identity {
+            reader: Reader { pid, ticks },
+            directory: dir.to_owned(),
+            image: image_stamp(pid, sudo)?,
+        },
+        cpu,
     ))
 }
 
 /// Called between the two full owner checks in the E256 transport sampler.
 /// Missing, ambiguous or changing evidence simply suppresses the phase label.
-pub(crate) fn sample(owner: &Owner, sudo: bool) -> Option<Reader> {
+pub(crate) fn sample(owner: &Owner, sudo: bool) -> Option<(Reader, Option<u64>)> {
     static QUALIFIED: OnceLock<String> = OnceLock::new();
-    let before = observe(owner, sudo)?;
-    if QUALIFIED.get() != Some(&before.2) {
+    let (before, _) = observe(owner, sudo)?;
+    if QUALIFIED.get() != Some(&before.image) {
         let out = command("/usr/bin/sha256sum", sudo)
             .args(["--", PLUGIN])
             .output()
@@ -140,11 +156,12 @@ pub(crate) fn sample(owner: &Owner, sudo: bool) -> Option<Reader> {
             return None;
         }
     }
-    if observe(owner, sudo)? != before {
+    let (after, cpu) = observe(owner, sudo)?;
+    if after != before {
         return None;
     }
-    let _ = QUALIFIED.set(before.2);
-    Some(before.0)
+    let _ = QUALIFIED.set(before.image);
+    Some((after.reader, cpu))
 }
 
 #[cfg(test)]
@@ -159,13 +176,25 @@ mod tests {
             assert_eq!(only_child(rows, 17), None);
         }
         let row = format!("45 (a ) b) S 17 {}52 0", "0 ".repeat(17));
-        assert_eq!(start_ticks(&row, 17, 51), Some(52));
+        assert_eq!(process_ticks(&row, 17, 51), Some((52, Some(0))));
         for bad in ["Z", "X", "T"] {
-            assert!(start_ticks(&row.replace(" S ", &format!(" {bad} ")), 17, 51).is_none());
+            assert!(process_ticks(&row.replace(" S ", &format!(" {bad} ")), 17, 51).is_none());
         }
-        assert!(start_ticks(&row, 18, 51).is_none());
-        assert!(start_ticks(&row, 17, 53).is_none());
-        assert!(start_ticks("bad", 17, 51).is_none());
+        assert!(process_ticks(&row, 18, 51).is_none());
+        assert!(process_ticks(&row, 17, 53).is_none());
+        assert!(process_ticks("bad", 17, 51).is_none());
+    }
+
+    #[test]
+    fn cpu_excludes_children_and_missing_counters_preserve_identity() {
+        let row = format!("45 (a ) b) R 17 {}300 17 800 50 0 0 7 0 52", "0 ".repeat(9));
+        assert_eq!(process_ticks(&row, 17, 51), Some((52, Some(317))));
+        for bad in ["?", "-1", "18446744073709551615"] {
+            assert_eq!(
+                process_ticks(&row.replace("300", bad), 17, 51),
+                Some((52, None))
+            );
+        }
     }
 
     #[test]

@@ -691,12 +691,24 @@ impl View {
 
     fn traffic_line(&self, e: &Epoch) -> Option<String> {
         let (t, age) = self.traffic_sample(e)?;
-        let rate = |key: &str| {
-            t[key]
-                .as_u64()
-                .map_or_else(|| "—".into(), |n| format!("{}/s", size(n)))
+        let rate = |key: &str, partial: &str| {
+            let Some(n) = t[key].as_u64() else {
+                return "—".to_owned();
+            };
+            let coverage = if t[partial] == true { " (partial)" } else { "" };
+            format!("{}/s{coverage}", size(n))
         };
-        let current = format!("TCP in {}  out {}", rate("rx_bps"), rate("tx_bps"));
+        let current = format!(
+            "TCP in {}  out {}",
+            rate("rx_bps", "rx_partial"),
+            rate("tx_bps", "tx_partial")
+        );
+        let playback = self.live_reader(e).is_some();
+        let cpu = match t["reader_cpu"]["percent"].as_u64().filter(|_| playback) {
+            Some(0) => "Reader CPU <1% · ".to_owned(),
+            Some(pct) => format!("Reader CPU {pct}% · "),
+            None => String::new(),
+        };
         let rates = match crate::recovery::traffic::trend(t) {
             Some(window) if window.quiet_seconds >= 180 => {
                 format!(
@@ -720,13 +732,13 @@ impl View {
                 n => format!("Service limit in {} · ", duration(n)),
             })
             .unwrap_or_default();
-        let pending = if self.live_reader(e).is_some() {
+        let pending = if playback {
             "playback result pending"
         } else {
             "verified bytes pending"
         };
         Some(format!(
-            "{timer}{rates} · {} ago · {pending}",
+            "{timer}{cpu}{rates} · {} ago · {pending}",
             duration(age)
         ))
     }
@@ -1512,7 +1524,22 @@ impl View {
                 ]
             };
             if let Some(traffic) = self.traffic_line(e) {
-                rows.push(clip(&format!("     {traffic}"), width));
+                // Keep timing, rate qualifiers and the pending result visible
+                // when the terminal cannot fit a complete sampling line.
+                let room = width.saturating_sub(5);
+                let mut line = String::new();
+                for field in traffic.split(" · ") {
+                    if !line.is_empty() {
+                        if line.chars().count() + 3 + field.chars().count() > room {
+                            rows.extend(wrap(&line, room).into_iter().map(|s| format!("     {s}")));
+                            line.clear();
+                        } else {
+                            line.push_str(" · ");
+                        }
+                    }
+                    line.push_str(field);
+                }
+                rows.extend(wrap(&line, room).into_iter().map(|s| format!("     {s}")));
             }
             items.push(Item {
                 key: format!("epoch:{}", e.epoch),
@@ -2933,6 +2960,11 @@ mod tests {
         t["generation"] = serde_json::json!(3);
         t["public_reader"] = serde_json::json!({"pid":14,"ticks":25});
         assert_eq!(v.row_phase(&e), "Public playback");
+        assert!(!v.traffic_line(&e).unwrap().contains("Reader CPU"));
+        v.traffic.as_mut().unwrap()["reader_cpu"] = serde_json::json!({"percent":0});
+        assert!(v.traffic_line(&e).unwrap().contains("Reader CPU <1%"));
+        v.traffic.as_mut().unwrap()["reader_cpu"]["percent"] = serde_json::json!(253);
+        assert!(v.traffic_line(&e).unwrap().contains("Reader CPU 253%"));
         assert!(
             v.traffic_line(&e)
                 .unwrap()
@@ -2942,6 +2974,13 @@ mod tests {
         assert_eq!(e.owner.as_ref().unwrap().phase, "upload-readback");
         v.epochs = vec![e.clone()];
         assert!(v.lanes(120).items[0].rows[0].contains("Public playback"));
+        for width in [64, 77, 110, 137] {
+            let listing = v.lanes(width);
+            let rows = &listing.items[0].rows[if width < 112 { 2 } else { 1 }..];
+            assert!(rows.iter().all(|line| line.chars().count() <= width));
+            assert!(rows.last().unwrap().contains("playback result pending"));
+            assert!(rows.iter().any(|line| line.contains("Reader CPU 253%")));
+        }
         assert!(
             v.details(&e)
                 .iter()
@@ -2963,12 +3002,18 @@ mod tests {
             let old = v.traffic.as_mut().unwrap()[key].take();
             v.traffic.as_mut().unwrap()[key] = bad;
             assert_eq!(v.row_phase(&e), "Upload/readback");
+            assert!(
+                !v.traffic_line(&e)
+                    .unwrap_or_default()
+                    .contains("Reader CPU")
+            );
             v.traffic.as_mut().unwrap()[key] = old;
         }
         v.traffic.as_mut().unwrap()["public_reader"] = serde_json::Value::Null;
         let quiet = v.traffic_line(&e).unwrap();
         assert!(quiet.contains("no byte change for 3m 00s"));
         assert!(quiet.contains("verified bytes pending"));
+        assert!(!quiet.contains("Reader CPU") && !quiet.contains("partial"));
         v.traffic.as_mut().unwrap()["service_seconds_left"] = serde_json::json!(3610);
         assert!(
             v.traffic_line(&e)
@@ -2984,6 +3029,10 @@ mod tests {
         v.traffic.as_mut().unwrap()["intervals"] = serde_json::Value::Null;
         let missing = v.traffic_line(&e).unwrap();
         assert!(!missing.contains("avg") && !missing.contains("no byte change"));
+        v.traffic.as_mut().unwrap()["rx_partial"] = serde_json::json!(true);
+        let partial = v.traffic_line(&e).unwrap();
+        assert!(partial.contains("TCP in 0B/s (partial)  out 0B/s ·"));
+        assert!(!partial.contains("no byte change"));
         v.owners_checked = Some(1800);
         assert!(v.traffic_line(&e).is_none());
         v.owners_checked = Some(1999);

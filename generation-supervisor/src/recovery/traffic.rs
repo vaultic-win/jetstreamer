@@ -81,6 +81,35 @@ struct Socket {
 }
 
 #[derive(Deserialize, Serialize)]
+struct ReaderCpu {
+    at_us: u64,
+    used_us: u64,
+    percent: Option<u64>,
+}
+
+impl ReaderCpu {
+    fn sample(ticks: u64) -> Option<Self> {
+        // SAFETY: sysconf reads a scalar system constant and takes no pointer.
+        let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
+        let used_us = (u128::from(ticks) * 1_000_000).checked_div(u128::from(hz))?;
+        Some(Self {
+            at_us: monotonic_us()?,
+            used_us: used_us.try_into().ok()?,
+            percent: None,
+        })
+    }
+
+    fn utilization(&self, old: &Self) -> Option<u64> {
+        let elapsed = self.at_us.checked_sub(old.at_us)?;
+        if !(1_000_000..=MAX_INTERVAL as u64 * 1_000_000).contains(&elapsed) {
+            return None;
+        }
+        let used = self.used_us.checked_sub(old.used_us)?;
+        used.checked_mul(100)?.checked_div(elapsed)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
 struct Traffic {
     at: i64,
     iid: String,
@@ -90,6 +119,8 @@ struct Traffic {
     sockets: Vec<Socket>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     public_reader: Option<public_reader::Reader>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reader_cpu: Option<ReaderCpu>,
     #[serde(default)]
     generation: i64,
     #[serde(default)]
@@ -98,6 +129,10 @@ struct Traffic {
     service_seconds_left: Option<u64>,
     rx_bps: Option<u64>,
     tx_bps: Option<u64>,
+    #[serde(default)]
+    rx_partial: bool,
+    #[serde(default)]
+    tx_partial: bool,
 }
 
 fn field<'a>(row: &'a str, key: &str) -> Option<&'a str> {
@@ -152,7 +187,15 @@ fn parse(text: &str) -> Result<Vec<Socket>> {
     Ok(sockets.into_values().collect())
 }
 
-fn estimate(owner: &Owner, at: i64, sockets: Vec<Socket>, prior: Option<&Traffic>) -> Traffic {
+fn phase_sample(
+    owner: &Owner,
+    at: i64,
+    sockets: Vec<Socket>,
+    prior: Option<&Traffic>,
+    reader: Option<public_reader::Reader>,
+    generation: i64,
+    cpu: Option<ReaderCpu>,
+) -> Traffic {
     let mut current = Traffic {
         at,
         iid: owner.iid.clone(),
@@ -160,22 +203,31 @@ fn estimate(owner: &Owner, at: i64, sockets: Vec<Socket>, prior: Option<&Traffic
         pid: owner.pid,
         ticks: owner.ticks,
         sockets,
-        public_reader: None,
-        generation: 0,
+        public_reader: reader,
+        reader_cpu: reader.and(cpu),
+        generation,
         intervals: Vec::new(),
         service_seconds_left: None,
         rx_bps: None,
         tx_bps: None,
+        rx_partial: false,
+        tx_partial: false,
     };
     let Some(old) = prior.filter(|p| {
         p.iid == owner.iid
             && p.boot == owner.boot
             && p.pid == owner.pid
             && p.ticks == owner.ticks
+            && p.public_reader == reader
+            && p.generation == generation
             && (1..=MAX_INTERVAL).contains(&at.saturating_sub(p.at))
     }) else {
         return current;
     };
+    // The reader can keep decoding while connections change or disappear.
+    if let (Some(cpu), Some(last)) = (&mut current.reader_cpu, &old.reader_cpu) {
+        cpu.percent = cpu.utilization(last);
+    }
     let seconds = (at - old.at) as u128;
     let before: BTreeMap<_, _> = old.sockets.iter().map(|s| ((s.ino, s.sk), s)).collect();
     // A missing counter is unknown. A measured unchanged counter is zero.
@@ -206,6 +258,8 @@ fn estimate(owner: &Owner, at: i64, sockets: Vec<Socket>, prior: Option<&Traffic
     let tx = deltas(|s| s.bytes_sent);
     current.rx_bps = rx.map(|x| x.0);
     current.tx_bps = tx.map(|x| x.0);
+    current.rx_partial = matches!(rx, Some((_, None)));
+    current.tx_partial = matches!(tx, Some((_, None)));
     // Only continuous, fully observed socket sets contribute to a trend.
     // A reconnect, reset, missed counter or identity change starts over.
     if let (Some((_, Some(rx))), Some((_, Some(tx)))) = (rx, tx) {
@@ -294,22 +348,6 @@ fn tcp_sockets(sudo: bool) -> Result<Vec<Socket>> {
     )
 }
 
-fn phase_sample(
-    owner: &Owner,
-    at: i64,
-    sockets: Vec<Socket>,
-    old: Option<&Traffic>,
-    reader: Option<public_reader::Reader>,
-    generation: i64,
-) -> Traffic {
-    // Keep parent sockets from carrying pre-playback rates into a new phase.
-    let prior = old.filter(|p| p.public_reader == reader && p.generation == generation);
-    let mut sample = estimate(owner, at, sockets, prior);
-    sample.public_reader = reader;
-    sample.generation = generation;
-    sample
-}
-
 pub(super) fn sample(db: &State, e: &Epoch, sudo: bool, units: &serde_json::Value) -> Result<()> {
     let owner = e.owner.as_ref().context("missing legacy uploader")?;
     ensure!(
@@ -332,7 +370,9 @@ pub(super) fn sample(db: &State, e: &Epoch, sudo: bool, units: &serde_json::Valu
     let sockets = tcp_sockets(sudo).unwrap_or_default();
     let at = state::now();
     let remaining = monotonic_us().and_then(|t| service_budget(&units[UNIT], owner, t));
-    let reader = public_reader::sample(owner, sudo);
+    let observation = public_reader::sample(owner, sudo);
+    let reader = observation.map(|x| x.0);
+    let cpu = observation.and_then(|x| x.1).and_then(ReaderCpu::sample);
     // Recheck boot, service invocation, PID, process start ticks, executable,
     // and both systemd and process cgroups before accepting the sample.
     ensure!(
@@ -341,7 +381,7 @@ pub(super) fn sample(db: &State, e: &Epoch, sudo: bool, units: &serde_json::Valu
     );
     db.transaction(|c| {
         let old = state::get::<Traffic>(c, KEY)?;
-        let mut sample = phase_sample(owner, at, sockets, old.as_ref(), reader, db.generation);
+        let mut sample = phase_sample(owner, at, sockets, old.as_ref(), reader, db.generation, cpu);
         sample.service_seconds_left = remaining;
         state::put(c, KEY, &sample)
     })
@@ -350,6 +390,10 @@ pub(super) fn sample(db: &State, e: &Epoch, sudo: bool, units: &serde_json::Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn estimate(owner: &Owner, at: i64, sockets: Vec<Socket>, prior: Option<&Traffic>) -> Traffic {
+        phase_sample(owner, at, sockets, prior, None, 0, None)
+    }
 
     fn owner() -> Owner {
         Owner {
@@ -423,6 +467,7 @@ mod tests {
             Some(&first),
         )?;
         assert_eq!((second.rx_bps, second.tx_bps), (Some(15), Some(1)));
+        assert!(second.rx_partial && second.tx_partial && second.intervals.is_empty());
         for data in [
             row(1, "b", "bytes_received:700"),
             row(4, "a", "bytes_received:900"),
@@ -512,23 +557,23 @@ mod tests {
         let o = owner();
         let sockets = || parse(&row(1, "a", "bytes_received:42 bytes_sent:10"));
         let child = public_reader::Reader { pid: 34, ticks: 55 };
-        let a = phase_sample(&o, 10, sockets()?, None, None, 4);
-        let b = phase_sample(&o, 70, sockets()?, Some(&a), Some(child), 4);
+        let a = phase_sample(&o, 10, sockets()?, None, None, 4, None);
+        let b = phase_sample(&o, 70, sockets()?, Some(&a), Some(child), 4, None);
         assert!(b.rx_bps.is_none());
         assert_eq!(b.pid, o.pid);
         assert_eq!(b.public_reader, Some(child));
-        let c = phase_sample(&o, 130, sockets()?, Some(&b), Some(child), 4);
+        let c = phase_sample(&o, 130, sockets()?, Some(&b), Some(child), 4, None);
         assert_eq!(c.rx_bps, Some(0));
         for (r, g) in [
             (None, 4),
             (Some(child), 5),
             (Some(public_reader::Reader { pid: 34, ticks: 65 }), 4),
         ] {
-            let d = phase_sample(&o, 190, sockets()?, Some(&c), r, g);
+            let d = phase_sample(&o, 190, sockets()?, Some(&c), r, g, None);
             assert!(d.rx_bps.is_none() && d.intervals.is_empty());
             assert_eq!(d.public_reader, r);
         }
-        let d = phase_sample(&o, 190, vec![], Some(&c), Some(child), 4);
+        let d = phase_sample(&o, 190, vec![], Some(&c), Some(child), 4, None);
         assert!(d.rx_bps.is_none() && d.intervals.is_empty());
         assert_eq!(d.public_reader, Some(child));
         let mut old = serde_json::to_value(a)?;
@@ -538,6 +583,131 @@ mod tests {
                 .public_reader
                 .is_none()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn cpu_requires_the_same_execution_and_two_monotonic_samples() -> Result<()> {
+        let o = owner();
+        let child = public_reader::Reader { pid: 34, ticks: 55 };
+        let cpu = |at, used| {
+            Some(ReaderCpu {
+                at_us: at,
+                used_us: used,
+                percent: None,
+            })
+        };
+        let first = phase_sample(
+            &o,
+            10,
+            vec![],
+            None,
+            Some(child),
+            4,
+            cpu(1_000_000, 100_000_000),
+        );
+        let percent = |t: &Traffic| t.reader_cpu.as_ref().and_then(|c| c.percent);
+        assert_eq!(percent(&first), None);
+        let sample = |owner, at, reader, generation, counters| {
+            phase_sample(
+                owner,
+                at,
+                vec![],
+                Some(&first),
+                reader,
+                generation,
+                counters,
+            )
+        };
+        // Independent of TCP. Two and a half CPU cores across 60 real
+        // seconds, despite the wall clock jumping by 65 seconds.
+        let normal = || cpu(61_000_000, 250_000_000);
+        let active = sample(&o, 75, Some(child), 4, normal());
+        assert_eq!(percent(&active), Some(250));
+        assert!(active.intervals.is_empty() && active.rx_bps.is_none());
+        for counters in [
+            None,
+            cpu(1_000_000, 250_000_000),
+            cpu(500_000, 250_000_000),
+            cpu(151_000_001, 250_000_000),
+            cpu(61_000_000, 1),
+            cpu(61_000_000, u64::MAX),
+        ] {
+            let missing = sample(&o, 75, Some(child), 4, counters);
+            assert_eq!(missing.public_reader, Some(child));
+            assert_eq!(percent(&missing), None);
+        }
+        let changed = Owner {
+            ticks: o.ticks + 1,
+            ..owner()
+        };
+        for (owner, at, reader, generation) in [
+            (&changed, 75, Some(child), 4),
+            (&o, 161, Some(child), 4),
+            (&o, 10, Some(child), 4),
+            (&o, 75, Some(child), 5),
+            (&o, 75, None, 4),
+            (
+                &o,
+                75,
+                Some(public_reader::Reader { ticks: 56, ..child }),
+                4,
+            ),
+        ] {
+            assert_eq!(
+                percent(&sample(owner, at, reader, generation, normal())),
+                None
+            );
+        }
+        let mut legacy = serde_json::to_value(&first)?;
+        for key in ["reader_cpu", "rx_partial", "tx_partial"] {
+            legacy.as_object_mut().unwrap().remove(key);
+        }
+        let old: Traffic = serde_json::from_value(legacy)?;
+        assert!(!old.rx_partial && !old.tx_partial);
+        assert_eq!(
+            percent(&phase_sample(
+                &o,
+                75,
+                vec![],
+                Some(&old),
+                Some(child),
+                4,
+                normal()
+            )),
+            None
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn dropped_sockets_and_directional_counter_loss_are_explicit() -> Result<()> {
+        let o = owner();
+        let socket = row(1, "a", "bytes_received:15 bytes_sent:40");
+        let a = estimate(
+            &o,
+            10,
+            parse(&(socket.clone() + &row(2, "b", "bytes_received:22 bytes_sent:33")))?,
+            None,
+        );
+        let b = estimate(&o, 70, parse(&socket)?, Some(&a));
+        assert!(b.rx_partial && b.tx_partial && b.intervals.is_empty());
+        assert_eq!((b.rx_bps, b.tx_bps), (Some(0), Some(0)));
+        let c = estimate(&o, 130, parse(&socket)?, Some(&b));
+        assert!(!c.rx_partial && !c.tx_partial && c.intervals.len() == 1);
+        let input = socket.clone() + &row(2, "b", "bytes_received:10");
+        let missing = estimate(&o, 70, parse(&input)?, Some(&a));
+        // Socket 2 rolled back inbound and omitted outbound.
+        assert!(missing.tx_partial && missing.rx_partial);
+        let received = estimate(
+            &o,
+            70,
+            parse(&(socket + &row(2, "b", "bytes_received:82")))?,
+            Some(&a),
+        );
+        assert!(received.tx_partial && !received.rx_partial);
+        assert_eq!(received.rx_bps, Some(1));
+        assert!(received.intervals.is_empty());
         Ok(())
     }
 
