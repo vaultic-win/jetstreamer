@@ -77,9 +77,13 @@ pub fn explain(db: &State, n: u64) -> Result<V> {
     };
     let context = evidence_row(db, n, "recovery_context", Some(&work.context))?;
     let source_check = evidence_row(db, n, "source_check", None)?;
-    Ok(
-        json!({"epoch":n,"recovery":work,"last_advice":last,"inputs":context,"latest_source_check":source_check,"replay_authorized":false}),
-    )
+    let mut view = json!({"epoch":n,"recovery":work,"last_advice":last,"inputs":context,"latest_source_check":source_check,"replay_authorized":false});
+    if n == 264 {
+        view["gcs_check"] = json!({"checked":get::<i64>(&db.conn,"recovery_gcs_at")?,
+            "next_check":get::<i64>(&db.conn,"recovery_gcs_due")?,
+            "result":get::<V>(&db.conn,"recovery_gcs")?});
+    }
+    Ok(view)
 }
 fn projection(v: &V) -> V {
     let mut result = json!({});
@@ -242,8 +246,29 @@ fn receipts(db: &State, n: u64, sudo: bool) -> Result<V> {
                     && v["failure"] == "admission_census Permission denied (os error 13)",
                 "dispatch evidence"
             );
-            facts["dispatch"] =
-                json!("admission_census EACCES before admission, dispatcher physically drained");
+            let failure: Bound = serde_json::from_value(v["census_failure"].clone())?;
+            ensure!(
+                failure.sha256
+                    == "824eaf12aa2b392680a71a4f1d51b4c4c42b530cb4a94aa5198849b94a604f96"
+                    && v["worker_issued"] == false
+                    && v["automatic_retry"] == false
+                    && v["publication_authorized"] == false,
+                "unrecognized census failure"
+            );
+            let refusal = foundation::read_metadata(&failure, sudo)?;
+            ensure!(
+                refusal["admission_issued"] == false
+                    && refusal["error"] == "Permission denied (os error 13)",
+                "census result"
+            );
+            let upload = db.epoch(256)?;
+            facts["dispatch"] = json!({
+                "failure": "Census EACCES before admission. Dispatcher drained.",
+                "census_failure_sha256": failure.sha256,
+                "concurrent_upload_matched": concurrent_upload(&upload, |o| foundation::matches_process(o, sudo)),
+                "historical_syscall_known": false,
+                "requires_fresh_census": true, "automatic_retry": false
+            });
         }
         checked.push(json!({"sha256":bound.sha256,"facts":projection(&v)}));
     }
@@ -295,8 +320,28 @@ fn eligible(e: &Epoch) -> bool {
             Phase::Attention | Phase::Reconcile | Phase::External
         )
 }
-fn due(w: &Work, g: i64) -> bool {
-    w.generation != g || (w.due <= now() && w.stage != "Coding")
+// A restricted diagnostic failed reading this exact uploader's executable
+// link. The historical census did not name a syscall. Losing the match
+// requires independent exit evidence and never implies that a slot is free.
+fn concurrent_upload(e: &Epoch, live: impl FnOnce(&Owner) -> bool) -> bool {
+    e.epoch == 256
+        && e.imported
+        && e.operation.is_none()
+        && e.owner.as_ref().is_some_and(|o| {
+            o.matched
+                && !o.remote
+                && o.unit == "horizon-upload-256-recovery-reader-dec13-v1.service"
+                && o.iid == "9090da0046434fa5892be998b79f78f6"
+                && o.boot == "6d947943-ee2d-44ea-a0b5-bf86f46c9f1f"
+                && o.pid == 3236557
+                && o.ticks == 31200480
+                && live(o)
+        })
+}
+fn due(w: &Work, g: i64, worker_running: bool) -> bool {
+    // Only an actual in-memory job may suppress polling. A discarded reply
+    // or a failed database write can otherwise strand a Coding row forever.
+    !worker_running && (w.generation != g || w.stage == "Coding" || w.due <= now())
 }
 struct Job {
     basis: String,
@@ -342,11 +387,11 @@ impl Recovery {
         db.transaction(|c|{
             put(c,"recovery_generation",&db.generation)?;
             // Retry immediately when the probe or the selected billing project changes.
-            let probe_id=sha(format!("personal-gcs-3:{probe_gcs}:{:?}",o.billing_project));
+            let probe_id=sha(format!("personal-gcs-4:{probe_gcs}:{:?}",o.billing_project));
             if get::<String>(c,"probe_id")?.as_ref()!=Some(&probe_id) {
                 put(c,"probe_id",&probe_id)?;
                 put(c,"recovery_gcs_due",&0)?;
-                c.execute("DELETE FROM settings WHERE k='recovery_gcs'",[])?;
+                c.execute("DELETE FROM settings WHERE k IN ('recovery_gcs','recovery_gcs_at')",[])?;
             }
             for e in rows.iter().filter(|e|eligible(e)&&!e.owner.as_ref().is_some_and(|o|o.matched)){
                 let mut w=load(db,e.epoch)?;
@@ -384,10 +429,12 @@ impl Recovery {
             db.transaction(|c| {
                 let hash = evidence(c, 264, "recovery_gcs", &data)?;
                 put(c, "recovery_gcs", &data)?;
+                let checked = now();
+                put(c, "recovery_gcs_at", &checked)?;
                 put(
                     c,
                     "recovery_gcs_due",
-                    &(now() + if ok { 2700 } else { 900 }),
+                    &(checked + if ok { 1500 } else { 900 }),
                 )?;
                 let mut w = load(db, 264)?;
                 w.due = 0;
@@ -406,11 +453,18 @@ impl Recovery {
             && get::<i64>(&db.conn, "recovery_gcs_due")?.unwrap_or_default() <= now()
         {
             let project = self.project.clone();
-            let pins = self.cfg.blob(auth::RECOVERY_PINS)?;
+            // Missing pin files only block this probe. Other owners must
+            // still be checked and re-priced in the same tick.
+            let cfg = self.cfg.clone();
             self.gcs = Some(
                 thread::Builder::new()
                     .name("snapshot-metadata".into())
-                    .spawn(move || auth::recovery_probe(project.as_deref(), &pins))?,
+                    .spawn(move || {
+                        let pins = cfg
+                            .blob(auth::RECOVERY_PINS)
+                            .map_err(|_| anyhow::anyhow!("Pinned snapshot source unavailable"))?;
+                        auth::recovery_probe(project.as_deref(), &pins)
+                    })?,
             );
         }
         Ok(())
@@ -419,7 +473,9 @@ impl Recovery {
     fn inspect(&mut self, db: &State, e: &Epoch, sudo: bool) -> Result<()> {
         let n = e.epoch;
         let mut w = load(db, n)?;
-        if !due(&w, db.generation) || self.jobs.contains_key(&n) {
+        if !e.owner.as_ref().is_some_and(|o| o.matched)
+            && !due(&w, db.generation, self.jobs.contains_key(&n))
+        {
             return Ok(());
         }
         let owner = e.owner.as_ref();
@@ -478,6 +534,7 @@ impl Recovery {
             if let Some(proof) = &verified_fix {
                 evidence(&db.conn, n, "source_check", proof)?;
                 data["facts"]["writer_corrected"] = json!(true);
+                data["facts"]["store_contract"] = proof["store_contract"].clone();
             }
             if exit["dispatch_failed"] == true && n == 231 {
                 data["facts"]["native_sample"] = native_sample(db, sudo)?;
@@ -492,8 +549,14 @@ impl Recovery {
             };
             // Do not bill a second turn when an unrelated Git revision changes.
             // Every actual response still records the exact base revision.
-            let info = json!({"epoch":n,"observations":data,"exit":exit,"snapshot":gcs,"source":source,"rules":self.cfg.rule_hash,
-                "problem":if crate::repair::provider::safe(&e.reason)&&e.reason.len()<1600{e.reason.as_str()}else{"Source qualification required"}});
+            let problem = if gcs["authenticated"] == true {
+                "All three pinned snapshot generations matched. Source and index qualification outstanding."
+            } else if crate::repair::provider::safe(&e.reason) && e.reason.len() < 1600 {
+                e.reason.as_str()
+            } else {
+                "Source qualification required"
+            };
+            let info = json!({"epoch":n,"observations":data,"exit":exit,"snapshot":gcs,"source":source,"rules":self.cfg.rule_hash,"problem":problem});
             let digest = evidence(&db.conn, n, "recovery_context", &info)?;
             if digest != w.context {
                 w.context = digest;
@@ -505,7 +568,7 @@ impl Recovery {
             w.generation = db.generation;
             w.checked = now();
             w.due = w.checked
-                + if owner.is_some() || w.budget.is_some() {
+                + if n == 227 || owner.is_some() || w.budget.is_some() {
                     60
                 } else {
                     900
@@ -524,6 +587,25 @@ impl Recovery {
                 let answer =
                     evidence_row(db, n, "recovery_advice", Some(id))?.context("missing result")?;
                 describe(&mut w, &answer);
+                if data["facts"]["dispatch"]["concurrent_upload_matched"] == true {
+                    w.stage = "Recheck".into();
+                    w.detail = "Epoch 256 uploader still active. Restricted process inspection returned EACCES. Check again after confirmed drain and before a fresh census.".into();
+                }
+                if gcs["authenticated"] == true
+                    && let Some(at) = get::<i64>(&db.conn, "recovery_gcs_at")?
+                    && let Some(time) = chrono::DateTime::from_timestamp(at, 0)
+                {
+                    let tag = if (0..=1800).contains(&(now() - at)) {
+                        "matched"
+                    } else {
+                        "stale"
+                    };
+                    w.detail = format!(
+                        "GCS metadata {tag} · 3/3 at {} UTC. {}",
+                        time.format("%b %d %H:%M"),
+                        w.detail
+                    );
+                }
                 if let Some(error) = gcs["failure"].as_str() {
                     w.stage = "Recheck".into();
                     w.detail = error.to_owned();
@@ -570,6 +652,10 @@ impl Recovery {
             prior.reverse();
             let cfg = self.cfg.clone();
             let cancel = self.cancel.clone();
+            let purpose = exit["summary"]
+                .as_str()
+                .or_else(|| context["problem"].as_str())
+                .unwrap_or("Inspect pinned source");
             let prompt = json!({"session":format!("{}:{n}",db.config.id),"input":context,"previous":prior,"last_attempt":w.summary});
             let job = Job {
                 basis: w.basis.clone(),
@@ -581,10 +667,7 @@ impl Recovery {
             w.stage = "Coding".into();
             w.checked = now();
             w.attempts += 1;
-            w.detail = format!(
-                "Astra Ultra · {}",
-                exit["summary"].as_str().unwrap_or(&e.reason)
-            );
+            w.detail = format!("Astra Ultra · {purpose}");
             db.transaction(|c| {
                 put(c, &key(n), &w)?;
                 event(
@@ -628,7 +711,7 @@ impl Recovery {
                         if matches!(v["status"].as_str(),Some("edit_mismatch"|"syntax_error"|"contract_rejected")) && w.retries<2{
                             retry(&mut w,"Edit failed the parent’s source check. Revise against the original excerpt.");
                         }else{
-                            w.result=Some(id);w.due=if w.refresh||n==231||n==264 {0}else if w.budget.is_some(){now()+60}else{now()+900};describe(&mut w,&v);
+                            w.result=Some(id);w.due=if w.refresh||matches!(n,227|231|264) {0}else if w.budget.is_some(){now()+60}else{now()+900};describe(&mut w,&v);
                         }
                     }
                     Err(error)=>{
@@ -649,9 +732,9 @@ impl Recovery {
     pub fn tick(&mut self, db: &State, sudo: bool) -> Result<()> {
         ensure!(db.paused()?, "recovery lost production pause");
         self.collect(db)?;
-        self.cloud(db)?;
+        let cloud = self.cloud(db);
         if now() < self.next_poll {
-            return Ok(());
+            return cloud;
         }
         let mut rows = db.epochs()?;
         rows.sort_by_key(|e| priority(e.epoch));
@@ -673,7 +756,7 @@ impl Recovery {
             }
         }
         self.next_poll = now() + 3;
-        Ok(())
+        cloud
     }
 }
 fn retry(w: &mut Work, why: &str) {
@@ -739,10 +822,11 @@ mod tests {
             stage: "Coding".into(),
             ..Default::default()
         };
-        assert!(!due(&w, 1));
-        assert!(due(&w, 2));
+        assert!(!due(&w, 1, true));
+        assert!(due(&w, 1, false));
+        assert!(due(&w, 2, false));
         retry(&mut w, "check");
-        assert!(!due(&w, 1));
+        assert!(!due(&w, 1, false));
         assert!(w.due > w.checked);
         for _ in 0..30 {
             retry(&mut w, "check");
@@ -752,6 +836,110 @@ mod tests {
         describe(&mut w, &answer);
         assert_eq!(w.stage, "Proposal");
         assert!(!w.tested);
+    }
+
+    #[test]
+    fn restricted_census_dependency_tracks_only_the_original_uploader() {
+        let mut e = Epoch::new(256, now());
+        e.imported = true;
+        e.owner = Some(Owner {
+            host: "local".into(),
+            unit: "horizon-upload-256-recovery-reader-dec13-v1.service".into(),
+            boot: "6d947943-ee2d-44ea-a0b5-bf86f46c9f1f".into(),
+            iid: "9090da0046434fa5892be998b79f78f6".into(),
+            pid: 3236557,
+            ticks: 31200480,
+            cgroup: "/system.slice/test".into(),
+            exe: "/test".into(),
+            ram: 1,
+            cpus: "1".into(),
+            phase: "upload-readback".into(),
+            observed: now(),
+            matched: true,
+            remote: false,
+        });
+        assert!(concurrent_upload(&e, |_| true));
+        assert!(!concurrent_upload(&e, |_| false));
+        for (field, replacement) in [
+            ("boot", json!("other")),
+            ("ticks", json!(9)),
+            ("iid", json!("new")),
+            ("pid", json!(100)),
+            ("remote", json!(true)),
+            ("matched", json!(false)),
+            ("unit", json!("other.service")),
+        ] {
+            let mut v = serde_json::to_value(&e).unwrap();
+            v["owner"][field] = replacement;
+            let other: Epoch = serde_json::from_value(v).unwrap();
+            assert!(!concurrent_upload(&other, |_| panic!(
+                "must reject {field} before querying"
+            )));
+        }
+        e.owner = None;
+        assert!(!concurrent_upload(&e, |_| true));
+    }
+
+    fn offline(path: &std::path::Path) -> Recovery {
+        Recovery {
+            cfg: agent::Config {
+                repo: path.into(),
+                revision: "0".repeat(40),
+                root: path.into(),
+                cli: "/nonexistent".into(),
+                rustfmt: "/nonexistent".into(),
+                cli_hash: "".into(),
+                rule_hash: "dummy".into(),
+            },
+            probe_gcs: false,
+            project: None,
+            cancel: Arc::default(),
+            jobs: BTreeMap::new(),
+            gcs: None,
+            next_poll: 0,
+            sources: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn missing_gcs_pin_does_not_starve_other_receipt_checks() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let campaign = Campaign::new(node()?, 201, 300, dir.path().join("data"))?;
+        let db = State::open(&dir.path().join("state"), Some(campaign), true)?;
+        for n in [227, 264] {
+            let mut e = db.epoch(n)?;
+            e.imported = true;
+            e.held = true;
+            db.save(&mut e, "fixture")?;
+        }
+        let mut r = offline(dir.path());
+        r.probe_gcs = true;
+        let before = now();
+        r.tick(&db, false)?;
+        // The other epoch reached its missing receipt gate despite the
+        // missing repository. Neither this test nor its probe can run gcloud.
+        assert_eq!(load(&db, 227)?.stage, "Retry");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while r.gcs.as_ref().is_some_and(|j| !j.is_finished()) {
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        r.cloud(&db)?;
+        let view = explain(&db, 264)?;
+        let check = &view["gcs_check"];
+        assert_eq!(check["result"]["authenticated"], false);
+        assert_eq!(
+            check["result"]["failure"],
+            "Pinned snapshot source unavailable"
+        );
+        assert!(check["checked"].as_i64().unwrap() >= before);
+        assert_eq!(
+            check["next_check"].as_i64().unwrap() - check["checked"].as_i64().unwrap(),
+            900
+        );
+        assert!(r.gcs.is_none());
+        assert!(r.jobs.is_empty());
+        Ok(())
     }
 
     #[test]
@@ -774,24 +962,9 @@ mod tests {
             "predecessor",
             &json!({"epoch":212,"gate_evidence":[{"path":file,"sha256":sha(&receipt)}]}),
         )?;
-        let mut r = Recovery {
-            cfg: agent::Config {
-                repo: dir.path().into(),
-                revision: "0".repeat(40),
-                root: path.clone(),
-                cli: "/nonexistent".into(),
-                rustfmt: "/nonexistent".into(),
-                cli_hash: "".into(),
-                rule_hash: "dummy".into(),
-            },
-            probe_gcs: false,
-            project: None,
-            cancel: Arc::default(),
-            jobs: BTreeMap::new(),
-            gcs: None,
-            next_poll: 0,
-            sources: BTreeMap::from([(agent::source(212).unwrap().0, "a".repeat(64))]),
-        };
+        let mut r = offline(&path);
+        r.sources
+            .insert(agent::source(212).unwrap().0, "a".repeat(64));
         // Six occupied slots keep this entirely offline.
         for i in 1..=6 {
             r.jobs.insert(
@@ -821,6 +994,12 @@ mod tests {
         assert!(r.jobs.is_empty());
         assert_eq!(load(&db, 212)?.stage, "Reviewed");
         assert_eq!(load(&db, 212)?.attempts, 1);
+        let mut stranded = load(&db, 212)?;
+        stranded.stage = "Coding".into();
+        save(&db, 212, &stranded)?;
+        r.inspect(&db, &e, false)?;
+        assert_eq!(load(&db, 212)?.stage, "Reviewed");
+        assert!(r.jobs.is_empty());
         assert_eq!(db.epoch(212)?, epoch_before);
         assert_eq!(explain(&db, 212)?["replay_authorized"], false);
         assert!(db.paused()?);

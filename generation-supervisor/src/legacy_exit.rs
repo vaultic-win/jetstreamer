@@ -306,6 +306,7 @@ fn delivery(r: &mut Receipts, m: &V, owner: &Owner, size: u64, unit: &V) -> Resu
     } else if matched && unit["ActiveState"] == "failed" {
         "Legacy upload service failed. No accepted delivery or drain. Preserve the archive."
     } else if matched
+        && owner.matched
         && unit["ActiveState"] == "active"
         && unit["SubState"] == "running"
         && unit["MainPID"] == json!(owner.pid.to_string())

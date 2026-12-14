@@ -340,11 +340,14 @@ pub(super) fn run(cfg: Config, n: u64, context: Value, cancel: Arc<AtomicBool>) 
     let snippet = excerpt(&original, anchor)?;
     let rules = production_rules(&cfg.blob(RULES)?)?;
     let constraints = match n {
+        227 => {
+            "The original dispatcher drained without admission. Its census was checking the epoch 256 uploader. A separate restricted executable-link read reproduced EACCES on that owner. The original failed syscall is unknown. No privilege or policy changes. Describe the prerequisite for an independent retry. A lost identity match is not a drain."
+        }
         231 => {
             "When the observed diagnostic is stale/future evidence, admission_census ran before any verifier. The native census requires a matching accepted fleet sample aged 0 to 1800 seconds. A different actor path is not proof of the cause. Do not change any identity, freshness, or attestation check."
         }
         230 if continued => {
-            "The handback writer is corrected and tested in source. Deployed files are unchanged. Now investigate the separate slot 99695961 divergence. Parent transaction 927 references Token, child transaction 383 failed with Vote Custom(2). Actual Bank deltas and SlotHashes at the divergence are unavailable. Focus on omissions in the diagnostic test coverage. No production bypass or guessed outcome."
+            "The handback writer is fixed only in source. The divergence at slot 99695961 remains unresolved without actual Bank and SlotHashes evidence. Correct the synthetic regression for the separate diagnostic. Change only the body of unchanged_executable_is_a_physical_write_under_stock_policy and add an adjacent helper check_synthetic_store(active: bool). Call check_synthetic_store(true); and check_synthetic_store(false); with fresh state inside each. The pinned Accounts::store_cached requires trailing flags true, active, true. The last flag controls nonce errors, never demotion. Inactive writes indices 0 through 10 inclusive. Active skips index 9, and 8 only for CANDIDATE. Keep all existing assertions including writes.len(), write cursor and inverse. Preserve all five selectors and print exactly the unchanged synthetic record once inside if active { println!(...) }. No other output or changes."
         }
         230 => {
             "The original failed plan is immutable. Check whether the candidate writer on the current branch already uses an integer mode. Keep the separate divergence open."
