@@ -489,6 +489,15 @@ fn is_delivery(p: Phase) -> bool {
 fn publisher_ram(l: &Limits) -> u64 {
     l.ram_per_lane.min(32 * GIB)
 }
+// A private look-ahead writes a second archive even if the public neighbor
+// exists. Both remain in the output directory while the prefix is delivered.
+fn output_bytes(e: &Epoch, jet: u64) -> u64 {
+    if e.private_tail.is_some() {
+        jet.max(250 * GB).saturating_mul(2)
+    } else {
+        jet
+    }
+}
 pub fn reserve(e: &Epoch, obs: &[Observation], limits: &Limits) -> u64 {
     if matches!(e.phase, Phase::ReadyPair | Phase::Landed) {
         return if e.held || (e.phase == Phase::ReadyPair && !e.prior_verified) {
@@ -501,15 +510,8 @@ pub fn reserve(e: &Epoch, obs: &[Observation], limits: &Limits) -> u64 {
         return limits.staging;
     }
     let (jet, cache) = estimate(e, obs);
-    // A look-ahead regenerates a full second archive even if the public
-    // neighbor exists. Its index/log allocation is additional to staging.
-    let output = match e.private_tail {
-        Some(t) => jet
-            .max(250 * GB)
-            .saturating_mul(2)
-            .saturating_add(t.index_and_log_bytes),
-        None => jet,
-    };
+    let output =
+        output_bytes(e, jet).saturating_add(e.private_tail.map_or(0, |t| t.index_and_log_bytes));
     let snapshot = if e.snapshot_bytes == 0 {
         limits.cold_snapshot
     } else {
@@ -685,7 +687,7 @@ fn task<'a>(
         retained: if is_delivery(current) || done {
             0
         } else {
-            jet.min(peak)
+            output_bytes(e, jet).min(peak)
         },
         pct: pct_done,
         epoch_pct: (100. * completed / total.max(1.)).clamp(0., 99.9),
@@ -1260,6 +1262,31 @@ mod tests {
     use super::*;
     use uuid::Uuid;
     const AT: i64 = 1_800_000_000;
+    #[test]
+    fn private_tail_stays_on_disk_while_the_prefix_is_delivered() -> Result<()> {
+        let (_, mut rows, l, mut h) = fixture(3);
+        let campaign = Campaign::new("host".into(), 259, 261, "/fixture".into())?;
+        for (e, epoch) in rows.iter_mut().zip(campaign.first..=campaign.last) {
+            e.epoch = epoch;
+        }
+        rows[0].private_tail = Some(crate::replay::PrivateTail {
+            through: 260,
+            index_and_log_bytes: 7 * GB,
+        });
+        rows[0].operation = Some(Uuid::new_v4());
+        rows[1].phase = Phase::Landed;
+        rows[1].landed = Some(AT - 1);
+        let t = task(&rows[0], &[], &l, AT, false, &[]);
+        assert_eq!(t.retained, 500 * GB);
+        h.free = l.floor + l.guard_margin + reserve(&rows[2], &[], &l) + t.retained + l.staging;
+        let p = forecast(&campaign, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(p.epochs[2].start, end(&p.epochs[0], Phase::Generate));
+        h.free -= 1;
+        let tight = forecast(&campaign, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(tight.epochs[2].start, tight.epochs[0].eta);
+        assert!(tight.epochs[1].stages.is_empty());
+        Ok(())
+    }
     #[test]
     fn private_lookahead_charges_both_archives_and_only_one_delivery() -> Result<()> {
         let mut e = Epoch::new(259, AT);

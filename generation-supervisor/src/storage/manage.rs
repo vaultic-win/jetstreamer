@@ -523,31 +523,35 @@ fn lane_target(
     offers: &mut Vec<ColdSet>,
 ) {
     let mut needed = 0u64;
-    let mut protected = BTreeSet::new();
-    for (i, &(peak, input)) in queue.iter().take(slots).enumerate() {
-        needed = needed.saturating_add(peak);
-        if let Some(id) = input {
-            protected.insert(id);
+    let mut selected = 0;
+    for &(peak, input) in queue {
+        if selected == slots {
+            break;
         }
+        let Some(next) = needed.checked_add(peak) else {
+            continue;
+        };
         let shortfall = (d.floor as u128
             + d.committed_growth.max(d.forecast_growth) as u128
             + d.restore_overlap as u128
-            + needed as u128)
+            + next as u128)
             .saturating_sub(d.available as u128);
+        // Already selected inputs have been removed from offers. This
+        // lane must also fit without parking its own snapshot.
         let possible = offers
             .iter()
-            .filter(|c| !protected.contains(&c.id) && c.fits(d))
+            .filter(|c| Some(c.id) != input && c.fits(d))
             .map(|c| c.measured_relief as u128)
             .sum::<u128>();
         if possible < shortfall {
-            // Never freeze a runnable smaller wave for an impossible one.
-            if i == 0 {
-                offers.retain(|c| !protected.contains(&c.id));
-            }
-            break;
+            // Leave its slot and any eligible cold input available to a
+            // smaller warmup or restore further down the queue.
+            continue;
         }
+        selected += 1;
+        needed = next;
         d.candidate_peak = d.candidate_peak.max(needed);
-        offers.retain(|c| !protected.contains(&c.id));
+        offers.retain(|c| Some(c.id) != input);
     }
 }
 
@@ -1442,6 +1446,58 @@ mod tests {
         );
         d.available = 341;
         assert!(!plan_pressure(&d, false, &[]).freeze);
+    }
+
+    #[test]
+    fn oversized_warmup_can_make_room_for_a_parked_lane() {
+        // The only cold input belongs to a warmup that cannot run even
+        // with every other input parked. A smaller restore is five short.
+        let mut d = disk(1260);
+        d.candidate_peak = 1367;
+        let idle = cold(15);
+        let resume = Restore {
+            id: Uuid::new_v4(),
+            start: 1000,
+            seconds: 40,
+            peak: 1125,
+        };
+        let mut offers = vec![idle.clone()];
+        assert_eq!(schedule_restore(1000, &d, &mut [resume], &mut offers), None);
+        lane_target(&mut d, 1, &[(1367, Some(idle.id))], &mut offers);
+        restore_target(1000, &mut d, &[resume], &mut offers);
+        assert_eq!(
+            plan_pressure(&d, false, &offers).next,
+            PressureAction::ReserveSpill(idle.id)
+        );
+        assert_eq!(d.available, 1260);
+        assert!(!resume.fits(&d));
+        d.available += 4;
+        assert!(!resume.fits(&d));
+        d.available += 1;
+        assert!(resume.fits(&d));
+    }
+
+    #[test]
+    fn impossible_warmups_do_not_consume_slots_or_displace_smaller_inputs() {
+        let mut d = disk(290);
+        let mut offers = vec![cold(10), cold(45), cold(25), cold(15)];
+        let queue: Vec<_> = [100, 300, 60, 20]
+            .into_iter()
+            .zip(&offers)
+            .map(|(peak, o)| (peak, Some(o.id)))
+            .collect();
+        let oversized = offers[1].id;
+        let last = offers[3].id;
+        lane_target(&mut d, 2, &queue, &mut offers);
+        assert_eq!(d.candidate_peak, 160);
+        assert_eq!(
+            offers.iter().map(|o| o.id).collect::<Vec<_>>(),
+            [oversized, last]
+        );
+        assert_eq!(
+            plan_pressure(&d, false, &offers).next,
+            PressureAction::ReserveSpill(last)
+        );
     }
 
     #[test]

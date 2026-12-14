@@ -189,6 +189,7 @@ pub(super) fn report(
 ) -> Result<()> {
     let paused = db.paused()?;
     let cfg = runtime.map(|r| &r.cfg);
+    let staging = cfg.map_or_else(|| Limits::default().staging, |c| c.limits.staging);
     let scratch = cfg.and_then(|c| c.scratch.as_ref());
     let inventory = storage::explain(&db.conn, &db.config.node)?;
     let epochs = db.epochs()?;
@@ -221,10 +222,21 @@ pub(super) fn report(
             b["inputs"]["through"].as_u64(),
             b["needed"].as_u64(),
         ) {
+            // The import review prices the source workspace. A concurrent
+            // replay also needs staging, just like a singleton forecast.
+            let included = b["inputs"]["index_and_logs"].as_u64().unwrap_or(0);
+            let index = cfg
+                .and_then(|c| c.replay.private_tails.get(&first))
+                .filter(|t| t.through == last)
+                .map_or(included, |t| t.index_and_log_bytes.max(included));
+            let workspace = needed.saturating_add(index - included);
+            let peak = workspace.saturating_add(staging);
             grouped
                 .entry(first)
                 .or_insert(json!({"first":first,"through":last,
-                "estimated_bytes":needed,"shortfall_bytes":needed.saturating_sub(headroom),
+                "workspace_bytes":workspace,"staging_bytes":staging,
+                "index_and_log_bytes":(index > 0).then_some(index),
+                "estimated_bytes":peak,"shortfall_bytes":peak.saturating_sub(headroom),
                 "measured_input":b["inputs"]["input_measured"],"admission":false}));
         }
     }

@@ -164,7 +164,7 @@ impl Budget {
             " · index/logs pending"
         };
         format!(
-            "{} outputs total {:.1} GB · estimated footprint {:.1} GB{extra}.",
+            "{} outputs total {:.1} GB · workspace before staging {:.1} GB{extra}.",
             self.inputs["outputs"],
             self.inputs["total_jet_bytes"].as_u64().unwrap_or(0) as f64 / GB as f64,
             self.needed as f64 / GB as f64
@@ -172,7 +172,7 @@ impl Budget {
     }
     pub fn reason(&self) -> String {
         format!(
-            "{} private outputs · {} GiB required, {} GiB available after reserves · {} GiB short. Repricing every minute.",
+            "{} private outputs · {} GiB before staging, {} GiB available after reserves · at least {} GiB short. Repricing every minute.",
             self.inputs["outputs"],
             self.needed.div_ceil(GIB),
             self.available / GIB,

@@ -177,7 +177,23 @@ fn routes_deduplicate_joint_inputs_and_charge_staging_without_admitting() -> Res
     assert_eq!(report["joint_inputs"], json!([267, 268]));
     assert_eq!(report["import_holds"], json!([269]));
     assert_eq!(report["cohort_estimates"].as_array().unwrap().len(), 1);
-    assert_eq!(report["disk_only_projection"][0]["shortfall_bytes"], 10);
+    let cohort = &report["cohort_estimates"][0];
+    let staging = Limits::default().staging;
+    assert_eq!(cohort["workspace_bytes"], 100);
+    assert_eq!(cohort["staging_bytes"], staging);
+    assert!(cohort["index_and_log_bytes"].is_null());
+    assert_eq!(cohort["estimated_bytes"], 100 + staging);
+    assert_eq!(
+        report["disk_only_projection"][0]["shortfall_bytes"],
+        10 + staging
+    );
+    assert_eq!(
+        report["disk_only_projection"][1]["total_bytes"],
+        100 + staging
+            + report["independent_input_checks"][0]["estimated_bytes"]
+                .as_u64()
+                .unwrap()
+    );
     assert_eq!(report["execution_release_current"], false);
     assert!(db.paused()? && db.epochs()?.iter().all(|e| e.operation.is_none()));
     Ok(())
