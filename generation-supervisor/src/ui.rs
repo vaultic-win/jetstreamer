@@ -689,6 +689,17 @@ impl View {
             .then_some(reader)
     }
 
+    // The service timer is relative to the traffic sample. Replanning moves the
+    // reservation, but cannot extend this invocation's runtime.
+    fn service_limit(&self, e: &Epoch) -> Option<DateTime<Utc>> {
+        let (t, _) = self.traffic_sample(e)?;
+        let seconds = t["service_seconds_left"].as_i64()?;
+        if t["generation"].as_i64()? != self.controller? || !(0..=86400).contains(&seconds) {
+            return None;
+        }
+        DateTime::from_timestamp(t["at"].as_i64()?.checked_add(seconds)?, 0)
+    }
+
     fn traffic_line(&self, e: &Epoch) -> Option<String> {
         let (t, age) = self.traffic_sample(e)?;
         let rate = |key: &str, partial: &str| {
@@ -724,12 +735,15 @@ impl View {
             ),
             None => current,
         };
-        let timer = t["service_seconds_left"]
-            .as_i64()
-            .filter(|s| (0..=86400).contains(s))
-            .map(|s| match s - age {
+        let timer = self
+            .service_limit(e)
+            .map(|limit| match limit.timestamp().saturating_sub(self.at) {
                 ..=0 => "Check service timer · ".to_owned(),
-                n => format!("Service limit in {} · ", duration(n)),
+                n => format!(
+                    "Service limit in {} ({}) · ",
+                    duration(n),
+                    limit.format("%H:%M UTC")
+                ),
             })
             .unwrap_or_default();
         let pending = if playback {
@@ -1066,6 +1080,10 @@ impl View {
             || "Unscheduled".into(),
             |f| {
                 if f.plan_only {
+                    if self.live_reader(e).is_some() {
+                        // The CLI prints the service clock on the traffic line.
+                        return "Live ETA unknown".into();
+                    }
                     return format!("Model {} · live ETA unknown", date(f.eta, self.at));
                 }
                 format!(
@@ -1337,9 +1355,10 @@ impl View {
                 lines.push(format!("Assumption    {}", label(&f.assumption)));
             }
             lines.push(format!(
-                "Forecast   Lane {}   Reserve {}   Finish {} UTC",
+                "Forecast   Lane {}   Reserve {}   {} {} UTC",
                 lane(e, Some(f)),
                 size(f.reserve),
+                if f.plan_only { "Model end" } else { "Finish" },
                 utc(f.eta)
             ));
             if f.plan_only {
@@ -1649,7 +1668,23 @@ impl View {
             };
             let resource = f.map_or_else(|| "—".into(), |f| size(f.reserve));
             let name = self.row_phase(e);
-            let info = self.schedule(e);
+            // The schedule table has no traffic line. Show the service clock
+            // here instead of a rolling model time for observed playback.
+            let playback = f.is_some_and(|f| f.plan_only) && self.live_reader(e).is_some();
+            let info = if playback && let Some(limit) = self.service_limit(e) {
+                let label = if limit.timestamp() <= self.at {
+                    "Check service timer".into()
+                } else {
+                    format!("Service limit {}", limit.format("%H:%M UTC"))
+                };
+                if width < 54 {
+                    label
+                } else {
+                    format!("{label} · live ETA unknown")
+                }
+            } else {
+                self.schedule(e)
+            };
             let line = format!("{l:>3} {:>5}  {:<16} {p:>6}", e.epoch, clip(&name, 16));
             let rows = if width >= 95 {
                 vec![format!("{line}  {info:<48}  {resource:>9}")]
@@ -1657,7 +1692,9 @@ impl View {
                 vec![format!("{line}   {resource:>9}"), format!("    {info}")]
             } else {
                 let eta = f.map_or_else(|| "—".into(), |f| date(f.eta, self.at));
-                let when = if f.is_some_and(|f| f.plan_only) {
+                let when = if playback {
+                    info
+                } else if f.is_some_and(|f| f.plan_only) {
                     format!("Model {eta}")
                 } else if self.landed.contains_key(&e.epoch)
                     || (ready(e) && e.prior_verified && !e.held)
@@ -2923,10 +2960,9 @@ mod tests {
         }
         Ok(())
     }
-    #[test]
-    fn traffic_requires_fresh_matching_owners_and_distinguishes_silence_from_a_missing_sample()
-    -> Result<()> {
-        let (_dir, _db, r) = sample()?;
+    fn traffic_fixture() -> Result<(View, Epoch)> {
+        let (_dir, db, r) = sample()?;
+        plan(&db)?;
         let mut v = View::read(&r)?;
         v.controller = Some(3);
         v.mode = "EXECUTE";
@@ -2955,6 +2991,12 @@ mod tests {
             serde_json::json!({"at":1990,"boot":"b","iid":"a".repeat(32),"pid":12,"ticks":14,
             "rx_bps":0,"tx_bps":0,"intervals":[{"start":1810,"end":1900,"rx":0,"tx":0},{"start":1900,"end":1990,"rx":0,"tx":0}]}),
         );
+        Ok((v, e))
+    }
+    #[test]
+    fn traffic_requires_fresh_matching_owners_and_distinguishes_silence_from_a_missing_sample()
+    -> Result<()> {
+        let (mut v, mut e) = traffic_fixture()?;
         assert_eq!(v.row_phase(&e), "Upload/readback");
         let t = v.traffic.as_mut().unwrap();
         t["generation"] = serde_json::json!(3);
@@ -3038,6 +3080,74 @@ mod tests {
         v.owners_checked = Some(1999);
         e.owner.as_mut().unwrap().ticks += 1;
         assert!(v.traffic_line(&e).is_none());
+        Ok(())
+    }
+    #[test]
+    fn public_playback_clock_is_independent_of_the_rolling_reservation() -> Result<()> {
+        let (mut v, e) = traffic_fixture()?;
+        let mut f = v.forecasts.remove(&201).unwrap();
+        f.epoch = e.epoch;
+        f.plan_only = true;
+        let t = v.traffic.as_mut().unwrap();
+        t["generation"] = serde_json::json!(3);
+        t["public_reader"] = serde_json::json!({"pid":14,"ticks":25});
+        t["service_seconds_left"] = serde_json::json!(3610);
+        v.epochs = vec![e.clone()];
+        // The owner is unchanged as a new plan moves past the service limit.
+        for (age, eta) in [(10, 5400), (70, 5600), (100, 6300)] {
+            v.at = 1990 + age;
+            v.owners_checked = Some(v.at);
+            f.eta = eta;
+            v.forecasts.insert(e.epoch, f.clone());
+            assert_eq!(v.schedule(&e), "Live ETA unknown");
+            for width in [42, 77, 137] {
+                let plan = v.schedule_list(width);
+                let row = &plan.items[0];
+                assert!(row.rows.join(" ").contains("Service limit 01:33 UTC"));
+                assert!(!row.rows.join(" ").contains("Model"));
+                let lanes = v.lanes(width);
+                assert!(lanes.items[0].rows.join(" ").contains("01:33 UTC"));
+                assert!(!row.detail.join(" ").contains("Finish "));
+            }
+        }
+        assert!(v.traffic_line(&e).unwrap().contains("58m 30s"));
+        v.traffic.as_mut().unwrap()["service_seconds_left"] = serde_json::json!(90);
+        let expired = v.schedule_list(77).items[0].rows.join(" ");
+        assert!(expired.contains("Check service timer"));
+        assert!(!expired.contains("01:33"));
+        assert_eq!(v.forecast(&e).unwrap().eta, 6300);
+        Ok(())
+    }
+    #[test]
+    fn playback_limit_needs_fresh_matched_evidence() -> Result<()> {
+        let (mut v, e) = traffic_fixture()?;
+        let mut f = v.forecasts.remove(&201).unwrap();
+        f.epoch = e.epoch;
+        f.plan_only = true;
+        v.forecasts.insert(e.epoch, f);
+        let t = v.traffic.as_mut().unwrap();
+        t["generation"] = serde_json::json!(3);
+        t["public_reader"] = serde_json::json!({"pid":14,"ticks":25});
+        t["service_seconds_left"] = serde_json::json!(3610);
+        v.epochs = vec![e.clone()];
+        let schedule = |v: &View| v.schedule_list(77).items[0].rows.join(" ");
+        assert!(schedule(&v).contains("01:33 UTC"));
+        for (key, bad) in [
+            ("generation", serde_json::json!(2)),
+            ("at", serde_json::json!(1849)),
+            ("iid", serde_json::json!("b".repeat(32))),
+            ("public_reader", serde_json::Value::Null),
+            ("service_seconds_left", serde_json::Value::Null),
+            ("service_seconds_left", serde_json::json!(-1)),
+            ("service_seconds_left", serde_json::json!(86401)),
+        ] {
+            let t = v.traffic.as_mut().unwrap();
+            let old = std::mem::replace(&mut t[key], bad);
+            assert!(!schedule(&v).contains("Service limit"), "{key}");
+            v.traffic.as_mut().unwrap()[key] = old;
+        }
+        v.forecasts.get_mut(&e.epoch).unwrap().plan_only = false;
+        assert!(!schedule(&v).contains("Service limit"));
         Ok(())
     }
     #[test]
