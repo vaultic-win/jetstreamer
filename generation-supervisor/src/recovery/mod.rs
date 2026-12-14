@@ -490,7 +490,7 @@ impl Recovery {
             )?;
             if owner.is_some_and(|o| o.matched) {
                 // A missing TCP sample cannot invalidate ownership or issue a retry.
-                if n == 256 && traffic::sample(db, e, sudo).is_err() {
+                if n == 256 && traffic::sample(db, e, sudo, &facts["units"]).is_err() {
                     db.conn
                         .execute("DELETE FROM settings WHERE k='transport:256'", [])?;
                 }
@@ -595,6 +595,18 @@ impl Recovery {
                 let answer =
                     evidence_row(db, n, "recovery_advice", Some(id))?.context("missing result")?;
                 describe(&mut w, &answer);
+                if n == 230 && w.tested && w.stage == "Proposal" {
+                    let source = self
+                        .cfg
+                        .blob(agent::target(n, true).context("missing diagnostic")?.0)?;
+                    if answer["basis"] != w.basis
+                        || !agent::stored_diagnostic(&source, &answer).unwrap_or(false)
+                    {
+                        w.stage = "Check failed".into();
+                        w.summary = None;
+                        w.detail = "Archived proposal failed the current diagnostic checks. Original evidence preserved.".into();
+                    }
+                }
                 if let Some(b) = &w.budget {
                     w.detail = format!("{} {}", b.summary(), w.detail);
                 }

@@ -8,6 +8,8 @@ const SEALER: &str = "jetstreamer-utils/src/seal_deployment_bin.rs";
 const READER: &str = "0ec25f2f7516aa52ea77a80c4a5f67d6b87cee19c24ec721342d76ca64c32b8e";
 const ACCOUNTS: &str = "historical-runtime/v1_6_20/vendor/solana-runtime-1.6.20/src/accounts.rs";
 const ACCOUNTS_HASH: &str = "5bd873faf65b08a90a2f81658cebf423d8039c7f2dc6ae6e49669326b1700b5e";
+const STORE_ORIGINAL: &str = "8ce798aa865ee843a5cd14ea456910fded08ada6329b85e4b9785d0d7994af2b";
+const STORE_REVIEWED: &str = "f9c5e66fdb2d8a0ab869be4dc292105138fabc380acdf99512702c1285a02c85";
 const STORE_TEST: &str = "fn unchanged_executable_is_a_physical_write_under_stock_policy() {";
 const NEXT_TEST: &str = "#[test]\nfn vote_binds_parent_bank_not_poh_or_synthetic_sibling()";
 
@@ -22,42 +24,62 @@ fn store_contract(accounts: &str) -> Result<V> {
         "native_executed":false,"divergence_resolved":false}))
 }
 
-// All three feature arguments are bool. Rust syntax and even type checking
-// cannot distinguish a nonce test from a demotion test. Restrict the proposal
-// to the signed fixture's store case and keep the downstream one-line record.
+// Reproduce the reviewed edit independently of the proposed text. The helper
+// creates fresh accounts for each branch. Only the middle flag is demotion.
+fn reviewed_store(original: &str) -> Option<String> {
+    if sha(original) != STORE_ORIGINAL {
+        return None;
+    }
+    let (prefix, rest) = original.split_once(STORE_TEST)?;
+    let (body, suffix) = rest.split_once(NEXT_TEST)?;
+    let mut body = body.to_owned();
+    for (before, after) in [
+        ("true, true, true,", "true, active, true,"),
+        (
+            "let expected = if CANDIDATE { 9 } else { 10 };",
+            "let demote_token = active && CANDIDATE;
+    let expected = match (active, CANDIDATE) {
+        (false, _) => 11,
+        (true, false) => 10,
+        (true, true) => 9,
+    };",
+        ),
+        (
+            "if !CANDIDATE {\n        expected_keys.push(8);",
+            "if !demote_token {
+        expected_keys.push(8);
+    }
+    if !active {
+        expected_keys.push(9);",
+        ),
+        (
+            "if CANDIDATE {\n        leaves.push",
+            "if demote_token {\n        leaves.push",
+        ),
+        ("    println!(", "    if active {\n        println!("),
+        (
+            "CANDIDATE, after - before, measured, inverse, nominal);",
+            "    CANDIDATE, after - before, measured, inverse, nominal);\n    }",
+        ),
+    ] {
+        if body.matches(before).count() != 1 {
+            return None;
+        }
+        body = body.replacen(before, after, 1);
+    }
+    let expected = format!(
+        "{prefix}{STORE_TEST}
+    check_synthetic_store(true);
+    check_synthetic_store(false);
+}}
+
+fn check_synthetic_store(active: bool) {{{body}{NEXT_TEST}{suffix}"
+    );
+    (sha(&expected) == STORE_REVIEWED).then_some(expected)
+}
+
 fn store_proposal(original: &str, candidate: &str) -> bool {
-    let Some((prefix, body)) = original.split_once(STORE_TEST) else {
-        return false;
-    };
-    let Some((_, suffix)) = body.split_once(NEXT_TEST) else {
-        return false;
-    };
-    let Some(body) = candidate
-        .strip_prefix(prefix)
-        .and_then(|s| s.strip_prefix(STORE_TEST))
-        .and_then(|s| s.strip_suffix(suffix))
-        .and_then(|s| s.strip_suffix(NEXT_TEST))
-    else {
-        return false;
-    };
-    let compact = body.split_whitespace().collect::<String>();
-    let Some((_, args)) = compact.split_once("db.store_cached(") else {
-        return false;
-    };
-    let Some((args, _)) = args.split_once(");") else {
-        return false;
-    };
-    args.trim_end_matches(',').ends_with(",true,active,true")
-        && compact.matches("store_cached(").count() == 1
-        && compact.contains("check_synthetic_store(true);")
-        && compact.contains("check_synthetic_store(false);")
-        && compact.contains("fncheck_synthetic_store(active:bool)")
-        && compact.contains("assert_eq!(writes.len(),expected);")
-        && compact.contains("assert_eq!(after-before,expectedasu64);")
-        && compact.contains("assert_ne!(inverse,measured);")
-        && compact.contains("ifactive{println!(\"syntheticstoreactivation=true")
-        && compact.matches("println!(").count() == 1
-        && !compact.contains("#[")
+    reviewed_store(original).as_deref() == Some(candidate)
 }
 
 fn mode_contract(writer: &str, reader: &str) -> Result<V> {
@@ -154,27 +176,60 @@ mod tests {
         assert!(store_contract(&accounts.replace("demote_sysvar_write_locks", "other")).is_err());
         let path = agent::target(230, true).unwrap().0;
         let original = fs::read_to_string(base.join(path))?;
-        let proposal = original.replace(STORE_TEST,&format!("{STORE_TEST}\ncheck_synthetic_store(true);\ncheck_synthetic_store(false);\n}}\nfn check_synthetic_store(active: bool) {{"))
-            .replace("true, true, true,", "true, active, true,")
-            .replace("if CANDIDATE { 9 } else { 10 }","if !active { 11 } else if CANDIDATE { 9 } else { 10 }")
-            .replace("if !CANDIDATE {\n        expected_keys.push(8);", "if !active || !CANDIDATE {\n        expected_keys.push(8);")
-            .replace("expected_keys.push(10);", "if !active { expected_keys.push(9); } expected_keys.push(10);")
-            .replace("if CANDIDATE {\n        leaves.push", "if active && CANDIDATE {\n        leaves.push")
-            .replace("println!(\"synthetic", "if active { println!(\"synthetic")
-            .replace("inverse, nominal);", "inverse, nominal); }");
+        assert_eq!(sha(&original), STORE_ORIGINAL);
+        let proposal = reviewed_store(&original).expect("reviewed diagnostic");
+        assert_eq!(sha(&proposal), STORE_REVIEWED);
         assert!(!denies_change(path, &original, &proposal));
+        let edit = |text: &str| {
+            let start = text.find(STORE_TEST).unwrap();
+            let end = text.find(NEXT_TEST).unwrap();
+            text[start..end].to_owned()
+        };
+        let mut answer = json!({"file":path,"source_sha256":STORE_ORIGINAL,"candidate_sha256":STORE_REVIEWED,
+            "advice":{"summary":"test","next":"no execution","original":edit(&original),"replacement":edit(&proposal)}});
+        assert!(agent::stored_diagnostic(&original, &answer)?);
+        answer["advice"]["replacement"] = json!(edit(&proposal).replace("11,", "9,"));
+        assert!(!agent::stored_diagnostic(&original, &answer)?);
+        assert!(denies_change(path, &original, &original));
+        assert!(denies_change(path, &format!("{original} "), &proposal));
         for (a, b) in [
             ("true, active, true,", "true, true, active,"),
             ("true, active, true,", "active, true, true,"),
             ("check_synthetic_store(false);", ""),
-            ("if active { println!", "if true { println!"),
+            (
+                "check_synthetic_store(true);",
+                "check_synthetic_store(false);",
+            ),
+            (
+                "let demote_token = active && CANDIDATE;",
+                "let demote_token = active || CANDIDATE;",
+            ),
+            ("(false, _) => 11", "(false, _) => 10"),
+            ("(true, false) => 10", "(true, false) => 9"),
+            ("(true, true) => 9", "(true, true) => 10"),
+            ("if !demote_token {", "if !CANDIDATE {"),
+            ("expected_keys.push(9);", "expected_keys.push(8);"),
+            ("expected_keys.push(10);", ""),
+            ("if demote_token {", "if CANDIDATE {"),
+            ("hash_account(PARENT,", "hash_account(PARENT-1,"),
+            ("before + i as u64", "before"),
+            ("after - before, expected as u64", "after, expected as u64"),
+            ("leaves.retain(|(k, _)| *k != token);", "leaves.clear();"),
+            (
+                "if active {\n        println!",
+                "if true {\n        println!",
+            ),
+            ("activation=true candidate=", "activation=false candidate="),
             ("assert_ne!(inverse, measured);", ""),
+            (
+                "assert_eq!(writes.len(), expected);",
+                "return; // assert_eq!(writes.len(), expected);",
+            ),
             ("fn vote_binds_parent", "fn other"),
         ] {
-            assert!(
-                denies_change(path, &original, &proposal.replace(a, b)),
-                "{a}"
-            );
+            let changed = proposal.replacen(a, b, 1);
+            assert_ne!(changed, proposal, "missing mutation anchor {a}");
+            assert!(denies_change(path, &original, &changed), "{a}");
         }
         Ok(())
     }

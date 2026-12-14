@@ -283,6 +283,20 @@ fn check(edit: &Advice, src: &str, snippet: &str) -> Result<Option<String>> {
     Ok(Some(src.replacen(&edit.original, &edit.replacement, 1)))
 }
 
+// A proposal persisted by an older controller may have passed a weaker
+// predicate. Authenticate its full text on reuse without executing the edit.
+pub(super) fn stored_diagnostic(source: &str, answer: &Value) -> Result<bool> {
+    let (path, anchor) = target(230, true).context("diagnostic path")?;
+    let edit = serde_json::from_value(answer["advice"].clone())?;
+    let Some(candidate) = check(&edit, source, excerpt(source, anchor)?)? else {
+        return Ok(false);
+    };
+    Ok(answer["file"] == path
+        && answer["source_sha256"] == sha(source)
+        && answer["candidate_sha256"] == sha(&candidate)
+        && !super::checks::denies_change(path, source, &candidate))
+}
+
 fn parse_source(
     cfg: &Config,
     path: &str,

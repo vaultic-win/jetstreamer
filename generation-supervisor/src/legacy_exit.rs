@@ -10,6 +10,7 @@ use std::{
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     process::Command,
 };
+mod playback;
 
 const RUN: &str = "/var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec13-v2";
 const VERIFY: &str =
@@ -24,7 +25,7 @@ const DISPATCH: &str = "foundation-231-99958116-retained-verification-dispatch-d
 const READER: &str = "qa-foundation-231-99958116-retained-private-verification-dec13-v2.service";
 const COLLECT: &str = "foundation-231-99958116-retained-verification-collect-dec13-v2.service";
 const UPLOAD: &str = "horizon-upload-256-recovery-reader-dec13-v1.service";
-const FIELDS: &str = "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Result,NRestarts,ExecMainPID,ExecMainCode,ExecMainStatus,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic";
+const FIELDS: &str = "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Result,NRestarts,ExecMainPID,ExecMainCode,ExecMainStatus,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic,Type,ActiveEnterTimestampMonotonic,RuntimeMaxUSec,RuntimeRandomizedExtraUSec";
 const LIMIT: usize = 65536;
 
 fn iid(x: &V) -> bool {
@@ -75,8 +76,46 @@ fn measurement(db: &Db, n: u64) -> Result<V> {
     Ok(m)
 }
 
-// Receipt roots and file names are selected by this module, never by the
-// contents of a receipt. A missing file is distinct from a permissions error.
+// The unsupervised writer at 324499d0 creates this one file with mode
+// 0600 and renames it into place. It is an observation only. Its content
+// must be pinned by the separate immutable collector before completion.
+const R2_RECEIPT: &str =
+    "/var/lib/jetstreamer/horizon256-recovery-reader-delivery-dec13-v1/receipts/epoch-256.r2.json";
+fn trusted_file(path: &str, mode: u32, uid: u32, links: u64) -> bool {
+    mode & libc::S_IFMT == libc::S_IFREG
+        && uid == 0
+        && links == 1
+        && (mode & 0o222 == 0 || (path == R2_RECEIPT && mode & 0o7777 == 0o600))
+}
+
+fn private_dirs(sudo: bool, dirs: &[&str]) -> Result<()> {
+    if sudo {
+        let out = Command::new("/usr/bin/sudo")
+            .args(["-n", "/usr/bin/stat", "-c", "%f %u", "--"])
+            .args(dirs)
+            .output()?;
+        let text = std::str::from_utf8(&out.stdout)?;
+        let root_private = format!("{:x} 0", libc::S_IFDIR | 0o700);
+        ensure!(
+            out.status.success()
+                && text.lines().count() == dirs.len()
+                && text.lines().all(|line| line == root_private),
+            "unexpected legacy reader directory"
+        );
+    } else {
+        for dir in dirs {
+            let st = fs::symlink_metadata(dir)?;
+            ensure!(
+                st.mode() == (libc::S_IFDIR | 0o700) && st.uid() == 0,
+                "unexpected legacy reader directory"
+            );
+        }
+    }
+    Ok(())
+}
+
+// Only fixed leaves and a validated, PID-bound numeric scratch directory
+// are allowed. A missing file is distinct from a permissions error.
 fn bytes(path: &str, sudo: bool) -> Result<Option<Vec<u8>>> {
     let (mode, uid, links, size) = if sudo {
         let stat = Command::new("/usr/bin/sudo")
@@ -102,12 +141,7 @@ fn bytes(path: &str, sudo: bool) -> Result<Option<Vec<u8>>> {
         (m.mode(), m.uid(), m.nlink(), m.len())
     };
     ensure!(
-        mode & libc::S_IFMT == libc::S_IFREG
-            && mode & 0o222 == 0
-            && uid == 0
-            && links == 1
-            && size > 0
-            && size <= LIMIT as u64,
+        trusted_file(path, mode, uid, links) && size > 0 && size <= LIMIT as u64,
         "untrusted legacy metadata"
     );
     let data = if sudo {
@@ -261,9 +295,12 @@ fn delivery_done(c: &V, owner: &Owner, refs: &V, remote: &V) -> bool {
         && c["readback"]["archive_etag"] == remote["archive_etag"]
         && c["readback"]["receipt"] == refs["readback"]
         && c["readback"]["playback"] == remote["current_reader_playback"]
-        && ["local", "playback", "receipt", "inventory"]
+        && c["readback"]["verified_seconds"].is_u64()
+        && c["readback"]["verified_seconds"] == remote["verified_unix_seconds"]
+        && c["readback"]["reader_commit"] == playback::READER
+        && ["local", "playback", "inventory"]
             .iter()
-            .all(|k| c["readback"][*k].is_object())
+            .all(|k| refs[*k].is_object() && c["readback"][*k] == refs[*k])
 }
 
 fn delivery(r: &mut Receipts, m: &V, owner: &Owner, size: u64, unit: &V) -> Result<V> {
@@ -292,17 +329,27 @@ fn delivery(r: &mut Receipts, m: &V, owner: &Owner, size: u64, unit: &V) -> Resu
             && admission["archive"]["identity"]["length"] == size,
         "foreign delivery admission"
     );
+    private_dirs(r.sudo, &[DELIVERY, &format!("{DELIVERY}/receipts")])?;
     let remote = r.read("readback", DELIVERY, "receipts/epoch-256.r2")?;
-    let readback = readback_ok(&remote, &admission["archive"], size);
+    let readback = readback_ok(&remote, &admission["archive"], size)
+        && playback::check(r, owner, &launch, &remote).is_ok();
     let done = r.read("completion", DELIVERY, "completion")?;
     let matched = unit["InvocationID"] == owner.iid;
-    let complete = readback && delivery_done(&done, owner, &r.refs, &remote);
+    let complete = readback
+        && !owner.matched
+        && unit["ActiveState"] == "inactive"
+        && unit["MainPID"] == "0"
+        && unit["ControlPID"] == "0"
+        && unit["ControlGroup"] == ""
+        && delivery_done(&done, owner, &r.refs, &remote);
     let summary = if complete {
         "Legacy delivery collector recorded full readback and drain. Independent handoff required."
     } else if !done.is_null() {
         "Legacy delivery completion conflicts with the imported claim. Reconcile before handoff."
     } else if readback {
         "Legacy archive readback receipt recorded. Delivery collector and drain remain unconfirmed."
+    } else if !remote.is_null() {
+        "Legacy receipt present. Archive identity, playback or timing unconfirmed. Preserve the original job and evidence."
     } else if matched && unit["ActiveState"] == "failed" {
         "Legacy upload service failed. No accepted delivery or drain. Preserve the archive."
     } else if matched
@@ -710,15 +757,28 @@ mod tests {
     }
 
     #[test]
+    fn legacy_writer_mode_is_scoped_to_one_root_owned_single_link_file() {
+        let mode = libc::S_IFREG | 0o600;
+        assert!(trusted_file(R2_RECEIPT, mode, 0, 1));
+        assert!(trusted_file("completion.json", libc::S_IFREG | 0o400, 0, 1));
+        assert!(!trusted_file("completion.json", mode, 0, 1));
+        assert!(!trusted_file(R2_RECEIPT, mode, 1, 1));
+        assert!(!trusted_file(R2_RECEIPT, mode, 0, 2));
+        assert!(!trusted_file(R2_RECEIPT, mode | 0o020, 0, 1));
+        assert!(!trusted_file(R2_RECEIPT, libc::S_IFLNK | 0o600, 0, 1));
+    }
+
+    #[test]
     fn archive_readback_does_not_establish_collector_completion() {
         let o = owner(UPLOAD);
         let digest = "c".repeat(64);
-        let refs = json!({"launch":{"path":"launch"},"readback":{"path":"readback"}});
+        let refs = json!({"launch":{"path":"launch"},"readback":{"path":"readback"},
+            "playback":{"path":"playback"},"inventory":{"path":"inventory"},"local":{"path":"local"}});
         let archive = json!({"sha256":digest});
         let receipt = json!({"schema":"jetstreamer-horizon-r2-receipt-v1","epoch":256,
             "bucket":"solana-archive-with-accounts-data","archive_key":"epoch-256.jet",
             "checksum_key":"epoch-256.jet.sha256","archive_sha256":digest,"archive_etag":"etag",
-            "archive_length":77,"remote_sha256_readback":true,"current_reader_playback":{"path":"playback"}});
+            "archive_length":77,"remote_sha256_readback":true,"current_reader_playback":{"path":"playback"},"verified_unix_seconds":120});
         assert!(readback_ok(&receipt, &archive, 77));
         assert!(!readback_ok(&receipt, &archive, 78));
         assert!(!delivery_done(&V::Null, &o, &refs, &receipt));
@@ -726,9 +786,22 @@ mod tests {
             "epoch":256,"launch":refs["launch"],"invocation_id":o.iid,"physically_drained":true,
             "pid1_success":"cursor","local_retirement_authorized":false,"publication_authorized":false,
             "readback":{"archive_sha256":digest,"archive_length":77,"archive_etag":"etag",
-                "full_epoch_positions":432000,"whole_sha256_readback":true,"local":{},"inventory":{},
+                "full_epoch_positions":432000,"whole_sha256_readback":true,"local":refs["local"],"inventory":refs["inventory"],
+                "verified_seconds":120,"reader_commit":playback::READER,
                 "playback":receipt["current_reader_playback"],"receipt":refs["readback"]}});
         assert!(delivery_done(&done, &o, &refs, &receipt));
+        for key in [
+            "local",
+            "inventory",
+            "playback",
+            "receipt",
+            "reader_commit",
+            "verified_seconds",
+        ] {
+            let mut bad = done.clone();
+            bad["readback"][key] = json!({});
+            assert!(!delivery_done(&bad, &o, &refs, &receipt), "{key}");
+        }
         for key in [
             "invocation_id",
             "launch",

@@ -89,6 +89,8 @@ struct Traffic {
     sockets: Vec<Socket>,
     #[serde(default)]
     intervals: Vec<Interval>,
+    #[serde(default)]
+    service_seconds_left: Option<u64>,
     rx_bps: Option<u64>,
     tx_bps: Option<u64>,
 }
@@ -154,6 +156,7 @@ fn estimate(owner: &Owner, at: i64, sockets: Vec<Socket>, prior: Option<&Traffic
         ticks: owner.ticks,
         sockets,
         intervals: Vec::new(),
+        service_seconds_left: None,
         rx_bps: None,
         tx_bps: None,
     };
@@ -221,7 +224,47 @@ fn estimate(owner: &Owner, at: i64, sockets: Vec<Socket>, prior: Option<&Traffic
     current
 }
 
-pub(super) fn sample(db: &State, e: &Epoch, sudo: bool) -> Result<()> {
+// systemd counts this exec service's RuntimeMaxSec from entry into active
+// state, using CLOCK_MONOTONIC. A countdown is neither a progress measurement
+// nor proof of termination. Omit it for any other service configuration.
+fn service_budget(row: &serde_json::Value, owner: &Owner, us: u64) -> Option<u64> {
+    if row["Id"] != UNIT
+        || row["InvocationID"] != owner.iid
+        || row["MainPID"].as_str()?.parse::<u32>().ok()? != owner.pid
+        || row["Type"] != "exec"
+        || row["ActiveState"] != "active"
+        || row["SubState"] != "running"
+        || row["NRestarts"] != "0"
+        || row["RuntimeMaxUSec"] != "1d"
+        || row["RuntimeRandomizedExtraUSec"] != "0"
+    {
+        return None;
+    }
+    let start = row["ActiveEnterTimestampMonotonic"]
+        .as_str()?
+        .parse::<u64>()
+        .ok()?;
+    if start == 0 {
+        return None;
+    }
+    Some(86_400_000_000_u64.saturating_sub(us.checked_sub(start)?) / 1_000_000)
+}
+
+fn monotonic_us() -> Option<u64> {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: time is a writable, properly aligned timespec.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) } != 0 {
+        return None;
+    }
+    (time.tv_sec as u64)
+        .checked_mul(1_000_000)?
+        .checked_add(time.tv_nsec as u64 / 1000)
+}
+
+pub(super) fn sample(db: &State, e: &Epoch, sudo: bool, units: &serde_json::Value) -> Result<()> {
     let owner = e.owner.as_ref().context("missing legacy uploader")?;
     ensure!(
         e.epoch == 256
@@ -254,6 +297,7 @@ pub(super) fn sample(db: &State, e: &Epoch, sudo: bool) -> Result<()> {
         .filter(|o| o.status.success())
         .context("TCP observation unavailable")?;
     let at = state::now();
+    let remaining = monotonic_us().and_then(|t| service_budget(&units[UNIT], owner, t));
     let sockets = parse(
         std::str::from_utf8(&output.stdout)
             .ok()
@@ -268,7 +312,9 @@ pub(super) fn sample(db: &State, e: &Epoch, sudo: bool) -> Result<()> {
     );
     db.transaction(|c| {
         let old = state::get::<Traffic>(c, KEY)?;
-        state::put(c, KEY, &estimate(owner, at, sockets, old.as_ref()))
+        let mut sample = estimate(owner, at, sockets, old.as_ref());
+        sample.service_seconds_left = remaining;
+        state::put(c, KEY, &sample)
     })
 }
 
@@ -360,6 +406,22 @@ mod tests {
         let zero = sample(160, &row(1, "a", "bytes_sent:10"), Some(&first))?;
         assert_eq!((zero.rx_bps, zero.tx_bps), (None, Some(0)));
         Ok(())
+    }
+
+    #[test]
+    fn service_clock_rejects_other_owners_and_unsupported_timers() {
+        let o = owner();
+        let row = serde_json::json!({"Id":UNIT,"Type":"exec","ActiveState":"active","SubState":"running",
+          "InvocationID":o.iid,"MainPID":o.pid.to_string(),"NRestarts":"0","RuntimeMaxUSec":"1d",
+          "RuntimeRandomizedExtraUSec":"0","ActiveEnterTimestampMonotonic":"2100000"});
+        assert_eq!(service_budget(&row, &o, 2_099_999), None);
+        assert_eq!(service_budget(&row, &o, 5_100_000), Some(86397));
+        assert_eq!(service_budget(&row, &o, 86_403_000_000), Some(0));
+        for key in row.as_object().unwrap().keys() {
+            let mut bad = row.clone();
+            bad[key] = serde_json::Value::Null;
+            assert_eq!(service_budget(&bad, &o, 5_100_000), None, "{key}");
+        }
     }
 
     #[test]

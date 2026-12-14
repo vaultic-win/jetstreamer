@@ -679,8 +679,16 @@ impl View {
             ),
             None => current,
         };
+        let timer = t["service_seconds_left"]
+            .as_i64()
+            .filter(|s| (0..=86400).contains(s))
+            .map(|s| match s - age {
+                ..=0 => "Check service timer · ".to_owned(),
+                n => format!("Service limit in {} · ", duration(n)),
+            })
+            .unwrap_or_default();
         Some(format!(
-            "{rates} · {} ago · verified bytes pending",
+            "{timer}{rates} · {} ago · verified bytes pending",
             duration(age)
         ))
     }
@@ -2823,6 +2831,14 @@ mod tests {
         let quiet = v.traffic_line(&e).unwrap();
         assert!(quiet.contains("no byte change for 3m 00s"));
         assert!(quiet.contains("verified bytes pending"));
+        v.traffic.as_mut().unwrap()["service_seconds_left"] = serde_json::json!(3610);
+        assert!(
+            v.traffic_line(&e)
+                .unwrap()
+                .contains("Service limit in 1h 00m")
+        );
+        v.traffic.as_mut().unwrap()["service_seconds_left"] = serde_json::json!(8);
+        assert!(v.traffic_line(&e).unwrap().contains("Check service timer"));
         v.traffic.as_mut().unwrap()["intervals"][0]["rx"] = serde_json::json!(180_000_000);
         let active = v.traffic_line(&e).unwrap();
         assert!(active.contains("3m 00s avg in 1.0MB/s"));
