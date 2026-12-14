@@ -1,0 +1,819 @@
+//! Source recovery is orthogonal to production ownership. It can inspect
+//! receipts, ask for code and parse it, but has no release, replay workspace,
+//! destination or executor. No changes to imported epochs or their artifacts.
+mod agent;
+mod capacity;
+mod checks;
+mod traffic;
+
+use crate::{auth, foundation, legacy_exit, planner, r2::Bound, state::*};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value as V, json};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+};
+
+pub struct Options {
+    pub repository: PathBuf,
+    pub revision: String,
+    pub codex: PathBuf,
+    pub billing_project: Option<String>,
+}
+
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+struct Work {
+    stage: String,
+    detail: String,
+    summary: Option<String>,
+    attempts: u32,
+    checked: i64,
+    due: i64,
+    verified: usize,
+    total: usize,
+    context: String,
+    basis: String,
+    result: Option<String>,
+    #[serde(default)]
+    budget: Option<capacity::Budget>,
+    #[serde(default)]
+    tested: bool,
+    #[serde(default)]
+    refresh: bool,
+    retries: u32,
+    generation: i64,
+}
+fn key(n: u64) -> String {
+    format!("recovery:{n}")
+}
+fn load(db: &State, n: u64) -> Result<Work> {
+    Ok(get(&db.conn, &key(n))?.unwrap_or_default())
+}
+fn evidence_row(db: &State, n: u64, kind: &str, digest: Option<&str>) -> Result<Option<V>> {
+    let row:Option<(String,String)>=db.conn.query_row(
+        "SELECT sha,data FROM evidence WHERE epoch=? AND kind=? AND (?3 IS NULL OR sha=?3) ORDER BY rowid DESC LIMIT 1",
+        params![n,kind,digest],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    row.map(|(hash, raw)| {
+        ensure!(sha(&raw) == hash, "evidence digest changed");
+        Ok(serde_json::from_str(&raw)?)
+    })
+    .transpose()
+}
+pub fn explain(db: &State, n: u64) -> Result<V> {
+    let Some(work) = get::<Work>(&db.conn, &key(n))? else {
+        return Ok(V::Null);
+    };
+    let last = match &work.result {
+        Some(id) => evidence_row(db, n, "recovery_advice", Some(id))?,
+        None => None,
+    };
+    let context = evidence_row(db, n, "recovery_context", Some(&work.context))?;
+    let source_check = evidence_row(db, n, "source_check", None)?;
+    Ok(
+        json!({"epoch":n,"recovery":work,"last_advice":last,"inputs":context,"latest_source_check":source_check,"replay_authorized":false}),
+    )
+}
+fn projection(v: &V) -> V {
+    let mut result = json!({});
+    for field in [
+        "epoch",
+        "last_slot",
+        "positions",
+        "blocks",
+        "skipped_slots",
+        "recorded_positions",
+        "archive_bytes",
+        "first_recorded_slot",
+        "warmup_positions",
+        "checkpoint_recorded",
+        "terminal_checkpoint_verified",
+        "exit_status",
+        "last_replay_slot",
+        "root_physical_bytes_at_trip",
+        "maximum_root_physical_bytes",
+        "root_preserved",
+        "timer_drained",
+        "rooted",
+        "required_ticks",
+        "observed_ticks",
+        "endpoints_matching_finalized_rpc",
+        "entry_links",
+        "transactions",
+        "replay_admitted",
+        "archive_ready",
+        "authenticated_exact_byte_readback",
+        "slot",
+        "bootstrap_slot",
+        "failed_slot",
+        "full_poh_verified",
+        "strict_overlap_verified",
+        "producer_drained",
+        "physically_drained",
+        "guard_drained",
+        "admission_issued",
+        "publication_authorized",
+        "automatic_retry",
+    ] {
+        if v[field].is_boolean() || v[field].is_u64() {
+            result[field] = v[field].clone()
+        }
+    }
+    result
+}
+
+fn handback(plan: &V) -> Result<V> {
+    let member = &plan["members"][0];
+    ensure!(
+        plan["schema"] == "jetstreamer-sealed-deployment-plan-v1"
+            && plan["destination"]
+                == "/var/lib/jetstreamer/horizon230-99695961-stock-worker-v1066-dec13-v4/worker/retained"
+            && plan["members"].as_array().is_some_and(|a| a.len() == 1)
+            && member["mode"] == "0555"
+            && member["name"] == "jetstreamer-historical-worker-v1-6-20"
+            && member["source"]
+                == "/var/lib/jetstreamer/horizon230-99695961-stock-worker-v1066-dec13-v4/worker/candidate.bin"
+            && member["sha256"]
+                == "8a9785d783717c87729882e66438333c174562ac310dd476b1c2ebd116e2819f",
+        "unrecognized handback"
+    );
+    // Reproduce the plan/receipt distinction without opening the binary,
+    // changing the rejected plan, invoking a sealer or producing a permit.
+    ensure!(
+        serde_json::from_value::<u32>(member["mode"].clone()).is_err(),
+        "mode type"
+    );
+    let mode = 0o555_u32;
+    Ok(
+        json!({"plan_mode_observed":member["mode"],"plan_mode_required":mode,"receipt_mode_required":format!("{mode:04o}"),"candidate_untouched":true}),
+    )
+}
+// Native terminal and physical exit facts outrank status refreshes. A single
+// shared digest cannot displace the other observations for an epoch.
+fn select(n: u64, refs: &[V], post: &[V]) -> Vec<V> {
+    let mut rows = post.to_vec();
+    let mut seen = rows
+        .iter()
+        .map(|v| v["sha256"].clone().to_string())
+        .collect::<std::collections::HashSet<_>>();
+    let number = n.to_string();
+    let mut candidates = vec![];
+    for v in refs.iter().rev() {
+        let Some(p) = v["path"].as_str() else {
+            continue;
+        };
+        if !p.ends_with(".json") {
+            continue;
+        }
+        let rank = if capacity::record(n, p) {
+            0
+        } else if p.contains(&number) {
+            if p.ends_with("/terminal.json")
+                || p.ends_with("/poh-completion.json")
+                || p.ends_with("/native-exit-evidence.json")
+                || p.ends_with("/repair-backlog.json")
+                || p.ends_with("/result.json")
+            {
+                1
+            } else if p.ends_with("/verified-drain.json") || p.ends_with("/strict-overlap.json") {
+                2
+            } else {
+                3
+            }
+        } else {
+            continue;
+        };
+        candidates.push((rank, v));
+    }
+    candidates.sort_by_key(|(rank, _)| *rank);
+    for (_, v) in candidates {
+        if rows.len() >= 5 {
+            break;
+        }
+        if seen.insert(v["sha256"].to_string()) {
+            rows.push(v.clone());
+        }
+    }
+    if rows.is_empty()
+        && let Some(last) = refs.last()
+    {
+        rows.push(last.clone())
+    }
+    rows
+}
+fn receipts(db: &State, n: u64, sudo: bool) -> Result<V> {
+    let row = evidence_row(db, n, "predecessor", None)?.context("no predecessor")?;
+    ensure!(row["epoch"] == n, "scope");
+    let mut checked = vec![];
+    let mut facts = json!({});
+    let mut missed = 0;
+    let refs = row["gate_evidence"].as_array().context("no receipts")?;
+    // Read recent, relevant samples, not thousands of superseded decisions.
+    let post = evidence_row(db, n, "post_cut", None)?.unwrap_or_else(|| json!([]));
+    let selected = select(n, refs, post.as_array().context("post-cut")?);
+    for reference in &selected {
+        let bound: Bound = serde_json::from_value(reference.clone())?;
+        let Ok(v) = foundation::read_metadata(&bound, sudo) else {
+            missed += 1;
+            continue;
+        };
+        if capacity::record(n, bound.path.to_str().unwrap_or("")) {
+            facts["workspace"] = capacity::terms(n, &v)?;
+        }
+        if n == 230
+            && bound.sha256 == "4a2a702679c2fcc6e1dff918f10fb84b3697e6e27a5d33a42919119de64c00d3"
+        {
+            facts["handback"] = handback(&v)?;
+        }
+        if n == 227
+            && bound.sha256 == "9169f085af1cfb6fbf36836874d3e99339dd1b7650feb54f600adcaa0321cbe8"
+        {
+            ensure!(
+                v["epoch"] == n
+                    && v["physically_drained"] == true
+                    && v["admission_issued"] == false
+                    && v["failure"] == "admission_census Permission denied (os error 13)",
+                "dispatch evidence"
+            );
+            facts["dispatch"] =
+                json!("admission_census EACCES before admission, dispatcher physically drained");
+        }
+        checked.push(json!({"sha256":bound.sha256,"facts":projection(&v)}));
+    }
+    Ok(json!({"receipts":checked,"unavailable":missed,"selected":selected.len(),"facts":facts}))
+}
+fn native_sample(db: &State, sudo: bool) -> Result<V> {
+    // Check the imported record again. A heartbeat cannot extend native evidence.
+    let cut = evidence_row(db, 0, "legacy_cut", None)?.context("missing accepted cut")?;
+    let completion =
+        foundation::read_metadata(&serde_json::from_value(cut["observation"].clone())?, sudo)?;
+    let fleet =
+        foundation::read_metadata(&serde_json::from_value(completion["fleet"].clone())?, sudo)?;
+    ensure!(
+        fleet["schema"] == "jetstreamer-horizon-campaign-fleet-v1"
+            && fleet["observer_sha256"] == completion["observer"]["sha256"]
+            && fleet["observer_receipt"] == completion["observer"]["path"],
+        "unmatched observer"
+    );
+    let recorded = fleet["recorded_unix_seconds"]
+        .as_i64()
+        .context("missing fleet timestamp")?;
+    Ok(
+        json!({"imported_fleet":completion["fleet"]["sha256"],"recorded_unix_seconds":recorded,
+        "within_age_window":(0..=1800).contains(&now().saturating_sub(recorded)),"admission":false}),
+    )
+}
+fn save(db: &State, n: u64, w: &Work) -> Result<()> {
+    put(&db.conn, &key(n), w)
+}
+fn priority(n: u64) -> u64 {
+    match n {
+        230 => 0,
+        231 => 1,
+        227 => 2,
+        229 => 3,
+        224 => 4,
+        264 => 5,
+        212 => 6,
+        266 => 7,
+        _ => n,
+    }
+}
+fn eligible(e: &Epoch) -> bool {
+    e.imported
+        && e.operation.is_none()
+        && (e.held || e.inventory == "missing")
+        && matches!(
+            e.phase,
+            Phase::Attention | Phase::Reconcile | Phase::External
+        )
+}
+fn due(w: &Work, g: i64) -> bool {
+    w.generation != g || (w.due <= now() && w.stage != "Coding")
+}
+struct Job {
+    basis: String,
+    worker: JoinHandle<Result<V>>,
+}
+pub struct Recovery {
+    cfg: agent::Config,
+    project: Option<String>,
+    cancel: Arc<AtomicBool>,
+    jobs: BTreeMap<u64, Job>,
+    gcs: Option<JoinHandle<Result<V>>>,
+    next_poll: i64,
+    sources: BTreeMap<&'static str, String>,
+}
+impl Drop for Recovery {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        for job in std::mem::take(&mut self.jobs).into_values() {
+            let _ = job.worker.join();
+        }
+        if let Some(gcs) = self.gcs.take() {
+            let _ = gcs.join();
+        }
+    }
+}
+impl Recovery {
+    pub fn start(db: &State, o: Options) -> Result<Self> {
+        ensure!(
+            db.config.first == 201
+                && db.config.last == 300
+                && db.config.node == node()?
+                && db.paused()?
+                && get::<String>(&db.conn, "import")?.is_some(),
+            "source recovery requires the paused local Foundation import"
+        );
+        let cfg = agent::Config::new(o.repository, o.revision, o.codex, db.dir.clone())?;
+        let rows = db.epochs()?;
+        db.transaction(|c|{
+            put(c,"recovery_generation",&db.generation)?;
+            // Retry immediately when the probe or the selected billing project changes.
+            let probe_id=sha(format!("personal-gcs-2:{:?}",o.billing_project));
+            if get::<String>(c,"probe_id")?.as_ref()!=Some(&probe_id) {
+                put(c,"probe_id",&probe_id)?;
+                put(c,"recovery_gcs_due",&0)?;
+                c.execute("DELETE FROM settings WHERE k='recovery_gcs'",[])?;
+            }
+            for e in rows.iter().filter(|e|eligible(e)&&!e.owner.as_ref().is_some_and(|o|o.matched)){
+                let mut w=load(db,e.epoch)?;
+                w.stage="Queued".into(); w.detail="Inspect the imported evidence and source bindings".into();w.due=0;
+                put(c,&key(e.epoch),&w)?;
+            }
+            event(c,None,"recovery_started",&json!({"generation":db.generation,"revision":cfg.revision,"client":cfg.cli_hash,"model":"gpt-6.3-astra","effort":"ultra","execution":false}))
+        })?;
+        Ok(Self {
+            cfg,
+            project: o.billing_project,
+            cancel: Arc::default(),
+            jobs: BTreeMap::new(),
+            gcs: None,
+            next_poll: 0,
+            sources: BTreeMap::new(),
+        })
+    }
+
+    fn cloud(&mut self, db: &State) -> Result<()> {
+        let Some(project) = self.project.clone() else {
+            return Ok(());
+        };
+        if self.gcs.as_ref().is_some_and(|task| task.is_finished()) {
+            let res = self
+                .gcs
+                .take()
+                .unwrap()
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("GCS probe interrupted")));
+            let ok = res.is_ok();
+            let data = res
+                .unwrap_or_else(|error| json!({"authenticated":false,"failure":error.to_string()}));
+            db.transaction(|c| {
+                let hash = evidence(c, 264, "recovery_gcs", &data)?;
+                put(c, "recovery_gcs", &data)?;
+                put(
+                    c,
+                    "recovery_gcs_due",
+                    &(now() + if ok { 2700 } else { 900 }),
+                )?;
+                let mut w = load(db, 264)?;
+                w.due = 0;
+                w.refresh = true;
+                put(c, &key(264), &w)?;
+                event(
+                    c,
+                    Some(264),
+                    "recovery_gcs_checked",
+                    &json!({"sha":hash,"accepted":ok}),
+                )
+            })?;
+        }
+        if self.gcs.is_none()
+            && eligible(&db.epoch(264)?)
+            && get::<i64>(&db.conn, "recovery_gcs_due")?.unwrap_or_default() <= now()
+        {
+            self.gcs = Some(
+                thread::Builder::new()
+                    .name("snapshot-metadata".into())
+                    .spawn(move || auth::recovery_probe(&project))?,
+            );
+        }
+        Ok(())
+    }
+
+    fn inspect(&mut self, db: &State, e: &Epoch, sudo: bool) -> Result<()> {
+        let n = e.epoch;
+        let mut w = load(db, n)?;
+        if !due(&w, db.generation) || self.jobs.contains_key(&n) {
+            return Ok(());
+        }
+        let owner = e.owner.as_ref();
+        let exit = if owner.is_some() {
+            let facts = legacy_exit::inspect(db, e, sudo)?;
+            let id = evidence(&db.conn, n, "legacy_observation", &facts)?;
+            put(
+                &db.conn,
+                &format!("exit:{n}"),
+                &json!({"at":now(),"sha":id,"summary":facts["summary"]}),
+            )?;
+            if owner.is_some_and(|o| o.matched) {
+                // A missing TCP sample cannot invalidate ownership or issue a retry.
+                if n == 256 && traffic::sample(db, e, sudo).is_err() {
+                    db.conn
+                        .execute("DELETE FROM settings WHERE k='transport:256'", [])?;
+                }
+                db.conn
+                    .execute("DELETE FROM settings WHERE k=?", [key(n)])?;
+                return Ok(());
+            }
+            // No process details, invocation IDs, log strings or paths go to a model.
+            json!({"summary":facts["summary"],"terminal":projection(&facts["terminal"]),"dispatch_failed":facts["dispatch_failed"],"full_poh":facts["full_poh_bound"],"strict":facts["strict_overlap_bound"]})
+        } else {
+            V::Null
+        };
+        if w.stage != "Queued" || w.context.is_empty() || w.generation != db.generation || w.refresh
+        {
+            w.stage = "Auditing".into();
+            w.checked = now();
+            w.detail = "Checking imported metadata digests".into();
+            save(db, n, &w)?;
+            let mut data = receipts(db, n, sudo)?;
+            let forecast = planner::latest(&db.conn)?;
+            w.budget = capacity::price(
+                n,
+                &data["facts"]["workspace"],
+                forecast.as_ref(),
+                &db.epochs()?,
+                &planner::observations(&db.conn)?,
+            )?;
+            // Keep timestamps and fluctuating disk counters out of the turn key.
+            if let Some(b) = &w.budget {
+                data["facts"]["estimate"] = b.inputs.clone();
+            }
+            w.refresh = false;
+            w.verified = data["receipts"].as_array().context("receipt set")?.len();
+            w.total = data["selected"].as_u64().unwrap_or(0) as usize;
+            let gcs = if n == 264 {
+                get::<V>(&db.conn, "recovery_gcs")?.unwrap_or_default()
+            } else {
+                V::Null
+            };
+            let verified_fix = checks::checked_source(&self.cfg, n, &data)?;
+            w.tested = verified_fix.is_some();
+            if let Some(proof) = &verified_fix {
+                evidence(&db.conn, n, "source_check", proof)?;
+                data["facts"]["writer_corrected"] = json!(true);
+            }
+            if exit["dispatch_failed"] == true && n == 231 {
+                data["facts"]["native_sample"] = native_sample(db, sudo)?;
+            }
+            let source = if let Some((path, _)) = agent::target(n, w.tested) {
+                if !self.sources.contains_key(path) {
+                    self.sources.insert(path, sha(self.cfg.blob(path)?));
+                }
+                self.sources.get(path)
+            } else {
+                None
+            };
+            // Do not bill a second turn when an unrelated Git revision changes.
+            // Every actual response still records the exact base revision.
+            let info = json!({"epoch":n,"observations":data,"exit":exit,"snapshot":gcs,"source":source,"rules":self.cfg.rule_hash,
+                "problem":if crate::repair::provider::safe(&e.reason)&&e.reason.len()<1600{e.reason.as_str()}else{"Source qualification required"}});
+            let digest = evidence(&db.conn, n, "recovery_context", &info)?;
+            if digest != w.context {
+                w.context = digest;
+                w.basis = sha(format!("{}:{n}:{}", db.config.id, w.context));
+                w.result = None;
+                w.retries = 0;
+                w.summary = None;
+            }
+            w.generation = db.generation;
+            w.checked = now();
+            w.due = w.checked
+                + if owner.is_some() || w.budget.is_some() {
+                    60
+                } else {
+                    900
+                };
+            let closed = exit["full_poh"] == true && exit["strict"] == true;
+            if closed || agent::source(n).is_none() {
+                w.stage = "Recheck".into();
+                w.detail = exit["summary"].as_str().unwrap_or(&e.reason).into();
+            } else if let Some(b) = &w.budget
+                && b.shortfall > 0
+            {
+                w.stage = "Capacity".into();
+                w.detail = b.reason();
+                w.due = w.checked + 60;
+            } else if let Some(id) = &w.result {
+                let answer =
+                    evidence_row(db, n, "recovery_advice", Some(id))?.context("missing result")?;
+                describe(&mut w, &answer);
+                if let Some(error) = gcs["failure"].as_str() {
+                    w.stage = "Recheck".into();
+                    w.detail = error.to_owned();
+                    w.due = get::<i64>(&db.conn, "recovery_gcs_due")?
+                        .unwrap_or(w.due)
+                        .max(now() + 1);
+                }
+                if n == 231 && exit["dispatch_failed"] == true {
+                    w.detail = exit["summary"].as_str().unwrap_or_default().to_owned();
+                    w.stage = "Recheck".into();
+                }
+            } else {
+                w.stage = "Queued".into();
+                w.detail = if exit.is_null() {
+                    format!("Source review for epoch {n}")
+                } else {
+                    exit["summary"]
+                        .as_str()
+                        .unwrap_or("Inspect verification failure")
+                        .to_owned()
+                };
+                w.due = 0;
+            }
+            save(db, n, &w)?;
+        }
+        if w.stage == "Queued" && self.jobs.len() < 6 && !(n == 264 && self.gcs.is_some()) {
+            let context = evidence_row(db, n, "recovery_context", Some(&w.context))?
+                .context("missing context")?;
+            let mut query=db.conn.prepare("SELECT sha,data FROM evidence WHERE epoch=? AND kind='recovery_advice' ORDER BY rowid DESC LIMIT 6")?;
+            let mut prior = vec![];
+            for raw in query.query_map([n], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })? {
+                let (hash, body) = raw?;
+                ensure!(sha(&body) == hash, "prior turn changed");
+                let v: V = serde_json::from_str(&body)?;
+                let mut turn = json!({"summary":v["advice"]["summary"],"next":v["advice"]["next"],"status":v["status"],"revision":v["revision"]});
+                if prior.is_empty() {
+                    turn["previous_edit"] =
+                        json!([v["advice"]["original"], v["advice"]["replacement"]]);
+                }
+                prior.push(turn);
+            }
+            prior.reverse();
+            let cfg = self.cfg.clone();
+            let cancel = self.cancel.clone();
+            let prompt = json!({"session":format!("{}:{n}",db.config.id),"input":context,"previous":prior,"last_attempt":w.summary});
+            let job = Job {
+                basis: w.basis.clone(),
+                worker: thread::Builder::new()
+                    .name(format!("recover-{n}"))
+                    .spawn(move || agent::run(cfg, n, prompt, cancel))?,
+            };
+            self.jobs.insert(n, job);
+            w.stage = "Coding".into();
+            w.checked = now();
+            w.attempts += 1;
+            w.detail = format!(
+                "Astra Ultra · {}",
+                exit["summary"].as_str().unwrap_or(&e.reason)
+            );
+            db.transaction(|c| {
+                put(c, &key(n), &w)?;
+                event(
+                    c,
+                    Some(n),
+                    "recovery_turn",
+                    &json!({"turn":w.attempts,"basis":w.basis}),
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    fn collect(&mut self, db: &State) -> Result<()> {
+        let finished = self
+            .jobs
+            .iter()
+            .filter_map(|(&n, j)| j.worker.is_finished().then_some(n))
+            .collect::<Vec<_>>();
+        for n in finished {
+            let job = self.jobs.remove(&n).unwrap();
+            let outcome = job
+                .worker
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("interrupted")));
+            let mut w = load(db, n)?;
+            let e = db.epoch(n)?;
+            if w.generation != db.generation
+                || job.basis != w.basis
+                || !eligible(&e)
+                || e.owner.is_some_and(|o| o.matched)
+            {
+                continue;
+            }
+            db.transaction(|c|{
+                w.checked=now();
+                match outcome{
+                    Ok(mut v)=>{
+                        v["basis"]=json!(job.basis);
+                        let id=evidence(c,n,"recovery_advice",&v)?;
+                        if matches!(v["status"].as_str(),Some("edit_mismatch"|"syntax_error"|"contract_rejected")) && w.retries<2{
+                            retry(&mut w,"Edit failed the parent’s source check. Revise against the original excerpt.");
+                        }else{
+                            w.result=Some(id);w.due=if w.refresh||n==231||n==264 {0}else if w.budget.is_some(){now()+60}else{now()+900};describe(&mut w,&v);
+                        }
+                    }
+                    Err(error)=>{
+                        let why=match error.to_string().as_str(){
+                            "advisor protocol"=>"Invalid agent reply. Retrying the same epoch.",
+                            "missing provider access"=>"Codex provider login unavailable. Retrying.",
+                            "advisor process"=>"Codex turn interrupted or failed. Retrying.",
+                            _=>"Check the pinned source and advisor bindings again.",
+                        };
+                        retry(&mut w,why);
+                    }
+                }
+                put(c,&key(n),&w)?;event(c,Some(n),"recovery_turn_finished",&json!({"stage":w.stage,"turn":w.attempts,"evidence":w.result,"next":w.due}))
+            })?;
+        }
+        Ok(())
+    }
+    pub fn tick(&mut self, db: &State, sudo: bool) -> Result<()> {
+        ensure!(db.paused()?, "recovery lost production pause");
+        self.collect(db)?;
+        self.cloud(db)?;
+        if now() < self.next_poll {
+            return Ok(());
+        }
+        let mut rows = db.epochs()?;
+        rows.sort_by_key(|e| priority(e.epoch));
+        for e in rows.iter().filter(|e| eligible(e)) {
+            if e.owner.as_ref().is_some_and(|o| o.matched)
+                && get::<V>(&db.conn, &format!("exit:{}", e.epoch))?
+                    .is_some_and(|r| r["at"].as_i64().unwrap_or(0) > now() - 60)
+            {
+                continue;
+            }
+            if self.inspect(db, e, sudo).is_err() {
+                let mut w = load(db, e.epoch)?;
+                w.generation = db.generation;
+                retry(
+                    &mut w,
+                    "Receipt or owner check failed. Rechecking without changing ownership.",
+                );
+                save(db, e.epoch, &w)?;
+            }
+        }
+        self.next_poll = now() + 3;
+        Ok(())
+    }
+}
+fn retry(w: &mut Work, why: &str) {
+    w.retries = w.retries.saturating_add(1);
+    w.checked = now();
+    w.stage = "Retry".into();
+    w.detail = why.into();
+    w.summary = Some(why.into());
+    w.due = w.checked + (30i64 << w.retries.min(5)).min(900);
+}
+fn describe(w: &mut Work, v: &V) {
+    w.stage = match v["status"].as_str() {
+        Some("syntax_checked") => "Proposal",
+        Some("analysis") if w.tested => "Tested",
+        Some("analysis") => "Reviewed",
+        _ => "Check failed",
+    }
+    .into();
+    w.detail = v["advice"]["next"]
+        .as_str()
+        .unwrap_or("Inspect source proposal")
+        .to_owned();
+    w.summary = v["advice"]["summary"].as_str().map(str::to_owned);
+    if w.tested {
+        w.detail = format!(
+            "Handback fix tested in source. Divergence still open. {}",
+            w.detail
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn select_deduplicates_receipts_and_prioritizes_terminal_and_price() {
+        let mut refs = vec![
+            json!({"path":"/horizon281-282-workspace-v189-a1/assessment.json","sha256":"aa"}),
+            json!({"path":"/old/281/terminal.json","sha256":"bb"}),
+        ];
+        refs.extend((0..20).map(|_| json!({"path":"/old/281/completion.json","sha256":"cc"})));
+        let post = json!({"path":"/correction.json","sha256":"dd"});
+        let selected = select(281, &refs, std::slice::from_ref(&post));
+        assert_eq!(
+            selected,
+            [post, refs[0].clone(), refs[1].clone(), refs[2].clone()]
+        );
+        assert_eq!(select(281, &refs, &refs[..1]).len(), 3);
+        assert_eq!(select(275, &[], &[]).len(), 0);
+    }
+
+    #[test]
+    fn retry_scope_and_restart_fences() {
+        let mut e = Epoch::new(212, now());
+        assert!(!eligible(&e));
+        e.imported = true;
+        e.held = true;
+        assert!(eligible(&e));
+        e.operation = Some(uuid::Uuid::new_v4());
+        assert!(!eligible(&e));
+        let mut w = Work {
+            generation: 1,
+            stage: "Coding".into(),
+            ..Default::default()
+        };
+        assert!(!due(&w, 1));
+        assert!(due(&w, 2));
+        retry(&mut w, "check");
+        assert!(!due(&w, 1));
+        assert!(w.due > w.checked);
+        for _ in 0..30 {
+            retry(&mut w, "check");
+        }
+        assert_eq!(w.due - w.checked, 900);
+        let answer = json!({"status":"syntax_checked","advice":{"summary":"s","next":"n"}});
+        describe(&mut w, &answer);
+        assert_eq!(w.stage, "Proposal");
+        assert!(!w.tested);
+    }
+
+    #[test]
+    fn recheck_and_reopen_do_not_dispatch_duplicate_turns() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let campaign = Campaign::new(node()?, 201, 300, dir.path().join("data"))?;
+        let path = dir.path().join("state");
+        let db = State::open(&path, Some(campaign), true)?;
+        let mut e = db.epoch(212)?;
+        e.imported = true;
+        e.held = true;
+        db.save(&mut e, "fixture")?;
+        let fact = json!({"epoch":212,"positions":45,"test_secret":"excluded"});
+        let receipt = serde_json::to_vec(&fact)?;
+        let file = dir.path().join("record212.json");
+        publish(&file, &receipt)?;
+        evidence(
+            &db.conn,
+            212,
+            "predecessor",
+            &json!({"epoch":212,"gate_evidence":[{"path":file,"sha256":sha(&receipt)}]}),
+        )?;
+        let mut r = Recovery {
+            cfg: agent::Config {
+                repo: dir.path().into(),
+                revision: "0".repeat(40),
+                root: path.clone(),
+                cli: "/nonexistent".into(),
+                rustfmt: "/nonexistent".into(),
+                cli_hash: "".into(),
+                rule_hash: "dummy".into(),
+            },
+            project: None,
+            cancel: Arc::default(),
+            jobs: BTreeMap::new(),
+            gcs: None,
+            next_poll: 0,
+            sources: BTreeMap::from([(agent::source(212).unwrap().0, "a".repeat(64))]),
+        };
+        // Six occupied slots keep this entirely offline.
+        for i in 1..=6 {
+            r.jobs.insert(
+                i,
+                Job {
+                    basis: String::new(),
+                    worker: thread::spawn(|| Ok(V::Null)),
+                },
+            );
+        }
+        r.inspect(&db, &e, false)?;
+        let mut w = load(&db, 212)?;
+        assert_eq!(w.stage, "Queued");
+        let ctx = evidence_row(&db, 212, "recovery_context", Some(&w.context))?.unwrap();
+        assert_eq!(ctx["observations"]["receipts"][0]["facts"]["positions"], 45);
+        assert!(!ctx.to_string().contains("excluded"));
+        let prior = json!({"basis":w.basis,"status":"analysis","advice":{"summary":"example","next":"review"}});
+        w.result = Some(evidence(&db.conn, 212, "recovery_advice", &prior)?);
+        w.attempts = 1;
+        save(&db, 212, &w)?;
+        let epoch_before = db.epoch(212)?;
+        drop(db);
+        let db = State::open(&path, None, true)?;
+        r.jobs.clear();
+        r.cfg.revision = "1".repeat(40);
+        r.inspect(&db, &e, false)?;
+        assert!(r.jobs.is_empty());
+        assert_eq!(load(&db, 212)?.stage, "Reviewed");
+        assert_eq!(load(&db, 212)?.attempts, 1);
+        assert_eq!(db.epoch(212)?, epoch_before);
+        assert_eq!(explain(&db, 212)?["replay_authorized"], false);
+        assert!(db.paused()?);
+        Ok(())
+    }
+}

@@ -37,6 +37,7 @@ const CORAL: Color = Color::Rgb(249, 131, 123);
 const MUTED: Color = Color::Rgb(148, 163, 184);
 // Let the terminal choose its foreground and background, including transparency.
 const TEXT: Color = Color::Reset;
+const RECOVERY_MODE: &str = "REPAIRING · REPLAY PAUSED";
 type Row = Line<'static>;
 
 /// Avoid printing unstructured secrets, terminal escapes or arbitrary evidence.
@@ -262,6 +263,166 @@ struct Repair {
     turns: usize,
     count: usize,
 }
+// The recovery worker records progress independently of replay operations
+// and of the ordinary repair ticket thread. Project only its public fields.
+#[derive(serde::Deserialize)]
+struct Recovery {
+    stage: String,
+    detail: String,
+    checked: i64,
+    due: i64,
+    #[serde(default, alias = "turns")]
+    attempts: u32,
+    #[serde(default)]
+    verified: u64,
+    #[serde(default)]
+    total: u64,
+    #[serde(default)]
+    summary: Option<String>,
+}
+// This order is shared by the lanes, repairs, and headless work lists.
+// Keep actionable results ahead of the scheduled checks and capacity queue.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum WorkState {
+    Running,
+    Tested,
+    Proposal,
+    Failed,
+    Reviewed,
+    Queued,
+    Retry,
+    Recheck,
+    Capacity,
+    Waiting,
+}
+impl Recovery {
+    fn state(&self) -> WorkState {
+        match self.stage.as_str() {
+            "Auditing" | "Coding" | "Investigating" | "Checking patch" | "Checking" => {
+                WorkState::Running
+            }
+            "Tested" => WorkState::Tested,
+            "Proposal" | "Patch ready" => WorkState::Proposal,
+            "Reviewed" => WorkState::Reviewed,
+            "Check failed" => WorkState::Failed,
+            "Queued" => WorkState::Queued,
+            "Retry" => WorkState::Retry,
+            "Recheck" => WorkState::Recheck,
+            "Capacity" => WorkState::Capacity,
+            _ => WorkState::Waiting,
+        }
+    }
+    fn stage_name(&self) -> String {
+        match self.state() {
+            WorkState::Proposal => "Proposal".into(),
+            _ => label(&self.stage),
+        }
+    }
+    fn meaning(&self) -> Option<&'static str> {
+        match self.state() {
+            WorkState::Running if self.stage == "Checking" => {
+                Some("Checking the proposed correction.")
+            }
+            WorkState::Running if self.stage == "Investigating" => {
+                Some("Coding agent is investigating.")
+            }
+            WorkState::Tested => Some("Tests confirmed the correction. No rollout."),
+            WorkState::Proposal => Some("Syntax checked only. No rollout."),
+            WorkState::Reviewed => Some("Analysis only. No correction confirmed."),
+            _ => None,
+        }
+    }
+    fn action(&self) -> String {
+        let detail = label(&self.detail);
+        if matches!(
+            self.state(),
+            WorkState::Reviewed | WorkState::Proposal | WorkState::Tested
+        ) && !detail.is_empty()
+        {
+            format!("Suggested   {detail}")
+        } else {
+            detail
+        }
+    }
+    fn tint(&self) -> Color {
+        match self.state() {
+            WorkState::Running => AQUA,
+            WorkState::Tested => OK,
+            WorkState::Queued | WorkState::Reviewed => TEXT,
+            WorkState::Failed => CORAL,
+            WorkState::Proposal
+            | WorkState::Retry
+            | WorkState::Recheck
+            | WorkState::Capacity
+            | WorkState::Waiting => GOLD,
+        }
+    }
+    fn summary(&self) -> Option<String> {
+        self.summary
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != self.detail.trim())
+            .map(label)
+    }
+    fn counts(&self) -> String {
+        let turns = format!(
+            "{} model turn{}",
+            self.attempts,
+            if self.attempts == 1 { "" } else { "s" }
+        );
+        if self.total == 0 {
+            turns
+        } else {
+            format!(
+                "{}/{} verified receipts   {turns}",
+                self.verified, self.total
+            )
+        }
+    }
+    fn timing(&self, at: i64) -> String {
+        if self.due > 0 && self.state() != WorkState::Running {
+            let delay = self.due.saturating_sub(at);
+            let when = if delay > 0 {
+                format!("in {}", duration(delay))
+            } else {
+                "now".into()
+            };
+            return match self.state() {
+                WorkState::Reviewed
+                | WorkState::Proposal
+                | WorkState::Tested
+                | WorkState::Capacity => format!("recheck {when}"),
+                _ => format!("due {when}"),
+            };
+        }
+        if self.checked > 0 && self.checked <= at {
+            format!("updated {} ago", duration(at - self.checked))
+        } else {
+            "awaiting update".into()
+        }
+    }
+    fn lines(&self, at: i64) -> Vec<String> {
+        let mut lines = vec![format!(
+            "Repair   {}   {}",
+            self.stage_name(),
+            self.timing(at)
+        )];
+        if let Some(meaning) = self.meaning() {
+            lines.push(meaning.into());
+        }
+        lines.extend([self.action(), self.counts()]);
+        if let Some(summary) = self.summary() {
+            lines.push(format!("Summary   {summary}"));
+        }
+        if self.checked > 0 {
+            lines.push(format!("Last update   {} UTC", utc(self.checked)));
+        }
+        if self.due > 0 {
+            lines.push(format!("Next check    {} UTC", utc(self.due)));
+        }
+        lines
+    }
+}
 struct View {
     first: u64,
     last: u64,
@@ -278,6 +439,8 @@ struct View {
     history: Vec<Revision>,
     landed: BTreeMap<u64, i64>,
     repairs: BTreeMap<u64, Repair>,
+    recovery: BTreeMap<u64, Recovery>,
+    traffic: Option<serde_json::Value>,
     gates: Vec<String>,
     failures: BTreeMap<u64, String>,
     pairs: usize,
@@ -326,12 +489,15 @@ impl View {
             .unwrap_or_default();
         let controller = engine::controller(&tx)?;
         let shadow = state::get::<String>(&tx, "mode")?.as_deref() == Some("shadow");
+        let recovery_generation = state::get::<Option<i64>>(&tx, "recovery_generation")?.flatten();
         let mode = if controller.is_none() {
             if shadow {
                 "SHADOW · OFFLINE"
             } else {
                 "OFFLINE"
             }
+        } else if shadow && recovery_generation == controller {
+            RECOVERY_MODE
         } else if shadow {
             if db.paused()? {
                 "SHADOW · PAUSED"
@@ -346,6 +512,23 @@ impl View {
             "RUNNING"
         };
         let generation = state::get::<i64>(&tx, "generation")?;
+        let traffic = state::get(&tx, "transport:256")?;
+        let mut recovery = BTreeMap::new();
+        if mode == RECOVERY_MODE {
+            let mut stmt = tx.prepare(
+                "SELECT e.epoch,s.v FROM epochs e
+                JOIN settings s ON s.k='recovery:' || e.epoch",
+            )?;
+            for row in stmt.query_map([], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))? {
+                let (epoch, raw) = row?;
+                match serde_json::from_str::<Recovery>(&raw) {
+                    Ok(action) if !action.stage.trim().is_empty() => {
+                        recovery.insert(epoch, action);
+                    }
+                    _ => gates.push(format!("Repair {epoch}   Unreadable progress record")),
+                }
+            }
+        }
         let owners_checked = state::get::<(i64, i64)>(&tx, "owners_checked")?
             .filter(|(g, _)| Some(*g) == generation)
             .map(|(_, t)| t);
@@ -444,6 +627,8 @@ impl View {
             history,
             landed,
             repairs,
+            recovery,
+            traffic,
             gates,
             failures,
             pairs,
@@ -452,6 +637,37 @@ impl View {
         })
     }
 
+    fn traffic_line(&self, e: &Epoch) -> Option<String> {
+        let t = self.traffic.as_ref()?;
+        let owner = e.owner.as_ref()?;
+        let age = self.at.saturating_sub(t["at"].as_i64()?);
+        if self.mode != RECOVERY_MODE
+            || !e.imported
+            || e.epoch != 256
+            || e.phase != Phase::External
+            || owner.phase != "upload-readback"
+            || !owner.matched
+            || owner.remote
+            || t["boot"] != owner.boot
+            || t["iid"] != owner.iid
+            || t["pid"] != owner.pid
+            || t["ticks"] != owner.ticks
+            || !(0..=150).contains(&age)
+        {
+            return None;
+        }
+        let rate = |key: &str| {
+            t[key]
+                .as_u64()
+                .map_or_else(|| "—".into(), |n| format!("{}/s", size(n)))
+        };
+        Some(format!(
+            "TCP in {}   out {}   ·   {} ago   ·   verified byte count pending",
+            rate("rx_bps"),
+            rate("tx_bps"),
+            duration(age)
+        ))
+    }
     fn forecast(&self, e: &Epoch) -> Option<&Forecast> {
         self.forecasts.get(&e.epoch)
     }
@@ -462,7 +678,7 @@ impl View {
         let mut rows = self
             .epochs
             .iter()
-            .filter(|e| admitted(e))
+            .filter(|e| self.show_lane(e))
             .collect::<Vec<_>>();
         rows.sort_by_key(|e| {
             (
@@ -473,9 +689,16 @@ impl View {
         });
         rows
     }
+    fn show_lane(&self, e: &Epoch) -> bool {
+        admitted(e)
+            && (!self.recovery.contains_key(&e.epoch)
+                || e.operation.is_some()
+                || e.owner.as_ref().is_some_and(|o| o.matched))
+    }
     fn holds(&self) -> impl Iterator<Item = &Epoch> {
         self.epochs.iter().filter(|e| {
             !admitted(e)
+                && !self.recovery.contains_key(&e.epoch)
                 && (e.held
                     || e.phase == Phase::Attention
                     || e.owner.is_some()
@@ -494,7 +717,76 @@ impl View {
         rows
     }
     fn shadow(&self) -> bool {
-        self.mode.starts_with("SHADOW")
+        self.mode.starts_with("SHADOW") || self.mode == RECOVERY_MODE
+    }
+    fn recovery_rows(&self) -> Vec<(&Epoch, &Recovery)> {
+        let mut rows = self
+            .epochs
+            .iter()
+            .filter_map(|e| self.recovery.get(&e.epoch).map(|r| (e, r)))
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|(e, r)| (r.state(), if r.due > 0 { r.due } else { 0 }, e.epoch));
+        rows
+    }
+    fn row_phase(&self, e: &Epoch) -> String {
+        self.recovery
+            .get(&e.epoch)
+            .filter(|_| !self.show_lane(e))
+            .map_or_else(|| phase(e), Recovery::stage_name)
+    }
+    fn repair_counts(&self, width: usize) -> String {
+        let count = |state| {
+            self.recovery
+                .values()
+                .filter(|r| r.state() == state)
+                .count()
+        };
+        if self.recovery.is_empty() {
+            return "No repairs scheduled".into();
+        }
+        let parts = [
+            (WorkState::Running, "running"),
+            (WorkState::Capacity, "capacity"),
+            (WorkState::Tested, "tested"),
+            (WorkState::Proposal, "proposal"),
+            (WorkState::Reviewed, "analysis only"),
+            (WorkState::Failed, "failed checks"),
+            (WorkState::Retry, "retry"),
+            (WorkState::Queued, "queued"),
+            (WorkState::Recheck, "recheck"),
+            (WorkState::Waiting, "waiting"),
+        ]
+        .into_iter()
+        .filter_map(|(state, name)| {
+            let n = count(state);
+            (n != 0).then(|| (n, format!("{n} {name}")))
+        })
+        .collect::<Vec<_>>();
+        let mut omitted = self.recovery.len();
+        let mut summary = String::new();
+        for (n, part) in parts {
+            let after = omitted - n;
+            let suffix = if after > 0 {
+                format!("  +{after}")
+            } else {
+                String::new()
+            };
+            let sep = if summary.is_empty() { "" } else { "  " };
+            if summary.len() + sep.len() + part.len() + suffix.len() > width {
+                break;
+            }
+            summary.push_str(sep);
+            summary.push_str(&part);
+            omitted = after;
+        }
+        if omitted > 0 {
+            summary.push_str(&format!("  +{omitted}"));
+        }
+        if summary.len() + 10 <= width {
+            format!("Repairs   {summary}")
+        } else {
+            summary
+        }
     }
     fn stale(&self) -> bool {
         self.controller.is_none()
@@ -571,8 +863,17 @@ impl View {
         (prior, pending, disputed)
     }
     fn activity(&self) -> String {
-        let active = self.epochs.iter().filter(|e| admitted(e)).count();
+        let active = self.epochs.iter().filter(|e| self.show_lane(e)).count();
         let held = self.holds().count();
+        if self.mode == RECOVERY_MODE {
+            let label = if self.stale() { "last seen" } else { "active" };
+            let noun = if active == 1 { "job" } else { "jobs" };
+            let mut summary = format!("{active} replay or delivery {noun} {label}");
+            if held > 0 {
+                summary.push_str(&format!("   {held} awaiting review"));
+            }
+            return summary;
+        }
         if self.stale() {
             format!("{active} last seen   {held} held")
         } else {
@@ -730,6 +1031,9 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
         v.resources()
     );
     writeln!(out, "{}    {}", v.freshness(), v.activity())?;
+    if v.mode == RECOVERY_MODE {
+        writeln!(out, "{}", v.repair_counts(usize::MAX))?;
+    }
     let rows = if entire { v.all() } else { v.active() };
     writeln!(
         out,
@@ -737,7 +1041,11 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
         "Epoch", "Host", "Phase", "Step"
     )?;
     if rows.is_empty() {
-        writeln!(out, "No active lanes in the last snapshot.")?;
+        if v.mode == RECOVERY_MODE {
+            writeln!(out, "No running replay or delivery jobs.")?;
+        } else {
+            writeln!(out, "No active lanes in the last snapshot.")?;
+        }
     }
     for e in rows {
         writeln!(
@@ -745,10 +1053,18 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
             "{:<6} {:<13} {:<17} {:>7}   {}",
             e.epoch,
             clip(&v.host(e), 13),
-            clip(&phase(e), 17),
+            clip(&v.row_phase(e), 17),
             v.progress(e),
             v.schedule(e)
         )?;
+        if let Some(line) = v.traffic_line(e) {
+            writeln!(out, "       {line}")?;
+        }
+        if entire && let Some(action) = v.recovery.get(&e.epoch) {
+            for line in action.lines(v.at) {
+                writeln!(out, "       {line}")?;
+            }
+        }
         if entire
             && (!ready(e) || e.held || (!e.prior_verified && !v.landed.contains_key(&e.epoch)))
             && let Some(f) = v.forecast(e)
@@ -776,13 +1092,47 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
             )?;
         }
         if e.held || e.phase == Phase::Attention || e.phase == Phase::Repair {
-            writeln!(out, "       {}", label(&e.reason))?;
+            if v.recovery.contains_key(&e.epoch) {
+                if entire {
+                    writeln!(out, "       Previous reason   {}", label(&e.reason))?;
+                }
+            } else {
+                writeln!(out, "       {}", label(&e.reason))?;
+            }
         }
     }
     if !entire {
+        if !v.recovery.is_empty() {
+            writeln!(out, "\nRepair work")?;
+            for (e, r) in v.recovery_rows() {
+                writeln!(
+                    out,
+                    "  {}   {}   {}   {}",
+                    e.epoch,
+                    r.stage_name(),
+                    r.timing(v.at),
+                    r.counts()
+                )?;
+                if let Some(meaning) = r.meaning() {
+                    writeln!(out, "        {meaning}")?;
+                }
+                writeln!(out, "        {}", r.action())?;
+                if let Some(summary) = r.summary() {
+                    writeln!(out, "        Summary   {summary}")?;
+                }
+            }
+        }
         let mut holds = v.holds().peekable();
         if holds.peek().is_some() {
-            writeln!(out, "\nHeld epochs")?;
+            writeln!(
+                out,
+                "\n{}",
+                if v.mode == RECOVERY_MODE {
+                    "Awaiting review"
+                } else {
+                    "Held epochs"
+                }
+            )?;
         }
         for e in holds {
             writeln!(
@@ -819,14 +1169,19 @@ impl View {
         let mut lines = vec![format!(
             "Epoch {}   {}   {}",
             e.epoch,
-            phase(e),
+            self.row_phase(e),
             if e.imported {
                 "Imported".into()
             } else {
                 format!("Attempt {} · {}", e.attempt, label(&e.profile))
             }
         )];
-        lines.push(format!("Reason   {}", label(&e.reason)));
+        if let Some(action) = self.recovery.get(&e.epoch) {
+            lines.extend(action.lines(self.at));
+            lines.push(format!("Previous reason   {}", label(&e.reason)));
+        } else {
+            lines.push(format!("Reason   {}", label(&e.reason)));
+        }
         if let Some(o) = &e.owner {
             let state = if self.stale() {
                 "owner check stale"
@@ -850,7 +1205,10 @@ impl View {
             ));
         }
         if e.phase == Phase::External {
-            lines.push("External job. The supervisor only checks its identity.".into());
+            lines.push("External job. Observation only.".into());
+            if let Some(traffic) = self.traffic_line(e) {
+                lines.push(traffic);
+            }
         }
         let sample = &e.sample;
         if sample.at > 0 {
@@ -967,6 +1325,61 @@ impl View {
         lines.extend(self.gates.iter().cloned());
         lines
     }
+    fn recovery_items(&self, width: usize) -> Vec<Item> {
+        self.recovery_rows()
+            .into_iter()
+            .map(|(e, r)| {
+                let stage = r.stage_name();
+                let action = r.action();
+                let timing = r.timing(self.at);
+                let summary = r.summary();
+                let counts = r.counts();
+                let title = format!("{:>5}  {:<16}  {:<19}", e.epoch, clip(&stage, 16), timing);
+                let mut full = format!("{title}  {counts}");
+                if full.chars().count() > width {
+                    full = format!(
+                        "{title}  {}",
+                        counts.replace(" verified receipts", " receipts")
+                    );
+                }
+                let mut rows = if full.chars().count() <= width {
+                    vec![full]
+                } else {
+                    let mut lines = if title.chars().count() <= width {
+                        vec![title]
+                    } else {
+                        vec![format!("{:>5}  {}", e.epoch, stage), format!("   {timing}")]
+                    };
+                    if counts.len() + 3 <= width {
+                        lines.push(format!("   {counts}"));
+                    } else {
+                        lines.extend(counts.split("   ").map(|s| format!("   {s}")));
+                    }
+                    lines
+                };
+                if let Some(meaning) = r.meaning() {
+                    rows.splice(
+                        1..1,
+                        wrap(meaning, width.saturating_sub(3))
+                            .into_iter()
+                            .map(|s| format!("   {s}")),
+                    );
+                }
+                if !action.is_empty() {
+                    rows.push(format!("   {action}"));
+                }
+                if let Some(summary) = summary {
+                    rows.push(format!("   Summary   {summary}"));
+                }
+                Item {
+                    key: format!("recovery:{}", e.epoch),
+                    rows: rows.into_iter().map(|s| clip(&s, width)).collect(),
+                    tint: r.tint(),
+                    detail: self.details(e),
+                }
+            })
+            .collect()
+    }
     fn lanes(&self, width: usize) -> List {
         let mut items = vec![];
         let wide = width >= 112;
@@ -1002,14 +1415,14 @@ impl View {
             let name = phase(e);
             let metrics = if tps == "—" && sps == "—" && speed == "—" {
                 if e.phase == Phase::External {
-                    "External job · rates unavailable".to_owned()
+                    "External job · progress unknown".to_owned()
                 } else {
                     "Awaiting measured rates".to_owned()
                 }
             } else {
                 format!("{tps} tx/s   {sps} slots/s   {speed}")
             };
-            let rows = if wide {
+            let mut rows = if wide {
                 let bar = f
                     .and_then(|f| f.observed_pct(e))
                     .map_or_else(|| "       ".into(), |n| meter(n, 7));
@@ -1037,6 +1450,9 @@ impl View {
                     },
                 ]
             };
+            if let Some(traffic) = self.traffic_line(e) {
+                rows.push(clip(&format!("     {traffic}"), width));
+            }
             items.push(Item {
                 key: format!("epoch:{}", e.epoch),
                 rows,
@@ -1048,6 +1464,8 @@ impl View {
                 detail: self.details(e),
             });
         }
+        let only_repair = items.is_empty() && self.mode == RECOVERY_MODE;
+        items.extend(self.recovery_items(width));
         for e in self.holds() {
             let reason = self
                 .failures
@@ -1058,6 +1476,8 @@ impl View {
                 e.epoch,
                 if e.phase == Phase::External {
                     "Check exit"
+                } else if self.mode == RECOVERY_MODE {
+                    "Awaiting review"
                 } else {
                     "On hold"
                 }
@@ -1088,7 +1508,9 @@ impl View {
                 detail: vec![gate.clone()],
             });
         }
-        let header = if wide {
+        let header = if only_repair {
+            Self::repair_header(width)
+        } else if wide {
             format!(
                 "{:>3} {:>5}  {:<16}  {:>14} {:>8} {:>7} {:>10} {:>10}  {:<16} {:>9}",
                 "Ln",
@@ -1116,6 +1538,13 @@ impl View {
             empty: "No active lanes. Press 2 to inspect the entire plan.",
         }
     }
+    fn repair_header(width: usize) -> String {
+        if width >= 68 {
+            "Epoch  Repair action     Timing               Evidence / turns".into()
+        } else {
+            "Epoch  Repair action".into()
+        }
+    }
     fn schedule_list(&self, width: usize) -> List {
         let mut items = vec![];
         for e in self.all() {
@@ -1133,7 +1562,7 @@ impl View {
                 f.map_or_else(|| "—".into(), |f| pct(f.epoch_pct))
             };
             let resource = f.map_or_else(|| "—".into(), |f| size(f.reserve));
-            let name = phase(e);
+            let name = self.row_phase(e);
             let info = self.schedule(e);
             let line = format!("{l:>3} {:>5}  {:<16} {p:>6}", e.epoch, clip(&name, 16));
             let rows = if width >= 95 {
@@ -1161,7 +1590,10 @@ impl View {
             items.push(Item {
                 key: format!("epoch:{}", e.epoch),
                 rows,
-                tint: healthy(e),
+                tint: self
+                    .recovery
+                    .get(&e.epoch)
+                    .map_or_else(|| healthy(e), Recovery::tint),
                 detail: self.details(e),
             });
         }
@@ -1272,14 +1704,15 @@ impl View {
         }
     }
     fn repair_list(&self, width: usize) -> List {
-        let mut items = vec![];
+        let mut items = self.recovery_items(width);
         for e in self.epochs.iter().filter(|e| {
-            (e.held && !(e.phase == Phase::External && admitted(e)))
-                || matches!(
-                    e.phase,
-                    Phase::Repair | Phase::Attention | Phase::ValidateFix
-                )
-                || self.repairs.contains_key(&e.epoch)
+            !self.recovery.contains_key(&e.epoch)
+                && ((e.held && !(e.phase == Phase::External && admitted(e)))
+                    || matches!(
+                        e.phase,
+                        Phase::Repair | Phase::Attention | Phase::ValidateFix
+                    )
+                    || self.repairs.contains_key(&e.epoch))
         }) {
             let status = self.repairs.get(&e.epoch);
             let retry = if e.restart_after > 0 {
@@ -1299,7 +1732,14 @@ impl View {
                     ),
                 );
             }
-            let rows = if width >= 100 {
+            let rows = if self.mode == RECOVERY_MODE {
+                let state = if e.held || e.phase == Phase::Attention {
+                    "Awaiting review"
+                } else {
+                    "Ticket history"
+                };
+                vec![format!("{:>5}  {state}   {}", e.epoch, label(&e.reason))]
+            } else if width >= 100 {
                 vec![format!(
                     "{:>5}  {:<16} {:>5}  {:>5}  {:>5}  {:<16}  {}",
                     e.epoch,
@@ -1328,12 +1768,13 @@ impl View {
             });
         }
         List {
-            header: if width >= 100 {
-                "Epoch  State              Try  Calls   Open  Retry UTC         Reason"
+            header: if self.mode == RECOVERY_MODE {
+                Self::repair_header(width)
+            } else if width >= 100 {
+                "Epoch  State              Try  Calls   Open  Retry UTC         Reason".into()
             } else {
-                "Epoch  State"
-            }
-            .into(),
+                "Epoch  State".into()
+            },
             items,
             empty: "No open incidents or repair history.",
         }
@@ -1466,6 +1907,7 @@ impl Browser {
         let medium = w >= 68;
         let compact = h < 19 || self.detail;
         let title = v.headline();
+        let repairing = v.mode == RECOVERY_MODE;
         if title.chars().count() + 2 <= w {
             let mut heading = vec![];
             if wide && title.chars().count() + 16 <= w {
@@ -1493,16 +1935,17 @@ impl Browser {
                 );
                 rows.push(Line::from(format!("{} missing", v.missing)).fg(TEXT));
             }
-            rows.push(
-                Line::from(format!(
-                    "{}–{}   {}{}",
-                    v.first,
-                    v.last,
-                    v.mode,
-                    v.unresolved()
-                ))
-                .fg(MUTED),
-            );
+            let mode = format!("{}–{}   {}{}", v.first, v.last, v.mode, v.unresolved());
+            if repairing && mode.chars().count() > w {
+                if !compact {
+                    rows.push(
+                        Line::from(format!("{}–{}{}", v.first, v.last, v.unresolved())).fg(TEXT),
+                    );
+                }
+                rows.push(Line::from(v.mode).fg(AQUA).bold());
+            } else {
+                rows.push(Line::from(mode).fg(MUTED));
+            }
             let proofs = format!(
                 "{} prior audits   {} new landings",
                 v.audits,
@@ -1514,6 +1957,10 @@ impl Browser {
                 rows.push(Line::from(format!("{} prior audits", v.audits)).fg(OK));
                 rows.push(Line::from(format!("{} new landings", v.landed.len())).fg(OK));
             }
+        }
+        if repairing && !self.detail {
+            let counts = v.repair_counts(w.saturating_sub(2));
+            rows.push(Line::from(format!("  {counts}")).fg(AQUA).bold());
         }
         if !compact {
             let (prior, pending, disputed) = v.backlog();
@@ -1674,6 +2121,7 @@ impl Browser {
             let epoch = item
                 .key
                 .strip_prefix("epoch:")
+                .or_else(|| item.key.strip_prefix("recovery:"))
                 .map_or(String::new(), |n| format!(" · Epoch {n}"));
             let counts = format!("{}/{}", self.index + 1, list.items.len());
             let caption = format!("  {}{epoch}   {counts}", TABS[self.tab]);
@@ -1704,12 +2152,28 @@ impl Browser {
             if list.items.is_empty() {
                 rows.push(Line::from(format!("   {}", list.empty)).fg(GOLD));
             }
-            let lines_per = list.items.first().map_or(1, |i| i.rows.len());
-            self.page = (h.saturating_sub(rows.len() + reserve) / lines_per).max(1);
-            self.scroll = self
-                .scroll
-                .min(self.index)
-                .max((self.index + 1).saturating_sub(self.page));
+            // Repair actions with summaries may span more lines than their
+            // neighboring jobs. Keep the selected record in the viewport.
+            let room = h.saturating_sub(rows.len() + reserve).max(1);
+            self.scroll = self.scroll.min(self.index);
+            let mut top = self.index;
+            let mut used = list.items.get(top).map_or(0, |i| i.rows.len());
+            while top > self.scroll && used + list.items[top - 1].rows.len() <= room {
+                top -= 1;
+                used += list.items[top].rows.len();
+            }
+            self.scroll = top;
+            let mut used = 0;
+            self.page = list
+                .items
+                .iter()
+                .skip(self.scroll)
+                .take_while(|i| {
+                    used += i.rows.len();
+                    used <= room
+                })
+                .count()
+                .max(1);
             for (index, item) in list
                 .items
                 .iter()
@@ -1885,7 +2349,7 @@ impl Browser {
                 }
                 if c != 'f' && state::get::<String>(&db.conn, "mode")?.as_deref() == Some("shadow")
                 {
-                    self.inform("Shadow mode. Execution controls are disabled.");
+                    self.inform("Replay controls are disabled. Press f to replan.");
                     return Ok(true);
                 }
                 let action = match c {
@@ -2034,6 +2498,278 @@ mod tests {
             "INSERT INTO tickets VALUES('test',201,'repair','never shown',NULL)",
             [],
         )?;
+        Ok(())
+    }
+    #[test]
+    fn live_recovery_tracks_generation_and_keeps_replay_disabled() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let stamp = state::now();
+        let registered = engine::register(&db, false)?;
+        let before = reader.conn.total_changes();
+        for (n, stage) in [(201, "Retry"), (202, "Queued"), (203, "Coding")] {
+            state::put(
+                &db.conn,
+                &format!("recovery:{n}"),
+                &serde_json::json!({
+                    "stage":stage, "detail":format!("Check evidence for {n}"),
+                    "checked":stamp-20, "due":if n==201 {stamp+180}else{0},
+                    "attempts":3, "verified":4, "total":5, "summary":"Bound the archive root",
+                    "private_notes":"never render"
+                }),
+            )?;
+        }
+        state::put(&db.conn, "recovery_generation", &(db.generation - 1))?;
+        assert!(!text(&reader, false)?.contains("Check evidence"));
+        state::put(&db.conn, "recovery_generation", &db.generation)?;
+        let mut view = View::read(&reader)?;
+        view.at = stamp;
+        assert_eq!(view.mode, RECOVERY_MODE);
+        assert!(view.shadow() && view.holds().count() == 0 && view.active().is_empty());
+        assert_eq!(
+            view.recovery_rows()
+                .iter()
+                .map(|(e, _)| e.epoch)
+                .collect::<Vec<_>>(),
+            [203, 202, 201]
+        );
+        for all in [false, true] {
+            let out = text(&reader, all)?;
+            for expected in [
+                RECOVERY_MODE,
+                "1 running",
+                "1 queued",
+                "1 retry",
+                "4/5 verified",
+                "3 model turns",
+                "Check evidence for 201",
+                "Coding",
+                "Bound the archive root",
+                "due in",
+            ] {
+                assert!(out.contains(expected), "missing {expected} in {out}");
+            }
+            for rejected in ["Held epochs", "never render", "PRIVATE", "never shown"] {
+                assert!(!out.contains(rejected));
+            }
+        }
+        for list in [view.lanes(104), view.repair_list(104)] {
+            assert_eq!(list.items.len(), 3);
+            assert!(list.items[0].rows.join(" ").contains("updated 20s ago"));
+            assert!(list.items[2].rows.join(" ").contains("due in 3m 00s"));
+            let details = list.items[2].detail.join(" ");
+            for part in [
+                "Previous reason",
+                "Next check",
+                "Last update",
+                "3 model turns",
+            ] {
+                assert!(details.contains(part), "{details}");
+            }
+        }
+        for tab in [0, 3] {
+            for width in [34, 68, 80, 145] {
+                let mut b = Browser::default();
+                b.switch(tab);
+                let rows = b.compose(&view, width, 24);
+                let display = rows
+                    .iter()
+                    .map(|s| clip(&s.to_string(), width))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert!(
+                    display.contains(RECOVERY_MODE) && display.contains("Coding"),
+                    "{display}"
+                );
+                assert!(!display.contains("r resume"));
+                if width >= 68 {
+                    assert!(display.contains("f replan"));
+                }
+                b.key(KeyCode::End, &reader)?;
+                let rows = b.compose(&view, width, 24);
+                assert!(rows.iter().any(|s| s.to_string().contains("Retry")));
+            }
+        }
+        let mut browser = Browser::default();
+        for c in ['p', 'r', 'd', 'f'] {
+            browser.key(KeyCode::Char(c), &reader)?;
+        }
+        let reqs: Vec<_> = fs::read_dir(&db.dir)?
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("request-"))
+            .collect();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&fs::read(reqs[0].path())?)?["action"],
+            "replan"
+        );
+        drop(registered);
+        let offline = text(&reader, false)?;
+        assert!(
+            offline.contains("OFFLINE")
+                && !offline.contains(RECOVERY_MODE)
+                && !offline.contains("Coding")
+        );
+        assert_eq!(reader.conn.total_changes(), before);
+        Ok(())
+    }
+    #[test]
+    fn repair_stages_keep_analysis_proposals_and_confirmations_distinct() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        let _active = engine::register(&db, false)?;
+        state::put(&db.conn, "recovery_generation", &db.generation)?;
+        let stamp = state::now();
+        let set = |n: u64, stage: &str| {
+            state::put(
+                &db.conn,
+                &format!("recovery:{n}"),
+                &serde_json::json!({
+                    "stage":stage,"detail":"Inspect evidence","checked":stamp,"due":stamp+120,
+                    "verified":2,"total":3,"attempts":1
+                }),
+            )
+        };
+        set(201, "Reviewed")?;
+        set(202, "Proposal")?;
+        set(203, "Tested")?;
+        let v = View::read(&reader)?;
+        for listing in [
+            v.lanes(110),
+            v.repair_list(110),
+            v.lanes(30),
+            v.repair_list(30),
+        ] {
+            let records = &listing.items;
+            assert_eq!(
+                records.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(),
+                ["recovery:203", "recovery:202", "recovery:201"]
+            );
+            for (item, meaning) in records.iter().zip([
+                "Tests confirmed the correction. No rollout.",
+                "Syntax checked only. No rollout.",
+                "Analysis only. No correction confirmed.",
+            ]) {
+                let visible = item
+                    .rows
+                    .join(" ")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                assert!(visible.contains(meaning), "{visible}");
+                assert!(item.detail.join(" ").contains(meaning));
+            }
+            assert_ne!(records[1].tint, OK);
+            assert_ne!(records[2].tint, OK);
+        }
+        for all in [false, true] {
+            let status = text(&reader, all)?;
+            for phrase in [
+                "Analysis only",
+                "Syntax checked only",
+                "Tests confirmed the correction",
+                "1 proposal",
+                "1 tested",
+                "1 analysis only",
+                "No rollout",
+                "Suggested",
+            ] {
+                assert!(status.contains(phrase), "{phrase} missing in {status}");
+            }
+            assert!(!status.contains("0 awaiting review"));
+        }
+        set(202, "Patch ready")?;
+        let status = text(&reader, false)?;
+        assert!(status.contains("Proposal") && status.contains("Syntax checked only"));
+        assert!(!status.contains("Patch ready"));
+        Ok(())
+    }
+    #[test]
+    fn repair_work_precedes_capacity_and_scheduled_rechecks() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        let _active = engine::register(&db, false)?;
+        state::put(&db.conn, "recovery_generation", &db.generation)?;
+        let now = state::now();
+        let set = |n: u64, stage: &str| {
+            state::put(
+                &db.conn,
+                &format!("recovery:{n}"),
+                &serde_json::json!({
+                    "stage":stage,"detail":"Inspect evidence","checked":now,"due":now+60
+                }),
+            )
+        };
+        set(201, "Capacity")?;
+        set(202, "Checking")?;
+        set(203, "Investigating")?;
+        let v = View::read(&reader)?;
+        for width in [28, 34, 66, 118] {
+            let counts = v.repair_counts(width);
+            assert!(
+                counts.contains("2 running") && counts.contains("1 capacity"),
+                "{counts}"
+            );
+            assert!(!counts.contains("waiting") && counts.len() <= width);
+        }
+        for listing in [v.lanes(80), v.repair_list(80)] {
+            assert!(listing.items[0].rows[0].contains("Checking"));
+            assert!(listing.items[1].rows[0].contains("Investigating"));
+            assert!(listing.items[2].rows[0].contains("Capacity"));
+            assert!(listing.items[2].rows[0].contains("recheck"));
+        }
+        set(202, "Recheck")?;
+        set(203, "Retry")?;
+        let status = text(&reader, false)?;
+        assert!(
+            status.contains("1 retry")
+                && status.contains("1 recheck")
+                && status.contains("1 capacity")
+        );
+        let mut e = db.epoch(203)?;
+        e.operation = Some(Uuid::new_v4());
+        db.save(&mut e, "test")?;
+        assert_eq!(
+            View::read(&reader)?.activity(),
+            "1 replay or delivery job active"
+        );
+        Ok(())
+    }
+    #[test]
+    fn recovery_state_filters_fields_and_keeps_replay_separate() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        let online = engine::register(&db, false)?;
+        state::put(&db.conn, "recovery_generation", &db.generation)?;
+        state::put(
+            &db.conn,
+            "recovery:201",
+            &serde_json::json!({
+                "stage":"Checking patch","detail":"Check build","checked":state::now(),"due":0,
+                "turns":1,"summary":"Bearer PRIVATE"
+            }),
+        )?;
+        state::put(
+            &db.conn,
+            "recovery:202",
+            &serde_json::json!({"stage": "invalid PRIVATE"}),
+        )?;
+        let mut e = db.epoch(203)?;
+        e.operation = Some(Uuid::new_v4());
+        e.phase = Phase::Generate;
+        db.save(&mut e, "test")?;
+        let v = View::read(&reader)?;
+        assert_eq!(v.active().len(), 1);
+        let listed = v.lanes(100);
+        assert_eq!(listed.items[0].key, "epoch:203");
+        assert_eq!(listed.items[1].key, "recovery:201");
+        let out = text(&reader, false)?;
+        assert!(
+            out.contains("Checking patch")
+                && out.contains("1 model turn")
+                && out.contains("Unreadable progress")
+        );
+        assert!(!out.contains("PRIVATE"));
+        drop(online);
+        let _enabled = engine::register(&db, true)?;
+        assert!(View::read(&reader)?.recovery.is_empty());
         Ok(())
     }
     #[test]

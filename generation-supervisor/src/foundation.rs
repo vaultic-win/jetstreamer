@@ -116,6 +116,9 @@ impl Reader {
         self.json(&bound(x)?)
     }
 }
+pub(crate) fn read_metadata(r: &Bound, sudo: bool) -> Result<V> {
+    Reader { sudo }.json(r)
+}
 fn process_exe(pid: u32, sudo: bool) -> Result<PathBuf> {
     let path = format!("/proc/{pid}/exe");
     if let Ok(p) = fs::read_link(&path) {

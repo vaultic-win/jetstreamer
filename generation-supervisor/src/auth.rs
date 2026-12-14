@@ -8,7 +8,7 @@
 //! Recover a login only in the operator's own terminal using [login_hint].
 //! Follow a login with an exact generation probe. A listed account on its own
 //! proves neither current credentials nor Requester Pays authorization.
-use crate::replay::{Gcloud, ReplayPlan};
+use crate::replay::{Gcloud, ReplayPlan, Snapshot};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{
@@ -121,14 +121,14 @@ pub fn classify(stderr: &[u8]) -> String {
             }
         })
     };
-    (if has(&["serviceusage.services.use","userprojectaccessdenied","requester pays","billing project","billing account","user project"]) {
+    (if has(&["serviceusage.services.use","userprojectaccessdenied","requester pays","billing project","billing account","user project","userprojectmissing","billingdisabled"]) {
         "GCS billing denied: ask the billing administrator to check serviceusage.services.use on the approved project"
+    } else if has(&["invalid_grant","invalid_rapt","reauth","auth login","login required","interaction_required","no credential","401","unauthenticated","credentials have been revoked"]) {
+        "GCS sign-in required: refresh the selected personal gcloud login in your own terminal"
     } else if has(&["storage.objects.list"]) {
         "GCS listing denied: the source owner must authorize storage.objects.list"
     } else if has(&["storage.objects.get","403","forbidden","permission denied","accessdenied","permission_denied"]) {
         "GCS read denied: the source owner must authorize storage.objects.get on the selected generation"
-    } else if has(&["invalid_grant","invalid_rapt","reauth","auth login","login required","interaction_required","no credential","401","unauthenticated","credentials have been revoked"]) {
-        "GCS sign-in required: refresh the selected personal gcloud login in your own terminal"
     } else if has(&["404","no urls matched","not found","no such object","generation mismatch","conditionnotmet","412"]) {
         "GCS source changed: reselect and verify the pinned generation"
     } else if has(&["429","timeout","timed out","unavailable","connection","internal error","500","502","503","504"]) {
@@ -172,6 +172,22 @@ fn drain(stream: &mut (impl Read + AsRawFd), output: &mut Vec<u8>) -> Result<boo
         }
     }
 }
+
+// Only sanitized SDK diagnostics may cross the recovery queue boundary.
+#[derive(Debug)]
+struct SdkDiagnostic(String);
+impl std::fmt::Display for SdkDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+fn recovery_error(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast::<SdkDiagnostic>() {
+        Ok(failure) => anyhow::Error::msg(failure),
+        Err(_) => anyhow::anyhow!("GCS personal SDK or private configuration unavailable"),
+    }
+}
+
 fn run(executable: &Path, config: &Path, args: &[String]) -> Result<Vec<u8>> {
     safe_paths(executable, config)?;
     let mut child = Command::new(executable)
@@ -198,14 +214,18 @@ fn run(executable: &Path, config: &Path, args: &[String]) -> Result<Vec<u8>> {
         }
         let deadline = Instant::now() + Duration::from_secs(45);
         loop {
-            ensure!(Instant::now() < deadline, "gcloud probe timed out");
+            if Instant::now() >= deadline {
+                return Err(anyhow::Error::msg(SdkDiagnostic(classify(b"timed out"))));
+            }
             let out_done = drain(&mut out, &mut stdout)?;
             let err_done = drain(&mut err, &mut stderr)?;
             if out_done
                 && err_done
                 && let Some(status) = child.try_wait()?
             {
-                ensure!(status.success(), "{}", classify(&stderr));
+                if !status.success() {
+                    return Err(anyhow::Error::msg(SdkDiagnostic(classify(&stderr))));
+                }
                 return Ok(stdout);
             }
             std::thread::sleep(Duration::from_millis(25));
@@ -284,10 +304,26 @@ fn check_properties(raw: &[u8]) -> Result<()> {
     Ok(())
 }
 
+// With no overrides gcloud emits null for an overrides-only projection.
+// Keep a populated field in the reply. Account selection still uses auth list.
+const CONFIG_PROJECTION: &str = concat!(
+    "--format=json(core.account,auth.impersonate_service_account,auth.access_token_file,",
+    "auth.credential_file_override,auth.login_config_file,auth.disable_credentials,",
+    "api_endpoint_overrides.storage)"
+);
+
 /// Active personal login first. Multiple accounts require explicit selection.
 pub fn discover(executable: &Path, config: &Path) -> Result<Vec<String>> {
-    check_properties(&run(executable,config,&["--quiet".into(),"config".into(),"list".into(),
-        "--format=json(auth.impersonate_service_account,auth.access_token_file,auth.credential_file_override,auth.login_config_file,auth.disable_credentials,api_endpoint_overrides.storage)".into()])?)?;
+    check_properties(&run(
+        executable,
+        config,
+        &[
+            "--quiet".into(),
+            "config".into(),
+            "list".into(),
+            CONFIG_PROJECTION.into(),
+        ],
+    )?)?;
     accounts(&run(
         executable,
         config,
@@ -323,9 +359,206 @@ pub fn refresh(gcloud: &Gcloud, plan: &ReplayPlan) -> Result<()> {
     plan.accept_preflight(&run(&job.program, &gcloud.config, &job.args)?)
 }
 
+// Recovery exercises just the terminal metadata request in the reviewed
+// epoch264_114163221_native_source request plan. No listing or object download.
+fn recovery_target() -> Snapshot {
+    Snapshot {
+        bucket: "mainnet-beta-ledger-us-ny5".into(),
+        name: "114047032/hourly/snapshot-114163221-ABwHacggRKdhzfX8JVTtKdNpampbVfNMxiJePMW67Yr8.tar.zst".into(),
+        generation: "1641253016221218".into(),
+        size: 15_704_123_032,
+        crc32c: "I9/+gg==".into(),
+        md5_hash: Some("tn82v8q+h2b2UnTpU4gMSw==".into()),
+    }
+}
+const RECOVERY_ETAG: &str = "CKLskvjflvUCEAE=";
+
+fn recover(
+    project: &str,
+    discover_login: impl FnOnce() -> Result<Vec<String>>,
+    describe: impl FnOnce(&[String]) -> Result<Vec<u8>>,
+) -> Result<serde_json::Value> {
+    ensure!(
+        !project.is_empty()
+            && !project.starts_with('-')
+            && project
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+        "invalid Requester Pays project"
+    );
+    let accounts = discover_login().map_err(recovery_error)?;
+    let account = match accounts.as_slice() {
+        [account] if personal(account) => account,
+        [] => bail!("{}", classify(b"login required")),
+        _ => bail!("GCS recovery requires one unambiguous personal login"),
+    };
+    let target = recovery_target();
+    let args = [
+        "storage".into(),
+        "objects".into(),
+        "describe".into(),
+        target.uri(),
+        "--format=json".into(),
+        "--quiet".into(),
+        format!("--account={account}"),
+        format!("--billing-project={project}"),
+    ];
+    let raw = describe(&args).map_err(recovery_error)?;
+    #[derive(Deserialize)]
+    struct Etag {
+        etag: String,
+    }
+    ensure!(
+        target.accept_metadata(&raw).is_ok()
+            && serde_json::from_slice::<Etag>(&raw).is_ok_and(|e| e.etag == RECOVERY_ETAG),
+        "GCS recovery metadata differs from the pinned generation"
+    );
+    Ok(serde_json::json!({
+        "epoch": 264, "slot": 114163221, "generation": target.generation,
+        "size": target.size, "crc32c": target.crc32c, "md5": target.md5_hash,
+        "etag": RECOVERY_ETAG, "metadata_sha256": crate::state::sha(raw),
+        "metadata_only": true, "payload_bytes_read": 0, "authenticated": true,
+    }))
+}
+
+/// One billed metadata check using the login owner's private SDK configuration.
+/// The queue owns retries. Discovery and describe share run's isolated sdk_env.
+pub fn recovery_probe(project: &str) -> Result<serde_json::Value> {
+    let executable = Path::new("/home/linuxbrew/.linuxbrew/bin/gcloud");
+    let home = std::env::var_os("HOME").context("GCS login owner home unavailable")?;
+    let config = Path::new(&home).join(".config/gcloud");
+    recover(
+        project,
+        || discover(executable, &config),
+        |args| run(executable, &config, args),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn login() -> Result<Vec<String>> {
+        Ok(vec!["private@example.org".into()])
+    }
+
+    fn terminal() -> serde_json::Value {
+        serde_json::json!({
+            "bucket":"mainnet-beta-ledger-us-ny5",
+            "name":"114047032/hourly/snapshot-114163221-ABwHacggRKdhzfX8JVTtKdNpampbVfNMxiJePMW67Yr8.tar.zst",
+            "generation":"1641253016221218", "size":15704123032u64,
+            "crc32c_hash":"I9/+gg==", "md5_hash":"tn82v8q+h2b2UnTpU4gMSw==",
+            "etag":"CKLskvjflvUCEAE=",
+            "storage_url":"gs://mainnet-beta-ledger-us-ny5/114047032/hourly/snapshot-114163221-ABwHacggRKdhzfX8JVTtKdNpampbVfNMxiJePMW67Yr8.tar.zst#1641253016221218",
+            "metadata":{"owner":"private@example.org","unrelated":"secret-value"}
+        })
+    }
+
+    #[test]
+    fn recovery_pins_one_billed_describe_and_returns_only_safe_evidence() {
+        let source = terminal();
+        let raw = serde_json::to_vec(&source).unwrap();
+        let receipt = recover("project-123", login, |args| {
+            assert_eq!(
+                args,
+                [
+                    "storage",
+                    "objects",
+                    "describe",
+                    source["storage_url"].as_str().unwrap(),
+                    "--format=json",
+                    "--quiet",
+                    "--account=private@example.org",
+                    "--billing-project=project-123",
+                ]
+            );
+            Ok(raw.clone())
+        })
+        .unwrap();
+        assert_eq!(receipt["metadata_sha256"], crate::state::sha(&raw));
+        assert_eq!(receipt["slot"], 114163221);
+        assert_eq!(receipt["size"], source["size"]);
+        assert_eq!(receipt["generation"], source["generation"]);
+        assert_eq!(receipt["payload_bytes_read"], 0);
+        for private in [
+            "private@",
+            "gs://",
+            "snapshot-",
+            "secret-value",
+            "project-123",
+        ] {
+            assert!(!receipt.to_string().contains(private));
+        }
+    }
+
+    #[test]
+    fn recovery_refuses_missing_conflicting_or_duplicate_metadata() {
+        for field in [
+            "name",
+            "bucket",
+            "storage_url",
+            "size",
+            "generation",
+            "etag",
+            "crc32c_hash",
+            "md5_hash",
+            "crc32c",
+            "md5Hash",
+            "id",
+        ] {
+            let mut raw = terminal();
+            raw[field] = "secret-value".into();
+            let e = recover("approved", login, |_| Ok(serde_json::to_vec(&raw)?)).unwrap_err();
+            assert!(!format!("{e:#}").contains("secret-value"));
+        }
+        let duplicate = terminal()
+            .to_string()
+            .replacen('{', "{\"etag\":\"bad\",", 1);
+        for raw in [
+            duplicate.into_bytes(),
+            vec![b' '; LIMIT + 1],
+            b"secret-value".to_vec(),
+            {
+                let mut value = terminal();
+                value.as_object_mut().unwrap().remove("etag");
+                serde_json::to_vec(&value).unwrap()
+            },
+        ] {
+            assert!(recover("approved", login, |_| Ok(raw)).is_err());
+        }
+    }
+
+    #[test]
+    fn recovery_never_switches_login_or_leaks_an_sdk_error() {
+        for bad in ["", "--project", "a b", "a\n--flag"] {
+            assert!(recover(bad, || unreachable!(), |_| unreachable!()).is_err());
+        }
+        for accounts in [
+            vec![],
+            vec!["private@example.org".into(), "other@example.org".into()],
+            vec!["private@sample.iam.gserviceaccount.com".into()],
+        ] {
+            let e = recover("approved", || Ok(accounts), |_| unreachable!()).unwrap_err();
+            assert!(!format!("{e:#}").contains('@'));
+        }
+        for (stderr, expected) in [
+            ("403 reauth related error (invalid_rapt)", "sign-in"),
+            ("403 serviceusage.services.use", "billing"),
+            ("userProjectMissing", "billing"),
+            ("403 storage.objects.get", "read denied"),
+            ("429", "temporary"),
+        ] {
+            let raw = format!("{stderr} /home/private private@example.org secret-value");
+            let diagnostic = SdkDiagnostic(classify(raw.as_bytes()));
+            let e =
+                recover("approved", login, |_| Err(anyhow::Error::msg(diagnostic))).unwrap_err();
+            assert!(e.to_string().contains(expected));
+            assert!(!format!("{e:#}").contains("private"));
+            assert!(!format!("{e:#}").contains("secret-value"));
+        }
+        let e = recover("approved", || bail!("secret-value"), |_| unreachable!()).unwrap_err();
+        assert!(!format!("{e:#}").contains("secret-value"));
+    }
     #[test]
     fn discover_only_named_personal_users() {
         assert!(accounts(b"[]").unwrap().is_empty());
@@ -342,6 +575,22 @@ mod tests {
         ] {
             assert!(!personal(bad));
         }
+    }
+
+    #[test]
+    fn discovery_projects_a_clean_login_without_accepting_null_or_overrides() {
+        assert_eq!(
+            CONFIG_PROJECTION,
+            "--format=json(core.account,auth.impersonate_service_account,auth.access_token_file,auth.credential_file_override,auth.login_config_file,auth.disable_credentials,api_endpoint_overrides.storage)"
+        );
+        check_properties(br#"{"core":{"account":"user@example.org"}}"#).unwrap();
+        assert!(check_properties(b"null").is_err());
+        assert!(
+            check_properties(
+                br#"{"core":{"account":"user@example.org"},"auth":{"disable_credentials":true}}"#
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -71,7 +71,12 @@ enum Cmd {
     },
     /// Attach a read-only terminal to the controller. Ctrl+C detaches.
     Tui,
-    /// Run the scheduler. Without --execute the owner is read-only outside the state directory.
+    /// Show a source recovery job and its latest checked proposal.
+    Recovery {
+        #[arg(long)]
+        epoch: u64,
+    },
+    /// Run the scheduler. Plain run is read-only outside the state directory.
     Run {
         #[arg(long)]
         range: Option<String>,
@@ -83,6 +88,18 @@ enum Cmd {
         sudo_read: bool,
         #[arg(long, requires = "sha256")]
         execute: Option<PathBuf>,
+        /// Audit imported holds and run isolated Astra Ultra repair turns.
+        #[arg(long, conflicts_with_all=["once","execute","range"],requires_all=["revision","codex"])]
+        recover: Option<PathBuf>,
+        /// Exact source commit to analyze.
+        #[arg(long, requires = "recover")]
+        revision: Option<String>,
+        /// Trusted Codex CLI executable.
+        #[arg(long, requires = "recover")]
+        codex: Option<PathBuf>,
+        /// Probe pinned GCS metadata with the existing personal login.
+        #[arg(long, requires = "recover")]
+        billing_project: Option<String>,
         #[arg(long, requires = "execute")]
         sha256: Option<String>,
         #[arg(long, requires = "execute")]
@@ -323,6 +340,10 @@ fn main() -> Result<()> {
             headless,
             sudo_read,
             execute,
+            recover,
+            revision,
+            codex,
+            billing_project,
             sha256,
             resume,
         } => {
@@ -341,7 +362,17 @@ fn main() -> Result<()> {
             let config = execute
                 .map(|path| engine::load_config(&db, &path, sha256.as_deref().unwrap_or_default()))
                 .transpose()?;
+            let recovery = match recover {
+                Some(repository) => Some(generation_supervisor::recovery::Options {
+                    repository,
+                    revision: revision.context("missing revision")?,
+                    codex: codex.context("missing Codex")?,
+                    billing_project,
+                }),
+                None => None,
+            };
             let opt = engine::Options {
+                recovery,
                 config,
                 once,
                 sudo_read,
@@ -405,6 +436,9 @@ fn main() -> Result<()> {
                         valid_until: 0,
                         transfers: Default::default(),
                     })
+                }
+                Cmd::Recovery { epoch } => {
+                    print(&generation_supervisor::recovery::explain(&db, epoch)?)
                 }
                 Cmd::Explain { epoch, evidence } => {
                     let row = db.epoch(epoch)?;

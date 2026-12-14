@@ -45,7 +45,7 @@ fn schema() -> Value {
             "diagnosis":{"type":"string","enum":DIAGNOSES},"summary":{"type":"string"},
             "patch":{"type":"string"}}}})
 }
-fn safe(s: &str) -> bool {
+pub(crate) fn safe(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
     ![
         "authorization:",
@@ -63,7 +63,7 @@ fn safe(s: &str) -> bool {
     .iter()
     .any(|p| lower.contains(p))
 }
-fn production_rules(rules: &str) -> Result<Vec<Value>> {
+pub(crate) fn production_rules(rules: &str) -> Result<Vec<Value>> {
     let mut sections = vec![];
     for heading in [
         "### Public playback for archive publication and historical audits",

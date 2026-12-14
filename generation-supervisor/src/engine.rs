@@ -2005,6 +2005,7 @@ fn cycle(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<()> 
     Ok(())
 }
 pub struct Options {
+    pub recovery: Option<crate::recovery::Options>,
     pub config: Option<Config>,
     pub once: bool,
     pub sudo_read: bool,
@@ -2016,6 +2017,14 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         !options.resume || enabled.is_some(),
         "shadow mode cannot resume admissions"
     );
+    ensure!(
+        options.recovery.is_none() || (enabled.is_none() && !options.once),
+        "recovery runs separately from the production writer"
+    );
+    let mut recovery = options
+        .recovery
+        .map(|opts| crate::recovery::Recovery::start(db, opts))
+        .transpose()?;
     let limits = enabled.map(|c| c.limits.clone()).unwrap_or_default();
     let _locks = enabled.map(|c| leases(db, c)).transpose()?;
     let release = enabled.map(|c| c.validate(db)).transpose()?;
@@ -2084,6 +2093,9 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             // A replan can happen without a new owner check. Keep the two
             // timestamps separate so a shadow view can show its actual age.
             put(&db.conn, "owners_checked", &(db.generation, last_legacy))?;
+        }
+        if let Some(worker) = &mut recovery {
+            gate(&db.conn, "recovery", worker.tick(db, options.sudo_read))?;
         }
         if enabled.is_some() {
             dirty |= poll(db)?;

@@ -71,6 +71,25 @@ The last four are JSON maps keyed by decimal epoch. Use empty maps for absent da
 
 **Imported ownership is observational.** Existing jobs keep their original controllers, artifacts and publication rights. The supervisor neither takes over their processes nor deletes their files. An outstanding local owner blocks new starts because its remaining disk growth is uncertain. A missing PID alone cannot release the claim.
 
+### Investigate a paused Foundation import
+
+Use this mode instead of a shadow controller when the imported 201–300 campaign is paused. It can use paid model calls. The optional billing project enables a Google Cloud metadata lookup for the pinned epoch 264 snapshot with the login owner's personal gcloud configuration. Omit that option to skip the lookup.
+
+```sh
+REPO="$(git rev-parse --show-toplevel)"
+"$GS" run --headless --sudo-read --recover "$REPO" \
+  --revision "$(git -C "$REPO" rev-parse HEAD)" --codex "$(command -v codex)" \
+  --billing-project principal-lane-200702
+# In a second terminal with the same state directory
+"$GS" recovery --epoch 230
+```
+
+The controller checks selected receipts, reprices the full disk needs of each identified cohort and inspects legacy owners. In this mode `--sudo-read` also permits bounded reads of named exit records, matching journal entries and epoch 256 TCP counters. The monitor shows traffic only for the same service invocation and comparable sockets. Traffic never counts toward verified progress or an ETA. The personal login probe uses ordinary SDK refresh, retries a failed check after 15 minutes and rechecks a success after 45 minutes. The login owner must handle any interactive sign-in or MFA.
+
+Up to six isolated Astra Ultra turns can review source concurrently. The controller persists history per epoch, reuses results for unchanged inputs and retries failed calls with backoff. It supplies selected facts and pinned source to each turn. Agents have no shell or production access. A **Proposal** passed a text and syntax check. **Tested** refers only to the named source contract. **Recheck** waits for fresh evidence or a prerequisite. **Capacity** means the modeled cohort exceeds current available space. Clearing that estimate opens an investigation.
+
+Recovery never applies arbitrary edits, starts a replay, publishes to R2, releases an owner or cleans imported files. A reviewed correction must land in the repository and be selected by revision on restart. Actual execution requires the separate qualified release described below.
+
 ### Closing a legacy claim
 
 After collecting the actual terminal and physical drain evidence, run a shadow check to record that the original invocation no longer matches. With the campaign paused and controller stopped, use the following command to release only that resource claim.

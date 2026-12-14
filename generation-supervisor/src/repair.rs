@@ -25,7 +25,7 @@ use std::{
 };
 use uuid::Uuid;
 
-mod provider;
+pub(crate) mod provider;
 mod sandbox;
 #[cfg(test)]
 mod tests;
