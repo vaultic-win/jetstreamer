@@ -359,25 +359,12 @@ pub fn refresh(gcloud: &Gcloud, plan: &ReplayPlan) -> Result<()> {
     plan.accept_preflight(&run(&job.program, &gcloud.config, &job.args)?)
 }
 
-// Recovery exercises just the terminal metadata request in the reviewed
-// epoch264_114163221_native_source request plan. No listing or object download.
-fn recovery_target() -> Snapshot {
-    Snapshot {
-        bucket: "mainnet-beta-ledger-us-ny5".into(),
-        name: "114047032/hourly/snapshot-114163221-ABwHacggRKdhzfX8JVTtKdNpampbVfNMxiJePMW67Yr8.tar.zst".into(),
-        generation: "1641253016221218".into(),
-        size: 15_704_123_032,
-        crc32c: "I9/+gg==".into(),
-        md5_hash: Some("tn82v8q+h2b2UnTpU4gMSw==".into()),
-    }
-}
-const RECOVERY_ETAG: &str = "CKLskvjflvUCEAE=";
+pub(crate) const RECOVERY_PINS: &str =
+    "scripts/horizon_foundation_delivery247_20261124/epoch264_114163221_native_source/pins.json";
+const PINS_SHA: &str = "f5a27422c3105a9b0524fa70c57a3343f76be436535e177ab76d5c007554ad3a";
+const SLOTS: [u64; 3] = [114128536, 114156709, 114163221];
 
-fn recover(
-    project: &str,
-    discover_login: impl FnOnce() -> Result<Vec<String>>,
-    describe: impl FnOnce(&[String]) -> Result<Vec<u8>>,
-) -> Result<serde_json::Value> {
+pub(crate) fn billing_arg(project: &str) -> Result<String> {
     ensure!(
         !project.is_empty()
             && !project.starts_with('-')
@@ -386,49 +373,111 @@ fn recover(
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
         "invalid Requester Pays project"
     );
+    Ok(format!("--billing-project={project}"))
+}
+
+#[derive(Deserialize)]
+struct Pin {
+    bucket: String,
+    name: String,
+    generation: String,
+    size: u64,
+    crc32c: String,
+    md5: String,
+    etag: String,
+    url: String,
+}
+fn targets(pins: &str) -> Result<Vec<(u64, Snapshot, String)>> {
+    ensure!(
+        crate::state::sha(pins) == PINS_SHA,
+        "epoch 264 pin set changed"
+    );
+    #[derive(Deserialize)]
+    struct Document {
+        gcs: BTreeMap<u64, Pin>,
+    }
+    let mut doc: Document = serde_json::from_str(pins)?;
+    ensure!(doc.gcs.len() == SLOTS.len(), "pin count");
+    SLOTS
+        .into_iter()
+        .map(|slot| {
+            let pin = doc.gcs.remove(&slot).context("missing generation")?;
+            let target = Snapshot {
+                bucket: pin.bucket,
+                name: pin.name,
+                generation: pin.generation,
+                size: pin.size,
+                crc32c: pin.crc32c,
+                md5_hash: Some(pin.md5),
+            };
+            ensure!(
+                target.uri() == pin.url && target.name.contains(&format!("/snapshot-{slot}-")),
+                "pinned snapshot slot"
+            );
+            Ok((slot, target, pin.etag))
+        })
+        .collect()
+}
+
+fn recover(
+    project: Option<&str>,
+    pins: &str,
+    discover_login: impl FnOnce() -> Result<Vec<String>>,
+    mut describe: impl FnMut(&[String]) -> Result<Vec<u8>>,
+) -> Result<serde_json::Value> {
+    let billing = project.map(billing_arg).transpose()?;
+    let snapshots = targets(pins)?;
     let accounts = discover_login().map_err(recovery_error)?;
     let account = match accounts.as_slice() {
         [account] if personal(account) => account,
         [] => bail!("{}", classify(b"login required")),
         _ => bail!("GCS recovery requires one unambiguous personal login"),
     };
-    let target = recovery_target();
-    let args = [
-        "storage".into(),
-        "objects".into(),
-        "describe".into(),
-        target.uri(),
-        "--format=json".into(),
-        "--quiet".into(),
-        format!("--account={account}"),
-        format!("--billing-project={project}"),
-    ];
-    let raw = describe(&args).map_err(recovery_error)?;
     #[derive(Deserialize)]
     struct Etag {
         etag: String,
     }
-    ensure!(
-        target.accept_metadata(&raw).is_ok()
-            && serde_json::from_slice::<Etag>(&raw).is_ok_and(|e| e.etag == RECOVERY_ETAG),
-        "GCS recovery metadata differs from the pinned generation"
-    );
+    let mut objects = BTreeMap::new();
+    for (slot, target, etag) in snapshots {
+        let mut args = vec![
+            "storage".into(),
+            "objects".into(),
+            "describe".into(),
+            target.uri(),
+            "--format=json".into(),
+            "--quiet".into(),
+            format!("--account={account}"),
+        ];
+        args.extend(billing.iter().cloned());
+        let raw = describe(&args).map_err(recovery_error)?;
+        ensure!(
+            target.accept_metadata(&raw).is_ok()
+                && serde_json::from_slice::<Etag>(&raw).is_ok_and(|e| e.etag == etag),
+            "GCS metadata differs at slot {slot}"
+        );
+        objects.insert(
+            slot,
+            serde_json::json!({
+                "generation":target.generation, "size":target.size, "crc32c":target.crc32c,
+                "md5":target.md5_hash, "etag":etag, "metadata_sha256":crate::state::sha(raw),
+            }),
+        );
+    }
     Ok(serde_json::json!({
-        "epoch": 264, "slot": 114163221, "generation": target.generation,
-        "size": target.size, "crc32c": target.crc32c, "md5": target.md5_hash,
-        "etag": RECOVERY_ETAG, "metadata_sha256": crate::state::sha(raw),
-        "metadata_only": true, "payload_bytes_read": 0, "authenticated": true,
+        "epoch":264, "objects":objects, "pins_sha256":PINS_SHA, "explicit_billing":project.is_some(),
+        "metadata_only":true, "payload_bytes_read":0, "authenticated":true, "source_qualified":false,
     }))
 }
 
-/// One billed metadata check using the login owner's private SDK configuration.
-/// The queue owns retries. Discovery and describe share run's isolated sdk_env.
-pub fn recovery_probe(project: &str) -> Result<serde_json::Value> {
+/// All three generation checks use one personal login and the same billing
+/// policy. Never switch accounts or charge another project after a refusal.
+pub fn recovery_probe(project: Option<&str>, pins: &str) -> Result<serde_json::Value> {
     let executable = Path::new("/home/linuxbrew/.linuxbrew/bin/gcloud");
     let home = std::env::var_os("HOME").context("GCS login owner home unavailable")?;
     let config = Path::new(&home).join(".config/gcloud");
     recover(
         project,
+        pins,
         || discover(executable, &config),
         |args| run(executable, &config, args),
     )
@@ -442,57 +491,73 @@ mod tests {
         Ok(vec!["private@example.org".into()])
     }
 
-    fn terminal() -> serde_json::Value {
+    const PINS: &str = include_str!(
+        "../../scripts/horizon_foundation_delivery247_20261124/epoch264_114163221_native_source/pins.json"
+    );
+    fn sample(url: &str) -> serde_json::Value {
+        let (_, t, etag) = targets(PINS)
+            .unwrap()
+            .into_iter()
+            .find(|(_, s, _)| s.uri() == url)
+            .unwrap();
         serde_json::json!({
-            "bucket":"mainnet-beta-ledger-us-ny5",
-            "name":"114047032/hourly/snapshot-114163221-ABwHacggRKdhzfX8JVTtKdNpampbVfNMxiJePMW67Yr8.tar.zst",
-            "generation":"1641253016221218", "size":15704123032u64,
-            "crc32c_hash":"I9/+gg==", "md5_hash":"tn82v8q+h2b2UnTpU4gMSw==",
-            "etag":"CKLskvjflvUCEAE=",
-            "storage_url":"gs://mainnet-beta-ledger-us-ny5/114047032/hourly/snapshot-114163221-ABwHacggRKdhzfX8JVTtKdNpampbVfNMxiJePMW67Yr8.tar.zst#1641253016221218",
+            "bucket":t.bucket,"name":t.name,"generation":t.generation,"size":t.size,
+            "crc32c_hash":t.crc32c,"md5_hash":t.md5_hash,"etag":etag,"storage_url":url,
             "metadata":{"owner":"private@example.org","unrelated":"secret-value"}
         })
     }
 
     #[test]
-    fn recovery_pins_one_billed_describe_and_returns_only_safe_evidence() {
-        let source = terminal();
-        let raw = serde_json::to_vec(&source).unwrap();
-        let receipt = recover("project-123", login, |args| {
-            assert_eq!(
-                args,
-                [
+    fn recovery_checks_all_three_generations_under_one_billing_policy() {
+        for project in [None, Some("project-123")] {
+            let mut calls = 0;
+            let targets = targets(PINS).unwrap();
+            let receipt = recover(project, PINS, login, |args| {
+                let mut expected = vec![
                     "storage",
                     "objects",
                     "describe",
-                    source["storage_url"].as_str().unwrap(),
+                    &args[3],
                     "--format=json",
                     "--quiet",
                     "--account=private@example.org",
-                    "--billing-project=project-123",
-                ]
-            );
-            Ok(raw.clone())
-        })
-        .unwrap();
-        assert_eq!(receipt["metadata_sha256"], crate::state::sha(&raw));
-        assert_eq!(receipt["slot"], 114163221);
-        assert_eq!(receipt["size"], source["size"]);
-        assert_eq!(receipt["generation"], source["generation"]);
-        assert_eq!(receipt["payload_bytes_read"], 0);
-        for private in [
-            "private@",
-            "gs://",
-            "snapshot-",
-            "secret-value",
-            "project-123",
-        ] {
-            assert!(!receipt.to_string().contains(private));
+                ];
+                if project.is_some() {
+                    expected.push("--billing-project=project-123");
+                }
+                assert_eq!(args, expected);
+                assert_eq!(args[3], targets[calls].1.uri());
+                calls += 1;
+                Ok(serde_json::to_vec(&sample(&args[3]))?)
+            })
+            .unwrap();
+            assert_eq!(calls, 3);
+            for (slot, t, _) in targets {
+                let p = &receipt["objects"][slot.to_string()];
+                assert_eq!(
+                    p["metadata_sha256"],
+                    crate::state::sha(serde_json::to_vec(&sample(&t.uri())).unwrap())
+                );
+                assert_eq!(p["generation"], t.generation);
+                assert_eq!(p["size"], t.size);
+            }
+            assert_eq!(receipt["source_qualified"], false);
+            assert_eq!(receipt["payload_bytes_read"], 0);
+            for private in [
+                "private@",
+                "gs://",
+                "snapshot-",
+                "secret-value",
+                "project-123",
+            ] {
+                assert!(!receipt.to_string().contains(private));
+            }
         }
     }
 
     #[test]
     fn recovery_refuses_missing_conflicting_or_duplicate_metadata() {
+        assert!(recover(None, "{}", || unreachable!(), |_| unreachable!()).is_err());
         for field in [
             "name",
             "bucket",
@@ -506,39 +571,45 @@ mod tests {
             "md5Hash",
             "id",
         ] {
-            let mut raw = terminal();
-            raw[field] = "secret-value".into();
-            let e = recover("approved", login, |_| Ok(serde_json::to_vec(&raw)?)).unwrap_err();
-            assert!(!format!("{e:#}").contains("secret-value"));
+            for wrong in 1..=3 {
+                let mut count = 0;
+                let e = recover(None, PINS, login, |args| {
+                    count += 1;
+                    let mut raw = sample(&args[3]);
+                    if count == wrong {
+                        raw[field] = "secret-value".into();
+                    }
+                    Ok(serde_json::to_vec(&raw)?)
+                })
+                .unwrap_err();
+                assert_eq!(count, wrong);
+                assert!(!format!("{e:#}").contains("secret-value"));
+            }
         }
-        let duplicate = terminal()
-            .to_string()
-            .replacen('{', "{\"etag\":\"bad\",", 1);
+        let mut value = sample(&targets(PINS).unwrap()[0].1.uri());
+        let duplicate = value.to_string().replacen('{', "{\"etag\":\"bad\",", 1);
+        value.as_object_mut().unwrap().remove("etag");
         for raw in [
             duplicate.into_bytes(),
             vec![b' '; LIMIT + 1],
             b"secret-value".to_vec(),
-            {
-                let mut value = terminal();
-                value.as_object_mut().unwrap().remove("etag");
-                serde_json::to_vec(&value).unwrap()
-            },
+            serde_json::to_vec(&value).unwrap(),
         ] {
-            assert!(recover("approved", login, |_| Ok(raw)).is_err());
+            assert!(recover(None, PINS, login, |_| Ok(raw.clone())).is_err());
         }
     }
 
     #[test]
     fn recovery_never_switches_login_or_leaks_an_sdk_error() {
         for bad in ["", "--project", "a b", "a\n--flag"] {
-            assert!(recover(bad, || unreachable!(), |_| unreachable!()).is_err());
+            assert!(recover(Some(bad), PINS, || unreachable!(), |_| unreachable!()).is_err());
         }
         for accounts in [
             vec![],
             vec!["private@example.org".into(), "other@example.org".into()],
             vec!["private@sample.iam.gserviceaccount.com".into()],
         ] {
-            let e = recover("approved", || Ok(accounts), |_| unreachable!()).unwrap_err();
+            let e = recover(None, PINS, || Ok(accounts), |_| unreachable!()).unwrap_err();
             assert!(!format!("{e:#}").contains('@'));
         }
         for (stderr, expected) in [
@@ -549,14 +620,18 @@ mod tests {
             ("429", "temporary"),
         ] {
             let raw = format!("{stderr} /home/private private@example.org secret-value");
-            let diagnostic = SdkDiagnostic(classify(raw.as_bytes()));
-            let e =
-                recover("approved", login, |_| Err(anyhow::Error::msg(diagnostic))).unwrap_err();
+            let mut count = 0;
+            let e = recover(Some("approved"), PINS, login, |_| {
+                count += 1;
+                Err(anyhow::Error::msg(SdkDiagnostic(classify(raw.as_bytes()))))
+            })
+            .unwrap_err();
+            assert_eq!(count, 1);
             assert!(e.to_string().contains(expected));
             assert!(!format!("{e:#}").contains("private"));
             assert!(!format!("{e:#}").contains("secret-value"));
         }
-        let e = recover("approved", || bail!("secret-value"), |_| unreachable!()).unwrap_err();
+        let e = recover(None, PINS, || bail!("secret-value"), |_| unreachable!()).unwrap_err();
         assert!(!format!("{e:#}").contains("secret-value"));
     }
     #[test]

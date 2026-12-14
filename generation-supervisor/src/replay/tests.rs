@@ -22,7 +22,7 @@ pub(crate) fn login() -> Gcloud {
         executable: "/usr/bin/gcloud".into(),
         config: "/owner/sdk".into(),
         account: "user@example.org".into(),
-        billing_project: "project123".into(),
+        billing_project: Some("project123".into()),
     }
 }
 
@@ -208,6 +208,27 @@ fn snapshot_metadata_pins_raw_normalized_and_conflicting_aliases() {
     assert!(wrong.preflight(&login()).is_err());
     fs::write(&p.manifest, b"{}").unwrap();
     assert!(p.validate().is_err());
+}
+
+#[test]
+fn personal_login_without_billing_override_is_used_for_both_requests() {
+    let (_tmp, p) = fixture();
+    let mut g = login();
+    g.billing_project = None;
+    for job in [
+        p.preflight(&g).unwrap(),
+        p.download(&g, &raw(&metadata(&p))).unwrap(),
+    ] {
+        assert!(
+            job.args
+                .iter()
+                .all(|arg| !arg.starts_with("--billing-project"))
+        );
+        assert!(job.args.contains(&"--account=user@example.org".to_owned()));
+        assert!(job.args.contains(&p.snapshot_uri()));
+    }
+    g.billing_project = Some(String::new());
+    assert!(p.preflight(&g).is_err());
 }
 
 #[test]

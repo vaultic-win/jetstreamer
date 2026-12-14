@@ -25,6 +25,7 @@ pub struct Options {
     pub repository: PathBuf,
     pub revision: String,
     pub codex: PathBuf,
+    pub probe_gcs: bool,
     pub billing_project: Option<String>,
 }
 
@@ -303,6 +304,7 @@ struct Job {
 }
 pub struct Recovery {
     cfg: agent::Config,
+    probe_gcs: bool,
     project: Option<String>,
     cancel: Arc<AtomicBool>,
     jobs: BTreeMap<u64, Job>,
@@ -332,11 +334,15 @@ impl Recovery {
             "source recovery requires the paused local Foundation import"
         );
         let cfg = agent::Config::new(o.repository, o.revision, o.codex, db.dir.clone())?;
+        let probe_gcs = o.probe_gcs || o.billing_project.is_some();
+        if let Some(project) = o.billing_project.as_deref() {
+            auth::billing_arg(project)?;
+        }
         let rows = db.epochs()?;
         db.transaction(|c|{
             put(c,"recovery_generation",&db.generation)?;
             // Retry immediately when the probe or the selected billing project changes.
-            let probe_id=sha(format!("personal-gcs-2:{:?}",o.billing_project));
+            let probe_id=sha(format!("personal-gcs-3:{probe_gcs}:{:?}",o.billing_project));
             if get::<String>(c,"probe_id")?.as_ref()!=Some(&probe_id) {
                 put(c,"probe_id",&probe_id)?;
                 put(c,"recovery_gcs_due",&0)?;
@@ -351,6 +357,7 @@ impl Recovery {
         })?;
         Ok(Self {
             cfg,
+            probe_gcs,
             project: o.billing_project,
             cancel: Arc::default(),
             jobs: BTreeMap::new(),
@@ -361,9 +368,9 @@ impl Recovery {
     }
 
     fn cloud(&mut self, db: &State) -> Result<()> {
-        let Some(project) = self.project.clone() else {
+        if !self.probe_gcs {
             return Ok(());
-        };
+        }
         if self.gcs.as_ref().is_some_and(|task| task.is_finished()) {
             let res = self
                 .gcs
@@ -398,10 +405,12 @@ impl Recovery {
             && eligible(&db.epoch(264)?)
             && get::<i64>(&db.conn, "recovery_gcs_due")?.unwrap_or_default() <= now()
         {
+            let project = self.project.clone();
+            let pins = self.cfg.blob(auth::RECOVERY_PINS)?;
             self.gcs = Some(
                 thread::Builder::new()
                     .name("snapshot-metadata".into())
-                    .spawn(move || auth::recovery_probe(&project))?,
+                    .spawn(move || auth::recovery_probe(project.as_deref(), &pins))?,
             );
         }
         Ok(())
@@ -775,6 +784,7 @@ mod tests {
                 cli_hash: "".into(),
                 rule_hash: "dummy".into(),
             },
+            probe_gcs: false,
             project: None,
             cancel: Arc::default(),
             jobs: BTreeMap::new(),

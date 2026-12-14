@@ -83,8 +83,8 @@ Pin the exact source, features, artifacts, rules and archive format used for eac
 #### First use
 
 1. Run discovery as the intended snapshot download user on that host. Check the saved binding, absolute gcloud executable and the exact login-session `CLOUDSDK_CONFIG`. Foundation uses `ubuntu`, `/home/linuxbrew/.linuxbrew/bin/gcloud` and `/home/ubuntu/.config/gcloud`. Confirm the selected identity through gcloud. Never search for key files, read credential databases directly or substitute Application Default Credentials.
-2. Reuse a previously approved identity if it validates. On first setup offer the active user account as the default. If multiple accounts exist, require explicit selection. If none is usable, show the sign-in command. Confirm the Requester Pays project separately. Never switch identities or billing projects automatically.
-3. Test a real read-only metadata request for a pinned snapshot generation with prompts disabled. Use the downloader’s actual user, SDK configuration, network and explicit account and billing project. Verify bucket, object name, generation, object identity, size, CRC32C and MD5 when supplied. Test prefix listing separately if a job needs inventory discovery. Repeat the exact check for each selected snapshot before transferring bytes.
+2. Reuse a previously approved identity if it validates. On first setup offer the active user account as the default. If multiple accounts exist, require explicit selection. If none is usable, show the sign-in command. Use personal login with no billing override by default. Confirm any explicit Requester Pays project separately. Never switch identities or billing projects automatically.
+3. Test a real read-only metadata request for a pinned snapshot generation with prompts disabled. Use the downloader’s actual user, SDK configuration, network and explicit account and any approved billing override. Verify bucket, object name, generation, object identity, size, CRC32C and MD5 when supplied. Test prefix listing separately if a job needs inventory discovery. Repeat the exact check for each selected snapshot before transferring bytes.
 4. Save the validated binding atomically with a redacted receipt containing host, user, config reference, account, billing project, source identity, timestamp and revision. A host can be ready for one bucket and blocked on another. Revalidate at restart or on configuration change. Repeat setup with a valid binding without creating another prompt, download or worker.
 
 Example first run on Foundation
@@ -123,10 +123,9 @@ Headless setup returns a structured error for a missing capability. The running 
 For an enrolled account, the equivalent probe below runs as the login owner using the saved configuration. The example assumes `ACCOUNT` contains the approved email. Use a generation from the campaign manifest. This request reads metadata only.
 
 ```bash
-PROJECT=principal-lane-200702
 URI='gs://mainnet-beta-ledger-us-ny5/98063464/hourly/snapshot-98265248-DvghQiGPuwA2Z9vaxgY298VVLyjq7JJhcUu4tW4Tp4YV.tar.zst#1632781182437991'
 CLOUDSDK_CONFIG="$HOME/.config/gcloud" gcloud --quiet \
-  --account="$ACCOUNT" --billing-project="$PROJECT" \
+  --account="$ACCOUNT" \
   storage objects describe "$URI" --raw \
   --format='json(bucket,name,generation,id,size,crc32c,md5Hash)'
 ```

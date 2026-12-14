@@ -36,9 +36,8 @@ generation-supervisor --state /srv/campaign/state check --config /srv/campaign/c
 ```
 
 `init` starts paused. A shadow run performs no R2 publishing. Fill the template
-with approved pins before `check`. Use `setup --template <config> --epoch <N>
---billing-project <project>` with the same state for personal GCS access when
-acquiring new snapshots. Planning accepts inclusive ranges of up to 1,000 epochs
+with approved pins before `check`. Use `setup --template <config> --epoch <N>` with the same state for personal GCS access when
+acquiring new snapshots. Add `--billing-project <project>` only for Requester Pays. Planning accepts inclusive ranges of up to 1,000 epochs
 within 1–1,000,000. Replay requires a supported Foundation runtime and singleton plan. The Foundation import uses 201–300. The
 nonempty `assigned` subset must match the `exclusive` set in the
 `generation-supervisor-owner-v1` release. It binds the campaign, node, boot,

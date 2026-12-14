@@ -48,7 +48,7 @@ pub struct Gcloud {
     pub executable: PathBuf,
     pub config: PathBuf,
     pub account: String,
-    pub billing_project: String,
+    pub billing_project: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

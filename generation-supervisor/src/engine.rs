@@ -205,7 +205,7 @@ fn refresh_login(db: &State, cfg: &Config) -> Result<()> {
         if db.epochs()?.iter().any(|e| {
             cfg.assigned.contains(&e.epoch) && matches!(e.phase, Phase::Planned | Phase::Acquire)
         }) {
-            bail!("No personal GCS binding. Use setup to validate the account and billing project.")
+            bail!("No personal GCS binding. Use setup to validate the login and object access.")
         }
         return Ok(());
     };

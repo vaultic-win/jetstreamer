@@ -96,11 +96,13 @@ generation-supervisor --state /srv/campaign/state run --once
 
 ## Set up Google Cloud
 
-Use the actual download user's canonical, writable `0700` SDK directory. Keep the SDK configuration private. Avoid impersonation, credential overrides, custom storage endpoints and Application Default Credentials. The following command accepts the config or its `replay` object. It makes a **real Requester Pays metadata request** against the exact snapshot generation. A successful check saves the binding locally.
+Use the actual download user's canonical, writable `0700` SDK directory. Keep the SDK configuration private. Avoid impersonation, credential overrides, custom storage endpoints and Application Default Credentials. The following command accepts the config or its `replay` object. It makes a **real metadata request** against the exact snapshot generation. A successful check saves the binding locally.
 
 ```text
-generation-supervisor --state /srv/campaign/state setup --template /srv/campaign/config.json --epoch 253 --account <approved-personal-email> --billing-project <approved-project> --gcloud /home/linuxbrew/.linuxbrew/bin/gcloud --sdk-config /home/ubuntu/.config/gcloud
+generation-supervisor --state /srv/campaign/state setup --template /srv/campaign/config.json --epoch 253 --account <approved-personal-email> --gcloud /home/linuxbrew/.linuxbrew/bin/gcloud --sdk-config /home/ubuntu/.config/gcloud
 ```
+
+For Requester Pays add `--billing-project <approved-project>`. Without that option the supervisor uses the normal personal login without a billing override. Both generation checks and downloads use the same selection. A denial never changes it.
 
 If you omit `--account`, a single personal login is selected automatically. With multiple accounts, choose explicitly. With no usable login, run the suggested command in **your own terminal**, for example
 

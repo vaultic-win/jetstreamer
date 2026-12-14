@@ -73,13 +73,13 @@ The last four are JSON maps keyed by decimal epoch. Use empty maps for absent da
 
 ### Investigate a paused Foundation import
 
-Use this mode instead of a shadow controller when the imported 201–300 campaign is paused. It can use paid model calls. The optional billing project enables a Google Cloud metadata lookup for the pinned epoch 264 snapshot with the login owner's personal gcloud configuration. Omit that option to skip the lookup.
+Use this mode instead of a shadow controller when the imported 201–300 campaign is paused. It can use paid model calls. Use `--probe-gcs` to check the bootstrap, seam and next checkpoint for epoch 264 with the login owner's personal gcloud configuration. Only add `--billing-project PROJECT` to explicitly bill a Requester Pays project. It enables the probe as well. Omit both flags to skip GCS.
 
 ```sh
 REPO="$(git rev-parse --show-toplevel)"
 "$GS" run --headless --sudo-read --recover "$REPO" \
   --revision "$(git -C "$REPO" rev-parse HEAD)" --codex "$(command -v codex)" \
-  --billing-project principal-lane-200702
+  --probe-gcs
 # In a second terminal with the same state directory
 "$GS" recovery --epoch 230
 ```
@@ -109,7 +109,7 @@ The default invocation never launches a job. Execution requires a separate bound
 
 1. Generate an enrollment scaffold with `template`. Bind the exact reviewed source manifests, snapshot generations, node, historical workers, reader, uploader and rules. Build and qualify the separate supervised `jetstreamer-r2` binary and the read-only process census helper before deployment.
 2. Use `release-template --config "$CONFIG" --revision "$FULL_COMMIT"` with the same state path to print a **disabled** release. Set the reviewed expiry, prior-writer disposition and conditional-write evidence only after independent checks. Pin the finished release in the config. Run `check --config "$CONFIG" --sha256 "$CONFIG_SHA256"`.
-3. Use `setup` as the personal gcloud login owner to test a real billed read of the pinned object. The controller requests renewal after 45 minutes while needed. Interactive sign-in or MFA can still be required. It does not provision a service account.
+3. Use `setup` as the personal gcloud login owner to test a metadata read of the pinned generation. The controller requests renewal after 45 minutes while needed. Interactive sign-in or MFA can still be required. It does not provision a service account.
 4. Only after exclusive handoff, start with `run --execute "$CONFIG" --sha256 "$CONFIG_SHA256" --resume`. This can make production writes. Pausing admissions still permits recovery, reporting and eligible cleanup in execute mode. For inspection without external writes, omit `--execute` entirely.
 
 | Lane state | Evidence needed to proceed |

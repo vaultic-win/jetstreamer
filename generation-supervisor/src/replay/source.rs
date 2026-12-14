@@ -442,21 +442,11 @@ impl Gcloud {
             crate::auth::personal(&self.account),
             "expected a named gcloud user login"
         );
-        ensure!(
-            !self.billing_project.is_empty()
-                && !self.billing_project.starts_with('-')
-                && self
-                    .billing_project
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
-            "invalid Requester Pays project"
-        );
-        let mut args = vec![
-            "--quiet".into(),
-            format!("--account={}", self.account),
-            format!("--billing-project={}", self.billing_project),
-            "storage".into(),
-        ];
+        let mut args = vec!["--quiet".into(), format!("--account={}", self.account)];
+        if let Some(project) = &self.billing_project {
+            args.push(crate::auth::billing_arg(project)?);
+        }
+        args.push("storage".into());
         args.extend(argv);
         Ok(Job {
             program: self.executable.clone(),

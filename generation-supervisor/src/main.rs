@@ -97,7 +97,10 @@ enum Cmd {
         /// Trusted Codex CLI executable.
         #[arg(long, requires = "recover")]
         codex: Option<PathBuf>,
-        /// Probe pinned GCS metadata with the existing personal login.
+        /// Check the pinned GCS generations with the existing personal login.
+        #[arg(long, requires = "recover")]
+        probe_gcs: bool,
+        /// Set a Requester Pays project for GCS metadata (implies --probe-gcs).
         #[arg(long, requires = "recover")]
         billing_project: Option<String>,
         #[arg(long, requires = "execute")]
@@ -122,8 +125,9 @@ enum Cmd {
         epoch: u64,
         #[arg(long)]
         account: Option<String>,
+        /// Supply only when the bucket requires an explicit Requester Pays project.
         #[arg(long)]
-        billing_project: String,
+        billing_project: Option<String>,
         #[arg(long, default_value = "/home/linuxbrew/.linuxbrew/bin/gcloud")]
         gcloud: PathBuf,
         #[arg(long)]
@@ -343,6 +347,7 @@ fn main() -> Result<()> {
             recover,
             revision,
             codex,
+            probe_gcs,
             billing_project,
             sha256,
             resume,
@@ -367,6 +372,7 @@ fn main() -> Result<()> {
                     repository,
                     revision: revision.context("missing revision")?,
                     codex: codex.context("missing Codex")?,
+                    probe_gcs,
                     billing_project,
                 }),
                 None => None,
