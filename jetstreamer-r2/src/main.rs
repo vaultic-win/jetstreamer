@@ -3076,6 +3076,21 @@ impl Default for RemoteRangeRetry {
 }
 
 impl RemoteRangeRetry {
+    fn for_readback(supervised: bool) -> Self {
+        if !supervised {
+            return Self::default();
+        }
+        // Keep the admitted concurrency. One slow range can otherwise block
+        // the entire ordered hash stream even after its neighbours finish.
+        Self {
+            idle_timeout: Some(Duration::from_secs(30)),
+            total_timeout: Some(Duration::from_secs(100)),
+            range_size_limit: Some(16 << 20),
+            timeout_subrange_size: Some(1 << 20),
+            max_retries: 4,
+        }
+    }
+
     fn idle_deadline(self) -> Option<tokio::time::Instant> {
         self.idle_timeout.map(|idle| tokio::time::Instant::now() + idle)
     }
@@ -3119,6 +3134,7 @@ async fn read_remote_range(
     let mut bytes = Vec::with_capacity(range_length);
     let mut failures = 0;
     loop {
+        supervised::check()?;
         let response_offset = bytes.len();
         let next = start + u64::try_from(response_offset)?;
         let range = format!("bytes={next}-{}", end - 1);
@@ -3195,7 +3211,8 @@ async fn read_remote_sha256_resumable<W: Write>(
     spec: RemoteReadSpec<'_>,
     writer: &mut W,
 ) -> Result<()> {
-    read_remote_sha256_with_retry(client, spec, RemoteRangeRetry::default(), writer).await
+    let retry = RemoteRangeRetry::for_readback(supervised::active().is_some());
+    read_remote_sha256_with_retry(client, spec, retry, writer).await
 }
 
 async fn read_remote_sha256_with_retry<W: Write>(
@@ -5222,6 +5239,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(stored, receipt);
+    }
+
+    #[test]
+    fn supervised_readback_limits_head_of_line_stalls_without_widening_admission() {
+        let original = RemoteRangeRetry::for_readback(false);
+        assert!(original.idle_timeout.is_none() && original.total_timeout.is_none());
+        assert!(original.range_size_limit.is_none() && original.timeout_subrange_size.is_none());
+        assert_eq!(original.max_retries, MAX_REMOTE_READ_ATTEMPTS);
+        let bounded = RemoteRangeRetry::for_readback(true);
+        assert_eq!(bounded.idle_timeout, Some(Duration::from_secs(30)));
+        assert_eq!(bounded.total_timeout, Some(Duration::from_secs(100)));
+        assert_eq!(bounded.timeout_subrange_size, Some(1 << 20));
+        assert_eq!(bounded.max_retries, 4);
+        let length = (250 << 30) + 17;
+        let ranges = remote_read_ranges(length, 8, bounded.range_size_limit);
+        assert_eq!(ranges.len(), 16_001);
+        assert_eq!(ranges.first(), Some(&(0, 16 << 20)));
+        assert_eq!(ranges.last(), Some(&(length - 17, length)));
+        assert!(ranges.windows(2).all(|p| p[0].1 == p[1].0));
+        assert!(ranges.iter().all(|&(a, b)| (b - a) * 8 <= REMOTE_READ_BUFFER_BUDGET));
     }
 
     #[test]
