@@ -88,6 +88,10 @@ The controller checks selected receipts, reprices the full disk needs of each id
 
 Epoch 227 checks the original epoch 256 upload identity every minute. Its restricted census may fail while that uploader runs. A lost match still requires exit and drain evidence. Epoch 230 checks the pinned storage argument order before presenting a diagnostic edit. Its synthetic tests cannot establish the cause of the historical divergence.
 
+The epoch 256 TCP average covers up to ten minutes of contiguous samples, weighted by elapsed time. It resets if a socket appears or disappears, a counter is missing or rolls back, or observations are more than 150 seconds apart. Three minutes of unchanged counters in both directions prompt an inspection. A quiet connection can coincide with local processing. This warning never interrupts the job or authorizes a retry.
+
+For epoch 264, the supervisor compares the pinned tree limit with the retained growth forecasts for checkpoint 114,163,221. The record in `recovery --epoch 264` separates historical caps, forecast bytes and the proposed alternative. A forecast gap calls for a new measurement or an approved limit. It does not reserve space or change the guard.
+
 Up to six isolated Astra Ultra turns can review source concurrently. The controller persists history per epoch, reuses results for unchanged inputs and retries failed calls with backoff. It supplies selected facts and pinned source to each turn. Agents have no shell or production access. A **Proposal** passed a text and syntax check. **Tested** refers only to the named source contract. **Recheck** waits for fresh evidence or a prerequisite. **Capacity** means the modeled cohort exceeds current available space. Clearing that estimate opens an investigation.
 
 Recovery never applies arbitrary edits, starts a replay, publishes to R2, releases an owner or cleans imported files. A reviewed correction must land in the repository and be selected by revision on restart. Actual execution requires the separate qualified release described below.

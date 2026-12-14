@@ -3,8 +3,9 @@
 //! destination or executor. No changes to imported epochs or their artifacts.
 mod agent;
 mod capacity;
+mod checkpoint;
 mod checks;
-mod traffic;
+pub(crate) mod traffic;
 
 use crate::{auth, foundation, legacy_exit, planner, r2::Bound, state::*};
 use anyhow::{Context, Result, ensure};
@@ -509,6 +510,13 @@ impl Recovery {
             w.detail = "Checking imported metadata digests".into();
             save(db, n, &w)?;
             let mut data = receipts(db, n, sudo)?;
+            if n == 264 {
+                // Source estimates are local to the specified replay tree.
+                // They cannot authorize a cap change or consume host space.
+                let cap = self.cfg.blob("scripts/horizon_foundation_delivery247_20261124/epoch264_114163221_native_source/cap-reconciliation.json")?;
+                let pins = self.cfg.blob(auth::RECOVERY_PINS)?;
+                data["facts"]["tree_forecast"] = checkpoint::cap_review(&cap, &pins)?;
+            }
             let forecast = planner::latest(&db.conn)?;
             w.budget = capacity::price(
                 n,
@@ -587,6 +595,9 @@ impl Recovery {
                 let answer =
                     evidence_row(db, n, "recovery_advice", Some(id))?.context("missing result")?;
                 describe(&mut w, &answer);
+                if let Some(b) = &w.budget {
+                    w.detail = format!("{} {}", b.summary(), w.detail);
+                }
                 if data["facts"]["dispatch"]["concurrent_upload_matched"] == true {
                     w.stage = "Recheck".into();
                     w.detail = "Epoch 256 uploader still active. Restricted process inspection returned EACCES. Check again after confirmed drain and before a fresh census.".into();
@@ -612,6 +623,9 @@ impl Recovery {
                     w.due = get::<i64>(&db.conn, "recovery_gcs_due")?
                         .unwrap_or(w.due)
                         .max(now() + 1);
+                }
+                if let Some(gap) = tree_warning(&data["facts"]["tree_forecast"]) {
+                    w.detail = format!("{gap} {}", w.detail);
                 }
                 if n == 231 && exit["dispatch_failed"] == true {
                     w.detail = exit["summary"].as_str().unwrap_or_default().to_owned();
@@ -759,6 +773,19 @@ impl Recovery {
         cloud
     }
 }
+fn tree_warning(review: &V) -> Option<String> {
+    let limit = review["requested_tree_bytes"].as_u64()?;
+    let estimate = review["recent_slope_bytes"].as_u64()?;
+    let gap = estimate.checked_sub(limit)?;
+    (gap > 0).then(|| {
+        format!(
+            "Tree cap {} GiB · recent forecast {:.1} GiB · {:.1} GiB over cap.",
+            limit / planner::GIB,
+            estimate as f64 / planner::GIB as f64,
+            gap as f64 / planner::GIB as f64
+        )
+    })
+}
 fn retry(w: &mut Work, why: &str) {
     w.retries = w.retries.saturating_add(1);
     w.checked = now();
@@ -836,6 +863,19 @@ mod tests {
         describe(&mut w, &answer);
         assert_eq!(w.stage, "Proposal");
         assert!(!w.tested);
+    }
+
+    #[test]
+    fn tree_gap_is_a_forecast_and_does_not_consume_disk() {
+        let review =
+            json!({"requested_tree_bytes":484*planner::GIB,"recent_slope_bytes":768157337366_u64});
+        let warning = tree_warning(&review).unwrap();
+        assert!(warning.contains("484 GiB") && warning.contains("231.4 GiB over cap"));
+        assert_eq!(tree_warning(&V::Null), None);
+        assert_eq!(
+            tree_warning(&json!({"requested_tree_bytes":1000,"recent_slope_bytes":800})),
+            None
+        );
     }
 
     #[test]

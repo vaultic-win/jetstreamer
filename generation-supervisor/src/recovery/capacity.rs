@@ -107,6 +107,7 @@ pub(super) fn price(
     // Missing physical inputs give only a lower bound. Never attribute a
     // capacity failure to an invented snapshot or index size.
     let mut outputs = 0_u64;
+    let mut by_epoch = std::collections::BTreeMap::new();
     let mut cache = 0;
     for i in first..=last {
         let (jet, scratch) = rows
@@ -117,6 +118,7 @@ pub(super) fn price(
         outputs = outputs
             .checked_add(jet)
             .context("oversize archive estimate")?;
+        by_epoch.insert(i, jet);
         cache = cache.max(scratch);
     }
     let needed = [outputs, cache, input, extra]
@@ -128,11 +130,26 @@ pub(super) fn price(
         available,
         needed,
         shortfall: needed.saturating_sub(available),
-        inputs: json!({"first":first,"through":last,"outputs":last-first+1,"jet_bytes":outputs,"cache_bytes":cache,
-        "input_bytes":input,"index_and_logs":extra,"input_measured":input>0,"admission":false}),
+        inputs: json!({"first":first,"through":last,"outputs":last-first+1,
+            "jet_bytes_by_epoch":by_epoch,"total_jet_bytes":outputs,"cache_bytes":cache,
+            "input_bytes":input,"index_and_logs":extra,"input_measured":input>0,
+            "index_and_logs_included":extra>0,"estimated_total_bytes":needed,"admission":false}),
     }))
 }
 impl Budget {
+    pub fn summary(&self) -> String {
+        let extra = if self.inputs["index_and_logs_included"] == true {
+            ""
+        } else {
+            " · index/logs pending"
+        };
+        format!(
+            "{} outputs total {:.1} GB · estimated footprint {:.1} GB{extra}.",
+            self.inputs["outputs"],
+            self.inputs["total_jet_bytes"].as_u64().unwrap_or(0) as f64 / GB as f64,
+            self.needed as f64 / GB as f64
+        )
+    }
     pub fn reason(&self) -> String {
         format!(
             "{} private outputs · {} GiB required, {} GiB available after reserves · {} GiB short. Repricing every minute.",
@@ -181,6 +198,26 @@ mod tests {
         assert!(price(281, &v, Some(&p), &[], &[]).is_err());
         Ok(())
     }
+    #[test]
+    fn estimated_jet_bytes_are_group_totals_not_per_file() -> Result<()> {
+        let p = example();
+        let inputs = terms(
+            297,
+            &json!({"range":[296,297],"bootstrap":{"size":21_559_522_913_u64}}),
+        )?;
+        let b = price(297, &inputs, Some(&p), &[], &[])?.unwrap();
+        assert_eq!(
+            b.inputs["jet_bytes_by_epoch"],
+            json!({"296":250*GB,"297":250*GB})
+        );
+        assert_eq!(b.inputs["total_jet_bytes"], 500 * GB);
+        assert_eq!(b.inputs["estimated_total_bytes"], 1_371_559_522_913_u64);
+        assert_eq!(b.shortfall, 0);
+        assert!(b.summary().contains("2 outputs total 500.0 GB"));
+        assert!(b.summary().contains("index/logs pending"));
+        Ok(())
+    }
+
     #[test]
     fn exact_scope_no_false_admission_or_shortfall() -> Result<()> {
         let p = example();

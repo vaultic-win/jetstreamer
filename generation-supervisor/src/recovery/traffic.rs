@@ -14,6 +14,62 @@ use std::{
 const KEY: &str = "transport:256";
 const UNIT: &str = "horizon-upload-256-recovery-reader-dec13-v1.service";
 const GROUP: &str = "/system.slice/horizon-upload-256-recovery-reader-dec13-v1.service";
+const WINDOW_SECONDS: i64 = 600;
+const MAX_INTERVAL: i64 = 150;
+
+// Keep exact deltas. Averaging rounded per-second rates would weight short
+// samples too heavily and could turn a small nonzero delta into silence.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+struct Interval {
+    start: i64,
+    end: i64,
+    rx: u64,
+    tx: u64,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Trend {
+    pub seconds: i64,
+    pub rx_bps: u64,
+    pub tx_bps: u64,
+    pub quiet_seconds: i64,
+}
+
+fn summarize(at: i64, intervals: &[Interval]) -> Option<Trend> {
+    if intervals.len() < 2 {
+        return None;
+    }
+    let mut start = at;
+    let mut rx = 0u128;
+    let mut tx = 0u128;
+    let mut quiet_seconds = 0;
+    for interval in intervals.iter().rev() {
+        if interval.end != start
+            || !(1..=MAX_INTERVAL).contains(&start.checked_sub(interval.start)?)
+            || at.checked_sub(interval.start)? > WINDOW_SECONDS
+        {
+            return None;
+        }
+        start = interval.start;
+        rx += u128::from(interval.rx);
+        tx += u128::from(interval.tx);
+        if rx == 0 && tx == 0 {
+            quiet_seconds = at - start;
+        }
+    }
+    let seconds = at - start;
+    Some(Trend {
+        seconds,
+        rx_bps: (rx / seconds as u128).try_into().ok()?,
+        tx_bps: (tx / seconds as u128).try_into().ok()?,
+        quiet_seconds,
+    })
+}
+
+pub(crate) fn trend(sample: &serde_json::Value) -> Option<Trend> {
+    let intervals: Vec<Interval> = serde_json::from_value(sample.get("intervals")?.clone()).ok()?;
+    summarize(sample["at"].as_i64()?, &intervals)
+}
 
 #[derive(Deserialize, Serialize)]
 struct Socket {
@@ -31,6 +87,8 @@ struct Traffic {
     pid: u32,
     ticks: u64,
     sockets: Vec<Socket>,
+    #[serde(default)]
+    intervals: Vec<Interval>,
     rx_bps: Option<u64>,
     tx_bps: Option<u64>,
 }
@@ -95,6 +153,7 @@ fn estimate(owner: &Owner, at: i64, sockets: Vec<Socket>, prior: Option<&Traffic
         pid: owner.pid,
         ticks: owner.ticks,
         sockets,
+        intervals: Vec::new(),
         rx_bps: None,
         tx_bps: None,
     };
@@ -103,15 +162,16 @@ fn estimate(owner: &Owner, at: i64, sockets: Vec<Socket>, prior: Option<&Traffic
             && p.boot == owner.boot
             && p.pid == owner.pid
             && p.ticks == owner.ticks
-            && (1..=150).contains(&at.saturating_sub(p.at))
+            && (1..=MAX_INTERVAL).contains(&at.saturating_sub(p.at))
     }) else {
         return current;
     };
     let seconds = (at - old.at) as u128;
     let before: BTreeMap<_, _> = old.sockets.iter().map(|s| ((s.ino, s.sk), s)).collect();
     // A missing counter is unknown. A measured unchanged counter is zero.
-    let rate = |bytes: fn(&Socket) -> Option<u64>| {
+    let deltas = |bytes: fn(&Socket) -> Option<u64>| {
         let mut sum = None;
+        let mut comparable = 0;
         for s in &current.sockets {
             let Some(previous) = before.get(&(s.ino, s.sk)) else {
                 continue;
@@ -123,11 +183,41 @@ fn estimate(owner: &Owner, at: i64, sockets: Vec<Socket>, prior: Option<&Traffic
                 continue;
             };
             sum = Some(sum.unwrap_or(0u128) + u128::from(delta));
+            comparable += 1;
         }
-        u64::try_from(sum? / seconds).ok()
+        let total = sum?;
+        let complete = comparable == old.sockets.len() && comparable == current.sockets.len();
+        Some((
+            u64::try_from(total / seconds).ok()?,
+            complete.then(|| u64::try_from(total).ok()).flatten(),
+        ))
     };
-    current.rx_bps = rate(|s| s.bytes_received);
-    current.tx_bps = rate(|s| s.bytes_sent);
+    let rx = deltas(|s| s.bytes_received);
+    let tx = deltas(|s| s.bytes_sent);
+    current.rx_bps = rx.map(|x| x.0);
+    current.tx_bps = tx.map(|x| x.0);
+    // Only continuous, fully observed socket sets contribute to a trend.
+    // A reconnect, reset, missed counter or identity change starts over.
+    if let (Some((_, Some(rx))), Some((_, Some(tx)))) = (rx, tx) {
+        current.intervals.push(Interval {
+            start: old.at,
+            end: at,
+            rx,
+            tx,
+        });
+        let mut next = old.at;
+        for i in old.intervals.iter().rev() {
+            if i.end != next
+                || !(1..=MAX_INTERVAL).contains(&next.saturating_sub(i.start))
+                || at.saturating_sub(i.start) > WINDOW_SECONDS
+            {
+                break;
+            }
+            current.intervals.push(*i);
+            next = i.start;
+        }
+        current.intervals.reverse();
+    }
     current
 }
 
@@ -269,6 +359,90 @@ mod tests {
         }
         let zero = sample(160, &row(1, "a", "bytes_sent:10"), Some(&first))?;
         assert_eq!((zero.rx_bps, zero.tx_bps), (None, Some(0)));
+        Ok(())
+    }
+
+    #[test]
+    fn persisted_trend_weights_elapsed_time_and_detects_exact_silence() -> Result<()> {
+        let o = owner();
+        let sample = |at, rx, tx, prior: Option<&Traffic>| -> Result<Traffic> {
+            Ok(estimate(
+                &o,
+                at,
+                parse(&row(
+                    1,
+                    "a",
+                    &format!("bytes_received:{rx} bytes_sent:{tx}"),
+                ))?,
+                prior,
+            ))
+        };
+        let first = sample(1, 10, 10, None)?;
+        let mut legacy = serde_json::to_value(&first)?;
+        legacy.as_object_mut().unwrap().remove("intervals");
+        let first = serde_json::from_value(legacy)?;
+        let second = sample(61, 1210, 610, Some(&first))?;
+        assert_eq!(trend(&serde_json::to_value(&second)?), None);
+        let third = sample(121, 1210, 610, Some(&second))?;
+        let fourth = sample(241, 1210, 610, Some(&third))?;
+        let wire = serde_json::to_value(&fourth)?;
+        assert_eq!(
+            trend(&wire),
+            Some(Trend {
+                seconds: 240,
+                rx_bps: 5,
+                tx_bps: 2,
+                quiet_seconds: 180
+            })
+        );
+        let next = sample(301, 1211, 610, Some(&serde_json::from_value(wire)?))?;
+        assert_eq!(next.rx_bps, Some(0));
+        assert_eq!(summarize(301, &next.intervals).unwrap().quiet_seconds, 0);
+        assert!(summarize(302, &next.intervals).is_none());
+        let mut latest = next;
+        for end in (361..=1261).step_by(60) {
+            latest = sample(end, 1211, 610, Some(&latest))?;
+        }
+        assert_eq!(latest.intervals.len(), 10);
+        assert_eq!(
+            summarize(1261, &latest.intervals),
+            Some(Trend {
+                seconds: 600,
+                rx_bps: 0,
+                tx_bps: 0,
+                quiet_seconds: 600
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn incomplete_sample_must_reset_the_trend() -> Result<()> {
+        let o = owner();
+        let both = row(1, "a", "bytes_received:321 bytes_sent:10");
+        let a = estimate(&o, 10, parse(&both)?, None);
+        let b = estimate(&o, 70, parse(&both)?, Some(&a));
+        for broken in [
+            row(1, "a", "bytes_received:322"),
+            row(1, "b", "bytes_received:333 bytes_sent:20"),
+            row(1, "a", "bytes_received:320 bytes_sent:10"),
+            String::new(),
+            both.clone() + &row(2, "d", "bytes_received:28 bytes_sent:13"),
+        ] {
+            let c = estimate(&o, 130, parse(&broken)?, Some(&b));
+            assert!(c.intervals.is_empty());
+        }
+        assert!(
+            estimate(&o, 221, parse(&both)?, Some(&b))
+                .intervals
+                .is_empty()
+        );
+        let other = Owner { pid: 99, ..o };
+        assert!(
+            estimate(&other, 130, parse(&both)?, Some(&b))
+                .intervals
+                .is_empty()
+        );
         Ok(())
     }
 

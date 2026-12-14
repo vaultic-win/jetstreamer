@@ -340,6 +340,9 @@ pub(super) fn run(cfg: Config, n: u64, context: Value, cancel: Arc<AtomicBool>) 
     let snippet = excerpt(&original, anchor)?;
     let rules = production_rules(&cfg.blob(RULES)?)?;
     let constraints = match n {
+        264 => {
+            "The pinned tree ceiling conflicts with the growth history for this endpoint. Use the controller's tree_forecast values. Distinguish old caps from measured bytes. The candidate cap is an estimate only. Identify the next specific evidence required to resolve this. Do not change the ceiling, claim space, infer runtime authority or ask for another login after successful metadata checks."
+        }
         227 => {
             "The original dispatcher drained without admission. Its census was checking the epoch 256 uploader. A separate restricted executable-link read reproduced EACCES on that owner. The original failed syscall is unknown. No privilege or policy changes. Describe the prerequisite for an independent retry. A lost identity match is not a drain."
         }
@@ -353,7 +356,7 @@ pub(super) fn run(cfg: Config, n: u64, context: Value, cancel: Arc<AtomicBool>) 
             "The original failed plan is immutable. Check whether the candidate writer on the current branch already uses an integer mode. Keep the separate divergence open."
         }
         232 | 254 | 255 | 267..=270 | 272..=274 | 276..=287 | 289..=291 | 293..=295 | 297..=300 => {
-            "Treat earlier disk margins as historical. A new estimate is not a permit. Existing test committed_receipt_admission_rebinds_members_after_rollback_renames rejects checksum ctime changes. Only the archive itself is renamed. Do not relax strict checksum identity. Focus on the epoch-specific next preparation step."
+            "Earlier disk margins and agent calculations are historical. The controller's estimate lists jet_bytes_by_epoch. Their sum is total_jet_bytes, already included exactly once in estimated_total_bytes. Cache is shared and counted once. Use the controller's totals, flag missing costs and focus on the next preparation step. A new estimate is not a permit. Existing test committed_receipt_admission_rebinds_members_after_rollback_renames rejects checksum ctime changes. Only the archive itself is renamed. Do not relax strict checksum identity."
         }
         _ => {
             "Respect completed stages. Do not infer failure of a proof solely from lack of evidence in this bounded sample."

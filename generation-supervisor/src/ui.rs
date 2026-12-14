@@ -642,6 +642,8 @@ impl View {
         let owner = e.owner.as_ref()?;
         let age = self.at.saturating_sub(t["at"].as_i64()?);
         if self.mode != RECOVERY_MODE
+            || self.stale()
+            || self.owners_checked.is_none_or(|checked| checked > self.at)
             || !e.imported
             || e.epoch != 256
             || e.phase != Phase::External
@@ -661,10 +663,24 @@ impl View {
                 .as_u64()
                 .map_or_else(|| "—".into(), |n| format!("{}/s", size(n)))
         };
+        let current = format!("TCP in {}  out {}", rate("rx_bps"), rate("tx_bps"));
+        let rates = match crate::recovery::traffic::trend(t) {
+            Some(window) if window.quiet_seconds >= 180 => {
+                format!(
+                    "Check TCP · no byte change for {} · {current}",
+                    duration(window.quiet_seconds)
+                )
+            }
+            Some(window) => format!(
+                "{current} · {} avg in {}/s  out {}/s",
+                duration(window.seconds),
+                size(window.rx_bps),
+                size(window.tx_bps)
+            ),
+            None => current,
+        };
         Some(format!(
-            "TCP in {}   out {}   ·   {} ago   ·   verified byte count pending",
-            rate("rx_bps"),
-            rate("tx_bps"),
+            "{rates} · {} ago · verified bytes pending",
             duration(age)
         ))
     }
@@ -2770,6 +2786,55 @@ mod tests {
         drop(online);
         let _enabled = engine::register(&db, true)?;
         assert!(View::read(&reader)?.recovery.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn traffic_requires_fresh_matching_owners_and_distinguishes_silence_from_a_missing_sample()
+    -> Result<()> {
+        let (_dir, _db, r) = sample()?;
+        let mut v = View::read(&r)?;
+        v.controller = Some(3);
+        v.mode = RECOVERY_MODE;
+        v.at = 2000;
+        v.owners_checked = Some(1941);
+        let mut e = Epoch::new(256, 1000);
+        e.imported = true;
+        e.phase = Phase::External;
+        e.owner = Some(state::Owner {
+            host: "test-node".into(),
+            unit: "test.service".into(),
+            iid: "a".repeat(32),
+            boot: "b".into(),
+            pid: 12,
+            ticks: 14,
+            cgroup: "test".into(),
+            exe: "/test".into(),
+            ram: 100,
+            cpus: "0".into(),
+            phase: "upload-readback".into(),
+            observed: 1000,
+            matched: true,
+            remote: false,
+        });
+        v.traffic = Some(
+            serde_json::json!({"at":1990,"boot":"b","iid":"a".repeat(32),"pid":12,"ticks":14,
+            "rx_bps":0,"tx_bps":0,"intervals":[{"start":1810,"end":1900,"rx":0,"tx":0},{"start":1900,"end":1990,"rx":0,"tx":0}]}),
+        );
+        let quiet = v.traffic_line(&e).unwrap();
+        assert!(quiet.contains("no byte change for 3m 00s"));
+        assert!(quiet.contains("verified bytes pending"));
+        v.traffic.as_mut().unwrap()["intervals"][0]["rx"] = serde_json::json!(180_000_000);
+        let active = v.traffic_line(&e).unwrap();
+        assert!(active.contains("3m 00s avg in 1.0MB/s"));
+        assert!(!active.contains("no byte change"));
+        v.traffic.as_mut().unwrap()["intervals"] = serde_json::Value::Null;
+        let missing = v.traffic_line(&e).unwrap();
+        assert!(!missing.contains("avg") && !missing.contains("no byte change"));
+        v.owners_checked = Some(1800);
+        assert!(v.traffic_line(&e).is_none());
+        v.owners_checked = Some(1999);
+        e.owner.as_mut().unwrap().ticks += 1;
+        assert!(v.traffic_line(&e).is_none());
         Ok(())
     }
     #[test]
