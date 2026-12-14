@@ -354,16 +354,9 @@ fn concurrent_upload(e: &Epoch, live: impl FnOnce(&Owner) -> bool) -> bool {
     e.epoch == 256
         && e.imported
         && e.operation.is_none()
-        && e.owner.as_ref().is_some_and(|o| {
-            o.matched
-                && !o.remote
-                && o.unit == "horizon-upload-256-recovery-reader-dec13-v1.service"
-                && o.iid == "9090da0046434fa5892be998b79f78f6"
-                && o.boot == "6d947943-ee2d-44ea-a0b5-bf86f46c9f1f"
-                && o.pid == 3236557
-                && o.ticks == 31200480
-                && live(o)
-        })
+        && e.owner
+            .as_ref()
+            .is_some_and(|o| o.matched && legacy_exit::original_uploader(o) && live(o))
 }
 fn due(w: &Work, g: i64, worker_running: bool) -> bool {
     // Only an actual in-memory job may suppress polling. A discarded reply

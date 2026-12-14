@@ -26,7 +26,7 @@ const DISPATCH: &str = "foundation-231-99958116-retained-verification-dispatch-d
 const READER: &str = "qa-foundation-231-99958116-retained-private-verification-dec13-v2.service";
 const COLLECT: &str = "foundation-231-99958116-retained-verification-collect-dec13-v2.service";
 const UPLOAD: &str = "horizon-upload-256-recovery-reader-dec13-v1.service";
-const FIELDS: &str = "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Result,NRestarts,ExecMainPID,ExecMainCode,ExecMainStatus,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic,Type,ActiveEnterTimestampMonotonic,RuntimeMaxUSec,RuntimeRandomizedExtraUSec";
+const FIELDS: &str = "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job,Result,Restart,NRestarts,ExecMainPID,ExecMainCode,ExecMainStatus,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic,Type,ActiveEnterTimestampMonotonic,RuntimeMaxUSec,RuntimeRandomizedExtraUSec";
 const LIMIT: usize = 65536;
 
 fn iid(x: &V) -> bool {
@@ -86,6 +86,7 @@ fn trusted_file(path: &str, mode: u32, uid: u32, links: u64) -> bool {
     mode & libc::S_IFMT == libc::S_IFREG
         && uid == 0
         && links == 1
+        && (!path.starts_with(playback::FAILED_DIR) || mode & 0o7777 == 0o400)
         && (mode & 0o222 == 0 || (path == R2_RECEIPT && mode & 0o7777 == 0o600))
 }
 
@@ -304,6 +305,32 @@ fn delivery_done(c: &V, owner: &Owner, refs: &V, remote: &V) -> bool {
             .all(|k| refs[*k].is_object() && c["readback"][*k] == refs[*k])
 }
 
+pub(crate) fn original_uploader(o: &Owner) -> bool {
+    !o.remote
+        && o.unit == UPLOAD
+        && o.iid == "9090da0046434fa5892be998b79f78f6"
+        && o.boot == "6d947943-ee2d-44ea-a0b5-bf86f46c9f1f"
+        && o.pid == 3236557
+        && o.ticks == 31200480
+}
+
+fn failed_uploader(owner: &Owner, unit: &V) -> bool {
+    !owner.matched
+        && original_uploader(owner)
+        && unit["Id"] == UPLOAD
+        && unit["InvocationID"] == owner.iid
+        && unit["LoadState"] == "loaded"
+        && unit["ActiveState"] == "failed"
+        && unit["SubState"] == "failed"
+        && unit["Result"] == "exit-code"
+        && unit["ExecMainPID"] == json!(owner.pid.to_string())
+        && unit["ExecMainCode"] == "1"
+        && unit["ExecMainStatus"] == "1"
+        && unit["Restart"] == "no"
+        && unit["NRestarts"] == "0"
+        && drained(unit)
+}
+
 fn delivery(r: &mut Receipts, m: &V, owner: &Owner, size: u64, unit: &V) -> Result<V> {
     let launch = r.bound("launch", DELIVERY, "launch", &m["launch"])?;
     let claim = r.bound(
@@ -343,6 +370,14 @@ fn delivery(r: &mut Receipts, m: &V, owner: &Owner, size: u64, unit: &V) -> Resu
         && unit["ControlPID"] == "0"
         && unit["ControlGroup"] == ""
         && delivery_done(&done, owner, &r.refs, &remote);
+    // Separate evidence of matching playback from the normal acceptance path.
+    // A diagnostic read failure must never hide the original failed exit.
+    let pending = remote.is_null()
+        && done.is_null()
+        && failed_uploader(owner, unit)
+        && matches!(fs::symlink_metadata(format!("/sys/fs/cgroup{}", owner.cgroup)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        && playback::unaccepted(r, owner, &launch, size).is_ok();
     let summary = if complete {
         "Legacy delivery collector recorded full readback and drain. Independent handoff required."
     } else if !done.is_null() {
@@ -351,6 +386,8 @@ fn delivery(r: &mut Receipts, m: &V, owner: &Owner, size: u64, unit: &V) -> Resu
         "Legacy archive readback receipt recorded. Delivery collector and drain remain unconfirmed."
     } else if !remote.is_null() {
         "Legacy receipt present. Archive identity, playback or timing unconfirmed. Preserve the original job and evidence."
+    } else if pending {
+        "Local and public playback match all 432,000 slots. Uploader exited 1 before acceptance. Preserve archive and reports for finalization checks."
     } else if matched && unit["ActiveState"] == "failed" {
         "Legacy upload service failed. No accepted delivery or drain. Preserve the archive."
     } else if matched
@@ -364,7 +401,8 @@ fn delivery(r: &mut Receipts, m: &V, owner: &Owner, size: u64, unit: &V) -> Resu
         "Legacy uploader unconfirmed. Require the original exit, readback and drain evidence."
     };
     Ok(
-        json!({"summary":summary,"service_invocation_matches":matched,"archive_readback_bound":readback,"delivery_completion_bound":complete}),
+        json!({"summary":summary,"service_invocation_matches":matched,"archive_readback_bound":readback,
+            "matching_reports_without_acceptance":pending,"delivery_completion_bound":complete}),
     )
 }
 
@@ -671,6 +709,32 @@ mod tests {
             observed: 1,
             matched: false,
             remote: false,
+        }
+    }
+
+    #[test]
+    fn failed_uploader_diagnostic_only_applies_to_the_stopped_original() {
+        let mut o = owner(UPLOAD);
+        o.pid = 3236557;
+        o.ticks = 31200480;
+        o.boot = "6d947943-ee2d-44ea-a0b5-bf86f46c9f1f".into();
+        o.iid = "9090da0046434fa5892be998b79f78f6".into();
+        let row = json!({"Id":UPLOAD,"InvocationID":o.iid,"LoadState":"loaded",
+            "ActiveState":"failed","SubState":"failed","Result":"exit-code",
+            "ExecMainPID":"3236557","ExecMainCode":"1","ExecMainStatus":"1",
+            "MainPID":"0","ControlPID":"0","Job":"","ControlGroup":"","Restart":"no","NRestarts":"0"});
+        assert!(failed_uploader(&o, &row));
+        for key in row.as_object().unwrap().keys() {
+            let mut bad = row.clone();
+            bad[key] = json!("other");
+            assert!(!failed_uploader(&o, &bad), "{key}");
+        }
+        o.matched = true;
+        assert!(!failed_uploader(&o, &row));
+        let file = format!("{}/remote-plugin.json", playback::FAILED_DIR);
+        assert!(trusted_file(&file, libc::S_IFREG | 0o400, 0, 1));
+        for mode in [0o600, 0o440, 0o444, 0o500] {
+            assert!(!trusted_file(&file, libc::S_IFREG | mode, 0, 1));
         }
     }
 

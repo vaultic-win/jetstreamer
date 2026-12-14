@@ -433,24 +433,53 @@ fn git(plan: &Plan, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
+const ACCOUNT_UPDATES: &str = "refs/heads/account-updates";
+
+fn advertised_commit(row: &str) -> Result<&str> {
+    let (oid, name) = row.split_once('\t').context("missing reader branch")?;
+    ensure!(
+        name == ACCOUNT_UPDATES && hex(oid, 40),
+        "ambiguous or invalid reader branch"
+    );
+    Ok(oid)
+}
+
 fn current_branch(plan: &Plan) -> Result<(String, Value)> {
     ensure!(
         git(plan, &["remote", "get-url", "origin"])? == plan.origin_url,
         "reader repository origin changed"
     );
+    // A long playback can overlap other fetches, including a root-owned
+    // remote-tracking reflog. Fetch objects only. Ask origin for the exact
+    // tip after the fetch and verify it locally, never use shared FETCH_HEAD
+    // or a stale tracking ref. An unavailable new tip fails closed.
     git(
         plan,
         &[
             "fetch",
+            "--no-write-fetch-head",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--refmap=",
             "origin",
-            "refs/heads/account-updates:refs/remotes/origin/account-updates",
+            ACCOUNT_UPDATES,
         ],
     )?;
-    let head = git(
+    let row = git(
         plan,
-        &["rev-parse", "refs/remotes/origin/account-updates^{commit}"],
+        &[
+            "ls-remote",
+            "--refs",
+            "--exit-code",
+            "origin",
+            ACCOUNT_UPDATES,
+        ],
     )?;
-    ensure!(hex(&head, 40), "invalid fetched reader commit");
+    let head = advertised_commit(&row)?.to_owned();
+    ensure!(
+        git(plan, &["cat-file", "-t", &head])? == "commit",
+        "fetched reader tip is not a commit"
+    );
     git(
         plan,
         &["merge-base", "--is-ancestor", &plan.reader_commit, &head],
@@ -1533,6 +1562,22 @@ mod tests {
     }
 
     #[test]
+    fn exact_reader_branch_required_even_when_a_local_ref_exists() {
+        let oid = "a".repeat(40);
+        let row = format!("{oid}\t{ACCOUNT_UPDATES}");
+        assert_eq!(advertised_commit(&row).unwrap(), oid);
+        for bad in [
+            String::new(),
+            format!("{oid}\trefs/heads/other"),
+            format!("{row}\n{row}"),
+            format!("HEAD\t{ACCOUNT_UPDATES}"),
+            format!("{}\t{ACCOUNT_UPDATES}", "z".repeat(40)),
+        ] {
+            assert!(advertised_commit(&bad).is_err());
+        }
+    }
+
+    #[test]
     fn fetched_branch_checks_actual_reader_sources_not_just_ancestry() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("repo");
@@ -1567,15 +1612,52 @@ mod tests {
         git(&p, &["remote", "add", "origin", &p.origin_url]).unwrap();
         git(&p, &["push", "origin", "account-updates"]).unwrap();
         assert_eq!(current_branch(&p).unwrap().0, p.reader_commit);
+        // Simulate a second operator advancing the branch while the reader
+        // cannot update its local tracking ref. The reader must fetch the
+        // new objects, leave shared metadata untouched and still detect drift.
+        let checkout = dir.path().join("reader");
+        git(
+            &p,
+            &[
+                "clone",
+                "-b",
+                "account-updates",
+                &p.origin_url,
+                checkout.to_str().unwrap(),
+            ],
+        )
+        .unwrap();
+        let mut reader = plan(&checkout);
+        reader.origin_url = p.origin_url.clone();
+        reader.reader_commit = p.reader_commit.clone();
+        let tracking = checkout.join(".git/refs/remotes/origin/account-updates.lock");
+        fs::create_dir_all(tracking.parent().unwrap()).unwrap();
+        fs::write(&tracking, "busy").unwrap();
+        let shared = checkout.join(".git/FETCH_HEAD");
+        fs::write(&shared, "unrelated fetch").unwrap();
         fs::write(repo.join("README.md"), "Documentation only").unwrap();
         git(&p, &["add", "."]).unwrap();
         git(&p, &["commit", "-m", "Unrelated documentation fixture"]).unwrap();
         git(&p, &["push", "origin", "account-updates"]).unwrap();
-        assert_ne!(current_branch(&p).unwrap().0, p.reader_commit);
+        let advanced = git(&p, &["rev-parse", "HEAD"]).unwrap();
+        assert_ne!(advanced, p.reader_commit);
+        assert_eq!(current_branch(&reader).unwrap().0, advanced);
+        assert_eq!(
+            git(&reader, &["rev-parse", "origin/account-updates"]).unwrap(),
+            p.reader_commit
+        );
+        assert_eq!(fs::read_to_string(&shared).unwrap(), "unrelated fetch");
         fs::write(repo.join("src/reader.rs"), "reader-v2").unwrap();
         git(&p, &["add", "."]).unwrap();
         git(&p, &["commit", "-m", "Changed reader fixture"]).unwrap();
         git(&p, &["push", "origin", "account-updates"]).unwrap();
-        assert!(current_branch(&p).is_err());
+        assert!(
+            current_branch(&reader)
+                .unwrap_err()
+                .to_string()
+                .contains("reader changed")
+        );
+        assert_eq!(fs::read_to_string(&tracking).unwrap(), "busy");
+        assert_eq!(fs::read_to_string(&shared).unwrap(), "unrelated fetch");
     }
 }
