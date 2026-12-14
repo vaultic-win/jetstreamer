@@ -736,6 +736,13 @@ struct Restore {
     peak: u64,
 }
 
+/// Passed directly from this admission pass, never recovered from the journal.
+#[derive(Clone, Copy)]
+pub(crate) struct ResumeRequest {
+    pub id: Uuid,
+    pub ready_snapshot: bool,
+}
+
 impl Restore {
     fn deadline(self) -> i64 {
         self.start
@@ -769,6 +776,61 @@ fn schedule_restore(
         offers.retain(|c| c.upload_and_verify_secs < window);
     }
     due.iter().find(|r| r.fits(d)).map(|r| r.id)
+}
+
+/// A runnable warmup may take the next batch from one unrelated automatic
+/// spill. The outbound files are still local and its staging is still booked.
+/// Leave removals, installs, manual transfers and other restores serialized.
+fn interruptible_spill(
+    s: &Store<'_>,
+    rows: &[StorageSummary],
+    scope: &ScratchScope,
+    request: ResumeRequest,
+    restores: &[Restore],
+    d: &DiskPressure,
+    t: i64,
+) -> Result<Option<Uuid>> {
+    let Some(r) = restores.iter().find(|r| r.id == request.id) else {
+        return Ok(None);
+    };
+    if !request.ready_snapshot || r.deadline() > t || !r.fits(d) {
+        return Ok(None);
+    }
+    let snapshot = s.load(r.id)?;
+    if snapshot.phase != RemoteOnly || snapshot.kind != Kind::Snapshot || snapshot.lane.is_some() {
+        return Ok(None);
+    }
+    let mut outbound = None;
+    for row in rows {
+        match row.phase {
+            Reserved | Uploading | Verifying
+                if outbound.is_none() && row.epoch != snapshot.epoch =>
+            {
+                outbound = Some(row);
+            }
+            Allocated | Writing | Retained | Cleared | RemoteOnly | Removed => {}
+            _ => return Ok(None),
+        }
+    }
+    let Some(row) = outbound else { return Ok(None) };
+    let a = s.load(row.id)?;
+    let set = a.set.as_ref().context("missing pending spill")?;
+    ensure!(
+        a.phase == row.phase && Some(set.id()?) == row.scratch_set,
+        "spill changed"
+    );
+    if !set.automatic(&a, scope)? {
+        return Ok(None);
+    }
+    s.lane_fence(&a)?;
+    s.verify_dir(&a)?;
+    s.check_tree(&a)?;
+    // Keep the measured writer-rate guard as well as the candidate's peak.
+    let hard = DiskPressure {
+        candidate_peak: r.peak,
+        ..d.clone()
+    };
+    Ok((!plan_pressure(&hard, false, &[]).freeze).then_some(r.id))
 }
 
 /// Plan a missing restore only after protecting the imminent local inputs.
@@ -1075,20 +1137,26 @@ fn retry_pressure(db: &State, store: &Store<'_>, limits: &Limits, retry: Retry) 
             // for every byte not yet physically present in staging.
             (Retry::Restore, Restoring) => {}
             (Retry::Cleanup | Retry::Restore, Restored | DeletePending | Deleting)
-            | (Retry::Spill, Reserved | Uploading | Verifying) => {
+            | (_, Reserved | Uploading | Verifying) => {
                 let a = store.load(row.id)?;
                 let set = a.set.as_ref().context("missing transfer record")?;
                 ensure!(
                     a.phase == row.phase && Some(set.id()?) == row.scratch_set,
                     "transfer state changed"
                 );
+                if !matches!(retry, Retry::Spill)
+                    && matches!(row.phase, Reserved | Uploading | Verifying)
+                {
+                    ensure!(set.controller()?.is_some(), "manual spill pending");
+                    store.lane_fence(&a)?;
+                }
                 store.verify_dir(&a)?;
                 store.check_tree(&a)?;
             }
             (
                 _,
-                Removing | Reserved | Uploading | Verifying | Parked | Evicting | Restoring
-                | Installing | Restored | DeletePending | Deleting,
+                Removing | Parked | Evicting | Restoring | Installing | Restored | DeletePending
+                | Deleting,
             ) => bail!("other transfer pending"),
             _ => {}
         }
@@ -1203,10 +1271,11 @@ pub(crate) fn rotate(
     limits: &Limits,
     cfg: Option<&ScratchScope>,
     assigned: Option<&BTreeSet<u64>>,
-    preferred: Option<Uuid>,
+    request: Option<ResumeRequest>,
     release: Option<(i64, bool)>,
     offload: Option<&Offload>,
 ) -> Result<()> {
+    let preferred = request.map(|r| r.id);
     let release_until = release.map(|r| r.0);
     let mut store = managed_store(db)?;
     let storage_only = offload.is_some() && assigned.is_none();
@@ -1408,7 +1477,12 @@ pub(crate) fn rotate(
         let t = now();
         let due = if pending {
             offers.clear();
-            None
+            match (request, cfg) {
+                (Some(req), Some(scope)) if active && !idle_spill && !storage_only => {
+                    interruptible_spill(&store, &rows, scope, req, &restores, &d, t)?
+                }
+                _ => None,
+            }
         } else {
             let first = schedule_restore(t, &d, &mut restores, &mut offers);
             preferred
@@ -1623,8 +1697,28 @@ fn dispatch(
     next: PressureAction,
     b: &dyn ScratchBackend,
 ) -> Result<()> {
-    if pending {
-        let mut work = explain(&db.conn, &db.config.node)?;
+    let mut work = if pending {
+        explain(&db.conn, &db.config.node)?
+    } else {
+        Vec::new()
+    };
+    // A restore reservation already covers its own staged files. Book the
+    // paused spill separately on the first batch and every subsequent renewal.
+    let mut booked = d.clone();
+    if pending && (due.is_some() || work.iter().any(|row| row.phase == Restoring)) {
+        for row in work
+            .iter()
+            .filter(|r| matches!(r.phase, Reserved | Uploading | Verifying))
+        {
+            booked.committed_growth = booked
+                .committed_growth
+                .max(booked.forecast_growth)
+                .checked_add(transfer_overlap(s, std::slice::from_ref(row))?)
+                .context("paused spill staging overflow")?;
+        }
+    }
+    let d = &booked;
+    if pending && due.is_none() {
         work.sort_by_key(|r| match r.phase {
             DeletePending | Deleting | Restored => 0,
             Restoring | Installing => 1,

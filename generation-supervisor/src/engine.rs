@@ -1325,15 +1325,7 @@ fn fit(
     }
     let gap = disk.saturating_add(peak).saturating_sub(h.free);
     if let Some((id, _)) = restore
-        && (gap > 0
-            || rows.iter().any(|r| {
-                matches!(
-                    r.phase,
-                    storage::Phase::Reserved
-                        | storage::Phase::Uploading
-                        | storage::Phase::Verifying
-                )
-            }))
+        && gap > 0
     {
         let scope = cfg.scratch_scope(db)?.context("missing scratch scope")?;
         return Ok(
@@ -1366,7 +1358,7 @@ fn admit(
     cfg: &Config,
     release: &Release,
     hash: &str,
-    preferred: &mut Option<Uuid>,
+    preferred: &mut Option<storage::ResumeRequest>,
 ) -> Result<bool> {
     if db.paused()?
         || !snapshot_ok(db, cfg)?
@@ -1447,7 +1439,14 @@ fn admit(
                     _ => json!({"action":"restore","artifact":id}),
                 };
                 db.transaction(|c| admission_intent(c, db.generation, e.epoch, &choice))?;
-                *preferred = Some(id);
+                // Only this fit can establish spare CPU, RAM and disk after
+                // queue priority. Never infer readiness from an old intent.
+                *preferred = Some(storage::ResumeRequest {
+                    id,
+                    ready_snapshot: matches!(placement, Placement::Restore(_))
+                        && !e.imported
+                        && e.phase == Phase::Warmup,
+                });
                 return Ok(false);
             }
             Placement::Launch(cpus, memory, budget) => (cpus, memory, budget),
@@ -2057,7 +2056,7 @@ mod retirement;
 fn retire(
     db: &State,
     cfg: &Config,
-    preferred: Option<Uuid>,
+    preferred: Option<storage::ResumeRequest>,
     release_until: (i64, bool),
     pin: Option<&r2::Bound>,
 ) -> Result<()> {

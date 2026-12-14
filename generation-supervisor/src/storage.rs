@@ -66,7 +66,7 @@ pub(crate) use lanes::awaiting_return;
 pub use lanes::{Offload, inspect_lane, migrate_lanes};
 pub use local::privileged_census;
 mod manage;
-pub(crate) use manage::{can_prepare_resume, resuming, rotate, scratch_seconds};
+pub(crate) use manage::{ResumeRequest, can_prepare_resume, resuming, rotate, scratch_seconds};
 pub use manage::{maintain, probe, probe_campaign};
 pub(crate) mod policy;
 mod pressure;

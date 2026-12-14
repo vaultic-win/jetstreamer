@@ -543,6 +543,197 @@ fn only_coverable_resume_shortfalls_can_defer_intake() -> Result<()> {
 }
 
 #[test]
+fn runnable_snapshot_takes_a_batch_then_the_same_spill_continues() -> Result<()> {
+    for (parts, phase) in [(1, Uploading), (2, Verifying)] {
+        let mut f = Fixture::new()?;
+        let mut s = f.store()?;
+        s.enroll_lanes(&f.db, &f.release)?;
+        let scope = f.release.scope()?;
+        let id = s.allocate(EPOCH + 1, Kind::Snapshot, "e297-a1")?;
+        fs::write(s.begin(id)?.join("snapshot"), b"verified input")?;
+        s.close(id)?;
+        for gate in [
+            Gate::Drained,
+            Gate::NoStagedUsers,
+            Gate::SafeForScratch,
+            Gate::RestartQualified,
+        ] {
+            s.prove(id, gate, &sha(b"cursor"))?;
+        }
+        let mut e = f.db.epoch(EPOCH + 1)?;
+        e.phase = state::Phase::Warmup;
+        e.attempt = 1;
+        e.artifacts.push(id);
+        f.db.save(&mut e, "queued")?;
+        s.park_for_controller(
+            id,
+            sha(b"cursor"),
+            crate::storage::tests::reserve(),
+            &f.backend,
+        )?;
+        assert_eq!(s.resume_bytes(&e, &scope)?, Some((id, 14)));
+        s.parts_left.set(Some(parts));
+        assert!(
+            f.run(&s, false, None)
+                .unwrap_err()
+                .is::<scratch::BatchComplete>()
+        );
+        let spill = s.load(f.id)?;
+        assert_eq!(spill.phase, phase);
+        let original = spill.set.unwrap().id()?;
+        let rows = s.sweep()?;
+        let staging = transfer_overlap(&s, &rows)?;
+        assert_eq!(staging, 4096);
+        let request = ResumeRequest {
+            id,
+            ready_snapshot: true,
+        };
+        let t = now();
+        let due = Restore {
+            id,
+            start: t,
+            seconds: 1,
+            peak: 4096 + 14,
+        };
+        let d = DiskPressure {
+            floor: 4096,
+            committed_growth: 123,
+            restore_overlap: staging,
+            safe_spill_secs: 60,
+            available: 4096 + 123 + staging + due.peak,
+            ..Default::default()
+        };
+        let run = |req, input, pressure: &DiskPressure, items: &[StorageSummary]| {
+            interruptible_spill(&s, items, &scope, req, &[input], pressure, t)
+        };
+        let mut deferred = request;
+        deferred.ready_snapshot = false;
+        assert_eq!(run(deferred, due, &d, &rows)?, None);
+        let later = Restore {
+            start: t + 122,
+            ..due
+        };
+        assert_eq!(run(request, later, &d, &rows)?, None);
+        let mut short = d.clone();
+        short.available -= 1;
+        assert_eq!(run(request, due, &short, &rows)?, None);
+        let mut busy_disk = d.clone();
+        busy_disk.write_bytes_per_sec = d.available;
+        assert_eq!(run(request, due, &busy_disk, &rows)?, None);
+        for busy in [
+            Restoring,
+            Installing,
+            Restored,
+            Deleting,
+            DeletePending,
+            Parked,
+            Evicting,
+            Removing,
+        ] {
+            let mut blocked = s.sweep()?;
+            blocked.iter_mut().find(|r| r.id == f.id).unwrap().phase = busy;
+            assert_eq!(run(request, due, &d, &blocked)?, None);
+        }
+        let mut conflict = s.sweep()?;
+        conflict.iter_mut().find(|r| r.id == f.id).unwrap().epoch = e.epoch;
+        assert_eq!(run(request, due, &d, &conflict)?, None);
+        state::put(&f.db.conn, "offload_paused", &true)?;
+        assert!(run(request, due, &d, &rows).is_err());
+        state::put(&f.db.conn, "offload_paused", &false)?;
+        let selected = run(request, due, &d, &rows)?;
+        assert_eq!(selected, Some(id));
+
+        // Interrupt after the new restore intent. Both reservations must
+        // survive, with no local retirement and no provisional space credit.
+        let l = Limits {
+            staging: 4096,
+            floor: 1,
+            guard_margin: 1,
+            ..Default::default()
+        };
+        let plan = planner::replan(&f.db, &Limits::default())?;
+        s.parts_left.set(Some(0));
+        let result = dispatch(
+            &s,
+            &f.db,
+            &l,
+            &d,
+            &plan,
+            true,
+            selected,
+            PressureAction::AdmitAfterFit,
+            &f.backend,
+        );
+        assert!(result.unwrap_err().is::<scratch::BatchComplete>());
+        assert_eq!(s.load(id)?.phase, Restoring);
+        assert_eq!(
+            s.load(id)?.set.unwrap().reservation().other_growth,
+            123 + staging
+        );
+        retry_pressure(&f.db, &s, &l, Retry::Restore)?;
+        assert_eq!(
+            state::get::<u64>(&f.db.conn, OVERLAP)?,
+            Some(staging + due.peak)
+        );
+        assert!(!warmup_ready(&e, &s.sweep()?)?);
+        assert_eq!(s.load(f.id)?.phase, phase);
+        assert!(f.path.exists());
+        drop(s);
+        let state_dir = f.db.dir.clone();
+        drop(f.db);
+        f.db = State::open(&state_dir, None, true)?;
+        let mut s = f.store()?;
+        s.enroll_lanes(&f.db, &f.release)?;
+        let plan = planner::replan(&f.db, &Limits::default())?;
+        let increased = DiskPressure {
+            available: 1 << 24,
+            committed_growth: 500,
+            restore_overlap: staging + due.peak,
+            ..d
+        };
+        dispatch(
+            &s,
+            &f.db,
+            &l,
+            &increased,
+            &plan,
+            true,
+            None,
+            PressureAction::AdmitAfterFit,
+            &f.backend,
+        )?;
+        assert_eq!(s.load(id)?.phase, Restored);
+        assert_eq!(
+            s.load(id)?.set.unwrap().reservation().other_growth,
+            500 + staging
+        );
+        assert!(!warmup_ready(&e, &s.sweep()?)?);
+        s.parts_left.set(Some(1));
+        assert!(
+            f.run(&s, true, None)
+                .unwrap_err()
+                .is::<scratch::BatchComplete>()
+        );
+        retry_pressure(&f.db, &s, &l, Retry::Cleanup)?;
+        assert_eq!(state::get::<u64>(&f.db.conn, OVERLAP)?, Some(staging));
+        assert!(!warmup_ready(&e, &s.sweep()?)?);
+        s.parts_left.set(None);
+        f.run(&s, true, None)?;
+        release_cleared(&s, &s.sweep()?)?;
+        assert!(warmup_ready(&e, &s.sweep()?)?);
+        assert_eq!(fs::read(s.path(id)?.join("snapshot"))?, b"verified input");
+        assert_eq!(s.load(f.id)?.phase, phase);
+        assert!(f.path.exists());
+        f.run(&s, true, None)?;
+        let finished = s.load(f.id)?;
+        assert_eq!(finished.phase, RemoteOnly);
+        assert_eq!(finished.set.unwrap().id()?, original);
+        assert_eq!(f.backend.object_count(), 2);
+    }
+    Ok(())
+}
+
+#[test]
 fn managed_snapshot_parks_after_deadline_and_returns_to_same_attempt() -> Result<()> {
     let f = Fixture::new()?;
     let s = f.store()?;
