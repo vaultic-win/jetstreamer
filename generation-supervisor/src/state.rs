@@ -223,6 +223,9 @@ pub struct Sample {
     /// Current memory charged to the complete operation cgroup, including children.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ram: Option<u64>,
+    /// The download child succeeded. Integrity verification still owns this stage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verifying_since: Option<i64>,
     pub peak: u64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

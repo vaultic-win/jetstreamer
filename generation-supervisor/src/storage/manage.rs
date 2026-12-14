@@ -537,20 +537,54 @@ fn waiting(e: &state::Epoch, rows: &[StorageSummary], t: i64) -> bool {
         && warmup_ready(e, rows).unwrap_or(false)
 }
 
-/// Estimate useful additional producer lanes from non-disk limits. The
-/// forecast's slots value already includes disk and would prevent looking
-/// beyond the very limit that the spill is intended to relieve.
-fn producer_slots(host: &planner::Host, limits: &Limits, busy: usize) -> usize {
+/// Disk needed for the next admission. The remaining lifetime budget is
+/// still a soft target in measure(), never a reason to evict this input.
+fn lane_bytes(db: &State, e: &state::Epoch, limits: &Limits) -> Result<u64> {
+    Ok(planner::stage_bytes(e, limits).max(
+        crate::repair::resource_request(db, e)?
+            .unwrap_or_default()
+            .min_disk_bytes,
+    ))
+}
+
+/// Protect the next wave, even while short probes and downloads occupy all
+/// slots. Their disk is still charged in measure() until they actually exit.
+/// MemAvailable excludes resident pages, so only count unused local limits.
+fn producer_slots<'a>(
+    host: &planner::Host,
+    limits: &Limits,
+    owners: impl Iterator<Item = &'a state::Epoch>,
+    t: i64,
+) -> usize {
     if host.map_limit < limits.vm_maps {
         return 0;
     }
-    let cpu = host.cores.len() / limits.cpu_per_lane;
-    let ram = host.ram.saturating_sub(limits.ram_floor) / limits.ram_per_lane;
-    limits
-        .max_lanes
-        .min(cpu)
-        .min(ram as usize)
-        .saturating_sub(busy)
+    use state::Phase as P;
+    let mut slots = limits.max_lanes.min(host.cores.len() / limits.cpu_per_lane);
+    let mut ram = host.ram;
+    let mut reserved = limits.ram_floor;
+    for e in owners {
+        let owner = e
+            .owner
+            .as_ref()
+            .filter(|o| o.matched && !o.remote && o.boot == host.boot);
+        if e.operation.is_some()
+            && let Some(o) = owner
+            && e.sample.at > 0
+            && (0..=20).contains(&t.saturating_sub(e.sample.at))
+        {
+            ram = ram.saturating_add(e.sample.ram.unwrap_or_default().min(o.ram));
+        }
+        if e.operation.is_some() && matches!(e.phase, P::Planned | P::Preflight | P::Acquire) {
+            continue;
+        }
+        slots = slots.saturating_sub(1);
+        let limit = owner
+            .filter(|o| o.ram > 0)
+            .map_or(limits.ram_per_lane, |o| o.ram);
+        reserved = reserved.saturating_add(limit);
+    }
+    slots.min((ram.saturating_sub(reserved) / limits.ram_per_lane) as usize)
 }
 
 /// Match admission priority. Do not evict an input for a lane whose peak
@@ -609,12 +643,9 @@ fn plan_lanes(
     }
     let t = now();
     let epochs = db.epochs()?;
-    let busy = epochs
-        .iter()
-        .filter(|e| {
-            e.operation.is_some() || (e.owner.is_some() && !crate::legacy_exit::idle_claim(db, e))
-        })
-        .count();
+    let busy = epochs.iter().filter(|e| {
+        e.operation.is_some() || (e.owner.is_some() && !crate::legacy_exit::idle_claim(db, e))
+    });
     let mut candidates = Vec::new();
     for e in epochs.iter().filter(|e| waiting(e, rows, t)) {
         // Delivery reserves its own staging space. Still protect the next
@@ -637,11 +668,14 @@ fn plan_lanes(
             e.since,
             e.epoch,
         );
-        candidates.push((rank, (f.reserve, e.artifacts.first().copied())));
+        candidates.push((
+            rank,
+            (lane_bytes(db, e, limits)?, e.artifacts.first().copied()),
+        ));
     }
     candidates.sort_by_key(|(rank, _)| *rank);
     let queue: Vec<_> = candidates.into_iter().map(|(_, lane)| lane).collect();
-    let slots = producer_slots(&planner::host(&db.config.root)?, limits, busy);
+    let slots = producer_slots(&planner::host(&db.config.root)?, limits, busy, t);
     lane_target(d, slots, &queue, offers);
     Ok(())
 }
@@ -736,6 +770,41 @@ fn cost(a: &Artifact, limits: &Limits) -> (u64, u64) {
     let round = transfer.saturating_mul(2).saturating_add(verify);
     (round, round)
 }
+
+/// Prefer a released import with no return scheduled. It must independently
+/// pass the same staging, throughput and deadline checks as any other spill.
+/// If none fits, keep other offers for real pressure relief.
+fn prefer_idle_imports(
+    d: &DiskPressure,
+    lanes: &BTreeMap<Uuid, Option<i64>>,
+    offers: &mut Vec<ColdSet>,
+) {
+    // Under measured writer pressure, let the pressure planner choose
+    // sufficient relief from the entire eligible set.
+    if plan_pressure(
+        &DiskPressure {
+            candidate_peak: 0,
+            ..d.clone()
+        },
+        false,
+        &[],
+    )
+    .freeze
+    {
+        return;
+    }
+    let idle = |item: &ColdSet| lanes.get(&item.id) == Some(&None);
+    if offers.iter().any(|item| {
+        idle(item)
+            && matches!(
+                plan_pressure(d, false, std::slice::from_ref(item)).next,
+                PressureAction::ReserveSpill(_)
+            )
+    }) {
+        offers.retain(idle);
+    }
+}
+
 fn offer(
     s: &Store<'_>,
     db: &State,
@@ -765,7 +834,7 @@ fn offer(
         // A speculative start for a status-blocked or oversized lane is
         // not a reservation. A known short retry still avoids a round trip.
         if policy == policy::Intent::Dispatch
-            && f.reserve
+            && lane_bytes(db, &e, l)?
                 <= plan
                     .free
                     .saturating_sub(plan.floor)
@@ -1037,7 +1106,8 @@ pub(crate) fn can_prepare_resume(
     if crate::repair::active(db) > 0 {
         d.restore_overlap = d.restore_overlap.saturating_add(limits.staging);
     }
-    let mut relief = 0u64;
+    let mut offers = vec![];
+    let mut idle_relief = 0u64;
     for row in rows.iter().filter(|r| {
         matches!(r.phase, Retained | Cleared)
             && (assigned.contains(&r.epoch) || store.lanes.contains_key(&r.id))
@@ -1047,13 +1117,24 @@ pub(crate) fn can_prepare_resume(
             && item.fits(&d)
             && a.controller_manifest_fits(scope)?
         {
-            relief = relief.saturating_add(item.measured_relief);
-            if relief >= shortfall {
-                return Ok(true);
+            if store.lanes.contains_key(&item.id) {
+                idle_relief = idle_relief.saturating_add(item.measured_relief);
+                if idle_relief >= shortfall {
+                    return Ok(true);
+                }
             }
+            offers.push(item);
         }
     }
-    Ok(false)
+    // Use the same protected wave as rotate(). A preferred restore must
+    // not defer intake on the promise of parking a protected warmup.
+    plan_lanes(db, limits, &plan, rows, &mut d, &mut offers)?;
+    Ok(!offers.is_empty()
+        && offers
+            .iter()
+            .map(|o| o.measured_relief as u128)
+            .sum::<u128>()
+            >= shortfall as u128)
 }
 
 /// Run on a blocking owner thread under the campaign lock. Make one new
@@ -1279,10 +1360,13 @@ pub(crate) fn rotate(
         }
         if due.is_none() && !pending {
             let before: Vec<_> = offers.iter().map(|c| c.id).collect();
+            // The emergency outbound floor is never a replay budget.
+            if !idle_spill {
+                plan_lanes(db, limits, &plan, &rows, &mut d, &mut offers)?;
+            }
             if let Some(target) = restores.iter().find(|r| Some(r.id) == preferred) {
                 restore_target(t, &mut d, &[*target], &mut offers);
             } else {
-                plan_lanes(db, limits, &plan, &rows, &mut d, &mut offers)?;
                 restore_target(t, &mut d, &restores, &mut offers);
             }
             for id in before {
@@ -1294,6 +1378,7 @@ pub(crate) fn rotate(
         if let Some(min) = offers.iter().map(|o| o.upload_and_verify_secs).min() {
             d.safe_spill_secs = d.safe_spill_secs.max(min);
         }
+        prefer_idle_imports(&d, &store.lanes, &mut offers);
         let decision = store.pressure(&d, &offers)?;
         let spill = matches!(decision.next, PressureAction::ReserveSpill(_));
         // A large queued lane is a soft target. Only measured writer
@@ -1806,6 +1891,132 @@ mod tests {
     }
 
     #[test]
+    fn fresh_warmups_keep_their_inputs_even_while_intake_occupies_every_slot() -> Result<()> {
+        use crate::planner::GB;
+        let tmp = tempfile::tempdir()?;
+        let cfg = state::Campaign::new("test-node".into(), 259, 289, tmp.path().join("data"))?;
+        let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+        let s = managed_store(&db)?;
+        let l = Limits {
+            max_lanes: 2,
+            ..Limits::default()
+        };
+        let mut p = crate::storage::tests::maintenance_plan();
+        p.floor = l.floor + l.guard_margin;
+        p.growth = 50 * GB;
+        p.free = p.floor + p.growth + 2 * l.guard_margin;
+        p.epochs[0].reserve = 1400 * GB;
+        let mut offers = vec![];
+        let mut queue = vec![];
+        for epoch in [259, 289] {
+            let id = s.allocate(epoch, Kind::Snapshot, &format!("e{epoch}-a1"))?;
+            std::fs::write(s.begin(id)?.join("snapshot"), b"verified input")?;
+            s.close(id)?;
+            for gate in [
+                Gate::Drained,
+                Gate::NoStagedUsers,
+                Gate::SafeForScratch,
+                Gate::RestartQualified,
+            ] {
+                s.prove(id, gate, &sha(b"qualified"))?;
+            }
+            let mut e = db.epoch(epoch)?;
+            e.attempt = 1;
+            e.phase = state::Phase::Warmup;
+            e.snapshot_bytes = 15 * GB;
+            e.artifacts.push(id);
+            db.save(&mut e, "downloaded")?;
+            let a = s.load(id)?;
+            p.epochs[0].epoch = epoch;
+            p.epochs[0].start = p.at;
+            assert_eq!(offer(&s, &db, &a, &p, &l)?.unwrap().next_use_in_secs, 0);
+            // Even a delayed calendar cannot displace the next runnable
+            // wave because all current workers happen to be downloading.
+            p.epochs[0].start = p.at + 86_400;
+            offers.push(offer(&s, &db, &a, &p, &l)?.unwrap());
+            queue.push((lane_bytes(&db, &e, &l)?, Some(id)));
+        }
+        let host = planner::Host {
+            free: p.free,
+            ram: l.ram_floor + 2 * l.ram_per_lane,
+            cores: (0..2 * l.cpu_per_lane).collect(),
+            map_limit: l.vm_maps,
+            boot: "test".into(),
+        };
+        let intake = [state::Phase::Preflight, state::Phase::Acquire].map(|phase| {
+            let mut e = state::Epoch::new(262, p.at);
+            e.phase = phase;
+            e.operation = Some(Uuid::new_v4());
+            e
+        });
+        let slots = producer_slots(&host, &l, intake.iter(), p.at);
+        assert_eq!(slots, 2);
+        let mut d = DiskPressure {
+            floor: p.floor,
+            available: p.free,
+            committed_growth: p.growth,
+            candidate_peak: p.epochs[0].reserve,
+            ..Default::default()
+        };
+        assert!(offers.iter().all(|o| o.fits(&d)));
+        lane_target(&mut d, slots, &queue, &mut offers);
+        assert!(offers.is_empty());
+        assert_eq!(d.candidate_peak, 1400 * GB);
+        assert_eq!(d.available, p.free);
+
+        // When even the rolling window is physically unaffordable, allow
+        // an otherwise safe spill, preserving the full staging check.
+        p.free = p.floor + p.growth + l.guard_margin - 1;
+        d.available = p.free;
+        p.epochs[0].start = p.at;
+        let a = s.load(queue[1].1.unwrap())?;
+        let fallback = offer(&s, &db, &a, &p, &l)?.unwrap();
+        assert!(fallback.fits(&d));
+        assert_eq!(
+            plan_pressure(&d, false, &[fallback]).next,
+            PressureAction::ReserveSpill(a.id)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn idle_imports_go_first_unless_actual_writer_pressure_requires_other_relief() {
+        let managed = cold(65);
+        let idle = cold(12);
+        let lanes = BTreeMap::from([(idle.id, None)]);
+        for available in [180, 400] {
+            let d = disk(available);
+            let mut offers = vec![managed.clone(), idle.clone()];
+            prefer_idle_imports(&d, &lanes, &mut offers);
+            assert_eq!(
+                plan_pressure(&d, false, &offers).next,
+                PressureAction::ReserveSpill(idle.id)
+            );
+        }
+        let mut d = disk(180);
+        d.write_bytes_per_sec = 1;
+        d.safe_spill_secs = 140;
+        let mut offers = vec![managed.clone(), idle.clone()];
+        prefer_idle_imports(&d, &lanes, &mut offers);
+        assert_eq!(
+            plan_pressure(&d, false, &offers).next,
+            PressureAction::ReserveSpill(managed.id)
+        );
+        let mut offers = vec![
+            managed.clone(),
+            ColdSet {
+                next_use_in_secs: 1,
+                ..idle
+            },
+        ];
+        prefer_idle_imports(&disk(400), &lanes, &mut offers);
+        assert_eq!(
+            plan_pressure(&disk(400), false, &offers).next,
+            PressureAction::ReserveSpill(managed.id)
+        );
+    }
+
+    #[test]
     fn two_spills_can_unlock_a_second_lane_only_after_measured_relief() {
         let first = cold(120);
         let second = cold(120);
@@ -1902,12 +2113,15 @@ mod tests {
             map_limit: l.vm_maps,
             boot: String::new(),
         };
-        let slots = producer_slots(&host, &l, 1);
+        let mut busy = state::Epoch::new(210, 1);
+        busy.phase = state::Phase::Generate;
+        busy.operation = Some(Uuid::new_v4());
+        let slots = producer_slots(&host, &l, std::iter::once(&busy), 1);
         assert_eq!(slots, 1);
         lane_target(&mut d, slots, &queue, &mut offers);
         assert_eq!(d.candidate_peak, 100);
         host.map_limit -= 1;
-        assert_eq!(producer_slots(&host, &l, 0), 0);
+        assert_eq!(producer_slots(&host, &l, std::iter::empty(), 1), 0);
     }
 
     #[test]

@@ -206,6 +206,9 @@ fn phase(e: &Epoch) -> String {
     if e.held {
         return format!("Hold · {}", e.phase.name());
     }
+    if e.phase == Phase::Acquire && e.operation.is_some() && e.sample.verifying_since.is_some() {
+        return "Check snapshot".into();
+    }
     if e.phase == Phase::ReadyPair {
         return if e.prior_verified {
             "Prior verified"
@@ -372,19 +375,21 @@ impl Recovery {
             .map(label)
     }
     fn counts(&self) -> String {
-        let turns = format!(
-            "{} model turn{}",
-            self.attempts,
-            if self.attempts == 1 { "" } else { "s" }
-        );
-        if self.total == 0 {
-            turns
-        } else {
-            format!(
-                "{}/{} verified receipts   {turns}",
+        let mut fields = Vec::new();
+        if self.total > 0 {
+            fields.push(format!(
+                "{}/{} verified receipts",
                 self.verified, self.total
-            )
+            ));
         }
+        if self.attempts > 0 && self.state() != WorkState::Reviewed {
+            fields.push(format!(
+                "{} attempt{}",
+                self.attempts,
+                if self.attempts == 1 { "" } else { "s" }
+            ));
+        }
+        fields.join("   ")
     }
     fn timing(&self, at: i64) -> String {
         if self.due > 0 && self.state() != WorkState::Running {
@@ -417,7 +422,11 @@ impl Recovery {
         if let Some(meaning) = self.meaning() {
             lines.push(meaning.into());
         }
-        lines.extend([self.action(), self.counts()]);
+        lines.push(self.action());
+        let counts = self.counts();
+        if !counts.is_empty() {
+            lines.push(counts);
+        }
         if let Some(summary) = self.summary() {
             lines.push(format!("Summary   {summary}"));
         }
@@ -488,12 +497,6 @@ impl View {
                 if let Some(reason) = serde_json::from_str::<Option<String>>(&value)? {
                     gates.push(format!("Gate {}   {}", label(component), label(&reason)));
                 }
-            }
-            if state::get::<bool>(&tx, "pressure")?.unwrap_or(false) {
-                gates.insert(
-                    0,
-                    "Gate storage   Disk pressure has paused new starts".into(),
-                );
             }
         }
         let plan = planner::latest(&tx)?;
@@ -593,6 +596,24 @@ impl View {
             };
             (rank, std::cmp::Reverse(s.bytes), s.epoch)
         });
+        if state::get::<bool>(&tx, "pressure")?.unwrap_or(false) {
+            let message = if storage.iter().any(|row| {
+                matches!(
+                    row.phase,
+                    storage::Phase::Reserved
+                        | storage::Phase::Uploading
+                        | storage::Phase::Verifying
+                        | storage::Phase::Restoring
+                        | storage::Phase::Installing
+                        | storage::Phase::Deleting
+                )
+            }) {
+                "Gate storage   Recheck capacity between R2 batches"
+            } else {
+                "Gate storage   Disk pressure has paused new starts"
+            };
+            gates.insert(0, message.into());
+        }
         let transfer_counts = offload::counts(&tx, &storage, generation)?;
         let mut history = vec![];
         {
@@ -2415,7 +2436,7 @@ mod tests {
                 "1 queued",
                 "1 retry",
                 "4/5 verified",
-                "3 model turns",
+                "3 attempts",
                 "Coding",
                 "due in",
             ] {
@@ -2433,12 +2454,7 @@ mod tests {
             assert!(list.items[0].rows.join(" ").contains("updated 20s ago"));
             assert!(list.items[2].rows.join(" ").contains("due in 3m 00s"));
             let details = list.items[2].detail.join(" ");
-            for part in [
-                "Previous reason",
-                "Next check",
-                "Last update",
-                "3 model turns",
-            ] {
+            for part in ["Previous reason", "Next check", "Last update", "3 attempts"] {
                 assert!(details.contains(part), "{details}");
             }
         }
@@ -2671,7 +2687,7 @@ mod tests {
         let out = text(&reader, false)?;
         assert!(
             out.contains("Checking patch")
-                && out.contains("1 model turn")
+                && out.contains("1 attempt")
                 && out.contains("Unreadable progress")
         );
         assert!(!out.contains("PRIVATE"));
@@ -3257,7 +3273,9 @@ mod tests {
                 .join("\n");
             for expected in [
                 "1 active",
-                "2 waiting",
+                "1 queued",
+                "1 held",
+                "0 pending proof",
                 "Est. idle 3/4",
                 "202  Op",
                 "Warm up",
@@ -3304,11 +3322,95 @@ mod tests {
                     .any(|r| r.to_string().contains("Ticket test"))
             );
         }
+        let download = view.epochs.iter_mut().find(|e| e.epoch == 202).unwrap();
+        download.phase = Phase::Acquire;
+        download.sample.verifying_since = Some(now - 35);
+        download.sample.bps = Some(1_000_000.);
+        let line = &view.lanes(132).items[0].rows[0];
+        assert!(line.contains("Check snapshot") && line.contains("Checksum pending"));
+        assert!(line.contains("35s") && !line.contains("MB/s"));
         view.at += 181;
         assert!(view.capacity().contains("Idle unknown"));
         for field in ["3.50", "4.0GB", "15.0GB", "51.0%"] {
             assert!(!view.lanes(77).items[0].rows[0].contains(field));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn retained_owner_records_do_not_override_this_generations_claims() -> Result<()> {
+        let (mut view, mut prior) = traffic_fixture()?;
+        prior.owner.as_mut().unwrap().matched = false;
+        let mut managed = Epoch::new(201, view.at);
+        managed.phase = Phase::Warmup;
+        managed.inventory = "missing".to_owned();
+        view.epochs = vec![prior, managed];
+        view.recovery.insert(
+            256,
+            serde_json::from_value(serde_json::json!({
+                "stage":"Reviewed","detail":"archived","checked":1000,"due":1100,"attempts":5
+            }))?,
+        );
+        view.routes = serde_json::json!({"controller_generation":3,"legacy_local_claims":[]});
+        assert!(!view.capacity().contains("legacy drain"));
+        let list = view.lanes(130);
+        assert_eq!(list.items[0].key, "epoch:201");
+        let history = &list.items[1].rows[0];
+        assert!(history.contains("Reviewed") && history.contains("Analysis only"));
+        assert!(
+            !history.contains("turn")
+                && !history.contains("attempt")
+                && !history.contains("recheck")
+        );
+        view.routes["legacy_local_claims"] = serde_json::json!([256]);
+        assert!(view.capacity().contains("confirm legacy drain"));
+        view.routes["controller_generation"] = serde_json::json!(2);
+        assert!(!view.capacity().contains("legacy drain"));
+        Ok(())
+    }
+
+    #[test]
+    fn pending_verification_is_separate_from_delivery_and_queue_counts() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut view = View::read(&reader)?;
+        view.epochs = (201..=300)
+            .map(|n| {
+                let mut e = Epoch::new(n, view.at);
+                if n < 253 {
+                    e.inventory = "ready-pair".into();
+                    e.phase = Phase::ReadyPair;
+                } else {
+                    e.inventory = "missing".into();
+                    e.phase = Phase::Planned;
+                }
+                e
+            })
+            .collect();
+        view.epochs[99].held = true;
+        let plan = view.plan.as_mut().unwrap();
+        let prototype = plan.epochs[0].clone();
+        plan.epochs = view
+            .epochs
+            .iter()
+            .map(|e| {
+                let mut f = prototype.clone();
+                f.epoch = e.epoch;
+                if ready(e) {
+                    f.stages[0].phase = Phase::Readback;
+                }
+                f
+            })
+            .collect();
+        assert!(
+            view.capacity()
+                .contains("47 queued  1 held  52 pending proof")
+        );
+        let caption = view.chart(120)[1].to_string();
+        assert!(
+            caption.contains("100 projected") && caption.contains("48 deliveries + 52 proof only"),
+            "{caption}"
+        );
         Ok(())
     }
 

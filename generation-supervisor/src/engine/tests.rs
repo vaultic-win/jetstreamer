@@ -367,6 +367,62 @@ fn only_one_accepted_metadata_receipt_survives_restart() -> Result<()> {
 }
 
 #[test]
+fn intake_status_races_recover_from_exact_drains_only() -> Result<()> {
+    let (_root, db, mut e, p) = campaign()?;
+    let dest = r2::Destination {
+        account: "1".repeat(32),
+        bucket: r2::BUCKET.into(),
+        public_origin: r2::PUBLIC_ORIGIN.into(),
+    };
+    let (probe, mut receipt) = intent(&db, &mut e, &p, Action::Probe(login()))?;
+    receipt.result = metadata(&p);
+    publish(
+        &probe.dir.join("result.json"),
+        &serde_json::to_vec(&receipt)?,
+    )?;
+    finished(&db, &mut e, &probe, &receipt)?;
+    let n = e.epoch;
+    let path = db.dir.clone();
+    drop(db);
+    let db = State::open(&path, None, true)?;
+    planner::replan(&db, &Limits::default())?;
+    let fail = |reason: &str| put(&db.conn, "status_failures", &BTreeMap::from([(n, reason)]));
+    let unresolved = || -> Result<bool> {
+        Ok(get::<BTreeMap<u64, String>>(&db.conn, "status_failures")?
+            .unwrap()
+            .contains_key(&n))
+    };
+    fail("foreign, changed or unexpectedly absent status")?;
+    assert!(r2::report(&db, &dest, false).is_err() && unresolved()?);
+    fail("unconfirmed current invocation")?;
+    r2::report(&db, &dest, false)?;
+    assert!(!unresolved()?);
+    let (download, mut receipt) = intent(&db, &mut e, &p, Action::Download(login(), metadata(&p)))?;
+    let file = fs::File::create(p.snapshot_path())?;
+    file.set_len(p.snapshot.size)?;
+    receipt.result = json!(replay::FileProof {
+        path: p.snapshot_path(),
+        bytes: p.snapshot.size,
+        sha256: sha("fixture"),
+        identity: (&file.metadata()?).into(),
+    });
+    publish(
+        &download.dir.join("result.json"),
+        &serde_json::to_vec(&receipt)?,
+    )?;
+    finished(&db, &mut e, &download, &receipt)?;
+    fail("storage root already owned")?;
+    r2::report(&db, &dest, false)?;
+    assert!(ready_for_dispatch(&db, &e)?);
+    fail("storage root already owned")?;
+    fs::write(download.dir.join("drain.json"), b"{}")?;
+    assert!(r2::report(&db, &dest, false).is_err() && unresolved()?);
+    assert!(!ready_for_dispatch(&db, &e)?);
+    assert!(!db.dir.join("status").exists());
+    Ok(())
+}
+
+#[test]
 fn failed_assignment_releases_only_original_private_artifacts() -> Result<()> {
     let (_root, db, mut e, p) = campaign()?;
     e.transition(Phase::Preflight, "preflight")?;

@@ -135,15 +135,26 @@ impl View {
         } else {
             ""
         };
-        let scope = if width >= 110 {
-            " completions · plan at "
+        // Forecast stages are frozen at the plan cut. Readback-only
+        // verification of existing pairs consumes time but adds no upload.
+        let proofs = plan
+            .unfinished()
+            .filter(|f| {
+                self.epochs.iter().any(|e| e.epoch == f.epoch && ready(e))
+                    && f.stages.iter().all(|s| {
+                        matches!(s.phase, Phase::Readback | Phase::Playback | Phase::Commit)
+                    })
+            })
+            .count();
+        let deliveries = count - proofs;
+        let stamp = if width >= 120 {
+            format!("  ·  {} UTC", utc(start))
         } else {
-            " · "
+            String::new()
         };
         let summary = format!(
-            "{recorded} new landing{} recorded    {count} projected{scope}{} UTC{assumption}{note}",
-            if recorded == 1 { "" } else { "s" },
-            utc(start)
+            "{recorded} new landing{} recorded  ·  {count} projected  ·  {deliveries} deliveries + {proofs} proof only{assumption}{note}{stamp}",
+            if recorded == 1 { "" } else { "s" }
         );
         rows.push(card(width, &summary, MUTED));
 

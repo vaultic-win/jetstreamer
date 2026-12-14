@@ -455,7 +455,20 @@ fn candidate(
                 origin_started > 0 && origin_started <= now,
                 "invalid origin"
             );
-            let (size, file) = storage_output(db, e)?;
+            let (size, file) = match storage_output(db, e) {
+                Ok(sample) => sample,
+                // A storage rotation holds the same flock while reading a batch.
+                // No status intent has been created. Retry sampling on the next tick.
+                Err(err)
+                    if err.to_string() == "storage root already owned"
+                        && err
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|io| io.kind() == std::io::ErrorKind::WouldBlock) =>
+                {
+                    return Ok(None);
+                }
+                Err(err) => return Err(err),
+            };
             let status = EpochStatus::measured(
                 epoch,
                 size,
@@ -654,6 +667,61 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
     Ok(true)
 }
 
+fn local_sample_race(reason: &str) -> bool {
+    matches!(
+        reason,
+        "unconfirmed current invocation" | "storage root already owned"
+    )
+}
+
+// A probe or download can finish between owner's poll and status sampling.
+// Only reconcile a missed *local* sample, never an outstanding publication.
+// Recheck the exact durable transition even when the controller has restarted.
+fn completed_intake(db: &State, e: &Epoch) -> Result<bool> {
+    let expected = match e.phase {
+        Phase::Acquire => Phase::Preflight,
+        Phase::Warmup => Phase::Acquire,
+        _ => return Ok(false),
+    };
+    if e.owner.is_some() || e.operation.is_some() || e.imported || e.held {
+        return Ok(false);
+    }
+    let (id, kind, spec, result): (String, String, String, Option<String>) = db.conn.query_row(
+        "SELECT id,kind,spec,result FROM effects WHERE epoch=? ORDER BY started DESC,rowid DESC LIMIT 1",
+        [e.epoch],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )?;
+    let Some(raw) = result else { return Ok(false) };
+    let order: crate::executor::Order = serde_json::from_str(&spec)?;
+    let result: crate::executor::ResultFile = serde_json::from_str(&raw)?;
+    if json!(expected) != kind
+        || order.action.initial() != expected
+        || result.exit != Some(0)
+        || !result.safe
+        || result.error.is_some()
+        || result.owner.phase != expected.name()
+    {
+        return Ok(false);
+    }
+    let id = id.parse()?;
+    drained(db, e.epoch, id, e.attempt, None)?;
+    if let Some(owned) = prior(e)? {
+        owned.validated()?;
+        let Some(status) = &e.status else {
+            return Ok(false);
+        };
+        if owned.epoch != e.epoch
+            || status["owner_iid"] != owned.owner
+            || status["origin_attempt"] != e.attempt
+        {
+            return Ok(false);
+        }
+        let predecessor = serde_json::from_value(status["operation_id"].clone())?;
+        drained(db, e.epoch, predecessor, e.attempt, Some(&owned.owner))?;
+    }
+    Ok(true)
+}
+
 /// Foreground owner only. `cycle` consumes the parent's one coordinated
 /// inventory cut. Events otherwise issue targeted reads, never a second poll.
 /// Individual errors stay visible without preventing independent work.
@@ -721,6 +789,15 @@ pub fn report(db: &State, dest: &Destination, cycle: bool) -> Result<()> {
                     );
                 }
             }
+            if !cycle
+                && !pending
+                && e.operation.is_none()
+                && failures
+                    .get(&n)
+                    .is_some_and(|reason| local_sample_race(reason))
+            {
+                return completed_intake(db, &e);
+            }
             if e.imported
                 || e.held
                 || (!pending
@@ -742,6 +819,12 @@ pub fn report(db: &State, dest: &Destination, cycle: bool) -> Result<()> {
         })();
         if let Err(err) = result {
             let why = err.to_string();
+            // A short-lived local race cannot supersede a known remote discrepancy.
+            if local_sample_race(&why)
+                && failures.get(&n).is_some_and(|old| !local_sample_race(old))
+            {
+                continue;
+            }
             if failures.get(&n) != Some(&why) {
                 db.transaction(|c| state::event(c, Some(n), "status_blocked", &why))?;
             }

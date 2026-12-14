@@ -728,6 +728,9 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             .all(|s| s.parse::<u32>().ok() == Some(owner.pid)),
         "children not drained"
     );
+    if exit.success() && matches!(order.action, Action::Download(..)) {
+        p.sample.verifying_since = Some(now());
+    }
     snapshot(order, &mut p, &counters)?;
     ensure!(!disk_floor_reached(order)?, "final disk overrun");
     if !exit.success() {

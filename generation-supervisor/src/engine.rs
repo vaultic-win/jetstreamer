@@ -1777,7 +1777,12 @@ fn poll_one(db: &State, mut e: Epoch, id: Uuid) -> Result<bool> {
             let o = *o;
             let changed =
                 e.owner.as_ref() != Some(&o) || p.as_ref().is_some_and(|x| x.phase != e.phase);
-            if changed || p.as_ref().is_some_and(|x| x.sample.at > e.sample.at) {
+            if changed
+                || p.as_ref().is_some_and(|x| {
+                    x.sample.at > e.sample.at
+                        || x.sample.verifying_since != e.sample.verifying_since
+                })
+            {
                 db.transaction(|c| {
                     e.owner = Some(o);
                     if let Some(p) = p {

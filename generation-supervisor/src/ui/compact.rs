@@ -22,6 +22,7 @@ enum LaneState {
     Held,
     Repair,
     Waiting,
+    Proof,
 }
 
 impl LaneState {
@@ -36,6 +37,7 @@ impl LaneState {
             Self::Held => "Hold",
             Self::Repair => "Fix",
             Self::Waiting => "Wait",
+            Self::Proof => "Proof",
         }
     }
 
@@ -44,6 +46,7 @@ impl LaneState {
             Self::Seen | Self::Repair => GOLD,
             Self::Held => CORAL,
             Self::Waiting => TEXT,
+            Self::Proof => MUTED,
             Self::Publishing => OK,
             Self::External | Self::Operation | Self::Running | Self::Repairing => AQUA,
         }
@@ -143,6 +146,8 @@ impl View {
             || e.phase == Phase::Attention
         {
             LaneState::Held
+        } else if ready(e) && !e.prior_verified && !self.landed.contains_key(&e.epoch) {
+            LaneState::Proof
         } else if matches!(e.phase, Phase::Repair | Phase::ValidateFix) {
             LaneState::Repair
         } else {
@@ -166,6 +171,18 @@ impl View {
         (!fields.is_empty()).then(|| format!("Need {}", fields.join("  ")))
     }
 
+    // An imported, drained owner can remain attached as historical evidence.
+    // Only the coordinator knows whether it still blocks this generation.
+    fn local_claims(&self) -> Option<&[serde_json::Value]> {
+        let generation = self.controller?;
+        if self.routes["controller_generation"].as_i64() != Some(generation) {
+            return None;
+        }
+        self.routes["legacy_local_claims"]
+            .as_array()
+            .map(Vec::as_slice)
+    }
+
     fn start_gate(&self) -> Option<&'static str> {
         if self.controller.is_none() {
             Some("controller offline")
@@ -184,17 +201,18 @@ impl View {
             .is_some_and(|t| t <= self.at)
         {
             Some("renew release")
-        } else if self
-            .epochs
-            .iter()
-            .any(|e| e.imported && e.owner.as_ref().is_some_and(|o| !o.remote))
-        {
+        } else if self.local_claims().is_some_and(|claims| !claims.is_empty()) {
             Some("confirm legacy drain")
-        } else if self.routes["pressure"] == true
-            || self
-                .gates
-                .iter()
-                .any(|g| g.starts_with("Gate storage   Disk pressure"))
+        } else if self
+            .gates
+            .iter()
+            .any(|g| g.starts_with("Gate storage   Recheck capacity"))
+        {
+            Some("R2 batch")
+        } else if self
+            .gates
+            .iter()
+            .any(|g| g.starts_with("Gate storage   Disk pressure"))
         {
             Some("storage pressure")
         } else {
@@ -203,7 +221,14 @@ impl View {
     }
 
     pub(super) fn capacity(&self) -> String {
-        let pending = self.epochs.iter().filter(|e| self.waiting(e)).count();
+        let (mut queued, mut held, mut proof) = (0, 0, 0);
+        for e in self.epochs.iter().filter(|e| self.waiting(e)) {
+            match self.lane_state(e) {
+                LaneState::Proof => proof += 1,
+                LaneState::Held => held += 1,
+                _ => queued += 1,
+            }
+        }
         let occupied = self.epochs.iter().filter(|e| e.operation.is_some()).count();
         let slots = self
             .plan
@@ -229,7 +254,7 @@ impl View {
         let n = self.epochs.iter().filter(|e| admitted(e)).count();
         let label = if self.stale() { "last seen" } else { "active" };
         format!(
-            "{n} {label}  {pending} waiting  {idle} · {gate}{}",
+            "{n} {label}  {queued} queued  {held} held  {proof} pending proof  {idle} · {gate}{}",
             disk.unwrap_or_default()
         )
     }
@@ -255,8 +280,13 @@ impl View {
             .and_then(|f| f.observed_pct(e))
             .filter(|_| recent);
         let name = self.row_phase(e);
-        let elapsed = if !stale && e.since > 0 && e.since <= self.at {
-            duration(self.at - e.since)
+        let verifying = e
+            .sample
+            .verifying_since
+            .filter(|_| e.phase == Phase::Acquire);
+        let since = verifying.unwrap_or(e.since);
+        let elapsed = if !stale && since > 0 && since <= self.at {
+            duration(self.at - since)
         } else {
             "—".into()
         };
@@ -274,6 +304,8 @@ impl View {
             .unwrap_or_else(|| "—".into());
         let mut progress = if stale {
             "Owner stale".to_owned()
+        } else if verifying.is_some() {
+            "Checksum pending".into()
         } else if let Some(n) = measured.filter(|_| current) {
             let bar = width
                 .saturating_sub(if width >= 86 { 77 } else { 73 })
@@ -288,7 +320,7 @@ impl View {
         } else {
             "—".into()
         };
-        if current && speed != "—" {
+        if current && verifying.is_none() && speed != "—" {
             progress.push_str(&format!("  {speed}"));
         }
         if width >= 125
@@ -389,9 +421,17 @@ impl View {
     // exclusively from the worker's state and the measured capacity record.
     fn recovery_item(&self, e: &Epoch, r: &Recovery, width: usize) -> Item {
         let action = match r.state() {
+            WorkState::Reviewed => {
+                return Item {
+                    group: Group::Queue,
+                    key: format!("recovery:{}", e.epoch),
+                    rows: vec![columns(e.epoch, "Past", "Reviewed", "Analysis only", width)],
+                    tint: MUTED,
+                    detail: self.details(e),
+                };
+            }
             WorkState::Tested => "Review fix · no rollout".into(),
             WorkState::Proposal => "Run tests · syntax only".into(),
-            WorkState::Reviewed => "Review · analysis only".into(),
             WorkState::Failed => "Inspect failed check".into(),
             WorkState::Queued => "Await source review".into(),
             WorkState::Running if r.total > 0 && width < 105 => {
@@ -459,7 +499,15 @@ impl View {
         }) {
             return compact(gate);
         }
-        if e.owner.is_some() {
+        if let Some(owner) = &e.owner {
+            if e.imported
+                && !owner.remote
+                && self
+                    .local_claims()
+                    .is_some_and(|claims| !claims.iter().any(|n| *n == e.epoch))
+            {
+                return "Review prior handoff".into();
+            }
             return "Confirm prior exit and physical drain".into();
         }
         if let Some(step) = self.storage_step(e) {
@@ -560,7 +608,11 @@ impl View {
         Item {
             group: if repairs { Group::Other } else { Group::Queue },
             key: format!("epoch:{}", e.epoch),
-            rows: vec![columns(e.epoch, state.tag(), e.phase.name(), &info, width)],
+            rows: vec![if state == LaneState::Proof && !repairs {
+                columns(e.epoch, "Proof", "Ready pair", "Await verification", width)
+            } else {
+                columns(e.epoch, state.tag(), e.phase.name(), &info, width)
+            }],
             tint: state.tint(),
             detail,
         }
@@ -574,31 +626,55 @@ impl View {
             .collect();
         items.sort_by_key(|i| i.group);
         items.extend(self.transfers(width));
-        items.extend(
-            self.recovery_rows()
-                .into_iter()
-                .filter(|(e, _)| !admitted(e) && !self.storage_lane(e))
-                .map(|(e, r)| self.recovery_item(e, r, width)),
-        );
-        let mut waiting: Vec<_> = self
-            .epochs
-            .iter()
-            .filter(|e| !self.recovery.contains_key(&e.epoch) && self.waiting(e))
-            .collect();
-        waiting.sort_by_key(|e| {
+        // Match the coordinator's dispatch candidates before archived reviews
+        // and proof-only work. Running checks retain their own priority.
+        let mut pending: Vec<_> = self.epochs.iter().filter(|e| self.waiting(e)).collect();
+        pending.sort_by_key(|e| {
+            let work = self.recovery.get(&e.epoch);
+            let managed = !e.held
+                && e.owner.is_none()
+                && !ready(e)
+                && !self.failures.contains_key(&e.epoch)
+                && (self.routes["lane_policy"][e.epoch.to_string()]["intent"]["state"]
+                    == "dispatch"
+                    || (!e.imported
+                        && matches!(
+                            e.phase,
+                            Phase::Planned
+                                | Phase::Preflight
+                                | Phase::Acquire
+                                | Phase::Warmup
+                                | Phase::LocalChecks
+                        )));
+            let rank = if self.lane_state(e) == LaneState::Proof {
+                5
+            } else if work.is_some_and(|r| r.state() == WorkState::Running)
+                || self.repairs.get(&e.epoch).is_some_and(|t| t.running)
+            {
+                0
+            } else if managed {
+                1
+            } else if work.is_some_and(|r| r.state() == WorkState::Reviewed) {
+                4
+            } else if work.is_some() {
+                2
+            } else {
+                3
+            };
             (
-                self.storage_step(e).is_none()
-                    && !self.repairs.get(&e.epoch).is_some_and(|r| r.running),
-                !e.held && e.owner.is_none() && !self.failures.contains_key(&e.epoch),
-                ready(e),
+                rank,
+                work.map(Recovery::state),
+                work.map_or(0, |r| r.due.max(0)),
                 e.epoch,
             )
         });
-        items.extend(
-            waiting
-                .into_iter()
-                .map(|e| self.queued_item(e, width, false)),
-        );
+        items.extend(pending.into_iter().map(|e| {
+            if let Some(r) = self.recovery.get(&e.epoch) {
+                self.recovery_item(e, r, width)
+            } else {
+                self.queued_item(e, width, false)
+            }
+        }));
         items.extend(self.gates.iter().map(|g| Item {
             group: Group::Queue,
             key: format!("gate:{g}"),
