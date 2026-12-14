@@ -262,7 +262,7 @@ impl View {
             }
             _ => return None,
         };
-        let objects = format!("{done}/{} objects", counts.total);
+        let objects = format!("{}/{} objects", grouped(done), grouped(counts.total));
         let (p, label) =
             if let Some((bytes, total)) = bytes.zip(counts.total_bytes).filter(|&(_, n)| n > 0) {
                 let p = 100. * bytes as f64 / total as f64;
@@ -280,7 +280,7 @@ impl View {
                 } else if width >= objects.len() {
                     objects
                 } else {
-                    format!("{done}/{} obj", counts.total)
+                    format!("{}/{} obj", grouped(done), grouped(counts.total))
                 };
                 (p, label)
             };
@@ -296,6 +296,7 @@ impl View {
         let mut rows: Vec<_> = self
             .storage
             .iter()
+            .filter(|s| self.includes_epoch(s.epoch))
             .filter_map(|s| self.transfer(s).map(|t| (s, t)))
             .collect();
         rows.sort_by_key(|(s, t)| (t.group(), matches!(t, Transfer::Queued), s.epoch, s.id));

@@ -39,21 +39,41 @@ The supervisor invokes `/usr/bin/sudo -n` with this fixed path. The helper accep
 
 ## R2 scratch in the production bucket
 
-The execution template selects `"scratch": "production"`. The supervisor uses the existing authenticated R2 destination and login. Each node has one directory named `generation-supervisor-<node>-scratch/`. For example, Horizon Vaultic uses
+The execution template selects `"scratch": "production"`. The supervisor uses the existing authenticated R2 destination and login. New sets use one shared epoch namespace. For example, a parked snapshot for epoch 259 uses
 
 ```
-s3://solana-archive-with-accounts-data/generation-supervisor-horizon-vaultic-scratch/
+s3://solana-archive-with-accounts-data/generation-supervisor-scratch/epoch-259/<set-uuid>/
 ```
 
-The supervisor derives the directory from the campaign's enrolled node. Check `routes` for `scratch_bucket`, `scratch_prefix` and `scratch_path`. The target is visible before activation. `scratch` and `execution_release_current` distinguish configuration from authority. The approved release must explicitly include the derived `scratch_cleanup_prefix`, including its trailing slash. The disabled scaffold from `release-template` fills this field automatically. Approving it allows parking, testing conditional cleanup on a disposable key, and removing this campaign's exact restored versions. To disable scratch, use `"scratch": null` and omit the release field. Older configs without scratch remain disabled.
+Use `generation-supervisor-scratch/` as the shared release prefix. Older node-scoped releases and sets retain their original paths until restored and cleaned up. Check `routes` for `scratch_bucket`, `scratch_prefix` and `scratch_path`. The target is visible before activation. `scratch` and `execution_release_current` distinguish configuration from authority. The approved release must explicitly include the derived `scratch_cleanup_prefix`, including its trailing slash. The disabled scaffold from `release-template` fills this field automatically. Approving it allows parking, testing conditional cleanup on a disposable key, and removing this campaign's exact restored versions. To disable scratch, use `"scratch": null` and omit the release field. Older configs without scratch remain disabled.
 
-The controller signs HTTPS requests with the same `HORIZON_S3_ENDPOINT`, `HORIZON_ACCESS_KEY_ID` and `HORIZON_SECRET_ACCESS_KEY` used for the enrolled destination. It needs no additional credentials, marker object, mount or bucket. An object key must be under the exact prefix, followed by a random set UUID and an immutable blob or manifest name with its SHA-256. Scratch requests cannot address a canonical archive, checksum, status, legacy holding key or another node's directory. No list-and-delete operation exists.
+The controller signs HTTPS requests with the same `HORIZON_S3_ENDPOINT`, `HORIZON_ACCESS_KEY_ID` and `HORIZON_SECRET_ACCESS_KEY` used for the enrolled destination. It needs no additional credentials, marker object, mount or bucket. An object key must be under the exact epoch directory or disposable probe directory, followed by a random set UUID and an immutable blob or manifest name with its SHA-256. Scratch requests cannot address a canonical archive, checksum, status or legacy holding key. No list-and-delete operation exists.
 
-The production bucket has a public reader. The controller encrypts each chunk and manifest using AES-256-GCM with a fresh random nonce. Authentication binds the account, bucket, node, campaign, exact object key and plaintext length. Object names and sizes can still be visible. The random campaign key is independent of login rotation. **Protect and back up the private campaign database.** A backup made before the first transfer lacks the key. Preserve a current backup with the key, journal and other campaign evidence, including the attempt directories. Missing or mismatched key material stops the operation.
+The production bucket has a public reader. The controller encrypts each chunk and manifest using AES-256-GCM with a fresh random nonce. Each epoch set has its own derived key. Authentication binds the account, bucket, codec, exact object key and plaintext length. Legacy encrypted sets also bind their original node and campaign. Object names and sizes can still be visible. The random campaign key is independent of login rotation. **Protect and back up the private campaign database.** A backup made before the first transfer lacks the key. Preserve a current backup with the key, journal and other campaign evidence, including the attempt directories. Missing or mismatched key material stops the operation.
 
 Before the first automatic spill the active controller journals one disposable key. It tests create-if-absent, authenticated readback and durable local restoration. A mismatched ETag must return HTTP 412 and leave the bytes intact. The matching ETag must permit removal, followed by authenticated absence. The controller checks the complete receipt and event for this role and key, repeating the test on demand after 24 hours or a role change. Interrupted tests resume from the journal. Failure keeps the source or restored copy pinned.
 
 Previously enrolled private stores retain their existing mapping, marker and `probe-scratch` procedure so outstanding sets can be restored. Never redirect those credentials or manifests to the production bucket. An existing legacy holding grant stays separate.
+
+## Move a parked snapshot between controllers
+
+Use separate campaign databases. Prepare the recipient with the matching replay plan, shared prefix and disjoint execution rights. Leave its execution paused during assignment. Get its campaign UUID from `"$GS" range`. On the source, preview and then apply the new range with the recipient specified.
+
+```sh
+"$GS" range 261-300 --handoff-to "$TARGET_UUID" --preview
+"$GS" range 261-300 --handoff-to "$TARGET_UUID"
+"$GS" range
+```
+
+A running worker can finish. The source automatically yields a removed epoch when its managed snapshot is fully verified, evicted and awaiting replay with unused cache and output directories. The source records its exclusion before exposing a ticket. The `transferred` map records the recipient UUID and SHA-256. This source cannot reclaim the epoch by widening. The original node still handles node-keyed sets, unresolved operations and path-bound legacy trees. Never give the recipient overlapping work from `continuing`.
+
+Copy only the relevant `handoffs/epoch-<n>-<digest>.json` through a private authenticated channel. It contains a key for that set alone. Protect it like the private database, keep mode 0600 and verify its digest independently. Never put it in the public bucket, Git, logs or a chat. Queue it on the recipient before resuming that controller.
+
+```sh
+"$GS" accept-handoff --file "$TICKET" --sha256 "$DIGEST"
+```
+
+The receiving controller checks the live assignment, exact GCS generation, source proof, quiescent predecessor and remote status before adoption. A queued ticket reserves the epoch against new work. Repeating the same import is safe. The normal planner schedules a restore, verifies all members and confirms the local install before conditionally removing only those scratch versions. No ticket authorizes canonical delivery. Check `explain --epoch "$EPOCH"` and `routes` before opening further assignments. Preserve both state directories and the ticket while the operation is pending.
 
 ## Parking inputs from imported lanes
 
@@ -95,7 +115,7 @@ Use new, private, single-link receipt files outside the candidate. Each bound re
     "bucket": "solana-archive-with-accounts-data",
     "public_origin": "https://pub-e7795f13d2d04a5f829e49e8f3ef3011.r2.dev/"
   },
-  "scratch_cleanup_prefix": "generation-supervisor-horizon-vaultic-scratch/",
+  "scratch_cleanup_prefix": "generation-supervisor-scratch/",
   "valid_until": 0,
   "lanes": {
     "<new nonzero UUID>": {

@@ -9,7 +9,21 @@ use reqwest::{
 };
 use std::{io::Read, time::Duration};
 mod envelope;
-use envelope::Cipher;
+pub(super) use envelope::Cipher;
+
+/// Wire namespace for scratch objects.
+///
+/// `Legacy` is the original node-prefixed layout and is deliberately kept as
+/// the default. `Epoch` is the node-independent production layout introduced
+/// for newly-created sets. `Probe` is the separate disposable namespace used
+/// by epoch-key cleanup probes. The latter is only selected by the parent for
+/// an epoch-enabled backend, while legacy probes continue to use `Legacy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectSpace {
+    Legacy,
+    Epoch(u64),
+    Probe,
+}
 
 /// The campaign selects a derived production directory. The two marker
 /// fields retain byte-for-byte compatibility with legacy private manifests.
@@ -27,6 +41,8 @@ pub struct ScratchScope {
     pub campaign: Option<Uuid>,
 }
 impl ScratchScope {
+    pub const SHARED_PREFIX: &'static str = "generation-supervisor-scratch/";
+
     pub(crate) fn production(
         dst: &crate::r2::Destination,
         node: &str,
@@ -96,6 +112,7 @@ impl ScratchScope {
 /// objects. Ordinals disambiguate repeated chunks, even inside a single file.
 pub struct Object {
     pub(super) scope: ScratchScope,
+    pub(super) space: ObjectSpace,
     pub(super) set: Uuid,
     pub(super) ordinal: usize,
     pub(super) digest: String,
@@ -110,13 +127,16 @@ impl Object {
         } else {
             format!("blob-{:08}", self.ordinal)
         };
-        format!(
-            "{}{}/{}-{}",
-            self.scope.prefix(),
-            self.set,
-            part,
-            self.digest
-        )
+        let prefix = match self.space {
+            ObjectSpace::Legacy => self.scope.prefix(),
+            ObjectSpace::Epoch(epoch) => {
+                format!("{}epoch-{epoch}/", ScratchScope::SHARED_PREFIX)
+            }
+            ObjectSpace::Probe => {
+                format!("{}probe/", ScratchScope::SHARED_PREFIX)
+            }
+        };
+        format!("{}{}/{}-{}", prefix, self.set, part, self.digest)
     }
     pub(super) fn verify(&self, data: &[u8]) -> Result<()> {
         ensure!(data.len() == self.length, "scratch body changed");
@@ -164,6 +184,11 @@ pub trait ScratchBackend {
         None
     }
     fn scope(&self) -> &ScratchScope;
+    /// Whether newly-created sets use the node-independent epoch namespace.
+    /// Existing implementations remain legacy-compatible by default.
+    fn epoch_keys(&self) -> bool {
+        false
+    }
     fn authenticate_owner(&self) -> Result<()>;
     fn fetch(&self, object: &Object) -> Result<Option<Download>>;
     fn put_if_absent(&self, object: &Object, body: &[u8]) -> Result<String>;
@@ -194,6 +219,7 @@ pub struct R2Scratch {
     secret: String,
     authority: Option<(String, i64)>,
     cipher: Option<Cipher>,
+    pub(super) epoch_keys: bool,
 }
 impl R2Scratch {
     /// Compatibility for previously enrolled private stores. Explicit keys
@@ -246,7 +272,16 @@ impl R2Scratch {
             secret,
             authority: None,
             cipher,
+            epoch_keys: false,
         })
+    }
+
+    /// Select the node-independent object layout for newly-created sets.
+    /// The flag is intentionally a builder-style setting so legacy callers
+    /// retain their exact behavior and serialized key bindings.
+    pub(super) fn with_epoch_keys(mut self, enabled: bool) -> Self {
+        self.epoch_keys = enabled;
+        self
     }
     /// The parent validates both signed receipts against this exact role, account,
     /// mapping and credential lease. Do not call on a historical holding grant.
@@ -281,6 +316,10 @@ impl R2Scratch {
     }
     fn bound(&self, o: &Object) -> Result<()> {
         ensure!(
+            self.epoch_keys || matches!(o.space, ObjectSpace::Legacy),
+            "epoch scratch object requires epoch-key transport"
+        );
+        ensure!(
             self.scope == o.scope
                 && o.length
                     <= if o.manifest || o.blocks.len() > 1 {
@@ -304,9 +343,7 @@ impl R2Scratch {
         if let Some(cipher) = &self.cipher {
             ensure!(now() < cipher.expires, "production scratch release expired");
         }
-        let tail = key
-            .strip_prefix(&self.scope.prefix())
-            .context("foreign scratch prefix")?;
+        let (_space, tail) = self.key_space(key)?;
         match (method, condition) {
             (&Method::GET, None) if tail == "owner.json" && self.cipher.is_none() => return Ok(()),
             (&Method::GET, None) | (&Method::PUT, Some(("if-none-match", "*"))) => {}
@@ -321,7 +358,9 @@ impl R2Scratch {
                     .context("probe requires encryption")?;
                 let id = Uuid::parse_str(tail.split_once('/').context("probe key")?.0)?;
                 ensure!(
-                    key == manage::probe_object(&self.scope, id, grant)?.0.key(),
+                    key == manage::probe_object(&self.scope, id, grant, self.epoch_keys)?
+                        .0
+                        .key(),
                     "replacement outside disposable probe"
                 );
             }
@@ -343,6 +382,37 @@ impl R2Scratch {
             ensure!(part == format!("blob-{n:08}"), "invalid scratch ordinal");
         }
         Ok(())
+    }
+
+    /// Parse and validate the only accepted wire prefixes. Epoch mode may
+    /// read journaled legacy sets, but it never accepts a foreign node prefix
+    /// or a non-canonical epoch/probe path.
+    fn key_space<'a>(&self, key: &'a str) -> Result<(ObjectSpace, &'a str)> {
+        if let Some(tail) = key.strip_prefix(&self.scope.prefix()) {
+            return Ok((ObjectSpace::Legacy, tail));
+        }
+        let Some(rest) = key.strip_prefix(ScratchScope::SHARED_PREFIX) else {
+            bail!("foreign scratch prefix")
+        };
+        ensure!(
+            self.epoch_keys,
+            "epoch scratch prefix requires epoch-key transport"
+        );
+        let (kind, tail) = rest.split_once('/').context("missing scratch namespace")?;
+        if let Some(raw) = kind.strip_prefix("epoch-") {
+            ensure!(
+                !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()),
+                "invalid epoch scratch prefix"
+            );
+            let epoch = raw.parse::<u64>()?;
+            ensure!(
+                kind == format!("epoch-{epoch}"),
+                "non-canonical epoch scratch prefix"
+            );
+            return Ok((ObjectSpace::Epoch(epoch), tail));
+        }
+        ensure!(kind == "probe", "invalid scratch namespace");
+        Ok((ObjectSpace::Probe, tail))
     }
 
     fn request(
@@ -451,6 +521,9 @@ impl ScratchBackend for R2Scratch {
     fn scope(&self) -> &ScratchScope {
         &self.scope
     }
+    fn epoch_keys(&self) -> bool {
+        self.epoch_keys
+    }
     fn authenticate_owner(&self) -> Result<()> {
         if let Some(cipher) = &self.cipher {
             ensure!(now() < cipher.expires, "production scratch release expired");
@@ -531,12 +604,19 @@ impl ScratchBackend for R2Scratch {
 impl R2Scratch {
     pub(super) fn role_binding(&self) -> String {
         // The durable record contains no credential material.
+        let mode = if self.epoch_keys {
+            "epoch-keys-v1:"
+        } else {
+            ""
+        };
         if let Some(cipher) = &self.cipher {
-            return sha(
-                format!("{}:{}:{}", cipher.grant, cipher.fingerprint, self.access).as_bytes(),
-            );
+            return sha(format!(
+                "{mode}{}:{}:{}",
+                cipher.grant, cipher.fingerprint, self.access
+            )
+            .as_bytes());
         }
-        sha(format!("{}:{}", self.scope.owner_sha256, self.access).as_bytes())
+        sha(format!("{mode}{}:{}", self.scope.owner_sha256, self.access).as_bytes())
     }
     pub(super) fn production_grant(&self) -> Option<&str> {
         self.cipher.as_ref().map(|k| k.grant.as_str())
@@ -628,6 +708,106 @@ impl R2Scratch {
             r.status() == StatusCode::NO_CONTENT,
             "positive probe refused"
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::Method;
+
+    fn scope() -> ScratchScope {
+        ScratchScope {
+            account: "a".repeat(32),
+            bucket: "scratch-test".into(),
+            node: "test-node".into(),
+            owner_sha256: sha(b"owner"),
+            private_scope_receipt: sha(b"receipt"),
+            campaign: None,
+        }
+    }
+
+    fn object(scope: ScratchScope, space: ObjectSpace) -> Object {
+        let body = b"fixture";
+        Object {
+            scope,
+            space,
+            set: Uuid::new_v4(),
+            ordinal: 0,
+            digest: sha(body),
+            length: body.len(),
+            manifest: true,
+            blocks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn epoch_and_probe_keys_are_node_independent() {
+        let scope = scope();
+        let legacy = object(scope.clone(), ObjectSpace::Legacy);
+        let epoch = object(scope.clone(), ObjectSpace::Epoch(42));
+        let probe = object(scope, ObjectSpace::Probe);
+        assert!(
+            legacy
+                .key()
+                .starts_with("generation-supervisor-test-node-scratch/")
+        );
+        assert_eq!(
+            epoch.key(),
+            format!(
+                "generation-supervisor-scratch/epoch-42/{}/manifest-{}",
+                epoch.set, epoch.digest
+            )
+        );
+        assert_eq!(
+            probe.key(),
+            format!(
+                "generation-supervisor-scratch/probe/{}/manifest-{}",
+                probe.set, probe.digest
+            )
+        );
+        assert!(!epoch.key().contains("test-node"));
+        assert!(!probe.key().contains("test-node"));
+    }
+
+    #[test]
+    fn epoch_transport_accepts_legacy_journal_keys_but_validates_canonical_paths() -> Result<()> {
+        let scope = scope();
+        let legacy = object(scope.clone(), ObjectSpace::Legacy);
+        let epoch = object(scope.clone(), ObjectSpace::Epoch(42));
+        let probe = object(scope.clone(), ObjectSpace::Probe);
+        let old = R2Scratch::connect(scope.clone(), "access".into(), "secret".into(), None)?;
+        let epoch_transport = R2Scratch::connect(scope, "access".into(), "secret".into(), None)?
+            .with_epoch_keys(true);
+        old.check_request(&Method::GET, &legacy.key(), None)?;
+        assert!(old.check_request(&Method::GET, &epoch.key(), None).is_err());
+        epoch_transport.check_request(&Method::GET, &legacy.key(), None)?;
+        epoch_transport.check_request(&Method::GET, &epoch.key(), None)?;
+        epoch_transport.check_request(&Method::GET, &probe.key(), None)?;
+        assert!(
+            epoch_transport
+                .check_request(
+                    &Method::GET,
+                    &epoch.key().replacen("epoch-42", "epoch-042", 1),
+                    None,
+                )
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn epoch_role_binding_is_distinct_without_changing_legacy_formula() -> Result<()> {
+        let scope = scope();
+        let old = R2Scratch::connect(scope.clone(), "access".into(), "secret".into(), None)?;
+        let epoch = R2Scratch::connect(scope.clone(), "access".into(), "secret".into(), None)?
+            .with_epoch_keys(true);
+        assert_eq!(
+            old.role_binding(),
+            sha(format!("{}:{}", scope.owner_sha256, "access").as_bytes())
+        );
+        assert_ne!(old.role_binding(), epoch.role_binding());
         Ok(())
     }
 }

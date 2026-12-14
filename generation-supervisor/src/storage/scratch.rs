@@ -1,3 +1,5 @@
+pub(crate) mod transfer;
+
 use super::remote::{Removal, valid_tag};
 use super::*;
 use std::{
@@ -59,6 +61,16 @@ struct Contents<M = Manifest> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     archive: Option<archive::Layout>,
     source: M,
+    /// New sets may opt into node-independent epoch keys. Keeping this field
+    /// at the end with an omitted false value leaves every old manifest byte
+    /// sequence unchanged while allowing resumed journals to retain their
+    /// original namespace.
+    #[serde(default, skip_serializing_if = "is_false")]
+    epoch_keys: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Store<'_> {
@@ -84,6 +96,14 @@ impl Artifact {
     /// tree or allocating a large JSON buffer for an ineligible offer. UUIDs
     /// and the checked restart digest have fixed-width JSON representations.
     fn controller_manifest_bytes(&self, scope: &ScratchScope) -> Result<usize> {
+        self.controller_manifest_bytes_for_space(scope, false)
+    }
+
+    fn controller_manifest_bytes_for_space(
+        &self,
+        scope: &ScratchScope,
+        epoch_keys: bool,
+    ) -> Result<usize> {
         #[derive(Default)]
         struct Size(usize);
         impl Write for Size {
@@ -109,6 +129,7 @@ impl Artifact {
             restart_cursor: "0".repeat(64),
             archive: Some(archive::Layout::new(0)),
             source: &self.manifest,
+            epoch_keys,
         };
         let mut size = Size::default();
         serde_json::to_writer(&mut size, &contents)?;
@@ -118,10 +139,22 @@ impl Artifact {
     pub(super) fn controller_manifest_fits(&self, scope: &ScratchScope) -> Result<bool> {
         Ok(archive::index_fits(self.controller_manifest_bytes(scope)?))
     }
+
+    fn controller_manifest_fits_for_space(
+        &self,
+        scope: &ScratchScope,
+        epoch_keys: bool,
+    ) -> Result<bool> {
+        Ok(archive::index_fits(
+            self.controller_manifest_bytes_for_space(scope, epoch_keys)?,
+        ))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Set {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recipient: Option<ScratchScope>,
     manifest: String,
     reservation: Reservation,
     staging: Option<Identity>,
@@ -196,7 +229,18 @@ impl Set {
         Ok(true)
     }
     fn contents(&self, a: &Artifact, scope: &ScratchScope) -> Result<Contents> {
-        let c: Contents = serde_json::from_str(&self.manifest)?;
+        let mut c: Contents = serde_json::from_str(&self.manifest)?;
+        if let Some(recipient) = &self.recipient {
+            ensure!(
+                c.epoch_keys
+                    && recipient == scope
+                    && recipient.campaign.is_some()
+                    && c.scope.account == scope.account
+                    && c.scope.bucket == scope.bucket,
+                "unexpected recipient"
+            );
+            c.scope = recipient.clone();
+        }
         ensure!(
             c.artifact == a.id
                 && &c.scope == scope
@@ -218,9 +262,16 @@ impl Contents {
             archive::index_fits(manifest.len()),
             "scratch manifest exceeds bounded size"
         );
-        let mut out = archive::volumes(&self.scope, self.set, &self.source, self.archive)?;
+        let space = if self.epoch_keys {
+            ObjectSpace::Epoch(self.epoch)
+        } else {
+            ObjectSpace::Legacy
+        };
+        let mut out =
+            archive::volumes_in_space(&self.scope, self.set, &self.source, self.archive, space)?;
         out.push(Object {
             scope: self.scope.clone(),
+            space,
             set: self.set,
             ordinal: out.len(),
             digest: sha(manifest.as_bytes()),
@@ -268,6 +319,17 @@ impl Store<'_> {
             .take(entry.size + 1)
             .read_to_end(&mut data)?;
         ensure!(sha(&data) == entry.hash, "snapshot intent changed");
+        // An imported download record describes the source host. Its bytes
+        // were checked before the source parked this set. A new host must
+        // never dereference those paths or substitute its own provenance.
+        if a.phase == Cleared
+            && self.db.table_exists(None, "settings")?
+            && let Some(original) =
+                crate::state::get::<String>(self.db, &format!("received-intent:{}", a.id))?
+        {
+            ensure!(original == entry.hash, "imported snapshot intent changed");
+            return Ok(());
+        }
         let raw: serde_json::Value = serde_json::from_slice(&data)?;
         let snapshot: crate::replay::Snapshot = serde_json::from_value(raw["snapshot"].clone())?;
         let managed: crate::replay::StorageDirs = serde_json::from_value(raw["managed"].clone())?;
@@ -443,7 +505,7 @@ impl Store<'_> {
             }
             if controller.is_some() {
                 ensure!(
-                    a.controller_manifest_fits(b.scope())?,
+                    a.controller_manifest_fits_for_space(b.scope(), b.epoch_keys())?,
                     "scratch manifest exceeds bounded size"
                 );
             }
@@ -484,10 +546,12 @@ impl Store<'_> {
                 restart_cursor: plan.restart_cursor,
                 archive: Some(archive::Layout::new(0)),
                 source: a.manifest.clone(),
+                epoch_keys: b.epoch_keys(),
             };
             let manifest = serde_json::to_string(&c)?;
             c.objects(&manifest)?;
             a.set = Some(Set {
+                recipient: None,
                 manifest: manifest.clone(),
                 reservation: plan.reservation,
                 staging: None,
@@ -509,6 +573,10 @@ impl Store<'_> {
                 .as_ref()
                 .context("missing set")?
                 .contents(&a, b.scope())?;
+            ensure!(
+                !c.epoch_keys || b.epoch_keys(),
+                "epoch scratch set requires epoch-key transport"
+            );
             ensure!(
                 plan.consumers == c.consumers && plan.restart_cursor == c.restart_cursor,
                 "outstanding spill identity mismatch"
@@ -1422,12 +1490,15 @@ mod archive_tests {
             restart_cursor: sha(b"cursor"),
             archive: None,
             source: a.manifest.clone(),
+            epoch_keys: false,
         };
         let manifest = serde_json::to_string(&c)?;
         assert!(!manifest.contains("\"archive\":"));
+        assert!(!manifest.contains("\"epoch_keys\":"));
         let objects = c.objects(&manifest)?;
         assert_eq!(objects.len(), 9);
         a.set = Some(Set {
+            recipient: None,
             manifest: manifest.clone(),
             reservation: reserve(),
             staging: None,

@@ -14,6 +14,9 @@ use std::{
 };
 use uuid::Uuid;
 
+mod intake;
+pub use intake::Intake;
+
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -209,6 +212,8 @@ impl Phase {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 pub struct Sample {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jet_bytes: Option<u64>,
     pub at: i64,
     pub slot: Option<u64>,
     pub target: Option<u64>,

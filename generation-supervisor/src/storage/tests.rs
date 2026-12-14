@@ -971,6 +971,7 @@ pub(super) fn maintenance_plan() -> crate::planner::Plan {
         stages: vec![],
     };
     Plan {
+        observed_ratio: None,
         id: 1,
         at: now,
         p10: now + 3400,

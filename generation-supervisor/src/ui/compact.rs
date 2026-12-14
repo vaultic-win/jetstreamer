@@ -57,6 +57,10 @@ struct Metrics<'a> {
     stage: &'a str,
     disk: &'a str,
     ram: &'a str,
+    jet: &'a str,
+    car: &'a str,
+    snapshot: &'a str,
+    ratio: &'a str,
     anon: &'a str,
     file: &'a str,
     tps: &'a str,
@@ -95,7 +99,20 @@ impl Metrics<'_> {
                 clip(self.ram, 7)
             ));
         }
-        if width >= 120 {
+        if width >= 100 {
+            metrics.push_str(&format!(" {:>8}", clip(self.snapshot, 8)));
+        }
+        if width >= 86 {
+            metrics.push_str(&format!(
+                " {:>7} {:>7}",
+                clip(self.car, 7),
+                clip(self.jet, 7)
+            ));
+        }
+        if width >= 110 {
+            metrics.push_str(&format!(" {:>7}", clip(self.ratio, 7)));
+        }
+        if width >= 135 {
             metrics.push_str(&format!(
                 " {:>7} {:>7}",
                 clip(self.anon, 7),
@@ -104,9 +121,10 @@ impl Metrics<'_> {
         }
         if width >= 64 {
             metrics.push_str(&format!(
-                " {:>6} {:>7}",
-                clip(self.tps, 6),
-                clip(self.sps, 7)
+                " {:>w$} {:>7}",
+                clip(self.tps, if width >= 135 { 9 } else { 7 }),
+                clip(self.sps, 7),
+                w = if width >= 135 { 9 } else { 7 }
             ));
         }
         // Keep both clocks together. On small terminals show the leading
@@ -122,7 +140,13 @@ impl Metrics<'_> {
         let reserved = row.len()
             + 2 * (time_w + 1)
             + metrics.chars().count()
-            + if width >= 70 { 9 } else { 0 };
+            + if width >= 86 {
+                10
+            } else if width >= 70 {
+                9
+            } else {
+                0
+            };
         let stage_w = width.saturating_sub(reserved).min(16);
         if let Some(title) = title {
             let lead = row.len() + stage_w + 2 * (time_w + 1);
@@ -146,6 +170,10 @@ impl Metrics<'_> {
             stage: "Stage",
             disk: "Disk",
             ram: "RAM",
+            jet: ".jet",
+            car: ".car",
+            snapshot: "Snapshot",
+            ratio: "CAR:JET",
             anon: "Anon",
             file: "File",
             tps: "TPS",
@@ -162,28 +190,59 @@ impl Metrics<'_> {
     }
 }
 
+fn apparent_ratio(sizes: Option<(f64, u64)>) -> String {
+    match sizes {
+        Some((bytes, jet)) if jet > 0 => {
+            let v = bytes / jet as f64;
+            if v >= 999.995 {
+                ">999×".into()
+            } else if v < 0.005 {
+                "<0.01×".into()
+            } else {
+                format!("{v:.2}×")
+            }
+        }
+        _ => "—".into(),
+    }
+}
+
 // Accumulate before rounding or pagination. A missing sample leaves the
 // measured subtotal intact, while an entirely unmeasured column stays blank.
 #[derive(Default)]
 struct LocalTotals {
     lanes: usize,
-    bytes: [Option<u64>; 4],
+    bytes: [Option<u64>; 7],
     rates: [Option<f64>; 2],
+    replayed: f64,
+    written: u64,
     partial: bool,
 }
 
 impl LocalTotals {
-    fn add(&mut self, bytes: [Option<u64>; 4], rates: [Option<f64>; 2], width: usize) {
+    fn add(&mut self, bytes: [Option<u64>; 7], rates: [Option<f64>; 2], width: usize) {
         self.lanes += 1;
-        for (sum, n) in self
+        for (index, (sum, n)) in self
             .bytes
             .iter_mut()
             .zip(bytes)
-            .take(if width >= 120 { 4 } else { 2 })
+            .take(if width >= 135 {
+                7
+            } else if width >= 100 {
+                5
+            } else if width >= 86 {
+                4
+            } else {
+                2
+            })
+            .enumerate()
         {
             if let Some(n) = n {
                 *sum = Some(sum.unwrap_or(0).saturating_add(n));
-            } else {
+            } else if !(2..5).contains(&index) {
+                // Jet and CAR may be unavailable for an otherwise complete
+                // lane. Keep the historical partial marker for the measured
+                // local-memory columns without treating optional size
+                // telemetry as a missing sample.
                 self.partial = true;
             }
         }
@@ -202,7 +261,8 @@ impl LocalTotals {
         if self.lanes == 0 {
             return None;
         }
-        let [disk, ram, anon, file] = self.bytes.map(|n| n.map_or_else(|| "—".into(), size));
+        let [disk, ram, jet, car, snapshot, anon, file] =
+            self.bytes.map(|n| n.map_or_else(|| "—".into(), size));
         let note = if self.partial { " · partial" } else { "" };
         let title = format!("Total · {} local{note}", self.lanes);
         if width < 55 {
@@ -213,6 +273,10 @@ impl LocalTotals {
             Metrics {
                 disk: &disk,
                 ram: &ram,
+                jet: &jet,
+                car: &car,
+                snapshot: &snapshot,
+                ratio: &apparent_ratio(Some((self.replayed, self.written))),
                 anon: &anon,
                 file: &file,
                 tps: &rate(self.rates[0], 0),
@@ -303,7 +367,11 @@ impl View {
 
     fn planned_slots(&self) -> Option<(usize, usize)> {
         let p = self.fresh_plan()?;
-        let occupied = self.epochs.iter().filter(|e| e.operation.is_some()).count();
+        let occupied = self
+            .epochs
+            .iter()
+            .filter(|e| self.in_scope(e) && e.operation.is_some())
+            .count();
         Some((occupied, p.slots))
     }
 
@@ -381,7 +449,11 @@ impl View {
         } else {
             None
         };
-        let n = self.epochs.iter().filter(|e| admitted(e)).count();
+        let n = self
+            .epochs
+            .iter()
+            .filter(|e| self.in_scope(e) && admitted(e))
+            .count();
         let label = if self.stale() { "last seen" } else { "active" };
         format!(
             "{n} {label}  {queued} queued  {held} held  {idle} · {gate}{}",
@@ -390,7 +462,7 @@ impl View {
     }
 
     fn waiting(&self, e: &Epoch) -> bool {
-        !admitted(e) && !self.storage_lane(e) && !e.delivery_complete()
+        self.in_scope(e) && !admitted(e) && !self.storage_lane(e) && !e.delivery_complete()
     }
 
     fn stage_times(&self, e: &Epoch, state: LaneState) -> (String, String) {
@@ -451,10 +523,25 @@ impl View {
         let current = recent && !stale && e.sample.at >= e.since;
         let disk =
             (current && !(e.imported && e.sample.resident == 0)).then_some(e.sample.resident);
-        let split = e.sample.memory.filter(|_| current && width >= 120);
+        let split = e.sample.memory.filter(|_| current && width >= 135);
+        // A live .jet size is shown only from the controller's matched,
+        // recent size sample. A completed epoch has a durable archive size
+        // instead. CAR is the observed input length and is useful even
+        // before the worker has produced its archive.
+        let jet = if e.delivery_complete() {
+            (e.archive_bytes > 0).then_some(e.archive_bytes)
+        } else {
+            e.sample.jet_bytes.filter(|_| current)
+        };
+        let sizes = planner::replay_sizes(e, jet);
+        let ratio = apparent_ratio(sizes);
+        let car = (e.car_bytes > 0).then_some(e.car_bytes);
         let bytes = [
             disk,
             e.sample.ram.filter(|_| current),
+            jet,
+            car,
+            (e.snapshot_bytes > 0).then_some(e.snapshot_bytes),
             split.map(|m| m.anon),
             split.map(|m| m.file),
         ];
@@ -466,10 +553,15 @@ impl View {
             } else {
                 [None; 2]
             };
+            if let Some((car_part, written)) = sizes {
+                totals.replayed += car_part;
+                totals.written = totals.written.saturating_add(written);
+            }
             totals.add(bytes, rates, width);
             Group::Server
         };
-        let [disk, ram, anon, file] = bytes.map(|n| n.map_or_else(|| "—".into(), size));
+        let [disk, ram, jet, car, snapshot, anon, file] =
+            bytes.map(|n| n.map_or_else(|| "—".into(), size));
         let mut progress = if stale {
             "Owner stale".to_owned()
         } else if verifying.is_some() {
@@ -479,11 +571,17 @@ impl View {
                 2
             } else {
                 width
-                    .saturating_sub(if width >= 120 { 101 } else { 85 })
+                    .saturating_sub(match width {
+                        135.. => 134,
+                        110.. => 116,
+                        100.. => 108,
+                        _ => 99,
+                    })
                     .saturating_sub(if speed == "—" { 0 } else { speed.len() + 2 })
                     .min(21)
             };
-            if bar >= 2 {
+            if bar >= 2 || width >= 70 {
+                let bar = bar.max(2);
                 format!("{} {}", meter(n, bar), pct(n))
             } else {
                 pct(n)
@@ -506,7 +604,7 @@ impl View {
         if current && verifying.is_none() && speed != "—" {
             progress.push_str(&format!("  {speed}"));
         }
-        if width >= 125
+        if width >= 168
             && let Some(o) = &e.owner
         {
             progress.push_str(&format!("  {}  PID {}", clip(&label(&o.host), 12), o.pid));
@@ -517,6 +615,10 @@ impl View {
             stage: &name,
             disk: &disk,
             ram: &ram,
+            jet: &jet,
+            car: &car,
+            snapshot: &snapshot,
+            ratio: &ratio,
             anon: &anon,
             file: &file,
             tps: if current { &tps } else { "—" },
@@ -570,13 +672,17 @@ impl View {
                 );
             } else if !fields.is_empty() {
                 let summary = fields.join("  ");
-                if width >= 100 {
+                if width >= 168 {
                     row = Metrics {
                         epoch: &e.epoch.to_string(),
                         state: state.tag(),
                         stage: &name,
                         disk: &disk,
                         ram: &ram,
+                        jet: &jet,
+                        car: &car,
+                        snapshot: &snapshot,
+                        ratio: &ratio,
                         anon: &anon,
                         file: &file,
                         tps: "—",
@@ -921,7 +1027,8 @@ impl View {
             self.epochs
                 .iter()
                 .filter(|e| {
-                    !self.recovery.contains_key(&e.epoch)
+                    self.in_scope(e)
+                        && !self.recovery.contains_key(&e.epoch)
                         && ((e.held && !admitted(e))
                             || matches!(
                                 e.phase,
@@ -938,5 +1045,34 @@ impl View {
             items,
             empty: "No open incidents or repair history.",
         }
+    }
+}
+
+#[cfg(test)]
+mod metric_tests {
+    use super::*;
+    #[test]
+    fn sizes_follow_replay_order_and_ratio_uses_unrounded_bytes() {
+        let mut e = Epoch::new(275, 1);
+        e.phase = Phase::Generate;
+        e.car_bytes = 500_000_000_000;
+        e.sample.slot = Some(275 * planner::SLOTS + 12_960 - 1);
+        let jet = Some(6_000_000_000);
+        assert_eq!(apparent_ratio(planner::replay_sizes(&e, jet)), "2.50×");
+        assert_eq!(apparent_ratio(planner::replay_sizes(&e, Some(0))), "—");
+        e.phase = Phase::Warmup;
+        assert_eq!(apparent_ratio(planner::replay_sizes(&e, jet)), "—");
+        for w in [120, 135, 160, 212] {
+            let line = Metrics::header(w);
+            let cols: Vec<_> = line.split_whitespace().collect();
+            assert!(
+                cols.windows(4)
+                    .any(|s| s == ["Snapshot", ".car", ".jet", "CAR:JET"]),
+                "{line}"
+            );
+        }
+        assert_eq!(grouped(105_000_001), "105,000,001");
+        assert_eq!(rate(Some(10002.98), 0), "10,003");
+        assert_eq!(rate(Some(3501.25), 2), "3,501.25");
     }
 }

@@ -46,6 +46,29 @@ Tabs 1–5 share the same dashboard and tab positions. The Lanes view separates 
 
 The TUI uses AM/PM and localizes each timestamp independently, including the daylight saving transition. Set `TZ` to an IANA zone such as `Europe/Paris` or `UTC` to override it. Otherwise the viewer uses the system zone, defaulting to `America/New_York` on UTC or unconfigured hosts. The calendar and delivery counts use the same absolute completion times from the saved plan. A partial final week is marked. Longer forecasts group whole weeks to fit.
 
+### Size and ratio columns
+
+**Snapshot** is the byte length of the selected GCS generation, **.car** is the source archive length and **.jet** is the size of the current output. The controller uses a bounded anonymous Old Faithful HEAD request for missing CAR lengths. It checks active replay first, then the rest of the missing epochs in scope. Sizes use decimal units.
+
+**CAR:JET** compares the replayed fraction of the CAR with bytes already written. At 3% replay of a 500 GB CAR and 6 GB written it shows 2.50×. The fraction uses precise slot counts, capped at the end of the epoch for a private look-ahead. Slots can vary in size, so the ratio is approximate. The active total divides the sum of comparable processed bytes by the sum of their JET bytes. A pending or stale sample contributes to neither side.
+
+**Plan CAR:JET** also includes durable history. The planner keeps one pair per epoch across restarts and replaces a partial pair with final measurements. It divides each known CAR length by that ratio to forecast JET space and delivery time. Known output sizes take precedence. Missing inputs use the existing size model. Physical guardrails and the separate cache estimate still apply.
+
+### Change intake while running
+
+Run these commands with `GENERATION_SUPERVISOR_STATE` set to this controller's private state. Here is an example of narrowing a 201–300 campaign.
+
+```sh
+"$GS" range
+"$GS" range 201-250,271-300 --preview
+"$GS" range 201-250,271-300
+"$GS" range
+```
+
+The controller consumes the request between maintenance batches. Check `active`, `revision` and `continuing` in the last command. Existing work outside the range continues, including parked work, unless explicitly transferred. Unstarted epochs outside it leave the queue. Widening requires a newer authenticated cut for the added epochs. Use `range all` to restore the original intake when no epoch has been transferred. Changes never expand the execution release or provide a new replay adapter.
+
+Use [private scratch handoff](README-storage.md#move-a-parked-snapshot-between-controllers) to make a verified parked snapshot eligible for another controller. Keep the source's continuing work out of the target's live assignment.
+
 ### Adaptive concurrency
 
 Set `limits.initial_lanes` to enable a learned target and keep `limits.max_lanes` as the hard ceiling. With an initial target of 5 and a ceiling of 8, the controller can try 6 when capacity permits. Two snapshots 30 to 120 seconds apart must show the same six warmup or generation operations advancing before the target becomes 6 and a seventh slot opens. The best measured concurrency persists across restarts. Idle periods, stale samples, and downloads cannot set a record. Without an initial target the configured ceiling applies directly. A new binding may change these two lane counts while workers run. Existing assignments, worker limits, storage and execution policies stay pinned.
@@ -186,7 +209,7 @@ Delivery and installed warmups take precedence. A runnable parked input can requ
 ### Deployment boundaries
 
 * The optional Astra Ultra broker retains the conversation per epoch. It has no upload, replay, verification, shell or cleanup authority. Deployment is disabled by default. Its source proposal can be tested in isolation, and operator qualification is required to integrate it.
-* Automatic local retirement is limited to registered, provably unused artifacts. With the default production scratch setting and approved directory, the controller proactively parks idle inputs under `generation-supervisor-<node>-scratch/` in the production R2 bucket using the existing login and campaign encryption key and protects imminent work. It favors delivery and resuming work over fresh intake. The replay integration currently supplies parking evidence for eligible snapshots. Live caches stay protected. Imported directories require a separate, exact portable-input release. Cleanup follows verified restoration and deletes only the exact owned versions. See [storage and enrollment](README-storage.md).
+* Automatic local retirement is limited to registered, provably unused artifacts. With the default production scratch setting and approved directory, the controller proactively parks idle inputs under `generation-supervisor-scratch/epoch-<n>/` in the production R2 bucket using the existing login and campaign encryption key and protects imminent work. It favors delivery and resuming work over fresh intake. The replay integration currently supplies parking evidence for eligible snapshots. Live caches stay protected. Imported directories require a separate, exact portable-input release. Cleanup follows verified restoration and deletes only the exact owned versions. See [storage and enrollment](README-storage.md).
 * Authenticated reporting in execute mode uses the accepted predecessor's 1,800-second minimum, including idle cycles. The optional dashboard publisher requires a separately enrolled board, revision and grant. No schedule is installed or retired by setup. Historical playback audits alone cannot establish full promotion.
 * Shadow operation and local tests do not qualify cloud behavior, an end-to-end production lane, an agent deployment or cross-host exclusion. Prove those independently before enabling live publication.
 

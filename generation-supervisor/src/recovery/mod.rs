@@ -482,6 +482,7 @@ impl Recovery {
             })?;
         }
         if self.gcs.is_none()
+            && crate::state::Intake::load(&db.conn, &db.config)?.includes(264)
             && eligible(&db.epoch(264)?)
             && get::<i64>(&db.conn, "recovery_gcs_due")?.unwrap_or_default() <= now()
         {
@@ -799,6 +800,8 @@ impl Recovery {
             return cloud;
         }
         let mut rows = db.epochs()?;
+        let intake = crate::state::Intake::load(&db.conn, &db.config)?;
+        rows.retain(|e| intake.includes(e.epoch) || e.owner.as_ref().is_some_and(|o| o.matched));
         rows.sort_by_key(|e| priority(e.epoch));
         for e in rows.iter().filter(|e| eligible(e)) {
             if e.owner.as_ref().is_some_and(|o| o.matched)

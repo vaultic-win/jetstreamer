@@ -38,29 +38,50 @@ fn date(t: i64) -> String {
         .unwrap_or_default()
 }
 pub fn render(db: &State, at: i64) -> Result<String> {
+    let intake = Intake::load(&db.conn, &db.config)?;
     let p = planner::latest(&db.conn)?.context("no complete forecast")?;
     let rows = db.epochs()?;
     let failures: std::collections::BTreeMap<u64, String> =
         get(&db.conn, "status_failures")?.unwrap_or_default();
+    // Revision zero is the implicit campaign-wide policy. Preserve its
+    // historical projection for synthetic rows used by the read-only view.
+    let includes = |epoch: u64| intake.revision == 0 || intake.includes(epoch);
+    let active = |epoch: u64| intake.revision == 0 || intake.in_range(epoch);
     let mut doc = String::from(
         r##"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Generation supervisor</title><style>
  body{margin:0;background:#0c1521;color:#dae9ef;font:15px system-ui;font-variant-numeric:tabular-nums}main{margin:auto;padding:2rem;max-width:1200px} h1{font-size:clamp(23px,4vw,40px);margin:.4em 0}small,th{color:#9fb8ca;font-size:13px}b{color:#69e4c1}table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;padding:12px 8px;border-bottom:1px solid #263747}td:first-child{color:#81e5d1}section{overflow:auto}td:nth-child(3),td:nth-child(5){white-space:nowrap}th{position:sticky;top:0;background:#122235}.warn{color:#ffc879}progress{accent-color:#69e4c1;width:min(26rem,100%)}</style><main>"##,
     );
+    let scoped = rows.iter().filter(|e| includes(e.epoch)).count();
+    let carry = rows
+        .iter()
+        .filter(|e| intake.carry.contains(&e.epoch) && !e.delivery_complete())
+        .count();
     let landed = rows
         .iter()
-        .filter(|e| e.landed.is_some() && !e.held)
+        .filter(|e| includes(e.epoch) && e.landed.is_some() && !e.held)
         .count();
-    let verified = rows.iter().filter(|e| e.delivery_complete()).count();
+    let verified = rows
+        .iter()
+        .filter(|e| includes(e.epoch) && e.delivery_complete())
+        .count();
+    let headline = if carry == 0 {
+        format!("Epochs {}", escape(&intake.label().replace('-', "–")))
+    } else {
+        format!(
+            "Epochs {} · {} unfinished carryover{}",
+            escape(&intake.label().replace('-', "–")),
+            carry,
+            if carry == 1 { "" } else { "s" }
+        )
+    };
     write!(
         doc,
-        "<small>{} / OBSERVED {} / PLAN {}</small><h1>Epochs {}–{}</h1><b>{verified} verified</b> · {landed} new landings · {} earlier playback checks<br><progress max=\"{}\" value=\"{verified}\"></progress><p>{} range finish <b>{}</b> · {} to {}<br><small>{}</small></p>",
+        "<small>{} / OBSERVED {} / PLAN {}</small><h1>{headline}</h1><b>{verified} verified</b> · {landed} new landings · {} earlier playback checks<br><progress max=\"{}\" value=\"{verified}\"></progress><p>{} range finish <b>{}</b> · {} to {}<br><small>{}</small></p>",
         escape(&db.config.node),
         date(at),
         p.id,
-        db.config.first,
-        db.config.last,
-        rows.iter().filter(|e| e.audit).count(),
-        rows.len(),
+        rows.iter().filter(|e| includes(e.epoch) && e.audit).count(),
+        scoped,
         if p.conditional {
             "Conditional"
         } else {
@@ -88,6 +109,8 @@ pub fn render(db: &State, at: i64) -> Result<String> {
     doc.push_str("<section><table><thead><tr><th>Epoch<th>State<th>Observed rate<th>Stage<th>Landing UTC<th>Next action</thead><tbody>");
     for (e, f) in rows.iter().zip(&p.epochs) {
         ensure!(e.epoch == f.epoch, "forecast does not cover range");
+        let carryover = intake.carry.contains(&e.epoch);
+        let excluded = !active(e.epoch) && !carryover;
         let rate = if at.abs_diff(e.sample.at) > 180 {
             "—".into()
         } else {
@@ -97,7 +120,11 @@ pub fn render(db: &State, at: i64) -> Result<String> {
                 _ => "—".into(),
             }
         };
-        let landing = if e.landed.is_some() {
+        let landing = if excluded {
+            "Outside active range".into()
+        } else if carryover && !e.delivery_complete() {
+            "Carryover · finishing".into()
+        } else if e.landed.is_some() {
             date(e.landed.unwrap_or(0))
         } else if f.plan_only {
             format!("{} (plan only)", date(f.eta))
@@ -110,24 +137,38 @@ pub fn render(db: &State, at: i64) -> Result<String> {
             .get(&e.epoch)
             .map(|_| " · Status reconciliation pending")
             .unwrap_or_default();
+        let state = if excluded {
+            "Outside active range".to_owned()
+        } else if carryover {
+            format!("Carryover · {}", e.phase.name())
+        } else if e.delivery_complete() {
+            "Verified".to_owned()
+        } else {
+            e.phase.name().to_owned()
+        };
+        let next = if excluded {
+            "No new work".to_owned()
+        } else if carryover {
+            "Finish existing work".to_owned()
+        } else if e.delivery_complete() {
+            "Complete".to_owned()
+        } else {
+            e.reason.clone()
+        };
         write!(
             doc,
             "<tr><td>{}<td>{}<td>{}<td>{}<td>{}<td>{}{err}",
             e.epoch,
-            if e.delivery_complete() {
-                "Verified"
-            } else {
-                e.phase.name()
-            },
+            escape(&state),
             rate,
-            f.observed_pct(e)
-                .map_or_else(|| "—".to_string(), |pct| format!("{pct:.1}%")),
-            landing,
-            if e.delivery_complete() {
-                "Complete".into()
+            if excluded {
+                "—".to_owned()
             } else {
-                escape(&e.reason)
-            }
+                f.observed_pct(e)
+                    .map_or_else(|| "—".to_string(), |pct| format!("{pct:.1}%"))
+            },
+            landing,
+            escape(&next)
         )?;
     }
     doc.push_str("</tbody></table></section></main></html>");

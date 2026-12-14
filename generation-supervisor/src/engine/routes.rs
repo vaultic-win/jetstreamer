@@ -219,6 +219,7 @@ pub(super) fn report(
     let scratch = cfg.and_then(|c| c.scratch.as_ref());
     let inventory = storage::explain(&db.conn, &db.config.node)?;
     let epochs = db.epochs()?;
+    let intake = Intake::load(&db.conn, &db.config)?;
     let pressure = get::<bool>(&db.conn, "pressure")?.unwrap_or_default();
     let mut grouped = BTreeMap::new();
     let mut audited_tail = None;
@@ -228,7 +229,10 @@ pub(super) fn report(
         .saturating_sub(plan.floor)
         .saturating_sub(plan.growth)
         .saturating_sub(overlap);
-    for e in epochs.iter().filter(|e| crate::recovery::eligible(e)) {
+    for e in epochs
+        .iter()
+        .filter(|e| intake.includes(e.epoch) && crate::recovery::eligible(e))
+    {
         let Some(w) = get::<Value>(&db.conn, &format!("recovery:{}", e.epoch))? else {
             continue;
         };
@@ -354,7 +358,7 @@ pub(super) fn report(
     let mut peaks = Vec::new();
     for e in epochs
         .iter()
-        .filter(|e| e.imported && e.inventory == "missing")
+        .filter(|e| intake.includes(e.epoch) && e.imported && e.inventory == "missing")
     {
         if e.held || e.owner.is_some() || e.status.is_some() || e.operation.is_some() {
             held.push(e.epoch);
@@ -440,7 +444,9 @@ pub(super) fn report(
         None if cfg.is_some() => (r2::BUCKET, "scratch disabled"),
         None => (r2::BUCKET, "R2 scratch unbound"),
     };
-    let prefix = storage::ScratchScope::node_prefix(&db.config.node);
+    let prefix = runtime
+        .and_then(|r| r.release.scratch_cleanup_prefix.clone())
+        .unwrap_or_else(|| storage::ScratchScope::SHARED_PREFIX.to_owned());
     let mut summary = format!(
         "{bound} · {location} · {} cold sets ({} GB) · {} legacy claims",
         cold.len(),
@@ -458,7 +464,7 @@ pub(super) fn report(
     let storage_mode = json!({"only":storage_only,"paused":storage_pause,"offload_release":released,
         "valid_until":until,
         "blockers":blocked,"repair_budget_seconds":storage::policy::REPAIR_SECONDS});
-    let data = json!({"storage_mode":storage_mode,"lane_policy":lanes,
+    let mut data = json!({"storage_mode":storage_mode,"lane_policy":lanes,
         "admission_intent":admission,
         "plan":plan.id,"at":now(),"plan_at":plan.at,"follow":follow,"paused":paused,"execution_release_current":active,
         "binding_valid": binding_valid, "controller_generation":db.generation, "release_sha256":runtime.map(|r| &r.cfg.ownership.sha256),
@@ -477,6 +483,15 @@ pub(super) fn report(
             "enrolled":epochs.iter().any(|e|e.epoch==259 && !e.imported && e.private_tail.is_some()),
             "admission":false},
         "disk_only_projection":relief, "cohort_estimates":cohorts,"summary":summary});
+    data["active_range"] = json!(intake.label());
+    data["continuing"] = json!(intake.carry);
+    data["range_revision"] = json!(intake.revision);
+    data["admissible_assignment"] = json!(cfg.map(|c| {
+        c.assigned
+            .iter()
+            .filter(|&&n| intake.includes(n))
+            .collect::<Vec<_>>()
+    }));
     db.transaction(|c| {
         storage::policy::persist(c, &lanes)?;
         put(c, "route_summary", &summary)?;

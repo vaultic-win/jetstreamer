@@ -66,6 +66,102 @@ fn queue_backfills_around_oversized_requests_but_respects_real_priority() {
 }
 
 #[test]
+fn intake_ranges_are_ordered_and_carry_is_outside_the_active_set() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let cfg = Campaign::new(node()?, 201, 206, tmp.path().join("data"))?;
+    let all = Intake::parse(&cfg, "all")?;
+    assert_eq!(all.label(), "201-206");
+    assert!(all.active(201) && all.active(206));
+
+    let mut selected = Intake::parse(&cfg, "201-202,203,205-206")?;
+    assert_eq!(selected.label(), "201-203,205-206");
+    assert!(!selected.active(204));
+    selected.carry.insert(204);
+    assert!(!selected.active(204));
+    assert!(selected.includes(204));
+    for text in ["200", "201-202,202-203", "203,202", "201-203,203-204", ""] {
+        assert!(
+            Intake::parse(&cfg, text).is_err(),
+            "accepted invalid range {text:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn intake_projection_carries_a_running_claim_when_its_range_is_shrunk() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let db = State::open(
+        &tmp.path().join("state"),
+        Some(Campaign::new(node()?, 201, 203, tmp.path().join("data"))?),
+        true,
+    )?;
+    let mut running = db.epoch(202)?;
+    running.operation = Some(Uuid::new_v4());
+    db.save(&mut running, "running_fixture")?;
+
+    let next = Intake::project(&db, "201")?;
+    assert_eq!(next.label(), "201");
+    assert_eq!(next.carry, BTreeSet::from([202]));
+    assert!(next.includes(202) && !next.active(202));
+    assert!(!next.includes(203));
+    Ok(())
+}
+
+#[test]
+fn range_control_is_previewed_generation_bound_and_toggles_execution() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let db = State::open(
+        &tmp.path().join("state"),
+        Some(Campaign::new(node()?, 201, 204, tmp.path().join("data"))?),
+        true,
+    )?;
+    assert_eq!(range(&db, None, false)?["active"], "201-204");
+    let preview = range(&db, Some("201-202"), true)?;
+    assert_eq!(preview["proposed"], "201-202");
+    assert!(fs::read_dir(&db.dir)?.all(|entry| {
+        entry
+            .ok()
+            .and_then(|e| e.file_name().into_string().ok())
+            .is_none_or(|name| !name.starts_with("request-") || !name.ends_with(".json"))
+    }));
+
+    let _registration = register(&db, true)?;
+    let queued = range(&db, Some("201-202"), false)?;
+    assert_eq!(queued["queued_revision"], 1);
+    assert!(requests(&db, true)?);
+    assert!(!requests(&db, true)?);
+    let policy = Intake::load(&db.conn, &db.config)?;
+    assert_eq!(policy.revision, 1);
+    assert_eq!(policy.label(), "201-202");
+
+    // A stale range request is consumed without changing the newer policy.
+    publish(
+        &control_path(&db),
+        &serde_json::to_vec(&json!({
+            "action": "range",
+            "generation": db.generation,
+            "intake": [0, "201-204"]
+        }))?,
+    )?;
+    assert!(!requests(&db, true)?);
+    assert_eq!(Intake::load(&db.conn, &db.config)?.label(), "201-202");
+
+    for (action, paused, draining) in [
+        ("pause", true, false),
+        ("resume", false, false),
+        ("drain", true, true),
+        ("resume", false, false),
+    ] {
+        request(&db, action)?;
+        assert!(requests(&db, true)?);
+        assert_eq!(db.paused()?, paused);
+        assert_eq!(get::<bool>(&db.conn, "drain")?, Some(draining));
+    }
+    Ok(())
+}
+
+#[test]
 fn broken_receipt_keeps_its_claim_without_blocking_peer_collection() -> Result<()> {
     let (tmp, mut plan) = fixture();
     let first = plan.epoch;
@@ -131,6 +227,13 @@ fn source_check_and_admission_readiness_are_disjoint() -> Result<()> {
     )?;
     assert!(!ready_for_dispatch(&db, &e)?);
     e.epoch += 1;
+    assert!(!ready_for_dispatch(&db, &e)?);
+    e.epoch -= 1;
+    put(
+        &db.conn,
+        "status_failures",
+        &BTreeMap::from([(e.epoch + 1, "blocked")]),
+    )?;
     assert!(ready_for_dispatch(&db, &e)?);
     Ok(())
 }
@@ -167,11 +270,7 @@ fn routes_deduplicate_joint_inputs_and_charge_staging_without_admitting() -> Res
     assert_eq!(report["after_reserves_bytes"], 90);
     assert_eq!(
         report["scratch_path"],
-        format!(
-            "s3://{}/generation-supervisor-{}-scratch/",
-            r2::BUCKET,
-            db.config.node
-        )
+        format!("s3://{}/generation-supervisor-scratch/", r2::BUCKET)
     );
     assert_eq!(report["scratch"], "R2 scratch unbound");
     assert_eq!(report["independent_input_checks"][0]["epoch"], 258);
@@ -940,7 +1039,18 @@ fn code_incident_yields_slot_and_keeps_one_local_window() -> Result<()> {
     assert_eq!(intent(&db, &e, first + 10800)?, Intent::Offload);
     let mut peer = Epoch::new(n + 1, first);
     peer.phase = Phase::Warmup;
-    assert_eq!(intent(&db, &peer, first + 1)?, Intent::Dispatch);
+    assert_eq!(intent(&db, &peer, first + 1)?, Intent::Offload);
+    let sibling = State::open(
+        &_tmp.path().join("sibling"),
+        Some(Campaign::new(
+            node()?,
+            n,
+            n + 1,
+            _tmp.path().join("sibling-data"),
+        )?),
+        true,
+    )?;
+    assert_eq!(intent(&sibling, &peer, first + 1)?, Intent::Dispatch);
     let p = planner::replan(&db, &Limits::default())?;
     for _ in 0..2 {
         routes::report(&db, None, &p, false, true)?;

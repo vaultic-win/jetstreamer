@@ -12,8 +12,10 @@ const MAGIC: &[u8] = b"GSS1";
 const ZSTD: &[u8] = b"GSZ2";
 pub(super) const OVERHEAD: usize = MAGIC.len() + aead::NONCE_LEN + 16;
 
-pub(super) struct Cipher {
+pub(in crate::storage) struct Cipher {
     key: aead::LessSafeKey,
+    root: ring::hmac::Key,
+    incoming: BTreeMap<Uuid, (u64, [u8; 32])>,
     pub(super) fingerprint: String,
     pub(super) grant: String,
     pub(super) expires: i64,
@@ -28,13 +30,13 @@ fn random<const N: usize>() -> Result<[u8; N]> {
 }
 
 impl Cipher {
-    pub(super) fn load(db: &State, scope: &ScratchScope, expires: i64) -> Result<Self> {
+    pub(in crate::storage) fn load(db: &State, scope: &ScratchScope, expires: i64) -> Result<Self> {
         scope.validate()?;
         ensure!(
             scope.campaign == Some(db.config.id) && scope.node == db.config.node && expires > now(),
             "wrong or expired scratch release"
         );
-        db.transaction(|c| {
+        let mut cipher = db.transaction(|c| {
             // Keep key bytes outside settings, telemetry, events and manifests.
             c.execute_batch("CREATE TABLE IF NOT EXISTS storage_key(
                 id INTEGER PRIMARY KEY CHECK(id=1), material BLOB NOT NULL CHECK(length(material)=32))")?;
@@ -57,7 +59,15 @@ impl Cipher {
                 }
                 _ => bail!("incomplete scratch key binding, restore the original state"),
             }
-        })
+        })?;
+        let mut query = db
+            .conn
+            .prepare("SELECT set_id,epoch,material FROM storage_import_keys")?;
+        for row in query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))? {
+            let (id, epoch, key) = row?;
+            cipher.incoming.insert(Uuid::parse_str(&id)?, (epoch, key));
+        }
+        Ok(cipher)
     }
     fn new(raw: &[u8], scope: &ScratchScope, expires: i64) -> Result<Self> {
         let key = aead::UnboundKey::new(&aead::AES_256_GCM, raw)
@@ -71,12 +81,49 @@ impl Cipher {
         ))?);
         Ok(Self {
             key: aead::LessSafeKey::new(key),
+            root: ring::hmac::Key::new(ring::hmac::HMAC_SHA256, raw),
+            incoming: BTreeMap::new(),
             fingerprint,
             grant,
             expires,
         })
     }
+    // Each shared set has its own key. A private transfer ticket therefore
+    // grants no access to the campaign key, any sibling set or future park.
+    pub(in crate::storage) fn set_key(&self, epoch: u64, set: Uuid) -> Result<[u8; 32]> {
+        if let Some((n, key)) = self.incoming.get(&set) {
+            ensure!(*n == epoch, "wrong imported epoch");
+            return Ok(*key);
+        }
+        let mut k = [0; 32];
+        k.copy_from_slice(
+            ring::hmac::sign(
+                &self.root,
+                format!("scratch-set-v1/{epoch}/{set}").as_bytes(),
+            )
+            .as_ref(),
+        );
+        Ok(k)
+    }
+    fn portable(&self, o: &Object) -> Result<Option<aead::LessSafeKey>> {
+        let ObjectSpace::Epoch(n) = o.space else {
+            return Ok(None);
+        };
+        let key = aead::UnboundKey::new(&aead::AES_256_GCM, &self.set_key(n, o.set)?)
+            .map_err(|_| anyhow::anyhow!("invalid portable key"))?;
+        Ok(Some(aead::LessSafeKey::new(key)))
+    }
     fn aad(o: &Object, codec: &str) -> Result<aead::Aad<Vec<u8>>> {
+        if matches!(o.space, ObjectSpace::Epoch(_)) {
+            return Ok(aead::Aad::from(serde_json::to_vec(&(
+                "epoch-v1",
+                codec,
+                &o.scope.account,
+                &o.scope.bucket,
+                o.key(),
+                o.length,
+            ))?));
+        }
         Ok(aead::Aad::from(serde_json::to_vec(&(
             codec,
             &o.scope,
@@ -109,7 +156,9 @@ impl Cipher {
         let offset = out.len();
         out.extend_from_slice(body);
         let tag = self
-            .key
+            .portable(o)?
+            .as_ref()
+            .unwrap_or(&self.key)
             .seal_in_place_separate_tag(
                 aead::Nonce::assume_unique_for_key(nonce),
                 Self::aad(o, codec)?,
@@ -137,7 +186,9 @@ impl Cipher {
         let nonce = aead::Nonce::try_assume_unique_for_key(&body[MAGIC.len()..offset])
             .map_err(|_| anyhow::anyhow!("invalid scratch nonce"))?;
         let plaintext = self
-            .key
+            .portable(o)?
+            .as_ref()
+            .unwrap_or(&self.key)
             .open_within(nonce, Self::aad(o, codec)?, &mut body, offset..)
             .map_err(|_| anyhow::anyhow!("scratch authentication failed"))?;
         if codec == "GSZ2" {
@@ -174,6 +225,7 @@ mod tests {
     fn object() -> Result<Object> {
         Ok(Object {
             scope: scope(Uuid::new_v4())?,
+            space: ObjectSpace::Legacy,
             set: Uuid::new_v4(),
             ordinal: 0,
             digest: sha(SAMPLE),
@@ -181,6 +233,31 @@ mod tests {
             manifest: false,
             blocks: Vec::new(),
         })
+    }
+    #[test]
+    fn only_the_delegated_epoch_set_opens_on_a_different_server() -> Result<()> {
+        let mut o = object()?;
+        o.space = ObjectSpace::Epoch(259);
+        let sender = Cipher::new(&[1; 32], &o.scope, now() + 100)?;
+        let data = sender.seal(&o, SAMPLE)?;
+        let address = o.key();
+        let key = sender.set_key(259, o.set)?;
+        o.scope = scope(Uuid::new_v4())?;
+        o.scope.node = "recipient".into();
+        let mut recipient = Cipher::new(&[2; 32], &o.scope, now() + 100)?;
+        assert_eq!(address, o.key());
+        assert!(recipient.open(&o, data.clone()).is_err());
+        recipient.incoming.insert(o.set, (259, key));
+        assert_eq!(recipient.open(&o, data.clone())?, SAMPLE);
+        o.space = ObjectSpace::Epoch(260);
+        assert!(recipient.open(&o, data.clone()).is_err());
+        o.space = ObjectSpace::Epoch(259);
+        o.scope.account = "b".repeat(32);
+        assert!(recipient.open(&o, data.clone()).is_err());
+        o.scope.account = "a".repeat(32);
+        o.set = Uuid::new_v4();
+        assert!(recipient.open(&o, sender.seal(&o, SAMPLE)?).is_err());
+        Ok(())
     }
     #[test]
     fn scratch_encryption_pins_exact_node_set_key_and_contents() -> Result<()> {
@@ -259,10 +336,12 @@ mod tests {
             b.scope(),
             Uuid::new_v4(),
             b.production_grant().unwrap(),
+            false,
         )?
         .0;
         b.check_request(&Method::PUT, &probe.key(), delete)?;
-        let wrong = crate::storage::manage::probe_object(b.scope(), probe.set, "wrong-grant")?.0;
+        let wrong =
+            crate::storage::manage::probe_object(b.scope(), probe.set, "wrong-grant", false)?.0;
         assert!(b.check_request(&Method::PUT, &wrong.key(), delete).is_err());
         assert!(b.check_request(&Method::DELETE, &key, None).is_err());
         assert!(
@@ -305,11 +384,15 @@ mod tests {
     // Mock just the object store. Run the real ciphertext, SQLite state,
     // content checks, restore, acceptance and conditional cleanup.
     struct Memory {
+        shared: bool,
         scope: ScratchScope,
         cipher: Cipher,
         objects: RefCell<BTreeMap<String, Vec<u8>>>,
     }
     impl ScratchBackend for Memory {
+        fn epoch_keys(&self) -> bool {
+            self.shared
+        }
         fn scope(&self) -> &ScratchScope {
             &self.scope
         }
@@ -356,6 +439,7 @@ mod tests {
         let scope = scope(campaign.id)?;
         let db = State::open(&path, Some(campaign), true)?;
         let mut b = Memory {
+            shared: false,
             scope: scope.clone(),
             cipher: Cipher::load(&db, &scope, now() + 300)?,
             objects: Default::default(),
@@ -404,6 +488,180 @@ mod tests {
         db.conn
             .execute("DELETE FROM settings WHERE k='scratch_key_binding'", [])?;
         assert!(Cipher::load(&db, &scope, now() + 300).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn transferred_snapshot_restores_after_restart_then_reparks_without_source_paths() -> Result<()>
+    {
+        use crate::storage::{manage, transfer};
+        use serde_json::{Value, json};
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let (tmp, plan) = crate::replay::tests::fixture();
+        let n = plan.epoch;
+        let host = |node: &str| -> Result<(State, ScratchScope)> {
+            let cfg = Campaign::new(node.into(), n, n, tmp.path().join(format!("{node}-root")))?;
+            let mut scope = scope(cfg.id)?;
+            scope.node = node.into();
+            Ok((State::open(&tmp.path().join(node), Some(cfg), true)?, scope))
+        };
+        let (source, from) = host("sender")?;
+        let (target, to) = host("receiver")?;
+        let until = now() + 600;
+        let mut memory = Memory {
+            shared: true,
+            scope: from.clone(),
+            cipher: Cipher::load(&source, &from, until)?,
+            objects: Default::default(),
+        };
+        let mut s = manage::managed_store(&source)?;
+        s.probe = Some(|_| Ok(()));
+        let mut e = source.epoch(n)?;
+        e.phase = state::Phase::Warmup;
+        e.inventory = "missing".into();
+        e.attempt = 1;
+        e.snapshot_bytes = plan.snapshot.size;
+        let creator = format!("e{n}-a1");
+        for kind in [Kind::Snapshot, Kind::Cache, Kind::Archive] {
+            let id = s.allocate_epoch(n, kind, &creator)?;
+            s.begin(id)?;
+            s.pin(id, &creator)?;
+            e.artifacts.push(id);
+        }
+        source.save(&mut e, "fixture")?;
+        let id = e.artifacts[0];
+        let p = plan.clone().with_storage(
+            s.path(id)?,
+            s.path(e.artifacts[1])?,
+            s.path(e.artifacts[2])?,
+        )?;
+        let dir = p.snapshot_dir();
+        let meta = fs::metadata(&dir)?;
+        let intent = dir.join(".snapshot-intent-v1.json");
+        fs::write(
+            &intent,
+            serde_json::to_vec(&json!({
+                "schema":"generation-supervisor-gcs-intent-v1","epoch":n,
+                "manifest":p.manifest_fingerprint,"snapshot":p.snapshot,
+                "attempt":p.root,"directory":dir,"device":meta.dev(),"inode":meta.ino(),
+                "managed":p.storage,"staging":p.staging_path(),
+                "gcloud_staging":dir.join("snapshot.partial_.gstmp")
+            }))?,
+        )?;
+        fs::set_permissions(&intent, fs::Permissions::from_mode(0o400))?;
+        fs::write(p.staging_path(), b"snapshot bytes")?;
+        fs::set_permissions(p.staging_path(), fs::Permissions::from_mode(0o600))?;
+        let file = state::evidence(&source.conn, n, "snapshot", &p.install_snapshot()?)?;
+        let drain = sha(b"drain");
+        let snap = json!({"drain":drain,"file":file,"manifest":p.manifest_fingerprint,
+            "size":p.snapshot.size,"name":p.snapshot_path().file_name().unwrap().to_str()});
+        state::put(&source.conn, &format!("snapshot:{n}:1"), &snap)?;
+        let closed = s.close(id)?;
+        let restart = state::evidence(
+            &source.conn,
+            n,
+            "parkable_snapshot",
+            &json!({"snapshot":snap,"artifact":id,"closed":closed}),
+        )?;
+        for gate in [Gate::Drained, Gate::NoStagedUsers] {
+            s.prove(id, gate, &drain)?;
+        }
+        for gate in [Gate::SafeForScratch, Gate::RestartQualified] {
+            s.prove(id, gate, &restart)?;
+        }
+        s.release(id, &creator)?;
+        let set = s.park_for_controller(id, restart.clone(), reserve(), &memory)?;
+        drop(s);
+        assert!(!dir.exists());
+        let export = |e: &state::Epoch| {
+            transfer::export(
+                &source,
+                e,
+                &from,
+                until,
+                target.config.id,
+                &plan,
+                Value::Null,
+            )
+        };
+        let mut busy = e.clone();
+        busy.held = true;
+        assert!(export(&busy)?.is_none());
+        let packet = export(&e)?.context("missing handoff")?;
+        let wire = serde_json::to_vec(&packet)?;
+        let digest = sha(&wire);
+        let import = |db: &State, packet| {
+            transfer::import(db, &to, until, &plan, db.epoch(n)?, packet, &digest)
+        };
+        let mut wrong: transfer::Ticket = serde_json::from_slice(&wire)?;
+        wrong.target = Uuid::new_v4();
+        assert!(import(&target, wrong).is_err());
+        let mut wrong = json!(packet);
+        wrong["tags"][0] = json!("not-a-strong-etag");
+        assert!(import(&target, serde_json::from_value(wrong)?).is_err());
+        assert!(explain(&target.conn, &to.node)?.is_empty());
+        state::put(
+            &target.conn,
+            "status_failures",
+            &BTreeMap::from([
+                (n, "foreign, changed or unexpectedly absent status"),
+                (n + 1, "other"),
+            ]),
+        )?;
+        import(&target, packet)?;
+        let failures =
+            state::get::<BTreeMap<u64, String>>(&target.conn, "status_failures")?.unwrap();
+        assert_eq!(failures, BTreeMap::from([(n + 1, "other".into())]));
+        assert!(import(&target, serde_json::from_slice(&wire)?).is_err());
+        let target_path = target.dir.clone();
+        drop(target);
+        let target = State::open(&target_path, None, true)?;
+        memory.scope = to.clone();
+        memory.cipher = Cipher::load(&target, &to, until)?;
+        let adopted = target.epoch(n)?;
+        assert!(transfer::received_snapshot(&target, &adopted, &plan)?);
+        let mut changed = plan.clone();
+        changed.snapshot.generation.push('9');
+        assert!(transfer::received_snapshot(&target, &adopted, &changed).is_err());
+        let mut s = manage::managed_store(&target)?;
+        s.probe = Some(|_| Ok(()));
+        assert_eq!(adopted.artifacts[0], id);
+        assert_ne!(adopted.artifacts[1..], e.artifacts[1..]);
+        let restored = s.restore(id, set, reserve(), &memory)?;
+        let recipient = plan.with_storage(
+            restored,
+            s.path(adopted.artifacts[1])?,
+            s.path(adopted.artifacts[2])?,
+        )?;
+        assert_eq!(recipient.verify_snapshot()?.bytes, e.snapshot_bytes);
+        assert!(!memory.objects.borrow().is_empty());
+        s.accept_restore(
+            id,
+            set,
+            &format!("controller-{set}"),
+            &sha(b"accepted"),
+            &memory,
+        )?;
+        assert!(memory.objects.borrow().is_empty());
+        manage::release_cleared(&s, &s.sweep()?)?;
+        let next = s.park_for_controller(id, restart, reserve(), &memory)?;
+        assert_ne!(set, next);
+        assert!(memory.objects.borrow().keys().all(|key| {
+            key.starts_with(&format!("{}epoch-{n}/{next}/", ScratchScope::SHARED_PREFIX))
+        }));
+        drop(s);
+        assert!(
+            transfer::export(
+                &target,
+                &adopted,
+                &to,
+                until,
+                Uuid::new_v4(),
+                &recipient,
+                Value::Null
+            )?
+            .is_some()
+        );
         Ok(())
     }
 }

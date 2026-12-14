@@ -94,6 +94,11 @@ fn clip(s: &str, width: usize) -> String {
         format!("{}…", s.chars().take(width - 1).collect::<String>())
     }
 }
+fn intake_label(intake: &state::Intake) -> String {
+    // Intake stores a compact ASCII representation. The UI uses the same
+    // en-dash range glyph as the long-standing campaign headline.
+    intake.label().replace('-', "–")
+}
 fn display_zone(explicit: Option<&str>, system: Option<&str>) -> Tz {
     explicit
         .and_then(|s| {
@@ -168,6 +173,19 @@ fn movement(eta: i64, prev: Option<i64>) -> String {
         ),
     }
 }
+/// Group measurements after rounding. Identifiers, clocks and dates stay literal.
+fn grouped(n: impl ToString) -> String {
+    let text = n.to_string();
+    let end = text.find('.').unwrap_or(text.len());
+    let mut out = String::with_capacity(text.len() + end / 3);
+    for (i, ch) in text.chars().enumerate() {
+        if i > 0 && i < end && (end - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
 fn size(n: u64) -> String {
     for (unit, factor) in [
         ("TB", 1_000_000_000_000),
@@ -176,7 +194,10 @@ fn size(n: u64) -> String {
         ("kB", 1000),
     ] {
         if n >= factor {
-            return format!("{:.1}{unit}", n as f64 / factor as f64);
+            return format!(
+                "{}{unit}",
+                grouped(format!("{:.1}", n as f64 / factor as f64))
+            );
         }
     }
     format!("{n}B")
@@ -208,7 +229,7 @@ fn pct(n: f64) -> String {
 }
 fn rate(n: Option<f64>, places: usize) -> String {
     n.filter(|v| v.is_finite() && *v >= 0.)
-        .map_or_else(|| "—".into(), |v| format!("{v:.places$}"))
+        .map_or_else(|| "—".into(), |v| grouped(format!("{v:.places$}")))
 }
 fn throughput(n: Option<f64>) -> String {
     n.filter(|v| v.is_finite() && *v >= 0.)
@@ -476,8 +497,7 @@ impl Recovery {
 }
 struct View {
     host_average: Option<String>,
-    first: u64,
-    last: u64,
+    intake: state::Intake,
     at: i64,
     node: String,
     mode: &'static str,
@@ -504,8 +524,14 @@ struct View {
 impl View {
     fn read(db: &State) -> Result<Self> {
         let tx = db.conn.unchecked_transaction()?;
+        let intake = state::Intake::load(&tx, &db.config)?;
         let epochs = db.epochs()?;
-        let missing = epochs.iter().filter(|e| e.inventory == "missing").count();
+        let missing = epochs
+            .iter()
+            .filter(|e| {
+                (intake.revision == 0 || intake.includes(e.epoch)) && e.inventory == "missing"
+            })
+            .count();
         let failures = state::get::<BTreeMap<u64, String>>(&tx, "status_failures")?
             .unwrap_or_default()
             .into_iter()
@@ -685,7 +711,7 @@ impl View {
             let mut stmt = tx.prepare("SELECT epoch,at FROM landings ORDER BY epoch")?;
             for row in stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
                 let (epoch, at) = row?;
-                if (db.config.first..=db.config.last).contains(&epoch)
+                if (intake.revision == 0 || intake.includes(epoch))
                     && !epochs[(epoch - db.config.first) as usize].held
                 {
                     landed.insert(epoch, at);
@@ -738,8 +764,7 @@ impl View {
         tx.commit()?;
         Ok(Self {
             host_average: None,
-            first: db.config.first,
-            last: db.config.last,
+            intake,
             at: state::now(),
             node,
             mode,
@@ -874,18 +899,46 @@ impl View {
     fn forecast(&self, e: &Epoch) -> Option<&Forecast> {
         self.forecasts.get(&e.epoch)
     }
+    fn in_scope(&self, e: &Epoch) -> bool {
+        self.intake.revision == 0 || self.intake.includes(e.epoch)
+    }
+    fn includes_epoch(&self, epoch: u64) -> bool {
+        self.intake.revision == 0 || self.intake.includes(epoch)
+    }
+    fn active_scope(&self, e: &Epoch) -> bool {
+        self.intake.revision == 0 || self.intake.in_range(e.epoch)
+    }
+    fn carryover(&self, e: &Epoch) -> bool {
+        self.intake.carry.contains(&e.epoch)
+    }
+    fn scope_total(&self) -> usize {
+        self.epochs.iter().filter(|e| self.in_scope(e)).count()
+    }
+    fn carryover_count(&self) -> usize {
+        self.epochs
+            .iter()
+            .filter(|e| self.carryover(e) && !e.delivery_complete())
+            .count()
+    }
     fn verified(&self) -> usize {
-        self.epochs.iter().filter(|e| e.delivery_complete()).count()
+        self.epochs
+            .iter()
+            .filter(|e| self.in_scope(e) && e.delivery_complete())
+            .count()
     }
     fn remaining(&self) -> usize {
-        self.epochs.len() - self.verified()
+        self.scope_total().saturating_sub(self.verified())
     }
     fn active(&self) -> Vec<&Epoch> {
-        self.epochs.iter().filter(|e| admitted(e)).collect()
+        self.epochs
+            .iter()
+            .filter(|e| self.in_scope(e) && admitted(e))
+            .collect()
     }
     fn holds(&self) -> impl Iterator<Item = &Epoch> {
         self.epochs.iter().filter(|e| {
-            !admitted(e)
+            self.in_scope(e)
+                && !admitted(e)
                 && !self.recovery.contains_key(&e.epoch)
                 && (e.held
                     || e.phase == Phase::Attention
@@ -911,12 +964,19 @@ impl View {
         let mut rows = self
             .epochs
             .iter()
+            .filter(|e| self.in_scope(e))
             .filter_map(|e| self.recovery.get(&e.epoch).map(|r| (e, r)))
             .collect::<Vec<_>>();
         rows.sort_by_key(|(e, r)| (r.state(), if r.due > 0 { r.due } else { 0 }, e.epoch));
         rows
     }
     fn row_phase(&self, e: &Epoch) -> String {
+        if !self.active_scope(e) {
+            if self.carryover(e) {
+                return format!("Carryover · {}", phase(e));
+            }
+            return "Outside active range".into();
+        }
         if self.live_reader(e).is_some() {
             return "Public playback".into();
         }
@@ -1002,14 +1062,23 @@ impl View {
         )
     }
     fn headline(&self) -> String {
+        let carry = self.carryover_count();
+        let carry = if carry == 0 {
+            String::new()
+        } else {
+            format!(
+                "   · {carry} unfinished carryover{}",
+                if carry == 1 { "" } else { "s" }
+            )
+        };
         format!(
-            "Epochs {}–{}   {}/{} verified   {} missing{}   {}",
-            self.first,
-            self.last,
+            "Epochs {}   {}/{} verified   {} missing{}{}   {}",
+            intake_label(&self.intake),
             self.verified(),
-            self.epochs.len(),
+            self.scope_total(),
             self.missing,
             self.unresolved(),
+            carry,
             self.mode
         )
     }
@@ -1054,10 +1123,28 @@ impl View {
                 counts.push_str(&format!(" · Trial {}", p.trial));
             }
         }
+        let cold = self
+            .storage
+            .iter()
+            .filter(|s| s.phase == storage::Phase::RemoteOnly && self.includes_epoch(s.epoch))
+            .map(|s| s.epoch)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        counts.push_str(&format!(" · {cold} offloaded"));
+        if let Some(r) = p.observed_ratio {
+            counts.push_str(&format!(
+                " · Plan CAR:JET {:.2}× ({} epochs)",
+                r.car_per_jet, r.epochs
+            ));
+        }
         Some(counts)
     }
     fn activity(&self) -> String {
-        let active = self.epochs.iter().filter(|e| admitted(e)).count();
+        let active = self
+            .epochs
+            .iter()
+            .filter(|e| self.in_scope(e) && admitted(e))
+            .count();
         let held = self.holds().count();
         let label = if self.stale() { "last seen" } else { "active" };
         let noun = if active == 1 { "lane" } else { "lanes" };
@@ -1379,6 +1466,11 @@ impl View {
                 format!("Attempt {} · {}", e.attempt, label(&e.profile))
             }
         )];
+        if self.carryover(e) {
+            lines.push("Carryover · outside active range · finishing existing work".into());
+        } else if !self.active_scope(e) {
+            lines.push("Outside active range · no new work will be started".into());
+        }
         if let Some(minimums) = self.repair_minimums(e) {
             lines.push(minimums);
         }
@@ -1444,14 +1536,15 @@ impl View {
                     "Slot"
                 };
                 measurements.push(format!(
-                    "{label} {slot}{}",
+                    "{label} {}{}",
+                    grouped(slot),
                     sample
                         .target
-                        .map_or_else(String::new, |t| format!(" / {t}"))
+                        .map_or_else(String::new, |t| format!(" / {}", grouped(t)))
                 ));
             }
             if let Some(tx) = sample.tx {
-                measurements.push(format!("{tx} tx"));
+                measurements.push(format!("{} tx", grouped(tx)));
             }
             if let Some(bytes) = sample.bytes {
                 measurements.push(format!(
@@ -2297,6 +2390,7 @@ mod tests {
     fn plan(db: &State) -> Result<()> {
         let at = state::now();
         let p = Plan {
+            observed_ratio: None,
             id: 1,
             at,
             p10: at + 1000,
@@ -3369,8 +3463,8 @@ mod tests {
                 for (header, value, min_width) in [
                     ("Disk", "2.1GB", 55),
                     ("RAM", "6.1GB", 55),
-                    ("Anon", "2.3GB", 120),
-                    ("File", "2.5GB", 120),
+                    ("Anon", "2.3GB", 135),
+                    ("File", "2.5GB", 135),
                     ("TPS", "19", 64),
                     ("Slots/s", "0.01", 64),
                 ] {
@@ -3384,11 +3478,11 @@ mod tests {
             }
         }
         view.epochs[3].sample.memory = None;
-        assert!(!view.lanes(119).local_total.unwrap().contains("partial"));
-        assert!(view.lanes(120).local_total.unwrap().contains("partial"));
+        assert!(!view.lanes(134).local_total.unwrap().contains("partial"));
+        assert!(view.lanes(135).local_total.unwrap().contains("partial"));
         for at in [view.at - 181, view.at - 11, view.at + 1] {
             view.epochs[3].sample.at = at;
-            let total = view.lanes(120).local_total.unwrap();
+            let total = view.lanes(135).local_total.unwrap();
             assert!(
                 total.contains("partial") && total.contains("1.0GB"),
                 "{total}"
@@ -3396,8 +3490,8 @@ mod tests {
             assert!(!total.contains("2.1GB"));
         }
         view.controller = None;
-        let total = view.lanes(120).local_total.unwrap();
-        assert!(total.contains("partial") && total.matches('—').count() == 6);
+        let total = view.lanes(135).local_total.unwrap();
+        assert!(total.contains("partial") && total.matches('—').count() == 10);
         Ok(())
     }
 

@@ -17,7 +17,7 @@ use serde_json::json;
 const OVERLAP: &str = "storage_overlap_bytes";
 const PROBE_TTL: i64 = 86_400;
 
-fn managed_store(db: &State) -> Result<Store<'_>> {
+pub(super) fn managed_store(db: &State) -> Result<Store<'_>> {
     db.transaction(|_| Ok(()))?;
     Store::open(
         &db.conn,
@@ -83,9 +83,12 @@ impl R2Scratch {
     }
 
     fn tested(self, db: &State) -> Result<Self> {
-        if let Some((grant, receipt, expiry)) =
-            checked_probe(&db.conn, self.scope(), &self.role_binding())?
-            && expiry > now()
+        if let Some((grant, receipt, expiry)) = checked_probe(
+            &db.conn,
+            self.scope(),
+            &self.role_binding(),
+            self.epoch_keys(),
+        )? && expiry > now()
         {
             self.with_tested_cleanup(&grant, &receipt, expiry)
         } else {
@@ -100,7 +103,13 @@ impl R2Scratch {
         let grant = if let Some(grant) = self.production_grant() {
             Some(grant.to_owned())
         } else {
-            expired_grant(&db.conn, self.scope(), &self.role_binding(), now())?
+            expired_grant(
+                &db.conn,
+                self.scope(),
+                &self.role_binding(),
+                now(),
+                self.epoch_keys(),
+            )?
         };
         let Some(grant) = grant else {
             // Preserve append-only behavior. The normal deletion gate reports
@@ -120,8 +129,14 @@ impl R2Scratch {
         if self.cleanup_authority().is_ok() {
             return Ok(());
         }
-        let grant = expired_grant(&db.conn, self.scope(), &self.role_binding(), now())?
-            .context("no qualified automatic scratch cleanup for this role")?;
+        let grant = expired_grant(
+            &db.conn,
+            self.scope(),
+            &self.role_binding(),
+            now(),
+            self.epoch_keys(),
+        )?
+        .context("no qualified automatic scratch cleanup for this role")?;
         self.authorize_probe(&grant)
     }
 }
@@ -130,11 +145,17 @@ pub(super) fn probe_object(
     scope: &ScratchScope,
     id: Uuid,
     permission: &str,
+    shared: bool,
 ) -> Result<(Object, Vec<u8>)> {
     let body = serde_json::to_vec(&json!({"probe":id,"node":scope.node,"authority":permission}))?;
     Ok((
         Object {
             scope: scope.clone(),
+            space: if shared {
+                ObjectSpace::Probe
+            } else {
+                ObjectSpace::Legacy
+            },
             set: id,
             ordinal: 0,
             digest: sha(&body),
@@ -154,8 +175,9 @@ fn expired_grant(
     scope: &ScratchScope,
     binding: &str,
     at: i64,
+    shared: bool,
 ) -> Result<Option<String>> {
-    Ok(checked_probe(c, scope, binding)?
+    Ok(checked_probe(c, scope, binding, shared)?
         .and_then(|(grant, _, expiry)| (expiry <= at).then_some(grant)))
 }
 
@@ -164,6 +186,7 @@ fn checked_probe(
     c: &Connection,
     scope: &ScratchScope,
     binding: &str,
+    shared: bool,
 ) -> Result<Option<(String, String, i64)>> {
     let mut statement = c.prepare(
         "SELECT id,authority,etag,restore_body,negative,intent,receipt,expires
@@ -186,7 +209,7 @@ fn checked_probe(
     check_hash(&receipt)?;
     remote::valid_tag(&etag)?;
     let id = Uuid::parse_str(&key)?;
-    let (object, expected) = probe_object(scope, id, &grant)?;
+    let (object, expected) = probe_object(scope, id, &grant, shared)?;
     ensure!(
         id.get_version_num() == 4
             && id.to_string() == key
@@ -242,12 +265,13 @@ pub fn probe_campaign(
     let scope = ScratchScope::production(destination, &db.config.node, db.config.id)?;
     ensure!(
         db.paused()?
-            && prefix == scope.prefix()
+            && (prefix == ScratchScope::SHARED_PREFIX || prefix == scope.prefix())
             && db.epochs()?.iter().all(|e| e.operation.is_none()),
-        "expected paused idle campaign and exact node scratch prefix"
+        "expected paused idle campaign and exact scratch prefix"
     );
     let store = managed_store(db)?;
-    let client = R2Scratch::production(db, &scope, now() + 1800)?;
+    let client = R2Scratch::production(db, &scope, now() + 1800)?
+        .with_epoch_keys(prefix == ScratchScope::SHARED_PREFIX);
     let grant = client
         .production_grant()
         .context("encrypted scratch required")?;
@@ -300,7 +324,7 @@ fn probe_locked(
             (id, None, None)
         }
     };
-    let (o, body) = probe_object(scope, id, permission_sha)?;
+    let (o, body) = probe_object(scope, id, permission_sha, b.epoch_keys())?;
     let key = id.to_string();
     let etag = if let Some(etag) = tag {
         etag
@@ -972,7 +996,7 @@ pub(crate) fn resuming(store: &Store<'_>, row: &StorageSummary) -> Result<bool> 
     Ok(set.controller()?.is_some())
 }
 
-fn release_cleared(store: &Store<'_>, rows: &[StorageSummary]) -> Result<()> {
+pub(super) fn release_cleared(store: &Store<'_>, rows: &[StorageSummary]) -> Result<()> {
     for row in rows.iter().filter(|r| r.phase == Cleared) {
         let mut a = store.load(row.id)?;
         let set = a.set.as_ref().context("missing cleared set")?;
@@ -1005,7 +1029,7 @@ fn release_cleared(store: &Store<'_>, rows: &[StorageSummary]) -> Result<()> {
         store.check_tree(&a)?;
         let (intent, scope): (String, String) = store.db.query_row(
             "SELECT j.proof,n.scope FROM storage_journal j JOIN storage_nodes n ON n.node=?
-             WHERE j.id=? AND j.event='local removal intent' ORDER BY j.version DESC LIMIT 1",
+             WHERE j.id=? AND j.event IN ('local removal intent','received scratch') ORDER BY j.version DESC LIMIT 1",
             params![store.node, a.id.to_string()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
@@ -1136,8 +1160,10 @@ pub(crate) fn can_prepare_resume(
     }
     let mut offers = vec![];
     let mut idle_relief = 0u64;
+    let intake = state::Intake::load(&db.conn, &db.config)?;
     for row in rows.iter().filter(|r| {
         matches!(r.phase, Retained | Cleared)
+            && intake.includes(r.epoch)
             && (assigned.contains(&r.epoch) || store.lanes.contains_key(&r.id))
     }) {
         let a = store.load(row.id)?;
@@ -1178,9 +1204,10 @@ pub(crate) fn rotate(
     cfg: Option<&ScratchScope>,
     assigned: Option<&BTreeSet<u64>>,
     preferred: Option<Uuid>,
-    release_until: Option<i64>,
+    release: Option<(i64, bool)>,
     offload: Option<&Offload>,
 ) -> Result<()> {
+    let release_until = release.map(|r| r.0);
     let mut store = managed_store(db)?;
     let storage_only = offload.is_some() && assigned.is_none();
     let mut retry = None;
@@ -1202,6 +1229,7 @@ pub(crate) fn rotate(
         let Some(mut plan) = planner::latest(&db.conn)? else {
             return db.transaction(|c| state::put(c, "pressure", &true));
         };
+        let intake = state::Intake::load(&db.conn, &db.config)?;
         let active = cfg.is_some()
             && !lanes::paused(&db.conn)?
             && !db.epochs()?.iter().any(|e| {
@@ -1220,7 +1248,8 @@ pub(crate) fn rotate(
                     .transpose()?;
                 for (&id, next) in &mut store.lanes {
                     let Some(epoch) = owner else { break };
-                    if assigned.is_some_and(|a| a.contains(&epoch))
+                    if intake.includes(epoch)
+                        && assigned.is_some_and(|a| a.contains(&epoch))
                         && db.epoch(epoch)?.inventory == "missing"
                         && preferred == Some(id)
                     {
@@ -1270,7 +1299,10 @@ pub(crate) fn rotate(
         let mut cleaning = false;
         for item in &rows {
             let portable = store.lanes.get(&item.id);
+            // Finish outstanding intents, but never pick a fresh restore
+            // or spill for a lane no longer owned here.
             let eligible = active
+                && intake.includes(item.epoch)
                 && (portable.is_some()
                     || (!storage_only && assigned.is_none_or(|a| a.contains(&item.epoch))));
             if item.phase == RemoteOnly && eligible && !idle_spill {
@@ -1487,7 +1519,9 @@ pub(crate) fn rotate(
             } else {
                 until
             };
-            R2Scratch::production(db, cfg, until)?.tested(db)?
+            R2Scratch::production(db, cfg, until)?
+                .with_epoch_keys(release.is_some_and(|r| r.1))
+                .tested(db)?
         } else {
             R2Scratch::enrolled(db, cfg)?
         };
@@ -1840,7 +1874,7 @@ mod tests {
         let id = Uuid::new_v4();
         let stamp = 1_000_000;
         let expires = stamp + PROBE_TTL;
-        let (object, body) = probe_object(&scope, id, &grant)?;
+        let (object, body) = probe_object(&scope, id, &grant, false)?;
         let etag = "\"strong\"";
         let proof = sha(&serde_json::to_vec(&(
             &binding,
@@ -1850,7 +1884,7 @@ mod tests {
             etag,
             stamp,
         ))?);
-        let lookup = |at| expired_grant(&c, &scope, &binding, at);
+        let lookup = |at| expired_grant(&c, &scope, &binding, at, false);
         assert_eq!(lookup(expires)?, None);
         c.execute(
             "INSERT INTO storage_probes (id,binding,authority,etag,restore_body,negative,intent)
@@ -1875,7 +1909,10 @@ mod tests {
             "INSERT INTO events VALUES ('scratch-capability-tested',?)",
             [serde_json::to_string(&proof)?],
         )?;
-        assert_eq!(expired_grant(&c, &scope, &sha(b"other"), expires)?, None);
+        assert_eq!(
+            expired_grant(&c, &scope, &sha(b"other"), expires, false)?,
+            None
+        );
         assert_eq!(lookup(expires - 1)?, None);
         assert_eq!(lookup(expires)?, Some(grant.clone()));
         c.execute("UPDATE storage_probes SET expires=expires+1", [])?;

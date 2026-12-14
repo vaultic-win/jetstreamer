@@ -206,6 +206,23 @@ enum Cmd {
         #[arg(long)]
         authority: String,
     },
+    /// Show or update intake within this campaign, e.g. range 201-235,251-300.
+    Range {
+        /// Inclusive intervals, a single epoch, or all. Omit to show current policy.
+        epochs: Option<String>,
+        #[arg(long, requires = "epochs")]
+        preview: bool,
+        /// Hand off fully parked, resumable snapshots to this campaign UUID.
+        #[arg(long, requires = "epochs")]
+        handoff_to: Option<uuid::Uuid>,
+    },
+    /// Queue a target-bound, private scratch ticket. No workers are started by this command.
+    AcceptHandoff {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        sha256: String,
+    },
     /// Submit a generation-bound UI request.
     Control {
         #[arg(value_parser=["pause","resume","drain","replan","recheck"])]
@@ -638,6 +655,19 @@ fn main() -> Result<()> {
                     print!("{}", ui::text(&db, all)?);
                     Ok(())
                 }
+                Cmd::AcceptHandoff { file, sha256 } => {
+                    print(&engine::accept_handoff(&db, &file, &sha256)?)
+                }
+                Cmd::Range {
+                    epochs,
+                    preview,
+                    handoff_to,
+                } => print(&engine::range_to(
+                    &db,
+                    epochs.as_deref(),
+                    preview,
+                    handoff_to,
+                )?),
                 Cmd::Control { action } => engine::request(&db, &action),
                 Cmd::Plan => print(&planner::latest(&db.conn)?.context("no plan yet")?),
                 Cmd::Tui => ui::run(&db, &stop, true),

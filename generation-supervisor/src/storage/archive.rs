@@ -43,11 +43,22 @@ fn digest(blocks: &[Block]) -> Result<String> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn volumes(
     scope: &ScratchScope,
     set: Uuid,
     source: &Manifest,
     layout: Option<Layout>,
+) -> Result<Vec<Object>> {
+    volumes_in_space(scope, set, source, layout, ObjectSpace::Legacy)
+}
+
+pub(super) fn volumes_in_space(
+    scope: &ScratchScope,
+    set: Uuid,
+    source: &Manifest,
+    layout: Option<Layout>,
+    space: ObjectSpace,
 ) -> Result<Vec<Object>> {
     let mut out = Vec::new();
     let mut blocks = Vec::new();
@@ -61,6 +72,7 @@ pub(super) fn volumes(
     let mut emit = |blocks: Vec<Block>, length| -> Result<()> {
         out.push(Object {
             scope: scope.clone(),
+            space,
             set,
             ordinal: out.len(),
             digest: digest(&blocks)?,

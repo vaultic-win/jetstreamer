@@ -217,7 +217,8 @@ impl Offload {
                 && self.boot == state::boot()?
                 && self.valid_until > now()
                 && Some(&self.cut) == state::get::<String>(&db.conn, "import")?.as_ref()
-                && self.scratch_cleanup_prefix == self.scope()?.prefix(),
+                && (self.scratch_cleanup_prefix == self.scope()?.prefix()
+                    || self.scratch_cleanup_prefix == ScratchScope::SHARED_PREFIX),
             "wrong or expired lane storage release"
         );
         let mut paths = Vec::<&Path>::new();

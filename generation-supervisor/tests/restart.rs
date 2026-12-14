@@ -378,7 +378,7 @@ fn release_scaffold_is_bound_and_disabled() {
     assert_eq!(r.node, campaign.node);
     assert_eq!(
         r.scratch_cleanup_prefix,
-        Some(format!("generation-supervisor-{}-scratch/", campaign.node))
+        Some("generation-supervisor-scratch/".to_owned())
     );
     assert_eq!(r.exclusive.into_iter().collect::<Vec<_>>(), [253]);
     assert!(!r.prior_writer_drained && !r.conditional_writes_verified);

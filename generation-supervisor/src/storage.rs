@@ -74,8 +74,9 @@ mod remote;
 mod scratch;
 use local::{Checkout, Identity, Manifest};
 pub use pressure::*;
-pub use remote::{Download, Object, R2Scratch, Removal, ScratchBackend, ScratchScope};
+pub use remote::{Download, Object, ObjectSpace, R2Scratch, Removal, ScratchBackend, ScratchScope};
 use scratch::Set;
+pub(crate) use scratch::transfer;
 pub use scratch::{Parking, Reservation};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -313,6 +314,12 @@ pub fn init(db: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS storage_probes(
             id TEXT PRIMARY KEY,binding TEXT NOT NULL,authority TEXT NOT NULL,
             etag TEXT,restore_body BLOB,negative TEXT,intent TEXT,receipt TEXT,expires INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS storage_outgoing(
+            epoch INTEGER PRIMARY KEY, body BLOB NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS storage_import_keys(
+            set_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL, material BLOB NOT NULL CHECK(length(material)=32)
         );
         CREATE TABLE IF NOT EXISTS storage_objects(
             set_id TEXT NOT NULL, ordinal INTEGER NOT NULL, binding TEXT UNIQUE NOT NULL,

@@ -362,6 +362,175 @@ fn drained(db: &State, n: u64, id: Uuid, attempt: u64, iid: Option<&str>) -> Res
     Ok(json!({"owner":result.owner,"terminal":terminal,"drain":drain}))
 }
 
+// The ticket authenticates this snapshot of the source controller's checks.
+// Carry the publication verbatim and the small drain record (which pins the
+// guardian result). The receiver must never resolve a source-host pathname.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Predecessor {
+    receipt: String,
+    attempt: u64,
+    drain: Value,
+    drain_sha256: String,
+}
+
+impl Predecessor {
+    fn check(&self, e: &Epoch, old: &OwnedStatus) -> Result<u64> {
+        let status = e.status.as_ref().context("missing predecessor status")?;
+        let id: Uuid = serde_json::from_value(status["operation_id"].clone())?;
+        let owner: Owner = serde_json::from_value(self.drain["owner"].clone())?;
+        ensure!(
+            self.drain["id"] == json!(id)
+                && self.drain["epoch"] == e.epoch
+                && self.drain["physically_drained"] == true
+                && self.drain["result_sha256"]
+                    .as_str()
+                    .is_some_and(|s| lower_hex(s, 64))
+                && digest(&serde_json::to_vec(&self.drain)?) == self.drain_sha256
+                && owner.matched
+                && !owner.remote
+                && owner.iid == old.owner
+                && lower_hex(&owner.iid, 32)
+                && status["origin_attempt"] == self.attempt,
+            "different status predecessor drain"
+        );
+        let receipt: Value = serde_json::from_str(&self.receipt)?;
+        let op: StatusOperation = serde_json::from_value(receipt["operation"].clone())?;
+        let destination: Destination = serde_json::from_value(receipt["destination"].clone())?;
+        destination.validate()?;
+        ensure!(
+            receipt["schema"] == "generation-supervisor-status-publication-v1"
+                && digest(self.receipt.as_bytes()) == old.receipt.sha256
+                && old.epoch == e.epoch
+                && op.epoch == e.epoch
+                && op.generation > 0
+                && op.owner == old.owner
+                && status["owner_iid"] == op.owner
+                && status["origin_iid"] == op.origin
+                && status["etag"] == old.object.etag
+                && status["sha256"] == digest(&old.object.bytes),
+            "different predecessor publication"
+        );
+        Ok(op.generation)
+    }
+}
+
+fn carried(db: &State, e: &Epoch, old: &OwnedStatus, hash: &Value) -> Result<Predecessor> {
+    let hash = hash.as_str().context("invalid predecessor digest")?;
+    let raw: String = db.conn.query_row(
+        "SELECT data FROM evidence WHERE epoch=? AND kind='status_predecessor' AND sha=?",
+        params![e.epoch, hash],
+        |r| r.get(0),
+    )?;
+    ensure!(digest(raw.as_bytes()) == hash, "changed predecessor proof");
+    let proof: Predecessor = serde_json::from_str(&raw)?;
+    ensure!(
+        state::get::<u64>(&db.conn, &format!("status_generation_base_{}", e.epoch))?
+            == Some(proof.check(e, old)?),
+        "different predecessor generation"
+    );
+    Ok(proof)
+}
+
+fn predecessor(db: &State, e: &Epoch, old: &OwnedStatus) -> Result<Value> {
+    let last = e.status.as_ref().context("handoff")?;
+    if let Some(hash) = last.get("predecessor_sha256") {
+        let proof = carried(db, e, old, hash)?;
+        return Ok(json!({"drain":proof.drain, "predecessor_sha256":hash}));
+    }
+    let id = serde_json::from_value(last["operation_id"].clone())?;
+    let attempt = last["origin_attempt"].as_u64().context("attempt")?;
+    drained(db, e.epoch, id, attempt, Some(&old.owner))
+}
+
+pub(crate) fn export_predecessor(db: &State, e: &Epoch) -> Result<Value> {
+    let current = db.epoch(e.epoch)?;
+    ensure!(
+        current.status == e.status
+            && current.operation.is_none()
+            && current.owner.is_none()
+            && state::get::<Value>(&db.conn, &format!("pending_status_{}", e.epoch))?
+                .is_none_or(|p| p.is_null()),
+        "active, changed or pending predecessor status"
+    );
+    let Some(old) = prior(e)? else {
+        return Ok(Value::Null);
+    };
+    old.validated()?;
+    let last = current.status.context("missing status")?;
+    if let Some(hash) = last.get("predecessor_sha256") {
+        return Ok(serde_json::to_value(carried(db, e, &old, hash)?)?);
+    }
+    let checked = predecessor(db, e, &old)?;
+    let drain: Bound = serde_json::from_value(checked["drain"].clone())?;
+    let proof = Predecessor {
+        receipt: String::from_utf8(old.receipt.read()?)?,
+        attempt: last["origin_attempt"].as_u64().context("attempt")?,
+        drain: serde_json::from_slice(&drain.read()?)?,
+        drain_sha256: drain.sha256,
+    };
+    ensure!(
+        proof.check(e, &old)? <= status_generation(db, e.epoch)?,
+        "future predecessor generation"
+    );
+    Ok(serde_json::to_value(proof)?)
+}
+
+// Writer generations are local to each controller. Offset the epoch's status
+// sequence by the last imported publication so a younger target can take over.
+// Apply the same offset to the pending-operation fence on restart.
+fn status_generation(db: &State, epoch: u64) -> Result<u64> {
+    let base = state::get::<u64>(&db.conn, &format!("status_generation_base_{epoch}"))?
+        .unwrap_or_default();
+    base.checked_add(db.generation.try_into()?)
+        .context("status generation exhausted")
+}
+
+/// The caller has verified the target-bound ticket and owns the transaction.
+/// This installs evidence only. The first mutation still requires a live
+/// claim, matching destination, exact before-image and conditional write.
+pub(crate) fn import_predecessor(db: &State, e: &mut Epoch, proof: &Value) -> Result<()> {
+    ensure!(
+        state::get::<Value>(&db.conn, &format!("pending_status_{}", e.epoch))?
+            .is_none_or(|p| p.is_null()),
+        "pending target publication"
+    );
+    let Some(mut old) = prior(e)? else {
+        ensure!(proof.is_null(), "unexpected status predecessor");
+        return Ok(());
+    };
+    let proof: Predecessor = serde_json::from_value(proof.clone())?;
+    let base = proof.check(e, &old)?;
+    let record = e.status.as_mut().context("missing predecessor")?;
+    if let Some(previous) = record.get("predecessor_sha256") {
+        ensure!(
+            previous == &json!(digest(&serde_json::to_vec(&proof)?)),
+            "changed predecessor on repeated handoff"
+        );
+    }
+    let dir = db.dir.join("status-predecessors");
+    state::private(&dir)?;
+    File::open(&db.dir)?.sync_all()?;
+    old.receipt = super::journal::commit(
+        &dir,
+        &format!("{}.json", old.receipt.sha256),
+        proof.receipt.as_bytes(),
+    )?;
+    old.validated()?;
+    let hash = state::evidence(&db.conn, e.epoch, "status_predecessor", &proof)?;
+    state::put(
+        &db.conn,
+        &format!("status_generation_base_{}", e.epoch),
+        &base,
+    )?;
+    status_generation(db, e.epoch)?;
+    record["owned"] = json!(old);
+    record["predecessor_sha256"] = json!(hash);
+    // An inode on the previous host cannot identify a restored local output.
+    record["file"] = Value::Null;
+    Ok(())
+}
+
 fn candidate(
     db: &State,
     e: &Epoch,
@@ -370,6 +539,7 @@ fn candidate(
 ) -> Result<Option<(Pending, Option<Value>)>> {
     let old = prior(e)?;
     let last = e.status.as_ref();
+    let transferred = last.is_some_and(|s| s.get("predecessor_sha256").is_some());
     let old_sample = old.as_ref().map(|p| p.validated()).transpose()?;
     let epoch = e.epoch;
     let now = state::now();
@@ -424,7 +594,10 @@ fn candidate(
                 .find(|f| f.epoch == epoch)
                 .context("incomplete status forecast")?;
             let forecast = timestamp(row.eta)?;
-            if !cycle && let Some(previous) = old_sample.as_ref() {
+            if !cycle
+                && !transferred
+                && let Some(previous) = old_sample.as_ref()
+            {
                 let eta = previous.landing()?;
                 if old.as_ref().is_some_and(|p| p.owner == o.iid)
                     && previous.phase == phase
@@ -442,7 +615,8 @@ fn candidate(
             let producer = matches!(e.phase, Phase::Warmup | Phase::Generate);
             let retain = last.filter(|v| {
                 v["origin_attempt"] == e.attempt
-                    && (v["owner_iid"] == o.iid || (!producer && v["producer_clock"] == true))
+                    && ((!transferred && v["owner_iid"] == o.iid)
+                        || (!producer && v["producer_clock"] == true))
             });
             let origin = retain
                 .and_then(|s| s["origin_iid"].as_str())
@@ -506,12 +680,9 @@ fn candidate(
         let evidence_sha256 = state::evidence(c, epoch, "status_event", &event)?;
         let transfer = old
             .as_ref()
-            .filter(|p| p.owner != owner || landing.is_some());
+            .filter(|p| transferred || p.owner != owner || landing.is_some());
         let handoff_sha256 = if let Some(previous) = transfer {
-            let prior = last.context("handoff")?;
-            let prior_id = serde_json::from_value(prior["operation_id"].clone())?;
-            let attempt = prior["origin_attempt"].as_u64().context("attempt")?;
-            let predecessor = drained(db, epoch, prior_id, attempt, Some(&previous.owner))?;
+            let predecessor = predecessor(db, e, previous)?;
             let completed = if landing.is_some() {
                 Some(drained(db, epoch, operation_id, e.attempt, None)?)
             } else {
@@ -526,7 +697,7 @@ fn candidate(
         };
         let op = StatusOperation {
             epoch,
-            generation: db.generation.try_into()?,
+            generation: status_generation(db, epoch)?,
             operation_id: Uuid::new_v4().to_string(),
             owner,
             origin,
@@ -594,11 +765,17 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
         None
     };
     let prior = prior(e)?;
-    let generation = u64::try_from(db.generation)?;
+    let generation = status_generation(db, epoch)?;
     ensure!(
         prior == p.previous && p.op.epoch == epoch && p.op.generation <= generation,
         "pending operation conflicts with current ownership"
     );
+    if let Some(old) = &prior
+        && let Some(hash) = e.status.as_ref().and_then(|s| s.get("predecessor_sha256"))
+    {
+        ensure!(p.op.handoff_sha256.is_some(), "missing status handoff");
+        carried(db, e, old, hash)?;
+    }
     let sent = existing(&log.join("request.json"))?.is_some();
     let (receipt, record) = if let Some(status) = &p.sample {
         let current = e.operation == Some(p.operation_id)
@@ -716,8 +893,7 @@ fn completed_intake(db: &State, e: &Epoch) -> Result<bool> {
         {
             return Ok(false);
         }
-        let predecessor = serde_json::from_value(status["operation_id"].clone())?;
-        drained(db, e.epoch, predecessor, e.attempt, Some(&owned.owner))?;
+        predecessor(db, e, &owned)?;
     }
     Ok(true)
 }
@@ -763,8 +939,20 @@ pub fn report(db: &State, dest: &Destination, cycle: bool) -> Result<()> {
     let mut failures =
         state::get::<BTreeMap<u64, String>>(&db.conn, "status_failures")?.unwrap_or_default();
     let mut client = None;
+    let intake = state::Intake::load(&db.conn, &db.config)?;
     for mut e in db.epochs()? {
         let n = e.epoch;
+        if !intake.includes(n)
+            && !(e.phase == Phase::Landed
+                && e.status.is_some()
+                && !intake.transferred.contains_key(&n))
+            && e.operation.is_none()
+            && !state::get::<Value>(&db.conn, &format!("pending_status_{n}"))?
+                .is_some_and(|v| !v.is_null())
+        {
+            failures.remove(&n);
+            continue;
+        }
         let result = (|| -> Result<bool> {
             let pending = state::get::<Value>(&db.conn, &format!("pending_status_{n}"))?
                 .is_some_and(|v| !v.is_null());
@@ -933,22 +1121,9 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn accepted_idle_cut_is_covered_once_even_after_a_restart() -> Result<()> {
-        let root = tmp();
-        let dir = root.path().join("state");
-        let db = State::open(
-            &dir,
-            Some(state::Campaign::new(
-                "test".into(),
-                201,
-                300,
-                root.path().join("artifacts"),
-            )?),
-            true,
-        )?;
-        let t = state::now();
-        let plan = Plan {
+    fn idle_plan(t: i64) -> Plan {
+        Plan {
+            observed_ratio: None,
             id: 1,
             at: t,
             p10: t,
@@ -966,7 +1141,29 @@ mod tests {
             epochs: vec![],
             bottleneck: "idle".into(),
             conditional: false,
-        };
+        }
+    }
+
+    fn controller(root: &Path, node: &str) -> Result<State> {
+        State::open(
+            &root.join("state"),
+            Some(state::Campaign::new(
+                node.into(),
+                201,
+                300,
+                root.join("artifacts"),
+            )?),
+            true,
+        )
+    }
+
+    #[test]
+    fn accepted_idle_cut_is_covered_once_even_after_a_restart() -> Result<()> {
+        let root = tmp();
+        let dir = root.path().join("state");
+        let db = controller(root.path(), "test")?;
+        let t = state::now();
+        let plan = idle_plan(t);
         db.conn.execute(
             "INSERT INTO plans(at,data) VALUES(?,?)",
             params![t, serde_json::to_string(&plan)?],
@@ -1006,6 +1203,244 @@ mod tests {
         assert_eq!(errors.keys().copied().collect::<Vec<_>>(), vec![227]);
         assert!(report(&db, &dest(), false).is_err());
         assert!(!db.dir.join("status").exists());
+        Ok(())
+    }
+
+    fn closed_effect(db: &State, e: &Epoch) -> Result<(Uuid, Owner)> {
+        use crate::executor::{Action, Order, ResultFile};
+        let (_root, plan) = crate::replay::tests::fixture();
+        assert_eq!(plan.epoch, e.epoch);
+        let id = Uuid::new_v4();
+        let order = Order {
+            id,
+            generation: db.generation,
+            attempt: e.attempt,
+            plan,
+            action: Action::Replay,
+            node: db.config.node.clone(),
+            boot: Uuid::new_v4().to_string(),
+            dir: db.dir.join("ops").join(id.to_string()),
+            issued: state::now(),
+            cpus: vec![0],
+            memory: 10,
+            runtime: 1,
+            disk_floor: 1,
+            budget: 10,
+            image: state::sha("fixture"),
+        };
+        let owner = Owner {
+            host: order.node.clone(),
+            boot: order.boot.clone(),
+            iid: id.simple().to_string(),
+            unit: "test.scope".into(),
+            pid: 100,
+            ticks: 2,
+            cgroup: "test".into(),
+            exe: "fixture".into(),
+            ram: 10,
+            cpus: "0".into(),
+            phase: Phase::Warmup.name().into(),
+            observed: order.issued,
+            matched: true,
+            remote: false,
+        };
+        let result = serde_json::to_string(&ResultFile {
+            id,
+            owner: owner.clone(),
+            spec_sha256: order.digest()?,
+            exit: Some(0),
+            safe: true,
+            result: Value::Null,
+            error: None,
+            observed: order.issued,
+        })?;
+        let drain = json!({"id":id, "epoch":e.epoch, "owner":owner, "exit":0,
+            "physically_drained":true, "result_sha256":state::sha(&result)});
+        state::private(&order.dir)?;
+        state::publish(&order.dir.join("result.json"), result.as_bytes())?;
+        state::publish(&order.dir.join("drain.json"), &serde_json::to_vec(&drain)?)?;
+        state::evidence(&db.conn, e.epoch, "drain", &drain)?;
+        db.conn.execute(
+            "INSERT INTO effects VALUES(?,?,?,?,'warmup',?,?)",
+            params![
+                id.to_string(),
+                e.epoch,
+                db.generation,
+                order.issued,
+                serde_json::to_string(&order)?,
+                result
+            ],
+        )?;
+        Ok((id, owner))
+    }
+
+    fn published(db: &State) -> Result<Epoch> {
+        let mut e = db.epoch(253)?;
+        e.attempt = 3;
+        let (id, owner) = closed_effect(db, &e)?;
+        let sample = EpochStatus::measured(
+            e.epoch,
+            15,
+            timestamp(owner.observed)?,
+            timestamp(owner.observed)?,
+            timestamp(owner.observed + 3600)?,
+            StatusPhase::Replay,
+        )?;
+        let obj = object(sample.encode()?);
+        let op = StatusOperation {
+            epoch: e.epoch,
+            generation: db.generation.try_into()?,
+            operation_id: Uuid::new_v4().to_string(),
+            owner: owner.iid.clone(),
+            origin: owner.iid.clone(),
+            evidence_sha256: state::sha("evidence"),
+            model_sha256: state::sha("model"),
+            plan_sha256: state::sha("plan"),
+            handoff_sha256: None,
+        };
+        let log = db.dir.join("status").join(&op.operation_id);
+        state::private(&log)?;
+        let data = json!({"schema":"generation-supervisor-status-publication-v1",
+            "epoch":e.epoch, "key":status_key(e.epoch)?, "owner":owner.iid,
+            "operation":op, "object":obj, "bucket":BUCKET, "destination":dest(),
+            "readback_sha256":digest(&obj.bytes), "authenticated_readback":true});
+        let receipt = journal::commit(&log, "result.json", &serde_json::to_vec(&data)?)?;
+        e.status = Some(json!({
+            "owned":OwnedStatus {epoch:e.epoch, owner:owner.iid.clone(), object:obj.clone(), receipt},
+            "operation_id":id, "owner_iid":owner.iid, "origin_iid":owner.iid,
+            "origin_attempt":e.attempt, "origin_started":owner.observed, "producer_clock":true,
+            "payload":sample, "sampled_at_utc":sample.sampled_at_utc,
+            "sha256":digest(&obj.bytes), "etag":obj.etag, "file":{"dev":1, "inode":2}
+        }));
+        db.save(&mut e, "fixture")?;
+        Ok(e)
+    }
+
+    #[test]
+    fn status_handoff_survives_two_moves_without_the_original_files() -> Result<()> {
+        let source = tmp();
+        drop(controller(source.path(), "source")?);
+        let db = controller(source.path(), "source")?;
+        let e = published(&db)?;
+        let proof = export_predecessor(&db, &e)?;
+        let original = prior(&e)?.unwrap();
+        let mut status = e.status;
+        drop(db);
+        drop(source);
+        assert!(original.validated().is_err());
+
+        for node in ["relay", "target"] {
+            let root = tmp();
+            let db = controller(root.path(), node)?;
+            let mut e = db.epoch(253)?;
+            e.status = status;
+            e.attempt = 3;
+            let interrupted: Result<()> = db.transaction(|_| {
+                import_predecessor(&db, &mut e.clone(), &proof)?;
+                bail!("interrupt before ticket commit")
+            });
+            assert_eq!(
+                interrupted.unwrap_err().to_string(),
+                "interrupt before ticket commit"
+            );
+            assert_eq!(status_generation(&db, e.epoch)?, 1);
+            db.transaction(|c| {
+                import_predecessor(&db, &mut e, &proof)?;
+                let once = e.clone();
+                import_predecessor(&db, &mut e, &proof)?;
+                assert_eq!(once, e);
+                state::record(c, &mut e, "received")
+            })?;
+            let owned = prior(&e)?.unwrap();
+            assert_eq!(owned.object, original.object);
+            assert_eq!(owned.receipt.sha256, original.receipt.sha256);
+            assert!(owned.receipt.path.starts_with(&db.dir));
+            assert!(e.status.as_ref().unwrap()["file"].is_null());
+            assert_eq!(export_predecessor(&db, &e)?, proof);
+            status = e.status.clone();
+            if node == "relay" {
+                continue;
+            }
+
+            // Landing before the target's first live sample exercises both
+            // the carried predecessor and the ordinary, local drain check.
+            let (id, _) = closed_effect(&db, &e)?;
+            let delivery = dir(&db, id);
+            state::private(&delivery)?;
+            journal::commit(&delivery, "landing.json", br#"{"delivery":{}}"#)?;
+            db.conn.execute(
+                "INSERT INTO landings VALUES(?,?,?,'{}')",
+                params![e.epoch, id.to_string(), state::now()],
+            )?;
+            e.phase = Phase::Landed;
+            e.landed = Some(state::now());
+            db.save(&mut e, "landed")?;
+            let (p, _) = candidate(&db, &e, &idle_plan(state::now()), false)?.unwrap();
+            assert_eq!(p.previous.as_ref(), Some(&owned));
+            assert!(p.op.handoff_sha256.is_some());
+            assert!(p.op.generation > 2);
+            drop(db);
+            let db = controller(root.path(), node)?;
+            assert!(p.op.generation < status_generation(&db, e.epoch)?);
+            db.conn
+                .execute("DELETE FROM evidence WHERE kind='status_predecessor'", [])?;
+            assert!(predecessor(&db, &e, &owned).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn status_handoff_rejects_unsettled_or_mismatched_evidence() -> Result<()> {
+        let source = tmp();
+        let db = controller(source.path(), "source")?;
+        let mut empty = db.epoch(253)?;
+        let none = export_predecessor(&db, &empty)?;
+        db.transaction(|_| import_predecessor(&db, &mut empty, &none))?;
+        let e = published(&db)?;
+        let proof = export_predecessor(&db, &e)?;
+        assert!(export_predecessor(&db, &empty).is_err());
+        state::put(&db.conn, "pending_status_253", &true)?;
+        assert!(export_predecessor(&db, &e).is_err());
+        state::put(&db.conn, "pending_status_253", &Value::Null)?;
+        db.conn
+            .execute("DELETE FROM evidence WHERE kind='drain'", [])?;
+        assert!(export_predecessor(&db, &e).is_err());
+        let target = tmp();
+        let to = controller(target.path(), "target")?;
+        assert!(
+            to.transaction(|_| import_predecessor(&to, &mut empty, &proof))
+                .is_err()
+        );
+        for key in ["attempt", "receipt", "drain_sha256", "drain"] {
+            let mut bad = proof.clone();
+            bad[key] = Value::Null;
+            assert!(
+                to.transaction(|_| import_predecessor(&to, &mut e.clone(), &bad))
+                    .is_err()
+            );
+        }
+        let mut false_drain = proof.clone();
+        false_drain["drain"]["physically_drained"] = json!(false);
+        false_drain["drain_sha256"] = json!(digest(&serde_json::to_vec(&false_drain["drain"])?));
+        assert!(
+            to.transaction(|_| import_predecessor(&to, &mut e.clone(), &false_drain))
+                .is_err()
+        );
+        for key in [
+            "operation_id",
+            "owner_iid",
+            "origin_attempt",
+            "etag",
+            "sha256",
+        ] {
+            let mut wrong = e.clone();
+            wrong.status.as_mut().unwrap()[key] = json!(Uuid::new_v4());
+            assert!(
+                to.transaction(|_| import_predecessor(&to, &mut wrong, &proof))
+                    .is_err()
+            );
+        }
+        assert!(!to.dir.join("status-predecessors").exists());
         Ok(())
     }
 

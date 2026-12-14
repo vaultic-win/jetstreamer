@@ -126,7 +126,11 @@ impl View {
         let Some(plan) = &self.plan else {
             return vec![];
         };
-        let mut projected: Vec<_> = plan.unfinished().map(|f| f.eta).collect();
+        let mut projected: Vec<_> = plan
+            .unfinished()
+            .filter(|f| self.includes_epoch(f.epoch))
+            .map(|f| f.eta)
+            .collect();
         projected.sort_unstable();
         let count = projected.len();
         if count == 0 || width < 90 {
@@ -302,8 +306,19 @@ impl View {
     }
 
     pub(super) fn compact_header(&self, w: usize, h: usize) -> Vec<Row> {
-        let title = format!("{}–{}  {}", self.first, self.last, self.mode);
-        let n = self.epochs.len();
+        let carry = self.carryover_count();
+        let title = if carry == 0 {
+            format!("{}  {}", intake_label(&self.intake), self.mode)
+        } else {
+            format!(
+                "{}  {} · {} unfinished carryover{}",
+                intake_label(&self.intake),
+                self.mode,
+                carry,
+                if carry == 1 { "" } else { "s" }
+            )
+        };
+        let n = self.scope_total();
         let verified = self.verified();
         let counts = format!(
             "{verified}/{n} verified  {} missing{}",

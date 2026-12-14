@@ -25,8 +25,11 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+mod handoff;
 pub(crate) mod relief;
 mod routes;
+mod sizes;
+pub use handoff::accept_handoff;
 pub use routes::bind;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -109,9 +112,9 @@ fn executable_volume(path: &Path) -> Result<()> {
     Ok(())
 }
 impl Config {
-    pub fn production_prefix(&self, db: &State) -> Option<String> {
+    pub fn production_prefix(&self, _db: &State) -> Option<String> {
         matches!(self.scratch, Some(ScratchLocation::Production))
-            .then(|| storage::ScratchScope::node_prefix(&db.config.node))
+            .then(|| storage::ScratchScope::SHARED_PREFIX.to_string())
     }
 
     fn scratch_scope(&self, db: &State) -> Result<Option<storage::ScratchScope>> {
@@ -249,13 +252,17 @@ impl Config {
         );
         self.scratch_scope(db)?;
         ensure!(
-            r.scratch_cleanup_prefix == self.production_prefix(db),
+            r.scratch_cleanup_prefix == self.production_prefix(db)
+                || (self.production_prefix(db).is_some()
+                    && r.scratch_cleanup_prefix
+                        == Some(storage::ScratchScope::node_prefix(&db.config.node))),
             "release scratch prefix differs from campaign"
         );
         if let Some(pin) = &r.offload {
             let storage = storage::Offload::load(db, pin)?;
             ensure!(
-                self.destination == storage.destination && self.production_prefix(db).is_some(),
+                self.destination == storage.destination
+                    && r.scratch_cleanup_prefix.as_deref() == Some(&storage.scratch_cleanup_prefix),
                 "offload destination differs from execution"
             );
         }
@@ -292,9 +299,12 @@ pub fn setup(db: &State, g: &Gcloud, plan: &ReplayPlan) -> Result<()> {
 // operation-specific preflight must still check the exact requested object.
 fn refresh_login(db: &State, cfg: &Config) -> Result<()> {
     let at = now();
+    let intake = Intake::load(&db.conn, &db.config)?;
     let Some(g) = get::<Gcloud>(&db.conn, "gcloud")? else {
         if db.epochs()?.iter().any(|e| {
-            cfg.assigned.contains(&e.epoch) && matches!(e.phase, Phase::Planned | Phase::Acquire)
+            intake.includes(e.epoch)
+                && cfg.assigned.contains(&e.epoch)
+                && matches!(e.phase, Phase::Planned | Phase::Acquire)
         }) {
             bail!("No personal GCS binding. Use setup to validate the login and object access.")
         }
@@ -318,7 +328,8 @@ fn refresh_login(db: &State, cfg: &Config) -> Result<()> {
     let Some(next) = rows
         .iter()
         .filter(|e| {
-            cfg.assigned.contains(&e.epoch)
+            intake.includes(e.epoch)
+                && cfg.assigned.contains(&e.epoch)
                 && !e.held
                 && !e.imported
                 && matches!(
@@ -562,6 +573,9 @@ fn refresh(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<i6
             use r2::InventoryState::*;
             match inventory.state {
                 ReadyPair if e.artifacts.is_empty() => {
+                    if e.phase == Phase::Planned && e.attempt == 0 {
+                        e.transition(Phase::Reconcile, "Canonical pair observed before dispatch")?;
+                    }
                     if e.phase == Phase::Reconcile {
                         e.transition(
                             Phase::ReadyPair,
@@ -747,7 +761,11 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
             .eq(db.config.first..=db.config.last),
         "incomplete inventory"
     );
+    let intake = Intake::load(&db.conn, &db.config)?;
     for &n in &cfg.assigned {
+        if !intake.includes(n) {
+            continue;
+        }
         let mut e = db.epoch(n)?;
         if e.operation.is_some()
             || matches!(
@@ -812,7 +830,7 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
         };
         e.snapshot_bytes = plan.snapshot.size;
         e.private_tail = cfg.replay.private_tails.get(&n).copied();
-        e.car_bytes = plan.car_bytes.unwrap_or(0);
+        e.car_bytes = plan.car_bytes.unwrap_or(e.car_bytes);
         e.warmup_slots = plan
             .snapshot
             .name
@@ -1018,6 +1036,14 @@ fn queue_charge(mut available: u64, pending: &mut [(bool, i64, u64, u64)]) -> u6
 }
 
 pub(crate) fn ready_for_dispatch(db: &State, e: &Epoch) -> Result<bool> {
+    if !Intake::load(&db.conn, &db.config)?.includes(e.epoch) || handoff::queued(db, e.epoch)? {
+        return Ok(false);
+    }
+    if let Some(cut) = get::<i64>(&db.conn, &format!("recheck_intake:{}", e.epoch))?
+        && get::<i64>(&db.conn, "status_inventory_at")?.unwrap_or_default() <= cut
+    {
+        return Ok(false);
+    }
     if matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire)
         && (get::<Gcloud>(&db.conn, "gcloud")?.is_none()
             || get::<i64>(&db.conn, "gcloud_retry")?.unwrap_or(0) > now())
@@ -1269,7 +1295,12 @@ fn fit(
     {
         return Ok(None);
     }
-    let cost = planner::reserve(e, &obs, l);
+    let cost = planner::reserve_with_ratio(
+        e,
+        &obs,
+        l,
+        planner::latest(&db.conn)?.and_then(|p| p.observed_ratio),
+    );
     let ram_cost = match e.phase {
         Phase::LocalChecks => l.ram_per_lane.min(32 * planner::GIB),
         Phase::Planned | Phase::Acquire => l.ram_per_lane.min(4 * planner::GIB),
@@ -1374,8 +1405,9 @@ fn admit(
         .and_then(|p| storage::Offload::load(db, p).ok());
     let mut repairing = Vec::new();
     let mut ready = Vec::new();
+    let intake = Intake::load(&db.conn, &db.config)?;
     for mut e in rows {
-        if !cfg.assigned.contains(&e.epoch) {
+        if !intake.includes(e.epoch) || !cfg.assigned.contains(&e.epoch) {
             continue;
         }
         match storage::policy::intent(db, &e, now())? {
@@ -1813,7 +1845,7 @@ fn poll_one(db: &State, mut e: Epoch, id: Uuid) -> Result<bool> {
                     crate::memory::Usage::read(&executor::groupdir(&o.cgroup).ok()?, prior)
                 });
                 db.transaction(|c| {
-                    e.owner = Some(o);
+                    e.owner = Some(o.clone());
                     if let Some(p) = p {
                         if matches!(order.action, Action::Deliver { .. }) {
                             advance_delivery(c, &mut e, p.phase)?;
@@ -1822,6 +1854,9 @@ fn poll_one(db: &State, mut e: Epoch, id: Uuid) -> Result<bool> {
                         }
                         e.sample = p.sample;
                         e.sample.memory = memory;
+                        if matches!(order.action, Action::Replay | Action::Deliver { .. }) {
+                            e.sample.jet_bytes = sizes::jet(&order.plan, &o.cgroup);
+                        }
                         if let Some(m) = memory {
                             e.sample.ram = Some(m.current);
                         }
@@ -1960,11 +1995,14 @@ fn private_tail_covered(c: &Connection, e: &Epoch) -> Result<bool> {
         return Ok(false);
     };
     let output = e.artifacts.get(2).context("private output registration")?;
-    let root: String = c.query_row(
-        "SELECT root FROM storage_nodes JOIN storage_artifacts USING(node) WHERE id=?",
-        [output.to_string()],
-        |row| row.get(0),
+    let (mut root,nested): (String,bool) = c.query_row(
+        "SELECT root,json_extract(data,'$.epoch_dir') IS NOT NULL FROM storage_nodes JOIN storage_artifacts USING(node) WHERE id=? AND json_extract(data,'$.epoch')=?",
+        params![output.to_string(),e.epoch],
+        |row| Ok((row.get(0)?,row.get(1)?)),
     )?;
+    if nested {
+        root.push_str(&format!("/epoch-{}", e.epoch));
+    }
     if pair.state != r2::InventoryState::ReadyPair
         || archive.epoch != e.epoch
         || archive.bytes != e.archive_bytes
@@ -2023,7 +2061,7 @@ fn retire(
     db: &State,
     cfg: &Config,
     preferred: Option<Uuid>,
-    release_until: i64,
+    release_until: (i64, bool),
     pin: Option<&r2::Bound>,
 ) -> Result<()> {
     let entries = storage::explain(&db.conn, &db.config.node)?;
@@ -2300,46 +2338,48 @@ fn resume_download(
         );
         return Ok(false);
     }
-    let (uuid, raw): (String, String) = db.conn.query_row(
-        "SELECT id,result FROM effects WHERE epoch=? AND json_extract(spec,'$.attempt')=?
+    if !storage::transfer::received_snapshot(db, e, plan)? {
+        let (uuid, raw): (String, String) = db.conn.query_row(
+            "SELECT id,result FROM effects WHERE epoch=? AND json_extract(spec,'$.attempt')=?
          ORDER BY rowid DESC LIMIT 1",
-        params![e.epoch, e.attempt],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    let order = effect(db, Uuid::parse_str(&uuid)?)?;
-    let r: ResultFile = serde_json::from_str(&raw)?;
-    let path = |i: &Uuid| store(db)?.recorded_path(*i);
-    let first = &order.plan;
-    let download: replay::FileProof = serde_json::from_value(r.result)?;
-    ensure!(
-        e.operation.is_none()
-            && e.owner.is_none()
-            && !e.imported
-            && !e.held
-            && order.node == db.config.node
-            && order.attempt == e.attempt
-            && r.id == order.id
-            && order.digest()? == r.spec_sha256
-            && matches!(order.action, Action::Download(..))
-            && r.safe
-            && r.exit == Some(0)
-            && r.error.is_none()
-            && first.epoch == e.epoch
-            && first.snapshot_dir() == path(id)?
-            && first.cache_path() == path(cache)?
-            && first.output_dir() == path(output)?
-            && download.path == first.snapshot_path()
-            && download.bytes == e.snapshot_bytes
-            && snapshot["file"] == sha(serde_json::to_vec(&download)?)
-            && first.snapshot == plan.snapshot
-            && first.private_tail == plan.private_tail
-            && first.manifest_fingerprint == plan.manifest_fingerprint
-            && snapshot["manifest"] == plan.manifest_fingerprint
-            && snapshot["size"] == plan.snapshot.size
-            && e.snapshot_bytes == plan.snapshot.size
-            && plan.epoch == e.epoch,
-        "repair must preserve the successful download and cohort"
-    );
+            params![e.epoch, e.attempt],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let order = effect(db, Uuid::parse_str(&uuid)?)?;
+        let r: ResultFile = serde_json::from_str(&raw)?;
+        let path = |i: &Uuid| store(db)?.recorded_path(*i);
+        let first = &order.plan;
+        let download: replay::FileProof = serde_json::from_value(r.result)?;
+        ensure!(
+            e.operation.is_none()
+                && e.owner.is_none()
+                && !e.imported
+                && !e.held
+                && order.node == db.config.node
+                && order.attempt == e.attempt
+                && r.id == order.id
+                && order.digest()? == r.spec_sha256
+                && matches!(order.action, Action::Download(..))
+                && r.safe
+                && r.exit == Some(0)
+                && r.error.is_none()
+                && first.epoch == e.epoch
+                && first.snapshot_dir() == path(id)?
+                && first.cache_path() == path(cache)?
+                && first.output_dir() == path(output)?
+                && download.path == first.snapshot_path()
+                && download.bytes == e.snapshot_bytes
+                && snapshot["file"] == sha(serde_json::to_vec(&download)?)
+                && first.snapshot == plan.snapshot
+                && first.private_tail == plan.private_tail
+                && first.manifest_fingerprint == plan.manifest_fingerprint
+                && snapshot["manifest"] == plan.manifest_fingerprint
+                && snapshot["size"] == plan.snapshot.size
+                && e.snapshot_bytes == plan.snapshot.size
+                && plan.epoch == e.epoch,
+            "repair must preserve the successful download and cohort"
+        );
+    }
     let creator = format!("e{}-a{}", e.epoch, e.attempt);
     for (artifact, kind) in [(cache, Kind::Cache), (output, Kind::Archive)] {
         ensure!(
@@ -2390,6 +2430,10 @@ pub fn approve(
         db.paused()? && !e.imported && e.owner.is_none() && !e.held,
         "pause and reconcile before replacing a release"
     );
+    ensure!(
+        e.private_tail == config.replay.private_tails.get(&epoch).copied(),
+        "private tail changed before retry"
+    );
     let archive = get::<replay::Archive>(&db.conn, &format!("archive:{epoch}"))?;
     let reuse =
         archive.is_none() && resume_download(db, &e, &plan, config.scratch_scope(db)?.as_ref())?;
@@ -2428,6 +2472,9 @@ pub fn approve(
     })
 }
 fn requests(db: &State, live: bool) -> Result<bool> {
+    process_requests(db, live, true)
+}
+fn process_requests(db: &State, live: bool, between_batches: bool) -> Result<bool> {
     use std::{io::Read, os::fd::AsRawFd};
 
     #[derive(Deserialize)]
@@ -2435,8 +2482,12 @@ fn requests(db: &State, live: bool) -> Result<bool> {
     struct Control {
         generation: i64,
         action: String,
+        #[serde(default)]
+        intake: Option<(u64, String)>,
+        #[serde(default)]
+        recipient: Option<Uuid>,
     }
-    fn read_control(path: &Path) -> Result<Control> {
+    fn read_control(path: &Path, cfg: &Campaign) -> Result<Control> {
         // Pin the directory entry without following links or opening a FIFO
         // for reading. Only reopen the verified regular inode through procfs.
         let pin = OpenOptions::new()
@@ -2448,12 +2499,12 @@ fn requests(db: &State, live: bool) -> Result<bool> {
             m.is_file()
                 && m.nlink() == 1
                 && m.uid() == unsafe { libc::geteuid() }
-                && (1..1024).contains(&m.len()),
+                && (1..8192).contains(&m.len()),
             "invalid request file"
         );
         let mut bytes = Vec::new();
         File::open(format!("/proc/self/fd/{}", pin.as_raw_fd()))?
-            .take(1024)
+            .take(8192)
             .read_to_end(&mut bytes)?;
         // Serde also accepts a positional array for a derived struct.
         ensure!(
@@ -2463,10 +2514,12 @@ fn requests(db: &State, live: bool) -> Result<bool> {
         let v: Control = serde_json::from_slice(&bytes)?;
         ensure!(
             v.generation > 0
-                && matches!(
-                    v.action.as_str(),
-                    "pause" | "drain" | "resume" | "replan" | "recheck"
-                ),
+                && (v.recipient.is_none() || v.action == "range")
+                && match (v.action.as_str(), &v.intake) {
+                    ("range", Some((_, text))) => Intake::parse(cfg, text).is_ok(),
+                    ("pause" | "drain" | "resume" | "replan" | "recheck", None) => m.len() < 1024,
+                    _ => false,
+                },
             "invalid request fields"
         );
         Ok(v)
@@ -2502,13 +2555,13 @@ fn requests(db: &State, live: bool) -> Result<bool> {
     files.sort();
     let mut changed = false;
     for (_, p) in files {
-        let Ok(v) = read_control(&p) else {
+        let Ok(v) = read_control(&p, &db.config) else {
             reject(db, &p)?;
             continue;
         };
         if v.generation != db.generation
-            || (!live && v.action != "replan")
-            || (v.action == "recheck"
+            || (!live && !matches!(v.action.as_str(), "replan" | "range"))
+            || (matches!(v.action.as_str(), "recheck" | "range")
                 && get::<String>(&db.conn, "mode")?.as_deref() == Some("storage"))
         {
             let reason = if v.generation != db.generation {
@@ -2517,6 +2570,11 @@ fn requests(db: &State, live: bool) -> Result<bool> {
                 "disabled in shadow"
             };
             db.transaction(|c| event(c, None, "ignored_control", &reason))?;
+        } else if let Some((revision, text)) = v.intake {
+            if !between_batches {
+                continue;
+            }
+            changed |= db.transaction(|_| Intake::apply(db, &text, revision, v.recipient))?;
         } else {
             db.transaction(|c| {
                 let storage_only = get::<String>(c, "mode")?.as_deref() == Some("storage");
@@ -2602,6 +2660,45 @@ pub(crate) fn controller(c: &Connection) -> Result<Option<i64>> {
     .then_some(id.generation))
 }
 
+/// Queue an intake change for this exact controller and policy revision.
+/// The controller computes carry-over at application, not preview, time.
+#[cfg(test)]
+pub fn range(db: &State, text: Option<&str>, preview: bool) -> Result<Value> {
+    range_to(db, text, preview, None)
+}
+pub fn range_to(
+    db: &State,
+    text: Option<&str>,
+    preview: bool,
+    recipient: Option<Uuid>,
+) -> Result<Value> {
+    let tx = db.conn.unchecked_transaction()?;
+    let current = Intake::load(&tx, &db.config)?;
+    let mut result = json!({"campaign":db.config.id,"enrolled":[db.config.first,db.config.last],
+        "active":current.label(), "continuing":current.carry, "revision":current.revision,"handoff_to":current.recipient,"transferred":current.transferred});
+    if let Some(text) = text {
+        let next = Intake::propose(db, text, recipient)?;
+        result["proposed_handoff_to"] = json!(recipient);
+        result["proposed"] = json!(next.label());
+        result["would_continue"] = json!(next.carry);
+        if !preview && next != current {
+            let generation = controller(&tx)?.context("controller offline")?;
+            ensure!(
+                get::<String>(&tx, "mode")?.as_deref() != Some("storage"),
+                "storage-only controller"
+            );
+            let file = db.dir.join(format!("request-{}.json", Uuid::new_v4()));
+            publish(
+                &file,
+                &serde_json::to_vec(&json!({"action":"range","generation":generation,
+                "intake":(current.revision,next.label()),"recipient":recipient}))?,
+            )?;
+            result["queued_revision"] = json!(next.revision);
+        }
+    }
+    tx.commit()?;
+    Ok(result)
+}
 pub fn request(db: &State, action: &str) -> Result<()> {
     ensure!(
         matches!(action, "pause" | "drain" | "resume" | "replan" | "recheck"),
@@ -2751,6 +2848,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     let mut checked_binding = 0;
     let mut binding_valid = !options.follow;
     let mut last_route = 0;
+    let mut sizes = sizes::Probes::default();
     let mut maintenance: Option<thread::JoinHandle<Result<()>>> = None;
     while !stop.load(Ordering::SeqCst) {
         if maintenance.as_ref().is_some_and(|h| h.is_finished()) {
@@ -2796,7 +2894,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             },
         )?;
         let limits = runtime.as_ref().map_or(&default_limits, |r| &r.cfg.limits);
-        dirty |= requests(db, enabled.is_some())?;
+        dirty |= process_requests(db, enabled.is_some(), maintenance.is_none())?;
         if now() - last_legacy >= 60 {
             dirty |= reconcile_legacy(db, options.sudo_read)?;
             last_legacy = now();
@@ -2815,6 +2913,10 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             Poll::default()
         };
         dirty |= workers.changed;
+        if enabled.is_some() && !workers.unresolved && !db.paused()? && !stop.load(Ordering::SeqCst)
+        {
+            sizes.tick(db)?;
+        }
         if dirty || now() - replanned >= 60 {
             planner::replan(db, limits)?;
             replanned = now();
@@ -2844,6 +2946,9 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             }
             dirty = false;
             if !stop.load(Ordering::SeqCst) && maintenance.is_none() {
+                let port = handoff::tick(db, r);
+                dirty |= matches!(port, Ok(true));
+                gate(&db.conn, "scratch_handoff", port.map(|_| ()))?;
                 let mut preferred = None;
                 let repair = repair_tick(db, &cfg.repairs);
                 dirty |= matches!(repair, Ok(true));
@@ -2875,7 +2980,11 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 {
                     let other = db.maintenance()?;
                     let config = cfg.clone();
-                    let until = release.valid_until;
+                    let until = (
+                        release.valid_until,
+                        release.scratch_cleanup_prefix.as_deref()
+                            == Some(storage::ScratchScope::SHARED_PREFIX),
+                    );
                     let offload = release.offload.clone();
                     maintenance = Some(thread::spawn(move || {
                         retire(&other, &config, preferred, until, offload.as_ref())
@@ -3012,7 +3121,10 @@ fn run_offload(
                         Some(&scope),
                         None,
                         None,
-                        Some(offload.valid_until),
+                        Some((
+                            offload.valid_until,
+                            offload.scratch_cleanup_prefix == storage::ScratchScope::SHARED_PREFIX,
+                        )),
                         Some(&offload),
                     )
                 }));

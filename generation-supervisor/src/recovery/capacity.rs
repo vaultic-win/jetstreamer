@@ -133,7 +133,7 @@ pub(super) fn price(
         let (jet, scratch) = rows
             .iter()
             .find(|e| e.epoch == i)
-            .map(|e| planner::estimate(e, obs))
+            .map(|e| planner::estimate_with_ratio(e, obs, p.observed_ratio))
             .unwrap_or((250 * GB, 850 * GB));
         outputs = outputs
             .checked_add(jet)
@@ -177,6 +177,7 @@ mod tests {
     use super::*;
     fn example() -> Plan {
         Plan {
+            observed_ratio: None,
             id: 3,
             at: now(),
             p10: 0,

@@ -489,7 +489,7 @@ fn storage_only_rejects_mixed_registry_before_enrollment() -> Result<()> {
         Some(&f.release.scope()?),
         None,
         None,
-        Some(f.release.valid_until),
+        Some((f.release.valid_until, false)),
         Some(&f.release),
     )
     .unwrap_err();
