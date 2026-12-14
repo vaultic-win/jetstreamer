@@ -445,10 +445,23 @@ fn counters(e: &Epoch, phase: Phase) -> Option<(u64, u64, Option<f64>)> {
             let start = e.epoch.checked_mul(SLOTS)?;
             let (first, last) = if phase == Warmup {
                 (start.saturating_sub(e.warmup_slots), start.checked_sub(1)?)
+            } else if phase == Generate
+                && let Some(tail) = e.private_tail
+            {
+                (
+                    start,
+                    tail.through
+                        .checked_add(1)?
+                        .checked_mul(SLOTS)?
+                        .checked_sub(1)?,
+                )
             } else {
                 (start, start.checked_add(SLOTS - 1)?)
             };
             let target = s.target.unwrap_or(last);
+            if phase == Generate && e.private_tail.is_some() && target != last {
+                return None;
+            }
             let slot = s.slot?;
             if !(first..=last).contains(&target) || !(first..=target).contains(&slot) {
                 return None;
@@ -488,12 +501,22 @@ pub fn reserve(e: &Epoch, obs: &[Observation], limits: &Limits) -> u64 {
         return limits.staging;
     }
     let (jet, cache) = estimate(e, obs);
+    // A look-ahead regenerates a full second archive even if the public
+    // neighbor exists. Its index/log allocation is additional to staging.
+    let output = match e.private_tail {
+        Some(t) => jet
+            .max(250 * GB)
+            .saturating_mul(2)
+            .saturating_add(t.index_and_log_bytes),
+        None => jet,
+    };
     let snapshot = if e.snapshot_bytes == 0 {
         limits.cold_snapshot
     } else {
         e.snapshot_bytes
     };
-    jet.saturating_add(cache)
+    output
+        .saturating_add(cache)
         .saturating_add(snapshot)
         .saturating_add(limits.staging)
 }
@@ -536,7 +559,10 @@ fn task<'a>(
         (Preflight, 30.),
         (Acquire, cold as f64 / l.transfer_bps),
         (Warmup, e.warmup_slots as f64 / l.prior_sps + 180.),
-        (Generate, SLOTS as f64 / l.prior_sps),
+        (
+            Generate,
+            SLOTS as f64 * if e.private_tail.is_some() { 2. } else { 1. } / l.prior_sps,
+        ),
         (LocalChecks, jet as f64 / l.verify_bps * 3.),
         (Upload, jet as f64 / l.transfer_bps),
         (Readback, jet as f64 / l.transfer_bps),
@@ -1234,6 +1260,36 @@ mod tests {
     use super::*;
     use uuid::Uuid;
     const AT: i64 = 1_800_000_000;
+    #[test]
+    fn private_lookahead_charges_both_archives_and_only_one_delivery() -> Result<()> {
+        let mut e = Epoch::new(259, AT);
+        e.snapshot_bytes = 14_769_815_917;
+        e.private_tail = Some(crate::replay::PrivateTail {
+            through: 260,
+            index_and_log_bytes: 7 * GB,
+        });
+        e.phase = Phase::Generate;
+        e.operation = Some(Uuid::new_v4());
+        e.sample.at = AT;
+        let l = Limits::default();
+        assert_eq!(reserve(&e, &[], &l), 1_364_769_815_917 + 7 * GB + l.staging);
+        e.sample.slot = Some(260 * SLOTS - 1);
+        e.sample.target = Some(260 * SLOTS - 1);
+        assert!(counters(&e, Phase::Generate).is_none());
+        e.sample.target = Some(261 * SLOTS - 1);
+        assert_eq!(
+            counters(&e, Phase::Generate),
+            Some((2 * SLOTS, SLOTS, None))
+        );
+        let t = task(&e, &[], &l, AT, false, &[]);
+        assert_eq!(t.stages[0].phase, Phase::Generate);
+        assert_eq!(t.stages[0].base, SLOTS as f64 / l.prior_sps);
+        e.sample.slot = Some(260 * SLOTS);
+        assert!(counters(&e, Phase::Playback).is_none());
+        e.phase = Phase::LocalChecks;
+        assert_eq!(reserve(&e, &[], &l), l.staging);
+        Ok(())
+    }
     fn fixture(n: u64) -> (Campaign, Vec<Epoch>, Limits, Host) {
         let c = Campaign::new("host".into(), 201, 200 + n, "/fixture".into()).unwrap();
         let rows = (c.first..=c.last)

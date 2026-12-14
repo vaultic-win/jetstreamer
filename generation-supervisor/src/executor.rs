@@ -419,6 +419,8 @@ impl Order {
                 ensure!(
                     plan.operation_id == self.id.to_string()
                         && plan.epoch == self.plan.epoch
+                        && plan.delivery.epoch == self.plan.epoch
+                        && plan.delivery.directory == self.plan.output_dir()
                         && plan.generation == self.generation as u64,
                     "uploader binding"
                 );
@@ -521,7 +523,7 @@ fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Re
                 s.target = Some(if x.warmup {
                     plan.epoch * 432000 - 1
                 } else {
-                    (plan.epoch + 1) * 432000 - 1
+                    (plan.through() + 1) * 432000 - 1
                 });
                 s.sps = x.slots_per_sec;
                 s.slot = x.slot;
@@ -705,7 +707,11 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         }
         if replay_job
             && exit.code() == Some(1)
-            && crate::repair::transient_replay_for(order.plan.epoch, &stderr)
+            && (crate::repair::transient_replay_for(order.plan.epoch, &stderr)
+                || order
+                    .plan
+                    .private_tail
+                    .is_some_and(|tail| crate::repair::transient_replay_for(tail, &stderr)))
             && fs::read_dir(order.plan.output_dir())?
                 .all(|f| f.is_ok_and(|x| x.file_name() == "genesis.bin"))
             && is_live(owner)
@@ -766,6 +772,15 @@ pub fn worker(dir: &Path) -> Result<()> {
     let root = PathBuf::from(format!("/run/user/{uid}/generation-supervisor"));
     private(&root)?;
     let _lane = lock(&root.join(format!("executing-{}.lock", order.plan.epoch)))?;
+    // The read-only look-ahead has no publication claim. Serialize the
+    // producer with any other local controller executing that epoch.
+    let _tail = if matches!(order.action, Action::Replay)
+        && let Some(last) = order.plan.private_tail
+    {
+        Some(lock(&root.join(format!("executing-{last}.lock")))?)
+    } else {
+        None
+    };
     let _publisher = if let Action::Deliver { plan, .. } = &order.action {
         plan.destination.validate()?;
         Some(lock(&root.join(format!(

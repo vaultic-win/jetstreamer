@@ -1235,8 +1235,13 @@ impl View {
         if sample.at > 0 {
             let mut measurements = vec![];
             if let Some(slot) = sample.slot {
+                let label = if e.private_tail.is_some() && e.phase == Phase::Generate {
+                    "Cohort slot"
+                } else {
+                    "Slot"
+                };
                 measurements.push(format!(
-                    "Slot {slot}{}",
+                    "{label} {slot}{}",
                     sample
                         .target
                         .map_or_else(String::new, |t| format!(" / {t}"))

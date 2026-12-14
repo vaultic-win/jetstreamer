@@ -149,6 +149,14 @@ impl Config {
 
     pub fn validate(&self, db: &State) -> Result<Release> {
         self.destination.validate()?;
+        self.replay.validate_tails(|n| self.assigned.contains(&n))?;
+        ensure!(
+            self.replay
+                .private_tails
+                .keys()
+                .all(|n| self.assigned.contains(n)),
+            "private tail outside assignment"
+        );
         self.limits.validate()?;
         self.repairs.validate()?;
         ensure!(
@@ -215,6 +223,7 @@ impl Config {
     }
     pub fn plan(&self, n: u64) -> Result<ReplayPlan> {
         ensure!(self.assigned.contains(&n), "outside execution assignment");
+        self.replay.validate_tails(|i| self.assigned.contains(&i))?;
         let p = self
             .replay
             .expand(n, n)?
@@ -731,6 +740,7 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
             }
         };
         e.snapshot_bytes = plan.snapshot.size;
+        e.private_tail = cfg.replay.private_tails.get(&n).copied();
         e.car_bytes = plan.car_bytes.unwrap_or(0);
         e.warmup_slots = plan
             .snapshot
@@ -743,6 +753,9 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
             .map(|s| (n * planner::SLOTS).saturating_sub(s + 1))
             .unwrap_or_default();
         e.profile = replay::runtime(n)?.into();
+        if e.private_tail.is_some() {
+            e.profile.push_str("+private-tail");
+        }
         e.imported = false;
         e.transition(
             Phase::Planned,
@@ -785,6 +798,12 @@ fn plan_for(db: &State, cfg: &Config, e: &Epoch) -> Result<ReplayPlan> {
     ensure!(e.artifacts.len() == 3, "missing managed artifacts");
     let s = store(db)?;
     let mut plan = cfg.plan(e.epoch)?;
+    ensure!(
+        e.private_tail == cfg.replay.private_tails.get(&e.epoch).copied()
+            && plan.private_tail == e.private_tail.map(|t| t.through)
+            && plan.snapshot.size == e.snapshot_bytes,
+        "attempt differs from reserved cohort"
+    );
     plan.root = db
         .dir
         .join("attempts")
@@ -816,6 +835,11 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                 a.epoch == n && plan.archive_path() == a.path,
                 "archive custody changed"
             );
+            // The replay cache may already have been released. Rebind the
+            // private pair to the original batch copied to durable state.
+            if plan.private_tail.is_some() {
+                plan.revalidate_archive(&a)?;
+            }
             let reader = plan.reader.as_ref().context("missing reader")?;
             let client = r2::LiveR2::from_env(&cfg.destination)?;
             let status = client.inspect(n)?;
@@ -957,6 +981,10 @@ fn dispatch_rank(e: &Epoch, inventory: &[storage::StorageSummary]) -> u8 {
 /// Measure under the single writer lock, after including dispatched work that
 /// has yet to leave the Starting state. Never finance admission from a forecast.
 fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
+    ensure!(
+        e.private_tail == cfg.replay.private_tails.get(&e.epoch).copied(),
+        "private tail budget changed since enrollment"
+    );
     let h = planner::host(&db.config.root)?;
     let l = &cfg.limits;
     if (e.phase != Phase::LocalChecks && h.map_limit < l.vm_maps)
@@ -1017,6 +1045,14 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
     for other in db.epochs()? {
         if other.epoch == e.epoch {
             continue;
+        }
+        if e.private_tail.is_some_and(|t| t.through == other.epoch)
+            && (other.operation.is_some()
+                || other.owner.is_some()
+                || other.status.is_some()
+                || other.held)
+        {
+            return Ok(None);
         }
         if let Some(id) = other.operation {
             let job = effect(db, id)?;
@@ -1698,6 +1734,50 @@ fn boundary(c: &Connection, left: u64, right: u64) -> Result<Option<String>> {
     let proof = json!({"schema":"generation-supervisor-boundary-v1","left":left,"right":right,"left_delivery":a["receipt"],"right_delivery":b["receipt"],"slot":end["terminal_slot"],"hash":end["terminal_blockhash"]});
     Ok(Some(evidence(c, left, "boundary", &proof)?))
 }
+fn private_tail_covered(c: &Connection, e: &Epoch) -> Result<bool> {
+    let Some(t) = e.private_tail else {
+        return Ok(true);
+    };
+    let n = t.through;
+    ensure!((e.epoch, n) == (259, 260), "unexpected private tail");
+    // Both sides of the independent neighbor must still have proven links.
+    // Never substitute a producer receipt for a canonical reader proof.
+    if boundary(c, e.epoch, n)?.is_none() || boundary(c, n, n + 1)?.is_none() {
+        return Ok(false);
+    }
+    let inventory = get::<Vec<r2::Observation>>(c, "inventory")?.context("no accepted cut")?;
+    let Some(row) = inventory.iter().find(|o| o.pair.epoch == n) else {
+        return Ok(false);
+    };
+    let pair = row.pair.classify()?;
+    let Some(archive) = get::<replay::Archive>(c, &format!("archive:{}", e.epoch))? else {
+        return Ok(false);
+    };
+    let output = e.artifacts.get(2).context("private output registration")?;
+    let root: String = c.query_row(
+        "SELECT root FROM storage_nodes JOIN storage_artifacts USING(node) WHERE id=?",
+        [output.to_string()],
+        |row| row.get(0),
+    )?;
+    if pair.state != r2::InventoryState::ReadyPair
+        || archive.epoch != e.epoch
+        || archive.bytes != e.archive_bytes
+        || archive.path
+            != Path::new(&root)
+                .join(output.to_string())
+                .join(format!("epoch-{}.jet", e.epoch))
+    {
+        return Ok(false);
+    }
+    archive.covers_tail(
+        n,
+        pair.sidecar_sha256
+            .as_deref()
+            .context("missing tail digest")?,
+        pair.archive_length.context("missing tail length")?,
+    )
+}
+
 /// Recheck dependencies at the point where the local collector takes
 /// the first irreversible step, including after an interrupted sweep.
 pub fn archive_eligible(c: &Connection, n: u64, artifact: Uuid, proof: &str) -> Result<()> {
@@ -1725,7 +1805,9 @@ pub fn archive_eligible(c: &Connection, n: u64, artifact: Uuid, proof: &str) -> 
         "unconfirmed archive release"
     );
     ensure!(
-        boundary(c, n - 1, n)?.is_some() && boundary(c, n, n + 1)?.is_some(),
+        boundary(c, n - 1, n)?.is_some()
+            && boundary(c, n, n + 1)?.is_some()
+            && private_tail_covered(c, &e)?,
         "missing current adjacent boundary"
     );
     Ok(())
@@ -1830,6 +1912,9 @@ fn retire(db: &State, cfg: &Config, preferred: Option<Uuid>, release_until: i64)
                 row.phase,
                 storage::Phase::Removed | storage::Phase::Removing
             ) {
+                continue;
+            }
+            if !private_tail_covered(&db.conn, &e)? {
                 continue;
             }
             let s = store(db)?;

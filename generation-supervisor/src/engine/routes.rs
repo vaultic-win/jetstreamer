@@ -194,6 +194,7 @@ pub(super) fn report(
     let epochs = db.epochs()?;
     let pressure = get::<bool>(&db.conn, "pressure")?.unwrap_or_default();
     let mut grouped = BTreeMap::new();
+    let mut audited_tail = None;
     let overlap = get::<u64>(&db.conn, "storage_overlap_bytes")?.unwrap_or_default();
     let headroom = plan
         .free
@@ -205,6 +206,16 @@ pub(super) fn report(
             continue;
         };
         let b = &w["budget"];
+        if e.epoch == 259
+            && w["generation"] == db.generation
+            && w["private_tail_check"]["private_epoch"] == 260
+            && w["private_tail_check"]["admission"] == false
+            && w["checked"]
+                .as_i64()
+                .is_some_and(|at| (0..=180).contains(&(now() - at)))
+        {
+            audited_tail = Some(w["private_tail_check"].clone());
+        }
         if let (Some(first), Some(last), Some(needed)) = (
             b["inputs"]["first"].as_u64(),
             b["inputs"]["through"].as_u64(),
@@ -311,6 +322,9 @@ pub(super) fn report(
         summary.push_str(&format!(" · check E{}", first["epoch"]));
     } else if !joint.is_empty() {
         summary.push_str(&format!(" · {} need joint replay", joint.len()));
+        if audited_tail.is_some() && joint.contains(&259) {
+            summary.push_str(" · E259 manifest checked");
+        }
     }
     let data = json!({"plan":plan.id,"at":now(),"plan_at":plan.at,"follow":follow,"paused":paused,"execution_release_current":active,
         "binding_valid": binding_valid, "controller_generation":db.generation, "release_sha256":runtime.map(|r| &r.cfg.ownership.sha256),
@@ -322,7 +336,12 @@ pub(super) fn report(
         "storage_plan":get::<Value>(&db.conn,"storage_plan")?, "storage_overlap_bytes":overlap,
         "last_storage_choice":get::<Value>(&db.conn,"storage_choice")?,
         "import_holds":held, "joint_inputs":joint, "independent_input_checks":singles,
-        "replay_adapter":"singleton", "joint_replay_supported":false,
+        "replay_adapter":"singleton+private-tail", "joint_replay_supported":false,
+        "private_tail_adapter":{"epoch":259,"through":260,"publish_through":259,
+            "manifest_check":audited_tail,"requires_index_and_log_budget":true,
+            "configured":cfg.is_some_and(|c|c.replay.private_tails.contains_key(&259)),
+            "enrolled":epochs.iter().any(|e|e.epoch==259 && !e.imported && e.private_tail.is_some()),
+            "admission":false},
         "disk_only_projection":relief, "cohort_estimates":cohorts,"summary":summary});
     db.transaction(|c| {
         put(c, "route_summary", &summary)?;

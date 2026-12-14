@@ -261,6 +261,7 @@ fn scope_drain() {
         generation: 1,
         attempt: 1,
         plan: ReplayPlan {
+            private_tail: None,
             epoch: 212,
             root: root.clone(),
             snapshot: Snapshot {

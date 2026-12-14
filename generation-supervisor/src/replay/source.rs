@@ -250,11 +250,14 @@ fn canonical(v: &mut Value) -> Result<()> {
 }
 
 fn load(path: &Path, pin: &str) -> Result<Manifest> {
+    decode(serde_json::from_slice(&files::small(path, 16 << 20)?)?, pin)
+}
+
+fn decode(mut report: Envelope, pin: &str) -> Result<Manifest> {
     ensure!(
         pin.strip_prefix("sha256:").is_some_and(files::sha),
         "invalid manifest fingerprint"
     );
-    let mut report: Envelope = serde_json::from_slice(&files::small(path, 16 << 20)?)?;
     canonical(&mut report.manifest)?;
     ensure!(
         report.manifest_fingerprint == pin
@@ -281,7 +284,7 @@ fn load(path: &Path, pin: &str) -> Result<Manifest> {
 }
 
 impl Manifest {
-    fn select(&self, epoch: u64) -> Result<Cohort> {
+    fn select(&self, epoch: u64, tail: Option<u64>) -> Result<Cohort> {
         let route = runtime(epoch)?;
         ensure!(
             (self.first_epoch..=self.last_epoch).contains(&epoch)
@@ -298,8 +301,21 @@ impl Manifest {
             .next()
             .with_context(|| format!("no cohort for epoch {epoch}"))?;
         ensure!(entries.next().is_none(), "overlapping manifest cohorts");
+        let last = tail.unwrap_or(epoch);
+        if let Some(through) = tail {
+            ensure!(
+                (epoch, through) == (259, 260)
+                    && (self.first_epoch, self.last_epoch) == (epoch, through)
+                    && self.verification_cohorts.len() == 1
+                    && self.publication_boundary_epoch == Some(epoch)
+                    && e.publish_through_epoch == Some(epoch)
+                    && e.bootstrap.source == "root"
+                    && runtime(through)? == route,
+                "expected a single 259-260 cohort with an explicit private tail"
+            );
+        }
         ensure!(
-            e.first_epoch == epoch && e.last_epoch == epoch,
+            e.first_epoch == epoch && e.last_epoch == last,
             "epoch {epoch} needs a jointly reserved multi-epoch cohort, cannot split it"
         );
         ensure!(
@@ -338,13 +354,13 @@ impl Manifest {
         for cp in &e.root_checkpoints {
             cp.snapshot(&self.bucket, false)?;
             ensure!(
-                cp.slot > previous && cp.slot < first + SLOTS,
+                cp.slot > previous && cp.slot < (last + 1) * SLOTS,
                 "unordered or out-of-range root"
             );
             previous = cp.slot;
             checkpoints.push((cp.slot, hash32(&cp.accounts_hash)?));
         }
-        ensure!(previous >= first, "no terminal root in epoch {epoch}");
+        ensure!(previous >= last * SLOTS, "no terminal root in epoch {last}");
         Ok(Cohort {
             bootstrap,
             slot,
@@ -352,6 +368,28 @@ impl Manifest {
             checkpoints,
         })
     }
+}
+
+/// Run the same manifest checks on the imported planning record. The
+/// separately reviewed release still has to supply its own input bindings.
+pub(crate) fn audit_tail(report: &Value) -> Result<Value> {
+    let pin = "sha256:972b139afcbd145e996fad058c5109e9a1e793fb1884d41b3bc5f8de2766a03b";
+    let cohort = decode(serde_json::from_value(report.clone())?, pin)?.select(259, Some(260))?;
+    Ok(
+        json!({"manifest_fingerprint":pin, "bootstrap_slot":cohort.slot,
+        "generation":cohort.bootstrap.generation, "bootstrap_bytes":cohort.bootstrap.size,
+        "terminal_root":cohort.checkpoints.last().context("missing tail root")?.0,
+        "replay_positions":2*SLOTS, "deliverable_epoch":259, "private_epoch":260,
+        "admission":false}),
+    )
+}
+
+/// Only explicitly budgeted private verification work may extend a replay.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PrivateTail {
+    pub through: u64,
+    pub index_and_log_bytes: u64,
 }
 
 /// Reuse one sealed build set across a range. Each input report is indexed by
@@ -370,13 +408,27 @@ pub struct ReplayTemplate {
     pub reader: Option<Bound>,
     #[serde(default)]
     pub car_bytes: BTreeMap<u64, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub private_tails: BTreeMap<u64, PrivateTail>,
 }
 impl ReplayTemplate {
+    pub(crate) fn validate_tails(&self, assigned: impl Fn(u64) -> bool) -> Result<()> {
+        for (&n, t) in &self.private_tails {
+            ensure!(
+                (n, t.through) == (259, 260)
+                    && (1..(1 << 60)).contains(&t.index_and_log_bytes)
+                    && !assigned(t.through),
+                "private 259-260 replay requires an index/log budget and exclusive delivery of 259"
+            );
+        }
+        Ok(())
+    }
     pub fn expand(&self, first: u64, last: u64) -> Result<Vec<ReplayPlan>> {
         ensure!(
             first >= 201 && first <= last && last <= 300,
             "invalid Foundation range"
         );
+        self.validate_tails(|i| (first..=last).contains(&i))?;
         files::absolute(&self.root)?;
         let mut manifests = Vec::new();
         for (path, pin) in &self.manifests {
@@ -395,10 +447,12 @@ impl ReplayTemplate {
                 matching.next().is_none(),
                 "multiple manifests for epoch {epoch}"
             );
+            let private_tail = self.private_tails.get(&epoch).map(|t| t.through);
             let plan = ReplayPlan {
                 epoch,
+                private_tail,
                 root: self.root.join(format!("epoch-{epoch}")),
-                snapshot: m.select(epoch)?.bootstrap,
+                snapshot: m.select(epoch, private_tail)?.bootstrap,
                 manifest: path.clone(),
                 manifest_fingerprint: pin.clone(),
                 node: self.node.clone(),
@@ -457,7 +511,7 @@ impl Gcloud {
 }
 impl ReplayPlan {
     pub(super) fn cohort(&self) -> Result<Cohort> {
-        load(&self.manifest, &self.manifest_fingerprint)?.select(self.epoch)
+        load(&self.manifest, &self.manifest_fingerprint)?.select(self.epoch, self.private_tail)
     }
     pub fn describe(&self, gcloud: &Gcloud) -> Result<Job> {
         self.preflight(gcloud)

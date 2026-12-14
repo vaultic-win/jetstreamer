@@ -488,6 +488,8 @@ fn main() -> Result<()> {
                     p.verify_enrollment()?;
                     print(
                         &serde_json::json!({"epoch":epoch,"runtime":replay::runtime(epoch)?,
+                        "replay_through":p.through(),"private_tail":p.private_tail,
+                        "index_and_log_bytes":source.private_tails.get(&epoch).map(|t|t.index_and_log_bytes),
                         "snapshot_bytes":p.snapshot.size,"inputs_checked":true,"admission":false}),
                     )
                 }

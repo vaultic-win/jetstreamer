@@ -46,6 +46,8 @@ struct Work {
     result: Option<String>,
     #[serde(default)]
     budget: Option<capacity::Budget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    private_tail_check: Option<V>,
     #[serde(default)]
     tested: bool,
     #[serde(default)]
@@ -214,7 +216,8 @@ fn select(n: u64, refs: &[V], post: &[V]) -> Vec<V> {
     }
     rows
 }
-fn receipts(db: &State, n: u64, sudo: bool) -> Result<V> {
+fn receipts(db: &State, n: u64, sudo: bool) -> Result<(V, Option<V>)> {
+    let mut tail = None;
     let row = evidence_row(db, n, "predecessor", None)?.context("no predecessor")?;
     ensure!(row["epoch"] == n, "scope");
     let mut checked = vec![];
@@ -243,6 +246,12 @@ fn receipts(db: &State, n: u64, sudo: bool) -> Result<V> {
         };
         if capacity::record(n, bound.path.to_str().unwrap_or("")) {
             facts["workspace"] = capacity::terms(n, &v)?;
+            if n == 259
+                && bound.sha256
+                    == "48bfdb83140ab1886957c29290c7c1297a7c6fc29865c9949180428e874500c5"
+            {
+                tail = Some(crate::replay::audit_tail(&v)?);
+            }
         }
         if n == 230
             && bound.sha256 == "4a2a702679c2fcc6e1dff918f10fb84b3697e6e27a5d33a42919119de64c00d3"
@@ -285,7 +294,12 @@ fn receipts(db: &State, n: u64, sudo: bool) -> Result<V> {
         }
         checked.push(json!({"sha256":bound.sha256,"facts":projection(&v)}));
     }
-    Ok(json!({"receipts":checked,"unavailable":missed,"selected":selected.len(),"facts":facts}))
+    // A local adapter check is independent of the archived incident. Do
+    // not invalidate an existing source review or bill another model turn.
+    Ok((
+        json!({"receipts":checked,"unavailable":missed,"selected":selected.len(),"facts":facts}),
+        tail,
+    ))
 }
 fn native_sample(db: &State, sudo: bool) -> Result<V> {
     // Check the imported record again. A heartbeat cannot extend native evidence.
@@ -520,7 +534,8 @@ impl Recovery {
             w.checked = now();
             w.detail = "Checking imported metadata digests".into();
             save(db, n, &w)?;
-            let mut data = receipts(db, n, sudo)?;
+            let (mut data, tail_check) = receipts(db, n, sudo)?;
+            w.private_tail_check = tail_check;
             if n == 264 {
                 // Source estimates are local to the specified replay tree.
                 // They cannot authorize a cap change or consume host space.

@@ -183,6 +183,46 @@ fn routes_deduplicate_joint_inputs_and_charge_staging_without_admitting() -> Res
     Ok(())
 }
 
+#[test]
+fn tail_audit_is_generation_bound_and_confers_no_assignment() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let db = State::open(
+        &tmp.path().join("state"),
+        Some(Campaign::new(node()?, 259, 260, tmp.path().join("data"))?),
+        true,
+    )?;
+    let mut head = db.epoch(259)?;
+    head.imported = true;
+    head.inventory = "missing".into();
+    db.save(&mut head, "fixture")?;
+    let plan = planner::replan(&db, &Limits::default())?;
+    for (generation, checked, visible) in [
+        (db.generation, now(), true),
+        (db.generation - 1, now(), false),
+        (db.generation, now() - 181, false),
+    ] {
+        put(
+            &db.conn,
+            "recovery:259",
+            &json!({"generation":generation,"checked":checked,
+            "private_tail_check":{"admission":false,"private_epoch":260,"replay_positions":864000}}),
+        )?;
+        routes::report(&db, None, &plan, true, true)?;
+        let report = get::<Value>(&db.conn, "routes")?.unwrap();
+        assert_eq!(report["joint_inputs"], json!([259]));
+        let tail = &report["private_tail_adapter"];
+        assert_eq!(!tail["manifest_check"].is_null(), visible);
+        for k in ["admission", "configured", "enrolled"] {
+            assert_eq!(tail[k], false);
+        }
+        assert_eq!(tail["publish_through"], 259);
+    }
+    assert!(db.paused()?);
+    assert_eq!(db.epoch(259)?, head);
+    assert!(db.epoch(260)?.artifacts.is_empty());
+    Ok(())
+}
+
 fn campaign() -> Result<(TempDir, State, Epoch, ReplayPlan)> {
     let (tmp, mut plan) = fixture();
     let root = tmp.path();

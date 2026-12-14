@@ -1,6 +1,6 @@
 # Enroll a replay lane
 
-Use this guide for a fresh singleton epoch on an authorized Linux host. The examples use epoch 253. Replace each placeholder and path with approved values. An existing campaign must keep its original state and artifact root. Use the [storage guide](README-storage.md) for host and recovery prerequisites and the [publishing guide](README-publishing.md) for reader and R2 qualification.
+Use this guide for a fresh replay on an authorized Linux host. The examples use epoch 253. Replace each placeholder and path with approved values. An existing campaign must keep its original state and artifact root. Use the [storage guide](README-storage.md) for host and recovery prerequisites and the [publishing guide](README-publishing.md) for reader and R2 qualification.
 
 ## Start paused
 
@@ -46,7 +46,7 @@ Example `replay` object
 }
 ```
 
-* Use a reviewed `jetstreamer-gcs-snapshot-preflight-v4` report with `manifest` and `manifest_fingerprint`. Here the pin includes `sha256:` and hashes the canonical manifest inside the report. Match the separately approved fingerprint. Each epoch needs exactly one covering report, one whole singleton cohort, its exact predecessor generation, ordered root checkpoints including a root in the epoch, and the gate `all-archives-validated-and-final-root-verified`. A raw bucket listing cannot satisfy this. Never split a joint verification cohort.
+* Use a reviewed `jetstreamer-gcs-snapshot-preflight-v4` report with `manifest` and `manifest_fingerprint`. Here the pin includes `sha256:` and hashes the canonical manifest inside the report. Match the separately approved fingerprint. Each singleton needs exactly one covering report, one whole cohort, its exact predecessor generation, ordered root checkpoints including a root in the epoch, and the gate `all-archives-validated-and-final-root-verified`. A raw bucket listing cannot satisfy this. Never split a joint verification cohort.
 * Use the qualified historical worker matching the exact runtime key. Provide immutable executable builds and the canonical mainnet `genesis.bin` of 132,347 bytes with SHA-256 `45296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef0`.
 * The bound `horizon-current-reader-plan-v1` must cover the assigned epoch and its independent boundary evidence. Skipped tails require the v2 epoch expectation and successor evidence. Review the qualified branch, reader binaries and input bindings before execution.
 * Set `threads` from 1 through 256 and at most `limits.cpu_per_lane`. Optionally populate `car_bytes` with measured positive Old Faithful CAR sizes keyed by epoch for forecasting. The engine allocates distinct managed UUID directories for the snapshot, cache and output, plus an attempt directory in state. The template root is the base for standalone expansion.
@@ -59,7 +59,21 @@ Example `replay` object
 | 233–265 | `solana-v1.7.15` |
 | 266–300 | `solana-v1.8.11` |
 
-Epochs 203, 205 and 207–212 require a separately qualified route. Leave gaps and joint cohorts outside the execution assignment. A supported runtime still requires valid warmup coverage and a publication boundary that includes the epoch.
+Epochs 203, 205 and 207–212 require a separately qualified route. Leave gaps and unsupported joint cohorts outside the execution assignment. A supported runtime still requires valid warmup coverage and a publication boundary that includes the epoch.
+
+## Private verification in epoch 260
+
+The Foundation source for epoch 259 requires a checkpoint inside epoch 260. To opt in, assign 259 only, pin the independently reviewed 259–260 v4 report in `replay.manifests` and add `private_tails` to the replay template. Supply the measured positive byte budget for indexes and logs in place of the placeholder.
+
+```text
+"private_tails": {"259": {"through": 260, "index_and_log_bytes": <measured-bytes>}}
+```
+
+Use the pinned `solana-v1.7.15` worker, a root bootstrap in 258, one whole 259–260 verification cohort and a verified root in 260. Set both the manifest's `publication_boundary_epoch` and the cohort's `publish_through_epoch` to 259. A missing boundary, an hourly bootstrap, a truncated cohort or an assignment that includes 260 fails validation. The imported manifest check covers only the digest and source structure. The release still needs the qualified producer, an independent reader expectation for 259, login, guards and live capacity checks.
+
+The planner reserves both outputs, a shared cache, the snapshot, indexes and logs, and staging space. The replay target covers 864,000 positions. The producer writes both pairs privately. A successful close requires the complete ordered two-member receipt, the exact state carried across the boundary and checksums of both files. On restart the controller checks the saved receipt, file identities and sidecars without blocking on another full archive read.
+
+Only 259 enters the publisher and counts toward landings. Never sync this directory without an explicit epoch filter. The supervisor passes `--epochs 259-259`. The private copy of 260 supplies no public proof. Automatic local retirement of the shared output directory additionally requires a matching independently verified 260 digest and length and current boundary proofs through 261.
 
 ## Authorize a release
 

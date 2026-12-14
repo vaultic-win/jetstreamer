@@ -65,13 +65,13 @@ struct Gate {
     kind: String,
     version: u32,
     verified_manifest_checkpoints: Vec<Checkpoint>,
-    members: [Member; 1],
+    members: Vec<Member>,
 }
 #[derive(Serialize)]
 struct GateContext<'a> {
     schema: &'a str,
     manifest_fingerprint: [u8; 32],
-    epochs: [u64; 1],
+    epochs: Vec<u64>,
     gate: &'a Gate,
 }
 #[derive(Deserialize)]
@@ -100,7 +100,7 @@ struct Committed {
 #[serde(deny_unknown_fields)]
 struct Outcome {
     kind: String,
-    members: [Committed; 1],
+    members: Vec<Committed>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -109,13 +109,46 @@ struct Receipt {
     transaction_id: String,
     manifest_fingerprint: String,
     destination: Destination,
-    epochs: [u64; 1],
+    epochs: Vec<u64>,
     root_checkpoint_gate: Gate,
     publication_context_base64: String,
     outcome: Outcome,
 }
+enum Verification {
+    Identities,
+    Contents,
+}
+
 fn b64(path: &Path) -> String {
     STANDARD.encode(path.as_os_str().as_bytes())
+}
+
+impl Archive {
+    /// A 259 landing alone does not authorize dropping the paired private
+    /// 260. Compare the preserved batch with the independently proven copy.
+    pub(crate) fn covers_tail(&self, epoch: u64, sha: &str, length: u64) -> Result<bool> {
+        let r: Receipt = serde_json::from_slice(&self.receipt.read()?)?;
+        let [first, tail] = r.outcome.members.as_slice() else {
+            return Ok(false);
+        };
+        if (self.epoch, epoch) != (259, 260)
+            || r.schema != "jetstreamer-root-cohort-publication-receipt-v2"
+            || r.transaction_id != self.transaction_id
+            || r.manifest_fingerprint != self.manifest_fingerprint
+            || r.epochs != [self.epoch, epoch]
+            || r.outcome.kind != "committed"
+            || first.epoch != self.epoch
+            || first.committed_archive != self.identity
+            || first.archive_sha256 != self.sha256
+            || tail.epoch != epoch
+            || tail.archive_sha256 != sha
+            || tail.committed_archive.length != length
+        {
+            return Ok(false);
+        }
+        r.check_pairs(self.path.parent().context("missing private output")?)?;
+        Ok(true)
+    }
 }
 
 impl ReplayPlan {
@@ -145,101 +178,152 @@ impl ReplayPlan {
         let entry = entries.next().context("no committed batch")??;
         ensure!(entries.next().is_none(), "ambiguous publication receipts");
         let bytes = files::small(&entry.path(), 32 << 20)?;
-        let r: Receipt = serde_json::from_slice(&bytes)?;
+        let binding = Bound {
+            path: entry.path(),
+            sha256: files::digest(&bytes),
+        };
+        let archive = self.checked_archive(binding, &bytes, Verification::Contents)?;
+        ensure!(
+            entry.file_name().to_str() == Some(&format!("batch-{}.json", archive.transaction_id))
+                && self.receipt_dir()? == dir,
+            "private receipt name or destination changed"
+        );
+        Ok(archive)
+    }
+
+    /// The controller retains a digest-bound copy outside the replay cache.
+    /// Check the exact batch identities and both small sidecars here. The
+    /// controller must never block on hundreds of GB of archive hashing.
+    pub fn revalidate_archive(&self, archive: &Archive) -> Result<()> {
+        self.validate()?;
+        self.recheck_retained(archive, Verification::Identities)
+    }
+
+    fn recheck_retained(&self, archive: &Archive, mode: Verification) -> Result<()> {
+        let bytes = archive.receipt.read()?;
+        ensure!(
+            self.checked_archive(archive.receipt.clone(), &bytes, mode)? == *archive,
+            "retained receipt and local archive differ"
+        );
+        Ok(())
+    }
+
+    fn receipt_epochs(&self) -> Result<Vec<u64>> {
+        ensure!(
+            self.private_tail.is_none() || (self.epoch, self.private_tail) == (259, Some(260)),
+            "unsupported private replay cohort"
+        );
+        Ok(std::iter::once(self.epoch)
+            .chain(self.private_tail)
+            .collect())
+    }
+
+    fn checked_archive(&self, receipt: Bound, bytes: &[u8], mode: Verification) -> Result<Archive> {
+        let r: Receipt = serde_json::from_slice(bytes)?;
+        let epochs = self.receipt_epochs()?;
         ensure!(
             r.schema == "jetstreamer-root-cohort-publication-receipt-v2"
                 && files::sha(&r.transaction_id)
                 && r.transaction_id.bytes().any(|b| b != b'0')
-                && entry.file_name().to_str() == Some(&format!("batch-{}.json", r.transaction_id))
                 && r.manifest_fingerprint == self.manifest_fingerprint
-                && r.epochs == [self.epoch]
-                && r.outcome.kind == "committed",
+                && r.epochs == epochs
+                && r.outcome.kind == "committed"
+                && r.outcome
+                    .members
+                    .iter()
+                    .map(|m| m.epoch)
+                    .eq(epochs.iter().copied()),
             "wrong or uncommitted publication receipt"
-        );
-        let out = self.output_dir();
-        let dest = fs::metadata(&out)?;
-        ensure!(
-            r.destination.path_base64 == b64(&out)
-                && r.destination.device == dest.dev()
-                && r.destination.inode == dest.ino(),
-            "destination rebound"
         );
         let c = self.cohort()?;
         let gate = &r.root_checkpoint_gate;
-        let m = &gate.members[0];
-        let first = self.epoch * SLOTS;
         ensure!(
             gate.kind == "sealed-root-checkpoint-cohort"
                 && gate.version == 1
-                && m.epoch == self.epoch
-                && m.bootstrap.slot == c.slot
-                && m.bootstrap.slot_complete
-                && m.bootstrap.accounts_hash == c.hash
-                && m.terminal.slot_complete
-                && (first..first + SLOTS).contains(&m.terminal.slot)
-                && m.terminal.next_write_version >= m.bootstrap.next_write_version
-                && m.terminal.transaction_count >= m.bootstrap.transaction_count
-                && m.terminal.tick_height > m.bootstrap.tick_height
+                && gate
+                    .members
+                    .iter()
+                    .map(|m| m.epoch)
+                    .eq(epochs.iter().copied())
+                && gate.members[0].bootstrap.slot == c.slot
+                && gate.members[0].bootstrap.accounts_hash == c.hash
+                && gate
+                    .members
+                    .windows(2)
+                    .all(|pair| pair[0].terminal == pair[1].bootstrap)
                 && gate
                     .verified_manifest_checkpoints
                     .iter()
                     .map(|cp| (cp.slot, cp.accounts_hash))
                     .eq(c.checkpoints.iter().copied())
                 && c.checkpoints
-                    .iter()
-                    .all(|&(slot, hash)| slot < m.terminal.slot
-                        || (slot == m.terminal.slot && m.terminal.accounts_hash == hash)),
-            "checkpoint sequence, bootstrap or terminal mismatch"
+                    .last()
+                    .is_some_and(|&(slot, _)| slot >= self.through() * SLOTS),
+            "checkpoint sequence, bootstrap or carried state mismatch"
         );
+        for m in &gate.members {
+            let first = m.epoch * SLOTS;
+            let end = first + SLOTS;
+            // A checkpoint in a skipped suffix cannot be covered by the
+            // following epoch. Warmup roots belong to the first member.
+            let roots_match = c
+                .checkpoints
+                .iter()
+                .filter(|&&(slot, _)| slot < end && (m.epoch == self.epoch || slot >= first))
+                .all(|&(slot, hash)| {
+                    slot < m.terminal.slot
+                        || (slot == m.terminal.slot && m.terminal.accounts_hash == hash)
+                });
+            ensure!(
+                m.bootstrap.slot_complete
+                    && m.terminal.slot_complete
+                    && (first..end).contains(&m.terminal.slot)
+                    && m.terminal.next_write_version >= m.bootstrap.next_write_version
+                    && m.terminal.transaction_count >= m.bootstrap.transaction_count
+                    && m.terminal.tick_height > m.bootstrap.tick_height
+                    && roots_match,
+                "invalid epoch {} terminal or manifest checkpoint",
+                m.epoch
+            );
+        }
         ensure!(
             r.publication_context_base64 == self.encode_context(gate)?,
             "receipt and durable publication context disagree"
         );
 
+        let out = self.output_dir();
+        r.check_pairs(&out)?;
+        if matches!(mode, Verification::Contents) {
+            for member in &r.outcome.members {
+                let path = out.join(format!("epoch-{}.jet", member.epoch));
+                let archive = files::measure(&path, None)?;
+                ensure!(
+                    archive.sha256 == member.archive_sha256
+                        && archive.identity == member.committed_archive,
+                    "committed archive changed for epoch {}",
+                    member.epoch
+                );
+            }
+            // Hashing the second archive can take a long time. Rebind every
+            // member, including the first pair, before exposing any result.
+            r.check_pairs(&out)?;
+        }
+        ensure!(
+            files::small(&receipt.path, 32 << 20)? == bytes,
+            "committed receipt changed"
+        );
         let member = &r.outcome.members[0];
-        let path = self.archive_path();
-        let checksum = out.join(format!("epoch-{}.jet.sha256", self.epoch));
-        ensure!(
-            member.epoch == self.epoch
-                && member.archive_path_base64 == b64(&path)
-                && member.checksum_path_base64 == b64(&checksum)
-                && member.manifest_path_base64.is_none()
-                && member.initial_archive.is_none()
-                && member.initial_manifest.is_none()
-                && member.initial_checksum.is_none()
-                && member.committed_manifest.is_none()
-                && member.committed_archive == files::identity(&path)?
-                && member.committed_checksum == files::identity(&checksum)?,
-            "replaced output or partial historical segment"
-        );
-        let sidecar = format!("{}  epoch-{}.jet\n", member.archive_sha256, self.epoch);
-        ensure!(
-            files::sha(&member.archive_sha256)
-                && files::small(&checksum, 80)? == sidecar.as_bytes(),
-            "noncanonical checksum"
-        );
-        let archive = files::measure(&path, None)?;
-        ensure!(
-            archive.sha256 == member.archive_sha256
-                && archive.identity == member.committed_archive
-                && files::identity(&checksum)? == member.committed_checksum
-                && self.receipt_dir()? == dir
-                && files::small(&entry.path(), 32 << 20)? == bytes,
-            "committed bytes or receipt changed"
-        );
+        let terminal = &gate.members[0].terminal;
         Ok(Archive {
             epoch: self.epoch,
-            path,
-            bytes: archive.bytes,
-            sha256: archive.sha256,
-            identity: archive.identity,
+            path: self.archive_path(),
+            bytes: member.committed_archive.length,
+            sha256: member.archive_sha256.clone(),
+            identity: member.committed_archive.clone(),
             transaction_id: r.transaction_id,
-            receipt: Bound {
-                path: entry.path(),
-                sha256: files::digest(&bytes),
-            },
-            terminal_slot: m.terminal.slot,
-            terminal_blockhash: bs58::encode(m.terminal.last_blockhash).into_string(),
+            receipt,
+            terminal_slot: terminal.slot,
+            terminal_blockhash: bs58::encode(terminal.last_blockhash).into_string(),
             manifest_fingerprint: r.manifest_fingerprint,
         })
     }
@@ -251,15 +335,58 @@ impl ReplayPlan {
                 .try_into()
                 .ok()
                 .context("manifest digest")?,
-            epochs: [self.epoch],
+            epochs: self.receipt_epochs()?,
             gate,
         };
-        Ok(STANDARD.encode(serde_json::to_vec(&ctx)?))
+        let bytes = serde_json::to_vec(&ctx)?;
+        ensure!(
+            bytes.len() <= 4 << 20,
+            "oversized durable publication context"
+        );
+        Ok(STANDARD.encode(bytes))
     }
 
     #[cfg(test)]
     pub(super) fn test_context(&self, gate: Value) -> Result<String> {
         self.encode_context(&serde_json::from_value(gate)?)
+    }
+}
+
+impl Receipt {
+    fn check_pairs(&self, out: &Path) -> Result<()> {
+        files::ensure_private(out, false)?;
+        let dest = fs::metadata(out)?;
+        ensure!(
+            self.destination.path_base64 == b64(out)
+                && self.destination.device == dest.dev()
+                && self.destination.inode == dest.ino(),
+            "destination rebound"
+        );
+        for m in &self.outcome.members {
+            let path = out.join(format!("epoch-{}.jet", m.epoch));
+            let checksum = out.join(format!("epoch-{}.jet.sha256", m.epoch));
+            ensure!(
+                m.archive_path_base64 == b64(&path)
+                    && m.checksum_path_base64 == b64(&checksum)
+                    && m.manifest_path_base64.is_none()
+                    && m.initial_archive.is_none()
+                    && m.initial_manifest.is_none()
+                    && m.initial_checksum.is_none()
+                    && m.committed_manifest.is_none()
+                    && m.committed_archive.length > 0
+                    && m.committed_archive == files::identity(&path)?
+                    && m.committed_checksum == files::identity(&checksum)?,
+                "replaced output or partial historical segment for epoch {}",
+                m.epoch
+            );
+            let sidecar = format!("{}  epoch-{}.jet\n", m.archive_sha256, m.epoch);
+            ensure!(
+                files::sha(&m.archive_sha256) && files::small(&checksum, 80)? == sidecar.as_bytes(),
+                "noncanonical checksum for epoch {}",
+                m.epoch
+            );
+        }
+        Ok(())
     }
 }
 
@@ -550,32 +677,7 @@ impl ReplayPlan {
                 && jobs[0].args[9] == archive.terminal_blockhash,
             "local archive changed or terminal differs"
         );
-        let bytes = archive.receipt.read()?;
-        let receipt: Receipt = serde_json::from_slice(&bytes)?;
-        let member = &receipt.outcome.members[0];
-        let terminal = &receipt.root_checkpoint_gate.members[0].terminal;
-        let checksum = self
-            .output_dir()
-            .join(format!("epoch-{}.jet.sha256", self.epoch));
-        ensure!(
-            receipt.schema == "jetstreamer-root-cohort-publication-receipt-v2"
-                && receipt.transaction_id == archive.transaction_id
-                && receipt.epochs == [self.epoch]
-                && receipt.manifest_fingerprint == self.manifest_fingerprint
-                && receipt.destination.path_base64 == b64(&self.output_dir())
-                && receipt.outcome.kind == "committed"
-                && member.epoch == self.epoch
-                && member.archive_path_base64 == b64(&archive.path)
-                && member.committed_archive == archive.identity
-                && member.archive_sha256 == archive.sha256
-                && terminal.slot == archive.terminal_slot
-                && bs58::encode(terminal.last_blockhash).into_string()
-                    == archive.terminal_blockhash
-                && member.committed_checksum == files::identity(&checksum)?
-                && files::small(&checksum, 80)?
-                    == format!("{}  epoch-{}.jet\n", archive.sha256, self.epoch).as_bytes(),
-            "local receipt and current archive pair differ"
-        );
+        self.recheck_retained(archive, Verification::Contents)?;
         let bytes = files::small(&self.report_path(), 1 << 20)?;
         let report: Value = serde_json::from_slice(&bytes)?;
         let plugin = &jobs[1];
@@ -622,3 +724,6 @@ impl ReplayPlan {
         )
     }
 }
+
+#[cfg(test)]
+mod tail_tests;

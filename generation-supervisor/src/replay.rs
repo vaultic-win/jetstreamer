@@ -1,8 +1,8 @@
 //! Historical replay via jetstreamer-node's production root-checkpoint protocol.
 //!
 //! Import an audited v4 snapshot inventory with [ReplayTemplate::expand]. A lane
-//! owns one whole singleton cohort and a fresh private root. Never split a
-//! multi-epoch cohort or turn a diagnostic segment into a complete epoch.
+//! owns one whole cohort and a fresh private root. A private look-ahead
+//! epoch participates in verification only, never in delivery.
 //!
 //! The caller records and reserves the root **before** staging. Run each [Job]
 //! in its own supervised scope with a clean environment and closed stdin. Only
@@ -27,7 +27,8 @@ mod source;
 pub use checks::Archive;
 pub use files::{Bound, FileProof};
 use files::{absolute, ensure_private, utf8};
-pub use source::{ReplayTemplate, Snapshot, example_template, runtime};
+pub(crate) use source::audit_tail;
+pub use source::{PrivateTail, ReplayTemplate, Snapshot, example_template, runtime};
 
 const SLOTS: u64 = 432_000;
 const GENESIS: &str = "45296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef0";
@@ -55,6 +56,9 @@ pub struct Gcloud {
 #[serde(deny_unknown_fields)]
 pub struct ReplayPlan {
     pub epoch: u64,
+    /// Last private member. Keep pre-existing singleton order hashes stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_tail: Option<u64>,
     pub root: PathBuf,
     pub snapshot: Snapshot,
     pub manifest: PathBuf,
@@ -82,6 +86,10 @@ pub struct StorageDirs {
 }
 
 impl ReplayPlan {
+    pub fn through(&self) -> u64 {
+        self.private_tail.unwrap_or(self.epoch)
+    }
+
     pub fn with_storage(
         mut self,
         snapshot_dir: PathBuf,
@@ -250,7 +258,10 @@ impl ReplayPlan {
         Ok(Job {
             program: self.node.path.clone(),
             args: vec![
-                self.epoch.to_string(),
+                match self.private_tail {
+                    Some(last) => format!("{}-{last}", self.epoch),
+                    None => self.epoch.to_string(),
+                },
                 utf8(&out)?.into(),
                 "--verify".into(),
                 "--root-checkpoint-cohort".into(),

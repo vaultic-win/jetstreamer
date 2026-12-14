@@ -252,6 +252,8 @@ pub struct Epoch {
     pub snapshot_bytes: u64,
     pub car_bytes: u64,
     pub warmup_slots: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_tail: Option<crate::replay::PrivateTail>,
     pub profile: String,
     pub sample: Sample,
     pub owner: Option<Owner>,
@@ -280,6 +282,7 @@ impl Epoch {
             snapshot_bytes: 0,
             car_bytes: 0,
             warmup_slots: 0,
+            private_tail: None,
             profile: "default".into(),
             sample: Default::default(),
             owner: None,

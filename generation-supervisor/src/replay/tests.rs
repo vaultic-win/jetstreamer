@@ -79,6 +79,7 @@ fn template(dir: &Path, mut m: Value) -> ReplayTemplate {
         reader: None,
         threads: 4,
         car_bytes: BTreeMap::from([(EPOCH, 500)]),
+        private_tails: BTreeMap::new(),
     }
 }
 pub(crate) fn fixture() -> (TempDir, ReplayPlan) {
@@ -115,6 +116,126 @@ pub(crate) fn metadata(p: &ReplayPlan) -> Value {
 }
 fn raw(v: &Value) -> Vec<u8> {
     serde_json::to_vec(v).unwrap()
+}
+
+fn tail_manifest() -> Value {
+    let mut m = manifest();
+    m["first_epoch"] = json!(259);
+    m["last_epoch"] = json!(260);
+    m["publication_boundary_epoch"] = json!(259);
+    let entry = &mut m["verification_cohorts"][0];
+    entry["first_epoch"] = json!(259);
+    entry["last_epoch"] = json!(260);
+    entry["publish_through_epoch"] = json!(259);
+    entry["bootstrap"] = record(259 * SLOTS - 4);
+    entry["root_checkpoints"] = json!([record(261 * SLOTS - 2)]);
+    m
+}
+
+fn tail_template(dir: &Path, m: Value) -> ReplayTemplate {
+    let mut t = template(dir, m);
+    t.private_tails.insert(
+        259,
+        PrivateTail {
+            through: 260,
+            index_and_log_bytes: 1 << 30,
+        },
+    );
+    t
+}
+
+pub(crate) fn tail_fixture() -> (TempDir, ReplayPlan) {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tail_template(tmp.path(), tail_manifest())
+        .expand(259, 259)
+        .unwrap()
+        .pop()
+        .unwrap();
+    (tmp, p)
+}
+
+#[test]
+fn private_tail_is_opt_in_and_only_the_prefix_can_be_delivered() -> Result<()> {
+    let (tmp, p) = tail_fixture();
+    let job = p.node_job()?;
+    assert_eq!(job.args[0], "259-260");
+    assert!(job.args.contains(&"--root-checkpoint-cohort".into()));
+    assert!(
+        !job.args
+            .iter()
+            .any(|s| s.starts_with("--publish-through-epoch"))
+    );
+    assert_eq!(p.through(), 260);
+    assert!(
+        job.env
+            .contains_key("JETSTREAMER_HISTORICAL_WORKER_V1_7_15")
+    );
+    assert_eq!(p.archive_path().file_name().unwrap(), "epoch-259.jet");
+    let args = crate::r2::sync_args(
+        p.epoch,
+        &p.output_dir(),
+        &tmp.path().join("receipts"),
+        &tmp.path().join("reader.json"),
+        &"a".repeat(64),
+    )?;
+    assert_eq!(&args[2..4], ["--epochs", "259-259"]);
+    let mut raw = serde_json::to_value(&p)?;
+    raw.as_object_mut().unwrap().remove("private_tail");
+    assert!(
+        serde_json::from_value::<ReplayPlan>(raw)?
+            .validate()
+            .is_err()
+    );
+    let dir = tempfile::tempdir()?;
+    let t = tail_template(dir.path(), tail_manifest());
+    assert!(t.expand(259, 260).is_err());
+    assert!(t.expand(260, 260).is_err());
+    assert!(t.validate_tails(|n| n == 260).is_err());
+    let mut t = t;
+    t.private_tails.get_mut(&259).unwrap().index_and_log_bytes = 0;
+    assert!(t.expand(259, 259).is_err());
+    t.private_tails.clear();
+    assert!(t.expand(259, 259).is_err());
+    let (_single, plan) = fixture();
+    assert!(serde_json::to_value(plan)?.get("private_tail").is_none());
+    Ok(())
+}
+
+#[test]
+fn even_repinned_tail_manifests_need_exact_scope_and_root_coverage() {
+    for (path, bad) in [
+        ("/first_epoch", json!(258)),
+        ("/last_epoch", json!(261)),
+        ("/publication_boundary_epoch", Value::Null),
+        ("/publication_boundary_epoch", json!(260)),
+        ("/verification_cohorts/0/publish_through_epoch", Value::Null),
+        ("/verification_cohorts/0/publish_through_epoch", json!(260)),
+        ("/verification_cohorts/0/runtime", json!("solana-v1.8.11")),
+        ("/verification_cohorts/0/last_epoch", json!(259)),
+        ("/verification_cohorts/0/bootstrap/source", json!("hourly")),
+        (
+            "/verification_cohorts/0/root_checkpoints",
+            json!([record(260 * SLOTS - 2)]),
+        ),
+        (
+            "/verification_cohorts/0/root_checkpoints",
+            json!([record(261 * SLOTS)]),
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut m = tail_manifest();
+        *m.pointer_mut(path).unwrap() = bad;
+        let t = tail_template(tmp.path(), m);
+        assert!(t.expand(259, 259).is_err(), "{path}");
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let mut m = tail_manifest();
+    let entry = m["verification_cohorts"][0].clone();
+    m["verification_cohorts"]
+        .as_array_mut()
+        .unwrap()
+        .push(entry);
+    assert!(tail_template(tmp.path(), m).expand(259, 259).is_err());
 }
 
 #[test]
