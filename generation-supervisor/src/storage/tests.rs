@@ -1157,3 +1157,26 @@ fn idle_maintenance_and_owner_fence_require_no_backend() -> Result<()> {
     assert!(maintain(&db, &limits, None).is_err());
     Ok(())
 }
+
+#[test]
+fn pre_readback_journal_upgrade_preserves_objects_and_requires_fresh_proof() -> Result<()> {
+    let c = Connection::open_in_memory()?;
+    c.execute_batch(
+        "CREATE TABLE storage_objects(
+        set_id TEXT NOT NULL, ordinal INTEGER NOT NULL, binding TEXT UNIQUE NOT NULL,
+        etag TEXT,delete_intent TEXT,absent_at INTEGER,PRIMARY KEY(set_id,ordinal));
+        INSERT INTO storage_objects VALUES('a',0,'b','tag','intent',42);",
+    )?;
+    assert!(!has_readback_column(&c)?);
+    init(&c)?;
+    assert!(has_readback_column(&c)?);
+    assert!(c.query_row("SELECT etag='tag' AND delete_intent='intent' AND absent_at=42 AND verified IS NULL FROM storage_objects WHERE binding='b'",[],|r|r.get::<_,bool>(0))?);
+    c.execute("UPDATE storage_objects SET verified=7", [])?;
+    init(&c)?;
+    assert_eq!(
+        c.query_row("SELECT verified FROM storage_objects", [], |r| r
+            .get::<_, i64>(0))?,
+        7
+    );
+    Ok(())
+}

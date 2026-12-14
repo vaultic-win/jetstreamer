@@ -82,11 +82,14 @@ pub(super) fn counts(
     generation: Option<i64>,
 ) -> Result<BTreeMap<uuid::Uuid, Counts>> {
     let mut out = BTreeMap::new();
-    let mut query = c.prepare(
+    // A read-only view can attach before the first upgraded controller.
+    let mut query = c.prepare(if crate::storage::has_readback_column(c)? {
         "SELECT count(*), count(etag),
            count(CASE WHEN verified=? AND etag IS NOT NULL THEN 1 END),
-           count(absent_at) FROM storage_objects WHERE set_id=?",
-    )?;
+           count(absent_at) FROM storage_objects WHERE set_id=?"
+    } else {
+        "SELECT count(*), count(etag), 0, count(absent_at) FROM storage_objects WHERE set_id=?2"
+    })?;
     for item in storage.iter().filter(|s| {
         matches!(
             s.phase,

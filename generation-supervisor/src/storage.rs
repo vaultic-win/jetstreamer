@@ -315,7 +315,21 @@ pub fn init(db: &Connection) -> Result<()> {
         );
     ",
     )?;
+    // CREATE IF NOT EXISTS leaves pre-readback object journals untouched.
+    // Only the campaign writer upgrades them. A prior upload never implies
+    // that the current generation streamed and verified its contents.
+    if !has_readback_column(db)? {
+        db.execute_batch("ALTER TABLE storage_objects ADD COLUMN verified INTEGER")?;
+    }
     Ok(())
+}
+
+pub(crate) fn has_readback_column(db: &Connection) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('storage_objects') WHERE name='verified')",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn explain(db: &Connection, node: &str) -> Result<Vec<StorageSummary>> {
