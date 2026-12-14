@@ -102,7 +102,11 @@ staging ETag. Its `prepare` or `prepare_verify` builds the exact single-epoch
 multipart intent, its upload ID, part acknowledgements, readback, playback
 and marker observations. It checks local full verification and plugin
 playback, remote bytes and anonymous public plugin playback before creating
-the checksum. Keep these records together.
+the checksum. Creating `epoch-N.jet.sha256` is the final publication write. The controller confirms that marker and records the result afterward.
+
+When importing an existing range, an authenticated archive and valid canonical checksum count as verified. The planner removes the pair from the remaining workload without booking another playback. Missing or conflicting checksums, active operations and disputed identities still require reconciliation. Only the original operation and its receipts can establish a new local landing or authorize retirement of local files.
+
+Keep these records together.
 
 * `STATE/ops/<uuid>/delivery/` holds `plan.json`, the private event journal
   and `landing.json`.

@@ -22,7 +22,6 @@ enum LaneState {
     Held,
     Repair,
     Waiting,
-    Proof,
 }
 
 impl LaneState {
@@ -37,7 +36,6 @@ impl LaneState {
             Self::Held => "Hold",
             Self::Repair => "Fix",
             Self::Waiting => "Wait",
-            Self::Proof => "Proof",
         }
     }
 
@@ -46,7 +44,6 @@ impl LaneState {
             Self::Seen | Self::Repair => GOLD,
             Self::Held => CORAL,
             Self::Waiting => TEXT,
-            Self::Proof => MUTED,
             Self::Publishing => OK,
             Self::External | Self::Operation | Self::Running | Self::Repairing => AQUA,
         }
@@ -59,6 +56,8 @@ struct Metrics<'a> {
     stage: &'a str,
     disk: &'a str,
     ram: &'a str,
+    anon: &'a str,
+    file: &'a str,
     tps: &'a str,
     sps: &'a str,
     elapsed: &'a str,
@@ -81,6 +80,13 @@ impl Metrics<'_> {
                 clip(self.ram, 7)
             ));
         }
+        if width >= 120 {
+            row.push_str(&format!(
+                " {:>7} {:>7}",
+                clip(self.anon, 7),
+                clip(self.file, 7)
+            ));
+        }
         if width >= 64 {
             row.push_str(&format!(
                 " {:>6} {:>7}",
@@ -101,6 +107,8 @@ impl Metrics<'_> {
             stage: "Stage",
             disk: "Disk",
             ram: "RAM",
+            anon: "Anon",
+            file: "File",
             tps: "TPS",
             sps: "Slots/s",
             elapsed: "Elapsed",
@@ -146,8 +154,6 @@ impl View {
             || e.phase == Phase::Attention
         {
             LaneState::Held
-        } else if ready(e) && !e.prior_verified && !self.landed.contains_key(&e.epoch) {
-            LaneState::Proof
         } else if matches!(e.phase, Phase::Repair | Phase::ValidateFix) {
             LaneState::Repair
         } else {
@@ -238,10 +244,9 @@ impl View {
     }
 
     pub(super) fn capacity(&self) -> String {
-        let (mut queued, mut held, mut proof) = (0, 0, 0);
+        let (mut queued, mut held) = (0, 0);
         for e in self.epochs.iter().filter(|e| self.waiting(e)) {
             match self.lane_state(e) {
-                LaneState::Proof => proof += 1,
                 LaneState::Held => held += 1,
                 _ => queued += 1,
             }
@@ -266,20 +271,13 @@ impl View {
         let n = self.epochs.iter().filter(|e| admitted(e)).count();
         let label = if self.stale() { "last seen" } else { "active" };
         format!(
-            "{n} {label}  {queued} queued  {held} held  {proof} pending proof  {idle} · {gate}{}",
+            "{n} {label}  {queued} queued  {held} held  {idle} · {gate}{}",
             disk.unwrap_or_default()
         )
     }
 
     fn waiting(&self, e: &Epoch) -> bool {
-        !admitted(e)
-            && !self.storage_lane(e)
-            && (e.held
-                || e.owner.is_some()
-                || self.failures.contains_key(&e.epoch)
-                || self.recovery.contains_key(&e.epoch)
-                || self.storage_step(e).is_some()
-                || !(ready(e) && (e.prior_verified || self.landed.contains_key(&e.epoch))))
+        !admitted(e) && !self.storage_lane(e) && !e.delivery_complete()
     }
 
     fn live_item(&self, e: &Epoch, width: usize) -> Item {
@@ -314,6 +312,9 @@ impl View {
             .filter(|_| current)
             .map(size)
             .unwrap_or_else(|| "—".into());
+        let split = e.sample.memory.filter(|_| current && width >= 120);
+        let anon = split.map_or_else(|| "—".into(), |m| size(m.anon));
+        let file = split.map_or_else(|| "—".into(), |m| size(m.file));
         let mut progress = if stale {
             "Owner stale".to_owned()
         } else if verifying.is_some() {
@@ -356,6 +357,8 @@ impl View {
             stage: &name,
             disk: &disk,
             ram: &ram,
+            anon: &anon,
+            file: &file,
             tps: if current { &tps } else { "—" },
             sps: if current { &sps } else { "—" },
             elapsed: &elapsed,
@@ -370,7 +373,7 @@ impl View {
                 fields.push(if limit.timestamp() <= self.at {
                     "Check timer".into()
                 } else {
-                    format!("Limit {}", limit.format("%H:%M UTC"))
+                    format!("Limit {}", clock(limit.timestamp()))
                 });
             }
             if self.live_reader(e).is_some()
@@ -401,7 +404,7 @@ impl View {
                 && let Some(limit) = self.service_limit(e)
                 && limit.timestamp() > self.at
             {
-                row = format!("{:>5}  {}  {}", e.epoch, name, limit.format("%H:%M UTC"));
+                row = format!("{:>5}  {}  {}", e.epoch, name, clock(limit.timestamp()));
             } else if !fields.is_empty() {
                 let summary = fields.join("  ");
                 if width >= 100 {
@@ -411,6 +414,8 @@ impl View {
                         stage: &name,
                         disk: &disk,
                         ram: &ram,
+                        anon: &anon,
+                        file: &file,
                         tps: "—",
                         sps: "—",
                         elapsed: &elapsed,
@@ -432,8 +437,10 @@ impl View {
             rows: vec![clip(&row, width)],
             tint: if self.failures.contains_key(&e.epoch) {
                 CORAL
-            } else {
+            } else if stale {
                 state.tint()
+            } else {
+                stage_color(e)
             },
             detail: self.details(e),
         }
@@ -564,8 +571,8 @@ impl View {
         {
             return compact(&e.reason);
         }
-        if ready(e) {
-            return "Verify existing pair and playback proof".into();
+        if e.delivery_complete() {
+            return "Archive + checksum verified".into();
         }
         if let Some(row) = self
             .storage
@@ -630,11 +637,7 @@ impl View {
         Item {
             group: if repairs { Group::Other } else { Group::Queue },
             key: format!("epoch:{}", e.epoch),
-            rows: vec![if state == LaneState::Proof && !repairs {
-                columns(e.epoch, "Proof", "Ready pair", "Await verification", width)
-            } else {
-                columns(e.epoch, state.tag(), e.phase.name(), &info, width)
-            }],
+            rows: vec![columns(e.epoch, state.tag(), e.phase.name(), &info, width)],
             tint: state.tint(),
             detail,
         }
@@ -648,8 +651,7 @@ impl View {
             .collect();
         items.sort_by_key(|i| i.group);
         items.extend(self.transfers(width));
-        // Match the coordinator's dispatch candidates before archived reviews
-        // and proof-only work. Running checks retain their own priority.
+        // Running checks and dispatch candidates precede archived reviews.
         let mut pending: Vec<_> = self.epochs.iter().filter(|e| self.waiting(e)).collect();
         pending.sort_by_key(|e| {
             let work = self.recovery.get(&e.epoch);
@@ -668,9 +670,7 @@ impl View {
                                 | Phase::Warmup
                                 | Phase::LocalChecks
                         )));
-            let rank = if self.lane_state(e) == LaneState::Proof {
-                5
-            } else if work.is_some_and(|r| r.state() == WorkState::Running)
+            let rank = if work.is_some_and(|r| r.state() == WorkState::Running)
                 || self.repairs.get(&e.epoch).is_some_and(|t| t.running)
             {
                 0

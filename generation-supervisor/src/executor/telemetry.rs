@@ -1,7 +1,7 @@
 //! Per-executor progress only. The journal and verified receipts determine
 //! phase and completion. Untrusted diagnostic output cannot advance either.
 use super::{Action, Phase, Sample, replay};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     io::{ErrorKind, Read},
     sync::{Arc, Mutex},
@@ -12,9 +12,64 @@ const CAPTURE_LIMIT: usize = 65537;
 
 pub(super) type Shared = Arc<Mutex<Counters>>;
 
+/// A hint for private postmortems only. Never feed these labels to the repair
+/// classifier or use them as evidence of a retryable transport error.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ReplayHint {
+    #[default]
+    Unknown,
+    HttpStatus,
+    FirehoseTimeout,
+    PermissionDenied,
+    NoSpace,
+    Memory,
+    Checkpoint,
+    HashMismatch,
+    WorkerExit,
+    Panic,
+}
+
+fn replay_hint(line: &[u8]) -> ReplayHint {
+    use ReplayHint::*;
+    let Ok(text) = std::str::from_utf8(line) else {
+        return Unknown;
+    };
+    let Some(error) = text.strip_prefix("error: ") else {
+        return if text.starts_with("thread '") && text.contains("' panicked at ") {
+            Panic
+        } else {
+            Unknown
+        };
+    };
+    let error = error.to_ascii_lowercase();
+    if error.starts_with("unexpected http status ") {
+        HttpStatus
+    } else if error.starts_with("firehose error at slot ")
+        && error.contains(": timeout while waiting for operation: ")
+    {
+        FirehoseTimeout
+    } else if error.contains("permission denied") {
+        PermissionDenied
+    } else if error.contains("no space left on device") || error.contains("disk quota exceeded") {
+        NoSpace
+    } else if error.contains("out of memory") || error.contains("cannot allocate memory") {
+        Memory
+    } else if error.contains("hash mismatch") || error.contains("checksum mismatch") {
+        HashMismatch
+    } else if error.contains("checkpoint") {
+        Checkpoint
+    } else if error.contains("worker exited") {
+        WorkerExit
+    } else {
+        Unknown
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Counters {
     pub(super) replay: Option<replay::Progress>,
+    pub(super) replay_hint: ReplayHint,
     replay_job: bool,
     delivery: Option<Delivery>,
 }
@@ -191,10 +246,22 @@ pub(super) fn stream(
     let mut data = Vec::new();
     let mut line = Vec::new();
     let mut oversized = false;
+    let inspect = stderr && counters.lock().is_ok_and(|c| c.replay_job);
+    let mut hint = ReplayHint::Unknown;
     let mut buf = [0; LINE_LIMIT];
     loop {
         let n = match input.read(&mut buf) {
-            Ok(0) => break,
+            Ok(0) => {
+                if inspect && let Ok(mut c) = counters.lock() {
+                    // A partial final line must not leave an earlier hint in place.
+                    c.replay_hint = if line.is_empty() {
+                        hint
+                    } else {
+                        ReplayHint::Unknown
+                    };
+                }
+                break;
+            }
             Ok(n) => n,
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(_) => {
@@ -207,6 +274,15 @@ pub(super) fn stream(
         }
         for &b in &buf[..n] {
             if matches!(b, b'\r' | b'\n') {
+                // Inspect only complete lines, even after the separate raw
+                // capture has filled. Keep only the last nonempty line's label.
+                if inspect && !line.is_empty() {
+                    hint = if oversized {
+                        ReplayHint::Unknown
+                    } else {
+                        replay_hint(&line)
+                    };
+                }
                 if !oversized
                     && !line.is_empty()
                     && let Ok(mut c) = counters.lock()
@@ -363,6 +439,72 @@ mod tests {
         assert_eq!(sample(&replay, Phase::Upload).bytes, None);
         assert!(delivery.lock().unwrap().replay.is_none());
         assert_eq!(sample(&delivery, Phase::Upload).bytes, Some(17));
+    }
+
+    #[test]
+    fn failure_uses_final_phase_and_redacts_stderr_beyond_capture() {
+        let counters = Counters::new(&Action::Replay);
+        let mut input = "noise\n".repeat(CAPTURE_LIMIT / 5);
+        input.push_str(concat!(
+            "error: unexpected HTTP status 503 Service Unavailable fetching ",
+            "https://files.old-faithful.net/294/epoch-294.car\n"
+        ));
+        let captured = stream(input.as_bytes(), counters.clone(), true, true);
+        assert_eq!(captured.len(), CAPTURE_LIMIT);
+        assert!(!crate::repair::transient_replay_for(294, &captured));
+        let hint = counters.lock().unwrap().replay_hint;
+        let progress = super::super::Progress {
+            phase: Phase::Generate,
+            sample: Sample {
+                slot: Some(127_008_028),
+                ..Default::default()
+            },
+            child: 42,
+            child_ticks: 10,
+            exe: "/private/name".into(),
+        };
+        let report = super::super::replay_failure(
+            uuid::Uuid::nil(),
+            &"a".repeat(64),
+            Some(1),
+            &progress,
+            hint,
+        );
+        assert_eq!(report["phase"], "generate");
+        assert_eq!(report["slot"], 127_008_028);
+        assert_eq!(report["stderr_hint"], "http_status");
+        assert!(!report.to_string().contains("old-faithful"));
+        assert!(!report.to_string().contains("private"));
+    }
+
+    #[test]
+    fn replay_hint_requires_a_complete_terminal_stderr_line() {
+        let old = "error: no space left on device\n";
+        let counters = Counters::new(&Action::Replay);
+        stream(old.as_bytes(), counters.clone(), true, false);
+        assert_eq!(counters.lock().unwrap().replay_hint, ReplayHint::Unknown);
+        let timeout = concat!(
+            "error: firehose error at slot 127008028: ",
+            "Timeout while waiting for operation: read_until_block\n"
+        );
+        let oversized = format!(
+            "error: no space left on device {}\n",
+            "x".repeat(LINE_LIMIT)
+        );
+        for (last, expected) in [
+            (
+                "error: permission denied: private text\n",
+                ReplayHint::PermissionDenied,
+            ),
+            (timeout, ReplayHint::FirehoseTimeout),
+            ("error: private text\n", ReplayHint::Unknown),
+            ("error: permission denied", ReplayHint::Unknown),
+            (&oversized, ReplayHint::Unknown),
+        ] {
+            let input = format!("{old}{last}");
+            stream(input.as_bytes(), counters.clone(), true, true);
+            assert_eq!(counters.lock().unwrap().replay_hint, expected);
+        }
     }
 
     #[test]

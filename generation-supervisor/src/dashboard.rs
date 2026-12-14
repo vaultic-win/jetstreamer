@@ -50,10 +50,10 @@ pub fn render(db: &State, at: i64) -> Result<String> {
         .iter()
         .filter(|e| e.landed.is_some() && !e.held)
         .count();
-    let pairs = rows.iter().filter(|e| e.inventory == "ready-pair").count();
+    let verified = rows.iter().filter(|e| e.delivery_complete()).count();
     write!(
         doc,
-        "<small>{} / OBSERVED {} / PLAN {}</small><h1>Epochs {}–{}</h1><b>{landed} verified landings</b> · {pairs} ready pairs · {} earlier playback checks<br><progress max=\"{}\" value=\"{landed}\"></progress><p>{} range finish <b>{}</b> · {} to {}<br><small>{}</small></p>",
+        "<small>{} / OBSERVED {} / PLAN {}</small><h1>Epochs {}–{}</h1><b>{verified} verified</b> · {landed} new landings · {} earlier playback checks<br><progress max=\"{}\" value=\"{verified}\"></progress><p>{} range finish <b>{}</b> · {} to {}<br><small>{}</small></p>",
         escape(&db.config.node),
         date(at),
         p.id,
@@ -114,12 +114,20 @@ pub fn render(db: &State, at: i64) -> Result<String> {
             doc,
             "<tr><td>{}<td>{}<td>{}<td>{}<td>{}<td>{}{err}",
             e.epoch,
-            e.phase.name(),
+            if e.delivery_complete() {
+                "Verified"
+            } else {
+                e.phase.name()
+            },
             rate,
             f.observed_pct(e)
                 .map_or_else(|| "—".to_string(), |pct| format!("{pct:.1}%")),
             landing,
-            escape(&e.reason)
+            if e.delivery_complete() {
+                "Complete".into()
+            } else {
+                escape(&e.reason)
+            }
         )?;
     }
     doc.push_str("</tbody></table></section></main></html>");

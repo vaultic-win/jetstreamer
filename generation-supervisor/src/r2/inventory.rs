@@ -266,8 +266,8 @@ pub enum LiveMetadata {
     Conflict,
 }
 
-/// Import cannot award verified credit from a marker or count an audit as a
-/// new landing. Existing landings retain credit only for this exact identity.
+/// A canonical checksum beside its archive marks a verified delivery. Only
+/// the original operation can earn a new landing or supply boundary evidence.
 pub fn reconcile_inventory(
     row: &InventoryEntry,
     previous: Option<&InventoryEntry>,
@@ -291,8 +291,7 @@ pub fn reconcile_inventory(
         bail!("verified landing requires prior ready identity");
     }
     Ok(match row.state {
-        InventoryState::ReadyPair if verified => Verification::FullyVerified,
-        InventoryState::ReadyPair => Verification::ReceiptPending,
+        InventoryState::ReadyPair => Verification::FullyVerified,
         InventoryState::Missing | InventoryState::ArchiveOnly => Verification::Unproved,
         _ => Verification::Disputed,
     })

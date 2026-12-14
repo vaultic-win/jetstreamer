@@ -129,7 +129,7 @@ fn cgroup(pid: u32) -> Result<String> {
     );
     Ok(format!("/{p}"))
 }
-fn groupdir(group: &str) -> Result<PathBuf> {
+pub(crate) fn groupdir(group: &str) -> Result<PathBuf> {
     ensure!(
         group.starts_with("/user.slice/") && !group.contains("..") && !group.contains("//"),
         "invalid scope"
@@ -566,6 +566,26 @@ fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Re
 fn disk_floor_reached(order: &Order) -> Result<bool> {
     Ok(fs2::available_space(order.plan.output_dir())? <= order.disk_floor)
 }
+
+fn replay_failure(
+    id: Uuid,
+    spec_sha256: &str,
+    exit: Option<i32>,
+    progress: &Progress,
+    hint: telemetry::ReplayHint,
+) -> Value {
+    json!({
+        "schema": "generation-supervisor-replay-failure-v1",
+        "id": id,
+        "spec_sha256": spec_sha256,
+        "exit": exit,
+        "phase": progress.phase,
+        "sampled_at": progress.sample.at,
+        "slot": progress.sample.slot,
+        "stderr_hint": hint,
+    })
+}
+
 fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     if let Action::Download(_, metadata) = &order.action {
         order
@@ -734,6 +754,18 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     snapshot(order, &mut p, &counters)?;
     ensure!(!disk_floor_reached(order)?, "final disk overrun");
     if !exit.success() {
+        if replay_job {
+            // Preserve the actual final phase separately. Repair policy and
+            // retirement depend on the exact legacy result.error string.
+            let hint = counters.lock().map(|c| c.replay_hint).unwrap_or_default();
+            let failure = replay_failure(rf.id, &rf.spec_sha256, rf.exit, &p, hint);
+            // Diagnostic I/O must never mask the terminal result or change
+            // whether the independent transport and drain checks pass.
+            let _ = publish(
+                &order.dir.join("replay-failure.json"),
+                failure.to_string().as_bytes(),
+            );
+        }
         if fs::read_to_string(cg.join("memory.events"))?
             .lines()
             .any(|line| {

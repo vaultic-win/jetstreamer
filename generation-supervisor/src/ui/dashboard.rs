@@ -74,15 +74,54 @@ fn timeline(history: &[Revision], cols: usize, at: i64) -> Option<(i64, i64, Vec
     Some((start, end, bins))
 }
 
-fn clock(t: i64) -> String {
-    DateTime::<Utc>::from_timestamp(t, 0)
-        .map_or_else(|| "—".into(), |v| v.format("%H:%M").to_string())
+/// Right-closed intervals from the plan cut. A delivery exactly on a tick
+/// belongs to that tick, just as it does in the cumulative plot above it.
+fn delivery_strip(width: usize, start: i64, end: i64, projected: &[i64]) -> Row {
+    const WEEK: u64 = 7 * 86_400;
+    let elapsed = end.abs_diff(start);
+    let weeks = elapsed.div_ceil(WEEK).max(1);
+    let show_year = elapsed >= 365 * 86_400;
+    // Each date and count needs at least eleven cells. Fit as many intervals
+    // as possible, grouping whole weeks only when the full strip won't fit.
+    let mut capacity = (width / 11).max(1) as u64;
+    loop {
+        let group = weeks.div_ceil(capacity);
+        let periods = weeks.div_ceil(group);
+        let mut strip = Line::from(vec![
+            " Deliveries".fg(VIOLET).bold(),
+            format!(" · {}d ending", group * 7).fg(MUTED),
+        ]);
+        let mut previous = 0;
+        for i in 1..=periods {
+            let offset = (i * group).saturating_mul(WEEK);
+            let until = start.saturating_add_unsigned(offset.min(elapsed));
+            let total = projected.partition_point(|&eta| eta <= until);
+            let deliveries = total - previous;
+            let stamp = local_time(until).map_or_else(
+                || "—".to_owned(),
+                |v| {
+                    v.format(if show_year { "%Y-%m-%d" } else { "%b %d" })
+                        .to_string()
+                },
+            );
+            strip.push_span(format!("  {stamp} ").fg(TEXT));
+            let tint = if deliveries == 0 { MUTED } else { AQUA };
+            strip.push_span(format!("+{deliveries}").fg(tint).bold());
+            if offset > elapsed {
+                strip.push_span(" (partial)".fg(GOLD));
+            }
+            previous = total;
+        }
+        if strip.width() + 3 <= width || periods == 1 {
+            return sides(width, strip);
+        }
+        capacity = periods - 1;
+    }
 }
 
 impl View {
-    /// The P50 calendar uses only work unfinished when this plan was
-    /// measured. A ready pair can still need verification. The current
-    /// landing count is shown separately and never added to the projection.
+    /// Only unfinished work at this plan's cut contributes to the P50
+    /// calendar. Current inventory and recorded landings are separate.
     pub(super) fn chart(&self, width: usize) -> Vec<Row> {
         let Some(plan) = &self.plan else {
             return vec![];
@@ -93,27 +132,18 @@ impl View {
         if count == 0 || width < 90 {
             return vec![];
         }
-        let condition = if plan.conditional && width >= 98 {
-            " · conditional"
+        let mut title = format!("Projected finish · P50 {}", timestamp(plan.eta));
+
+        let low = timestamp(plan.p10);
+        let high = timestamp(plan.p90);
+        let range = format!("  P10 {low}  P90 {high}");
+        if title.chars().count() + range.chars().count() + 5 <= width {
+            title.push_str(&range);
         } else {
-            ""
-        };
-        let quantile = |stamp| {
-            let text = utc(stamp);
-            if width >= 110 {
-                text
-            } else {
-                text.chars().take(10).collect()
-            }
-        };
-        let title = format!(
-            "Projected finish · P50 {} UTC{condition}    P10 {}    P90 {}",
-            utc(plan.eta),
-            quantile(plan.p10),
-            quantile(plan.p90)
-        );
+            title.push_str(&format!("  P10 {:.10}  P90 {:.10}", low, high));
+        }
         let start = plan.at;
-        let end = plan.eta.max(start);
+        let end = plan.eta.max(start).max(projected[count - 1]);
         let cols = width - 11;
         let forecast = |col: usize| {
             let span = end as i128 - start as i128;
@@ -122,41 +152,30 @@ impl View {
         let mut rows = vec![top(
             width,
             &title,
-            if plan.conditional { GOLD } else { AQUA },
+            if plan.conditional { GOLD } else { VIOLET },
         )];
         let recorded = self.landed.len();
-        let note = if plan.eta <= self.at {
-            " · elapsed"
-        } else {
-            ""
-        };
-        let assumption = if plan.conditional && width < 98 {
-            " · conditional"
-        } else {
-            ""
-        };
-        // Forecast stages are frozen at the plan cut. Readback-only
-        // verification of existing pairs consumes time but adds no upload.
-        let proofs = plan
-            .unfinished()
-            .filter(|f| {
-                self.epochs.iter().any(|e| e.epoch == f.epoch && ready(e))
-                    && f.stages.iter().all(|s| {
-                        matches!(s.phase, Phase::Readback | Phase::Playback | Phase::Commit)
-                    })
-            })
-            .count();
-        let deliveries = count - proofs;
-        let stamp = if width >= 120 {
-            format!("  ·  {} UTC", utc(start))
-        } else {
-            String::new()
-        };
-        let summary = format!(
-            "{recorded} new landing{} recorded  ·  {count} projected  ·  {deliveries} deliveries + {proofs} proof only{assumption}{note}{stamp}",
-            if recorded == 1 { "" } else { "s" }
-        );
-        rows.push(card(width, &summary, MUTED));
+        let mut summary = Line::from(vec![
+            format!(" {} verified", self.verified()).fg(OK).bold(),
+            " · ".fg(MUTED),
+            format!("{count} projected").fg(AQUA).bold(),
+        ]);
+        if recorded > 0 {
+            let plural = if recorded == 1 { "" } else { "s" };
+            summary.push_span(" · ".fg(MUTED));
+            summary.push_span(format!("{recorded} new landing{plural} recorded").fg(BLUE));
+        }
+        if plan.conditional {
+            summary.push_span(" · conditional".fg(GOLD));
+        }
+        if plan.eta <= self.at {
+            summary.push_span(" · elapsed".fg(CORAL));
+        }
+        let stamp = format!(" · Plan {}", timestamp(start));
+        if summary.width() + stamp.chars().count() + 3 <= width {
+            summary.push_span(stamp.fg(MUTED));
+        }
+        rows.push(sides(width, summary));
 
         // Use the exact scheduled completion timestamps on a linear UTC
         // axis. The curve steps only on commits, regardless of epoch order.
@@ -182,18 +201,22 @@ impl View {
                 .collect();
             rows.push(sides(
                 width,
-                Line::from(vec![format!("{tick:>6} │").fg(MUTED), cells.fg(AQUA)]),
+                Line::from(vec![
+                    format!("{tick:>6}").fg(AQUA).bold(),
+                    " │".fg(MUTED),
+                    cells.fg(VIOLET),
+                ]),
             ));
         }
-        let ticks = (cols / 21).clamp(2, 9);
+        let ticks = (cols / 34).clamp(3, 9);
         let mut axis = vec![' '; cols];
         for i in 0..ticks {
             let col = i * (cols - 1) / (ticks - 1);
             let t = forecast(col);
             let label = if end.saturating_sub(start) < ticks as i64 * 86400 {
-                utc(t)
+                date(t, start)
             } else {
-                utc(t).chars().take(10).collect()
+                timestamp(t).chars().take(10).collect()
             };
             let len = label.chars().count();
             let offset = col.saturating_sub(len / 2).min(cols - len);
@@ -203,8 +226,9 @@ impl View {
         }
         rows.push(sides(
             width,
-            Line::from(format!("   UTC  {}", axis.into_iter().collect::<String>())).fg(MUTED),
+            Line::from(format!("  Date  {}", axis.into_iter().collect::<String>())).fg(MUTED),
         ));
+        rows.push(delivery_strip(width, start, end, &projected));
         rows.push(bottom(width));
         rows
     }
@@ -213,7 +237,7 @@ impl View {
         let cols = w - 14;
         let Some((first, last, values)) = timeline(&self.history, cols, self.at) else {
             return vec![
-                top(w, "Free disk", AQUA),
+                top(w, "Free disk", BLUE),
                 card(w, "", MUTED),
                 card(w, "Waiting for disk samples", MUTED),
                 card(w, "", MUTED),
@@ -224,7 +248,7 @@ impl View {
         let latest = values.last().copied().flatten().unwrap_or_default();
         let lo = values.iter().flatten().min().copied().unwrap_or(latest);
         let hi = values.iter().flatten().max().copied().unwrap_or(latest);
-        let mut rows = vec![top(w, &format!("Free disk · {}", size(latest)), AQUA)];
+        let mut rows = vec![top(w, &format!("Free disk · {}", size(latest)), BLUE)];
         if first == last {
             rows.push(card(w, "", MUTED));
             rows.push(card(w, "Waiting for next sample", MUTED));
@@ -254,22 +278,23 @@ impl View {
                     w,
                     Line::from(vec![
                         format!("{:>9} │", clip(&axis, 9)).fg(MUTED),
-                        plot.fg(AQUA),
+                        plot.fg(BLUE),
                     ]),
                 ));
             }
         }
         let axis = if first == last {
-            format!("Sampled {} UTC", clock(last))
+            format!("Sampled {}", clock(last))
         } else {
             let elapsed = duration(last - first);
-            let end = format!("{} UTC", clock(last));
-            format!(
-                "{}  {elapsed} {:>n$}",
-                clock(first),
-                end,
-                n = w.saturating_sub(12 + elapsed.len())
-            )
+            let end = clock(last);
+            let first = clock(first);
+            let full = format!("{first}  {elapsed}  {end}");
+            if full.len() + 4 <= w {
+                full
+            } else {
+                format!("{elapsed} to {end}")
+            }
         };
         rows.push(card(w, &axis, MUTED));
         rows.push(bottom(w));
@@ -285,10 +310,9 @@ impl View {
     ) -> Vec<Row> {
         let title = format!("{}–{}  {}", self.first, self.last, self.mode);
         let n = self.epochs.len();
+        let verified = self.verified();
         let counts = format!(
-            "{}/{} ready  {} missing{}",
-            self.pairs,
-            n,
+            "{verified}/{n} verified  {} missing{}",
             self.missing,
             self.unresolved()
         );
@@ -323,7 +347,19 @@ impl View {
             let split = w >= 68;
             let left = if split { ((w - 1) / 2).min(58) } else { w };
             let bar = left.saturating_sub(12);
-            let progress = self.pairs as f64 * 100. / n.max(1) as f64;
+            let progress = verified as f64 * 100. / n.max(1) as f64;
+            let filled = verified * bar / n.max(1);
+            let recorded = self.landed.len();
+            let mut status = format!("{} left", n.saturating_sub(verified));
+            if recorded > 0 {
+                let plural = if recorded == 1 { "" } else { "s" };
+                status.push_str(&format!(" · {recorded} new landing{plural}"));
+            } else if let Some(plan) = &self.plan
+                && verified < n
+                && plan.unfinished().next().is_some()
+            {
+                status.push_str(&format!(" · P50 {}", super::left(plan.eta, self.at)));
+            }
             let owners = match (self.controller, self.owners_checked) {
                 (None, _) => "Cached".to_owned(),
                 (_, Some(_)) if self.stale() => "Owners stale".to_owned(),
@@ -332,25 +368,20 @@ impl View {
             };
             let inventory = self
                 .inventory_at
-                .map_or_else(|| "R2 —".to_owned(), |t| format!("R2 {} UTC", clock(t)));
+                .map_or_else(|| "R2 —".to_owned(), |t| format!("R2 {}", clock(t)));
             let mut campaign = vec![
                 top(left, &title, mode_color),
                 card(left, &counts, TEXT),
-                card(
+                sides(
                     left,
-                    &format!("{}  {:>6}", meter(progress, bar), pct(progress)),
-                    OK,
+                    Line::from(vec![
+                        Span::raw(" "),
+                        "━".repeat(filled).fg(OK),
+                        "─".repeat(bar - filled).fg(MUTED),
+                        format!("  {:>6}", pct(progress)).fg(OK).bold(),
+                    ]),
                 ),
-                card(
-                    left,
-                    &format!(
-                        "{} prior  ·  {} new landing{}",
-                        self.audits,
-                        self.landed.len(),
-                        if self.landed.len() == 1 { "" } else { "s" }
-                    ),
-                    TEXT,
-                ),
+                card(left, &status, AQUA),
                 card(
                     left,
                     &format!("{owners}  {inventory}"),
@@ -369,18 +400,20 @@ impl View {
             if !repairs && w >= 90 && h >= 30 {
                 rows.extend(self.chart(w));
             }
-            rows.push(
-                Line::from(format!(
-                    "  {}",
-                    clip(
-                        self.host_average
-                            .as_deref()
-                            .unwrap_or("Host 1m   CPU —   RAM —"),
-                        w - 2
-                    )
-                ))
-                .fg(TEXT),
-            );
+            let usage = self
+                .host_average
+                .as_deref()
+                .unwrap_or("Host 1m   CPU —   RAM —");
+            let mut host = Line::from(format!("  {}", clip(usage, w - 2))).fg(TEXT);
+            if self.host_average.is_some() {
+                for note in [" · RAM excludes reclaimable cache", " · cache reclaimable"] {
+                    if host.width() + note.chars().count() <= w {
+                        host.push_span(note.fg(MUTED));
+                        break;
+                    }
+                }
+            }
+            rows.push(host);
         }
         if h >= 16
             && let Some(route) = &self.route_summary
@@ -390,6 +423,12 @@ impl View {
                 Line::from(format!("  Route   {}", clip(route, w - 10))).fg(MUTED),
             );
         }
+        if !repairs
+            && h >= 19
+            && let Some(counts) = self.lane_counts()
+        {
+            rows.push(Line::from(format!("  {}", clip(&counts, w - 2))).fg(VIOLET));
+        }
         rows.push(Line::from(format!("  {}", clip(&summary, w - 2))).fg(AQUA));
         if h >= 16
             && let Some(gate) = self.gates.first()
@@ -397,5 +436,52 @@ impl View {
             rows.push(Line::from(format!("  {}", clip(gate, w - 2))).fg(CORAL));
         }
         rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: i64 = 86_400;
+
+    #[test]
+    fn weekly_counts_include_boundary_ties_empty_weeks_and_the_partial_tail() {
+        let start = chrono::NaiveDate::from_ymd_opt(2027, 1, 1)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_local_timezone(local_time(0).unwrap().timezone())
+            .single()
+            .unwrap()
+            .timestamp();
+        let events = [1, 7, 7, 15, 22].map(|day| start + day * DAY);
+        let row = delivery_strip(90, start, events[4], &events);
+        assert_eq!(row.width(), 90);
+        assert!(row.to_string().contains(
+            "Deliveries · 7d ending  Jan 08 +3  Jan 15 +0  Jan 22 +1  Jan 23 +1 (partial)"
+        ));
+        let week = delivery_strip(90, start, events[2], &events[..3]);
+        assert!(week.to_string().contains("Jan 08 +3"));
+        assert!(!week.to_string().contains("partial"));
+    }
+
+    #[test]
+    fn long_forecasts_keep_every_delivery_and_the_last_date_at_all_widths() {
+        let events: Vec<_> = (1..=1000).map(|day| day * DAY).collect();
+        let end = *events.last().unwrap();
+        let date = timestamp(end);
+        for width in 90..=215 {
+            let strip = delivery_strip(width, 0, end, &events);
+            assert_eq!(strip.width(), width);
+            assert!(strip.to_string().contains(&date[..10]));
+            assert!(strip.to_string().contains("(partial)"));
+            let total: usize = strip
+                .spans
+                .iter()
+                .filter_map(|span| span.content.parse::<usize>().ok())
+                .sum();
+            assert_eq!(total, events.len());
+        }
     }
 }

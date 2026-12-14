@@ -90,6 +90,34 @@ pub(super) struct Runtime {
     binding: Option<Binding>,
 }
 
+// These fields only affect subsequent placements. Every running order
+// keeps its original CPU set, memory ceiling, source and destination.
+fn same_running_policy(mut old: Value, mut new: Value) -> bool {
+    for value in [&mut old, &mut new] {
+        value["ownership"] = Value::Null;
+        value["limits"]["max_lanes"] = Value::Null;
+        value["limits"]["initial_lanes"] = Value::Null;
+    }
+    old == new
+}
+
+#[test]
+fn renewal_only_retunes_the_next_lane_count() {
+    let cfg = json!({"assigned":[201],"ownership":"a","limits":{"max_lanes":5,"ram_per_lane":10,"floor":4}});
+    let mut next = cfg.clone();
+    next["ownership"] = json!("b");
+    next["limits"]["max_lanes"] = json!(8);
+    next["limits"]["initial_lanes"] = json!(5);
+    assert!(same_running_policy(cfg.clone(), next.clone()));
+    for key in ["ram_per_lane", "floor", "cpu_per_lane"] {
+        let mut edited = next.clone();
+        edited["limits"][key] = json!(99);
+        assert!(!same_running_policy(cfg.clone(), edited));
+    }
+    next["assigned"] = json!([202]);
+    assert!(!same_running_policy(cfg, next));
+}
+
 impl Runtime {
     pub fn new(db: &State, cfg: Config) -> Result<Self> {
         let release = reviewed(db, &cfg)?;
@@ -129,13 +157,11 @@ impl Runtime {
                 "cannot replace an active destination or scratch binding"
             );
             if db.epochs()?.iter().any(|e| e.operation.is_some()) || repair::active(db) > 0 {
-                let mut old = serde_json::to_value(&prior.cfg)?;
-                let mut new = serde_json::to_value(&cfg)?;
-                for value in [&mut old, &mut new] {
-                    value["ownership"] = Value::Null;
-                }
                 ensure!(
-                    old == new && release.source_revision == prior.release.source_revision,
+                    same_running_policy(
+                        serde_json::to_value(&prior.cfg)?,
+                        serde_json::to_value(&cfg)?
+                    ) && release.source_revision == prior.release.source_revision,
                     "changed runtime deferred until existing jobs drain"
                 );
             }

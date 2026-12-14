@@ -197,7 +197,7 @@ impl Phase {
             Upload => "Upload",
             Readback => "Readback",
             Playback => "Public playback",
-            Commit => "Commit pair",
+            Commit => "Publish .sha256",
             ReadyPair => "Ready pair",
             Landed => "Landed",
             Repair => "Repair",
@@ -223,6 +223,9 @@ pub struct Sample {
     /// Current memory charged to the complete operation cgroup, including children.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ram: Option<u64>,
+    /// Controller-side sample from the same operation's matched cgroup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<crate::memory::Usage>,
     /// The download child succeeded. Integrity verification still owns this stage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verifying_since: Option<i64>,
@@ -267,6 +270,7 @@ pub struct Epoch {
     pub held: bool,
     pub audit: bool,
     #[serde(default)]
+    // Optional full historical boundary receipt, independent of readiness.
     pub prior_verified: bool,
     pub status: Option<Value>,
     pub operation: Option<Uuid>,
@@ -275,6 +279,17 @@ pub struct Epoch {
     pub landed: Option<i64>,
 }
 impl Epoch {
+    /// The canonical archive and its checksum are the publication contract.
+    /// Never synthesize a local landing receipt or close an active invocation.
+    pub fn delivery_complete(&self) -> bool {
+        !self.held
+            && self.operation.is_none()
+            && self.owner.is_none()
+            && (self.phase == Phase::Landed
+                || self.inventory == "ready-pair"
+                    && matches!(self.phase, Phase::ReadyPair | Phase::Reconcile))
+    }
+
     pub fn new(epoch: u64, ts: i64) -> Self {
         Self {
             epoch,

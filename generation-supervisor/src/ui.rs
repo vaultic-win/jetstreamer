@@ -8,6 +8,7 @@ use crate::{
 };
 use anyhow::Result;
 use chrono::{DateTime, Datelike, Utc};
+use chrono_tz::Tz;
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
@@ -37,6 +38,8 @@ mod usage;
 use offload::Group;
 
 const AQUA: Color = Color::Rgb(87, 214, 205);
+const BLUE: Color = Color::Rgb(118, 180, 255);
+const VIOLET: Color = Color::Rgb(193, 161, 255);
 const OK: Color = Color::Rgb(151, 213, 127);
 const GOLD: Color = Color::Rgb(246, 193, 103);
 const CORAL: Color = Color::Rgb(249, 131, 123);
@@ -91,17 +94,47 @@ fn clip(s: &str, width: usize) -> String {
         format!("{}…", s.chars().take(width - 1).collect::<String>())
     }
 }
-fn utc(ts: i64) -> String {
-    DateTime::<Utc>::from_timestamp(ts, 0)
-        .map_or_else(|| "—".into(), |d| d.format("%Y-%m-%d %H:%M").to_string())
+fn display_zone(explicit: Option<&str>, system: Option<&str>) -> Tz {
+    explicit
+        .and_then(|s| {
+            let name = s.trim_start_matches(':');
+            name.strip_prefix("/usr/share/zoneinfo/")
+                .unwrap_or(name)
+                .parse()
+                .ok()
+        })
+        .or_else(|| {
+            system
+                .filter(|s| !matches!(*s, "Etc/UTC" | "UTC" | "Etc/GMT" | "GMT"))
+                .and_then(|s| s.parse().ok())
+        })
+        .unwrap_or(chrono_tz::America::New_York)
+}
+
+fn local_time(ts: i64) -> Option<DateTime<Tz>> {
+    static ZONE: std::sync::OnceLock<Tz> = std::sync::OnceLock::new();
+    let zone = ZONE.get_or_init(|| {
+        display_zone(
+            std::env::var("TZ").ok().as_deref(),
+            iana_time_zone::get_timezone().ok().as_deref(),
+        )
+    });
+    DateTime::<Utc>::from_timestamp(ts, 0).map(|d| d.with_timezone(zone))
+}
+
+fn timestamp(ts: i64) -> String {
+    local_time(ts).map_or_else(
+        || "—".into(),
+        |d| d.format("%Y-%m-%d %-I:%M %p %Z").to_string(),
+    )
+}
+fn clock(ts: i64) -> String {
+    local_time(ts).map_or_else(|| "—".into(), |d| d.format("%-I:%M %p %Z").to_string())
 }
 fn date(ts: i64, reference: i64) -> String {
-    match (
-        DateTime::<Utc>::from_timestamp(ts, 0),
-        DateTime::<Utc>::from_timestamp(reference, 0),
-    ) {
-        (Some(d), Some(r)) if d.year() == r.year() => d.format("%b %d %H:%M").to_string(),
-        _ => utc(ts),
+    match (local_time(ts), local_time(reference)) {
+        (Some(d), Some(r)) if d.year() == r.year() => d.format("%b %d %-I:%M %p %Z").to_string(),
+        _ => timestamp(ts),
     }
 }
 fn duration(secs: i64) -> String {
@@ -209,13 +242,8 @@ fn phase(e: &Epoch) -> String {
     if e.phase == Phase::Acquire && e.operation.is_some() && e.sample.verifying_since.is_some() {
         return "Check snapshot".into();
     }
-    if e.phase == Phase::ReadyPair {
-        return if e.prior_verified {
-            "Prior verified"
-        } else {
-            "Proof pending"
-        }
-        .into();
+    if e.delivery_complete() {
+        return "Verified".into();
     }
     e.phase.name().into()
 }
@@ -235,21 +263,28 @@ fn lane(e: &Epoch, f: Option<&Forecast>) -> String {
         None => "—".into(),
     }
 }
-fn healthy(e: &Epoch) -> Color {
-    if e.phase == Phase::External && e.owner.as_ref().is_some_and(|o| o.matched) {
-        return AQUA;
+fn stage_color(e: &Epoch) -> Color {
+    match e.phase {
+        Phase::Preflight | Phase::Acquire => BLUE,
+        Phase::Warmup | Phase::LocalChecks | Phase::ValidateFix => VIOLET,
+        Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit => OK,
+        Phase::Repair | Phase::Reconcile => GOLD,
+        Phase::Attention => CORAL,
+        _ => AQUA,
     }
+}
+fn healthy(e: &Epoch) -> Color {
     if e.held || e.phase == Phase::Attention || e.owner.as_ref().is_some_and(|o| !o.matched) {
         CORAL
-    } else if e.phase == Phase::Landed {
+    } else if e.delivery_complete() {
         OK
-    } else if matches!(
-        e.phase,
-        Phase::Repair | Phase::ValidateFix | Phase::Reconcile
-    ) {
-        GOLD
-    } else if e.owner.is_some() {
-        AQUA
+    } else if admitted(e)
+        || matches!(
+            e.phase,
+            Phase::Repair | Phase::ValidateFix | Phase::Reconcile
+        )
+    {
+        stage_color(e)
     } else {
         TEXT
     }
@@ -431,10 +466,10 @@ impl Recovery {
             lines.push(format!("Summary   {summary}"));
         }
         if self.checked > 0 {
-            lines.push(format!("Last update   {} UTC", utc(self.checked)));
+            lines.push(format!("Last update   {}", timestamp(self.checked)));
         }
         if self.due > 0 {
-            lines.push(format!("Next check    {} UTC", utc(self.due)));
+            lines.push(format!("Next check    {}", timestamp(self.due)));
         }
         lines
     }
@@ -464,17 +499,13 @@ struct View {
     traffic: Option<serde_json::Value>,
     gates: Vec<String>,
     failures: BTreeMap<u64, String>,
-    pairs: usize,
     missing: usize,
-    audits: usize,
 }
 impl View {
     fn read(db: &State) -> Result<Self> {
         let tx = db.conn.unchecked_transaction()?;
         let epochs = db.epochs()?;
-        let pairs = epochs.iter().filter(|e| ready(e)).count();
         let missing = epochs.iter().filter(|e| e.inventory == "missing").count();
-        let audits = epochs.iter().filter(|e| e.audit).count();
         let failures = state::get::<BTreeMap<u64, String>>(&tx, "status_failures")?
             .unwrap_or_default()
             .into_iter()
@@ -715,9 +746,7 @@ impl View {
             traffic,
             gates,
             failures,
-            pairs,
             missing,
-            audits,
         })
     }
 
@@ -813,7 +842,7 @@ impl View {
                 n => format!(
                     "Service limit in {} ({}) · ",
                     duration(n),
-                    limit.format("%H:%M UTC")
+                    clock(limit.timestamp())
                 ),
             })
             .unwrap_or_default();
@@ -830,8 +859,11 @@ impl View {
     fn forecast(&self, e: &Epoch) -> Option<&Forecast> {
         self.forecasts.get(&e.epoch)
     }
+    fn verified(&self) -> usize {
+        self.epochs.iter().filter(|e| e.delivery_complete()).count()
+    }
     fn remaining(&self) -> usize {
-        self.epochs.len().saturating_sub(self.pairs)
+        self.epochs.len() - self.verified()
     }
     fn active(&self) -> Vec<&Epoch> {
         self.epochs.iter().filter(|e| admitted(e)).collect()
@@ -850,7 +882,7 @@ impl View {
         let mut rows = self.epochs.iter().collect::<Vec<_>>();
         rows.sort_by_key(|e| {
             (
-                ready(e),
+                e.delivery_complete(),
                 self.forecast(e).map(|f| f.start).unwrap_or(i64::MAX),
                 e.epoch,
             )
@@ -939,10 +971,9 @@ impl View {
                 .is_some_and(|ts| !(0..=125).contains(&self.at.saturating_sub(ts)))
     }
     fn freshness(&self) -> String {
-        let inventory = self.inventory_at.map_or_else(
-            || "not sampled".to_owned(),
-            |ts| format!("{} UTC", date(ts, self.at)),
-        );
+        let inventory = self
+            .inventory_at
+            .map_or_else(|| "not sampled".to_owned(), |ts| date(ts, self.at));
         let owners = self.owners_checked.map_or_else(
             || "pending".to_owned(),
             |ts| format!("{} ago", duration(self.at.saturating_sub(ts).max(0))),
@@ -957,10 +988,10 @@ impl View {
     }
     fn headline(&self) -> String {
         format!(
-            "Epochs {}–{}   {}/{} ready pairs   {} missing{}   {}",
+            "Epochs {}–{}   {}/{} verified   {} missing{}   {}",
             self.first,
             self.last,
-            self.pairs,
+            self.verified(),
             self.epochs.len(),
             self.missing,
             self.unresolved(),
@@ -968,43 +999,47 @@ impl View {
         )
     }
     fn unresolved(&self) -> String {
-        let n = self.remaining() - self.missing;
+        let n = self.remaining().saturating_sub(self.missing);
         if n == 0 {
             String::new()
         } else {
             format!("   {n} unresolved")
         }
     }
-    fn proofs(&self) -> String {
-        format!(
-            "{} prior accepted playback audit{}    {} new landing{}",
-            self.audits,
-            if self.audits == 1 { "" } else { "s" },
-            self.landed.len(),
-            if self.landed.len() == 1 { "" } else { "s" }
-        )
-    }
-    fn backlog(&self) -> (usize, usize, usize) {
-        let prior = self
-            .epochs
-            .iter()
-            .filter(|e| {
-                ready(e) && e.prior_verified && !e.held && !self.landed.contains_key(&e.epoch)
-            })
-            .count();
-        let pending = self
-            .epochs
-            .iter()
-            .filter(|e| {
-                ready(e) && !e.held && !e.prior_verified && !self.landed.contains_key(&e.epoch)
-            })
-            .count();
+    fn delivery_summary(&self) -> String {
+        let mut summary = format!("{} remaining", self.remaining());
+        let recorded = self.landed.len();
+        if recorded > 0 {
+            let plural = if recorded == 1 { "" } else { "s" };
+            summary.push_str(&format!(" · {recorded} new landing{plural}"));
+        }
         let disputed = self
             .epochs
             .iter()
             .filter(|e| e.held && (ready(e) || e.phase == Phase::Landed))
             .count();
-        (prior, pending, disputed)
+        if disputed > 0 {
+            summary.push_str(&format!(" · {disputed} disputed"));
+        }
+        summary
+    }
+    fn lane_counts(&self) -> Option<String> {
+        let p = self.plan.as_ref()?;
+        let mut counts = format!(
+            "Forecast {} slot{}",
+            p.slots,
+            if p.slots == 1 { "" } else { "s" }
+        );
+        if p.target != 0 || p.proven != 0 || p.trial != 0 {
+            counts.push_str(&format!(
+                " · Target {} · Proven high-water {}",
+                p.target, p.proven
+            ));
+            if p.trial > 0 {
+                counts.push_str(&format!(" · Trial {}", p.trial));
+            }
+        }
+        Some(counts)
     }
     fn activity(&self) -> String {
         let active = self.epochs.iter().filter(|e| admitted(e)).count();
@@ -1017,19 +1052,15 @@ impl View {
         }
         summary
     }
-    fn verification(&self) -> String {
-        let (prior, pending, disputed) = self.backlog();
-        format!("Pairs   {prior} prior verified   {pending} pending proof   {disputed} disputed")
-    }
     fn range(&self) -> String {
-        if self.remaining() == 0 && self.backlog().1 == 0 && self.backlog().2 == 0 {
+        if self.remaining() == 0 {
             return "All archive and sidecar pairs verified".into();
         }
         match &self.plan {
             None => "Awaiting first committed forecast".into(),
             Some(p) => format!(
-                "Finish {} UTC    Left {}    {}    Plan {}{}",
-                utc(p.eta),
+                "Finish {}    Left {}    {}    Plan {}{}",
+                timestamp(p.eta),
                 left(p.eta, self.at),
                 movement(p.eta, p.previous),
                 p.id,
@@ -1050,7 +1081,7 @@ impl View {
         // Prioritize the assumed start when the whole explanation cannot fit.
         let mut notes = Vec::new();
         if include_release && p.conditional {
-            let release = format!("Assumes release {} UTC", date(p.assumed_release, self.at));
+            let release = format!("Assumes release {}", date(p.assumed_release, self.at));
             if release.chars().count() <= room {
                 notes.push(release);
             }
@@ -1083,7 +1114,7 @@ impl View {
             .fold(0u64, |n, s| n.saturating_add(s.bytes));
         match &self.plan {
             Some(p) => format!(
-                "{}   Free {}   Growth {}   Reserve {}   Balance {}{}   Parked {}   {} lane{}",
+                "{}   Free {}   Growth {}   Reserve {}   Balance {}{}   Parked {}",
                 label(&self.node),
                 size(p.free),
                 size(p.growth),
@@ -1095,8 +1126,6 @@ impl View {
                 },
                 size(p.free.abs_diff(p.growth.saturating_add(p.floor))),
                 size(parked),
-                p.slots,
-                if p.slots == 1 { "" } else { "s" }
             ),
             None => format!(
                 "{}    Parked {}    Waiting for capacity measurements",
@@ -1106,7 +1135,7 @@ impl View {
         }
     }
     fn progress(&self, e: &Epoch) -> String {
-        if self.landed.contains_key(&e.epoch) || (e.prior_verified && !e.held) {
+        if e.delivery_complete() {
             return "100%".into();
         }
         if ready(e) && !admitted(e) {
@@ -1117,16 +1146,10 @@ impl View {
             .map_or_else(|| "—".into(), pct)
     }
     fn schedule(&self, e: &Epoch) -> String {
-        if let Some(ts) = self.landed.get(&e.epoch) {
-            return format!("Verified {}", date(*ts, self.at));
-        }
-        if ready(e) && !admitted(e) && !e.held {
-            if e.prior_verified {
-                return "Previous pair verified".into();
-            }
-            return self.forecast(e).map_or_else(
-                || "Pair present · proof pending".into(),
-                |f| format!("Validate by {} · conditional", date(f.eta, self.at)),
+        if e.delivery_complete() {
+            return self.landed.get(&e.epoch).map_or_else(
+                || "Archive + checksum verified".into(),
+                |ts| format!("Verified {}", date(*ts, self.at)),
             );
         }
         self.forecast(e).map_or_else(
@@ -1169,9 +1192,12 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
     for line in &v.gates {
         writeln!(out, "{line}")?;
     }
+    writeln!(out, "{}", v.delivery_summary())?;
+    if let Some(counts) = v.lane_counts() {
+        writeln!(out, "{counts}")?;
+    }
     if !entire {
         writeln!(out, "{}", v.freshness())?;
-        writeln!(out, "{}    {}", v.proofs(), v.verification())?;
         writeln!(out, "{}", v.capacity())?;
         if !v.recovery.is_empty() {
             writeln!(out, "{}", v.repair_counts(usize::MAX))?;
@@ -1196,9 +1222,7 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
     }
     writeln!(
         out,
-        "{}\n{}\n{}\n{}\n{}",
-        v.proofs(),
-        v.verification(),
+        "{}\n{}\n{}",
         v.range(),
         v.confidence(usize::MAX, true),
         v.resources()
@@ -1210,7 +1234,7 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
     let rows = v.all();
     writeln!(
         out,
-        "\n{:<6} {:<13} {:<17} {:>7}   Schedule UTC",
+        "\n{:<6} {:<13} {:<17} {:>7}   Schedule",
         "Epoch", "Host", "Phase", "Step"
     )?;
     if rows.is_empty() {
@@ -1234,7 +1258,7 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
                 writeln!(out, "       {line}")?;
             }
         }
-        if (!ready(e) || e.held || (!e.prior_verified && !v.landed.contains_key(&e.epoch)))
+        if !e.delivery_complete()
             && let Some(f) = v.forecast(e)
         {
             writeln!(
@@ -1337,7 +1361,7 @@ impl View {
             lines.push(format!(
                 "Invocation {}    Observed {}",
                 label(&o.iid),
-                utc(o.observed)
+                timestamp(o.observed)
             ));
         }
         if e.phase == Phase::External {
@@ -1357,6 +1381,15 @@ impl View {
             let mut measurements = vec![];
             if let Some(bytes) = sample.ram {
                 measurements.push(format!("RAM {}", size(bytes)));
+            }
+            if let Some(m) = sample.memory {
+                measurements.push(format!(
+                    "Anon {}    File {}    Working set {}    Peak working set {}",
+                    size(m.anon),
+                    size(m.file),
+                    size(m.working),
+                    size(m.peak_working)
+                ));
             }
             if let Some(slot) = sample.slot {
                 let label = if e.private_tail.is_some() && e.phase == Phase::Generate {
@@ -1409,16 +1442,19 @@ impl View {
                 ));
             }
         }
-        if let Some(f) = self.forecast(e).filter(|f| !f.stages.is_empty()) {
+        if let Some(f) = self
+            .forecast(e)
+            .filter(|f| !e.delivery_complete() && !f.stages.is_empty())
+        {
             if !f.assumption.is_empty() && f.assumption.trim() != e.reason.trim() {
                 lines.push(format!("Assumption    {}", label(&f.assumption)));
             }
             lines.push(format!(
-                "Forecast   Lane {}   Reserve {}   {} {} UTC",
+                "Forecast   Lane {}   Reserve {}   {} {}",
                 lane(e, Some(f)),
                 size(f.reserve),
                 if f.plan_only { "Model end" } else { "Finish" },
-                utc(f.eta)
+                timestamp(f.eta)
             ));
             if f.plan_only {
                 lines.push(
@@ -1437,7 +1473,7 @@ impl View {
             }
             lines.push(format!(
                 "{:<16}  {:<16}  {:>10}",
-                "Planned stage", "End UTC", "Duration"
+                "Planned stage", "End", "Duration"
             ));
             for stage in &f.stages {
                 lines.push(format!(
@@ -1456,7 +1492,8 @@ impl View {
                     .or_else(|| s.pointer("/payload/sampled_at_utc"))
             })
             .and_then(|s| s.as_str())
-            .map_or_else(|| "—".into(), label);
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map_or_else(|| "—".into(), |t| timestamp(t.timestamp()));
         lines.push(format!(
             "R2   {}    New landing {}    Status sample {}",
             label(&e.inventory),
@@ -1479,13 +1516,13 @@ impl View {
     fn schedule_list(&self, width: usize) -> List {
         let mut items = vec![];
         for e in self.all() {
-            let f = self.forecast(e);
-            let l = if ready(e) && !admitted(e) {
+            let f = self.forecast(e).filter(|_| !e.delivery_complete());
+            let l = if e.delivery_complete() {
                 "—".into()
             } else {
                 lane(e, f)
             };
-            let p = if self.landed.contains_key(&e.epoch) || (e.prior_verified && !e.held) {
+            let p = if e.delivery_complete() {
                 "100%".into()
             } else if ready(e) || e.held || !admitted(e) {
                 "—".into()
@@ -1501,7 +1538,7 @@ impl View {
                 let label = if limit.timestamp() <= self.at {
                     "Check service timer".into()
                 } else {
-                    format!("Service limit {}", limit.format("%H:%M UTC"))
+                    format!("Service limit {}", clock(limit.timestamp()))
                 };
                 if width < 54 {
                     label
@@ -1512,8 +1549,8 @@ impl View {
                 self.schedule(e)
             };
             let line = format!("{l:>3} {:>5}  {:<16} {p:>6}", e.epoch, clip(&name, 16));
-            let rows = if width >= 95 {
-                vec![format!("{line}  {info:<48}  {resource:>9}")]
+            let rows = if width >= 112 {
+                vec![format!("{line}  {info:<64}  {resource:>9}")]
             } else if width >= 54 {
                 vec![format!("{line}   {resource:>9}"), format!("    {info}")]
             } else {
@@ -1522,9 +1559,7 @@ impl View {
                     info
                 } else if f.is_some_and(|f| f.plan_only) {
                     format!("Model {eta}")
-                } else if self.landed.contains_key(&e.epoch)
-                    || (ready(e) && e.prior_verified && !e.held)
-                {
+                } else if e.delivery_complete() {
                     info
                 } else if ready(e) {
                     format!("Review {eta}")
@@ -1539,7 +1574,7 @@ impl View {
             items.push(Item {
                 group: Group::Other,
                 key: format!("epoch:{}", e.epoch),
-                rows,
+                rows: rows.into_iter().map(|row| clip(&row, width)).collect(),
                 tint: self
                     .recovery
                     .get(&e.epoch)
@@ -1547,10 +1582,10 @@ impl View {
                 detail: self.details(e),
             });
         }
-        let header = if width >= 95 {
+        let header = if width >= 112 {
             format!(
-                "{:>3} {:>5}  {:<16} {:>6}  {:<48}  {:>9}",
-                "Ln", "Epoch", "State", "Est.", "Start UTC → Finish UTC  /  Remaining", "Reserve"
+                "{:>3} {:>5}  {:<16} {:>6}  {:<64}  {:>9}",
+                "Ln", "Epoch", "State", "Est.", "Start → Finish  /  Remaining", "Reserve"
             )
         } else if width >= 54 {
             format!(
@@ -1658,7 +1693,7 @@ impl View {
             })
             .collect();
         let columns = "Epoch  Kind       Copy               Bytes       Age";
-        let header = if width >= 95 {
+        let header = if width >= 112 {
             format!("{columns}   Transfer / release gate")
         } else if width >= columns.len() {
             columns.to_owned()
@@ -1685,9 +1720,9 @@ impl View {
                 vec![format!("{:>4}  {eta:<16}  {delta}",r.id),format!("      {reason}")]
             };
             Item{group:Group::Other,key:r.id.to_string(),rows,tint:if r.previous.is_some_and(|p|p<r.eta){GOLD}else{TEXT},
-                detail:vec![format!("Plan {}   Captured {} UTC",r.id,utc(r.at)),format!("Finish {}    P10 {low}    P90 {high}",utc(r.eta)),reason]}
+                detail:vec![format!("Plan {}   Captured {}",r.id,timestamp(r.at)),format!("Finish {}    P10 {low}    P90 {high}",timestamp(r.eta)),reason]}
         }).collect();
-        List{header:if width>=105 {"  Rev  Measured UTC      Finish UTC        Change          P10 UTC           P90 UTC           Constraint"}else{" Rev  Finish UTC        Change"}.into(),items,empty:"No committed forecast revisions."}
+        List{header:if width>=105 {"  Rev  Measured      Finish        Change          P10           P90           Constraint"}else{" Rev  Finish        Change"}.into(),items,empty:"No committed forecast revisions."}
     }
 }
 
@@ -1725,8 +1760,7 @@ impl Browser {
     }
     fn plan_header(&self, v: &View, w: usize, h: usize) -> Vec<Row> {
         let mut rows = Vec::new();
-        let wide = w >= 94;
-        let medium = w >= 68;
+        let wide = w >= 114;
         let compact = h < 19 || self.detail;
         let title = v.headline();
         if title.chars().count() + 2 <= w {
@@ -1736,13 +1770,10 @@ impl Browser {
             }
             heading.push(format!("  {title}").fg(TEXT).bold());
             rows.push(Line::from(heading));
-            if !compact {
-                rows.push(Line::from(format!("  {}", v.proofs())).fg(OK));
-            }
         } else {
             let inventory = format!(
-                "{}/{} ready pairs   {} missing",
-                v.pairs,
+                "{}/{} verified   {} missing",
+                v.verified(),
                 v.epochs.len(),
                 v.missing
             );
@@ -1750,7 +1781,7 @@ impl Browser {
                 rows.push(Line::from(inventory).fg(TEXT).bold());
             } else {
                 rows.push(
-                    Line::from(format!("{}/{} ready", v.pairs, v.epochs.len()))
+                    Line::from(format!("{}/{} verified", v.verified(), v.epochs.len()))
                         .fg(TEXT)
                         .bold(),
                 );
@@ -1766,17 +1797,9 @@ impl Browser {
             } else {
                 rows.push(Line::from(mode).fg(MUTED));
             }
-            let proofs = format!(
-                "{} prior audits   {} new landings",
-                v.audits,
-                v.landed.len()
-            );
-            if !compact && proofs.len() <= w {
-                rows.push(Line::from(proofs).fg(OK));
-            } else if !compact {
-                rows.push(Line::from(format!("{} prior audits", v.audits)).fg(OK));
-                rows.push(Line::from(format!("{} new landings", v.landed.len())).fg(OK));
-            }
+        }
+        if !compact {
+            rows.push(Line::from(clip(&format!("  {}", v.delivery_summary()), w)).fg(OK));
         }
         if let Some(route) = &v.route_summary {
             rows.push(Line::from(clip(&format!("  Route   {route}"), w)).fg(AQUA));
@@ -1785,14 +1808,8 @@ impl Browser {
             let counts = v.repair_counts(w.saturating_sub(2));
             rows.push(Line::from(format!("  {counts}")).fg(AQUA).bold());
         }
-        if !compact {
-            let (prior, pending, disputed) = v.backlog();
-            let proof = if medium {
-                v.verification()
-            } else {
-                format!("{prior} verified  {pending} pending  {disputed} held")
-            };
-            rows.push(Line::from(format!("  {proof}")).fg(if disputed > 0 { CORAL } else { GOLD }));
+        if !compact && let Some(counts) = v.lane_counts() {
+            rows.push(Line::from(clip(&format!("  {counts}"), w)).fg(VIOLET));
         }
         if h >= 15 || v.stale() {
             let freshness = if w >= 68 {
@@ -1810,7 +1827,7 @@ impl Browser {
                 if v.stale() {
                     format!("Stale check · R2 {time}")
                 } else {
-                    format!("R2 snapshot {time} UTC")
+                    format!("R2 snapshot {time}")
                 }
             };
             rows.push(Line::from(format!("  {freshness}")).fg(if v.stale() {
@@ -1819,10 +1836,7 @@ impl Browser {
                 MUTED
             }));
         }
-        if wide
-            || v.plan.is_none()
-            || (v.remaining() == 0 && v.backlog().1 == 0 && v.backlog().2 == 0)
-        {
+        if wide || v.plan.is_none() || v.remaining() == 0 {
             rows.push(Line::from(format!("  {}", v.range())).fg(TEXT).bold());
             if !compact {
                 rows.push(
@@ -1831,7 +1845,7 @@ impl Browser {
             }
         } else if let Some(p) = &v.plan {
             let tag = if p.conditional { " · conditional" } else { "" };
-            let mut finish = format!("  Finish {} UTC", utc(p.eta));
+            let mut finish = format!("  Finish {}", timestamp(p.eta));
             if w >= 43 {
                 finish.push_str(&format!("  {}", left(p.eta, v.at)));
             }
@@ -1843,7 +1857,7 @@ impl Browser {
                 let detail = if w < 64 {
                     tag.to_owned()
                 } else if p.conditional {
-                    format!("  ·  Assumes release {} UTC", date(p.assumed_release, v.at))
+                    format!("  ·  Assumes release {}", date(p.assumed_release, v.at))
                 } else {
                     format!("  ·  {}", label(&p.bottleneck))
                 };
@@ -1867,14 +1881,13 @@ impl Browser {
                 v.resources()
             } else if w >= 64 {
                 format!(
-                    "Free {}   Growth {}   Floor {}   Lanes {}",
+                    "Free {}   Growth {}   Floor {}",
                     size(p.free),
                     size(p.growth),
-                    size(p.floor),
-                    p.slots
+                    size(p.floor)
                 )
             } else {
-                format!("Free {}   Lanes {}", size(p.free), p.slots)
+                format!("Free {}", size(p.free))
             };
             rows.push(Line::from(format!("  {caption}")).fg(AQUA));
         }
@@ -2358,6 +2371,9 @@ mod tests {
             previous: Some(at + 3100),
             assumed_release: at + 200,
             slots: 1,
+            target: 0,
+            proven: 0,
+            trial: 0,
             free: 2_000_000_000_000,
             floor: 200_000_000_000,
             growth: 100_000_000_000,
@@ -2857,10 +2873,14 @@ mod tests {
             for width in [42, 77, 137] {
                 let plan = v.schedule_list(width);
                 let row = &plan.items[0];
-                assert!(row.rows.join(" ").contains("Service limit 01:33 UTC"));
+                assert!(
+                    row.rows
+                        .join(" ")
+                        .contains(&format!("Service limit {}", clock(5600)))
+                );
                 assert!(!row.rows.join(" ").contains("Model"));
                 let lanes = v.lanes(width);
-                assert!(lanes.items[0].rows.join(" ").contains("01:33 UTC"));
+                assert!(lanes.items[0].rows.join(" ").contains(&clock(5600)));
                 assert!(!row.detail.join(" ").contains("Finish "));
             }
         }
@@ -2868,7 +2888,7 @@ mod tests {
         v.traffic.as_mut().unwrap()["service_seconds_left"] = serde_json::json!(90);
         let expired = v.schedule_list(77).items[0].rows.join(" ");
         assert!(expired.contains("Check service timer"));
-        assert!(!expired.contains("01:33"));
+        assert!(!expired.contains(&clock(5600)));
         assert_eq!(v.forecast(&e).unwrap().eta, 6300);
         Ok(())
     }
@@ -2885,7 +2905,7 @@ mod tests {
         t["service_seconds_left"] = serde_json::json!(3610);
         v.epochs = vec![e.clone()];
         let schedule = |v: &View| v.schedule_list(77).items[0].rows.join(" ");
-        assert!(schedule(&v).contains("01:33 UTC"));
+        assert!(schedule(&v).contains(&clock(5600)));
         for (key, bad) in [
             ("generation", serde_json::json!(2)),
             ("at", serde_json::json!(1849)),
@@ -2923,8 +2943,8 @@ mod tests {
         plan(&db)?;
         let all = text(&r, true)?;
         assert!(
-            all.contains("0/3 ready pairs")
-                && all.contains("0 new landings")
+            all.contains("0/3 verified")
+                && all.contains("3 remaining")
                 && all.contains("P10")
                 && all.contains("earlier")
                 && all.contains("conditional")
@@ -2977,15 +2997,26 @@ mod tests {
                 .join(" ")
                 .contains("Gate storage   missing lock")
         );
-        // The accepted landing has no unfinished stages. The prior ready pair
-        // still needs verification, so its forecast must remain in the graph.
-        v.plan.as_mut().unwrap().epochs[2].stages.clear();
-        assert!(v.chart(100)[1].to_string().contains("2 projected"));
+        // Both the authenticated pair and the new landing are complete.
+        let p = v.plan.as_mut().unwrap();
+        p.epochs[0].stages.clear();
+        p.epochs[2].stages.clear();
+        assert!(v.chart(100)[1].to_string().contains("1 projected"));
+        assert_eq!(v.verified(), 2);
+        assert_eq!(v.progress(&old), "100%");
+        assert_eq!(
+            v.lanes(100)
+                .items
+                .iter()
+                .filter(|i| i.key.starts_with("epoch:"))
+                .count(),
+            1
+        );
         let out = text(&r, false)?;
         for part in [
-            "2/3 ready pairs",
+            "2/3 verified",
             "1 missing",
-            "1 prior accepted playback audit",
+            "1 remaining",
             "1 new landing",
             "stale status",
             "missing lock",
@@ -3001,7 +3032,7 @@ mod tests {
                 .map(|line| clip(&line.to_string(), width))
                 .collect::<Vec<_>>()
                 .join("\n");
-            for part in ["2/3 ready", "1 missing", "1 prior", "1 new landing"] {
+            for part in ["2/3 verified", "1 missing", "1 left", "1 new landing"] {
                 assert!(display.contains(part), "{part} at {width}");
             }
         }
@@ -3242,6 +3273,13 @@ mod tests {
             sps: Some(3.5),
             tps: Some(0.),
             ram: Some(4_000_000_000),
+            memory: Some(crate::memory::Usage {
+                current: 4_000_000_000,
+                anon: 2_500_000_000,
+                file: 1_200_000_000,
+                working: 3_000_000_000,
+                peak_working: 3_600_000_000,
+            }),
             resident: 15_000_000_000,
             ..Default::default()
         };
@@ -3254,6 +3292,9 @@ mod tests {
         view.at = now;
         let p = view.plan.as_mut().unwrap();
         p.slots = 4;
+        p.target = 6;
+        p.proven = 5;
+        p.trial = 7;
         p.at = now;
         assert_eq!(view.active().len(), 1);
         for width in [80, 140] {
@@ -3275,7 +3316,10 @@ mod tests {
                 "1 active",
                 "1 queued",
                 "1 held",
-                "0 pending proof",
+                "Forecast 4 slots",
+                "Target 6",
+                "Proven high-water 5",
+                "Trial 7",
                 "Est. idle 3/4",
                 "202  Op",
                 "Warm up",
@@ -3296,6 +3340,17 @@ mod tests {
                 "Retry in 1m 30s",
             ] {
                 assert!(display.contains(expected), "{expected} in {display}");
+            }
+            assert!(
+                list.items[0]
+                    .detail
+                    .join(" ")
+                    .contains("Anon 2.5GB    File 1.2GB")
+            );
+            if width == 140 {
+                for part in ["Anon", "File", "2.5GB", "1.2GB"] {
+                    assert!(display.contains(part), "{part} in {display}");
+                }
             }
             for hidden in [
                 "P10",
@@ -3431,7 +3486,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_verification_is_separate_from_delivery_and_queue_counts() -> Result<()> {
+    fn verified_pairs_leave_only_missing_and_held_deliveries_in_the_forecast() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         plan(&db)?;
         let mut view = View::read(&reader)?;
@@ -3458,20 +3513,23 @@ mod tests {
                 let mut f = prototype.clone();
                 f.epoch = e.epoch;
                 if ready(e) {
-                    f.stages[0].phase = Phase::Readback;
+                    f.stages.clear();
                 }
                 f
             })
             .collect();
+        assert_eq!(view.verified(), 52);
+        assert_eq!(view.remaining(), 48);
+        assert_eq!(view.lanes(100).items.len(), 48);
+        assert!(view.capacity().contains("47 queued  1 held"));
+        let chart = view.chart(120);
+        let caption = chart[1].to_string();
         assert!(
-            view.capacity()
-                .contains("47 queued  1 held  52 pending proof")
-        );
-        let caption = view.chart(120)[1].to_string();
-        assert!(
-            caption.contains("100 projected") && caption.contains("48 deliveries + 52 proof only"),
+            caption.contains("52 verified") && caption.contains("48 projected"),
             "{caption}"
         );
+        assert!(!caption.contains("proof") && !caption.contains("0 new landings"));
+        assert!(chart[6].to_string().contains("+48 (partial)"));
         Ok(())
     }
 
@@ -3494,7 +3552,7 @@ mod tests {
         p.epochs[0].eta = end;
         p.epochs[1].eta = start + (end - start) / 4;
         p.epochs[2].stages.clear();
-        view.pairs = 2;
+        view.epochs[2].phase = Phase::Landed;
         view.missing = 1;
         view.landed.insert(203, start - 10);
         for (width, height) in [(120, 40), (215, 53)] {
@@ -3505,13 +3563,14 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n");
             for expected in [
-                "Projected finish · P50 2028-03-24 18:20 UTC",
+                format!("Projected finish · P50 {}", timestamp(end)).as_str(),
                 "conditional",
-                "P10 2027-10-25 23:45",
-                "P90 2029-02-06 04:55",
+                format!("P10 {}", timestamp(stamp("2027-10-25T23:45:00Z"))).as_str(),
+                format!("P90 {}", timestamp(stamp("2029-02-06T04:55:00Z"))).as_str(),
                 "1 new landing recorded",
                 "2 projected",
-                "2/3 ready",
+                "1/3 verified",
+                "RAM excludes reclaimable cache",
                 "Host 1m   CPU 27%   RAM 10GB",
                 "╭─ Lanes",
             ] {
@@ -3519,8 +3578,8 @@ mod tests {
             }
             let chart = view.chart(width);
             assert!(chart.iter().all(|row| row.width() == width));
-            assert!(chart[5].to_string().contains("2026-12-15"));
-            assert!(chart[5].to_string().contains("2028-03-24"));
+            assert!(chart[5].to_string().contains(&timestamp(start)[..10]));
+            assert!(chart[5].to_string().contains(&timestamp(end)[..10]));
             assert!(chart[5].to_string().contains("2027-"));
             // The first commit occurs a quarter of the way across. The
             // second commit must only fill the top row at the right edge.
@@ -3680,7 +3739,7 @@ mod tests {
         v.owners_checked = Some(v.at);
         // An automatic import can be fully proved already and absent from the waiting queue.
         v.epochs[1].inventory = "ready-pair".into();
-        v.epochs[1].prior_verified = true;
+        assert!(v.epochs[1].delivery_complete());
         v.storage.push(row);
         v.storage.push(second);
         let list = v.lanes(75);
@@ -3779,8 +3838,42 @@ mod tests {
     }
 
     #[test]
+    fn display_zone_respects_overrides_and_instant_specific_daylight_saving() {
+        let eastern = display_zone(None, Some("Etc/UTC"));
+        assert_eq!(eastern, chrono_tz::America::New_York);
+        assert_eq!(display_zone(None, None), eastern);
+        assert_eq!(
+            display_zone(None, Some("Asia/Tokyo")),
+            chrono_tz::Asia::Tokyo
+        );
+        assert_eq!(
+            display_zone(Some("UTC"), Some("Asia/Tokyo")),
+            chrono_tz::UTC
+        );
+        assert_eq!(
+            display_zone(Some("America/Chicago"), Some("UTC")),
+            chrono_tz::America::Chicago
+        );
+        assert_eq!(
+            display_zone(Some(":/usr/share/zoneinfo/Europe/London"), None),
+            chrono_tz::Europe::London
+        );
+        let wall = |rfc: &str| {
+            DateTime::parse_from_rfc3339(rfc)
+                .unwrap()
+                .with_timezone(&eastern)
+                .format("%-I:%M %p %Z")
+                .to_string()
+        };
+        assert_eq!(wall("2026-03-08T06:59:00Z"), "1:59 AM EST");
+        assert_eq!(wall("2026-03-08T07:00:00Z"), "3:00 AM EDT");
+        assert_eq!(wall("2026-07-02T17:00:00Z"), "1:00 PM EDT");
+    }
+
+    #[test]
     fn year_boundary_and_elapsed_etas() {
-        assert!(date(1_767_225_600, 1_767_225_599).starts_with("2026-01-01"));
+        let ts = 1_767_225_600;
+        assert_eq!(date(ts, ts - 370 * 86_400), timestamp(ts));
         assert_eq!(left(900, 910), "late 10s");
         assert_eq!(movement(10, Some(5)), "5s later");
         assert_eq!(meter(100., 8), "━━━━━━━━");

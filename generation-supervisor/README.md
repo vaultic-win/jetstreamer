@@ -2,7 +2,7 @@
 
 A Rust controller for generating and publishing Jetstreamer epochs on Linux. It owns a durable plan, worker admissions, recovery, proof collection and storage cleanup. The terminal renders the persisted plan. An optional repair agent can inspect a failure and propose a fix.
 
-**Start in shadow mode.** It refreshes local process identity, measures host capacity and saves forecasts. It never contacts R2, signs in to Google, calls a model, starts an epoch, cleans files or changes the dashboard. The display distinguishes imported audits, observed object pairs and accepted delivery proofs.
+**Start in shadow mode.** It refreshes local process identity, measures host capacity and saves forecasts. It never contacts R2, signs in to Google, calls a model, starts an epoch, cleans files or changes the dashboard. The display counts an undisputed archive with its canonical `.sha256` as verified. It tracks new landings and local cleanup evidence separately.
 
 ## Try it
 
@@ -43,6 +43,16 @@ To leave both windows running, press **Ctrl+b** and then **d**. Run just the att
 The UI uses your terminal background. **ext** marks an external job and **pub** marks the serial delivery lane. A dash means the counter is unavailable. Zero means a measurement exists. The R2 snapshot time, the latest process identity check and each job's progress sample are separate observations. A fresh identity check alone cannot supply a transfer rate. When the stage sample is stale or an unmeasured stage reaches the model’s minimum remaining time, the lane shows an unknown live ETA. The plan still includes a time allowance and the JSON forecast marks that epoch with `plan_only`. A paused plan assumes a future release, so its predicted finish can move even when the estimated work stays constant. The monitor keeps the cached view visible when the controller goes offline and follows a new controller on restart.
 
 The Lanes view separates active work and R2 storage. It shows per-stage elapsed time, live disk allocation and memory from the worker cgroup, transfer progress and measured replay rates. Host CPU and memory summarize the last minute of available samples. The calendar uses each unfinished epoch's projected final commit, including time for intake, replay and serial delivery. Its dates and uncertainty band depend on throughput, repair and release assumptions. A forecast never counts as a completed upload.
+
+The TUI uses AM/PM and localizes each timestamp independently, including the daylight saving transition. Set `TZ` to an IANA zone such as `Europe/Paris` or `UTC` to override it. Otherwise the viewer uses the system zone, defaulting to `America/New_York` on UTC or unconfigured hosts. The calendar and delivery counts use the same absolute completion times from the saved plan. A partial final week is marked. Longer forecasts group whole weeks to fit.
+
+### Adaptive concurrency
+
+Set `limits.initial_lanes` to enable a learned target and keep `limits.max_lanes` as the hard ceiling. With an initial target of 5 and a ceiling of 8, the controller can try 6 when capacity permits. Two snapshots 30 to 120 seconds apart must show the same six warmup or generation operations advancing before the target becomes 6 and a seventh slot opens. The best measured concurrency persists across restarts. Idle periods, stale samples, and downloads cannot set a record. Without an initial target the configured ceiling applies directly. A new binding may change these two lane counts while workers run. Existing assignments, worker limits, storage and execution policies stay pinned.
+
+* **Target** shows the larger of the initial setting and the proven high, bounded by the ceiling and available physical core groups. **Trial** shows the next level available to test. **Forecast** shows the slots that fit the current stage mix. Every start still needs an eligible epoch and a fresh capacity check.
+* **RAM** shows the lane's total cgroup charge. **Anon** and **File** show anonymous memory and file pages. The host gauge uses Linux `MemAvailable`, which already includes reclaimable cache. The planner discounts clean file cache and keeps kernel usage, dirty pages, pending writes, shared memory and locked pages in the working set. It credits only resident anonymous memory against the reservation.
+* Fresh local generation samples for the same replay profile and 100-epoch range set the replay reservation to 1.5 times the largest observed stage working set, bounded between half and all of the hard limit. Unknown profiles, running warmups and stale workers reserve the full limit. The cgroup memory limit stays unchanged. Admission, the calendar and offload planning use the same model.
 
 Use **one controller per state directory**. On a second host, install the same build and initialize a fresh directory for a disjoint range. Each host schedules its own range. Never duplicate a live state directory to create a second writer. Enforce disjoint publication rights outside the program. The UI and plan support inclusive ranges of up to 1,000 epochs. Replay adapters cover qualified singleton epochs in 201–300 and the [private 259–260 verification cohort](README-replay.md#private-verification-in-epoch-260). Epochs 203, 205 and 207–212 require other historical routes. Other joint cohorts and arbitrary ranges need their own qualified adapters.
 
@@ -144,7 +154,8 @@ Pausing admissions still permits reporting and eligible cleanup under a valid re
 | Readback → playback → commit | Authenticated byte verification, public playback, final source compatibility, conditional marker creation and readback. |
 | Landed | Durable proof, original result and physical drain. Cleanup and status retirement remain independent. |
 | Repair → validate fix | Failure evidence, scoped diagnosis, proposed patch and sandbox results. Retry transient failures only after independent checks. A source change requires a qualified release and `approve`. |
-| External, ready pair, attention | Observe foreign ownership, check an existing delivery proof or explain the missing authorization. None grants automatic regeneration. |
+| Ready pair | An authenticated archive and valid checksum complete delivery. A changed or missing identity requires reconciliation. |
+| External, attention | Observe foreign ownership or explain the missing authorization. Neither grants automatic regeneration. |
 
 A controller lock, durable SQLite transactions and operation UUIDs prevent duplicate starts. Each independently supervised worker writes receipts. After interruption, restart against the original state, config and root. Preserve `ops/`, `status/`, scratch manifests, reader evidence, keys and artifact identities. A SQLite backup alone cannot recover files. A lost response or unmatched process requires reconciliation. Avoid deleting a lock, receipt, staging file or state directory to force progress.
 

@@ -549,12 +549,15 @@ fn lane_bytes(db: &State, e: &state::Epoch, limits: &Limits) -> Result<u64> {
 
 /// Protect the next wave, even while short probes and downloads occupy all
 /// slots. Their disk is still charged in measure() until they actually exit.
-/// MemAvailable excludes resident pages, so only count unused local limits.
+/// Charge the same physical working sets and growth margin as admission.
+/// Releasing intake frees at most its anonymous resident bytes.
 fn producer_slots<'a>(
     host: &planner::Host,
     limits: &Limits,
     owners: impl Iterator<Item = &'a state::Epoch>,
     t: i64,
+    node: &str,
+    candidates: &[&state::Epoch],
 ) -> usize {
     if host.map_limit < limits.vm_maps {
         return 0;
@@ -563,28 +566,37 @@ fn producer_slots<'a>(
     let mut slots = limits.max_lanes.min(host.cores.len() / limits.cpu_per_lane);
     let mut ram = host.ram;
     let mut reserved = limits.ram_floor;
+    let owners: Vec<_> = owners.collect();
+    let model = crate::memory::Model::observe(owners.iter().copied(), node, &host.boot, t);
     for e in owners {
-        let owner = e
+        let limit = e
             .owner
             .as_ref()
-            .filter(|o| o.matched && !o.remote && o.boot == host.boot);
-        if e.operation.is_some()
-            && let Some(o) = owner
-            && e.sample.at > 0
-            && (0..=20).contains(&t.saturating_sub(e.sample.at))
-        {
-            ram = ram.saturating_add(e.sample.ram.unwrap_or_default().min(o.ram));
-        }
+            .filter(|o| {
+                o.matched && !o.remote && o.boot == host.boot && o.host == node && o.ram > 0
+            })
+            .map_or(limits.ram_per_lane, |o| o.ram);
+        let (price, resident) = model.running(e, limit, node, &host.boot, t);
+        ram = ram.saturating_add(resident);
         if e.operation.is_some() && matches!(e.phase, P::Planned | P::Preflight | P::Acquire) {
             continue;
         }
         slots = slots.saturating_sub(1);
-        let limit = owner
-            .filter(|o| o.ram > 0)
-            .map_or(limits.ram_per_lane, |o| o.ram);
-        reserved = reserved.saturating_add(limit);
+        reserved = reserved.saturating_add(price);
     }
-    slots.min((ram.saturating_sub(reserved) / limits.ram_per_lane) as usize)
+    let mut free = ram.saturating_sub(reserved);
+    (0..slots)
+        .take_while(|&i| {
+            let price = candidates.get(i).map_or(limits.ram_per_lane, |e| {
+                model.replay(e, limits.ram_per_lane)
+            });
+            if free < price {
+                return false;
+            }
+            free -= price;
+            true
+        })
+        .count()
 }
 
 /// Match admission priority. Do not evict an input for a lane whose peak
@@ -671,11 +683,22 @@ fn plan_lanes(
         candidates.push((
             rank,
             (lane_bytes(db, e, limits)?, e.artifacts.first().copied()),
+            e,
         ));
     }
-    candidates.sort_by_key(|(rank, _)| *rank);
-    let queue: Vec<_> = candidates.into_iter().map(|(_, lane)| lane).collect();
-    let slots = producer_slots(&planner::host(&db.config.root)?, limits, busy, t);
+    candidates.sort_by_key(|(rank, _, _)| *rank);
+    let (queue, lanes): (Vec<_>, Vec<_>) =
+        candidates.into_iter().map(|(_, lane, e)| (lane, e)).unzip();
+    let mut effective = limits.clone();
+    effective.max_lanes = planner::lane_limit(db, limits)?;
+    let slots = producer_slots(
+        &planner::host(&db.config.root)?,
+        &effective,
+        busy,
+        t,
+        &db.config.node,
+        &lanes,
+    );
     lane_target(d, slots, &queue, offers);
     Ok(())
 }
@@ -1949,7 +1972,7 @@ mod tests {
             e.operation = Some(Uuid::new_v4());
             e
         });
-        let slots = producer_slots(&host, &l, intake.iter(), p.at);
+        let slots = producer_slots(&host, &l, intake.iter(), p.at, "host", &[]);
         assert_eq!(slots, 2);
         let mut d = DiskPressure {
             floor: p.floor,
@@ -2116,12 +2139,15 @@ mod tests {
         let mut busy = state::Epoch::new(210, 1);
         busy.phase = state::Phase::Generate;
         busy.operation = Some(Uuid::new_v4());
-        let slots = producer_slots(&host, &l, std::iter::once(&busy), 1);
+        let slots = producer_slots(&host, &l, std::iter::once(&busy), 1, "host", &[]);
         assert_eq!(slots, 1);
         lane_target(&mut d, slots, &queue, &mut offers);
         assert_eq!(d.candidate_peak, 100);
         host.map_limit -= 1;
-        assert_eq!(producer_slots(&host, &l, std::iter::empty(), 1), 0);
+        assert_eq!(
+            producer_slots(&host, &l, std::iter::empty(), 1, "host", &[]),
+            0
+        );
     }
 
     #[test]

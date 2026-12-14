@@ -470,6 +470,7 @@ fn refresh(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<i6
     );
     let mut changes = Vec::new();
     let mut prior_proofs = Vec::new();
+    let last_pairs = get::<Vec<r2::Observation>>(&db.conn, "inventory")?.unwrap_or_default();
     for (o, mut e) in rows.iter().zip(db.epochs()?) {
         let inventory = o.pair.classify()?;
         let s = serde_json::to_value(inventory.state)?
@@ -478,6 +479,18 @@ fn refresh(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<i6
             .to_owned();
         let prior = e.clone();
         e.inventory = s;
+        if prior.delivery_complete()
+            && prior.phase != Phase::Landed
+            && let Some(old) = last_pairs.iter().find(|x| x.pair.epoch == e.epoch)
+            && old.pair != o.pair
+        {
+            e.held = true;
+            e.prior_verified = false;
+            e.transition(
+                Phase::Attention,
+                "Previously verified pair changed. Reconcile original identity.",
+            )?;
+        }
         if e.imported
             && e.held
             && e.owner.is_none()
@@ -486,8 +499,8 @@ fn refresh(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<i6
             && o.status.is_none()
             && get::<Owner>(&db.conn, &format!("retired_legacy_owner:{}", e.epoch))?.is_some()
         {
-            // This changes only the inventory representation. A verified
-            // landing still needs its own independently accepted proof.
+            // The pair completes delivery but cannot retire local evidence
+            // or supply a new landing receipt for this campaign.
             e.held = false;
             e.status = None;
         }
@@ -552,7 +565,7 @@ fn refresh(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<i6
                     if e.phase == Phase::Reconcile {
                         e.transition(
                             Phase::ReadyPair,
-                            "Authenticated pair, separate proof required for landing",
+                            "Verified on R2 by the archive and its canonical checksum",
                         )?
                     }
                     e.archive_bytes = inventory.archive_length.unwrap_or_default();
@@ -1123,7 +1136,11 @@ fn fit(
         }
     }
     let obs = planner::observations(&db.conn)?;
-    for other in db.epochs()? {
+    let at = now();
+    let epochs = db.epochs()?;
+    let node = &db.config.node;
+    let model = crate::memory::Model::observe(epochs.iter(), node, &h.boot, at);
+    for other in epochs {
         if other.epoch == e.epoch {
             continue;
         }
@@ -1144,14 +1161,8 @@ fn fit(
                 return Ok(None);
             }
             in_use.extend(job.cpus);
-            // MemAvailable already excludes the resident portion. Charge only
-            // the unused hard limit. Stale samples retain the full reservation.
-            let used = if (0..=20).contains(&(now() - other.sample.at)) && other.owner.is_some() {
-                other.sample.ram.unwrap_or_default()
-            } else {
-                0
-            };
-            ram = ram.saturating_add(job.memory.saturating_sub(used));
+            let (reserve, resident) = model.running(&other, job.memory, node, &h.boot, at);
+            ram = ram.saturating_add(reserve - resident);
             disk = disk.saturating_add(planner::stage_bytes(&other, l));
             running += 1;
         } else if let Some(o) = &other.owner {
@@ -1186,7 +1197,7 @@ fn fit(
                     .max(l.cold_snapshot)
                     .saturating_add(l.staging),
             );
-            ram = ram.saturating_add(l.ram_per_lane);
+            ram = ram.saturating_add(model.replay(&other, l.ram_per_lane));
             running += 1;
             resuming += 1;
         } else if new_intake
@@ -1217,7 +1228,7 @@ fn fit(
             // downloading and the snapshot itself is charged by the device.
             let reserve = planner::stage_bytes(&other, l);
             disk = disk.saturating_add(reserve);
-            ram = ram.saturating_add(l.ram_per_lane);
+            ram = ram.saturating_add(model.replay(&other, l.ram_per_lane));
             running += 1;
             resuming += 1;
         } else if matches!(
@@ -1272,9 +1283,16 @@ fn fit(
     let peak = remaining
         .checked_add(restore.map_or(0, |(_, bytes)| bytes))
         .context("restore peak overflow")?;
-    if running >= l.max_lanes
+    // The smaller physical reservation is for placement only. Order.memory
+    // still installs the full, immutable cgroup limit.
+    let reserve = if e.phase == Phase::Warmup {
+        model.replay(e, ram_cost)
+    } else {
+        ram_cost
+    };
+    if running >= planner::lane_limit(db, l)?
         || free.len() < l.cpu_per_lane * (1 + resuming)
-        || h.ram < ram.saturating_add(ram_cost)
+        || h.ram < ram.saturating_add(reserve)
     {
         return Ok(None);
     }
@@ -1783,6 +1801,17 @@ fn poll_one(db: &State, mut e: Epoch, id: Uuid) -> Result<bool> {
                         || x.sample.verifying_since != e.sample.verifying_since
                 })
             {
+                // Read from the authenticated per-order cgroup. This works
+                // across controller upgrades without modifying worker receipts.
+                let memory = p.as_ref().and_then(|progress| {
+                    let prior = (progress.phase == e.phase
+                        && e.owner.as_ref().is_some_and(|old| {
+                            old.iid == o.iid && old.cgroup == o.cgroup && old.boot == o.boot
+                        }))
+                    .then_some(e.sample.memory)
+                    .flatten();
+                    crate::memory::Usage::read(&executor::groupdir(&o.cgroup).ok()?, prior)
+                });
                 db.transaction(|c| {
                     e.owner = Some(o);
                     if let Some(p) = p {
@@ -1792,6 +1821,10 @@ fn poll_one(db: &State, mut e: Epoch, id: Uuid) -> Result<bool> {
                             e.transition(p.phase, p.phase.name())?;
                         }
                         e.sample = p.sample;
+                        e.sample.memory = memory;
+                        if let Some(m) = memory {
+                            e.sample.ram = Some(m.current);
+                        }
                     } else {
                         e.reason = format!("{} · guardian matched", e.phase.name());
                     }

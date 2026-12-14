@@ -77,7 +77,9 @@ pub(super) fn check(db: &State, cfg: &Config) -> Result<()> {
             epoch: e.epoch,
             elapsed: at.saturating_sub(o.issued),
             disk: e.sample.resident.saturating_sub(e.snapshot_bytes),
-            ram: e.sample.ram.unwrap_or_default(),
+            // Clean file cache already contributes to MemAvailable.
+            ram: crate::memory::local(e, &db.config.node, &host.boot, at)
+                .map_or_else(|| e.sample.ram.unwrap_or_default(), |m| m.anon),
         });
     }
     let Some(n) = select(&candidates, disk, ram) else {

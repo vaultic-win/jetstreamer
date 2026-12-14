@@ -23,6 +23,14 @@ pub struct Plan {
     pub previous: Option<i64>,
     pub assumed_release: i64,
     pub slots: usize,
+    /// Sustained replay goal and measured concurrency record, separate
+    /// from the number of jobs that fit at this particular sample.
+    #[serde(default)]
+    pub target: usize,
+    #[serde(default)]
+    pub proven: usize,
+    #[serde(default)]
+    pub trial: usize,
     pub free: u64,
     pub floor: u64,
     pub growth: u64,
@@ -31,8 +39,8 @@ pub struct Plan {
     pub conditional: bool,
 }
 impl Plan {
-    /// The exact remaining cohort at the time of measurement. Unverified
-    /// pairs and disputed landings still have stages in the calendar.
+    /// The exact remaining cohort at the time of measurement. A verified
+    /// archive and checksum leave no stages unless the identity is disputed.
     pub fn unfinished(&self) -> impl Iterator<Item = &Forecast> {
         self.epochs.iter().filter(|f| !f.stages.is_empty())
     }
@@ -98,6 +106,9 @@ pub fn latest(c: &Connection) -> Result<Option<Plan>> {
 pub struct Limits {
     pub floor: u64,
     pub max_lanes: usize,
+    /// Enable feedback scaling from this initial target up to max_lanes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub initial_lanes: Option<usize>,
     pub staging: u64,
     pub ram_per_lane: u64,
     pub cpu_per_lane: usize,
@@ -116,6 +127,7 @@ impl Default for Limits {
         Self {
             floor: 200 * GB,
             max_lanes: 16,
+            initial_lanes: None,
             staging: 10 * GB,
             ram_per_lane: 196 * GIB,
             cpu_per_lane: 8,
@@ -135,6 +147,9 @@ impl Limits {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             (1..=512).contains(&self.max_lanes)
+                && self
+                    .initial_lanes
+                    .is_none_or(|n| (1..=self.max_lanes).contains(&n))
                 && (1..=1024).contains(&self.cpu_per_lane)
                 && (GIB..=1024 * 1024 * GIB).contains(&self.ram_per_lane)
                 && self.floor >= GB
@@ -564,12 +579,8 @@ fn stage_bytes_at(e: &Epoch, phase: Phase, l: &Limits, at: i64) -> u64 {
 }
 
 pub fn reserve(e: &Epoch, obs: &[Observation], limits: &Limits) -> u64 {
-    if matches!(e.phase, Phase::ReadyPair | Phase::Landed) {
-        return if e.held || (e.phase == Phase::ReadyPair && !e.prior_verified) {
-            limits.staging
-        } else {
-            0
-        };
+    if e.delivery_complete() {
+        return 0;
     }
     if is_delivery(current_phase(e)) {
         return limits.staging;
@@ -599,7 +610,7 @@ fn task<'a>(
     use Phase::*;
     let proof_only = proof_only(e);
     let current = current_phase(e);
-    let done = !e.held && (e.phase == Landed || (e.phase == ReadyPair && e.prior_verified));
+    let done = e.delivery_complete();
     let live = live(e);
     let blocked = !done
         && !live
@@ -1042,7 +1053,9 @@ pub fn forecast(
     paused: bool,
     at: i64,
 ) -> Result<Plan> {
-    forecast_with_storage(cfg, rows, l, h, obs, paused, at, &[])
+    let mut effective = l.clone();
+    effective.max_lanes = Concurrency::default().limit(l);
+    forecast_with_storage(cfg, rows, &effective, h, obs, paused, at, &[])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1069,7 +1082,7 @@ fn forecast_with_storage(
             .all(|e| e.restart_after < i64::MAX / 2 && (1..=1_000_000).contains(&e.epoch)),
         "invalid restart horizon"
     );
-    let jobs = rows
+    let mut jobs = rows
         .iter()
         .map(|e| task(e, obs, l, at, paused, storage))
         .collect::<Vec<_>>();
@@ -1084,19 +1097,22 @@ fn forecast_with_storage(
         .saturating_sub(l.guard_margin);
     let mut active = Use::default();
     let mut available = h.ram;
-    for j in jobs.iter().filter(|j| j.live()) {
-        let Some(need) = j.current() else { continue };
-        active.add(need);
-        // MemAvailable already excludes active resident memory. Rebuild
-        // capacity before booking each hard limit, so only its remaining
-        // headroom competes with new placements until the stage ends.
+    let model = crate::memory::Model::observe(rows.iter(), &cfg.node, &h.boot, at);
+    for j in &mut jobs {
         let e = j.epoch;
-        if fresh(e, at)
-            && e.owner
-                .as_ref()
-                .is_some_and(|o| o.matched && !o.remote && o.host == cfg.node && o.boot == h.boot)
+        // Upcoming replays, including those currently downloading, get
+        // the same physical reservation as a new start in engine::fit.
+        if j.needs[REPLAY].lanes != 0 && !(j.live() && window(j.stages[0].phase) == REPLAY) {
+            j.needs[REPLAY].ram = model.replay(e, l.ram_per_lane);
+        }
+        if j.live()
+            && let Some(stage) = j.stages.first()
         {
-            available = available.saturating_add(e.sample.ram.unwrap_or_default().min(need.ram));
+            let need = &mut j.needs[window(stage.phase)];
+            let (reserve, resident) = model.running(e, need.ram, &cfg.node, &h.boot, at);
+            need.ram = reserve;
+            active.add(*need);
+            available = available.saturating_add(resident);
         }
     }
     let growth = active.disk;
@@ -1265,6 +1281,9 @@ fn forecast_with_storage(
         previous: None,
         assumed_release: input.release,
         slots,
+        target: l.initial_lanes.unwrap_or(l.max_lanes).min(cpu),
+        proven: 0,
+        trial: 0,
         free: h.free,
         floor: l.floor + l.guard_margin,
         growth,
@@ -1304,18 +1323,107 @@ fn explain_change(p: &mut Plan, old: &Plan) {
         p.bottleneck.push_str(" · unchanged work estimate");
     }
 }
+const SCALE_KEY: &str = "replay_concurrency";
+
+/// A launch, intake or live PID cannot raise the target. Observe simultaneous
+/// slot progress in the same local replay invocations across two sample cuts.
+/// Persist the high water even if the next plan has fewer runnable epochs.
+#[derive(Default, Serialize, Deserialize)]
+struct Concurrency {
+    node: String,
+    boot: String,
+    at: i64,
+    lanes: BTreeMap<uuid::Uuid, (u64, i64)>,
+    proven: usize,
+    proven_at: i64,
+}
+
+impl Concurrency {
+    fn observe(&mut self, rows: &[Epoch], node: &str, h: &Host, at: i64) {
+        if self.node != node {
+            *self = Self {
+                node: node.into(),
+                ..Self::default()
+            };
+        }
+        let gap = at.saturating_sub(self.at);
+        if self.boot == h.boot && (0..30).contains(&gap) {
+            return;
+        }
+        let lanes = rows
+            .iter()
+            .filter_map(|e| {
+                if e.held || !matches!(e.phase, Phase::Warmup | Phase::Generate) {
+                    return None;
+                }
+                crate::memory::local(e, node, &h.boot, at)?;
+                counters(e, e.phase)?;
+                Some((e.operation?, (e.sample.slot?, e.sample.at)))
+            })
+            .collect::<BTreeMap<_, _>>();
+        if self.boot == h.boot && (30..=120).contains(&gap) {
+            let advancing = lanes
+                .iter()
+                .filter(|(id, (slot, time))| {
+                    self.lanes
+                        .get(id)
+                        .is_some_and(|(prev, t)| slot > prev && time.saturating_sub(*t) >= 10)
+                })
+                .count();
+            if advancing > self.proven {
+                self.proven = advancing;
+                self.proven_at = at;
+            }
+        }
+        self.boot.clone_from(&h.boot);
+        self.lanes = lanes;
+        self.at = at;
+    }
+    fn target(&self, l: &Limits) -> usize {
+        l.initial_lanes
+            .unwrap_or(l.max_lanes)
+            .max(self.proven)
+            .min(l.max_lanes)
+    }
+    fn limit(&self, l: &Limits) -> usize {
+        // One additional slot tests the next level. It still needs the
+        // ordinary live RAM, disk, physical cores and execution approval.
+        self.target(l).saturating_add(1).min(l.max_lanes)
+    }
+}
+
+pub(crate) fn lane_limit(db: &State, l: &Limits) -> Result<usize> {
+    if l.initial_lanes.is_none() {
+        return Ok(l.max_lanes);
+    }
+    let scale = get::<Concurrency>(&db.conn, SCALE_KEY)?.unwrap_or_default();
+    Ok(scale.limit(l))
+}
+
 pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
     let storage = storage::explain(&db.conn, &db.config.node)?;
+    let rows = db.epochs()?;
+    let h = host(&db.config.root)?;
+    let at = now();
+    let mut scale = get::<Concurrency>(&db.conn, SCALE_KEY)?.unwrap_or_default();
+    scale.observe(&rows, &db.config.node, &h, at);
+    let mut effective = l.clone();
+    effective.max_lanes = scale.limit(l);
     let mut p = forecast_with_storage(
         &db.config,
-        &db.epochs()?,
-        l,
-        &host(&db.config.root)?,
+        &rows,
+        &effective,
+        &h,
         &observations(&db.conn)?,
         db.paused()?,
-        now(),
+        at,
         &storage,
     )?;
+    p.proven = scale.proven;
+    p.target = scale.target(l).min(h.cores.len() / l.cpu_per_lane);
+    if p.target < effective.max_lanes.min(h.cores.len() / l.cpu_per_lane) {
+        p.trial = p.target + 1;
+    }
     if let Some(old) = latest(&db.conn)? {
         explain_change(&mut p, &old);
         p.previous = Some(old.eta);
@@ -1323,6 +1431,7 @@ pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
     }
     p.id += 1;
     db.transaction(|c| {
+        put(c, SCALE_KEY, &scale)?;
         c.execute(
             "INSERT INTO plans VALUES(?,?,?)",
             params![p.id, p.at, serde_json::to_string(&p)?],
@@ -1465,11 +1574,107 @@ mod tests {
         });
     }
 
+    fn generating(e: &mut Epoch, l: &Limits) {
+        e.phase = Phase::Generate;
+        active(e, l.ram_per_lane);
+        e.sample.slot = Some(e.epoch * SLOTS + 100);
+        e.sample.ram = Some(160 * GIB);
+        e.sample.memory = Some(crate::memory::Usage {
+            current: 160 * GIB,
+            anon: 60 * GIB,
+            file: 98 * GIB,
+            working: 62 * GIB,
+            peak_working: 64 * GIB,
+        });
+    }
+
+    #[test]
+    fn trial_lifts_target_only_after_concurrent_progress_across_cuts() -> Result<()> {
+        let (_, mut rows, mut l, mut h) = fixture(8);
+        h.cores = (0..64).collect();
+        l.max_lanes = 8;
+        l.initial_lanes = Some(5);
+        let mut scale = Concurrency::default();
+        for e in &mut rows {
+            generating(e, &l);
+        }
+        scale.observe(&rows, "host", &h, AT);
+        assert_eq!((scale.target(&l), scale.limit(&l), scale.proven), (5, 6, 0));
+        for e in &mut rows {
+            e.sample.at += 30;
+            *e.sample.slot.as_mut().unwrap() += 3;
+        }
+        rows[6].operation = Some(Uuid::new_v4());
+        *rows[7].sample.slot.as_mut().unwrap() -= 3;
+        scale.observe(&rows, "host", &h, AT + 30);
+        assert_eq!((scale.target(&l), scale.limit(&l), scale.proven), (6, 7, 6));
+        let mut saved: Concurrency = serde_json::from_slice(&serde_json::to_vec(&scale)?)?;
+        for e in &mut rows {
+            e.sample.at += 30;
+            *e.sample.slot.as_mut().unwrap() += 5;
+        }
+        rows[7].owner.as_mut().unwrap().remote = true;
+        saved.observe(&rows, "host", &h, AT + 60);
+        assert_eq!((saved.target(&l), saved.limit(&l)), (7, 8));
+        saved.observe(&[], "host", &h, AT + 120);
+        assert_eq!(saved.target(&l), 7);
+        l.max_lanes = 6;
+        assert_eq!((saved.target(&l), saved.limit(&l)), (6, 6));
+        l.initial_lanes = Some(7);
+        assert!(l.validate().is_err());
+        saved.observe(&rows, "another", &h, AT + 180);
+        assert_eq!(saved.proven, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_working_set_fills_eight_and_keeps_the_tail_parallel() -> Result<()> {
+        let (c, mut rows, mut l, mut h) = fixture(48);
+        h.cores = (0..64).collect();
+        h.ram = l.ram_floor + (8 * 98 - 5 * 60) * GIB;
+        l.max_lanes = 8;
+        for e in &mut rows[..5] {
+            generating(e, &l);
+        }
+        let p = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(p.slots, 8);
+        assert_eq!(p.epochs.iter().filter(|f| f.start == AT).count(), 8);
+        let mut starts: Vec<_> = p
+            .epochs
+            .iter()
+            .map(|f| {
+                f.stages
+                    .iter()
+                    .find(|s| s.phase == Phase::Generate)
+                    .unwrap()
+            })
+            .collect();
+        starts.sort_by_key(|s| s.start);
+        let last = starts.last().unwrap().start;
+        assert!(starts.iter().filter(|s| s.end > last).count() >= 5);
+        h.ram -= 1;
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 7);
+        h.ram += 1;
+        for e in &mut rows[5..] {
+            e.profile = "different".into();
+        }
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 6);
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT + 21)?.slots, 5);
+        Ok(())
+    }
+
     #[test]
     fn live_ram_only_charges_unresident_headroom_for_a_fresh_local_scope() -> Result<()> {
         let (c, mut rows, l, mut h) = fixture(2);
         active(&mut rows[0], l.ram_per_lane);
         rows[0].sample.ram = Some(100 * GIB);
+        rows[0].sample.memory = Some(crate::memory::Usage {
+            current: 100 * GIB,
+            anon: 100 * GIB,
+            file: 0,
+            working: 100 * GIB,
+            peak_working: 100 * GIB,
+        });
         h.ram = l.ram_floor + 2 * l.ram_per_lane - 100 * GIB;
         let feasible = forecast(&c, &rows, &l, &h, &[], false, AT)?;
         assert_eq!(feasible.slots, 2);
@@ -1545,6 +1750,7 @@ mod tests {
         active(&mut rows[0], l.ram_per_lane);
         rows[0].sample.slot = Some(rows[0].epoch * SLOTS + SLOTS / 2 - 1);
         rows[1].phase = Phase::ReadyPair;
+        rows[1].inventory = "ready-pair".into();
         rows[1].prior_verified = true;
         rows[2].phase = Phase::ReadyPair;
         rows[3].phase = Phase::Landed;
@@ -1824,7 +2030,7 @@ mod tests {
     }
 
     #[test]
-    fn proof_only_backlog_and_waiting_replan_show_actual_remaining_work() -> Result<()> {
+    fn verified_pairs_leave_only_the_dispute_on_the_calendar() -> Result<()> {
         let (c, mut rows, l, h) = fixture(3);
         for e in &mut rows {
             e.phase = Phase::ReadyPair;
@@ -1836,7 +2042,9 @@ mod tests {
         rows[2].prior_verified = true;
         let prior = forecast(&c, &rows, &l, &h, &[], true, AT)?;
         assert_eq!(prior.epochs[2].epoch_pct, 100.);
-        for f in &prior.epochs[..2] {
+        assert_eq!(prior.epochs[0].reserve, 0);
+        assert_eq!(prior.unfinished().count(), 1);
+        for f in prior.unfinished() {
             assert_eq!(f.epoch_pct, 0.);
             assert_eq!(f.stages[0].phase, Phase::Readback);
             assert_eq!(f.reserve, l.staging);
@@ -1888,7 +2096,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn existing_pair_and_dispute_schedule_validation_only() -> Result<()> {
+    fn canonical_marker_completes_without_an_audit_or_boundary_receipt() -> Result<()> {
         let (c, mut rows, l, h) = fixture(4);
         for r in &mut rows {
             r.phase = Phase::ReadyPair;
@@ -1904,8 +2112,8 @@ mod tests {
         rows[3].landed = Some(AT - 1000);
         let p = forecast(&c, &rows, &l, &h, &[], false, AT)?;
         assert!(p.conditional);
-        for i in [0, 2] {
-            let f = &p.epochs[i];
+        {
+            let f = &p.epochs[2];
             assert!(f.start >= p.assumed_release && !f.assumption.is_empty());
             assert_eq!(f.reserve, l.staging);
             assert!(f.epoch_pct < 100.);
@@ -1914,7 +2122,7 @@ mod tests {
                 [Phase::Readback, Phase::Playback, Phase::Commit]
             );
         }
-        for i in [1, 3] {
+        for i in [0, 1, 3] {
             assert!(p.epochs[i].stages.is_empty());
             assert_eq!(p.epochs[i].reserve, 0);
         }

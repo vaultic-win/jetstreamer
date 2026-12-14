@@ -200,7 +200,7 @@ fn every_pair_and_mixed_historical_state() {
     let ready = pair.classify().unwrap();
     assert_eq!(
         reconcile_inventory(&ready, None, false).unwrap(),
-        Verification::ReceiptPending
+        Verification::FullyVerified
     );
     pair.archive
         .as_mut()
