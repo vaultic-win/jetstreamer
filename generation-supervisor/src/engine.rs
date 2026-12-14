@@ -2831,7 +2831,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         }
         // Unknown worker identity or closure prevents a trusted census.
         // Preserve the worker and keep polling without starting new mutations.
-        if let Some(r) = enabled.filter(|_| !workers.unresolved) {
+        if let Some(r) = enabled.filter(|_| !workers.unresolved && !stop.load(Ordering::SeqCst)) {
             let (cfg, release, client) = (&r.cfg, &r.release, &r.client);
             gate(&db.conn, "resource_relief", relief::check(db, cfg))?;
             if (dirty || now() - last_report >= 10) && !stop.load(Ordering::SeqCst) {
@@ -2870,7 +2870,9 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 }
                 // Fill free slots before a cold archive fingerprint occupies
                 // the storage lock. Reconcile a completed snapshot promptly.
-                if preferred.is_some() || (!dirty && now() - last_gc >= 5) {
+                if !stop.load(Ordering::SeqCst)
+                    && (preferred.is_some() || (!dirty && now() - last_gc >= 5))
+                {
                     let other = db.maintenance()?;
                     let config = cfg.clone();
                     let until = release.valid_until;
@@ -2996,6 +2998,7 @@ fn run_offload(
                 routes::report(db, None, &plan, false, active)?;
             }
             if active
+                && !stop.load(Ordering::SeqCst)
                 && !get::<bool>(&db.conn, "offload_paused")?.unwrap_or(true)
                 && maintenance.is_none()
             {

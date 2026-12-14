@@ -213,7 +213,7 @@ fn portable_indexes_round_trip_at_original_path_without_claiming_a_replay() -> R
     assert!(f.db.paused()?); // The separate storage release never resumes execution.
     f.run(&s, false, None)?;
     assert_eq!(s.load(f.id)?.phase, RemoteOnly);
-    assert_eq!(f.backend.object_count(), 3);
+    assert_eq!(f.backend.object_count(), 2);
     assert!(!f.path.exists());
     assert_eq!(
         awaiting_return(&f.db.conn, &f.db.config.node)?,
@@ -228,7 +228,7 @@ fn portable_indexes_round_trip_at_original_path_without_claiming_a_replay() -> R
     s.enroll_lanes(&f.db, &due)?;
     f.run(&s, false, Some(f.id))?;
     assert_eq!(s.load(f.id)?.phase, Restored);
-    assert_eq!(f.backend.object_count(), 3);
+    assert_eq!(f.backend.object_count(), 2);
     assert_eq!(s.path(f.id)?, f.path);
     assert!(
         s.snapshot_tree(&s.load(f.id)?)?
@@ -259,7 +259,7 @@ fn readback_failure_keeps_local_data_and_rechecks_release_on_recovery() -> Resul
     f.backend.corrupt_next_readback();
     assert!(f.run(&s, false, None).is_err());
     assert_eq!(s.load(f.id)?.phase, Verifying);
-    assert_eq!(f.backend.object_count(), 3);
+    assert_eq!(f.backend.object_count(), 2);
     assert!(f.path.exists());
     drop(s);
 
@@ -303,7 +303,7 @@ fn foreign_return_directory_and_changed_install_never_consume_remote_custody() -
     member(&f.path.join(index(OFFSET)), b"changed", 0o600)?;
     assert!(f.run(&s, true, None).is_err());
     assert_eq!(s.load(f.id)?.phase, Restored);
-    assert_eq!(f.backend.object_count(), 3);
+    assert_eq!(f.backend.object_count(), 2);
     Ok(())
 }
 
@@ -318,13 +318,18 @@ fn partial_restore_survives_a_new_controller_but_not_a_redirected_parent() -> Re
     due.lanes.get_mut(&f.id).unwrap().next_use = Some(0);
     let renewal = pin(&f.db, &serde_json::to_value(due)?)?;
     s.enroll_lanes(&f.db, &Offload::load(&f.db, &renewal)?)?;
-    s.parts_left.set(Some(1));
+    s.parts_left.set(Some(0));
     let err = f.run(&s, false, Some(f.id)).unwrap_err();
     assert!(err.is::<scratch::BatchComplete>());
     assert_eq!(s.load(f.id)?.phase, Restoring);
     assert!(!f.path.exists());
+    // Simulate interruption partway through the packed volume.
+    let set = s.load(f.id)?.set.unwrap().id()?;
+    fs::write(
+        s.root.join(format!(".restore-{set}")).join(index(OFFSET)),
+        b"off",
+    )?;
     drop(s);
-
     // Reopen SQLite under a new controller generation with the same object store.
     let generation = f.db.generation;
     let state_dir = f.db.dir.clone();
@@ -342,7 +347,7 @@ fn partial_restore_survives_a_new_controller_but_not_a_redirected_parent() -> Re
     assert!(f.run(&s, true, None).is_err());
     assert!(!f.path.exists());
     assert_eq!(s.load(f.id)?.phase, Restoring);
-    assert_eq!(f.backend.object_count(), 3);
+    assert_eq!(f.backend.object_count(), 2);
 
     fs::remove_dir(parent)?;
     fs::rename(saved, parent)?;

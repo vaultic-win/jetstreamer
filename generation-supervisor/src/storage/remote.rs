@@ -101,6 +101,7 @@ pub struct Object {
     pub(super) digest: String,
     pub(super) length: usize,
     pub(super) manifest: bool,
+    pub(super) blocks: Vec<archive::Block>,
 }
 impl Object {
     pub fn key(&self) -> String {
@@ -118,11 +119,13 @@ impl Object {
         )
     }
     pub(super) fn verify(&self, data: &[u8]) -> Result<()> {
-        ensure!(
-            data.len() == self.length && sha(data) == self.digest,
-            "scratch body changed"
-        );
-        Ok(())
+        ensure!(data.len() == self.length, "scratch body changed");
+        if self.blocks.len() > 1 {
+            archive::verify(&self.blocks, data, &self.digest)
+        } else {
+            ensure!(sha(data) == self.digest, "scratch body changed");
+            Ok(())
+        }
     }
 }
 pub struct Download {
@@ -156,6 +159,10 @@ impl Removal<'_> {
 /// Trusted transport boundary. Missing means authenticated NoSuchKey only.
 /// Implementations must confine every request to the enrolled node.
 pub trait ScratchBackend {
+    /// Only explicitly thread-safe transports may issue concurrent requests.
+    fn parallel(&self) -> Option<&(dyn ScratchBackend + Sync)> {
+        None
+    }
     fn scope(&self) -> &ScratchScope;
     fn authenticate_owner(&self) -> Result<()>;
     fn fetch(&self, object: &Object) -> Result<Option<Download>>;
@@ -274,7 +281,13 @@ impl R2Scratch {
     }
     fn bound(&self, o: &Object) -> Result<()> {
         ensure!(
-            self.scope == o.scope && o.length <= local::PART,
+            self.scope == o.scope
+                && o.length
+                    <= if o.manifest || o.blocks.len() > 1 {
+                        archive::VOLUME
+                    } else {
+                        local::PART
+                    },
             "wrong node or unexpected object size"
         );
         check_hash(&o.digest)
@@ -336,7 +349,7 @@ impl R2Scratch {
         &self,
         method: Method,
         key: &str,
-        body: &[u8],
+        body: Vec<u8>,
         condition: Option<(&str, &str)>,
     ) -> Result<Response> {
         self.check_request(&method, key, condition)?;
@@ -344,7 +357,7 @@ impl R2Scratch {
         let path = format!("/{}/{}", self.scope.bucket, key);
         let timestamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
         let date = &timestamp[..8];
-        let hash = sha(body);
+        let hash = sha(&body);
         let mut headers = BTreeMap::from([
             ("host", host.clone()),
             ("x-amz-content-sha256", hash.clone()),
@@ -354,7 +367,7 @@ impl R2Scratch {
             headers.insert(name, value.to_owned());
         }
         if method == Method::PUT {
-            headers.insert("content-md5", STANDARD.encode(md5::Md5::digest(body)));
+            headers.insert("content-md5", STANDARD.encode(md5::Md5::digest(&body)));
             headers.insert("content-type", "application/octet-stream".to_owned());
         }
         let signed = headers.keys().copied().collect::<Vec<_>>().join(";");
@@ -386,7 +399,7 @@ impl R2Scratch {
             request = request.header(name, value);
         }
         if method == Method::PUT {
-            request = request.body(body.to_vec());
+            request = request.body(body);
         }
         request
             .header("authorization", authorization)
@@ -394,7 +407,7 @@ impl R2Scratch {
             .map_err(|_| anyhow::anyhow!("scratch request unresolved, reconcile by exact key"))
     }
     fn get(&self, key: &str, limit: usize) -> Result<Option<Download>> {
-        let response = self.request(Method::GET, key, &[], None)?;
+        let response = self.request(Method::GET, key, Vec::new(), None)?;
         if response.status() == StatusCode::NOT_FOUND {
             let mut reason = String::new();
             response.take(8192).read_to_string(&mut reason)?;
@@ -432,6 +445,9 @@ fn tag(response: &Response) -> Result<String> {
 }
 
 impl ScratchBackend for R2Scratch {
+    fn parallel(&self) -> Option<&(dyn ScratchBackend + Sync)> {
+        Some(self)
+    }
     fn scope(&self) -> &ScratchScope {
         &self.scope
     }
@@ -470,13 +486,11 @@ impl ScratchBackend for R2Scratch {
     }
     fn put_if_absent(&self, o: &Object, body: &[u8]) -> Result<String> {
         self.bound(o)?;
-        let encrypted;
         let body = if let Some(cipher) = &self.cipher {
-            encrypted = cipher.seal(o, body)?;
-            encrypted.as_slice()
+            cipher.seal(o, body)?
         } else {
             o.verify(body)?;
-            body
+            body.to_vec()
         };
         let response = self.request(Method::PUT, &o.key(), body, Some(("if-none-match", "*")))?;
         ensure!(
@@ -502,7 +516,7 @@ impl ScratchBackend for R2Scratch {
         let response = self.request(
             Method::DELETE,
             &cap.object.key(),
-            &[],
+            Vec::new(),
             Some(("if-match", cap.etag)),
         )?;
         ensure!(
@@ -562,7 +576,7 @@ impl R2Scratch {
             let collision = self.request(
                 Method::PUT,
                 &o.key(),
-                &data.body,
+                data.body,
                 Some(("if-none-match", "*")),
             )?;
             ensure!(
@@ -577,18 +591,19 @@ impl R2Scratch {
                 .get(&o.key(), o.length + envelope::OVERHEAD)?
                 .context("missing probe")?;
             ensure!(data.etag == tag, "probe changed during write test");
-            let stale = self.request(
-                Method::PUT,
-                &o.key(),
-                &data.body,
-                Some(("if-match", &wrong)),
-            )?;
+            let stale =
+                self.request(Method::PUT, &o.key(), data.body, Some(("if-match", &wrong)))?;
             ensure!(
                 stale.status() == StatusCode::PRECONDITION_FAILED,
                 "unconditional replace detected"
             );
         }
-        let r = self.request(Method::DELETE, &o.key(), &[], Some(("if-match", &wrong)))?;
+        let r = self.request(
+            Method::DELETE,
+            &o.key(),
+            Vec::new(),
+            Some(("if-match", &wrong)),
+        )?;
         ensure!(
             r.status() == StatusCode::PRECONDITION_FAILED,
             "conditional probe failed, keep all scratch"
@@ -603,7 +618,12 @@ impl R2Scratch {
             "invalid probe"
         );
         valid_tag(tag)?;
-        let r = self.request(Method::DELETE, &o.key(), &[], Some(("if-match", tag)))?;
+        let r = self.request(
+            Method::DELETE,
+            &o.key(),
+            Vec::new(),
+            Some(("if-match", tag)),
+        )?;
         ensure!(
             r.status() == StatusCode::NO_CONTENT,
             "positive probe refused"

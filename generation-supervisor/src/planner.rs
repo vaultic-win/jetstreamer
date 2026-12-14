@@ -393,11 +393,7 @@ fn parked_input(e: &Epoch, rows: &[StorageSummary], l: &Limits) -> Option<Restor
     // The summary records physical blocks. Never price a sparse snapshot
     // below its pinned payload length. Storage uses the full manifest at fit.
     let bytes = row.bytes.max(e.snapshot_bytes);
-    // Match storage::manage::cost: four 32 MiB parts per five seconds,
-    // including the cleanup reread and local verification.
-    let duration = |rate: f64| (bytes as f64 / rate).ceil().max(1.);
-    let transfer = duration(l.transfer_bps.min(4. * 32. * 1024. * 1024. / 5.));
-    let seconds = (2. * transfer + duration(l.verify_bps)).min(315_360_000.) as i64;
+    let seconds = storage::scratch_seconds(bytes, row.scratch_objects, l).min(315_360_000) as i64;
     Some(Restore { bytes, seconds })
 }
 
@@ -1821,6 +1817,7 @@ mod tests {
             age_secs: 0,
             consumers: vec![],
             measured_free: None,
+            scratch_objects: None,
             scratch_set: Some(Uuid::new_v4()),
         }
     }
@@ -1834,7 +1831,11 @@ mod tests {
         let local = forecast(&c, &rows, &l, &h, &[], false, AT)?;
         let p = forecast_with_storage(&c, &rows, &l, &h, &[], false, AT, &storage)?;
         let f = &p.epochs[0];
-        let elapsed = 2 * (15 * GB).div_ceil(4 * 32 * 1024 * 1024 / 5) + 300;
+        let elapsed = 2 * (15 * GB).div_ceil(65_000_000) + 300;
+        assert_eq!(
+            storage::scratch_seconds(15 * GB, Some(443), &l),
+            2 * 111 * 5 + 300
+        );
         assert_eq!(p.slots, 1);
         assert_eq!(p.growth, 0);
         assert_eq!(f.reserve, local.epochs[0].reserve);

@@ -140,6 +140,7 @@ pub(super) fn probe_object(
             digest: sha(&body),
             length: body.len(),
             manifest: true,
+            blocks: Vec::new(),
         },
         body,
     ))
@@ -784,16 +785,19 @@ fn outbound_reserve(d: &mut DiskPressure, l: &Limits, rows: &[StorageSummary]) -
 fn seconds(bytes: u64, rate: f64) -> u64 {
     ((bytes as f64 / rate).ceil() as u64).max(1)
 }
-fn cost(a: &Artifact, limits: &Limits) -> (u64, u64) {
-    let size = a.manifest.logical();
-    let transfer = seconds(size, limits.transfer_bps.min(local::PART as f64 * 4. / 5.));
-    let verify = seconds(size, limits.verify_bps);
-    // The controller cannot release the installed input until cleanup
-    // re-reads each remote member and confirms its conditional removal.
-    let round = transfer.saturating_mul(2).saturating_add(verify);
-    (round, round)
+// Both directions include a second transfer (readback on park, conditional
+// cleanup on restore) and a local verification. Price known sets by their
+// actual request count so an old small-object set doesn't inherit v2 speed.
+pub(crate) fn scratch_seconds(size: u64, objects: Option<u64>, limits: &Limits) -> u64 {
+    let volumes = size
+        .div_ceil(archive::VOLUME as u64)
+        .max(objects.unwrap_or(0));
+    let cadence = volumes.div_ceil(archive::BATCH as u64).saturating_mul(5);
+    seconds(size, limits.transfer_bps)
+        .max(cadence)
+        .saturating_mul(2)
+        .saturating_add(seconds(size, limits.verify_bps))
 }
-
 /// Prefer a released import with no return scheduled. It must independently
 /// pass the same staging, throughput and deadline checks as any other spill.
 /// If none fits, keep other offers for real pressure relief.
@@ -875,7 +879,8 @@ fn offer(
     } else {
         return Ok(None);
     };
-    let (upload_and_verify_secs, restore_secs) = cost(a, l);
+    let upload_and_verify_secs = scratch_seconds(a.manifest.logical(), None, l);
+    let restore_secs = upload_and_verify_secs;
     s.verify_dir(a)?;
     Ok(Some(ColdSet {
         id: a.id,
@@ -1284,7 +1289,11 @@ pub(crate) fn rotate(
                         restores.push(Restore {
                             id: a.id,
                             start: *start,
-                            seconds: cost(&a, limits).1,
+                            seconds: scratch_seconds(
+                                a.manifest.logical(),
+                                item.scratch_objects,
+                                limits,
+                            ),
                             peak: a
                                 .manifest
                                 .logical()
@@ -1318,7 +1327,7 @@ pub(crate) fn rotate(
                         forecast.start
                     }
                     .max(e.restart_after),
-                    seconds: cost(&a, limits).1,
+                    seconds: scratch_seconds(a.manifest.logical(), item.scratch_objects, limits),
                     peak: a
                         .manifest
                         .logical()
@@ -1490,7 +1499,7 @@ pub(crate) fn rotate(
         } else if pending_cleanup(&store, &rows)? {
             b = b.renew_cleanup(db, &store)?;
         }
-        store.parts_left.set(Some(4));
+        store.parts_left.set(Some(archive::BATCH));
         dispatched = true;
         dispatch(
             &store,
@@ -1640,15 +1649,9 @@ fn dispatch(
                                 || old.floor != d.floor
                                 || old.other_growth != d.committed_growth.max(d.forecast_growth))
                         {
-                            let (up, down) = cost(&a, limits);
-                            let r = reservation(
-                                db,
-                                &a,
-                                p,
-                                d,
-                                old.staging,
-                                if row.phase == Restoring { down } else { up },
-                            )?;
+                            let budget =
+                                scratch_seconds(a.manifest.logical(), row.scratch_objects, limits);
+                            let r = reservation(db, &a, p, d, old.staging, budget)?;
                             s.renew(&mut a, r)?;
                         }
                     }
@@ -1666,8 +1669,13 @@ fn dispatch(
             .logical()
             .checked_add(limits.staging)
             .context("restore overflow")?;
-        let r = reservation(db, &a, p, d, stage, cost(&a, limits).1)?;
         let set = a.set.as_ref().context("missing restore record")?.id()?;
+        let budget = scratch_seconds(
+            a.manifest.logical(),
+            Some(object_count(&db.conn, set)?),
+            limits,
+        );
+        let r = reservation(db, &a, p, d, stage, budget)?;
         s.restore(id, set, r, b)?;
     } else if let PressureAction::ReserveSpill(id) = next {
         let a = s.load(id)?;
@@ -2205,6 +2213,7 @@ mod tests {
             age_secs: 0,
             consumers: vec![],
             measured_free: None,
+            scratch_objects: None,
             scratch_set: Some(Uuid::new_v4()),
         }];
         for phase in [

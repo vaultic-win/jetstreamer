@@ -56,6 +56,8 @@ struct Contents<M = Manifest> {
     #[serde(default)]
     controller: Option<String>,
     restart_cursor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    archive: Option<archive::Layout>,
     source: M,
 }
 
@@ -105,6 +107,7 @@ impl Artifact {
             consumers: BTreeSet::from([consumer.clone()]),
             controller: Some(consumer),
             restart_cursor: "0".repeat(64),
+            archive: Some(archive::Layout::new(0)),
             source: &self.manifest,
         };
         let mut size = Size::default();
@@ -113,7 +116,7 @@ impl Artifact {
     }
 
     pub(super) fn controller_manifest_fits(&self, scope: &ScratchScope) -> Result<bool> {
-        Ok(self.controller_manifest_bytes(scope)? <= local::PART)
+        Ok(archive::index_fits(self.controller_manifest_bytes(scope)?))
     }
 }
 
@@ -212,23 +215,10 @@ impl Contents {
     }
     fn objects(&self, manifest: &str) -> Result<Vec<Object>> {
         ensure!(
-            manifest.len() <= local::PART,
+            archive::index_fits(manifest.len()),
             "scratch manifest exceeds bounded size"
         );
-        let mut out = vec![];
-        for file in &self.source.0 {
-            for (i, digest) in file.parts.iter().enumerate() {
-                let length = (file.size as usize - i * local::PART).min(local::PART);
-                out.push(Object {
-                    scope: self.scope.clone(),
-                    set: self.set,
-                    ordinal: out.len(),
-                    digest: digest.clone(),
-                    length,
-                    manifest: false,
-                });
-            }
-        }
+        let mut out = archive::volumes(&self.scope, self.set, &self.source, self.archive)?;
         out.push(Object {
             scope: self.scope.clone(),
             set: self.set,
@@ -236,6 +226,7 @@ impl Contents {
             digest: sha(manifest.as_bytes()),
             length: manifest.len(),
             manifest: true,
+            blocks: Vec::new(),
         });
         Ok(out)
     }
@@ -380,12 +371,14 @@ impl Store<'_> {
     }
     fn verify_object(&self, b: &dyn ScratchBackend, o: &Object) -> Result<Download> {
         let row = self.lookup(o)?;
+        ensure!(!row.cleared, "scratch object retired");
+        Self::read_back(b, o, &row.etag.context("missing scratch upload")?)
+    }
+
+    fn read_back(b: &dyn ScratchBackend, o: &Object, tag: &str) -> Result<Download> {
         let d = b.fetch(o)?.context("expected remote member is absent")?;
         valid_tag(&d.etag)?;
-        ensure!(
-            row.etag.as_ref() == Some(&d.etag) && !row.cleared,
-            "scratch object replaced"
-        );
+        ensure!(d.etag == tag, "scratch object replaced");
         o.verify(&d.body)?;
         Ok(d)
     }
@@ -489,6 +482,7 @@ impl Store<'_> {
                 generation: a.generation,
                 consumers: plan.consumers,
                 restart_cursor: plan.restart_cursor,
+                archive: Some(archive::Layout::new(0)),
                 source: a.manifest.clone(),
             };
             let manifest = serde_json::to_string(&c)?;
@@ -556,52 +550,176 @@ impl Store<'_> {
         self.lane_fence(a)
     }
 
-    fn upload_one(
-        &self,
-        a: &Artifact,
-        b: &dyn ScratchBackend,
-        o: &Object,
-        body: &[u8],
-    ) -> Result<()> {
-        o.verify(body)?;
-        let row = self.lookup(o)?;
-        ensure!(
-            row.intent.is_none() && !row.cleared,
-            "attempt to reuse retired key"
-        );
-        let tag = match b.fetch(o)? {
-            Some(d) => {
-                o.verify(&d.body)?;
-                if let Some(tag) = row.etag {
-                    ensure!(tag == d.etag, "staged object changed");
-                    return Ok(());
-                }
-                d.etag
-            }
-            None => {
-                ensure!(
-                    row.etag.is_none(),
-                    "previously uploaded scratch object disappeared"
-                );
-                self.scratch_mutation_fence(a)?;
-                a.set
-                    .as_ref()
-                    .context("missing upload reservation")?
-                    .reservation
-                    .verify(&self.root, 0)?;
-                b.put_if_absent(o, body)?
-            }
-        };
-        valid_tag(&tag)?;
-        ensure!(
-            self.db.execute(
-                "UPDATE storage_objects SET etag=? WHERE set_id=? AND ordinal=? AND etag IS NULL",
-                params![tag, o.set.to_string(), o.ordinal]
-            )? == 1,
-            "duplicate upload acknowledgement"
-        );
+    fn record_objects(db: &Connection, objects: &[Object]) -> Result<()> {
+        let mut insert = db.prepare(
+            "INSERT INTO storage_objects(set_id,ordinal,binding,bytes) VALUES(?,?,?,?)
+             ON CONFLICT(set_id,ordinal) DO UPDATE SET bytes=excluded.bytes
+             WHERE binding=excluded.binding AND (bytes IS NULL OR bytes=excluded.bytes)",
+        )?;
+        for o in objects {
+            ensure!(
+                insert.execute(params![o.set.to_string(), o.ordinal, o.key(), o.length])? == 1,
+                "scratch binding conflict"
+            );
+        }
         Ok(())
     }
+
+    /// V1 uploaded serially. The first missing acknowledgement is the only
+    /// PUT that could have escaped its journal entry. Keep that key too, so
+    /// even a late response cannot strand an orphan. Never repack a committed
+    /// manifest, or an upload whose final manifest PUT might be in flight.
+    fn upgrade_upload(
+        &self,
+        a: &mut Artifact,
+        c: &mut Contents,
+        objects: &mut Vec<Object>,
+    ) -> Result<()> {
+        if c.archive.is_some() || !matches!(a.phase, Reserved | Uploading) {
+            return Ok(());
+        }
+        let count: usize = self.db.query_row(
+            "SELECT count(*) FROM storage_objects WHERE set_id=?",
+            [c.set.to_string()],
+            |r| r.get(0),
+        )?;
+        let mut prefix = 0;
+        if count != 0 || a.phase == Uploading {
+            ensure!(count == objects.len(), "incomplete scratch journal");
+            for o in objects.iter() {
+                let row = self.lookup(o)?;
+                ensure!(
+                    row.intent.is_none() && !row.cleared && row.verified.is_none(),
+                    "unexpected scratch upload history"
+                );
+                if let Some(tag) = row.etag {
+                    valid_tag(&tag)?;
+                    ensure!(o.ordinal == prefix, "noncontiguous legacy upload");
+                    prefix += 1;
+                }
+            }
+            if prefix >= count - 1 {
+                return Ok(());
+            }
+            if a.phase == Uploading {
+                prefix += 1;
+            } else {
+                ensure!(prefix == 0, "unexpected reserved acknowledgements");
+            }
+        }
+        c.archive = Some(archive::Layout::new(prefix));
+        let manifest = serde_json::to_string(c)?;
+        if !archive::index_fits(manifest.len()) {
+            // Preserve the existing layout if a larger index would not fit.
+            c.archive = None;
+            return Ok(());
+        }
+        let next = c.objects(&manifest)?;
+        ensure!(
+            next.len() <= objects.len()
+                && next
+                    .iter()
+                    .zip(objects.iter())
+                    .take(prefix)
+                    .all(|(new, old)| new.key() == old.key() && new.length == old.length),
+            "scratch prefix changed"
+        );
+        self.scratch_mutation_fence(a)?;
+        a.set.as_mut().context("missing scratch set")?.manifest = manifest.clone();
+        self.save_with(a, Uploading, "indexed archive upgrade", &manifest, |tx| {
+            let n = tx.execute(
+                "DELETE FROM storage_objects WHERE set_id=? AND ordinal>=? AND etag IS NULL AND delete_intent IS NULL AND absent_at IS NULL AND verified IS NULL",
+                params![c.set.to_string(), prefix])?;
+            ensure!(n == count - prefix, "scratch prefix conflict");
+            Self::record_objects(tx, &next)
+        })?;
+        *objects = next;
+        Ok(())
+    }
+
+    fn acknowledge(&self, o: &Object, tag: String) -> Result<()> {
+        valid_tag(&tag)?;
+        ensure!(self.db.execute(
+            "UPDATE storage_objects SET etag=?,uploaded_at=unixepoch() WHERE set_id=? AND ordinal=? AND binding=? AND etag IS NULL AND delete_intent IS NULL AND absent_at IS NULL",
+            params![tag, o.set.to_string(), o.ordinal, o.key()]
+        )? == 1, "duplicate upload acknowledgement");
+        Ok(())
+    }
+
+    /// Read-only preparation and create-only writes run on transport workers.
+    /// The controller alone checks leases, mutates SQLite and commits the index.
+    fn send_batch(
+        &self,
+        a: &Artifact,
+        c: &Contents,
+        dir: &File,
+        b: &dyn ScratchBackend,
+        batch: Vec<&Object>,
+    ) -> Result<()> {
+        let set = a.set.as_ref().context("missing upload reservation")?;
+        enum Action {
+            Acknowledged(String),
+            Create(Vec<u8>),
+        }
+        let prepared = parallel::transfer(b, batch, |backend, o| {
+            let data = if o.manifest {
+                let bytes = set.manifest.as_bytes();
+                o.verify(bytes)?;
+                bytes.to_owned()
+            } else {
+                archive::read(dir, &c.source, o)?
+            };
+            if let Some(d) = backend.fetch(o)? {
+                o.verify(&d.body)?;
+                return Ok((o, Action::Acknowledged(d.etag)));
+            }
+            Ok((o, Action::Create(data)))
+        });
+        let mut writes = vec![];
+        for result in prepared {
+            let (o, action) = result?;
+            match action {
+                Action::Acknowledged(tag) => self.acknowledge(o, tag)?,
+                Action::Create(data) => writes.push((o, data)),
+            }
+        }
+        if !writes.is_empty() {
+            self.scratch_mutation_fence(a)?;
+            set.reservation.verify(&self.root, 0)?;
+            let results = parallel::transfer(b, writes, |backend, (o, body)| {
+                Ok((o, backend.put_if_absent(o, &body)?))
+            });
+            // Persist successful siblings even when another response was lost.
+            let mut error = None;
+            for response in results {
+                match response {
+                    Ok((o, tag)) => self.acknowledge(o, tag)?,
+                    Err(e) => {
+                        error.get_or_insert(e);
+                    }
+                }
+            }
+            if let Some(e) = error {
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_batch(&self, b: &dyn ScratchBackend, batch: Vec<(&Object, String)>) -> Result<()> {
+        let checked = parallel::transfer(b, batch, |backend, (o, tag)| {
+            Self::read_back(backend, o, &tag)?;
+            Ok(o)
+        });
+        for item in checked {
+            let o = item?;
+            ensure!(self.db.execute(
+                "UPDATE storage_objects SET verified=?,verified_at=unixepoch() WHERE set_id=? AND ordinal=? AND binding=?",
+                params![self.generation, o.set.to_string(), o.ordinal, o.key()])? == 1, "scratch binding conflict");
+        }
+        Ok(())
+    }
+
     fn upload(
         &self,
         a: &mut Artifact,
@@ -610,66 +728,72 @@ impl Store<'_> {
         objects: &[Object],
     ) -> Result<()> {
         if a.phase == Reserved {
-            let tx = self.db.unchecked_transaction()?;
-            for o in objects {
-                tx.execute(
-                    "INSERT OR IGNORE INTO storage_objects(set_id,ordinal,binding) VALUES(?,?,?)",
-                    params![c.set.to_string(), o.ordinal, o.key()],
-                )?;
-            }
-            tx.commit()?;
-            self.save(
+            self.save_with(
                 a,
                 Uploading,
                 "reserved immutable objects",
                 &c.set.to_string(),
+                |tx| Self::record_objects(tx, objects),
             )?;
         }
+        use archive::BATCH;
         if a.phase == Uploading {
             self.verify_dir(a)?;
             self.check_unused(a)?;
             let (parent, name) = self.location(a)?;
             let dir = local::open_dir(&parent, &name)?;
-            let set = a.set.as_ref().unwrap();
-            let mut parts = objects.iter();
-            for entry in c.source.0.iter().filter(|e| !e.directory) {
-                let mut file = local::read_file(&dir, &entry.path)?;
-                for _ in &entry.parts {
-                    set.reservation.verify(&self.root, 0)?;
-                    let o = parts.next().context("missing part")?;
-                    if self.lookup(o)?.etag.is_some() {
-                        file.seek_relative(o.length as i64)?;
-                        continue;
-                    }
-                    self.take_part()?;
-                    let mut body = vec![0; o.length];
-                    file.read_exact(&mut body)?;
-                    self.upload_one(a, b, o, &body)?;
-                }
-            }
-            self.take_part()?;
-            self.upload_one(
-                a,
-                b,
-                parts.next().context("missing manifest")?,
-                set.manifest.as_bytes(),
-            )?;
-            drop(dir);
-            self.save(a, Verifying, "verify all remote bytes", &c.set.to_string())?;
-        }
-        if matches!(a.phase, Verifying | Parked | Evicting) {
-            for o in objects {
-                if self.parts_left.get().is_some()
-                    && self.lookup(o)?.verified == Some(self.generation)
-                {
+            let (manifest, data) = objects.split_last().context("missing manifest")?;
+            let mut batch = vec![];
+            for o in data {
+                let row = self.lookup(o)?;
+                ensure!(
+                    row.intent.is_none() && !row.cleared,
+                    "attempt to reuse retired key"
+                );
+                if row.etag.is_some() {
                     continue;
                 }
                 self.take_part()?;
-                self.verify_object(b, o)?;
-                self.db.execute(
-                    "UPDATE storage_objects SET verified=? WHERE set_id=? AND ordinal=?",
-                    params![self.generation, c.set.to_string(), o.ordinal],
-                )?;
+                batch.push(o);
+                if batch.len() == BATCH || self.parts_left.get() == Some(0) {
+                    self.send_batch(a, c, &dir, b, std::mem::take(&mut batch))?;
+                }
+            }
+            if !batch.is_empty() {
+                self.send_batch(a, c, &dir, b, batch)?;
+            }
+            let row = self.lookup(manifest)?;
+            ensure!(
+                row.intent.is_none() && !row.cleared,
+                "attempt to reuse retired key"
+            );
+            if row.etag.is_none() {
+                self.take_part()?;
+                self.send_batch(a, c, &dir, b, vec![manifest])?;
+            } else {
+                self.verify_object(b, manifest)?;
+            }
+            self.save(a, Verifying, "verify all remote bytes", &c.set.to_string())?;
+        }
+        if matches!(a.phase, Verifying | Parked | Evicting) {
+            let mut batch = vec![];
+            for o in objects {
+                let row = self.lookup(o)?;
+                ensure!(
+                    !row.cleared && row.intent.is_none(),
+                    "scratch object retired"
+                );
+                if self.parts_left.get().is_some() && row.verified == Some(self.generation) {
+                    continue;
+                }
+                self.take_part()?;
+                batch.push((o, row.etag.context("missing scratch upload")?));
+                if batch.len() == BATCH || self.parts_left.get() == Some(0) {
+                    self.verify_batch(b, std::mem::take(&mut batch))?;
+                }
+            }
+            if !batch.is_empty() {
+                self.verify_batch(b, batch)?;
             }
             if a.phase == Verifying {
                 a.set
@@ -734,6 +858,47 @@ impl Store<'_> {
         Ok(self.disk_path(&a))
     }
 
+    // Progress only. The staged bytes, not this timestamp, are authoritative
+    // after a crash. A resumed transfer rechecks the full tree before install.
+    fn downloaded(&self, o: &Object) -> Result<()> {
+        self.db.execute(
+            "UPDATE storage_objects SET bytes=?,downloaded_at=unixepoch() WHERE set_id=? AND ordinal=? AND binding=? AND downloaded_at IS NULL",
+            params![o.length,o.set.to_string(),o.ordinal,o.key()])?;
+        Ok(())
+    }
+
+    /// The current file ends inside the requested block. Following volumes
+    /// starting in that same file are missing too. Fetch only those, in order,
+    /// leaving later files alone until their staged prefixes have been checked.
+    fn restore_window(
+        &self,
+        b: &dyn ScratchBackend,
+        remaining: &[Object],
+        file: usize,
+    ) -> Result<std::collections::VecDeque<(usize, Vec<u8>)>> {
+        let mut batch = Vec::new();
+        for o in remaining.iter().take(archive::BATCH) {
+            if !batch.is_empty()
+                && (self.parts_left.get() == Some(0)
+                    || o.blocks.first().is_none_or(|block| block.file != file))
+            {
+                break;
+            }
+            self.take_part()?;
+            let row = self.lookup(o)?;
+            ensure!(
+                !row.cleared && row.intent.is_none(),
+                "scratch object retired"
+            );
+            batch.push((o, row.etag.context("missing scratch upload")?));
+        }
+        parallel::transfer(b, batch, |backend, (o, tag)| {
+            Ok((o.ordinal, Self::read_back(backend, o, &tag)?.body))
+        })
+        .into_iter()
+        .collect()
+    }
+
     fn download(
         &self,
         a: &mut Artifact,
@@ -744,7 +909,9 @@ impl Store<'_> {
         let staging = c.staging_name();
         let (parent, name) = self.location(a)?;
         if a.phase == Restoring {
-            self.verify_object(b, objects.last().unwrap())?;
+            let index = objects.last().context("missing restore index")?;
+            self.verify_object(b, index)?;
+            self.downloaded(index)?;
             self.lane_fence(a)?;
             let dir = match &a.set.as_ref().unwrap().staging {
                 Some(saved) => {
@@ -763,8 +930,17 @@ impl Store<'_> {
                 }
             };
             let reservation = &a.set.as_ref().unwrap().reservation;
-            let mut parts = objects.iter();
-            for e in c.source.0.iter().skip(1) {
+            // Every block belongs to exactly one authenticated volume, even
+            // when the volume crosses files or a file spans several volumes.
+            let mut parts = objects.iter().flat_map(|o| {
+                o.blocks.iter().scan(0, move |offset, block| {
+                    let start = *offset;
+                    *offset += block.length;
+                    Some((o, block, start))
+                })
+            });
+            let mut window = std::collections::VecDeque::new();
+            for (index, e) in c.source.0.iter().enumerate().skip(1) {
                 let (parent, name) = match e.path.rsplit_once('/') {
                     Some((base, name)) => (local::open_dir(&dir, base)?, name),
                     None => (dir.try_clone()?, e.path.as_str()),
@@ -782,7 +958,11 @@ impl Store<'_> {
                         reservation.expires_at > now(),
                         "expired restoration reservation"
                     );
-                    let o = parts.next().context("missing restore part")?;
+                    let (o, block, start) = parts.next().context("missing restore part")?;
+                    ensure!(
+                        index == block.file && file.stream_position()? == block.offset,
+                        "scratch block out of order"
+                    );
                     let available = file
                         .metadata()?
                         .len()
@@ -790,34 +970,47 @@ impl Store<'_> {
                         as usize;
                     // Completed prefixes are fully hashed in the final staging
                     // scan. Avoid repeatedly scanning the same multi-GB prefix.
-                    if self.parts_left.get().is_some() && available >= o.length {
-                        file.seek_relative(o.length as i64)?;
-                        continue;
-                    }
-                    self.take_part()?;
-                    let mut prefix = vec![0; available.min(o.length)];
-                    file.read_exact(&mut prefix)?;
-                    if prefix.len() == o.length {
-                        o.verify(&prefix)?;
+                    if self.parts_left.get().is_some() && available >= block.length {
+                        file.seek_relative(block.length as i64)?;
+                    } else if available >= block.length {
+                        let mut bytes = vec![0; block.length];
+                        file.read_exact(&mut bytes)?;
+                        ensure!(sha(&bytes) == block.digest, "conflicting staged block");
                     } else {
-                        let d = self.verify_object(b, o)?;
-                        ensure!(d.body.starts_with(&prefix), "conflicting partial download");
+                        let mut prefix = vec![0; available];
+                        file.read_exact(&mut prefix)?;
+                        if window.is_empty() {
+                            window = self.restore_window(b, &objects[o.ordinal..], index)?;
+                        }
+                        let (ordinal, body) = window.front().context("empty restore window")?;
+                        ensure!(*ordinal == o.ordinal, "unexpected restore volume");
+                        let bytes = &body[start..start + block.length];
+                        ensure!(bytes.starts_with(&prefix), "conflicting partial download");
                         self.lane_fence(a)?;
                         ensure!(
                             reservation.expires_at > now()
                                 && fs2::available_space(&self.root)? as u128
                                     >= reservation.floor as u128
                                         + reservation.other_growth as u128
-                                        + o.length as u128,
+                                        + block.length as u128,
                             "restore headroom lost"
                         );
-                        file.write_all(&d.body[prefix.len()..])?;
+                        file.write_all(&bytes[prefix.len()..])?;
+                    }
+                    if start + block.length == o.length
+                        && window
+                            .front()
+                            .is_some_and(|(ordinal, _)| *ordinal == o.ordinal)
+                    {
+                        self.downloaded(o)?;
+                        window.pop_front();
                     }
                 }
                 file.set_permissions(std::fs::Permissions::from_mode(e.mode))?;
                 file.sync_all()?;
                 parent.sync_all()?;
             }
+            ensure!(parts.next().is_none(), "unexpected scratch blocks");
             for e in c
                 .source
                 .0
@@ -1023,9 +1216,28 @@ impl Store<'_> {
         self.lane_fence(a)?;
         self.bind_scope(b.scope())?;
         let set = a.set.as_ref().context("missing parked set")?;
-        let c = set.contents(a, b.scope())?;
-        let objects = c.objects(&set.manifest)?;
+        let mut c = set.contents(a, b.scope())?;
+        let mut objects = c.objects(&set.manifest)?;
         b.authenticate_owner()?;
+        self.upgrade_upload(a, &mut c, &mut objects)?;
+        // A legacy set has no byte counters. Restore the exact denominators
+        // from its existing immutable index without inventing timestamps.
+        if c.archive.is_none()
+            && matches!(a.phase, Uploading | Verifying | Restoring)
+            && self.db.query_row::<bool, _, _>(
+                "SELECT EXISTS(SELECT 1 FROM storage_objects WHERE set_id=? AND bytes IS NULL)",
+                [c.set.to_string()],
+                |r| r.get(0),
+            )?
+        {
+            let tx = self.db.unchecked_transaction()?;
+            for o in &objects {
+                ensure!(tx.execute(
+                    "UPDATE storage_objects SET bytes=?1 WHERE set_id=?2 AND ordinal=?3 AND binding=?4 AND (bytes IS NULL OR bytes=?1)",
+                    params![o.length,o.set.to_string(),o.ordinal,o.key()])? == 1, "scratch binding conflict");
+            }
+            tx.commit()?;
+        }
         match a.phase {
             Reserved | Uploading | Verifying | Parked | Evicting => self.upload(a, &c, b, &objects),
             Restoring | Installing => self.download(a, &c, b, &objects),
@@ -1119,12 +1331,264 @@ mod tests {
         let bytes = a.controller_manifest_bytes(backend.scope())?;
         s.park_for_controller(id, sha(b"qualified"), reserve(), &backend)?;
         assert_eq!(bytes, s.load(id)?.set.unwrap().manifest.len());
-        // Inflate only the in-memory serialization fixture, never the payload.
-        let extra = local::PART - bytes;
+        // A cache index can be much larger than a single local hashing block.
+        let extra = local::PART - bytes + 1;
         a.manifest.0[1].path.extend(std::iter::repeat_n('x', extra));
         assert!(a.controller_manifest_fits(backend.scope())?);
-        a.manifest.0[1].path.push('x');
-        assert!(!a.controller_manifest_fits(backend.scope())?);
+        assert_eq!(
+            a.controller_manifest_bytes(backend.scope())?,
+            local::PART + 1
+        );
+        assert!(archive::index_fits(archive::VOLUME));
+        assert!(!archive::index_fits(archive::VOLUME + 1));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+    use crate::storage::tests::{Backend, reserve};
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    fn cache(s: &Store<'_>, files: usize) -> Result<Uuid> {
+        let id = s.allocate(229, Kind::Cache, "archive-test")?;
+        let root = s.begin(id)?;
+        let accounts = root.join("accounts");
+        fs::create_dir(&accounts)?;
+        for i in 0..files {
+            fs::write(accounts.join(format!("{i}.0")), format!("block-{i:04}"))?;
+        }
+        fs::create_dir(root.join("empty-dir"))?;
+        fs::write(root.join("empty"), "")?;
+        s.close(id)?;
+        for g in [
+            Gate::Drained,
+            Gate::NoStagedUsers,
+            Gate::SafeForScratch,
+            Gate::RestartQualified,
+        ] {
+            s.prove(id, g, &sha(b"checked"))?;
+        }
+        Ok(id)
+    }
+
+    fn open<'a>(db: &'a Connection, root: &Path, generation: u64) -> Result<Store<'a>> {
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
+        init(db)?;
+        let mut s = Store::open(db, "test-node", root, generation)?;
+        s.probe = Some(|_| Ok(()));
+        Ok(s)
+    }
+
+    #[test]
+    fn thousands_of_files_use_one_data_put_and_one_restore_get() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Connection::open_in_memory()?;
+        let s = open(&db, dir.path(), 1)?;
+        let id = cache(&s, 2048)?;
+        let original = s.load(id)?.manifest;
+        let b = Backend::new();
+        let mut r = reserve();
+        r.staging = original.logical();
+        let set = s.park_for_controller(id, sha(b"checked"), r.clone(), &b)?;
+        assert_eq!(b.object_count(), 2);
+        let before = b.fetches.get();
+        let path = s.restore(id, set, r, &b)?;
+        assert_eq!(b.fetches.get() - before, 2); // authenticated index + volume
+        assert!(path.join("empty-dir").is_dir());
+        assert_eq!(fs::read(path.join("accounts/2037.0"))?, b"block-2037");
+        assert!(s.load(id)?.manifest.same_data(&original));
+        s.accept_restore(id, set, &format!("controller-{set}"), &sha(b"ok"), &b)?;
+        assert_eq!(b.object_count(), 0);
+        Ok(())
+    }
+
+    /// Recreate a V1 serial upload using only the old journal fields. One
+    /// response is missing even though the corresponding PUT succeeded.
+    fn legacy(s: &Store<'_>, b: &Backend, full: bool) -> Result<(Uuid, Uuid, Vec<String>)> {
+        let id = cache(s, 8)?;
+        let set = Uuid::new_v4();
+        let mut a = s.load(id)?;
+        let c = Contents {
+            set,
+            artifact: id,
+            scope: b.scope().clone(),
+            creator: a.creator.clone(),
+            epoch: a.epoch,
+            generation: a.generation,
+            consumers: BTreeSet::from(["old".to_owned()]),
+            controller: None,
+            restart_cursor: sha(b"cursor"),
+            archive: None,
+            source: a.manifest.clone(),
+        };
+        let manifest = serde_json::to_string(&c)?;
+        assert!(!manifest.contains("\"archive\":"));
+        let objects = c.objects(&manifest)?;
+        assert_eq!(objects.len(), 9);
+        a.set = Some(Set {
+            manifest: manifest.clone(),
+            reservation: reserve(),
+            staging: None,
+            accepted: BTreeMap::new(),
+            receipt: None,
+        });
+        s.save(&mut a, Reserved, "upload intent", &manifest)?;
+        let root = local::open_dir(&s.lock, &id.to_string())?;
+        let mut keys = vec![];
+        for o in &objects {
+            s.db.execute(
+                "INSERT INTO storage_objects(set_id,ordinal,binding) VALUES(?,?,?)",
+                params![set.to_string(), o.ordinal, o.key()],
+            )?;
+            if !full && o.ordinal >= 3 {
+                continue;
+            }
+            let data = if o.manifest {
+                manifest.as_bytes().to_vec()
+            } else {
+                archive::read(&root, &c.source, o)?
+            };
+            let tag = b.put_if_absent(o, &data)?;
+            keys.push(o.key());
+            if if full { !o.manifest } else { o.ordinal < 2 } {
+                s.acknowledge(o, tag)?;
+            }
+        }
+        s.save(
+            &mut a,
+            Uploading,
+            "reserved immutable objects",
+            &set.to_string(),
+        )?;
+        Ok((id, set, keys))
+    }
+
+    #[test]
+    fn migration_reconciles_lost_reply_and_keeps_old_blobs_until_restore() -> Result<()> {
+        for full in [false, true] {
+            let dir = tempfile::tempdir()?;
+            let db = Connection::open_in_memory()?;
+            let b = Backend::new();
+            let (id, set, keys) = legacy(&open(&db, dir.path(), 1)?, &b, full)?;
+            let s = open(&db, dir.path(), 2)?;
+            assert_eq!(s.recover(Some(&b))?[0].phase, RemoteOnly);
+            let a = s.load(id)?;
+            let index = a.set.as_ref().unwrap();
+            let c = index.contents(&a, b.scope())?;
+            let objects = c.objects(&index.manifest)?;
+            assert_eq!(objects.len(), if full { 9 } else { 5 });
+            assert_eq!(b.object_count(), objects.len());
+            for (old, new) in keys.iter().zip(&objects) {
+                assert_eq!(old, &new.key());
+                assert!(s.lookup(new)?.etag.is_some());
+            }
+            assert_eq!(c.archive.is_none(), full);
+            drop(s);
+            let s = open(&db, dir.path(), 3)?;
+            let root = s.restore(id, set, reserve(), &b)?;
+            for i in 0..8 {
+                assert_eq!(
+                    fs::read_to_string(root.join(format!("accounts/{i}.0")))?,
+                    format!("block-{i:04}")
+                );
+            }
+            s.accept_restore(id, set, "old", &sha(b"accepted"), &b)?;
+            assert_eq!(b.object_count(), 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn restore_window_respects_journal_order_file_boundary_and_tick_limit() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Connection::open_in_memory()?;
+        let b = Backend::new();
+        let s = open(&db, dir.path(), 1)?;
+        let (id, _, _) = legacy(&s, &b, true)?;
+        s.recover(Some(&b))?;
+        let a = s.load(id)?;
+        let set = a.set.as_ref().unwrap();
+        let mut objects = set.contents(&a, b.scope())?.objects(&set.manifest)?;
+        assert_eq!(
+            db.query_row("SELECT count(bytes) FROM storage_objects", [], |r| r
+                .get::<_, usize>(0))?,
+            objects.len()
+        );
+        // Simulate six consecutive volumes of one file using small V1
+        // objects. Their keys depend only on content, ordinal and scope.
+        for o in &mut objects[..6] {
+            o.blocks[0].file = 0;
+        }
+        let before = b.fetches.get();
+        let first = s.restore_window(&b, &objects, 0)?;
+        assert_eq!(first.len(), archive::BATCH);
+        assert_eq!(first[3], (3, b"block-0003".to_vec()));
+        assert_eq!(s.restore_window(&b, &objects[4..], 0)?.len(), 2);
+        s.parts_left.set(Some(1));
+        assert_eq!(s.restore_window(&b, &objects, 0)?.len(), 1);
+        assert!(
+            s.restore_window(&b, &objects, 0)
+                .unwrap_err()
+                .is::<BatchComplete>()
+        );
+        assert_eq!(b.fetches.get() - before, 7);
+        Ok(())
+    }
+
+    #[test]
+    fn archive_upgrade_is_atomic_and_rejects_ambiguous_history() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Connection::open_in_memory()?;
+        let b = Backend::new();
+        let s = open(&db, dir.path(), 1)?;
+        let (id, _, _) = legacy(&s, &b, false)?;
+        let before = s.load(id)?;
+        db.execute_batch("CREATE TRIGGER fail_upgrade BEFORE INSERT ON storage_journal BEGIN SELECT RAISE(ABORT,'forced rollback'); END;")?;
+        assert!(s.resume(&mut s.load(id)?, &b).is_err());
+        assert_eq!(
+            before.set.unwrap().manifest,
+            s.load(id)?.set.unwrap().manifest
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM storage_objects", [], |r| r
+                .get::<_, usize>(0))?,
+            9
+        );
+        db.execute_batch("DROP TRIGGER fail_upgrade; UPDATE storage_objects SET etag='unexpected' WHERE ordinal=6;")?;
+        assert!(s.resume(&mut s.load(id)?, &b).is_err());
+        assert_eq!(b.object_count(), 3);
+        assert!(dir.path().join(id.to_string()).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn volume_boundaries_preserve_order_and_detect_bad_content() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Connection::open_in_memory()?;
+        let b = Backend::new();
+        let s = open(&db, dir.path(), 1)?;
+        let mut source = s.load(cache(&s, 2)?)?.manifest;
+        let set = Uuid::new_v4();
+        let layout = Some(archive::Layout::new(0));
+        let a = archive::volumes(b.scope(), set, &source, layout)?;
+        assert_eq!(a.len(), 1);
+        a[0].verify(b"block-0000block-0001")?;
+        assert!(a[0].verify(b"block-0001block-0000").is_err());
+        assert!(a[0].verify(b"block-0000block-0002").is_err());
+        assert!(a[0].verify(b"block-0000").is_err());
+        assert!(archive::volumes(b.scope(), set, &source, Some(archive::Layout::new(3))).is_err());
+        // No large allocation or disk write needed for the boundary model.
+        let first = source.0.iter_mut().find(|e| e.size > 0).unwrap();
+        first.size = archive::VOLUME as u64 + 1;
+        first.parts = vec![sha(b"fixture"); archive::VOLUME / local::PART + 1];
+        let a = archive::volumes(b.scope(), set, &source, layout)?;
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0].length, archive::VOLUME);
+        assert_eq!(a[1].blocks[0].offset, archive::VOLUME as u64);
+        assert_eq!(a[1].length, 11);
+        assert_eq!(a[1].blocks.len(), 2);
         Ok(())
     }
 }

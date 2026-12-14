@@ -56,7 +56,7 @@ fn follow_survives_invalid_release_without_resuming() {
     fs::remove_file(pin).unwrap();
     let cleared = check(true);
     unsafe {
-        libc::kill(ctl.id() as i32, libc::SIGINT);
+        libc::kill(ctl.id() as i32, libc::SIGTERM);
     }
     assert!(ctl.wait().unwrap().success() && rejected && cleared);
     let db = State::open(&path, None, false).unwrap();

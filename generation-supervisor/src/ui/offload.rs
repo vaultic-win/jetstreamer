@@ -72,44 +72,146 @@ pub(super) struct Counts {
     uploaded: u64,
     verified: u64,
     removed: u64,
+    total_bytes: Option<u64>,
+    uploaded_bytes: u64,
+    verified_bytes: u64,
+    downloaded: u64,
+    downloaded_bytes: u64,
+    stage_start: Option<i64>,
+    // The first observed batch is a baseline, never a rate sample.
+    samples: BTreeMap<i64, u64>,
 }
 
-// The scratch manifest is itself a transfer object. ETags acknowledge uploads,
-// while the current lease's checks acknowledge readback. Neither counts bytes.
+// Include the manifest in the transfer size. ETags acknowledge completed
+// uploads and current-generation checks acknowledge completed readbacks.
 pub(super) fn counts(
     c: &rusqlite::Connection,
     storage: &[StorageSummary],
     generation: Option<i64>,
 ) -> Result<BTreeMap<uuid::Uuid, Counts>> {
     let mut out = BTreeMap::new();
-    // A read-only view can attach before the first upgraded controller.
-    let mut query = c.prepare(if crate::storage::has_readback_column(c)? {
-        "SELECT count(*), count(etag),
-           count(CASE WHEN verified=? AND etag IS NOT NULL THEN 1 END),
-           count(absent_at) FROM storage_objects WHERE set_id=?"
+    // A read-only view may attach before either journal migration. A single
+    // unknown length also makes the whole set unsuitable for byte progress.
+    let schema = c.prepare("SELECT * FROM storage_objects LIMIT 0")?;
+    let checked = if schema.column_index("verified").is_ok() {
+        "verified = ?1 AND etag IS NOT NULL"
     } else {
-        "SELECT count(*), count(etag), 0, count(absent_at) FROM storage_objects WHERE set_id=?2"
-    })?;
-    for item in storage.iter().filter(|s| {
-        matches!(
-            s.phase,
-            CopyPhase::Uploading | CopyPhase::Verifying | CopyPhase::Deleting
-        )
-    }) {
-        if let Some(set) = item.scratch_set {
-            let progress =
-                query.query_row(rusqlite::params![generation, set.to_string()], |r| {
-                    Ok(Counts {
-                        total: r.get(0)?,
-                        uploaded: r.get(1)?,
-                        verified: r.get(2)?,
-                        removed: r.get(3)?,
-                    })
-                })?;
-            out.insert(set, progress);
+        "0"
+    };
+    let length = if schema.column_index("bytes").is_ok() {
+        "CASE WHEN typeof(bytes) = 'integer' AND bytes >= 0 THEN bytes END"
+    } else {
+        "NULL"
+    };
+    let column = |name: &'static str| {
+        if schema.column_index(name).is_ok() {
+            name
+        } else {
+            "NULL"
         }
+    };
+    let upload = column("uploaded_at");
+    let verify = column("verified_at");
+    let download = column("downloaded_at");
+    let mut query = c.prepare(&format!(
+        "SELECT {length}, etag IS NOT NULL, coalesce({checked},0), absent_at, {upload}, {verify}, {download}
+         FROM storage_objects WHERE set_id = ?2"
+    ))?;
+    let mut start = if c.table_exists(None, "storage_journal")? {
+        Some(c.prepare("SELECT max(at) FROM storage_journal WHERE id=? AND event IN
+            ('reserved immutable objects','verify all remote bytes','restore intent','conditional cleanup authority')")?)
+    } else {
+        None
+    };
+    for item in storage {
+        let Some(set) = item.scratch_set else {
+            continue;
+        };
+        if !matches!(
+            item.phase,
+            CopyPhase::Uploading
+                | CopyPhase::Verifying
+                | CopyPhase::Restoring
+                | CopyPhase::Deleting
+        ) {
+            continue;
+        }
+        let mut progress = Counts {
+            total_bytes: Some(0),
+            ..Counts::default()
+        };
+        if let Some(start) = &mut start {
+            progress.stage_start = start.query_row([item.id.to_string()], |r| r.get(0))?;
+        }
+        let mut rows = query.query(rusqlite::params![generation, set.to_string()])?;
+        while let Some(row) = rows.next()? {
+            let bytes = row.get::<_, Option<u64>>(0)?;
+            let n = bytes.unwrap_or_default();
+            progress.total += 1;
+            progress.total_bytes = progress
+                .total_bytes
+                .zip(bytes)
+                .and_then(|(sum, n)| sum.checked_add(n));
+            let uploaded: bool = row.get(1)?;
+            let verified: bool = row.get(2)?;
+            let removed: Option<i64> = row.get(3)?;
+            let downloaded: Option<i64> = row.get(6)?;
+            if uploaded {
+                progress.uploaded += 1;
+                progress.uploaded_bytes += n;
+            }
+            if verified {
+                progress.verified += 1;
+                progress.verified_bytes += n;
+            }
+            if downloaded.is_some() {
+                progress.downloaded += 1;
+                progress.downloaded_bytes += n;
+            }
+            progress.removed += u64::from(removed.is_some());
+            let stamp = match item.phase {
+                CopyPhase::Uploading if uploaded => row.get(4)?,
+                CopyPhase::Verifying if verified => row.get(5)?,
+                CopyPhase::Restoring => downloaded,
+                CopyPhase::Deleting => removed,
+                _ => None,
+            };
+            if let Some(t) = stamp {
+                *progress.samples.entry(t).or_default() += if item.phase == CopyPhase::Deleting {
+                    1
+                } else {
+                    n
+                };
+            }
+        }
+        out.insert(set, progress);
     }
     Ok(out)
+}
+
+impl Counts {
+    fn eta(&self, phase: CopyPhase, at: i64) -> Option<i64> {
+        let remaining = match phase {
+            CopyPhase::Uploading => self.total_bytes?.checked_sub(self.uploaded_bytes)?,
+            CopyPhase::Verifying => self.total_bytes?.checked_sub(self.verified_bytes)?,
+            CopyPhase::Restoring => self.total_bytes?.checked_sub(self.downloaded_bytes)?,
+            CopyPhase::Deleting => self.total.checked_sub(self.removed)?,
+            _ => return None,
+        };
+        let mut samples = self.samples.range(at.saturating_sub(300)..=at);
+        let (&first, _) = samples.next()?;
+        let (&last, _) = self.samples.last_key_value()?;
+        let units: u64 = samples.map(|(_, v)| v).sum();
+        if units == 0
+            || remaining == 0
+            || last <= first
+            || !(0..=90).contains(&at.saturating_sub(last))
+        {
+            return None;
+        }
+        let secs = (remaining as u128 * (last - first) as u128).div_ceil(units as u128);
+        i64::try_from(secs).ok()
+    }
 }
 
 impl View {
@@ -151,22 +253,42 @@ impl View {
         if counts.total == 0 {
             return None;
         }
-        let done = match s.phase {
-            CopyPhase::Uploading => counts.uploaded,
-            CopyPhase::Verifying => counts.verified,
-            CopyPhase::Deleting => counts.removed,
+        let (done, bytes) = match s.phase {
+            CopyPhase::Uploading => (counts.uploaded, Some(counts.uploaded_bytes)),
+            CopyPhase::Verifying => (counts.verified, Some(counts.verified_bytes)),
+            CopyPhase::Deleting => (counts.removed, None),
+            CopyPhase::Restoring if counts.downloaded > 0 => {
+                (counts.downloaded, Some(counts.downloaded_bytes))
+            }
             _ => return None,
         };
-        let p = 100. * done as f64 / counts.total as f64;
-        let units = format!("{done}/{} objects", counts.total);
-        let label = format!("{:>6} {units}", pct(p));
+        let objects = format!("{done}/{} objects", counts.total);
+        let (p, label) =
+            if let Some((bytes, total)) = bytes.zip(counts.total_bytes).filter(|&(_, n)| n > 0) {
+                let p = 100. * bytes as f64 / total as f64;
+                let mut label = format!("{:>6} {}/{}", pct(p), size(bytes), size(total));
+                if label.len() + 2 + objects.len() <= width {
+                    label.push_str(&format!("  {objects}"));
+                } else if label.len() > width {
+                    label = pct(p);
+                }
+                (p, label)
+            } else {
+                let p = 100. * done as f64 / counts.total as f64;
+                let label = if width >= objects.len() + 7 {
+                    format!("{:>6} {objects}", pct(p))
+                } else if width >= objects.len() {
+                    objects
+                } else {
+                    format!("{done}/{} obj", counts.total)
+                };
+                (p, label)
+            };
         let n = width.saturating_sub(label.len() + 1).min(24);
         Some(if n >= 3 {
             format!("{} {label}", meter(p, n))
-        } else if width >= label.len() {
-            label
         } else {
-            units
+            label
         })
     }
 
@@ -181,22 +303,43 @@ impl View {
             .map(|(s, t)| {
                 let age = duration(s.age_secs.min(i64::MAX as u64) as i64);
                 let kind = format!("{:?}", s.kind);
-                let mut line = format!(
-                    "{:>5}  {:<10} {:<9} {:>8}",
-                    s.epoch,
-                    t.tag(),
-                    kind,
-                    size(s.bytes)
-                );
+                let counts = s.scratch_set.and_then(|id| self.transfer_counts.get(&id));
+                let elapsed = match t {
+                    Transfer::Queued | Transfer::AwaitRestore => "—".into(),
+                    _ => counts
+                        .and_then(|c| c.stage_start)
+                        .filter(|t| *t <= self.at)
+                        .map_or_else(|| age.clone(), |t| duration(self.at - t)),
+                };
+                let eta = counts
+                    .filter(|_| !self.stale())
+                    .and_then(|c| c.eta(s.phase, self.at))
+                    .map_or_else(|| "—".into(), duration);
+                let mut line = if width >= 90 {
+                    format!(
+                        "{:>5}  {:<10} {:<9} {:>8}  Elapsed {elapsed}  ETA {eta}",
+                        s.epoch,
+                        t.tag(),
+                        kind,
+                        size(s.bytes)
+                    )
+                } else {
+                    let short = |s: &str| s.split_whitespace().next().unwrap_or("—").to_string();
+                    let prefix = if width >= 57 {
+                        format!("{:>5}  {:<10} {kind} {}", s.epoch, t.tag(), size(s.bytes))
+                    } else {
+                        format!("{:>3} {}", s.epoch, t.tag())
+                    };
+                    format!("{prefix}  Age {} ETA {}", short(&elapsed), short(&eta))
+                };
                 if let Some(progress) =
-                    self.object_progress(s, width.saturating_sub(line.len() + 2))
+                    self.object_progress(s, width.saturating_sub(line.chars().count() + 2))
                 {
                     line.push_str(&format!("  {progress}"));
-                } else if width >= 54 {
-                    line.push_str(&format!("  updated {age} ago"));
                 }
                 let mut detail = vec![
                     format!("Epoch {}   R2 · {}   {kind}", s.epoch, t.tag()),
+                    format!("Stage elapsed {elapsed}    ETA {eta}"),
                     format!("Artifact {}   {}   Updated {age} ago", s.id, size(s.bytes)),
                     format!("Storage   {:?}   {}", s.phase, label(&s.reason)),
                 ];
@@ -225,5 +368,38 @@ impl View {
         self.storage
             .iter()
             .any(|s| s.epoch == e.epoch && self.transfer(s).is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transfer_eta_uses_only_this_stage_and_fresh_distinct_samples() {
+        let mut c = Counts {
+            total: 10,
+            removed: 3,
+            total_bytes: Some(1000),
+            uploaded_bytes: 800,
+            verified_bytes: 500,
+            downloaded_bytes: 200,
+            samples: BTreeMap::from([(1, 99999), (350, 700)]),
+            ..Counts::default()
+        };
+        assert_eq!(c.eta(CopyPhase::Uploading, 400), None);
+        c.samples.insert(360, 100);
+        assert_eq!(c.eta(CopyPhase::Uploading, 400), Some(20));
+        assert_eq!(c.eta(CopyPhase::Verifying, 400), Some(50));
+        assert_eq!(c.eta(CopyPhase::Restoring, 400), Some(80));
+        assert_eq!(c.eta(CopyPhase::Restoring, 451), None);
+        assert_eq!(c.eta(CopyPhase::Restoring, 359), None);
+        assert_eq!(c.eta(CopyPhase::RemoteOnly, 400), None);
+        c.uploaded_bytes = 1000;
+        assert_eq!(c.eta(CopyPhase::Uploading, 400), None);
+        c.total_bytes = None;
+        assert_eq!(c.eta(CopyPhase::Verifying, 400), None);
+        c.samples.insert(360, 2);
+        assert_eq!(c.eta(CopyPhase::Deleting, 400), Some(35));
     }
 }

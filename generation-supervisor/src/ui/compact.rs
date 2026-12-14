@@ -50,6 +50,7 @@ impl LaneState {
     }
 }
 
+#[derive(Default)]
 struct Metrics<'a> {
     epoch: &'a str,
     state: &'a str,
@@ -61,49 +62,87 @@ struct Metrics<'a> {
     tps: &'a str,
     sps: &'a str,
     elapsed: &'a str,
+    eta: &'a str,
     progress: &'a str,
 }
 
 impl Metrics<'_> {
+    fn time_width(width: usize) -> usize {
+        if width < 40 || (64..75).contains(&width) {
+            4
+        } else {
+            7
+        }
+    }
+
     fn row(&self, width: usize) -> String {
-        let stage_w = if width >= 86 { 16 } else { 12 };
-        let mut row = format!(
-            "{:>5}  {:<5} {:<stage_w$}",
-            self.epoch,
-            self.state,
-            clip(self.stage, stage_w)
-        );
-        if width >= 50 {
-            row.push_str(&format!(
+        self.render(width, None)
+    }
+
+    fn render(&self, width: usize, title: Option<&str>) -> String {
+        let mut row = if width < 34 {
+            format!("{:>3} ", self.epoch)
+        } else if width < 86 {
+            format!("{:>4}  {:<4} ", self.epoch, self.state)
+        } else {
+            format!("{:>5}  {:<5} ", self.epoch, self.state)
+        };
+        let mut metrics = String::new();
+        if width >= 55 {
+            metrics.push_str(&format!(
                 " {:>7} {:>7}",
                 clip(self.disk, 7),
                 clip(self.ram, 7)
             ));
         }
         if width >= 120 {
-            row.push_str(&format!(
+            metrics.push_str(&format!(
                 " {:>7} {:>7}",
                 clip(self.anon, 7),
                 clip(self.file, 7)
             ));
         }
         if width >= 64 {
-            row.push_str(&format!(
+            metrics.push_str(&format!(
                 " {:>6} {:>7}",
                 clip(self.tps, 6),
                 clip(self.sps, 7)
             ));
         }
-        row.push_str(&format!(" {:>7}", clip(self.elapsed, 7)));
+        // Keep both clocks together. On small terminals show the leading
+        // unit of each duration so the remaining time never loses its unit.
+        let time_w = Self::time_width(width);
+        let short = |s: &str| {
+            if s.chars().count() > time_w {
+                s.split_whitespace().next().unwrap_or("—").to_owned()
+            } else {
+                s.to_owned()
+            }
+        };
+        let reserved = row.len()
+            + 2 * (time_w + 1)
+            + metrics.chars().count()
+            + if width >= 70 { 9 } else { 0 };
+        let stage_w = width.saturating_sub(reserved).min(16);
+        if let Some(title) = title {
+            let lead = row.len() + stage_w + 2 * (time_w + 1);
+            return clip(&format!("{:<lead$}{metrics}", clip(title, lead)), width);
+        }
+        row.push_str(&format!(
+            "{:<stage_w$} {:>time_w$} {:>time_w$}{metrics}",
+            clip(self.stage, stage_w),
+            short(self.elapsed),
+            short(self.eta)
+        ));
         if width >= 70 {
-            row.push_str(&format!("  {}", self.progress));
+            row.push_str(&format!(" {}", self.progress));
         }
         clip(&row, width)
     }
     fn header(width: usize) -> String {
         Metrics {
-            epoch: "Epoch",
-            state: "State",
+            epoch: if width < 86 { "Ep" } else { "Epoch" },
+            state: if width < 86 { "Mode" } else { "State" },
             stage: "Stage",
             disk: "Disk",
             ram: "RAM",
@@ -111,10 +150,77 @@ impl Metrics<'_> {
             file: "File",
             tps: "TPS",
             sps: "Slots/s",
-            elapsed: "Elapsed",
-            progress: "Progress",
+            elapsed: if Self::time_width(width) < 7 {
+                "Age"
+            } else {
+                "Elapsed"
+            },
+            eta: "ETA",
+            progress: if width < 86 { "Done" } else { "Progress" },
         }
         .row(width)
+    }
+}
+
+// Accumulate before rounding or pagination. A missing sample leaves the
+// measured subtotal intact, while an entirely unmeasured column stays blank.
+#[derive(Default)]
+struct LocalTotals {
+    lanes: usize,
+    bytes: [Option<u64>; 4],
+    rates: [Option<f64>; 2],
+    partial: bool,
+}
+
+impl LocalTotals {
+    fn add(&mut self, bytes: [Option<u64>; 4], rates: [Option<f64>; 2], width: usize) {
+        self.lanes += 1;
+        for (sum, n) in self
+            .bytes
+            .iter_mut()
+            .zip(bytes)
+            .take(if width >= 120 { 4 } else { 2 })
+        {
+            if let Some(n) = n {
+                *sum = Some(sum.unwrap_or(0).saturating_add(n));
+            } else {
+                self.partial = true;
+            }
+        }
+        if width >= 64 {
+            for (sum, n) in self.rates.iter_mut().zip(rates) {
+                if let Some(n) = n.filter(|v| v.is_finite() && *v >= 0.) {
+                    *sum = Some(sum.unwrap_or(0.) + n);
+                } else {
+                    self.partial = true;
+                }
+            }
+        }
+    }
+
+    fn row(self, width: usize) -> Option<String> {
+        if self.lanes == 0 {
+            return None;
+        }
+        let [disk, ram, anon, file] = self.bytes.map(|n| n.map_or_else(|| "—".into(), size));
+        let note = if self.partial { " · partial" } else { "" };
+        let title = format!("Total · {} local{note}", self.lanes);
+        if width < 55 {
+            let short = format!("Total {}{note}  Disk {disk}  RAM {ram}", self.lanes);
+            return Some(clip(&short, width));
+        }
+        Some(
+            Metrics {
+                disk: &disk,
+                ram: &ram,
+                anon: &anon,
+                file: &file,
+                tps: &rate(self.rates[0], 0),
+                sps: &rate(self.rates[1], 2),
+                ..Default::default()
+            }
+            .render(width, Some(&title)),
+        )
     }
 }
 
@@ -189,11 +295,14 @@ impl View {
             .map(Vec::as_slice)
     }
 
-    fn planned_slots(&self) -> Option<(usize, usize)> {
-        let p = self
-            .plan
+    fn fresh_plan(&self) -> Option<&Plan> {
+        self.plan
             .as_ref()
-            .filter(|p| (0..=70).contains(&self.at.saturating_sub(p.at)))?;
+            .filter(|p| (0..=70).contains(&self.at.saturating_sub(p.at)))
+    }
+
+    fn planned_slots(&self) -> Option<(usize, usize)> {
+        let p = self.fresh_plan()?;
         let occupied = self.epochs.iter().filter(|e| e.operation.is_some()).count();
         Some((occupied, p.slots))
     }
@@ -284,7 +393,47 @@ impl View {
         !admitted(e) && !self.storage_lane(e) && !e.delivery_complete()
     }
 
-    fn live_item(&self, e: &Epoch, width: usize) -> Item {
+    fn stage_times(&self, e: &Epoch, state: LaneState) -> (String, String) {
+        // The reader is a child of the upload service. Its own start time
+        // is unknown, and the service limit is not a playback estimate.
+        if state == LaneState::Seen || self.live_reader(e).is_some() {
+            return ("—".into(), "—".into());
+        }
+        let verifying = e
+            .sample
+            .verifying_since
+            .filter(|_| e.phase == Phase::Acquire);
+        let since = verifying.unwrap_or(e.since);
+        if since <= 0 || since > self.at {
+            return ("—".into(), "—".into());
+        }
+        let elapsed = duration(self.at - since);
+        let stale_sample = admitted(e)
+            && e.sample.at != 0
+            && (e.sample.at < since || !(0..=180).contains(&self.at.saturating_sub(e.sample.at)));
+        let eta = self
+            .forecast(e)
+            .filter(|f| {
+                !self.stale()
+                    && !stale_sample
+                    && verifying.is_none()
+                    && !matches!(
+                        state,
+                        LaneState::Held | LaneState::Repair | LaneState::Repairing
+                    )
+                    && e.restart_after <= self.at
+                    && self.fresh_plan().is_some_and(|plan| plan.at >= since)
+                    && !f.plan_only
+                    && f.epoch == e.epoch
+                    && f.phase_eta > self.at
+                    && (f.stages.first().is_some_and(|s| s.phase == e.phase)
+                        || (e.phase == Phase::External && f.observed_pct(e).is_some()))
+            })
+            .map_or_else(|| "—".into(), |f| duration(f.phase_eta - self.at));
+        (elapsed, eta)
+    }
+
+    fn live_item(&self, e: &Epoch, width: usize, totals: &mut LocalTotals) -> Item {
         let state = self.lane_state(e);
         let stale = state == LaneState::Seen;
         let (tps, sps, speed) = current_rates(e, self.at);
@@ -298,37 +447,44 @@ impl View {
             .sample
             .verifying_since
             .filter(|_| e.phase == Phase::Acquire);
-        let since = verifying.unwrap_or(e.since);
-        let elapsed = if !stale && since > 0 && since <= self.at {
-            duration(self.at - since)
-        } else {
-            "—".into()
-        };
+        let (elapsed, eta) = self.stage_times(e, state);
         let current = recent && !stale && e.sample.at >= e.since;
-        let disk = if current && !(e.imported && e.sample.resident == 0) {
-            size(e.sample.resident)
-        } else {
-            "—".into()
-        };
-        let ram = e
-            .sample
-            .ram
-            .filter(|_| current)
-            .map(size)
-            .unwrap_or_else(|| "—".into());
+        let disk =
+            (current && !(e.imported && e.sample.resident == 0)).then_some(e.sample.resident);
         let split = e.sample.memory.filter(|_| current && width >= 120);
-        let anon = split.map_or_else(|| "—".into(), |m| size(m.anon));
-        let file = split.map_or_else(|| "—".into(), |m| size(m.file));
+        let bytes = [
+            disk,
+            e.sample.ram.filter(|_| current),
+            split.map(|m| m.anon),
+            split.map(|m| m.file),
+        ];
+        let group = if e.owner.as_ref().is_some_and(|owner| owner.remote) {
+            Group::External
+        } else {
+            let rates = if current && self.traffic_sample(e).is_none() {
+                [e.sample.tps, e.sample.sps]
+            } else {
+                [None; 2]
+            };
+            totals.add(bytes, rates, width);
+            Group::Server
+        };
+        let [disk, ram, anon, file] = bytes.map(|n| n.map_or_else(|| "—".into(), size));
         let mut progress = if stale {
             "Owner stale".to_owned()
         } else if verifying.is_some() {
             "Checksum pending".into()
         } else if let Some(n) = measured.filter(|_| current) {
-            let bar = width
-                .saturating_sub(if width >= 86 { 77 } else { 73 })
-                .min(21);
+            let bar = if width < 86 {
+                2
+            } else {
+                width
+                    .saturating_sub(if width >= 120 { 101 } else { 85 })
+                    .saturating_sub(if speed == "—" { 0 } else { speed.len() + 2 })
+                    .min(21)
+            };
             if bar >= 2 {
-                format!("{} {:>6}", meter(n, bar), pct(n))
+                format!("{} {}", meter(n, bar), pct(n))
             } else {
                 pct(n)
             }
@@ -366,6 +522,7 @@ impl View {
             tps: if current { &tps } else { "—" },
             sps: if current { &sps } else { "—" },
             elapsed: &elapsed,
+            eta: &eta,
             progress: &progress,
         }
         .row(width);
@@ -389,9 +546,6 @@ impl View {
                     format!("CPU {p}%")
                 });
             }
-            if width < 100 && elapsed != "—" {
-                fields.push(elapsed.clone());
-            }
             for (dir, key, partial) in [
                 ("in", "rx_bps", "rx_partial"),
                 ("out", "tx_bps", "tx_partial"),
@@ -408,7 +562,12 @@ impl View {
                 && let Some(limit) = self.service_limit(e)
                 && limit.timestamp() > self.at
             {
-                row = format!("{:>5}  {}  {}", e.epoch, name, clock(limit.timestamp()));
+                row = format!(
+                    "{:>5}  {}  {elapsed}  {eta}  {}",
+                    e.epoch,
+                    name,
+                    clock(limit.timestamp())
+                );
             } else if !fields.is_empty() {
                 let summary = fields.join("  ");
                 if width >= 100 {
@@ -423,20 +582,25 @@ impl View {
                         tps: "—",
                         sps: "—",
                         elapsed: &elapsed,
+                        eta: &eta,
                         progress: &summary,
                     }
                     .row(width);
                 } else {
-                    row = columns(e.epoch, state.tag(), &name, &summary, width);
+                    row = columns(
+                        e.epoch,
+                        state.tag(),
+                        &name,
+                        &format!("{elapsed} elapsed  ETA {eta}  {summary}"),
+                        width,
+                    );
                 }
             }
         }
+        let mut detail = self.details(e);
+        detail.insert(1, format!("Stage elapsed {elapsed}    ETA {eta}"));
         Item {
-            group: if e.owner.as_ref().is_some_and(|owner| owner.remote) {
-                Group::External
-            } else {
-                Group::Server
-            },
+            group,
             key: format!("epoch:{}", e.epoch),
             rows: vec![clip(&row, width)],
             tint: if self.failures.contains_key(&e.epoch) {
@@ -446,13 +610,13 @@ impl View {
             } else {
                 stage_color(e)
             },
-            detail: self.details(e),
+            detail,
         }
     }
 
     // Model advice and reports are details only. The short action comes
     // exclusively from the worker's state and the measured capacity record.
-    fn recovery_item(&self, e: &Epoch, r: &Recovery, width: usize) -> Item {
+    fn recovery_item(&self, e: &Epoch, r: &Recovery, width: usize, repairs: bool) -> Item {
         let action = match r.state() {
             WorkState::Reviewed => {
                 return Item {
@@ -495,6 +659,12 @@ impl View {
                 ));
             }
             info.push_str(&format!("  {}", r.counts()));
+        }
+        // A recovery record gives an update and recheck time, not the
+        // start or predicted finish of this particular repair stage.
+        let clocks = "Elapsed —  ETA —  ";
+        if !repairs && width >= 32 + clocks.chars().count() + info.chars().count() {
+            info.insert_str(0, clocks);
         }
         Item {
             group: Group::Queue,
@@ -638,20 +808,41 @@ impl View {
         if let Some(minimums) = self.repair_minimums(e) {
             info = format!("{minimums}  {info}");
         }
+        let row = if repairs {
+            columns(e.epoch, state.tag(), e.phase.name(), &info, width)
+        } else {
+            let (elapsed, eta) = self.stage_times(e, state);
+            detail.insert(1, format!("Stage elapsed {elapsed}    ETA {eta}"));
+            if width < 64 {
+                let age = elapsed.split_whitespace().next().unwrap_or("—");
+                let left = eta.split_whitespace().next().unwrap_or("—");
+                let clocks = format!("Age {age} ETA {left}");
+                let stage = clip(
+                    e.phase.name(),
+                    width.saturating_sub(5 + clocks.chars().count()).min(12),
+                );
+                clip(&format!("{:>3} {stage} {clocks}  {info}", e.epoch), width)
+            } else {
+                let age = if width < 80 { "Age" } else { "Elapsed" };
+                info = format!("{age} {elapsed}  ETA {eta}  {info}");
+                columns(e.epoch, state.tag(), e.phase.name(), &info, width)
+            }
+        };
         Item {
             group: if repairs { Group::Other } else { Group::Queue },
             key: format!("epoch:{}", e.epoch),
-            rows: vec![columns(e.epoch, state.tag(), e.phase.name(), &info, width)],
+            rows: vec![row],
             tint: state.tint(),
             detail,
         }
     }
 
     pub(super) fn lanes(&self, width: usize) -> List {
+        let mut totals = LocalTotals::default();
         let mut items: Vec<_> = self
             .active()
             .into_iter()
-            .map(|e| self.live_item(e, width))
+            .map(|e| self.live_item(e, width, &mut totals))
             .collect();
         items.sort_by_key(|i| i.group);
         items.extend(self.transfers(width));
@@ -696,7 +887,7 @@ impl View {
         });
         items.extend(pending.into_iter().map(|e| {
             if let Some(r) = self.recovery.get(&e.epoch) {
-                self.recovery_item(e, r, width)
+                self.recovery_item(e, r, width, false)
             } else {
                 self.queued_item(e, width, false)
             }
@@ -711,6 +902,7 @@ impl View {
         let header = Metrics::header(width);
         List {
             header: clip(&header, width),
+            local_total: totals.row(width),
             items,
             empty: "No active work or pending epochs.",
         }
@@ -722,7 +914,7 @@ impl View {
             .into_iter()
             .map(|(e, r)| Item {
                 group: Group::Other,
-                ..self.recovery_item(e, r, width)
+                ..self.recovery_item(e, r, width, true)
             })
             .collect();
         items.extend(
@@ -742,6 +934,7 @@ impl View {
         );
         List {
             header: clip("Epoch  State  Repair            Timing / next step", width),
+            local_total: None,
             items,
             empty: "No open incidents or repair history.",
         }

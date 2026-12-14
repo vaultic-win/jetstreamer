@@ -28,6 +28,7 @@ fn restore_precedes_intake_even_if_fresh_epoch_is_older() {
         age_secs: 1,
         consumers: vec![],
         measured_free: None,
+        scratch_objects: None,
         scratch_set: Some(Uuid::new_v4()),
     }];
     let parked = dispatch_rank(&warmup, &inventory);

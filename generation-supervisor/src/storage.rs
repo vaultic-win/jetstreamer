@@ -58,13 +58,15 @@ use std::{
 };
 use uuid::Uuid;
 
+mod archive;
 mod lanes;
 mod local;
+mod parallel;
 pub(crate) use lanes::awaiting_return;
 pub use lanes::{Offload, inspect_lane, migrate_lanes};
 pub use local::privileged_census;
 mod manage;
-pub(crate) use manage::{can_prepare_resume, resuming, rotate};
+pub(crate) use manage::{can_prepare_resume, resuming, rotate, scratch_seconds};
 pub use manage::{maintain, probe, probe_campaign};
 pub(crate) mod policy;
 mod pressure;
@@ -148,6 +150,10 @@ pub struct StorageSummary {
     pub consumers: Vec<String>,
     pub measured_free: Option<u64>,
     pub scratch_set: Option<Uuid>,
+    /// Includes the index. Old or partly migrated sets may have many more
+    /// objects than an equally sized new archive.
+    #[serde(default)]
+    pub scratch_objects: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -310,7 +316,8 @@ pub fn init(db: &Connection) -> Result<()> {
         );
         CREATE TABLE IF NOT EXISTS storage_objects(
             set_id TEXT NOT NULL, ordinal INTEGER NOT NULL, binding TEXT UNIQUE NOT NULL,
-            etag TEXT, delete_intent TEXT, absent_at INTEGER, verified INTEGER,
+            etag TEXT, delete_intent TEXT, absent_at INTEGER, verified INTEGER, bytes INTEGER,
+            uploaded_at INTEGER, verified_at INTEGER, downloaded_at INTEGER,
             PRIMARY KEY(set_id,ordinal)
         );
     ",
@@ -321,6 +328,19 @@ pub fn init(db: &Connection) -> Result<()> {
     if !has_readback_column(db)? {
         db.execute_batch("ALTER TABLE storage_objects ADD COLUMN verified INTEGER")?;
     }
+    // NULL means the older writer did not record this measurement. No
+    // timestamps or byte counts are manufactured from an object ordinal.
+    for column in ["bytes", "uploaded_at", "verified_at", "downloaded_at"] {
+        if db
+            .prepare("SELECT * FROM storage_objects LIMIT 0")?
+            .column_index(column)
+            .is_err()
+        {
+            db.execute_batch(&format!(
+                "ALTER TABLE storage_objects ADD COLUMN {column} INTEGER"
+            ))?;
+        }
+    }
     Ok(())
 }
 
@@ -328,6 +348,14 @@ pub(crate) fn has_readback_column(db: &Connection) -> Result<bool> {
     Ok(db.query_row(
         "SELECT EXISTS (SELECT 1 FROM pragma_table_info('storage_objects') WHERE name='verified')",
         [],
+        |row| row.get(0),
+    )?)
+}
+
+fn object_count(db: &Connection, set: Uuid) -> Result<u64> {
+    Ok(db.query_row(
+        "SELECT count(*) FROM storage_objects WHERE set_id=?",
+        [set.to_string()],
         |row| row.get(0),
     )?)
 }
@@ -344,6 +372,11 @@ pub fn explain(db: &Connection, node: &str) -> Result<Vec<StorageSummary>> {
         let reason = row
             .get::<_, Option<String>>(2)?
             .unwrap_or_else(|| a.reason());
+        let scratch_set = a.set.as_ref().map(|s| s.id()).transpose()?;
+        let scratch_objects = scratch_set
+            .filter(|_| matches!(a.phase, RemoteOnly | Restoring | Uploading | Verifying))
+            .map(|set| object_count(db, set))
+            .transpose()?;
         out.push(StorageSummary {
             id: a.id,
             node: node.into(),
@@ -356,7 +389,8 @@ pub fn explain(db: &Connection, node: &str) -> Result<Vec<StorageSummary>> {
             age_secs: now().saturating_sub(row.get(1)?).max(0) as u64,
             consumers: a.consumers.iter().cloned().collect(),
             measured_free: a.after,
-            scratch_set: a.set.as_ref().map(|s| s.id()).transpose()?,
+            scratch_set,
+            scratch_objects,
         });
     }
     Ok(out)
@@ -524,6 +558,16 @@ impl<'a> Store<'a> {
         Ok(Some((id, a.manifest.logical())))
     }
     fn save(&self, a: &mut Artifact, next: Phase, event: &str, detail: &str) -> Result<()> {
+        self.save_with(a, next, event, detail, |_| Ok(()))
+    }
+    fn save_with(
+        &self,
+        a: &mut Artifact,
+        next: Phase,
+        event: &str,
+        detail: &str,
+        update: impl FnOnce(&Connection) -> Result<()>,
+    ) -> Result<()> {
         self.fence()?;
         let current = a.phase;
         ensure!(
@@ -549,6 +593,7 @@ impl<'a> Store<'a> {
             "illegal storage transition"
         );
         let tx = self.db.unchecked_transaction()?;
+        update(&tx)?;
         let previous = a.version;
         a.phase = next;
         a.version += 1;

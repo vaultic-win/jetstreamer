@@ -73,6 +73,7 @@ pub(super) struct Backend {
     scope: ScratchScope,
     objects: RefCell<BTreeMap<String, Download>>,
     fail: Cell<Option<ErrorAt>>,
+    pub(super) fetches: Cell<usize>,
     authority: Cell<bool>,
     puts: RefCell<Vec<String>>,
     deletes: RefCell<Vec<String>>,
@@ -102,6 +103,7 @@ impl Backend {
             },
             objects: Default::default(),
             fail: Default::default(),
+            fetches: Default::default(),
             authority: Cell::new(true),
             puts: Default::default(),
             deletes: Default::default(),
@@ -124,6 +126,7 @@ impl ScratchBackend for Backend {
     }
     fn fetch(&self, o: &Object) -> Result<Option<Download>> {
         assert_eq!(self.scope, o.scope);
+        self.fetches.set(self.fetches.get() + 1);
         let data = self.objects.borrow();
         let Some(d) = data.get(&o.key()) else {
             return Ok(None);
@@ -536,7 +539,7 @@ fn full_round_trip_releases_remote_only_after_all_consumers() -> Result<()> {
     s.accept_restore(id, set, "future-2", &sha(b"ok2"), &backend)?;
     assert_eq!(s.load(id)?.phase, Cleared);
     assert!(backend.objects.borrow().is_empty());
-    assert_eq!(backend.puts.borrow().len(), 3);
+    assert_eq!(backend.puts.borrow().len(), 2);
     assert_eq!(*backend.puts.borrow(), *backend.deletes.borrow());
     assert!(
         backend
@@ -564,7 +567,7 @@ fn crash_reconciliation_preserves_exact_keys() -> Result<()> {
     drop(s);
     let s = host.open(2)?;
     assert_eq!(s.recover(Some(&backend))?[0].phase, RemoteOnly);
-    assert_eq!(backend.puts.borrow().len(), 3);
+    assert_eq!(backend.puts.borrow().len(), 2);
     let set = s.park(id, plan(), &backend)?;
     backend.fail.set(Some(ErrorAt::RestoreFetch));
     assert!(s.restore(id, set, reserve(), &backend).is_err());
@@ -585,7 +588,7 @@ fn crash_reconciliation_preserves_exact_keys() -> Result<()> {
     for _ in 0..2 {
         assert_eq!(s.recover(Some(&backend))?[0].phase, Cleared);
     }
-    assert_eq!(backend.deletes.borrow().len(), 3);
+    assert_eq!(backend.deletes.borrow().len(), 2);
     Ok(())
 }
 
@@ -816,19 +819,26 @@ fn bounded_ticks_eventually_verify_restore_and_cleanup() -> Result<()> {
     };
     advance(RemoteOnly)?;
     assert_eq!(overlap()?, 0);
-    assert_eq!(b.puts.borrow().len(), 3);
-    s.parts_left.set(Some(1));
+    assert_eq!(b.puts.borrow().len(), 2);
+    s.parts_left.set(Some(0));
     assert!(
         s.restore(id, set, reserve(), &b)
             .unwrap_err()
             .is::<scratch::BatchComplete>()
     );
+    // Simulate a crash after writing part of the first archive member.
+    fs::write(
+        s.root.join(format!(".restore-{set}")).join("another"),
+        b"some",
+    )?;
     let staged = s.load(id)?;
     let copy = staged.set.as_ref().unwrap();
     let used = copy.staged_bytes(&s.lock)?;
     assert!(used > 0 && used < staged.manifest.logical());
     assert_eq!(overlap()?, reserve().staging - used);
     advance(Restored)?;
+    assert_eq!(fs::read(s.path(id)?.join("another"))?, b"some data");
+    assert_eq!(fs::read(s.path(id)?.join("cache/part"))?, b"some data");
     assert_eq!(overlap()?, 0);
     s.accept_restore(id, set, "future-1", &sha(b"ok"), &b)?;
     assert!(s.release(id, "future-1").is_err());
@@ -841,7 +851,7 @@ fn bounded_ticks_eventually_verify_restore_and_cleanup() -> Result<()> {
     assert_eq!(overlap()?, 0);
     assert!(!manage::pending_cleanup(&s, &explain(&h.db, "test-node")?)?);
     advance(Cleared)?;
-    assert_eq!(b.deletes.borrow().len(), 3);
+    assert_eq!(b.deletes.borrow().len(), 2);
     Ok(())
 }
 

@@ -301,13 +301,7 @@ impl View {
         rows
     }
 
-    pub(super) fn compact_header(
-        &self,
-        w: usize,
-        h: usize,
-        repairs: bool,
-        detail: bool,
-    ) -> Vec<Row> {
+    pub(super) fn compact_header(&self, w: usize, h: usize) -> Vec<Row> {
         let title = format!("{}–{}  {}", self.first, self.last, self.mode);
         let n = self.epochs.len();
         let verified = self.verified();
@@ -323,18 +317,7 @@ impl View {
         } else {
             GOLD
         };
-        if detail {
-            return vec![
-                Line::from(format!("  {}", clip(&title, w - 2)))
-                    .fg(mode_color)
-                    .bold(),
-            ];
-        }
-        let summary = if repairs {
-            self.repair_counts(w - 2)
-        } else {
-            self.capacity()
-        };
+        let summary = self.capacity();
         let mut rows = vec![];
         if h < 16 {
             rows.push(
@@ -397,7 +380,7 @@ impl View {
                     .collect();
             }
             rows.extend(campaign);
-            if !repairs && w >= 90 && h >= 30 {
+            if w >= 90 && h >= 30 {
                 rows.extend(self.chart(w));
             }
             let usage = self
@@ -423,17 +406,18 @@ impl View {
                 Line::from(format!("  Route   {}", clip(route, w - 10))).fg(MUTED),
             );
         }
-        if !repairs
-            && h >= 19
+        if h >= 19
             && let Some(counts) = self.lane_counts()
         {
             rows.push(Line::from(format!("  {}", clip(&counts, w - 2))).fg(VIOLET));
         }
         rows.push(Line::from(format!("  {}", clip(&summary, w - 2))).fg(AQUA));
-        if h >= 16
-            && let Some(gate) = self.gates.first()
-        {
-            rows.push(Line::from(format!("  {}", clip(gate, w - 2))).fg(CORAL));
+        // Storage checks briefly publish a gate between batches. Reserve its
+        // line so periodic refreshes don't shift the tabs either.
+        if h >= 16 {
+            rows.push(self.gates.first().map_or_else(Line::default, |gate| {
+                Line::from(format!("  {}", clip(gate, w - 2))).fg(CORAL)
+            }));
         }
         rows
     }

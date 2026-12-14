@@ -42,7 +42,7 @@ To leave both windows running, press **Ctrl+b** and then **d**. Run just the att
 
 The UI uses your terminal background. **ext** marks an external job and **pub** marks the serial delivery lane. A dash means the counter is unavailable. Zero means a measurement exists. The R2 snapshot time, the latest process identity check and each job's progress sample are separate observations. A fresh identity check alone cannot supply a transfer rate. When the stage sample is stale or an unmeasured stage reaches the model’s minimum remaining time, the lane shows an unknown live ETA. The plan still includes a time allowance and the JSON forecast marks that epoch with `plan_only`. A paused plan assumes a future release, so its predicted finish can move even when the estimated work stays constant. The monitor keeps the cached view visible when the controller goes offline and follows a new controller on restart.
 
-The Lanes view separates active work and R2 storage. It shows per-stage elapsed time, live disk allocation and memory from the worker cgroup, transfer progress and measured replay rates. Host CPU and memory summarize the last minute of available samples. The calendar uses each unfinished epoch's projected final commit, including time for intake, replay and serial delivery. Its dates and uncertainty band depend on throughput, repair and release assumptions. A forecast never counts as a completed upload.
+Tabs 1–5 share the same dashboard and tab positions. The Lanes view separates active workers, R2 transfers, offloaded artifacts and waiting work. Elapsed and ETA refer to the current stage. A dash indicates that timing evidence is unavailable. Transfers show byte progress when the size of every object is known. The local total sums fresh measurements across every page for disk allocation, cgroup RAM, anonymous and file-backed memory, TPS and slots per second. A partial total omits unavailable samples. File-backed pages count toward cgroup RAM, so the total can be higher than host memory in use. Host CPU and memory summarize the last minute of available samples. The calendar uses each unfinished epoch's projected final commit, including time for intake, replay and serial delivery. Its dates and uncertainty band depend on throughput, repair and release assumptions. A forecast never counts as a completed upload.
 
 The TUI uses AM/PM and localizes each timestamp independently, including the daylight saving transition. Set `TZ` to an IANA zone such as `Europe/Paris` or `UTC` to override it. Otherwise the viewer uses the system zone, defaulting to `America/New_York` on UTC or unconfigured hosts. The calendar and delivery counts use the same absolute completion times from the saved plan. A partial final week is marked. Longer forecasts group whole weeks to fit.
 
@@ -158,6 +158,16 @@ Pausing admissions still permits reporting and eligible cleanup under a valid re
 | External, attention | Observe foreign ownership or explain the missing authorization. Neither grants automatic regeneration. |
 
 A controller lock, durable SQLite transactions and operation UUIDs prevent duplicate starts. Each independently supervised worker writes receipts. After interruption, restart against the original state, config and root. Preserve `ops/`, `status/`, scratch manifests, reader evidence, keys and artifact identities. A SQLite backup alone cannot recover files. A lost response or unmatched process requires reconciliation. Avoid deleting a lock, receipt, staging file or state directory to force progress.
+
+### Restart only the controller
+
+Send SIGTERM to the confirmed controller PID or press Ctrl+C in its pane. Wait for the current storage batch and controller exit. Leave the worker scopes, release executables and monitor running. Restart one controller with the original state directory and execution options. For a bound campaign the minimal restart is
+
+```sh
+"$GS" run --state "$GENERATION_SUPERVISOR_STATE" --headless --follow
+```
+
+Retain the original import, repair and probe flags where applicable. For fixed configuration use the original `--execute` and digest instead. Plain `run` is a shadow controller. A restart retains the pause and drain settings. The execution controller checks operation IDs, live owners and durable receipts before admitting work. Check the Lanes view to confirm the same worker PIDs and advancing samples.
 
 ### Planner and statistics
 

@@ -1223,7 +1223,7 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
         if list.items.is_empty() {
             writeln!(out, "{}", list.empty)?;
         }
-        for item in &list.items {
+        for (index, item) in list.items.iter().enumerate() {
             if !item.key.starts_with("gate:") {
                 if group != Some(item.group) {
                     group = Some(item.group);
@@ -1231,6 +1231,9 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
                     writeln!(out, "{}", list.heading(item.group, 120))?;
                 }
                 writeln!(out, "{}", item.rows[0])?;
+                if let Some(total) = list.total_after(index, list.items.len()) {
+                    writeln!(out, "{total}")?;
+                }
             }
         }
         return Ok(out);
@@ -1321,16 +1324,44 @@ struct Item {
 }
 struct List {
     header: String,
+    local_total: Option<String>,
     items: Vec<Item>,
     empty: &'static str,
 }
 impl List {
+    // The local lanes are one leading group. Close it at the last visible
+    // worker, even when the following workers are outside the viewport.
+    fn total_after(&self, index: usize, end: usize) -> Option<&str> {
+        if self.items[index].group == Group::Server
+            && (index + 1 == end || self.items[index + 1].group != Group::Server)
+        {
+            self.local_total.as_deref()
+        } else {
+            None
+        }
+    }
+
     fn heading(&self, group: Group, width: usize) -> String {
         match group {
             Group::Server | Group::External | Group::Other => self.header.clone(),
-            Group::Queue => clip("Epoch  State  Stage             Next step", width),
+            Group::Queue => clip(
+                if width < 64 {
+                    " Ep Stage        Age / ETA / Next step"
+                } else if width < 80 {
+                    "Epoch  State  Stage             Age / ETA / Next step"
+                } else {
+                    "Epoch  State  Stage             Elapsed / ETA / Next step"
+                },
+                width,
+            ),
             Group::Transfer | Group::Remote => clip(
-                "Epoch  State      Artifact      Size  Progress / last update",
+                if width < 57 {
+                    " Ep State       Age / ETA / Progress"
+                } else if width < 90 {
+                    "Epoch  State      Artifact  Size  Age / ETA / Progress"
+                } else {
+                    "Epoch  State      Artifact      Size  Elapsed / ETA / Progress"
+                },
                 width,
             ),
         }
@@ -1612,6 +1643,7 @@ impl View {
         };
         List {
             header,
+            local_total: None,
             items,
             empty: "Awaiting the first plan.",
         }
@@ -1717,6 +1749,7 @@ impl View {
         };
         List {
             header,
+            local_total: None,
             items,
             empty: "No registered artifacts on this node.",
         }
@@ -1737,7 +1770,7 @@ impl View {
             Item{group:Group::Other,key:r.id.to_string(),rows,tint:if r.previous.is_some_and(|p|p<r.eta){GOLD}else{TEXT},
                 detail:vec![format!("Plan {}   Captured {}",r.id,timestamp(r.at)),format!("Finish {}    P10 {low}    P90 {high}",timestamp(r.eta)),reason]}
         }).collect();
-        List{header:if width>=105 {"  Rev  Measured      Finish        Change          P10           P90           Constraint"}else{" Rev  Finish        Change"}.into(),items,empty:"No committed forecast revisions."}
+        List{header:if width>=105 {"  Rev  Measured      Finish        Change          P10           P90           Constraint"}else{" Rev  Finish        Change"}.into(),local_total:None,items,empty:"No committed forecast revisions."}
     }
 }
 
@@ -1773,154 +1806,6 @@ impl Browser {
     fn inform(&mut self, message: impl Into<String>) {
         self.notice = Some((message.into(), std::time::Instant::now()));
     }
-    fn plan_header(&self, v: &View, w: usize, h: usize) -> Vec<Row> {
-        let mut rows = Vec::new();
-        let wide = w >= 114;
-        let compact = h < 19 || self.detail;
-        let title = v.headline();
-        if title.chars().count() + 2 <= w {
-            let mut heading = vec![];
-            if wide && title.chars().count() + 16 <= w {
-                heading.push(" JETSTREAMER ".fg(AQUA).bold());
-            }
-            heading.push(format!("  {title}").fg(TEXT).bold());
-            rows.push(Line::from(heading));
-        } else {
-            let inventory = format!(
-                "{}/{} verified   {} missing",
-                v.verified(),
-                v.epochs.len(),
-                v.missing
-            );
-            if inventory.len() <= w {
-                rows.push(Line::from(inventory).fg(TEXT).bold());
-            } else {
-                rows.push(
-                    Line::from(format!("{}/{} verified", v.verified(), v.epochs.len()))
-                        .fg(TEXT)
-                        .bold(),
-                );
-                rows.push(Line::from(format!("{} missing", v.missing)).fg(TEXT));
-            }
-            let mut mode = format!("{}–{}   {}", v.first, v.last, v.mode);
-            if !compact || mode.chars().count() + v.unresolved().len() <= w {
-                mode.push_str(&v.unresolved());
-            }
-            if mode.chars().count() > w {
-                rows.push(Line::from(format!("{}–{}{}", v.first, v.last, v.unresolved())).fg(TEXT));
-                rows.push(Line::from(v.mode).fg(AQUA).bold());
-            } else {
-                rows.push(Line::from(mode).fg(MUTED));
-            }
-        }
-        if !compact {
-            rows.push(Line::from(clip(&format!("  {}", v.delivery_summary()), w)).fg(OK));
-        }
-        if let Some(route) = &v.route_summary {
-            rows.push(Line::from(clip(&format!("  Route   {route}"), w)).fg(AQUA));
-        }
-        if !v.recovery.is_empty() && !self.detail && h >= 15 {
-            let counts = v.repair_counts(w.saturating_sub(2));
-            rows.push(Line::from(format!("  {counts}")).fg(AQUA).bold());
-        }
-        if !compact && let Some(counts) = v.lane_counts() {
-            rows.push(Line::from(clip(&format!("  {counts}"), w)).fg(VIOLET));
-        }
-        if h >= 15 || v.stale() {
-            let freshness = if w >= 68 {
-                let status = v.freshness();
-                let both = format!("{status}    {}", v.activity());
-                if both.chars().count() + 2 <= w {
-                    both
-                } else {
-                    status
-                }
-            } else {
-                let time = v
-                    .inventory_at
-                    .map_or_else(|| "unsampled".into(), |ts| date(ts, v.at));
-                if v.stale() {
-                    format!("Stale check · R2 {time}")
-                } else {
-                    format!("R2 snapshot {time}")
-                }
-            };
-            rows.push(Line::from(format!("  {freshness}")).fg(if v.stale() {
-                CORAL
-            } else {
-                MUTED
-            }));
-        }
-        if wide || v.plan.is_none() || v.remaining() == 0 {
-            rows.push(Line::from(format!("  {}", v.range())).fg(TEXT).bold());
-            if !compact {
-                rows.push(
-                    Line::from(format!("  {}", v.confidence(w.saturating_sub(2), true))).fg(MUTED),
-                );
-            }
-        } else if let Some(p) = &v.plan {
-            let tag = if p.conditional { " · conditional" } else { "" };
-            let mut finish = format!("  Finish {}", timestamp(p.eta));
-            if w >= 43 {
-                finish.push_str(&format!("  {}", left(p.eta, v.at)));
-            }
-            if w >= 64 {
-                finish.push_str(tag);
-            }
-            rows.push(Line::from(finish).fg(TEXT).bold());
-            if (w < 64 && h >= 12) || !compact {
-                let detail = if w < 64 {
-                    tag.to_owned()
-                } else if p.conditional {
-                    format!("  ·  Assumes release {}", date(p.assumed_release, v.at))
-                } else {
-                    format!("  ·  {}", label(&p.bottleneck))
-                };
-                rows.push(Line::from(clip(&format!("  Plan {}{detail}", p.id), w)).fg(GOLD));
-            }
-            if !compact && w >= 46 {
-                rows.push(
-                    Line::from(format!("  {}", v.confidence(w.saturating_sub(2), w < 64)))
-                        .fg(MUTED),
-                );
-            }
-        }
-        if h >= 30 && w >= 90 && matches!(self.tab, 1 | 4) && !self.detail {
-            rows.extend(v.chart(w));
-        }
-        if !compact
-            && self.tab != 4
-            && let Some(p) = &v.plan
-        {
-            let caption = if w >= 112 {
-                v.resources()
-            } else if w >= 64 {
-                format!(
-                    "Free {}   Growth {}   Floor {}",
-                    size(p.free),
-                    size(p.growth),
-                    size(p.floor)
-                )
-            } else {
-                format!("Free {}", size(p.free))
-            };
-            rows.push(Line::from(format!("  {caption}")).fg(AQUA));
-        }
-        if !compact && (!v.gates.is_empty() || !v.failures.is_empty()) {
-            let counts = format!(
-                "{} gates   {} status errors · 1 to inspect",
-                v.gates.len(),
-                v.failures.len()
-            );
-            let summary = match v.gates.first() {
-                Some(first) if v.gates.len() == 1 && v.failures.is_empty() => first.clone(),
-                Some(first) if w >= 68 => format!("{counts}   {first}"),
-                _ => counts,
-            };
-            rows.push(Line::from(clip(&format!("  {summary}"), w)).fg(CORAL));
-        }
-        rows
-    }
     fn compose(&mut self, v: &View, w: usize, h: usize) -> Vec<Row> {
         let mut rows = Vec::new();
         if h == 0 || w == 0 {
@@ -1932,21 +1817,21 @@ impl Browser {
             return rows;
         }
         let medium = w >= 68;
-        if matches!(self.tab, 0 | 3) {
-            rows = v.compact_header(w, h, self.tab == 3, self.detail);
-        } else {
-            rows = self.plan_header(v, w, h);
-        }
-        let mut tabs = vec![Span::raw(" ")];
-        for (i, name) in TABS.iter().enumerate() {
-            let name = if medium {
-                *name
-            } else if self.tab == i {
-                ["Lanes", "Plan", "Storage", "Repairs", "History"][i]
+        // Tab switches only change the panel below the navigation bar.
+        // Keep the graphs, metrics and even narrow tab labels in place.
+        rows = v.compact_header(w, h);
+        let mut tabs = vec![Span::raw(if w >= 51 { " " } else { "" })];
+        let labels = match w {
+            68.. => TABS,
+            51.. => ["Lanes", "Plan", "Storage", "Repairs", "History"],
+            _ => ["Run", "Plan", "R2", "Fix", "ETA"],
+        };
+        for (i, name) in labels.iter().enumerate() {
+            let tag = if w >= 51 {
+                format!(" {} {name} ", i + 1)
             } else {
-                ""
+                format!("{} {name} ", i + 1)
             };
-            let tag = format!(" {} {name} ", i + 1);
             tabs.push(if i == self.tab {
                 tag.fg(AQUA).bold().underlined()
             } else {
@@ -1954,7 +1839,7 @@ impl Browser {
             });
         }
         rows.push(Line::from(tabs));
-        let boxed = h >= 16 && w >= 32 && matches!(self.tab, 0 | 3);
+        let boxed = h >= 16 && w >= 32;
         let width = w.saturating_sub(if boxed { 5 } else { 3 });
         let list = match self.tab {
             1 => v.schedule_list(width),
@@ -2023,12 +1908,27 @@ impl Browser {
             self.scroll = self.scroll.min(body.len().saturating_sub(self.page));
             rows.extend(body.into_iter().skip(self.scroll).take(self.page));
         } else {
+            // The panel title carries page-specific context without moving
+            // the first row or the dashboard when a tab is selected.
             if framed {
-                rows.push(dashboard::top(
-                    w,
-                    &format!("{} · {}", TABS[self.tab], list.items.len()),
-                    AQUA,
-                ));
+                let mut title = format!("{} · {}", TABS[self.tab], list.items.len());
+                match self.tab {
+                    1 => {
+                        if let Some(p) = &v.plan {
+                            if p.conditional {
+                                title.push_str(&format!(
+                                    " · Assumes release {}",
+                                    date(p.assumed_release, v.at)
+                                ));
+                            }
+                            title.push_str(&format!(" · Plan {} · {}", p.id, label(&p.bottleneck)));
+                        }
+                    }
+                    2 => title.push_str(&format!(" · {}", v.resources())),
+                    3 => title.push_str(&format!(" · {}", v.repair_counts(width))),
+                    _ => {}
+                }
+                rows.push(dashboard::top(w, &title, AQUA));
             }
             let first = rows.len();
             rows.push(Line::default());
@@ -2041,18 +1941,32 @@ impl Browser {
                 .max(1);
             let boundary =
                 |idx: usize| idx > 0 && list.items[idx - 1].group != list.items[idx].group;
+            // Reserve a line for totals only when the local group is visible.
+            // Keep the selected worker visible even in a one-line viewport.
+            let footer_height = |top: usize| {
+                usize::from(
+                    room > 1
+                        && list.local_total.is_some()
+                        && list
+                            .items
+                            .get(top)
+                            .is_some_and(|item| item.group == Group::Server),
+                )
+            };
             self.scroll = self.scroll.min(self.index);
             let mut top = self.index;
             let mut used = list.items.get(top).map_or(0, |i| i.rows.len());
             while top > self.scroll {
                 let extra = list.items[top - 1].rows.len() + usize::from(boundary(top));
-                if used + extra > room {
+                if used + extra + footer_height(top - 1) > room {
                     break;
                 }
                 used += extra;
                 top -= 1;
             }
             self.scroll = top;
+            let footer = footer_height(top);
+            let room = room - footer;
             let group = list.items.get(top).map_or(Group::Other, |i| i.group);
             if framed && self.tab == 0 && group != Group::Other {
                 rows[first - 1] = dashboard::top(w, &format!("Lanes · {}", group.title()), AQUA);
@@ -2104,6 +2018,11 @@ impl Browser {
                             Style::default()
                         }),
                     );
+                }
+                if footer > 0
+                    && let Some(total) = list.total_after(index, top + self.page)
+                {
+                    rows.push(Line::from(format!("   {total}")).fg(AQUA).bold());
                 }
             }
             if framed {
@@ -3102,9 +3021,10 @@ mod tests {
                         .map(|c| c.symbol())
                         .collect::<String>();
                     assert!(bytes.contains("201–203"));
-                    if !detail {
-                        assert_eq!(bytes.contains("Finish"), !matches!(tab, 0 | 3));
-                    }
+                    assert_eq!(
+                        bytes.contains("Projected finish"),
+                        width >= 90 && height >= 30
+                    );
                     assert!(!bytes.contains("PRIVATE") && !bytes.contains("never shown"));
                 }
             }
@@ -3113,6 +3033,55 @@ mod tests {
         assert!(!b.key(KeyCode::Char('q'), &r)?);
         Ok(())
     }
+    #[test]
+    fn tab_switches_keep_the_same_dashboard_and_navigation_geometry() -> Result<()> {
+        let (_dir, db, r) = sample()?;
+        plan(&db)?;
+        let mut v = View::read(&r)?;
+        v.route_summary = Some("R2 available".into());
+        v.gates.push("Storage pending".into());
+        v.host_average = Some("Host 1m   CPU 7%   RAM 37%".into());
+        for (w, h) in [
+            (30, 10),
+            (35, 16),
+            (52, 18),
+            (68, 24),
+            (80, 24),
+            (90, 30),
+            (140, 39),
+            (215, 52),
+        ] {
+            let mut browser = Browser::default();
+            let initial = browser.compose(&v, w, h);
+            let bar = initial
+                .iter()
+                .position(|line| {
+                    line.to_string().contains("2 Plan")
+                        || line.to_string().contains("2 Entire plan")
+                })
+                .unwrap();
+            let labels = initial[bar].to_string();
+            assert!(initial[bar].width() <= w, "navigation too wide at {w}");
+            let gate = v.gates.pop().unwrap();
+            let clear = browser.compose(&v, w, h);
+            assert_eq!(clear[bar], initial[bar]);
+            v.gates.push(gate);
+            for tab in [1, 2, 3, 4, 0] {
+                browser.key(KeyCode::Char(char::from(b'1' + tab as u8)), &r)?;
+                assert_eq!(browser.tab, tab);
+                let rows = browser.compose(&v, w, h);
+                assert_eq!(
+                    &rows[..bar],
+                    &initial[..bar],
+                    "dashboard on {tab} at {w}×{h}"
+                );
+                assert_eq!(rows[bar].to_string(), labels);
+                assert_eq!(rows.len(), h);
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn controller_generation_refresh_and_key_contract() -> Result<()> {
         let (_dir, owner, r) = sample()?;
@@ -3287,6 +3256,202 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn lane_clocks_use_only_the_current_stage_forecast() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut view = View::read(&reader)?;
+        let now = view.plan.as_ref().unwrap().at;
+        view.at = now;
+        view.controller = Some(1);
+        view.owners_checked = Some(now);
+        let e = &mut view.epochs[1];
+        e.operation = Some(Uuid::new_v4());
+        e.phase = Phase::Warmup;
+        e.since = now - 615;
+        e.sample.at = now;
+        let f = view.forecasts.get_mut(&202).unwrap();
+        f.phase_eta = now + 125;
+        f.stages[0].end = f.phase_eta;
+        f.eta = now + 3600;
+        for width in [30, 42, 64, 75, 95, 140] {
+            let lanes = view.lanes(width);
+            let row = &lanes.items[0].rows[0];
+            assert!(lanes.header.contains("ETA"));
+            assert!(row.chars().count() <= width);
+            assert!(row.contains("10m") && row.contains("2m"), "{width} {row}");
+            assert!(!row.contains("1h"));
+            assert!(lanes.items[0].detail[1].contains("Stage elapsed 10m 15s    ETA 2m 05s"));
+        }
+        let clocks = |v: &View| v.lanes(100).items[0].detail[1].clone();
+        view.forecasts.get_mut(&202).unwrap().plan_only = true;
+        assert!(clocks(&view).ends_with("ETA —"));
+        view.forecasts.get_mut(&202).unwrap().plan_only = false;
+        view.epochs[1].phase = Phase::Generate;
+        assert!(clocks(&view).ends_with("ETA —"));
+        view.epochs[1].phase = Phase::Warmup;
+        view.epochs[1].sample.at = now - 181;
+        assert!(clocks(&view).ends_with("ETA —"));
+        view.epochs[1].sample.at = now;
+        view.at += 71;
+        assert!(clocks(&view).ends_with("ETA —"));
+        view.at = now;
+        view.forecasts.get_mut(&202).unwrap().phase_eta = now;
+        assert!(clocks(&view).ends_with("ETA —"));
+        view.controller = None;
+        assert_eq!(clocks(&view), "Stage elapsed —    ETA —");
+        Ok(())
+    }
+
+    #[test]
+    fn waiting_lane_shows_stage_age_without_using_retry_as_eta() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut view = View::read(&reader)?;
+        let now = view.plan.as_ref().unwrap().at;
+        view.at = now;
+        view.controller = Some(1);
+        view.owners_checked = Some(now);
+        view.epochs[1].phase = Phase::Warmup;
+        view.epochs[1].since = now - 42;
+        let line = |v: &View, width| {
+            v.lanes(width)
+                .items
+                .into_iter()
+                .find(|i| i.key == "epoch:202")
+                .unwrap()
+                .rows
+                .join(" ")
+        };
+        assert!(line(&view, 100).contains("Elapsed 42s  ETA 1m 00s"));
+        assert!(line(&view, 42).contains("Age 42s ETA 1m"));
+        view.epochs[1].restart_after = now + 180;
+        assert!(line(&view, 100).contains("Elapsed 42s  ETA —  Retry in 3m 00s"));
+        Ok(())
+    }
+
+    #[test]
+    fn local_lane_total_uses_unrounded_current_samples_and_visible_columns() -> Result<()> {
+        let (mut view, mut remote) = traffic_fixture()?;
+        remote.owner.as_mut().unwrap().remote = true;
+        let mut local = Epoch::new(301, view.at - 10);
+        local.phase = Phase::Generate;
+        local.operation = Some(Uuid::new_v4());
+        local.sample = state::Sample {
+            at: view.at,
+            resident: 1_040_000_000,
+            ram: Some(3_040_000_000),
+            memory: Some(crate::memory::Usage {
+                current: 3_040_000_000,
+                anon: 1_140_000_000,
+                file: 1_240_000_000,
+                working: 2_000_000_000,
+                peak_working: 3_000_000_000,
+            }),
+            tps: Some(9.4),
+            sps: Some(0.004),
+            ..Default::default()
+        };
+        remote.sample = local.sample.clone();
+        let mut queued = Epoch::new(302, view.at - 10);
+        queued.sample = local.sample.clone();
+        view.epochs = vec![remote, queued];
+        assert!(view.lanes(120).local_total.is_none());
+        view.epochs.push(local.clone());
+        local.epoch = 303;
+        view.epochs.push(local);
+        for width in [27, 40, 54, 55, 64, 70, 75, 86, 119, 120, 140] {
+            let list = view.lanes(width);
+            let total = list.local_total.as_deref().unwrap();
+            assert!(total.chars().count() <= width);
+            assert!(!total.contains("partial"));
+            if width >= 55 {
+                assert!(total.starts_with("Total · 2 local"));
+                for (header, value, min_width) in [
+                    ("Disk", "2.1GB", 55),
+                    ("RAM", "6.1GB", 55),
+                    ("Anon", "2.3GB", 120),
+                    ("File", "2.5GB", 120),
+                    ("TPS", "19", 64),
+                    ("Slots/s", "0.01", 64),
+                ] {
+                    if width >= min_width {
+                        let end = |s: &str, key: &str| {
+                            s.split_once(key).unwrap().0.chars().count() + key.len()
+                        };
+                        assert_eq!(end(total, value), end(&list.header, header), "{total}");
+                    }
+                }
+            }
+        }
+        view.epochs[3].sample.memory = None;
+        assert!(!view.lanes(119).local_total.unwrap().contains("partial"));
+        assert!(view.lanes(120).local_total.unwrap().contains("partial"));
+        for at in [view.at - 181, view.at - 11, view.at + 1] {
+            view.epochs[3].sample.at = at;
+            let total = view.lanes(120).local_total.unwrap();
+            assert!(
+                total.contains("partial") && total.contains("1.0GB"),
+                "{total}"
+            );
+            assert!(!total.contains("2.1GB"));
+        }
+        view.controller = None;
+        let total = view.lanes(120).local_total.unwrap();
+        assert!(total.contains("partial") && total.matches('—').count() == 6);
+        Ok(())
+    }
+
+    #[test]
+    fn local_total_stays_with_scrolled_workers_and_cannot_be_selected() -> Result<()> {
+        let (_dir, _db, reader) = sample()?;
+        let mut view = View::read(&reader)?;
+        view.controller = Some(1);
+        view.owners_checked = Some(view.at);
+        view.epochs = (301..=340)
+            .map(|n| {
+                let mut e = Epoch::new(n, view.at - 10);
+                e.phase = Phase::Generate;
+                e.operation = Some(Uuid::new_v4());
+                e.sample.at = view.at;
+                e.sample.resident = 1_000_000_000;
+                e
+            })
+            .collect();
+        view.epochs.push(Epoch::new(341, view.at));
+        assert_eq!(view.lanes(95).items.len(), 41);
+        let mut browser = Browser::default();
+        for index in [0, 19, 39, 40] {
+            browser.index = index;
+            browser.selected = None;
+            let page = browser.compose(&view, 100, 24);
+            let rows = page.iter().map(ToString::to_string).collect::<Vec<_>>();
+            let marked = rows
+                .iter()
+                .filter(|line| line.contains('▶'))
+                .collect::<Vec<_>>();
+            assert_eq!(marked.len(), 1);
+            assert!(marked[0].contains(&(301 + index).to_string()));
+            let total = rows
+                .iter()
+                .find(|row| row.contains("Total · 40 local"))
+                .unwrap();
+            assert!(total.contains("40.0GB") && !total.contains('▶'));
+            assert!(browser.page < 40);
+            if index == 40 {
+                assert_eq!(browser.selected.as_deref(), Some("epoch:341"));
+            }
+        }
+        browser.scroll = 40;
+        assert!(
+            browser
+                .compose(&view, 100, 24)
+                .iter()
+                .all(|line| !line.to_string().contains("Total ·"))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn lanes_render_one_line_per_observed_job_and_unfinished_epoch() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         let _online = engine::register(&db, true)?;
@@ -3329,6 +3494,7 @@ mod tests {
         p.trial = 7;
         p.at = now;
         assert_eq!(view.active().len(), 1);
+        assert!(text(&reader, false)?.contains("Total · 1 local"));
         for width in [80, 140] {
             let mut b = Browser::default();
             let list = view.lanes(width - 3);
@@ -3362,6 +3528,7 @@ mod tests {
                 "TPS",
                 "Slots/s",
                 "Elapsed",
+                "ETA",
                 "10m 00s",
                 "4.0GB",
                 "15.0GB",
@@ -3648,7 +3815,7 @@ mod tests {
         }
         let mut v = View::read(&reader)?;
         v.at = at + 60;
-        let graph = v.compact_header(80, 24, false, false);
+        let graph = v.compact_header(80, 24);
         for row in &graph[..6] {
             assert_eq!(row.width(), 80, "{row}");
         }
@@ -3664,12 +3831,12 @@ mod tests {
         assert_eq!(plot.matches('█').count(), 4);
         assert!(!plot.contains("800.0GB"));
         v.at = at + 15;
-        let early = v.compact_header(80, 24, false, false);
+        let early = v.compact_header(80, 24);
         assert!(early[0].to_string().contains("Free disk · 2.0TB"));
         assert!(early[2].to_string().contains("Waiting for next sample"));
         v.history.clear();
         assert!(
-            v.compact_header(80, 24, false, false)[2]
+            v.compact_header(80, 24)[2]
                 .to_string()
                 .contains("Waiting for disk samples")
         );
@@ -3713,6 +3880,89 @@ mod tests {
     }
 
     #[test]
+    fn scratch_progress_uses_complete_byte_ledgers_and_current_readbacks() -> Result<()> {
+        let (_dir, _db, reader) = sample()?;
+        let mut v = View::read(&reader)?;
+        let set = Uuid::new_v4();
+        let mut row = StorageSummary {
+            id: Uuid::new_v4(),
+            node: v.node.clone(),
+            epoch: 201,
+            kind: storage::Kind::Cache,
+            phase: storage::Phase::Uploading,
+            creator: "auto".into(),
+            bytes: 999_000_000_000,
+            reason: "automatic".into(),
+            age_secs: 18,
+            consumers: vec![],
+            measured_free: None,
+            scratch_objects: None,
+            scratch_set: Some(set),
+        };
+        let journal = rusqlite::Connection::open_in_memory()?;
+        journal.execute_batch(
+            "CREATE TABLE storage_objects(set_id TEXT, ordinal INTEGER, etag TEXT, absent_at INTEGER)",
+        )?;
+        for i in 0..4 {
+            journal.execute(
+                "INSERT INTO storage_objects(set_id,ordinal,etag) VALUES(?,?,?)",
+                rusqlite::params![set.to_string(), i, (i < 2).then_some("PRIVATE")],
+            )?;
+        }
+        let read = |s: &StorageSummary, generation| {
+            offload::counts(&journal, std::slice::from_ref(s), generation)
+        };
+        v.transfer_counts = read(&row, Some(2))?;
+        assert!(
+            v.object_progress(&row, 36)
+                .unwrap()
+                .contains("50.0% 2/4 objects")
+        );
+        journal.execute_batch(
+            "ALTER TABLE storage_objects ADD COLUMN verified INTEGER;
+             ALTER TABLE storage_objects ADD COLUMN bytes INTEGER;
+             UPDATE storage_objects SET verified = CASE ordinal WHEN 0 THEN 1 ELSE 2 END,
+                bytes = CASE ordinal WHEN 0 THEN 500000000000 WHEN 1 THEN 300000000000
+                                     WHEN 2 THEN 199000000000 END;",
+        )?;
+        // The missing manifest length must not yield a partial byte denominator.
+        row.phase = storage::Phase::Verifying;
+        v.transfer_counts = read(&row, Some(2))?;
+        assert!(
+            v.object_progress(&row, 36)
+                .unwrap()
+                .contains("25.0% 1/4 objects")
+        );
+        journal.execute(
+            "UPDATE storage_objects SET bytes=1000000000 WHERE ordinal=3",
+            [],
+        )?;
+        v.transfer_counts = read(&row, Some(2))?;
+        let verified = v.object_progress(&row, 64).unwrap();
+        assert!(
+            verified.contains("30.0% 300.0GB/1.0TB  1/4 objects"),
+            "{verified}"
+        );
+        row.phase = storage::Phase::Uploading;
+        let uploaded = v.object_progress(&row, 64).unwrap();
+        assert!(
+            uploaded.contains("80.0% 800.0GB/1.0TB  2/4 objects"),
+            "{uploaded}"
+        );
+        assert_eq!(v.object_progress(&row, 6).unwrap(), "80.0%");
+        row.phase = storage::Phase::Verifying;
+        v.transfer_counts = read(&row, None)?;
+        assert!(
+            v.object_progress(&row, 36)
+                .unwrap()
+                .contains("0.0% 0B/1.0TB")
+        );
+        row.phase = storage::Phase::Deleting;
+        assert!(v.object_progress(&row, 36).unwrap().contains("0/4 objects"));
+        Ok(())
+    }
+
+    #[test]
     fn transfer_counts_follow_exact_set_and_distinguish_upload_from_readback() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         let mut v = View::read(&reader)?;
@@ -3730,6 +3980,7 @@ mod tests {
             age_secs: 18,
             consumers: vec![],
             measured_free: None,
+            scratch_objects: None,
             scratch_set: Some(set),
         };
         for (i, verified) in [Some(1), Some(2), None, None].into_iter().enumerate() {
@@ -3764,6 +4015,7 @@ mod tests {
             age_secs: 20,
             consumers: vec![],
             measured_free: None,
+            scratch_objects: None,
             scratch_set: Some(unknown),
         };
         v.epochs[2].operation = Some(Uuid::new_v4());
@@ -3775,6 +4027,14 @@ mod tests {
         v.storage.push(row);
         v.storage.push(second);
         let list = v.lanes(75);
+        assert!(
+            list.heading(Group::Transfer, 75)
+                .contains("Age / ETA / Progress")
+        );
+        assert!(
+            list.heading(Group::Remote, 120)
+                .contains("Elapsed / ETA / Progress")
+        );
         assert_eq!(
             list.items.iter().map(|i| i.group).collect::<Vec<_>>(),
             [Group::Server, Group::Transfer, Group::Remote]

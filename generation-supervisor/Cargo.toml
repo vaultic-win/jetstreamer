@@ -36,6 +36,7 @@ uuid = { version = "1", features = ["v4","serde"] }
 tempfile = "3"
 chrono-tz = "0.10.4"
 iana-time-zone = "0.1.65"
+zstd = { version = "0.13", default-features = false }
 
 [profile.dev]
 debug = 0

@@ -9,6 +9,7 @@ use ring::{
 use rusqlite::OptionalExtension;
 
 const MAGIC: &[u8] = b"GSS1";
+const ZSTD: &[u8] = b"GSZ2";
 pub(super) const OVERHEAD: usize = MAGIC.len() + aead::NONCE_LEN + 16;
 
 pub(super) struct Cipher {
@@ -75,9 +76,9 @@ impl Cipher {
             expires,
         })
     }
-    fn aad(o: &Object) -> Result<aead::Aad<Vec<u8>>> {
+    fn aad(o: &Object, codec: &str) -> Result<aead::Aad<Vec<u8>>> {
         Ok(aead::Aad::from(serde_json::to_vec(&(
-            "GSS1",
+            codec,
             &o.scope,
             o.key(),
             o.length,
@@ -85,9 +86,25 @@ impl Cipher {
     }
     pub(super) fn seal(&self, o: &Object, body: &[u8]) -> Result<Vec<u8>> {
         o.verify(body)?;
+        // Avoid recompressing large snapshots and other high-entropy inputs.
+        // Compress before encryption and keep it only if it saves space.
+        let packed = if (o.blocks.len() > 1 || o.manifest) && body.len() >= 4096 {
+            let sample = &body[..body.len().min(128 * 1024)];
+            if zstd::bulk::compress(sample, 1)?.len() < sample.len() * 99 / 100 {
+                Some(zstd::bulk::compress(body, 1)?).filter(|v| v.len() < body.len())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let (magic, codec, body) = match packed.as_deref() {
+            Some(data) => (ZSTD, "GSZ2", data),
+            None => (MAGIC, "GSS1", body),
+        };
         let nonce = random::<{ aead::NONCE_LEN }>()?;
         let mut out = Vec::with_capacity(OVERHEAD + body.len());
-        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(magic);
         out.extend_from_slice(&nonce);
         let offset = out.len();
         out.extend_from_slice(body);
@@ -95,7 +112,7 @@ impl Cipher {
             .key
             .seal_in_place_separate_tag(
                 aead::Nonce::assume_unique_for_key(nonce),
-                Self::aad(o)?,
+                Self::aad(o, codec)?,
                 &mut out[offset..],
             )
             .map_err(|_| anyhow::anyhow!("scratch encryption failed"))?;
@@ -104,16 +121,31 @@ impl Cipher {
     }
     pub(super) fn open(&self, o: &Object, mut body: Vec<u8>) -> Result<Vec<u8>> {
         ensure!(
-            body.starts_with(MAGIC) && body.len() == OVERHEAD + o.length,
+            body.len() >= OVERHEAD && body.len() <= OVERHEAD + o.length,
             "invalid scratch envelope"
         );
+        let codec = if body.starts_with(ZSTD) && body.len() < OVERHEAD + o.length {
+            "GSZ2"
+        } else {
+            ensure!(
+                body.starts_with(MAGIC) && body.len() == OVERHEAD + o.length,
+                "invalid scratch envelope"
+            );
+            "GSS1"
+        };
         let offset = MAGIC.len() + aead::NONCE_LEN;
         let nonce = aead::Nonce::try_assume_unique_for_key(&body[MAGIC.len()..offset])
             .map_err(|_| anyhow::anyhow!("invalid scratch nonce"))?;
         let plaintext = self
             .key
-            .open_within(nonce, Self::aad(o)?, &mut body, offset..)
+            .open_within(nonce, Self::aad(o, codec)?, &mut body, offset..)
             .map_err(|_| anyhow::anyhow!("scratch authentication failed"))?;
+        if codec == "GSZ2" {
+            // Authenticate before decoding. The original manifest bounds output.
+            let decoded = zstd::bulk::decompress(plaintext, o.length)?;
+            o.verify(&decoded)?;
+            return Ok(decoded);
+        }
         o.verify(plaintext)?;
         body.truncate(o.length);
         Ok(body)
@@ -147,6 +179,7 @@ mod tests {
             digest: sha(SAMPLE),
             length: SAMPLE.len(),
             manifest: false,
+            blocks: Vec::new(),
         })
     }
     #[test]
@@ -183,6 +216,26 @@ mod tests {
             o.ordinal = 0;
             o.manifest = false;
         }
+        Ok(())
+    }
+    #[test]
+    fn compressed_index_is_authenticated_and_size_bounded() -> Result<()> {
+        let mut o = object()?;
+        let bytes = b"repeated metadata ".repeat(2000);
+        o.manifest = true;
+        o.length = bytes.len();
+        o.digest = sha(&bytes);
+        let c = Cipher::new(&[7; 32], &o.scope, now() + 100)?;
+        let data = c.seal(&o, &bytes)?;
+        assert!(data.starts_with(ZSTD) && data.len() < 512);
+        assert_eq!(c.open(&o, data.clone())?, bytes);
+        for i in [0, 4, 16, data.len() - 1] {
+            let mut bad = data.clone();
+            bad[i] ^= 1;
+            assert!(c.open(&o, bad).is_err());
+        }
+        o.length += 1;
+        assert!(c.open(&o, data).is_err());
         Ok(())
     }
     #[test]
