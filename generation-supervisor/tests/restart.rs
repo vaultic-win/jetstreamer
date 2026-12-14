@@ -20,6 +20,55 @@ fn invoke(dir: &Path, args: &[&str]) -> Command {
     cmd.env_clear().arg("--state").arg(dir).args(args);
     cmd
 }
+
+#[test]
+fn follow_survives_invalid_release_without_resuming() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("campaign");
+    assert!(
+        invoke(&path, &["run", "--range", "259-259", "--once"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let pin = path.join("execution-binding.json");
+    publish(&pin, b"{}").unwrap();
+    let mut ctl = invoke(&path, &["run", "--headless", "--follow"])
+        .spawn()
+        .unwrap();
+    let check = |valid: bool| {
+        for _ in 0..200 {
+            let db = State::open(&path, None, false).unwrap();
+            if let Some(data) = get::<Value>(&db.conn, "routes").unwrap()
+                && data["follow"] == true
+                && data["binding_valid"] == valid
+            {
+                assert_eq!(data["execution_release_current"], false);
+                assert!(db.paused().unwrap());
+                return true;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        false
+    };
+    let rejected = check(false);
+    fs::remove_file(pin).unwrap();
+    let cleared = check(true);
+    unsafe {
+        libc::kill(ctl.id() as i32, libc::SIGINT);
+    }
+    assert!(ctl.wait().unwrap().success() && rejected && cleared);
+    let db = State::open(&path, None, false).unwrap();
+    assert!(
+        get::<Option<String>>(&db.conn, "gate:binding")
+            .unwrap()
+            .flatten()
+            .is_none()
+    );
+    assert!(db.epoch(259).unwrap().operation.is_none());
+}
+
 #[test]
 fn shadow_restart_and_interruption() {
     let root = tempfile::tempdir().unwrap();

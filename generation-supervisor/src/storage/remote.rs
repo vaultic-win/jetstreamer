@@ -20,7 +20,7 @@ pub struct ScratchScope {
     pub private_scope_receipt: String,
 }
 impl ScratchScope {
-    pub(super) fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         check_node(&self.node)?;
         check_hash(&self.owner_sha256)?;
         check_hash(&self.private_scope_receipt)?;

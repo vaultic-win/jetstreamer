@@ -27,7 +27,7 @@ impl Host {
         Ok(s)
     }
 }
-fn closed(s: &Store<'_>, kind: Kind) -> Result<Uuid> {
+pub(super) fn closed(s: &Store<'_>, kind: Kind) -> Result<Uuid> {
     let id = s.allocate(229, kind, "integration-1")?;
     let root = s.begin(id)?;
     let sub = root.join("cache");
@@ -45,7 +45,7 @@ fn closed(s: &Store<'_>, kind: Kind) -> Result<Uuid> {
     Ok(id)
 }
 
-fn reserve() -> Reservation {
+pub(super) fn reserve() -> Reservation {
     Reservation {
         receipt: sha(b"admission"),
         expires_at: now() + 600,
@@ -69,7 +69,7 @@ enum ErrorAt {
     Readback,
     RestoreFetch,
 }
-struct Backend {
+pub(super) struct Backend {
     scope: ScratchScope,
     objects: RefCell<BTreeMap<String, Download>>,
     fail: Cell<Option<ErrorAt>>,
@@ -78,7 +78,7 @@ struct Backend {
     deletes: RefCell<Vec<String>>,
 }
 impl Backend {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             scope: ScratchScope {
                 node: "test-node".into(),
@@ -673,7 +673,7 @@ fn pressure_replans_after_actual_relief_and_never_credits_future_eviction() {
     let d = DiskPressure {
         available: 200,
         floor: 100,
-        forecast_growth: 180,
+        candidate_peak: 180,
         hysteresis: 10,
         ..Default::default()
     };
@@ -697,6 +697,18 @@ fn pressure_replans_after_actual_relief_and_never_credits_future_eviction() {
         ..c.clone()
     };
     assert_eq!(plan_pressure(&d, true, &[]).next, PressureAction::Sweep);
+    // The proposed allocation may wait for relief. Existing writers cannot.
+    for (committed_growth, forecast_growth) in [(180, 0), (0, 180)] {
+        let live = DiskPressure {
+            candidate_peak: 0,
+            committed_growth,
+            forecast_growth,
+            ..d.clone()
+        };
+        let plan = plan_pressure(&live, false, std::slice::from_ref(&small));
+        assert!(plan.freeze);
+        assert_eq!(plan.next, PressureAction::CheckpointOrGuardStop);
+    }
     assert_eq!(
         plan_pressure(&d, false, &[c.clone(), small.clone(), impossible.clone()]).next,
         PressureAction::ReserveSpill(small.id)
@@ -719,7 +731,7 @@ fn pressure_replans_after_actual_relief_and_never_credits_future_eviction() {
     let fast = DiskPressure {
         write_bytes_per_sec: 100,
         safe_spill_secs: 2,
-        forecast_growth: 0,
+        candidate_peak: 0,
         ..d
     };
     assert!(plan_pressure(&fast, false, &[c]).freeze);
@@ -734,6 +746,8 @@ fn bounded_ticks_eventually_verify_restore_and_cleanup() -> Result<()> {
     s.parts_left.set(Some(1));
     let result = s.park(id, plan(), &b).unwrap_err();
     assert!(result.is::<scratch::BatchComplete>());
+    let overlap = || manage::transfer_overlap(&s, &explain(&h.db, "test-node")?);
+    assert_eq!(overlap()?, reserve().staging);
     let set = explain(&h.db, "test-node")?[0].scratch_set.unwrap();
     let advance = |to: Phase| -> Result<()> {
         for _ in 0..10 {
@@ -745,8 +759,8 @@ fn bounded_ticks_eventually_verify_restore_and_cleanup() -> Result<()> {
         bail!("batch stalled")
     };
     advance(RemoteOnly)?;
+    assert_eq!(overlap()?, 0);
     assert_eq!(b.puts.borrow().len(), 3);
-    s.parts_left.set(Some(1));
     s.parts_left.set(Some(1));
     assert!(
         s.restore(id, set, reserve(), &b)
@@ -757,7 +771,9 @@ fn bounded_ticks_eventually_verify_restore_and_cleanup() -> Result<()> {
     let copy = staged.set.as_ref().unwrap();
     let used = copy.staged_bytes(&s.lock)?;
     assert!(used > 0 && used < staged.manifest.logical());
+    assert_eq!(overlap()?, reserve().staging - used);
     advance(Restored)?;
+    assert_eq!(overlap()?, 0);
     s.accept_restore(id, set, "future-1", &sha(b"ok"), &b)?;
     assert!(s.release(id, "future-1").is_err());
     s.parts_left.set(Some(1));
@@ -766,8 +782,76 @@ fn bounded_ticks_eventually_verify_restore_and_cleanup() -> Result<()> {
             .unwrap_err()
             .is::<scratch::BatchComplete>()
     );
+    assert_eq!(overlap()?, 0);
+    assert!(!manage::pending_cleanup(&s, &explain(&h.db, "test-node")?)?);
     advance(Cleared)?;
     assert_eq!(b.deletes.borrow().len(), 3);
+    Ok(())
+}
+
+#[test]
+fn parked_warmup_is_bound_to_the_controller_attempt_until_cleanup() -> Result<()> {
+    use crate::state::{Epoch, Phase as Stage};
+    let host = Host::new()?;
+    let s = host.open(1)?;
+    let b = Backend::new();
+    let id = s.allocate(229, Kind::Snapshot, "e229-a1")?;
+    fs::write(s.begin(id)?.join("snapshot"), b"retained bytes")?;
+    s.close(id)?;
+    let qualify = || -> Result<()> {
+        for gate in [
+            Gate::Drained,
+            Gate::NoStagedUsers,
+            Gate::SafeForScratch,
+            Gate::RestartQualified,
+        ] {
+            s.prove(id, gate, &sha(b"qualified"))?;
+        }
+        Ok(())
+    };
+    qualify()?;
+    let mut e = Epoch::new(229, 1);
+    e.phase = Stage::Warmup;
+    e.artifacts.push(id);
+    e.attempt = 1;
+    assert!(s.load(id)?.cold(&e));
+    let set = s.park_for_controller(id, sha(b"qualified"), reserve(), &b)?;
+    let inventory = || explain(&host.db, "test-node");
+    assert!(!warmup_ready(&e, &inventory()?)?);
+    assert_eq!(s.resume_bytes(&e, b.scope())?, Some((id, 14)));
+    let wrong = ScratchScope {
+        bucket: "another-bucket".into(),
+        ..b.scope().clone()
+    };
+    assert!(s.resume_bytes(&e, &wrong).is_err());
+    for case in 0..6 {
+        let mut other = e.clone();
+        match case {
+            0 => other.attempt += 1,
+            1 => other.held = true,
+            2 => other.imported = true,
+            3 => other.phase = Stage::Acquire,
+            4 => other.epoch += 1,
+            _ => other.operation = Some(Uuid::new_v4()),
+        }
+        assert!(s.resume_bytes(&other, b.scope())?.is_none());
+    }
+    let installed = s.restore(id, set, reserve(), &b)?;
+    assert_eq!(fs::read(installed.join("snapshot"))?, b"retained bytes");
+    assert!(resuming(&s, &inventory()?[0])?);
+    assert!(!warmup_ready(&e, &inventory()?)?);
+    let owner = format!("controller-{set}");
+    s.accept_restore(id, set, &owner, &sha(b"installed"), &b)?;
+    assert!(!warmup_ready(&e, &inventory()?)?);
+    s.release(id, &owner)?;
+    assert!(warmup_ready(&e, &inventory()?)?);
+    assert!(!s.load(id)?.cold(&e)); // No bounce back to scratch.
+    assert!(b.objects.borrow().is_empty());
+    qualify()?;
+    let manual = s.park(id, plan(), &b)?;
+    assert!(s.resume_bytes(&e, b.scope())?.is_none());
+    s.restore(id, manual, reserve(), &b)?;
+    assert!(!resuming(&s, &inventory()?[0])?);
     Ok(())
 }
 
@@ -803,15 +887,8 @@ fn automatic_park_repeats_with_a_new_set_and_a_new_consumer() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn idle_maintenance_and_owner_fence_require_no_backend() -> Result<()> {
-    use crate::{
-        planner::{Forecast, Limits, Plan},
-        state::{self, Campaign, State},
-    };
-    let tmp = tempfile::tempdir()?;
-    let cfg = Campaign::new("test-node".into(), 301, 301, tmp.path().join("data"))?;
-    let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+pub(super) fn maintenance_plan() -> crate::planner::Plan {
+    use crate::planner::{Forecast, Plan};
     let now = now();
     let forecast = Forecast {
         epoch: 301,
@@ -827,7 +904,7 @@ fn idle_maintenance_and_owner_fence_require_no_backend() -> Result<()> {
         assumption: "".into(),
         stages: vec![],
     };
-    let plan = Plan {
+    Plan {
         id: 1,
         at: now,
         p10: now + 3400,
@@ -842,7 +919,140 @@ fn idle_maintenance_and_owner_fence_require_no_backend() -> Result<()> {
         epochs: vec![forecast],
         bottleneck: "test".into(),
         conditional: false,
+    }
+}
+
+#[test]
+fn failed_spill_and_cleanup_isolate_only_with_a_fresh_hard_fit() -> Result<()> {
+    use crate::{
+        planner::Limits,
+        state::{self, Campaign, State},
     };
+    let tmp = tempfile::tempdir()?;
+    let cfg = Campaign::new("test-node".into(), 301, 301, tmp.path().join("data"))?;
+    let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+    let limits = Limits {
+        floor: 1_000_000_000,
+        guard_margin: 1_000_000_000,
+        ..Default::default()
+    };
+    let mut p = maintenance_plan();
+    p.epochs[0].reserve = u64::MAX; // A waiting lane still needs its own fit.
+    let mut e = db.epoch(301)?;
+    e.phase = state::Phase::Warmup;
+    db.save(&mut e, "queued")?;
+    state::put(&db.conn, "pause", &false)?;
+    let open = || -> Result<Store<'_>> {
+        let mut s = Store::open(&db.conn, "test-node", &db.config.root, db.generation as u64)?;
+        s.probe = Some(|_| Ok(()));
+        Ok(s)
+    };
+    let backend = Backend::new();
+    let s = open()?;
+    let id = closed(&s, Kind::Snapshot)?;
+    backend.fail.set(Some(ErrorAt::PutReply));
+    assert!(
+        s.park_for_controller(id, sha(b"qualified"), reserve(), &backend)
+            .is_err()
+    );
+    drop(s);
+    let check = |p: &crate::planner::Plan, overlap: u64, must_freeze: bool| -> Result<()> {
+        db.conn.execute(
+            "INSERT OR REPLACE INTO plans VALUES(1,?,?)",
+            params![p.at, serde_json::to_string(p)?],
+        )?;
+        // Deliberately omit the backend. Recovery must still report the error.
+        assert!(maintain(&db, &limits, None).is_err());
+        assert_eq!(
+            state::get::<u64>(&db.conn, "storage_overlap_bytes")?,
+            Some(overlap)
+        );
+        let sample = state::get::<serde_json::Value>(&db.conn, "storage_sample")?.unwrap();
+        let available = sample["available"].as_u64().unwrap();
+        let rate = sample["write_rate"].as_u64().unwrap();
+        let short = (available as u128) < 2_000_000_000 + overlap as u128 + rate as u128 * 60;
+        assert_eq!(
+            state::get::<bool>(&db.conn, "pressure")?,
+            Some(must_freeze || short)
+        );
+        Ok(())
+    };
+    check(&p, reserve().staging, false)?;
+    let s = open()?;
+    let row = s.recover(Some(&backend))?.remove(0);
+    assert_eq!(row.phase, RemoteOnly);
+    let set = row.scratch_set.unwrap();
+    s.restore(id, set, reserve(), &backend)?;
+    assert!(!manage::pending_cleanup(
+        &s,
+        &explain(&db.conn, "test-node")?
+    )?);
+    backend.authority.set(false);
+    assert!(
+        s.accept_restore(
+            id,
+            set,
+            &format!("controller-{set}"),
+            &sha(b"installed"),
+            &backend
+        )
+        .is_err()
+    );
+    assert!(manage::pending_cleanup(
+        &s,
+        &explain(&db.conn, "test-node")?
+    )?);
+    assert!(backend.deletes.borrow().is_empty());
+    drop(s);
+    check(&p, 0, false)?;
+    p.growth = u64::MAX;
+    check(&p, 0, true)?;
+    p.growth = 0;
+    p.at -= 71;
+    check(&p, 0, true)?;
+    p.at = now();
+    p.epochs[0].reserve = 1;
+    let order = Uuid::new_v4();
+    e.operation = Some(order);
+    db.save(&mut e, "missing order")?;
+    check(&p, 0, true)?;
+    let image = serde_json::json!({"path":"/path","sha256":sha(b"image")});
+    let mut spec = serde_json::json!({
+        "id": order, "generation":db.generation, "attempt":e.attempt,
+        "plan":{"epoch":301, "root":db.config.root, "manifest":"/manifest",
+            "manifest_fingerprint":sha(b"manifest"), "node":image, "worker":image,
+            "genesis":"/genesis", "threads":1,
+            "snapshot":{"bucket":"test","name":"sample","generation":"1",
+                        "size":1,"crc32c":"AA=="}
+        },
+        "action":"Replay", "node":db.config.node, "boot":"test",
+        "dir":db.dir.join("ops").join(order.to_string()), "issued":p.at,
+        "cpus":[1], "memory":1, "runtime":120, "disk_floor":limits.floor,
+        "budget":u64::MAX, "image":"test"
+    });
+    db.conn.execute(
+        "INSERT INTO effects VALUES(?,301,?,?,'replay',?,NULL)",
+        params![order.to_string(), db.generation, p.at, spec.to_string()],
+    )?;
+    check(&p, 0, true)?; // True budget exceeds the forecast.
+    spec["budget"] = serde_json::json!(1);
+    db.conn
+        .execute("UPDATE effects SET spec=?", [spec.to_string()])?;
+    check(&p, 0, false)?;
+    Ok(())
+}
+
+#[test]
+fn idle_maintenance_and_owner_fence_require_no_backend() -> Result<()> {
+    use crate::{
+        planner::Limits,
+        state::{self, Campaign, State},
+    };
+    let tmp = tempfile::tempdir()?;
+    let cfg = Campaign::new("test-node".into(), 301, 301, tmp.path().join("data"))?;
+    let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+    let plan = maintenance_plan();
+    let now = plan.at;
     db.conn.execute(
         "INSERT INTO plans VALUES(1,?,?)",
         params![now, serde_json::to_string(&plan)?],

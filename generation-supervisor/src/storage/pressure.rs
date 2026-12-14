@@ -1,5 +1,26 @@
 use super::*;
 
+/// Only a dispatchable snapshot can reserve queue priority. In-flight
+/// transfers and existing writers are charged separately, including retries.
+pub(crate) fn warmup_ready(e: &crate::state::Epoch, rows: &[StorageSummary]) -> Result<bool> {
+    if e.phase != crate::state::Phase::Warmup {
+        return Ok(true);
+    }
+    let id = e.artifacts.first().context("missing download assignment")?;
+    let row = rows
+        .iter()
+        .find(|r| r.id == *id)
+        .context("lost snapshot ledger")?;
+    ensure!(
+        row.epoch == e.epoch
+            && row.creator == format!("e{}-a{}", e.epoch, e.attempt)
+            && row.kind == Kind::Snapshot,
+        "wrong snapshot ledger"
+    );
+    let owner = format!("replay-{}-{}", e.epoch, e.attempt);
+    Ok(matches!(row.phase, Retained | Cleared) && row.consumers.iter().all(|c| c == &owner))
+}
+
 /// Values are physical bytes. Growth inputs exclude bytes already on disk.
 /// A pressure plan is advice only. Always remeasure after *each* retirement.
 #[derive(Clone, Debug, Default)]
@@ -23,6 +44,22 @@ pub struct ColdSet {
     pub upload_and_verify_secs: u64,
     pub restore_secs: u64,
     pub next_use_in_secs: u64,
+}
+
+impl ColdSet {
+    pub(super) fn fits(&self, d: &DiskPressure) -> bool {
+        let floor = d.floor as u128 + d.restore_overlap as u128;
+        let growth = d.committed_growth.max(d.forecast_growth);
+        self.measured_relief > 0
+            && self
+                .upload_and_verify_secs
+                .saturating_add(self.restore_secs)
+                < self.next_use_in_secs
+            && (floor + self.staging as u128).saturating_add(
+                (d.write_bytes_per_sec as u128 * self.upload_and_verify_secs as u128)
+                    .max(growth as u128),
+            ) <= d.available as u128
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum PressureAction {
@@ -58,29 +95,33 @@ pub fn plan_pressure(d: &DiskPressure, eligible_cleanup: bool, cold: &[ColdSet])
     let next = if eligible_cleanup {
         PressureAction::Sweep
     } else if !freeze {
-        PressureAction::AdmitAfterFit
-    } else {
-        let best = cold
-            .iter()
-            .filter(|c| {
-                c.measured_relief > 0
-                    && c.upload_and_verify_secs.saturating_add(c.restore_secs) < c.next_use_in_secs
-                    && (floor + c.staging as u128).saturating_add(
-                        (d.write_bytes_per_sec as u128 * c.upload_and_verify_secs as u128)
-                            .max(d.committed_growth as u128),
-                    ) <= d.available as u128
-            })
-            .min_by_key(|c| {
-                // Prefer the least sufficient single spill. If none suffices,
-                // make the most progress possible, then replan from measured relief.
+        // Park idle work before a shortage. Protect the entire next wave
+        // including its staging allowance while the extra transfer runs.
+        cold.iter()
+            .filter(|c| c.fits(d) && admitted + c.staging as u128 <= d.available as u128)
+            .max_by_key(|c| {
                 (
-                    c.measured_relief < target_relief,
-                    c.measured_relief.abs_diff(target_relief),
-                    c.upload_and_verify_secs.saturating_add(c.restore_secs),
-                    std::cmp::Reverse(c.next_use_in_secs),
+                    c.next_use_in_secs
+                        .saturating_sub(c.upload_and_verify_secs.saturating_add(c.restore_secs)),
+                    c.measured_relief,
                     c.id,
                 )
-            });
+            })
+            .map_or(PressureAction::AdmitAfterFit, |c| {
+                PressureAction::ReserveSpill(c.id)
+            })
+    } else {
+        let best = cold.iter().filter(|c| c.fits(d)).min_by_key(|c| {
+            // Prefer the least sufficient single spill. If none suffices,
+            // make the most progress possible, then replan from measured relief.
+            (
+                c.measured_relief < target_relief,
+                c.measured_relief.abs_diff(target_relief),
+                c.upload_and_verify_secs.saturating_add(c.restore_secs),
+                std::cmp::Reverse(c.next_use_in_secs),
+                c.id,
+            )
+        });
         best.map_or(PressureAction::CheckpointOrGuardStop, |c| {
             PressureAction::ReserveSpill(c.id)
         })

@@ -17,10 +17,11 @@ pub(super) struct Budget {
     pub inputs: Value,
 }
 
-fn group(n: u64) -> Option<(u64, u64)> {
+pub(crate) fn group(n: u64) -> Option<(u64, u64)> {
     Some(match n {
         232 => (231, 232),
         254 | 255 => (252, 256),
+        259 => (259, 260),
         267..=270 => (267, 270),
         272..=274 => (271, 274),
         276..=277 => (275, 277),
@@ -45,6 +46,7 @@ pub(super) fn record(n: u64, path: &str) -> bool {
             path.contains("/horizon231-232-restore-space-") && path.ends_with("/assessment.json")
         }
         254 | 255 => path.ends_with("/horizon-gcs-live-preflight-251-256-20261118-v1.json"),
+        259 => path.ends_with("/preflight-fr2-259-260-private-tail.json"),
         293..=300 => path.ends_with(&format!("/controls-{first}.json")),
         _ => {
             path.contains(&format!("/horizon{first}-{last}-workspace-"))
@@ -55,12 +57,30 @@ pub(super) fn record(n: u64, path: &str) -> bool {
 
 pub(super) fn terms(n: u64, v: &Value) -> Result<Value> {
     let (first, last) = group(n).context("unrecognized group")?;
-    if !matches!(n, 254 | 255) {
+    if n == 259 {
+        let m = &v["manifest"];
+        let c = &m["verification_cohorts"][0];
+        ensure!(
+            m["schema"] == "jetstreamer-gcs-snapshot-preflight-v4"
+                && m["first_epoch"] == first
+                && m["last_epoch"] == last
+                && m["publication_boundary_epoch"] == n
+                && m["verification_cohorts"]
+                    .as_array()
+                    .is_some_and(|all| all.len() == 1)
+                && c["first_epoch"] == first
+                && c["last_epoch"] == last
+                && c["publish_through_epoch"] == n
+                && c["bootstrap"]["size"] == v["selected_bootstrap_bytes"]
+                && c["publication_gate"] == "all-archives-validated-and-final-root-verified",
+            "wrong private tail scope"
+        );
+    } else if !matches!(n, 254 | 255) {
         ensure!(v["range"] == json!([first, last]), "scope mismatch")
     }
     let (input, extra) = match n {
         232 => (v["restore_payload"].as_u64(), 0),
-        254 | 255 => (v["selected_bootstrap_bytes"].as_u64(), 0),
+        254 | 255 | 259 => (v["selected_bootstrap_bytes"].as_u64(), 0),
         293..=300 => (v["bootstrap"]["size"].as_u64(), 0),
         _ => {
             let row = &v["phases"][last.to_string()]["terms"];
@@ -181,6 +201,21 @@ mod tests {
             bottleneck: String::new(),
             conditional: true,
         }
+    }
+    #[test]
+    fn private_tail_consumes_space_even_if_already_published() -> Result<()> {
+        let mut v = json!({"selected_bootstrap_bytes":14769815917u64,"manifest":{
+            "schema":"jetstreamer-gcs-snapshot-preflight-v4","first_epoch":259,"last_epoch":260,
+            "publication_boundary_epoch":259,"verification_cohorts":[{"first_epoch":259,"last_epoch":260,
+            "publish_through_epoch":259,"bootstrap":{"size":14769815917u64},
+            "publication_gate":"all-archives-validated-and-final-root-verified"}]}});
+        let b = price(259, &terms(259, &v)?, Some(&example()), &[], &[])?.unwrap();
+        assert_eq!(b.needed, 1_364_769_815_917);
+        assert_eq!(b.inputs["admission"], false);
+        assert!(group(260).is_none());
+        v["manifest"]["publication_boundary_epoch"] = json!(260);
+        assert!(terms(259, &v).is_err());
+        Ok(())
     }
     #[test]
     fn full_group_switches_on_current_budget() -> Result<()> {

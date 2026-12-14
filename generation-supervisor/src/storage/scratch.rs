@@ -121,6 +121,18 @@ impl Set {
     pub(super) fn accepted(&self, id: &str) -> bool {
         self.accepted.contains_key(id)
     }
+    pub(super) fn automatic(&self, a: &Artifact, scope: &ScratchScope) -> Result<bool> {
+        if self.controller()?.is_none() {
+            return Ok(false);
+        }
+        let c = self.contents(a, scope)?;
+        ensure!(
+            Some(&c.restart_cursor) == a.proofs.get(&Gate::RestartQualified)
+                && a.blocker(true).is_none(),
+            "unqualified restore cursor"
+        );
+        Ok(true)
+    }
     fn contents(&self, a: &Artifact, scope: &ScratchScope) -> Result<Contents> {
         let c: Contents = serde_json::from_str(&self.manifest)?;
         ensure!(

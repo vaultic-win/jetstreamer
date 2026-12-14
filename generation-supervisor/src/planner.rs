@@ -1,5 +1,6 @@
 //! Deterministic forecast model. A forecast is never an admission permit.
 use crate::state::*;
+use crate::storage::{self, StorageSummary};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,8 @@ pub struct Forecast {
     /// defensible live countdown (stale sample or exhausted timing data).
     #[serde(default)]
     pub plan_only: bool,
+    /// Remaining operation budget. Storage adds its own restore bytes when
+    /// booking a parked input. The simulated peak includes those bytes.
     pub reserve: u64,
     pub pct: f64,
     pub epoch_pct: f64,
@@ -333,10 +336,49 @@ impl Step {
         secs.ceil().clamp(1., 315360000.) as i64
     }
 }
+#[derive(Clone, Copy, Default)]
+struct Restore {
+    bytes: u64,
+    seconds: i64,
+}
+
+fn parked_input(e: &Epoch, rows: &[StorageSummary], l: &Limits) -> Option<Restore> {
+    if e.phase != Phase::Warmup
+        || e.operation.is_some()
+        || e.owner.is_some()
+        || e.imported
+        || e.held
+        || e.landed.is_some()
+    {
+        return None;
+    }
+    let id = *e.artifacts.first()?;
+    let row = rows.iter().find(|r| {
+        r.id == id
+            && r.epoch == e.epoch
+            && r.kind == storage::Kind::Snapshot
+            && r.phase == storage::Phase::RemoteOnly
+            && r.scratch_set.is_some()
+            && r.consumers.is_empty()
+            && r.creator == format!("e{}-a{}", e.epoch, e.attempt)
+    })?;
+    // The summary records physical blocks. Never price a sparse snapshot
+    // below its pinned payload length. Storage uses the full manifest at fit.
+    let bytes = row.bytes.max(e.snapshot_bytes);
+    // Match storage::manage::cost: four 32 MiB parts per five seconds,
+    // including the cleanup reread and local verification.
+    let duration = |rate: f64| (bytes as f64 / rate).ceil().max(1.);
+    let transfer = duration(l.transfer_bps.min(4. * 32. * 1024. * 1024. / 5.));
+    let seconds = (2. * transfer + duration(l.verify_bps)).min(315_360_000.) as i64;
+    Some(Restore { bytes, seconds })
+}
+
 struct Task<'a> {
     epoch: &'a Epoch,
     blocked: bool,
     stages: Vec<Step>,
+    restore: Restore,
+    reserve: u64,
     peak: u64,
     retained: u64,
     pct: f64,
@@ -351,6 +393,20 @@ impl Task<'_> {
     }
     fn live(&self) -> bool {
         live(self.epoch)
+    }
+    // Keep this ordering in the optimizer as well as the initial schedule.
+    // A cooling-down or oversized attempt still allows calendar backfill.
+    fn priority(&self) -> (bool, bool, u8) {
+        let rank = match self.epoch.phase {
+            _ if self.delivery_only() => 0,
+            Phase::Warmup if self.restore.seconds > 0 => 2,
+            Phase::Warmup | Phase::Generate => 1,
+            Phase::Acquire => 3,
+            Phase::Preflight => 4,
+            Phase::Planned if !self.epoch.artifacts.is_empty() => 4,
+            _ => 5,
+        };
+        (!self.live(), self.blocked, rank)
     }
 }
 fn live(e: &Epoch) -> bool {
@@ -442,7 +498,14 @@ pub fn reserve(e: &Epoch, obs: &[Observation], limits: &Limits) -> u64 {
         .saturating_add(limits.staging)
 }
 
-fn task<'a>(e: &'a Epoch, obs: &[Observation], l: &Limits, at: i64, paused: bool) -> Task<'a> {
+fn task<'a>(
+    e: &'a Epoch,
+    obs: &[Observation],
+    l: &Limits,
+    at: i64,
+    paused: bool,
+    storage: &[StorageSummary],
+) -> Task<'a> {
     use Phase::*;
     let proof_only = proof_only(e);
     let current = current_phase(e);
@@ -568,17 +631,30 @@ fn task<'a>(e: &'a Epoch, obs: &[Observation], l: &Limits, at: i64, paused: bool
         }
         stages.push(Step { phase, base, times });
     }
-    let peak = if done {
+    let restore = parked_input(e, storage, l);
+    let reserve = if done {
         0
     } else if is_delivery(current) {
         l.staging
+    } else if restore.is_some() {
+        // A progress sample may be stale or reset on retry. The installed
+        // snapshot is the only resident credit justified for this warmup.
+        reserve(e, obs, l).saturating_sub(if e.snapshot_bytes == 0 {
+            l.cold_snapshot
+        } else {
+            e.snapshot_bytes
+        })
     } else {
         reserve(e, obs, l).saturating_sub(e.sample.resident)
     };
+    let restore = restore.unwrap_or_default();
+    let peak = reserve.saturating_add(restore.bytes);
     Task {
         epoch: e,
         blocked,
         stages,
+        restore,
+        reserve,
         peak,
         retained: if is_delivery(current) || done {
             0
@@ -602,6 +678,7 @@ struct Use {
     ram: u64,
     disk: u64,
     intake: bool,
+    restoring: bool,
     uploader: bool,
 }
 impl Use {
@@ -611,7 +688,9 @@ impl Use {
         self.lanes.saturating_add(need.lanes) <= cap.lanes.max(need.lanes)
             && self.ram.saturating_add(need.ram) <= cap.ram.max(need.ram)
             && self.disk.saturating_add(need.disk) <= cap.disk.max(need.disk)
-            && !(self.intake && need.intake || self.uploader && need.uploader)
+            && !(self.intake && need.intake
+                || self.uploader && need.uploader
+                || self.restoring && need.restoring)
     }
 }
 struct Calendar {
@@ -637,6 +716,7 @@ impl Calendar {
             v.disk = v.disk.saturating_add(need.disk);
             v.ram = v.ram.saturating_add(need.ram);
             v.intake |= need.intake;
+            v.restoring |= need.restoring;
             v.uploader |= need.uploader;
         }
     }
@@ -743,6 +823,11 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         let live = j.live();
         let delivery = publisher(j.retained.saturating_add(l.staging));
         let replay = producer(j.peak);
+        let restoring = Use {
+            disk: j.peak,
+            restoring: true,
+            ..Use::default()
+        };
         let queued = Use {
             disk: j.retained,
             ..Use::default()
@@ -787,8 +872,26 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         if !j.progress_note.is_empty() {
             reasons.push(j.progress_note.into());
         }
+        // Storage schedules backwards from the first replay stage. Model
+        // the transfer ahead of that timestamp, without taking a CPU lane.
+        let restore = j.restore.seconds;
+        if restore > 0 {
+            // A conditional upgrade or resume must precede the transfer.
+            let earliest = if reasons.is_empty() { at } else { release };
+            start = start.max(earliest + restore);
+            reasons.push(format!(
+                "Restore {} bytes from scratch before warmup ({} s)",
+                j.restore.bytes, restore
+            ));
+        }
         let delivery_start = loop {
             let finish = start + produce;
+            if restore > 0
+                && let Some(next) = calendar.conflict(start - restore, start, restoring)
+            {
+                start = next + restore;
+                continue;
+            }
             if !live
                 && let Some(next) = calendar
                     .conflict(start, start + fetch, intake)
@@ -814,6 +917,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         };
         if !done {
             if !live {
+                calendar.book(start - restore, start, restoring);
                 calendar.book(start, start + fetch, intake);
                 calendar.book(start, start + produce, replay);
             }
@@ -848,7 +952,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
             eta: if done { e.landed.unwrap_or(at) } else { time },
             phase_eta: stages.first().map_or(at, |s| s.end),
             plan_only: j.plan_only,
-            reserve: j.peak,
+            reserve: j.reserve,
             pct: if done { 100. } else { j.pct },
             epoch_pct: if done { 100. } else { j.epoch_pct },
             assumption: reasons.join(". "),
@@ -872,6 +976,20 @@ pub fn forecast(
     paused: bool,
     at: i64,
 ) -> Result<Plan> {
+    forecast_with_storage(cfg, rows, l, h, obs, paused, at, &[])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn forecast_with_storage(
+    cfg: &Campaign,
+    rows: &[Epoch],
+    l: &Limits,
+    h: &Host,
+    obs: &[Observation],
+    paused: bool,
+    at: i64,
+    storage: &[StorageSummary],
+) -> Result<Plan> {
     l.validate()?;
     ensure!(
         (0..i64::MAX / 2).contains(&at)
@@ -887,19 +1005,12 @@ pub fn forecast(
     );
     let jobs = rows
         .iter()
-        .map(|e| task(e, obs, l, at, paused))
+        .map(|e| task(e, obs, l, at, paused, storage))
         .collect::<Vec<_>>();
     let mut order: Vec<_> = (0..jobs.len()).collect();
     order.sort_by_key(|&i| {
         let j = &jobs[i];
-        (
-            !j.live(),
-            j.blocked,
-            !j.delivery_only(),
-            j.epoch.since,
-            j.peak,
-            j.epoch.epoch,
-        )
+        (j.priority(), j.epoch.since, j.peak, j.epoch.epoch)
     });
     let disk_free = h
         .free
@@ -949,8 +1060,7 @@ pub fn forecast(
         let (a, b) = (&jobs[order[i - 1]], &jobs[order[i]]);
         if a.live()
             || b.live()
-            || a.blocked != b.blocked
-            || a.delivery_only() != b.delivery_only()
+            || a.priority() != b.priority()
             || a.stages.is_empty()
             || b.stages.is_empty()
         {
@@ -1092,7 +1202,8 @@ fn explain_change(p: &mut Plan, old: &Plan) {
     }
 }
 pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
-    let mut p = forecast(
+    let storage = storage::explain(&db.conn, &db.config.node)?;
+    let mut p = forecast_with_storage(
         &db.config,
         &db.epochs()?,
         l,
@@ -1100,6 +1211,7 @@ pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
         &observations(&db.conn)?,
         db.paused()?,
         now(),
+        &storage,
     )?;
     if let Some(old) = latest(&db.conn)? {
         explain_change(&mut p, &old);
@@ -1165,6 +1277,118 @@ mod tests {
     fn end(f: &Forecast, p: Phase) -> i64 {
         f.stages.iter().find(|s| s.phase == p).unwrap().end
     }
+    #[test]
+    fn one_lane_completes_and_resumes_before_a_fresh_epoch() -> Result<()> {
+        let (c, mut rows, mut l, h) = fixture(5);
+        l.max_lanes = 1;
+        rows[0].phase = Phase::Planned;
+        rows[0].since -= 100;
+        rows[1].phase = Phase::Planned;
+        rows[1].attempt = 1;
+        rows[1].artifacts.push(Uuid::new_v4());
+        rows[2].phase = Phase::Acquire;
+        rows[3].warmup_slots = SLOTS;
+        rows[4].phase = Phase::LocalChecks;
+        rows[4].archive_bytes = GB;
+        let p = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(p.epochs[4].start, AT);
+        for pair in p.epochs.windows(2) {
+            assert_eq!(pair[0].start, pair[1].eta);
+        }
+        // A future restart must not idle the entire machine.
+        rows[3].restart_after = AT + 5_000_000;
+        let p = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(p.epochs[2].start, p.epochs[4].eta);
+        assert!(p.epochs[0].eta < p.epochs[3].start);
+        Ok(())
+    }
+
+    fn parked(e: &mut Epoch) -> StorageSummary {
+        let id = Uuid::new_v4();
+        e.attempt = 2;
+        e.artifacts = vec![id, Uuid::new_v4(), Uuid::new_v4()];
+        e.sample.resident = e.snapshot_bytes;
+        StorageSummary {
+            id,
+            node: "host".into(),
+            epoch: e.epoch,
+            kind: storage::Kind::Snapshot,
+            phase: storage::Phase::RemoteOnly,
+            creator: format!("e{}-a2", e.epoch),
+            bytes: e.snapshot_bytes,
+            reason: String::new(),
+            age_secs: 0,
+            consumers: vec![],
+            measured_free: None,
+            scratch_set: Some(Uuid::new_v4()),
+        }
+    }
+
+    #[test]
+    fn restore_charges_missing_input_once_and_preserves_storage_deadline() -> Result<()> {
+        let (c, mut rows, l, mut h) = fixture(1);
+        let storage = [parked(&mut rows[0])];
+        let full = reserve(&rows[0], &[], &l);
+        h.free = l.floor + l.guard_margin + full;
+        let local = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        let p = forecast_with_storage(&c, &rows, &l, &h, &[], false, AT, &storage)?;
+        let f = &p.epochs[0];
+        let elapsed = 2 * (15 * GB).div_ceil(4 * 32 * 1024 * 1024 / 5) + 300;
+        assert_eq!(p.slots, 1);
+        assert_eq!(p.growth, 0);
+        assert_eq!(f.reserve, local.epochs[0].reserve);
+        assert_eq!(f.reserve + storage[0].bytes, full);
+        assert_eq!(f.start, AT + elapsed as i64);
+        assert_eq!(f.stages[0].start, f.start);
+        assert_eq!(f.stages[0].phase, Phase::Warmup);
+        assert_eq!(p.eta, local.eta + elapsed as i64);
+        assert!(f.assumption.contains("Restore"));
+        assert!(!f.assumption.contains("additional disk"));
+        h.free -= 1;
+        rows[0].sample.resident = 0;
+        let tight = forecast_with_storage(&c, &rows, &l, &h, &[], false, AT, &storage)?;
+        assert_eq!(tight.slots, 0);
+        assert_eq!(tight.epochs[0].reserve, f.reserve);
+        assert!(tight.epochs[0].assumption.contains("additional disk"));
+        Ok(())
+    }
+
+    #[test]
+    fn installed_and_parked_warmups_both_precede_new_intake() -> Result<()> {
+        let (c, mut rows, mut l, h) = fixture(3);
+        l.max_lanes = 1;
+        rows[0].phase = Phase::Planned;
+        rows[0].since -= 200;
+        rows[1].since -= 100;
+        let storage = [parked(&mut rows[1])];
+        let p = forecast_with_storage(&c, &rows, &l, &h, &[], false, AT, &storage)?;
+        assert_eq!(p.epochs[2].start, AT);
+        assert_eq!(p.epochs[1].start, p.epochs[2].eta);
+        assert_eq!(p.epochs[0].start, p.epochs[1].eta);
+        Ok(())
+    }
+
+    #[test]
+    fn restores_serialize_and_ignore_wrong_or_busy_inputs() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(2);
+        let mut storage = [parked(&mut rows[0]), parked(&mut rows[1])];
+        let p = forecast_with_storage(&c, &rows, &l, &h, &[], false, AT, &storage)?;
+        let delay = parked_input(&rows[0], &storage, &l).unwrap().seconds;
+        assert_eq!(p.epochs[0].start, AT + delay);
+        assert_eq!(p.epochs[1].start, AT + 2 * delay);
+        rows[0].operation = Some(Uuid::new_v4());
+        assert!(parked_input(&rows[0], &storage, &l).is_none());
+        rows[0].operation = None;
+        rows[0].held = true;
+        assert!(parked_input(&rows[0], &storage, &l).is_none());
+        rows[0].held = false;
+        storage[0].creator = "e201-a1".into();
+        storage[1].phase = storage::Phase::Restoring;
+        let actual = forecast_with_storage(&c, &rows, &l, &h, &[], false, AT, &storage)?;
+        assert!(actual.epochs.iter().all(|f| f.start == AT));
+        Ok(())
+    }
+
     #[test]
     fn coverage_lane_backfill_and_monotone_stages() -> Result<()> {
         let (c, mut rows, l, h) = fixture(5);

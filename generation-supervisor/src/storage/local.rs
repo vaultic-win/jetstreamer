@@ -417,6 +417,33 @@ fn references(bytes: &[u8], target: &Path) -> bool {
     })
 }
 
+// A reaped task has no /proc entry. An exited task still awaiting wait(2)
+// has an entry but no fs_struct. A zombie *leader* can have living sibling
+// threads, so do not rely on the state letter alone. Parse after the final
+// ')' because comm can contain arbitrary bytes, whitespace and parentheses.
+fn lone_zombie(stat: &[u8]) -> bool {
+    let Some(end) = stat.iter().rposition(|&b| b == b')') else {
+        return false;
+    };
+    let mut fields = stat[end + 1..]
+        .split(u8::is_ascii_whitespace)
+        .filter(|s| !s.is_empty());
+    // /proc/PID/stat field 3 is state, field 20 is num_threads.
+    fields.next() == Some(b"Z".as_slice()) && fields.nth(16) == Some(b"1".as_slice())
+}
+fn no_live_threads(path: &Path) -> Result<bool> {
+    let before = fs::read(path.join("stat"))?;
+    if !lone_zombie(&before) {
+        return Ok(false);
+    }
+    let tasks = fs::read_dir(path.join("task"))?
+        .map(|e| e.map(|entry| entry.file_name()))
+        .collect::<io::Result<Vec<_>>>()?;
+    Ok(tasks.len() == 1
+        && Some(tasks[0].as_os_str()) == path.file_name()
+        && fs::read(path.join("stat"))? == before)
+}
+
 fn process(path: &Path, target: &Path, ids: &BTreeSet<(u64, u64)>) -> Result<()> {
     for name in ["cmdline", "maps"] {
         let data = fs::read(path.join(name))?;
@@ -455,10 +482,10 @@ fn process(path: &Path, target: &Path, ids: &BTreeSet<(u64, u64)>) -> Result<()>
     };
     for name in ["cwd", "root", "exe"] {
         if let Err(e) = examine(&path.join(name)) {
-            if name == "exe"
-                && e.downcast_ref::<io::Error>()
-                    .is_some_and(|io| io.kind() == io::ErrorKind::NotFound)
+            if e.downcast_ref::<io::Error>()
+                .is_some_and(|io| io.kind() == io::ErrorKind::NotFound)
                 && fs::read(path.join("cmdline"))?.is_empty()
+                && (name == "exe" || no_live_threads(path)?)
             {
                 continue;
             }
@@ -801,6 +828,25 @@ pub(super) fn check_processes(target: &Path, manifest: &Manifest) -> Result<()> 
 #[cfg(test)]
 mod privilege_tests {
     use super::*;
+    #[test]
+    fn missing_fs_links_require_an_exited_single_thread_group() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let p = tmp.path().join("42");
+        fs::create_dir_all(p.join("task/42"))?;
+        let stat = |state: &str, threads: u32| {
+            format!("42 (a ) name) {state} {}{threads} 0 123", "0 ".repeat(16))
+        };
+        for (status, n) in [("Z", 2), ("S", 1), ("R", 1), ("D", 1)] {
+            fs::write(p.join("stat"), stat(status, n))?;
+            assert!(!no_live_threads(&p)?);
+        }
+        assert!(!lone_zombie(b"42 (bad) Z 1"));
+        fs::write(p.join("stat"), stat("Z", 1))?;
+        assert!(no_live_threads(&p)?);
+        fs::create_dir(p.join("task/43"))?;
+        assert!(!no_live_threads(&p)?);
+        Ok(())
+    }
     #[test]
     fn census_rejects_arbitrary_traversal_and_payloads() -> Result<()> {
         let mut seed =

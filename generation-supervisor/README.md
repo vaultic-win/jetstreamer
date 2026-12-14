@@ -26,7 +26,7 @@ With `CARGO_TARGET_DIR` set, use the binary under that directory's `release/`. F
 | `/`, digits, Enter | Jump to an epoch and inspect the latest sample, blockers and stage estimates. Esc cancels an entry or returns to the list. |
 | `q` or Ctrl+C | Exit this terminal. In `run` the controller stops after its current work. Independent workers may still be running. In `tui` only the view closes. |
 | `p`, `d`, `r`, `f` | Request pause, drain, resume or replan from the current controller. Shadow accepts only `f`. An offline controller accepts no commands. |
-| `status --all`, `plan`, `stats` | Print all rows, the full JSON schedule or observed CAR size statistics. |
+| `status --all`, `plan`, `stats`, `routes` | Print all rows, the full JSON schedule, observed CAR size statistics or the controller’s latest capacity and release checks. |
 | `doctor`, `explain --epoch 231`, `explain-storage` | Inspect the import, gates, owner identity and resources. Use `--evidence` only in a private terminal. |
 | `backup --out /absolute/fresh.db` | Save and verify an online SQLite backup. Preserve the associated files separately. |
 
@@ -71,20 +71,25 @@ The last four are JSON maps keyed by decimal epoch. Use empty maps for absent da
 
 **Imported ownership is observational.** Existing jobs keep their original controllers, artifacts and publication rights. The supervisor neither takes over their processes nor deletes their files. An outstanding local owner blocks new starts because its remaining disk growth is uncertain. A missing PID alone cannot release the claim.
 
-### Investigate a paused Foundation import
+### Run import checks alongside scheduling
 
-Use this mode instead of a shadow controller when the imported 201–300 campaign is paused. It can use paid model calls. Use `--probe-gcs` to check the bootstrap, seam and next checkpoint for epoch 264 with the login owner's personal gcloud configuration. Only add `--billing-project PROJECT` to explicitly bill a Requester Pays project. It enables the probe as well. Omit both flags to skip GCS.
+Use a single persistent controller for the imported 201–300 campaign. `--repair-source` enables concurrent import checks and can use paid model calls. It works alongside planning and authorized execution. `--follow` watches the private campaign directory for an operator-approved release. **After a successful bind it can publish even when admissions are paused.** Omit `--follow` and `--execute` for observation and source review only.
+
+Use `--probe-gcs` to check the bootstrap, seam and next checkpoint for epoch 264 with the login owner's personal gcloud configuration. Only add `--billing-project PROJECT` to explicitly bill a Requester Pays project. It enables the probe as well. Omit both flags to skip GCS.
 
 ```sh
 REPO="$(git rev-parse --show-toplevel)"
-"$GS" run --headless --sudo-read --recover "$REPO" \
+"$GS" run --headless --sudo-read --follow --repair-source "$REPO" \
   --revision "$(git -C "$REPO" rev-parse HEAD)" --codex "$(command -v codex)" \
   --probe-gcs
 # In a second terminal with the same state directory
-"$GS" recovery --epoch 230
+"$GS" routes
+"$GS" diagnose --epoch 230
 ```
 
-The controller checks selected receipts, reprices the full disk needs of each identified cohort and inspects legacy owners. In this mode `--sudo-read` also permits bounded reads of named exit records, matching journal entries and epoch 256 TCP counters. The monitor shows traffic only for the same service invocation and comparable sockets. Traffic never counts toward verified progress or an ETA. The personal login probe uses ordinary SDK refresh, retries a failed check after 15 minutes and rechecks a success after 25 minutes. The login owner must handle any interactive sign-in or MFA. `recovery --epoch 264` includes the probe timestamp and next check. Matching object metadata alone grants no admission.
+The controller checks selected receipts, reprices each identified cohort and inspects legacy owners. With import checks enabled, `--sudo-read` also permits bounded reads of named exit records, matching journal entries and epoch 256 TCP counters. The monitor shows traffic only for the same service invocation and comparable sockets. Traffic never counts toward verified progress or an ETA. The personal login probe uses ordinary SDK refresh, retries a failed check after 15 minutes and rechecks a success after 25 minutes. The login owner must handle any interactive sign-in or MFA. `diagnose --epoch 264` includes the probe timestamp and next check. Matching object metadata alone grants no admission.
+
+`routes` shows the observation time, release, pause, outstanding local claims, scratch configuration, closed candidates before census and the disk gap for each additional lane. Joint estimates count each cohort once. For example, the Foundation input for 259 requires a private tail in 260. It cannot be split into a singleton even if the disk estimate fits. The disk projection confers no assignment or publication rights. Use `check-inputs --template "$CONFIG" --epoch "$EPOCH"` to inspect a candidate singleton offline before preparing a release.
 
 Epoch 227 checks the original epoch 256 upload identity every minute. Its restricted census may fail while that uploader runs. A lost match still requires exit and drain evidence. Epoch 230 checks the pinned storage argument order before presenting a diagnostic edit. Its synthetic tests cannot establish the cause of the historical divergence.
 
@@ -92,11 +97,11 @@ The epoch 256 TCP average covers up to ten minutes of contiguous samples, weight
 
 The service countdown uses systemd’s monotonic activation timestamp and the original 24-hour runtime limit. Completion still requires independent receipts. The legacy epoch 256 uploader writes one root-owned mode 0600 receipt. The observer checks that exact file twice around the sealed local and public playback evidence, including the original PID, reports, inventory and timing. Only a separate immutable collector record matching the observed digests and an inactive service can establish observed completion. This grants no handoff or publication rights.
 
-For epoch 264, the supervisor compares the pinned tree limit with the retained growth forecasts for checkpoint 114,163,221. The record in `recovery --epoch 264` separates historical caps, forecast bytes and the proposed alternative. A forecast gap calls for a new measurement or an approved limit. It does not reserve space or change the guard.
+For epoch 264, the supervisor compares the pinned tree limit with the retained growth forecasts for checkpoint 114,163,221. The record in `diagnose --epoch 264` separates historical caps, forecast bytes and the proposed alternative. A forecast gap calls for a new measurement or an approved limit. It does not reserve space or change the guard.
 
 Up to six isolated Astra Ultra turns can review source concurrently. The controller persists history per epoch, reuses results for unchanged inputs and retries failed calls with backoff. It supplies selected facts and pinned source to each turn. Agents have no shell or production access. A **Proposal** passed a text and syntax check. **Tested** refers only to the named source contract. **Recheck** waits for fresh evidence or a prerequisite. **Capacity** means the modeled cohort exceeds current available space. Clearing that estimate opens an investigation.
 
-Recovery never applies arbitrary edits, starts a replay, publishes to R2, releases an owner or cleans imported files. A reviewed correction must land in the repository and be selected by revision on restart. Actual execution requires the separate qualified release described below.
+The import checker cannot apply edits, start a replay, publish to R2, release an owner or clean imported files. A reviewed correction must land in the repository and be selected by revision on restart. Older invocations using `--recover` and `recovery` still work.
 
 ### Closing a legacy claim
 
@@ -111,14 +116,18 @@ The handoff is a reviewed JSON record with `schema` equal to `generation-supervi
 A second identical receipt is harmless. An active or mismatched owner, a surviving same-boot cgroup or conflicting receipt blocks retirement. This step grants no writer rights. A later authenticated ready pair with absent status can be recognized separately. To retry held, missing work from scratch, supply a separately reviewed `fresh-private-replay` handoff in the execution release's `transfers` map using the same evidence contract. No legacy paths are reused. A foreign status, a staged archive or conflicting remote evidence still blocks that start.
 
 
-## Execution and recovery
+## Execution and restart
 
 The default invocation never launches a job. Execution requires a separate bounded release and all supporting artifacts. Use the [replay enrollment guide](README-replay.md), [publication contract](README-publishing.md) and [storage guide](README-storage.md) to prepare an isolated qualification first. The release is an operator authorization, not a substitute for physical checks.
 
 1. Generate an enrollment scaffold with `template`. Bind the exact reviewed source manifests, snapshot generations, node, historical workers, reader, uploader and rules. Build and qualify the separate supervised `jetstreamer-r2` binary and the read-only process census helper before deployment.
 2. Use `release-template --config "$CONFIG" --revision "$FULL_COMMIT"` with the same state path to print a **disabled** release. Set the reviewed expiry, prior-writer disposition and conditional-write evidence only after independent checks. Pin the finished release in the config. Run `check --config "$CONFIG" --sha256 "$CONFIG_SHA256"`.
 3. Use `setup` as the personal gcloud login owner to test a metadata read of the pinned generation. The controller requests renewal after 45 minutes while needed. Interactive sign-in or MFA can still be required. It does not provision a service account.
-4. Only after exclusive handoff, start with `run --execute "$CONFIG" --sha256 "$CONFIG_SHA256" --resume`. This can make production writes. Pausing admissions still permits recovery, reporting and eligible cleanup in execute mode. For inspection without external writes, omit `--execute` entirely.
+4. Only after exclusive handoff, use `"$GS" bind --config "$CONFIG" --sha256 "$CONFIG_SHA256"` with the existing `--follow` controller. This queues an atomic pin for the campaign. Watch `routes` for the expected release digest and `execution_release_current`. The saved pause remains in effect until `"$GS" control resume`. A previously unpaused campaign can start immediately. For a fixed release, start with `run --execute "$CONFIG" --sha256 "$CONFIG_SHA256" --resume` instead.
+
+The controller checks the pin every five seconds between storage batches and reloads it on restart. At least one assignment must pass offline enrollment for `bind`. Each lane must still pass its own checks. Renew with a new config file and digest. Keep the same destination and scratch scope. To change the runtime, drain outstanding work first. A rejected or expired binding prevents new external actions while the controller continues checking worker receipts. A malformed worker receipt keeps that claim and blocks new mutations until the next successful check. Other worker receipts still advance. Never edit a bound file in place.
+
+Pausing admissions still permits reporting and eligible cleanup under a valid release. To inspect without external writes, omit both `--follow` and `--execute`.
 
 | Lane state | Evidence needed to proceed |
 | --- | --- |
@@ -142,7 +151,7 @@ The planner rebuilds the remaining schedule on events and at least once per minu
 ### Deployment boundaries
 
 * The optional Astra Ultra broker retains the conversation per epoch. It has no upload, replay, verification, shell or cleanup authority. Deployment is disabled by default. Its source proposal can be tested in isolation, and operator qualification is required to integrate it.
-* Automatic local retirement is limited to registered, provably unused artifacts. The pressure controller can park closed restartable data under `generation-supervisor-<node>-scratch/` in private R2. The replay integration currently supplies parking evidence for eligible snapshots. Without an authorized safe candidate, it blocks admission. It never evicts live cache. Cleanup verifies restoration and deletes only the exact owned scratch versions.
+* Automatic local retirement is limited to registered, provably unused artifacts. With qualified private R2 scratch, the controller proactively parks idle inputs under `generation-supervisor-<node>-scratch/` and protects imminent work. It favors delivery and resuming work over fresh intake. The replay integration currently supplies parking evidence for eligible snapshots. It never evicts live cache or adopts legacy directories. Cleanup follows verified restoration and deletes only the exact owned versions. See [storage and enrollment](README-storage.md).
 * Authenticated reporting in execute mode uses the accepted predecessor's 1,800-second minimum, including idle cycles. The optional dashboard publisher requires a separately enrolled board, revision and grant. No schedule is installed or retired by setup. Historical playback audits alone cannot establish full promotion.
 * Shadow operation and local tests do not qualify cloud behavior, an end-to-end production lane, an agent deployment or cross-host exclusion. Prove those independently before enabling live publication.
 

@@ -10,6 +10,7 @@
 //! identity and a protected owner.json at the exact scratch prefix. In addition
 //! to account, bucket, node and prefix it must bind a separate cleanup_authority
 //! digest for destructive operations. Only an explicit probe enables cleanup.
+//! An outstanding restored set can renew that same tested capability.
 use super::*;
 use crate::{
     planner::{self, Limits, Plan},
@@ -17,6 +18,12 @@ use crate::{
 };
 use rusqlite::OptionalExtension;
 use serde_json::json;
+
+// Admission adds this u64 to the device reservation on every fit. Only
+// unfinished transfer bytes belong here. Installed trees are already charged
+// by measured free space and cleanup by itself has no staging reservation.
+const OVERLAP: &str = "storage_overlap_bytes";
+const PROBE_TTL: i64 = 86_400;
 
 fn managed_store(db: &State) -> Result<Store<'_>> {
     db.transaction(|_| Ok(()))?;
@@ -76,31 +83,156 @@ impl R2Scratch {
     /// Without that proof the result can upload and verify but cannot delete.
     pub fn enrolled(db: &State, scope: &ScratchScope) -> Result<Self> {
         ensure!(db.config.node == scope.node, "wrong node");
-        let b = client(scope)?;
-        let scope_key = b.role_binding();
+        client(scope)?.tested(db)
+    }
+
+    fn tested(self, db: &State) -> Result<Self> {
+        let scope_key = self.role_binding();
         let tested:Option<(String,String,i64)>=db.conn.query_row(
             "SELECT authority,receipt,expires FROM storage_probes WHERE binding=? AND receipt IS NOT NULL AND expires>? ORDER BY expires DESC LIMIT 1",
             params![scope_key,now()],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
         if let Some((grant, receipt, expiry)) = tested {
-            b.with_tested_cleanup(&grant, &receipt, expiry)
+            self.with_tested_cleanup(&grant, &receipt, expiry)
         } else {
-            Ok(b)
+            Ok(self)
         }
     }
+
+    fn renew_cleanup(self, db: &State, store: &Store<'_>) -> Result<Self> {
+        if self.cleanup_authority().is_ok() {
+            return Ok(self);
+        }
+        let Some(grant) = expired_grant(&db.conn, self.scope(), &self.role_binding(), now())?
+        else {
+            // Preserve append-only behavior. The normal deletion gate reports
+            // missing authority without creating a disposable probe object.
+            return Ok(self);
+        };
+        // Keep the original role and lock across authorization, both probe
+        // conditions, authenticated absence, and enrollment of the receipt.
+        probe_locked(db, store, &self, &grant)?;
+        self.tested(db)
+    }
+
+    // An automatic restore keeps the consumer pinned until cleanup succeeds.
+    // Do not evict its only local copy into an append-only dead end. Expiry
+    // can be renewed after restore, but the original grant must still match.
+    fn check_rotation(&self, db: &State) -> Result<()> {
+        if self.cleanup_authority().is_ok() {
+            return Ok(());
+        }
+        let grant = expired_grant(&db.conn, self.scope(), &self.role_binding(), now())?
+            .context("no qualified automatic scratch cleanup for this role")?;
+        self.authorize_probe(&grant)
+    }
+}
+
+fn probe_object(scope: &ScratchScope, id: Uuid, permission: &str) -> Result<(Object, Vec<u8>)> {
+    let body = serde_json::to_vec(&json!({"probe":id,"node":scope.node,"authority":permission}))?;
+    Ok((
+        Object {
+            scope: scope.clone(),
+            set: id,
+            ordinal: 0,
+            digest: sha(&body),
+            length: body.len(),
+            manifest: true,
+        },
+        body,
+    ))
+}
+
+/// A marker alone never permits automatic probing. Require a complete
+/// successful local journal and the original exact probe receipt for this
+/// identity. Interrupted retries are resumed by probe_locked on the same key.
+fn expired_grant(
+    c: &Connection,
+    scope: &ScratchScope,
+    binding: &str,
+    at: i64,
+) -> Result<Option<String>> {
+    let mut statement = c.prepare(
+        "SELECT id,authority,etag,restore_body,negative,intent,receipt,expires
+         FROM storage_probes WHERE binding=? AND receipt IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+    )?;
+    let mut rows = statement.query([binding])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    let expires: i64 = row.get(7)?;
+    if expires > at {
+        return Ok(None);
+    }
+    let key: String = row.get(0)?;
+    let grant: String = row.get(1)?;
+    let etag: String = row.get(2)?;
+    let body: Vec<u8> = row.get(3)?;
+    let negative = Uuid::parse_str(row.get_ref(4)?.as_str()?)?;
+    let intent = Uuid::parse_str(row.get_ref(5)?.as_str()?)?;
+    let receipt: String = row.get(6)?;
+    check_hash(&grant)?;
+    check_hash(&receipt)?;
+    remote::valid_tag(&etag)?;
+    let id = Uuid::parse_str(&key)?;
+    let (object, expected) = probe_object(scope, id, &grant)?;
+    ensure!(
+        id.get_version_num() == 4
+            && id.to_string() == key
+            && negative.get_version_num() == 4
+            && intent.get_version_num() == 4
+            && negative != intent
+            && grant != scope.private_scope_receipt
+            && body == expected
+            && expires > PROBE_TTL,
+        "incomplete cleanup probe history"
+    );
+    // Older receipts sampled the second once for the digest and again in
+    // the expiry transaction. A clock tick between those two reads is valid.
+    let issued = expires - PROBE_TTL;
+    let digest = |t: i64| -> Result<String> {
+        Ok(sha(&serde_json::to_vec(&(
+            binding,
+            &key,
+            &grant,
+            object.key(),
+            &etag,
+            t,
+        ))?))
+    };
+    ensure!(
+        (digest(issued)? == receipt || digest(issued - 1)? == receipt)
+            && c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE kind='scratch-capability-tested' AND data=?)",
+                [serde_json::to_string(&receipt)?],
+                |r| r.get::<_, bool>(0)
+            )?,
+        "unconfirmed cleanup probe history"
+    );
+    Ok(Some(grant))
 }
 
 /// Test negative and positive If-Match behavior on one freshly created
 /// disposable object, never on an artifact. All steps reconcile the same id.
 /// An unsafe service (including ignored preconditions) never enables cleanup.
 pub fn probe(db: &State, scope: &ScratchScope, permission_sha: &str) -> Result<String> {
+    let store = managed_store(db)?;
+    probe_locked(db, &store, &client(scope)?, permission_sha)
+}
+
+fn probe_locked(
+    db: &State,
+    store: &Store<'_>,
+    b: &R2Scratch,
+    permission_sha: &str,
+) -> Result<String> {
+    let scope = b.scope();
     check_hash(permission_sha)?;
     ensure!(
         scope.private_scope_receipt != permission_sha,
         "separate deletion permission required"
     );
-    let store = managed_store(db)?;
     store.bind_scope(scope)?;
-    let b = client(scope)?;
+    store.fence()?;
     b.authorize_probe(permission_sha)?;
     let binding = b.role_binding();
     type ProbeRecord = (
@@ -133,16 +265,7 @@ pub fn probe(db: &State, scope: &ScratchScope, permission_sha: &str) -> Result<S
             (id, None, None)
         }
     };
-    let body =
-        serde_json::to_vec(&json!({"probe":id,"node":scope.node,"authority":permission_sha}))?;
-    let o = Object {
-        scope: scope.clone(),
-        set: id,
-        ordinal: 0,
-        digest: sha(&body),
-        length: body.len(),
-        manifest: true,
-    };
+    let (o, body) = probe_object(scope, id, permission_sha)?;
     let key = id.to_string();
     let etag = if let Some(etag) = tag {
         etag
@@ -206,17 +329,18 @@ pub fn probe(db: &State, scope: &ScratchScope, permission_sha: &str) -> Result<S
         b.finish_probe(&o, &etag, permission_sha)?;
         ensure!(!read()?, "probe removal not confirmed");
     }
+    let issued = now();
     let proof = sha(&serde_json::to_vec(&(
         binding,
         key.as_str(),
         permission_sha,
         o.key(),
         etag,
-        now(),
+        issued,
     ))?);
     db.transaction(|c|{
         ensure!(c.execute("UPDATE storage_probes SET receipt=?,expires=? WHERE id=? AND negative IS NOT NULL AND intent IS NOT NULL",
-            params![proof,now()+86400,key])?==1,"missing probe intent");
+            params![proof,issued+PROBE_TTL,key])?==1,"missing probe intent");
         state::event(c,None,"scratch-capability-tested",&proof)
     })?;
     Ok(proof)
@@ -230,7 +354,48 @@ pub(super) struct Sample {
 }
 
 pub(super) fn fit(db: &State, limits: &Limits, p: &Plan) -> Result<(DiskPressure, Sample)> {
+    measure(db, limits, p, false)
+}
+
+// A new order may postdate the forecast or carry a larger budget. On
+// recovery take the higher reserve for *each* writer before summing them.
+fn committed_reserve(db: &State, e: &state::Epoch, reserve: u64) -> Result<u64> {
+    let Some(id) = e.operation else {
+        ensure!(
+            e.owner.as_ref().is_some_and(|o| o.remote),
+            "unmeasured local writer"
+        );
+        return Ok(reserve);
+    };
+    let bytes: String = db.conn.query_row(
+        "SELECT spec FROM effects WHERE id=? AND epoch=? AND result IS NULL",
+        params![id.to_string(), e.epoch],
+        |row| row.get(0),
+    )?;
+    let job: crate::executor::Order = serde_json::from_str(&bytes)?;
+    ensure!(
+        job.id == id
+            && job.node == db.config.node
+            && job.plan.epoch == e.epoch
+            && job.attempt == e.attempt
+            && job.dir == db.dir.join("ops").join(id.to_string()),
+        "pending order mismatch"
+    );
+    let resident = if matches!(job.action, crate::executor::Action::Deliver { .. }) {
+        0
+    } else {
+        e.sample.resident
+    };
+    ensure!(
+        job.budget > 0 && resident <= job.budget,
+        "writer budget exceeded"
+    );
+    Ok(reserve.max(job.budget - resident))
+}
+
+fn measure(db: &State, limits: &Limits, p: &Plan, retry: bool) -> Result<(DiskPressure, Sample)> {
     let t = now();
+    let rows = explain(&db.conn, &db.config.node)?;
     let available = fs2::available_space(&db.config.root)?;
     let old = state::get::<Sample>(&db.conn, "storage_sample")?;
     let write_rate = match old {
@@ -271,24 +436,18 @@ pub(super) fn fit(db: &State, limits: &Limits, p: &Plan) -> Result<(DiskPressure
             f.reserve
         };
         if e.operation.is_some() || e.owner.is_some() {
-            growth = growth.saturating_add(reserve);
+            let bytes = if retry {
+                committed_reserve(db, &e, reserve)?
+            } else {
+                reserve
+            };
+            growth = growth
+                .checked_add(bytes)
+                .context("committed growth overflow")?;
             overrun |= f.reserve == 0
                 && e.sample.resident > 0
                 && matches!(e.phase, state::Phase::Generate | state::Phase::Warmup);
-        } else if !paused
-            && !e.held
-            && e.restart_after <= t
-            && !e.imported
-            && reserve > 0
-            && matches!(
-                e.phase,
-                state::Phase::Planned
-                    | state::Phase::Preflight
-                    | state::Phase::Acquire
-                    | state::Phase::Warmup
-                    | state::Phase::LocalChecks
-            )
-        {
+        } else if !paused && waiting(&e, &rows, t) && reserve > 0 {
             candidate = Some(candidate.map_or(reserve, |n: u64| n.min(reserve)));
         }
     }
@@ -316,6 +475,180 @@ pub(super) fn fit(db: &State, limits: &Limits, p: &Plan) -> Result<(DiskPressure
     ))
 }
 
+fn waiting(e: &state::Epoch, rows: &[StorageSummary], t: i64) -> bool {
+    use state::Phase as P;
+    e.owner.is_none()
+        && e.operation.is_none()
+        && !e.held
+        && !e.imported
+        && e.landed.is_none()
+        && e.restart_after <= t
+        && matches!(
+            e.phase,
+            P::Planned | P::Preflight | P::Acquire | P::Warmup | P::LocalChecks
+        )
+        && warmup_ready(e, rows).unwrap_or(false)
+}
+
+/// Estimate useful additional producer lanes from non-disk limits. The
+/// forecast's slots value already includes disk and would prevent looking
+/// beyond the very limit that the spill is intended to relieve.
+fn producer_slots(host: &planner::Host, limits: &Limits, busy: usize) -> usize {
+    if host.map_limit < limits.vm_maps {
+        return 0;
+    }
+    let cpu = host.cores.len() / limits.cpu_per_lane;
+    let ram = host.ram.saturating_sub(limits.ram_floor) / limits.ram_per_lane;
+    limits
+        .max_lanes
+        .min(cpu)
+        .min(ram as usize)
+        .saturating_sub(busy)
+}
+
+/// Match admission priority. Do not evict an input for a lane whose peak
+/// prompted the eviction. The candidate sum is only a target for pressure
+/// relief and never increases the measured space available to admission.
+fn lane_target(
+    d: &mut DiskPressure,
+    slots: usize,
+    queue: &[(u64, Option<Uuid>)],
+    offers: &mut Vec<ColdSet>,
+) {
+    let mut needed = 0u64;
+    let mut protected = BTreeSet::new();
+    for (i, &(peak, input)) in queue.iter().take(slots).enumerate() {
+        needed = needed.saturating_add(peak);
+        if let Some(id) = input {
+            protected.insert(id);
+        }
+        let shortfall = (d.floor as u128
+            + d.committed_growth.max(d.forecast_growth) as u128
+            + d.restore_overlap as u128
+            + needed as u128)
+            .saturating_sub(d.available as u128);
+        let possible = offers
+            .iter()
+            .filter(|c| !protected.contains(&c.id) && c.fits(d))
+            .map(|c| c.measured_relief as u128)
+            .sum::<u128>();
+        if possible < shortfall {
+            // Never freeze a runnable smaller wave for an impossible one.
+            if i == 0 {
+                offers.retain(|c| !protected.contains(&c.id));
+            }
+            break;
+        }
+        d.candidate_peak = d.candidate_peak.max(needed);
+        offers.retain(|c| !protected.contains(&c.id));
+    }
+}
+
+fn plan_lanes(
+    db: &State,
+    limits: &Limits,
+    plan: &Plan,
+    rows: &[StorageSummary],
+    d: &mut DiskPressure,
+    offers: &mut Vec<ColdSet>,
+) -> Result<()> {
+    use state::Phase as P;
+    if db.paused()? || offers.is_empty() {
+        return Ok(());
+    }
+    let t = now();
+    let epochs = db.epochs()?;
+    let busy = epochs
+        .iter()
+        .filter(|e| e.operation.is_some() || e.owner.is_some())
+        .count();
+    let mut candidates = Vec::new();
+    for e in epochs.iter().filter(|e| waiting(e, rows, t)) {
+        // Delivery reserves its own staging space. Still protect the next
+        // wave of local producers while the publisher runs.
+        if e.phase == P::LocalChecks {
+            continue;
+        }
+        if e.snapshot_bytes == 0 {
+            continue;
+        }
+        let f = plan
+            .epochs
+            .iter()
+            .find(|f| f.epoch == e.epoch)
+            .context("missing lane forecast")?;
+        let rank = (
+            e.phase != P::Warmup,
+            e.phase != P::Acquire,
+            f.start,
+            e.since,
+            e.epoch,
+        );
+        candidates.push((rank, (f.reserve, e.artifacts.first().copied())));
+    }
+    candidates.sort_by_key(|(rank, _)| *rank);
+    let queue: Vec<_> = candidates.into_iter().map(|(_, lane)| lane).collect();
+    let slots = producer_slots(&planner::host(&db.config.root)?, limits, busy);
+    lane_target(d, slots, &queue, offers);
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Restore {
+    id: Uuid,
+    start: i64,
+    seconds: u64,
+    peak: u64,
+}
+
+impl Restore {
+    fn deadline(self) -> i64 {
+        self.start
+            .saturating_sub(self.seconds.min(i64::MAX as u64) as i64)
+            .saturating_sub(120)
+    }
+
+    fn fits(self, d: &DiskPressure) -> bool {
+        !d.overrun
+            && d.floor as u128
+                + d.restore_overlap as u128
+                + d.committed_growth.max(d.forecast_growth) as u128
+                + self.peak as u128
+                <= d.available as u128
+    }
+}
+
+/// An unreserved restore must not monopolize the controller: the only
+/// way to make room may be a different spill or a local job finishing.
+/// Protect the next restore from starting a spill that will overrun it.
+fn schedule_restore(
+    t: i64,
+    d: &DiskPressure,
+    restores: &mut [Restore],
+    offers: &mut Vec<ColdSet>,
+) -> Option<Uuid> {
+    restores.sort_by_key(|r| (r.deadline(), r.start, r.id));
+    let (due, later) = restores.split_at(restores.partition_point(|r| r.deadline() <= t));
+    if let Some(first) = later.first() {
+        let window = first.deadline().saturating_sub(t) as u64;
+        offers.retain(|c| c.upload_and_verify_secs < window);
+    }
+    due.iter().find(|r| r.fits(d)).map(|r| r.id)
+}
+
+/// Plan a missing restore only after protecting the imminent local inputs.
+/// A different idle artifact may be able to make room, but displacing the
+/// warmup which is about to run would just rotate the blocked queue.
+fn restore_target(t: i64, d: &mut DiskPressure, restores: &[Restore], offers: &mut Vec<ColdSet>) {
+    for item in restores.iter().take_while(|r| r.deadline() <= t) {
+        let before = d.candidate_peak;
+        lane_target(d, 1, &[(item.peak, None)], offers);
+        if d.candidate_peak > before || item.peak <= before {
+            break;
+        }
+    }
+}
+
 fn seconds(bytes: u64, rate: f64) -> u64 {
     ((bytes as f64 / rate).ceil() as u64).max(1)
 }
@@ -323,10 +656,10 @@ fn cost(a: &Artifact, limits: &Limits) -> (u64, u64) {
     let size = a.manifest.logical();
     let transfer = seconds(size, limits.transfer_bps.min(local::PART as f64 * 4. / 5.));
     let verify = seconds(size, limits.verify_bps);
-    (
-        transfer.saturating_mul(2).saturating_add(verify),
-        transfer.saturating_add(verify),
-    )
+    // The controller cannot release the installed input until cleanup
+    // re-reads each remote member and confirms its conditional removal.
+    let round = transfer.saturating_mul(2).saturating_add(verify);
+    (round, round)
 }
 fn offer(
     s: &Store<'_>,
@@ -335,19 +668,8 @@ fn offer(
     plan: &Plan,
     l: &Limits,
 ) -> Result<Option<ColdSet>> {
-    if !matches!(a.phase, Retained | Cleared)
-        || !matches!(a.kind, Kind::Snapshot | Kind::Cache | Kind::Ledger)
-        || a.blocker(true).is_some()
-        || a.blocker(false).is_none()
-    {
-        return Ok(None);
-    }
     let e = db.epoch(a.epoch)?;
-    if e.owner.is_some()
-        || e.operation.is_some()
-        || e.landed.is_some()
-        || !e.artifacts.contains(&a.id)
-    {
+    if !a.cold(&e) {
         return Ok(None);
     }
     let f = plan
@@ -363,59 +685,265 @@ fn offer(
         staging: l.staging,
         upload_and_verify_secs,
         restore_secs,
-        next_use_in_secs: f.start.saturating_sub(now()).saturating_sub(120).max(0) as u64,
+        next_use_in_secs: f
+            .start
+            .max(e.restart_after)
+            .saturating_sub(now())
+            .saturating_sub(120)
+            .max(0) as u64,
     }))
+}
+
+/// Only the bytes not already included in filesystem usage are reserved.
+/// An expired lease cannot turn a pending restore into free space.
+pub(super) fn transfer_overlap(store: &Store<'_>, rows: &[StorageSummary]) -> Result<u64> {
+    let mut total = 0u64;
+    for row in rows
+        .iter()
+        .filter(|r| matches!(r.phase, Restoring | Reserved | Uploading | Verifying))
+    {
+        let a = store.load(row.id)?;
+        let set = a.set.as_ref().context("missing transfer budget")?;
+        ensure!(
+            a.phase == row.phase && Some(set.id()?) == row.scratch_set,
+            "transfer changed"
+        );
+        let staged = set.staged_bytes(&store.lock)?;
+        total = total
+            .checked_add(set.reservation().staging.saturating_sub(staged))
+            .context("transfer overlap overflow")?;
+    }
+    Ok(total)
+}
+
+pub(super) fn pending_cleanup(store: &Store<'_>, rows: &[StorageSummary]) -> Result<bool> {
+    for row in rows
+        .iter()
+        .filter(|r| matches!(r.phase, DeletePending | Deleting))
+    {
+        let a = store.load(row.id)?;
+        let set = a.set.as_ref().context("missing cleanup record")?;
+        if let Some(id) = set.controller()? {
+            ensure!(
+                a.phase == row.phase
+                    && Some(set.id()?) == row.scratch_set
+                    && set.accepted(&id)
+                    && a.consumers == BTreeSet::from([id]),
+                "restore acceptance or pin changed"
+            );
+            store.verify_dir(&a)?;
+            local::check_metadata(&store.lock, &a.id.to_string(), &a.manifest)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[derive(Clone, Copy)]
+enum Retry {
+    Cleanup,
+    Spill,
+    Restore,
+}
+
+fn manual_install(store: &Store<'_>, row: &StorageSummary) -> Result<bool> {
+    Ok(row.phase == Restored
+        && store
+            .load(row.id)?
+            .set
+            .context("missing restored set")?
+            .controller()?
+            .is_none())
+}
+
+/// During a healthy controller restore, protect the next producer slot from
+/// new intake. Manual restore consumers book their own execution separately.
+pub(crate) fn resuming(store: &Store<'_>, row: &StorageSummary) -> Result<bool> {
+    if !matches!(
+        row.phase,
+        Restoring | Installing | Restored | DeletePending | Deleting
+    ) {
+        return Ok(false);
+    }
+    let a = store.load(row.id)?;
+    let set = a.set.as_ref().context("missing restore record")?;
+    ensure!(
+        row.phase == a.phase && row.scratch_set == Some(set.id()?),
+        "restore changed"
+    );
+    Ok(set.controller()?.is_some())
+}
+
+fn release_cleared(store: &Store<'_>, rows: &[StorageSummary]) -> Result<()> {
+    for row in rows.iter().filter(|r| r.phase == Cleared) {
+        let a = store.load(row.id)?;
+        let set = a.set.as_ref().context("missing cleared set")?;
+        if let Some(consumer) = set.controller()?
+            && a.consumers.contains(&consumer)
+        {
+            ensure!(set.accepted(&consumer), "unaccepted restore");
+            store.release(row.id, &consumer)?;
+        }
+    }
+    Ok(())
+}
+
+/// Between spill and cleanup batches the device must still cover every
+/// existing writer and all pending staging. A failed transfer stays visible
+/// through the storage gate and needs the same fit as a successful batch.
+fn retry_pressure(db: &State, store: &Store<'_>, limits: &Limits, retry: Retry) -> Result<()> {
+    store.fence()?;
+    let rows = explain(&db.conn, &db.config.node)?;
+    for row in &rows {
+        if manual_install(store, row)? {
+            continue;
+        }
+        match (retry, row.phase) {
+            // transfer_overlap checks the recorded directory and accounts
+            // for every byte not yet physically present in staging.
+            (Retry::Restore, Restoring) => {}
+            (Retry::Cleanup | Retry::Restore, Restored | DeletePending | Deleting)
+            | (Retry::Spill, Reserved | Uploading | Verifying) => {
+                let a = store.load(row.id)?;
+                let set = a.set.as_ref().context("missing transfer record")?;
+                ensure!(
+                    a.phase == row.phase && Some(set.id()?) == row.scratch_set,
+                    "transfer state changed"
+                );
+                store.verify_dir(&a)?;
+                local::check_metadata(&store.lock, &a.id.to_string(), &a.manifest)?;
+            }
+            (
+                _,
+                Removing | Reserved | Uploading | Verifying | Parked | Evicting | Restoring
+                | Installing | Restored | DeletePending | Deleting,
+            ) => bail!("other transfer pending"),
+            _ => {}
+        }
+    }
+    let overlap = transfer_overlap(store, &rows)?;
+    db.transaction(|c| {
+        let plan = planner::latest(c)?.context("missing retry forecast")?;
+        ensure!(
+            (0..=70).contains(&now().saturating_sub(plan.at)),
+            "stale retry forecast"
+        );
+        let (mut d, sample) = measure(db, limits, &plan, true)?;
+        d.restore_overlap = overlap;
+        // The engine charges repair staging separately on every admission.
+        if crate::repair::active(db) > 0 {
+            d.restore_overlap = overlap
+                .checked_add(limits.staging)
+                .context("repair overlap overflow")?;
+        }
+        // Individual candidates still have to pass the engine's fresh,
+        // additive fit. A queued candidate is not a committed writer.
+        d.candidate_peak = 0;
+        let hard = plan_pressure(&d, false, &[]);
+        state::put(c, OVERLAP, &overlap)?;
+        state::put(c, "storage_sample", &sample)?;
+        state::put(c, "storage_plan", &hard)?;
+        state::put(c, "pressure", &hard.freeze)
+    })
 }
 
 /// Run on a blocking owner thread under the campaign lock. Make one new
 /// transfer decision per iteration, then recompute from measured availability.
 /// No pressure condition alters an artifact's release policy.
 pub fn maintain(db: &State, limits: &Limits, cfg: Option<&ScratchScope>) -> Result<()> {
+    rotate(db, limits, cfg, None, None)
+}
+
+pub(crate) fn rotate(
+    db: &State,
+    limits: &Limits,
+    cfg: Option<&ScratchScope>,
+    assigned: Option<&BTreeSet<u64>>,
+    preferred: Option<Uuid>,
+) -> Result<()> {
     let store = managed_store(db)?;
-    let run = || -> Result<()> {
+    let mut retry = None;
+    let mut dispatched = false;
+    let mut run = || -> Result<()> {
         limits.validate()?;
-        let rows = store.sweep()?;
+        let swept = store.sweep()?;
         sweep_repairs(db)?;
-        for row in &rows {
-            if row.phase == Cleared {
-                let a = store.load(row.id)?;
-                let set = a.set.as_ref().context("missing cleared set")?;
-                if let Some(consumer) = set.controller()?
-                    && a.consumers.contains(&consumer)
-                {
-                    ensure!(set.accepted(&consumer), "unaccepted restore");
-                    store.release(row.id, &consumer)?;
-                }
-            }
-        }
+        release_cleared(&store, &swept)?;
+        let rows = explain(&db.conn, &db.config.node)?;
         let Some(plan) = planner::latest(&db.conn)? else {
             return db.transaction(|c| state::put(c, "pressure", &true));
         };
-        let (mut d, sample) = fit(db, limits, &plan)?;
+        let active = cfg.is_some()
+            && !db.paused()?
+            && !db
+                .epochs()?
+                .iter()
+                .any(|e| e.operation.is_none() && e.owner.as_ref().is_some_and(|o| !o.remote));
+        let (mut d, sample) = if active {
+            ensure!(
+                (0..=70).contains(&now().saturating_sub(plan.at)),
+                "stale storage forecast"
+            );
+            measure(db, limits, &plan, true)?
+        } else {
+            fit(db, limits, &plan)?
+        };
+        d.restore_overlap = transfer_overlap(&store, &rows)?;
+        if crate::repair::active(db) > 0 {
+            d.committed_growth = d
+                .committed_growth
+                .checked_add(limits.staging)
+                .context("repair budget overflow")?;
+            d.forecast_growth = d
+                .forecast_growth
+                .checked_add(limits.staging)
+                .context("repair forecast overflow")?;
+        }
         let mut offers = vec![];
         let mut pending = false;
-        let mut due = None;
+        let mut restores = vec![];
+        let mut cleaning = false;
         for item in &rows {
-            if matches!(item.phase, Restoring | Reserved | Uploading | Verifying) {
+            let eligible = active && assigned.is_none_or(|a| a.contains(&item.epoch));
+            if item.phase == RemoteOnly && eligible {
                 let a = store.load(item.id)?;
-                let set = a.set.as_ref().context("missing transfer budget")?;
-                let staged = set.staged_bytes(&store.lock)?;
-                d.restore_overlap = d
-                    .restore_overlap
-                    .saturating_add(set.reservation().staging.saturating_sub(staged));
-            }
-            if item.phase == RemoteOnly {
-                let a = store.load(item.id)?;
+                let e = db.epoch(a.epoch)?;
+                if e.artifacts.first() != Some(&a.id)
+                    || store
+                        .resume_bytes(&e, cfg.context("missing scratch scope")?)?
+                        .is_none()
+                    || !crate::engine::ready_for_dispatch(db, &e)?
+                {
+                    continue;
+                }
                 let forecast = plan
                     .epochs
                     .iter()
                     .find(|f| f.epoch == a.epoch)
                     .context("missing restore forecast")?;
-                let need = cost(&a, limits).1.saturating_add(120).min(i64::MAX as u64) as i64;
-                if forecast.start.saturating_sub(now()) <= need && due.is_none() {
-                    due = Some(a.id);
-                }
+                // The forecast subtracts resident input bytes from an
+                // idle warmup. They are currently in R2, so add them back.
+                // The restore and replay reuse the staging allowance.
+                restores.push(Restore {
+                    id: a.id,
+                    start: if preferred == Some(item.id) {
+                        now()
+                    } else {
+                        forecast.start
+                    }
+                    .max(e.restart_after),
+                    seconds: cost(&a, limits).1,
+                    peak: a
+                        .manifest
+                        .logical()
+                        .checked_add(limits.staging.max(forecast.reserve))
+                        .context("restore peak overflow")?,
+                });
             }
+            if manual_install(&store, item)? {
+                continue;
+            }
+            cleaning |= matches!(item.phase, Restored | DeletePending | Deleting);
             if matches!(
                 item.phase,
                 Reserved
@@ -430,26 +958,93 @@ pub fn maintain(db: &State, limits: &Limits, cfg: Option<&ScratchScope>) -> Resu
                     | Deleting
             ) {
                 pending = true;
-            } else if cfg.is_some() && matches!(item.phase, Retained | Cleared) {
+            } else if eligible && matches!(item.phase, Retained | Cleared) {
                 let a = store.load(item.id)?;
+                // The current adapter can automatically resume only its
+                // registered warmup input. Never strand another artifact.
+                let e = db.epoch(item.epoch)?;
+                if a.kind != Kind::Snapshot
+                    || e.phase != state::Phase::Warmup
+                    || e.artifacts.first() != Some(&a.id)
+                {
+                    continue;
+                }
                 if let Some(c) = offer(&store, db, &a, &plan, limits)? {
                     offers.push(c);
                 }
             }
         }
+        let t = now();
+        let due = if pending {
+            offers.clear();
+            None
+        } else {
+            let first = schedule_restore(t, &d, &mut restores, &mut offers);
+            preferred
+                .filter(|id| {
+                    restores
+                        .iter()
+                        .any(|r| r.id == *id && r.deadline() <= t && r.fits(&d))
+                })
+                .or(first)
+        };
+        if due.is_some() {
+            offers.clear();
+        }
+        if due.is_none() && !pending {
+            plan_lanes(db, limits, &plan, &rows, &mut d, &mut offers)?;
+            restore_target(t, &mut d, &restores, &mut offers);
+        }
         if let Some(min) = offers.iter().map(|o| o.upload_and_verify_secs).min() {
             d.safe_spill_secs = d.safe_spill_secs.max(min);
         }
         let decision = store.pressure(&d, &offers)?;
+        let spill = matches!(decision.next, PressureAction::ReserveSpill(_));
+        // A large queued lane is a soft target. Only measured writer
+        // pressure and actual transfer intents can stall smaller fits.
+        let hard = plan_pressure(
+            &DiskPressure {
+                candidate_peak: 0,
+                ..d.clone()
+            },
+            false,
+            &[],
+        );
         db.transaction(|c| {
+            state::put(c, OVERLAP, &d.restore_overlap)?;
             state::put(c, "storage_sample", &sample)?;
             state::put(c, "storage_plan", &decision)?;
+            let choice = match (due, &decision.next) {
+                (Some(id), _) => Some(("restore", id)),
+                (_, PressureAction::ReserveSpill(id)) => Some((if decision.freeze { "spill" } else { "park_idle" }, *id)),
+                _ => None,
+            };
+            if let Some((action,id)) = choice {
+                let item = rows.iter().find(|r| r.id == id).context("lost transfer input")?;
+                state::put(c, "storage_choice", &json!({"at":t,"action":action,"artifact":id,"epoch":item.epoch,"plan":plan.id,"allocated_bytes":item.bytes}))?;
+            }
             state::put(
                 c,
                 "pressure",
-                &(decision.freeze || pending || due.is_some()),
+                &(hard.freeze || pending || due.is_some() || spill),
             )
         })?;
+        if cleaning {
+            retry = Some(Retry::Cleanup);
+        } else if due.is_some()
+            || rows.iter().any(|r| r.phase == Restoring)
+            || (preferred.is_some() && !pending && !spill)
+        {
+            retry = Some(Retry::Restore);
+        } else if rows
+            .iter()
+            .any(|r| matches!(r.phase, Reserved | Uploading | Verifying))
+            || (!pending
+                && due.is_none()
+                && matches!(decision.next, PressureAction::ReserveSpill(_)))
+        {
+            retry = Some(Retry::Spill);
+        }
         let Some(cfg) = cfg else {
             ensure!(
                 !pending && due.is_none(),
@@ -459,10 +1054,20 @@ pub fn maintain(db: &State, limits: &Limits, cfg: Option<&ScratchScope>) -> Resu
         };
         ensure!(cfg.node == db.config.node, "scratch node mismatch");
         if !pending && due.is_none() && !matches!(decision.next, PressureAction::ReserveSpill(_)) {
+            ensure!(
+                preferred.is_none(),
+                "restore deferred after fresh writer and staging check"
+            );
             return Ok(());
         }
-        let b = R2Scratch::enrolled(db, cfg)?;
+        let mut b = R2Scratch::enrolled(db, cfg)?;
+        if !pending && due.is_none() && matches!(decision.next, PressureAction::ReserveSpill(_)) {
+            b.check_rotation(db)?;
+        } else if pending_cleanup(&store, &rows)? {
+            b = b.renew_cleanup(db, &store)?;
+        }
         store.parts_left.set(Some(4));
+        dispatched = true;
         dispatch(
             &store,
             db,
@@ -475,14 +1080,42 @@ pub fn maintain(db: &State, limits: &Limits, cfg: Option<&ScratchScope>) -> Resu
             &b,
         )
     };
-    if let Err(error) = run() {
-        if error.is::<scratch::BatchComplete>() {
-            return Ok(());
-        }
-        db.transaction(|c| state::put(c, "pressure", &true))?;
-        return Err(error);
+    let result = run();
+    if matches!(retry, Some(Retry::Cleanup)) {
+        release_cleared(&store, &explain(&db.conn, &db.config.node)?)?;
     }
-    Ok(())
+    finish_batch(db, &store, limits, retry, dispatched, result)
+}
+
+fn finish_batch(
+    db: &State,
+    store: &Store<'_>,
+    limits: &Limits,
+    retry: Option<Retry>,
+    dispatched: bool,
+    result: Result<()>,
+) -> Result<()> {
+    let result = match result {
+        Err(error) if error.is::<scratch::BatchComplete>() => Ok(()),
+        other => other,
+    };
+    if let Some(kind) = retry {
+        // The pre-dispatch transaction already froze admissions. Never
+        // unfreeze on a stale plan, unaccounted operation or unknown state.
+        let checked = retry_pressure(db, store, limits, kind);
+        result.and(checked)
+    } else if result.is_err() {
+        db.transaction(|c| state::put(c, "pressure", &true))?;
+        result
+    } else if dispatched {
+        // A restore or eviction may have only partially changed the local
+        // tree. Leave the freeze in place until the next fresh check.
+        store.fence()?;
+        let overlap = transfer_overlap(store, &explain(&db.conn, &db.config.node)?)?;
+        db.transaction(|c| state::put(c, OVERLAP, &overlap))
+    } else {
+        Ok(())
+    }
 }
 
 fn reservation(
@@ -619,4 +1252,339 @@ fn dispatch(
         s.park_for_controller(id, cursor, r, b)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_spill_keeps_staging_but_releases_unrelated_capacity() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let cfg = state::Campaign::new("test-node".into(), 301, 301, tmp.path().join("data"))?;
+        let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+        let plan = crate::storage::tests::maintenance_plan();
+        db.conn.execute(
+            "INSERT INTO plans VALUES(1,?,?)",
+            params![plan.at, serde_json::to_string(&plan)?],
+        )?;
+        let mut store = managed_store(&db)?;
+        store.probe = Some(|_| Ok(()));
+        let backend = crate::storage::tests::Backend::new();
+        let role = R2Scratch::new(backend.scope().clone(), "fake".into(), "fixture".into())?;
+        assert!(role.check_rotation(&db).is_err());
+        role.with_tested_cleanup(&sha(b"grant"), &sha(b"probe"), now() + 90)?
+            .check_rotation(&db)?;
+        let id = crate::storage::tests::closed(&store, Kind::Snapshot)?;
+        let reserve = crate::storage::tests::reserve();
+        let overlap = reserve.staging;
+        store.parts_left.set(Some(1));
+        state::put(&db.conn, "pressure", &true)?;
+        let batch = store
+            .park_for_controller(id, sha(b"qualified"), reserve, &backend)
+            .map(|_| ());
+        assert!(batch.as_ref().unwrap_err().is::<scratch::BatchComplete>());
+        let limits = Limits {
+            floor: 1,
+            guard_margin: 1,
+            ..Limits::default()
+        };
+        finish_batch(&db, &store, &limits, Some(Retry::Spill), true, batch)?;
+        assert_eq!(state::get::<bool>(&db.conn, "pressure")?, Some(false));
+        assert_eq!(state::get::<u64>(&db.conn, OVERLAP)?, Some(overlap));
+        assert_eq!(store.load(id)?.phase, Uploading);
+        assert!(store.root.join(id.to_string()).is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn renewal_requires_the_expired_success_for_this_role_and_grant() -> Result<()> {
+        let c = Connection::open_in_memory()?;
+        init(&c)?;
+        c.execute_batch("CREATE TABLE events(kind TEXT, data TEXT)")?;
+        let scope = ScratchScope {
+            node: "test-node".into(),
+            bucket: "private-test".into(),
+            account: "a".repeat(32),
+            owner_sha256: sha(b"owner"),
+            private_scope_receipt: sha(b"private"),
+        };
+        let binding = sha(b"role");
+        let grant = sha(b"approved");
+        let id = Uuid::new_v4();
+        let stamp = 1_000_000;
+        let expires = stamp + PROBE_TTL;
+        let (object, body) = probe_object(&scope, id, &grant)?;
+        let etag = "\"strong\"";
+        let proof = sha(&serde_json::to_vec(&(
+            &binding,
+            id.to_string(),
+            &grant,
+            object.key(),
+            etag,
+            stamp,
+        ))?);
+        let lookup = |at| expired_grant(&c, &scope, &binding, at);
+        assert_eq!(lookup(expires)?, None);
+        c.execute(
+            "INSERT INTO storage_probes (id,binding,authority,etag,restore_body,negative,intent)
+             VALUES (?,?,?,?,?,?,?)",
+            params![
+                id.to_string(),
+                binding,
+                grant,
+                etag,
+                body,
+                Uuid::new_v4().to_string(),
+                Uuid::new_v4().to_string()
+            ],
+        )?;
+        assert_eq!(lookup(expires)?, None);
+        c.execute(
+            "UPDATE storage_probes SET receipt=?,expires=?",
+            params![proof, expires],
+        )?;
+        assert!(lookup(expires).is_err());
+        c.execute(
+            "INSERT INTO events VALUES ('scratch-capability-tested',?)",
+            [serde_json::to_string(&proof)?],
+        )?;
+        assert_eq!(expired_grant(&c, &scope, &sha(b"other"), expires)?, None);
+        assert_eq!(lookup(expires - 1)?, None);
+        assert_eq!(lookup(expires)?, Some(grant.clone()));
+        c.execute("UPDATE storage_probes SET expires=expires+1", [])?;
+        assert_eq!(lookup(expires + 1)?, Some(grant));
+        for mutation in [
+            "UPDATE storage_probes SET expires=expires+1",
+            "UPDATE storage_probes SET intent=NULL",
+            "UPDATE storage_probes SET negative=intent",
+            "UPDATE storage_probes SET etag='\"changed\"'",
+            "UPDATE storage_probes SET restore_body=x'00'",
+            "UPDATE storage_probes SET authority=binding",
+            "UPDATE storage_probes SET receipt=binding",
+            "UPDATE events SET kind='unrelated'",
+        ] {
+            c.execute_batch("SAVEPOINT mutation")?;
+            c.execute(mutation, [])?;
+            assert!(lookup(expires + 2).is_err(), "{mutation}");
+            c.execute_batch("ROLLBACK TO mutation; RELEASE mutation")?;
+        }
+        Ok(())
+    }
+
+    fn disk(available: u64) -> DiskPressure {
+        DiskPressure {
+            available,
+            floor: 100,
+            committed_growth: 40,
+            forecast_growth: 30,
+            candidate_peak: 100,
+            hysteresis: 5,
+            ..DiskPressure::default()
+        }
+    }
+
+    fn cold(bytes: u64) -> ColdSet {
+        ColdSet {
+            id: Uuid::new_v4(),
+            measured_relief: bytes,
+            staging: 10,
+            upload_and_verify_secs: 30,
+            restore_secs: 20,
+            next_use_in_secs: 350,
+        }
+    }
+
+    #[test]
+    fn two_spills_can_unlock_a_second_lane_only_after_measured_relief() {
+        let first = cold(120);
+        let second = cold(120);
+        let small = cold(20);
+        let big = cold(35);
+        let queue = [(100, Some(first.id)), (100, Some(second.id))];
+        let mut offers = vec![first, second, small.clone(), big.clone()];
+        let mut d = disk(290);
+        lane_target(&mut d, 2, &queue, &mut offers);
+        assert_eq!(d.candidate_peak, 200);
+        assert_eq!(offers.len(), 2);
+        assert_eq!(d.available, 290);
+        let p = plan_pressure(&d, false, &offers);
+        assert_eq!(p.next, PressureAction::ReserveSpill(big.id));
+        assert!(p.freeze);
+        // This pass remeasures 31 bytes of real relief, not the offered 35.
+        offers.retain(|c| c.id != big.id);
+        let mut d = disk(321);
+        lane_target(&mut d, 2, &queue, &mut offers);
+        assert_eq!(
+            plan_pressure(&d, false, &offers).next,
+            PressureAction::ReserveSpill(small.id)
+        );
+        d.available = 341;
+        assert!(!plan_pressure(&d, false, &[]).freeze);
+    }
+
+    #[test]
+    fn no_freeze_for_impossible_or_cpu_limited_wave() {
+        let mut d = disk(290);
+        let mut offers = vec![cold(49)];
+        let queue = [(100, None), (100, None)];
+        lane_target(&mut d, 2, &queue, &mut offers);
+        assert_eq!(d.candidate_peak, 100);
+        assert!(!plan_pressure(&d, false, &offers).freeze);
+        offers.push(cold(60));
+        let l = Limits::default();
+        let mut host = planner::Host {
+            cores: (0..3 * l.cpu_per_lane).collect(),
+            ram: l.ram_floor + 2 * l.ram_per_lane,
+            free: 0,
+            map_limit: l.vm_maps,
+            boot: String::new(),
+        };
+        let slots = producer_slots(&host, &l, 1);
+        assert_eq!(slots, 1);
+        lane_target(&mut d, slots, &queue, &mut offers);
+        assert_eq!(d.candidate_peak, 100);
+        host.map_limit -= 1;
+        assert_eq!(producer_slots(&host, &l, 0), 0);
+    }
+
+    #[test]
+    fn proactive_rotation_spares_imminent_work_and_charges_staging() {
+        let hot = cold(180);
+        let urgent = ColdSet {
+            next_use_in_secs: 50,
+            ..cold(99)
+        };
+        let far = ColdSet {
+            next_use_in_secs: 3600,
+            ..cold(20)
+        };
+        let mut offers = vec![cold(40), urgent.clone(), hot.clone(), far.clone()];
+        let mut d = disk(400);
+        lane_target(&mut d, 1, &[(100, Some(hot.id))], &mut offers);
+        assert!(!offers.iter().any(|c| c.id == hot.id));
+        let action = plan_pressure(&d, false, &offers);
+        assert!(!action.freeze);
+        assert_eq!(action.target_relief, 0);
+        assert_eq!(action.next, PressureAction::ReserveSpill(far.id));
+        assert_eq!(
+            plan_pressure(&d, false, &[urgent]).next,
+            PressureAction::AdmitAfterFit
+        );
+        d.available = 249; // 100 floor + 40 growth + 100 next job + 10 staging.
+        assert_eq!(
+            plan_pressure(&d, false, &offers).next,
+            PressureAction::AdmitAfterFit
+        );
+        d.available = 250;
+        assert_eq!(
+            plan_pressure(&d, false, &offers).next,
+            PressureAction::ReserveSpill(far.id)
+        );
+        assert_eq!(plan_pressure(&d, true, &offers).next, PressureAction::Sweep);
+    }
+
+    #[test]
+    fn queue_priority_requires_local_ready_snapshot_and_matching_consumer() {
+        let mut e = state::Epoch::new(229, 1);
+        e.phase = state::Phase::Warmup;
+        e.attempt = 2;
+        let id = Uuid::new_v4();
+        e.artifacts = vec![id, Uuid::new_v4(), Uuid::new_v4()];
+        let mut rows = [StorageSummary {
+            id,
+            node: "test".into(),
+            epoch: 229,
+            kind: Kind::Snapshot,
+            phase: RemoteOnly,
+            creator: "e229-a2".into(),
+            bytes: 12,
+            reason: String::new(),
+            age_secs: 0,
+            consumers: vec![],
+            measured_free: None,
+            scratch_set: Some(Uuid::new_v4()),
+        }];
+        for phase in [
+            RemoteOnly,
+            Restored,
+            DeletePending,
+            Deleting,
+            Restoring,
+            Writing,
+        ] {
+            rows[0].phase = phase;
+            assert!(!waiting(&e, &rows, 10));
+        }
+        rows[0].phase = Retained;
+        rows[0].consumers = vec!["other".into()];
+        assert!(!waiting(&e, &rows, 10));
+        rows[0].consumers = vec!["replay-229-2".into()];
+        assert!(waiting(&e, &rows, 10));
+        e.operation = Some(Uuid::new_v4());
+        assert!(!waiting(&e, &rows, 10));
+        e.operation = None;
+        e.imported = true;
+        assert!(!waiting(&e, &rows, 10));
+        e.imported = false;
+        e.attempt = 3;
+        assert!(warmup_ready(&e, &rows).is_err());
+        assert!(!waiting(&e, &rows, 10));
+        e.attempt = 2;
+        rows[0].phase = Cleared;
+        assert!(waiting(&e, &rows, 10));
+    }
+
+    #[test]
+    fn due_restores_use_latest_safe_start_then_fit_before_reserving() {
+        let a = Restore {
+            id: Uuid::new_v4(),
+            start: 1150,
+            seconds: 40,
+            peak: 130,
+        };
+        let b = Restore {
+            id: Uuid::new_v4(),
+            start: 1160,
+            seconds: 60,
+            peak: 145,
+        };
+        let mut d = disk(290);
+        let mut offers = vec![cold(25)];
+        assert_eq!(
+            schedule_restore(1000, &d, &mut [a, b], &mut offers),
+            Some(b.id)
+        );
+        // An unfittable transfer does not starve a smaller runnable one.
+        d.available = 275;
+        assert_eq!(
+            schedule_restore(1000, &d, &mut [a, b], &mut offers),
+            Some(a.id)
+        );
+        // Reserve the missing bytes through a different cold set first.
+        assert_eq!(schedule_restore(1000, &d, &mut [b], &mut offers), None);
+        restore_target(1000, &mut d, &[b], &mut offers);
+        assert_eq!(
+            plan_pressure(&d, false, &offers).next,
+            PressureAction::ReserveSpill(offers[0].id)
+        );
+        // No available spill: keep a smaller local lane runnable.
+        let mut d = disk(275);
+        restore_target(1000, &mut d, &[b], &mut vec![]);
+        assert!(!plan_pressure(&d, false, &[]).freeze);
+    }
+
+    #[test]
+    fn imminent_restore_excludes_a_spill_across_its_deadline() {
+        let mut offers = vec![cold(60)];
+        let d = disk(290);
+        let r = Restore {
+            id: Uuid::new_v4(),
+            start: 1180,
+            seconds: 40,
+            peak: 130,
+        };
+        assert_eq!(schedule_restore(1000, &d, &mut [r], &mut offers), None);
+        assert!(offers.is_empty());
+    }
 }

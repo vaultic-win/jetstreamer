@@ -25,6 +25,8 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+mod routes;
+pub use routes::bind;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -167,6 +169,7 @@ impl Config {
             "publisher must be sealed executable"
         );
         if let Some(s) = &self.scratch {
+            s.validate()?;
             ensure!(s.node == r.node, "foreign scratch node")
         }
         if let Some(b) = &self.dashboard {
@@ -652,8 +655,14 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
             if seen.status.is_some() {
                 continue;
             }
-            if e.held || e.status.is_some() {
-                if !check_transfer(db, &e, release)? {
+            if e.held || e.status.is_some() || e.owner.is_some() {
+                // A missing or invalid handoff belongs to this epoch. It
+                // cannot grant a claim or veto an independent assignment.
+                let transfer = check_transfer(db, &e, release).and_then(|approved| {
+                    ensure!(approved, "missing approved legacy handoff");
+                    Ok(())
+                });
+                if !gate(&db.conn, &format!("handoff:{n}"), transfer)? {
                     continue;
                 }
                 e.held = false;
@@ -861,9 +870,57 @@ fn cpu_candidates(cores: &[usize], in_use: &BTreeSet<usize>) -> Result<Vec<usize
     }
     Ok(out)
 }
+
+/// Idle work only has queue priority. It does not yet own space. Protect
+/// earlier requests which fit, then backfill around those which cannot run.
+fn queue_charge(mut available: u64, pending: &mut [(bool, i64, u64, u64)]) -> u64 {
+    pending.sort_unstable();
+    let start = available;
+    let mut delivery_reserved = false;
+    for &(producer, _, _, bytes) in pending.iter() {
+        if bytes <= available && (producer || !delivery_reserved) {
+            available -= bytes;
+            delivery_reserved |= !producer;
+        }
+    }
+    start - available
+}
+
+pub(crate) fn ready_for_dispatch(db: &State, e: &Epoch) -> Result<bool> {
+    if matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire)
+        && (get::<Gcloud>(&db.conn, "gcloud")?.is_none()
+            || get::<i64>(&db.conn, "gcloud_retry")?.unwrap_or(0) > now())
+    {
+        return Ok(false);
+    }
+    Ok(
+        !get::<Value>(&db.conn, &format!("pending_status_{}", e.epoch))?
+            .is_some_and(|v| !v.is_null())
+            && !get::<BTreeMap<u64, String>>(&db.conn, "status_failures")?
+                .is_some_and(|m| m.contains_key(&e.epoch)),
+    )
+}
+
+enum Placement {
+    Restore(Uuid),
+    Launch(Vec<usize>, u64, u64),
+}
+
+fn dispatch_rank(e: &Epoch, inventory: &[storage::StorageSummary]) -> u8 {
+    match e.phase {
+        Phase::LocalChecks => 0,
+        Phase::Warmup if storage::warmup_ready(e, inventory).unwrap_or(false) => 1,
+        Phase::Warmup => 2,
+        Phase::Acquire => 3,
+        Phase::Preflight => 4,
+        Phase::Planned if !e.artifacts.is_empty() => 4,
+        _ => 5,
+    }
+}
+
 /// Measure under the single writer lock, after including dispatched work that
 /// has yet to leave the Starting state. Never finance admission from a forecast.
-fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<(Vec<usize>, u64, u64)>> {
+fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
     let h = planner::host(&db.config.root)?;
     let l = &cfg.limits;
     if (e.phase != Phase::LocalChecks && h.map_limit < l.vm_maps)
@@ -871,30 +928,48 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<(Vec<usize>, u64, u
     {
         return Ok(None);
     }
-    if e.phase == Phase::Warmup {
-        let Some(&id) = e.artifacts.first() else {
-            bail!("missing download assignment")
+    let rows = storage::explain(&db.conn, &db.config.node)?;
+    let restore = if storage::warmup_ready(e, &rows)? {
+        None
+    } else {
+        let Some(scope) = &cfg.scratch else {
+            return Ok(None);
         };
-        let rows = storage::explain(&db.conn, &db.config.node)?;
-        let row = rows
-            .iter()
-            .find(|x| x.id == id && x.epoch == e.epoch && x.kind == Kind::Snapshot)
-            .context("lost snapshot ledger")?;
-        if !matches!(
-            row.phase,
-            storage::Phase::Retained | storage::Phase::Cleared
-        ) || row
-            .consumers
-            .iter()
-            .any(|c| c != &format!("replay-{}-{}", e.epoch, e.attempt))
+        if get::<Option<String>>(&db.conn, "gate:storage")?
+            .flatten()
+            .is_some()
+            || rows.iter().any(|r| {
+                matches!(
+                    r.phase,
+                    storage::Phase::Reserved
+                        | storage::Phase::Uploading
+                        | storage::Phase::Verifying
+                        | storage::Phase::Restoring
+                        | storage::Phase::Installing
+                        | storage::Phase::Deleting
+                        | storage::Phase::DeletePending
+                )
+            })
         {
             return Ok(None);
         }
-    }
+        let Some(candidate) = store(db)?.resume_bytes(e, scope)? else {
+            return Ok(None);
+        };
+        Some(candidate)
+    };
     let mut in_use = BTreeSet::new();
     let mut ram = l.ram_floor;
-    let mut disk = l.floor + l.guard_margin;
+    let mut disk = (l.floor + l.guard_margin)
+        .saturating_add(get::<u64>(&db.conn, "storage_overlap_bytes")?.unwrap_or_default());
+    let mut pending = Vec::new();
     let mut running = 0;
+    let mut publishing = false;
+    let mut resuming = 0;
+    let new_intake = matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire)
+        && get::<Option<String>>(&db.conn, "gate:storage")?
+            .flatten()
+            .is_none();
     if repair::active(db) > 0 {
         ram = ram.saturating_add(8 * planner::GIB);
         disk = disk.saturating_add(l.staging);
@@ -909,6 +984,7 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<(Vec<usize>, u64, u
         }
         if let Some(id) = other.operation {
             let job = effect(db, id)?;
+            publishing |= matches!(job.action, Action::Deliver { .. });
             if (matches!(job.action, Action::Deliver { .. }) && e.phase == Phase::LocalChecks)
                 || (matches!(job.action, Action::Probe(_) | Action::Download(..))
                     && matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire))
@@ -931,24 +1007,84 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<(Vec<usize>, u64, u
             if !o.remote {
                 return Ok(None);
             }
+        } else if new_intake
+            && other.phase == Phase::Warmup
+            && !other.held
+            && !other.imported
+            && other.restart_after <= now()
+            && cfg.assigned.contains(&other.epoch)
+            && ready_for_dispatch(db, &other)?
+            && let Some(input) = rows.iter().find(|r| {
+                other.artifacts.first() == Some(&r.id)
+                    && r.epoch == other.epoch
+                    && r.kind == Kind::Snapshot
+                    && r.creator == format!("e{}-a{}", other.epoch, other.attempt)
+                    && matches!(
+                        r.phase,
+                        storage::Phase::Restoring
+                            | storage::Phase::Installing
+                            | storage::Phase::Restored
+                            | storage::Phase::DeletePending
+                            | storage::Phase::Deleting
+                    )
+            })
+            && storage::resuming(&store(db)?, input)?
+        {
+            // Keep the fitting resume ahead of new intake. Backfill excess
+            // capacity. The transfer overlap already includes staging while
+            // downloading and the snapshot itself is charged by the device.
+            let reserve = planner::reserve(&other, &obs, l)
+                .saturating_sub(if other.snapshot_bytes == 0 {
+                    l.cold_snapshot
+                } else {
+                    other.snapshot_bytes
+                })
+                .saturating_sub(if input.phase == storage::Phase::Restoring {
+                    l.staging
+                } else {
+                    0
+                });
+            disk = disk.saturating_add(reserve);
+            ram = ram.saturating_add(l.ram_per_lane);
+            running += 1;
+            resuming += 1;
         } else if matches!(
             other.phase,
             Phase::Acquire | Phase::Warmup | Phase::LocalChecks
         ) && !matches!(e.phase, Phase::LocalChecks)
+            && !other.held
+            && !other.imported
+            && other.restart_after <= now()
+            && storage::warmup_ready(&other, &rows).unwrap_or(false)
+            && cfg.assigned.contains(&other.epoch)
+            && ready_for_dispatch(db, &other)?
+            && !(e.phase == Phase::Warmup && other.phase == Phase::Acquire)
             && (!matches!(e.phase, Phase::Warmup | Phase::Acquire)
                 || other.phase == Phase::LocalChecks
                 || other.since < e.since
                 || (other.since == e.since && other.epoch < e.epoch))
         {
-            disk = disk.saturating_add(planner::reserve(&other, &obs, l).saturating_sub(
+            let bytes = planner::reserve(&other, &obs, l).saturating_sub(
                 if other.phase == Phase::LocalChecks {
                     0
                 } else {
                     other.sample.resident
                 },
+            );
+            pending.push((
+                other.phase != Phase::LocalChecks,
+                other.since,
+                other.epoch,
+                bytes,
             ));
         }
     }
+    // Only one publisher can run. A live publisher already holds its full
+    // staging reserve, and sequential deliveries can reuse that space.
+    if publishing {
+        pending.retain(|(producer, ..)| *producer);
+    }
+    disk = disk.saturating_add(queue_charge(h.free.saturating_sub(disk), &mut pending));
     let free = cpu_candidates(&h.cores, &in_use)?;
     let cost = planner::reserve(e, &obs, l);
     let ram_cost = match e.phase {
@@ -956,21 +1092,44 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<(Vec<usize>, u64, u
         Phase::Planned | Phase::Acquire => l.ram_per_lane.min(4 * planner::GIB),
         _ => l.ram_per_lane,
     };
-    let peak = cost.saturating_sub(if e.phase == Phase::LocalChecks {
+    let remaining = cost.saturating_sub(if e.phase == Phase::LocalChecks {
         0
+    } else if restore.is_some() {
+        if e.snapshot_bytes == 0 {
+            l.cold_snapshot
+        } else {
+            e.snapshot_bytes
+        }
     } else {
         e.sample.resident
     });
+    let peak = if let Some((_, bytes)) = restore {
+        remaining
+            .max(l.staging)
+            .checked_add(bytes)
+            .context("restore peak overflow")?
+    } else {
+        remaining
+    };
     if running >= l.max_lanes
-        || free.len() < l.cpu_per_lane
+        || free.len() < l.cpu_per_lane * (1 + resuming)
         || h.ram < ram.saturating_add(ram_cost)
         || h.free < disk.saturating_add(peak)
     {
         return Ok(None);
     }
-    Ok(Some((free[..l.cpu_per_lane].to_vec(), ram_cost, cost)))
+    Ok(Some(match restore {
+        Some((id, _)) => Placement::Restore(id),
+        None => Placement::Launch(free[..l.cpu_per_lane].to_vec(), ram_cost, cost),
+    }))
 }
-fn admit(db: &State, cfg: &Config, release: &Release, hash: &str) -> Result<bool> {
+fn admit(
+    db: &State,
+    cfg: &Config,
+    release: &Release,
+    hash: &str,
+    preferred: &mut Option<Uuid>,
+) -> Result<bool> {
     if db.paused()?
         || !snapshot_ok(db, cfg)?
         || get::<bool>(&db.conn, "report_pending")?.unwrap_or(false)
@@ -986,11 +1145,10 @@ fn admit(db: &State, cfg: &Config, release: &Release, hash: &str) -> Result<bool
         return Ok(false);
     }
     let mut rows = db.epochs()?;
+    let inventory = storage::explain(&db.conn, &db.config.node)?;
     rows.sort_by_key(|e| {
         (
-            e.phase != Phase::LocalChecks,
-            e.phase != Phase::Warmup,
-            e.phase != Phase::Acquire,
+            dispatch_rank(e, &inventory),
             plan.epochs
                 .iter()
                 .find(|p| p.epoch == e.epoch)
@@ -1012,23 +1170,17 @@ fn admit(db: &State, cfg: &Config, release: &Release, hash: &str) -> Result<bool
         {
             continue;
         }
-        if matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire)
-            && (get::<Gcloud>(&db.conn, "gcloud")?.is_none()
-                || get::<i64>(&db.conn, "gcloud_retry")?.unwrap_or(0) > now())
-        {
+        if !ready_for_dispatch(db, &e)? {
             continue;
         }
-        if get::<Value>(&db.conn, &format!("pending_status_{}", e.epoch))?
-            .is_some_and(|v| !v.is_null())
-        {
+        let key = format!("fit:{}", e.epoch);
+        let checked = fit(db, &e, cfg);
+        let Ok(fitted) = checked else {
+            gate(&db.conn, &key, checked.map(|_| ()))?;
             continue;
-        }
-        if get::<BTreeMap<u64, String>>(&db.conn, "status_failures")?
-            .is_some_and(|m| m.contains_key(&e.epoch))
-        {
-            continue;
-        }
-        let Some((cpus, memory, budget)) = fit(db, &e, cfg)? else {
+        };
+        gate(&db.conn, &key, Ok(()))?;
+        let Some(placement) = fitted else {
             continue;
         };
         let runtime = match e.phase {
@@ -1045,6 +1197,13 @@ fn admit(db: &State, cfg: &Config, release: &Release, hash: &str) -> Result<bool
             }
             continue;
         }
+        let (cpus, memory, budget) = match placement {
+            Placement::Restore(id) => {
+                *preferred = Some(id);
+                return Ok(false);
+            }
+            Placement::Launch(cpus, memory, budget) => (cpus, memory, budget),
+        };
         let id = Uuid::new_v4();
         let prepare = (|| -> Result<Order> {
             allocate(db, &mut e)?;
@@ -1345,92 +1504,106 @@ fn advance_delivery(c: &Connection, e: &mut Epoch, to: Phase) -> Result<()> {
     }
     Ok(())
 }
-fn poll(db: &State) -> Result<bool> {
-    let mut dirty = false;
-    for mut e in db.epochs()? {
+#[derive(Default)]
+struct Poll {
+    changed: bool,
+    unresolved: bool,
+}
+
+fn poll(db: &State) -> Result<Poll> {
+    let mut state = Poll::default();
+    for e in db.epochs()? {
         let Some(id) = e.operation else { continue };
-        let order = effect(db, id)?;
-        ensure!(
-            order.plan.epoch == e.epoch && order.attempt == e.attempt,
-            "intent binding mismatch"
-        );
-        match order.check()? {
-            Check::Starting | Check::DrainPending => {}
-            Check::Running(o, p) => {
-                let o = *o;
-                let changed =
-                    e.owner.as_ref() != Some(&o) || p.as_ref().is_some_and(|x| x.phase != e.phase);
-                if changed || p.as_ref().is_some_and(|x| x.sample.at > e.sample.at) {
-                    db.transaction(|c| {
-                        e.owner = Some(o);
-                        if let Some(p) = p {
-                            if matches!(order.action, Action::Deliver { .. }) {
-                                advance_delivery(c, &mut e, p.phase)?;
-                            } else {
-                                e.transition(p.phase, p.phase.name())?;
-                            }
-                            e.sample = p.sample;
-                        } else {
-                            e.reason = format!("{} · guardian matched", e.phase.name());
-                        }
-                        record(c, &mut e, "progress")
-                    })?;
-                    dirty |= changed;
-                }
-            }
-            Check::Closed(r) => {
-                finished(db, &mut e, &order, &r)?;
-                dirty = true;
-            }
-            Check::Lost => {
-                let msg = "Interrupted job without a trusted terminal receipt. Inspect the attempt before retry.";
-                let before_entry = !order.dir.join("owner.json").try_exists()?;
-                let no_owned_status = e
-                    .status
-                    .as_ref()
-                    .is_none_or(|v| v["operation_id"] != json!(order.id))
-                    && get::<Value>(&db.conn, &format!("pending_status_{}", e.epoch))?
-                        .is_none_or(|v| v.is_null());
-                let read_only = matches!(order.action, Action::Probe(_) | Action::Download(..));
-                let can_retry = (before_entry || read_only) && no_owned_status;
+        // A partially observable scope still owns its reservation. Retry the
+        // same durable intent on the next tick and collect its peers now.
+        let component = format!("worker:{}", e.epoch);
+        let result = poll_one(db, e, id);
+        state.changed |= matches!(result, Ok(true));
+        state.unresolved |= !gate(&db.conn, &component, result.map(|_| ()))?;
+    }
+    Ok(state)
+}
+
+fn poll_one(db: &State, mut e: Epoch, id: Uuid) -> Result<bool> {
+    let mut dirty = false;
+    let order = effect(db, id)?;
+    ensure!(
+        order.plan.epoch == e.epoch && order.attempt == e.attempt && order.node == db.config.node,
+        "intent binding mismatch"
+    );
+    match order.check()? {
+        Check::Starting | Check::DrainPending => {}
+        Check::Running(o, p) => {
+            let o = *o;
+            let changed =
+                e.owner.as_ref() != Some(&o) || p.as_ref().is_some_and(|x| x.phase != e.phase);
+            if changed || p.as_ref().is_some_and(|x| x.sample.at > e.sample.at) {
                 db.transaction(|c| {
-                    c.execute(
-                        "UPDATE effects SET result=? WHERE id=? AND result IS NULL",
-                        params![
-                            json!({"error":msg,"observed":now()}).to_string(),
-                            id.to_string()
-                        ],
-                    )?;
-                    e.operation = None;
-                    e.owner = None;
-                    // A missing acknowledgement is never proof of failure. Preserve both sides.
-                    let key = format!("interrupted:{}:{}", e.epoch, e.attempt);
-                    let count = get::<u64>(c, &key)?.unwrap_or_default() + 1;
-                    put(c, &key, &count)?;
-                    if can_retry && count <= 3 {
-                        e.transition(
-                            Phase::Reconcile,
-                            "Interrupted before external writes. Revalidate before retry.",
-                        )?;
+                    e.owner = Some(o);
+                    if let Some(p) = p {
                         if matches!(order.action, Action::Deliver { .. }) {
-                            e.transition(Phase::LocalChecks, "Revalidate original sealed output")?;
-                        } else if matches!(order.action, Action::Replay) {
-                            e.transition(
-                                Phase::Acquire,
-                                "Recheck installed snapshot and prior drain",
-                            )?;
-                            e.transition(Phase::Warmup, "Recover original replay reservation")?;
+                            advance_delivery(c, &mut e, p.phase)?;
+                        } else {
+                            e.transition(p.phase, p.phase.name())?;
                         }
-                        e.restart_after = now() + 30 * count as i64;
-                        record(c, &mut e, "effect_reconciled")
+                        e.sample = p.sample;
                     } else {
-                        e.held = true;
-                        e.transition(Phase::Attention, msg)?;
-                        record(c, &mut e, "incomplete")
+                        e.reason = format!("{} · guardian matched", e.phase.name());
                     }
+                    record(c, &mut e, "progress")
                 })?;
-                dirty = true;
+                dirty |= changed;
             }
+        }
+        Check::Closed(r) => {
+            finished(db, &mut e, &order, &r)?;
+            dirty = true;
+        }
+        Check::Lost => {
+            let msg = "Interrupted job without a trusted terminal receipt. Inspect the attempt before retry.";
+            let before_entry = !order.dir.join("owner.json").try_exists()?;
+            let no_owned_status = e
+                .status
+                .as_ref()
+                .is_none_or(|v| v["operation_id"] != json!(order.id))
+                && get::<Value>(&db.conn, &format!("pending_status_{}", e.epoch))?
+                    .is_none_or(|v| v.is_null());
+            let read_only = matches!(order.action, Action::Probe(_) | Action::Download(..));
+            let can_retry = (before_entry || read_only) && no_owned_status;
+            db.transaction(|c| {
+                c.execute(
+                    "UPDATE effects SET result=? WHERE id=? AND result IS NULL",
+                    params![
+                        json!({"error":msg,"observed":now()}).to_string(),
+                        id.to_string()
+                    ],
+                )?;
+                e.operation = None;
+                e.owner = None;
+                // A missing acknowledgement is never proof of failure. Preserve both sides.
+                let key = format!("interrupted:{}:{}", e.epoch, e.attempt);
+                let count = get::<u64>(c, &key)?.unwrap_or_default() + 1;
+                put(c, &key, &count)?;
+                if can_retry && count <= 3 {
+                    e.transition(
+                        Phase::Reconcile,
+                        "Interrupted before external writes. Revalidate before retry.",
+                    )?;
+                    if matches!(order.action, Action::Deliver { .. }) {
+                        e.transition(Phase::LocalChecks, "Revalidate original sealed output")?;
+                    } else if matches!(order.action, Action::Replay) {
+                        e.transition(Phase::Acquire, "Recheck installed snapshot and prior drain")?;
+                        e.transition(Phase::Warmup, "Recover original replay reservation")?;
+                    }
+                    e.restart_after = now() + 30 * count as i64;
+                    record(c, &mut e, "effect_reconciled")
+                } else {
+                    e.held = true;
+                    e.transition(Phase::Attention, msg)?;
+                    record(c, &mut e, "incomplete")
+                }
+            })?;
+            dirty = true;
         }
     }
     Ok(dirty)
@@ -1522,7 +1695,7 @@ pub fn archive_eligible(c: &Connection, n: u64, artifact: Uuid, proof: &str) -> 
     Ok(())
 }
 mod retirement;
-fn retire(db: &State, cfg: &Config) -> Result<()> {
+fn retire(db: &State, cfg: &Config, preferred: Option<Uuid>) -> Result<()> {
     let entries = storage::explain(&db.conn, &db.config.node)?;
     retirement::sweep_failed(db, &entries)?;
     // No implicit adoption of existing local directories, even if a legacy
@@ -1652,7 +1825,13 @@ fn retire(db: &State, cfg: &Config) -> Result<()> {
             }
         }
     }
-    storage::maintain(db, &cfg.limits, cfg.scratch.as_ref())
+    storage::rotate(
+        db,
+        &cfg.limits,
+        cfg.scratch.as_ref(),
+        Some(&cfg.assigned),
+        preferred,
+    )
 }
 fn retain_failed(c: &Connection, e: &mut Epoch, reason: &str) -> Result<()> {
     ensure!(
@@ -2005,6 +2184,7 @@ fn cycle(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<()> 
     Ok(())
 }
 pub struct Options {
+    pub follow: bool,
     pub recovery: Option<crate::recovery::Options>,
     pub config: Option<Config>,
     pub once: bool,
@@ -2012,58 +2192,39 @@ pub struct Options {
     pub resume: bool,
 }
 pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
-    let enabled = options.config.as_ref();
     ensure!(
-        !options.resume || enabled.is_some(),
-        "shadow mode cannot resume admissions"
+        !options.resume || options.config.is_some(),
+        "no approved execution config"
     );
     ensure!(
-        options.recovery.is_none() || (enabled.is_none() && !options.once),
-        "recovery runs separately from the production writer"
+        !options.follow || (!options.once && options.config.is_none()),
+        "follow needs a persistent controller"
     );
+    ensure!(
+        options.recovery.is_none() || !options.once,
+        "source repairs require a persistent controller"
+    );
+    let mut runtime = options
+        .config
+        .map(|c| routes::Runtime::new(db, c))
+        .transpose()?;
     let mut recovery = options
         .recovery
-        .map(|opts| crate::recovery::Recovery::start(db, opts))
+        .map(|o| crate::recovery::Recovery::start(db, o))
         .transpose()?;
-    let limits = enabled.map(|c| c.limits.clone()).unwrap_or_default();
-    let _locks = enabled.map(|c| leases(db, c)).transpose()?;
-    let release = enabled.map(|c| c.validate(db)).transpose()?;
-    let live = enabled
-        .map(|cfg| r2::LiveR2::from_env(&cfg.destination))
-        .transpose()?;
-    if let Some(c) = enabled {
-        let active = release.as_ref().context("missing release")?;
-        if let Some(reviewed) = get::<String>(&db.conn, "approved_runtime")? {
-            ensure!(
-                reviewed == c.runtime_hash(active)?,
-                "superseded or unreviewed runtime, restore the approved repair release"
-            );
-        }
-        for e in db.epochs()? {
-            if !e.imported
-                && (e.operation.is_some()
-                    || e.status.is_some()
-                    || matches!(e.phase, Phase::Repair | Phase::ValidateFix))
-            {
-                ensure!(
-                    c.assigned.contains(&e.epoch),
-                    "release omits unsettled epoch {}",
-                    e.epoch
-                );
-            }
-        }
-        let fingerprint = sha(serde_json::to_vec(&c.destination)?);
-        if let Some(previous) = get::<String>(&db.conn, "destination")? {
-            ensure!(previous == fingerprint, "campaign destination changed")
-        }
-        put(&db.conn, "destination", &fingerprint)?;
-        if options.resume {
-            put(&db.conn, "pause", &false)?;
-            put(&db.conn, "drain", &false)?;
-        }
-    } else {
-        ensure!(!options.resume, "cannot mutate in shadow mode")
+    if options.resume {
+        db.transaction(|c| {
+            put(c, "pause", &false)?;
+            put(c, "drain", &false)
+        })?;
     }
+    put(
+        &db.conn,
+        "follow",
+        &if options.follow { db.generation } else { 0 },
+    )?;
+    let default_limits = Limits::default();
+    let enabled = runtime.as_ref();
     let hash = executor::image()?;
     let _registration = if options.once {
         put(
@@ -2084,8 +2245,54 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     let mut last_legacy = 0;
     let mut last_report = 0;
     let mut last_gc = 0;
+    let mut checked_binding = 0;
+    let mut binding_valid = !options.follow;
+    let mut last_route = 0;
     let mut maintenance: Option<thread::JoinHandle<Result<()>>> = None;
     while !stop.load(Ordering::SeqCst) {
+        if maintenance.as_ref().is_some_and(|h| h.is_finished()) {
+            let res = maintenance
+                .take()
+                .unwrap()
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("storage thread failed")));
+            gate(&db.conn, "storage", res)?;
+        }
+        if options.follow && maintenance.is_none() && now() - checked_binding >= 5 {
+            let result = routes::Runtime::follow(db, &mut runtime);
+            if matches!(result, Ok(true)) || binding_valid != result.is_ok() {
+                dirty = true;
+                last_report = 0;
+                last_gc = 0;
+            }
+            binding_valid = gate(&db.conn, "binding", result.map(|_| ()))?;
+            checked_binding = now();
+        }
+        let valid = runtime
+            .as_ref()
+            .is_some_and(|r| r.release.valid_until > now());
+        let enabled = runtime.as_ref().filter(|_| binding_valid && valid);
+        let mode = if enabled.is_some() {
+            "execute"
+        } else {
+            "shadow"
+        };
+        if get::<String>(&db.conn, "mode")?.as_deref() != Some(mode) {
+            put(&db.conn, "mode", &mode)?;
+            dirty = true;
+        }
+        gate(
+            &db.conn,
+            "lease",
+            if runtime.is_none() || valid {
+                Ok(())
+            } else {
+                Err(anyhow::anyhow!(
+                    "Execution release expired. Renew the binding."
+                ))
+            },
+        )?;
+        let limits = runtime.as_ref().map_or(&default_limits, |r| &r.cfg.limits);
         dirty |= requests(db, enabled.is_some())?;
         if now() - last_legacy >= 60 {
             dirty |= reconcile_legacy(db, options.sudo_read)?;
@@ -2097,26 +2304,32 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         if let Some(worker) = &mut recovery {
             gate(&db.conn, "recovery", worker.tick(db, options.sudo_read))?;
         }
-        if enabled.is_some() {
-            dirty |= poll(db)?;
-        }
+        // A lease expiration prevents new mutations, never kills a healthy
+        // worker or disables collection of a terminal receipt.
+        let workers = if runtime.is_some() || options.follow {
+            poll(db)?
+        } else {
+            Poll::default()
+        };
+        dirty |= workers.changed;
         if dirty || now() - replanned >= 60 {
-            planner::replan(db, &limits)?;
+            planner::replan(db, limits)?;
             replanned = now();
         }
-        if let (Some(cfg), Some(release), Some(client)) = (enabled, &release, &live) {
-            ensure!(
-                now() < release.valid_until,
-                "release expired, renew before restarting"
-            );
-            if maintenance.as_ref().is_some_and(|h| h.is_finished()) {
-                let res = maintenance
-                    .take()
-                    .unwrap()
-                    .join()
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("storage thread failed")));
-                gate(&db.conn, "storage", res)?;
+        if dirty || now() - last_route >= 10 {
+            if let Some(plan) = planner::latest(&db.conn)? {
+                gate(
+                    &db.conn,
+                    "routing",
+                    routes::report(db, runtime.as_ref(), &plan, options.follow, binding_valid),
+                )?;
             }
+            last_route = now();
+        }
+        // Unknown worker identity or closure prevents a trusted census.
+        // Preserve the worker and keep polling without starting new mutations.
+        if let Some(r) = enabled.filter(|_| !workers.unresolved) {
+            let (cfg, release, client) = (&r.cfg, &r.release, &r.client);
             if (dirty || now() - last_report >= 10) && !stop.load(Ordering::SeqCst) {
                 gate(
                     &db.conn,
@@ -2127,26 +2340,34 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             }
             dirty = false;
             if !stop.load(Ordering::SeqCst) && maintenance.is_none() {
-                dirty |= repair_tick(db, cfg)?;
+                let mut preferred = None;
+                let repair = repair_tick(db, cfg);
+                dirty |= matches!(repair, Ok(true));
+                gate(&db.conn, "repair", repair.map(|_| ()))?;
                 if !db.paused()? && snapshot_ok(db, cfg)? {
-                    dirty |= enroll(db, cfg, release)?;
+                    let enrollment = enroll(db, cfg, release);
+                    dirty |= matches!(enrollment, Ok(true));
+                    let reconciled = gate(&db.conn, "enrollment", enrollment.map(|_| ()))?;
                     gate(&db.conn, "gcloud", refresh_login(db, cfg))?;
                     if dirty {
-                        planner::replan(db, &limits)?;
+                        planner::replan(db, limits)?;
                         replanned = now();
                     }
-                    if !stop.load(Ordering::SeqCst)
+                    if reconciled
+                        && !stop.load(Ordering::SeqCst)
                         && get::<Option<String>>(&db.conn, "gate:publication")?
                             .flatten()
                             .is_none()
                     {
-                        dirty |= admit(db, cfg, release, &hash)?;
+                        let admitted = admit(db, cfg, release, &hash, &mut preferred);
+                        dirty |= matches!(admitted, Ok(true));
+                        gate(&db.conn, "admission", admitted.map(|_| ()))?;
                     }
                 }
-                if now() - last_gc >= 5 {
+                if preferred.is_some() || now() - last_gc >= 5 {
                     let other = db.maintenance()?;
                     let config = cfg.clone();
-                    maintenance = Some(thread::spawn(move || retire(&other, &config)));
+                    maintenance = Some(thread::spawn(move || retire(&other, &config, preferred)));
                     last_gc = now();
                 }
             }

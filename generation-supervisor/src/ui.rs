@@ -37,7 +37,6 @@ const CORAL: Color = Color::Rgb(249, 131, 123);
 const MUTED: Color = Color::Rgb(148, 163, 184);
 // Let the terminal choose its foreground and background, including transparency.
 const TEXT: Color = Color::Reset;
-const RECOVERY_MODE: &str = "REPAIRING · REPLAY PAUSED";
 type Row = Line<'static>;
 
 /// Avoid printing unstructured secrets, terminal escapes or arbitrary evidence.
@@ -429,6 +428,7 @@ struct View {
     at: i64,
     node: String,
     mode: &'static str,
+    route_summary: Option<String>,
     controller: Option<i64>,
     inventory_at: Option<i64>,
     owners_checked: Option<i64>,
@@ -468,13 +468,20 @@ impl View {
                 stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             {
                 let (name, value) = row?;
-                let component = name.strip_prefix("gate:").unwrap_or("gcloud");
+                let component = match name.strip_prefix("gate:") {
+                    Some("recovery") => "import checks",
+                    Some(component) => component,
+                    None => "gcloud",
+                };
                 if let Some(reason) = serde_json::from_str::<Option<String>>(&value)? {
                     gates.push(format!("Gate {}   {}", label(component), label(&reason)));
                 }
             }
             if state::get::<bool>(&tx, "pressure")?.unwrap_or(false) {
-                gates.push("Gate storage   Disk pressure has paused new starts".into());
+                gates.insert(
+                    0,
+                    "Gate storage   Disk pressure has paused new starts".into(),
+                );
             }
         }
         let mut plan = planner::latest(&tx)?;
@@ -488,39 +495,44 @@ impl View {
             })
             .unwrap_or_default();
         let controller = engine::controller(&tx)?;
-        let shadow = state::get::<String>(&tx, "mode")?.as_deref() == Some("shadow");
-        let recovery_generation = state::get::<Option<i64>>(&tx, "recovery_generation")?.flatten();
-        let mode = if controller.is_none() {
-            if shadow {
-                "SHADOW · OFFLINE"
-            } else {
-                "OFFLINE"
+        let execute = state::get::<String>(&tx, "mode")?.as_deref() == Some("execute");
+        let paused = db.paused()?;
+        let mode = match (controller.is_some(), execute, paused) {
+            (false, _, true) => "OFFLINE · PAUSED",
+            (false, _, false) => "OFFLINE",
+            (true, false, true) => "SHADOW · PAUSED",
+            (true, false, false) => "SHADOW",
+            (true, true, _) if state::get::<bool>(&tx, "drain")?.unwrap_or(false) => {
+                "EXECUTE · DRAINING"
             }
-        } else if shadow && recovery_generation == controller {
-            RECOVERY_MODE
-        } else if shadow {
-            if db.paused()? {
-                "SHADOW · PAUSED"
-            } else {
-                "SHADOW"
-            }
-        } else if state::get::<bool>(&tx, "drain")?.unwrap_or(false) {
-            "DRAINING"
-        } else if db.paused()? {
-            "PAUSED"
-        } else {
-            "RUNNING"
+            (true, true, true) => "EXECUTE · PAUSED",
+            (true, true, false) => "EXECUTE",
         };
+        let route_summary = state::get::<serde_json::Value>(&tx, "route_summary")?
+            .as_ref()
+            .and_then(|value| value.as_str())
+            .map(|s| label(s).split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|s| !s.is_empty());
         let generation = state::get::<i64>(&tx, "generation")?;
         let traffic = state::get(&tx, "transport:256")?;
         let mut recovery = BTreeMap::new();
-        if mode == RECOVERY_MODE {
+        // The worker's generation fences its progress only. An epoch that
+        // left the import hold must immediately revert to its current lane.
+        let progress_generation = state::get::<Option<i64>>(&tx, "recovery_generation")?.flatten();
+        if controller.is_some() && progress_generation == controller {
             let mut stmt = tx.prepare(
                 "SELECT e.epoch,s.v FROM epochs e
-                JOIN settings s ON s.k='recovery:' || e.epoch",
+                 JOIN settings s ON s.k='recovery:' || e.epoch
+                 WHERE json_extract(e.data,'$.imported')=1",
             )?;
             for row in stmt.query_map([], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))? {
                 let (epoch, raw) = row?;
+                if !epochs
+                    .iter()
+                    .any(|e| e.epoch == epoch && crate::recovery::eligible(e))
+                {
+                    continue;
+                }
                 match serde_json::from_str::<Recovery>(&raw) {
                     Ok(action) if !action.stage.trim().is_empty() => {
                         recovery.insert(epoch, action);
@@ -617,6 +629,7 @@ impl View {
             at: state::now(),
             node,
             mode,
+            route_summary,
             controller,
             inventory_at,
             owners_checked,
@@ -641,8 +654,7 @@ impl View {
         let t = self.traffic.as_ref()?;
         let owner = e.owner.as_ref()?;
         let age = self.at.saturating_sub(t["at"].as_i64()?);
-        if self.mode != RECOVERY_MODE
-            || self.stale()
+        if self.stale()
             || self.owners_checked.is_none_or(|checked| checked > self.at)
             || !e.imported
             || e.epoch != 256
@@ -741,7 +753,7 @@ impl View {
         rows
     }
     fn shadow(&self) -> bool {
-        self.mode.starts_with("SHADOW") || self.mode == RECOVERY_MODE
+        self.mode.starts_with("SHADOW")
     }
     fn recovery_rows(&self) -> Vec<(&Epoch, &Recovery)> {
         let mut rows = self
@@ -889,20 +901,13 @@ impl View {
     fn activity(&self) -> String {
         let active = self.epochs.iter().filter(|e| self.show_lane(e)).count();
         let held = self.holds().count();
-        if self.mode == RECOVERY_MODE {
-            let label = if self.stale() { "last seen" } else { "active" };
-            let noun = if active == 1 { "job" } else { "jobs" };
-            let mut summary = format!("{active} replay or delivery {noun} {label}");
-            if held > 0 {
-                summary.push_str(&format!("   {held} awaiting review"));
-            }
-            return summary;
+        let label = if self.stale() { "last seen" } else { "active" };
+        let noun = if active == 1 { "lane" } else { "lanes" };
+        let mut summary = format!("{active} {noun} {label}");
+        if held > 0 {
+            summary.push_str(&format!("   {held} held"));
         }
-        if self.stale() {
-            format!("{active} last seen   {held} held")
-        } else {
-            format!("{active} active   {held} held")
-        }
+        summary
     }
     fn verification(&self) -> String {
         let (prior, pending, disputed) = self.backlog();
@@ -1045,17 +1050,24 @@ impl View {
 pub fn text(db: &State, entire: bool) -> Result<String> {
     use std::fmt::Write;
     let v = View::read(db)?;
-    let mut out = format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n",
-        v.headline(),
+    let mut out = format!("{}\n", v.headline());
+    if let Some(route) = &v.route_summary {
+        writeln!(out, "Route   {route}")?;
+    }
+    for line in &v.gates {
+        writeln!(out, "{line}")?;
+    }
+    writeln!(
+        out,
+        "{}\n{}\n{}\n{}\n{}",
         v.proofs(),
         v.verification(),
         v.range(),
         v.confidence(usize::MAX, true),
         v.resources()
-    );
+    )?;
     writeln!(out, "{}    {}", v.freshness(), v.activity())?;
-    if v.mode == RECOVERY_MODE {
+    if !v.recovery.is_empty() {
         writeln!(out, "{}", v.repair_counts(usize::MAX))?;
     }
     let rows = if entire { v.all() } else { v.active() };
@@ -1065,11 +1077,7 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
         "Epoch", "Host", "Phase", "Step"
     )?;
     if rows.is_empty() {
-        if v.mode == RECOVERY_MODE {
-            writeln!(out, "No running replay or delivery jobs.")?;
-        } else {
-            writeln!(out, "No active lanes in the last snapshot.")?;
-        }
+        writeln!(out, "No active lanes in the last snapshot.")?;
     }
     for e in rows {
         writeln!(
@@ -1148,15 +1156,7 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
         }
         let mut holds = v.holds().peekable();
         if holds.peek().is_some() {
-            writeln!(
-                out,
-                "\n{}",
-                if v.mode == RECOVERY_MODE {
-                    "Awaiting review"
-                } else {
-                    "Held epochs"
-                }
-            )?;
+            writeln!(out, "\nHeld epochs")?;
         }
         for e in holds {
             writeln!(
@@ -1167,9 +1167,6 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
                 label(&e.reason)
             )?;
         }
-    }
-    for line in &v.gates {
-        writeln!(out, "{line}")?;
     }
     for (id, reason) in &v.failures {
         writeln!(out, "Status {id}   {reason}")?;
@@ -1488,7 +1485,7 @@ impl View {
                 detail: self.details(e),
             });
         }
-        let only_repair = items.is_empty() && self.mode == RECOVERY_MODE;
+        let only_repair = items.is_empty() && !self.recovery.is_empty();
         items.extend(self.recovery_items(width));
         for e in self.holds() {
             let reason = self
@@ -1500,8 +1497,6 @@ impl View {
                 e.epoch,
                 if e.phase == Phase::External {
                     "Check exit"
-                } else if self.mode == RECOVERY_MODE {
-                    "Awaiting review"
                 } else {
                     "On hold"
                 }
@@ -1756,14 +1751,7 @@ impl View {
                     ),
                 );
             }
-            let rows = if self.mode == RECOVERY_MODE {
-                let state = if e.held || e.phase == Phase::Attention {
-                    "Awaiting review"
-                } else {
-                    "Ticket history"
-                };
-                vec![format!("{:>5}  {state}   {}", e.epoch, label(&e.reason))]
-            } else if width >= 100 {
+            let rows = if width >= 100 && self.recovery.is_empty() {
                 vec![format!(
                     "{:>5}  {:<16} {:>5}  {:>5}  {:>5}  {:<16}  {}",
                     e.epoch,
@@ -1792,7 +1780,7 @@ impl View {
             });
         }
         List {
-            header: if self.mode == RECOVERY_MODE {
+            header: if !self.recovery.is_empty() {
                 Self::repair_header(width)
             } else if width >= 100 {
                 "Epoch  State              Try  Calls   Open  Retry UTC         Reason".into()
@@ -1931,7 +1919,6 @@ impl Browser {
         let medium = w >= 68;
         let compact = h < 19 || self.detail;
         let title = v.headline();
-        let repairing = v.mode == RECOVERY_MODE;
         if title.chars().count() + 2 <= w {
             let mut heading = vec![];
             if wide && title.chars().count() + 16 <= w {
@@ -1959,13 +1946,12 @@ impl Browser {
                 );
                 rows.push(Line::from(format!("{} missing", v.missing)).fg(TEXT));
             }
-            let mode = format!("{}–{}   {}{}", v.first, v.last, v.mode, v.unresolved());
-            if repairing && mode.chars().count() > w {
-                if !compact {
-                    rows.push(
-                        Line::from(format!("{}–{}{}", v.first, v.last, v.unresolved())).fg(TEXT),
-                    );
-                }
+            let mut mode = format!("{}–{}   {}", v.first, v.last, v.mode);
+            if !compact || mode.chars().count() + v.unresolved().len() <= w {
+                mode.push_str(&v.unresolved());
+            }
+            if mode.chars().count() > w {
+                rows.push(Line::from(format!("{}–{}{}", v.first, v.last, v.unresolved())).fg(TEXT));
                 rows.push(Line::from(v.mode).fg(AQUA).bold());
             } else {
                 rows.push(Line::from(mode).fg(MUTED));
@@ -1982,7 +1968,10 @@ impl Browser {
                 rows.push(Line::from(format!("{} new landings", v.landed.len())).fg(OK));
             }
         }
-        if repairing && !self.detail {
+        if let Some(route) = &v.route_summary {
+            rows.push(Line::from(clip(&format!("  Route   {route}"), w)).fg(AQUA));
+        }
+        if !v.recovery.is_empty() && !self.detail && h >= 15 {
             let counts = v.repair_counts(w.saturating_sub(2));
             rows.push(Line::from(format!("  {counts}")).fg(AQUA).bold());
         }
@@ -2040,7 +2029,7 @@ impl Browser {
                 finish.push_str(tag);
             }
             rows.push(Line::from(finish).fg(TEXT).bold());
-            if w < 64 || !compact {
+            if (w < 64 && h >= 12) || !compact {
                 let detail = if w < 64 {
                     tag.to_owned()
                 } else if p.conditional {
@@ -2080,14 +2069,17 @@ impl Browser {
             rows.push(Line::from(format!("  {caption}")).fg(AQUA));
         }
         if !compact && (!v.gates.is_empty() || !v.failures.is_empty()) {
-            rows.push(
-                Line::from(format!(
-                    "  {} gates   {} status errors · 1 to inspect",
-                    v.gates.len(),
-                    v.failures.len()
-                ))
-                .fg(CORAL),
+            let counts = format!(
+                "{} gates   {} status errors · 1 to inspect",
+                v.gates.len(),
+                v.failures.len()
             );
+            let summary = match v.gates.first() {
+                Some(first) if v.gates.len() == 1 && v.failures.is_empty() => first.clone(),
+                Some(first) if w >= 68 => format!("{counts}   {first}"),
+                _ => counts,
+            };
+            rows.push(Line::from(clip(&format!("  {summary}"), w)).fg(CORAL));
         }
         let mut tabs = vec![Span::raw(" ")];
         for (i, name) in TABS.iter().enumerate() {
@@ -2371,7 +2363,7 @@ impl Browser {
                     self.inform("Controller offline. Start run to enable controls.");
                     return Ok(true);
                 }
-                if c != 'f' && state::get::<String>(&db.conn, "mode")?.as_deref() == Some("shadow")
+                if c != 'f' && state::get::<String>(&db.conn, "mode")?.as_deref() != Some("execute")
                 {
                     self.inform("Replay controls are disabled. Press f to replan.");
                     return Ok(true);
@@ -2477,6 +2469,15 @@ mod tests {
         let reader = State::open(&owner.dir, None, false)?;
         Ok((dir, owner, reader))
     }
+    fn held_imports(db: &State) -> Result<()> {
+        for mut e in db.epochs()? {
+            e.imported = true;
+            e.held = true;
+            e.phase = Phase::Attention;
+            db.save(&mut e, "import held")?;
+        }
+        Ok(())
+    }
     fn plan(db: &State) -> Result<()> {
         let at = state::now();
         let p = Plan {
@@ -2525,8 +2526,9 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn live_recovery_tracks_generation_and_keeps_replay_disabled() -> Result<()> {
+    fn repairs_track_generation_without_changing_shadow_controls() -> Result<()> {
         let (_dir, db, reader) = sample()?;
+        held_imports(&db)?;
         plan(&db)?;
         let stamp = state::now();
         let registered = engine::register(&db, false)?;
@@ -2548,7 +2550,7 @@ mod tests {
         state::put(&db.conn, "recovery_generation", &db.generation)?;
         let mut view = View::read(&reader)?;
         view.at = stamp;
-        assert_eq!(view.mode, RECOVERY_MODE);
+        assert_eq!(view.mode, "SHADOW · PAUSED");
         assert!(view.shadow() && view.holds().count() == 0 && view.active().is_empty());
         assert_eq!(
             view.recovery_rows()
@@ -2560,7 +2562,7 @@ mod tests {
         for all in [false, true] {
             let out = text(&reader, all)?;
             for expected in [
-                RECOVERY_MODE,
+                "SHADOW · PAUSED",
                 "1 running",
                 "1 queued",
                 "1 retry",
@@ -2602,7 +2604,7 @@ mod tests {
                     .collect::<Vec<_>>()
                     .join("\n");
                 assert!(
-                    display.contains(RECOVERY_MODE) && display.contains("Coding"),
+                    display.contains("SHADOW · PAUSED") && display.contains("Coding"),
                     "{display}"
                 );
                 assert!(!display.contains("r resume"));
@@ -2629,17 +2631,60 @@ mod tests {
         );
         drop(registered);
         let offline = text(&reader, false)?;
-        assert!(
-            offline.contains("OFFLINE")
-                && !offline.contains(RECOVERY_MODE)
-                && !offline.contains("Coding")
-        );
+        assert!(offline.contains("OFFLINE · PAUSED") && !offline.contains("Coding"));
         assert_eq!(reader.conn.total_changes(), before);
+        Ok(())
+    }
+    #[test]
+    fn route_and_storage_gate_are_visible_without_implying_an_operator_pause() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        let _active = engine::register(&db, true)?;
+        state::put(&db.conn, "pause", &false)?;
+        state::put(&db.conn, "pressure", &true)?;
+        state::put(&db.conn, "recovery_generation", &db.generation)?;
+        let route = "Storage needs 12 GiB · verify the previous checkpoint";
+        state::put(
+            &db.conn,
+            "route_summary",
+            &" Storage needs 12 GiB\n ·   verify the previous checkpoint ",
+        )?;
+        let view = View::read(&reader)?;
+        assert_eq!(view.mode, "EXECUTE");
+        assert_eq!(view.route_summary.as_deref(), Some(route));
+        for entire in [true, false] {
+            let status = text(&reader, entire)?;
+            let mut lines = status.lines();
+            assert!(lines.next().unwrap().ends_with("EXECUTE"));
+            assert_eq!(lines.next().unwrap(), format!("Route   {route}"));
+            assert!(lines.next().unwrap().contains("Disk pressure"));
+            assert_eq!(status.matches(route).count(), 1);
+        }
+        for width in [34, 80, 130] {
+            let lines = Browser::default().compose(&view, width, 24);
+            let display = lines.iter().map(ToString::to_string).collect::<Vec<_>>();
+            let pos = display.iter().position(|s| s.contains("Route   ")).unwrap();
+            assert!(pos < 6 && display[pos].chars().count() <= width);
+            assert!(display[pos].contains("Storage needs 12 GiB"));
+            assert!(display.iter().any(|s| s.contains("Gate storage")));
+        }
+        state::put(&db.conn, "pause", &true)?;
+        assert_eq!(View::read(&reader)?.mode, "EXECUTE · PAUSED");
+        state::put(&db.conn, "drain", &true)?;
+        assert_eq!(View::read(&reader)?.mode, "EXECUTE · DRAINING");
+        state::put(&db.conn, "route_summary", &"Bearer PRIVATE")?;
+        let status = text(&reader, false)?;
+        assert!(!status.contains("PRIVATE"));
+        assert!(status.contains("Route   [sensitive detail withheld]"));
+        for blank in [serde_json::Value::Null, serde_json::json!(" \t ")] {
+            state::put(&db.conn, "route_summary", &blank)?;
+            assert!(!text(&reader, false)?.contains("Route   "));
+        }
         Ok(())
     }
     #[test]
     fn repair_stages_keep_analysis_proposals_and_confirmations_distinct() -> Result<()> {
         let (_dir, db, reader) = sample()?;
+        held_imports(&db)?;
         let _active = engine::register(&db, false)?;
         state::put(&db.conn, "recovery_generation", &db.generation)?;
         let stamp = state::now();
@@ -2710,6 +2755,7 @@ mod tests {
     #[test]
     fn repair_work_precedes_capacity_and_scheduled_rechecks() -> Result<()> {
         let (_dir, db, reader) = sample()?;
+        held_imports(&db)?;
         let _active = engine::register(&db, false)?;
         state::put(&db.conn, "recovery_generation", &db.generation)?;
         let now = state::now();
@@ -2751,15 +2797,13 @@ mod tests {
         let mut e = db.epoch(203)?;
         e.operation = Some(Uuid::new_v4());
         db.save(&mut e, "test")?;
-        assert_eq!(
-            View::read(&reader)?.activity(),
-            "1 replay or delivery job active"
-        );
+        assert_eq!(View::read(&reader)?.activity(), "1 lane active");
         Ok(())
     }
     #[test]
     fn recovery_state_filters_fields_and_keeps_replay_separate() -> Result<()> {
         let (_dir, db, reader) = sample()?;
+        held_imports(&db)?;
         let online = engine::register(&db, false)?;
         state::put(&db.conn, "recovery_generation", &db.generation)?;
         state::put(
@@ -2793,7 +2837,23 @@ mod tests {
         assert!(!out.contains("PRIVATE"));
         drop(online);
         let _enabled = engine::register(&db, true)?;
+        let executing = View::read(&reader)?;
+        assert_eq!(executing.mode, "EXECUTE · PAUSED");
+        assert!(!executing.shadow());
+        assert!(executing.recovery.contains_key(&201));
+        // Releasing an import or dropping the held flag hides even a malformed
+        // old progress record before deserialization, across all projections.
+        let mut released = db.epoch(201)?;
+        released.held = false;
+        db.save(&mut released, "hold released")?;
+        let mut local = db.epoch(202)?;
+        local.imported = false;
+        db.save(&mut local, "import cleared")?;
         assert!(View::read(&reader)?.recovery.is_empty());
+        for entire in [true, false] {
+            let status = text(&reader, entire)?;
+            assert!(!status.contains("Check build") && !status.contains("Unreadable progress"));
+        }
         Ok(())
     }
     #[test]
@@ -2802,7 +2862,7 @@ mod tests {
         let (_dir, _db, r) = sample()?;
         let mut v = View::read(&r)?;
         v.controller = Some(3);
-        v.mode = RECOVERY_MODE;
+        v.mode = "EXECUTE";
         v.at = 2000;
         v.owners_checked = Some(1941);
         let mut e = Epoch::new(256, 1000);

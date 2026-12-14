@@ -2,6 +2,178 @@ use super::*;
 use replay::tests::{fixture, login, metadata};
 use tempfile::TempDir;
 
+#[test]
+fn restore_precedes_intake_even_if_fresh_epoch_is_older() {
+    use storage::Phase as S;
+    let mut fresh = Epoch::new(202, 1);
+    fresh.phase = Phase::Planned;
+    let mut download = Epoch::new(203, 2);
+    download.phase = Phase::Acquire;
+    let mut warmup = Epoch::new(204, 3);
+    warmup.phase = Phase::Warmup;
+    warmup.attempt = 1;
+    let id = Uuid::new_v4();
+    warmup.artifacts.push(id);
+    let mut delivery = Epoch::new(205, 4);
+    delivery.phase = Phase::LocalChecks;
+    let mut inventory = [storage::StorageSummary {
+        id,
+        node: "test".into(),
+        epoch: 204,
+        kind: Kind::Snapshot,
+        phase: S::RemoteOnly,
+        creator: "e204-a1".into(),
+        bytes: 14,
+        reason: String::new(),
+        age_secs: 1,
+        consumers: vec![],
+        measured_free: None,
+        scratch_set: Some(Uuid::new_v4()),
+    }];
+    let parked = dispatch_rank(&warmup, &inventory);
+    assert!(parked < dispatch_rank(&download, &inventory));
+    assert!(parked < dispatch_rank(&fresh, &inventory));
+    inventory[0].phase = S::Cleared;
+    let installed = dispatch_rank(&warmup, &inventory);
+    assert!(installed < parked);
+    assert!(dispatch_rank(&delivery, &inventory) < installed);
+}
+
+#[test]
+fn queue_backfills_around_oversized_requests_but_respects_real_priority() {
+    assert_eq!(queue_charge(100, &mut [(true, 1, 209, 101)]), 0);
+    assert_eq!(
+        queue_charge(100, &mut [(true, 1, 209, 101), (true, 2, 210, 75)]),
+        75
+    );
+    assert_eq!(
+        queue_charge(100, &mut [(true, 1, 209, 100), (false, 2, 210, 20)]),
+        20
+    );
+    assert_eq!(queue_charge(0, &mut [(false, 2, 210, 20)]), 0);
+    assert_eq!(
+        queue_charge(
+            100,
+            &mut [(true, 1, 212, 80), (false, 1, 210, 20), (false, 2, 211, 20)]
+        ),
+        100
+    );
+    assert_eq!(
+        queue_charge(100, &mut [(false, 1, 210, 20), (false, 2, 211, 20)]),
+        20
+    );
+}
+
+#[test]
+fn broken_receipt_keeps_its_claim_without_blocking_peer_collection() -> Result<()> {
+    let (tmp, mut plan) = fixture();
+    let first = plan.epoch;
+    let db = State::open(
+        &tmp.path().join("state"),
+        Some(Campaign::new(
+            node()?,
+            first,
+            first + 1,
+            tmp.path().join("data"),
+        )?),
+        true,
+    )?;
+    let mut orders = Vec::new();
+    for n in first..=first + 1 {
+        plan.epoch = n;
+        let mut e = db.epoch(n)?;
+        e.transition(Phase::Planned, "fixture")?;
+        orders.push(intent(&db, &mut e, &plan, Action::Probe(login()))?.0);
+    }
+    let bad = orders[0].dir.join("owner.json");
+    publish(&bad, b"{")?;
+    let polled = poll(&db)?;
+    assert!(polled.changed && polled.unresolved);
+    assert_eq!(db.epoch(first)?.operation, Some(orders[0].id));
+    assert_eq!(db.epoch(first + 1)?.operation, None);
+    let key = format!("gate:worker:{first}");
+    assert!(get::<Option<String>>(&db.conn, &key)?.flatten().is_some());
+    assert!(!poll(&db)?.changed);
+    fs::remove_file(bad)?;
+    let polled = poll(&db)?;
+    assert!(polled.changed && !polled.unresolved);
+    assert!(get::<Option<String>>(&db.conn, &key)?.flatten().is_none());
+    assert!(
+        db.epochs()?
+            .iter()
+            .all(|e| e.operation.is_none() && e.restart_after > now())
+    );
+    Ok(())
+}
+
+#[test]
+fn source_check_and_admission_readiness_are_disjoint() -> Result<()> {
+    let (_root, db, mut e, _) = campaign()?;
+    e.phase = Phase::Reconcile;
+    e.imported = true;
+    e.inventory = "missing".into();
+    put(&db.conn, "pause", &false)?;
+    assert!(crate::recovery::eligible(&e));
+    e.operation = Some(Uuid::new_v4());
+    assert!(!crate::recovery::eligible(&e));
+    e.operation = None;
+    e.imported = false;
+    assert!(!crate::recovery::eligible(&e));
+    e.phase = Phase::Acquire;
+    assert!(!ready_for_dispatch(&db, &e)?);
+    e.phase = Phase::Warmup;
+    assert!(ready_for_dispatch(&db, &e)?);
+    put(
+        &db.conn,
+        "status_failures",
+        &BTreeMap::from([(e.epoch, "blocked")]),
+    )?;
+    assert!(!ready_for_dispatch(&db, &e)?);
+    e.epoch += 1;
+    assert!(ready_for_dispatch(&db, &e)?);
+    Ok(())
+}
+
+#[test]
+fn routes_deduplicate_joint_inputs_and_charge_staging_without_admitting() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let db = State::open(
+        &tmp.path().join("state"),
+        Some(Campaign::new(node()?, 258, 269, tmp.path().join("data"))?),
+        true,
+    )?;
+    for n in [258, 267, 268, 269] {
+        let mut e = db.epoch(n)?;
+        e.imported = true;
+        e.inventory = "missing".into();
+        e.held = n == 269;
+        db.save(&mut e, "fixture")?;
+        if n != 258 {
+            put(
+                &db.conn,
+                &format!("recovery:{n}"),
+                &json!({"budget":{"needed":100,"inputs":{"first":267,"through":270,"input_measured":true}}}),
+            )?;
+        }
+    }
+    put(&db.conn, "storage_overlap_bytes", &10)?;
+    let mut plan = planner::replan(&db, &Limits::default())?;
+    plan.free = 200;
+    plan.floor = 80;
+    plan.growth = 20;
+    routes::report(&db, None, &plan, true, true)?;
+    let report = get::<Value>(&db.conn, "routes")?.unwrap();
+    assert_eq!(report["after_reserves_bytes"], 90);
+    assert_eq!(report["independent_input_checks"][0]["epoch"], 258);
+    assert_eq!(report["joint_inputs"], json!([267, 268]));
+    assert_eq!(report["import_holds"], json!([269]));
+    assert_eq!(report["cohort_estimates"].as_array().unwrap().len(), 1);
+    assert_eq!(report["disk_only_projection"][0]["shortfall_bytes"], 10);
+    assert_eq!(report["execution_release_current"], false);
+    assert!(db.paused()? && db.epochs()?.iter().all(|e| e.operation.is_none()));
+    Ok(())
+}
+
 fn campaign() -> Result<(TempDir, State, Epoch, ReplayPlan)> {
     let (tmp, mut plan) = fixture();
     let root = tmp.path();

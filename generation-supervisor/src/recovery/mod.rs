@@ -3,6 +3,7 @@
 //! destination or executor. No changes to imported epochs or their artifacts.
 mod agent;
 mod capacity;
+pub(crate) use capacity::group;
 mod checkpoint;
 mod checks;
 pub(crate) mod traffic;
@@ -222,7 +223,18 @@ fn receipts(db: &State, n: u64, sudo: bool) -> Result<V> {
     let refs = row["gate_evidence"].as_array().context("no receipts")?;
     // Read recent, relevant samples, not thousands of superseded decisions.
     let post = evidence_row(db, n, "post_cut", None)?.unwrap_or_else(|| json!([]));
-    let selected = select(n, refs, post.as_array().context("post-cut")?);
+    let mut selected = select(n, refs, post.as_array().context("post-cut")?);
+    // The imported predecessor lists only a host pressure qualification.
+    // Include the archived private tail for estimates, never for enrollment.
+    if n == 259
+        && get::<String>(&db.conn, "import")?.as_deref()
+            == Some("5e5cdb064685c3fb80af52274345be2248a30805c836e65ca8d45288ad10ea45")
+    {
+        selected.push(json!({
+            "path":"/home/ubuntu/.jetstreamer-private/epoch259-source-preparation.hmlTd7/preflight-fr2-259-260-private-tail.json",
+            "sha256":"48bfdb83140ab1886957c29290c7c1297a7c6fc29865c9949180428e874500c5"
+        }));
+    }
     for reference in &selected {
         let bound: Bound = serde_json::from_value(reference.clone())?;
         let Ok(v) = foundation::read_metadata(&bound, sudo) else {
@@ -312,7 +324,7 @@ fn priority(n: u64) -> u64 {
         _ => n,
     }
 }
-fn eligible(e: &Epoch) -> bool {
+pub(crate) fn eligible(e: &Epoch) -> bool {
     e.imported
         && e.operation.is_none()
         && (e.held || e.inventory == "missing")
@@ -375,9 +387,8 @@ impl Recovery {
             db.config.first == 201
                 && db.config.last == 300
                 && db.config.node == node()?
-                && db.paused()?
                 && get::<String>(&db.conn, "import")?.is_some(),
-            "source recovery requires the paused local Foundation import"
+            "import checks require the local Foundation import"
         );
         let cfg = agent::Config::new(o.repository, o.revision, o.codex, db.dir.clone())?;
         let probe_gcs = o.probe_gcs || o.billing_project.is_some();
@@ -756,7 +767,6 @@ impl Recovery {
         Ok(())
     }
     pub fn tick(&mut self, db: &State, sudo: bool) -> Result<()> {
-        ensure!(db.paused()?, "recovery lost production pause");
         self.collect(db)?;
         let cloud = self.cloud(db);
         if now() < self.next_poll {

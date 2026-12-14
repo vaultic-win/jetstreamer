@@ -62,6 +62,7 @@ mod local;
 pub use local::privileged_census;
 mod manage;
 pub use manage::{maintain, probe};
+pub(crate) use manage::{resuming, rotate};
 mod pressure;
 mod remote;
 mod scratch;
@@ -327,6 +328,42 @@ pub fn explain(db: &Connection, node: &str) -> Result<Vec<StorageSummary>> {
     Ok(out)
 }
 
+/// Inventory only. A fresh filesystem, reference and deadline check is
+/// still required before working on any returned set.
+pub(crate) fn cold_candidates(
+    db: &Connection,
+    node: &str,
+    epochs: &[crate::state::Epoch],
+) -> Result<BTreeMap<Uuid, u64>> {
+    let mut q = db.prepare("SELECT data FROM storage_artifacts WHERE node=?")?;
+    let mut result = BTreeMap::new();
+    for row in q.query_map([node], |r| r.get::<_, String>(0))? {
+        let a: Artifact = serde_json::from_str(&row?)?;
+        if let Some(e) = epochs.iter().find(|e| e.epoch == a.epoch)
+            && a.cold(e)
+        {
+            result.insert(a.id, a.manifest.allocated());
+        }
+    }
+    Ok(result)
+}
+impl Artifact {
+    fn cold(&self, e: &crate::state::Epoch) -> bool {
+        matches!(self.phase, Retained | Cleared)
+            && matches!(self.kind, Kind::Snapshot | Kind::Cache | Kind::Ledger)
+            && self.blocker(true).is_none()
+            && self.blocker(false).is_some()
+            && !e.imported
+            && !e.held
+            && e.owner.is_none()
+            && e.operation.is_none()
+            && e.landed.is_none()
+            && e.artifacts.contains(&self.id)
+            && self.epoch == e.epoch
+            && self.creator == format!("e{}-a{}", e.epoch, e.attempt)
+    }
+}
+
 pub struct Store<'a> {
     db: &'a Connection,
     node: String,
@@ -397,6 +434,35 @@ impl<'a> Store<'a> {
         let a: Artifact = serde_json::from_str(&data)?;
         ensure!(a.id == id, "wrong artifact");
         Ok(a)
+    }
+    /// A remote snapshot may compete for a launch slot. The result is
+    /// sizing information only. Installation and cleanup must still finish.
+    pub(crate) fn resume_bytes(
+        &self,
+        e: &crate::state::Epoch,
+        scope: &ScratchScope,
+    ) -> Result<Option<(Uuid, u64)>> {
+        let id = *e.artifacts.first().context("missing input")?;
+        let a = self.load(id)?;
+        if e.phase != crate::state::Phase::Warmup
+            || e.held
+            || e.imported
+            || e.operation.is_some()
+            || e.owner.is_some()
+            || e.landed.is_some()
+            || a.phase != RemoteOnly
+            || a.kind != Kind::Snapshot
+            || a.epoch != e.epoch
+            || a.creator != format!("e{}-a{}", e.epoch, e.attempt)
+            || !a
+                .set
+                .as_ref()
+                .context("missing restore record")?
+                .automatic(&a, scope)?
+        {
+            return Ok(None);
+        }
+        Ok(Some((id, a.manifest.logical())))
     }
     fn save(&self, a: &mut Artifact, next: Phase, event: &str, detail: &str) -> Result<()> {
         self.fence()?;

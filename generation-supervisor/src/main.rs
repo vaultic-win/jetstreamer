@@ -71,7 +71,8 @@ enum Cmd {
     },
     /// Attach a read-only terminal to the controller. Ctrl+C detaches.
     Tui,
-    /// Show a source recovery job and its latest checked proposal.
+    /// Inspect import checks and the latest source proposal.
+    #[command(name = "diagnose", alias = "recovery")]
     Recovery {
         #[arg(long)]
         epoch: u64,
@@ -88,8 +89,11 @@ enum Cmd {
         sudo_read: bool,
         #[arg(long, requires = "sha256")]
         execute: Option<PathBuf>,
-        /// Audit imported holds and run isolated Astra Ultra repair turns.
-        #[arg(long, conflicts_with_all=["once","execute","range"],requires_all=["revision","codex"])]
+        /// Follow operator-approved releases supplied with bind, including after restart.
+        #[arg(long, conflicts_with_all=["once","execute"])]
+        follow: bool,
+        /// Check imported holds and run isolated repair turns alongside other work.
+        #[arg(long="repair-source", alias="recover", conflicts_with_all=["once","range"],requires_all=["revision","codex"])]
         recover: Option<PathBuf>,
         /// Exact source commit to analyze.
         #[arg(long, requires = "recover")]
@@ -107,6 +111,22 @@ enum Cmd {
         sha256: Option<String>,
         #[arg(long, requires = "execute")]
         resume: bool,
+    },
+    /// Queue an approved release for the running --follow controller.
+    Bind {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        sha256: String,
+    },
+    /// Show capacity and admission decisions from the last planning cycle.
+    Routes,
+    /// Inspect one epoch's replay inputs offline, even before a release exists.
+    CheckInputs {
+        #[arg(long)]
+        template: PathBuf,
+        #[arg(long)]
+        epoch: u64,
     },
     /// Print an editable enrollment scaffold without discovering credentials.
     Template,
@@ -344,6 +364,7 @@ fn main() -> Result<()> {
             headless,
             sudo_read,
             execute,
+            follow,
             recover,
             revision,
             codex,
@@ -378,6 +399,7 @@ fn main() -> Result<()> {
                 None => None,
             };
             let opt = engine::Options {
+                follow,
                 recovery,
                 config,
                 once,
@@ -442,6 +464,31 @@ fn main() -> Result<()> {
                         valid_until: 0,
                         transfers: Default::default(),
                     })
+                }
+                Cmd::Bind { config, sha256 } => {
+                    engine::bind(&db, config, sha256)?;
+                    println!("Release queued. Check routes for validation and pause state.");
+                    Ok(())
+                }
+                Cmd::Routes => print(&get::<serde_json::Value>(&db.conn, "routes")?),
+                Cmd::CheckInputs { template, epoch } => {
+                    ensure!(
+                        (db.config.first..=db.config.last).contains(&epoch),
+                        "outside campaign"
+                    );
+                    let data: serde_json::Value = serde_json::from_slice(&fs::read(template)?)?;
+                    let source: replay::ReplayTemplate =
+                        serde_json::from_value(data.get("replay").cloned().unwrap_or(data))?;
+                    let p = source
+                        .expand(epoch, epoch)?
+                        .pop()
+                        .context("missing epoch plan")?;
+                    ensure!(p.reader.is_some(), "current reader plan required");
+                    p.verify_enrollment()?;
+                    print(
+                        &serde_json::json!({"epoch":epoch,"runtime":replay::runtime(epoch)?,
+                        "snapshot_bytes":p.snapshot.size,"inputs_checked":true,"admission":false}),
+                    )
                 }
                 Cmd::Recovery { epoch } => {
                     print(&generation_supervisor::recovery::explain(&db, epoch)?)
@@ -529,4 +576,41 @@ fn main() -> Result<()> {
 
 fn executor_entry(dir: &std::path::Path) -> Result<()> {
     generation_supervisor::executor::worker(dir)
+}
+
+#[cfg(test)]
+mod commands {
+    use super::*;
+    #[test]
+    fn checks_can_run_during_execution_and_follow_never_implies_resume() {
+        let common = [
+            "gs",
+            "run",
+            "--repair-source",
+            "/repo",
+            "--revision",
+            "abc",
+            "--codex",
+            "/bin/codex",
+        ];
+        let parse = |extra: &[&str]| Cli::try_parse_from(common.iter().chain(extra));
+        assert!(parse(&["--follow"]).is_ok());
+        assert!(parse(&["--execute", "/plan", "--sha256", "hash"]).is_ok());
+        assert!(parse(&["--follow", "--resume"]).is_err());
+        assert!(parse(&["--follow", "--once"]).is_err());
+        assert!(parse(&["--follow", "--execute", "/plan", "--sha256", "hash"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "gs",
+                "run",
+                "--recover",
+                "/repo",
+                "--revision",
+                "abc",
+                "--codex",
+                "/bin/codex"
+            ])
+            .is_ok()
+        );
+    }
 }
