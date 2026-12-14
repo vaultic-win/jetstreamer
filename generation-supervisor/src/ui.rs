@@ -650,7 +650,7 @@ impl View {
         })
     }
 
-    fn traffic_line(&self, e: &Epoch) -> Option<String> {
+    fn traffic_sample(&self, e: &Epoch) -> Option<(&serde_json::Value, i64)> {
         let t = self.traffic.as_ref()?;
         let owner = e.owner.as_ref()?;
         let age = self.at.saturating_sub(t["at"].as_i64()?);
@@ -658,6 +658,7 @@ impl View {
             || self.owners_checked.is_none_or(|checked| checked > self.at)
             || !e.imported
             || e.epoch != 256
+            || e.operation.is_some()
             || e.phase != Phase::External
             || owner.phase != "upload-readback"
             || !owner.matched
@@ -670,6 +671,26 @@ impl View {
         {
             return None;
         }
+        Some((t, age))
+    }
+
+    fn live_reader(&self, e: &Epoch) -> Option<crate::legacy_exit::public_reader::Reader> {
+        let (t, _) = self.traffic_sample(e)?;
+        if t["generation"].as_i64()? != self.controller? {
+            return None;
+        }
+        let reader: crate::legacy_exit::public_reader::Reader =
+            serde_json::from_value(t.get("public_reader")?.clone()).ok()?;
+        let owner = e.owner.as_ref()?;
+        (reader.pid > 1
+            && reader.pid != owner.pid
+            && reader.ticks > 0
+            && reader.ticks >= owner.ticks)
+            .then_some(reader)
+    }
+
+    fn traffic_line(&self, e: &Epoch) -> Option<String> {
+        let (t, age) = self.traffic_sample(e)?;
         let rate = |key: &str| {
             t[key]
                 .as_u64()
@@ -699,8 +720,13 @@ impl View {
                 n => format!("Service limit in {} · ", duration(n)),
             })
             .unwrap_or_default();
+        let pending = if self.live_reader(e).is_some() {
+            "playback result pending"
+        } else {
+            "verified bytes pending"
+        };
         Some(format!(
-            "{timer}{rates} · {} ago · verified bytes pending",
+            "{timer}{rates} · {} ago · {pending}",
             duration(age)
         ))
     }
@@ -765,6 +791,9 @@ impl View {
         rows
     }
     fn row_phase(&self, e: &Epoch) -> String {
+        if self.live_reader(e).is_some() {
+            return "Public playback".into();
+        }
         self.recovery
             .get(&e.epoch)
             .filter(|_| !self.show_lane(e))
@@ -1227,6 +1256,12 @@ impl View {
         }
         if e.phase == Phase::External {
             lines.push("External job. Observation only.".into());
+            if let Some(reader) = self.live_reader(e) {
+                lines.push(format!(
+                    "Public reader PID {} · 4 threads · awaiting verification receipt",
+                    reader.pid
+                ));
+            }
             if let Some(traffic) = self.traffic_line(e) {
                 lines.push(traffic);
             }
@@ -1438,7 +1473,7 @@ impl View {
             );
             let (tps, sps, speed) = current_rates(e, self.at);
             let p = self.progress(e);
-            let name = phase(e);
+            let name = self.row_phase(e);
             let metrics = if tps == "—" && sps == "—" && speed == "—" {
                 if e.phase == Phase::External {
                     "External job · progress unknown".to_owned()
@@ -2893,6 +2928,44 @@ mod tests {
             serde_json::json!({"at":1990,"boot":"b","iid":"a".repeat(32),"pid":12,"ticks":14,
             "rx_bps":0,"tx_bps":0,"intervals":[{"start":1810,"end":1900,"rx":0,"tx":0},{"start":1900,"end":1990,"rx":0,"tx":0}]}),
         );
+        assert_eq!(v.row_phase(&e), "Upload/readback");
+        let t = v.traffic.as_mut().unwrap();
+        t["generation"] = serde_json::json!(3);
+        t["public_reader"] = serde_json::json!({"pid":14,"ticks":25});
+        assert_eq!(v.row_phase(&e), "Public playback");
+        assert!(
+            v.traffic_line(&e)
+                .unwrap()
+                .contains("playback result pending")
+        );
+        assert_eq!(v.progress(&e), "—");
+        assert_eq!(e.owner.as_ref().unwrap().phase, "upload-readback");
+        v.epochs = vec![e.clone()];
+        assert!(v.lanes(120).items[0].rows[0].contains("Public playback"));
+        assert!(
+            v.details(&e)
+                .iter()
+                .any(|line| line.contains("Public reader PID 14"))
+        );
+        for checked in [None, Some(1800), Some(2001)] {
+            v.owners_checked = checked;
+            assert_eq!(v.row_phase(&e), "Upload/readback");
+        }
+        v.owners_checked = Some(1941);
+        for (key, bad) in [
+            ("generation", serde_json::json!(2)),
+            ("at", serde_json::json!(1849)),
+            ("at", serde_json::json!(2001)),
+            ("pid", serde_json::json!(10)),
+            ("public_reader", serde_json::json!({"pid":12,"ticks":25})),
+            ("public_reader", serde_json::json!({"pid":16,"ticks":13})),
+        ] {
+            let old = v.traffic.as_mut().unwrap()[key].take();
+            v.traffic.as_mut().unwrap()[key] = bad;
+            assert_eq!(v.row_phase(&e), "Upload/readback");
+            v.traffic.as_mut().unwrap()[key] = old;
+        }
+        v.traffic.as_mut().unwrap()["public_reader"] = serde_json::Value::Null;
         let quiet = v.traffic_line(&e).unwrap();
         assert!(quiet.contains("no byte change for 3m 00s"));
         assert!(quiet.contains("verified bytes pending"));

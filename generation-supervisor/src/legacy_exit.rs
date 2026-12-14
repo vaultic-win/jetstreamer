@@ -11,6 +11,7 @@ use std::{
     process::Command,
 };
 mod playback;
+pub(crate) use playback::live as public_reader;
 
 const RUN: &str = "/var/lib/jetstreamer/horizon231-99958116-retained-runtime-dec13-v2";
 const VERIFY: &str =

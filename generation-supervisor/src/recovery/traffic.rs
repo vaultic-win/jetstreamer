@@ -2,6 +2,7 @@
 //! and go between observations. These rates cannot establish archive progress.
 use crate::{
     foundation,
+    legacy_exit::public_reader,
     state::{self, Epoch, Owner, State},
 };
 use anyhow::{Context, Result, ensure};
@@ -87,6 +88,10 @@ struct Traffic {
     pid: u32,
     ticks: u64,
     sockets: Vec<Socket>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public_reader: Option<public_reader::Reader>,
+    #[serde(default)]
+    generation: i64,
     #[serde(default)]
     intervals: Vec<Interval>,
     #[serde(default)]
@@ -155,6 +160,8 @@ fn estimate(owner: &Owner, at: i64, sockets: Vec<Socket>, prior: Option<&Traffic
         pid: owner.pid,
         ticks: owner.ticks,
         sockets,
+        public_reader: None,
+        generation: 0,
         intervals: Vec::new(),
         service_seconds_left: None,
         rx_bps: None,
@@ -264,6 +271,45 @@ fn monotonic_us() -> Option<u64> {
         .checked_add(time.tv_nsec as u64 / 1000)
 }
 
+fn tcp_sockets(sudo: bool) -> Result<Vec<Socket>> {
+    let mut cmd = if sudo {
+        let mut c = Command::new("/usr/bin/sudo");
+        c.args(["-n", "/usr/bin/ss"]);
+        c
+    } else {
+        Command::new("/usr/bin/ss")
+    };
+    let output = cmd
+        .arg("-tinHe")
+        .arg(format!("cgroup = {GROUP}"))
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .context("TCP observation unavailable")?;
+    parse(
+        std::str::from_utf8(&output.stdout)
+            .ok()
+            .context("invalid TCP observation")?,
+    )
+}
+
+fn phase_sample(
+    owner: &Owner,
+    at: i64,
+    sockets: Vec<Socket>,
+    old: Option<&Traffic>,
+    reader: Option<public_reader::Reader>,
+    generation: i64,
+) -> Traffic {
+    // Keep parent sockets from carrying pre-playback rates into a new phase.
+    let prior = old.filter(|p| p.public_reader == reader && p.generation == generation);
+    let mut sample = estimate(owner, at, sockets, prior);
+    sample.public_reader = reader;
+    sample.generation = generation;
+    sample
+}
+
 pub(super) fn sample(db: &State, e: &Epoch, sudo: bool, units: &serde_json::Value) -> Result<()> {
     let owner = e.owner.as_ref().context("missing legacy uploader")?;
     ensure!(
@@ -281,29 +327,12 @@ pub(super) fn sample(db: &State, e: &Epoch, sudo: bool, units: &serde_json::Valu
             && foundation::matches_process(owner, sudo),
         "unconfirmed legacy uploader"
     );
-    let mut cmd = if sudo {
-        let mut c = Command::new("/usr/bin/sudo");
-        c.args(["-n", "/usr/bin/ss"]);
-        c
-    } else {
-        Command::new("/usr/bin/ss")
-    };
-    let output = cmd
-        .arg("-tinHe")
-        .arg(format!("cgroup = {GROUP}"))
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .context("TCP observation unavailable")?;
+    // Keep independent evidence when the socket sample is unavailable.
+    // An empty set supplies no rates and invalidates the previous baseline.
+    let sockets = tcp_sockets(sudo).unwrap_or_default();
     let at = state::now();
     let remaining = monotonic_us().and_then(|t| service_budget(&units[UNIT], owner, t));
-    let sockets = parse(
-        std::str::from_utf8(&output.stdout)
-            .ok()
-            .context("invalid TCP observation")?,
-    )?;
-    drop(output);
+    let reader = public_reader::sample(owner, sudo);
     // Recheck boot, service invocation, PID, process start ticks, executable,
     // and both systemd and process cgroups before accepting the sample.
     ensure!(
@@ -312,7 +341,7 @@ pub(super) fn sample(db: &State, e: &Epoch, sudo: bool, units: &serde_json::Valu
     );
     db.transaction(|c| {
         let old = state::get::<Traffic>(c, KEY)?;
-        let mut sample = estimate(owner, at, sockets, old.as_ref());
+        let mut sample = phase_sample(owner, at, sockets, old.as_ref(), reader, db.generation);
         sample.service_seconds_left = remaining;
         state::put(c, KEY, &sample)
     })
@@ -474,6 +503,40 @@ mod tests {
                 tx_bps: 0,
                 quiet_seconds: 600
             })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reader_or_controller_change_resets_tcp_trend_without_changing_the_owner() -> Result<()> {
+        let o = owner();
+        let sockets = || parse(&row(1, "a", "bytes_received:42 bytes_sent:10"));
+        let child = public_reader::Reader { pid: 34, ticks: 55 };
+        let a = phase_sample(&o, 10, sockets()?, None, None, 4);
+        let b = phase_sample(&o, 70, sockets()?, Some(&a), Some(child), 4);
+        assert!(b.rx_bps.is_none());
+        assert_eq!(b.pid, o.pid);
+        assert_eq!(b.public_reader, Some(child));
+        let c = phase_sample(&o, 130, sockets()?, Some(&b), Some(child), 4);
+        assert_eq!(c.rx_bps, Some(0));
+        for (r, g) in [
+            (None, 4),
+            (Some(child), 5),
+            (Some(public_reader::Reader { pid: 34, ticks: 65 }), 4),
+        ] {
+            let d = phase_sample(&o, 190, sockets()?, Some(&c), r, g);
+            assert!(d.rx_bps.is_none() && d.intervals.is_empty());
+            assert_eq!(d.public_reader, r);
+        }
+        let d = phase_sample(&o, 190, vec![], Some(&c), Some(child), 4);
+        assert!(d.rx_bps.is_none() && d.intervals.is_empty());
+        assert_eq!(d.public_reader, Some(child));
+        let mut old = serde_json::to_value(a)?;
+        old.as_object_mut().unwrap().remove("generation");
+        assert!(
+            serde_json::from_value::<Traffic>(old)?
+                .public_reader
+                .is_none()
         );
         Ok(())
     }

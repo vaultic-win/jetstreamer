@@ -6,18 +6,51 @@ use anyhow::{Context, Result, ensure};
 pub(super) const READER: &str = "0b621998bc359a3c3264c3e321c7efafd0741675";
 const SCRATCH: &str = "/var/lib/jetstreamer/horizon256-reader-scratch-dec12-v1";
 const PUBLIC: &str = "https://pub-e7795f13d2d04a5f829e49e8f3ef3011.r2.dev/";
+pub(crate) mod live;
+const PLUGIN: &str =
+    "/var/lib/jetstreamer/horizon296-current-reader-build-v1/output/horizon_pipeline";
+const PLUGIN_SHA: &str = "fc323fb87f4e11e613140961a29539f29c9512199fb252dfb9035b3a66668bc0";
 const OUTPUT: &str = "/home/ubuntu/.jetstreamer-private/qualification-256-singleton-v1/output";
 const PLAN: &str =
     "/var/lib/jetstreamer/horizon256-current-reader-preparation-v1/epoch-256-plan.json";
 const PLAN_SHA: &str = "584b901da483aa591cbd6b150c0d1729b65203cf36712ca78a0b1a5762442ddf";
 
-fn directory(path: &str, pid: u32) -> Option<String> {
+fn reader_dir<'a>(path: &'a str, pid: u32, leaf: &str) -> Option<&'a str> {
+    let dir = path.strip_suffix(leaf)?;
     let prefix = format!("{SCRATCH}/epoch-256-{pid}-");
-    let suffix = path
-        .strip_prefix(&prefix)?
-        .strip_suffix("/remote-playback-acceptance.json")?;
+    let suffix = dir.strip_prefix(&prefix)?;
     let tag = suffix.parse::<u128>().ok()?;
-    (tag != 0 && tag.to_string() == suffix).then(|| format!("{prefix}{tag}"))
+    (tag != 0 && tag.to_string() == suffix).then_some(dir)
+}
+
+fn directory(path: &str, pid: u32) -> Option<String> {
+    reader_dir(path, pid, "/remote-playback-acceptance.json").map(str::to_owned)
+}
+
+fn invocation(dir: &str, public: bool) -> Vec<String> {
+    let source = if public { PUBLIC } else { OUTPUT };
+    let name = if public {
+        "remote-plugin"
+    } else {
+        "local-plugin"
+    };
+    let mut expected = vec![
+        PLUGIN.to_owned(),
+        "256".into(),
+        source.into(),
+        "--verify-only".into(),
+        "--threads".into(),
+        "4".into(),
+        "--verification-report".into(),
+        format!("{dir}/{name}.json"),
+    ];
+    if public {
+        expected.extend([
+            "--archive-inventory".into(),
+            format!("{dir}/public-archive-inventory.json"),
+        ]);
+    }
+    expected
 }
 
 fn matches_reports(a: &V, b: &V) -> bool {
@@ -130,32 +163,9 @@ pub(super) fn check(r: &mut Receipts, owner: &Owner, launch: &V, receipt: &V) ->
         ("local_report", "local-plugin", &play["local_playback"]),
         ("public_report", "remote-plugin", &remote["playback"]),
     ] {
-        let plugin =
-            "/var/lib/jetstreamer/horizon296-current-reader-build-v1/output/horizon_pipeline";
-        let source = if key == "local_report" {
-            OUTPUT
-        } else {
-            PUBLIC
-        };
-        let mut expected = vec![
-            plugin.to_owned(),
-            "256".into(),
-            source.into(),
-            "--verify-only".into(),
-            "--threads".into(),
-            "4".into(),
-            "--verification-report".into(),
-            format!("{dir}/{name}.json"),
-        ];
-        if key == "public_report" {
-            expected.extend([
-                "--archive-inventory".into(),
-                format!("{dir}/public-archive-inventory.json"),
-            ]);
-        }
+        let expected = invocation(&dir, key == "public_report");
         ensure!(
-            result["pipeline"]
-                == json!({"path":plugin,"sha256":"fc323fb87f4e11e613140961a29539f29c9512199fb252dfb9035b3a66668bc0"})
+            result["pipeline"] == json!({"path":PLUGIN,"sha256":PLUGIN_SHA})
                 && result["invocation"] == json!(expected),
             "foreign reader invocation"
         );
