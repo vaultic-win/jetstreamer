@@ -224,6 +224,10 @@ impl View {
             .any(|g| g.starts_with("Gate storage   Disk pressure"))
         {
             Some("storage pressure")
+        } else if self.gates.iter().any(|g| {
+            g.starts_with("Gate storage   ") && !g.starts_with("Gate storage   Recheck capacity")
+        }) {
+            Some("storage check")
         } else if !self.stale()
             && self.owners_checked.is_some()
             && self

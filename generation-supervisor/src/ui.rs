@@ -562,7 +562,7 @@ impl View {
             (true, true, true) => "EXECUTE · PAUSED",
             (true, true, false) => "EXECUTE",
         };
-        let route_summary = state::get::<serde_json::Value>(&tx, "route_summary")?
+        let mut route_summary = state::get::<serde_json::Value>(&tx, "route_summary")?
             .as_ref()
             .and_then(|value| value.as_str())
             .map(|s| label(s).split_whitespace().collect::<Vec<_>>().join(" "))
@@ -628,22 +628,37 @@ impl View {
             (rank, std::cmp::Reverse(s.bytes), s.epoch)
         });
         if state::get::<bool>(&tx, "pressure")?.unwrap_or(false) {
-            let message = if storage.iter().any(|row| {
-                matches!(
-                    row.phase,
-                    storage::Phase::Reserved
-                        | storage::Phase::Uploading
-                        | storage::Phase::Verifying
-                        | storage::Phase::Restoring
-                        | storage::Phase::Installing
-                        | storage::Phase::Deleting
-                )
-            }) {
-                "Gate storage   Recheck capacity between R2 batches"
+            // A failed rotation freezes admission too. Its actual cause
+            // takes precedence over a generic disk-pressure diagnosis.
+            if let Some(index) = gates.iter().position(|s| s.starts_with("Gate storage   ")) {
+                let mut reason = gates.remove(index);
+                if reason == "Gate storage   stale storage forecast" {
+                    reason = "Gate storage   Waiting for a fresh capacity check".into();
+                }
+                gates.insert(0, reason);
+                if let Some(route) = &mut route_summary
+                    && route.starts_with("storage pressure ·")
+                {
+                    *route = route.replacen("storage pressure", "storage check", 1);
+                }
             } else {
-                "Gate storage   Disk pressure has paused new starts"
-            };
-            gates.insert(0, message.into());
+                let message = if storage.iter().any(|row| {
+                    matches!(
+                        row.phase,
+                        storage::Phase::Reserved
+                            | storage::Phase::Uploading
+                            | storage::Phase::Verifying
+                            | storage::Phase::Restoring
+                            | storage::Phase::Installing
+                            | storage::Phase::Deleting
+                    )
+                }) {
+                    "Gate storage   Recheck capacity between R2 batches"
+                } else {
+                    "Gate storage   Disk pressure has paused new starts"
+                };
+                gates.insert(0, message.into());
+            }
         }
         let transfer_counts = offload::counts(&tx, &storage, generation)?;
         let mut history = vec![];
@@ -2514,6 +2529,23 @@ mod tests {
         let offline = text(&reader, false)?;
         assert!(offline.contains("OFFLINE · PAUSED") && !offline.contains("Coding"));
         assert_eq!(reader.conn.total_changes(), before);
+        Ok(())
+    }
+    #[test]
+    fn stale_storage_cut_is_not_a_disk_shortage() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        let _active = engine::register(&db, true)?;
+        state::put(&db.conn, "pause", &false)?;
+        state::put(
+            &db.conn,
+            "route_summary",
+            &"storage pressure · R2 scratch configured",
+        )?;
+        state::put(&db.conn, "pressure", &true)?;
+        state::put(&db.conn, "gate:storage", &"stale storage forecast")?;
+        let report = text(&reader, false)?;
+        assert!(report.contains("Waiting for a fresh capacity check"));
+        assert!(!report.contains("pressure"));
         Ok(())
     }
     #[test]
