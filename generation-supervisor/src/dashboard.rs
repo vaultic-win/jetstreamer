@@ -110,11 +110,12 @@ pub fn render(db: &State, at: i64) -> Result<String> {
             .unwrap_or_default();
         write!(
             doc,
-            "<tr><td>{}<td>{}<td>{}<td>{:.1}%<td>{}<td>{}{err}",
+            "<tr><td>{}<td>{}<td>{}<td>{}<td>{}<td>{}{err}",
             e.epoch,
             e.phase.name(),
             rate,
-            f.pct,
+            f.observed_pct(e)
+                .map_or_else(|| "—".to_string(), |pct| format!("{pct:.1}%")),
             landing,
             escape(&e.reason)
         )?;

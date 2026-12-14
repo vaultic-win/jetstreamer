@@ -16,18 +16,31 @@ mkdir -p "$(dirname "$GENERATION_SUPERVISOR_STATE")"
 "$GS" run --range 201-300
 ```
 
-With `CARGO_TARGET_DIR` set, use the binary under that directory's `release/`. For an **existing imported campaign**, skip the demo and set `GENERATION_SUPERVISOR_STATE` to the original directory. Run `"$GS" run --sudo-read` on Foundation. The global `--state` flag overrides the environment variable.
+With `CARGO_TARGET_DIR` set, use the binary under that directory's `release/`. For an **existing imported campaign**, skip the demo and set `GENERATION_SUPERVISOR_STATE` to the original directory. Run `"$GS" run --sudo-read` on Foundation. That option permits a noninteractive privileged read of an imported process's executable link when ordinary access fails. The global `--state` flag overrides the environment variable.
 
 | Command or key | Effect |
 | --- | --- |
 | `run --once` | Reconcile once, save a whole-range plan and print a summary. |
 | `run --headless` and `tui` | Keep a controller running and attach from another terminal. |
 | `1` to `5`, Tab, arrows, Enter, Esc | Inspect lanes, the entire plan, storage, repairs and forecast history. Open or close the selected record. |
+| `/`, digits, Enter | Jump to an epoch and inspect the latest sample, blockers and stage estimates. Esc cancels an entry or returns to the list. |
 | `q` or Ctrl+C | Exit this terminal. In `run` the controller stops after its current work. Independent workers may still be running. In `tui` only the view closes. |
-| `p`, `d`, `r`, `f` | Request pause, drain, resume or replan from the current controller. Shadow ignores resume. |
+| `p`, `d`, `r`, `f` | Request pause, drain, resume or replan from the current controller. Shadow accepts only `f`. An offline controller accepts no commands. |
 | `status --all`, `plan`, `stats` | Print all rows, the full JSON schedule or observed CAR size statistics. |
 | `doctor`, `explain --epoch 231`, `explain-storage` | Inspect the import, gates, owner identity and resources. Use `--evidence` only in a private terminal. |
 | `backup --out /absolute/fresh.db` | Save and verify an online SQLite backup. Preserve the associated files separately. |
+
+For a persistent shadow session, run these commands after setting `GS` and `GENERATION_SUPERVISOR_STATE` as above. Use the original imported state on Foundation.
+
+```sh
+tmux new-session -d -s generation-supervisor -n controller "$GS" run --state "$GENERATION_SUPERVISOR_STATE" --headless --sudo-read
+tmux new-window -t generation-supervisor -n monitor "$GS" tui --state "$GENERATION_SUPERVISOR_STATE"
+tmux attach -t generation-supervisor
+```
+
+To leave both windows running, press **Ctrl+b** and then **d**. Run just the attach command to return. If you close only the monitor, you can open another view with `"$GS" tui` from a shell with the same state path.
+
+The UI uses your terminal background. **ext** marks an external job and **pub** marks the serial delivery lane. A dash means the counter is unavailable. Zero means a measurement exists. The R2 snapshot time, the latest process identity check and each job's progress sample are separate observations. A fresh identity check alone cannot supply a transfer rate. A paused plan assumes a future release, so its predicted finish can move even when the estimated work stays constant. The monitor keeps the cached view visible when the controller goes offline and follows a new controller on restart.
 
 Use **one controller per state directory**. On a second host, install the same build and initialize a fresh directory for a disjoint range. Each host schedules its own range. Never duplicate a live state directory to create a second writer. Enforce disjoint publication rights outside the program. The UI and plan support inclusive ranges of up to 1,000 epochs. Production replay adapters currently cover qualified singleton epochs in 201–300. Epochs 203, 205 and 207–212 require other historical routes. Joint cohorts and arbitrary ranges need their own qualified adapters.
 

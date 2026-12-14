@@ -43,6 +43,21 @@ pub struct Forecast {
     pub assumption: String,
     pub stages: Vec<Stage>,
 }
+impl Forecast {
+    /// The serialized `pct` remains numeric for older plans. Distinguish a
+    /// measured zero from missing counters using the matching epoch record.
+    pub fn observed_pct(&self, e: &Epoch) -> Option<f64> {
+        if self.epoch != e.epoch || !live(e) {
+            return None;
+        }
+        let phase = self.stages.first()?.phase;
+        if phase != current_phase(e) {
+            return None;
+        }
+        let (units, done, _) = counters(e, phase)?;
+        Some((done as f64 * 100. / units as f64).min(99.9))
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Stage {
     pub phase: Phase,
@@ -321,7 +336,8 @@ struct Task<'a> {
     peak: u64,
     retained: u64,
     pct: f64,
-    total_work: f64,
+    epoch_pct: f64,
+    progress_note: &'static str,
     failures: f64,
 }
 impl Task<'_> {
@@ -329,14 +345,75 @@ impl Task<'_> {
         self.stages.iter().all(|p| is_delivery(p.phase))
     }
     fn live(&self) -> bool {
-        self.epoch.operation.is_some() || self.epoch.owner.as_ref().is_some_and(|o| o.matched)
+        live(self.epoch)
     }
+}
+fn live(e: &Epoch) -> bool {
+    e.operation.is_some() || e.owner.as_ref().is_some_and(|o| o.matched)
+}
+fn proof_only(e: &Epoch) -> bool {
+    matches!(e.phase, Phase::ReadyPair | Phase::Landed)
+        || (e.inventory == "ready-pair" && !live(e) && e.artifacts.is_empty())
+}
+fn current_phase(e: &Epoch) -> Phase {
+    if proof_only(e) {
+        Phase::Readback
+    } else if e.phase == Phase::External && !live(e) {
+        // A lost external invocation has no trusted checkpoint or output.
+        // Budget a fresh attempt until an operator reconciles its handoff.
+        Phase::Reconcile
+    } else if e.phase == Phase::External {
+        match e.owner.as_ref().map(|o| o.phase.as_str()) {
+            Some("upload-readback" | "upload") => Phase::Upload,
+            Some("readback") => Phase::Readback,
+            Some("playback") => Phase::Playback,
+            _ => Phase::Generate,
+        }
+    } else {
+        e.phase
+    }
+}
+
+/// Only use counters from the current stage. Imported delivery claims often
+/// carry the terminal slot of the replay and no transfer telemetry at all.
+fn counters(e: &Epoch, phase: Phase) -> Option<(u64, u64, Option<f64>)> {
+    use Phase::*;
+    let s = &e.sample;
+    let result = match phase {
+        Warmup | Generate | Playback => {
+            let start = e.epoch.checked_mul(SLOTS)?;
+            let (first, last) = if phase == Warmup {
+                (start.saturating_sub(e.warmup_slots), start.checked_sub(1)?)
+            } else {
+                (start, start.checked_add(SLOTS - 1)?)
+            };
+            let target = s.target.unwrap_or(last);
+            let slot = s.slot?;
+            if !(first..=last).contains(&target) || !(first..=target).contains(&slot) {
+                return None;
+            }
+            (target - first + 1, slot - first + 1, s.sps)
+        }
+        Acquire | Upload | Readback => {
+            let total = s.total.unwrap_or(if phase == Acquire {
+                e.snapshot_bytes
+            } else {
+                e.archive_bytes
+            });
+            (total, s.bytes?, s.bps)
+        }
+        _ => return None,
+    };
+    (result.0 > 0 && result.1 <= result.0).then_some(result)
 }
 fn is_delivery(p: Phase) -> bool {
     matches!(
         p,
         Phase::LocalChecks | Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit
     )
+}
+fn publisher_ram(l: &Limits) -> u64 {
+    l.ram_per_lane.min(32 * GIB)
 }
 pub fn reserve(e: &Epoch, obs: &[Observation], limits: &Limits) -> u64 {
     if matches!(e.phase, Phase::ReadyPair | Phase::Landed) {
@@ -346,11 +423,7 @@ pub fn reserve(e: &Epoch, obs: &[Observation], limits: &Limits) -> u64 {
             0
         };
     }
-    if is_delivery(e.phase)
-        || e.owner
-            .as_ref()
-            .is_some_and(|o| o.phase == "upload-readback")
-    {
+    if is_delivery(current_phase(e)) {
         return limits.staging;
     }
     let (jet, cache) = estimate(e, obs);
@@ -366,23 +439,10 @@ pub fn reserve(e: &Epoch, obs: &[Observation], limits: &Limits) -> u64 {
 
 fn task<'a>(e: &'a Epoch, obs: &[Observation], l: &Limits, at: i64, paused: bool) -> Task<'a> {
     use Phase::*;
-    let proof_only = matches!(e.phase, ReadyPair | Landed);
-    let current = if proof_only {
-        Readback
-    } else if e.phase == External {
-        if e.owner
-            .as_ref()
-            .is_some_and(|x| x.phase == "upload-readback")
-        {
-            Upload
-        } else {
-            Generate
-        }
-    } else {
-        e.phase
-    };
+    let proof_only = proof_only(e);
+    let current = current_phase(e);
     let done = !e.held && (e.phase == Landed || (e.phase == ReadyPair && e.prior_verified));
-    let live = e.operation.is_some() || e.owner.as_ref().is_some_and(|o| o.matched);
+    let live = live(e);
     let blocked = !done
         && !live
         && (paused
@@ -430,8 +490,13 @@ fn task<'a>(e: &'a Epoch, obs: &[Observation], l: &Limits, at: i64, paused: bool
         comparable.iter().filter(|o| !o.success).count() as f64 / (comparable.len() + 5) as f64;
     let mut stages = vec![];
     let mut pct_done = 0f64;
+    let mut progress_note = "";
+    let mut completed = 0f64;
     let mut total = 0f64;
     for (i, (phase, fallback)) in sequence.into_iter().enumerate() {
+        if proof_only && i < start {
+            continue;
+        }
         // One sample per epoch and stage. A retry cannot crowd out peers.
         let mut by_epoch = BTreeMap::new();
         for o in comparable.iter().filter(|o| o.success) {
@@ -448,42 +513,19 @@ fn task<'a>(e: &'a Epoch, obs: &[Observation], l: &Limits, at: i64, paused: bool
         };
         total += median;
         if i < start || done {
+            completed += median;
             continue;
         }
         let mut base = median;
         if i == start && phase == current && live {
             let s = &e.sample;
-            let (units, done, rate) = if matches!(phase, Generate | Warmup | Playback) {
-                let first = if phase == Warmup {
-                    (e.epoch * SLOTS).saturating_sub(e.warmup_slots)
-                } else {
-                    e.epoch * SLOTS
-                };
-                let target = s.target.unwrap_or(if phase == Warmup {
-                    e.epoch * SLOTS - 1
-                } else {
-                    (e.epoch + 1) * SLOTS - 1
-                });
-                let goal = target.saturating_sub(first).saturating_add(1);
-                (
-                    goal,
-                    s.slot.map_or(0, |slot| {
-                        slot.saturating_add(1).saturating_sub(first).min(goal)
-                    }),
-                    s.sps,
-                )
-            } else {
-                (
-                    s.total.unwrap_or(if phase == Acquire { cold } else { jet }),
-                    s.bytes.unwrap_or(0),
-                    s.bps,
-                )
-            };
-            if units > 0 && done > 0 {
+            if let Some((units, done, rate)) = counters(e, phase) {
                 pct_done = (done as f64 * 100. / units as f64).min(99.9);
+                completed += median * pct_done / 100.;
                 let weight = if s.at > 0 && (0..=180).contains(&at.saturating_sub(s.at)) {
                     0.8
                 } else {
+                    progress_note = "Last observed progress is stale. ETA uses mostly prior rates";
                     0.1
                 };
                 let baseline = units as f64 / median;
@@ -496,6 +538,11 @@ fn task<'a>(e: &'a Epoch, obs: &[Observation], l: &Limits, at: i64, paused: bool
                 }
             } else {
                 let elapsed = at.saturating_sub(e.since).max(0) as f64;
+                progress_note = if elapsed >= median {
+                    "No stage counter. Expected duration exceeded. ETA uses a remaining-time estimate"
+                } else {
+                    "No stage counter. ETA uses a duration estimate"
+                };
                 times.retain(|&t| t > elapsed);
                 for t in &mut times {
                     *t -= elapsed
@@ -527,7 +574,8 @@ fn task<'a>(e: &'a Epoch, obs: &[Observation], l: &Limits, at: i64, paused: bool
             jet.min(peak)
         },
         pct: pct_done,
-        total_work: total,
+        epoch_pct: (100. * completed / total.max(1.)).clamp(0., 99.9),
+        progress_note,
         failures,
     }
 }
@@ -629,7 +677,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
     };
     let publisher = |disk| Use {
         lanes: 1,
-        ram: l.ram_per_lane.min(32 * GIB),
+        ram: publisher_ram(l),
         disk,
         uploader: true,
         ..Use::default()
@@ -691,7 +739,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         if !done && !live {
             start = start.max(e.restart_after);
             if j.blocked {
-                reasons.push(if e.phase == Phase::ReadyPair && !e.held {
+                reasons.push(if proof_only(e) && !e.held {
                     "Requires authenticated receipt recovery or validation of the existing pair"
                         .into()
                 } else if e.held && !e.reason.is_empty() {
@@ -722,6 +770,9 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
             if !reasons.is_empty() {
                 start = start.max(release);
             }
+        }
+        if !j.progress_note.is_empty() {
+            reasons.push(j.progress_note.into());
         }
         let delivery_start = loop {
             let finish = start + produce;
@@ -772,7 +823,6 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
             });
             time = end;
         }
-        let remaining = secs.iter().sum::<i64>() as f64;
         let start = stages.first().map_or(at, |s| s.start);
         result.push(Forecast {
             epoch: e.epoch,
@@ -786,11 +836,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
             phase_eta: stages.first().map_or(at, |s| s.end),
             reserve: j.peak,
             pct: if done { 100. } else { j.pct },
-            epoch_pct: if done {
-                100.
-            } else {
-                (100. * (1. - remaining / j.total_work.max(1.))).clamp(0., 99.9)
-            },
+            epoch_pct: if done { 100. } else { j.epoch_pct },
             assumption: reasons.join(". "),
             stages,
         });
@@ -944,10 +990,28 @@ pub fn forecast(
             row.lane = i + 1;
         }
     }
-    let conditional = epochs.iter().any(|j| !j.assumption.is_empty())
+    // Pair the authoritative rows with their own forecasts. Lane allocation
+    // sorted by start, so queued lower-numbered epochs can follow live ones.
+    epochs.sort_by_key(|f| f.epoch);
+    let conditional = epochs
+        .iter()
+        .zip(rows)
+        .any(|(j, e)| !live(e) && !j.assumption.is_empty())
         || (slots == 0 && jobs.iter().any(|j| !j.delivery_only()))
         || growth > disk_free;
-    let bottleneck = if !map_ok {
+    let bottleneck = if jobs.iter().all(|j| j.stages.is_empty()) {
+        "complete"
+    } else if jobs.iter().all(Task::delivery_only) {
+        if disk_free < l.staging {
+            "staging disk"
+        } else if cap.lanes == 0 {
+            "CPU"
+        } else if ram < publisher_ram(l) {
+            "RAM"
+        } else {
+            "serial delivery"
+        }
+    } else if !map_ok {
         "vm.max_map_count"
     } else if slots == disk {
         "disk"
@@ -958,7 +1022,6 @@ pub fn forecast(
     } else {
         "lane cap"
     };
-    epochs.sort_by_key(|f| f.epoch);
     ensure!(
         epochs.iter().map(|f| f.epoch).eq(cfg.first..=cfg.last)
             && epochs
@@ -987,14 +1050,32 @@ pub fn forecast(
             } else {
                 "prior rates"
             },
-            if paused {
+            if paused && jobs.iter().any(|j| j.blocked) {
+                "paused · waiting shifts ETA"
+            } else if paused {
                 "paused"
+            } else if jobs.iter().any(|j| j.blocked) {
+                "awaiting prerequisites"
             } else {
                 "admission rechecked at start"
             }
         ),
         conditional,
     })
+}
+fn explain_change(p: &mut Plan, old: &Plan) {
+    let elapsed = p.at.saturating_sub(old.at);
+    let shifted = p.eta.saturating_sub(old.eta);
+    if shifted <= 0 || elapsed <= 0 || !p.conditional {
+        return;
+    }
+    if p.slots < old.slots {
+        p.bottleneck
+            .push_str(&format!(" · lanes {}→{}", old.slots, p.slots));
+    } else if shifted == elapsed && p.assumed_release.saturating_sub(old.assumed_release) == elapsed
+    {
+        p.bottleneck.push_str(" · unchanged work estimate");
+    }
 }
 pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
     let mut p = forecast(
@@ -1007,6 +1088,7 @@ pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
         now(),
     )?;
     if let Some(old) = latest(&db.conn)? {
+        explain_change(&mut p, &old);
         p.previous = Some(old.eta);
         p.id = old.id
     }
@@ -1123,6 +1205,109 @@ mod tests {
         assert_eq!(p.epochs[2].start, upload.eta);
         assert!(p.epochs[2].eta < end(&p.epochs[0], Phase::Generate));
         assert!(!p.conditional);
+        Ok(())
+    }
+    #[test]
+    fn live_progress_note_does_not_delay_queued_lower_epoch() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(2);
+        rows[0].phase = Phase::LocalChecks;
+        rows[0].archive_bytes = GB;
+        rows[1].phase = Phase::Upload;
+        rows[1].archive_bytes = GB;
+        rows[1].operation = Some(Uuid::new_v4());
+        let plan = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(plan.epochs[0].start, plan.epochs[1].eta);
+        assert!(plan.epochs[1].assumption.contains("No stage counter"));
+        assert!(!plan.conditional);
+        Ok(())
+    }
+
+    #[test]
+    fn imported_uploader_ignores_replay_slot_and_distinguishes_zero() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(1);
+        let e = &mut rows[0];
+        e.phase = Phase::External;
+        e.held = true;
+        e.since = AT - 7200;
+        e.archive_bytes = 178_812_904_553;
+        e.sample.slot = Some((e.epoch + 1) * SLOTS - 1);
+        e.sample.at = e.since;
+        e.owner = Some(Owner {
+            host: "host".into(),
+            unit: "legacy.service".into(),
+            boot: "boot".into(),
+            iid: "invocation".into(),
+            pid: 234,
+            ticks: 9,
+            cgroup: "group".into(),
+            exe: "legacy".into(),
+            ram: 32 * GIB,
+            cpus: "0-3".into(),
+            phase: "upload-readback".into(),
+            observed: e.since,
+            matched: true,
+            remote: false,
+        });
+        let prior = forecast(&c, &rows, &l, &h, &[], true, AT)?;
+        let row = &prior.epochs[0];
+        assert_eq!(row.start, AT);
+        assert_eq!(row.reserve, l.staging);
+        assert_eq!(
+            row.stages.iter().map(|x| x.phase).collect::<Vec<_>>(),
+            [
+                Phase::Upload,
+                Phase::Readback,
+                Phase::Playback,
+                Phase::Commit
+            ]
+        );
+        assert!(row.assumption.contains("duration exceeded"));
+        assert_eq!(row.observed_pct(&rows[0]), None);
+        rows[0].sample.at = AT;
+        rows[0].sample.bytes = Some(0);
+        let measured = forecast(&c, &rows, &l, &h, &[], true, AT)?;
+        assert_eq!(measured.epochs[0].observed_pct(&rows[0]), Some(0.));
+        rows[0].sample.bytes = Some(GB);
+        rows[0].sample.total = Some(2 * GB);
+        let measured = forecast(&c, &rows, &l, &h, &[], true, AT)?;
+        assert_eq!(measured.epochs[0].observed_pct(&rows[0]), Some(50.));
+        rows[0].owner.as_mut().unwrap().matched = false;
+        assert_eq!(measured.epochs[0].observed_pct(&rows[0]), None);
+        for role in ["upload-readback", "diagnostic-qualification"] {
+            rows[0].owner.as_mut().unwrap().phase = role.into();
+            let lost = forecast(&c, &rows, &l, &h, &[], true, AT)?;
+            let attempt = &lost.epochs[0];
+            assert_eq!(attempt.stages[0].phase, Phase::Preflight);
+            assert!(attempt.reserve > l.staging);
+            assert!(attempt.start > AT);
+            assert_eq!(attempt.epoch_pct, 0.);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn proof_only_backlog_and_waiting_replan_show_actual_remaining_work() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(3);
+        for e in &mut rows {
+            e.phase = Phase::ReadyPair;
+            e.inventory = "ready-pair".into();
+            e.archive_bytes = 50 * GB;
+        }
+        rows[1].phase = Phase::Attention;
+        rows[1].held = true;
+        rows[2].prior_verified = true;
+        let prior = forecast(&c, &rows, &l, &h, &[], true, AT)?;
+        assert_eq!(prior.epochs[2].epoch_pct, 100.);
+        for f in &prior.epochs[..2] {
+            assert_eq!(f.epoch_pct, 0.);
+            assert_eq!(f.stages[0].phase, Phase::Readback);
+            assert_eq!(f.reserve, l.staging);
+        }
+        let mut next = forecast(&c, &rows, &l, &h, &[], true, AT + 3600)?;
+        explain_change(&mut next, &prior);
+        assert_eq!(next.eta - prior.eta, 3600);
+        assert!(next.bottleneck.starts_with("serial delivery"));
+        assert!(next.bottleneck.contains("unchanged work estimate"));
         Ok(())
     }
     #[test]

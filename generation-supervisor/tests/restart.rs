@@ -52,17 +52,59 @@ fn shadow_restart_and_interruption() {
     );
     let read = invoke(&path, &["status"]).output().unwrap();
     assert!(read.status.success());
+    let summary = String::from_utf8_lossy(&read.stdout);
+    assert!(summary.contains("SHADOW") && !summary.contains("OFFLINE"));
+    for action in ["resume", "drain", "pause", "recheck"] {
+        assert!(
+            !invoke(&path, &["control", action])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert!(
+        invoke(&path, &["control", "replan"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    wait(&|| {
+        State::open(&path, None, false)
+            .is_ok_and(|db| planner::latest(&db.conn).unwrap().unwrap().id >= 3)
+    });
     unsafe {
         libc::kill(ctl.id() as i32, libc::SIGINT);
     }
     assert!(ctl.wait().unwrap().success());
+    let offline = || {
+        let status = invoke(&path, &["status"]).output().unwrap();
+        assert!(String::from_utf8_lossy(&status.stdout).contains("OFFLINE"));
+        assert!(
+            !invoke(&path, &["control", "replan"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    };
+    offline();
+    let mut interrupted = invoke(&path, &["run", "--headless"]).spawn().unwrap();
+    wait(&|| {
+        State::open(&path, None, false)
+            .is_ok_and(|db| planner::latest(&db.conn).unwrap().unwrap().id >= 4)
+    });
+    interrupted.kill().unwrap();
+    interrupted.wait().unwrap();
+    offline();
     assert!(run().status.success());
     let db = State::open(&path, None, false).unwrap();
     assert_eq!(db.config, campaign);
     assert!(db.paused().unwrap());
     assert_eq!(db.epochs().unwrap().len(), 100);
     let p = planner::latest(&db.conn).unwrap().unwrap();
-    assert!(p.conditional && p.eta > p.at && p.id >= 3);
+    assert!(p.conditional && p.eta > p.at && p.id >= 5);
     for t in ["imports", "effects", "landings", "tickets", "observations"] {
         assert_eq!(
             db.conn

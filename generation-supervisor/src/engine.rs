@@ -1773,6 +1773,61 @@ pub fn approve(
     })
 }
 fn requests(db: &State, live: bool) -> Result<bool> {
+    use std::{io::Read, os::fd::AsRawFd};
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Control {
+        generation: i64,
+        action: String,
+    }
+    fn read_control(path: &Path) -> Result<Control> {
+        // Pin the directory entry without following links or opening a FIFO
+        // for reading. Only reopen the verified regular inode through procfs.
+        let pin = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+            .open(path)?;
+        let m = pin.metadata()?;
+        ensure!(
+            m.is_file()
+                && m.nlink() == 1
+                && m.uid() == unsafe { libc::geteuid() }
+                && (1..1024).contains(&m.len()),
+            "invalid request file"
+        );
+        let mut bytes = Vec::new();
+        File::open(format!("/proc/self/fd/{}", pin.as_raw_fd()))?
+            .take(1024)
+            .read_to_end(&mut bytes)?;
+        // Serde also accepts a positional array for a derived struct.
+        ensure!(
+            bytes.len() as u64 == m.len() && bytes.trim_ascii_start().starts_with(b"{"),
+            "invalid request body"
+        );
+        let v: Control = serde_json::from_slice(&bytes)?;
+        ensure!(
+            v.generation > 0
+                && matches!(
+                    v.action.as_str(),
+                    "pause" | "drain" | "resume" | "replan" | "recheck"
+                ),
+            "invalid request fields"
+        );
+        Ok(v)
+    }
+    fn reject(db: &State, path: &Path) -> Result<()> {
+        // Move the entry itself out of the queue, never copy its contents,
+        // path, or a parser error into the journal.
+        let quarantine = db.dir.join(format!(".rejected-control-{}", Uuid::new_v4()));
+        let reason = if fs::rename(path, quarantine).is_ok() {
+            "quarantined control file"
+        } else {
+            "skipped control file"
+        };
+        db.transaction(|c| event(c, None, "ignored_control", &reason))
+    }
+
     let mut files = vec![];
     for x in fs::read_dir(&db.dir)? {
         let entry = x?;
@@ -1783,52 +1838,121 @@ fn requests(db: &State, live: bool) -> Result<bool> {
             .and_then(|s| s.strip_suffix(".json"))
             && Uuid::parse_str(id).is_ok()
         {
-            files.push((entry.metadata()?.modified()?, entry.path()))
+            match entry.metadata().and_then(|m| m.modified()) {
+                Ok(at) => files.push((at, entry.path())),
+                Err(_) => reject(db, &entry.path())?,
+            }
         }
     }
     files.sort();
     let mut changed = false;
     for (_, p) in files {
-        let m = fs::symlink_metadata(&p)?;
-        ensure!(
-            m.is_file() && m.nlink() == 1 && m.len() < 1024,
-            "invalid control request"
-        );
-        let v: Value = serde_json::from_slice(&fs::read(&p)?)?;
-        if v["generation"] == db.generation {
+        let Ok(v) = read_control(&p) else {
+            reject(db, &p)?;
+            continue;
+        };
+        if v.generation != db.generation || (!live && v.action != "replan") {
+            let reason = if v.generation != db.generation {
+                "superseded generation"
+            } else {
+                "disabled in shadow"
+            };
+            db.transaction(|c| event(c, None, "ignored_control", &reason))?;
+        } else {
             db.transaction(|c| {
-                match v["action"].as_str() {
-                    Some("drain" | "pause") => {
+                match v.action.as_str() {
+                    "drain" | "pause" => {
                         put(c, "pause", &true)?;
-                        put(c, "drain", &(v["action"] == "drain"))?;
+                        put(c, "drain", &(v.action == "drain"))?;
                     }
-                    Some("resume") if live => {
+                    "resume" => {
                         put(c, "pause", &false)?;
                         put(c, "drain", &false)?;
                     }
-                    Some("replan") => {}
-                    Some("recheck") if live => {
+                    "replan" => {}
+                    "recheck" => {
                         put(c, "gcloud_retry", &0)?;
                         put(c, "gcloud_checked", &0)?;
                     }
-                    _ => return event(c, None, "ignored_control", &v["action"]),
+                    _ => unreachable!("validated control action"),
                 }
-                event(c, None, "control", &v["action"])
+                event(c, None, "control", &v.action)
             })?;
             changed = true;
         }
-        fs::remove_file(&p)?;
+        if fs::remove_file(&p).is_err() {
+            reject(db, &p)?;
+        }
     }
     Ok(changed)
 }
+
+// A writer can be importing, inspecting or running a one-shot check. Only a
+// running control loop should advertise that it will process commands.
+#[derive(Serialize, Deserialize)]
+struct Controller {
+    generation: i64,
+    boot: String,
+    pid: u32,
+    start: u64,
+}
+
+pub(crate) struct Registration<'a>(&'a State);
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        // On an unclean exit the process check below invalidates this row.
+        let _ = self.0.transaction(|c| {
+            c.execute("DELETE FROM settings WHERE k='controller'", [])?;
+            Ok(())
+        });
+    }
+}
+
+pub(crate) fn register(db: &State, execute: bool) -> Result<Registration<'_>> {
+    let pid = std::process::id();
+    let identity = Controller {
+        generation: db.generation,
+        boot: boot()?,
+        pid,
+        start: ticks(pid)?,
+    };
+    db.transaction(|c| {
+        put(c, "mode", &if execute { "execute" } else { "shadow" })?;
+        put(c, "controller", &identity)
+    })?;
+    Ok(Registration(db))
+}
+
+/// Called inside the same snapshot used to read the controller mode.
+/// Readers can outlive multiple generations. Never use their original fence.
+pub(crate) fn controller(c: &Connection) -> Result<Option<i64>> {
+    let Some(id) = get::<Controller>(c, "controller")? else {
+        return Ok(None);
+    };
+    Ok((Some(id.generation) == get::<i64>(c, "generation")?
+        && id.generation > 0
+        && boot()? == id.boot
+        && ticks(id.pid).ok() == Some(id.start)
+        && fs::read_link(format!("/proc/{}/exe", id.pid)).is_ok())
+    .then_some(id.generation))
+}
+
 pub fn request(db: &State, action: &str) -> Result<()> {
     ensure!(
         matches!(action, "pause" | "drain" | "resume" | "replan" | "recheck"),
         "unknown control request"
     );
+    let tx = db.conn.unchecked_transaction()?;
+    let generation =
+        controller(&tx)?.context("controller offline, start run before sending commands")?;
+    ensure!(
+        action == "replan" || get::<String>(&tx, "mode")?.as_deref() == Some("execute"),
+        "only replan is available in shadow mode"
+    );
+    tx.commit()?;
     publish(
         &db.dir.join(format!("request-{}.json", Uuid::new_v4())),
-        &serde_json::to_vec(&json!({"action":action,"generation":db.generation}))?,
+        &serde_json::to_vec(&json!({"action":action,"generation":generation}))?,
     )
 }
 fn gate(c: &Connection, component: &str, out: Result<()>) -> Result<bool> {
@@ -1931,16 +2055,21 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     } else {
         ensure!(!options.resume, "cannot mutate in shadow mode")
     }
-    put(
-        &db.conn,
-        "mode",
-        &if enabled.is_some() {
-            "execute"
-        } else {
-            "shadow"
-        },
-    )?;
     let hash = executor::image()?;
+    let _registration = if options.once {
+        put(
+            &db.conn,
+            "mode",
+            &if enabled.is_some() {
+                "execute"
+            } else {
+                "shadow"
+            },
+        )?;
+        None
+    } else {
+        Some(register(db, enabled.is_some())?)
+    };
     let mut dirty = true;
     let mut replanned = 0;
     let mut last_legacy = 0;
@@ -1952,6 +2081,9 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         if now() - last_legacy >= 60 {
             dirty |= reconcile_legacy(db, options.sudo_read)?;
             last_legacy = now();
+            // A replan can happen without a new owner check. Keep the two
+            // timestamps separate so a shadow view can show its actual age.
+            put(&db.conn, "owners_checked", &(db.generation, last_legacy))?;
         }
         if enabled.is_some() {
             dirty |= poll(db)?;

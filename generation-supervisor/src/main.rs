@@ -365,7 +365,7 @@ fn main() -> Result<()> {
                     shutdown.store(true, Ordering::SeqCst);
                     res
                 });
-                let display = ui::run(&view, &stop);
+                let display = ui::run(&view, &stop, false);
                 stop.store(true, Ordering::SeqCst);
                 handle
                     .join()
@@ -436,7 +436,7 @@ fn main() -> Result<()> {
                 }
                 Cmd::Control { action } => engine::request(&db, &action),
                 Cmd::Plan => print(&planner::latest(&db.conn)?.context("no plan yet")?),
-                Cmd::Tui => ui::run(&db, &stop),
+                Cmd::Tui => ui::run(&db, &stop, true),
                 Cmd::Doctor => {
                     print(&db.config)?;
                     if let Some(id) = get::<String>(&db.conn, "import")? {

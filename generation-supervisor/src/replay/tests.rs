@@ -638,6 +638,7 @@ fn retry_discards_only_claimed_short_private_bytes_after_drain() {
         fs2::FileExt::try_lock_exclusive(&held).unwrap();
         assert!(p.recover_download().is_err());
         assert!(stage.exists());
+        fs2::FileExt::unlock(&held).unwrap();
         drop(held);
         assert!(p.recover_download().unwrap().is_none());
         assert!(!stage.exists());

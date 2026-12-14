@@ -191,15 +191,118 @@ fn failed_assignment_releases_only_original_private_artifacts() -> Result<()> {
     Ok(())
 }
 
+fn control_path(db: &State) -> PathBuf {
+    db.dir.join(format!("request-{}.json", Uuid::new_v4()))
+}
+
+fn queue_control(db: &State, generation: i64, action: &str) -> Result<()> {
+    publish(
+        &control_path(db),
+        &serde_json::to_vec(&json!({"action":action,"generation":generation}))?,
+    )
+}
+
 #[test]
 fn shadow_requests_cannot_take_ownership_or_authorize_cleanup() -> Result<()> {
     let (_root, db, e, _) = campaign()?;
-    request(&db, "resume")?;
-    requests(&db, false)?;
+    assert!(request(&db, "resume").is_err());
+    queue_control(&db, db.generation, "resume")?;
+    assert!(!requests(&db, false)?);
     assert!(db.paused()?);
+    put(&db.conn, "pause", &false)?;
+    put(&db.conn, "gcloud_retry", &1234)?;
+    put(&db.conn, "gcloud_checked", &5678)?;
+    for action in ["pause", "drain", "recheck"] {
+        queue_control(&db, db.generation, action)?;
+        assert!(!requests(&db, false)?);
+        assert!(!db.paused()?);
+        assert_eq!(get::<bool>(&db.conn, "drain")?, None);
+    }
+    assert_eq!(get::<i64>(&db.conn, "gcloud_retry")?, Some(1234));
+    assert_eq!(get::<i64>(&db.conn, "gcloud_checked")?, Some(5678));
+    queue_control(&db, db.generation, "replan")?;
+    assert!(requests(&db, false)?);
+    assert!(!requests(&db, false)?);
     assert!(archive_eligible(&db.conn, e.epoch, e.artifacts[2], &sha("untrusted")).is_err());
     assert!(request(&db, "delete").is_err());
     assert!(db.epoch(e.epoch)?.landed.is_none());
+    Ok(())
+}
+
+#[test]
+fn invalid_control_files_are_isolated_without_recording_their_contents() -> Result<()> {
+    use std::{ffi::CString, os::unix::fs::symlink};
+
+    let (root, db, _, _) = campaign()?;
+    let generation = db.generation;
+    let valid = json!({"action":"resume","generation":generation}).to_string();
+    let mut oversized = valid.clone();
+    oversized.push_str(&" ".repeat(1024 - oversized.len()));
+    let bad = [
+        String::new(),
+        "invalid_secret".into(),
+        oversized,
+        json!([generation, "resume"]).to_string(),
+        json!({"action":"resume"}).to_string(),
+        json!({"generation":generation}).to_string(),
+        json!({"generation":"1","action":"resume"}).to_string(),
+        json!({"generation":generation,"action":"invalid_secret"}).to_string(),
+        json!({"generation":generation,"action":{"invalid_secret":true}}).to_string(),
+        json!({"generation":generation,"action":"resume","invalid_secret":true}).to_string(),
+        format!(r#"{{"action":"pause","action":"resume","generation":{generation}}}"#),
+    ];
+    for data in &bad {
+        publish(&control_path(&db), data.as_bytes())?;
+    }
+    let target = root.path().join("outside");
+    fs::write(&target, &valid)?;
+    symlink(&target, control_path(&db))?;
+    let hard = root.path().join("linked");
+    fs::write(&hard, &valid)?;
+    fs::hard_link(&hard, control_path(&db))?;
+    fs::create_dir(control_path(&db))?;
+    let fifo = CString::new(control_path(&db).as_os_str().as_encoded_bytes())?;
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+
+    queue_control(&db, generation, "recheck")?;
+    assert!(requests(&db, true)?);
+    assert_eq!(get::<i64>(&db.conn, "gcloud_checked")?, Some(0));
+    assert!(db.paused()?);
+    assert_eq!(fs::read_to_string(target)?, valid);
+    assert_eq!(fs::read_to_string(hard)?, valid);
+    assert!(!requests(&db, true)?);
+    let events: (usize, String) = db.conn.query_row(
+        "SELECT count(*),group_concat(data) FROM events WHERE kind='ignored_control'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    assert_eq!(events.0, bad.len() + 4);
+    assert!(!events.1.contains("invalid_secret"));
+    assert!(!events.1.contains("resume"));
+    Ok(())
+}
+
+#[test]
+fn live_controls_only_apply_in_their_own_generation() -> Result<()> {
+    let (_root, db, _, _) = campaign()?;
+    queue_control(&db, db.generation, "resume")?;
+    let path = db.dir.clone();
+    drop(db);
+    let db = State::open(&path, None, true)?;
+    assert!(!requests(&db, true)?);
+    assert!(db.paused()?);
+    for (action, pause, drain) in [
+        ("resume", false, false),
+        ("drain", true, true),
+        ("pause", true, false),
+        ("resume", false, false),
+    ] {
+        queue_control(&db, db.generation, action)?;
+        assert!(requests(&db, true)?);
+        assert_eq!(db.paused()?, pause);
+        assert_eq!(get::<bool>(&db.conn, "drain")?, Some(drain));
+        assert!(!requests(&db, true)?);
+    }
     Ok(())
 }
 

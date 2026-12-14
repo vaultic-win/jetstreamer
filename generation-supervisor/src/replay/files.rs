@@ -17,6 +17,35 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+// Another thread can fork while recovery holds an advisory lock. Closing our
+// fd alone leaves the same open file description locked in the child until
+// exec. Release it explicitly on every return, including validation errors.
+struct RecoveryLock<'a>(&'a File);
+impl<'a> RecoveryLock<'a> {
+    fn acquire(file: &'a File) -> std::io::Result<Self> {
+        fs2::FileExt::try_lock_exclusive(file)?;
+        Ok(Self(file))
+    }
+}
+impl Drop for RecoveryLock<'_> {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(self.0);
+    }
+}
+#[test]
+fn recovery_lock_survives_only_its_critical_section() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let original = File::open(dir.path())?;
+    let contender = File::open(dir.path())?;
+    let lock = RecoveryLock::acquire(&original)?;
+    let inherited = original.try_clone()?;
+    assert!(RecoveryLock::acquire(&contender).is_err());
+    drop(lock);
+    let _next = RecoveryLock::acquire(&contender)?;
+    drop(inherited);
+    Ok(())
+}
+
 pub(super) fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
@@ -334,7 +363,8 @@ impl ReplayPlan {
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
             .open(&dir)?;
-        fs2::FileExt::try_lock_exclusive(&directory).context("snapshot recovery already active")?;
+        let _directory_lock =
+            RecoveryLock::acquire(&directory).context("snapshot recovery already active")?;
         let stamp = directory.metadata()?;
         let target = self.snapshot_path();
         let mut files = Vec::new();
@@ -360,7 +390,7 @@ impl ReplayPlan {
             "different GCS generation, directory or attempt"
         );
         let (file, id) = open(&path)?;
-        fs2::FileExt::try_lock_exclusive(&file).context("download file still held")?;
+        let _file_lock = RecoveryLock::acquire(&file).context("download file still held")?;
         ensure!(
             id.uid == claim_id.uid && id.device == stamp.dev() && id.mode & 0o7111 == 0,
             "foreign or executable staging file"
