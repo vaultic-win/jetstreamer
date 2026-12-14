@@ -1,6 +1,6 @@
 # Storage operations
 
-The supervisor tracks each artifact by a random ID under the campaign’s private artifact root. The SQLite journal, proofs and backups belong on durable storage **outside** that root. Losing the journal can make scratch data unrecoverable. Keep an independently restorable copy of state using `backup` and protect it like the original.
+The supervisor tracks each artifact by UUID. New attempts use the campaign’s private artifact root. A separately released input from an imported lane stays at its original path until verified eviction. Keep the SQLite journal, proofs and backups on durable storage **outside** both trees. Losing the journal can make scratch data unrecoverable. Keep an independently restorable copy of state using `backup` and protect it like the original.
 
 ## Local setup
 
@@ -14,7 +14,7 @@ generation-supervisor --state /srv/campaign/state explain-storage
 generation-supervisor --state /srv/campaign/state status
 ```
 
-The **Storage** tab in `tui` also includes the separate repair worktree registry. Select a row and press Enter to see its ID, blockers, dependence on other jobs, and any linked scratch set. Use `explain-storage --node gs-repair-<campaign-uuid>` with the actual node name for the repair registry alone. `doctor` shows controller gates. The storage collector runs in execution mode. Opening the TUI or running the read-only controller does not start a transfer or retirement.
+The **Storage** tab in `tui` also includes the separate repair worktree registry. Select a row and press Enter to see its ID, blockers, dependence on other jobs, and any linked scratch set. Use `explain-storage --node gs-repair-<campaign-uuid>` with the actual node name for the repair registry alone. `doctor` shows controller gates. The storage collector runs in execution mode or under a storage-only release. Opening the TUI or running the read-only controller does not start a transfer or retirement.
 
 ### Process census
 
@@ -33,7 +33,9 @@ Use the actual Cargo target directory if overridden. Install a fresh, single-lin
 operator ALL=(root) NOPASSWD: /usr/local/libexec/generation-supervisor-census ""
 ```
 
-The supervisor invokes `/usr/bin/sudo -n` with this fixed path. The helper accepts one bounded JSON request over stdin with the canonical root and a UUID. It verifies the caller’s ownership from `SUDO_UID`, derives the inode set itself, and returns only `unreferenced-v1` or a failure. It cannot remove files. An unreadable process, changed tree, missing helper or denied command protects the copy. Resolve the blocker and let the collector retry. Do not grant the supervisor or the repair worker a general root shell.
+The supervisor invokes `/usr/bin/sudo -n` with this fixed path. The helper accepts one bounded JSON request over stdin. It verifies the caller’s ownership from `SUDO_UID`, derives the inode set itself, and returns only `unreferenced-v1` or a failure. It cannot remove files. An unreadable process, changed tree, missing helper or denied command protects the copy. Resolve the blocker and let the collector retry. Do not grant the supervisor or the repair worker a general root shell.
+
+**Upgrade the installed helper with the controller.** Older helpers only understand managed artifact UUIDs. Portable inputs use a separate `lane_v1` request with a canonical parent, child name and expected directory identity. An older helper will refuse it even when the controller builds successfully. Reinstall the reviewed helper at the same fixed path with the ownership and mode above. The sudoers grant stays unchanged. The controller's `--sudo-read` option for imported process identity checks does not install or replace the helper.
 
 ## R2 scratch in the production bucket
 
@@ -53,6 +55,89 @@ Before the first automatic spill the active controller journals one disposable k
 
 Previously enrolled private stores retain their existing mapping, marker and `probe-scratch` procedure so outstanding sets can be restored. Never redirect those credentials or manifests to the production bucket. An existing legacy holding grant stays separate.
 
+## Parking inputs from imported lanes
+
+Import alone grants no file authority. An owner can release a **complete, closed directory** whose consumers accept a content-verified restore at the original path with new inodes and timestamps. If a consumer pins old inode identities or the directory also contains receipts, logs, credentials, executables, a `.jet` archive or unrelated data, leave it in place. A successful process exit alone does not establish portability.
+
+### Inspect the original directory
+
+Use the original campaign state. Inspect only a known candidate. This reads and hashes the full tree locally, so allow for disk I/O. The private output includes member names and identity records. It always says `"authorized": false`.
+
+```sh
+generation-supervisor --state "$STATE" inspect-lane --epoch 296 --kind cache --directory "$DIRECTORY"
+```
+
+For enrollment, the epoch must be imported and idle in `ready_pair` or `reconcile`, with no hold, owner, operation, status or managed replay artifacts. Check `idle` in the inspection result. A status in the saved inventory, a pending status update or a failed status check also blocks enrollment. The controller rechecks these conditions during parking and return. A separate live process census still applies.
+
+Use a canonical absolute path outside the state and artifact trees. The directory and its immediate parent must be operator-owned, mode 0700 and on the same mount as the managed root. Keep the parent in place throughout parking and return. The directory name must start with an ASCII letter or digit and contain at most 160 ASCII letters, digits, dots, hyphens or underscores. Use private 0700 subdirectories, single-link nonempty regular files with mode 0400 or 0600, and the controller's effective user and group. Never change ownership or modes just to pass inspection.
+
+| CLI kind | JSON kind | Expected contents |
+| --- | --- | --- |
+| `snapshot` | `Snapshot` | Top-level `snapshot-<slot>-<base58 hash>.tar.zst` files. The hash must decode to 32 bytes. |
+| `cache` | `Cache` | A matching pair of `epoch-<epoch>-<CID>-mainnet-slot-to-cid.index` and `epoch-<epoch>-<CID>-mainnet-cid-to-offset-and-size.index`, or numeric `<slot>.<index>` leaves under `accounts` with only numeric or `accounts` directory components. |
+| `ledger` | `Ledger` | Exactly `epoch-<epoch>.car` at the top level. |
+
+Use canonical decimal numbers without padding. The compact indexes must have the same epoch and CID. The CID starts with `bafy` and contains 32 to 128 lowercase base32 characters. A directory with an adjacent epoch's index or a snapshot's restore receipt is ineligible as a whole.
+
+### Bind the evidence
+
+Use new, private, single-link receipt files outside the candidate. Each bound reference has exactly `{"path":"/absolute/canonical/file","sha256":"<64 lowercase hex characters>"}` and pins the exact file bytes. Keep all originals through return. The following release shows the shape only. Replace the placeholders with reviewed values from inspection and the enrolled destination. Set `valid_until` to a future UTC Unix timestamp in seconds. The example is deliberately expired.
+
+```json
+{
+  "schema": "generation-supervisor-offload-v1",
+  "node": "horizon-vaultic",
+  "campaign": "<campaign UUID>",
+  "boot": "<current boot ID>",
+  "cut": "<import cut>",
+  "destination": {
+    "account": "<32 lowercase hex characters>",
+    "bucket": "solana-archive-with-accounts-data",
+    "public_origin": "https://pub-e7795f13d2d04a5f829e49e8f3ef3011.r2.dev/"
+  },
+  "scratch_cleanup_prefix": "generation-supervisor-horizon-vaultic-scratch/",
+  "valid_until": 0,
+  "lanes": {
+    "<new nonzero UUID>": {
+      "input": {
+        "epoch": 296,
+        "kind": "Cache",
+        "directory": "/srv/legacy/compact-indexes/296",
+        "manifest_sha256": "<digest returned by inspect-lane>",
+        "handoff": {"path": "/srv/evidence/handoff.json", "sha256": "<handoff digest>"}
+      },
+      "next_use": null
+    }
+  }
+}
+```
+
+Give each directory its own UUID. Never overlap or nest released paths. In both the handoff and restart recipe, `input` is the **same seven-field object**. Copy `epoch`, `kind`, `directory` and `manifest_sha256` from the release input. Add `id` with the lane UUID, plus `campaign` and `cut` from the release. Omit the `handoff` reference to avoid a circular digest.
+
+1. Collect the original terminal evidence. The drain record needs `epoch`, a bound `terminal`, and true values for `physically_drained`, `no_staged_users` and `no_future_writer`. For a retired owner, retain the original `boot`, `unit` and `invocation_id` in the drain and handoff, plus numeric `pid` and `ticks` in the handoff. See [Closing a legacy claim](README.md#closing-a-legacy-claim).
+2. Qualify a restore with the intended consumers. The restart recipe needs `schema` set to `generation-supervisor-portable-restart-v1`, the shared `input`, a bound `qualification` and true values for `verified_by_content`, `new_inodes_accepted`, `restore_to_original_directory` and `exclusive_until_return`.
+3. The owner handoff needs `schema` set to `generation-supervisor-legacy-handoff-v1`, `approved_action` set to `park-portable-inputs`, the shared `input`, top-level `epoch`, `campaign` and `cut`, bound `drain` and `restart` records and true values for `physically_drained`, `safe_for_scratch` and `retire_after_authenticated_readback`. Independently verify those facts and review the contents for export before issuing the handoff.
+
+### Run storage alone and request a return
+
+Use an existing paused campaign with no outstanding managed operations, repairs or unresolved effects. Stop the prior controller first. Storage-only mode requires a registry containing only portable inputs and blocks transfers while an imported local owner remains unresolved. It takes the campaign and destination locks. It cannot start replay or publish an archive.
+
+```sh
+generation-supervisor --state "$STATE" run --headless --offload "$RELEASE" --sha256 "$RELEASE_SHA256"
+```
+
+This starts with storage paused. After checking the release and destination, use `control resume` in another terminal with the same state, or start with `--resume` for immediate activation. In this mode `control pause` and `control drain` affect storage only. Drain waits for the current maintenance pass and stops the controller. The execution pause stays in force. Never combine `--offload` with `--execute`, `--follow`, `--range` or `--repair-source`. To include the same portable inputs during separately authorized execution, put a bound `offload` reference in the execution release with the same destination and production scratch prefix.
+
+Check `routes` for `binding_valid` and `storage_mode`. In storage-only mode, `storage_mode.only` is true and `execution_release_current` stays false. Verify the release digest in `storage_mode.offload_release`, its expiry and the storage pause state. Look in `storage_mode.blockers` for a rejected UUID, even if no artifact was registered.
+
+`lane_policy` shows the current plan for each epoch and the reason for each artifact's state. A `repair_local` decision protects the input for a three-hour repair window counted from the first recorded turn for the same basis or the original repair ticket. Retrying or restarting the controller does not reset that clock. The usual ownership, release, capacity and census checks still apply when the window closes. Independent work can use spare capacity during repair. After approval of a repair before the first replay, the coordinator reuses the same verified download and attempt, including a snapshot in transit or already parked. The replacement must preserve the snapshot, cohort and outstanding scratch route. A replay that actually ran still requires its own failure disposition.
+
+Use `explain-storage` to check the UUID and scratch set. `RemoteOnly` confirms local eviction. In storage-only mode, `next_use: null` keeps that set remote until requested. Separately authorized execution can request the return automatically when it needs the assigned missing epoch.
+
+To schedule return, drain the storage-only controller and issue a fresh release with the same UUID, input and evidence. Set `next_use` to the UTC Unix second of the next use, or `0` to request the earliest fitting return. Restart with the new digest and resume storage. Preserve outstanding entries across renewals. Never recreate a missing directory yourself. The controller refuses to overwrite a replacement.
+
+Keep consumers stopped through `Restored` and conditional cleanup. Wait for `Cleared` and an empty consumer list before handing the directory back. Restoring invalidates the original physical proofs. To park the returned directory again, inspect it afresh and issue a new handoff and release with a new UUID. A held epoch, changed parent, changed member, missing release or expired approval can block progress. Preserve the local copy, remote set, journal and supporting evidence while resolving the blocker.
+
 ## Unusable lane files
 
 The managed downloader isolates a known short write after matching the pinned generation, original intent, directory, inode, ownership and locks. For a full staging file just produced by the drained downloader, a checksum rejection must reproduce on the isolated inode with the same digest before removal. The integrity failure remains visible. Recovery finishes interrupted removals and keeps receipts in the attempt evidence directory. An installed snapshot, unknown file, oversize write or ambiguous previous checksum failure is preserved.
@@ -65,7 +150,7 @@ In an active campaign with qualified scratch, the controller sweeps eligible obs
 
 Ready deliveries and installed warmups take priority. If an installed warmup cannot fit even after parking every other eligible input, the planner keeps looking for smaller lanes. That warmup's own snapshot can make room for another lane only if it meets the usual parking and timing checks. A parked warmup that fits gets an immediate restore request before another acquisition or new start. The planner serializes restores and can prefetch for a future slot. Admission reserves the missing bytes, the remaining replay budget and one producer slot during a healthy restore. An oversized or unavailable restore permits smaller independent work to proceed. An unresolved install or an unverifiable writer blocks unsafe admissions. A controller restart reuses existing intents. Pausing stops new transfers while pending intents retain their original reconciliation rules. Inspect `routes` for the last storage decision, the reserved overlap and current constraints. A decision records intent only. Use `explain-storage` to confirm custody.
 
-Only closed, supervisor-owned snapshots, caches and ledgers with proven drain, no users, a restart recipe and permission for the contents to leave the machine can qualify. The current replay adapter issues parking proofs for exact snapshot-only trees. A cache or ledger needs equivalent evidence from its owner. A name filter provides extra protection. The parent must establish that no credentials, sensitive logs or private keys are present. Live writable state, imported files and unlanded archives are excluded. `routes` reports candidate bytes before the final process census. A pressure forecast gives no credit for those bytes.
+The managed replay adapter issues parking proofs for exact snapshot-only trees. Imported inputs require the separate directory release above. Live writable state and unlanded archives are excluded. `routes` reports candidate bytes before the final process census. A pressure forecast gives no credit for those bytes.
 
 Each spill uses a new random set. The client creates digest-addressed chunks of up to 32 MiB, writes the manifest last and reads every object back before local eviction. It credits only measured filesystem relief. Automatic maintenance limits data work to four objects per batch. Local full-tree verification and individual network requests can still take time. The manifest itself must fit in 32 MiB.
 

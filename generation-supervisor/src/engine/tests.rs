@@ -768,3 +768,115 @@ fn diagnosed_failure_preserves_ambiguous_or_referenced_attempts() -> Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn storage_controls_do_not_resume_or_drain_execution() -> Result<()> {
+    let (_tmp, db, _, _) = campaign()?;
+    let _registration = register(&db, false)?;
+    put(&db.conn, "mode", &"storage")?;
+    put(&db.conn, "offload_paused", &true)?;
+    assert!(db.paused()?);
+    let plan = planner::replan(&db, &Limits::default())?;
+    routes::report(&db, None, &plan, false, true)?;
+    let before = get::<Value>(&db.conn, "routes")?.unwrap();
+    assert_eq!(before["storage_mode"]["only"], true);
+    assert_eq!(before["execution_release_current"], false);
+    assert!(request(&db, "recheck").is_err());
+    for cmd in ["resume", "pause", "drain"] {
+        request(&db, cmd)?;
+        assert!(requests(&db, true)?);
+        assert!(db.paused()?);
+        assert_eq!(
+            get::<bool>(&db.conn, "offload_paused")?,
+            Some(cmd != "resume")
+        );
+        assert_eq!(
+            get::<bool>(&db.conn, "offload_drain")?,
+            Some(cmd == "drain")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn code_incident_yields_slot_and_keeps_one_local_window() -> Result<()> {
+    use storage::policy::{Intent, intent};
+    let (_tmp, db, mut e, _) = campaign()?;
+    let n = e.epoch;
+    db.transaction(|c| {
+        fault(
+            c,
+            &mut e,
+            Phase::Warmup,
+            "Warm up failed: Warm up engine returned Some(1), outputs retained",
+        )
+    })?;
+    let first: i64 = db.conn.query_row(
+        "SELECT json_extract(request,'$.created') FROM tickets",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(
+        intent(&db, &e, first + 10799)?,
+        Intent::RepairLocal {
+            until: first + 10800
+        }
+    );
+    assert_eq!(intent(&db, &e, first + 10800)?, Intent::Offload);
+    let mut peer = Epoch::new(n + 1, first);
+    peer.phase = Phase::Warmup;
+    assert_eq!(intent(&db, &peer, first + 1)?, Intent::Dispatch);
+    let p = planner::replan(&db, &Limits::default())?;
+    for _ in 0..2 {
+        routes::report(&db, None, &p, false, true)?;
+    }
+    assert_eq!(
+        db.conn.query_row(
+            "SELECT COUNT(*) FROM events WHERE epoch=? AND kind='lane_policy'",
+            [n],
+            |r| r.get::<_, u32>(0)
+        )?,
+        1
+    );
+    let v = get::<Value>(&db.conn, "lane_policy")?.unwrap();
+    assert_eq!(v[n.to_string()]["intent"]["until"], first + 10800);
+    for class in ["capacity", "access", "transport", "integrity", "conflict"] {
+        db.conn.execute(
+            "UPDATE tickets SET request=json_set(request,'$.class',?)",
+            [class],
+        )?;
+        assert_eq!(intent(&db, &e, first + 1)?, Intent::Offload);
+    }
+    Ok(())
+}
+
+#[test]
+fn approval_can_reuse_a_verified_download_only_before_first_replay() -> Result<()> {
+    let (_root, db, mut e, p) = campaign()?;
+    let (probe, mut response) = intent(&db, &mut e, &p, Action::Probe(login()))?;
+    response.result = metadata(&p);
+    finished(&db, &mut e, &probe, &response)?;
+    let (download, mut response) =
+        intent(&db, &mut e, &p, Action::Download(login(), metadata(&p)))?;
+    use std::io::Write;
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(p.staging_path())?;
+    f.write_all(b"snapshot bytes")?;
+    drop(f);
+    response.result = json!(p.install_snapshot()?);
+    finished(&db, &mut e, &download, &response)?;
+    assert!(resume_download(&db, &e, &p, None)?);
+    let mut changed = p.clone();
+    changed.snapshot.generation = "different".into();
+    assert!(resume_download(&db, &e, &changed, None).is_err());
+    let (replay, mut response) = intent(&db, &mut e, &p, Action::Replay)?;
+    response.exit = Some(1);
+    response.safe = false;
+    response.error = Some("failed replay".into());
+    finished(&db, &mut e, &replay, &response)?;
+    assert!(!resume_download(&db, &e, &p, None)?);
+    Ok(())
+}

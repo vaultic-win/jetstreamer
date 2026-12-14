@@ -94,7 +94,7 @@ impl Runtime {
     pub fn new(db: &State, cfg: Config) -> Result<Self> {
         let release = reviewed(db, &cfg)?;
         let client = r2::LiveR2::from_env(&cfg.destination)?;
-        let locks = leases(db, &cfg)?;
+        let locks = leases(db, &cfg.destination)?;
         put(
             &db.conn,
             "destination",
@@ -242,7 +242,81 @@ pub(super) fn report(
     }
     let mut cohorts: Vec<_> = grouped.into_values().collect();
     cohorts.sort_by_key(|v| v["estimated_bytes"].as_u64());
-    let cold = storage::cold_candidates(&db.conn, &db.config.node, &epochs)?;
+    let storage_only = get::<String>(&db.conn, "mode")?.as_deref() == Some("storage");
+    let storage_pause = if storage_only {
+        get::<bool>(&db.conn, "offload_paused")?.unwrap_or(true)
+    } else {
+        paused
+    };
+    let released = if storage_only {
+        get::<String>(&db.conn, "offload_release")?
+    } else {
+        runtime.and_then(|r| r.release.offload.as_ref().map(|p| p.sha256.clone()))
+    };
+    let until = if storage_only {
+        get::<i64>(&db.conn, "offload_until")?
+    } else if let Some(r) = runtime {
+        if let Some(pin) = &r.release.offload {
+            storage::Offload::load(db, pin)
+                .ok()
+                .map(|s| s.valid_until.min(r.release.valid_until))
+        } else {
+            Some(r.release.valid_until)
+        }
+    } else {
+        None
+    };
+    let mut portable =
+        get::<(i64, BTreeMap<Uuid, Option<i64>>, i64)>(&db.conn, "offload_eligible")?
+            .filter(|(generation, _, expiry)| {
+                *generation == db.generation && released.is_some() && *expiry > now()
+            })
+            .map(|(_, m, _)| m)
+            .unwrap_or_default();
+    let admission = get::<Value>(&db.conn, "admission_intent")?
+        .filter(|a| !storage_only && a["generation"] == db.generation);
+    if let Some(ref resume) = admission
+        && let Some(id) = resume["choice"]["artifact"]
+            .as_str()
+            .and_then(|s| Uuid::parse_str(s).ok())
+        && let Some(start) = portable.get_mut(&id)
+    {
+        *start = Some(0);
+    }
+    let blocked = if released.is_some() {
+        get::<Value>(&db.conn, "offload_blockers")?.unwrap_or_default()
+    } else {
+        Value::Null
+    };
+    let mut cold = storage::cold_candidates(&db.conn, &db.config.node, &epochs)?;
+    cold.retain(|id, _| {
+        inventory.iter().any(|r| {
+            r.id == *id && (!r.creator.starts_with("offload-") || portable.contains_key(id))
+        })
+    });
+    let lanes = storage::policy::decisions(
+        db,
+        &epochs,
+        &inventory,
+        binding_valid
+            && (storage_only || scratch.is_some())
+            && until.is_some_and(|expiry| expiry > now())
+            && !storage_pause
+            && !epochs
+                .iter()
+                .any(|e| e.operation.is_none() && e.owner.as_ref().is_some_and(|o| !o.remote)),
+        cfg.map(|c| &c.assigned),
+        &portable,
+        &cold,
+        &blocked,
+    )?;
+    cold.retain(|id, _| {
+        inventory.iter().any(|r| {
+            r.id == *id
+                && lanes[r.epoch.to_string()]["artifacts"][id.to_string()]["state"]
+                    == "offload_queued"
+        })
+    });
     let cold_bytes = cold.values().copied().fold(0u64, u64::saturating_add);
     // These numbers identify useful qualifications and spill targets. They
     // never fund a reservation, split a cohort, or confer ownership.
@@ -290,7 +364,17 @@ pub(super) fn report(
         .map(|e| e.epoch)
         .collect::<Vec<_>>();
     let active = binding_valid && runtime.is_some_and(|r| r.release.valid_until > now());
-    let bound = if !binding_valid {
+    let bound = if storage_only {
+        if !binding_valid {
+            "storage release rejected"
+        } else if storage_pause {
+            "storage paused"
+        } else if !legacy.is_empty() {
+            "storage waiting for legacy drain"
+        } else {
+            "storage only"
+        }
+    } else if !binding_valid {
         "execution binding rejected"
     } else if runtime.is_none() {
         "no execution release"
@@ -320,6 +404,7 @@ pub(super) fn report(
             )
         }
         Some(ScratchLocation::Production) => (r2::BUCKET, "R2 scratch configured"),
+        None if storage_only => (r2::BUCKET, "R2 scratch only"),
         None if cfg.is_some() => (r2::BUCKET, "scratch disabled"),
         None => (r2::BUCKET, "R2 scratch unbound"),
     };
@@ -338,7 +423,12 @@ pub(super) fn report(
             summary.push_str(" · E259 manifest checked");
         }
     }
-    let data = json!({"plan":plan.id,"at":now(),"plan_at":plan.at,"follow":follow,"paused":paused,"execution_release_current":active,
+    let storage_mode = json!({"only":storage_only,"paused":storage_pause,"offload_release":released,
+        "valid_until":until,
+        "blockers":blocked,"repair_budget_seconds":storage::policy::REPAIR_SECONDS});
+    let data = json!({"storage_mode":storage_mode,"lane_policy":lanes,
+        "admission_intent":admission,
+        "plan":plan.id,"at":now(),"plan_at":plan.at,"follow":follow,"paused":paused,"execution_release_current":active,
         "binding_valid": binding_valid, "controller_generation":db.generation, "release_sha256":runtime.map(|r| &r.cfg.ownership.sha256),
         "release_valid_until":runtime.map(|r|r.release.valid_until),"scratch_prefix":prefix,
         "scratch_bucket":bucket,"scratch_path":format!("s3://{bucket}/{prefix}"),
@@ -356,6 +446,7 @@ pub(super) fn report(
             "admission":false},
         "disk_only_projection":relief, "cohort_estimates":cohorts,"summary":summary});
     db.transaction(|c| {
+        storage::policy::persist(c, &lanes)?;
         put(c, "route_summary", &summary)?;
         put(c, "routes", &data)
     })

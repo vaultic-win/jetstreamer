@@ -45,7 +45,7 @@ pub struct Parking {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Contents {
+struct Contents<M = Manifest> {
     set: Uuid,
     artifact: Uuid,
     scope: ScratchScope,
@@ -56,8 +56,67 @@ struct Contents {
     #[serde(default)]
     controller: Option<String>,
     restart_cursor: String,
-    source: Manifest,
+    source: M,
 }
+
+impl Store<'_> {
+    pub(crate) fn check_return(&self, id: Uuid, scope: &ScratchScope) -> Result<()> {
+        let a = self.load(id)?;
+        let set = a.set.as_ref().context("missing repair input")?;
+        set.contents(&a, scope)?;
+        let consumer = set
+            .controller()?
+            .context("manual set cannot resume a repair")?;
+        ensure!(
+            a.lane.is_none()
+                && a.kind == Kind::Snapshot
+                && a.consumers.iter().all(|c| c == &consumer),
+            "unrelated repair consumer"
+        );
+        Ok(())
+    }
+}
+
+impl Artifact {
+    /// Count exactly what park_for_controller serializes, without cloning the
+    /// tree or allocating a large JSON buffer for an ineligible offer. UUIDs
+    /// and the checked restart digest have fixed-width JSON representations.
+    fn controller_manifest_bytes(&self, scope: &ScratchScope) -> Result<usize> {
+        #[derive(Default)]
+        struct Size(usize);
+        impl Write for Size {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0 = self.0.saturating_add(buf.len());
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let set = Uuid::nil();
+        let consumer = format!("controller-{set}");
+        let contents = Contents {
+            set,
+            artifact: self.id,
+            scope: scope.clone(),
+            creator: self.creator.clone(),
+            epoch: self.epoch,
+            generation: self.generation,
+            consumers: BTreeSet::from([consumer.clone()]),
+            controller: Some(consumer),
+            restart_cursor: "0".repeat(64),
+            source: &self.manifest,
+        };
+        let mut size = Size::default();
+        serde_json::to_writer(&mut size, &contents)?;
+        Ok(size.0)
+    }
+
+    pub(super) fn controller_manifest_fits(&self, scope: &ScratchScope) -> Result<bool> {
+        Ok(self.controller_manifest_bytes(scope)? <= local::PART)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Set {
     manifest: String,
@@ -152,6 +211,10 @@ impl Contents {
         format!(".restore-{}", self.set)
     }
     fn objects(&self, manifest: &str) -> Result<Vec<Object>> {
+        ensure!(
+            manifest.len() <= local::PART,
+            "scratch manifest exceeds bounded size"
+        );
         let mut out = vec![];
         for file in &self.source.0 {
             for (i, digest) in file.parts.iter().enumerate() {
@@ -166,10 +229,6 @@ impl Contents {
                 });
             }
         }
-        ensure!(
-            manifest.len() <= local::PART,
-            "scratch manifest exceeds bounded size"
-        );
         out.push(Object {
             scope: self.scope.clone(),
             set: self.set,
@@ -365,8 +424,15 @@ impl Store<'_> {
         controller: Option<(Uuid, String)>,
     ) -> Result<Uuid> {
         let mut a = self.load(id)?;
+        self.lane_fence(&a)?;
         self.bind_scope(b.scope())?;
         check_hash(&plan.restart_cursor)?;
+        if let Some(r) = &a.lane {
+            ensure!(
+                controller.is_some() && plan.restart_cursor == r.restart,
+                "wrong portable restart cursor"
+            );
+        }
         ensure!(!plan.consumers.is_empty(), "missing restore consumers");
         for c in &plan.consumers {
             check_name(c)?;
@@ -379,6 +445,12 @@ impl Store<'_> {
         if matches!(a.phase, Retained | Cleared) {
             if let Some(reason) = a.blocker(true) {
                 bail!("{reason}")
+            }
+            if controller.is_some() {
+                ensure!(
+                    a.controller_manifest_fits(b.scope())?,
+                    "scratch manifest exceeds bounded size"
+                );
             }
             self.verify_dir(&a)?;
             self.check_unused(&a)?;
@@ -426,6 +498,7 @@ impl Store<'_> {
                 accepted: BTreeMap::new(),
                 receipt: None,
             });
+            self.lane_fence(&a)?;
             self.save(&mut a, Reserved, "upload intent", &manifest)?;
         } else {
             ensure!(
@@ -471,7 +544,23 @@ impl Store<'_> {
         Ok(())
     }
 
-    fn upload_one(&self, b: &dyn ScratchBackend, o: &Object, body: &[u8]) -> Result<()> {
+    // Remote reads may block for minutes. The directory can remain unchanged
+    // while a child is overwritten, or the lane lease can expire mid-request.
+    // Recheck both before acting on the result of the read.
+    fn scratch_mutation_fence(&self, a: &Artifact) -> Result<()> {
+        self.verify_dir(a)?;
+        self.check_tree(a)?;
+        self.fence()?;
+        self.lane_fence(a)
+    }
+
+    fn upload_one(
+        &self,
+        a: &Artifact,
+        b: &dyn ScratchBackend,
+        o: &Object,
+        body: &[u8],
+    ) -> Result<()> {
         o.verify(body)?;
         let row = self.lookup(o)?;
         ensure!(
@@ -492,7 +581,12 @@ impl Store<'_> {
                     row.etag.is_none(),
                     "previously uploaded scratch object disappeared"
                 );
-                self.fence()?;
+                self.scratch_mutation_fence(a)?;
+                a.set
+                    .as_ref()
+                    .context("missing upload reservation")?
+                    .reservation
+                    .verify(&self.root, 0)?;
                 b.put_if_absent(o, body)?
             }
         };
@@ -532,7 +626,8 @@ impl Store<'_> {
         if a.phase == Uploading {
             self.verify_dir(a)?;
             self.check_unused(a)?;
-            let dir = local::open_dir(&self.lock, &a.id.to_string())?;
+            let (parent, name) = self.location(a)?;
+            let dir = local::open_dir(&parent, &name)?;
             let set = a.set.as_ref().unwrap();
             let mut parts = objects.iter();
             for entry in c.source.0.iter().filter(|e| !e.directory) {
@@ -547,11 +642,12 @@ impl Store<'_> {
                     self.take_part()?;
                     let mut body = vec![0; o.length];
                     file.read_exact(&mut body)?;
-                    self.upload_one(b, o, &body)?;
+                    self.upload_one(a, b, o, &body)?;
                 }
             }
             self.take_part()?;
             self.upload_one(
+                a,
                 b,
                 parts.next().context("missing manifest")?,
                 set.manifest.as_bytes(),
@@ -579,7 +675,7 @@ impl Store<'_> {
                     .context("missing reservation")?
                     .reservation
                     .verify(&self.root, 0)?;
-                local::check_metadata(&self.lock, &a.id.to_string(), &c.source)?;
+                self.check_tree(a)?;
                 self.save(
                     a,
                     Parked,
@@ -601,6 +697,7 @@ impl Store<'_> {
         b: &dyn ScratchBackend,
     ) -> Result<PathBuf> {
         let mut a = self.load(id)?;
+        self.lane_fence(&a)?;
         self.bind_scope(b.scope())?;
         let c = a
             .set
@@ -617,10 +714,9 @@ impl Store<'_> {
         );
         if a.phase == RemoteOnly {
             r.verify(&self.root, a.manifest.logical())?;
-            let dest = id.to_string();
+            let (parent, dest) = self.location(&a)?;
             ensure!(
-                !local::present(&self.lock, &dest)?
-                    && !local::present(&self.lock, &c.staging_name())?,
+                !local::present(&parent, &dest)? && !local::present(&self.lock, &c.staging_name())?,
                 "restore would clobber local data"
             );
             let detail = serde_json::to_string(&r)?;
@@ -633,7 +729,7 @@ impl Store<'_> {
             self.resume(&mut a, b)?;
         }
         self.verify_install(&a, &c)?;
-        Ok(self.root.join(id.to_string()))
+        Ok(self.disk_path(&a))
     }
 
     fn download(
@@ -644,9 +740,10 @@ impl Store<'_> {
         objects: &[Object],
     ) -> Result<()> {
         let staging = c.staging_name();
-        let name = a.id.to_string();
+        let (parent, name) = self.location(a)?;
         if a.phase == Restoring {
             self.verify_object(b, objects.last().unwrap())?;
+            self.lane_fence(a)?;
             let dir = match &a.set.as_ref().unwrap().staging {
                 Some(saved) => {
                     let dir = local::open_dir(&self.lock, &staging)?;
@@ -703,11 +800,13 @@ impl Store<'_> {
                     } else {
                         let d = self.verify_object(b, o)?;
                         ensure!(d.body.starts_with(&prefix), "conflicting partial download");
+                        self.lane_fence(a)?;
                         ensure!(
-                            fs2::available_space(&self.root)? as u128
-                                >= reservation.floor as u128
-                                    + reservation.other_growth as u128
-                                    + o.length as u128,
+                            reservation.expires_at > now()
+                                && fs2::available_space(&self.root)? as u128
+                                    >= reservation.floor as u128
+                                        + reservation.other_growth as u128
+                                        + o.length as u128,
                             "restore headroom lost"
                         );
                         file.write_all(&d.body[prefix.len()..])?;
@@ -744,12 +843,21 @@ impl Store<'_> {
                         && c.source.same_data(&local::snapshot(&self.lock, &staging)?),
                     "staging changed before install"
                 );
-                local::install(&self.lock, &staging, &name)?;
+                if a.lane.is_some() {
+                    // A long staging scan must not install into a detached
+                    // parent directory whose path has since been replaced.
+                    let (parent, name) = self.location(a)?;
+                    self.lane_fence(a)?;
+                    local::install_between(&self.lock, &staging, &parent, &name)?;
+                } else {
+                    local::install(&self.lock, &staging, &name)?;
+                }
             }
+            parent.sync_all()?;
             self.lock.sync_all()?;
             a.dir = a.set.as_ref().unwrap().staging.clone();
             self.verify_dir(a)?;
-            let manifest = local::snapshot(&self.lock, &name)?;
+            let manifest = self.snapshot_tree(a)?;
             ensure!(manifest.same_data(&c.source), "restored data changed");
             let installed = serde_json::to_string(&manifest)?;
             a.manifest = manifest;
@@ -764,8 +872,7 @@ impl Store<'_> {
     fn verify_install(&self, a: &Artifact, c: &Contents) -> Result<()> {
         self.verify_dir(a)?;
         ensure!(
-            a.manifest.same_data(&c.source)
-                && local::snapshot(&self.lock, &a.id.to_string())? == a.manifest,
+            a.manifest.same_data(&c.source) && self.snapshot_tree(a)? == a.manifest,
             "installed identities changed"
         );
         Ok(())
@@ -782,6 +889,7 @@ impl Store<'_> {
     ) -> Result<()> {
         check_hash(receipt)?;
         let mut a = self.load(id)?;
+        self.lane_fence(&a)?;
         let c = a
             .set
             .as_ref()
@@ -831,7 +939,7 @@ impl Store<'_> {
         );
         if self.parts_left.get().is_some() && a.phase == Deleting {
             self.verify_dir(a)?;
-            local::check_metadata(&self.lock, &a.id.to_string(), &a.manifest)?;
+            self.check_tree(a)?;
         } else {
             self.verify_install(a, c)?;
         }
@@ -875,6 +983,7 @@ impl Store<'_> {
             if let Some(d) = observed {
                 o.verify(&d.body)?;
                 ensure!(d.etag == tag, "scratch identity changed");
+                self.scratch_mutation_fence(a)?;
                 let intent = match row.intent {
                     Some(id) => id,
                     None => {
@@ -884,8 +993,9 @@ impl Store<'_> {
                         id
                     }
                 };
-                self.fence()?;
-                self.verify_dir(a)?;
+                // A durable intent may have blocked on SQLite. Reopen the
+                // installed tree again before issuing the conditional DELETE.
+                self.scratch_mutation_fence(a)?;
                 b.remove_restored(Removal {
                     object: o,
                     etag: &tag,
@@ -902,11 +1012,13 @@ impl Store<'_> {
             ensure!(self.db.execute("UPDATE storage_objects SET absent_at=? WHERE set_id=? AND ordinal=? AND delete_intent IS NOT NULL AND absent_at IS NULL",
                 params![now(),o.set.to_string(),o.ordinal])?==1,"missing delete intent");
         }
+        self.scratch_mutation_fence(a)?;
         self.save(a, Cleared, "all scratch keys confirmed absent", &receipt)
     }
 
     pub(super) fn resume(&self, a: &mut Artifact, b: &dyn ScratchBackend) -> Result<()> {
         self.fence()?;
+        self.lane_fence(a)?;
         self.bind_scope(b.scope())?;
         let set = a.set.as_ref().context("missing parked set")?;
         let c = set.contents(a, b.scope())?;
@@ -918,5 +1030,99 @@ impl Store<'_> {
             Restored | DeletePending | Deleting => self.cleanup(a, &c, b, &objects),
             _ => bail!("invalid scratch operation"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::tests::{Backend, closed, reserve};
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    // Model a change while waiting for GET, after all initial admission checks.
+    struct ChangeDuringRead<'a>(&'a Backend, PathBuf);
+    impl ScratchBackend for ChangeDuringRead<'_> {
+        fn scope(&self) -> &ScratchScope {
+            self.0.scope()
+        }
+        fn authenticate_owner(&self) -> Result<()> {
+            self.0.authenticate_owner()
+        }
+        fn fetch(&self, o: &Object) -> Result<Option<Download>> {
+            let data = self.0.fetch(o)?;
+            if !o.manifest {
+                fs::write(&self.1, b"new contents")?;
+            }
+            Ok(data)
+        }
+        fn cleanup_authority(&self) -> Result<String> {
+            self.0.cleanup_authority()
+        }
+        fn put_if_absent(&self, _: &Object, _: &[u8]) -> Result<String> {
+            panic!("PUT after local replacement")
+        }
+        fn remove_restored(&self, _: Removal<'_>) -> Result<()> {
+            panic!("DELETE after local replacement")
+        }
+    }
+
+    fn fixture() -> Result<(tempfile::TempDir, Connection)> {
+        let tmp = tempfile::tempdir()?;
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700))?;
+        let db = Connection::open_in_memory()?;
+        init(&db)?;
+        Ok((tmp, db))
+    }
+
+    #[test]
+    fn check_all_members_again_between_get_and_put_or_delete() -> Result<()> {
+        let (tmp, db) = fixture()?;
+        let mut s = Store::open(&db, "test-node", tmp.path(), 1)?;
+        s.probe = Some(|_| Ok(()));
+        let backend = Backend::new();
+        let id = closed(&s, Kind::Cache)?;
+        let changed = ChangeDuringRead(&backend, s.path(id)?.join("cache/part"));
+        let err = s
+            .park_for_controller(id, sha(b"qualified"), reserve(), &changed)
+            .unwrap_err();
+        assert!(err.to_string().contains("identity changed"));
+        assert_eq!(s.load(id)?.phase, Uploading);
+
+        let id = closed(&s, Kind::Cache)?;
+        let set = s.park_for_controller(id, sha(b"qualified"), reserve(), &backend)?;
+        let path = s.restore(id, set, reserve(), &backend)?;
+        let changed = ChangeDuringRead(&backend, path.join("cache/part"));
+        let err = s
+            .accept_restore(
+                id,
+                set,
+                &format!("controller-{set}"),
+                &sha(b"accepted"),
+                &changed,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("identity changed"));
+        assert_eq!(s.load(id)?.phase, Deleting);
+        Ok(())
+    }
+
+    #[test]
+    fn automatic_manifest_limit_includes_controller_and_scope() -> Result<()> {
+        let (tmp, db) = fixture()?;
+        let mut s = Store::open(&db, "test-node", tmp.path(), 1)?;
+        s.probe = Some(|_| Ok(()));
+        let backend = Backend::new();
+        let id = closed(&s, Kind::Cache)?;
+        let mut a = s.load(id)?;
+        let bytes = a.controller_manifest_bytes(backend.scope())?;
+        s.park_for_controller(id, sha(b"qualified"), reserve(), &backend)?;
+        assert_eq!(bytes, s.load(id)?.set.unwrap().manifest.len());
+        // Inflate only the in-memory serialization fixture, never the payload.
+        let extra = local::PART - bytes;
+        a.manifest.0[1].path.extend(std::iter::repeat_n('x', extra));
+        assert!(a.controller_manifest_fits(backend.scope())?);
+        a.manifest.0[1].path.push('x');
+        assert!(!a.controller_manifest_fits(backend.scope())?);
+        Ok(())
     }
 }

@@ -495,11 +495,22 @@ impl View {
             })
             .unwrap_or_default();
         let controller = engine::controller(&tx)?;
-        let execute = state::get::<String>(&tx, "mode")?.as_deref() == Some("execute");
+        let controller_mode = state::get::<String>(&tx, "mode")?;
+        let storage_only = controller_mode.as_deref() == Some("storage");
+        let execute = controller_mode.as_deref() == Some("execute");
         let paused = db.paused()?;
         let mode = match (controller.is_some(), execute, paused) {
             (false, _, true) => "OFFLINE · PAUSED",
             (false, _, false) => "OFFLINE",
+            (true, _, _) if storage_only => {
+                if state::get::<bool>(&tx, "offload_drain")?.unwrap_or(false) {
+                    "STORAGE · DRAINING"
+                } else if state::get::<bool>(&tx, "offload_paused")?.unwrap_or(true) {
+                    "STORAGE · PAUSED"
+                } else {
+                    "STORAGE ONLY"
+                }
+            }
             (true, false, true) => "SHADOW · PAUSED",
             (true, false, false) => "SHADOW",
             (true, true, _) if state::get::<bool>(&tx, "drain")?.unwrap_or(false) => {
@@ -2467,7 +2478,11 @@ impl Browser {
                     self.inform("Controller offline. Start run to enable controls.");
                     return Ok(true);
                 }
-                if c != 'f' && state::get::<String>(&db.conn, "mode")?.as_deref() != Some("execute")
+                if c != 'f'
+                    && !matches!(
+                        state::get::<String>(&db.conn, "mode")?.as_deref(),
+                        Some("execute" | "storage")
+                    )
                 {
                     self.inform("Replay controls are disabled. Press f to replan.");
                     return Ok(true);

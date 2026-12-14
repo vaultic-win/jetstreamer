@@ -857,8 +857,24 @@ pub fn tick(db: &State, cfg: &Config) -> Result<Vec<Outcome>> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(q);
     let paused = db.paused()?;
+    // Try current code repairs with local inputs before cold investigations.
+    // Bound the preference by the original ticket, even across restarts.
+    let mut jobs = Vec::new();
     for raw in pending_rows {
         let t: Ticket = serde_json::from_str(&raw)?;
+        let epoch = db.epoch(t.epoch)?;
+        let due = match crate::storage::policy::intent(db, &epoch, now())? {
+            crate::storage::policy::Intent::RepairLocal { until }
+                if !epoch.artifacts.is_empty() =>
+            {
+                until
+            }
+            _ => i64::MAX,
+        };
+        jobs.push((due, t));
+    }
+    jobs.sort_by_key(|(deadline, _)| *deadline);
+    for (_, t) in jobs {
         ensure!(
             t.session == format!("{}:{}", db.config.id, t.epoch),
             "repair session mismatch"

@@ -165,7 +165,7 @@ impl Phase {
             | (Attention, Repair)
             | (Repair, ValidateFix)
             | (ValidateFix, Reconcile)
-            | (Reconcile, Planned | ReadyPair | LocalChecks | Acquire | Repair)
+            | (Reconcile, Planned | ReadyPair | LocalChecks | Acquire | Warmup | Repair)
             | (Planned, Preflight | Reconcile)
             | (Preflight, Acquire)
             | (Acquire, Warmup)

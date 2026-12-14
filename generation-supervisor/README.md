@@ -131,7 +131,7 @@ The default invocation never launches a job. Execution requires a separate bound
 
 The controller checks the pin every five seconds between storage batches and reloads it on restart. At least one assignment must pass offline enrollment for `bind`. Each lane must still pass its own checks. Renew with a new config file and digest. Keep the same destination and scratch scope. To change the runtime, drain outstanding work first. A rejected or expired binding prevents new external actions while the controller continues checking worker receipts. A malformed worker receipt keeps that claim and blocks new mutations until the next successful check. Other worker receipts still advance. Never edit a bound file in place.
 
-Pausing admissions still permits reporting and eligible cleanup under a valid release. To inspect without external writes, omit both `--follow` and `--execute`.
+Pausing admissions still permits reporting and eligible cleanup under a valid release. To inspect without external writes, omit `--follow`, `--execute` and `--offload`.
 
 | Lane state | Evidence needed to proceed |
 | --- | --- |
@@ -152,10 +152,18 @@ The planner rebuilds the remaining schedule on events and at least once per minu
 
 `stats` groups observations by runtime, 50 GB Old Faithful CAR bands and warmup length. It reports minimum, maximum, mean, median and P95 for successful output and peak cache sizes, ratios and failed attempts. Failures supply lower bounds. Repeated attempts at one epoch cannot establish enough history for a reduction. Forecasts use measured stage durations, current progress, recent rates and calibrated size projections. With no observations the controller uses three prior scenarios. With data it runs 21 simulations. The range finish and P10–P90 band are conditional when work is paused, blocked or requires unproven resources. Open an epoch to see assumptions and planned stages.
 
+### Throughput under contention
+
+Read `routes` for the durable `lane_policy` by epoch, the last `admission_intent`, and storage decisions. The controller first protects live owners and unresolved claims. For a likely code fault, it gives repair work with local inputs priority for up to three hours from the original incident. Provider retries, repeated planning and process restarts preserve that deadline. Capacity, access and transport failures bypass the code-repair delay. A patch still requires tests and approval. Repair may continue after expiry.
+
+Blocked, restartable inputs enter the offload queue by default. Active consumers, missing evidence, an imminent use or insufficient staging can prevent a move. A parking decision never releases an owner. Only measured free space after verified eviction funds another operation.
+
+Delivery and installed warmups take precedence. A runnable parked input can request restoration, including a preparatory spill, before fresh intake. New work can use spare capacity during repairs and transfers, or proceed when the earlier job cannot fit. The scheduler charges the current writers, repair staging and pending transfer overlap before each admission. Read [Storage operations](README-storage.md) for the independent storage-only mode and its evidence requirements.
+
 ### Deployment boundaries
 
 * The optional Astra Ultra broker retains the conversation per epoch. It has no upload, replay, verification, shell or cleanup authority. Deployment is disabled by default. Its source proposal can be tested in isolation, and operator qualification is required to integrate it.
-* Automatic local retirement is limited to registered, provably unused artifacts. With the default production scratch setting and approved directory, the controller proactively parks idle inputs under `generation-supervisor-<node>-scratch/` in the production R2 bucket using the existing login and campaign encryption key and protects imminent work. It favors delivery and resuming work over fresh intake. The replay integration currently supplies parking evidence for eligible snapshots. It never evicts live cache or adopts legacy directories. Cleanup follows verified restoration and deletes only the exact owned versions. See [storage and enrollment](README-storage.md).
+* Automatic local retirement is limited to registered, provably unused artifacts. With the default production scratch setting and approved directory, the controller proactively parks idle inputs under `generation-supervisor-<node>-scratch/` in the production R2 bucket using the existing login and campaign encryption key and protects imminent work. It favors delivery and resuming work over fresh intake. The replay integration currently supplies parking evidence for eligible snapshots. Live caches stay protected. Imported directories require a separate, exact portable-input release. Cleanup follows verified restoration and deletes only the exact owned versions. See [storage and enrollment](README-storage.md).
 * Authenticated reporting in execute mode uses the accepted predecessor's 1,800-second minimum, including idle cycles. The optional dashboard publisher requires a separately enrolled board, revision and grant. No schedule is installed or retired by setup. Historical playback audits alone cannot establish full promotion.
 * Shadow operation and local tests do not qualify cloud behavior, an end-to-end production lane, an agent deployment or cross-host exclusion. Prove those independently before enabling live publication.
 

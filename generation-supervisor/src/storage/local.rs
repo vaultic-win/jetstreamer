@@ -15,10 +15,16 @@ use std::{
 pub(super) const PART: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Identity {
     dev: u64,
     inode: u64,
     mount: u64,
+}
+impl Identity {
+    pub(super) fn same_mount(&self, other: &Identity) -> bool {
+        self.dev == other.dev && self.mount == other.mount
+    }
 }
 pub(super) fn identity(file: &File) -> Result<Identity> {
     let meta = file.metadata()?;
@@ -117,13 +123,28 @@ pub(super) fn mkdir(dir: &File, name: &str) -> Result<File> {
     Ok(child)
 }
 pub(super) fn install(dir: &File, from: &str, to: &str) -> Result<()> {
+    install_between(dir, from, dir, to)
+}
+pub(super) fn install_between(from_dir: &File, from: &str, to_dir: &File, to: &str) -> Result<()> {
     let a = component(from)?;
     let b = component(to)?;
-    let fd = dir.as_raw_fd();
-    if unsafe { libc::renameat2(fd, a.as_ptr(), fd, b.as_ptr(), libc::RENAME_NOREPLACE) } != 0 {
+    let src = from_dir.as_raw_fd();
+    let dst = to_dir.as_raw_fd();
+    if src != dst {
+        ensure!(
+            identity(from_dir)?.same_mount(&identity(to_dir)?),
+            "installation crosses a mount"
+        );
+    }
+    if unsafe { libc::renameat2(src, a.as_ptr(), dst, b.as_ptr(), libc::RENAME_NOREPLACE) } != 0 {
         return Err(io::Error::last_os_error().into());
     }
-    dir.sync_all()?;
+    // Attempt both syncs even if the first one fails after the rename.
+    let installed = to_dir.sync_all();
+    if src != dst {
+        from_dir.sync_all()?;
+    }
+    installed?;
     Ok(())
 }
 pub(super) fn present(dir: &File, name: &str) -> Result<bool> {
@@ -157,6 +178,9 @@ pub(super) struct Entry {
     pub parts: Vec<String>,
 }
 impl Entry {
+    pub(super) fn identity(&self) -> &Identity {
+        &self.id
+    }
     fn inspect(file: &File, path: String) -> Result<Self> {
         let m = file.metadata()?;
         ensure!(
@@ -242,7 +266,7 @@ impl Manifest {
         self.0.len() == other.0.len() && self.0.iter().zip(&other.0).all(|(a, b)| a.same_data(b))
     }
 }
-fn walk(dir: &File, base: &str, items: &mut Vec<Entry>) -> Result<()> {
+fn walk(dir: &File, base: &str, items: &mut Vec<Entry>, freeze: bool) -> Result<()> {
     let list = fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))?;
     let mut names = Vec::new();
     for item in list {
@@ -269,6 +293,10 @@ fn walk(dir: &File, base: &str, items: &mut Vec<Entry>) -> Result<()> {
         );
         let probe = open(dir, &name, libc::O_PATH, 0)?;
         let entry = Entry::inspect(&probe, path.clone())?;
+        if !freeze && !entry.directory {
+            items.push(entry);
+            continue;
+        }
         let mut file = if entry.directory {
             open_dir(dir, &name)?
         } else {
@@ -278,11 +306,39 @@ fn walk(dir: &File, base: &str, items: &mut Vec<Entry>) -> Result<()> {
         let directory = entry.directory;
         items.push(entry);
         if directory {
-            walk(&file, &path, items)?;
+            walk(&file, &path, items, freeze)?;
         }
-        items[idx] = items[idx].clone().freeze(&mut file)?;
+        if freeze {
+            items[idx] = items[idx].clone().freeze(&mut file)?;
+        }
     }
     Ok(())
+}
+// Validate all entry names and types before reading any file contents.
+pub(super) fn portable_snapshot(
+    root: &File,
+    name: &str,
+    validate: impl FnOnce(&Manifest) -> Result<()>,
+) -> Result<Manifest> {
+    let mut dir = open_dir(root, name)?;
+    let mut m = Manifest(vec![Entry::inspect(&dir, String::new())?]);
+    walk(&dir, "", &mut m.0, false)?;
+    validate(&m)?;
+    for item in m.0.iter_mut().skip(1).rev() {
+        let mut f = if item.directory {
+            open_dir(&dir, &item.path)?
+        } else {
+            read_file(&dir, &item.path)?
+        };
+        ensure!(
+            item.same_metadata(&Entry::inspect(&f, item.path.clone())?, false),
+            "changed lane member"
+        );
+        *item = item.clone().freeze(&mut f)?;
+    }
+    m.0[0] = m.0[0].clone().freeze(&mut dir)?;
+    check_metadata(root, name, &m)?;
+    Ok(m)
 }
 pub(super) fn snapshot(root: &File, name: &str) -> Result<Manifest> {
     let mut dir = open_dir(root, name)?;
@@ -291,7 +347,7 @@ pub(super) fn snapshot(root: &File, name: &str) -> Result<Manifest> {
         items[0].mode == 0o700,
         "artifact directory must remain private"
     );
-    walk(&dir, "", &mut items)?;
+    walk(&dir, "", &mut items, true)?;
     items[0] = items[0].clone().freeze(&mut dir)?;
     Ok(Manifest(items))
 }
@@ -364,11 +420,12 @@ pub(super) fn remove_manifest(
     name: &str,
     expected: &Manifest,
     partial: bool,
-    check_unused: impl FnOnce() -> Result<()>,
+    check_unused: impl FnOnce(bool) -> Result<()>,
+    before_unlink: impl Fn() -> Result<()>,
 ) -> Result<()> {
     let remaining = if partial {
         if !present(root, name)? {
-            return check_unused();
+            return check_unused(true);
         }
         let actual = snapshot(root, name)?;
         ensure!(actual.0.len() <= expected.0.len(), "unregistered child");
@@ -385,8 +442,11 @@ pub(super) fn remove_manifest(
         check_metadata(root, name, expected)?;
         expected.0.len()
     };
-    check_unused()?;
+    check_unused(false)?;
     for item in expected.0[..remaining].iter().rev() {
+        // A large tree can take many fsyncs. Recheck authority before each
+        // member, leaving the exact physical identity check next to unlinkat.
+        before_unlink()?;
         let path = if item.path.is_empty() {
             name.to_owned()
         } else {
@@ -649,6 +709,45 @@ impl Checkout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revocation_stops_each_unlink_and_only_final_absence_relaxes_census() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = File::open(tmp.path())?;
+        mkdir(&root, "input")?;
+        let path = tmp.path().join("input");
+        fs::write(path.join("first"), b"a")?;
+        fs::write(path.join("last"), b"b")?;
+        let manifest = snapshot(&root, "input")?;
+        let calls = std::cell::Cell::new(0);
+        let present = |absent: bool| {
+            ensure!(!absent, "unexpected absence");
+            Ok(())
+        };
+        let result = remove_manifest(&root, "input", &manifest, false, present, || {
+            calls.set(calls.get() + 1);
+            ensure!(calls.get() == 1, "authorization withdrawn");
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().to_string(), "authorization withdrawn");
+        assert!(!path.join("last").exists());
+        assert_eq!(fs::read(path.join("first"))?, b"a");
+        remove_manifest(&root, "input", &manifest, true, present, || Ok(()))?;
+        assert!(!path.exists());
+        remove_manifest(
+            &root,
+            "input",
+            &manifest,
+            true,
+            |absent| {
+                assert!(absent);
+                Ok(())
+            },
+            || panic!("no members remain"),
+        )?;
+        Ok(())
+    }
+
     #[test]
     fn process_paths_have_boundaries() {
         let target = Path::new("/data/scratch");
@@ -687,20 +786,54 @@ pub(super) fn resume_file(parent: &File, name: &str) -> Result<File> {
 
 const HELPER: &str = "/usr/local/libexec/generation-supervisor-census";
 const MAX_REQUEST: usize = 8192;
+// Keep the original UUID wire format. The second form has no artifact
+// field, so a UUID-only helper must refuse it, even for a UUID-shaped lane.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum CensusRequest {
+    Artifact(ArtifactRequest),
+    Lane(LaneRequest),
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CensusRequest {
+struct ArtifactRequest {
     canonical_root: PathBuf,
     artifact: Uuid,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaneRequest {
+    canonical_root: PathBuf,
+    lane_v1: String,
+    directory: Identity,
+    missing_ok: bool,
 }
 
 fn parse_request(bytes: &[u8]) -> Result<CensusRequest> {
     ensure!(bytes.len() <= MAX_REQUEST, "oversized census request");
     let request: CensusRequest = serde_json::from_slice(bytes)?;
-    let root = &request.canonical_root;
+    let root = match &request {
+        CensusRequest::Artifact(r) => {
+            ensure!(!r.artifact.is_nil(), "invalid artifact ID");
+            &r.canonical_root
+        }
+        CensusRequest::Lane(r) => {
+            check_name(&r.lane_v1)?;
+            let fields: serde_json::Value = serde_json::from_slice(bytes)?;
+            let normalized: PathBuf = r.canonical_root.components().collect();
+            ensure!(
+                fields["directory"].is_object()
+                    && !r.lane_v1.contains(':')
+                    && r.directory.inode != 0
+                    && r.directory.mount != 0
+                    && normalized.as_os_str() == r.canonical_root.as_os_str(),
+                "invalid lane census request"
+            );
+            &r.canonical_root
+        }
+    };
     ensure!(
-        !request.artifact.is_nil()
-            && root.parent().is_some()
+        root.parent().is_some()
             && root.is_absolute()
             && !root
                 .components()
@@ -741,8 +874,62 @@ fn owned_ids(dir: &File, uid: u32, depth: usize, ids: &mut BTreeSet<(u64, u64)>)
     Ok(())
 }
 
+type CensusIds = BTreeSet<(u64, u64)>;
+
+// Close the candidate directory before scanning /proc so that the helper
+// itself cannot appear as a user of the tree.
+fn census_tree(request: &CensusRequest, uid: u32) -> Result<(PathBuf, CensusIds)> {
+    let (root, name, expected, missing_ok) = match request {
+        CensusRequest::Artifact(r) => (&r.canonical_root, r.artifact.to_string(), None, true),
+        CensusRequest::Lane(r) => (
+            &r.canonical_root,
+            r.lane_v1.clone(),
+            Some(&r.directory),
+            r.missing_ok,
+        ),
+    };
+    ensure!(
+        fs::canonicalize(root)?.as_os_str() == root.as_os_str(),
+        "noncanonical census root"
+    );
+    let parent = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(root)?;
+    let meta = parent.metadata()?;
+    ensure!(
+        meta.uid() == uid
+            && meta.mode() & 0o7777 == 0o700
+            && fs::read_link(format!("/proc/self/fd/{}", parent.as_raw_fd()))?.as_os_str()
+                == root.as_os_str(),
+        "invalid census ownership"
+    );
+    if let Some(expected) = expected {
+        ensure!(identity(&parent)?.same_mount(expected), "wrong lane mount");
+    }
+    let mut ids = BTreeSet::new();
+    if present(&parent, &name)? {
+        let dir = open_dir(&parent, &name)?;
+        let m = dir.metadata()?;
+        ensure!(
+            m.uid() == uid && m.mode() & 0o7777 == 0o700,
+            "unexpected artifact owner"
+        );
+        if let Some(expected) = expected {
+            ensure!(&identity(&dir)? == expected, "lane directory replaced");
+        }
+        ids.insert((m.dev(), m.ino()));
+        owned_ids(&dir, uid, 0, &mut ids)?;
+    } else {
+        // Only a final absence check may reach this branch for a lane.
+        // Never feed user-supplied inode numbers to the privileged scan.
+        ensure!(missing_ok, "lane directory missing");
+    }
+    Ok((root.join(name), ids))
+}
+
 /// Only called by the fixed-path census binary. No mutating operations or
-/// output data. It accepts the sudo caller's private root plus a UUID.
+/// output data. The request names a single child of the caller's private root.
 #[doc(hidden)]
 pub fn privileged_census(input: impl Read) -> Result<()> {
     ensure!(
@@ -754,38 +941,64 @@ pub fn privileged_census(input: impl Read) -> Result<()> {
     let mut bytes = vec![];
     input.take(MAX_REQUEST as u64 + 1).read_to_end(&mut bytes)?;
     let request = parse_request(&bytes)?;
-    let root = &request.canonical_root;
-    ensure!(fs::canonicalize(root)? == *root, "noncanonical census root");
-    let parent = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(root)?;
-    let meta = parent.metadata()?;
-    ensure!(
-        meta.uid() == uid && meta.mode() & 0o7777 == 0o700,
-        "invalid census ownership"
-    );
-    let name = request.artifact.to_string();
-    let mut ids = BTreeSet::new();
-    if present(&parent, &name)? {
-        let dir = open_dir(&parent, &name)?;
-        let m = dir.metadata()?;
-        ensure!(
-            m.uid() == uid && m.mode() & 0o7777 == 0o700,
-            "unexpected artifact owner"
-        );
-        ids.insert((m.dev(), m.ino()));
-        owned_ids(&dir, uid, 0, &mut ids)?;
-    }
-    scan_host(&root.join(name), &ids)
+    let (target, ids) = census_tree(&request, uid)?;
+    scan_host(&target, &ids)
 }
 
 pub(super) fn check_processes(target: &Path, manifest: &Manifest) -> Result<()> {
-    use std::{io::Write, process::Stdio};
     if unsafe { libc::geteuid() } == 0 {
         let ids = manifest.0.iter().map(|e| (e.id.dev, e.id.inode)).collect();
         return scan_host(target, &ids);
     }
+    let request = ArtifactRequest {
+        canonical_root: target.parent().context("no storage root")?.to_path_buf(),
+        artifact: Uuid::parse_str(
+            target
+                .file_name()
+                .and_then(|s| s.to_str())
+                .context("no artifact ID")?,
+        )?,
+    };
+    checked_helper(&serde_json::to_vec(&CensusRequest::Artifact(request))?)
+}
+
+pub(super) fn check_lane_processes(
+    target: &Path,
+    manifest: &Manifest,
+    missing_ok: bool,
+) -> Result<()> {
+    let uid = unsafe { libc::geteuid() };
+    let head = manifest.0.first().context("missing lane manifest")?;
+    ensure!(
+        head.path.is_empty() && head.directory && head.uid == uid && head.mode == 0o700,
+        "invalid lane manifest root"
+    );
+    let root = target.parent().context("no lane parent")?;
+    let name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("no lane name")?;
+    ensure!(
+        root.join(name).as_os_str() == target.as_os_str(),
+        "inexact lane path"
+    );
+    let body = serde_json::to_vec(&CensusRequest::Lane(LaneRequest {
+        canonical_root: root.to_path_buf(),
+        lane_v1: name.to_owned(),
+        directory: head.identity().clone(),
+        missing_ok,
+    }))?;
+    if uid == 0 {
+        let (path, mut ids) = census_tree(&parse_request(&body)?, uid)?;
+        ids.extend(manifest.0.iter().map(|e| (e.id.dev, e.id.inode)));
+        return scan_host(&path, &ids);
+    }
+    checked_helper(&body)
+}
+
+fn checked_helper(body: &[u8]) -> Result<()> {
+    use std::{io::Write, process::Stdio};
+    parse_request(body)?;
     let path = Path::new(HELPER);
     let meta = fs::symlink_metadata(path)
         .context("install the protected generation-supervisor-census helper")?;
@@ -805,17 +1018,6 @@ pub(super) fn check_processes(target: &Path, manifest: &Manifest) -> Result<()> 
             "writable helper ancestor"
         );
     }
-    let request = CensusRequest {
-        canonical_root: target.parent().context("no storage root")?.to_path_buf(),
-        artifact: Uuid::parse_str(
-            target
-                .file_name()
-                .and_then(|s| s.to_str())
-                .context("no artifact ID")?,
-        )?,
-    };
-    let body = serde_json::to_vec(&request)?;
-    parse_request(&body)?;
     let mut child = Command::new("/usr/bin/sudo")
         .args(["-n", HELPER])
         .env_clear()
@@ -828,7 +1030,7 @@ pub(super) fn check_processes(target: &Path, manifest: &Manifest) -> Result<()> 
         .stdin
         .take()
         .context("missing helper input")?
-        .write_all(&body);
+        .write_all(body);
     let output = child.wait_with_output()?;
     sent?;
     ensure!(
@@ -841,6 +1043,134 @@ pub(super) fn check_processes(target: &Path, manifest: &Manifest) -> Result<()> 
 #[cfg(test)]
 mod privilege_tests {
     use super::*;
+    use serde_json::json;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn lane_census_has_a_distinct_closed_wire_format() -> Result<()> {
+        let name = Uuid::new_v4();
+        let legacy = json!({"canonical_root":"/tmp/fixture","artifact":name});
+        let old = parse_request(&serde_json::to_vec(&legacy)?)?;
+        assert!(matches!(old, CensusRequest::Artifact(_)));
+        assert_eq!(serde_json::to_value(&old)?, legacy);
+        let lane = json!({
+            "canonical_root":"/tmp/fixture", "lane_v1":name,
+            "directory":{"dev":17,"inode":33,"mount":25}, "missing_ok":false
+        });
+        let bytes = serde_json::to_vec(&lane)?;
+        let new = parse_request(&bytes)?;
+        assert!(matches!(new, CensusRequest::Lane(_)));
+        assert_eq!(serde_json::to_value(&new)?, lane);
+        assert!(serde_json::from_slice::<ArtifactRequest>(&bytes).is_err());
+        assert!(parse_request(br#"["/tmp/fixture","lane",[17,33,25],false]"#).is_err());
+        for field in ["canonical_root", "lane_v1", "directory", "missing_ok"] {
+            let mut incomplete = lane.clone();
+            incomplete.as_object_mut().unwrap().remove(field);
+            assert!(parse_request(&serde_json::to_vec(&incomplete)?).is_err());
+        }
+        for (field, bad) in [
+            ("artifact", json!(name)),
+            ("extra", json!("unexpected")),
+            ("canonical_root", json!("/tmp//fixture")),
+            ("canonical_root", json!("/tmp/./fixture")),
+            ("canonical_root", json!("/tmp/../fixture")),
+            ("canonical_root", json!("relative")),
+            ("lane_v1", json!("")),
+            ("lane_v1", json!(".")),
+            ("lane_v1", json!("..")),
+            ("lane_v1", json!(".hidden")),
+            ("lane_v1", json!("epoch:253")),
+            ("lane_v1", json!("lane/child")),
+            ("lane_v1", json!("lane\n")),
+            ("lane_v1", json!("a".repeat(161))),
+            ("directory", json!({"dev":17,"mount":25})),
+            ("directory", json!([17, 33, 25])),
+            ("directory", json!({"dev":17,"inode":0,"mount":25})),
+            ("directory", json!({"dev":17,"inode":33,"mount":0})),
+            (
+                "directory",
+                json!({"dev":17,"inode":33,"mount":25,"extra":1}),
+            ),
+            ("missing_ok", json!(1)),
+        ] {
+            let mut malformed = lane.clone();
+            malformed[field] = bad;
+            assert!(
+                parse_request(&serde_json::to_vec(&malformed)?).is_err(),
+                "{field}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lane_census_requires_exact_owned_directory_or_explicit_final_absence() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        let root = private_root(path)?;
+        let name = "epoch-253.replay_1";
+        let lane = mkdir(&root, name)?;
+        fs::write(path.join(name).join("input"), b"data")?;
+        let expected = identity(&lane)?;
+        let uid = lane.metadata()?.uid();
+        let request = |missing_ok, id: &Identity| {
+            parse_request(&serde_json::to_vec(&json!({
+                "canonical_root":path, "lane_v1":name,
+                "directory":id, "missing_ok":missing_ok
+            }))?)
+        };
+        let normal = request(false, &expected)?;
+        let final_check = request(true, &expected)?;
+        let (target, ids) = census_tree(&normal, uid)?;
+        assert_eq!(target, path.join(name));
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&(expected.dev, expected.inode)));
+        assert!(census_tree(&normal, uid ^ 1).is_err());
+        for key in ["dev", "inode", "mount"] {
+            let mut changed = serde_json::to_value(&expected)?;
+            changed[key] = json!(changed[key].as_u64().unwrap() + 1);
+            let changed = serde_json::from_value(changed)?;
+            assert!(census_tree(&request(true, &changed)?, uid).is_err());
+        }
+        for dir in [path, target.as_path()] {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o750))?;
+            assert!(census_tree(&normal, uid).is_err());
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        }
+        fs::rename(&target, path.join("parked"))?;
+        assert!(census_tree(&normal, uid).is_err());
+        assert!(census_tree(&final_check, uid)?.1.is_empty());
+        symlink(path.join("parked"), &target)?;
+        assert!(census_tree(&final_check, uid).is_err());
+        fs::remove_file(&target)?;
+        mkdir(&root, name)?;
+        assert!(census_tree(&final_check, uid).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn install_between_keeps_identity_and_refuses_replacement() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700))?;
+        let root = private_root(tmp.path())?;
+        let from = mkdir(&root, "from")?;
+        let to = mkdir(&root, "to")?;
+        let staged = mkdir(&from, "staged")?;
+        let prior = mkdir(&to, "occupied")?;
+        let manifest = snapshot(&from, "staged")?;
+        let expected = manifest.0[0].identity();
+        assert_eq!(&identity(&staged)?, expected);
+        assert!(expected.same_mount(&identity(&to)?));
+        assert!(install_between(&from, "../from/staged", &to, "lane").is_err());
+        assert!(install_between(&from, "staged", &to, "occupied").is_err());
+        assert_eq!(identity(&open_dir(&to, "occupied")?)?, identity(&prior)?);
+        install_between(&from, "staged", &to, "lane")?;
+        assert_eq!(&identity(&open_dir(&to, "lane")?)?, expected);
+        assert!(!present(&from, "staged")?);
+        Ok(())
+    }
+
     #[test]
     fn missing_fs_links_require_an_exited_single_thread_group() -> Result<()> {
         let tmp = tempfile::tempdir()?;

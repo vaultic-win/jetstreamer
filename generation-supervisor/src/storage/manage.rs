@@ -454,7 +454,11 @@ fn measure(db: &State, limits: &Limits, p: &Plan, retry: bool) -> Result<(DiskPr
             overrun |= f.reserve == 0
                 && e.sample.resident > 0
                 && matches!(e.phase, state::Phase::Generate | state::Phase::Warmup);
-        } else if !paused && waiting(&e, &rows, t) && reserve > 0 {
+        } else if !paused
+            && waiting(&e, &rows, t)
+            && reserve > 0
+            && crate::engine::ready_for_dispatch(db, &e)?
+        {
             candidate = Some(candidate.map_or(reserve, |n: u64| n.min(reserve)));
         }
     }
@@ -577,7 +581,7 @@ fn plan_lanes(
     for e in epochs.iter().filter(|e| waiting(e, rows, t)) {
         // Delivery reserves its own staging space. Still protect the next
         // wave of local producers while the publisher runs.
-        if e.phase == P::LocalChecks {
+        if e.phase == P::LocalChecks || !crate::engine::ready_for_dispatch(db, e)? {
             continue;
         }
         if e.snapshot_bytes == 0 {
@@ -680,14 +684,43 @@ fn offer(
     l: &Limits,
 ) -> Result<Option<ColdSet>> {
     let e = db.epoch(a.epoch)?;
-    if !a.cold(&e) {
+    let policy = policy::intent(db, &e, now())?;
+    if !matches!(policy, policy::Intent::Dispatch | policy::Intent::Offload) {
         return Ok(None);
     }
-    let f = plan
-        .epochs
-        .iter()
-        .find(|f| f.epoch == a.epoch)
-        .context("missing forecast")?;
+    let deadline = if a.portable_idle(&e) {
+        let Some(next) = s.lanes.get(&a.id) else {
+            return Ok(None);
+        };
+        s.lane_fence(a)?;
+        next.unwrap_or(i64::MAX)
+    } else if a.cold(&e) {
+        let f = plan
+            .epochs
+            .iter()
+            .find(|f| f.epoch == a.epoch)
+            .context("missing forecast")?;
+        // A speculative start for a status-blocked or oversized lane is
+        // not a reservation. A known short retry still avoids a round trip.
+        if policy == policy::Intent::Dispatch
+            && f.reserve
+                <= plan
+                    .free
+                    .saturating_sub(plan.floor)
+                    .saturating_sub(plan.growth)
+        {
+            f.start
+        } else if e.phase == state::Phase::Warmup
+            && e.restart_after > now()
+            && crate::engine::ready_for_dispatch(db, &e)?
+        {
+            e.restart_after
+        } else {
+            i64::MAX
+        }
+    } else {
+        return Ok(None);
+    };
     let (upload_and_verify_secs, restore_secs) = cost(a, l);
     s.verify_dir(a)?;
     Ok(Some(ColdSet {
@@ -696,12 +729,7 @@ fn offer(
         staging: l.staging,
         upload_and_verify_secs,
         restore_secs,
-        next_use_in_secs: f
-            .start
-            .max(e.restart_after)
-            .saturating_sub(now())
-            .saturating_sub(120)
-            .max(0) as u64,
+        next_use_in_secs: deadline.saturating_sub(now()).saturating_sub(120).max(0) as u64,
     }))
 }
 
@@ -743,7 +771,7 @@ pub(super) fn pending_cleanup(store: &Store<'_>, rows: &[StorageSummary]) -> Res
                 "restore acceptance or pin changed"
             );
             store.verify_dir(&a)?;
-            local::check_metadata(&store.lock, &a.id.to_string(), &a.manifest)?;
+            store.check_tree(&a)?;
             return Ok(true);
         }
     }
@@ -787,14 +815,64 @@ pub(crate) fn resuming(store: &Store<'_>, row: &StorageSummary) -> Result<bool> 
 
 fn release_cleared(store: &Store<'_>, rows: &[StorageSummary]) -> Result<()> {
     for row in rows.iter().filter(|r| r.phase == Cleared) {
-        let a = store.load(row.id)?;
+        let mut a = store.load(row.id)?;
         let set = a.set.as_ref().context("missing cleared set")?;
-        if let Some(consumer) = set.controller()?
-            && a.consumers.contains(&consumer)
-        {
-            ensure!(set.accepted(&consumer), "unaccepted restore");
-            store.release(row.id, &consumer)?;
+        let Some(consumer) = set.controller()? else {
+            continue;
+        };
+        ensure!(
+            a.phase == Cleared && Some(set.id()?) == row.scratch_set && set.accepted(&consumer),
+            "changed or unaccepted restore"
+        );
+        if !a.consumers.contains(&consumer) {
+            continue;
         }
+        if a.lane.is_some() {
+            if store.lanes.contains_key(&a.id) {
+                store.lane_fence(&a)?;
+                store.release(a.id, &consumer)?;
+            }
+            continue;
+        }
+        if a.kind != Kind::Snapshot || a.consumers.len() != 1 || !a.proofs.is_empty() {
+            store.release(a.id, &consumer)?;
+            continue;
+        }
+
+        // Installation clears the old inode's proofs. Rebind only the four
+        // parking gates to a byte-identical controller restore. A new pin
+        // still invalidates NoStagedUsers, and parking still runs a census.
+        store.verify_dir(&a)?;
+        store.check_tree(&a)?;
+        let (intent, scope): (String, String) = store.db.query_row(
+            "SELECT j.proof,n.scope FROM storage_journal j JOIN storage_nodes n ON n.node=?
+             WHERE j.id=? AND j.event='local removal intent' ORDER BY j.version DESC LIMIT 1",
+            params![store.node, a.id.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let (source, _, prior): (String, Option<u64>, BTreeMap<Gate, String>) =
+            serde_json::from_str(&intent)?;
+        check_hash(&source)?;
+        check_hash(
+            prior
+                .get(&Gate::NoStagedUsers)
+                .context("missing prior drain")?,
+        )?;
+        for gate in [Gate::Drained, Gate::SafeForScratch, Gate::RestartQualified] {
+            let proof = prior.get(&gate).context("missing snapshot parking proof")?;
+            check_hash(proof)?;
+            a.proofs.insert(gate, proof.clone());
+        }
+        let detail = serde_json::to_string(&(&consumer, source, a.manifest.digest()?))?;
+        a.proofs.insert(Gate::NoStagedUsers, sha(detail.as_bytes()));
+        a.consumers.remove(&consumer);
+        ensure!(
+            set.automatic(&a, &serde_json::from_str(&scope)?)? && a.released.insert(consumer),
+            "mismatched controller snapshot"
+        );
+        // Commit requalification and release together. Reconciliation can
+        // only see the pinned installation or the fully checked local copy.
+        store.save(&mut a, Cleared, "released restored snapshot", &detail)?;
     }
     Ok(())
 }
@@ -822,7 +900,7 @@ fn retry_pressure(db: &State, store: &Store<'_>, limits: &Limits, retry: Retry) 
                     "transfer state changed"
                 );
                 store.verify_dir(&a)?;
-                local::check_metadata(&store.lock, &a.id.to_string(), &a.manifest)?;
+                store.check_tree(&a)?;
             }
             (
                 _,
@@ -858,11 +936,69 @@ fn retry_pressure(db: &State, store: &Store<'_>, limits: &Limits, retry: Retry) 
     })
 }
 
+// A soft priority for an otherwise runnable restore. Never add these bytes
+// to admission. A second fit after measured eviction is mandatory.
+pub(crate) fn can_prepare_resume(
+    db: &State,
+    limits: &Limits,
+    scope: &ScratchScope,
+    assigned: &BTreeSet<u64>,
+    shortfall: u64,
+    rows: &[StorageSummary],
+) -> Result<bool> {
+    if rows
+        .iter()
+        .any(|r| matches!(r.phase, Reserved | Uploading | Verifying))
+    {
+        return Ok(rows
+            .iter()
+            .filter(|r| matches!(r.phase, Reserved | Uploading | Verifying))
+            .any(|r| r.bytes >= shortfall));
+    }
+    let plan = planner::latest(&db.conn)?.context("missing restore forecast")?;
+    let mut store = managed_store(db)?;
+    if let Some((generation, mut eligible, expiry)) =
+        state::get::<(i64, BTreeMap<Uuid, Option<i64>>, i64)>(&db.conn, "offload_eligible")?
+        && generation == db.generation
+        && expiry > now()
+    {
+        for r in rows {
+            if assigned.contains(&r.epoch) && db.epoch(r.epoch)?.inventory == "missing" {
+                eligible.remove(&r.id);
+            }
+        }
+        store.lanes = eligible;
+        store.lane_expiry = expiry;
+    }
+    let (mut d, _) = measure(db, limits, &plan, true)?;
+    d.restore_overlap = transfer_overlap(&store, rows)?;
+    if crate::repair::active(db) > 0 {
+        d.restore_overlap = d.restore_overlap.saturating_add(limits.staging);
+    }
+    let mut relief = 0u64;
+    for row in rows.iter().filter(|r| {
+        matches!(r.phase, Retained | Cleared)
+            && (assigned.contains(&r.epoch) || store.lanes.contains_key(&r.id))
+    }) {
+        let a = store.load(row.id)?;
+        if let Some(item) = offer(&store, db, &a, &plan, limits)?
+            && item.fits(&d)
+            && a.controller_manifest_fits(scope)?
+        {
+            relief = relief.saturating_add(item.measured_relief);
+            if relief >= shortfall {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Run on a blocking owner thread under the campaign lock. Make one new
 /// transfer decision per iteration, then recompute from measured availability.
 /// No pressure condition alters an artifact's release policy.
 pub fn maintain(db: &State, limits: &Limits, cfg: Option<&ScratchScope>) -> Result<()> {
-    rotate(db, limits, cfg, None, None, None)
+    rotate(db, limits, cfg, None, None, None, None)
 }
 
 pub(crate) fn rotate(
@@ -872,25 +1008,62 @@ pub(crate) fn rotate(
     assigned: Option<&BTreeSet<u64>>,
     preferred: Option<Uuid>,
     release_until: Option<i64>,
+    offload: Option<&Offload>,
 ) -> Result<()> {
-    let store = managed_store(db)?;
+    let mut store = managed_store(db)?;
+    let storage_only = offload.is_some() && assigned.is_none();
     let mut retry = None;
     let mut dispatched = false;
     let mut run = || -> Result<()> {
         limits.validate()?;
-        let swept = store.sweep()?;
-        sweep_repairs(db)?;
-        release_cleared(&store, &swept)?;
-        let rows = explain(&db.conn, &db.config.node)?;
+        if storage_only {
+            ensure!(
+                explain(&db.conn, &db.config.node)?
+                    .iter()
+                    .all(|r| r.creator.starts_with("offload-")),
+                "active managed storage requires execution mode"
+            );
+        } else {
+            let swept = store.sweep()?;
+            sweep_repairs(db)?;
+            release_cleared(&store, &swept)?;
+        }
         let Some(plan) = planner::latest(&db.conn)? else {
             return db.transaction(|c| state::put(c, "pressure", &true));
         };
         let active = cfg.is_some()
-            && !db.paused()?
+            && !lanes::paused(&db.conn)?
             && !db
                 .epochs()?
                 .iter()
                 .any(|e| e.operation.is_none() && e.owner.as_ref().is_some_and(|o| !o.remote));
+        if let Some(release) = offload {
+            ensure!(cfg == Some(&release.scope()?), "mismatched storage release");
+            if active {
+                store.enroll_lanes(db, release)?;
+                for (&id, next) in &mut store.lanes {
+                    let epoch = release.lanes[&id].input.epoch;
+                    if assigned.is_some_and(|a| a.contains(&epoch))
+                        && db.epoch(epoch)?.inventory == "missing"
+                        && preferred == Some(id)
+                    {
+                        // Explicit next-use remains authoritative. Do not
+                        // silently pull an entire blocked backlog back in.
+                        *next = Some(0);
+                    }
+                }
+                store.lane_expiry = store
+                    .lane_expiry
+                    .min(release_until.context("offload expiry")?);
+            }
+        }
+        let rows = explain(&db.conn, &db.config.node)?;
+        if offload.is_some() && active {
+            release_cleared(&store, &rows)?;
+        }
+        if storage_only {
+            ensure!(active, "offload paused or legacy writer unbounded");
+        }
         let (mut d, sample) = if active {
             ensure!(
                 (0..=70).contains(&now().saturating_sub(plan.at)),
@@ -911,15 +1084,42 @@ pub(crate) fn rotate(
                 .checked_add(limits.staging)
                 .context("repair forecast overflow")?;
         }
+        let mut local_reasons = BTreeMap::<Uuid, &str>::new();
         let mut offers = vec![];
         let mut pending = false;
         let mut restores = vec![];
         let mut cleaning = false;
         for item in &rows {
-            let eligible = active && assigned.is_none_or(|a| a.contains(&item.epoch));
+            let portable = store.lanes.get(&item.id);
+            let eligible = active
+                && (portable.is_some()
+                    || (!storage_only && assigned.is_none_or(|a| a.contains(&item.epoch))));
             if item.phase == RemoteOnly && eligible {
                 let a = store.load(item.id)?;
                 let e = db.epoch(a.epoch)?;
+                if a.lane.is_some() {
+                    if let Some(Some(start)) = portable {
+                        store.lane_fence(&a)?;
+                        ensure!(
+                            a.set
+                                .as_ref()
+                                .context("missing portable set")?
+                                .automatic(&a, cfg.context("missing scope")?)?,
+                            "unqualified portable restore"
+                        );
+                        restores.push(Restore {
+                            id: a.id,
+                            start: *start,
+                            seconds: cost(&a, limits).1,
+                            peak: a
+                                .manifest
+                                .logical()
+                                .checked_add(limits.staging)
+                                .context("restore peak overflow")?,
+                        });
+                    }
+                    continue;
+                }
                 if e.artifacts.first() != Some(&a.id)
                     || store
                         .resume_bytes(&e, cfg.context("missing scratch scope")?)?
@@ -969,20 +1169,24 @@ pub(crate) fn rotate(
                     | DeletePending
                     | Deleting
             ) {
+                if item.creator.starts_with("offload-") {
+                    store.lane_fence(&store.load(item.id)?)?;
+                }
                 pending = true;
             } else if eligible && matches!(item.phase, Retained | Cleared) {
                 let a = store.load(item.id)?;
-                // The current adapter can automatically resume only its
-                // registered warmup input. Never strand another artifact.
-                let e = db.epoch(item.epoch)?;
-                if a.kind != Kind::Snapshot
-                    || e.phase != state::Phase::Warmup
-                    || e.artifacts.first() != Some(&a.id)
-                {
-                    continue;
-                }
-                if let Some(c) = offer(&store, db, &a, &plan, limits)? {
-                    offers.push(c);
+                if !a.controller_manifest_fits(cfg.context("missing scratch scope")?)? {
+                    local_reasons.insert(a.id, "scratch manifest exceeds bounded size");
+                } else if let Some(c) = offer(&store, db, &a, &plan, limits)? {
+                    if c.upload_and_verify_secs.saturating_add(c.restore_secs) >= c.next_use_in_secs
+                    {
+                        local_reasons
+                            .insert(a.id, "needed before verified round trip would finish");
+                    } else if !c.fits(&d) {
+                        local_reasons.insert(a.id, "no safe transfer staging or writer headroom");
+                    } else {
+                        offers.push(c);
+                    }
                 }
             }
         }
@@ -1004,8 +1208,18 @@ pub(crate) fn rotate(
             offers.clear();
         }
         if due.is_none() && !pending {
-            plan_lanes(db, limits, &plan, &rows, &mut d, &mut offers)?;
-            restore_target(t, &mut d, &restores, &mut offers);
+            let before: Vec<_> = offers.iter().map(|c| c.id).collect();
+            if let Some(target) = restores.iter().find(|r| Some(r.id) == preferred) {
+                restore_target(t, &mut d, &[*target], &mut offers);
+            } else {
+                plan_lanes(db, limits, &plan, &rows, &mut d, &mut offers)?;
+                restore_target(t, &mut d, &restores, &mut offers);
+            }
+            for id in before {
+                if !offers.iter().any(|c| c.id == id) {
+                    local_reasons.insert(id, "needed by next runnable wave");
+                }
+            }
         }
         if let Some(min) = offers.iter().map(|o| o.upload_and_verify_secs).min() {
             d.safe_spill_secs = d.safe_spill_secs.max(min);
@@ -1026,6 +1240,7 @@ pub(crate) fn rotate(
             state::put(c, OVERLAP, &d.restore_overlap)?;
             state::put(c, "storage_sample", &sample)?;
             state::put(c, "storage_plan", &decision)?;
+            state::put(c,"rotation_decisions",&json!({"generation":db.generation,"items":local_reasons}))?;
             let choice = match (due, &decision.next) {
                 (Some(id), _) => Some(("restore", id)),
                 (_, PressureAction::ReserveSpill(id)) => Some((if decision.freeze { "spill" } else { "park_idle" }, *id)),
@@ -1074,11 +1289,16 @@ pub(crate) fn rotate(
         }
         let mut b = if cfg.campaign.is_some() {
             ensure!(
-                assigned.is_some() && !db.paused()?,
+                (assigned.is_some() || storage_only) && active && !lanes::paused(&db.conn)?,
                 "production scratch requires active assignment"
             );
-            R2Scratch::production(db, cfg, release_until.context("missing scratch release")?)?
-                .tested(db)?
+            let until = release_until.context("missing scratch release")?;
+            let until = if offload.is_some() {
+                until.min(store.lane_expiry)
+            } else {
+                until
+            };
+            R2Scratch::production(db, cfg, until)?.tested(db)?
         } else {
             R2Scratch::enrolled(db, cfg)?
         };
@@ -1207,10 +1427,15 @@ fn dispatch(
                         return s.resume(&mut a, b);
                     }
                     let e = db.epoch(a.epoch)?;
-                    ensure!(
-                        e.artifacts.contains(&a.id),
-                        "epoch no longer owns this restore"
-                    );
+                    if a.lane.is_some() {
+                        s.lane_fence(&a)?;
+                        s.check_tree(&a)?;
+                    } else {
+                        ensure!(
+                            e.artifacts.contains(&a.id),
+                            "epoch no longer owns this restore"
+                        );
+                    }
                     let receipt = db.transaction(|c| {
                         state::evidence(
                             c,
@@ -1281,6 +1506,77 @@ fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleared_controller_snapshot_can_rotate_again_without_reviving_a_replay_pin() -> Result<()> {
+        use crate::storage::tests::{Backend, reserve};
+        let tmp = tempfile::tempdir()?;
+        let cfg = state::Campaign::new("test-node".into(), 229, 229, tmp.path().join("data"))?;
+        let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+        let mut s = managed_store(&db)?;
+        s.probe = Some(|_| Ok(()));
+        let b = Backend::new();
+        let id = s.allocate(229, Kind::Snapshot, "e229-a1")?;
+        std::fs::write(s.begin(id)?.join("snapshot"), b"snapshot")?;
+        s.close(id)?;
+        for gate in [Gate::Drained, Gate::NoStagedUsers] {
+            s.prove(id, gate, &sha(b"drain"))?;
+        }
+        for gate in [Gate::SafeForScratch, Gate::RestartQualified] {
+            s.prove(id, gate, &sha(b"cursor"))?;
+        }
+        let mut e = db.epoch(229)?;
+        e.phase = state::Phase::Warmup;
+        e.attempt = 1;
+        e.artifacts.push(id);
+        db.save(&mut e, "queued")?;
+        let mut seen = BTreeSet::new();
+        for _ in 0..2 {
+            let set = s.park_for_controller(id, sha(b"cursor"), reserve(), &b)?;
+            assert!(seen.insert(set));
+            assert_eq!(s.resume_bytes(&e, b.scope())?, Some((id, 8)));
+            s.restore(id, set, reserve(), &b)?;
+            let consumer = format!("controller-{set}");
+            s.accept_restore(id, set, &consumer, &sha(b"installed"), &b)?;
+            assert!(!s.load(id)?.cold(&e));
+            let rows = s.sweep()?;
+            release_cleared(&s, &rows)?;
+            release_cleared(&s, &rows)?;
+            let a = s.load(id)?;
+            assert!(a.cold(&e));
+            assert_eq!(a.proofs[&Gate::Drained], sha(b"drain"));
+            assert_eq!(a.proofs[&Gate::RestartQualified], sha(b"cursor"));
+            assert!(a.released.contains(&consumer));
+            assert!(warmup_ready(&e, &s.sweep()?)?);
+        }
+        s.pin(id, "replay-229-1")?;
+        release_cleared(&s, &s.sweep()?)?;
+        assert!(!s.load(id)?.cold(&e));
+        assert!(!s.load(id)?.proofs.contains_key(&Gate::NoStagedUsers));
+        Ok(())
+    }
+
+    #[test]
+    fn changed_installation_keeps_controller_pin_and_cannot_rotate() -> Result<()> {
+        use crate::storage::tests::{Backend, closed, reserve};
+        let tmp = tempfile::tempdir()?;
+        let cfg = state::Campaign::new("test-node".into(), 229, 229, tmp.path().join("data"))?;
+        let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+        let mut s = managed_store(&db)?;
+        s.probe = Some(|_| Ok(()));
+        let b = Backend::new();
+        let id = closed(&s, Kind::Snapshot)?;
+        let set = s.park_for_controller(id, sha(b"qualified"), reserve(), &b)?;
+        let dir = s.restore(id, set, reserve(), &b)?;
+        let consumer = format!("controller-{set}");
+        s.accept_restore(id, set, &consumer, &sha(b"installed"), &b)?;
+        std::fs::write(dir.join("cache/part"), b"unexpected contents")?;
+        assert!(release_cleared(&s, &s.sweep()?).is_err());
+        let a = s.load(id)?;
+        assert!(a.proofs.is_empty());
+        assert_eq!(a.consumers, BTreeSet::from([consumer]));
+        Ok(())
+    }
 
     #[test]
     fn bounded_spill_keeps_staging_but_releases_unrelated_capacity() -> Result<()> {
@@ -1665,3 +1961,6 @@ mod tests {
         assert!(offers.is_empty());
     }
 }
+
+#[cfg(test)]
+mod lane_tests;

@@ -139,8 +139,21 @@ impl Store<'_> {
         let mut cleanup = false;
         for summary in explain(self.db, &self.node)? {
             let a = self.load(summary.id)?;
-            cleanup |= matches!(a.phase, Removing | Evicting | Parked)
-                || matches!(a.phase, Retained | Cleared) && a.blocker(false).is_none();
+            // rotate already swept this version. A failed census or landing
+            // check must protect that tree without suppressing unrelated
+            // spills. The next sweep retries it even with a blocker recorded.
+            if matches!(a.phase, Removing | Evicting | Parked) {
+                cleanup = true;
+            } else if !cleanup
+                && matches!(a.phase, Retained | Cleared)
+                && a.blocker(false).is_none()
+            {
+                cleanup = self.db.query_row(
+                    "SELECT blocker IS NULL FROM storage_artifacts WHERE id=? AND node=? AND version=?",
+                    params![a.id.to_string(), self.node, a.version],
+                    |r| r.get(0),
+                )?;
+            }
             if matches!(a.phase, Retained | Cleared)
                 && matches!(a.kind, Kind::Cache | Kind::Snapshot | Kind::Ledger)
                 && a.blocker(true).is_none()

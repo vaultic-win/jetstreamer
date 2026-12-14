@@ -58,11 +58,15 @@ use std::{
 };
 use uuid::Uuid;
 
+mod lanes;
 mod local;
+pub(crate) use lanes::awaiting_return;
+pub use lanes::{Offload, inspect_lane};
 pub use local::privileged_census;
 mod manage;
+pub(crate) use manage::{can_prepare_resume, resuming, rotate};
 pub use manage::{maintain, probe};
-pub(crate) use manage::{resuming, rotate};
+pub(crate) mod policy;
 mod pressure;
 mod remote;
 mod scratch;
@@ -154,6 +158,8 @@ struct Artifact {
     generation: u64,
     version: u64,
     phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lane: Option<lanes::Registration>,
     dir: Option<Identity>,
     checkout: Option<Checkout>,
     manifest: Manifest,
@@ -186,6 +192,9 @@ fn required(kind: Kind) -> &'static [Gate] {
 impl Artifact {
     fn blocker(&self, parking: bool) -> Option<String> {
         use Gate::*;
+        if !parking && self.lane.is_some() {
+            return Some("portable input requires verified scratch custody".into());
+        }
         if !self.consumers.is_empty() {
             return Some(format!(
                 "{} active or planned consumers",
@@ -340,7 +349,7 @@ pub(crate) fn cold_candidates(
     for row in q.query_map([node], |r| r.get::<_, String>(0))? {
         let a: Artifact = serde_json::from_str(&row?)?;
         if let Some(e) = epochs.iter().find(|e| e.epoch == a.epoch)
-            && a.cold(e)
+            && (a.cold(e) || a.portable_idle(e))
         {
             result.insert(a.id, a.manifest.allocated());
         }
@@ -350,7 +359,16 @@ pub(crate) fn cold_candidates(
 impl Artifact {
     fn cold(&self, e: &crate::state::Epoch) -> bool {
         matches!(self.phase, Retained | Cleared)
-            && matches!(self.kind, Kind::Snapshot | Kind::Cache | Kind::Ledger)
+            && self.kind == Kind::Snapshot
+            && self.lane.is_none()
+            && matches!(
+                e.phase,
+                crate::state::Phase::Warmup
+                    | crate::state::Phase::Repair
+                    | crate::state::Phase::ValidateFix
+                    | crate::state::Phase::Attention
+            )
+            && e.artifacts.first() == Some(&self.id)
             && self.blocker(true).is_none()
             && self.blocker(false).is_some()
             && !e.imported
@@ -371,6 +389,8 @@ pub struct Store<'a> {
     lock: File,
     generation: u64,
     parts_left: std::cell::Cell<Option<usize>>,
+    lanes: BTreeMap<Uuid, Option<i64>>,
+    lane_expiry: i64,
     #[cfg(test)]
     probe: Option<fn(&Path) -> Result<()>>,
 }
@@ -399,6 +419,8 @@ impl<'a> Store<'a> {
             lock,
             generation,
             parts_left: std::cell::Cell::new(None),
+            lanes: BTreeMap::new(),
+            lane_expiry: 0,
             #[cfg(test)]
             probe: None,
         })
@@ -525,6 +547,7 @@ impl<'a> Store<'a> {
             generation: self.generation,
             version: 0,
             phase: Allocated,
+            lane: None,
             dir: None,
             checkout: None,
             manifest: Manifest::default(),
@@ -556,10 +579,11 @@ impl<'a> Store<'a> {
             "copy unavailable"
         );
         self.verify_dir(&a)?;
-        Ok(self.root.join(id.to_string()))
+        Ok(self.disk_path(&a))
     }
     fn verify_dir(&self, a: &Artifact) -> Result<()> {
-        let dir = local::open_dir(&self.lock, &a.id.to_string())?;
+        let (parent, name) = self.location(a)?;
+        let dir = local::open_dir(&parent, &name)?;
         ensure!(
             a.dir == Some(local::identity(&dir)?),
             "artifact root changed"
@@ -813,27 +837,39 @@ impl<'a> Store<'a> {
     }
 
     fn check_unused(&self, a: &Artifact) -> Result<()> {
+        self.check_remainder(a, false)
+    }
+
+    fn check_remainder(&self, a: &Artifact, absent: bool) -> Result<()> {
         self.fence()?;
-        let target = self.root.join(a.id.to_string());
+        let target = self.disk_path(a);
         #[cfg(test)]
         if let Some(probe) = self.probe {
             return probe(&target);
         }
-        local::check_processes(&target, &a.manifest)
+        if a.lane.is_some() {
+            ensure!(
+                !absent || a.phase == Evicting,
+                "missing input without eviction intent"
+            );
+            local::check_lane_processes(&target, &a.manifest, absent)
+        } else {
+            local::check_processes(&target, &a.manifest)
+        }
     }
 
     fn retire(&self, a: &mut Artifact, parked: bool) -> Result<()> {
         if let Some(reason) = a.blocker(parked) {
             bail!("{reason}")
         }
-        let name = a.id.to_string();
-        let path = self.root.join(&name);
+        let (parent, name) = self.location(a)?;
+        let path = self.disk_path(a);
         let intent = if parked { Evicting } else { Removing };
         let resuming = matches!(a.phase, Removing | Evicting);
         if !resuming {
             self.verify_dir(a)?;
             ensure!(
-                local::snapshot(&self.lock, &name)? == a.manifest,
+                local::snapshot(&parent, &name)? == a.manifest,
                 "identity differs from frozen manifest"
             );
             self.check_unused(a)?;
@@ -849,23 +885,39 @@ impl<'a> Store<'a> {
                         .context("missing archive landing")?,
                 )?;
             }
+            self.lane_fence(a)?;
             self.save(a, intent, "local removal intent", &proof)?;
         }
         if let Some(c) = &a.checkout {
-            if local::present(&self.lock, &name)? {
+            if local::present(&parent, &name)? {
                 self.verify_dir(a)?;
-                local::check_metadata(&self.lock, &name, &a.manifest)?;
+                local::check_metadata(&parent, &name, &a.manifest)?;
                 self.check_unused(a)?;
                 c.remove(&path)?;
             }
             ensure!(!c.registered(&path)?, "Git removal pending");
         } else {
-            local::remove_manifest(&self.lock, &name, &a.manifest, resuming, || {
-                self.check_unused(a)
-            })?;
+            local::remove_manifest(
+                &parent,
+                &name,
+                &a.manifest,
+                resuming,
+                |absent| {
+                    self.check_remainder(a, absent)?;
+                    self.lane_fence(a)
+                },
+                || {
+                    if a.lane.is_some() {
+                        self.verify_dir(a)?;
+                        self.lane_fence(a)?;
+                    }
+                    Ok(())
+                },
+            )?;
         }
-        self.lock.sync_all()?;
-        ensure!(!local::present(&self.lock, &name)?, "removal not confirmed");
+        parent.sync_all()?;
+        self.location(a)?;
+        ensure!(!local::present(&parent, &name)?, "removal not confirmed");
         a.after = Some(fs2::available_space(&self.root)?);
         let detail = serde_json::to_string(&(a.before, a.after))?;
         self.save(

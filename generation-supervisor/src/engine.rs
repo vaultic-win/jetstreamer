@@ -80,6 +80,8 @@ pub struct Release {
     pub conditional_writes_verified: bool,
     pub valid_until: i64,
     pub transfers: BTreeMap<u64, r2::Bound>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offload: Option<r2::Bound>,
 }
 pub fn load_config(db: &State, path: &Path, hash: &str) -> Result<Config> {
     let bytes = fs::read(path)?;
@@ -216,6 +218,13 @@ impl Config {
             r.scratch_cleanup_prefix == self.production_prefix(db),
             "release scratch prefix differs from campaign"
         );
+        if let Some(pin) = &r.offload {
+            let storage = storage::Offload::load(db, pin)?;
+            ensure!(
+                self.destination == storage.destination && self.production_prefix(db).is_some(),
+                "offload destination differs from execution"
+            );
+        }
         if let Some(b) = &self.dashboard {
             b.validate(db)?;
         }
@@ -348,14 +357,14 @@ fn lock(path: &Path) -> Result<File> {
     FileExt::try_lock_exclusive(&f).context("destination or range owned by another controller")?;
     Ok(f)
 }
-fn leases(db: &State, cfg: &Config) -> Result<Vec<File>> {
+fn leases(db: &State, destination: &r2::Destination) -> Result<Vec<File>> {
     let uid = unsafe { libc::geteuid() };
     let root = PathBuf::from(format!("/run/user/{uid}/generation-supervisor"));
     private(&root)?;
     let mut locks = vec![];
     for n in db.config.first..=db.config.last {
         locks.push(lock(
-            &root.join(format!("{}-{n}.lock", cfg.destination.account)),
+            &root.join(format!("{}-{n}.lock", destination.account)),
         )?);
     }
     Ok(locks)
@@ -580,7 +589,12 @@ fn check_transfer(db: &State, e: &Epoch, release: &Release) -> Result<bool> {
     validate_handoff(db, e, binding, "fresh-private-replay")?;
     Ok(true)
 }
-fn validate_handoff(db: &State, e: &Epoch, binding: &r2::Bound, action: &str) -> Result<()> {
+pub(crate) fn validate_handoff(
+    db: &State,
+    e: &Epoch,
+    binding: &r2::Bound,
+    action: &str,
+) -> Result<()> {
     let retired = get::<Owner>(&db.conn, &format!("retired_legacy_owner:{}", e.epoch))?;
     let original = e.owner.as_ref().or(retired.as_ref());
     let v: Value = serde_json::from_slice(&binding.read()?)?;
@@ -673,6 +687,7 @@ pub fn record_drain(db: &State, epoch: u64, binding: r2::Bound) -> Result<()> {
 }
 fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
     let mut changed = false;
+    let waiting = storage::awaiting_return(&db.conn, &db.config.node)?;
     let inventory =
         get::<Vec<r2::Observation>>(&db.conn, "inventory")?.context("missing host observation")?;
     ensure!(
@@ -697,7 +712,13 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
             continue;
         }
         if e.imported {
-            if seen.status.is_some() {
+            if waiting.contains(&n)
+                || seen.status.is_some()
+                || matches!(
+                    storage::policy::intent(db, &e, now())?,
+                    storage::policy::Intent::RepairLocal { .. }
+                )
+            {
                 continue;
             }
             if e.held || e.status.is_some() || e.owner.is_some() {
@@ -963,6 +984,7 @@ pub(crate) fn ready_for_dispatch(db: &State, e: &Epoch) -> Result<bool> {
 
 enum Placement {
     Restore(Uuid),
+    PrepareResume(Uuid, u64),
     Launch(Vec<usize>, u64, u64),
 }
 
@@ -971,6 +993,18 @@ fn dispatch_rank(e: &Epoch, inventory: &[storage::StorageSummary]) -> u8 {
         Phase::LocalChecks => 0,
         Phase::Warmup if storage::warmup_ready(e, inventory).unwrap_or(false) => 1,
         Phase::Warmup => 2,
+        Phase::Reconcile | Phase::Planned | Phase::Preflight | Phase::Acquire
+            if inventory.iter().any(|r| {
+                r.epoch == e.epoch
+                    && r.creator.starts_with("offload-")
+                    && matches!(
+                        r.phase,
+                        storage::Phase::RemoteOnly | storage::Phase::Cleared
+                    )
+            }) =>
+        {
+            2
+        }
         Phase::Acquire => 3,
         Phase::Preflight => 4,
         Phase::Planned if !e.artifacts.is_empty() => 4,
@@ -980,7 +1014,12 @@ fn dispatch_rank(e: &Epoch, inventory: &[storage::StorageSummary]) -> u8 {
 
 /// Measure under the single writer lock, after including dispatched work that
 /// has yet to leave the Starting state. Never finance admission from a forecast.
-fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
+fn fit(
+    db: &State,
+    e: &Epoch,
+    cfg: &Config,
+    offload: Option<&storage::Offload>,
+) -> Result<Option<Placement>> {
     ensure!(
         e.private_tail == cfg.replay.private_tails.get(&e.epoch).copied(),
         "private tail budget changed since enrollment"
@@ -993,7 +1032,7 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
         return Ok(None);
     }
     let rows = storage::explain(&db.conn, &db.config.node)?;
-    let restore = if storage::warmup_ready(e, &rows)? {
+    let restore = if !e.imported && storage::warmup_ready(e, &rows)? {
         None
     } else {
         let Some(scope) = cfg.scratch_scope(db)? else {
@@ -1005,10 +1044,7 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
             || rows.iter().any(|r| {
                 matches!(
                     r.phase,
-                    storage::Phase::Reserved
-                        | storage::Phase::Uploading
-                        | storage::Phase::Verifying
-                        | storage::Phase::Restoring
+                    storage::Phase::Restoring
                         | storage::Phase::Installing
                         | storage::Phase::Deleting
                         | storage::Phase::DeletePending
@@ -1017,7 +1053,15 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
         {
             return Ok(None);
         }
-        let Some(candidate) = store(db)?.resume_bytes(e, &scope)? else {
+        let candidate = if e.imported {
+            let Some(lease) = offload else {
+                return Ok(None);
+            };
+            store(db)?.portable_resume(db, e, lease, &rows)?
+        } else {
+            store(db)?.resume_bytes(e, &scope)?
+        };
+        let Some(candidate) = candidate else {
             return Ok(None);
         };
         Some(candidate)
@@ -1079,6 +1123,30 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
             if !o.remote {
                 return Ok(None);
             }
+        } else if new_intake
+            && other.imported
+            && other.inventory == "missing"
+            && cfg.assigned.contains(&other.epoch)
+            && !other.held
+            && rows.iter().any(|r| {
+                r.epoch == other.epoch
+                    && r.creator.starts_with("offload-")
+                    && matches!(
+                        r.phase,
+                        storage::Phase::Restoring
+                            | storage::Phase::Installing
+                            | storage::Phase::Restored
+                            | storage::Phase::DeletePending
+                            | storage::Phase::Deleting
+                    )
+            })
+        {
+            // The controller reserved this return before intake. Hardware
+            // beyond that reservation is still available for other lanes.
+            disk = disk.saturating_add(planner::reserve(&other, &obs, l));
+            ram = ram.saturating_add(l.ram_per_lane);
+            running += 1;
+            resuming += 1;
         } else if new_intake
             && other.phase == Phase::Warmup
             && !other.held
@@ -1164,7 +1232,7 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
         Phase::Planned | Phase::Acquire => l.ram_per_lane.min(4 * planner::GIB),
         _ => l.ram_per_lane,
     };
-    let remaining = cost.saturating_sub(if e.phase == Phase::LocalChecks {
+    let remaining = cost.saturating_sub(if e.phase == Phase::LocalChecks || e.imported {
         0
     } else if restore.is_some() {
         if e.snapshot_bytes == 0 {
@@ -1186,8 +1254,28 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
     if running >= l.max_lanes
         || free.len() < l.cpu_per_lane * (1 + resuming)
         || h.ram < ram.saturating_add(ram_cost)
-        || h.free < disk.saturating_add(peak)
     {
+        return Ok(None);
+    }
+    let gap = disk.saturating_add(peak).saturating_sub(h.free);
+    if let Some((id, _)) = restore
+        && (gap > 0
+            || rows.iter().any(|r| {
+                matches!(
+                    r.phase,
+                    storage::Phase::Reserved
+                        | storage::Phase::Uploading
+                        | storage::Phase::Verifying
+                )
+            }))
+    {
+        let scope = cfg.scratch_scope(db)?.context("missing scratch scope")?;
+        return Ok(
+            storage::can_prepare_resume(db, l, &scope, &cfg.assigned, gap, &rows)?
+                .then_some(Placement::PrepareResume(id, gap)),
+        );
+    }
+    if gap > 0 {
         return Ok(None);
     }
     Ok(Some(match restore {
@@ -1195,6 +1283,18 @@ fn fit(db: &State, e: &Epoch, cfg: &Config) -> Result<Option<Placement>> {
         None => Placement::Launch(free[..l.cpu_per_lane].to_vec(), ram_cost, cost),
     }))
 }
+// This state is a preference, not a reservation. Recompute all hard
+// constraints after each batch and before committing a dispatch intent.
+fn admission_intent(c: &Connection, generation: i64, epoch: u64, choice: &Value) -> Result<()> {
+    let prior = get::<Value>(c, "admission_intent")?.unwrap_or_default();
+    if prior["generation"] != generation || prior["epoch"] != epoch || prior["choice"] != *choice {
+        let value = json!({"generation":generation,"epoch":epoch,"choice":choice,"at":now()});
+        put(c, "admission_intent", &value)?;
+        event(c, Some(epoch), "admission_intent", &value)?;
+    }
+    Ok(())
+}
+
 fn admit(
     db: &State,
     cfg: &Config,
@@ -1229,24 +1329,40 @@ fn admit(
             e.epoch,
         )
     });
+    let offload = release
+        .offload
+        .as_ref()
+        .and_then(|p| storage::Offload::load(db, p).ok());
+    let mut repairing = Vec::new();
+    let mut ready = Vec::new();
     for mut e in rows {
-        if !matches!(
-            e.phase,
-            Phase::Planned | Phase::Preflight | Phase::Acquire | Phase::Warmup | Phase::LocalChecks
-        ) || e.owner.is_some()
-            || e.held
-            || e.imported
-            || e.operation.is_some()
-            || e.restart_after > now()
-            || !cfg.assigned.contains(&e.epoch)
-        {
+        if !cfg.assigned.contains(&e.epoch) {
             continue;
         }
-        if !ready_for_dispatch(db, &e)? {
-            continue;
+        match storage::policy::intent(db, &e, now())? {
+            storage::policy::Intent::Dispatch => ready.push(e),
+            storage::policy::Intent::Offload
+                if e.imported
+                    && e.inventory == "missing"
+                    && dispatch_rank(&e, &inventory) == 2
+                    && offload.is_some()
+                    && e.restart_after <= now()
+                    && ready_for_dispatch(db, &e)?
+                    && let Ok(source) = cfg.plan(e.epoch) =>
+            {
+                // A portable return is an admission preference only.
+                // Keep the imported row intact through physical cleanup.
+                e.snapshot_bytes = source.snapshot.size;
+                e.private_tail = cfg.replay.private_tails.get(&e.epoch).copied();
+                ready.push(e);
+            }
+            storage::policy::Intent::RepairLocal { .. } => repairing.push(e.epoch),
+            _ => {}
         }
+    }
+    for mut e in ready {
         let key = format!("fit:{}", e.epoch);
-        let checked = fit(db, &e, cfg);
+        let checked = fit(db, &e, cfg, offload.as_ref());
         let Ok(fitted) = checked else {
             gate(&db.conn, &key, checked.map(|_| ()))?;
             continue;
@@ -1254,6 +1370,20 @@ fn admit(
         gate(&db.conn, &key, Ok(()))?;
         let Some(placement) = fitted else {
             continue;
+        };
+        let (cpus, memory, budget) = match placement {
+            Placement::Restore(id) | Placement::PrepareResume(id, _) => {
+                let choice = match placement {
+                    Placement::PrepareResume(_, gap) => {
+                        json!({"action":"prepare_resume","artifact":id,"shortfall":gap})
+                    }
+                    _ => json!({"action":"restore","artifact":id}),
+                };
+                db.transaction(|c| admission_intent(c, db.generation, e.epoch, &choice))?;
+                *preferred = Some(id);
+                return Ok(false);
+            }
+            Placement::Launch(cpus, memory, budget) => (cpus, memory, budget),
         };
         let runtime = match e.phase {
             Phase::Planned | Phase::Preflight => 180,
@@ -1269,13 +1399,10 @@ fn admit(
             }
             continue;
         }
-        let (cpus, memory, budget) = match placement {
-            Placement::Restore(id) => {
-                *preferred = Some(id);
-                return Ok(false);
-            }
-            Placement::Launch(cpus, memory, budget) => (cpus, memory, budget),
-        };
+        ensure!(
+            !e.imported,
+            "imported lane must finish restoration and enrollment first"
+        );
         let id = Uuid::new_v4();
         let prepare = (|| -> Result<Order> {
             allocate(db, &mut e)?;
@@ -1315,6 +1442,13 @@ fn admit(
                 return Ok(true);
             }
         };
+        let action = match e.phase {
+            Phase::Warmup => "replay",
+            Phase::LocalChecks => "delivery",
+            Phase::Acquire => "download",
+            _ if !repairing.is_empty() => "backfill_during_repair",
+            _ => "intake",
+        };
         e.transition(
             order.action.initial(),
             "Capacity granted, waiting for a matching scope",
@@ -1337,6 +1471,12 @@ fn admit(
             if matches!(order.action, Action::Deliver { .. }) {
                 put(c, &format!("delivery:{}", e.epoch), &id)?;
             }
+            admission_intent(
+                c,
+                db.generation,
+                e.epoch,
+                &json!({"action":action,"repairing":repairing,"operation":id}),
+            )?;
             record(c, &mut e, "dispatched")
         })?;
         if let Err(err) = order.dispatch() {
@@ -1813,7 +1953,13 @@ pub fn archive_eligible(c: &Connection, n: u64, artifact: Uuid, proof: &str) -> 
     Ok(())
 }
 mod retirement;
-fn retire(db: &State, cfg: &Config, preferred: Option<Uuid>, release_until: i64) -> Result<()> {
+fn retire(
+    db: &State,
+    cfg: &Config,
+    preferred: Option<Uuid>,
+    release_until: i64,
+    pin: Option<&r2::Bound>,
+) -> Result<()> {
     let entries = storage::explain(&db.conn, &db.config.node)?;
     retirement::sweep_failed(db, &entries)?;
     // No implicit adoption of existing local directories, even if a legacy
@@ -1946,6 +2092,7 @@ fn retire(db: &State, cfg: &Config, preferred: Option<Uuid>, release_until: i64)
             }
         }
     }
+    let offload = pin.map(|p| storage::Offload::load(db, p)).transpose()?;
     storage::rotate(
         db,
         &cfg.limits,
@@ -1953,6 +2100,7 @@ fn retire(db: &State, cfg: &Config, preferred: Option<Uuid>, release_until: i64)
         Some(&cfg.assigned),
         preferred,
         Some(release_until),
+        offload.as_ref(),
     )
 }
 fn retain_failed(c: &Connection, e: &mut Epoch, reason: &str) -> Result<()> {
@@ -2033,6 +2181,132 @@ fn repair_tick(db: &State, cfg: &repair::Config) -> Result<bool> {
     }
     Ok(changed)
 }
+// A preparation error can open a ticket *after* a good download but
+// before the first replay dispatch. Keep that attempt and its exact input,
+// even if a storage batch parked it while the repair was under review.
+// Never use this route for a replay that actually started.
+fn resume_download(
+    db: &State,
+    e: &Epoch,
+    plan: &ReplayPlan,
+    scope: Option<&storage::ScratchScope>,
+) -> Result<bool> {
+    let [id, cache, output] = e.artifacts.as_slice() else {
+        return Ok(false);
+    };
+    let Some(snapshot) = get::<Value>(&db.conn, &format!("snapshot:{}:{}", e.epoch, e.attempt))?
+    else {
+        return Ok(false);
+    };
+    let rows = storage::explain(&db.conn, &db.config.node)?;
+    let input = rows
+        .iter()
+        .find(|r| r.id == *id)
+        .context("missing snapshot identity")?;
+    let outstanding = input.scratch_set.is_some()
+        && !(input.phase == storage::Phase::Cleared && input.consumers.is_empty());
+    ensure!(
+        !db.conn.query_row::<bool, _, _>(
+            "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=? AND result IS NULL)",
+            [e.epoch],
+            |r| r.get(0)
+        )?,
+        "pending operation during repair"
+    );
+    let replayed: bool = db.conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=? AND
+         json_extract(spec,'$.attempt')=? AND kind IN ('warmup','generate','local_checks'))",
+        params![e.epoch, e.attempt],
+        |r| r.get(0),
+    )?;
+    if replayed {
+        // A cleared, pinned snapshot can belong to a failed replay.
+        ensure!(
+            matches!(
+                input.phase,
+                storage::Phase::Retained
+                    | storage::Phase::Cleared
+                    | storage::Phase::Writing
+                    | storage::Phase::Removed
+                    | storage::Phase::Removing
+            ),
+            "replay has unresolved snapshot custody"
+        );
+        return Ok(false);
+    }
+    let (uuid, raw): (String, String) = db.conn.query_row(
+        "SELECT id,result FROM effects WHERE epoch=? AND json_extract(spec,'$.attempt')=?
+         ORDER BY rowid DESC LIMIT 1",
+        params![e.epoch, e.attempt],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let order = effect(db, Uuid::parse_str(&uuid)?)?;
+    let r: ResultFile = serde_json::from_str(&raw)?;
+    let path = |i: &Uuid| db.config.root.join(i.to_string());
+    let first = &order.plan;
+    let download: replay::FileProof = serde_json::from_value(r.result)?;
+    ensure!(
+        e.operation.is_none()
+            && e.owner.is_none()
+            && !e.imported
+            && !e.held
+            && order.node == db.config.node
+            && order.attempt == e.attempt
+            && r.id == order.id
+            && order.digest()? == r.spec_sha256
+            && matches!(order.action, Action::Download(..))
+            && r.safe
+            && r.exit == Some(0)
+            && r.error.is_none()
+            && first.epoch == e.epoch
+            && first.snapshot_dir() == path(id)
+            && first.cache_path() == path(cache)
+            && first.output_dir() == path(output)
+            && download.path == first.snapshot_path()
+            && download.bytes == e.snapshot_bytes
+            && snapshot["file"] == sha(serde_json::to_vec(&download)?)
+            && first.snapshot == plan.snapshot
+            && first.private_tail == plan.private_tail
+            && first.manifest_fingerprint == plan.manifest_fingerprint
+            && snapshot["manifest"] == plan.manifest_fingerprint
+            && snapshot["size"] == plan.snapshot.size
+            && e.snapshot_bytes == plan.snapshot.size
+            && plan.epoch == e.epoch,
+        "repair must preserve the successful download and cohort"
+    );
+    let creator = format!("e{}-a{}", e.epoch, e.attempt);
+    for (artifact, kind) in [(cache, Kind::Cache), (output, Kind::Archive)] {
+        ensure!(
+            rows.iter().any(|row| row.id == *artifact
+                && row.kind == kind
+                && row.epoch == e.epoch
+                && row.creator == creator
+                && row.phase == storage::Phase::Writing
+                && row.consumers == [creator.as_str()]),
+            "changed unused attempt"
+        );
+    }
+    ensure!(
+        input.epoch == e.epoch && input.creator == creator && input.kind == Kind::Snapshot,
+        "changed repair input"
+    );
+    if outstanding {
+        store(db)?.check_return(
+            *id,
+            scope.context("keep the original scratch route for the approved repair")?,
+        )?;
+    } else {
+        ensure!(
+            matches!(
+                input.phase,
+                storage::Phase::Writing | storage::Phase::Retained | storage::Phase::Cleared
+            ) && input.consumers.iter().all(|c| c == &creator),
+            "unsettled repair input"
+        );
+    }
+    Ok(true)
+}
+
 pub fn approve(
     db: &State,
     config: &Config,
@@ -2051,6 +2325,8 @@ pub fn approve(
         "pause and reconcile before replacing a release"
     );
     let archive = get::<replay::Archive>(&db.conn, &format!("archive:{epoch}"))?;
+    let reuse =
+        archive.is_none() && resume_download(db, &e, &plan, config.scratch_scope(db)?.as_ref())?;
     db.transaction(|c| {
         repair::review(
             c,
@@ -2071,6 +2347,13 @@ pub fn approve(
                 Phase::LocalChecks,
                 "Recheck original archive with qualified replacement",
             )?;
+        } else if reuse {
+            e.transition(
+                Phase::Warmup,
+                "Resume reviewed repair with the original verified download",
+            )?;
+            e.restart_after = 0;
+            e.sample.resident = e.snapshot_bytes;
         } else {
             retain_failed(c, &mut e, "approved repair")?;
         }
@@ -2157,7 +2440,11 @@ fn requests(db: &State, live: bool) -> Result<bool> {
             reject(db, &p)?;
             continue;
         };
-        if v.generation != db.generation || (!live && v.action != "replan") {
+        if v.generation != db.generation
+            || (!live && v.action != "replan")
+            || (v.action == "recheck"
+                && get::<String>(&db.conn, "mode")?.as_deref() == Some("storage"))
+        {
             let reason = if v.generation != db.generation {
                 "superseded generation"
             } else {
@@ -2166,6 +2453,12 @@ fn requests(db: &State, live: bool) -> Result<bool> {
             db.transaction(|c| event(c, None, "ignored_control", &reason))?;
         } else {
             db.transaction(|c| {
+                let storage_only = get::<String>(c, "mode")?.as_deref() == Some("storage");
+                if storage_only && v.action != "replan" {
+                    put(c, "offload_paused", &(v.action != "resume"))?;
+                    put(c, "offload_drain", &(v.action == "drain"))?;
+                    return event(c, None, "storage_control", &v.action);
+                }
                 match v.action.as_str() {
                     "drain" | "pause" => {
                         put(c, "pause", &true)?;
@@ -2252,7 +2545,9 @@ pub fn request(db: &State, action: &str) -> Result<()> {
     let generation =
         controller(&tx)?.context("controller offline, start run before sending commands")?;
     ensure!(
-        action == "replan" || get::<String>(&tx, "mode")?.as_deref() == Some("execute"),
+        action == "replan"
+            || matches!(get::<String>(&tx, "mode")?.as_deref(),Some("execute") | Some("storage") if action!="recheck")
+            || (action == "recheck" && get::<String>(&tx, "mode")?.as_deref() == Some("execute")),
         "only replan is available in shadow mode"
     );
     tx.commit()?;
@@ -2314,11 +2609,26 @@ pub struct Options {
     pub follow: bool,
     pub recovery: Option<crate::recovery::Options>,
     pub config: Option<Config>,
+    pub offload: Option<r2::Bound>,
     pub once: bool,
     pub sudo_read: bool,
     pub resume: bool,
 }
 pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
+    if let Some(ref pin) = options.offload {
+        ensure!(
+            options.config.is_none() && options.recovery.is_none() && !options.follow,
+            "storage-only run conflicts with execution"
+        );
+        return run_offload(
+            db,
+            pin,
+            options.resume,
+            options.once,
+            options.sudo_read,
+            stop,
+        );
+    }
     ensure!(
         !options.resume || options.config.is_some(),
         "no approved execution config"
@@ -2495,8 +2805,9 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                     let other = db.maintenance()?;
                     let config = cfg.clone();
                     let until = release.valid_until;
+                    let offload = release.offload.clone();
                     maintenance = Some(thread::spawn(move || {
-                        retire(&other, &config, preferred, until)
+                        retire(&other, &config, preferred, until, offload.as_ref())
                     }));
                     last_gc = now();
                 }
@@ -2529,6 +2840,137 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         )?;
     }
     db.conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE)")?;
+    Ok(())
+}
+
+// A storage lease is deliberately incapable of starting the publisher,
+// following an execution binding, releasing old claims or changing the
+// campaign pause. A new controller generation starts disarmed by default.
+fn run_offload(
+    db: &State,
+    pin: &r2::Bound,
+    resume: bool,
+    once: bool,
+    sudo: bool,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let offload = storage::Offload::load(db, pin)?;
+    let _locks = leases(db, &offload.destination)?;
+    let scope = offload.scope()?;
+    let destination = sha(serde_json::to_vec(&offload.destination)?);
+    ensure!(
+        get::<String>(&db.conn, "destination")?.is_none_or(|x| x == destination),
+        "campaign destination changed"
+    );
+    ensure!(
+        db.paused()?
+            && db.epochs()?.iter().all(|e| e.operation.is_none())
+            && repair::active(db) == 0
+            && !db.conn.query_row::<bool, _, _>(
+                "SELECT EXISTS(SELECT 1 FROM effects WHERE result IS NULL)",
+                [],
+                |r| r.get(0)
+            )?,
+        "pause and drain managed work before a storage-only run"
+    );
+    let limits = Limits::default();
+    let _registration = register(db, false)?;
+    db.transaction(|c| {
+        put(c, "mode", &"storage")?;
+        put(c, "follow", &0)?;
+        put(c, "offload_paused", &(!resume))?;
+        put(c, "offload_drain", &false)?;
+        put(c, "destination", &destination)?;
+        put(c, "offload_release", &pin.sha256)?;
+        put(c, "offload_until", &offload.valid_until)?;
+        event(
+            c,
+            None,
+            "storage_only",
+            &json!({"release":pin.sha256,"armed":resume}),
+        )
+    })?;
+    let mut maintenance: Option<thread::JoinHandle<Result<()>>> = None;
+    let mut next = 0;
+    let mut check = 0;
+    loop {
+        if maintenance.as_ref().is_some_and(|h| h.is_finished()) {
+            let result = maintenance
+                .take()
+                .unwrap()
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("storage thread failed")));
+            gate(&db.conn, "storage", result)?;
+        }
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        if requests(db, true)? {
+            next = 0;
+        }
+        if get::<bool>(&db.conn, "offload_drain")?.unwrap_or(false) {
+            break;
+        }
+        if now() >= check {
+            reconcile_legacy(db, sudo)?;
+            put(&db.conn, "owners_checked", &(db.generation, now()))?;
+            planner::replan(db, &limits)?;
+            check = now() + 60;
+        }
+        if now() >= next {
+            let active = gate(
+                &db.conn,
+                "offload",
+                pin.verify().and_then(|_| offload.validate(db)),
+            )?;
+            if let Some(plan) = planner::latest(&db.conn)? {
+                routes::report(db, None, &plan, false, active)?;
+            }
+            if active
+                && !get::<bool>(&db.conn, "offload_paused")?.unwrap_or(true)
+                && maintenance.is_none()
+            {
+                let other = db.maintenance()?;
+                let scope = scope.clone();
+                let offload = offload.clone();
+                maintenance = Some(thread::spawn(move || {
+                    storage::rotate(
+                        &other,
+                        &Limits::default(),
+                        Some(&scope),
+                        None,
+                        None,
+                        Some(offload.valid_until),
+                        Some(&offload),
+                    )
+                }));
+            }
+            next = now() + 5;
+        }
+        if once {
+            break;
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+    if let Some(h) = maintenance {
+        let result = h
+            .join()
+            .map_err(|_| anyhow::anyhow!("storage thread failed"))?;
+        if once {
+            if let Some(plan) = planner::latest(&db.conn)? {
+                routes::report(
+                    db,
+                    None,
+                    &plan,
+                    false,
+                    pin.verify().and_then(|_| offload.validate(db)).is_ok(),
+                )?;
+            }
+            result?;
+        } else {
+            gate(&db.conn, "storage", result)?;
+        }
+    }
     Ok(())
 }
 

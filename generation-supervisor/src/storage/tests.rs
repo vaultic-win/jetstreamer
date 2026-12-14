@@ -78,6 +78,18 @@ pub(super) struct Backend {
     deletes: RefCell<Vec<String>>,
 }
 impl Backend {
+    pub(super) fn for_scope(scope: ScratchScope) -> Self {
+        Self {
+            scope,
+            ..Self::new()
+        }
+    }
+    pub(super) fn corrupt_next_readback(&self) {
+        self.fail.set(Some(ErrorAt::Readback));
+    }
+    pub(super) fn object_count(&self) -> usize {
+        self.objects.borrow().len()
+    }
     pub(super) fn new() -> Self {
         Self {
             scope: ScratchScope {
@@ -669,6 +681,49 @@ fn reject_unreserved_and_clobbering_restore() -> Result<()> {
     assert_eq!(b.deletes.borrow().len(), 0);
     Ok(())
 }
+#[test]
+fn blocked_sweep_protects_its_tree_without_starving_an_independent_spill() -> Result<()> {
+    let host = Host::new()?;
+    let mut s = host.open(1)?;
+    let blocked = closed(&s, Kind::Cache)?;
+    s.prove(blocked, Gate::Obsolete, &sha(b"obsolete"))?;
+    let id = closed(&s, Kind::Snapshot)?;
+    let disk = DiskPressure {
+        available: 8192,
+        candidate_peak: 8193,
+        ..Default::default()
+    };
+    let offers = [ColdSet {
+        id,
+        measured_relief: 1,
+        staging: reserve().staging,
+        upload_and_verify_secs: 1,
+        restore_secs: 1,
+        next_use_in_secs: 3,
+    }];
+    assert_eq!(s.pressure(&disk, &offers)?.next, PressureAction::Sweep);
+    s.probe = Some(|_| bail!("tree still referenced"));
+    let rows = s.sweep()?;
+    let row = rows.iter().find(|r| r.id == blocked).unwrap();
+    assert_eq!(row.phase, Retained);
+    assert_eq!(row.reason, "tree still referenced");
+    let plan = s.pressure(&disk, &offers)?;
+    assert_eq!(plan.next, PressureAction::ReserveSpill(id));
+    assert!(plan.freeze);
+    assert_eq!(plan.target_relief, 1);
+    assert!(s.path(blocked)?.exists());
+    let mut a = s.load(blocked)?;
+    s.save(&mut a, Removing, "test interrupted removal intent", "")?;
+    s.sweep()?;
+    assert_eq!(s.load(blocked)?.phase, Removing);
+    assert_eq!(s.pressure(&disk, &offers)?.next, PressureAction::Sweep);
+    s.probe = Some(|_| Ok(()));
+    s.sweep()?;
+    assert_eq!(s.load(blocked)?.phase, Removed);
+    assert_eq!(s.load(id)?.phase, Retained);
+    Ok(())
+}
+
 #[test]
 fn pressure_replans_after_actual_relief_and_never_credits_future_eviction() {
     let d = DiskPressure {

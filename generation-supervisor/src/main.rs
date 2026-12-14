@@ -57,6 +57,15 @@ enum Cmd {
         #[arg(long)]
         evidence: bool,
     },
+    /// Fingerprint an exact, private, portable input directory without enrolling it.
+    InspectLane {
+        #[arg(long)]
+        epoch: u64,
+        #[arg(long,value_parser=["snapshot","cache","ledger"])]
+        kind: String,
+        #[arg(long)]
+        directory: PathBuf,
+    },
     /// Inspect managed artifacts, retirement gates and scratch copies.
     ExplainStorage {
         #[arg(long)]
@@ -87,8 +96,11 @@ enum Cmd {
         headless: bool,
         #[arg(long)]
         sudo_read: bool,
-        #[arg(long, requires = "sha256")]
+        #[arg(long, group = "release", requires = "sha256")]
         execute: Option<PathBuf>,
+        /// Run storage only, with no replay or publication authority.
+        #[arg(long, group="release", requires="sha256", conflicts_with_all=["execute","follow","recover","range"])]
+        offload: Option<PathBuf>,
         /// Follow operator-approved releases supplied with bind, including after restart.
         #[arg(long, conflicts_with_all=["once","execute"])]
         follow: bool,
@@ -107,9 +119,9 @@ enum Cmd {
         /// Set a Requester Pays project for GCS metadata (implies --probe-gcs).
         #[arg(long, requires = "recover")]
         billing_project: Option<String>,
-        #[arg(long, requires = "execute")]
+        #[arg(long, requires = "release")]
         sha256: Option<String>,
-        #[arg(long, requires = "execute")]
+        #[arg(long, requires = "release")]
         resume: bool,
     },
     /// Queue an approved release for the running --follow controller.
@@ -364,6 +376,7 @@ fn main() -> Result<()> {
             headless,
             sudo_read,
             execute,
+            offload,
             follow,
             recover,
             revision,
@@ -373,6 +386,10 @@ fn main() -> Result<()> {
             sha256,
             resume,
         } => {
+            ensure!(
+                execute.is_some() || offload.is_some() || (!resume && sha256.is_none()),
+                "resume and sha256 require an execution or storage release"
+            );
             let db = if dir.join("state.db").is_file() {
                 State::open(&dir, None, true)?
             } else {
@@ -401,6 +418,10 @@ fn main() -> Result<()> {
             let opt = engine::Options {
                 follow,
                 recovery,
+                offload: offload.map(|path| generation_supervisor::r2::Bound {
+                    path,
+                    sha256: sha256.unwrap_or_default(),
+                }),
                 config,
                 once,
                 sudo_read,
@@ -464,12 +485,25 @@ fn main() -> Result<()> {
                         conditional_writes_verified: false,
                         valid_until: 0,
                         transfers: Default::default(),
+                        offload: None,
                     })
                 }
                 Cmd::Bind { config, sha256 } => {
                     engine::bind(&db, config, sha256)?;
                     println!("Release queued. Check routes for validation and pause state.");
                     Ok(())
+                }
+                Cmd::InspectLane {
+                    epoch,
+                    kind,
+                    directory,
+                } => {
+                    let kind = match kind.as_str() {
+                        "snapshot" => storage::Kind::Snapshot,
+                        "cache" => storage::Kind::Cache,
+                        _ => storage::Kind::Ledger,
+                    };
+                    print(&storage::inspect_lane(&db, epoch, kind, &directory)?)
                 }
                 Cmd::Routes => print(&get::<serde_json::Value>(&db.conn, "routes")?),
                 Cmd::CheckInputs { template, epoch } => {
@@ -601,6 +635,26 @@ mod commands {
         assert!(parse(&["--execute", "/plan", "--sha256", "hash"]).is_ok());
         assert!(parse(&["--follow", "--resume"]).is_err());
         assert!(parse(&["--follow", "--once"]).is_err());
+        let portable = [
+            "gs",
+            "run",
+            "--offload",
+            "/release",
+            "--sha256",
+            "digest",
+            "--resume",
+        ];
+        assert!(Cli::try_parse_from(portable).is_ok());
+        for other in [
+            vec!["--follow"],
+            vec!["--execute", "/other"],
+            vec!["--range", "201-300"],
+        ] {
+            assert!(Cli::try_parse_from(portable.into_iter().chain(other)).is_err());
+        }
+        assert!(Cli::try_parse_from(["gs", "run", "--resume"]).is_err());
+        assert!(Cli::try_parse_from(["gs", "run", "--offload", "/release"]).is_err());
+        assert!(parse(&["--offload", "/release", "--sha256", "digest"]).is_err());
         assert!(parse(&["--follow", "--execute", "/plan", "--sha256", "hash"]).is_err());
         assert!(
             Cli::try_parse_from([
