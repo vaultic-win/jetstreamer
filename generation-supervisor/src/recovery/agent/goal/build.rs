@@ -107,6 +107,49 @@ fn recorder(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<Value
     }))
 }
 
+// The reader counts transactions before the node skips a resumed prefix.
+// The encoder checks one transaction. See batches for the whole-frame check.
+fn entry_assembly(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<Value> {
+    let firehose = load(NODE, "jetstreamer-firehose/src/firehose.rs").ok()?;
+    let main = load(NODE, "jetstreamer-node/src/main.rs").ok()?;
+    let client = load(NODE, "jetstreamer-node/src/historical.rs").ok()?;
+    let replay = load(NODE, "jetstreamer-node/src/historical_replay.rs").ok()?;
+    Some(json!({
+        "source":reference(&firehose, "Transaction(tx) => {\n                                let versioned_tx = tx.as_parsed()?;", "\n                            Block(block) => {")?,
+        "notify":reference(&main, "impl SourcedTransactionNotifier for BankTransactionNotifier", "\nstruct BankBlockParentNotifier")?,
+        "buffer":reference(&main, "fn push_entry(\n        &mut self,", "\n    fn buffered_transaction_count(")?,
+        "select":reference(&replay, "pub(crate) fn process_ready_entries(", "\n    fn process_ready_entries_sequential(")?,
+        "legacy":reference(&client, "pub fn encode_legacy_transaction(", "\n/// Normalize a current transaction status")?,
+    }))
+}
+
+// Keep the drain, bank refresh and evidence checks in the same group.
+// A planned checkpoint or progress sample cannot establish the terminal slot.
+fn finalization(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<Value> {
+    let main = load(NODE, "jetstreamer-node/src/main.rs").ok()?;
+    let replay = load(NODE, "jetstreamer-node/src/historical_replay.rs").ok()?;
+    Some(json!({
+        "shutdown":reference(&main, "let _ = progress_handle.join();", "\n    if let Some(SnapshotExportRequest::RegisteredHandoff(output_directory)) = snapshot_export")?,
+        "bank":reference(&replay, "pub(crate) fn verify_latest_bank(", "\n    pub(crate) fn export_snapshot(")?,
+        "refresh":reference(&replay, "fn checkpoint_refresh_required(", "\nfn checkpoint_initialized_state(")?,
+        "assemble":reference(&replay, "fn assemble_evidence(", "\n#[cfg(test)]\nmod tests")?,
+    }))
+}
+
+// Slot emission can happen before the final writer flush and sync.
+fn slot_emission(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<Value> {
+    let horizon = load(NODE, "jetstreamer-node/src/horizon.rs").ok()?;
+    Some(json!({
+        "flush":reference(&horizon, "fn emit_complete_below(", "\n    fn emit_slot(")?,
+        "emit_parts":contiguous_parts(&horizon, &[
+            "fn emit_slot(&mut self, slot: Slot, mut assembly: SlotAssembly)",
+            "for (tx_index, committed) in assembly.txs.iter().enumerate() {",
+            "\n}\n\n#[cfg(test)]\nmod tests",
+        ])?,
+        "finish":reference(&horizon, "fn finish_inner(", "\n}\n\nimpl RecorderState {")?,
+    }))
+}
+
 // Only a follow-up investigation needs both sides of the comparison.
 // Keep a pair together or omit it, including on a missing or unsafe excerpt.
 fn comparison(focus: Focus, load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<Value> {
@@ -364,6 +407,21 @@ pub(super) fn supplement(
             attach(prompt, "recorder", parts);
         }
     }
+    if matches!(focus, Focus::Reader | Focus::Replay)
+        && let Some(parts) = entry_assembly(&mut load)
+    {
+        attach(prompt, "entry_assembly", parts);
+    }
+    if focus == Focus::Replay
+        && let Some(parts) = finalization(&mut load)
+    {
+        attach(prompt, "finalization", parts);
+    }
+    if matches!(focus, Focus::Response | Focus::Replay)
+        && let Some(parts) = slot_emission(&mut load)
+    {
+        attach(prompt, "slot_emission", parts);
+    }
 }
 
 #[cfg(test)]
@@ -598,8 +656,157 @@ mod tests {
     }
 
     #[test]
-    fn incomplete_batches_or_waves_do_not_displace_existing_evidence() {
+    fn follow_up_traces_entry_sizes_checkpoint_refresh_and_archive_close() {
+        for cycle in [1, 2] {
+            for focus in [
+                Focus::Reader,
+                Focus::Replay,
+                Focus::Response,
+                Focus::Exchange,
+                Focus::Guard,
+            ] {
+                let mut v = prompt();
+                v["evidence"]["request"]["cycle"] = json!(cycle);
+                supplement(&mut v, focus, checkout);
+                let build = &v["read_only_references"]["ordered_build"];
+                let entry = &build["entry_assembly"];
+                let finish = &build["finalization"];
+                let slots = &build["slot_emission"];
+                assert_eq!(
+                    entry.is_object(),
+                    cycle > 1 && matches!(focus, Focus::Reader | Focus::Replay)
+                );
+                assert_eq!(finish.is_object(), cycle > 1 && focus == Focus::Replay);
+                assert_eq!(
+                    slots.is_object(),
+                    cycle > 1 && matches!(focus, Focus::Response | Focus::Replay)
+                );
+                if entry.is_object() {
+                    for (key, expected) in [
+                        ("source", "entry.transactions.len()"),
+                        ("notify", "entry.num_transactions as usize"),
+                        ("buffer", "entry.start_index.max(processed_tx)"),
+                        ("buffer", "tx_count: effective_count"),
+                        ("select", "self.process_ready_entries_batched(entries)"),
+                        ("legacy", "bincode::serialize(&legacy)"),
+                        ("legacy", "encoded.len() > protocol::MAX_FRAME_BYTES"),
+                    ] {
+                        assert!(entry[key].as_str().unwrap().contains(expected), "{key}");
+                    }
+                }
+                if finish.is_object() {
+                    let mut sequence = finish["shutdown"].as_str().unwrap();
+                    for step in [
+                        "ready_entry_drain::close(",
+                        "scheduler.verify_complete(",
+                        "replay_executor.verify_latest_bank()?",
+                        "replay_executor.freeze_latest_bank()?",
+                        "replay_executor.historical_evidence()?",
+                        "horizon::finish_checkpoint_segment(",
+                        "horizon::finish()?",
+                    ] {
+                        sequence = sequence.split_once(step).unwrap().1;
+                    }
+                    assert_eq!(
+                        finish["bank"]
+                            .as_str()
+                            .unwrap()
+                            .matches("self.checkpoint_current(slot)")
+                            .count(),
+                        2
+                    );
+                    assert!(
+                        finish["refresh"]
+                            .as_str()
+                            .unwrap()
+                            .contains("last_checkpoint_slot != Some(slot)")
+                    );
+                    assert!(
+                        finish["assemble"]
+                            .as_str()
+                            .unwrap()
+                            .contains("terminal.slot != current_slot")
+                    );
+                }
+                if slots.is_object() {
+                    let file = checkout(NODE, "jetstreamer-node/src/horizon.rs").unwrap();
+                    let start = file.find("fn emit_slot(").unwrap();
+                    let end = file[start..].find("\n}\n\n#[cfg(test)]").unwrap();
+                    let parts: Vec<String> =
+                        serde_json::from_value(slots["emit_parts"].clone()).unwrap();
+                    assert_eq!(parts.concat(), file[start..start + end]);
+                    assert!(parts.iter().all(|s| s.len() <= 8192));
+                    assert!(
+                        slots["flush"]
+                            .as_str()
+                            .unwrap()
+                            .contains("self.emit_slot(slot, assembly)")
+                    );
+                    assert!(
+                        slots["finish"]
+                            .as_str()
+                            .unwrap()
+                            .contains("failed to sync archive directory")
+                    );
+                }
+                assert!(input::allowed(&v.to_string()));
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_follow_up_keeps_prior_evidence_when_extensions_do_not_fit() {
+        let mut v = prompt();
+        v["evidence"]["request"]["cycle"] = json!(2);
+        let mut base = v.clone();
+        supplement(&mut base, Focus::Replay, |rev, file| {
+            Ok(checkout(rev, file)?
+                .replace("pub fn encode_legacy_transaction(", "absent")
+                .replace("fn assemble_evidence(", "absent")
+                .replace("fn emit_slot(", "absent"))
+        });
+        let old = &base["read_only_references"];
+        assert!(old["ordered_build"]["batches"].is_object());
+        for key in ["entry_assembly", "finalization", "slot_emission"] {
+            assert!(old["ordered_build"].get(key).is_none());
+        }
+        v["source_excerpt"] = json!("x".repeat(240 * 1024 - base.to_string().len()));
+        supplement(&mut v, Focus::Replay, checkout);
+        assert_eq!(&v["read_only_references"], old);
+        assert!(input::allowed(&v.to_string()));
+    }
+
+    #[test]
+    fn incomplete_source_groups_do_not_displace_existing_evidence() {
         for (focus, group, path, from, to) in [
+            (
+                Focus::Reader,
+                "entry_assembly",
+                "main.rs",
+                "tx_count: effective_count",
+                "authorization:",
+            ),
+            (
+                Focus::Replay,
+                "finalization",
+                "main.rs",
+                "let _ = progress_handle.join();",
+                "absent",
+            ),
+            (
+                Focus::Response,
+                "slot_emission",
+                "horizon.rs",
+                "preserve_initial_poh_anchor(",
+                "authorization:",
+            ),
+            (
+                Focus::Replay,
+                "slot_emission",
+                "horizon.rs",
+                "for (tx_index, committed)",
+                "absent",
+            ),
             (
                 Focus::Replay,
                 "batches",
@@ -789,6 +996,13 @@ mod tests {
             checkout(rev, path)
         });
         assert!(base["read_only_references"]["ordered_build"]["detail"]["entry_end"].is_string());
+        // Budget only for the pre-existing detail, attribution and recorder.
+        // Including the slot group here would inflate the original budget.
+        let groups = base["read_only_references"]["ordered_build"]
+            .as_object_mut()
+            .unwrap();
+        assert!(groups.remove("slot_emission").is_some());
+        assert!(!groups.contains_key("comparison"));
         v["source_excerpt"] = json!("x".repeat(240 * 1024 - base.to_string().len()));
         supplement(&mut v, Focus::Response, checkout);
         assert_eq!(v["read_only_references"], base["read_only_references"]);
