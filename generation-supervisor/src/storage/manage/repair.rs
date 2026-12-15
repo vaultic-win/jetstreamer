@@ -898,20 +898,41 @@ mod tests {
             ..lease
         });
         s.parts_left.set(Some(archive::BATCH));
+        let result = s.resume(&mut a, &b);
         assert!(
-            s.resume(&mut a, &b)
-                .unwrap_err()
-                .is::<scratch::BatchComplete>()
+            result
+                .as_ref()
+                .is_err_and(|e| e.is::<scratch::BatchComplete>())
         );
-        assert_eq!(a.phase, Parked);
+        assert_eq!(a.phase, Verifying);
         assert_eq!(s.parts_left.get(), Some(archive::BATCH - 2));
+        let mut plan = crate::storage::tests::maintenance_plan();
+        plan.epochs[0].epoch = e.epoch;
+        db.conn.execute(
+            "INSERT INTO plans VALUES(1,?,?)",
+            params![plan.at, serde_json::to_string(&plan)?],
+        )?;
+        assert_eq!(
+            finish_batch(
+                &db,
+                &s,
+                &Limits::default(),
+                Some(Retry::Spill),
+                true,
+                result
+            )?,
+            Maintenance::MoreParts
+        );
+        assert_eq!(get::<u64>(&db.conn, OVERLAP)?, Some(reserve().staging));
         assert!(path.exists());
         s.repair_batch = None;
         assert!(s.resume(&mut a, &b).is_err());
         assert!(path.exists());
+        a = s.load(id)?;
         s.repair_batch = Some(lease);
         s.parts_left.set(Some(1));
         s.resume(&mut a, &b)?;
+        assert_eq!(s.parts_left.get(), Some(1));
         s.parts_left.set(None);
         assert_eq!(a.phase, RemoteOnly);
         assert!(!path.exists());

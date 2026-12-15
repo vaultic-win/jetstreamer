@@ -239,6 +239,7 @@ impl Store<'_> {
             !active.is_empty() && active.len() <= archive::BATCH,
             "invalid spill group"
         );
+        let initial_parts = self.parts_left.get();
         let mut spills = active
             .iter_mut()
             .map(|a| self.open_spill(a, b))
@@ -279,6 +280,13 @@ impl Store<'_> {
             };
             let a = &mut *spill.artifact;
             if a.phase == Verifying {
+                // Keep the transfer reservation through the post-readback
+                // pressure check. Parked is a retirement intent, not a batch
+                // boundary. Start the rehash and census on a fresh budget
+                // only when this generation can skip every verified part.
+                if self.repair_batch.is_some() && self.parts_left.get() != initial_parts {
+                    return Err(BatchComplete.into());
+                }
                 a.set
                     .as_ref()
                     .context("missing reservation")?
@@ -292,11 +300,6 @@ impl Store<'_> {
                     "verified custody",
                     &spill.objects.last().context("missing manifest")?.digest,
                 )?;
-                // A full local rehash and process census need a fresh budget.
-                // Never spend the tail of a repair readback lease on eviction.
-                if self.repair_batch.is_some() {
-                    return Err(BatchComplete.into());
-                }
             }
             self.retire(a, true)?;
             if spills.len() > 1 {
