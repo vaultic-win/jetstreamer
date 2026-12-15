@@ -172,7 +172,9 @@ To request advice, add `--investigate-replay` to the controller’s [`run --repa
 
 For ongoing repairs, replace `--investigate-replay` with `--repair-lanes` on the same controller. Keep `--repair-source`, `--revision` and `--codex`. Each eligible stopped epoch gets a private Codex thread, a native goal and a durable conversation. This mode uses paid Astra Ultra calls via the enrolled Codex provider. The server checks the model and effort on thread creation and resume. The agent receives filtered diagnostics, selected source excerpts and prior observations. It has no shell tools, GitHub credentials, worker controls or R2 access. Never paste credentials into a chat.
 
-The **Agent activity** column on the right of **Repairs** shows the latest high-level update for the open ticket. Agents can send a short message such as `Status: Investigating account discrepancy` during an investigation or update `activity` when returning a decision. Use a few words when the work changes, up to 64 plain ASCII characters. An empty update keeps the previous message across turns and controller restarts. Press Enter to see the full message on a narrow screen. Updates have no effect on retries, replay progress or stall detection.
+**Agent activity** shows the latest update for each open ticket in **Lanes → Waiting & repair** and **Repairs**. During a diagnostic replay, the worker’s metrics stay under **On server** and the update appears on a separate **Agent** row. Press Enter on the repair or agent row to see the full message on a narrow screen.
+
+Agents can send a short message such as `Status: Investigating account discrepancy` during an investigation or update `activity` when returning a decision. Use a few words when the work changes, up to 64 plain ASCII characters. An empty update keeps the previous message across turns and controller restarts. Updates have no effect on retries, replay progress or stall detection.
 
 ### Reproduce a failure in its lane
 

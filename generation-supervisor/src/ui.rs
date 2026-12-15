@@ -441,10 +441,7 @@ impl Recovery {
     fn counts(&self) -> String {
         let mut fields = Vec::new();
         if self.total > 0 {
-            fields.push(format!(
-                "{}/{} verified receipts",
-                self.verified, self.total
-            ));
+            fields.push(format!("{}/{} receipts", self.verified, self.total));
         }
         if self.attempts > 0 && self.state() != WorkState::Reviewed {
             fields.push(format!(
@@ -1529,8 +1526,40 @@ struct Item {
     tint: Color,
     detail: Vec<String>,
 }
+const ACTIVITY: &str = "Agent activity";
+
+#[derive(Clone, Copy)]
+struct ActivityColumn {
+    left: usize,
+    right: usize,
+}
+impl ActivityColumn {
+    fn fit(width: usize, longest: usize) -> Option<Self> {
+        // Keep the marker, slot and CAR:JET readable on smaller terminals.
+        let right = width
+            .saturating_sub(128)
+            .max(longest)
+            .max(ACTIVITY.len())
+            .min(width.saturating_sub(80))
+            .min(crate::recovery::lane::ACTIVITY_WIDTH);
+        (right >= ACTIVITY.len()).then(|| Self {
+            left: width - right - 2,
+            right,
+        })
+    }
+
+    fn append(self, row: &mut String, value: &str) {
+        *row = format!(
+            "{row:<left$}  {}",
+            clip(value, self.right),
+            left = self.left
+        );
+    }
+}
+
 struct List {
     header: String,
+    queue_activity: Option<ActivityColumn>,
     local_total: Option<String>,
     items: Vec<Item>,
     empty: &'static str,
@@ -1551,16 +1580,22 @@ impl List {
     fn heading(&self, group: Group, width: usize) -> String {
         match group {
             Group::Server | Group::External | Group::Other => self.header.clone(),
-            Group::Queue => clip(
-                if width < 64 {
-                    " Ep Stage        Age / ETA / Next step"
-                } else if width < 80 {
-                    "Epoch  State  Stage             Age / ETA / Next step"
-                } else {
-                    "Epoch  State  Stage             Elapsed / ETA / Next step"
-                },
-                width,
-            ),
+            Group::Queue => {
+                let mut heading = clip(
+                    if width < 64 {
+                        " Ep Stage        Age / ETA / Next step"
+                    } else if width < 80 {
+                        "Epoch  State  Stage             Age / ETA / Next step"
+                    } else {
+                        "Epoch  State  Stage             Elapsed / ETA / Next step"
+                    },
+                    width,
+                );
+                if let Some(column) = self.queue_activity {
+                    column.append(&mut heading, ACTIVITY);
+                }
+                heading
+            }
             Group::Transfer | Group::Remote => clip(
                 if width < 57 {
                     " Ep State       Age / ETA / Progress"
@@ -1901,6 +1936,7 @@ impl View {
         };
         List {
             header,
+            queue_activity: None,
             local_total: None,
             items,
             empty: "Awaiting the first plan.",
@@ -2008,6 +2044,7 @@ impl View {
         };
         List {
             header,
+            queue_activity: None,
             local_total: None,
             items,
             empty: "No registered artifacts on this node.",
@@ -2029,7 +2066,7 @@ impl View {
             Item{bar:None,group:Group::Other,key:r.id.to_string(),rows,tint:if r.previous.is_some_and(|p|p<r.eta){GOLD}else{TEXT},
                 detail:vec![format!("Plan {}   Captured {}",r.id,timestamp(r.at)),format!("Finish {}    P10 {low}    P90 {high}",timestamp(r.eta)),reason]}
         }).collect();
-        List{header:if width>=105 {"  Rev  Measured      Finish        Change          P10           P90           Constraint"}else{" Rev  Finish        Change"}.into(),local_total:None,items,empty:"No committed forecast revisions."}
+        List{header:if width>=105 {"  Rev  Measured      Finish        Change          P10           P90           Constraint"}else{" Rev  Finish        Change"}.into(),queue_activity:None,local_total:None,items,empty:"No committed forecast revisions."}
     }
 }
 
@@ -2140,6 +2177,7 @@ impl Browser {
             let epoch = item
                 .key
                 .strip_prefix("epoch:")
+                .or_else(|| item.key.strip_prefix("agent:"))
                 .or_else(|| item.key.strip_prefix("recovery:"))
                 .map_or(String::new(), |n| format!(" · Epoch {n}"));
             let counts = format!("{}/{}", self.index + 1, list.items.len());
@@ -2261,11 +2299,18 @@ impl Browser {
             {
                 if index > top && boundary(index) {
                     let title = item.group.title();
-                    let len = width.saturating_sub(title.chars().count() + 4);
+                    let len = title.chars().count();
+                    let separator = if item.group == Group::Queue
+                        && let Some(column) = list.queue_activity
+                    {
+                        format!(" {} {ACTIVITY}", "─".repeat(column.left - len))
+                    } else {
+                        format!(" {} ", "─".repeat(width.saturating_sub(len + 4)))
+                    };
                     rows.push(Line::from(vec![
                         " ─ ".fg(MUTED),
                         title.fg(AQUA).bold(),
-                        format!(" {} ", "─".repeat(len)).fg(MUTED),
+                        separator.fg(MUTED),
                     ]));
                 }
                 for i in 0..item.rows.len() {
@@ -2891,7 +2936,7 @@ mod tests {
                 "1 running",
                 "1 queued",
                 "1 retry",
-                "4/5 verified",
+                "4/5 receipts",
                 "3 attempts",
                 "Coding",
                 "due in",
@@ -2909,6 +2954,11 @@ mod tests {
             assert_eq!(list.items.len(), 3);
             assert!(list.items[0].rows.join(" ").contains("updated 20s ago"));
             assert!(list.items[2].rows.join(" ").contains("due in 3m 00s"));
+            assert!(
+                list.items
+                    .iter()
+                    .all(|item| item.rows[0].contains("4/5 receipts"))
+            );
             let details = list.items[2].detail.join(" ");
             for part in ["Previous reason", "Next check", "Last update", "3 attempts"] {
                 assert!(details.contains(part), "{details}");

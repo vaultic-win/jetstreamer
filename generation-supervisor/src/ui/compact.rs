@@ -910,7 +910,8 @@ impl View {
                 .unwrap_or_else(|| "Recheck available storage".into()),
             WorkState::Waiting => "Inspect prerequisites".into(),
         };
-        let mut info = format!("{:<19}  {action}", r.timing(self.at));
+        let timing = r.timing(self.at);
+        let mut info = format!("{timing:<19}  {action}");
         if width >= 105 {
             if r.total > 0 {
                 info.push_str(&format!(
@@ -919,6 +920,9 @@ impl View {
                 ));
             }
             info.push_str(&format!("  {}", r.counts()));
+        } else if width >= 78 && r.total > 0 && r.state() != WorkState::Running {
+            // Keep the count when activity leaves too little room for the meter.
+            info = format!("{timing}  {}/{} receipts  {action}", r.verified, r.total);
         }
         // A recovery record gives an update and recheck time, not the
         // start or predicted finish of this particular repair stage.
@@ -952,6 +956,23 @@ impl View {
         None
     }
 
+    fn ticket_step(&self, e: &Epoch) -> Option<String> {
+        let t = self.repairs.get(&e.epoch).filter(|t| t.pending > 0)?;
+        if t.replay_exit
+            .as_deref()
+            .is_some_and(|s| s.starts_with("Agent operator intervention"))
+        {
+            return Some(format!(
+                "Operator intervention · diagnose --epoch {} --resume-command",
+                e.epoch
+            ));
+        }
+        if t.running {
+            return Some("Repair in progress".into());
+        }
+        (t.due > self.at).then(|| format!("Recheck in {}", duration(t.due - self.at)))
+    }
+
     fn next_step(&self, e: &Epoch) -> String {
         if diagnostic_replay(e) {
             return self.diagnostic_summary(e);
@@ -982,23 +1003,8 @@ impl View {
         }
         // The repair broker writes its recheck deadline into restart_after.
         // This timer never promises another replay attempt.
-        let ticket = self.repairs.get(&e.epoch).filter(|t| t.pending > 0);
-        if let Some(t) = ticket {
-            if t.replay_exit
-                .as_deref()
-                .is_some_and(|s| s.starts_with("Agent operator intervention"))
-            {
-                return format!(
-                    "Operator intervention · diagnose --epoch {} --resume-command",
-                    e.epoch
-                );
-            }
-            if t.running {
-                return "Repair in progress".into();
-            }
-            if t.due > self.at {
-                return format!("Recheck in {}", duration(t.due - self.at));
-            }
+        if let Some(step) = self.ticket_step(e) {
+            return step;
         }
         if e.restart_after > self.at && e.phase == Phase::Repair {
             return format!("Recheck in {}", duration(e.restart_after - self.at));
@@ -1015,7 +1021,7 @@ impl View {
                 duration(deadline - self.at)
             );
         }
-        if ticket.is_some() {
+        if self.repairs.get(&e.epoch).is_some_and(|t| t.pending > 0) {
             return "Review open repair ticket".into();
         }
         if e.held
@@ -1138,6 +1144,58 @@ impl View {
         }
     }
 
+    fn agent_activity(&self, e: &Epoch) -> Option<&str> {
+        self.repairs
+            .get(&e.epoch)
+            .filter(|r| r.pending == 1)
+            .and_then(|r| r.activity.as_deref())
+    }
+
+    fn ticket_item(
+        &self,
+        e: &Epoch,
+        width: usize,
+        column: Option<ActivityColumn>,
+        repairs: bool,
+    ) -> Item {
+        let left = column.map_or(width, |c| c.left);
+        // An admitted diagnostic already has a worker row with its live metrics.
+        // Give its agent a distinct selection without adding a second worker.
+        let agent_only = !repairs && diagnostic_replay(e);
+        let mut item = if agent_only {
+            let step = self.ticket_step(e).unwrap_or_default();
+            Item {
+                group: Group::Queue,
+                key: format!("agent:{}", e.epoch),
+                rows: vec![columns(e.epoch, "Agent", "Replay review", &step, left)],
+                tint: self.lane_state(e).tint(),
+                bar: None,
+                detail: self.details(e),
+            }
+        } else {
+            self.queued_item(e, left, repairs)
+        };
+        if let Some(value) = self.agent_activity(e) {
+            let value = compact(value);
+            if let Some(column) = column {
+                column.append(&mut item.rows[0], &value);
+            } else if !repairs {
+                let tag = if agent_only {
+                    "Agent"
+                } else {
+                    self.lane_state(e).tag()
+                };
+                let meter = item
+                    .bar
+                    .as_ref()
+                    .map_or(String::new(), |b| format!("{}  ", b.text));
+                item.rows[0] = clip(&format!("{:>5}  {tag:<5}  {meter}{value}", e.epoch), width);
+            }
+            item.detail.insert(1, format!("{ACTIVITY}   {value}"));
+        }
+        item
+    }
+
     pub(super) fn lanes(&self, width: usize) -> List {
         let mut totals = LocalTotals::default();
         let mut items: Vec<_> = self
@@ -1148,7 +1206,23 @@ impl View {
         items.sort_by_key(|i| i.group);
         items.extend(self.transfers(width));
         // Running checks and dispatch candidates precede archived reviews.
-        let mut pending: Vec<_> = self.epochs.iter().filter(|e| self.waiting(e)).collect();
+        let mut pending: Vec<_> = self
+            .epochs
+            .iter()
+            .filter(|e| {
+                self.waiting(e)
+                    || (self.in_scope(e)
+                        && diagnostic_replay(e)
+                        && self.open_ticket(e)
+                        && self.agent_activity(e).is_some())
+            })
+            .collect();
+        let queue_activity = pending
+            .iter()
+            .filter_map(|e| self.agent_activity(e))
+            .map(str::len)
+            .max()
+            .and_then(|longest| ActivityColumn::fit(width, longest));
         pending.sort_by_key(|e| {
             let work = self.recovery.get(&e.epoch);
             let managed = !e.held
@@ -1188,9 +1262,9 @@ impl View {
         });
         items.extend(pending.into_iter().map(|e| {
             if let Some(r) = self.recovery.get(&e.epoch) {
-                self.recovery_item(e, r, width, false)
+                self.recovery_item(e, r, queue_activity.map_or(width, |c| c.left), false)
             } else {
-                self.queued_item(e, width, false)
+                self.ticket_item(e, width, queue_activity, false)
             }
         }));
         items.extend(self.gates.iter().map(|g| Item {
@@ -1204,6 +1278,7 @@ impl View {
         let header = Metrics::header(width);
         List {
             header: clip(&header, width),
+            queue_activity,
             local_total: totals.row(width),
             items,
             empty: "No active work or pending epochs.",
@@ -1226,50 +1301,20 @@ impl View {
                         || self.requests.contains_key(&e.epoch))
             })
             .partition(|e| self.open_ticket(e));
-        const ACTIVITY: &str = "Agent activity";
-        // Leave space for the usual next step and failure site. Long updates
-        // can borrow space down to 78 cells for the marker, slot and CAR:JET.
-        let activity = |e: &Epoch| {
-            self.repairs
-                .get(&e.epoch)
-                .filter(|r| r.pending > 0)
-                .and_then(|r| r.activity.as_deref())
-        };
         let longest = open
             .iter()
             .chain(&other)
-            .copied()
-            .filter_map(activity)
+            .filter_map(|e| self.agent_activity(e))
             .map(str::len)
             .max()
             .unwrap_or_default();
-        let available = width
-            .saturating_sub(128)
-            .max(longest)
-            .max(ACTIVITY.len())
-            .min(width.saturating_sub(80))
-            .min(crate::recovery::lane::ACTIVITY_WIDTH);
-        let width = if available >= ACTIVITY.len() {
-            width - available - 2
-        } else {
-            width
-        };
-        let append = |row: &mut String, value: &str| {
-            if available >= ACTIVITY.len() {
-                *row = format!("{row:<width$}  {}", clip(value, available));
-            }
-        };
-        let mut header = clip("Epoch  State  Repair            Timing / next step", width);
-        append(&mut header, ACTIVITY);
-        let queued = |e: &Epoch| {
-            let mut item = self.queued_item(e, width, true);
-            if let Some(value) = activity(e) {
-                let value = compact(value);
-                append(&mut item.rows[0], &value);
-                item.detail.insert(1, format!("{ACTIVITY}   {value}"));
-            }
-            item
-        };
+        let column = ActivityColumn::fit(width, longest);
+        let left = column.map_or(width, |c| c.left);
+        let mut header = clip("Epoch  State  Repair            Timing / next step", left);
+        if let Some(column) = column {
+            column.append(&mut header, ACTIVITY);
+        }
+        let queued = |e: &Epoch| self.ticket_item(e, width, column, true);
         // Keep running checks first. Open incidents must not disappear below
         // pages of historical import reviews and scheduled rechecks.
         let recovery = self.recovery_rows();
@@ -1278,13 +1323,14 @@ impl View {
             .into_iter()
             .map(|(e, r)| Item {
                 group: Group::Other,
-                ..self.recovery_item(e, r, width, true)
+                ..self.recovery_item(e, r, left, true)
             })
             .collect();
         items.splice(running..running, open.into_iter().map(queued));
         items.extend(other.into_iter().map(queued));
         List {
             header,
+            queue_activity: None,
             local_total: None,
             items,
             empty: "No open incidents or repair history.",
@@ -1460,11 +1506,91 @@ mod metric_tests {
             assert_eq!(tail, clip(update, width - start));
             assert_eq!(tail.ends_with('…'), width < 144);
         }
-        assert!(!v.lanes(200).items[0].rows[0].contains(update));
+        let lanes = v.lanes(200);
+        assert_eq!(lanes.items.len(), 2);
+        assert_eq!(lanes.items[0].key, "epoch:289");
+        assert!(!lanes.items[0].rows[0].contains(update));
+        assert_eq!(lanes.items[1].key, "agent:289");
+        assert!(lanes.items[1].rows[0].ends_with(update));
+        assert!(lanes.items[1].bar.is_none());
+        let totals = lanes.local_total;
         v.repairs.get_mut(&289).unwrap().pending = 0;
+        let lanes = v.lanes(200);
+        assert_eq!(lanes.local_total, totals);
+        assert_eq!(lanes.items.len(), 1);
+        assert!(!lanes.heading(Group::Queue, 200).contains(ACTIVITY));
         let list = v.repair_list(200);
         assert!(list.header.contains("Agent activity"));
         assert!(!list.items[0].rows[0].contains(update));
+        assert!(!list.items[0].detail.join(" ").contains(update));
+        Ok(())
+    }
+
+    #[test]
+    fn lanes_align_activity_in_queue_divider_and_scrolled_heading() -> Result<()> {
+        let (mut v, mut e) = reporting_failure()?;
+        v.failures.clear();
+        e.phase = Phase::Repair;
+        v.epochs[0] = e;
+        let update = "Inspecting account discrepancy";
+        v.repairs.insert(
+            289,
+            Repair {
+                activity: Some(update.into()),
+                mark: None,
+                last: "current".into(),
+                replay_exit: None,
+                pending: 1,
+                turns: 1,
+                count: 1,
+                running: false,
+                due: v.at + 60,
+            },
+        );
+        for scroll in [0, 1] {
+            let mut browser = Browser {
+                index: 1,
+                scroll,
+                ..Default::default()
+            };
+            let screen: Vec<_> = browser
+                .compose(&v, 180, 40)
+                .iter()
+                .map(|l| l.to_string())
+                .collect();
+            let header = screen.iter().find(|s| s.contains(ACTIVITY)).unwrap();
+            assert_eq!(header.contains("Waiting & repair"), scroll == 0);
+            let row = screen.iter().find(|s| s.contains(update)).unwrap();
+            assert_eq!(
+                header.split_once(ACTIVITY).unwrap().0.chars().count(),
+                row.split_once(update).unwrap().0.chars().count()
+            );
+            assert!(row.contains("Agent") && row.contains("Recheck in"));
+            browser.detail = true;
+            let detail = browser
+                .compose(&v, 100, 30)
+                .iter()
+                .map(|l| l.to_string())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(detail.contains("Epoch 289") && detail.contains(update));
+        }
+        // On drain the queued epoch itself carries the update.
+        v.epochs[0].operation = None;
+        v.epochs[0].owner = None;
+        for width in [30, 80, 94, 120, 200] {
+            let list = v.lanes(width);
+            assert_eq!(list.items.len(), 1);
+            let item = &list.items[0];
+            assert_eq!(item.key, "epoch:289");
+            assert_eq!(item.group, Group::Queue);
+            assert!(item.rows[0].contains("Inspecting"));
+            assert!(item.rows[0].chars().count() <= width);
+            assert!(item.detail.join(" ").contains(update));
+        }
+        v.repairs.get_mut(&289).unwrap().activity = None;
+        let list = v.lanes(200);
+        assert!(!list.heading(Group::Queue, 200).contains(ACTIVITY));
         assert!(!list.items[0].detail.join(" ").contains(update));
         Ok(())
     }
