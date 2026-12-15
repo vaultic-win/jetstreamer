@@ -235,6 +235,7 @@ fn scratch_client() -> Result<&'static Client> {
 
 pub struct R2Scratch {
     client: &'static Client,
+    pub(super) deadline: Option<std::time::Instant>,
     scope: ScratchScope,
     access: String,
     secret: String,
@@ -281,6 +282,7 @@ impl R2Scratch {
         Ok(Self {
             scope,
             client: scratch_client()?,
+            deadline: None,
             access,
             secret,
             authority: None,
@@ -483,6 +485,11 @@ impl R2Scratch {
         }
         if method == Method::PUT {
             request = request.body(body);
+        }
+        if let Some(end) = self.deadline {
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            ensure!(!left.is_zero(), "outbound batch expired");
+            request = request.timeout(left);
         }
         request
             .header("authorization", authorization)

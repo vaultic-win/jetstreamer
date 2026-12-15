@@ -155,6 +155,8 @@ impl Artifact {
 #[derive(Serialize, Deserialize)]
 pub(super) struct Set {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) repair: Option<manage::repair::Pin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     recipient: Option<ScratchScope>,
     manifest: String,
     reservation: Reservation,
@@ -449,7 +451,7 @@ impl Store<'_> {
     /// Reserve one closed tree. Reissuing park while interrupted continues the
     /// same keys. A fresh spill after a completed restore always gets a new set.
     pub fn park(&self, id: Uuid, plan: Parking, b: &dyn ScratchBackend) -> Result<Uuid> {
-        let mut a = self.reserve_spill(id, plan, b, None)?;
+        let mut a = self.reserve_spill(id, plan, b, None, None)?;
         self.finish_spill(&mut a, b)
     }
 
@@ -471,6 +473,17 @@ impl Store<'_> {
         reservation: Reservation,
         b: &dyn ScratchBackend,
     ) -> Result<Artifact> {
+        self.reserve_automatic(id, restart_cursor, reservation, b, None)
+    }
+
+    pub(super) fn reserve_automatic(
+        &self,
+        id: Uuid,
+        restart_cursor: String,
+        reservation: Reservation,
+        b: &dyn ScratchBackend,
+        repair: Option<manage::repair::Pin>,
+    ) -> Result<Artifact> {
         let set = Uuid::new_v4();
         let controller = format!("controller-{set}");
         self.reserve_spill(
@@ -482,6 +495,7 @@ impl Store<'_> {
             },
             b,
             Some((set, controller)),
+            repair,
         )
     }
 
@@ -491,8 +505,14 @@ impl Store<'_> {
         plan: Parking,
         b: &dyn ScratchBackend,
         controller: Option<(Uuid, String)>,
+        repair: Option<manage::repair::Pin>,
     ) -> Result<Artifact> {
         let mut a = self.load(id)?;
+        if let Some(pin) = &repair {
+            ensure!(controller.is_some(), "manual repair spill");
+            // Only the Reserved CAS below may persist the suspended pin.
+            pin.suspend(&mut a)?;
+        }
         self.lane_fence(&a)?;
         self.bind_scope(b.scope())?;
         check_hash(&plan.restart_cursor)?;
@@ -564,6 +584,7 @@ impl Store<'_> {
             let manifest = serde_json::to_string(&c)?;
             c.objects(&manifest)?;
             a.set = Some(Set {
+                repair,
                 recipient: None,
                 manifest: manifest.clone(),
                 reservation: plan.reservation,
@@ -1366,6 +1387,7 @@ mod archive_tests {
         let objects = c.objects(&manifest)?;
         assert_eq!(objects.len(), 9);
         a.set = Some(Set {
+            repair: None,
             recipient: None,
             manifest: manifest.clone(),
             reservation: reserve(),

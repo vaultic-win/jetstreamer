@@ -285,6 +285,7 @@ impl Store<'_> {
                     .reservation
                     .verify(&self.root, 0)?;
                 self.check_tree(a)?;
+                self.lane_fence(a)?;
                 self.save(
                     a,
                     Parked,

@@ -1149,7 +1149,7 @@ pub fn tick(db: &State, cfg: &Config) -> Result<Vec<Outcome>> {
                 })?;
             }
         }
-        if !pending(&db.conn, &t)? {
+        if !pending(&db.conn, &t)? || crate::storage::repair_in_transit(&db.conn, t.epoch, &t.id)? {
             continue;
         }
         let seq = evidence_seq(&db.conn, &t.id)?;

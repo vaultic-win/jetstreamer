@@ -141,8 +141,8 @@ fn failed(
                 .all(|(r, now)| r.node == db.config.node
                     && r.kind == now.kind
                     && r.phase == now.phase
-                    && r.scratch_set.is_none()
-                    && now.scratch_set.is_none()
+                    && r.scratch_set == now.scratch_set
+                    && (r.scratch_set.is_none() || (r.id == ids[0] && r.phase == Cleared))
                     && r.consumers == now.consumers)
                 && matches!(roles[0].phase, Retained | Cleared)
                 && !roles[0].consumers.is_empty()
@@ -155,6 +155,9 @@ fn failed(
         );
         for id in ids {
             s.path(id)?;
+        }
+        if roles[0].scratch_set.is_some() {
+            s.checked_repair_return(ids[0], order.id)?;
         }
         // Only a closed, numeric accounts cache can be regenerated. Neither
         // the input nor the output (even an empty .jet) loses a single pin.

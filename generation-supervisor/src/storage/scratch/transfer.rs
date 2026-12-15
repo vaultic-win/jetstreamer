@@ -421,6 +421,7 @@ pub(crate) fn import(
         consumers: BTreeSet::new(),
         released: BTreeSet::from([c.creator]),
         set: Some(Set {
+            repair: None,
             recipient: Some(scope.clone()),
             manifest: ticket.manifest,
             reservation: Reservation {

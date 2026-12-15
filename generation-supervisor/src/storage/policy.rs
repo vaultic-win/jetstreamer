@@ -119,6 +119,11 @@ pub(crate) fn decisions(
             let (state, reason) = match row.phase {
                 Removed => ("retired", "absence verified"),
                 Removing => ("retiring", "removal intent"),
+                Reserved | Uploading | Verifying
+                    if rotation["generation"] == db.generation && pick.is_string() =>
+                {
+                    ("offloading", pick.as_str().unwrap())
+                }
                 Reserved | Uploading | Verifying | Parked | Evicting => (
                     "offloading",
                     "finish journaled upload, verification and eviction",
@@ -137,6 +142,17 @@ pub(crate) fn decisions(
                 {
                     ("restore_queued", "awaiting verified fit and storage grant")
                 }
+                RemoteOnly
+                    if authorized
+                        && e.phase == P::Repair
+                        && e.artifacts.first() == Some(&id)
+                        && crate::storage::manage::repair::returning(&db.conn, id)? =>
+                {
+                    (
+                        "restore_queued",
+                        "waiting for full restore and diagnostic headroom",
+                    )
+                }
                 RemoteOnly => ("parked", "remote custody, awaiting runnable consumer"),
                 _ if refusal.is_some() => ("protected", refusal.unwrap_or_default()),
                 _ if policy == Intent::Active => ("in_use", "active owner"),
@@ -145,6 +161,12 @@ pub(crate) fn decisions(
                 }
                 _ if external && row.phase == Cleared => {
                     ("returned", "new handoff required for another rotation")
+                }
+                _ if !row.consumers.is_empty()
+                    && e.phase == P::Repair
+                    && crate::recovery::lane::local_until(db, e, t)? != Some(0) =>
+                {
+                    ("protected", "repair input held locally")
                 }
                 _ if !cold.contains_key(&id) => ("protected", row.reason.as_str()),
                 _ if !authorized => ("protected", "missing scratch or assignment release"),

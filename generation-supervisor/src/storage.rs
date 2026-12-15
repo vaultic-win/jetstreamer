@@ -66,6 +66,7 @@ pub(crate) use lanes::awaiting_return;
 pub use lanes::{Offload, inspect_lane, migrate_lanes};
 pub use local::privileged_census;
 mod manage;
+pub(crate) use manage::repair::in_transit as repair_in_transit;
 pub(crate) use manage::{
     Maintenance, ResumeRequest, can_prepare_resume, resuming, rotate, scratch_seconds,
 };
@@ -417,7 +418,7 @@ pub(crate) fn cold_candidates(
     for row in q.query_map([node], |r| r.get::<_, String>(0))? {
         let a: Artifact = serde_json::from_str(&row?)?;
         if let Some(e) = epochs.iter().find(|e| e.epoch == a.epoch)
-            && (a.cold(e) || a.portable_idle(e))
+            && (a.cold(e) || a.portable_idle(e) || manage::repair::candidate(&a, e))
         {
             result.insert(a.id, a.manifest.allocated());
         }
@@ -471,6 +472,8 @@ pub struct Store<'a> {
     parts_left: std::cell::Cell<Option<usize>>,
     lanes: BTreeMap<Uuid, Option<i64>>,
     lane_expiry: i64,
+    // Never persisted. Generic recovery may not use a prior streaming fit.
+    repair_batch: Option<(Uuid, i64, std::time::Instant)>,
     #[cfg(test)]
     probe: Option<fn(&Path) -> Result<()>>,
 }
@@ -501,6 +504,7 @@ impl<'a> Store<'a> {
             parts_left: std::cell::Cell::new(None),
             lanes: BTreeMap::new(),
             lane_expiry: 0,
+            repair_batch: None,
             #[cfg(test)]
             probe: None,
         })

@@ -496,6 +496,14 @@ impl Store<'_> {
     }
 
     pub(super) fn lane_fence(&self, a: &Artifact) -> Result<()> {
+        if let Some(pin) = a.set.as_ref().and_then(|s| s.repair.as_ref())
+            && matches!(
+                a.phase,
+                Retained | Reserved | Uploading | Verifying | Parked | Evicting
+            )
+        {
+            pin.outbound_fence(self, a)?;
+        }
         if a.lane.is_some() {
             self.fence()?;
             ensure!(

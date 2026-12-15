@@ -256,7 +256,15 @@ pub(super) fn finish(
     })
 }
 
-fn snapshot(db: &State, e: &Epoch, old: &Order) -> Result<replay::FileProof> {
+fn snapshot(db: &State, e: &Epoch, old: &Order, storage: &Store<'_>) -> Result<replay::FileProof> {
+    let mut file = acquired_snapshot(db, e, old)?;
+    if file.identity != (&fs::symlink_metadata(&file.path)?).into() {
+        storage.rebind_repair_snapshot(e, old.id, &mut file)?;
+    }
+    Ok(file)
+}
+
+pub(crate) fn acquired_snapshot(db: &State, e: &Epoch, old: &Order) -> Result<replay::FileProof> {
     let meta = get::<Value>(&db.conn, &format!("snapshot:{}:{}", e.epoch, e.attempt))?
         .context("missing snapshot binding")?;
     let digest = meta["file"].as_str().context("missing snapshot digest")?;
@@ -282,8 +290,7 @@ fn snapshot(db: &State, e: &Epoch, old: &Order) -> Result<replay::FileProof> {
             && meta["size"] == e.snapshot_bytes
             && file.path == old.plan.snapshot_path()
             && file.bytes == e.snapshot_bytes
-            && file.identity.mode & 0o222 == 0
-            && file.identity == (&fs::symlink_metadata(&file.path)?).into(),
+            && file.identity.mode & 0o222 == 0,
         "retained snapshot no longer matches the acquired file"
     );
     Ok(file)
@@ -394,7 +401,7 @@ fn launch(
             "changed diagnostic input custody"
         );
     }
-    let source = snapshot(db, &e, &old)?;
+    let source = snapshot(db, &e, &old, &s)?;
     let id = Uuid::new_v4();
     p.storage = None;
     p.root = workspace(db, id);

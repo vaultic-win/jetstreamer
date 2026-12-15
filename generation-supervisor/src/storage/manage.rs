@@ -4,6 +4,7 @@
 //! Production scratch uses a campaign-bound directory, encryption and the
 //! existing destination login. Older private marker enrollments stay separate.
 use super::*;
+pub(super) mod repair;
 mod spills;
 use crate::{
     planner::{self, Limits, Plan},
@@ -1142,13 +1143,16 @@ pub(super) fn release_cleared(store: &Store<'_>, rows: &[StorageSummary]) -> Res
             check_hash(proof)?;
             a.proofs.insert(gate, proof.clone());
         }
-        let detail = serde_json::to_string(&(&consumer, source, a.manifest.digest()?))?;
+        let detail = serde_json::to_string(&(&consumer, &source, a.manifest.digest()?))?;
         a.proofs.insert(Gate::NoStagedUsers, sha(detail.as_bytes()));
         a.consumers.remove(&consumer);
         ensure!(
             set.automatic(&a, &serde_json::from_str(&scope)?)? && a.released.insert(consumer),
             "mismatched controller snapshot"
         );
+        if let Some(pin) = set.repair.clone() {
+            pin.resume(&mut a, &prior, &source)?;
+        }
         // Commit requalification and release together. Reconciliation can
         // only see the pinned installation or the fully checked local copy.
         store.save(&mut a, Cleared, "released restored snapshot", &detail)?;
@@ -1403,6 +1407,62 @@ pub(crate) fn rotate(
                 .checked_add(limits.staging)
                 .context("repair forecast overflow")?;
         }
+        // Serialize the one-part repair path before ordinary spill grouping.
+        // Never lend its streaming budget to admission, restore or other sets.
+        let scratch_until = release_until.map(|expiry| {
+            if offload.is_some() {
+                expiry.min(store.lane_expiry)
+            } else {
+                expiry
+            }
+        });
+        if let Some(batch) = repair::select(
+            &store,
+            db,
+            &rows,
+            &d,
+            assigned,
+            &intake,
+            scratch_until.unwrap_or_default(),
+        )? {
+            ensure!(
+                assigned.is_some()
+                    && !storage_only
+                    && intake.includes(batch.epoch())
+                    && assigned.is_some_and(|a| a.contains(&batch.epoch())),
+                "repair outside assignment"
+            );
+            let scope = cfg.context("missing repair scratch grant")?;
+            ensure!(
+                scope.campaign.is_some() && scope.node == db.config.node,
+                "repair requires encrypted production scratch"
+            );
+            let until = scratch_until.context("no execution release")?;
+            let floor = d.floor.saturating_add(d.committed_growth);
+            db.transaction(|c| {
+                state::put(c, OVERLAP, &d.restore_overlap)?;
+                state::put(c, "storage_sample", &sample)?;
+                state::put(c, "storage_plan", &plan_pressure(&d, false, &[]))?;
+                StorageHold::save(
+                    c,
+                    db.generation,
+                    StorageHold::for_fit(d.available <= floor, true),
+                )
+            })?;
+            if !active || db.paused()? || state::get::<bool>(&db.conn, "drain")?.unwrap_or(false) {
+                return Ok(());
+            }
+            let mut b = R2Scratch::production(db, scope, until)?
+                .with_epoch_keys(release.is_some_and(|r| r.1))
+                .tested(db)?
+                .renew_cleanup(db, &store)?;
+            b.check_rotation(db)?;
+            retry = Some(Retry::Spill);
+            let issued = batch.issue(&mut store, db, &plan, limits, &d, &mut b);
+            dispatched = !matches!(issued, Ok(false));
+            issued?;
+            return Ok(());
+        }
         let admission_floor = d.floor;
         let idle_spill = outbound_reserve(&mut d, limits, &rows);
         let mut local_reasons = BTreeMap::<Uuid, &str>::new();
@@ -1445,6 +1505,20 @@ pub(crate) fn rotate(
                                 .checked_add(limits.staging)
                                 .context("restore peak overflow")?,
                         });
+                    }
+                    continue;
+                }
+                if let Some(pin) = a.set.as_ref().and_then(|s| s.repair.as_ref()) {
+                    if pin.current(db, &e, &a)?
+                        && !db.paused()?
+                        && !state::get::<bool>(&db.conn, "drain")?.unwrap_or(false)
+                        && crate::engine::ready_for_dispatch(db, &e)?
+                        && a.set
+                            .as_ref()
+                            .unwrap()
+                            .automatic(&a, cfg.context("missing scope")?)?
+                    {
+                        restores.push(repair::restore(&a, limits, now(), item.scratch_objects)?);
                     }
                     continue;
                 }
@@ -1634,12 +1708,7 @@ pub(crate) fn rotate(
                 (assigned.is_some() || storage_only) && active && !lanes::paused(&db.conn)?,
                 "production scratch requires active assignment"
             );
-            let until = release_until.context("missing scratch release")?;
-            let until = if offload.is_some() {
-                until.min(store.lane_expiry)
-            } else {
-                until
-            };
+            let until = scratch_until.context("missing scratch release")?;
             R2Scratch::production(db, cfg, until)?
                 .with_epoch_keys(release.is_some_and(|r| r.1))
                 .tested(db)?
