@@ -34,7 +34,7 @@ pub(crate) use handback::{
     RETRY, accept_retry, check_retry_dispatch, clear_retry_dispatch, pending_retry, replay_restart,
     request_retry, retry_basis,
 };
-pub(crate) use incident::{lane_incident, replay_incident};
+pub(crate) use incident::{lane_incident, lane_selection, replay_incident};
 pub(crate) mod resources;
 mod sandbox;
 pub use resources::{ResourceRequest, resource_request};

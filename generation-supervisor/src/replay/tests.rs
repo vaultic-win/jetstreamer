@@ -160,6 +160,25 @@ fn reviewed_v4_singleton_fixture() {
     let plan = t.expand(233, 233).unwrap().pop().unwrap();
     assert_eq!(plan.cohort().unwrap().slot, 100_655_540);
     assert_eq!(plan.snapshot.generation, "1634136853781030");
+    t.workers
+        .insert("solana-v1.8.11".into(), t.workers["solana-v1.7.15"].clone());
+    for (epoch, bootstrap, root) in [
+        (274, 118_367_120, 118_799_104),
+        (290, 125_278_781, 125_710_258),
+        (294, 127_006_080, 127_438_534),
+        (295, 127_438_534, 127_870_084),
+    ] {
+        let mut p = t.expand(epoch, epoch).unwrap().pop().unwrap();
+        assert_eq!(
+            p.runtime_selection().unwrap(),
+            json!({"runtime":"solana-v1.8.11","bootstrap_slot":bootstrap,
+                "output_start":epoch*SLOTS,"output_end_exclusive":(epoch+1)*SLOTS,
+                "warmup_positions":epoch*SLOTS-bootstrap-1,"planned_root_count":1,
+                "first_planned_root":root,"last_planned_root":root})
+        );
+        p.snapshot.generation.push('0');
+        assert!(p.runtime_selection().is_err());
+    }
     let (pair, fingerprint) = t.joint(281, 282).unwrap();
     assert_eq!(fingerprint, pin);
     assert_eq!(pair.slot, 121_390_419);

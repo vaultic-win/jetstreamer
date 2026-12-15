@@ -652,6 +652,24 @@ impl ReplayPlan {
     pub(super) fn cohort(&self) -> Result<Cohort> {
         load(&self.manifest, &self.manifest_fingerprint)?.select(self.epoch, self.private_tail)
     }
+
+    // Planned routing only. This checks the order's own pinned manifest,
+    // including its runtime and bootstrap, without opening any payload.
+    pub(crate) fn runtime_selection(&self) -> Result<Value> {
+        let cohort = self.cohort()?;
+        ensure!(cohort.bootstrap == self.snapshot, "bootstrap changed");
+        let start = self.epoch * SLOTS;
+        Ok(json!({
+            "runtime":runtime(self.epoch)?,
+            "bootstrap_slot":cohort.slot,
+            "warmup_positions":start - cohort.slot - 1,
+            "output_start":start,
+            "output_end_exclusive":(self.through()+1)*SLOTS,
+            "planned_root_count":cohort.checkpoints.len(),
+            "first_planned_root":cohort.checkpoints.first().context("missing first root")?.0,
+            "last_planned_root":cohort.checkpoints.last().context("missing last root")?.0
+        }))
+    }
     pub fn describe(&self, gcloud: &Gcloud) -> Result<Job> {
         self.preflight(gcloud)
     }

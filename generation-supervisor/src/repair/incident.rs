@@ -237,6 +237,16 @@ impl Incident {
     }
 }
 
+// Optional evidence for the selected agent only. A local manifest can go
+// away. It must not change incident equality or be read under the finish lock.
+pub(crate) fn lane_selection(db: &State, epoch: u64, ticket: &str) -> Option<Value> {
+    let case = lane(db, epoch, ticket).ok()??;
+    if !matches!(case.order.action, crate::executor::Action::Replay) {
+        return None;
+    }
+    case.order.plan.runtime_selection().ok()
+}
+
 pub(crate) fn lane_incident(db: &State, epoch: u64, ticket: &str) -> Result<Option<Value>> {
     let Some(case) = lane(db, epoch, ticket)? else {
         return Ok(None);
@@ -285,6 +295,24 @@ mod tests {
         assert!(!view.to_string().contains("outputs retained"));
         assert!(!view.to_string().contains(&case.result.owner.unit));
         assert!(!view.to_string().contains(&case.order.plan.snapshot.name));
+        Ok(())
+    }
+
+    #[test]
+    fn missing_or_changed_manifest_keeps_the_incident_without_guessing_the_route() -> Result<()> {
+        let (_tmp, db, n, id) = crate::engine::review_fixture(None)?;
+        let plan = lane(&db, n, &id)?.unwrap().order.plan;
+        let incident = lane_incident(&db, n, &id)?.unwrap();
+        let route = lane_selection(&db, n, &id).unwrap();
+        assert_eq!(route["runtime"], "solana-v1.7.15");
+        assert_eq!(route["warmup_positions"], 3);
+        assert!(!route.to_string().contains(&plan.snapshot.bucket));
+        std::fs::write(&plan.manifest, b"{}")?;
+        assert!(lane_selection(&db, n, &id).is_none());
+        assert_eq!(incident, lane_incident(&db, n, &id)?.unwrap());
+        std::fs::remove_file(&plan.manifest)?;
+        assert!(lane_selection(&db, n, &id).is_none());
+        assert_eq!(incident, lane_incident(&db, n, &id)?.unwrap());
         Ok(())
     }
 

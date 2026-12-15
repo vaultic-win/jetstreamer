@@ -395,6 +395,7 @@ impl Queue {
                 None
             };
             let request = json!({"epoch":n,"role":"controller","incident":incident,"nearby":nearby,
+                "runtime_selection":if inspect.is_none() { repair::lane_selection(db, n, id) } else { None },
                 "retry_basis":basis,"pull_request":s.review.as_ref().map(|r|&r.state),
                 "review_only":inspect.is_some(),"capacity_pressure":pressure(db)?,"source_focus":s.focus,
                 "turn":s.turns+1,"cycle":s.decisions+1,"previous_status":s.status});
@@ -638,6 +639,30 @@ mod tests {
     fn collect(db: &State, queue: &mut Queue) -> Result<()> {
         queue.poll = 0;
         queue.poll_with(db, None, 6, |_, _, _, _| panic!("duplicate repair session"))
+    }
+
+    #[test]
+    fn losing_the_optional_manifest_during_a_turn_preserves_the_answer() -> Result<()> {
+        let (_root, db, n, id) = review_fixture(None)?;
+        let mut queue = Queue::default();
+        enqueue(&db, &mut queue, Outcome::RequestMoreTime)?;
+        let history = chat::export(&db.conn, n)?;
+        let request = &history.last().unwrap()["body"]["message"];
+        assert_eq!(request["runtime_selection"]["runtime"], "solana-v1.7.15");
+        let spec: String =
+            db.conn
+                .query_row("SELECT spec FROM effects WHERE epoch=?", [n], |row| {
+                    row.get(0)
+                })?;
+        let order: crate::executor::Order = serde_json::from_str(&spec)?;
+        std::fs::remove_file(order.plan.manifest)?;
+        collect(&db, &mut queue)?;
+        let saved = get::<Session>(&db.conn, &key(&id))?.unwrap();
+        assert_eq!(saved.status, "continuing");
+        assert_eq!(saved.focus, Focus::Response);
+        assert_eq!(saved.decisions, 1);
+        assert_eq!(saved.failures, 0);
+        Ok(())
     }
 
     #[test]

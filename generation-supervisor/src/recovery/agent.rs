@@ -85,6 +85,9 @@ impl Config {
         Ok(cfg)
     }
     pub(super) fn blob(&self, file: &str) -> Result<String> {
+        self.blob_at(&self.revision, file, 1 << 20)
+    }
+    fn blob_at(&self, revision: &str, file: &str, limit: usize) -> Result<String> {
         let output = Command::new("/usr/bin/git")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -94,11 +97,11 @@ impl Config {
             .env("GIT_NO_LAZY_FETCH", "1")
             .args(["-c", "protocol.allow=never", "-C"])
             .arg(&self.repo)
-            .args(["cat-file", "blob", &format!("{}:{file}", self.revision)])
+            .args(["cat-file", "blob", &format!("{revision}:{file}")])
             .stdin(Stdio::null())
             .output()?;
         ensure!(
-            output.status.success() && output.stdout.len() <= 1 << 20,
+            output.status.success() && output.stdout.len() <= limit,
             "pinned source unavailable"
         );
         Ok(String::from_utf8(output.stdout)?)

@@ -1,5 +1,6 @@
 //! Private, persistent Codex threads, one per epoch. The app server is
 //! ephemeral. Only the controller may apply a typed handback.
+mod build;
 mod input;
 mod provider;
 use super::*;
@@ -798,9 +799,21 @@ pub(crate) fn run(
     let objective = format!(
         "Repair Jetstreamer epoch {n}, incident {incident}, round {cycle}. Investigate unsupported epoch behavior in account-updates, including an unexplained worker crash, and return promptly when reasonably confident a verified retry will work. No R2 operations or interference with other lanes. Any code fix needs passing checks, verification, merge via PR to account-updates and a qualified release before completion. Mark blocked for missing evidence, capacity, pending patches or absent retry_basis. The coordinator asks for disposition separately."
     );
-    let prompt = json!({"epoch":n,"task":RULES,"guidance":"Investigate from the supplied evidence. Look for a specific unsupported feature, historical runtime variant, account update or reader behavior affecting this epoch. A crash warrants investigation but is not proof of capacity or a code defect. Only propose a PR when the evidence and source explain the gap. Never patch to bypass capacity, authentication, integrity or ownership checks. Never infer a cause from timing or missing diagnostics. The source can differ from the failed binary and the last sample need not be the failing slot. Compare nearby failures without touching other lanes. Keep credentials and paths private. If you identify a source fix, supply the exact edit only in the disposition.",
+    let mut prompt = json!({"epoch":n,"task":RULES,"guidance":"Investigate from the supplied evidence. Look for a specific unsupported feature, historical runtime variant, account update or reader behavior affecting this epoch. A crash warrants investigation but is not proof of capacity or a code defect. Only propose a PR when the evidence and source explain the gap. Never patch to bypass capacity, authentication, integrity or ownership checks. Never infer a cause from timing or missing diagnostics. The source can differ from the failed binary and the last sample need not be the failing slot. Compare nearby failures without touching other lanes. Keep credentials and paths private. If you identify a source fix, supply the exact edit only in the disposition.",
         "focus":focus,"target":file,"source_excerpt":snippet,"reference_revision":cfg.revision,
         "read_only_references":sources,"replay_evidence":note,"evidence":context});
+    build::supplement(&mut prompt, focus, |revision, path| {
+        // The pinned node main.rs exceeds the normal 1 MiB edit target limit.
+        cfg.blob_at(
+            revision,
+            path,
+            if path == "jetstreamer-node/src/main.rs" {
+                2 << 20
+            } else {
+                1 << 20
+            },
+        )
+    });
     if !input::allowed(&prompt.to_string()) {
         return Err(Failure::Source);
     }
