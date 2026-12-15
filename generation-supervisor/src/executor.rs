@@ -76,6 +76,34 @@ pub struct Progress {
     pub child_ticks: u64,
     pub exe: PathBuf,
 }
+impl Progress {
+    /// Order::check also returns the last progress after the child exits.
+    /// Binding live private output requires the original process throughout.
+    pub(crate) fn live_child(&self, owner: &Owner) -> Result<bool> {
+        match self.check_child(owner) {
+            Ok(()) => Ok(true),
+            Err(err)
+                if err
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                Ok(false)
+            }
+            Err(err) => Err(err),
+        }
+    }
+    fn check_child(&self, owner: &Owner) -> Result<()> {
+        ensure!(
+            self.child > 1
+                && ticks(self.child)? == self.child_ticks
+                && cgroup(self.child)? == owner.cgroup
+                && fs::read_link(format!("/proc/{}/exe", self.child))? == self.exe
+                && ticks(self.child)? == self.child_ticks,
+            "replay child identity changed"
+        );
+        Ok(())
+    }
+}
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ResultFile {
     pub id: Uuid,

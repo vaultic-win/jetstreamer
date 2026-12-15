@@ -3,8 +3,10 @@
 use super::journal::{existing, private_dir};
 use super::*;
 use crate::{
+    executor::{Check, Order},
     planner::{self, Plan},
     state::{self, Epoch, Owner, Phase, State},
+    storage::{Kind, Store},
 };
 use anyhow::bail;
 use chrono::{DateTime, Utc};
@@ -125,45 +127,117 @@ fn active_phase(e: &Epoch, directory: &Path) -> Result<Option<StatusPhase>> {
     }))
 }
 
-fn storage_output(db: &State, e: &Epoch) -> Result<(u64, Option<Value>)> {
-    let id = e
-        .artifacts
-        .get(2)
-        .context("missing private output registration")?;
-    let raw: String = db.conn.query_row(
-        "SELECT data FROM storage_artifacts WHERE id=?1 AND node=?2",
-        params![id.to_string(), db.config.node],
-        |r| r.get(0),
-    )?;
-    let record: Value = serde_json::from_str(&raw)?;
-    let store = crate::storage::Store::open(
+type Measurement = (u64, Option<Value>);
+
+/// None defers a sample without creating a status intent. A measured zero
+/// means the authenticated attempt has no archive yet or it is still empty.
+fn storage_output(db: &State, e: &Epoch, order: &Order) -> Result<Option<Measurement>> {
+    let store = Store::open(
         &db.conn,
         &db.config.node,
         &db.config.root,
         db.generation.try_into()?,
     )?;
-    let dir = store.path(*id)?;
-    private_dir(&dir)?;
-    let m = dir.symlink_metadata()?;
+    let id = *e
+        .artifacts
+        .get(2)
+        .context("missing private output registration")?;
+    let output = store.attempt_path(id, Kind::Archive, e)?;
+    private_dir(&output)?;
+    ensure!(output == order.plan.output_dir(), "wrong order output");
+    // The node writes in the private cohort first, then moves the same
+    // inode into the managed output. The durable pin uses the archive ID
+    // across both locations. Never substitute the monitor's cached sample.
+    let sample = if matches!(e.phase, Phase::Warmup | Phase::Generate) {
+        let Check::Running(owner, Some(progress)) = order.check()? else {
+            // The guardian can be visible before its first child receipt.
+            return Ok(None);
+        };
+        ensure!(
+            Some(owner.as_ref()) == e.owner.as_ref(),
+            "wrong replay owner"
+        );
+        if !progress.live_child(&owner)? {
+            return Ok(None);
+        }
+        let sample = sample_replay(db, &store, e, id, order, progress.child);
+        if !progress.live_child(&owner)? {
+            return Ok(None);
+        }
+        sample?
+    } else {
+        Some(sample_output(db, e, id, &output)?)
+    };
     ensure!(
-        record["kind"] == "Archive"
-            && record["id"] == json!(id)
-            && record["epoch"] == e.epoch
-            && record["creator"] == format!("e{}-a{}", e.epoch, e.attempt)
-            && record["dir"]["dev"] == m.dev()
-            && record["dir"]["inode"] == m.ino()
-            && matches!(
-                record["phase"].as_str(),
-                Some("Writing" | "Retained" | "Restored" | "Cleared")
-            ),
-        "unavailable or replaced managed output"
+        store.path(id)? == output,
+        "managed root moved during measurement"
     );
+    Ok(sample)
+}
+
+fn sample_replay(
+    db: &State,
+    store: &Store<'_>,
+    e: &Epoch,
+    id: Uuid,
+    order: &Order,
+    child: u32,
+) -> Result<Option<Measurement>> {
+    let cache = *e
+        .artifacts
+        .get(1)
+        .context("missing private cache registration")?;
+    let plan = &order.plan;
+    ensure!(
+        store.attempt_path(cache, Kind::Cache, e)? == plan.cache_path(),
+        "wrong order cache"
+    );
+    let path = plan.archive_path();
+    let published = !missing(&path)?;
+    let sample = (|| -> Result<Measurement> {
+        let staged = plan.staged_archives(child, order.issued)?;
+        let output = plan.output_dir();
+        let dir = match &staged {
+            Some(dir) if !published => dir,
+            Some(dir) => {
+                ensure!(
+                    missing(&dir.join(archive_key(e.epoch)?))?,
+                    "conflicting staged and final archives"
+                );
+                &output
+            }
+            None => &output,
+        };
+        let measurement = sample_output(db, e, id, dir)?;
+        ensure!(
+            store.path(cache)? == plan.cache_path()
+                && plan.staged_archives(child, order.issued)? == staged,
+            "cohort changed during measurement"
+        );
+        Ok(measurement)
+    })();
+    // The node can rename the archive and clean up the run while we
+    // measure. Let the next poll sample the new location from scratch.
+    if !published && !missing(&path)? {
+        return Ok(None);
+    }
+    sample.map(Some)
+}
+
+fn missing(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(false),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn sample_output(db: &State, e: &Epoch, id: Uuid, dir: &Path) -> Result<Measurement> {
     let path = dir.join(archive_key(e.epoch)?);
     let prior = e
         .status
         .as_ref()
-        .filter(|v| v["origin_attempt"] == e.attempt)
-        .map(|v| &v["file"]);
+        .filter(|v| v["origin_attempt"] == e.attempt && !v["file"].is_null());
     let sealed = matches!(
         e.phase,
         Phase::LocalChecks | Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit
@@ -175,8 +249,11 @@ fn storage_output(db: &State, e: &Epoch) -> Result<(u64, Option<Value>)> {
                 "archive present before the producer started"
             );
             let identity = json!({"dev":m.dev(),"inode":m.ino(),"artifact":id});
-            if let Some(old) = prior.filter(|v| !v.is_null()) {
-                ensure!(old == &identity, "archive replaced since previous sample");
+            if let Some(old) = prior {
+                ensure!(
+                    old["file"] == identity,
+                    "archive replaced since previous sample"
+                );
             }
             let output = if sealed {
                 let a = state::get::<crate::replay::Archive>(
@@ -204,20 +281,20 @@ fn storage_output(db: &State, e: &Epoch) -> Result<(u64, Option<Value>)> {
             };
             (output, Some(identity))
         }
-        Err(err)
-            if err.kind() == std::io::ErrorKind::NotFound
-                && !sealed
-                && prior.is_none_or(Value::is_null) =>
-        {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !sealed && prior.is_none() => {
             (Output::Uncreated, None)
         }
         Err(err) => return Err(err).context("expected archive is inaccessible or missing"),
     };
-    let size = measure_output(&dir, e.epoch, expected)?;
-    ensure!(
-        store.path(*id)? == dir,
-        "managed root moved during measurement"
-    );
+    let size = measure_output(dir, e.epoch, expected)?;
+    if let Some(previous) = prior {
+        ensure!(
+            previous["payload"]["jet_size_bytes"]
+                .as_u64()
+                .is_some_and(|old| size >= old),
+            "archive shrank since previous sample"
+        );
+    }
     Ok((size, pin))
 }
 
@@ -228,7 +305,7 @@ fn prior(e: &Epoch) -> Result<Option<OwnedStatus>> {
         .transpose()
 }
 
-fn assert_current(db: &State, e: &Epoch, live: Option<&Owner>) -> Result<()> {
+fn assert_current(db: &State, e: &Epoch, live: Option<&Owner>) -> Result<Option<Order>> {
     db.transaction(|c| {
         let current = db.epoch(e.epoch)?;
         ensure!(
@@ -243,7 +320,7 @@ fn assert_current(db: &State, e: &Epoch, live: Option<&Owner>) -> Result<()> {
                     && e.owner.is_none(),
                 "not a settled landing"
             );
-            return Ok(());
+            return Ok(None);
         };
         ensure!(
             o.matched
@@ -290,9 +367,9 @@ fn assert_current(db: &State, e: &Epoch, live: Option<&Owner>) -> Result<()> {
                 && o.phase == initial.name(),
             "missing or expired effect"
         );
-        if let crate::executor::Action::Deliver { plan, verify, .. } = order.action {
+        if let crate::executor::Action::Deliver { plan, verify, .. } = &order.action {
             ensure!(
-                !verify
+                !*verify
                     && plan.generation == u64::try_from(generation)?
                     && plan.operation_id == id.to_string()
                     && plan.epoch == e.epoch,
@@ -300,11 +377,11 @@ fn assert_current(db: &State, e: &Epoch, live: Option<&Owner>) -> Result<()> {
             );
             Bound {
                 path: dir(db, id).join("plan.json"),
-                sha256: digest(&plan.body(verify)?.1),
+                sha256: digest(&plan.body(*verify)?.1),
             }
             .verify()?;
         }
-        Ok(())
+        Ok(Some(order))
     })
 }
 
@@ -611,7 +688,7 @@ fn candidate(
                 row.eta > now && plan.at <= now && now - plan.at <= 1800,
                 "stale forecast; replan"
             );
-            assert_current(db, e, Some(o))?;
+            let order = assert_current(db, e, Some(o))?.context("missing active order")?;
             let producer = matches!(e.phase, Phase::Warmup | Phase::Generate);
             let retain = last.filter(|v| {
                 v["origin_attempt"] == e.attempt
@@ -629,8 +706,9 @@ fn candidate(
                 origin_started > 0 && origin_started <= now,
                 "invalid origin"
             );
-            let (size, file) = match storage_output(db, e) {
-                Ok(sample) => sample,
+            let (size, file) = match storage_output(db, e, &order) {
+                Ok(Some(sample)) => sample,
+                Ok(None) => return Ok(None),
                 // A storage rotation holds the same flock while reading a batch.
                 // No status intent has been created. Retry sampling on the next tick.
                 Err(err)
@@ -831,8 +909,9 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
         }
         let old = prior.as_ref().context("missing publication")?;
         let path = p.landing.as_ref().context("missing landing")?;
-        let receipt =
-            p.op.retire_verified(&log, live, old, path, || assert_current(db, e, None))?;
+        let receipt = p.op.retire_verified(&log, live, old, path, || {
+            assert_current(db, e, None).map(|_| ())
+        })?;
         (receipt, None)
     };
     e.status = record;
@@ -1208,17 +1287,16 @@ mod tests {
         Ok(())
     }
 
-    fn closed_effect(db: &State, e: &Epoch) -> Result<(Uuid, Owner)> {
-        use crate::executor::{Action, Order, ResultFile};
+    fn replay_order(db: &State, e: &Epoch) -> Order {
         let (_root, plan) = crate::replay::tests::fixture();
         assert_eq!(plan.epoch, e.epoch);
         let id = Uuid::new_v4();
-        let order = Order {
+        Order {
             id,
             generation: db.generation,
             attempt: e.attempt,
             plan,
-            action: Action::Replay,
+            action: crate::executor::Action::Replay,
             node: db.config.node.clone(),
             boot: Uuid::new_v4().to_string(),
             dir: db.dir.join("ops").join(id.to_string()),
@@ -1229,7 +1307,95 @@ mod tests {
             disk_floor: 1,
             budget: 10,
             image: state::sha("fixture"),
-        };
+        }
+    }
+
+    #[test]
+    fn staged_jet_is_measured_and_stays_pinned_across_publication() -> Result<()> {
+        let root = tmp();
+        let db = controller(root.path(), "test")?;
+        let mut e = db.epoch(253)?;
+        e.attempt = 1;
+        e.phase = Phase::Generate;
+        e.sample.jet_bytes = Some(9999);
+        let mut order = replay_order(&db, &e);
+        order.plan.private_tail = Some(254);
+        let store = Store::open(&db.conn, "test", &db.config.root, db.generation.try_into()?)?;
+        for kind in [Kind::Snapshot, Kind::Cache, Kind::Archive] {
+            let id = store.allocate_epoch(e.epoch, kind, "e253-a1")?;
+            store.begin(id)?;
+            e.artifacts.push(id);
+        }
+        let id = e.artifacts[2];
+        order.plan.storage = Some(crate::replay::StorageDirs {
+            snapshot: store.path(e.artifacts[0])?,
+            cache: store.path(e.artifacts[1])?,
+            output: store.path(id)?,
+        });
+        let measure =
+            |e: &Epoch| sample_replay(&db, &store, e, id, &order, 123)?.context("unstable sample");
+        assert_eq!(measure(&e)?, (0, None));
+        let run = order
+            .plan
+            .cohort_root()?
+            .join(format!("run-123-{}000000000", order.issued));
+        let archives = run.join("archives");
+        state::private(&archives)?;
+        journal::commit(
+            &run,
+            "cohort-state.json",
+            &serde_json::to_vec(&json!({
+                "schema":"jetstreamer-root-cohort-run-v1", "status":"running-private",
+                "start_epoch":253, "end_epoch":254, "manifest_fingerprint":order.plan.manifest_fingerprint
+            }))?,
+        )?;
+        fs::write(archives.join("epoch-254.jet"), b"private tail")?;
+        assert_eq!(measure(&e)?, (0, None));
+        let jet = archives.join("epoch-253.jet");
+        fs::write(&jet, b"one")?;
+        let (bytes, pin) = measure(&e)?;
+        assert_eq!(bytes, 3);
+        assert_eq!(pin.as_ref().unwrap()["artifact"], json!(id));
+        e.status = Some(json!({"origin_attempt":1,"file":pin,"payload":{"jet_size_bytes":bytes}}));
+        fs::write(&jet, b"x")?;
+        assert!(measure(&e).is_err());
+        fs::write(&jet, b"one two")?;
+        assert_eq!(measure(&e)?, (7, pin.clone()));
+        let mut other = e.clone();
+        other.attempt += 1;
+        assert!(measure(&other).is_err());
+        other = e.clone();
+        other.artifacts[1] = store.allocate_epoch(e.epoch, Kind::Cache, "e253-a1")?;
+        store.begin(other.artifacts[1])?;
+        assert!(measure(&other).is_err());
+        let alias = archives.join("alias");
+        fs::hard_link(&jet, &alias)?;
+        assert!(measure(&e).is_err());
+        fs::remove_file(alias)?;
+        let final_path = order.plan.archive_path();
+        fs::write(&final_path, b"conflict")?;
+        let mut unpinned = e.clone();
+        unpinned.status = None;
+        assert!(measure(&unpinned).is_err());
+        fs::remove_file(&final_path)?;
+        fs::rename(&jet, &final_path)?;
+        assert_eq!(measure(&e)?, (7, pin));
+        fs::remove_dir_all(&run)?;
+        assert_eq!(measure(&e)?.0, 7);
+        let mut delivery = e.clone();
+        delivery.phase = Phase::LocalChecks;
+        assert!(sample_output(&db, &delivery, id, &order.plan.output_dir()).is_err());
+        state::private(&archives)?;
+        fs::rename(&final_path, &jet)?;
+        fs::write(&final_path, b"one two")?;
+        assert!(measure(&e).is_err());
+        Ok(())
+    }
+
+    fn closed_effect(db: &State, e: &Epoch) -> Result<(Uuid, Owner)> {
+        use crate::executor::ResultFile;
+        let order = replay_order(db, e);
+        let id = order.id;
         let owner = Owner {
             host: order.node.clone(),
             boot: order.boot.clone(),

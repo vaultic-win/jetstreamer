@@ -701,12 +701,31 @@ impl<'a> Store<'a> {
     }
     pub fn path(&self, id: Uuid) -> Result<PathBuf> {
         let a = self.load(id)?;
+        self.available_path(&a)
+    }
+    pub(crate) fn attempt_path(
+        &self,
+        id: Uuid,
+        kind: Kind,
+        e: &crate::state::Epoch,
+    ) -> Result<PathBuf> {
+        let a = self.load(id)?;
+        ensure!(
+            a.kind == kind
+                && a.epoch == e.epoch
+                && a.creator == format!("e{}-a{}", e.epoch, e.attempt)
+                && (kind != Kind::Cache || a.phase == Writing),
+            "wrong managed artifact for current attempt"
+        );
+        self.available_path(&a)
+    }
+    fn available_path(&self, a: &Artifact) -> Result<PathBuf> {
         ensure!(
             matches!(a.phase, Writing | Retained | Restored | Cleared),
             "copy unavailable"
         );
-        self.verify_dir(&a)?;
-        Ok(self.disk_path(&a))
+        self.verify_dir(a)?;
+        Ok(self.disk_path(a))
     }
     fn verify_dir(&self, a: &Artifact) -> Result<()> {
         let (parent, name) = self.location(a)?;

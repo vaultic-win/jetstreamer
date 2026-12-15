@@ -96,6 +96,55 @@ pub(crate) fn fixture() -> (TempDir, ReplayPlan) {
     (tmp, p)
 }
 #[test]
+fn staged_output_requires_one_private_run_for_this_order() -> Result<()> {
+    let (_tmp, p) = fixture();
+    crate::state::private(&p.cache_path())?;
+    crate::state::private(&p.output_dir())?;
+    let issued = crate::state::now() - 5;
+    let root = p.cohort_root()?;
+    assert_eq!(p.staged_archives(42, issued)?, None);
+    let run = root.join(format!("run-42-{issued}000000000"));
+    let archives = run.join("archives");
+    crate::state::private(&archives)?;
+    let marker = run.join("cohort-state.json");
+    let read = || p.staged_archives(42, issued);
+    assert!(read().is_err());
+    let good = json!({"schema":"jetstreamer-root-cohort-run-v1","start_epoch":EPOCH,
+        "end_epoch":EPOCH,"status":"running-private","manifest_fingerprint":p.manifest_fingerprint});
+    for (key, value) in [
+        ("schema", json!("v2")),
+        ("status", json!("done")),
+        ("start_epoch", json!(EPOCH - 1)),
+        ("end_epoch", json!(EPOCH + 1)),
+        ("manifest_fingerprint", json!("other")),
+    ] {
+        let mut wrong = good.clone();
+        wrong[key] = value;
+        bind_json(&marker, &wrong);
+        assert!(read().is_err(), "{key}");
+    }
+    bind_json(&marker, &good);
+    assert!(p.staged_archives(41, issued).is_err());
+    assert!(p.staged_archives(42, issued + 1).is_err());
+    assert_eq!(read()?.as_ref(), Some(&archives));
+    let duplicate = root.join(format!("run-42-{issued}000000001"));
+    crate::state::private(&duplicate)?;
+    assert!(read().is_err());
+    fs::remove_dir(duplicate)?;
+    let moved = run.join("moved");
+    fs::rename(&archives, &moved)?;
+    symlink(&moved, &archives)?;
+    assert!(read().is_err());
+    fs::remove_file(&archives)?;
+    fs::rename(moved, &archives)?;
+    let other = root.with_file_name("other");
+    fs::rename(&root, &other)?;
+    symlink(&other, &root)?;
+    assert!(read().is_err());
+    Ok(())
+}
+
+#[test]
 fn reviewed_v4_singleton_fixture() {
     let tmp = tempfile::tempdir().unwrap();
     let mut t = template(tmp.path(), manifest());

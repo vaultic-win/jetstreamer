@@ -151,18 +151,7 @@ pub(super) fn jet(plan: &ReplayPlan, group: &str) -> Option<u64> {
     }
     let pids =
         fs::read_to_string(crate::executor::groupdir(group).ok()?.join("cgroup.procs")).ok()?;
-    let root = plan
-        .receipt_dir()
-        .ok()?
-        .parent()?
-        .parent()?
-        .parent()?
-        .join("work")
-        .join(format!(
-            "root-cohort-{}-{}",
-            plan.epoch,
-            plan.private_tail.unwrap_or(plan.epoch)
-        ));
+    let root = plan.cohort_root().ok()?;
     if root.canonicalize().ok()? != root {
         return None;
     }

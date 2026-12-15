@@ -152,19 +152,90 @@ impl Archive {
 }
 
 impl ReplayPlan {
-    /// The node scopes evidence to both the destination path hash and its
-    /// device/inode. Only the current isolated attempt's exact directory counts.
-    pub fn receipt_dir(&self) -> Result<PathBuf> {
+    fn destination_cache(&self) -> Result<PathBuf> {
         let path = self.output_dir();
         files::ensure_private(&path, false)?;
         files::ensure_private(&self.cache_path(), false)?;
-        let m = fs::metadata(&path)?;
         let digest = files::digest(path.as_os_str().as_bytes());
-        Ok(self.cache_path().join(format!(
-            "destination-{digest}/evidence/archive-batches/destination-{:016x}-{:016x}",
+        Ok(self.cache_path().join(format!("destination-{digest}")))
+    }
+
+    /// The node scopes evidence to both the destination path hash and its
+    /// device/inode. Only the current isolated attempt's exact directory counts.
+    pub fn receipt_dir(&self) -> Result<PathBuf> {
+        let cache = self.destination_cache()?;
+        let m = fs::metadata(self.output_dir())?;
+        Ok(cache.join(format!(
+            "evidence/archive-batches/destination-{:016x}-{:016x}",
             m.dev(),
             m.ino()
         )))
+    }
+
+    pub(crate) fn cohort_root(&self) -> Result<PathBuf> {
+        Ok(self.destination_cache()?.join("work").join(format!(
+            "root-cohort-{}-{}",
+            self.epoch,
+            self.through()
+        )))
+    }
+
+    /// A replay order uses a fresh cache and starts one root-cohort run.
+    /// Never pick the newest run or infer ownership from a filename alone.
+    pub(crate) fn staged_archives(&self, pid: u32, issued: i64) -> Result<Option<PathBuf>> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Run {
+            schema: String,
+            status: String,
+            start_epoch: u64,
+            end_epoch: u64,
+            manifest_fingerprint: String,
+        }
+        let root = self.cohort_root()?;
+        let work = root.parent().context("missing cohort work directory")?;
+        for path in [
+            work.parent().context("missing destination cache")?,
+            work,
+            &root,
+        ] {
+            match path.symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e.into()),
+                Ok(_) => files::ensure_private(path, false)?,
+            }
+        }
+        let mut runs = fs::read_dir(root)?;
+        let Some(entry) = runs.next().transpose()? else {
+            return Ok(None);
+        };
+        ensure!(runs.next().is_none(), "ambiguous private cohort run");
+        let name = entry.file_name();
+        let stamp = name
+            .to_str()
+            .and_then(|s| s.strip_prefix(&format!("run-{pid}-")))
+            .context("foreign private cohort run")?;
+        let ns: u64 = stamp.parse()?;
+        ensure!(
+            stamp == ns.to_string()
+                && (issued..=crate::state::now()).contains(&((ns / 1_000_000_000) as i64)),
+            "private cohort run outside current order"
+        );
+        let run = entry.path();
+        files::ensure_private(&run, false)?;
+        let marker: Run =
+            serde_json::from_slice(&files::small(&run.join("cohort-state.json"), 4096)?)?;
+        ensure!(
+            marker.schema == "jetstreamer-root-cohort-run-v1"
+                && marker.status == "running-private"
+                && marker.start_epoch == self.epoch
+                && marker.end_epoch == self.through()
+                && marker.manifest_fingerprint == self.manifest_fingerprint,
+            "private cohort does not match replay plan"
+        );
+        let archives = run.join("archives");
+        files::ensure_private(&archives, false)?;
+        Ok(Some(archives))
     }
 
     /// Reconcile an acknowledged producer, or the same operation after a
