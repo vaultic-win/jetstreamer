@@ -48,28 +48,58 @@ fn join(a: Row, b: Row) -> Row {
     Line::from(spans)
 }
 
+#[derive(Clone, Copy)]
+struct Disk {
+    free: u64,
+    capacity: u64,
+}
+
+impl Disk {
+    fn used_pct(self) -> f64 {
+        (self.capacity - self.free) as f64 * 100. / self.capacity as f64
+    }
+
+    fn title(self, width: usize) -> String {
+        let title = format!("Disk used · {}", pct(self.used_pct()));
+        let free = format!(" · {} free", size(self.free));
+        let usage = format!(
+            " · {} / {}",
+            size(self.capacity - self.free),
+            size(self.capacity)
+        );
+        for text in [format!("{title}{usage}{free}"), format!("{title}{free}")] {
+            if text.chars().count() + 5 <= width {
+                return text;
+            }
+        }
+        title
+    }
+}
+
 // History is newest revision first. Select the most recent reading in each
 // equal time bucket. Never interpolate across a gap or invent a zero sample.
-fn timeline(history: &[Revision], cols: usize, at: i64) -> Option<(i64, i64, Vec<Option<u64>>)> {
+fn timeline(history: &[Revision], cols: usize, at: i64) -> Option<(i64, i64, Vec<Option<Disk>>)> {
     let mut points = BTreeMap::new();
     for r in history {
         if r.at > 0
             && r.at <= at
-            && let Some(free) = r.free
+            && let (Some(free), Some(capacity)) = (r.free, r.disk_capacity)
+            && capacity > 0
+            && free <= capacity
         {
-            points.entry(r.at).or_insert(free);
+            points.entry(r.at).or_insert(Disk { free, capacity });
         }
     }
     let end = *points.last_key_value()?.0;
     let start = *points.keys().nth(points.len().saturating_sub(cols))?;
     let mut bins = vec![None; cols];
-    for (&t, &free) in points.range(start..) {
+    for (&t, &disk) in points.range(start..) {
         let col = if start == end {
             cols - 1
         } else {
             (((t - start) as u128 * (cols - 1) as u128) / (end - start) as u128) as usize
         };
-        bins[col] = Some(free);
+        bins[col] = Some(disk);
     }
     Some((start, end, bins))
 }
@@ -238,10 +268,10 @@ impl View {
     }
 
     fn disk_plot(&self, w: usize) -> Vec<Row> {
-        let cols = w - 14;
+        let cols = w - 12;
         let Some((first, last, values)) = timeline(&self.history, cols, self.at) else {
             return vec![
-                top(w, "Free disk", BLUE),
+                top(w, "Disk used", BLUE),
                 card(w, "", MUTED),
                 card(w, "Waiting for disk samples", MUTED),
                 card(w, "", MUTED),
@@ -249,30 +279,34 @@ impl View {
                 bottom(w),
             ];
         };
-        let latest = values.last().copied().flatten().unwrap_or_default();
-        let lo = values.iter().flatten().min().copied().unwrap_or(latest);
-        let hi = values.iter().flatten().max().copied().unwrap_or(latest);
-        let mut rows = vec![top(w, &format!("Free disk · {}", size(latest)), BLUE)];
+        let latest = values[cols - 1].expect("last sample sets the end of the timeline");
+        let mut rows = vec![top(w, &latest.title(w), BLUE)];
         if first == last {
             rows.push(card(w, "", MUTED));
             rows.push(card(w, "Waiting for next sample", MUTED));
             rows.push(card(w, "", MUTED));
         } else {
-            // Three rows, eight levels each. The lower edge is the observed
-            // minimum, with one tick for the minimum or a flat series.
+            // Use whole percent bounds and at least two percentage points
+            // of range. Small fluctuations shouldn't fill the chart.
+            let mut lo = 100_f64;
+            let mut hi = 0_f64;
+            for disk in values.iter().flatten() {
+                lo = lo.min(disk.used_pct().floor());
+                hi = hi.max(disk.used_pct().ceil());
+            }
+            if hi - lo < 2. {
+                lo = (lo - 1.).clamp(0., 98.);
+                hi = lo + 2.;
+            }
             for y in (0..3).rev() {
-                let axis = match y {
-                    2 => size(hi),
-                    0 if lo != hi => size(lo),
-                    _ => String::new(),
-                };
+                let axis = pct(lo + (hi - lo) * y as f64 / 2.);
                 let plot: String = values
                     .iter()
                     .map(|v| match v {
                         None => ' ',
-                        Some(v) => {
+                        Some(disk) => {
                             let level =
-                                1 + ((v - lo) as u128 * 23 / (hi - lo).max(1) as u128) as usize;
+                                1 + ((disk.used_pct() - lo) * 23. / (hi - lo)).round() as usize;
                             [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']
                                 [level.saturating_sub(8 * y).min(8)]
                         }
@@ -280,10 +314,7 @@ impl View {
                     .collect();
                 rows.push(sides(
                     w,
-                    Line::from(vec![
-                        format!("{:>9} │", clip(&axis, 9)).fg(MUTED),
-                        plot.fg(BLUE),
-                    ]),
+                    Line::from(vec![format!("{axis:>7} │").fg(MUTED), plot.fg(BLUE)]),
                 ));
             }
         }
@@ -293,9 +324,9 @@ impl View {
             let elapsed = duration(last - first);
             let end = clock(last);
             let first = clock(first);
-            let full = format!("{first}  {elapsed}  {end}");
-            if full.len() + 4 <= w {
-                full
+            let room = cols.saturating_sub(first.len() + end.len());
+            if room >= elapsed.len() + 4 {
+                format!("        {first}{elapsed:^room$}{end}")
             } else {
                 format!("{elapsed} to {end}")
             }

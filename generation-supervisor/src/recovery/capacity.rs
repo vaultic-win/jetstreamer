@@ -191,6 +191,7 @@ mod tests {
             assumed_release: 0,
             slots: 1,
             free: 1766 * GB,
+            disk_capacity: None,
             floor: 232 * GB,
             growth: 10 * GB,
             epochs: vec![],

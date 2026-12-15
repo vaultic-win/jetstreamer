@@ -38,6 +38,9 @@ pub struct Plan {
     #[serde(default)]
     pub trial: usize,
     pub free: u64,
+    /// Used plus available bytes on the data filesystem at this sample.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_capacity: Option<u64>,
     pub floor: u64,
     pub growth: u64,
     /// Weighted measured CAR bytes per JET byte across distinct epochs.
@@ -350,6 +353,8 @@ fn estimate_bytes(e: &Epoch, obs: &[Observation], sizes: Priors) -> (u64, u64) {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Host {
     pub free: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_capacity: Option<u64>,
     pub ram: u64,
     pub cores: Vec<usize>,
     pub map_limit: u64,
@@ -365,6 +370,22 @@ pub fn parse_cpu(s: &str) -> Result<BTreeSet<usize>> {
     }
     Ok(out)
 }
+fn usable_capacity(total: u64, free: u64, available: u64) -> Option<u64> {
+    // Like df, exclude blocks reserved for privileged writers.
+    if free > total || available > free {
+        return None;
+    }
+    let capacity = total - free + available;
+    (capacity > 0).then_some(capacity)
+}
+
+pub(crate) fn disk_space(path: &Path) -> std::io::Result<(u64, Option<u64>)> {
+    let stats = fs2::statvfs(path)?;
+    let available = stats.available_space();
+    let capacity = usable_capacity(stats.total_space(), stats.free_space(), available);
+    Ok((available, capacity))
+}
+
 pub fn host(path: &Path) -> Result<Host> {
     let ram = fs::read_to_string("/proc/meminfo")?
         .lines()
@@ -391,10 +412,12 @@ pub fn host(path: &Path) -> Result<Host> {
         avoid.extend(parse_cpu(&s)?);
         cores.push(cpu);
     }
+    let (free, disk_capacity) = disk_space(path)?;
     Ok(Host {
         ram,
         cores,
-        free: fs2::available_space(path)?,
+        free,
+        disk_capacity,
         map_limit: fs::read_to_string("/proc/sys/vm/max_map_count")?
             .trim()
             .parse()?,
@@ -1397,6 +1420,7 @@ fn scoped_forecast(
         proven: 0,
         trial: 0,
         free: h.free,
+        disk_capacity: h.disk_capacity,
         floor: l.floor + l.guard_margin,
         growth,
         observed_ratio,
@@ -1564,6 +1588,33 @@ mod tests {
     use super::*;
     use uuid::Uuid;
     const AT: i64 = 1_800_000_000;
+
+    #[test]
+    fn disk_capacity_excludes_reserved_blocks_and_rejects_invalid_samples() {
+        assert_eq!(usable_capacity(100, 30, 20), Some(90));
+        assert_eq!(usable_capacity(100, 100, 100), Some(100));
+        assert_eq!(usable_capacity(100, 10, 0), Some(90));
+        assert_eq!(usable_capacity(100, 100, 0), None);
+        assert_eq!(usable_capacity(100, 101, 20), None);
+        assert_eq!(usable_capacity(100, 30, 31), None);
+    }
+
+    #[test]
+    fn plans_persist_sampled_disk_capacity_and_read_older_plans() -> Result<()> {
+        let (campaign, rows, limits, mut host) = fixture(1);
+        host.disk_capacity = Some(12_000 * GB);
+        let plan = forecast(&campaign, &rows, &limits, &host, &[], false, AT)?;
+        let mut data = serde_json::to_value(&plan)?;
+        assert_eq!(data["free"], host.free);
+        assert_eq!(data["disk_capacity"], 12_000 * GB);
+
+        data.as_object_mut().unwrap().remove("disk_capacity");
+        let old: Plan = serde_json::from_value(data)?;
+        assert_eq!(old.disk_capacity, None);
+        assert!(serde_json::to_value(old)?.get("disk_capacity").is_none());
+        Ok(())
+    }
+
     #[test]
     fn private_tail_remains_in_offload_target_while_stage_windows_bound_placement() -> Result<()> {
         let (_, mut rows, l, mut h) = fixture(3);
@@ -1646,6 +1697,7 @@ mod tests {
         };
         let h = Host {
             free: 10_000 * GB,
+            disk_capacity: None,
             ram: 1024 * GIB,
             cores: (0..32).collect(),
             map_limit: l.vm_maps,

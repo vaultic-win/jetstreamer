@@ -312,6 +312,7 @@ fn healthy(e: &Epoch) -> Color {
 }
 struct Revision {
     free: Option<u64>,
+    disk_capacity: Option<u64>,
     id: i64,
     at: i64,
     eta: i64,
@@ -696,7 +697,12 @@ impl View {
         let transfer_counts = offload::counts(&tx, &storage, generation)?;
         let mut history = vec![];
         {
-            let mut stmt=tx.prepare("SELECT id,at,json_extract(data,'$.eta'),json_extract(data,'$.p10'),json_extract(data,'$.p90'),json_extract(data,'$.previous'),json_extract(data,'$.bottleneck'),json_extract(data,'$.free') FROM plans ORDER BY id DESC LIMIT 256")?;
+            let mut stmt = tx.prepare(
+                "SELECT id,at,json_extract(data,'$.eta'),json_extract(data,'$.p10'),
+                 json_extract(data,'$.p90'),json_extract(data,'$.previous'),
+                 json_extract(data,'$.bottleneck'),json_extract(data,'$.free'),
+                 json_extract(data,'$.disk_capacity') FROM plans ORDER BY id DESC LIMIT 256",
+            )?;
             let iter = stmt.query_map([], |r| {
                 Ok(Revision {
                     id: r.get(0)?,
@@ -707,6 +713,7 @@ impl View {
                     previous: r.get(5)?,
                     constraint: r.get(6)?,
                     free: r.get(7)?,
+                    disk_capacity: r.get(8)?,
                 })
             })?;
             for item in iter {
@@ -768,7 +775,17 @@ impl View {
                 Err(_) => gates.push(format!("Repair {}   Unreadable resource evidence", e.epoch)),
             }
         }
+        // Older controllers only recorded available bytes. Use the campaign
+        // filesystem as a baseline for those rows on the enrolled host only.
+        let legacy_disk = history.iter().any(|r| r.disk_capacity.is_none())
+            && state::get::<String>(&tx, "enrolled_host")?
+                .is_some_and(|host| state::node().is_ok_and(|local| local == host));
         tx.commit()?;
+        if legacy_disk && let Ok((_, Some(capacity))) = planner::disk_space(&db.config.root) {
+            for revision in &mut history {
+                revision.disk_capacity.get_or_insert(capacity);
+            }
+        }
         Ok(Self {
             host_average: None,
             intake,
@@ -2439,6 +2456,7 @@ mod tests {
             proven: 0,
             trial: 0,
             free: 2_000_000_000_000,
+            disk_capacity: Some(4_000_000_000_000),
             floor: 200_000_000_000,
             growth: 100_000_000_000,
             conditional: true,
@@ -3774,7 +3792,7 @@ mod tests {
                 "4.0GB",
                 "15.0GB",
                 "╭─ Lanes · 1 active",
-                "╭─ Free disk",
+                "╭─ Disk used",
                 "━",
                 "203  Fix",
                 "Recheck in 1m 30s",
@@ -4132,7 +4150,7 @@ mod tests {
     }
 
     #[test]
-    fn graph_plots_measured_free_bytes_with_a_time_axis_and_gaps() -> Result<()> {
+    fn graph_plots_percent_used_with_a_time_axis_and_gaps() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         plan(&db)?;
         let at = View::read(&reader)?.history[0].at;
@@ -4154,17 +4172,104 @@ mod tests {
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("\n");
-        for expected in ["Free disk · 1.4TB", "2.0TB", "900.0GB", "1m 00s"] {
+        for expected in [
+            "Disk used · 65.0% · 1.4TB free",
+            "78.0%",
+            "64.0%",
+            "50.0%",
+            "1m 00s",
+        ] {
             assert!(plot.contains(expected), "{expected} in {plot}");
         }
-        assert!(plot.contains("█") && plot.contains("▁"));
+        // The earliest, emptiest disk is the lowest bar. The newer of
+        // the two readings at +20s wins and the time gaps remain empty.
+        let bottom = graph[3].to_string();
+        let bars: Vec<_> = bottom
+            .split_once("50.0% │")
+            .unwrap()
+            .1
+            .chars()
+            .take(28)
+            .enumerate()
+            .filter(|(_, c)| *c != ' ')
+            .collect();
+        assert_eq!(bars, [(0, '▁'), (9, '█'), (27, '█')]);
         assert_eq!(plot.matches('█').count(), 4);
-        assert!(!plot.contains("800.0GB"));
+        assert!(!plot.contains("80.0%"));
+        let wide = v.compact_header(215, 52);
+        assert!(
+            wide[0]
+                .to_string()
+                .contains("Disk used · 65.0% · 2.6TB / 4.0TB · 1.4TB free")
+        );
         v.at = at + 15;
         let early = v.compact_header(80, 24);
-        assert!(early[0].to_string().contains("Free disk · 2.0TB"));
+        assert!(
+            early[0]
+                .to_string()
+                .contains("Disk used · 50.0% · 2.0TB free")
+        );
         assert!(early[2].to_string().contains("Waiting for next sample"));
         v.history.clear();
+        assert!(
+            v.compact_header(80, 24)[2]
+                .to_string()
+                .contains("Waiting for disk samples")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn disk_history_uses_each_capacity_and_skips_impossible_readings() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let at = View::read(&reader)?.history[0].at;
+        for (id, capacity, free) in [(2, 200, 100), (3, 0, 0), (4, 100, 101)] {
+            db.conn.execute(
+                "INSERT INTO plans SELECT ?,?,json_set(data,'$.disk_capacity',?,'$.free',?,'$.at',?) FROM plans WHERE id=1",
+                rusqlite::params![id,at+id,capacity,free,at+id],
+            )?;
+        }
+        let mut v = View::read(&reader)?;
+        v.at = at + 4;
+        let header = v.compact_header(80, 24);
+        assert!(header[0].to_string().contains("Disk used · 50.0%"));
+        assert!(header[1].to_string().contains("51.0%"));
+        assert!(header[3].to_string().contains("49.0%"));
+        for (free, title) in [(0, "100.0%"), (200, "0.0%")] {
+            v.history[2].free = Some(free);
+            let header = v.compact_header(68, 24);
+            assert!(
+                header[0]
+                    .to_string()
+                    .contains(&format!("Disk used · {title}"))
+            );
+            assert!(header[..6].iter().all(|line| line.width() == 68));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_disk_history_uses_only_the_enrolled_hosts_filesystem() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        db.conn.execute(
+            "UPDATE plans SET data=json_set(json_remove(data,'$.disk_capacity'),'$.free',0)",
+            [],
+        )?;
+        let v = View::read(&reader)?;
+        assert!(
+            v.compact_header(80, 24)[0]
+                .to_string()
+                .contains("Disk used · 100.0%")
+        );
+        assert_eq!(
+            v.history[0].disk_capacity,
+            planner::disk_space(&db.config.root)?.1
+        );
+        assert!(v.plan.unwrap().disk_capacity.is_none());
+        state::put(&db.conn, "enrolled_host", &"another-machine")?;
+        let v = View::read(&reader)?;
         assert!(
             v.compact_header(80, 24)[2]
                 .to_string()

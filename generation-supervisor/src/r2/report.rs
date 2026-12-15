@@ -1137,6 +1137,7 @@ mod tests {
             assumed_release: t,
             slots: 0,
             free: 0,
+            disk_capacity: None,
             floor: 0,
             growth: 0,
             epochs: vec![],

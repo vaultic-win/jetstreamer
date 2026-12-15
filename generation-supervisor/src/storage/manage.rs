@@ -2187,6 +2187,7 @@ mod tests {
         }
         let host = planner::Host {
             free: p.free,
+            disk_capacity: p.disk_capacity,
             ram: l.ram_floor + 2 * l.ram_per_lane,
             cores: (0..2 * l.cpu_per_lane).collect(),
             map_limit: l.vm_maps,
@@ -2359,6 +2360,7 @@ mod tests {
             cores: (0..3 * l.cpu_per_lane).collect(),
             ram: l.ram_floor + 2 * l.ram_per_lane,
             free: 0,
+            disk_capacity: None,
             map_limit: l.vm_maps,
             boot: String::new(),
         };

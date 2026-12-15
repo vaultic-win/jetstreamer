@@ -985,6 +985,7 @@ pub(super) fn maintenance_plan() -> crate::planner::Plan {
         assumed_release: 0,
         slots: 1,
         free: 0,
+        disk_capacity: None,
         floor: 0,
         growth: 0,
         epochs: vec![forecast],
