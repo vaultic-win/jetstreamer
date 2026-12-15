@@ -28,7 +28,7 @@ pub use checks::Archive;
 pub use files::{Bound, FileProof};
 use files::{absolute, ensure_private, utf8};
 pub(crate) use source::audit_tail;
-pub use source::{PrivateTail, ReplayTemplate, Snapshot, example_template, runtime};
+pub use source::{PrivateTail, ReplayTemplate, Snapshot, audit_cohort, example_template, runtime};
 
 const SLOTS: u64 = 432_000;
 const GENESIS: &str = "45296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef0";
@@ -178,9 +178,13 @@ impl ReplayPlan {
     fn producer_inputs(&self) -> Result<Vec<u8>> {
         self.validate()?;
         self.check_ranges()?;
-        self.node.executable()?;
-        self.worker.executable()?;
-        let bytes = files::small(&self.genesis, 132_347)?;
+        Self::verify_producer(&self.node, &self.worker, &self.genesis)
+    }
+
+    fn verify_producer(node: &Bound, worker: &Bound, genesis: &std::path::Path) -> Result<Vec<u8>> {
+        node.executable()?;
+        worker.executable()?;
+        let bytes = files::small(genesis, 132_347)?;
         ensure!(
             bytes.len() == 132_347 && files::digest(&bytes) == GENESIS,
             "wrong mainnet genesis"
@@ -229,6 +233,10 @@ impl ReplayPlan {
     }
 
     fn check_ranges(&self) -> Result<()> {
+        Self::verify_ranges(self.slot_ranges.as_ref(), self.epoch, self.through())
+    }
+
+    fn verify_ranges(pin: Option<&Bound>, first: u64, last: u64) -> Result<()> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Ranges {
@@ -242,17 +250,13 @@ impl ReplayPlan {
             path: PathBuf,
             sha256: String,
         }
-        let Some(pin) = &self.slot_ranges else {
+        let Some(pin) = pin else {
             return Ok(());
         };
         let ranges: Ranges = serde_json::from_slice(&pin.read()?)?;
         ensure!(
             ranges.schema == "jetstreamer-local-slot-ranges-overrides-v1"
-                && ranges
-                    .entries
-                    .iter()
-                    .map(|e| e.epoch)
-                    .eq(self.epoch - 1..=self.through()),
+                && ranges.entries.iter().map(|e| e.epoch).eq(first - 1..=last),
             "slot range coverage differs from replay"
         );
         for row in ranges.entries {

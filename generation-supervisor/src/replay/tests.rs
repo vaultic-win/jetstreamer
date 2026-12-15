@@ -111,6 +111,132 @@ fn reviewed_v4_singleton_fixture() {
     let plan = t.expand(233, 233).unwrap().pop().unwrap();
     assert_eq!(plan.cohort().unwrap().slot, 100_655_540);
     assert_eq!(plan.snapshot.generation, "1634136853781030");
+    let (pair, fingerprint) = t.joint(281, 282).unwrap();
+    assert_eq!(fingerprint, pin);
+    assert_eq!(pair.slot, 121_390_419);
+    assert_eq!(pair.checkpoints.last().unwrap().0, 122_255_882);
+    assert!(t.joint(281, 283).is_err());
+    assert!(t.joint(299, 300).is_err());
+    assert!(t.expand(281, 282).is_err());
+}
+
+fn joint_manifest() -> Value {
+    let mut m = manifest();
+    m["last_epoch"] = json!(EPOCH + 1);
+    let e = &mut m["verification_cohorts"][0];
+    e["last_epoch"] = json!(EPOCH + 1);
+    e["publish_through_epoch"] = json!(EPOCH + 1);
+    e["root_checkpoints"] = json!([record(LAST + SLOTS - 1)]);
+    m
+}
+
+#[test]
+fn joint_preparation_refuses_private_overlapping_and_mixed_bindings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let bad = |m| {
+        let case = tempfile::tempdir_in(dir).unwrap();
+        assert!(template(case.path(), m).joint(EPOCH, EPOCH + 1).is_err());
+    };
+    for (pointer, value) in [
+        ("/publication_boundary_epoch", json!(EPOCH)),
+        (
+            "/verification_cohorts/0/publish_through_epoch",
+            json!(EPOCH),
+        ),
+        (
+            "/verification_cohorts/0/root_checkpoints",
+            json!([record(LAST)]),
+        ),
+        (
+            "/verification_cohorts/0/root_checkpoints",
+            json!([record(LAST + 2), record(LAST + 1)]),
+        ),
+    ] {
+        let mut m = joint_manifest();
+        m["publication_boundary_epoch"] = json!(EPOCH + 1);
+        *m.pointer_mut(pointer).unwrap() = value;
+        bad(m);
+    }
+    let mut m = joint_manifest();
+    let mut overlap = m["verification_cohorts"][0].clone();
+    overlap["first_epoch"] = json!(EPOCH + 1);
+    m["verification_cohorts"]
+        .as_array_mut()
+        .unwrap()
+        .push(overlap);
+    bad(m);
+    let mut t = template(dir, joint_manifest());
+    t.joint(EPOCH, EPOCH + 1).unwrap();
+    t.nodes
+        .insert(EPOCH + 1, t.workers.values().next().unwrap().clone());
+    assert!(t.joint(EPOCH, EPOCH + 1).is_err());
+    t.nodes.clear();
+    let (path, pin) = t.manifests.first_key_value().unwrap();
+    let other = bind(&dir.join("other.json"), &fs::read(path).unwrap());
+    t.manifest_for.insert(EPOCH, path.clone());
+    t.manifest_for.insert(EPOCH + 1, other.path.clone());
+    t.manifests.insert(other.path, pin.clone());
+    assert!(t.joint(EPOCH, EPOCH + 1).is_err());
+    let case = tempfile::tempdir_in(dir).unwrap();
+    assert!(
+        tail_template(case.path(), tail_manifest())
+            .joint(259, 260)
+            .is_err()
+    );
+}
+
+#[test]
+fn draft_boundary_audit_links_every_member_without_granting_enrollment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let t = template(dir, joint_manifest());
+    let (cohort, _) = t.joint(EPOCH, EPOCH + 1).unwrap();
+    let raw = bind(&dir.join("evidence"), b"independent");
+    let member = |epoch: u64, parent: u64, hash: &str| {
+        bind_json(
+            &dir.join(format!("e{epoch}")),
+            &json!({
+                "schema":"horizon-current-reader-epoch-expectation-v1","epoch":epoch,
+                "parent_slot":parent,"parent_blockhash":hash,
+                "terminal_slot": (epoch+1)*SLOTS-1, "terminal_blockhash": HASH,
+                "independent_evidence":[raw]
+            }),
+        )
+    };
+    let mut expectations = BTreeMap::from([
+        (EPOCH, member(EPOCH, FIRST - 1, HASH)),
+        (EPOCH + 1, member(EPOCH + 1, LAST, HASH)),
+    ]);
+    let audit = |pins: &BTreeMap<u64, Bound>| checks::audit_expectations(pins, &cohort);
+    assert_eq!(audit(&expectations).unwrap(), [LAST, LAST + SLOTS]);
+    let tpl = bind_json(&dir.join("template"), &json!({"replay":t}));
+    let input = bind_json(
+        &dir.join("inputs"),
+        &json!({"template":tpl,"expectations":expectations}),
+    );
+    assert!(audit_cohort(&input, EPOCH..=EPOCH).is_err());
+    bind(&t.genesis, &[0; 16]);
+    assert!(
+        audit_cohort(&input, 201..=300)
+            .unwrap_err()
+            .to_string()
+            .contains("genesis")
+    );
+    let different = bs58::encode([9_u8; 32]).into_string();
+    for (slot, hash) in [(LAST - 1, HASH), (LAST, different.as_str())] {
+        expectations.insert(EPOCH + 1, member(EPOCH + 1, slot, hash));
+        assert!(
+            audit(&expectations)
+                .unwrap_err()
+                .to_string()
+                .contains("boundary mismatch")
+        );
+    }
+    expectations.insert(EPOCH + 1, member(EPOCH + 1, LAST, HASH));
+    fs::write(raw.path, b"changed").unwrap();
+    assert!(audit(&expectations).is_err());
+    assert!(!dir.join("epoch-253").exists());
 }
 pub(crate) fn metadata(p: &ReplayPlan) -> Value {
     let s = &p.snapshot;

@@ -158,6 +158,13 @@ enum Cmd {
         #[arg(long)]
         epoch: u64,
     },
+    /// Audit pinned producer inputs and adjacent expectations for one whole joint cohort offline.
+    AuditCohort {
+        #[arg(long)]
+        inputs: PathBuf,
+        #[arg(long)]
+        sha256: String,
+    },
     /// Print an editable enrollment scaffold without discovering credentials.
     Template,
     /// Print a disabled release for local review. Does not authorize execution.
@@ -603,6 +610,13 @@ fn main() -> Result<()> {
                     print(&storage::inspect_lane(&db, epoch, kind, &directory)?)
                 }
                 Cmd::Routes => print(&get::<serde_json::Value>(&db.conn, "routes")?),
+                Cmd::AuditCohort { inputs, sha256 } => print(&replay::audit_cohort(
+                    &replay::Bound {
+                        path: inputs,
+                        sha256,
+                    },
+                    db.config.first..=db.config.last,
+                )?),
                 Cmd::CheckInputs { template, epoch } => {
                     ensure!(
                         (db.config.first..=db.config.last).contains(&epoch),

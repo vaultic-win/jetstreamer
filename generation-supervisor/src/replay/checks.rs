@@ -445,7 +445,7 @@ struct Successor {
 /// verification also accepts operator-owned data under the same hash pins.
 enum ReaderUse {
     Enrollment,
-    Local(u64),
+    Local,
 }
 impl ReaderUse {
     fn custody(&self, binding: &Bound) -> Result<()> {
@@ -475,6 +475,96 @@ impl ReaderUse {
         );
         Ok(())
     }
+    fn expectation(&self, epoch: u64, binding: &Bound) -> Result<Expectation> {
+        let e: Expectation = self.document(binding)?;
+        let first = epoch * SLOTS;
+        let last = first + SLOTS - 1;
+        ensure!(
+            e.epoch == epoch
+                && e.parent_slot < first
+                && !e.independent_evidence.is_empty()
+                && ((e.schema == "horizon-current-reader-epoch-expectation-v1"
+                    && e.terminal_slot == last
+                    && e.successor.is_none())
+                    || (e.schema == "horizon-current-reader-epoch-expectation-v2"
+                        && (first..last).contains(&e.terminal_slot)
+                        && e.successor.is_some())),
+            "invalid parent, terminal or skipped-tail expectations"
+        );
+        source::hash32(&e.parent_blockhash)?;
+        source::hash32(&e.terminal_blockhash)?;
+        for b in &e.independent_evidence {
+            self.evidence(b)?;
+        }
+        if let Some(s) = &e.successor {
+            let req: Value = self.document(&s.request)?;
+            let block: Value = self.document(&s.response)?;
+            let rpc = &req["request"];
+            ensure!(
+                s.slot > last
+                    && e.independent_evidence.contains(&s.request)
+                    && e.independent_evidence.contains(&s.response)
+                    && req["endpoint"] == "https://api.mainnet-beta.solana.com"
+                    && req["response_sha256"] == s.response.sha256
+                    && rpc["jsonrpc"] == "2.0"
+                    && rpc["method"] == "getBlock"
+                    && rpc["params"]
+                        == json!([s.slot,{"commitment":"finalized","transactionDetails":"none","rewards":false,"maxSupportedTransactionVersion":0}])
+                    && block["jsonrpc"] == "2.0"
+                    && block["id"].is_u64()
+                    && block["id"] == rpc["id"]
+                    && block.get("error").is_none()
+                    && block["result"]["parentSlot"] == e.terminal_slot
+                    && block["result"]["previousBlockhash"] == e.terminal_blockhash,
+                "skipped tail lacks finalized successor proof"
+            );
+            source::hash32(
+                block["result"]["blockhash"]
+                    .as_str()
+                    .context("missing successor hash")?,
+            )?;
+        }
+        if let Some(hash) = &e.provenance_sha256 {
+            ensure!(files::sha(hash), "invalid expected provenance digest");
+        }
+        Ok(e)
+    }
+}
+
+/// Independent draft inputs have local custody. They can establish continuity
+/// for preparation, but can never substitute for a sealed enrollment.
+pub(super) fn audit_expectations(
+    inputs: &BTreeMap<u64, Bound>,
+    cohort: &source::Cohort,
+) -> Result<Vec<u64>> {
+    let mut previous: Option<Expectation> = None;
+    let mut terminals = Vec::new();
+    for (&epoch, pin) in inputs {
+        let e = ReaderUse::Local
+            .expectation(epoch, pin)
+            .with_context(|| format!("epoch {epoch} boundary"))?;
+        if let Some(left) = previous {
+            ensure!(
+                left.terminal_slot == e.parent_slot
+                    && left.terminal_blockhash == e.parent_blockhash
+                    && left.successor.is_none_or(|s| s.slot <= e.terminal_slot),
+                "boundary mismatch for {}/{epoch}",
+                left.epoch
+            );
+        } else {
+            ensure!(cohort.slot <= e.parent_slot, "bootstrap after first parent");
+        }
+        ensure!(
+            cohort
+                .checkpoints
+                .iter()
+                .all(|(slot, _)| *slot / SLOTS != epoch || *slot <= e.terminal_slot),
+            "checkpoint after epoch {epoch} terminal"
+        );
+        terminals.push(e.terminal_slot);
+        previous = Some(e);
+    }
+    Ok(terminals)
 }
 
 impl ReplayPlan {
@@ -486,9 +576,7 @@ impl ReplayPlan {
         self.validate()?;
         files::ensure_private(&self.cache_path(), false)?;
         files::ensure_private(&self.output_dir(), false)?;
-        self.checked_reader(ReaderUse::Local(
-            files::identity(&self.archive_path())?.length,
-        ))
+        self.checked_reader(ReaderUse::Local)
     }
 
     pub(super) fn verify_reader(&self) -> Result<()> {
@@ -525,7 +613,8 @@ impl ReplayPlan {
                 && p.maximum_archive_bytes > 0
                 && match mode {
                     ReaderUse::Enrollment => true,
-                    ReaderUse::Local(length) => (1..=p.maximum_archive_bytes).contains(&length),
+                    ReaderUse::Local =>
+                        (1..=p.maximum_archive_bytes).contains(&files::identity(&archive)?.length),
                 }
                 && q.schema == "horizon-current-reader-main-acceptance-v1"
                 && p.reader_commit == q.reader_commit
@@ -547,30 +636,12 @@ impl ReplayPlan {
         for b in &q.source_build_evidence {
             mode.evidence(b)?;
         }
-        let e: Expectation = mode.document(
+        let e = mode.expectation(
+            self.epoch,
             p.epoch_expectations
                 .get(&self.epoch)
                 .context("missing epoch expectation")?,
         )?;
-        let first = self.epoch * SLOTS;
-        let last = first + SLOTS - 1;
-        ensure!(
-            e.epoch == self.epoch
-                && e.parent_slot < first
-                && !e.independent_evidence.is_empty()
-                && ((e.schema == "horizon-current-reader-epoch-expectation-v1"
-                    && e.terminal_slot == last
-                    && e.successor.is_none())
-                    || (e.schema == "horizon-current-reader-epoch-expectation-v2"
-                        && (first..last).contains(&e.terminal_slot)
-                        && e.successor.is_some())),
-            "invalid parent, terminal or skipped-tail expectations"
-        );
-        source::hash32(&e.parent_blockhash)?;
-        source::hash32(&e.terminal_blockhash)?;
-        for b in &e.independent_evidence {
-            mode.evidence(b)?;
-        }
         let mut args = vec![
             utf8(&archive)?.into(),
             "--full".into(),
@@ -584,32 +655,6 @@ impl ReplayPlan {
             e.terminal_blockhash.clone(),
         ];
         if let Some(s) = e.successor {
-            let req: Value = mode.document(&s.request)?;
-            let block: Value = mode.document(&s.response)?;
-            let rpc = &req["request"];
-            ensure!(
-                s.slot > last
-                    && e.independent_evidence.contains(&s.request)
-                    && e.independent_evidence.contains(&s.response)
-                    && req["endpoint"] == "https://api.mainnet-beta.solana.com"
-                    && req["response_sha256"] == s.response.sha256
-                    && rpc["jsonrpc"] == "2.0"
-                    && rpc["method"] == "getBlock"
-                    && rpc["params"]
-                        == json!([s.slot,{"commitment":"finalized","transactionDetails":"none","rewards":false,"maxSupportedTransactionVersion":0}])
-                    && block["jsonrpc"] == "2.0"
-                    && block["id"].is_u64()
-                    && block["id"] == rpc["id"]
-                    && block.get("error").is_none()
-                    && block["result"]["parentSlot"] == e.terminal_slot
-                    && block["result"]["previousBlockhash"] == e.terminal_blockhash,
-                "skipped tail lacks finalized successor proof"
-            );
-            source::hash32(
-                block["result"]["blockhash"]
-                    .as_str()
-                    .context("missing successor hash")?,
-            )?;
             args.extend([
                 "--expected-successor".into(),
                 s.slot.to_string(),
@@ -618,7 +663,6 @@ impl ReplayPlan {
             ]);
         }
         if let Some(hash) = e.provenance_sha256 {
-            ensure!(files::sha(&hash), "invalid expected provenance digest");
             args.extend(["--expected-provenance-sha256".into(), hash]);
         }
         let mut env = BTreeMap::new();

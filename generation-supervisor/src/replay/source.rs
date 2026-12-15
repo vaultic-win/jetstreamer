@@ -284,8 +284,7 @@ fn decode(mut report: Envelope, pin: &str) -> Result<Manifest> {
 }
 
 impl Manifest {
-    fn select(&self, epoch: u64, tail: Option<u64>) -> Result<Cohort> {
-        let route = runtime(epoch)?;
+    fn entry(&self, epoch: u64) -> Result<&Entry> {
         ensure!(
             (self.first_epoch..=self.last_epoch).contains(&epoch)
                 && self
@@ -301,6 +300,12 @@ impl Manifest {
             .next()
             .with_context(|| format!("no cohort for epoch {epoch}"))?;
         ensure!(entries.next().is_none(), "overlapping manifest cohorts");
+        Ok(e)
+    }
+
+    fn select(&self, epoch: u64, tail: Option<u64>) -> Result<Cohort> {
+        let route = runtime(epoch)?;
+        let e = self.entry(epoch)?;
         let last = tail.unwrap_or(epoch);
         if let Some(through) = tail {
             ensure!(
@@ -318,10 +323,15 @@ impl Manifest {
             e.first_epoch == epoch && e.last_epoch == last,
             "epoch {epoch} needs a jointly reserved multi-epoch cohort, cannot split it"
         );
+        self.validate_entry(e, epoch)
+    }
+
+    fn validate_entry(&self, e: &Entry, publish_through: u64) -> Result<Cohort> {
+        let (epoch, last) = (e.first_epoch, e.last_epoch);
         ensure!(
-            e.publish_through_epoch.unwrap_or(epoch) == epoch
+            e.publish_through_epoch.unwrap_or(epoch) == publish_through
                 && e.publication_gate == "all-archives-validated-and-final-root-verified"
-                && e.runtime == route
+                && e.runtime == runtime(epoch)?
                 && e.accepted_extensions.len() == 2
                 && [".tar.zst", ".tar.bz2"]
                     .iter()
@@ -420,7 +430,133 @@ pub struct ReplayTemplate {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub nodes: BTreeMap<u64, Bound>,
 }
+
+struct Reviewed<'a> {
+    path: &'a PathBuf,
+    pin: &'a String,
+    manifest: Manifest,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JointInputs {
+    template: Bound,
+    expectations: BTreeMap<u64, Bound>,
+}
+
+/// Check a whole public cohort without creating a ReplayPlan, granting an
+/// assignment, or interpreting draft expectations as reader qualifications.
+pub fn audit_cohort(inputs: &Bound, campaign: std::ops::RangeInclusive<u64>) -> Result<Value> {
+    let JointInputs {
+        template,
+        expectations,
+    } = serde_json::from_slice(&inputs.read()?)?;
+    let data: Value = serde_json::from_slice(&template.read()?)?;
+    let source: ReplayTemplate =
+        serde_json::from_value(data.get("replay").cloned().unwrap_or(data))?;
+    let mut epochs = expectations.keys().copied();
+    let first = epochs.next().context("missing expectations")?;
+    let last = epochs.next_back().context("expected multiple epochs")?;
+    ensure!(
+        first >= 201
+            && first < last
+            && last <= 300
+            && campaign.contains(&first)
+            && campaign.contains(&last)
+            && expectations.keys().copied().eq(first..=last),
+        "expected consecutive campaign epochs"
+    );
+    let (cohort, fingerprint) = source.joint(first, last)?;
+    let terminals = super::checks::audit_expectations(&expectations, &cohort)?;
+    let route = runtime(first)?;
+    let worker = source.workers.get(route).context("missing cohort worker")?;
+    let node = source.nodes.get(&first).unwrap_or(&source.node);
+    ReplayPlan::verify_ranges(source.slot_ranges.get(&first), first, last)?;
+    ReplayPlan::verify_producer(node, worker, &source.genesis)?;
+    let missing: Vec<_> = (first..=last)
+        .filter(|n| source.readers.get(n).or(source.reader.as_ref()).is_none())
+        .collect();
+    Ok(json!({
+        "inputs_sha256":inputs.sha256, "template_sha256":template.sha256,
+        "first_epoch":first, "last_epoch":last, "runtime":route,
+        "manifest_fingerprint":fingerprint, "bootstrap_slot":cohort.slot,
+        "snapshot_bytes":cohort.bootstrap.size, "generation":cohort.bootstrap.generation,
+        "terminal_root":cohort.checkpoints.last().context("missing root")?.0,
+        "terminal_slots":terminals, "node_sha256":node.sha256, "worker_sha256":worker.sha256,
+        "missing_reader_bindings":missing, "reader_enrollment_checked":false,
+        "joint_execution_supported":false, "admission":false
+    }))
+}
+
 impl ReplayTemplate {
+    fn reviewed(&self) -> Result<Vec<Reviewed<'_>>> {
+        self.manifests
+            .iter()
+            .map(|(path, pin)| {
+                Ok(Reviewed {
+                    path,
+                    pin,
+                    manifest: load(path, pin)?,
+                })
+            })
+            .collect()
+    }
+
+    fn resolve<'a>(&self, manifests: &'a [Reviewed<'a>], epoch: u64) -> Result<&'a Reviewed<'a>> {
+        let mut matching = manifests.iter().filter(|m| {
+            (m.manifest.first_epoch..=m.manifest.last_epoch).contains(&epoch)
+                && self.manifest_for.get(&epoch).is_none_or(|p| p == m.path)
+        });
+        let selected = matching
+            .next()
+            .with_context(|| format!("no reviewed manifest for epoch {epoch}"))?;
+        ensure!(
+            matching.next().is_none(),
+            "multiple manifests for epoch {epoch}"
+        );
+        Ok(selected)
+    }
+
+    pub(super) fn joint(&self, first: u64, last: u64) -> Result<(Cohort, String)> {
+        ensure!(
+            first >= 201 && first < last && last <= 300,
+            "invalid joint range"
+        );
+        self.validate_tails(|i| (first..=last).contains(&i))?;
+        files::absolute(&self.root)?;
+        ensure!(
+            (1..=256).contains(&self.threads),
+            "invalid replay thread budget"
+        );
+        let manifests = self.reviewed()?;
+        let selected = self.resolve(&manifests, first)?;
+        let m = &selected.manifest;
+        let entry = m.entry(first)?;
+        ensure!(
+            (entry.first_epoch, entry.last_epoch) == (first, last),
+            "expected one complete joint cohort"
+        );
+        let node = self.nodes.get(&first).unwrap_or(&self.node);
+        for n in first..=last {
+            // The selected entry covers the entire interval. Check for
+            // overlaps and publication restrictions on every member.
+            m.entry(n)?;
+            ensure!(
+                self.resolve(&manifests, n)?.path == selected.path
+                    && runtime(n)? == entry.runtime
+                    && !self.private_tails.contains_key(&n)
+                    && self.nodes.get(&n).unwrap_or(&self.node) == node
+                    && self.car_bytes.get(&n) != Some(&0)
+                    && self
+                        .slot_ranges
+                        .get(&n)
+                        .is_none_or(|b| Some(b) == self.slot_ranges.get(&first)),
+                "inconsistent cohort inputs for epoch {n}"
+            );
+        }
+        Ok((m.validate_entry(entry, last)?, selected.pin.clone()))
+    }
+
     pub(crate) fn validate_tails(&self, assigned: impl Fn(u64) -> bool) -> Result<()> {
         for (&n, t) in &self.private_tails {
             ensure!(
@@ -439,24 +575,15 @@ impl ReplayTemplate {
         );
         self.validate_tails(|i| (first..=last).contains(&i))?;
         files::absolute(&self.root)?;
-        let mut manifests = Vec::new();
-        for (path, pin) in &self.manifests {
-            manifests.push((path, pin, load(path, pin)?));
-        }
+        let manifests = self.reviewed()?;
         let mut plans = Vec::new();
         for epoch in first..=last {
             let route = runtime(epoch)?;
-            let mut matching = manifests.iter().filter(|(path, _, m)| {
-                (m.first_epoch..=m.last_epoch).contains(&epoch)
-                    && self.manifest_for.get(&epoch).is_none_or(|p| p == *path)
-            });
-            let &(path, pin, ref m) = matching
-                .next()
-                .with_context(|| format!("no reviewed manifest for epoch {epoch}"))?;
-            ensure!(
-                matching.next().is_none(),
-                "multiple manifests for epoch {epoch}"
-            );
+            let &Reviewed {
+                path,
+                pin,
+                manifest: ref m,
+            } = self.resolve(&manifests, epoch)?;
             let private_tail = self.private_tails.get(&epoch).map(|t| t.through);
             let plan = ReplayPlan {
                 epoch,

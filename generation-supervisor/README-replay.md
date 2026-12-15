@@ -61,6 +61,22 @@ Example `replay` object
 
 Epochs 203, 205 and 207–212 require a separately qualified route. Leave gaps and unsupported joint cohorts outside the execution assignment. A supported runtime still requires valid warmup coverage and a publication boundary that includes the epoch.
 
+## Check a joint cohort offline
+
+Use `generation-supervisor --state "$STATE" audit-cohort --inputs "$INPUTS" --sha256 "$DIGEST"` to check one complete group before preparing a joint replay adapter. Pin the SHA-256 of the input document itself. The document binds a replay template or full config and an [independent expectation](../docs/horizon-independent-epoch-boundaries.md) for every epoch in order.
+
+```json
+{
+  "template": {"path": "/srv/campaign/config.json", "sha256": "<config-digest>"},
+  "expectations": {
+    "281": {"path": "/srv/inputs/epoch-281.json", "sha256": "<first-digest>"},
+    "282": {"path": "/srv/inputs/epoch-282.json", "sha256": "<second-digest>"}
+  }
+}
+```
+
+All members must share one manifest entry, runtime and producer, with publication coverage through the final member. Optional slot overrides must cover the predecessor and the entire group. The check verifies the bound binaries, genesis, checkpoint ordering, evidence digests, skipped tails and adjacent terminal-to-parent slots and hashes. It accepts local draft expectations and lists absent reader bindings. It does not check reader enrollment, contact remote services, create work orders or authorize replay. General joint execution remains unsupported. Use `check-inputs` for a singleton or the private tail below.
+
 ## Private verification in epoch 260
 
 The Foundation source for epoch 259 requires a checkpoint inside epoch 260. To opt in, assign 259 only, pin the independently reviewed 259–260 v4 report in `replay.manifests` and add `private_tails` to the replay template. Supply the measured positive byte budget for indexes and logs in place of the placeholder.
