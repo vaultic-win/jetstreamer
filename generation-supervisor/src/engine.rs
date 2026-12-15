@@ -2731,25 +2731,73 @@ fn gate(c: &Connection, component: &str, out: Result<()>) -> Result<bool> {
     }
     Ok(status.is_none())
 }
-fn cycle(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<()> {
-    let at = get::<i64>(&db.conn, "inventory_at")?.unwrap_or_default();
+
+#[derive(Default)]
+struct ReportCadence {
+    last_check: i64,
+    retry_between_batches: bool,
+}
+
+impl ReportCadence {
+    fn due(&self, at: i64, dirty: bool, between_batches: bool) -> bool {
+        dirty || at - self.last_check >= 10 || (between_batches && self.retry_between_batches)
+    }
+
+    fn checked(&mut self, at: i64, between_batches: bool, result: &Result<Option<()>>) {
+        self.last_check = at;
+        // An event check during rotation can skip a sample on the storage
+        // flock. Give it one uncontended pass before the next batch starts.
+        // Keep the normal retry interval for a failed inventory request.
+        self.retry_between_batches = !between_batches && result.is_ok();
+    }
+}
+
+fn cycle(
+    db: &State,
+    cfg: &Config,
+    live: &r2::LiveR2,
+    sudo: bool,
+    between_batches: bool,
+) -> Result<Option<()>> {
     let pending = get::<bool>(&db.conn, "report_pending")?.unwrap_or(false);
     if !pending && now() >= get::<i64>(&db.conn, "next_report")?.unwrap_or(0) {
         refresh(db, cfg, live, sudo)?;
     }
-    let accepted = get::<i64>(&db.conn, "inventory_at")?.unwrap_or(at);
+    finish_cycle(
+        db,
+        &cfg.limits,
+        &cfg.destination,
+        cfg.dashboard.as_ref(),
+        between_batches,
+    )
+}
+
+fn finish_cycle(
+    db: &State,
+    limits: &Limits,
+    destination: &r2::Destination,
+    dashboard: Option<&crate::dashboard::Board>,
+    between_batches: bool,
+) -> Result<Option<()>> {
+    let accepted = get::<i64>(&db.conn, "inventory_at")?.unwrap_or_default();
     if accepted == 0 {
-        return Ok(());
+        return Ok(Some(()));
     }
     let ongoing = get::<bool>(&db.conn, "report_pending")?.unwrap_or(false);
+    // Collect the inventory on time, but do not consume its one full status
+    // audit while our own transfer can prevent sampling the live outputs.
+    // The durable pending bit also fences admission across a restart.
+    if ongoing && !between_batches {
+        return Ok(None);
+    }
     let due = ongoing && get::<i64>(&db.conn, "status_inventory_at")? != Some(accepted);
     if due {
-        planner::replan(db, &cfg.limits)?;
+        planner::replan(db, limits)?;
     }
-    let statuses = r2::report(db, &cfg.destination, due);
+    let statuses = r2::report(db, destination, due);
     let ok = gate(&db.conn, "statuses", statuses)?;
     if ongoing {
-        if let Some(b) = &cfg.dashboard {
+        if let Some(b) = dashboard {
             b.publish(db, accepted)?;
         }
         db.transaction(|c| {
@@ -2758,12 +2806,27 @@ fn cycle(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<()> 
                 c,
                 None,
                 "reported",
-                &json!({"at":accepted,"unresolved":!ok,"dashboard":cfg.dashboard.is_some()}),
+                &json!({"at":accepted,"unresolved":!ok,"dashboard":dashboard.is_some()}),
             )
         })?;
     }
-    Ok(())
+    Ok(Some(()))
 }
+
+// Status readbacks can take the plan past the storage/admission freshness
+// limit. A full audit may itself have replanned, so check its persisted time.
+fn plan_after_work(db: &State, limits: &Limits, replanned: i64) -> Result<i64> {
+    if (0..60).contains(&(now() - replanned)) {
+        return Ok(replanned);
+    }
+    if let Some(plan) = planner::latest(&db.conn)?
+        && (0..60).contains(&(now() - plan.at))
+    {
+        return Ok(plan.at);
+    }
+    Ok(planner::replan(db, limits)?.at)
+}
+
 pub struct Options {
     pub follow: bool,
     pub recovery: Option<crate::recovery::Options>,
@@ -2839,7 +2902,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     let mut dirty = true;
     let mut replanned = 0;
     let mut last_legacy = 0;
-    let mut last_report = 0;
+    let mut reports = ReportCadence::default();
     let mut last_gc = 0;
     let mut checked_binding = 0;
     let mut binding_valid = !options.follow;
@@ -2865,7 +2928,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             let result = routes::Runtime::follow(db, &mut runtime);
             if matches!(result, Ok(true)) || binding_valid != result.is_ok() {
                 dirty = true;
-                last_report = 0;
+                reports = ReportCadence::default();
                 last_gc = 0;
             }
             binding_valid = gate(&db.conn, "binding", result.map(|_| ()))?;
@@ -2920,8 +2983,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             sizes.tick(db)?;
         }
         if dirty || now() - replanned >= 60 {
-            planner::replan(db, limits)?;
-            replanned = now();
+            replanned = planner::replan(db, limits)?.at;
         }
         if dirty || now() - last_route >= 10 {
             if let Some(plan) = planner::latest(&db.conn)? {
@@ -2938,16 +3000,17 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         if let Some(r) = enabled.filter(|_| !workers.unresolved && !stop.load(Ordering::SeqCst)) {
             let (cfg, release, client) = (&r.cfg, &r.release, &r.client);
             gate(&db.conn, "resource_relief", relief::check(db, cfg))?;
-            if (dirty || now() - last_report >= 10) && !stop.load(Ordering::SeqCst) {
-                gate(
-                    &db.conn,
-                    "publication",
-                    cycle(db, cfg, client, options.sudo_read),
-                )?;
-                last_report = now();
+            let between_batches = maintenance.is_none();
+            if reports.due(now(), dirty, between_batches) && !stop.load(Ordering::SeqCst) {
+                let result = cycle(db, cfg, client, options.sudo_read, between_batches);
+                reports.checked(now(), between_batches, &result);
+                if let Some(outcome) = result.transpose() {
+                    gate(&db.conn, "publication", outcome)?;
+                }
             }
             dirty = false;
-            if !stop.load(Ordering::SeqCst) && maintenance.is_none() {
+            if !stop.load(Ordering::SeqCst) && between_batches {
+                replanned = plan_after_work(db, limits, replanned)?;
                 let port = handoff::tick(db, r);
                 dirty |= matches!(port, Ok(true));
                 gate(&db.conn, "scratch_handoff", port.map(|_| ()))?;
@@ -2961,8 +3024,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                     let reconciled = gate(&db.conn, "enrollment", enrollment.map(|_| ()))?;
                     gate(&db.conn, "gcloud", refresh_login(db, cfg))?;
                     if dirty {
-                        planner::replan(db, limits)?;
-                        replanned = now();
+                        replanned = planner::replan(db, limits)?.at;
                     }
                     if reconciled
                         && !stop.load(Ordering::SeqCst)

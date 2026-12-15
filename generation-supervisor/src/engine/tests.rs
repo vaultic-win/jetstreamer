@@ -3,6 +3,97 @@ use replay::tests::{fixture, login, metadata};
 use tempfile::TempDir;
 
 #[test]
+fn busy_reports_get_one_pass_before_the_next_transfer_batch() {
+    let mut reports = ReportCadence::default();
+    reports.checked(100, true, &Ok(Some(())));
+    assert!(!reports.due(101, false, true));
+    assert!(reports.due(102, true, false));
+    reports.checked(102, false, &Ok(Some(())));
+    for t in [112, 122, 132] {
+        assert!(!reports.due(t - 1, false, false));
+        assert!(reports.due(t, false, false));
+        reports.checked(t, false, &Ok(Some(())));
+    }
+    assert!(reports.due(133, false, true));
+    reports.checked(133, true, &Ok(Some(())));
+    assert!(!reports.due(134, false, true));
+    assert!(!reports.due(142, false, false));
+    assert!(reports.due(143, false, false));
+    reports.checked(143, false, &Ok(None));
+    assert!(reports.due(144, false, true));
+    reports.checked(144, true, &Ok(Some(())));
+    reports.checked(154, false, &Err(anyhow::anyhow!("inventory failed")));
+    assert!(!reports.due(155, false, true));
+    assert!(reports.due(164, false, true));
+}
+
+#[test]
+fn busy_inventory_stays_pending_through_restart_and_completes_once() -> Result<()> {
+    let (tmp, db, e, _) = campaign()?;
+    let dest = r2::Destination {
+        account: "1".repeat(32),
+        bucket: r2::BUCKET.into(),
+        public_origin: r2::PUBLIC_ORIGIN.into(),
+    };
+    let limits = Limits::default();
+    let at = now();
+    let inventory = [r2::Observation {
+        destination: dest.clone(),
+        pair: r2::Pair {
+            epoch: e.epoch,
+            archive: None,
+            checksum: None,
+        },
+        status: None,
+    }];
+    put(&db.conn, "inventory", &inventory)?;
+    put(&db.conn, "inventory_at", &at)?;
+    put(&db.conn, "next_report", &(at + 1800))?;
+    put(&db.conn, "report_pending", &true)?;
+    put(&db.conn, "status_inventory_at", &(at - 1800))?;
+    for _ in 0..2 {
+        assert!(finish_cycle(&db, &limits, &dest, None, false)?.is_none());
+    }
+    drop(db);
+    let db = State::open(&tmp.path().join("state"), None, true)?;
+    assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(true));
+    assert_eq!(
+        get::<i64>(&db.conn, "status_inventory_at")?,
+        Some(at - 1800)
+    );
+    assert!(finish_cycle(&db, &limits, &dest, None, true)?.is_some());
+    assert!(finish_cycle(&db, &limits, &dest, None, true)?.is_some());
+    assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(false));
+    assert_eq!(get::<i64>(&db.conn, "status_inventory_at")?, Some(at));
+    assert_eq!(get::<i64>(&db.conn, "next_report")?, Some(at + 1800));
+    for sql in [
+        "SELECT count(*) FROM evidence WHERE kind='status_inventory'",
+        "SELECT count(*) FROM events WHERE kind='reported'",
+    ] {
+        assert_eq!(db.conn.query_row(sql, [], |r| r.get::<_, i64>(0))?, 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn long_status_readback_refreshes_only_an_expired_plan() -> Result<()> {
+    let (_tmp, db, _, _) = campaign()?;
+    let limits = Limits::default();
+    let mut old = planner::replan(&db, &limits)?;
+    old.at = now() - 75;
+    db.conn.execute(
+        "UPDATE plans SET at=?,data=? WHERE id=?",
+        params![old.at, serde_json::to_string(&old)?, old.id],
+    )?;
+    let updated = plan_after_work(&db, &limits, old.at)?;
+    assert!(updated >= old.at + 75);
+    assert_eq!(plan_after_work(&db, &limits, old.at)?, updated);
+    assert_eq!(plan_after_work(&db, &limits, updated)?, updated);
+    assert_eq!(planner::latest(&db.conn)?.unwrap().id, old.id + 1);
+    Ok(())
+}
+
+#[test]
 fn restore_precedes_intake_even_if_fresh_epoch_is_older() {
     use storage::Phase as S;
     let mut fresh = Epoch::new(202, 1);
