@@ -47,8 +47,10 @@ impl Session {
     fn next(&mut self, outcome: &str) {
         self.generation = None;
         self.status = outcome.into();
+        // Launches include provider retries and PR polls. Only completed
+        // decisions advance the investigation's own backoff.
         self.due = now()
-            + match self.turns {
+            + match self.decisions {
                 0 | 1 => 15,
                 2 => 30,
                 3 => 90,
@@ -793,6 +795,35 @@ mod tests {
         assert_eq!(s.provider_delay, 0);
         Ok(())
     }
+
+    #[test]
+    fn provider_retries_do_not_delay_the_next_investigation_focus() -> Result<()> {
+        let (_root, db, n, id) = review_fixture(None)?;
+        let mut q = Queue::default();
+        // Resume an epoch whose first seven launches hit model capacity.
+        let mut s = Session {
+            turns: 7,
+            provider_delay: 480,
+            provider_resume: now(),
+            status: "resuming provider".into(),
+            ..Default::default()
+        };
+        for (round, delay) in [(1, 15), (2, 30), (3, 90)] {
+            s.due = 0;
+            put(&db.conn, &key(&id), &s)?;
+            enqueue(&db, &mut q, Outcome::RequestMoreTime)?;
+            let before = now();
+            collect(&db, &mut q)?;
+            s = get::<Session>(&db.conn, &key(&id))?.unwrap();
+            assert_eq!((s.turns, s.decisions), (7 + round, round));
+            assert_eq!((s.provider_delay, s.provider_resume), (0, 0));
+            assert!((before + delay..=now() + delay).contains(&s.due));
+            assert_eq!(s.status, "continuing");
+            assert_eq!(db.epoch(n)?.phase, Phase::Repair);
+        }
+        Ok(())
+    }
+
     #[test]
     fn reset_goal_preserves_the_ticket_and_advances_the_round() -> Result<()> {
         let (_root, db, n, id) = review_fixture(None)?;
