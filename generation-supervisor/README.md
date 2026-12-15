@@ -28,6 +28,7 @@ With `CARGO_TARGET_DIR` set, use the binary under that directory's `release/`. F
 | `p`, `d`, `r`, `f` | Request pause, drain, resume or replan from the current controller. Shadow accepts only `f`. An offline controller accepts no commands. |
 | `status --all`, `plan`, `stats`, `routes` | Print all rows, the full JSON schedule, observed CAR size statistics or the controller’s latest capacity and release checks. |
 | `doctor`, `explain --epoch 231`, `explain-storage` | Inspect the import, gates, owner identity and resources. Use `--evidence` only in a private terminal. |
+| `diagnose --epoch 253` | Inspect saved diagnostics and any replay investigation in a private terminal. |
 | `backup --out /absolute/fresh.db` | Save and verify an online SQLite backup. Preserve the associated files separately. |
 
 For a persistent shadow session, run these commands after setting `GS` and `GENERATION_SUPERVISOR_STATE` as above. Use the original imported state on Foundation.
@@ -151,6 +152,8 @@ For epoch 264, the supervisor compares the pinned tree limit with the retained g
 Up to six isolated Astra Ultra turns can review source concurrently. The controller persists history per epoch, reuses results for unchanged inputs and retries failed calls with backoff. It supplies selected facts and pinned source to each turn. Agents have no shell or production access. A **Proposal** passed a text and syntax check. **Tested** refers only to the named source contract. **Recheck** waits for fresh evidence or a prerequisite. **Capacity** means the modeled cohort exceeds current available space. Clearing that estimate opens an investigation.
 
 The import checker cannot apply edits, start a replay, publish to R2, release an owner or clean imported files. A reviewed correction must land in the repository and be selected by revision on restart. Older invocations using `--recover` and `recovery` still work.
+
+To investigate stopped local replays as well, add `--investigate-replay` to the `run --repair-source` command above. This separate opt-in permits paid, advisory model calls for pending failures with valid receipts. It leaves retry and approval decisions unchanged. See [Investigate a stopped replay](README-replay.md#investigate-a-stopped-replay) for evidence and privacy limits.
 
 ### Closing a legacy claim
 

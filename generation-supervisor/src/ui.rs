@@ -763,6 +763,9 @@ impl View {
                     if let Some(n) = slot {
                         summary.push_str(&format!(" · last slot {}", grouped(n)));
                     }
+                    if let Some(label) = crate::recovery::investigation::label(db, &repair.last)? {
+                        summary.push_str(&format!(" · Agent {label}"));
+                    }
                     repair.replay_exit = Some(summary);
                 }
                 if repair.pending > 0

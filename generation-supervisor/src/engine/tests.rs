@@ -1229,3 +1229,27 @@ fn approval_can_reuse_a_verified_download_only_before_first_replay() -> Result<(
     assert!(!resume_download(&db, &e, &p, None)?);
     Ok(())
 }
+
+/// A real journal transition and physical-drain record without an engine or provider.
+pub(crate) fn review_fixture(excerpt: Option<&str>) -> Result<(TempDir, State, u64, String)> {
+    let (root, db, mut e, _, order, mut r) = replay_in_progress()?;
+    r.exit = Some(1);
+    r.safe = false;
+    r.error = Some("Warm up failed: Warm up engine returned Some(1), outputs retained".into());
+    e.transition(Phase::Generate, "producing")?;
+    e.sample.slot = Some(109300000);
+    e.sample.at = now();
+    if let Some(text) = excerpt {
+        r.result = json!({"replay_failure":{
+            "schema":"generation-supervisor-replay-failure-v2","id":r.id,
+            "spec_sha256":r.spec_sha256,"phase":"generate","slot":e.sample.slot,
+            "exit":1,"sampled_at":e.sample.at,"stderr_hint":"no_space",
+            "stderr_excerpt":text,"resources":{"memory_peak_bytes":1234}
+        }});
+    }
+    finished(&db, &mut e, &order, &r)?;
+    let id: String = db
+        .conn
+        .query_row("SELECT id FROM tickets", [], |r| r.get(0))?;
+    Ok((root, db, e.epoch, id))
+}

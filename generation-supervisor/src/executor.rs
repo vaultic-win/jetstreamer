@@ -25,6 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
+mod resources;
 mod telemetry;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -602,7 +603,7 @@ fn replay_failure(
     hint: telemetry::ReplayHint,
 ) -> Value {
     json!({
-        "schema": "generation-supervisor-replay-failure-v1",
+        "schema": "generation-supervisor-replay-failure-v2",
         "id": id,
         "spec_sha256": spec_sha256,
         "exit": exit,
@@ -611,6 +612,75 @@ fn replay_failure(
         "slot": progress.sample.slot,
         "stderr_hint": hint,
     })
+}
+
+// Typed projection for the no-tools investigator. Recheck the stderr
+// vocabulary after loading the drain-bound result. Never forward arbitrary
+// JSON, the command line, the engine log or the result.error string.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Failure {
+    schema: String,
+    id: Uuid,
+    spec_sha256: String,
+    exit: Option<i32>,
+    signal: Option<i32>,
+    phase: Phase,
+    sampled_at: i64,
+    slot: Option<u64>,
+    stderr_hint: telemetry::ReplayHint,
+    stderr_excerpt: Option<String>,
+    resources: resources::FailureResources,
+}
+
+pub(crate) fn checked_failure(r: &ResultFile) -> Result<Value> {
+    if r.result.is_null() {
+        return Ok(Value::Null); // Pre-v2 guardian, or no child diagnostic.
+    }
+    let failure: Failure = serde_json::from_value(r.result["replay_failure"].clone())?;
+    ensure!(
+        !r.safe
+            && r.exit != Some(0)
+            && failure.schema == "generation-supervisor-replay-failure-v2"
+            && failure.id == r.id
+            && failure.spec_sha256 == r.spec_sha256
+            && failure.exit == r.exit
+            && matches!(failure.phase, Phase::Warmup | Phase::Generate)
+            && failure.stderr_excerpt.as_deref().is_none_or(
+                |s| telemetry::safe_replay_stderr(s) && crate::repair::provider::safe(s)
+            ),
+        "untrusted replay diagnostic"
+    );
+    Ok(serde_json::to_value(failure)?)
+}
+
+fn remember_failure(
+    order: &Order,
+    rf: &mut ResultFile,
+    cg: &Path,
+    p: &Progress,
+    counters: &telemetry::Shared,
+    signal: Option<i32>,
+) {
+    let (hint, excerpt) = counters
+        .lock()
+        .map(|c| (c.replay_hint, c.replay_stderr.clone()))
+        .unwrap_or_default();
+    let mut failure = replay_failure(rf.id, &rf.spec_sha256, rf.exit, p, hint);
+    failure["signal"] = json!(signal);
+    failure["stderr_excerpt"] = json!(telemetry::safe_replay_stderr(&excerpt).then_some(excerpt));
+    failure["resources"] = json!(resources::snapshot(
+        cg,
+        &order.plan.output_dir(),
+        order.disk_floor
+    ));
+    // Persist inside the result authenticated by the drain, even if the
+    // convenience sidecar cannot be written. Never change retry evidence.
+    rf.result = json!({"replay_failure":failure});
+    let _ = publish(
+        &order.dir.join("replay-failure.json"),
+        failure.to_string().as_bytes(),
+    );
 }
 
 fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
@@ -682,6 +752,17 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     let stdout = thread::spawn(move || telemetry::stream(out, a, probe, false));
     let replay_job = matches!(order.action, Action::Replay);
     let stderr = thread::spawn(move || telemetry::stream(err, b, gcs || replay_job, true));
+    // A guard shutdown may have to return before the pipe readers
+    // finish. Take the completed lines already available without waiting.
+    let stopped =
+        |rf: &mut ResultFile, p: &Progress, status: std::io::Result<std::process::ExitStatus>| {
+            if replay_job && let Ok(cg) = groupdir(&owner.cgroup) {
+                let signal = status
+                    .ok()
+                    .and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
+                remember_failure(order, rf, &cg, p, &counters, signal);
+            }
+        };
     let begin = Instant::now();
     let mut next = 0;
     let kill = |pid: u32| unsafe {
@@ -701,7 +782,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                 Ok(measured) => p = measured,
                 Err(_) => {
                     kill(pid);
-                    let _ = child.wait();
+                    stopped(rf, &p, child.wait());
                     bail!("guard measurement failed")
                 }
             }
@@ -733,7 +814,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         let limited = disk_floor_reached(order);
         if limited.as_ref().is_ok_and(|hit| *hit) || limited.is_err() || secs + 2 >= order.runtime {
             kill(pid);
-            let _ = child.wait();
+            stopped(rf, &p, child.wait());
             if let Some(h) = sampler.take() {
                 let _ = h.join();
             }
@@ -778,21 +859,20 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     if exit.success() && matches!(order.action, Action::Download(..)) {
         p.sample.verifying_since = Some(now());
     }
-    snapshot(order, &mut p, &counters)?;
+    let measured = snapshot(order, &mut p, &counters);
+    if !exit.success() && replay_job {
+        remember_failure(
+            order,
+            rf,
+            &cg,
+            &p,
+            &counters,
+            std::os::unix::process::ExitStatusExt::signal(&exit),
+        );
+    }
+    measured?;
     ensure!(!disk_floor_reached(order)?, "final disk overrun");
     if !exit.success() {
-        if replay_job {
-            // Preserve the actual final phase separately. Repair policy and
-            // retirement depend on the exact legacy result.error string.
-            let hint = counters.lock().map(|c| c.replay_hint).unwrap_or_default();
-            let failure = replay_failure(rf.id, &rf.spec_sha256, rf.exit, &p, hint);
-            // Diagnostic I/O must never mask the terminal result or change
-            // whether the independent transport and drain checks pass.
-            let _ = publish(
-                &order.dir.join("replay-failure.json"),
-                failure.to_string().as_bytes(),
-            );
-        }
         if fs::read_to_string(cg.join("memory.events"))?
             .lines()
             .any(|line| {

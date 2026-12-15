@@ -3003,6 +3003,15 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         dirty |= workers.changed;
         if enabled.is_some() && !workers.unresolved && !db.paused()? && !stop.load(Ordering::SeqCst)
         {
+            if let Some(worker) = &mut recovery {
+                gate(
+                    &db.conn,
+                    "investigation",
+                    worker
+                        .investigate(db)
+                        .context("Replay investigation evidence or queue unavailable"),
+                )?;
+            }
             sizes.tick(db)?;
         }
         if dirty || now() - replanned >= 60 {
@@ -3257,3 +3266,6 @@ fn run_offload(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::review_fixture;

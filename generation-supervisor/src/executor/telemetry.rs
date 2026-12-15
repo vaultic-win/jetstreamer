@@ -7,6 +7,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod redact;
+pub(crate) use redact::safe_replay_stderr;
+
 const LINE_LIMIT: usize = 16 * 1024;
 const CAPTURE_LIMIT: usize = 65537;
 
@@ -14,7 +17,7 @@ pub(super) type Shared = Arc<Mutex<Counters>>;
 
 /// A hint for private postmortems only. Never feed these labels to the repair
 /// classifier or use them as evidence of a retryable transport error.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum ReplayHint {
     #[default]
@@ -191,6 +194,7 @@ fn replay_hint(line: &[u8], previous: ReplayHint) -> ReplayHint {
 pub(super) struct Counters {
     pub(super) replay: Option<replay::Progress>,
     pub(super) replay_hint: ReplayHint,
+    pub(super) replay_stderr: String,
     replay_job: bool,
     delivery: Option<Delivery>,
 }
@@ -396,7 +400,7 @@ pub(super) fn stream(
         for &b in &buf[..n] {
             if matches!(b, b'\r' | b'\n') {
                 // Inspect only complete lines, even after the separate raw
-                // capture has filled. Keep only the terminal diagnostic's label.
+                // capture has filled. Only the hint follows the final line.
                 if inspect && !line.is_empty() {
                     hint = if oversized {
                         ReplayHint::Unknown
@@ -408,6 +412,9 @@ pub(super) fn stream(
                     && !line.is_empty()
                     && let Ok(mut c) = counters.lock()
                 {
+                    if inspect {
+                        redact::append(&mut c.replay_stderr, &line);
+                    }
                     c.observe(&line, stderr);
                 }
                 line.clear();
@@ -573,6 +580,10 @@ mod tests {
         let captured = stream(input.as_bytes(), counters.clone(), true, true);
         assert_eq!(captured.len(), CAPTURE_LIMIT);
         assert!(!crate::repair::transient_replay_for(294, &captured));
+        assert_eq!(
+            counters.lock().unwrap().replay_stderr,
+            "error: unexpected HTTP status 503 Service Unavailable fetching [redacted]"
+        );
         let hint = counters.lock().unwrap().replay_hint;
         let progress = super::super::Progress {
             phase: Phase::Generate,
@@ -626,6 +637,100 @@ mod tests {
             stream(input.as_bytes(), counters.clone(), true, true);
             assert_eq!(counters.lock().unwrap().replay_hint, expected);
         }
+    }
+
+    #[test]
+    fn replay_stderr_retains_actual_error_and_context_independently_of_progress() {
+        let job = Counters::new(&Action::Replay);
+        let cause = "error: failed to write block at slot 129: Broken pipe (os error 32)";
+        let worker = "error: historical worker process-entry request 33 timed out after 20s; worker was terminated";
+        let progress = "progress slot 99/100 (99%) txs=800 accounts=9 slots_per_sec=4.0\r";
+        let input = format!(
+            "{}\n{worker}\n\x1b[31m{cause}\x1b[0m\n{}{}",
+            "x".repeat(CAPTURE_LIMIT + 5),
+            progress.repeat(2000),
+            "unrelated cleanup\n".repeat(1000),
+        );
+        let raw = stream(input.as_bytes(), job.clone(), true, true);
+        assert_eq!(raw, input.as_bytes()[..CAPTURE_LIMIT]);
+        let state = job.lock().unwrap();
+        assert_eq!(state.replay_hint, ReplayHint::Unknown);
+        assert_eq!(state.replay.as_ref().unwrap().slot, Some(99));
+        assert_eq!(state.replay_stderr, format!("{worker}\n{cause}"));
+        assert!(safe_replay_stderr(&state.replay_stderr));
+    }
+
+    #[test]
+    fn replay_stderr_omits_private_fields_and_rejects_unprojected_content() {
+        let c = Counters::new(&Action::Replay);
+        let input = concat!(
+            "error: failed to open /home/example/private.txt: Permission denied (os error 13)\n",
+            "error: unexpected HTTP status 503 Service Unavailable fetching https://bucket/k?X-Amz-Signature=xyz\n",
+            "error: historical worker rejected the request (Execution): write block at slot 777\n",
+            "error: snapshot verification failed:\n",
+            "- legacy accounts hash mismatch at slot 123: expected private-value, got other\n",
+            "error: unknown exception at slot 321: Authorization: Bearer write block at slot 999\n",
+            "replay cursor at error: slot=456 entry=7 tx_start=8 tx_count=9 sig=123456789\n",
+            "thread 'personal' panicked at /secret/src/main.rs:99:7:\n",
+        );
+        stream(input.as_bytes(), c.clone(), false, true);
+        let excerpt = &c.lock().unwrap().replay_stderr;
+        assert_eq!(
+            excerpt,
+            concat!(
+                "error: failed to open [redacted] Permission denied (os error 13)\n",
+                "error: unexpected HTTP status 503 Service Unavailable fetching [redacted]\n",
+                "error: historical worker rejected the request (Execution): [redacted]\n",
+                "error: snapshot verification failed:\n",
+                "- legacy accounts hash mismatch at slot 123: expected [redacted] got [redacted]\n",
+                "error: unknown [redacted] at slot 321: [redacted]\n",
+                "replay cursor at error: slot=456 entry=7 tx_start=8 tx_count=9 [redacted]\n",
+                "thread '[redacted]' panicked at [redacted]",
+            )
+        );
+        assert!(safe_replay_stderr(excerpt));
+        for unsafe_text in [
+            "error: \x1b[31mfailed\x1b[0m",
+            "error: file\x00name",
+            "error: OPENAI_API_KEY=example",
+            "error: access_token: abc",
+            "error: password=worker",
+            "error: /private/log",
+            "error: <tool>",
+            "error: slot 123private",
+            "error: slot 123?X-Amz-Signature=abc",
+            "error: worker rejected the request (Execution): write block",
+            "error: failed\n",
+            "error: failed\rerror: failed",
+            "noise",
+            "",
+        ] {
+            assert!(!safe_replay_stderr(unsafe_text), "{unsafe_text:?}");
+        }
+    }
+
+    #[test]
+    fn replay_stderr_keeps_only_bounded_complete_lines_from_replay_stderr() {
+        let replay = Counters::new(&Action::Replay);
+        let delivery = job(false);
+        let input = (0..500)
+            .map(|slot| format!("error: replay incomplete: slot {slot} still has buffered data\n"))
+            .collect::<String>();
+        stream(input.as_bytes(), replay.clone(), true, false);
+        stream(input.as_bytes(), delivery.clone(), true, true);
+        assert!(replay.lock().unwrap().replay_stderr.is_empty());
+        assert!(delivery.lock().unwrap().replay_stderr.is_empty());
+        assert!(!safe_replay_stderr(input.trim_end()));
+        let mut bytes = input.as_bytes().to_owned();
+        bytes.extend_from_slice(b"error: worker failed at slot 500: \xff\n");
+        bytes.extend_from_slice(format!("error: slot 501 {}\n", "x".repeat(LINE_LIMIT)).as_bytes());
+        bytes.extend_from_slice(b"error: failed at slot 502");
+        stream(&bytes[..], replay.clone(), true, true);
+        let s = &replay.lock().unwrap().replay_stderr;
+        assert!(safe_replay_stderr(s));
+        assert!(s.len() <= 4096 && s.starts_with("error: "));
+        assert!(input.trim_end().ends_with(s));
+        assert!(s.ends_with("slot 499 still has buffered data"));
     }
 
     #[test]
@@ -714,6 +819,10 @@ mod tests {
             assert!(!crate::repair::transient_replay_for(295, &captured));
             let hint = c.lock().unwrap().replay_hint;
             assert_eq!(hint, expected);
+            let excerpt = &c.lock().unwrap().replay_stderr;
+            assert!(safe_replay_stderr(excerpt), "{excerpt:?}");
+            assert!(excerpt.contains("127479609"));
+            assert!(!excerpt.contains("private-value"));
             let label = serde_json::to_string(&hint).unwrap();
             assert!(!label.contains("private-value"));
             assert!(!label.contains("127479609"));

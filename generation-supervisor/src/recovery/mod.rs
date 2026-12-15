@@ -3,6 +3,7 @@
 //! destination or executor. No changes to imported epochs or their artifacts.
 mod agent;
 mod capacity;
+pub(crate) mod investigation;
 pub(crate) use capacity::group;
 mod checkpoint;
 mod checks;
@@ -28,6 +29,7 @@ pub struct Options {
     pub revision: String,
     pub codex: PathBuf,
     pub probe_gcs: bool,
+    pub investigate_replay: bool,
     pub billing_project: Option<String>,
 }
 
@@ -72,8 +74,11 @@ fn evidence_row(db: &State, n: u64, kind: &str, digest: Option<&str>) -> Result<
     .transpose()
 }
 pub fn explain(db: &State, n: u64) -> Result<V> {
+    let investigation = investigation::explain(db, n)?;
     let Some(work) = get::<Work>(&db.conn, &key(n))? else {
-        return Ok(V::Null);
+        return Ok(investigation
+            .map(|i| json!({"epoch":n,"investigation":i,"replay_authorized":false}))
+            .unwrap_or_default());
     };
     let last = match &work.result {
         Some(id) => evidence_row(db, n, "recovery_advice", Some(id))?,
@@ -82,6 +87,9 @@ pub fn explain(db: &State, n: u64) -> Result<V> {
     let context = evidence_row(db, n, "recovery_context", Some(&work.context))?;
     let source_check = evidence_row(db, n, "source_check", None)?;
     let mut view = json!({"epoch":n,"recovery":work,"last_advice":last,"inputs":context,"latest_source_check":source_check,"replay_authorized":false});
+    if let Some(i) = investigation {
+        view["investigation"] = i;
+    }
     if n == 264 {
         view["gcs_check"] = json!({"checked":get::<i64>(&db.conn,"recovery_gcs_at")?,
             "next_check":get::<i64>(&db.conn,"recovery_gcs_due")?,
@@ -387,6 +395,7 @@ pub struct Recovery {
     project: Option<String>,
     cancel: Arc<AtomicBool>,
     jobs: BTreeMap<u64, Job>,
+    investigations: Option<investigation::Queue>,
     gcs: Option<JoinHandle<Result<V>>>,
     next_poll: i64,
     sources: BTreeMap<&'static str, String>,
@@ -394,6 +403,9 @@ pub struct Recovery {
 impl Drop for Recovery {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::SeqCst);
+        if let Some(q) = &mut self.investigations {
+            q.join();
+        }
         for job in std::mem::take(&mut self.jobs).into_values() {
             let _ = job.worker.join();
         }
@@ -439,6 +451,7 @@ impl Recovery {
             project: o.billing_project,
             cancel: Arc::default(),
             jobs: BTreeMap::new(),
+            investigations: o.investigate_replay.then(Default::default),
             gcs: None,
             next_poll: 0,
             sources: BTreeMap::new(),
@@ -690,7 +703,15 @@ impl Recovery {
             }
             save(db, n, &w)?;
         }
-        if w.stage == "Queued" && self.jobs.len() < 6 && !(n == 264 && self.gcs.is_some()) {
+        if w.stage == "Queued"
+            && self.jobs.len()
+                + self
+                    .investigations
+                    .as_ref()
+                    .map_or(0, investigation::Queue::len)
+                < 6
+            && !(n == 264 && self.gcs.is_some())
+        {
             let context = evidence_row(db, n, "recovery_context", Some(&w.context))?
                 .context("missing context")?;
             let mut query=db.conn.prepare("SELECT sha,data FROM evidence WHERE epoch=? AND kind='recovery_advice' ORDER BY rowid DESC LIMIT 6")?;
@@ -790,6 +811,17 @@ impl Recovery {
                 }
                 put(c,&key(n),&w)?;event(c,Some(n),"recovery_turn_finished",&json!({"stage":w.stage,"turn":w.attempts,"evidence":w.result,"next":w.due}))
             })?;
+        }
+        Ok(())
+    }
+    pub(crate) fn investigate(&mut self, db: &State) -> Result<()> {
+        if let Some(q) = &mut self.investigations {
+            q.tick(
+                db,
+                &self.cfg,
+                &self.cancel,
+                6usize.saturating_sub(self.jobs.len()),
+            )?;
         }
         Ok(())
     }
@@ -986,6 +1018,7 @@ mod tests {
             project: None,
             cancel: Arc::default(),
             jobs: BTreeMap::new(),
+            investigations: None,
             gcs: None,
             next_poll: 0,
             sources: BTreeMap::new(),

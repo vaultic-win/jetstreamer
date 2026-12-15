@@ -25,7 +25,9 @@ use std::{
 };
 use uuid::Uuid;
 
+mod incident;
 pub(crate) mod provider;
+pub(crate) use incident::replay_incident;
 pub(crate) mod resources;
 mod sandbox;
 pub use resources::{ResourceRequest, resource_request};
@@ -673,6 +675,23 @@ fn evidence(c: &Connection, e: u64, kind: &str, hash: &str) -> Result<Value> {
 /// "Warm up" for the entire operation, even after generation had started.
 /// Use the ticket phase and last sample, never a parsed error string.
 pub(crate) fn replay_exit(db: &State, epoch: u64, id: &str) -> Option<(Phase, u8, Option<u64>)> {
+    let case = stopped_replay(db, epoch, id)?;
+    Some((
+        case.ticket.failed_phase,
+        case.exit?,
+        case.failure["sample"]["slot"].as_u64(),
+    ))
+}
+
+struct Stopped {
+    ticket: Ticket,
+    exit: Option<u8>,
+    failure: Value,
+    spec: String,
+    result: String,
+}
+
+fn stopped_replay(db: &State, epoch: u64, id: &str) -> Option<Stopped> {
     let c = &db.conn;
     let t = lookup(c, id).ok()?;
     if t.epoch != epoch
@@ -684,8 +703,8 @@ pub(crate) fn replay_exit(db: &State, epoch: u64, id: &str) -> Option<(Phase, u8
     }
     let f = evidence(c, epoch, "repair_failure", &t.evidence).ok()?;
     let action = &f["diagnostics"]["actions"][0];
-    let exit = u8::try_from(action["exit"].as_u64()?).ok()?;
-    if exit == 0
+    let exit: Option<u8> = serde_json::from_value(action.get("exit")?.clone()).ok()?;
+    if exit == Some(0)
         || action["guard_safe"] != false
         || f["campaign"] != json!(db.config.id)
         || f["epoch"] != epoch
@@ -711,10 +730,16 @@ pub(crate) fn replay_exit(db: &State, epoch: u64, id: &str) -> Option<(Phase, u8
         && action["spec_sha"] == sha(&spec)
         && r["spec_sha256"] == action["spec_sha"]
         && r["id"] == op
-        && r["exit"] == exit
+        && r.get("exit")? == &json!(exit)
         && r["safe"] == false
         && sha(r["error"].as_str()?) == t.reason_sha)
-        .then_some((t.failed_phase, exit, f["sample"]["slot"].as_u64()))
+        .then_some(Stopped {
+            ticket: t,
+            exit,
+            failure: f,
+            spec,
+            result,
+        })
 }
 
 #[derive(Clone)]

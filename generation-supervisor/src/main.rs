@@ -98,7 +98,7 @@ enum Cmd {
     },
     /// Attach a read-only terminal to the controller. Ctrl+C detaches.
     Tui,
-    /// Inspect import checks and the latest source proposal.
+    /// Inspect import checks, replay diagnostics and the latest advice.
     #[command(name = "diagnose", alias = "recovery")]
     Recovery {
         #[arg(long)]
@@ -125,6 +125,9 @@ enum Cmd {
         /// Check imported holds and run isolated repair turns alongside other work.
         #[arg(long="repair-source", alias="recover", conflicts_with_all=["once","range"],requires_all=["revision","codex"])]
         recover: Option<PathBuf>,
+        /// Automatically investigate drained replay failures using isolated, read-only agents.
+        #[arg(long, requires = "recover")]
+        investigate_replay: bool,
         /// Exact source commit to analyze.
         #[arg(long, requires = "recover")]
         revision: Option<String>,
@@ -475,6 +478,7 @@ fn main() -> Result<()> {
             offload,
             follow,
             recover,
+            investigate_replay,
             revision,
             codex,
             probe_gcs,
@@ -504,6 +508,7 @@ fn main() -> Result<()> {
             let recovery = match recover {
                 Some(repository) => Some(generation_supervisor::recovery::Options {
                     repository,
+                    investigate_replay,
                     revision: revision.context("missing revision")?,
                     codex: codex.context("missing Codex")?,
                     probe_gcs,
