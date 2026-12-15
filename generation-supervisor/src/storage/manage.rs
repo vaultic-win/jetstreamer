@@ -1199,7 +1199,7 @@ fn retry_pressure(db: &State, store: &Store<'_>, limits: &Limits, retry: Retry) 
         state::put(c, OVERLAP, &overlap)?;
         state::put(c, "storage_sample", &sample)?;
         state::put(c, "storage_plan", &hard)?;
-        state::put(c, "pressure", &hard.freeze)
+        StorageHold::save(c, db.generation, StorageHold::for_fit(hard.freeze, false))
     })
 }
 
@@ -1318,7 +1318,8 @@ pub(crate) fn rotate(
             release_cleared(&store, &swept)?;
         }
         let Some(mut plan) = planner::latest(&db.conn)? else {
-            return db.transaction(|c| state::put(c, "pressure", &true));
+            return db
+                .transaction(|c| StorageHold::save(c, db.generation, Some(StorageHold::Check)));
         };
         let intake = state::Intake::load(&db.conn, &db.config)?;
         let active = cfg.is_some()
@@ -1463,19 +1464,7 @@ pub(crate) fn rotate(
                 continue;
             }
             cleaning |= matches!(item.phase, Restored | DeletePending | Deleting);
-            if matches!(
-                item.phase,
-                Reserved
-                    | Uploading
-                    | Verifying
-                    | Parked
-                    | Evicting
-                    | Restoring
-                    | Installing
-                    | Restored
-                    | DeletePending
-                    | Deleting
-            ) {
+            if item.phase.transfer_pending() {
                 if item.creator.starts_with("offload-") {
                     store.lane_fence(&store.load(item.id)?)?;
                 }
@@ -1568,10 +1557,9 @@ pub(crate) fn rotate(
                 let item = rows.iter().find(|r| r.id == id).context("lost transfer input")?;
                 state::put(c, "storage_choice", &json!({"at":t,"action":action,"artifact":id,"epoch":item.epoch,"plan":plan.id,"allocated_bytes":item.bytes}))?;
             }
-            state::put(
-                c,
-                "pressure",
-                &(hard.freeze || pending || due.is_some() || spill),
+            StorageHold::save(
+                c, db.generation,
+                StorageHold::for_fit(hard.freeze, pending || due.is_some() || spill),
             )
         })?;
         if cleaning {
@@ -1671,7 +1659,7 @@ fn finish_batch(
         let checked = retry_pressure(db, store, limits, kind);
         result.and(checked)
     } else if result.is_err() {
-        db.transaction(|c| state::put(c, "pressure", &true))?;
+        db.transaction(|c| StorageHold::save(c, db.generation, Some(StorageHold::Check)))?;
         result
     } else if dispatched {
         // A restore or eviction may have only partially changed the local
@@ -1850,6 +1838,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pressure_reason_tracks_only_the_current_hard_fit_and_transfer() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let cfg = state::Campaign::new("test-node".into(), 301, 301, tmp.path().join("data"))?;
+        let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+        let generation = db.generation;
+        let read = |g| {
+            let flag = state::get::<bool>(&db.conn, "pressure")?.unwrap();
+            StorageHold::read(&db.conn, Some(g), flag, &[])
+        };
+        // This large forecast is for offload selection only.
+        state::put(
+            &db.conn,
+            "storage_plan",
+            &json!({"freeze": true, "target_relief": u64::MAX}),
+        )?;
+        for (hard, batch, expected) in [
+            (false, true, Some(StorageHold::Batch)),
+            (true, true, Some(StorageHold::Disk)),
+            (true, false, Some(StorageHold::Disk)),
+            (false, false, None),
+        ] {
+            db.transaction(|c| {
+                StorageHold::save(c, generation, StorageHold::for_fit(hard, batch))
+            })?;
+            assert_eq!(
+                state::get::<bool>(&db.conn, "pressure")?,
+                Some(hard || batch)
+            );
+            assert_eq!(read(generation)?, expected);
+            assert_eq!(read(generation + 1)?, expected.map(|_| StorageHold::Check));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn drained_host_can_fund_outbound_relief_only() {
         let l = Limits::default();
         let mut d = DiskPressure {
@@ -1988,6 +2011,12 @@ mod tests {
             .park_for_controller(id, sha(b"qualified"), reserve, &backend)
             .map(|_| ());
         assert!(batch.as_ref().unwrap_err().is::<scratch::BatchComplete>());
+        let rows = explain(&db.conn, &db.config.node)?;
+        // An older writer only persisted the flag and the upload journal.
+        assert_eq!(
+            StorageHold::read(&db.conn, Some(db.generation), true, &rows)?,
+            Some(StorageHold::Batch)
+        );
         let limits = Limits {
             floor: 1,
             guard_margin: 1,
@@ -1998,6 +2027,10 @@ mod tests {
             Maintenance::MoreParts
         );
         assert_eq!(state::get::<bool>(&db.conn, "pressure")?, Some(false));
+        assert_eq!(
+            StorageHold::read(&db.conn, Some(db.generation), false, &rows)?,
+            None
+        );
         assert_eq!(state::get::<u64>(&db.conn, OVERLAP)?, Some(overlap));
         assert_eq!(store.load(id)?.phase, Uploading);
         assert!(store.root.join(id.to_string()).is_dir());

@@ -329,6 +329,7 @@ pub(super) fn report(
     let epochs = db.epochs()?;
     let intake = Intake::load(&db.conn, &db.config)?;
     let pressure = get::<bool>(&db.conn, "pressure")?.unwrap_or_default();
+    let hold = storage::StorageHold::read(&db.conn, Some(db.generation), pressure, &inventory)?;
     let mut grouped = BTreeMap::new();
     let mut audited_tail = None;
     let overlap = get::<u64>(&db.conn, "storage_overlap_bytes")?.unwrap_or_default();
@@ -528,8 +529,8 @@ pub(super) fn report(
         "admissions paused"
     } else if !legacy.is_empty() {
         "legacy resources unbounded"
-    } else if pressure {
-        "storage pressure"
+    } else if let Some(hold) = hold {
+        hold.label()
     } else {
         "execution enabled"
     };

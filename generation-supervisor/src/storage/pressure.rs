@@ -1,4 +1,87 @@
 use super::*;
+use crate::state;
+
+impl Phase {
+    pub(super) fn transfer_pending(self) -> bool {
+        matches!(
+            self,
+            Reserved
+                | Uploading
+                | Verifying
+                | Parked
+                | Evicting
+                | Restoring
+                | Installing
+                | Restored
+                | DeletePending
+                | Deleting
+        )
+    }
+}
+
+/// Reporting detail for the existing admission flag. A soft spill target
+/// can exceed free space even when every current writer fits.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StorageHold {
+    Disk,
+    Batch,
+    Check,
+}
+
+impl StorageHold {
+    pub(super) fn for_fit(hard_freeze: bool, transfer: bool) -> Option<Self> {
+        if hard_freeze {
+            Some(Self::Disk)
+        } else {
+            transfer.then_some(Self::Batch)
+        }
+    }
+
+    // Called in the transaction that commits the capacity check.
+    pub(super) fn save(c: &Connection, generation: i64, reason: Option<Self>) -> Result<()> {
+        state::put(c, "pressure_reason", &reason.map(|r| (generation, r)))?;
+        state::put(c, "pressure", &reason.is_some())
+    }
+
+    pub(crate) fn read(
+        c: &Connection,
+        generation: Option<i64>,
+        pressure: bool,
+        local: &[StorageSummary],
+    ) -> Result<Option<Self>> {
+        if state::get::<Option<String>>(c, "gate:storage")?
+            .flatten()
+            .is_some()
+        {
+            return Ok(Some(Self::Check));
+        }
+        if !pressure {
+            return Ok(None);
+        }
+        if let Some((owner, reason)) =
+            state::get::<Option<(i64, Self)>>(c, "pressure_reason")?.flatten()
+        {
+            return Ok(Some(if Some(owner) == generation {
+                reason
+            } else {
+                Self::Check
+            }));
+        }
+        // Older controllers have only the boolean. A pending transfer
+        // explains a capacity recheck, but cannot establish a disk shortage.
+        let pending = local.iter().any(|r| r.phase.transfer_pending());
+        Ok(Some(if pending { Self::Batch } else { Self::Check }))
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Disk => "storage pressure",
+            Self::Batch => "R2 batch",
+            Self::Check => "storage check",
+        }
+    }
+}
 
 /// Only a dispatchable snapshot can reserve queue priority. In-flight
 /// transfers and existing writers are charged separately, including retries.

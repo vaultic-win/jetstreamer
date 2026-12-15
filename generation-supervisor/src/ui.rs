@@ -637,6 +637,24 @@ impl View {
         };
         let node = db.config.node.clone();
         let mut storage = storage::explain(&tx, &node)?;
+        let hold = storage::StorageHold::read(
+            &tx,
+            controller,
+            state::get::<bool>(&tx, "pressure")?.unwrap_or(false),
+            &storage,
+        )?;
+        // The route cache refreshes independently of the batch journal.
+        // Keep its details and any higher-priority operator or binding gate.
+        if let Some(route) = &mut route_summary
+            && let Some((prefix, details)) = route.split_once(" · ")
+            && (matches!(prefix, "storage pressure" | "R2 batch" | "storage check")
+                || (prefix == "execution enabled" && hold.is_some()))
+        {
+            *route = match hold {
+                Some(reason) => format!("{} · {details}", reason.label()),
+                None => details.to_owned(),
+            };
+        }
         let repair_node = format!("gs-repair-{}", db.config.id);
         if repair_node != node {
             storage.extend(storage::explain(&tx, &repair_node)?);
@@ -653,35 +671,24 @@ impl View {
             };
             (rank, std::cmp::Reverse(s.bytes), s.epoch)
         });
-        if state::get::<bool>(&tx, "pressure")?.unwrap_or(false) {
-            // A failed rotation freezes admission too. Its actual cause
-            // takes precedence over a generic disk-pressure diagnosis.
+        if let Some(hold) = hold {
             if let Some(index) = gates.iter().position(|s| s.starts_with("Gate storage   ")) {
                 let mut reason = gates.remove(index);
                 if reason == "Gate storage   stale storage forecast" {
                     reason = "Gate storage   Waiting for a fresh capacity check".into();
                 }
                 gates.insert(0, reason);
-                if let Some(route) = &mut route_summary
-                    && route.starts_with("storage pressure ·")
-                {
-                    *route = route.replacen("storage pressure", "storage check", 1);
-                }
             } else {
-                let message = if storage.iter().any(|row| {
-                    matches!(
-                        row.phase,
-                        storage::Phase::Reserved
-                            | storage::Phase::Uploading
-                            | storage::Phase::Verifying
-                            | storage::Phase::Restoring
-                            | storage::Phase::Installing
-                            | storage::Phase::Deleting
-                    )
-                }) {
-                    "Gate storage   Recheck capacity between R2 batches"
-                } else {
-                    "Gate storage   Disk pressure has paused new starts"
+                let message = match hold {
+                    storage::StorageHold::Disk => {
+                        "Gate storage   Disk pressure has paused new starts"
+                    }
+                    storage::StorageHold::Batch => {
+                        "Gate storage   Recheck capacity between R2 batches"
+                    }
+                    storage::StorageHold::Check => {
+                        "Gate storage   Waiting for a fresh capacity check"
+                    }
                 };
                 gates.insert(0, message.into());
             }
@@ -2574,6 +2581,67 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn current_storage_hold_supersedes_cached_route_without_changing_admission() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        let _active = engine::register(&db, true)?;
+        state::put(&db.conn, "pause", &false)?;
+        state::put(
+            &db.conn,
+            "route_summary",
+            &"storage pressure · R2 scratch configured",
+        )?;
+        state::put(&db.conn, "pressure", &false)?;
+        let cleared = View::read(&reader)?;
+        assert_eq!(
+            cleared.route_summary.as_deref(),
+            Some("R2 scratch configured")
+        );
+        assert!(cleared.gates.is_empty());
+
+        state::put(&db.conn, "pressure", &true)?;
+        state::put(&db.conn, "pressure_reason", &(db.generation, "batch"))?;
+        let batch = View::read(&reader)?;
+        assert_eq!(
+            batch.route_summary.as_deref(),
+            Some("R2 batch · R2 scratch configured")
+        );
+        assert_eq!(
+            batch.gates[0],
+            "Gate storage   Recheck capacity between R2 batches"
+        );
+        state::put(&db.conn, "gate:storage", &"missing lock")?;
+        let failed = View::read(&reader)?;
+        assert_eq!(
+            failed.route_summary.as_deref(),
+            Some("storage check · R2 scratch configured")
+        );
+        assert_eq!(failed.gates[0], "Gate storage   missing lock");
+        state::put(&db.conn, "gate:storage", &None::<String>)?;
+        state::put(
+            &db.conn,
+            "route_summary",
+            &"R2 batch · R2 scratch configured",
+        )?;
+        state::put(&db.conn, "pressure_reason", &(db.generation, "disk"))?;
+        let disk = View::read(&reader)?;
+        assert_eq!(
+            disk.route_summary.as_deref(),
+            Some("storage pressure · R2 scratch configured")
+        );
+        assert!(disk.gates[0].contains("Disk pressure"));
+        state::put(
+            &db.conn,
+            "route_summary",
+            &"admissions paused · R2 scratch configured",
+        )?;
+        assert_eq!(
+            View::read(&reader)?.route_summary.as_deref(),
+            Some("admissions paused · R2 scratch configured")
+        );
+        assert_eq!(state::get::<bool>(&reader.conn, "pressure")?, Some(true));
+        Ok(())
+    }
+    #[test]
     fn stale_storage_cut_is_not_a_disk_shortage() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         let _active = engine::register(&db, true)?;
@@ -2596,6 +2664,7 @@ mod tests {
         let _active = engine::register(&db, true)?;
         state::put(&db.conn, "pause", &false)?;
         state::put(&db.conn, "pressure", &true)?;
+        state::put(&db.conn, "pressure_reason", &(db.generation, "disk"))?;
         state::put(&db.conn, "recovery_generation", &db.generation)?;
         let route = "Storage needs 12 GiB · verify the previous checkpoint";
         state::put(
