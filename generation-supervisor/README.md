@@ -172,6 +172,8 @@ The default invocation never launches a job. Execution requires a separate bound
 
 The controller checks the pin every five seconds between storage batches and reloads it on restart. At least one assignment must pass offline enrollment for `bind`. Each lane must still pass its own checks. Renew with a new config file and digest. Keep the same destination and scratch scope. To change the runtime, drain outstanding work first. A rejected or expired binding prevents new external actions while the controller continues checking worker receipts. A malformed worker receipt keeps that claim and blocks new mutations until the next successful check. Other worker receipts still advance. Never edit a bound file in place.
 
+While workers run, a new reviewed release may extend the assignment with unclaimed, missing singleton epochs. Keep every existing assignment and source pin. Add the new per-epoch readers, CAR sizes, slot ranges and manifest selections as needed. Use `manifest_for` to resolve an overlapping report without changing any previous plan. Keep the same source revision, binaries, scratch and transfer permissions, and an expiry at least as late as the current release. Every added epoch must pass full offline enrollment. Both `bind` and the running controller check compatibility. Use matching supervisor builds for both commands. The normal intake range, inventory, owner and capacity checks still govern dispatch.
+
 Pausing admissions still permits reporting and eligible cleanup under a valid release. To inspect without external writes, omit `--follow`, `--execute` and `--offload`.
 
 | Lane state | Evidence needed to proceed |

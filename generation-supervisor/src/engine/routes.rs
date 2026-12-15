@@ -55,12 +55,14 @@ impl Binding {
 /// The operator's ordinary account owns the private state directory. Publish
 /// the exact config pin atomically, never an in-place editable manifest.
 pub fn bind(db: &State, path: PathBuf, sha256: String) -> Result<()> {
+    let directory = File::open(&db.dir)?;
+    FileExt::try_lock_exclusive(&directory).context("another release bind is in progress")?;
     let pin = Binding {
         campaign: db.config.id,
         config: r2::Bound { path, sha256 },
     };
     let cfg = pin.config()?;
-    reviewed(db, &cfg)?;
+    let release = reviewed(db, &cfg)?;
     executable_volume(&db.config.root)?;
     // Each replay still verifies its own inputs immediately before dispatch.
     // One unresolved assignment must not strand another healthy lane.
@@ -75,10 +77,19 @@ pub fn bind(db: &State, path: PathBuf, sha256: String) -> Result<()> {
         get::<i64>(&db.conn, "follow")? == Some(generation),
         "controller does not follow releases"
     );
+    // Catch incompatible extensions before replacing a working pin. The
+    // controller also checks its in-memory release, including races with bind.
+    if running(db)?
+        && let Some(bound) = Binding::read(db)?
+    {
+        let prior = bound.config()?;
+        let active = serde_json::from_slice(&prior.ownership.read()?)?;
+        running_renewal(db, &prior, &active, &cfg, &release)?;
+    }
     let next = db.dir.join(format!(".binding-{}", Uuid::new_v4()));
     publish(&next, &serde_json::to_vec(&pin)?)?;
     fs::rename(next, db.dir.join(PIN))?;
-    File::open(&db.dir)?.sync_all()?;
+    directory.sync_all()?;
     Ok(())
 }
 
@@ -99,6 +110,109 @@ fn same_running_policy(mut old: Value, mut new: Value) -> bool {
         value["limits"]["initial_lanes"] = Value::Null;
     }
     old == new
+}
+
+fn running(db: &State) -> Result<bool> {
+    // A parked warmup or the gap between two orders still owns its inputs.
+    Ok(repair::active(db) > 0
+        || db.epochs()?.iter().any(|e| {
+            e.operation.is_some()
+                || (!e.imported
+                    && !e.delivery_complete()
+                    && (!e.artifacts.is_empty() || e.status.is_some() || e.phase == Phase::Planned))
+        }))
+}
+
+// Both releases have explicit exclusive assignments. Only add independently
+// qualified singletons, with no new transfer, cleanup or executable authority.
+fn running_renewal(
+    db: &State,
+    old: &Config,
+    active: &Release,
+    next: &Config,
+    release: &Release,
+) -> Result<()> {
+    ensure!(
+        active.source_revision == release.source_revision,
+        "changed runtime deferred until existing jobs drain"
+    );
+    if old.assigned == next.assigned {
+        ensure!(
+            same_running_policy(serde_json::to_value(old)?, serde_json::to_value(next)?),
+            "changed runtime deferred until existing jobs drain"
+        );
+        return Ok(());
+    }
+    ensure!(
+        old.assigned.is_subset(&next.assigned)
+            && active.exclusive == old.assigned
+            && release.exclusive == next.assigned
+            && active.transfers == release.transfers
+            && active.offload == release.offload
+            && active.scratch_cleanup_prefix == release.scratch_cleanup_prefix
+            && release.valid_until >= active.valid_until,
+        "live extensions must preserve every assignment and storage or transfer grant"
+    );
+    let additions = singleton_extension(old, next)?;
+    for p in additions {
+        let e = db.epoch(p.epoch)?;
+        ensure!(
+            !release.transfers.contains_key(&p.epoch)
+                && e.phase == Phase::Reconcile
+                && e.inventory == "missing"
+                && !e.held
+                && e.attempt == 0
+                && e.artifacts.is_empty()
+                && e.status.is_none()
+                && e.operation.is_none()
+                && e.owner.is_none()
+                && e.landed.is_none(),
+            "live extension requires an unclaimed epoch {}",
+            p.epoch
+        );
+        p.verify_enrollment()
+            .with_context(|| format!("unqualified new epoch {}", p.epoch))?;
+    }
+    Ok(())
+}
+
+fn singleton_extension(old: &Config, next: &Config) -> Result<Vec<ReplayPlan>> {
+    let mut allowed = old.clone();
+    let mut additions = Vec::new();
+    for &n in next.assigned.difference(&old.assigned) {
+        let p = next.plan(n)?;
+        ensure!(p.private_tail.is_none(), "expected singleton extension");
+        allowed.assigned.insert(n);
+        let t = &mut allowed.replay;
+        t.manifests
+            .entry(p.manifest.clone())
+            .or_insert_with(|| p.manifest_fingerprint.clone());
+        if let Some(path) = next.replay.manifest_for.get(&n) {
+            t.manifest_for.entry(n).or_insert_with(|| path.clone());
+        }
+        if let Some(reader) = next.replay.readers.get(&n) {
+            t.readers.entry(n).or_insert_with(|| reader.clone());
+        }
+        if let Some(ranges) = next.replay.slot_ranges.get(&n) {
+            t.slot_ranges.entry(n).or_insert_with(|| ranges.clone());
+        }
+        if let Some(&bytes) = next.replay.car_bytes.get(&n) {
+            t.car_bytes.entry(n).or_insert(bytes);
+        }
+        additions.push(p);
+    }
+    ensure!(
+        same_running_policy(serde_json::to_value(&allowed)?, serde_json::to_value(next)?),
+        "only new per-epoch inputs may accompany a live assignment extension"
+    );
+    // A new report can overlap an old epoch even if all old pins survived.
+    for &n in &old.assigned {
+        ensure!(
+            old.plan(n)? == next.plan(n)?,
+            "changed existing replay plan for epoch {n}"
+        );
+    }
+    Ok(additions)
 }
 
 #[test]
@@ -156,14 +270,8 @@ impl Runtime {
                 cfg.destination == prior.cfg.destination && cfg.scratch == prior.cfg.scratch,
                 "cannot replace an active destination or scratch binding"
             );
-            if db.epochs()?.iter().any(|e| e.operation.is_some()) || repair::active(db) > 0 {
-                ensure!(
-                    same_running_policy(
-                        serde_json::to_value(&prior.cfg)?,
-                        serde_json::to_value(&cfg)?
-                    ) && release.source_revision == prior.release.source_revision,
-                    "changed runtime deferred until existing jobs drain"
-                );
+            if running(db)? {
+                running_renewal(db, &prior.cfg, &prior.release, &cfg, &release)?;
             }
             prior.release = release;
             prior.cfg = cfg;
@@ -503,6 +611,166 @@ pub(super) fn report(
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    fn extension(dir: &Path) -> Result<(Config, Config)> {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../tools/horizon-old220-peers/fixtures/02-preflight-233-301-target1-offline-publish300.json"
+        );
+        let report: Value = serde_json::from_slice(&fs::read(fixture)?)?;
+        let manifest = |n: u64| -> Result<(PathBuf, String)> {
+            let mut body = report["manifest"].clone();
+            body["first_epoch"] = json!(n);
+            body["last_epoch"] = json!(n);
+            body["publication_boundary_epoch"] = json!(n);
+            body["verification_cohorts"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|e| e["first_epoch"] == n);
+            body.sort_all_objects();
+            let pin = format!("sha256:{}", sha(serde_json::to_vec(&body)?));
+            let path = dir.join(format!("epoch-{n}.json"));
+            publish(
+                &path,
+                &serde_json::to_vec(&json!({"manifest":body,"manifest_fingerprint":pin}))?,
+            )?;
+            Ok((path, pin))
+        };
+        let binding = json!({"path":dir.join("uninstalled"),"sha256":sha("fixture")});
+        let old: Config = serde_json::from_value(json!({
+            "destination":{"account":"1".repeat(32),"bucket":r2::BUCKET,"public_origin":r2::PUBLIC_ORIGIN},
+            "assigned":[233],"rules":binding,"ownership":binding,"uploader":binding,
+            "replay":{"root":dir,"node":binding,"genesis":dir.join("genesis.bin"),"threads":4,
+                "workers":{"solana-v1.7.15":binding},"manifests":BTreeMap::from([manifest(233)?]),
+                "readers":{"233":binding}}
+        }))?;
+        let mut next = old.clone();
+        next.assigned.insert(234);
+        next.ownership.sha256 = sha("next");
+        let (path, pin) = manifest(234)?;
+        next.replay.manifest_for.insert(234, path.clone());
+        next.replay.manifests.insert(path, pin);
+        next.replay.car_bytes.insert(234, 500);
+        next.replay
+            .readers
+            .insert(234, serde_json::from_value(binding)?);
+        Ok((old, next))
+    }
+
+    #[test]
+    fn extension_keeps_prior_plans_and_rejects_ambiguous_or_unrelated_edits() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let (old, next) = extension(tmp.path())?;
+        let additions = singleton_extension(&old, &next)?;
+        assert_eq!(additions, [next.plan(234)?]);
+        assert_eq!(old.plan(233)?, next.plan(233)?);
+        for edit in [
+            |c: &mut Config| {
+                c.assigned.remove(&233);
+            },
+            |c: &mut Config| {
+                c.replay.threads += 1;
+            },
+            |c: &mut Config| {
+                c.replay.node.sha256 = sha("replacement");
+            },
+            |c: &mut Config| {
+                c.replay.readers.remove(&234);
+            },
+            |c: &mut Config| {
+                c.replay.readers.get_mut(&233).unwrap().sha256 = sha("replacement");
+            },
+            |c: &mut Config| {
+                c.replay.car_bytes.insert(235, 1);
+            },
+            |c: &mut Config| {
+                c.replay.car_bytes.insert(233, 1);
+            },
+            |c: &mut Config| {
+                c.limits.staging += 1;
+            },
+        ] {
+            let mut changed = next.clone();
+            edit(&mut changed);
+            assert!(singleton_extension(&old, &changed).is_err());
+        }
+        // The new report resolves for 234, but would also cover 233.
+        let mut overlap = next;
+        let original = overlap.replay.manifest_for[&234].clone();
+        let mut body = serde_json::from_slice::<Value>(&fs::read(&original)?)?["manifest"].take();
+        body["first_epoch"] = json!(233);
+        body.sort_all_objects();
+        let pin = format!("sha256:{}", sha(serde_json::to_vec(&body)?));
+        let path = tmp.path().join("overlap.json");
+        publish(
+            &path,
+            &serde_json::to_vec(&json!({"manifest":body,"manifest_fingerprint":pin}))?,
+        )?;
+        overlap.replay.manifests.remove(&original);
+        overlap.replay.manifest_for.insert(234, path.clone());
+        overlap.replay.manifests.insert(path, pin);
+        overlap.plan(234)?;
+        assert!(singleton_extension(&old, &overlap).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn extension_needs_new_authority_and_sealed_inputs_even_between_orders() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let db = State::open(
+            &tmp.path().join("state"),
+            Some(Campaign::new(node()?, 233, 234, tmp.path().join("data"))?),
+            true,
+        )?;
+        let (old, next) = extension(tmp.path())?;
+        let mut prior = db.epoch(233)?;
+        prior.phase = Phase::Warmup;
+        prior.artifacts.push(Uuid::new_v4());
+        db.save(&mut prior, "parked")?;
+        assert!(running(&db)?);
+        let release = |c: &Config| Release {
+            schema: "generation-supervisor-owner-v1".into(),
+            campaign: db.config.id,
+            node: db.config.node.clone(),
+            boot: boot().unwrap(),
+            destination: c.destination.clone(),
+            scratch_cleanup_prefix: None,
+            exclusive: c.assigned.clone(),
+            rules_sha256: c.rules.sha256.clone(),
+            uploader_sha256: c.uploader.sha256.clone(),
+            source_revision: "1".repeat(40),
+            prior_writer_drained: true,
+            conditional_writes_verified: true,
+            valid_until: 12345,
+            transfers: BTreeMap::new(),
+            offload: None,
+        };
+        let active = release(&old);
+        let check = |r: &Release| {
+            running_renewal(&db, &old, &active, &next, r)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(check(&active).contains("preserve every assignment"));
+        let mut candidate = release(&next);
+        assert!(check(&candidate).contains("unclaimed epoch"));
+        let mut e = db.epoch(234)?;
+        e.inventory = "missing".into();
+        e.imported = true;
+        db.save(&mut e, "missing")?;
+        assert!(check(&candidate).contains("unqualified new epoch"));
+        candidate.valid_until -= 1;
+        assert!(check(&candidate).contains("preserve every assignment"));
+        candidate = release(&next);
+        candidate.offload = Some(next.ownership.clone());
+        assert!(check(&candidate).contains("preserve every assignment"));
+        candidate = release(&next);
+        candidate.source_revision = "2".repeat(40);
+        assert!(check(&candidate).contains("changed runtime"));
+        assert_eq!(db.epoch(233)?, prior);
+        assert_eq!(db.epoch(234)?, e);
+        Ok(())
+    }
+
     #[test]
     fn follow_rejects_a_foreign_or_unsafe_pin_and_retries_without_mutation() -> Result<()> {
         let tmp = tempfile::tempdir()?;
