@@ -955,16 +955,20 @@ impl View {
         let mut detail = self.details(e);
         detail.insert(1, format!("Next   {info}"));
         if let Some(r) = ticket {
+            let turns = format!("{} turn{}", r.turns, if r.turns == 1 { "" } else { "s" });
             if repairs {
-                info = format!("{} open  {} turns  {info}", r.pending, r.turns);
+                info = format!("{} open  {turns}  {info}", r.pending);
+            }
+            if let Some(exit) = &r.replay_exit {
+                info.push_str(&format!("  {exit}"));
             }
             detail.insert(
                 1,
                 format!(
-                    "Ticket {}    {} requests   {} turns   {} open",
+                    "Ticket {}    {} request{}   {turns}   {} open",
                     clip(&label(&r.last), 36),
                     r.count,
-                    r.turns,
+                    if r.count == 1 { "" } else { "s" },
                     r.pending
                 ),
             );
@@ -1033,7 +1037,7 @@ impl View {
                 || self.repairs.get(&e.epoch).is_some_and(|t| t.running)
             {
                 0
-            } else if managed {
+            } else if managed || self.open_ticket(e) {
                 1
             } else if work.is_some_and(|r| r.state() == WorkState::Reviewed) {
                 4
@@ -1073,30 +1077,37 @@ impl View {
     }
 
     pub(super) fn repair_list(&self, width: usize) -> List {
-        let mut items: Vec<_> = self
-            .recovery_rows()
+        // Keep running checks first. Open incidents must not disappear below
+        // pages of historical import reviews and scheduled rechecks.
+        let recovery = self.recovery_rows();
+        let running = recovery.partition_point(|(_, r)| r.state() == WorkState::Running);
+        let mut items: Vec<_> = recovery
             .into_iter()
             .map(|(e, r)| Item {
                 group: Group::Other,
                 ..self.recovery_item(e, r, width, true)
             })
             .collect();
-        items.extend(
-            self.epochs
-                .iter()
-                .filter(|e| {
-                    self.in_scope(e)
-                        && !self.recovery.contains_key(&e.epoch)
-                        && ((e.held && !admitted(e))
-                            || matches!(
-                                e.phase,
-                                Phase::Repair | Phase::Attention | Phase::ValidateFix
-                            )
-                            || self.repairs.contains_key(&e.epoch)
-                            || self.requests.contains_key(&e.epoch))
-                })
-                .map(|e| self.queued_item(e, width, true)),
+        let (open, other): (Vec<_>, Vec<_>) = self
+            .epochs
+            .iter()
+            .filter(|e| {
+                self.in_scope(e)
+                    && !self.recovery.contains_key(&e.epoch)
+                    && ((e.held && !admitted(e))
+                        || matches!(
+                            e.phase,
+                            Phase::Repair | Phase::Attention | Phase::ValidateFix
+                        )
+                        || self.repairs.contains_key(&e.epoch)
+                        || self.requests.contains_key(&e.epoch))
+            })
+            .partition(|e| self.open_ticket(e));
+        items.splice(
+            running..running,
+            open.into_iter().map(|e| self.queued_item(e, width, true)),
         );
+        items.extend(other.into_iter().map(|e| self.queued_item(e, width, true)));
         List {
             header: clip("Epoch  State  Repair            Timing / next step", width),
             local_total: None,

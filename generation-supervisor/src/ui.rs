@@ -323,6 +323,7 @@ struct Revision {
 }
 struct Repair {
     last: String,
+    replay_exit: Option<String>,
     pending: usize,
     turns: usize,
     count: usize,
@@ -744,6 +745,7 @@ impl View {
                     r.get(0)?,
                     Repair {
                         count: r.get(1)?,
+                        replay_exit: None,
                         pending: r.get(2)?,
                         last: r.get(3)?,
                         turns: r.get(4)?,
@@ -753,6 +755,16 @@ impl View {
                 ))
             })? {
                 let (epoch, mut repair) = row?;
+                if repair.pending == 1
+                    && let Some((phase, exit, slot)) =
+                        crate::repair::replay_exit(db, epoch, &repair.last)
+                {
+                    let mut summary = format!("{} · exit {exit}", phase.name());
+                    if let Some(n) = slot {
+                        summary.push_str(&format!(" · last slot {}", grouped(n)));
+                    }
+                    repair.replay_exit = Some(summary);
+                }
                 if repair.pending > 0
                     && let Some(queue) =
                         state::get::<serde_json::Value>(&tx, &format!("repair:{}", repair.last))?
@@ -1009,6 +1021,11 @@ impl View {
             .filter(|_| !admitted(e))
             .map_or_else(|| phase(e), Recovery::stage_name)
     }
+    fn open_ticket(&self, e: &Epoch) -> bool {
+        e.phase == Phase::Repair
+            && !self.recovery.contains_key(&e.epoch)
+            && self.repairs.get(&e.epoch).is_some_and(|r| r.pending > 0)
+    }
     fn repair_counts(&self, width: usize) -> String {
         let count = |state| {
             self.recovery
@@ -1016,28 +1033,42 @@ impl View {
                 .filter(|r| r.state() == state)
                 .count()
         };
-        if self.recovery.is_empty() {
+        let open: usize = self
+            .epochs
+            .iter()
+            .filter(|e| self.in_scope(e) && self.open_ticket(e))
+            .filter_map(|e| self.repairs.get(&e.epoch))
+            .map(|r| r.pending)
+            .sum();
+        if self.recovery.is_empty() && open == 0 {
             return "No repairs scheduled".into();
         }
-        let parts = [
-            (WorkState::Running, "running"),
-            (WorkState::Capacity, "capacity"),
-            (WorkState::Tested, "tested"),
-            (WorkState::Proposal, "proposal"),
-            (WorkState::Reviewed, "analysis only"),
-            (WorkState::Failed, "failed checks"),
-            (WorkState::Retry, "retry"),
-            (WorkState::Queued, "queued"),
-            (WorkState::Recheck, "recheck"),
-            (WorkState::Waiting, "waiting"),
-        ]
-        .into_iter()
-        .filter_map(|(state, name)| {
-            let n = count(state);
-            (n != 0).then(|| (n, format!("{n} {name}")))
-        })
-        .collect::<Vec<_>>();
-        let mut omitted = self.recovery.len();
+        let tickets = (open > 0).then(|| {
+            (
+                open,
+                format!("{open} open ticket{}", if open == 1 { "" } else { "s" }),
+            )
+        });
+        let parts = tickets.into_iter().chain(
+            [
+                (WorkState::Running, "running"),
+                (WorkState::Capacity, "capacity"),
+                (WorkState::Tested, "tested"),
+                (WorkState::Proposal, "proposal"),
+                (WorkState::Reviewed, "analysis only"),
+                (WorkState::Failed, "failed checks"),
+                (WorkState::Retry, "retry"),
+                (WorkState::Queued, "queued"),
+                (WorkState::Recheck, "recheck"),
+                (WorkState::Waiting, "waiting"),
+            ]
+            .into_iter()
+            .filter_map(|(state, name)| {
+                let n = count(state);
+                (n != 0).then(|| (n, format!("{n} {name}")))
+            }),
+        );
+        let mut omitted = self.recovery.len() + open;
         let mut summary = String::new();
         for (n, part) in parts {
             let after = omitted - n;
@@ -1417,6 +1448,9 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
             )?;
         }
         if e.held || e.phase == Phase::Attention || e.phase == Phase::Repair {
+            if let Some(exit) = v.repairs.get(&e.epoch).and_then(|r| r.replay_exit.as_ref()) {
+                writeln!(out, "       Failed replay   {exit}")?;
+            }
             if v.recovery.contains_key(&e.epoch) {
                 writeln!(out, "       Previous reason   {}", label(&e.reason))?;
             } else {
@@ -1501,6 +1535,13 @@ impl View {
         }
         if let Some(minimums) = self.repair_minimums(e) {
             lines.push(minimums);
+        }
+        if let Some(exit) = self
+            .repairs
+            .get(&e.epoch)
+            .and_then(|r| r.replay_exit.as_ref())
+        {
+            lines.push(format!("Failed replay   {exit}"));
         }
         if let Some(action) = self.recovery.get(&e.epoch) {
             lines.extend(action.lines(self.at));
@@ -2490,6 +2531,78 @@ mod tests {
             "INSERT INTO tickets VALUES('test',201,'repair','never shown',NULL)",
             [],
         )?;
+        Ok(())
+    }
+    #[test]
+    fn open_replay_incident_shows_the_failed_stage_not_the_operation_start() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        let mut e = db.epoch(202)?;
+        e.attempt = 1;
+        e.phase = Phase::Repair;
+        e.sample.slot = Some(87_302_111);
+        e.restart_after = state::now() + 300;
+        e.reason = "Review the failure receipt".into();
+        let op = Uuid::new_v4();
+        let message = "Warm up failed: Warm up engine returned Some(1), outputs retained";
+        let spec = serde_json::json!({"attempt":1,"action":"Replay","id":op}).to_string();
+        let result = serde_json::json!({
+            "id":op,"safe":false,"exit":1,"error":message,"spec_sha256":state::sha(&spec),
+            "private":"Bearer NEVER_PRINT"
+        });
+        db.conn.execute(
+            "INSERT INTO effects VALUES(?,202,1,100,'warmup',?,?)",
+            rusqlite::params![op.to_string(), spec, result.to_string()],
+        )?;
+        let id = db.transaction(|c| {
+            state::record(c, &mut e, "incident")?;
+            crate::repair::issue(c, &e, Phase::Generate, message)
+        })?;
+        let before = reader.conn.total_changes();
+        let mut view = View::read(&reader)?;
+        assert!(view.repair_counts(100).contains("1 open ticket"));
+        view.recovery.insert(
+            201,
+            serde_json::from_value(serde_json::json!({
+                "stage":"Reviewed","detail":"Previous check","checked":state::now(),"due":0
+            }))?,
+        );
+        let expected = "Generate · exit 1 · last slot 87,302,111";
+        for list in [view.lanes(180), view.repair_list(140)] {
+            let row = &list.items[0];
+            assert_eq!(row.key, "epoch:202");
+            assert!(row.rows[0].contains(expected), "{}", row.rows[0]);
+            assert!(row.rows[0].contains("Recheck in"));
+            assert!(row.detail.join(" ").contains(expected));
+            assert!(row.detail.join(" ").contains("1 request   1 turn   1 open"));
+            assert!(!row.detail.join(" ").contains("NEVER_PRINT"));
+        }
+        assert!(text(&reader, true)?.contains(expected));
+        assert!(!text(&reader, false)?.contains("NEVER_PRINT"));
+        assert_eq!(reader.conn.total_changes(), before);
+        // Later attempts and corrupt evidence must not inherit this exit.
+        db.conn
+            .execute("UPDATE effects SET result=json_set(result,'$.exit',0)", [])?;
+        assert!(!text(&reader, true)?.contains(expected));
+        db.conn
+            .execute("UPDATE effects SET result=?", [result.to_string()])?;
+        e.attempt += 1;
+        db.save(&mut e, "new attempt")?;
+        assert!(!text(&reader, true)?.contains(expected));
+        e.attempt -= 1;
+        db.save(&mut e, "original")?;
+        db.conn.execute(
+            "UPDATE evidence SET data=data||' ' WHERE kind='repair_failure'",
+            [],
+        )?;
+        assert!(!text(&reader, true)?.contains(expected));
+        db.conn.execute(
+            "UPDATE evidence SET data=rtrim(data) WHERE kind='repair_failure'",
+            [],
+        )?;
+        assert!(text(&reader, true)?.contains(expected));
+        db.conn
+            .execute("UPDATE tickets SET result='{}' WHERE id=?", [id])?;
+        assert!(!text(&reader, true)?.contains(expected));
         Ok(())
     }
     #[test]
@@ -3892,6 +4005,7 @@ mod tests {
             203,
             Repair {
                 count: 1,
+                replay_exit: None,
                 pending: 1,
                 turns: 0,
                 last: "incident".into(),

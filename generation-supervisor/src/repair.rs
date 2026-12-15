@@ -669,6 +669,54 @@ fn evidence(c: &Connection, e: u64, kind: &str, hash: &str) -> Result<Value> {
     Ok(serde_json::from_str(&raw)?)
 }
 
+/// Read-only display for an open replay incident. Older guardians wrote
+/// "Warm up" for the entire operation, even after generation had started.
+/// Use the ticket phase and last sample, never a parsed error string.
+pub(crate) fn replay_exit(db: &State, epoch: u64, id: &str) -> Option<(Phase, u8, Option<u64>)> {
+    let c = &db.conn;
+    let t = lookup(c, id).ok()?;
+    if t.epoch != epoch
+        || t.session != format!("{}:{epoch}", db.config.id)
+        || !matches!(t.failed_phase, Phase::Warmup | Phase::Generate)
+        || !pending(c, &t).ok()?
+    {
+        return None;
+    }
+    let f = evidence(c, epoch, "repair_failure", &t.evidence).ok()?;
+    let action = &f["diagnostics"]["actions"][0];
+    let exit = u8::try_from(action["exit"].as_u64()?).ok()?;
+    if exit == 0
+        || action["guard_safe"] != false
+        || f["campaign"] != json!(db.config.id)
+        || f["epoch"] != epoch
+        || f["attempt"] != t.attempt
+        || f["phase"] != json!(t.failed_phase)
+        || f["reason_sha"] != t.reason_sha
+    {
+        return None;
+    }
+    let op = action["id"].as_str()?;
+    let (spec, result): (String, String) = c
+        .query_row(
+            "SELECT spec,result FROM effects WHERE id=? AND epoch=? AND kind='warmup'",
+            params![op, epoch],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok()?;
+    let order: Value = serde_json::from_str(&spec).ok()?;
+    let r: Value = serde_json::from_str(&result).ok()?;
+    (order["action"] == "Replay"
+        && order["id"] == op
+        && order["attempt"] == t.attempt
+        && action["spec_sha"] == sha(&spec)
+        && r["spec_sha256"] == action["spec_sha"]
+        && r["id"] == op
+        && r["exit"] == exit
+        && r["safe"] == false
+        && sha(r["error"].as_str()?) == t.reason_sha)
+        .then_some((t.failed_phase, exit, f["sample"]["slot"].as_u64()))
+}
+
 #[derive(Clone)]
 struct Task {
     cfg: Config,

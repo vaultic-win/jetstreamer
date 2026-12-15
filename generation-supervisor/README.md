@@ -48,6 +48,8 @@ Tabs 1–5 share the same dashboard and tab positions. The Lanes view separates 
 
 The capacity line separates the assigned queue from repairs, holds and unassigned epochs. Queued work still needs a fresh fit. If the viewer lacks a current assignment for this controller and intake range, it shows pending work without guessing eligibility. A repair countdown marks the next ticket check. Restarting replay requires a separate retry decision.
 
+Open replay tickets show the failed stage, exit code and last sampled slot when the ticket evidence matches the current attempt and saved worker result. Press Enter for details on narrow screens. The last slot records observed progress and does not establish the cause of failure or a safe restart point.
+
 The TUI uses AM/PM and localizes each timestamp independently, including the daylight saving transition. Set `TZ` to an IANA zone such as `Europe/Paris` or `UTC` to override it. Otherwise the viewer uses the system zone, defaulting to `America/New_York` on UTC or unconfigured hosts. The calendar and delivery counts use the same absolute completion times from the saved plan. A partial final week is marked. Longer forecasts group whole weeks to fit.
 
 ### Size and ratio columns
