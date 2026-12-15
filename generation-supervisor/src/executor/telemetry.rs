@@ -193,6 +193,7 @@ fn replay_hint(line: &[u8], previous: ReplayHint) -> ReplayHint {
 #[derive(Default)]
 pub(super) struct Counters {
     pub(super) replay: Option<replay::Progress>,
+    pub(super) replay_at: i64,
     pub(super) replay_hint: ReplayHint,
     pub(super) replay_stderr: String,
     replay_job: bool,
@@ -203,7 +204,7 @@ impl Counters {
     pub(super) fn new(action: &Action) -> Shared {
         let mut job = Self::default();
         match action {
-            Action::Replay => job.replay_job = true,
+            Action::Replay | Action::DiagnosticReplay { .. } => job.replay_job = true,
             Action::Deliver { plan, .. } => {
                 job.delivery = Some(Delivery {
                     epoch: plan.epoch,
@@ -228,6 +229,7 @@ impl Counters {
                     .is_some_and(|old| !old.warmup && next.warmup)
             {
                 self.replay = Some(next);
+                self.replay_at = crate::state::now();
             }
         } else if stderr && let Some(d) = self.delivery.as_mut() {
             d.observe(line);

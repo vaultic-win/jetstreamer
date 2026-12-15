@@ -2,7 +2,7 @@
 //! operations or scheduling run on redraw. Commands are requests to the owner.
 use crate::{
     engine,
-    planner::{self, Forecast, Plan},
+    planner::{self, Forecast, Plan, diagnostic_replay},
     state::{self, Epoch, Phase, State},
     storage::{self, StorageSummary},
 };
@@ -247,6 +247,9 @@ fn meter(p: f64, w: usize) -> String {
     format!("{}{}", "━".repeat(filled), "─".repeat(w - filled))
 }
 fn phase(e: &Epoch) -> String {
+    if diagnostic_replay(e) {
+        return "Diagnostic replay".into();
+    }
     if let Some(o) = &e.owner
         && e.phase == Phase::External
         && o.matched
@@ -792,7 +795,11 @@ impl View {
                     } else {
                         &status
                     };
-                    repair.replay_exit = Some(format!("Agent {label} · {detail}"));
+                    repair.replay_exit = Some(if detail.is_empty() {
+                        format!("Agent {label}")
+                    } else {
+                        format!("Agent {label} · {detail}")
+                    });
                 }
                 repairs.insert(epoch, repair);
             }
@@ -954,7 +961,11 @@ impl View {
         ))
     }
     fn forecast(&self, e: &Epoch) -> Option<&Forecast> {
-        self.forecasts.get(&e.epoch)
+        // A repair can start or drain between plans. Keep an older
+        // production percentage or ETA out of the diagnostic display.
+        self.forecasts.get(&e.epoch).filter(|f| {
+            f.stages.first().is_some_and(|s| s.phase == Phase::Repair) == diagnostic_replay(e)
+        })
     }
     fn in_scope(&self, e: &Epoch) -> bool {
         self.intake.revision == 0 || self.intake.includes(e.epoch)
@@ -1215,14 +1226,14 @@ impl View {
         }
         Some(counts)
     }
-    fn lane_activity(&self) -> (usize, &'static str) {
-        let active = self
-            .epochs
-            .iter()
-            .filter(|e| self.in_scope(e) && admitted(e))
-            .count();
-        let label = if self.stale() { "last seen" } else { "active" };
-        (active, label)
+    fn lane_activity(&self) -> (usize, String) {
+        let active = self.active();
+        let diagnostics = active.iter().filter(|e| diagnostic_replay(e)).count();
+        let mut label = String::from(if self.stale() { "last seen" } else { "active" });
+        if diagnostics > 0 {
+            label.push_str(&format!(" · {diagnostics} diagnostic"));
+        }
+        (active.len(), label)
     }
     fn activity(&self) -> String {
         let (active, label) = self.lane_activity();
@@ -1435,6 +1446,13 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
             v.progress(e),
             v.schedule(e)
         )?;
+        if diagnostic_replay(e) {
+            writeln!(
+                out,
+                "       Private run · {} · no production credit",
+                v.diagnostic_progress(e)
+            )?;
+        }
         if let Some(line) = v.traffic_line(e) {
             writeln!(out, "       {line}")?;
         }
@@ -1470,7 +1488,11 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
         }
         if e.held || e.phase == Phase::Attention || e.phase == Phase::Repair {
             if let Some(exit) = v.repairs.get(&e.epoch).and_then(|r| r.replay_exit.as_ref()) {
-                writeln!(out, "       Failed replay   {exit}")?;
+                if diagnostic_replay(e) {
+                    writeln!(out, "       Repair ticket   {exit}")?;
+                } else {
+                    writeln!(out, "       Failed replay   {exit}")?;
+                }
             }
             if v.recovery.contains_key(&e.epoch) {
                 writeln!(out, "       Previous reason   {}", label(&e.reason))?;
@@ -1554,6 +1576,9 @@ impl View {
         } else if !self.active_scope(e) {
             lines.push("Outside active range · no new work will be started".into());
         }
+        if diagnostic_replay(e) {
+            lines.push("Private replay for the open ticket. Production progress and delivery are unchanged.".into());
+        }
         if let Some(minimums) = self.repair_minimums(e) {
             lines.push(minimums);
         }
@@ -1562,7 +1587,11 @@ impl View {
             .get(&e.epoch)
             .and_then(|r| r.replay_exit.as_ref())
         {
-            lines.push(format!("Failed replay   {exit}"));
+            if diagnostic_replay(e) {
+                lines.push(format!("Repair ticket   {exit}"));
+            } else {
+                lines.push(format!("Failed replay   {exit}"));
+            }
         }
         if let Some(action) = self.recovery.get(&e.epoch) {
             lines.extend(action.lines(self.at));
@@ -1605,7 +1634,7 @@ impl View {
             }
         }
         let sample = &e.sample;
-        if sample.at > 0 {
+        if sample.at > 0 && (!diagnostic_replay(e) || sample.at >= e.since) {
             let mut measurements = vec![];
             if let Some(bytes) = sample.ram {
                 measurements.push(format!("RAM {}", size(bytes)));
@@ -1768,7 +1797,7 @@ impl View {
             };
             let p = if e.delivery_complete() {
                 "100%".into()
-            } else if ready(e) || e.held || !admitted(e) {
+            } else if ready(e) || e.held || !admitted(e) || diagnostic_replay(e) {
                 "—".into()
             } else {
                 f.map_or_else(|| "—".into(), |f| pct(f.epoch_pct))
@@ -2554,6 +2583,74 @@ mod tests {
         )?;
         Ok(())
     }
+    #[test]
+    fn diagnostic_replay_keeps_repair_visible_without_counting_production() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        let _online = engine::register(&db, true)?;
+        plan(&db)?;
+        let now = state::now();
+        state::put(&db.conn, "owners_checked", &(db.generation, now))?;
+        let mut e = db.epoch(201)?;
+        e.held = false;
+        e.phase = Phase::Repair;
+        e.operation = Some(Uuid::new_v4());
+        e.reason = "Diagnostic replay for this ticket".into();
+        e.since = now - 90;
+        e.sample = state::Sample {
+            at: now,
+            slot: Some(87_000_001),
+            resident: 10_000_000_000,
+            ram: Some(4_000_000_000),
+            sps: Some(3.25),
+            ..Default::default()
+        };
+        db.save(&mut e, "diagnostic")?;
+        let mut v = View::read(&reader)?;
+        v.at = now;
+        assert!(v.forecast(&e).is_none()); // Old production plan.
+        assert_eq!(v.remaining(), 3);
+        assert!(v.capacity().contains("1 active · 1 diagnostic"));
+        assert!(v.capacity().contains("Est. idle 0/1"));
+        let lanes = v.lanes(170);
+        let diagnostic = &lanes.items[0];
+        assert_eq!(diagnostic.key, "epoch:201");
+        for part in ["Diag", "Diagnostic", "1m 30s", "3.25", "Slot 87,000,001"] {
+            assert!(
+                diagnostic.rows[0].contains(part),
+                "{part} in {}",
+                diagnostic.rows[0]
+            );
+        }
+        let total = lanes.local_total.unwrap();
+        assert!(total.contains("4.0GB") && total.contains("10.0GB"));
+        assert!(!total.contains("3.25"));
+        let detail = diagnostic.detail.join(" ");
+        assert!(detail.contains("Diagnostic replay") && detail.contains("ETA —"));
+        assert!(!detail.contains("15.0%"));
+        assert!(text(&reader, true)?.contains("Private run · Slot 87,000,001"));
+
+        // A running chat does not replace the private operation. When the
+        // operation drains, the same ticket returns to the repair queue.
+        v.repairs.get_mut(&201).unwrap().running = true;
+        let row = |v: &View| v.repair_list(135).items[0].rows[0].clone();
+        assert!(row(&v).contains("Slot 87,000,001"));
+        assert!(!row(&v).contains("Repair in progress"));
+        v.epochs[0].sample.slot = None;
+        v.epochs[0].sample.bytes = Some(2_000_000_000);
+        assert!(row(&v).contains("Copied 2.0GB"));
+        v.epochs[0].sample.verifying_since = Some(now);
+        assert!(row(&v).contains("Checking snapshot"));
+        v.epochs[0].sample.at = now - 100;
+        assert!(row(&v).contains("Awaiting sample"));
+        v.controller = None;
+        assert!(row(&v).contains("Owner stale"));
+        v.controller = Some(db.generation);
+        v.epochs[0].operation = None;
+        assert!(row(&v).contains("Repair in progress"));
+        assert!(v.active().is_empty());
+        Ok(())
+    }
+
     #[test]
     fn open_replay_incident_shows_the_failed_stage_not_the_operation_start() -> Result<()> {
         let (_dir, db, reader) = sample()?;

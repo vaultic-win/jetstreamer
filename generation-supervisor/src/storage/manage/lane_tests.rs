@@ -788,6 +788,12 @@ fn managed_snapshot_parks_after_deadline_and_returns_to_same_attempt() -> Result
         "UPDATE tickets SET request=json_set(request,'$.created',?)",
         [now() - 10801],
     )?;
+    // The same expired ticket is protected from both ordinary parking and
+    // pressure offers as soon as persistent repair is enabled, even if the
+    // first investigation has yet to run.
+    state::put(&f.db.conn, "lane-agent-generation", &f.db.generation)?;
+    assert!(offer(&s, &f.db, &s.load(id)?, &plan, &l)?.is_none());
+    state::put(&f.db.conn, "lane-agent-generation", &0)?;
     let candidate = offer(&s, &f.db, &s.load(id)?, &plan, &l)?.unwrap();
     assert!(candidate.next_use_in_secs > 10800);
     let set = s.park_for_controller(

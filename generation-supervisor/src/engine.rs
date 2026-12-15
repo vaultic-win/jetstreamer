@@ -25,6 +25,7 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+pub(crate) mod diagnostic;
 mod handoff;
 pub(crate) mod relief;
 mod routes;
@@ -1112,6 +1113,7 @@ fn fit(
     cfg: &Config,
     plan: &planner::Plan,
     offload: Option<&storage::Offload>,
+    reproduce: Option<&[usize]>,
 ) -> Result<Option<Placement>> {
     ensure!(
         e.private_tail == cfg.replay.private_tails.get(&e.epoch).copied(),
@@ -1302,7 +1304,15 @@ fn fit(
         }
     }
     disk = disk.saturating_add(queue_charge(h.free.saturating_sub(disk), &mut pending));
-    let free = cpu_candidates(&h.cores, &in_use)?;
+    let mut free = cpu_candidates(&h.cores, &in_use)?;
+    // Keep the failed lane's physical cores when still available. A queued
+    // reproduction must never displace an owner to reclaim old affinity.
+    if let Some(prior) = reproduce
+        && prior.len() == l.cpu_per_lane
+        && prior.iter().all(|cpu| free.contains(cpu))
+    {
+        free.sort_by_key(|c| !prior.contains(c));
+    }
     let request = repair::resource_request(db, e)?.unwrap_or_default();
     if h.free.saturating_sub(disk) < request.min_disk_bytes
         || h.ram.saturating_sub(ram) < request.min_ram_bytes
@@ -1315,7 +1325,12 @@ fn fit(
         Phase::Planned | Phase::Acquire => l.ram_per_lane.min(4 * planner::GIB),
         _ => l.ram_per_lane,
     };
-    let remaining = if e.imported {
+    let remaining = if reproduce.is_some() {
+        // Snapshot duplication is part of this operation, even for a
+        // retained local input. Do not borrow another writer’s guard.
+        e.snapshot_bytes
+            .saturating_add(l.guard_margin.max(l.staging))
+    } else if e.imported {
         e.snapshot_bytes.saturating_add(l.staging)
     } else {
         planner::stage_bytes(e, l)
@@ -1325,7 +1340,7 @@ fn fit(
         .context("restore peak overflow")?;
     // The smaller physical reservation is for placement only. Order.memory
     // still installs the full, immutable cgroup limit.
-    let reserve = if e.phase == Phase::Warmup {
+    let reserve = if e.phase == Phase::Warmup && reproduce.is_none() {
         model.replay(e, ram_cost)
     } else {
         ram_cost
@@ -1372,6 +1387,7 @@ fn admit(
     release: &Release,
     hash: &str,
     preferred: &mut Option<storage::ResumeRequest>,
+    diagnostics: bool,
 ) -> Result<bool> {
     if db.paused()?
         || !snapshot_ok(db, cfg)?
@@ -1432,6 +1448,11 @@ fn admit(
             _ => {}
         }
     }
+    // A newly failed replay keeps first refusal on its lane. Existing
+    // backlog can backfill only after normal dispatch and restore choices.
+    if diagnostics && diagnostic::admit(db, cfg, release, hash, &plan, &repairing, true)? {
+        return Ok(true);
+    }
     for mut e in ready {
         // Reconciliation can precede placement by hours. A replacement
         // controller must still run the approved remedy on this attempt.
@@ -1446,7 +1467,7 @@ fn admit(
             continue;
         }
         let key = format!("fit:{}", e.epoch);
-        let checked = fit(db, &e, cfg, &plan, offload.as_ref());
+        let checked = fit(db, &e, cfg, &plan, offload.as_ref(), None);
         let Ok(fitted) = checked else {
             gate(&db.conn, &key, checked.map(|_| ()))?;
             continue;
@@ -1593,6 +1614,9 @@ fn admit(
         }
         return Ok(true);
     }
+    if diagnostics {
+        return diagnostic::admit(db, cfg, release, hash, &plan, &repairing, false);
+    }
     Ok(false)
 }
 fn fault(c: &Connection, e: &mut Epoch, phase: Phase, reason: &str) -> Result<()> {
@@ -1709,6 +1733,9 @@ fn delivery_measurement(c: &Connection, order: &Order, end: i64) -> Result<()> {
 }
 fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<()> {
     let n = e.epoch;
+    if matches!(order.action, Action::DiagnosticReplay { .. }) {
+        return diagnostic::finish(db, e, order, Some(r));
+    }
     let phase = e.phase;
     ensure!(
         e.operation == Some(order.id)
@@ -1772,6 +1799,7 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
  }
  e.restart_after=0;
  match &order.action{
+ Action::DiagnosticReplay { .. } => bail!("diagnostic cannot enter production"),
  Action::Probe(_)=>{
  order.plan.accept_preflight(&serde_json::to_vec(&r.result)?)?;
  put(c,&format!("metadata:{n}"),&r.result)?;
@@ -1877,12 +1905,20 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
         order.plan.epoch == e.epoch && order.attempt == e.attempt && order.node == db.config.node,
         "intent binding mismatch"
     );
+    let diagnostic = matches!(order.action, Action::DiagnosticReplay { .. });
+    ensure!(
+        diagnostic == (e.phase == Phase::Repair),
+        "wrong operation purpose"
+    );
+    if diagnostic {
+        diagnostic::check_running(db, e, &order)?;
+    }
     match order.check()? {
         Check::Starting | Check::DrainPending => {}
         Check::Running(o, p) => {
             let o = *o;
-            let changed =
-                e.owner.as_ref() != Some(&o) || p.as_ref().is_some_and(|x| x.phase != e.phase);
+            let changed = e.owner.as_ref() != Some(&o)
+                || (!diagnostic && p.as_ref().is_some_and(|x| x.phase != e.phase));
             if changed
                 || p.as_ref().is_some_and(|x| {
                     x.sample.at > e.sample.at
@@ -1892,7 +1928,7 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                 // Read from the authenticated per-order cgroup. This works
                 // across controller upgrades without modifying worker receipts.
                 let memory = p.as_ref().and_then(|progress| {
-                    let prior = (progress.phase == e.phase
+                    let prior = ((diagnostic || progress.phase == e.phase)
                         && e.owner.as_ref().is_some_and(|old| {
                             old.iid == o.iid && old.cgroup == o.cgroup && old.boot == o.boot
                         }))
@@ -1903,20 +1939,27 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                 db.transaction(|c| {
                     e.owner = Some(o.clone());
                     if let Some(p) = p {
-                        if matches!(order.action, Action::Deliver { .. }) {
+                        if diagnostic {
+                            e.reason = format!("Diagnostic replay · {}", p.phase.name());
+                        } else if matches!(order.action, Action::Deliver { .. }) {
                             advance_delivery(c, e, p.phase)?;
                         } else {
                             e.transition(p.phase, p.phase.name())?;
                         }
                         e.sample = p.sample;
                         e.sample.memory = memory;
-                        if matches!(order.action, Action::Replay | Action::Deliver { .. }) {
+                        if matches!(
+                            order.action,
+                            Action::Replay
+                                | Action::DiagnosticReplay { .. }
+                                | Action::Deliver { .. }
+                        ) {
                             e.sample.jet_bytes = sizes::jet(&order.plan, &o.cgroup);
                         }
                         if let Some(m) = memory {
                             e.sample.ram = Some(m.current);
                         }
-                    } else {
+                    } else if !diagnostic {
                         e.reason = format!("{} · guardian matched", e.phase.name());
                     }
                     record(c, e, "progress")
@@ -1926,6 +1969,10 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
         }
         Check::Closed(r) => {
             finished(db, e, &order, &r)?;
+            dirty = true;
+        }
+        Check::Lost if diagnostic => {
+            diagnostic::finish(db, e, &order, None)?;
             dirty = true;
         }
         Check::Lost => {
@@ -2944,6 +2991,7 @@ fn plan_after_work(db: &State, limits: &Limits, replanned: i64) -> Result<i64> {
 }
 
 pub struct Options {
+    pub diagnostic_replays: bool,
     pub follow: bool,
     pub recovery: Option<crate::recovery::Options>,
     pub config: Option<Config>,
@@ -2953,6 +3001,13 @@ pub struct Options {
     pub resume: bool,
 }
 pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
+    ensure!(
+        !options.diagnostic_replays
+            || (options.recovery.as_ref().is_some_and(|r| r.repair_lanes)
+                && (options.follow || options.config.is_some())
+                && !options.once),
+        "diagnostic replays require live execution with repair lanes"
+    );
     if let Some(ref pin) = options.offload {
         ensure!(
             options.config.is_none() && options.recovery.is_none() && !options.follow,
@@ -3166,7 +3221,14 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                             .flatten()
                             .is_none()
                     {
-                        let admitted = admit(db, cfg, release, &hash, &mut preferred);
+                        let admitted = admit(
+                            db,
+                            cfg,
+                            release,
+                            &hash,
+                            &mut preferred,
+                            options.diagnostic_replays,
+                        );
                         dirty |= matches!(admitted, Ok(true));
                         gate(&db.conn, "admission", admitted.map(|_| ()))?;
                     }

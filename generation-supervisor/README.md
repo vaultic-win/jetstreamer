@@ -153,7 +153,7 @@ Up to six isolated Astra Ultra turns can review source concurrently. The control
 
 The import checker cannot apply edits, start a replay, publish to R2, release an owner or clean imported files. A reviewed correction must land in the repository and be selected by revision on restart. Older invocations using `--recover` and `recovery` still work.
 
-For [persistent epoch repair goals](README-replay.md#dedicated-repair-goals), add `--repair-lanes` to the controller command above. This includes crash investigation, a separate code PR workflow and verified handback. A local repair stays protected unless the agent requests offload and the coordinator confirms pressure.
+For [persistent epoch repair goals](README-replay.md#dedicated-repair-goals), add `--repair-lanes` to the controller command above. This includes crash investigation, a separate code PR workflow and verified handback. Add `--diagnostic-replays` to give a failed local replay up to three hours in its own lane. A managed repair stays local unless the agent requests offload and the coordinator confirms critical disk pressure.
 
 For one-shot advice on stopped local replays, add `--investigate-replay` to the `run --repair-source` command above. This separate opt-in permits paid, advisory model calls for pending failures with valid receipts. It leaves retry and approval decisions unchanged. See [Investigate a stopped replay](README-replay.md#investigate-a-stopped-replay) for evidence and privacy limits.
 

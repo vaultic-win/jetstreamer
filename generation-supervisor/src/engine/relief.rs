@@ -7,6 +7,7 @@ pub(crate) const REASON: &str = "pressure yield";
 
 #[derive(Clone, Copy)]
 struct Candidate {
+    diagnostic: bool,
     epoch: u64,
     elapsed: i64,
     disk: u64,
@@ -20,18 +21,24 @@ fn select(rows: &[Candidate], disk: u64, ram: u64) -> Option<u64> {
     rows.iter()
         .filter(|r| (disk > 0 && r.disk > 0) || (ram > 0 && r.ram > 0))
         .min_by_key(|r| {
-            // Paying the largest fraction of any unresolved shortage takes
+            // Stop speculative work before costing a production lane.
+            // Within a class, paying the largest fraction of a shortage takes
             // priority. Among sufficient lanes lose the least replay time.
             let gap = |want: u64, have: u64| {
                 u128::from(want.saturating_sub(have)) * 1_000_000 / u128::from(want.max(1))
             };
-            (gap(disk, r.disk) + gap(ram, r.ram), r.elapsed, r.epoch)
+            (
+                !r.diagnostic,
+                gap(disk, r.disk) + gap(ram, r.ram),
+                r.elapsed,
+                r.epoch,
+            )
         })
         .map(|r| r.epoch)
 }
 
 pub(super) fn check(db: &State, cfg: &Config) -> Result<()> {
-    if db.paused()? || cfg.production_prefix(db).is_none() {
+    if db.paused()? {
         return Ok(());
     }
     let at = now();
@@ -57,14 +64,23 @@ pub(super) fn check(db: &State, cfg: &Config) -> Result<()> {
             || e.imported
             || e.landed.is_some()
             || !cfg.assigned.contains(&e.epoch)
-            || !matches!(e.phase, Phase::Generate | Phase::Warmup)
+            || !matches!(e.phase, Phase::Generate | Phase::Warmup | Phase::Repair)
         {
             continue;
         }
         let o = effect(db, id)?;
-        if !matches!(o.action, Action::Replay) {
-            continue;
-        }
+        let diagnostic = match (&o.action, e.phase) {
+            (Action::DiagnosticReplay { .. }, Phase::Repair) => {
+                diagnostic::check_running(db, e, &o)?;
+                true
+            }
+            (Action::Replay, Phase::Warmup | Phase::Generate)
+                if cfg.production_prefix(db).is_some() =>
+            {
+                false
+            }
+            _ => continue,
+        };
         if o.dir.join("yield").try_exists()? {
             return Ok(());
         }
@@ -74,9 +90,16 @@ pub(super) fn check(db: &State, cfg: &Config) -> Result<()> {
             continue;
         }
         candidates.push(Candidate {
+            diagnostic,
             epoch: e.epoch,
             elapsed: at.saturating_sub(o.issued),
-            disk: e.sample.resident.saturating_sub(e.snapshot_bytes),
+            // Diagnostic writes include their own copy. Yield stops growth,
+            // it never credits these bytes back to available space.
+            disk: if diagnostic {
+                e.sample.resident
+            } else {
+                e.sample.resident.saturating_sub(e.snapshot_bytes)
+            },
             // Clean file cache already contributes to MemAvailable.
             ram: crate::memory::local(e, &db.config.node, &host.boot, at)
                 .map_or_else(|| e.sample.ram.unwrap_or_default(), |m| m.anon),
@@ -123,6 +146,7 @@ mod tests {
     #[test]
     fn one_sufficient_victim_with_least_elapsed_work() {
         let c = |epoch, elapsed, disk, ram| Candidate {
+            diagnostic: false,
             epoch,
             elapsed,
             disk,
@@ -139,5 +163,16 @@ mod tests {
         assert_eq!(select(&rows, 200, 10), Some(208));
         assert_eq!(select(&rows, 500, 0), Some(208));
         assert_eq!(select(&[], 1, 0), None);
+        let copy = Candidate {
+            diagnostic: true,
+            ..c(294, 800, 1, 0)
+        };
+        let mixed = [rows[0], copy];
+        assert_eq!(select(&mixed, 200, 0), Some(294));
+        assert_eq!(select(&mixed, 0, 10), Some(208));
+        assert_eq!(
+            select(&[rows[0], Candidate { ram: 1, ..copy }], 0, 10),
+            Some(294)
+        );
     }
 }

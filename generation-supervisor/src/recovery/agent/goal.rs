@@ -788,7 +788,12 @@ pub(crate) fn run(
     let original = cfg.blob(file).map_err(|_| Failure::Source)?;
     let snippet = excerpt(&original, anchor).map_err(|_| Failure::Source)?;
     let failure = &context["request"]["incident"];
-    let note = capture_note(failure);
+    let mut note = capture_note(failure);
+    if context["request"].get("diagnostic_replay").is_some() {
+        note["diagnostic_guidance"] = json!(
+            "The original incident and the isolated diagnostic_replay are separate runs. Compare their evidence and use any checked stderr excerpt from the diagnostic. While it runs, investigate from available facts. Progress is not a failure location. A timeout, interruption or successful reproduction attempt does not establish a fix or authorize a production retry."
+        );
+    }
     let sources = references(focus, &failure["capture"], |path| cfg.blob(path));
     let incident = context["request"]["incident"]["failure_sha256"]
         .as_str()
@@ -841,11 +846,16 @@ pub(crate) fn run(
     if !server.confirmed(thread, &objective, &goal_status) {
         publish(&marker, b"completed").map_err(|_| Failure::Session)?;
     }
-    let question = json!({"goal_status":goal_status,"task":POLICY,"incident":incident,"cycle":cycle,
+    let mut question = json!({"goal_status":goal_status,"task":POLICY,"incident":incident,"cycle":cycle,
         "replay_evidence":note,
         "question":"Choose one outcome now. request_more_time continues investigation with the selected next focus or submits a code proposal for a PR. Use reset_goal only if the goal itself stalled. Resetting cannot recover missing logs, grant new access or supply a retry basis. For missing evidence, use request_more_time and identify the precise evidence needed or a new source focus. offload_for_capacity requires measured pressure=true. resolved_retry hands control back when fairly certain replay or verification will succeed and the goal is complete. Copy retry_basis.id to basis and retry_basis.restart_stage to restart_stage exactly. If retry_basis is absent do not retry. For every other outcome use empty basis and restart_stage=false. Always supply the boolean. Never propose deletion paths. Only the coordinator can clean stage files or retry. No patch with resolved_retry. A code fix must pass verification, merge by PR into account-updates and be qualified before completion.",
         "source_allowed":source_allowed(&context["request"]["incident"]),
         "target":file,"retry_basis":context["request"]["retry_basis"],"pressure":context["request"]["capacity_pressure"]});
+    // A resumed, already completed goal goes straight to disposition.
+    // Supply current diagnostic facts even if that goal predates the drain.
+    if let Some(replay) = context["request"].get("diagnostic_replay") {
+        question["diagnostic_replay"] = replay.clone();
+    }
     let decision = server.decide(thread, question, &mut comments)?;
     if goal_status == "complete" && decision.outcome != Outcome::ResolvedRetry {
         let blocked = server.rpc(

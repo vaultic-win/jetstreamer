@@ -434,6 +434,11 @@ struct Step {
 }
 impl Step {
     fn duration(&self, q: f64) -> i64 {
+        // The diagnostic window is a fixed reservation, not a production
+        // duration learned from replay timings.
+        if self.phase == Phase::Repair {
+            return self.base as i64;
+        }
         let secs = if self.times.len() >= 10 {
             self.times[(q * (self.times.len() - 1) as f64).round() as usize]
         } else {
@@ -487,8 +492,9 @@ struct Task<'a> {
     stages: Vec<Step>,
     restore: Restore,
     reserve: u64,
-    // Intake, generation and publication each own their own resources.
-    needs: [Use; 3],
+    // An active diagnostic and the subsequent production attempt have
+    // separate windows, even when the same lane can be reused.
+    needs: [Use; 4],
     pct: f64,
     epoch_pct: f64,
     progress_note: &'static str,
@@ -525,6 +531,11 @@ impl Task<'_> {
 }
 fn live(e: &Epoch) -> bool {
     e.operation.is_some() || e.owner.as_ref().is_some_and(|o| o.matched)
+}
+/// Only the guardian sets an operation on a repair ticket. A repair
+/// conversation or a retained reason alone does not reserve a replay lane.
+pub(crate) fn diagnostic_replay(e: &Epoch) -> bool {
+    e.phase == Phase::Repair && e.operation.is_some()
 }
 fn proof_only(e: &Epoch) -> bool {
     matches!(e.phase, Phase::ReadyPair | Phase::Landed)
@@ -603,10 +614,12 @@ fn is_delivery(p: Phase) -> bool {
 const INTAKE: usize = 0;
 const REPLAY: usize = 1;
 const PUBLISH: usize = 2;
+const DIAGNOSTIC: usize = 3;
 fn window(p: Phase) -> usize {
     match p {
         Phase::Planned | Phase::Preflight | Phase::Acquire => INTAKE,
         Phase::Warmup | Phase::Generate => REPLAY,
+        Phase::Repair => DIAGNOSTIC,
         _ => PUBLISH,
     }
 }
@@ -651,6 +664,11 @@ fn stage_bytes_at(e: &Epoch, phase: Phase, l: &Limits, at: i64, snapshot_prior: 
             size.saturating_sub(resident).saturating_add(l.staging)
         }
         Phase::Warmup | Phase::Generate => l.guard_margin.max(l.staging),
+        // The diagnostic owns a separate private snapshot through drain.
+        Phase::Repair if diagnostic_replay(e) => l
+            .guard_margin
+            .max(l.staging)
+            .saturating_add(e.snapshot_bytes),
         _ => l.staging,
     }
 }
@@ -830,11 +848,29 @@ fn task<'a>(
         }
         stages.push(Step { phase, base, times });
     }
+    // The guardian samples a private reproduction. Its output cannot
+    // complete any stage or supply resident bytes to the fresh attempt.
+    let diagnostic = diagnostic_replay(e);
+    if diagnostic {
+        let elapsed = at.saturating_sub(e.since).max(0);
+        stages.insert(
+            0,
+            Step {
+                phase: Repair,
+                base: (storage::policy::REPAIR_SECONDS - elapsed).max(1) as f64,
+                times: vec![],
+            },
+        );
+        progress_note = "Diagnostic replay. Production requires a fresh attempt after repair";
+        plan_only = true;
+    }
     let restore = parked_input(e, storage, l);
     let reserve = if done {
         0
     } else if is_delivery(current) {
         l.staging
+    } else if diagnostic {
+        lifetime(e, l, budget, cache, sizes.snapshot)
     } else if restore.is_some() {
         // A progress sample may be stale or reset on retry. The installed
         // snapshot is the only resident credit justified for this warmup.
@@ -843,14 +879,14 @@ fn task<'a>(
         lifetime(e, l, budget, cache, sizes.snapshot).saturating_sub(e.sample.resident)
     };
     let restore = restore.unwrap_or_default();
-    let mut needs = [Use::default(); 3];
+    let mut needs = [Use::default(); 4];
     for stage in &stages {
         let i = window(stage.phase);
         needs[i] = Use {
             lanes: 1,
             ram: match i {
                 INTAKE => l.ram_per_lane.min(4 * GIB),
-                REPLAY => l.ram_per_lane,
+                REPLAY | DIAGNOSTIC => l.ram_per_lane,
                 _ => publisher_ram(l),
             },
             disk: stage_bytes_at(e, stage.phase, l, at, cold).saturating_add(if i == REPLAY {
@@ -873,7 +909,7 @@ fn task<'a>(
     }
     Task {
         epoch: e,
-        blocked,
+        blocked: blocked || diagnostic,
         stages,
         restore,
         reserve,
@@ -978,8 +1014,10 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
     // Use one quantile for the entire host, including concurrent deliveries.
     let durations = |j: &Task| {
         let mut v = j.stages.iter().map(|s| s.duration(q)).collect::<Vec<_>>();
-        if !v.is_empty() && q > 1. - j.failures {
-            v[0] += l.assume_unblock_secs;
+        if q > 1. - j.failures
+            && let Some(first) = v.get_mut(usize::from(diagnostic_replay(j.epoch)))
+        {
+            *first += l.assume_unblock_secs;
         }
         v
     };
@@ -2055,6 +2093,64 @@ mod tests {
             reserve_with_ratio(e, &[], &l, observed),
             reserve(e, &[], &l)
         );
+    }
+
+    #[test]
+    fn diagnostic_replay_holds_a_lane_but_cannot_advance_production() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(2);
+        let e = &mut rows[0];
+        e.phase = Phase::Repair;
+        e.reason = "Diagnostic replay".into();
+        e.since = AT - 300;
+        let full = reserve(e, &[], &l);
+        assert_eq!(stage_bytes(e, &l), l.staging);
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.growth, 0);
+
+        // Charge the operation even before a matched owner is available.
+        rows[0].operation = Some(Uuid::new_v4());
+        let private = l.guard_margin + rows[0].snapshot_bytes;
+        assert_eq!(stage_bytes(&rows[0], &l), private);
+        let plan = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert!(plan.conditional);
+        assert_eq!((plan.slots, plan.growth), (2, private));
+        assert_eq!(plan.epochs[1].start, AT);
+        let f = &plan.epochs[0];
+        assert!(f.plan_only && f.assumption.contains("Diagnostic replay"));
+        assert_eq!(f.stages[0].phase, Phase::Repair);
+        assert_eq!(f.phase_eta, rows[0].since + storage::policy::REPAIR_SECONDS);
+        assert_eq!(f.stages[1].phase, Phase::Preflight);
+        assert!(f.stages[1].start >= f.phase_eta);
+
+        for constraint in ["RAM", "disk", "CPU"] {
+            let mut tight = h.clone();
+            match constraint {
+                "RAM" => tight.ram = l.ram_floor + 2 * l.ram_per_lane - 1,
+                "disk" => tight.free = l.floor + 2 * l.guard_margin + private - 1,
+                _ => tight.cores.truncate(2 * l.cpu_per_lane - 1),
+            }
+            let p = forecast(&c, &rows, &l, &tight, &[], false, AT)?;
+            assert_eq!(p.slots, 1, "{constraint}");
+            assert!(p.epochs[1].start >= f.phase_eta, "{constraint}");
+        }
+
+        measured(&mut rows[0], &l, SLOTS / 2, 180 * GB, 100 * GB);
+        rows[0].phase = Phase::Repair;
+        rows[0].sample.resident = 100 * GB;
+        let mut scale = Concurrency::default();
+        for at in [AT, AT + 30] {
+            rows[0].sample.at = at;
+            *rows[0].sample.slot.as_mut().unwrap() += 1;
+            scale.observe(&rows, "host", &h, at);
+            let p = forecast(&c, &rows, &l, &h, &[], false, at)?;
+            let d = &p.epochs[0];
+            assert_eq!((d.pct, d.epoch_pct, d.reserve), (0., 0., full));
+            assert_eq!(d.observed_pct(&rows[0]), None);
+            assert_eq!(d.phase_eta, f.phase_eta);
+            assert_eq!(p.growth, private);
+            assert_eq!(p.observed_ratio, None);
+            assert_eq!(scale.proven, 0);
+        }
+        Ok(())
     }
 
     #[test]

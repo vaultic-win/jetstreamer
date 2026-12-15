@@ -95,6 +95,109 @@ pub(crate) fn fixture() -> (TempDir, ReplayPlan) {
         .unwrap();
     (tmp, p)
 }
+
+pub(crate) fn diagnostic_fixture() -> Result<(TempDir, ReplayPlan, FileProof)> {
+    let (tmp, mut plan) = fixture();
+    files::ensure_private(&plan.root, true)?;
+    bind(&plan.staging_path(), BODY);
+    let proof = plan.install_snapshot()?;
+    plan.root = tmp.path().join("diagnostic");
+    Ok((tmp, plan, proof))
+}
+
+#[test]
+fn diagnostic_uses_an_independent_verified_copy_only() -> Result<()> {
+    let (_tmp, plan, original) = diagnostic_fixture()?;
+    let mut checks = Vec::new();
+    plan.diagnostic_snapshot(&original, |copied, checking| {
+        checks.push((copied, checking));
+        Ok(())
+    })?;
+    assert!(checks.contains(&(0, false)));
+    assert!(checks.contains(&(original.bytes, true)));
+    let copy = plan.verify_snapshot()?;
+    assert_eq!(copy.sha256, original.sha256);
+    assert_ne!(copy.identity.inode, original.identity.inode);
+    assert_eq!(copy.identity.link_count, 1);
+    assert_eq!(copy.identity.mode & 0o7777, 0o400);
+    assert!(!plan.staging_path().exists());
+    let job = plan.node_job()?;
+    assert!(
+        job.args
+            .contains(&format!("--snapshot-archive={}", copy.path.display()))
+    );
+    assert!(!serde_json::to_string(&job)?.contains(files::utf8(&original.path)?));
+    assert!(plan.output_dir().starts_with(&plan.root));
+    assert!(plan.cache_path().starts_with(&plan.root));
+    assert!(plan.diagnostic_snapshot(&original, |_, _| Ok(())).is_err());
+    assert_eq!(
+        files::measure(&original.path, Some(&plan.snapshot))?,
+        original
+    );
+    Ok(())
+}
+
+#[test]
+fn diagnostic_refuses_aliased_modified_or_unverified_inputs() -> Result<()> {
+    for case in [
+        "alias", "managed", "dirty", "inode", "sha", "writable", "checksum",
+    ] {
+        let (tmp, mut plan, mut proof) = diagnostic_fixture()?;
+        match case {
+            "alias" => plan.root = proof.path.parent().unwrap().to_owned(),
+            "managed" => {
+                plan = plan.with_storage(
+                    tmp.path().join("snapshot"),
+                    tmp.path().join("cache"),
+                    tmp.path().join("ledger"),
+                )?;
+            }
+            "dirty" => {
+                files::ensure_private(&plan.root, true)?;
+                symlink(&proof.path, plan.staging_path())?;
+            }
+            "inode" => proof.identity.inode += 1,
+            "sha" => proof.sha256 = "a".repeat(64),
+            "writable" | "checksum" => {
+                fs::set_permissions(&proof.path, fs::Permissions::from_mode(0o600))?;
+                if case == "checksum" {
+                    fs::write(&proof.path, [0; BODY.len()])?;
+                    fs::set_permissions(&proof.path, fs::Permissions::from_mode(0o400))?;
+                }
+                proof = files::measure(&proof.path, None)?;
+            }
+            _ => unreachable!(),
+        }
+        let before = files::measure(&proof.path, None)?;
+        assert!(
+            plan.diagnostic_snapshot(&proof, |_, _| Ok(())).is_err(),
+            "{case}"
+        );
+        assert_eq!(files::measure(&proof.path, None)?, before, "{case}");
+        if case != "alias" {
+            assert!(!plan.snapshot_path().exists(), "{case}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn diagnostic_guard_interrupts_copy_and_verification_before_install() -> Result<()> {
+    for interrupt_verification in [false, true] {
+        let (_tmp, plan, proof) = diagnostic_fixture()?;
+        let err = plan
+            .diagnostic_snapshot(&proof, |_, verifying| {
+                ensure!(verifying != interrupt_verification, "guard stop");
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(err.to_string(), "guard stop");
+        assert!(!plan.snapshot_path().exists());
+        assert_eq!(files::measure(&proof.path, Some(&plan.snapshot))?, proof);
+    }
+    Ok(())
+}
+
 #[test]
 fn staged_output_requires_one_private_run_for_this_order() -> Result<()> {
     let (_tmp, p) = fixture();

@@ -170,6 +170,18 @@ To request advice, add `--investigate-replay` to the controller’s [`run --repa
 
 For ongoing repairs, replace `--investigate-replay` with `--repair-lanes` on the same controller. Keep `--repair-source`, `--revision` and `--codex`. Each eligible stopped epoch gets a private Codex thread, a native goal and a durable conversation. This mode uses paid Astra Ultra calls via the enrolled Codex provider. The server checks the model and effort on thread creation and resume. The agent receives filtered diagnostics, selected source excerpts and prior observations. It has no shell tools, GitHub credentials, worker controls or R2 access. Never paste credentials into a chat.
 
+### Reproduce a failure in its lane
+
+Append `--repair-lanes --diagnostic-replays` to the existing `run --follow --repair-source … --revision …` command. Use the same campaign state. The controller handles failures on its own polling cycle, independently of external health checks.
+
+After a confirmed drain, an unexplained local replay failure gets first choice of its previous cores for three hours from the ticket time. If those cores are already in use, the scheduler can assign other idle cores. Older tickets can use spare capacity after ordinary admissions. Every start requires a current execution release, the original pinned inputs and images, a verified local snapshot, and a fresh fit for CPU, memory and disk. A pause, drain, disputed owner or unresolved handoff prevents a start.
+
+Each failed attempt gets at most one diagnostic run. Its three-hour limit includes startup, copying, checksum verification and shutdown. A shorter configured runtime applies first. The guardian runs the original replay in a separate private directory under `diagnostics/<operation-id>` using the same operating system account. A restart reconciles the recorded operation and deadline. Pressure makes diagnostic work yield first. The controller retains the files for review and grants no disk credit for stopping a run.
+
+The epoch remains in repair. Its existing thread sees progress and the checked result. The TUI separates diagnostic rates from production. A diagnostic can finish early, fail or time out before it reaches the original failure. Its output cannot be promoted, published or counted as a production attempt. A production retry still requires the ordinary handback and admission checks. The timer alone never authorizes offload. Parking a managed repair requires a current request from its agent, critical disk pressure confirmed by both the plan and the filesystem, and normal storage authorization.
+
+### Investigation evidence
+
 An unexplained crash deserves investigation. A signal or coincident exit time alone proves neither exhaustion nor a code defect. When a guardian proves a memory, runtime or disk limit, the coordinator checks for a real resource correction and a fresh fit. The source agent investigates unsupported behavior in `account-updates`. Transport retries retain their separate policy.
 
 The replay incident's `capture` section distinguishes an absent or null embedded failure report from a validated v2 report. A v2 report can contain resource counters without a retained stderr excerpt. The exit code and signal belong to the replay node. The last memory sample can follow worker teardown. Goal and disposition prompts carry the same evidence limits, including on resume. The coordinator records the planned runtime, warmup and root checkpoints with a new repair request when it can verify the order’s pinned manifest and bootstrap. These fields describe the plan. They cannot tell you which checkpoint the worker reached.

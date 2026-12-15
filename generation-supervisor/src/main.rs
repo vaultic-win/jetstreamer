@@ -149,6 +149,9 @@ enum Cmd {
         /// Continue isolated, resumable Codex goals for failed lanes with checked handbacks.
         #[arg(long, requires = "recover", conflicts_with = "investigate_replay")]
         repair_lanes: bool,
+        /// Reproduce unexplained local replay failures once in isolated, three-hour repair scopes.
+        #[arg(long, requires = "repair_lanes")]
+        diagnostic_replays: bool,
         /// Exact source commit to analyze.
         #[arg(long, requires = "recover")]
         revision: Option<String>,
@@ -502,6 +505,7 @@ fn main() -> Result<()> {
             recover,
             investigate_replay,
             repair_lanes,
+            diagnostic_replays,
             revision,
             codex,
             probe_gcs,
@@ -548,6 +552,7 @@ fn main() -> Result<()> {
                 None => None,
             };
             let opt = engine::Options {
+                diagnostic_replays,
                 follow,
                 recovery,
                 offload: offload.map(|path| generation_supervisor::r2::Bound {
@@ -806,6 +811,8 @@ mod commands {
         ];
         let parse = |extra: &[&str]| Cli::try_parse_from(common.iter().chain(extra));
         assert!(parse(&["--follow"]).is_ok());
+        assert!(parse(&["--follow", "--diagnostic-replays"]).is_err());
+        assert!(parse(&["--follow", "--repair-lanes", "--diagnostic-replays"]).is_ok());
         assert!(parse(&["--execute", "/plan", "--sha256", "hash"]).is_ok());
         assert!(parse(&["--follow", "--resume"]).is_err());
         assert!(parse(&["--follow", "--once"]).is_err());

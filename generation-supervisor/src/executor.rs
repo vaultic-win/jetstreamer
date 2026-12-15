@@ -38,13 +38,20 @@ pub enum Action {
         plan: Box<r2::SupervisorPlan>,
         verify: bool,
     },
+    DiagnosticReplay {
+        snapshot: Box<replay::FileProof>,
+    },
 }
 impl Action {
+    fn is_replay(&self) -> bool {
+        matches!(self, Self::Replay | Self::DiagnosticReplay { .. })
+    }
+
     pub fn initial(&self) -> Phase {
         match self {
             Self::Probe(_) => Phase::Preflight,
             Self::Download(..) => Phase::Acquire,
-            Self::Replay => Phase::Warmup,
+            Self::Replay | Self::DiagnosticReplay { .. } => Phase::Warmup,
             Self::Deliver { .. } => Phase::LocalChecks,
         }
     }
@@ -80,6 +87,10 @@ impl Progress {
     /// Order::check also returns the last progress after the child exits.
     /// Binding live private output requires the original process throughout.
     pub(crate) fn live_child(&self, owner: &Owner) -> Result<bool> {
+        if self.child == owner.pid {
+            // The guardian can report diagnostic setup before any node exists.
+            return Ok(false);
+        }
         match self.check_child(owner) {
             Ok(()) => Ok(true),
             Err(err)
@@ -294,6 +305,25 @@ pub fn image() -> Result<String> {
     Ok(sha(fs::read("/proc/self/exe")?))
 }
 impl Order {
+    fn check_diagnostic_limits(&self) -> Result<()> {
+        if let Action::DiagnosticReplay { snapshot } = &self.action {
+            let source = snapshot.path.parent().context("missing snapshot parent")?;
+            ensure!(
+                (1..=crate::storage::policy::REPAIR_SECONDS as u64).contains(&self.runtime)
+                    && self.plan.storage.is_none()
+                    && self.plan.root.file_name()
+                        == Some(std::ffi::OsStr::new(&self.id.to_string()))
+                    && snapshot.path.is_absolute()
+                    && !self.dir.starts_with(source)
+                    && !self.plan.root.starts_with(source)
+                    && !self.dir.starts_with(&self.plan.root)
+                    && !self.plan.root.starts_with(&self.dir),
+                "invalid diagnostic runtime or workspace"
+            );
+        }
+        Ok(())
+    }
+
     fn unit(&self) -> String {
         format!(
             "generation-supervisor-{}-{}.scope",
@@ -306,6 +336,7 @@ impl Order {
     }
     /// Called only after committing the SQLite intent and the reservation.
     pub fn dispatch(&self) -> Result<()> {
+        self.check_diagnostic_limits()?;
         private(&self.dir)?;
         let bytes = serde_json::to_vec(self)?;
         let mut key = [0u8; 32];
@@ -422,13 +453,25 @@ impl Order {
         if is_live(&owner) {
             let p = if dir.join("progress.json").try_exists()? {
                 let p: Progress = read(&dir.join("progress.json"))?;
-                let expected = match &self.action {
+                let expected: &Path = match &self.action {
                     Action::Download(g, _) | Action::Probe(g) => &g.executable,
-                    Action::Replay => &self.plan.node.path,
+                    Action::DiagnosticReplay { snapshot } if p.child == owner.pid => {
+                        ensure!(
+                            p.child_ticks == owner.ticks
+                                && p.phase == Phase::Warmup
+                                && p.sample.total == Some(snapshot.bytes)
+                                && p.sample.bytes.is_some_and(|n| n <= snapshot.bytes)
+                                && p.sample.slot.is_none()
+                                && p.sample.tx.is_none(),
+                            "invalid diagnostic setup progress"
+                        );
+                        Path::new(&owner.exe)
+                    }
+                    Action::Replay | Action::DiagnosticReplay { .. } => &self.plan.node.path,
                     Action::Deliver { publisher, .. } => &publisher.path,
                 };
                 ensure!(
-                    &p.exe == expected && p.child > 1 && p.sample.at >= self.issued,
+                    p.exe == expected && p.child > 1 && p.sample.at >= self.issued,
                     "unexpected child identity"
                 );
                 if ticks(p.child).ok() == Some(p.child_ticks) {
@@ -468,7 +511,7 @@ impl Order {
         );
         Ok(Check::Closed(Box::new(data)))
     }
-    fn job(&self) -> Result<CommandSpec> {
+    fn job(&self, owner: &Owner, started: Instant) -> Result<CommandSpec> {
         match &self.action {
             Action::Probe(g) => {
                 auth::ensure_login(g)?;
@@ -476,6 +519,43 @@ impl Order {
             }
             Action::Download(g, obj) => self.plan.download(g, &serde_json::to_vec(obj)?),
             Action::Replay => self.plan.replay(),
+            Action::DiagnosticReplay { snapshot } => {
+                let mut setup = Progress {
+                    phase: Phase::Warmup,
+                    sample: Sample {
+                        total: Some(snapshot.bytes),
+                        ..Default::default()
+                    },
+                    child: owner.pid,
+                    child_ticks: owner.ticks,
+                    exe: owner.exe.clone().into(),
+                };
+                self.plan.diagnostic_replay(snapshot, |copied, verifying| {
+                    ensure!(!self.runtime_reached(started), "runtime limit reached");
+                    ensure!(
+                        fs2::available_space(&self.plan.root)?
+                            > self.disk_floor.saturating_add(snapshot.bytes - copied),
+                        "diagnostic snapshot copy: disk overrun"
+                    );
+                    let at = now();
+                    if at >= setup.sample.at + 10
+                        || verifying && setup.sample.verifying_since.is_none()
+                    {
+                        ensure!(is_live(owner), "lost diagnostic guardian");
+                        ensure!(!self.yield_requested()?, "pressure yield");
+                        let s = &mut setup.sample;
+                        s.at = at;
+                        s.bytes = Some(copied);
+                        s.resident = allocated(&self.plan.root)?;
+                        s.peak = s.peak.max(s.resident);
+                        if verifying {
+                            s.verifying_since.get_or_insert(at);
+                        }
+                        write_progress(self, &setup)?;
+                    }
+                    Ok(())
+                })
+            }
             Action::Deliver {
                 publisher,
                 plan,
@@ -514,6 +594,24 @@ impl Order {
                     env: Default::default(),
                 })
             }
+        }
+    }
+
+    fn yield_requested(&self) -> Result<bool> {
+        let path = self.dir.join("yield");
+        Ok(path.try_exists().unwrap_or(false)
+            && fs::read(path).ok().as_deref() == Some(self.digest()?.as_bytes()))
+    }
+
+    fn runtime_reached(&self, started: Instant) -> bool {
+        // Leave time for the scope to persist the diagnostic, even if a
+        // large cache scan is still running. Include dispatch and setup.
+        let elapsed = started.elapsed().as_secs();
+        if matches!(self.action, Action::DiagnosticReplay { .. }) {
+            let age = now().saturating_sub(self.issued).max(0) as u64;
+            elapsed.max(age).saturating_add(10) >= self.runtime
+        } else {
+            elapsed.saturating_add(2) >= self.runtime
         }
     }
 }
@@ -573,15 +671,15 @@ fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Re
     let cache = if delivery {
         0
     } else {
-        sample_cache(
-            &plan.cache_path(),
-            &mut s,
-            matches!(order.action, Action::Replay),
-        )?
+        sample_cache(&plan.cache_path(), &mut s, order.action.is_replay())?
     };
     let size = allocated(&plan.output_dir())?
         + if delivery {
             0
+        } else if matches!(order.action, Action::DiagnosticReplay { .. }) {
+            // In a private root the ledger and cache are below snapshot_dir.
+            // Account the installed file alone instead of counting both twice.
+            allocated(&plan.snapshot_path())? + cache
         } else {
             allocated(&plan.snapshot_dir())? + cache
         };
@@ -604,7 +702,7 @@ fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Re
                     .min(plan.snapshot.size),
             );
         }
-        Action::Replay => {
+        Action::Replay | Action::DiagnosticReplay { .. } => {
             if let Some(x) = counters
                 .lock()
                 .map_err(|_| anyhow::anyhow!("telemetry unavailable"))?
@@ -648,8 +746,15 @@ fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Re
     }
     telemetry::rates(&before, &mut s, old_phase != p.phase);
     p.sample = s;
+    write_progress(order, p)
+}
+fn write_progress(order: &Order, p: &Progress) -> Result<()> {
     let temp = order.dir.join("progress.tmp");
-    let mut f = File::create(&temp)?;
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)?;
     f.write_all(&serde_json::to_vec(p)?)?;
     drop(f);
     fs::rename(temp, order.dir.join("progress.json"))?;
@@ -727,11 +832,30 @@ fn remember_failure(
     counters: &telemetry::Shared,
     signal: Option<i32>,
 ) {
-    let (hint, excerpt) = counters
+    let (hint, excerpt, latest) = counters
         .lock()
-        .map(|c| (c.replay_hint, c.replay_stderr.clone()))
+        .map(|c| {
+            (
+                c.replay_hint,
+                c.replay_stderr.clone(),
+                c.replay.clone().map(|p| (p, c.replay_at)),
+            )
+        })
         .unwrap_or_default();
     let mut failure = replay_failure(rf.id, &rf.spec_sha256, rf.exit, p, hint);
+    // The last completed cache walk can lag behind the replay counter at a
+    // guard stop. Use the typed counter without waiting for another walk.
+    if matches!(order.action, Action::DiagnosticReplay { .. })
+        && let Some((latest, at)) = latest
+    {
+        failure["phase"] = json!(if latest.warmup {
+            Phase::Warmup
+        } else {
+            Phase::Generate
+        });
+        failure["slot"] = json!(latest.slot);
+        failure["sampled_at"] = json!(at);
+    }
     failure["signal"] = json!(signal);
     failure["stderr_excerpt"] = json!(telemetry::safe_replay_stderr(&excerpt).then_some(excerpt));
     failure["resources"] = json!(resources::snapshot(
@@ -749,6 +873,7 @@ fn remember_failure(
 }
 
 fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
+    let started = Instant::now();
     if let Action::Download(_, metadata) = &order.action {
         order
             .plan
@@ -761,7 +886,11 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             return Ok(());
         }
     }
-    let spec = order.job()?;
+    let spec = order.job(owner, started)?;
+    if matches!(order.action, Action::DiagnosticReplay { .. }) {
+        ensure!(!order.runtime_reached(started), "runtime limit reached");
+        ensure!(!order.yield_requested()?, "pressure yield");
+    }
     ensure!(
         is_live(owner) && fs2::available_space(order.plan.output_dir())? > order.disk_floor,
         "lost guardian or protected disk floor"
@@ -815,7 +944,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     let probe = matches!(order.action, Action::Probe(_));
     let gcs = probe || matches!(order.action, Action::Download(..));
     let stdout = thread::spawn(move || telemetry::stream(out, a, probe, false));
-    let replay_job = matches!(order.action, Action::Replay);
+    let replay_job = order.action.is_replay();
     let stderr = thread::spawn(move || telemetry::stream(err, b, gcs || replay_job, true));
     // A guard shutdown may have to return before the pipe readers
     // finish. Take the completed lines already available without waiting.
@@ -828,7 +957,8 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                 remember_failure(order, rf, &cg, p, &counters, signal);
             }
         };
-    let begin = Instant::now();
+    let diagnostic = matches!(order.action, Action::DiagnosticReplay { .. });
+    let begin = if diagnostic { started } else { Instant::now() };
     let mut next = 0;
     let kill = |pid: u32| unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
@@ -854,11 +984,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         }
         // The leader remains our unreaped child and group leader. Never
         // signal another unit or a published/verification action.
-        if replay_job
-            && order.dir.join("yield").try_exists().unwrap_or(false)
-            && fs::read(order.dir.join("yield")).ok().as_deref() == Some(order.digest()?.as_bytes())
-            && is_live(owner)
-        {
+        if replay_job && order.yield_requested()? && is_live(owner) {
             if let Some(status) = child.try_wait()? {
                 break status;
             }
@@ -871,16 +997,22 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                 break status;
             }
             if std::os::unix::process::ExitStatusExt::signal(&status) == Some(libc::SIGKILL) {
+                if diagnostic {
+                    stopped(rf, &p, Ok(status));
+                }
                 rf.error = Some(crate::engine::relief::REASON.into());
                 return Ok(());
             }
             break status;
         }
         let limited = disk_floor_reached(order);
-        if limited.as_ref().is_ok_and(|hit| *hit) || limited.is_err() || secs + 2 >= order.runtime {
+        if limited.as_ref().is_ok_and(|hit| *hit)
+            || limited.is_err()
+            || order.runtime_reached(begin)
+        {
             kill(pid);
             stopped(rf, &p, child.wait());
-            if let Some(h) = sampler.take() {
+            if !diagnostic && let Some(h) = sampler.take() {
                 let _ = h.join();
             }
             if limited? {
@@ -971,10 +1103,18 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             rf.exit
         )
     }
-    rf.result = match &order.action {
+    let result = success_payload(order, &stdout)?;
+    ensure!(is_live(owner), "guardian identity changed");
+    rf.result = result;
+    rf.safe = true;
+    Ok(())
+}
+
+fn success_payload(order: &Order, stdout: &[u8]) -> Result<Value> {
+    Ok(match &order.action {
         Action::Probe(_) => {
-            order.plan.accept_preflight(&stdout)?;
-            serde_json::from_slice(&stdout)?
+            order.plan.accept_preflight(stdout)?;
+            serde_json::from_slice(stdout)?
         }
         Action::Download(_, metadata) => serde_json::to_value(
             order
@@ -982,14 +1122,12 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                 .completed_download(&serde_json::to_vec(metadata)?)?,
         )?,
         Action::Replay => serde_json::to_value(order.plan.finish()?)?,
+        Action::DiagnosticReplay { .. } => json!({ "diagnostic": true }),
         Action::Deliver { plan, .. } => serde_json::to_value(plan.accept(
             &order.dir.join("delivery"),
             &r2::LiveR2::from_env(&plan.destination)?,
         )?)?,
-    };
-    ensure!(is_live(owner), "guardian identity changed");
-    rf.safe = true;
-    Ok(())
+    })
 }
 pub fn worker(dir: &Path) -> Result<()> {
     let mut key = [0u8; 32];
@@ -1003,6 +1141,7 @@ pub fn worker(dir: &Path) -> Result<()> {
     auth.update(&bytes);
     auth.verify_slice(&tag)?;
     let order: Order = serde_json::from_slice(&bytes)?;
+    order.check_diagnostic_limits()?;
     ensure!(
         order.dir == dir
             && order.issued <= now()
@@ -1018,7 +1157,7 @@ pub fn worker(dir: &Path) -> Result<()> {
     let _lane = lane_lock(&root, order.plan.epoch)?;
     // The read-only look-ahead has no publication claim. Serialize the
     // producer with any other local controller executing that epoch.
-    let _tail = if matches!(order.action, Action::Replay)
+    let _tail = if order.action.is_replay()
         && let Some(last) = order.plan.private_tail
     {
         Some(lane_lock(&root, last)?)
@@ -1126,6 +1265,140 @@ pub fn worker(dir: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    fn diagnostic_order() -> Result<(tempfile::TempDir, Order)> {
+        let (tmp, mut plan, proof) = replay::tests::diagnostic_fixture()?;
+        let id = Uuid::new_v4();
+        plan.root = tmp.path().join("diagnostics").join(id.to_string());
+        let dir = tmp.path().join("ops").join(id.to_string());
+        private(&dir)?;
+        Ok((
+            tmp,
+            Order {
+                id,
+                generation: 1,
+                attempt: 3,
+                plan,
+                action: Action::DiagnosticReplay {
+                    snapshot: Box::new(proof),
+                },
+                node: "fixture".into(),
+                boot: "boot".into(),
+                dir,
+                issued: now(),
+                cpus: vec![0],
+                memory: 1 << 30,
+                runtime: 3 * 60 * 60,
+                disk_floor: 1234,
+                budget: 1 << 30,
+                image: "a".repeat(64),
+            },
+        ))
+    }
+
+    #[test]
+    fn diagnostic_is_bounded_and_has_no_archive_success_receipt() -> Result<()> {
+        let (_tmp, mut order) = diagnostic_order()?;
+        order.check_diagnostic_limits()?;
+        let digest = order.digest()?;
+        let mut restored: Order = serde_json::from_slice(&serde_json::to_vec(&order)?)?;
+        assert_eq!(restored.digest()?, digest);
+        let Action::DiagnosticReplay { snapshot } = &mut restored.action else {
+            panic!("lost snapshot binding")
+        };
+        snapshot.sha256 = "0".repeat(64);
+        assert_ne!(restored.digest()?, digest);
+        assert!(order.action.is_replay());
+        assert_eq!(order.action.initial(), Phase::Warmup);
+        assert_eq!(
+            success_payload(&order, b"untrusted")?,
+            json!({"diagnostic": true})
+        );
+        assert!(!order.plan.root.exists());
+        let start = Instant::now();
+        assert!(!order.runtime_reached(start));
+        order.issued -= 3 * 60 * 60;
+        assert!(order.runtime_reached(start));
+        order.runtime += 1;
+        assert!(order.check_diagnostic_limits().is_err());
+        order.runtime = 3600;
+        order.plan.root = order.dir.clone();
+        assert!(order.check_diagnostic_limits().is_err());
+        order.action = Action::Replay;
+        assert_eq!(serde_json::to_string(&order.action)?, r#""Replay""#);
+        assert!(success_payload(&order, b"untrusted").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn diagnostic_stop_keeps_last_counter_and_only_redacted_failure() -> Result<()> {
+        let (tmp, order) = diagnostic_order()?;
+        let counters = telemetry::Counters::new(&order.action);
+        let input = concat!(
+            "progress slot 109300000/109727999 (1%) txs=17 accounts=2 slots_per_sec=4.0\n",
+            "error: unexpected HTTP status 503 Service Unavailable fetching https://private.invalid/path\n"
+        );
+        telemetry::stream(input.as_bytes(), counters.clone(), true, true);
+        let mut receipt = ResultFile {
+            id: order.id,
+            owner: Owner {
+                host: order.node.clone(),
+                unit: order.unit(),
+                boot: order.boot.clone(),
+                iid: "b".repeat(32),
+                pid: 2,
+                ticks: 42,
+                cgroup: "/user.slice/fixture".into(),
+                exe: "/executor".into(),
+                ram: order.memory,
+                cpus: "0".into(),
+                phase: Phase::Warmup.name().into(),
+                observed: order.issued,
+                matched: true,
+                remote: false,
+            },
+            spec_sha256: order.digest()?,
+            exit: None,
+            safe: false,
+            result: Value::Null,
+            replay_failure: None,
+            error: Some("private error".into()),
+            observed: now(),
+        };
+        let previous = Progress {
+            phase: Phase::Warmup,
+            sample: Sample::default(),
+            child: 3,
+            child_ticks: 43,
+            exe: order.plan.node.path.clone(),
+        };
+        fs::write(tmp.path().join("memory.peak"), "456")?;
+        remember_failure(
+            &order,
+            &mut receipt,
+            tmp.path(),
+            &previous,
+            &counters,
+            Some(libc::SIGKILL),
+        );
+        let checked = checked_failure(&receipt)?;
+        assert_eq!(checked["phase"], json!(Phase::Generate));
+        assert_eq!(checked["slot"], 109300000);
+        assert_eq!(checked["signal"], libc::SIGKILL);
+        assert_eq!(checked["stderr_hint"], "http_status");
+        assert_eq!(checked["resources"]["memory_peak_bytes"], 456);
+        assert_eq!(checked["resources"]["disk_floor_bytes"], order.disk_floor);
+        assert!(
+            checked["stderr_excerpt"]
+                .as_str()
+                .unwrap()
+                .contains("[redacted]")
+        );
+        assert!(!checked.to_string().contains("private"));
+        receipt.replay_failure.as_mut().unwrap()["stderr_excerpt"] = json!(input);
+        assert!(checked_failure(&receipt).is_err());
+        Ok(())
+    }
 
     #[test]
     fn publishers_share_only_the_account_lock_and_respect_legacy_writers() -> Result<()> {

@@ -18,6 +18,7 @@ enum LaneState {
     Operation,
     Publishing,
     Running,
+    Diagnostic,
     Repairing,
     Held,
     Repair,
@@ -32,6 +33,7 @@ impl LaneState {
             Self::Operation => "Op",
             Self::Publishing => "Pub",
             Self::Running => "Run",
+            Self::Diagnostic => "Diag",
             Self::Repairing => "Work",
             Self::Held => "Hold",
             Self::Repair => "Fix",
@@ -41,7 +43,7 @@ impl LaneState {
 
     fn tint(self) -> Color {
         match self {
-            Self::Seen | Self::Repair => GOLD,
+            Self::Seen | Self::Repair | Self::Diagnostic => GOLD,
             Self::Held => CORAL,
             Self::Waiting => TEXT,
             Self::Publishing => OK,
@@ -219,7 +221,7 @@ struct LocalTotals {
 }
 
 impl LocalTotals {
-    fn add(&mut self, bytes: [Option<u64>; 7], rates: [Option<f64>; 2], width: usize) {
+    fn add(&mut self, bytes: [Option<u64>; 7], rates: Option<[Option<f64>; 2]>, width: usize) {
         self.lanes += 1;
         for (index, (sum, n)) in self
             .bytes
@@ -246,7 +248,9 @@ impl LocalTotals {
                 self.partial = true;
             }
         }
-        if width >= 64 {
+        if width >= 64
+            && let Some(rates) = rates
+        {
             for (sum, n) in self.rates.iter_mut().zip(rates) {
                 if let Some(n) = n.filter(|v| v.is_finite() && *v >= 0.) {
                     *sum = Some(sum.unwrap_or(0.) + n);
@@ -304,6 +308,8 @@ impl View {
         if admitted(e) {
             if self.stale() || e.owner.is_some() && self.owners_checked.is_none() {
                 LaneState::Seen
+            } else if diagnostic_replay(e) {
+                LaneState::Diagnostic
             } else if e.phase == Phase::External {
                 LaneState::External
             } else if e.owner.as_ref().is_none_or(|owner| !owner.matched) {
@@ -499,12 +505,7 @@ impl View {
         } else {
             None
         };
-        let n = self
-            .epochs
-            .iter()
-            .filter(|e| self.in_scope(e) && admitted(e))
-            .count();
-        let label = if self.stale() { "last seen" } else { "active" };
+        let (n, label) = self.lane_activity();
         format!(
             "{n} {label}  {counts}  {held} held  {idle} · {gate}{}",
             disk.unwrap_or_default()
@@ -553,6 +554,27 @@ impl View {
             })
             .map_or_else(|| "—".into(), |f| duration(f.phase_eta - self.at));
         (elapsed, eta)
+    }
+
+    // A diagnostic can report the private snapshot copy before the
+    // replay child starts. Neither is a production completion fraction.
+    pub(super) fn diagnostic_progress(&self, e: &Epoch) -> String {
+        let s = &e.sample;
+        if self.lane_state(e) == LaneState::Seen {
+            "Owner stale".into()
+        } else if s.at <= 0 || s.at < e.since {
+            "Awaiting sample".into()
+        } else if !(0..=180).contains(&self.at.saturating_sub(s.at)) {
+            "Stale sample".into()
+        } else if let Some(slot) = s.slot {
+            format!("Slot {}", grouped(slot))
+        } else if s.verifying_since.is_some() {
+            "Checking snapshot".into()
+        } else if let Some(bytes) = s.bytes {
+            format!("Copied {}", size(bytes))
+        } else {
+            "Awaiting first slot".into()
+        }
     }
 
     fn live_item(&self, e: &Epoch, width: usize, totals: &mut LocalTotals) -> Item {
@@ -607,12 +629,16 @@ impl View {
                 totals.replayed += car_part;
                 totals.written = totals.written.saturating_add(written);
             }
-            totals.add(bytes, rates, width);
+            // Count the private worker's physical usage but keep its
+            // throughput out of the production totals.
+            totals.add(bytes, (!diagnostic_replay(e)).then_some(rates), width);
             Group::Server
         };
         let [disk, ram, jet, car, snapshot, anon, file] =
             bytes.map(|n| n.map_or_else(|| "—".into(), size));
-        let mut progress = if stale {
+        let mut progress = if diagnostic_replay(e) {
+            self.diagnostic_progress(e)
+        } else if stale {
             "Owner stale".to_owned()
         } else if verifying.is_some() {
             "Checksum pending".into()
@@ -848,6 +874,9 @@ impl View {
     }
 
     fn next_step(&self, e: &Epoch) -> String {
+        if diagnostic_replay(e) {
+            return self.diagnostic_progress(e);
+        }
         if let Some(reason) = self.failures.get(&e.epoch) {
             return format!("Resolve status · {}", compact(reason));
         }
@@ -986,7 +1015,12 @@ impl View {
             info = format!("{minimums}  {info}");
         }
         let row = if repairs {
-            columns(e.epoch, state.tag(), e.phase.name(), &info, width)
+            let name = if diagnostic_replay(e) {
+                "Diagnostic replay"
+            } else {
+                e.phase.name()
+            };
+            columns(e.epoch, state.tag(), name, &info, width)
         } else {
             let (elapsed, eta) = self.stage_times(e, state);
             detail.insert(1, format!("Stage elapsed {elapsed}    ETA {eta}"));

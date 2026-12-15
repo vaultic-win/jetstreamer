@@ -325,7 +325,7 @@ fn terminal(
         "pending operation"
     );
     let (uuid, result): (String, String) = c.query_row(
-        "SELECT id,result FROM effects WHERE epoch=? AND json_extract(spec,'$.attempt')=?
+        "SELECT id,result FROM effects WHERE epoch=? AND kind!='diagnostic' AND json_extract(spec,'$.attempt')=?
          ORDER BY rowid DESC LIMIT 1",
         params![n, attempt],
         |r| Ok((r.get(0)?, r.get(1)?)),

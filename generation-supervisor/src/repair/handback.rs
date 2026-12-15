@@ -449,6 +449,28 @@ fn custody(db: &State, case: &Incident, e: &Epoch) -> Result<bool> {
     }
 }
 
+/// Reproduction is read-only with respect to the original production
+/// attempt. It can never constitute a correction or mint a retry token.
+pub(crate) fn diagnostic_source(
+    db: &State,
+    e: &Epoch,
+    ticket: &str,
+) -> Result<Option<crate::executor::Order>> {
+    let Some(case) = incident::lane(db, e.epoch, ticket)? else {
+        return Ok(None);
+    };
+    let order = &case.order;
+    if !matches!(order.action, Action::Replay)
+        || !pending(&db.conn, &case.ticket)?
+        || !matches!(case.ticket.class.as_str(), "unknown" | "replay" | "code")
+        || case.exhausted()?.is_some()
+        || !custody(db, &case, e)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(case.order))
+}
+
 fn grant(db: &State, cfg: &engine::Config, epoch: u64, ticket: &str) -> Result<Option<Grant>> {
     let c = &db.conn;
     if db.paused()?
@@ -461,7 +483,7 @@ fn grant(db: &State, cfg: &engine::Config, epoch: u64, ticket: &str) -> Result<O
     let Some(case) = incident::lane(db, epoch, ticket)? else {
         return Ok(None);
     };
-    if incident_count(c, &case.ticket)? > cfg.repairs.max_failures {
+    if !pending(c, &case.ticket)? || incident_count(c, &case.ticket)? > cfg.repairs.max_failures {
         return Ok(None);
     }
     let e = db.epoch(epoch)?;

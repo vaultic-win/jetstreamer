@@ -1,0 +1,637 @@
+//! A diagnostic is a child of the failed attempt, never a new production
+//! attempt. It uses the normal effect fence, scope and physical drain. Only
+//! the repair thread gets its evidence. It has no delivery or cleanup path.
+use super::*;
+use rusqlite::OptionalExtension;
+use storage::policy::REPAIR_SECONDS;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Run {
+    ticket: String,
+    original: Uuid,
+    operation: Uuid,
+    spec: String,
+    prior_sample: Sample,
+    prior_since: i64,
+    receipt: Option<String>,
+}
+
+fn key(n: u64, attempt: u64) -> String {
+    format!("diagnostic:{n}:{attempt}")
+}
+
+fn load(c: &Connection, e: &Epoch) -> Result<Option<Run>> {
+    get(c, &key(e.epoch, e.attempt))
+}
+
+fn eligible(e: &Epoch) -> bool {
+    e.phase == Phase::Repair
+        && !e.imported
+        && !e.held
+        && e.landed.is_none()
+        && e.inventory == "missing"
+        && e.artifacts.len() == 3
+        && e.archive_bytes == 0
+}
+
+// The pending effect may coexist with a *read-only* investigation. The
+// production retry gate still requires the original pending(), including
+// no outstanding operation or owner.
+pub(crate) fn investigating(db: &State, n: u64, ticket: &str, attempt: u64) -> Result<bool> {
+    let e = db.epoch(n)?;
+    Ok(eligible(&e)
+        && e.attempt == attempt
+        && e.operation.is_some()
+        && evidence(db, n, ticket)?.is_some_and(|v| v["state"] == "running"))
+}
+
+pub(crate) fn consistent(db: &State, e: &Epoch, ticket: &str, original: Uuid) -> Result<bool> {
+    let id: Option<String> = db
+        .conn
+        .query_row(
+            "SELECT id FROM effects WHERE epoch=?1 AND (result IS NULL OR
+         (kind='diagnostic' AND json_extract(spec,'$.attempt')=?2)) ORDER BY rowid DESC LIMIT 1",
+            params![e.epoch, e.attempt],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let run = load(&db.conn, e)?;
+    match (id, run) {
+        (None, None) => Ok(true),
+        (Some(id), Some(run))
+            if run.ticket == ticket
+                && run.original == original
+                && id == run.operation.to_string() =>
+        {
+            Ok(evidence(db, e.epoch, ticket)?.is_some())
+        }
+        _ => Ok(false),
+    }
+}
+
+fn workspace(db: &State, id: Uuid) -> PathBuf {
+    db.dir.join("diagnostics").join(id.to_string())
+}
+
+fn validate(db: &State, e: &Epoch, run: &Run, order: &Order) -> Result<()> {
+    ensure!(
+        order.id == run.operation
+            && order.node == db.config.node
+            && order.plan.epoch == e.epoch
+            && order.attempt == e.attempt
+            && order.digest()? == run.spec
+            && matches!(&order.action, Action::DiagnosticReplay { .. })
+            && order.plan.storage.is_none()
+            && order.plan.root == workspace(db, order.id)
+            && order.dir == db.dir.join("ops").join(order.id.to_string())
+            && (1..=REPAIR_SECONDS as u64).contains(&order.runtime),
+        "diagnostic binding mismatch"
+    );
+    Ok(())
+}
+
+pub(super) fn check_running(db: &State, e: &Epoch, order: &Order) -> Result<()> {
+    let run = load(&db.conn, e)?.context("missing diagnostic reservation")?;
+    validate(db, e, &run, order)?;
+    ensure!(e.phase==Phase::Repair && e.operation==Some(run.operation) && run.receipt.is_none()
+        && db.conn.query_row::<bool,_,_>(
+            "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=? AND id=? AND kind='diagnostic' AND result IS NULL)",
+            params![e.epoch,order.id.to_string()],|r|r.get(0))?,
+        "diagnostic no longer owns the lane");
+    Ok(())
+}
+
+fn receipt(c: &Connection, n: u64, kind: &str, digest: &str) -> Result<Value> {
+    let raw: String = c.query_row(
+        "SELECT data FROM evidence WHERE epoch=? AND kind=? AND sha=?",
+        params![n, kind, digest],
+        |r| r.get(0),
+    )?;
+    ensure!(sha(&raw) == digest, "changed diagnostic evidence");
+    Ok(serde_json::from_str(&raw)?)
+}
+
+/// Explicit allowlist. No paths, environment, raw errors or producer output.
+pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>> {
+    let e = db.epoch(n)?;
+    let Some(run) = load(&db.conn, &e)? else {
+        return Ok(None);
+    };
+    if run.ticket != ticket {
+        return Ok(None);
+    }
+    let order = effect(db, run.operation)?;
+    validate(db, &e, &run, &order)?;
+    let mut view = json!({"epoch":n,"attempt":e.attempt,"ticket":ticket,
+        "original":run.original,"operation":run.operation,"spec_sha256":run.spec,
+        "started":order.issued,"deadline":order.issued+order.runtime as i64,
+        "state":"running","production":false});
+    let sample = if let Some(hash) = &run.receipt {
+        let proof = receipt(&db.conn, n, "diagnostic_drain", hash)?;
+        let raw: String = db.conn.query_row(
+            "SELECT result FROM effects WHERE epoch=? AND id=? AND kind='diagnostic'",
+            params![n, run.operation.to_string()],
+            |r| r.get(0),
+        )?;
+        ensure!(
+            proof["operation"] == json!(run.operation)
+                && proof["ticket"] == ticket
+                && proof["original"] == json!(run.original)
+                && proof["spec_sha256"] == run.spec
+                && proof["result_sha256"] == sha(&raw),
+            "diagnostic receipt mismatch"
+        );
+        view["receipt_sha256"] = json!(hash);
+        if proof["lost"] == true {
+            view["state"] = json!("interrupted");
+        } else {
+            let r: ResultFile = serde_json::from_str(&raw)?;
+            let (status, detail) = outcome(&order, &r)?;
+            view["state"] = json!(status);
+            view["exit"] = json!(r.exit);
+            view["observed"] = json!(r.observed);
+            view["diagnostic"] = detail;
+        }
+        serde_json::from_value(proof["sample"].clone())?
+    } else {
+        check_running(db, &e, &order)?;
+        e.sample
+    };
+    view["slot"] = json!(sample.slot);
+    view["transactions"] = json!(sample.tx);
+    view["sampled_at"] = json!(sample.at);
+    view["resident_bytes"] = json!(sample.resident);
+    Ok(Some(view))
+}
+
+fn outcome(order: &Order, r: &ResultFile) -> Result<(&'static str, Value)> {
+    ensure!(
+        r.id == order.id
+            && r.spec_sha256 == order.digest()?
+            && r.owner.matched
+            && !r.owner.remote
+            && r.owner.host == order.node
+            && r.owner.boot == order.boot
+            && r.owner.unit
+                == format!(
+                    "generation-supervisor-{}-{}.scope",
+                    order.plan.epoch,
+                    order.id.simple()
+                )
+            && r.owner.cgroup.ends_with(&format!("/{}", r.owner.unit)),
+        "unmatched diagnostic closure"
+    );
+    if r.safe && r.exit == Some(0) && r.error.is_none() {
+        ensure!(
+            r.result == json!({"diagnostic":true}) && r.replay_failure.is_none(),
+            "unexpected diagnostic payload"
+        );
+        return Ok(("completed", Value::Null));
+    }
+    let detail = executor::checked_failure(r)?;
+    let status = match r.error.as_deref() {
+        Some(s) if s == relief::REASON || s.ends_with("failed: pressure yield") => "pressure_yield",
+        Some(s) if s.ends_with("runtime limit reached") => "time_limit",
+        Some(s) if s.ends_with("memory limit exceeded") => "memory_limit",
+        Some(s) if s.ends_with("disk overrun") => "disk_limit",
+        _ if r.exit.is_none() && detail.is_null() => "setup_failed",
+        _ => "failed",
+    };
+    Ok((status, detail))
+}
+
+pub(super) fn finish(
+    db: &State,
+    e: &mut Epoch,
+    order: &Order,
+    r: Option<&ResultFile>,
+) -> Result<()> {
+    check_running(db, e, order)?;
+    let mut run = load(&db.conn, e)?.context("missing diagnostic")?;
+    let (status, raw) = if let Some(r) = r {
+        (outcome(order, r)?.0, serde_json::to_string(r)?)
+    } else {
+        (
+            "interrupted",
+            serde_json::to_string(&json!({"lost":true,"operation":order.id}))?,
+        )
+    };
+    // A crash between the file and SQLite must be replayable byte-for-byte.
+    let proof = json!({"operation":order.id,"original":run.original,"ticket":run.ticket,
+        "epoch":e.epoch,"attempt":e.attempt,"spec_sha256":run.spec,"result_sha256":sha(&raw),
+        "sample":e.sample,"lost":r.is_none(),"physically_drained":r.is_some(),
+        "state":status});
+    if r.is_some() {
+        publish(
+            &order.dir.join("diagnostic-drain.json"),
+            &serde_json::to_vec(&proof)?,
+        )?;
+    }
+    db.transaction(|c|{
+        ensure!(c.execute("UPDATE effects SET result=? WHERE id=? AND epoch=? AND kind='diagnostic' AND result IS NULL",
+            params![raw,order.id.to_string(),e.epoch])?==1,"duplicate diagnostic closure");
+        run.receipt=Some(crate::state::evidence(c,e.epoch,"diagnostic_drain",&proof)?);
+        put(c,&key(e.epoch,e.attempt),&run)?;
+        e.operation=None;
+        e.owner=None;
+        e.sample=run.prior_sample;
+        e.since=run.prior_since;
+        e.reason=format!("Diagnostic replay {status}. Original failure retained for repair");
+        record(c,e,"diagnostic_finished")
+    })
+}
+
+fn snapshot(db: &State, e: &Epoch, old: &Order) -> Result<replay::FileProof> {
+    let meta = get::<Value>(&db.conn, &format!("snapshot:{}:{}", e.epoch, e.attempt))?
+        .context("missing snapshot binding")?;
+    let digest = meta["file"].as_str().context("missing snapshot digest")?;
+    let file: replay::FileProof =
+        serde_json::from_value(receipt(&db.conn, e.epoch, "snapshot", digest)?)?;
+    let drain = receipt(
+        &db.conn,
+        e.epoch,
+        "drain",
+        meta["drain"].as_str().context("missing snapshot drain")?,
+    )?;
+    let raw:String=db.conn.query_row("SELECT result FROM effects WHERE epoch=? AND id=? AND kind='acquire' AND json_extract(spec,'$.attempt')=?",
+        params![e.epoch,drain["id"].as_str(),e.attempt],|r|r.get(0))?;
+    let acquired: ResultFile = serde_json::from_str(&raw)?;
+    ensure!(
+        drain["physically_drained"] == true
+            && drain["result_sha256"] == sha(&raw)
+            && acquired.safe
+            && acquired.exit == Some(0)
+            && acquired.error.is_none()
+            && acquired.result == json!(file)
+            && meta["manifest"] == old.plan.manifest_fingerprint
+            && meta["size"] == e.snapshot_bytes
+            && file.path == old.plan.snapshot_path()
+            && file.bytes == e.snapshot_bytes
+            && file.identity.mode & 0o222 == 0
+            && file.identity == (&fs::symlink_metadata(&file.path)?).into(),
+        "retained snapshot no longer matches the acquired file"
+    );
+    Ok(file)
+}
+
+fn reserve(db: &State, e: &mut Epoch, ticket: &str, original: Uuid, order: &Order) -> Result<()> {
+    let run = Run {
+        ticket: ticket.into(),
+        original,
+        operation: order.id,
+        spec: order.digest()?,
+        prior_sample: e.sample.clone(),
+        prior_since: e.since,
+        receipt: None,
+    };
+    validate(db, e, &run, order)?;
+    db.transaction(|c|{
+        ensure!(eligible(e) && e.operation.is_none() && e.owner.is_none() && load(c,e)?.is_none()
+            && !get::<bool>(c,"pause")?.unwrap_or(true) && !get::<bool>(c,"drain")?.unwrap_or(false)
+            && c.query_row::<bool,_,_>("SELECT EXISTS(SELECT 1 FROM tickets WHERE id=? AND epoch=? AND result IS NULL AND json_extract(request,'$.attempt')=?)",
+                params![ticket,e.epoch,e.attempt],|r|r.get(0))?,
+            "diagnostic ticket no longer eligible");
+        c.execute("INSERT INTO effects(id,epoch,generation,started,kind,spec) VALUES(?,?,?,?,'diagnostic',?)",
+            params![order.id.to_string(),e.epoch,db.generation,order.issued,serde_json::to_string(order)?])?;
+        put(c,&key(e.epoch,e.attempt),&run)?;
+        e.operation=Some(order.id);
+        e.sample=Sample::default();
+        e.since=order.issued;
+        e.reason="Diagnostic replay · validating the retained snapshot".into();
+        admission_intent(c,db.generation,e.epoch,&json!({"action":"diagnostic","ticket":ticket,"operation":order.id,"original":original}))?;
+        record(c,e,"diagnostic_started")
+    })
+}
+
+fn launch(
+    db: &State,
+    cfg: &Config,
+    release: &Release,
+    hash: &str,
+    plan: &planner::Plan,
+    n: u64,
+    ticket: &str,
+) -> Result<bool> {
+    let mut e = db.epoch(n)?;
+    if !eligible(&e)
+        || e.operation.is_some()
+        || e.owner.is_some()
+        || load(&db.conn, &e)?.is_some()
+        || !release.exclusive.contains(&n)
+        || !ready_for_dispatch(db, &e)?
+        || e.restart_after > now()
+        || retirement::awaiting_cache_review(&db.conn, &e)?
+    {
+        return Ok(false);
+    }
+    let queue = get::<Value>(&db.conn, &format!("repair:{ticket}"))?.unwrap_or_default();
+    let agent = get::<Value>(&db.conn, &format!("lane-agent:{ticket}"))?.unwrap_or_default();
+    if !queue["ready"].is_null()
+        || !queue["handback"].is_null()
+        || !queue["running"].is_null()
+        || agent["status"] == "operator intervention"
+        || !agent["review"].is_null()
+    {
+        return Ok(false);
+    }
+    let Some(old) = repair::diagnostic_source(db, &e, ticket)? else {
+        return Ok(false);
+    };
+    let mut p = cfg.plan(n)?;
+    p.root = old.plan.root.clone();
+    p.storage = old.plan.storage.clone();
+    if p != old.plan || e.private_tail != cfg.replay.private_tails.get(&n).copied() {
+        return Ok(false);
+    }
+    let mut request = e.clone();
+    request.phase = Phase::Warmup;
+    request.sample = Sample::default();
+    if !storage::warmup_ready(&request, &storage::explain(&db.conn, &db.config.node)?)? {
+        return Ok(false);
+    }
+    let Some(Placement::Launch(cpus, memory, budget)) =
+        fit(db, &request, cfg, plan, None, Some(&old.cpus))?
+    else {
+        return Ok(false);
+    };
+    let s = store(db)?;
+    for (i, (kind, path)) in [
+        (Kind::Snapshot, p.snapshot_dir()),
+        (Kind::Cache, p.cache_path()),
+        (Kind::Archive, p.output_dir()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ensure!(
+            s.attempt_path(e.artifacts[i], kind, &e)? == path,
+            "changed diagnostic input custody"
+        );
+    }
+    let source = snapshot(db, &e, &old)?;
+    let id = Uuid::new_v4();
+    p.storage = None;
+    p.root = workspace(db, id);
+    let parent = p.root.parent().context("missing diagnostic parent")?;
+    private(parent)?;
+    ensure!(
+        fs::metadata(parent)?.dev() == fs::metadata(&db.config.root)?.dev()
+            && !p.root.try_exists()?,
+        "diagnostic workspace unavailable"
+    );
+    executable_volume(parent)?;
+    let runtime = cfg.limits.max_runtime_secs.min(REPAIR_SECONDS as u64);
+    let issued = now();
+    if release.valid_until.saturating_sub(issued) < runtime as i64 + 125
+        || issued - plan.at > 70
+        || !snapshot_ok(db, cfg)?
+    {
+        return Ok(false);
+    }
+    let order = Order {
+        id,
+        generation: db.generation,
+        attempt: e.attempt,
+        plan: p,
+        action: Action::DiagnosticReplay {
+            snapshot: Box::new(source),
+        },
+        node: db.config.node.clone(),
+        boot: boot()?,
+        dir: fresh_delivery_directory(db, id)?,
+        issued,
+        cpus,
+        memory,
+        runtime,
+        disk_floor: cfg.limits.floor,
+        budget,
+        image: hash.into(),
+    };
+    reserve(db, &mut e, ticket, old.id, &order)?;
+    if order.dispatch().is_err() {
+        event(&db.conn, Some(n), "diagnostic_dispatch_interrupted", &id)?;
+    }
+    Ok(true)
+}
+
+// Close the read cursor before taking a durable admission reservation.
+fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<(u64, String)>> {
+    let mut q = c.prepare(
+        "SELECT t.epoch,t.id,json_extract(t.request,'$.created'),j.started
+         FROM tickets t JOIN epochs e USING(epoch) JOIN effects j ON j.epoch=t.epoch
+         AND j.kind='warmup' AND json_extract(j.spec,'$.attempt')=json_extract(t.request,'$.attempt')
+         WHERE t.result IS NULL AND j.result IS NOT NULL AND json_extract(e.data,'$.phase')='repair'
+         AND NOT EXISTS(SELECT 1 FROM effects d WHERE d.epoch=t.epoch AND d.kind='diagnostic'
+            AND json_extract(d.spec,'$.attempt')=json_extract(t.request,'$.attempt'))
+         ORDER BY json_extract(t.request,'$.created')-j.started,t.epoch")?;
+    let rows = q.query_map([], |r| {
+        Ok((
+            r.get::<_, u64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })?;
+    let mut pending = Vec::new();
+    for row in rows {
+        let (n, t, created) = row?;
+        if !repairing.contains(&n) || fresh != (created.saturating_add(REPAIR_SECONDS) > at) {
+            continue;
+        }
+        pending.push((n, t));
+    }
+    Ok(pending)
+}
+
+pub(super) fn admit(
+    db: &State,
+    cfg: &Config,
+    release: &Release,
+    hash: &str,
+    plan: &planner::Plan,
+    repairing: &[u64],
+    fresh: bool,
+) -> Result<bool> {
+    if repairing.is_empty()
+        || get::<i64>(&db.conn, "lane-agent-generation")? != Some(db.generation)
+        || get::<bool>(&db.conn, "drain")?.unwrap_or(false)
+        || get::<Option<String>>(&db.conn, "gate:storage")?
+            .flatten()
+            .is_some()
+    {
+        return Ok(false);
+    }
+    for (n, t) in queue(&db.conn, repairing, fresh, now())? {
+        let result = launch(db, cfg, release, hash, plan, n, &t);
+        let launched = matches!(result, Ok(true));
+        gate(&db.conn, &format!("diagnostic:{n}"), result.map(|_| ()))?;
+        if launched {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn fixture() -> Result<(TempDir, State, Epoch, String, Order, Order, ResultFile)> {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, db, n, id) = super::super::review_fixture(None)?;
+        let e = db.epoch(n)?;
+        let old = repair::diagnostic_source(&db, &e, &id)?.context("not eligible")?;
+        fs::set_permissions(old.plan.snapshot_path(), fs::Permissions::from_mode(0o400))?;
+        let proof = old.plan.verify_snapshot()?;
+        let mut order = old.clone();
+        order.id = Uuid::new_v4();
+        order.runtime = 10_800;
+        order.plan.storage = None;
+        order.plan.root = workspace(&db, order.id);
+        order.dir = db.dir.join("ops").join(order.id.to_string());
+        private(&order.dir)?;
+        order.action = Action::DiagnosticReplay {
+            snapshot: Box::new(proof),
+        };
+        let txt: String = db.conn.query_row(
+            "SELECT result FROM effects WHERE id=?",
+            [old.id.to_string()],
+            |r| r.get(0),
+        )?;
+        let mut r: ResultFile = serde_json::from_str(&txt)?;
+        r.id = order.id;
+        r.spec_sha256 = order.digest()?;
+        r.owner.unit = format!("generation-supervisor-{n}-{}.scope", order.id.simple());
+        r.owner.cgroup = format!("/user.slice/{}", r.owner.unit);
+        r.owner.iid = order.id.simple().to_string();
+        put(&db.conn, "pause", &false)?;
+        Ok((root, db, e, id, old, order, r))
+    }
+
+    #[test]
+    fn fresh_repairs_precede_backfill_and_completed_diagnostics_never_requeue() -> Result<()> {
+        let (_root, db, mut e, ticket, old, order, r) = fixture()?;
+        let n = e.epoch;
+        let at = now();
+        let one = vec![(n, ticket.clone())];
+        assert_eq!(queue(&db.conn, &[n], true, at)?, one);
+        assert!(queue(&db.conn, &[n], false, at)?.is_empty());
+        assert!(queue(&db.conn, &[], true, at)?.is_empty());
+        let later = at + REPAIR_SECONDS;
+        assert!(queue(&db.conn, &[n], true, later)?.is_empty());
+        assert_eq!(queue(&db.conn, &[n], false, later)?, one);
+        reserve(&db, &mut e, &ticket, old.id, &order)?;
+        assert!(queue(&db.conn, &[n], true, at)?.is_empty());
+        finished(&db, &mut e, &order, &r)?;
+        assert!(queue(&db.conn, &[n], false, later)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn restart_keeps_original_ticket_and_collects_once_without_promotion() -> Result<()> {
+        let (_root, db, mut e, ticket, old, order, mut r) = fixture()?;
+        let n = e.epoch;
+        let original = repair::lane_incident(&db, n, &ticket)?.unwrap();
+        let before = e.clone();
+        reserve(&db, &mut e, &ticket, old.id, &order)?;
+        assert_eq!(original, repair::lane_incident(&db, n, &ticket)?.unwrap());
+        assert_eq!(evidence(&db, n, &ticket)?.unwrap()["state"], "running");
+        assert!(repair::diagnostic_source(&db, &e, &ticket)?.is_none());
+        assert!(reserve(&db, &mut e, &ticket, old.id, &order).is_err());
+        let dir = db.dir.clone();
+        drop(db);
+        let db = State::open(&dir, None, true)?;
+        let mut e = db.epoch(n)?;
+        let reattached = effect(&db, e.operation.unwrap())?;
+        check_running(&db, &e, &reattached)?;
+        assert_eq!(order.digest()?, reattached.digest()?);
+        assert_eq!(e.operation, Some(order.id));
+        assert!(db.generation > order.generation);
+        assert_eq!(e.phase, Phase::Repair);
+        r.safe = true;
+        r.exit = Some(0);
+        r.error = None;
+        r.result = json!({"archive":"forged"});
+        assert!(finished(&db, &mut e, &order, &r).is_err());
+        r.result = json!({"diagnostic":true});
+        finished(&db, &mut e, &order, &r)?;
+        assert!(finished(&db, &mut e, &order, &r).is_err());
+        assert_eq!(evidence(&db, n, &ticket)?.unwrap()["state"], "completed");
+        assert_eq!(original, repair::lane_incident(&db, n, &ticket)?.unwrap());
+        assert!(reserve(&db, &mut e, &ticket, old.id, &order).is_err());
+        assert_eq!(e.attempt, before.attempt);
+        assert_eq!(e.phase, Phase::Repair);
+        assert_eq!(e.sample, before.sample);
+        assert_eq!(e.status, before.status);
+        assert_eq!(e.artifacts, before.artifacts);
+        assert!(e.owner.is_none() && e.operation.is_none() && e.landed.is_none());
+        for key in [
+            format!("cleanup:{n}:1"),
+            format!("archive:{n}"),
+            format!("delivery:{n}"),
+            format!("superseded:{n}:1"),
+        ] {
+            assert!(get::<Value>(&db.conn, &key)?.is_none());
+        }
+        assert_eq!(
+            db.conn
+                .query_row("SELECT count(*) FROM observations", [], |r| r
+                    .get::<_, i64>(0))?,
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn only_verified_failure_detail_reaches_the_ticket() -> Result<()> {
+        let (_root, db, mut e, ticket, old, order, mut r) = fixture()?;
+        reserve(&db, &mut e, &ticket, old.id, &order)?;
+        r.error = Some("private engine error".into());
+        r.replay_failure = Some(
+            json!({"schema":"generation-supervisor-replay-failure-v2","id":r.id,
+            "spec_sha256":r.spec_sha256,"phase":"generate","slot":109300000,"exit":1,
+            "sampled_at":now(),"stderr_hint":"no_space","stderr_excerpt":"authorization: private",
+            "resources":{"memory_peak_bytes":1234}}),
+        );
+        assert!(finished(&db, &mut e, &order, &r).is_err());
+        r.replay_failure.as_mut().unwrap()["stderr_excerpt"] = Value::Null;
+        finished(&db, &mut e, &order, &r)?;
+        let view = evidence(&db, e.epoch, &ticket)?.unwrap();
+        assert_eq!(view["diagnostic"]["resources"]["memory_peak_bytes"], 1234);
+        assert!(!view.to_string().contains("private engine error"));
+        assert!(evidence(&db, e.epoch, "another ticket")?.is_none());
+        db.conn.execute(
+            "UPDATE effects SET result=json_set(result,'$.exit',0) WHERE kind='diagnostic'",
+            [],
+        )?;
+        assert!(evidence(&db, e.epoch, &ticket).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pause_drain_wrong_workspace_and_lost_dispatch_cannot_start_another() -> Result<()> {
+        let (_root, db, mut e, ticket, old, order, _) = fixture()?;
+        for name in ["pause", "drain"] {
+            put(&db.conn, name, &true)?;
+            assert!(reserve(&db, &mut e, &ticket, old.id, &order).is_err());
+            put(&db.conn, name, &false)?;
+        }
+        let mut forged = order.clone();
+        forged.plan.root = old.plan.root.clone();
+        assert!(reserve(&db, &mut e, &ticket, old.id, &forged).is_err());
+        forged = order.clone();
+        forged.runtime += 1;
+        assert!(reserve(&db, &mut e, &ticket, old.id, &forged).is_err());
+        reserve(&db, &mut e, &ticket, old.id, &order)?;
+        assert!(poll(&db)?.changed);
+        let mut e = db.epoch(e.epoch)?;
+        assert_eq!(
+            evidence(&db, e.epoch, &ticket)?.unwrap()["state"],
+            "interrupted"
+        );
+        assert!(e.operation.is_none());
+        assert!(reserve(&db, &mut e, &ticket, old.id, &order).is_err());
+        Ok(())
+    }
+}

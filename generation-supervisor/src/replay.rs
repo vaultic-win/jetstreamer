@@ -204,11 +204,23 @@ impl ReplayPlan {
     /// Construct a producer command only after all immutable inputs have been
     /// checked. No fallback to unpinned gcloud downloads or ambient worker paths.
     pub fn replay(&self) -> Result<Job> {
+        self.prepare_replay(|| self.verify_snapshot().map(|_| ()))
+    }
+
+    pub(crate) fn diagnostic_replay(
+        &self,
+        source: &FileProof,
+        guard: impl FnMut(u64, bool) -> Result<()>,
+    ) -> Result<Job> {
+        self.prepare_replay(|| self.diagnostic_snapshot(source, guard))
+    }
+
+    fn prepare_replay(&self, snapshot: impl FnOnce() -> Result<()>) -> Result<Job> {
         let bytes = self.producer_inputs()?;
         if self.reader.is_some() {
             self.verify_reader()?;
         }
-        self.verify_snapshot()?;
+        snapshot()?;
         let out = self.output_dir();
         let cache = self.cache_path();
         ensure_private(&out, self.storage.is_none())?;

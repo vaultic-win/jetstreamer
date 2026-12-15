@@ -108,15 +108,16 @@ pub(super) fn lane(db: &State, epoch: u64, ticket: &str) -> Result<Option<Incide
     let r: ResultFile = serde_json::from_str(&case.result)?;
     let t = case.ticket;
     let latest: bool = db.conn.query_row(
-        "SELECT (SELECT id FROM effects WHERE epoch=?1 ORDER BY rowid DESC LIMIT 1)=?2
+        "SELECT (SELECT id FROM effects WHERE epoch=?1 AND kind!='diagnostic' ORDER BY rowid DESC LIMIT 1)=?2
          AND (SELECT id FROM tickets WHERE epoch=?1 ORDER BY rowid DESC LIMIT 1)=?3
          AND (SELECT COUNT(*) FROM tickets WHERE epoch=?1 AND result IS NULL)=1
-         AND NOT EXISTS (SELECT 1 FROM effects WHERE epoch=?1 AND result IS NULL)",
+         AND NOT EXISTS (SELECT 1 FROM effects WHERE epoch=?1 AND result IS NULL AND kind!='diagnostic')",
         params![epoch, order.id.to_string(), ticket],
         |r| r.get(0),
     )?;
     let e = db.epoch(epoch)?;
     if !latest
+        || !crate::engine::diagnostic::consistent(db, &e, ticket, order.id)?
         || e.landed.is_some()
         || e.artifacts.len() != 3
         || case.failure["artifacts"] != json!(e.artifacts)

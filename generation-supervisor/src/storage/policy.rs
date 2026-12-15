@@ -57,11 +57,13 @@ pub(crate) fn intent(db: &State, e: &Epoch, t: i64) -> Result<Intent> {
             reason: "ownership or prior handoff unresolved",
         });
     }
-    if let Some(until) = crate::recovery::lane::local_until(db, e)? {
-        return Ok(if until > t {
-            RepairLocal { until }
-        } else {
+    if let Some(until) = crate::recovery::lane::local_until(db, e, t)? {
+        // Only a checked parking window returns zero. A scheduled agent
+        // recheck never becomes offload authority when its time passes.
+        return Ok(if until == 0 {
             Offload
+        } else {
+            RepairLocal { until }
         });
     }
     if let Some(until) = repair_deadline(db, e)?

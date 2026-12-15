@@ -241,6 +241,14 @@ impl std::fmt::Display for BadChecksum {
 impl std::error::Error for BadChecksum {}
 
 pub(super) fn measure(path: &Path, snapshot: Option<&Snapshot>) -> Result<FileProof> {
+    measure_guarded(path, snapshot, || Ok(()))
+}
+
+fn measure_guarded(
+    path: &Path,
+    snapshot: Option<&Snapshot>,
+    mut guard: impl FnMut() -> Result<()>,
+) -> Result<FileProof> {
     let (mut file, stamp) = open(path)?;
     ensure!(
         stamp.length > 0 && snapshot.is_none_or(|s| s.size == stamp.length),
@@ -256,6 +264,7 @@ pub(super) fn measure(path: &Path, snapshot: Option<&Snapshot>) -> Result<FilePr
     let mut buf = vec![0; 1 << 20];
     let mut left = stamp.length;
     while left > 0 {
+        guard()?;
         let chunk = left.min(buf.len() as u64) as usize;
         file.read_exact(&mut buf[..chunk])?;
         sha.update(&buf[..chunk]);
@@ -344,6 +353,72 @@ struct Interrupted {
 }
 
 impl ReplayPlan {
+    /// Read only the pinned, sealed input. Never link it into a diagnostic
+    /// workspace or hand its path to the replay child. A failed copy stays
+    /// private and partial, and cannot be mistaken for an installed snapshot.
+    pub(super) fn diagnostic_snapshot(
+        &self,
+        source: &FileProof,
+        mut guard: impl FnMut(u64, bool) -> Result<()>,
+    ) -> Result<()> {
+        self.validate()?;
+        let dir = source.path.parent().context("snapshot parent")?;
+        let dest = self.snapshot_path();
+        ensure!(
+            self.storage.is_none()
+                && !self.root.starts_with(dir)
+                && !source.path.starts_with(&self.root)
+                && source.path.file_name() == dest.file_name()
+                && source.bytes == self.snapshot.size
+                && source.identity.length == source.bytes
+                && source.identity.mode & 0o222 == 0
+                && sha(&source.sha256),
+            "invalid diagnostic snapshot binding"
+        );
+        ensure_private(dir, false)?;
+        let (mut file, stamp) = open(&source.path)?;
+        ensure!(stamp == source.identity, "diagnostic snapshot changed");
+        let parent = self.root.parent().context("diagnostic root parent")?;
+        ensure!(
+            fs::canonicalize(parent)? == parent,
+            "aliased diagnostic parent"
+        );
+        fs::DirBuilder::new().mode(0o700).create(&self.root)?;
+        ensure_private(&self.root, false)?;
+        File::open(parent)?.sync_all()?;
+
+        let staged = self.staging_path();
+        guard(0, false)?;
+        let mut copy = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o400)
+            .open(&staged)?;
+        let mut buf = vec![0; 1 << 20];
+        let mut copied = 0;
+        while copied < source.bytes {
+            let n = (source.bytes - copied).min(buf.len() as u64) as usize;
+            file.read_exact(&mut buf[..n])?;
+            guard(copied, false)?;
+            copy.write_all(&buf[..n])?;
+            copied += n as u64;
+        }
+        copy.sync_all()?;
+        // Validate the destination bytes, not just the input stream. The
+        // inventory checks cover CRC32C and optional MD5, the receipt SHA-256.
+        let measured = measure_guarded(&staged, Some(&self.snapshot), || guard(copied, true))?;
+        ensure!(
+            measured.sha256 == source.sha256
+                && measured.identity.mode & 0o7777 == 0o400
+                && measured.identity == Identity::from(&copy.metadata()?),
+            "diagnostic snapshot copy does not match its receipt"
+        );
+        guard(copied, true)?;
+        unchanged(&source.path, &file, &stamp)?;
+        unchanged(&staged, &copy, &measured.identity)?;
+        publish(&staged, &dest)
+    }
+
     pub(super) fn sdk_staging_path(&self) -> PathBuf {
         self.snapshot_dir().join("snapshot.partial_.gstmp")
     }

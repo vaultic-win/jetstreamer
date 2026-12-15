@@ -38,6 +38,45 @@ struct Session {
     context: String,
     recheck: i64,
     offload_until: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offload_generation: Option<i64>,
+    // Last diagnostic included in a controller request, not a retry grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    diagnostic: Option<(String, String)>,
+}
+
+// Only the engine can validate the diagnostic order and drain and project
+// checked_failure. Never forward an effect, arbitrary setting or raw log.
+fn diagnostic(db: &State, n: u64, id: &str) -> Result<Option<V>> {
+    let view = engine::diagnostic::evidence(db, n, id)?;
+    if let Some(v) = &view {
+        let raw = serde_json::to_string(v)?;
+        ensure!(
+            v["ticket"] == id
+                && v["epoch"] == n
+                && v["operation"].is_string()
+                && v["state"].is_string()
+                && raw.len() <= 16 * 1024
+                && repair::provider::safe(&raw),
+            "invalid diagnostic projection"
+        );
+    }
+    Ok(view)
+}
+
+fn marker(v: &V) -> Option<(String, String)> {
+    Some((v["operation"].as_str()?.into(), v["state"].as_str()?.into()))
+}
+
+fn same_diagnostic(current: Option<&V>, request: &V) -> bool {
+    let prior = request.get("diagnostic_replay");
+    current == prior
+        || current.is_some_and(|v| v["state"] == "running")
+            && current.and_then(marker) == prior.and_then(marker)
+}
+
+fn idle(e: &Epoch, diagnostic: Option<&V>) -> bool {
+    e.operation.is_none() && e.owner.is_none() && diagnostic.is_none_or(|v| v["state"] != "running")
 }
 
 fn recheck(c: &Connection) -> Result<i64> {
@@ -45,6 +84,22 @@ fn recheck(c: &Connection) -> Result<i64> {
 }
 
 impl Session {
+    // Progress counters can change on every poll. Wake the existing thread
+    // once on launch and once on drain. A provider cooldown still applies.
+    fn wake(&mut self, diagnostic: Option<&V>) {
+        let Some(marker) = diagnostic.and_then(marker) else {
+            return;
+        };
+        if self.diagnostic.as_ref() != Some(&marker) {
+            self.diagnostic = Some(marker);
+            self.due = self.provider_resume;
+            self.offload_until = 0;
+            self.offload_generation = None;
+            self.repeated = 0;
+            self.last_answer.clear();
+        }
+    }
+
     fn next(&mut self, outcome: &str) {
         self.generation = None;
         self.status = outcome.into();
@@ -128,27 +183,56 @@ pub(super) fn explain(db: &State, n: u64) -> Result<Option<V>> {
     ))
 }
 
-pub(crate) fn local_until(db: &State, e: &Epoch) -> Result<Option<i64>> {
-    if e.phase != Phase::Repair
-        || e.imported
-        || get::<i64>(&db.conn, GENERATION)? != Some(db.generation)
-    {
+pub(crate) fn local_until(db: &State, e: &Epoch, at: i64) -> Result<Option<i64>> {
+    if e.phase != Phase::Repair || e.imported {
         return Ok(None);
     }
-    let id:Option<String>=db.conn.query_row("SELECT id FROM tickets WHERE epoch=? AND result IS NULL AND json_extract(request,'$.attempt')=? ORDER BY rowid DESC LIMIT 1",params![e.epoch,e.attempt],|r|r.get(0)).optional()?;
+    // Match the persistent queue even before its first poll. Do not create
+    // a session here: only the agent queue can claim a ticket.
+    let id: Option<String> = db
+        .conn
+        .query_row(
+            "SELECT id FROM tickets WHERE epoch=? AND result IS NULL
+         AND json_extract(request,'$.attempt')=? AND json_extract(request,'$.class')!='transport'
+         ORDER BY rowid DESC LIMIT 1",
+            params![e.epoch, e.attempt],
+            |r| r.get(0),
+        )
+        .optional()?;
     let Some(id) = id else { return Ok(None) };
-    let Some(r) = get::<Session>(&db.conn, &key(&id))? else {
-        return Ok(None);
-    };
-    if r.capacity_only {
+    let enabled = get::<i64>(&db.conn, GENERATION)? == Some(db.generation);
+    let session = get::<Session>(&db.conn, &key(&id))?;
+    let replay = diagnostic(db, e.epoch, &id)?;
+    // Restarting without the agent flag cannot turn an existing managed
+    // investigation into permission to park its inputs.
+    if !enabled && session.is_none() && replay.is_none() {
         return Ok(None);
     }
-    // Only an explicit handback and fresh measured need release the local
-    // repair hold. Storage must still prove eligibility and safe custody.
-    if r.offload_until > now() && pressure(db)? {
+    let r = session.unwrap_or_default();
+    let at = at.max(now());
+    // A change since the handback cancels the parking window, including
+    // between drain and the next agent poll. Storage must still prove custody.
+    if enabled
+        && r.offload_generation == Some(db.generation)
+        && r.offload_until > at
+        && !r.capacity_only
+        && idle(e, replay.as_ref())
+        && r.diagnostic == replay.as_ref().and_then(marker)
+        && pressure(db)?
+    {
         return Ok(Some(0));
     }
-    Ok(Some(r.due.max(now() / 300 * 300 + 600)))
+    // The supervisor owns this deadline. Neither agent turns nor restarts
+    // extend the diagnostic. Expiry alone never authorizes parking.
+    let deadline = replay
+        .as_ref()
+        .and_then(|v| v["deadline"].as_i64())
+        .unwrap_or_default();
+    Ok(Some(
+        r.due
+            .max(deadline)
+            .max((at / 300 * 300).saturating_add(600)),
+    ))
 }
 
 fn pressure(db: &State) -> Result<bool> {
@@ -159,7 +243,9 @@ fn pressure(db: &State) -> Result<bool> {
         .floor
         .saturating_add(p.growth)
         .saturating_add(get::<u64>(&db.conn, "storage_overlap_bytes")?.unwrap_or_default());
-    Ok((0..=120).contains(&(now() - p.at))
+    // Only the floor and committed writers count here, never a prospective
+    // job, a soft spill target or transfer pressure by itself.
+    Ok((0..=120).contains(&now().saturating_sub(p.at))
         && p.free <= reserve
         && fs2::available_space(&db.config.root)? <= reserve)
 }
@@ -277,17 +363,17 @@ impl Queue {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(q);
         let mut sessions = BTreeMap::new();
-        for (_, id) in &open {
-            sessions.insert(
-                id.clone(),
-                get::<Session>(&db.conn, &key(id))?.unwrap_or_default(),
-            );
+        for (n, id) in &open {
+            let mut s = get::<Session>(&db.conn, &key(id))?.unwrap_or_default();
+            let replay = diagnostic(db, *n, id)?;
+            s.wake(replay.as_ref());
+            sessions.insert(id.clone(), (s, replay));
         }
-        open.sort_by_key(|(_, id)| sessions[id].due);
+        open.sort_by_key(|(_, id)| sessions[id].0.due);
         let mut busy: BTreeSet<_> = self.jobs.values().map(|j| j.epoch).collect();
         for (n, id) in &open {
             let n = *n;
-            let s = sessions.get_mut(id).unwrap();
+            let (s, replay) = sessions.get_mut(id).unwrap();
             if busy.contains(&n)
                 || s.generation == Some(db.generation)
                 || (s.generation.is_none() && s.due > now())
@@ -309,7 +395,9 @@ impl Queue {
             if !queued["ready"].is_null() || queued["running"] == db.generation {
                 continue;
             }
-            if away(db, &db.epoch(n)?)? {
+            let epoch = db.epoch(n)?;
+            let can_hand_back = idle(&epoch, replay.as_ref());
+            if away(db, &epoch)? {
                 s.next("offloaded");
                 s.due = now() + 60;
                 db.transaction(|c| put(c, &key(id), &s))?;
@@ -323,7 +411,8 @@ impl Queue {
                 s.due = now() + 60;
                 db.transaction(|c| {
                     put(c, &key(id), &s)?;
-                    if let Some((cfg, _)) = runtime
+                    if can_hand_back
+                        && let Some((cfg, _)) = runtime
                         && let Some(basis) = repair::retry_basis(db, cfg, n, id)?
                         && repair::request_retry(
                             db,
@@ -386,7 +475,7 @@ impl Queue {
                 .review
                 .clone()
                 .filter(|r| !cleared && r.state["status"] != "rejected");
-            let basis = if cleared {
+            let basis = if cleared && can_hand_back {
                 runtime
                     .map(|(cfg, _)| repair::retry_basis(db, cfg, n, id))
                     .transpose()?
@@ -394,11 +483,14 @@ impl Queue {
             } else {
                 None
             };
-            let request = json!({"epoch":n,"role":"controller","incident":incident,"nearby":nearby,
+            let mut request = json!({"epoch":n,"role":"controller","incident":incident,"nearby":nearby,
                 "runtime_selection":if inspect.is_none() { repair::lane_selection(db, n, id) } else { None },
                 "retry_basis":basis,"pull_request":s.review.as_ref().map(|r|&r.state),
-                "review_only":inspect.is_some(),"capacity_pressure":pressure(db)?,"source_focus":s.focus,
+                "review_only":inspect.is_some(),"capacity_pressure":can_hand_back && pressure(db)?,"source_focus":s.focus,
                 "turn":s.turns+1,"cycle":s.decisions+1,"previous_status":s.status});
+            if let Some(view) = replay.take() {
+                request["diagnostic_replay"] = view;
+            }
             let prompt = db.transaction(|c| {
                 chat::seed(c, n)?;
                 let earlier = chat::recent(c, n)?;
@@ -416,6 +508,7 @@ impl Queue {
                 // per-epoch file lock fence resumption after a restart.
                 s.due = 0;
                 s.offload_until = 0;
+                s.offload_generation = None;
                 put(c, &key(id), &s)?;
                 event(
                     c,
@@ -478,10 +571,17 @@ fn finish(
             sha(serde_json::to_vec(request)?) == context,
             "repair request changed"
         );
-        let current = repair::lane_incident(db, n, id)?.as_ref() == request.get("incident")
+        let epoch = db.epoch(n)?;
+        let replay = diagnostic(db, n, id)?;
+        let can_hand_back = idle(&epoch, replay.as_ref());
+        // Progress can advance during an investigation. A launch or drain
+        // supersedes the decision and wakes the same ticket on this poll.
+        let unchanged = same_diagnostic(replay.as_ref(), request);
+        let current = unchanged
+            && repair::lane_incident(db, n, id)?.as_ref() == request.get("incident")
             && !db.paused()?
             && !get::<bool>(c, "drain")?.unwrap_or(false)
-            && !away(db, &db.epoch(n)?)?
+            && !away(db, &epoch)?
             && runtime.is_none_or(|(r, _)| r.assigned.contains(&n));
         let mut message = json!({"epoch":n,"role":"agent","context":context,"turn":s.turns});
         if let Ok(Response::Pull(status)) = &reply {
@@ -541,14 +641,18 @@ fn finish(
                         };
                     }
                     Outcome::OffloadForCapacity
-                        if request["capacity_pressure"] == true && pressure(db)? =>
+                        if can_hand_back
+                            && request["capacity_pressure"] == true
+                            && pressure(db)? =>
                     {
                         s.next("capacity offload requested");
+                        s.offload_generation = Some(db.generation);
                         s.offload_until = now() + 300;
                         s.due = s.offload_until;
                     }
                     Outcome::ResolvedRetry
-                        if answer.goal_status == "complete"
+                        if can_hand_back
+                            && answer.goal_status == "complete"
                             && request["retry_basis"]["id"] == answer.decision.basis
                             && request["retry_basis"]["restart_stage"]
                                 == answer.decision.restart_stage
@@ -571,10 +675,20 @@ fn finish(
                     _ => s.next("handback declined"),
                 }
             }
+            // Check for new evidence during a diagnostic even on mature
+            // tickets. Leave provider and pull request backoff untouched.
+            if current
+                && s.review.is_none()
+                && let Some(deadline) = replay.as_ref().and_then(|v| v["deadline"].as_i64())
+                && deadline > now()
+                && matches!(s.status.as_str(), "continuing" | "handback declined")
+            {
+                s.due = s.due.min(now() + 300).min(deadline);
+            }
         } else if let Err(f) = &reply {
             s.unavailable(*f)
         }
-        if s.status != "returned for retry" {
+        if unchanged && s.status != "returned for retry" {
             s.intervention(db, n)?;
         }
         message["coordinator"] = json!(s.status);
@@ -642,6 +756,155 @@ mod tests {
     }
 
     #[test]
+    fn diagnostic_wakes_the_same_ticket_once_per_transition_across_restarts() -> Result<()> {
+        let (_root, db, n, id) = review_fixture(None)?;
+        let mut q = Queue::default();
+        enqueue(&db, &mut q, Outcome::RequestMoreTime)?;
+        collect(&db, &mut q)?;
+        let legacy = get::<V>(&db.conn, &key(&id))?.unwrap();
+        assert!(legacy.get("diagnostic").is_none());
+        let mut s: Session = serde_json::from_value(legacy)?;
+        let history = chat::export(&db.conn, n)?;
+        let request = &history[0]["body"]["message"];
+        assert!(request.get("diagnostic_replay").is_none());
+        assert!(same_diagnostic(None, request));
+        let mut replay = json!({"operation":uuid::Uuid::new_v4(),"state":"running",
+            "slot":10,"transactions":70,"started":100,"deadline":10900});
+        assert!(!same_diagnostic(Some(&replay), request));
+        s.due = now() + 1800;
+        s.offload_until = s.due;
+        s.wake(Some(&replay));
+        assert_eq!((s.due, s.offload_until), (0, 0));
+        assert_eq!((s.turns, s.decisions, s.focus), (1, 1, Focus::Response));
+        s.due = now() + 900;
+        let due = s.due;
+        put(&db.conn, &key(&id), &s)?;
+        let mut s = get::<Session>(&db.conn, &key(&id))?.unwrap();
+        let live = json!({"diagnostic_replay":replay});
+        replay["slot"] = json!(11);
+        replay["transactions"] = json!(120);
+        assert!(same_diagnostic(Some(&replay), &live));
+        s.wake(Some(&replay));
+        assert_eq!(s.due, due);
+        assert!(!idle(&db.epoch(n)?, Some(&replay)));
+        for state in ["failed", "completed", "time_limit", "interrupted"] {
+            let mut s = get::<Session>(&db.conn, &key(&id))?.unwrap();
+            let mut drained = replay.clone();
+            drained["state"] = json!(state);
+            drained["receipt_sha256"] = json!(sha("drain"));
+            assert!(!same_diagnostic(Some(&drained), &live));
+            s.wake(Some(&drained));
+            assert_eq!(s.due, 0);
+            s.due = due;
+            s.wake(Some(&drained));
+            assert_eq!(s.due, due);
+            let request = json!({"diagnostic_replay":drained});
+            assert!(same_diagnostic(Some(&drained), &request));
+            assert!(!same_diagnostic(None, &request));
+            drained["receipt_sha256"] = json!(sha("other"));
+            assert!(!same_diagnostic(Some(&drained), &request));
+        }
+        assert_eq!(chat::export(&db.conn, n)?, history);
+        Ok(())
+    }
+
+    #[test]
+    fn offload_requires_an_idle_lane_a_current_request_and_two_pressure_checks() -> Result<()> {
+        let (_root, db, n, id) = review_fixture(None)?;
+        let mut q = Queue::default();
+        enqueue(&db, &mut q, Outcome::RequestMoreTime)?;
+        collect(&db, &mut q)?;
+        let mut e = db.epoch(n)?;
+        let sample = |at: i64, floor: u64, free: u64| -> Result<()> {
+            let plan = json!({"id":0,"at":at,"p10":0,"eta":0,"p90":0,"previous":null,
+                "assumed_release":0,"slots":0,"free":free,"floor":floor,"growth":0,
+                "epochs":[],"bottleneck":"","conditional":false});
+            db.conn.execute(
+                "INSERT INTO plans(at,data) VALUES(?,?)",
+                params![at, plan.to_string()],
+            )?;
+            Ok(())
+        };
+        sample(now(), u64::MAX, 0)?;
+        assert!(local_until(&db, &e, now())?.unwrap() > now());
+        let mut s = get::<Session>(&db.conn, &key(&id))?.unwrap();
+        s.offload_until = now() + 300;
+        put(&db.conn, &key(&id), &s)?;
+        // A legacy or previous-controller request cannot authorize a spill.
+        assert!(local_until(&db, &e, now())?.unwrap() > now());
+        s.offload_generation = Some(db.generation);
+        put(&db.conn, &key(&id), &s)?;
+        assert_eq!(local_until(&db, &e, now())?, Some(0));
+        assert!(local_until(&db, &e, s.offload_until)?.unwrap() > s.offload_until);
+        e.operation = Some(uuid::Uuid::new_v4());
+        assert!(local_until(&db, &e, now())?.unwrap() > now());
+        e.operation = None;
+        for (at, floor, free) in [
+            (now() - 121, u64::MAX, 0),
+            (now() + 120, u64::MAX, 0),
+            (now(), 0, 0),
+            (now(), u64::MAX - 1, u64::MAX),
+        ] {
+            sample(at, floor, free)?;
+            assert!(local_until(&db, &e, now())?.unwrap() > now());
+        }
+        sample(now(), u64::MAX, 0)?;
+        let dir = db.dir.clone();
+        drop(db);
+        let db = State::open(&dir, None, true)?;
+        assert!(local_until(&db, &e, now())?.unwrap() > now());
+        put(&db.conn, GENERATION, &db.generation)?;
+        assert!(local_until(&db, &e, now())?.unwrap() > now());
+        Ok(())
+    }
+
+    #[test]
+    fn open_ticket_protects_inputs_before_assignment_and_while_waiting_for_capacity() -> Result<()>
+    {
+        use storage::policy::{Intent, REPAIR_SECONDS, intent};
+        let (_root, db, n, id) = review_fixture(None)?;
+        let e = db.epoch(n)?;
+        let later = now() + 2 * REPAIR_SECONDS;
+        put(&db.conn, GENERATION, &db.generation)?;
+        assert!(matches!(intent(&db, &e, later)?, Intent::RepairLocal { until } if until > later));
+        assert!(get::<Session>(&db.conn, &key(&id))?.is_none());
+        let waiting = Session {
+            capacity_only: true,
+            status: "waiting for capacity".into(),
+            ..Default::default()
+        };
+        put(&db.conn, &key(&id), &waiting)?;
+        assert!(matches!(intent(&db, &e, later)?, Intent::RepairLocal { until } if until > later));
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_diagnostics_preserve_provider_cooldown_and_pending_review() -> Result<()> {
+        let mut s = Session {
+            provider_delay: 120,
+            provider_resume: now(),
+            ..Default::default()
+        };
+        s.unavailable(Failure::Transient);
+        let until = s.due;
+        let mut replay = json!({"operation":uuid::Uuid::new_v4(),"state":"running"});
+        s.wake(Some(&replay));
+        assert_eq!(
+            (s.due, s.provider_resume, s.provider_delay),
+            (until, until, 240)
+        );
+        let review = json!({"base":"0".repeat(40),"original":"a".repeat(64),
+            "expected":"b".repeat(64),"focus":"replay","state":{"status":"pending"},
+            "advice":{"summary":"edit","next":"verify","original":"old","replacement":"new"}});
+        s.review = Some(serde_json::from_value(review.clone())?);
+        replay["state"] = json!("failed");
+        s.wake(Some(&replay));
+        assert_eq!(serde_json::to_value(&s.review)?, review);
+        assert_eq!(s.due, until);
+        Ok(())
+    }
+
+    #[test]
     fn losing_the_optional_manifest_during_a_turn_preserves_the_answer() -> Result<()> {
         let (_root, db, n, id) = review_fixture(None)?;
         let mut queue = Queue::default();
@@ -673,7 +936,7 @@ mod tests {
         let initial = db.epoch(n)?;
         enqueue(&db, &mut q, Outcome::RequestMoreTime)?;
         collect(&db, &mut Queue::default())?;
-        assert!(local_until(&db, &initial)?.unwrap() > now());
+        assert!(local_until(&db, &initial, now())?.unwrap() > now());
         collect(&db, &mut q)?;
         let mut s = get::<Session>(&db.conn, &key(&id))?.unwrap();
         assert_eq!(s.status, "continuing");

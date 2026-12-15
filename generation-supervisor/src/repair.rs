@@ -26,6 +26,7 @@ use std::{
 use uuid::Uuid;
 
 mod handback;
+pub(crate) use handback::diagnostic_source;
 mod incident;
 pub(crate) mod provider;
 #[cfg(test)]
@@ -371,7 +372,7 @@ fn diagnostics(c: &Connection, e: &Epoch, reason: &str) -> Result<Value> {
     let mut stmt = c.prepare(
         "SELECT id, json_extract(result,'$.exit'), json_extract(result,'$.safe'),
                 json_extract(result,'$.spec_sha256'), started
-         FROM effects WHERE epoch=? AND json_extract(spec,'$.attempt')=?
+         FROM effects WHERE epoch=? AND kind!='diagnostic' AND json_extract(spec,'$.attempt')=?
          AND result IS NOT NULL ORDER BY rowid DESC LIMIT 8",
     )?;
     let mut actions = Vec::new();
@@ -731,7 +732,9 @@ fn stopped(db: &State, epoch: u64, id: &str, delivery: bool) -> Option<Stopped> 
         } else {
             matches!(t.failed_phase, Phase::Warmup | Phase::Generate)
         })
-        || !pending(c, &t).ok()?
+        || !(pending(c, &t).ok()?
+            || (!delivery
+                && crate::engine::diagnostic::investigating(db, epoch, id, t.attempt).ok()?))
     {
         return None;
     }
