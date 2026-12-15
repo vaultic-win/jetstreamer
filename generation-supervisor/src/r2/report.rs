@@ -1253,6 +1253,7 @@ mod tests {
             exit: Some(0),
             safe: true,
             result: Value::Null,
+            replay_failure: None,
             error: None,
             observed: order.issued,
         })?;

@@ -538,6 +538,7 @@ fn intent(
         exit: Some(0),
         safe: true,
         result: Value::Null,
+        replay_failure: None,
         error: None,
         observed: now(),
     };
@@ -981,12 +982,19 @@ fn pressure_yield_only_releases_drained_replay_for_encrypted_parking() -> Result
     Ok(())
 }
 
-fn diagnosed_replay() -> Result<(TempDir, State, Epoch, ReplayPlan, Order)> {
+fn diagnosed_replay(diagnostic: bool) -> Result<(TempDir, State, Epoch, ReplayPlan, Order)> {
     let (root, db, mut e, p, o, mut r) = replay_in_progress()?;
     let n = e.epoch;
     r.exit = Some(1);
     r.safe = false;
     r.error = Some("Warm up failed: Warm up engine returned Some(1), outputs retained".into());
+    if diagnostic {
+        attach_diagnostic(&mut r, &e, "error: No space left on device (os error 28)");
+        assert!(!executor::checked_failure(&r)?.is_null());
+    } else {
+        assert!(serde_json::to_value(&r)?.get("replay_failure").is_none());
+    }
+    assert!(r.result.is_null());
     publish(&o.dir.join("owner.json"), &serde_json::to_vec(&r.owner)?)?;
     publish(&o.dir.join("result.json"), &serde_json::to_vec(&r)?)?;
     finished(&db, &mut e, &o, &r)?;
@@ -1030,22 +1038,24 @@ fn diagnosed_replay() -> Result<(TempDir, State, Epoch, ReplayPlan, Order)> {
 
 #[test]
 fn diagnosed_failure_releases_only_unusable_cache_and_empty_output() -> Result<()> {
-    let (_root, db, e, p, order) = diagnosed_replay()?;
-    for _ in 0..2 {
-        retirement::sweep_failed(&db, &storage::explain(&db.conn, &db.config.node)?)?;
-    }
-    let after = db.epoch(e.epoch)?;
-    assert_eq!(after.phase, Phase::Attention);
-    assert!(after.artifacts.is_empty());
-    for row in storage::explain(&db.conn, &db.config.node)? {
-        if row.id == e.artifacts[0] {
-            assert!(!row.consumers.is_empty());
-        } else {
-            assert!(matches!(row.kind, Kind::Cache | Kind::Failure));
-            assert_eq!(row.reason, "eligible");
+    for diagnostic in [false, true] {
+        let (_root, db, e, p, order) = diagnosed_replay(diagnostic)?;
+        for _ in 0..2 {
+            retirement::sweep_failed(&db, &storage::explain(&db.conn, &db.config.node)?)?;
         }
+        let after = db.epoch(e.epoch)?;
+        assert_eq!(after.phase, Phase::Attention);
+        assert!(after.artifacts.is_empty());
+        for row in storage::explain(&db.conn, &db.config.node)? {
+            if row.id == e.artifacts[0] {
+                assert!(!row.consumers.is_empty());
+            } else {
+                assert!(matches!(row.kind, Kind::Cache | Kind::Failure));
+                assert_eq!(row.reason, "eligible");
+            }
+        }
+        assert!(p.snapshot_path().exists() && order.dir.join("result.json").exists());
     }
-    assert!(p.snapshot_path().exists() && order.dir.join("result.json").exists());
     Ok(())
 }
 
@@ -1055,7 +1065,7 @@ fn diagnosed_failure_preserves_ambiguous_or_referenced_attempts() -> Result<()> 
         "payload", "sidecar", "retry", "patch", "pending", "drain", "owner", "reader", "held",
         "imported", "evidence", "landing", "future",
     ] {
-        let (_root, db, mut e, p, order) = diagnosed_replay()?;
+        let (_root, db, mut e, p, order) = diagnosed_replay(true)?;
         match case {
             "payload" => fs::write(p.archive_path(), b"possibly usable")?,
             "sidecar" => fs::write(p.archive_path().with_extension("jet.sha256"), b"x")?,
@@ -1240,16 +1250,20 @@ pub(crate) fn review_fixture(excerpt: Option<&str>) -> Result<(TempDir, State, u
     e.sample.slot = Some(109300000);
     e.sample.at = now();
     if let Some(text) = excerpt {
-        r.result = json!({"replay_failure":{
-            "schema":"generation-supervisor-replay-failure-v2","id":r.id,
-            "spec_sha256":r.spec_sha256,"phase":"generate","slot":e.sample.slot,
-            "exit":1,"sampled_at":e.sample.at,"stderr_hint":"no_space",
-            "stderr_excerpt":text,"resources":{"memory_peak_bytes":1234}
-        }});
+        attach_diagnostic(&mut r, &e, text);
     }
     finished(&db, &mut e, &order, &r)?;
     let id: String = db
         .conn
         .query_row("SELECT id FROM tickets", [], |r| r.get(0))?;
     Ok((root, db, e.epoch, id))
+}
+
+fn attach_diagnostic(r: &mut ResultFile, e: &Epoch, text: &str) {
+    r.replay_failure = Some(json!({
+        "schema":"generation-supervisor-replay-failure-v2","id":r.id,
+        "spec_sha256":r.spec_sha256,"phase":e.phase,"slot":e.sample.slot,
+        "exit":1,"sampled_at":e.sample.at,"stderr_hint":"no_space",
+        "stderr_excerpt":text,"resources":{"memory_peak_bytes":1234}
+    }));
 }

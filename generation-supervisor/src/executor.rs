@@ -84,6 +84,10 @@ pub struct ResultFile {
     pub exit: Option<i32>,
     pub safe: bool,
     pub result: Value,
+    // Keep diagnostics outside the production result. Retirement requires a
+    // null result on a failed replay. Preserve older receipt digests exactly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_failure: Option<Value>,
     pub error: Option<String>,
     pub observed: i64,
 }
@@ -634,10 +638,11 @@ struct Failure {
 }
 
 pub(crate) fn checked_failure(r: &ResultFile) -> Result<Value> {
-    if r.result.is_null() {
+    ensure!(r.result.is_null(), "unexpected replay payload");
+    let Some(report) = &r.replay_failure else {
         return Ok(Value::Null); // Pre-v2 guardian, or no child diagnostic.
-    }
-    let failure: Failure = serde_json::from_value(r.result["replay_failure"].clone())?;
+    };
+    let failure: Failure = serde_json::from_value(report.clone())?;
     ensure!(
         !r.safe
             && r.exit != Some(0)
@@ -676,7 +681,7 @@ fn remember_failure(
     ));
     // Persist inside the result authenticated by the drain, even if the
     // convenience sidecar cannot be written. Never change retry evidence.
-    rf.result = json!({"replay_failure":failure});
+    rf.replay_failure = Some(failure.clone());
     let _ = publish(
         &order.dir.join("replay-failure.json"),
         failure.to_string().as_bytes(),
@@ -1030,6 +1035,7 @@ pub fn worker(dir: &Path) -> Result<()> {
         exit: None,
         safe: false,
         result: Value::Null,
+        replay_failure: None,
         error: None,
         observed: 0,
     };
