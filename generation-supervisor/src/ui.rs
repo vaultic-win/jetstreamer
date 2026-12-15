@@ -1450,7 +1450,7 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
             writeln!(
                 out,
                 "       Private run · {} · no production credit",
-                v.diagnostic_progress(e)
+                v.diagnostic_summary(e)
             )?;
         }
         if let Some(line) = v.traffic_line(e) {
@@ -1577,7 +1577,10 @@ impl View {
             lines.push("Outside active range · no new work will be started".into());
         }
         if diagnostic_replay(e) {
-            lines.push("Private replay for the open ticket. Production progress and delivery are unchanged.".into());
+            lines.push(format!(
+                "Private replay · {} · no production credit",
+                self.diagnostic_summary(e)
+            ));
         }
         if let Some(minimums) = self.repair_minimums(e) {
             lines.push(minimums);
@@ -2648,6 +2651,73 @@ mod tests {
         v.epochs[0].operation = None;
         assert!(row(&v).contains("Repair in progress"));
         assert!(v.active().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn live_repair_shows_its_own_ratio_without_changing_the_production_ratio() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        let _online = engine::register(&db, true)?;
+        plan(&db)?;
+        let now = state::now();
+        state::put(&db.conn, "owners_checked", &(db.generation, now))?;
+        for (n, phase, jet) in [(201, Phase::Repair, 6), (202, Phase::Generate, 5)] {
+            let mut e = db.epoch(n)?;
+            e.phase = phase;
+            e.held = false;
+            e.operation = Some(Uuid::new_v4());
+            e.since = now - 200;
+            e.owner = Some(state::Owner {
+                host: db.config.node.clone(),
+                unit: format!("{n}.scope"),
+                iid: "a".repeat(32),
+                boot: "b".into(),
+                pid: n as u32,
+                ticks: 42,
+                cgroup: "test".into(),
+                exe: "test".into(),
+                ram: 100,
+                cpus: "0".into(),
+                phase: Phase::Warmup.name().into(),
+                observed: now - 190,
+                matched: true,
+                remote: false,
+            });
+            e.car_bytes = 500 * planner::GB;
+            e.sample.at = now;
+            e.sample.slot = Some(n * planner::SLOTS + 12_960 - 1);
+            e.sample.target = Some((n + 1) * planner::SLOTS - 1);
+            e.sample.jet_bytes = Some(jet * planner::GB);
+            db.save(&mut e, "live")?;
+        }
+        let mut v = View::read(&reader)?;
+        v.at = now;
+        let list = v.lanes(200);
+        let item = list.items.iter().find(|i| i.key == "epoch:201").unwrap();
+        assert!(item.rows[0].contains("2.50×"));
+        assert!(item.detail.join(" ").contains("CAR:JET 2.50×"));
+        assert!(v.repair_list(150).items[0].rows[0].contains("CAR:JET 2.50×"));
+        assert!(text(&reader, true)?.contains("CAR:JET 2.50×"));
+        let total = list.local_total.unwrap();
+        assert!(
+            total.contains("3.00×") && !total.contains("2.50×"),
+            "{total}"
+        );
+        let mut e = v.epochs[0].clone();
+        for at in [now - 181, now + 1] {
+            e.sample.at = at;
+            assert_eq!(v.diagnostic_ratio(&e), None);
+        }
+        e.sample.at = now;
+        e.owner.as_mut().unwrap().matched = false;
+        assert_eq!(v.diagnostic_ratio(&e), None);
+        e.owner.as_mut().unwrap().matched = true;
+        e.owner.as_mut().unwrap().remote = true;
+        assert_eq!(v.diagnostic_ratio(&e), None);
+        e.owner.as_mut().unwrap().remote = false;
+        e.sample.slot = Some(201 * planner::SLOTS - 1);
+        assert!(v.diagnostic_summary(&e).starts_with("Warmup slot"));
+        assert_eq!(v.diagnostic_ratio(&e), None);
         Ok(())
     }
 

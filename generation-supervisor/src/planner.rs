@@ -12,6 +12,7 @@ use std::{
 
 mod ratio;
 mod sizes;
+pub(crate) use ratio::diagnostic_sizes;
 pub use ratio::{ObservedRatio, replay_sizes};
 pub use sizes::Measurements;
 use sizes::Priors;
@@ -2035,6 +2036,47 @@ mod tests {
         reject(|e| e.owner.as_mut().unwrap().remote = true)?;
         reject(|e| e.owner.as_mut().unwrap().phase = Phase::Upload.name().into())?;
         Ok(())
+    }
+
+    #[test]
+    fn diagnostic_ratio_uses_recorded_slots_without_training_the_forecast() {
+        let (cfg, mut rows, l, h) = fixture(1);
+        let e = &mut rows[0];
+        measured(e, &l, 12_960, 500 * GB, 6 * GB);
+        e.phase = Phase::Repair;
+        let start = e.epoch * SLOTS;
+        e.sample.target = Some(start + SLOTS - 1);
+        assert_eq!(diagnostic_sizes(e), Some(((15 * GB) as f64, 6 * GB)));
+        assert_eq!(replay_sizes(e, e.sample.jet_bytes), None);
+        let mut history = ratio::History::default();
+        assert!(
+            history
+                .observe(&cfg, std::slice::from_ref(e), &[], &h.boot, AT)
+                .is_none()
+        );
+        for target in [None, Some(start - 1), Some(start + SLOTS)] {
+            e.sample.target = target;
+            assert!(diagnostic_sizes(e).is_none());
+        }
+        e.sample.target = Some(start + SLOTS - 1);
+        for slot in [None, Some(start - 1), Some(start + SLOTS)] {
+            e.sample.slot = slot;
+            assert!(diagnostic_sizes(e).is_none());
+        }
+        e.private_tail = Some(crate::replay::PrivateTail {
+            through: e.epoch + 1,
+            index_and_log_bytes: GB,
+        });
+        e.sample.target = Some(start + 2 * SLOTS - 1);
+        e.sample.slot = Some(start + SLOTS + 12);
+        assert_eq!(diagnostic_sizes(e), Some(((500 * GB) as f64, 6 * GB)));
+        for jet in [None, Some(0)] {
+            e.sample.jet_bytes = jet;
+            assert!(diagnostic_sizes(e).is_none());
+        }
+        e.sample.jet_bytes = Some(GB);
+        e.operation = None;
+        assert!(diagnostic_sizes(e).is_none());
     }
 
     #[test]

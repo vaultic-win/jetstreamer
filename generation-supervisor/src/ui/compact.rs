@@ -558,6 +558,31 @@ impl View {
 
     // A diagnostic can report the private snapshot copy before the
     // replay child starts. Neither is a production completion fraction.
+    pub(super) fn diagnostic_ratio(&self, e: &Epoch) -> Option<String> {
+        let owner = e.owner.as_ref()?;
+        if !diagnostic_replay(e)
+            || self.lane_state(e) != LaneState::Diagnostic
+            || e.imported
+            || e.held
+            || !owner.matched
+            || owner.remote
+            || owner.host != self.node
+            || e.sample.at < owner.observed.max(e.since)
+            || !(0..=180).contains(&self.at.saturating_sub(e.sample.at))
+        {
+            return None;
+        }
+        planner::diagnostic_sizes(e).map(|sizes| apparent_ratio(Some(sizes)))
+    }
+
+    pub(super) fn diagnostic_summary(&self, e: &Epoch) -> String {
+        let mut progress = self.diagnostic_progress(e);
+        if let Some(ratio) = self.diagnostic_ratio(e) {
+            progress.push_str(&format!(" · CAR:JET {ratio}"));
+        }
+        progress
+    }
+
     pub(super) fn diagnostic_progress(&self, e: &Epoch) -> String {
         let s = &e.sample;
         if self.lane_state(e) == LaneState::Seen {
@@ -567,7 +592,11 @@ impl View {
         } else if !(0..=180).contains(&self.at.saturating_sub(s.at)) {
             "Stale sample".into()
         } else if let Some(slot) = s.slot {
-            format!("Slot {}", grouped(slot))
+            if slot < e.epoch.saturating_mul(planner::SLOTS) {
+                format!("Warmup slot {}", grouped(slot))
+            } else {
+                format!("Slot {}", grouped(slot))
+            }
         } else if s.verifying_since.is_some() {
             "Checking snapshot".into()
         } else if let Some(bytes) = s.bytes {
@@ -605,8 +634,11 @@ impl View {
         } else {
             e.sample.jet_bytes.filter(|_| current)
         };
+        // Only production pairs contribute to the weighted total.
         let sizes = planner::replay_sizes(e, jet);
-        let ratio = apparent_ratio(sizes);
+        let ratio = self
+            .diagnostic_ratio(e)
+            .unwrap_or_else(|| apparent_ratio(sizes));
         let car = (e.car_bytes > 0).then_some(e.car_bytes);
         let bytes = [
             disk,
@@ -875,7 +907,7 @@ impl View {
 
     fn next_step(&self, e: &Epoch) -> String {
         if diagnostic_replay(e) {
-            return self.diagnostic_progress(e);
+            return self.diagnostic_summary(e);
         }
         if let Some(reason) = self.failures.get(&e.epoch) {
             return format!("Resolve status · {}", compact(reason));

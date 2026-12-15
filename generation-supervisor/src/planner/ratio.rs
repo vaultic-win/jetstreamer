@@ -22,8 +22,8 @@ impl ObservedRatio {
     }
 }
 
-fn progress(e: &Epoch) -> Option<u64> {
-    if e.phase != Phase::Generate || e.car_bytes == 0 {
+fn recorded_slots(e: &Epoch) -> Option<u64> {
+    if e.car_bytes == 0 {
         return None;
     }
     let first = e.epoch.checked_mul(SLOTS)?;
@@ -47,8 +47,22 @@ fn processed(car: u64, slots: u64) -> f64 {
 /// Compare a measured JET with the replayed fraction of its own CAR. The
 /// caller checks sample freshness and owner identity before passing a size.
 pub fn replay_sizes(e: &Epoch, jet: Option<u64>) -> Option<(f64, u64)> {
+    if e.phase != Phase::Generate {
+        return None;
+    }
     let jet = jet.filter(|&v| v > 0)?;
-    Some((processed(e.car_bytes, progress(e)?), jet))
+    Some((processed(e.car_bytes, recorded_slots(e)?), jet))
+}
+
+/// Display only. A private replay remains in Repair through setup, warmup
+/// and recording. Its recording target and measured file must agree with
+/// this epoch before showing a ratio. Never enter it in production history.
+pub(crate) fn diagnostic_sizes(e: &Epoch) -> Option<(f64, u64)> {
+    if !super::diagnostic_replay(e) || e.sample.target.is_none() {
+        return None;
+    }
+    let jet = e.sample.jet_bytes.filter(|&v| v > 0)?;
+    Some((processed(e.car_bytes, recorded_slots(e)?), jet))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -89,13 +103,13 @@ impl Point {
     }
 
     fn live(e: &Epoch, node: &str, boot: &str, at: i64) -> Option<Self> {
-        if !local_replay(e, node, boot, at) {
+        if e.phase != Phase::Generate || !local_replay(e, node, boot, at) {
             return None;
         }
         Some(Self {
             car: e.car_bytes,
             jet: e.sample.jet_bytes.filter(|&n| n > 0)?,
-            slots: progress(e)?,
+            slots: recorded_slots(e)?,
             attempt: e.attempt,
             sampled: Some(e.sample.at),
         })
