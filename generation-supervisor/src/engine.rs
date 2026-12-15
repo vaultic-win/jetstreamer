@@ -2059,7 +2059,7 @@ fn retire(
     preferred: Option<storage::ResumeRequest>,
     release_until: (i64, bool),
     pin: Option<&r2::Bound>,
-) -> Result<()> {
+) -> Result<storage::Maintenance> {
     let entries = storage::explain(&db.conn, &db.config.node)?;
     retirement::sweep_failed(db, &entries)?;
     // No implicit adoption of existing local directories, even if a legacy
@@ -2845,7 +2845,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     let mut binding_valid = !options.follow;
     let mut last_route = 0;
     let mut sizes = sizes::Probes::default();
-    let mut maintenance: Option<thread::JoinHandle<Result<()>>> = None;
+    let mut maintenance: Option<thread::JoinHandle<Result<storage::Maintenance>>> = None;
     while !stop.load(Ordering::SeqCst) {
         if maintenance.as_ref().is_some_and(|h| h.is_finished()) {
             let res = maintenance
@@ -2853,7 +2853,13 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 .unwrap()
                 .join()
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("storage thread failed")));
-            gate(&db.conn, "storage", res)?;
+            // No idle sweep delay between successful transfer batches. Still
+            // poll workers, recheck the binding and run admission first.
+            if matches!(res, Ok(storage::Maintenance::MoreParts)) {
+                last_gc = 0;
+                checked_binding = 0;
+            }
+            gate(&db.conn, "storage", res.map(|_| ()))?;
         }
         if options.follow && maintenance.is_none() && now() - checked_binding >= 5 {
             let result = routes::Runtime::follow(db, &mut runtime);
@@ -3012,7 +3018,8 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             &db.conn,
             "storage",
             h.join()
-                .map_err(|_| anyhow::anyhow!("maintenance failed"))?,
+                .map_err(|_| anyhow::anyhow!("maintenance failed"))?
+                .map(|_| ()),
         )?;
     }
     db.conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE)")?;
@@ -3066,7 +3073,7 @@ fn run_offload(
             &json!({"release":pin.sha256,"armed":resume}),
         )
     })?;
-    let mut maintenance: Option<thread::JoinHandle<Result<()>>> = None;
+    let mut maintenance: Option<thread::JoinHandle<Result<storage::Maintenance>>> = None;
     let mut next = 0;
     let mut check = 0;
     loop {
@@ -3076,7 +3083,10 @@ fn run_offload(
                 .unwrap()
                 .join()
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("storage thread failed")));
-            gate(&db.conn, "storage", result)?;
+            if matches!(result, Ok(storage::Maintenance::MoreParts)) {
+                next = 0;
+            }
+            gate(&db.conn, "storage", result.map(|_| ()))?;
         }
         if stop.load(Ordering::SeqCst) {
             break;
@@ -3148,7 +3158,7 @@ fn run_offload(
             }
             result?;
         } else {
-            gate(&db.conn, "storage", result)?;
+            gate(&db.conn, "storage", result.map(|_| ()))?;
         }
     }
     Ok(())

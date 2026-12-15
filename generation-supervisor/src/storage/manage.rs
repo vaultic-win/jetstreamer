@@ -1279,7 +1279,13 @@ pub(crate) fn can_prepare_resume(
 /// transfer decision per iteration, then recompute from measured availability.
 /// No pressure condition alters an artifact's release policy.
 pub fn maintain(db: &State, limits: &Limits, cfg: Option<&ScratchScope>) -> Result<()> {
-    rotate(db, limits, cfg, None, None, None, None)
+    rotate(db, limits, cfg, None, None, None, None).map(|_| ())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Maintenance {
+    Idle,
+    MoreParts,
 }
 
 pub(crate) fn rotate(
@@ -1290,7 +1296,7 @@ pub(crate) fn rotate(
     request: Option<ResumeRequest>,
     release: Option<(i64, bool)>,
     offload: Option<&Offload>,
-) -> Result<()> {
+) -> Result<Maintenance> {
     let preferred = request.map(|r| r.id);
     let release_until = release.map(|r| r.0);
     let mut store = managed_store(db)?;
@@ -1652,10 +1658,12 @@ fn finish_batch(
     retry: Option<Retry>,
     dispatched: bool,
     result: Result<()>,
-) -> Result<()> {
-    let result = match result {
-        Err(error) if error.is::<scratch::BatchComplete>() => Ok(()),
-        other => other,
+) -> Result<Maintenance> {
+    let (result, next) = match result {
+        Err(error) if dispatched && error.is::<scratch::BatchComplete>() => {
+            (Ok(()), Maintenance::MoreParts)
+        }
+        other => (other, Maintenance::Idle),
     };
     if let Some(kind) = retry {
         // The pre-dispatch transaction already froze admissions. Never
@@ -1673,7 +1681,8 @@ fn finish_batch(
         db.transaction(|c| state::put(c, OVERLAP, &overlap))
     } else {
         Ok(())
-    }
+    }?;
+    Ok(next)
 }
 
 fn reservation(
@@ -1929,6 +1938,31 @@ mod tests {
     }
 
     #[test]
+    fn maintenance_expedites_only_successful_bounded_transfers() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let cfg = state::Campaign::new("test-node".into(), 301, 301, tmp.path().join("data"))?;
+        let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+        let store = managed_store(&db)?;
+        let limits = Limits::default();
+        let finish = |retry, sent, res| finish_batch(&db, &store, &limits, retry, sent, res);
+        assert_eq!(finish(None, false, Ok(()))?, Maintenance::Idle);
+        assert_eq!(finish(None, true, Ok(()))?, Maintenance::Idle);
+        assert!(finish(None, true, Err(anyhow::anyhow!("network error"))).is_err());
+        assert!(finish(None, false, Err(scratch::BatchComplete.into())).is_err());
+        // A completed batch cannot skip a failed post-transfer pressure check.
+        assert!(
+            finish(
+                Some(Retry::Restore),
+                true,
+                Err(scratch::BatchComplete.into())
+            )
+            .is_err()
+        );
+        assert_eq!(state::get::<bool>(&db.conn, "pressure")?, Some(true));
+        Ok(())
+    }
+
+    #[test]
     fn bounded_spill_keeps_staging_but_releases_unrelated_capacity() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let cfg = state::Campaign::new("test-node".into(), 301, 301, tmp.path().join("data"))?;
@@ -1959,7 +1993,10 @@ mod tests {
             guard_margin: 1,
             ..Limits::default()
         };
-        finish_batch(&db, &store, &limits, Some(Retry::Spill), true, batch)?;
+        assert_eq!(
+            finish_batch(&db, &store, &limits, Some(Retry::Spill), true, batch)?,
+            Maintenance::MoreParts
+        );
         assert_eq!(state::get::<bool>(&db.conn, "pressure")?, Some(false));
         assert_eq!(state::get::<u64>(&db.conn, OVERLAP)?, Some(overlap));
         assert_eq!(store.load(id)?.phase, Uploading);
