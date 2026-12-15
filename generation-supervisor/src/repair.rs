@@ -706,6 +706,8 @@ struct Stopped {
     failure: Value,
     spec: String,
     result: String,
+    // ResultFile's Option alone cannot distinguish an omitted field from null.
+    has_replay_failure_field: bool,
 }
 
 fn stopped_replay(db: &State, epoch: u64, id: &str) -> Option<Stopped> {
@@ -777,6 +779,7 @@ fn stopped(db: &State, epoch: u64, id: &str, delivery: bool) -> Option<Stopped> 
             failure: f,
             spec,
             result,
+            has_replay_failure_field: r.get("replay_failure").is_some(),
         })
 }
 

@@ -714,6 +714,63 @@ stream_max_retries = 0
     Ok((dir, work, lock))
 }
 
+// Fixed read-only references help a tool-less thread interpret older
+// results. Missing markers must never fall back to an arbitrary file prefix.
+fn reference(text: &str, start: &str, end: &str) -> Option<String> {
+    let tail = &text[text.find(start)?..];
+    let (body, _) = tail.split_once(end)?;
+    (body.len() <= 8192 && safe(body)).then(|| body.to_owned())
+}
+
+fn references(
+    focus: Focus,
+    capture: &Value,
+    mut load: impl FnMut(&str) -> Result<String>,
+) -> Value {
+    let mut sources = json!({});
+    let missing = capture["stderr_excerpt_retained"] == false;
+    if (focus == Focus::Guard || missing)
+        && let Ok(src) = load("generation-supervisor/src/executor.rs")
+    {
+        sources["guardian_capture"] = json!(reference(&src, "fn replay_failure(", "\nfn execute("));
+        sources["exit_status"] = json!(reference(
+            &src,
+            "rf.exit = exit.code();",
+            "\n    measured?;"
+        ));
+    }
+    if focus == Focus::Reader || (focus == Focus::Replay && missing) {
+        if let Ok(src) = load("jetstreamer-firehose/src/firehose.rs") {
+            sources["metadata_frame"] = json!(reference(
+                &src,
+                "fn decode_transaction_status_meta_from_frame(",
+                "\n#[derive("
+            ));
+        }
+        if let Ok(src) = load("jetstreamer-firehose/src/transaction_status_meta.rs") {
+            sources["metadata_encoding"] = json!(reference(
+                &src,
+                "pub const OLD_FAITHFUL_PROTOBUF_META_START_SLOT:",
+                "\n#[derive(Deserialize)]"
+            ));
+            sources["metadata_decoder"] = json!(reference(
+                &src,
+                "fn validate_decoded_metadata(",
+                "\n#[cfg(test)]"
+            ));
+        }
+    }
+    sources
+}
+
+fn capture_note(incident: &Value) -> Value {
+    let capture = &incident["capture"];
+    if capture.is_null() {
+        return Value::Null;
+    }
+    json!({"capture":capture,"interpretation":"The action summarizes diagnostics.actions[0]. Exit and signal describe the replay node. No independent worker status is recorded. A missing or null replay_failure means this authenticated result contains no diagnostic. If stderr_excerpt_retained is false, no approved stderr is available for this attempt. Do not ask again for unavailable logs or status, infer that stderr was empty, or infer a cause. The last cgroup sample may be after teardown and is not a peak. Use a different source focus or identify a specific new check. The reference revision does not identify the failed build."})
+}
+
 pub(crate) fn run(
     cfg: Config,
     n: u64,
@@ -725,6 +782,9 @@ pub(crate) fn run(
     let (file, anchor) = focus.source();
     let original = cfg.blob(file).map_err(|_| Failure::Source)?;
     let snippet = excerpt(&original, anchor).map_err(|_| Failure::Source)?;
+    let failure = &context["request"]["incident"];
+    let note = capture_note(failure);
+    let sources = references(focus, &failure["capture"], |path| cfg.blob(path));
     let incident = context["request"]["incident"]["failure_sha256"]
         .as_str()
         .unwrap_or("unavailable");
@@ -735,7 +795,8 @@ pub(crate) fn run(
         "Repair Jetstreamer epoch {n}, incident {incident}, round {cycle}. Investigate unsupported epoch behavior in account-updates, including an unexplained worker crash, and return promptly when reasonably confident a verified retry will work. No R2 operations or interference with other lanes. Any code fix needs passing checks, verification, merge via PR to account-updates and a qualified release before completion. Mark blocked for missing evidence, capacity, pending patches or absent retry_basis. The coordinator asks for disposition separately."
     );
     let prompt=json!({"epoch":n,"task":RULES,"guidance":"Investigate from the supplied evidence. Look for a specific unsupported feature, historical runtime variant, account update or reader behavior affecting this epoch. A crash warrants investigation but is not proof of capacity or a code defect. Only propose a PR when the evidence and source explain the gap. Never patch to bypass capacity, authentication, integrity or ownership checks. Never infer a cause from timing or missing diagnostics. The source can differ from the failed binary and the last sample need not be the failing slot. Compare nearby failures without touching other lanes. Keep credentials and paths private. If you identify a source fix, supply the exact edit only in the disposition.",
-        "focus":focus,"target":file,"source_excerpt":snippet,"evidence":context}).to_string();
+        "focus":focus,"target":file,"source_excerpt":snippet,"reference_revision":cfg.revision,
+        "read_only_references":sources,"replay_evidence":note,"evidence":context}).to_string();
     if prompt.len() > 240 * 1024 || !safe(&prompt) {
         return Err(Failure::Source);
     }
@@ -764,6 +825,7 @@ pub(crate) fn run(
         publish(&marker, b"completed").map_err(|_| Failure::Session)?;
     }
     let question = json!({"goal_status":goal_status,"task":POLICY,"incident":incident,"cycle":cycle,
+        "replay_evidence":note,
         "question":"Choose one outcome now. request_more_time continues investigation with the selected next focus or submits a code proposal for a PR. Use reset_goal only if the goal itself stalled. Resetting cannot recover missing logs, grant new access or supply a retry basis. For missing evidence, use request_more_time and identify the precise evidence needed or a new source focus. offload_for_capacity requires measured pressure=true. resolved_retry hands control back when fairly certain replay or verification will succeed and the goal is complete. Copy retry_basis.id to basis and retry_basis.restart_stage to restart_stage exactly. If retry_basis is absent do not retry. For every other outcome use empty basis and restart_stage=false. Always supply the boolean. Never propose deletion paths. Only the coordinator can clean stage files or retry. No patch with resolved_retry. A code fix must pass verification, merge by PR into account-updates and be qualified before completion.",
         "source_allowed":source_allowed(&context["request"]["incident"]),
         "target":file,"retry_basis":context["request"]["retry_basis"],"pressure":context["request"]["capacity_pressure"]});
@@ -1003,6 +1065,65 @@ mod tests {
         v["diagnostic"]["stderr_hint"] = json!("panic");
         assert!(source_allowed(&v));
     }
+    #[test]
+    fn limited_references_explain_capture_and_reader_failures_without_changing_target() {
+        let load = |path: &str| -> Result<String> {
+            Ok(fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path),
+            )?)
+        };
+        let missing = json!({"stderr_excerpt_retained":false,"replay_failure":"absent"});
+        let guard = references(Focus::Guard, &missing, load);
+        assert!(
+            guard["guardian_capture"]
+                .as_str()
+                .unwrap()
+                .contains("fn checked_failure(")
+        );
+        assert!(
+            guard["exit_status"]
+                .as_str()
+                .unwrap()
+                .contains("remember_failure(")
+        );
+        assert!(!guard.to_string().contains("fn execute("));
+        for focus in [Focus::Reader, Focus::Replay] {
+            let refs = references(focus, &missing, load);
+            assert!(
+                refs["metadata_encoding"]
+                    .as_str()
+                    .unwrap()
+                    .contains("fn old_faithful_meta_encoding(")
+            );
+            assert!(
+                refs["metadata_frame"]
+                    .as_str()
+                    .unwrap()
+                    .contains("decompress_zstd_with_limit(")
+            );
+            assert!(
+                refs["metadata_decoder"]
+                    .as_str()
+                    .unwrap()
+                    .contains("fn decode_transaction_status_meta(")
+            );
+            assert!(safe(&refs.to_string()) && refs.to_string().len() < 24_000);
+        }
+        assert_eq!(
+            references(Focus::Delivery, &Value::Null, |_| unreachable!()),
+            json!({})
+        );
+        assert!(capture_note(&json!({})).is_null());
+        assert_eq!(
+            capture_note(&json!({"capture":missing}))["capture"],
+            missing
+        );
+        assert!(reference("begin bearer secret end", "begin", "end").is_none());
+        assert!(reference("other code end", "begin", "end").is_none());
+        assert!(reference("begin other code", "begin", "end").is_none());
+        assert!(reference(&format!("begin{}end", "x".repeat(8192)), "begin", "end").is_none());
+    }
+
     #[test]
     fn focus_is_a_safe_enrolled_source() {
         for f in [

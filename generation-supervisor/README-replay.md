@@ -172,6 +172,8 @@ For ongoing repairs, replace `--investigate-replay` with `--repair-lanes` on the
 
 An unexplained crash deserves investigation. A signal or coincident exit time alone proves neither exhaustion nor a code defect. When a guardian proves a memory, runtime or disk limit, the coordinator checks for a real resource correction and a fresh fit. The source agent investigates unsupported behavior in `account-updates`. Transport retries retain their separate policy.
 
+The replay incident's `capture` section distinguishes an absent or null embedded failure report from a validated v2 report. A v2 report can contain resource counters without a retained stderr excerpt. The exit code and signal belong to the replay node. The last memory sample can follow worker teardown. Goal and disposition prompts carry the same evidence limits, including on resume. Supplemental source excerpts describe the selected Git revision and grant no additional edit or retry permissions.
+
 The coordinator waits for the matching terminal goal and completed turn before asking for a JSON disposition. An advancing goal has no elapsed-time cutoff. Invalid output receives a specific correction in the same thread. A failed provider call for overload, high demand, rate limiting or disconnection resumes that thread with backoff, up to one hour between attempts. Provider retries consume no replay attempts. Only completed decisions increase the delay before the next investigation. The controller rechecks ownership, failure and drain receipts before acting.
 
 | Outcome | Controller action |

@@ -1274,3 +1274,27 @@ fn attach_diagnostic(r: &mut ResultFile, e: &Epoch, text: &str) {
         "stderr_excerpt":text,"resources":{"memory_peak_bytes":1234}
     }));
 }
+
+#[test]
+fn a_checked_report_can_have_resources_but_no_retained_excerpt() -> Result<()> {
+    let (_root, db, mut e, _, order, mut r) = replay_in_progress()?;
+    e.transition(Phase::Generate, "producing")?;
+    e.sample.ram = Some(42);
+    r.safe = false;
+    r.exit = Some(1);
+    r.error = Some("private failure detail".into());
+    attach_diagnostic(&mut r, &e, "removed");
+    r.replay_failure.as_mut().unwrap()["stderr_excerpt"] = Value::Null;
+    finished(&db, &mut e, &order, &r)?;
+    let id: String = db
+        .conn
+        .query_row("SELECT id FROM tickets", [], |r| r.get(0))?;
+    let view = crate::repair::lane_incident(&db, e.epoch, &id)?.unwrap();
+    assert_eq!(view["capture"]["replay_failure"], "checked_v2");
+    assert_eq!(view["capture"]["stderr_excerpt_retained"], false);
+    assert_eq!(view["capture"]["generic_engine_exit"], false);
+    assert_eq!(view["capture"]["last_cgroup_sample_bytes"], 42);
+    assert_eq!(view["diagnostic"]["resources"]["memory_peak_bytes"], 1234);
+    assert!(!view.to_string().contains("private failure detail"));
+    Ok(())
+}

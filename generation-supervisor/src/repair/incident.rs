@@ -30,6 +30,35 @@ pub(crate) fn replay_incident(db: &State, epoch: u64, ticket: &str) -> Result<Op
     );
     let diagnostic = checked_failure(&r)?;
     let sample: state::Sample = serde_json::from_value(case.failure["sample"].clone())?;
+    // This describes the authenticated result only. A missing excerpt does
+    // not establish that stderr was empty. Never read an unbound sidecar.
+    let report = if !case.has_replay_failure_field {
+        "absent"
+    } else if diagnostic.is_null() {
+        "null"
+    } else {
+        "checked_v2"
+    };
+    let phase = order.action.initial().name();
+    let generic = format!(
+        "{phase} failed: {phase} engine returned {:?}, outputs retained",
+        r.exit
+    );
+    let capture = json!({
+        "replay_failure":report,
+        "stderr_excerpt_retained":diagnostic["stderr_excerpt"].is_string(),
+        "exit_and_signal_for":"replay_node",
+        "generic_engine_exit":r.error.as_ref() == Some(&generic),
+        "independent_worker_status_recorded":false,
+        "guardian_sha256":digest(&order.image,64).then_some(&order.image),
+        "manifest_sha256":order.plan.manifest_fingerprint.strip_prefix("sha256:").filter(|s| digest(s,64)),
+        "slot_ranges_sha256":order.plan.slot_ranges.as_ref().map(|r| &r.sha256).filter(|s| digest(s,64)),
+        "through_epoch":order.plan.through(),"threads":order.plan.threads,
+        "last_cgroup_sample_bytes":sample.ram,
+        "last_memory_sample":sample.memory,
+        "action":{"id":order.id,"exit":r.exit,"guard_safe":r.safe,"spec_sha":r.spec_sha256,
+            "started":case.failure["diagnostics"]["actions"][0]["started"].as_i64()},
+    });
     // Use only historical observations strictly before exit. Never substitute
     // current free space for a measurement from the time of the failure.
     let disk = db.conn.query_row(
@@ -56,7 +85,7 @@ pub(crate) fn replay_incident(db: &State, epoch: u64, ticket: &str) -> Result<Op
         "parent_sha256":order.plan.node.sha256,"worker_sha256":order.plan.worker.sha256,
         "memory_limit_bytes":order.memory,"disk_floor_bytes":order.disk_floor,"planner_before_exit":disk,
         "sample_at":sample.at,"last_slot":sample.slot,"transactions":sample.tx,
-        "disk_peak_bytes":sample.peak,"guard_reported":guard,"diagnostic":diagnostic
+        "disk_peak_bytes":sample.peak,"guard_reported":guard,"diagnostic":diagnostic,"capture":capture
     })))
 }
 
@@ -239,6 +268,40 @@ pub(crate) fn lane_incident(db: &State, epoch: u64, ticket: &str) -> Result<Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn agents_get_authenticated_action_fields_even_without_a_report() -> Result<()> {
+        let (_tmp, db, n, id) = crate::engine::review_fixture(None)?;
+        let case = lane(&db, n, &id)?.unwrap();
+        let view = lane_incident(&db, n, &id)?.unwrap();
+        let capture = &view["capture"];
+        assert_eq!(capture["action"], case.failure["diagnostics"]["actions"][0]);
+        assert_eq!(capture["replay_failure"], "absent");
+        assert_eq!(capture["exit_and_signal_for"], "replay_node");
+        assert_eq!(capture["generic_engine_exit"], true);
+        assert_eq!(capture["independent_worker_status_recorded"], false);
+        assert_eq!(capture["stderr_excerpt_retained"], false);
+        assert_eq!(capture["guardian_sha256"], case.order.image);
+        assert!(view["diagnostic"].is_null() && view["exhausted"].is_null());
+        assert!(!view.to_string().contains("outputs retained"));
+        assert!(!view.to_string().contains(&case.result.owner.unit));
+        assert!(!view.to_string().contains(&case.order.plan.snapshot.name));
+        Ok(())
+    }
+
+    #[test]
+    fn only_validated_stderr_can_be_advertised_to_the_thread() -> Result<()> {
+        let text = "error: No space left on device (os error 28)";
+        let (_tmp, db, n, id) = crate::engine::review_fixture(Some(text))?;
+        let view = lane_incident(&db, n, &id)?.unwrap();
+        assert_eq!(view["capture"]["replay_failure"], "checked_v2");
+        assert_eq!(view["capture"]["stderr_excerpt_retained"], true);
+        assert_eq!(view["diagnostic"]["stderr_excerpt"], text);
+        let (_tmp, db, n, id) =
+            crate::engine::review_fixture(Some("https://example.invalid/secret"))?;
+        assert!(lane_incident(&db, n, &id).is_err());
+        Ok(())
+    }
+
     #[test]
     fn a_crash_requires_investigation_unless_the_limit_is_proven() -> Result<()> {
         let (_root, db, n, id) = crate::engine::review_fixture(None)?;
