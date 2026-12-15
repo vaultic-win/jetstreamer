@@ -117,11 +117,37 @@ impl Fixture {
         if self.output.exists() {
             s.migrate_at(&self.db, &self.release, &self.base, true, false)?;
         }
-        s.automatic_lanes(&self.db, &self.release, &mut eligible, &mut blocked)?;
+        s.automatic_lanes(&self.db, &self.release, &mut eligible, &mut blocked, false)?;
         s.lane_expiry = self.release.valid_until;
         s.lanes = eligible;
         Ok(s.lanes.keys().copied().collect())
     }
+}
+
+#[test]
+fn fitting_return_defers_new_fingerprints_but_still_rechecks_known_archives() -> Result<()> {
+    let f = Fixture::new()?;
+    let mut s = f.store()?;
+    let moved = s.migrate_at(&f.db, &f.release, &f.base, true, false)?;
+    assert_eq!(moved["entries"][0]["moved"], true);
+
+    s.enroll_lanes(&f.db, &f.release, true)?;
+    assert!(s.lanes.is_empty());
+    assert!(explain(&f.db.conn, &f.db.config.node)?.is_empty());
+
+    // With no return waiting, the next pass may enroll the untouched tree.
+    s.enroll_lanes(&f.db, &f.release, false)?;
+    assert_eq!(s.lanes.len(), 1);
+    let id = *s.lanes.keys().next().unwrap();
+    let archive = s.load(id)?;
+    let receipt = &archive.lane.as_ref().unwrap().input.handoff.path;
+    s.enroll_lanes(&f.db, &f.release, true)?;
+    assert!(s.lanes.contains_key(&id));
+    fs::remove_file(receipt)?;
+    s.enroll_lanes(&f.db, &f.release, true)?;
+    assert!(s.lanes.is_empty());
+    assert_eq!(s.load(id)?.phase, Retained);
+    Ok(())
 }
 
 #[test]
@@ -252,7 +278,7 @@ fn automatic_is_opt_in_and_rejects_unknown_or_changed_members() -> Result<()> {
             .iter()
             .all(|e| { e["hash"] == "" && e["parts"].as_array().unwrap().is_empty() })
     );
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     assert!(s.lanes.is_empty());
     assert_eq!(fs::read(dest.join("epoch-296.jet"))?, vec![0u8; JET.len()]);
     assert!(explain(&f.db.conn, &f.db.config.node)?.is_empty());
@@ -304,7 +330,7 @@ fn preview_is_local_and_a_conflicting_destination_is_never_overwritten() -> Resu
     assert!(migration::records(&f.db.conn)?.is_empty());
     assert!(f.output.is_dir());
     // Merely running the controller does not rediscover the legacy tree.
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     assert!(s.lanes.is_empty());
     state::private(&dest)?;
     member(&dest.join("unrelated"), b"retained", 0o600)?;
@@ -343,7 +369,7 @@ fn preview_and_apply_never_read_candidate_files() -> Result<()> {
             io::ErrorKind::WouldBlock
         );
     }
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     assert_eq!(s.lanes.len(), 1);
     assert!(events.read(&mut buf)? > 0);
     Ok(())
@@ -368,7 +394,7 @@ fn extra_member_during_destination_census_prevents_migration_commit() -> Result<
     assert!(!row.complete);
     let dest = row.destination(&f.db.config.root)?;
     s.probe = Some(|_| Ok(()));
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     assert!(s.lanes.is_empty());
     assert!(
         s.migrate_at(&f.db, &f.release, &f.base, true, false)
@@ -465,7 +491,7 @@ fn nested_compact_pair_binds_epoch_and_cid_and_preserves_other_files() -> Result
     assert_eq!(success["entries"][0]["moved"], true);
     assert!(f.output.join("receipt.json").exists());
     assert!(!path.exists());
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     assert_eq!(s.lanes.len(), 1);
     assert_eq!(s.load(*s.lanes.keys().next().unwrap())?.kind, Kind::Cache);
     Ok(())
@@ -482,7 +508,7 @@ fn compact_header_validation_is_deferred_until_offload_enrollment() -> Result<()
         assert_eq!(report["entries"][0]["moved"], apply);
         assert_eq!(path.exists(), !apply);
     }
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     assert!(s.lanes.is_empty());
     let blocked = state::get::<BTreeMap<Uuid, Value>>(&f.db.conn, "offload_blockers")?.unwrap();
     assert_eq!(

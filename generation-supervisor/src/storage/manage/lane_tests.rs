@@ -200,11 +200,32 @@ impl Fixture {
 }
 
 #[test]
+fn only_fresh_snapshot_fit_or_storage_recheck_delays_discovery() -> Result<()> {
+    let f = Fixture::new()?;
+    let conn = &f.db.conn;
+    let request = |ready_snapshot| {
+        Some(ResumeRequest {
+            id: f.id,
+            ready_snapshot,
+        })
+    };
+    assert!(!defer_discovery(conn, None, false)?);
+    assert!(!defer_discovery(conn, request(false), false)?);
+    assert!(defer_discovery(conn, request(true), false)?);
+    state::put(conn, "gate:storage", &"stale storage forecast")?;
+    assert!(defer_discovery(conn, None, false)?);
+    assert!(!defer_discovery(conn, None, true)?);
+    state::put(conn, "gate:storage", &Value::Null)?;
+    assert!(!defer_discovery(conn, None, false)?);
+    Ok(())
+}
+
+#[test]
 fn portable_indexes_round_trip_at_original_path_without_claiming_a_replay() -> Result<()> {
     let f = Fixture::new()?;
     let mut s = f.store()?;
-    s.enroll_lanes(&f.db, &f.release)?;
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     assert_eq!(s.sweep()?.len(), 1);
     assert_eq!(s.path(f.id)?, f.path);
     let original = s.load(f.id)?;
@@ -225,7 +246,7 @@ fn portable_indexes_round_trip_at_original_path_without_claiming_a_replay() -> R
     let mut s = f.store()?;
     let mut due = f.release.clone();
     due.lanes.get_mut(&f.id).unwrap().next_use = Some(0);
-    s.enroll_lanes(&f.db, &due)?;
+    s.enroll_lanes(&f.db, &due, false)?;
     f.run(&s, false, Some(f.id))?;
     assert_eq!(s.load(f.id)?.phase, Restored);
     assert_eq!(f.backend.object_count(), 2);
@@ -255,7 +276,7 @@ fn portable_indexes_round_trip_at_original_path_without_claiming_a_replay() -> R
 fn readback_failure_keeps_local_data_and_rechecks_release_on_recovery() -> Result<()> {
     let f = Fixture::new()?;
     let mut s = f.store()?;
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     f.backend.corrupt_next_readback();
     assert!(f.run(&s, false, None).is_err());
     assert_eq!(s.load(f.id)?.phase, Verifying);
@@ -265,13 +286,13 @@ fn readback_failure_keeps_local_data_and_rechecks_release_on_recovery() -> Resul
 
     let mut s = f.store()?;
     assert!(f.run(&s, true, None).is_err()); // No release attached to this pass.
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     state::put(&f.db.conn, "offload_paused", &true)?;
     assert!(f.run(&s, true, None).is_err());
     state::put(&f.db.conn, "offload_paused", &false)?;
     s.lane_expiry = now();
     assert!(f.run(&s, true, None).is_err());
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     let mut e = f.db.epoch(EPOCH)?;
     e.held = true;
     f.db.save(&mut e, "held during transfer")?;
@@ -280,7 +301,7 @@ fn readback_failure_keeps_local_data_and_rechecks_release_on_recovery() -> Resul
     assert_eq!(fs::read(f.path.join(index(SLOT)))?, b"slot map");
     e.held = false;
     f.db.save(&mut e, "hold cleared")?;
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     f.run(&s, true, None)?;
     assert_eq!(s.load(f.id)?.phase, RemoteOnly);
     assert!(!f.path.exists());
@@ -291,7 +312,7 @@ fn readback_failure_keeps_local_data_and_rechecks_release_on_recovery() -> Resul
 fn foreign_return_directory_and_changed_install_never_consume_remote_custody() -> Result<()> {
     let f = Fixture::new()?;
     let mut s = f.store()?;
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     f.run(&s, false, None)?;
     private_dir(&f.path)?;
     member(&f.path.join("unrelated"), b"new owner", 0o600)?;
@@ -311,13 +332,13 @@ fn foreign_return_directory_and_changed_install_never_consume_remote_custody() -
 fn partial_restore_survives_a_new_controller_but_not_a_redirected_parent() -> Result<()> {
     let mut f = Fixture::new()?;
     let mut s = f.store()?;
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     let source = s.load(f.id)?.manifest;
     f.run(&s, false, None)?;
     let mut due = f.release.clone();
     due.lanes.get_mut(&f.id).unwrap().next_use = Some(0);
     let renewal = pin(&f.db, &serde_json::to_value(due)?)?;
-    s.enroll_lanes(&f.db, &Offload::load(&f.db, &renewal)?)?;
+    s.enroll_lanes(&f.db, &Offload::load(&f.db, &renewal)?, false)?;
     s.parts_left.set(Some(0));
     let err = f.run(&s, false, Some(f.id)).unwrap_err();
     assert!(err.is::<scratch::BatchComplete>());
@@ -342,7 +363,7 @@ fn partial_restore_survives_a_new_controller_but_not_a_redirected_parent() -> Re
     fs::rename(parent, &saved)?;
     private_dir(parent)?;
     let due = Offload::load(&f.db, &renewal)?;
-    s.enroll_lanes(&f.db, &due)?;
+    s.enroll_lanes(&f.db, &due, false)?;
     assert!(!s.lanes.contains_key(&f.id));
     assert!(f.run(&s, true, None).is_err());
     assert!(!f.path.exists());
@@ -351,7 +372,7 @@ fn partial_restore_survives_a_new_controller_but_not_a_redirected_parent() -> Re
 
     fs::remove_dir(parent)?;
     fs::rename(saved, parent)?;
-    s.enroll_lanes(&f.db, &due)?;
+    s.enroll_lanes(&f.db, &due, false)?;
     f.run(&s, true, None)?;
     let installed = s.load(f.id)?;
     assert_eq!(installed.phase, Restored);
@@ -387,7 +408,7 @@ fn three_hour_window_is_bound_to_first_code_turn_not_retries_or_restart() -> Res
     let plan = maintenance_plan();
     let l = Limits::default();
     let mut s = f.store()?;
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     let original = s.load(f.id)?;
     assert_eq!(policy::intent(&f.db, &e, now())?, expected);
     assert!(offer(&s, &f.db, &original, &plan, &l)?.is_none());
@@ -409,7 +430,7 @@ fn three_hour_window_is_bound_to_first_code_turn_not_retries_or_restart() -> Res
         params![now() - 10801, begin],
     )?;
     let mut s = f.store()?;
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     f.run(&s, false, None)?;
     let rows = explain(&f.db.conn, &f.db.config.node)?;
     assert_eq!(s.load(f.id)?.phase, RemoteOnly);
@@ -435,11 +456,11 @@ fn each_observed_status_source_fences_enrollment_and_an_existing_lease() -> Resu
             json!([{"pair":{"epoch":EPOCH},"status":{"file":"owned"}}]),
         ),
     ] {
-        s.enroll_lanes(&f.db, &f.release)?;
+        s.enroll_lanes(&f.db, &f.release, false)?;
         assert!(s.lanes.contains_key(&f.id));
         state::put(&f.db.conn, &key, &value)?;
         assert!(s.lane_fence(&s.load(f.id)?).is_err());
-        s.enroll_lanes(&f.db, &f.release)?;
+        s.enroll_lanes(&f.db, &f.release, false)?;
         assert!(!s.lanes.contains_key(&f.id));
         assert!(state::get::<Value>(&f.db.conn,"offload_blockers")?.unwrap()[f.id.to_string()]["reason"].is_string());
         f.db.conn.execute("DELETE FROM settings WHERE k=?", [key])?;
@@ -458,12 +479,12 @@ fn unsupported_directory_mixed_epoch_or_manual_cursor_cannot_be_parked() -> Resu
     member(&file, b"extra", 0o600)?;
     assert!(check().is_err());
     let mut s = f.store()?;
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     assert!(s.lanes.is_empty());
     assert_eq!(f.backend.object_count(), 0);
     let g = Fixture::new()?;
     let mut s = g.store()?;
-    s.enroll_lanes(&g.db, &g.release)?;
+    s.enroll_lanes(&g.db, &g.release, false)?;
     assert!(
         s.park_for_controller(
             g.id,
@@ -510,7 +531,7 @@ fn storage_only_rejects_mixed_registry_before_enrollment() -> Result<()> {
 fn only_coverable_resume_shortfalls_can_defer_intake() -> Result<()> {
     let f = Fixture::new()?;
     let mut s = f.store()?;
-    s.enroll_lanes(&f.db, &f.release)?;
+    s.enroll_lanes(&f.db, &f.release, false)?;
     drop(s);
     let plan = planner::replan(&f.db, &Limits::default())?;
     assert_eq!(plan.epochs.len(), 2);
@@ -547,7 +568,7 @@ fn runnable_snapshot_takes_a_batch_then_the_same_spill_continues() -> Result<()>
     for (parts, phase) in [(1, Uploading), (2, Verifying)] {
         let mut f = Fixture::new()?;
         let mut s = f.store()?;
-        s.enroll_lanes(&f.db, &f.release)?;
+        s.enroll_lanes(&f.db, &f.release, false)?;
         let scope = f.release.scope()?;
         let id = s.allocate(EPOCH + 1, Kind::Snapshot, "e297-a1")?;
         fs::write(s.begin(id)?.join("snapshot"), b"verified input")?;
@@ -683,7 +704,7 @@ fn runnable_snapshot_takes_a_batch_then_the_same_spill_continues() -> Result<()>
         drop(f.db);
         f.db = State::open(&state_dir, None, true)?;
         let mut s = f.store()?;
-        s.enroll_lanes(&f.db, &f.release)?;
+        s.enroll_lanes(&f.db, &f.release, false)?;
         let plan = planner::replan(&f.db, &Limits::default())?;
         let increased = DiskPressure {
             available: 1 << 24,

@@ -743,6 +743,22 @@ pub(crate) struct ResumeRequest {
     pub ready_snapshot: bool,
 }
 
+// Never hold up a fitting return for a new archive's first fingerprint.
+// After an execution storage error, refresh the journal and pressure first:
+// the gate itself prevents a fresh restore fit. A request for more space
+// still needs discovery to find a spill that can make room.
+fn defer_discovery(
+    c: &Connection,
+    request: Option<ResumeRequest>,
+    storage_only: bool,
+) -> Result<bool> {
+    Ok(!storage_only
+        && (request.is_some_and(|r| r.ready_snapshot)
+            || state::get::<Option<String>>(c, "gate:storage")?
+                .flatten()
+                .is_some()))
+}
+
 impl Restore {
     fn deadline(self) -> i64 {
         self.start
@@ -1309,7 +1325,8 @@ pub(crate) fn rotate(
         if let Some(release) = offload {
             ensure!(cfg == Some(&release.scope()?), "mismatched storage release");
             if active {
-                store.enroll_lanes(db, release)?;
+                let defer = defer_discovery(&db.conn, request, storage_only)?;
+                store.enroll_lanes(db, release, defer)?;
                 // A full tree fingerprint can take longer than the forecast TTL.
                 plan = planner::latest(&db.conn)?.context("missing refreshed plan")?;
                 let owner = preferred

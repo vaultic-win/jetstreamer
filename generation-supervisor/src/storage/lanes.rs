@@ -515,7 +515,12 @@ impl Store<'_> {
         }
         Ok(())
     }
-    pub(super) fn enroll_lanes(&mut self, db: &State, release: &Offload) -> Result<()> {
+    pub(super) fn enroll_lanes(
+        &mut self,
+        db: &State,
+        release: &Offload,
+        defer_discovery: bool,
+    ) -> Result<()> {
         release.validate(db)?;
         let mut eligible = BTreeMap::new();
         let mut blocked = BTreeMap::new();
@@ -530,7 +535,7 @@ impl Store<'_> {
             }
         }
         if release.automatic() {
-            self.automatic_lanes(db, release, &mut eligible, &mut blocked)?;
+            self.automatic_lanes(db, release, &mut eligible, &mut blocked, defer_discovery)?;
         }
         db.transaction(|c| {
             state::put(

@@ -725,6 +725,7 @@ impl Store<'_> {
         release: &Offload,
         eligible: &mut BTreeMap<Uuid, Option<i64>>,
         blocked: &mut BTreeMap<Uuid, Value>,
+        defer_discovery: bool,
     ) -> Result<()> {
         self.fence()?;
         ensure!(release.automatic(), "automatic discovery not released");
@@ -763,7 +764,8 @@ impl Store<'_> {
             }
         }
         drop(q);
-        if pending || paused(self.db)? || eligible.values().any(Option::is_some) {
+        if defer_discovery || pending || paused(self.db)? || eligible.values().any(Option::is_some)
+        {
             return Ok(());
         }
         // A first fingerprint can read hundreds of GB while holding the
