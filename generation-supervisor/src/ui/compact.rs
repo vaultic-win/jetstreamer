@@ -56,6 +56,7 @@ impl LaneState {
 struct Metrics<'a> {
     epoch: &'a str,
     state: &'a str,
+    r2_warning: bool,
     stage: &'a str,
     disk: &'a str,
     ram: &'a str,
@@ -86,7 +87,16 @@ impl Metrics<'_> {
     }
 
     fn render(&self, width: usize, title: Option<&str>) -> String {
-        let mut row = if width < 34 {
+        let mut row = if self.r2_warning {
+            // Spend padding around the state, not space in the progress bar.
+            // The smallest layout normally hides the state column entirely.
+            if width < 34 {
+                format!("{:>3} R2! ", self.epoch)
+            } else {
+                let w = if width < 86 { 3 } else { 4 };
+                format!("{:>w$} {} R2! ", self.epoch, self.state)
+            }
+        } else if width < 34 {
             format!("{:>3} ", self.epoch)
         } else if width < 86 {
             format!("{:>4}  {:<4} ", self.epoch, self.state)
@@ -169,6 +179,7 @@ impl Metrics<'_> {
         Metrics {
             epoch: if width < 86 { "Ep" } else { "Epoch" },
             state: if width < 86 { "Mode" } else { "State" },
+            r2_warning: false,
             stage: "Stage",
             disk: "Disk",
             ram: "RAM",
@@ -612,6 +623,25 @@ impl View {
             .filter(|_| e.phase == Phase::Acquire);
         let (elapsed, eta) = self.stage_times(e, state);
         let current = recent && !stale && e.sample.at >= e.since;
+        // status_failures tracks R2 reporting independently of the worker's
+        // exit. Only a fresh, matched production operation can distinguish the
+        // two here. Keep blocked rows and unconfirmed owners in the error color.
+        let status_failed = self.failures.contains_key(&e.epoch);
+        let r2_warning = status_failed
+            && current
+            && self.fresh_replay_sample(e)
+            && matches!(
+                e.phase,
+                Phase::Preflight
+                    | Phase::Acquire
+                    | Phase::Warmup
+                    | Phase::Generate
+                    | Phase::LocalChecks
+                    | Phase::Upload
+                    | Phase::Readback
+                    | Phase::Playback
+                    | Phase::Commit
+            );
         let disk =
             (current && !(e.imported && e.sample.resident == 0)).then_some(e.sample.resident);
         let split = e.sample.memory.filter(|_| current && width >= 135);
@@ -714,6 +744,7 @@ impl View {
         let mut metrics = Metrics {
             epoch: &e.epoch.to_string(),
             state: state.tag(),
+            r2_warning,
             stage: &name,
             disk: &disk,
             ram: &ram,
@@ -791,6 +822,7 @@ impl View {
                     row = Metrics {
                         epoch: &e.epoch.to_string(),
                         state: state.tag(),
+                        r2_warning: false,
                         stage: &name,
                         disk: &disk,
                         ram: &ram,
@@ -820,12 +852,17 @@ impl View {
         }
         let mut detail = self.details(e);
         detail.insert(1, format!("Stage elapsed {elapsed}    ETA {eta}"));
+        if r2_warning {
+            detail.insert(2, "R2 status update failed · worker still running".into());
+        }
         Item {
             bar,
             group,
             key: format!("epoch:{}", e.epoch),
             rows: vec![clip(&row, width)],
-            tint: if self.failures.contains_key(&e.epoch) {
+            tint: if r2_warning {
+                GOLD
+            } else if status_failed {
                 CORAL
             } else if stale {
                 state.tint()
@@ -1215,6 +1252,147 @@ impl View {
 #[cfg(test)]
 mod metric_tests {
     use super::*;
+
+    fn reporting_failure() -> Result<(View, Epoch)> {
+        let dir = tempfile::tempdir()?;
+        let cfg = state::Campaign::new("test-node".into(), 289, 289, dir.path().join("data"))?;
+        let db = State::open(&dir.path().join("state"), Some(cfg), true)?;
+        state::put(
+            &db.conn,
+            "status_failures",
+            &BTreeMap::from([(289, "status update rejected")]),
+        )?;
+        let mut v = View::read(&db)?;
+        v.controller = Some(1);
+        v.owners_checked = Some(v.at);
+        v.mode = "EXECUTE";
+        let mut e = Epoch::new(289, v.at - 100);
+        e.phase = Phase::Generate;
+        e.operation = Some(Uuid::new_v4());
+        e.owner = Some(state::Owner {
+            host: v.node.clone(),
+            unit: "guard.scope".into(),
+            boot: "boot".into(),
+            iid: "iid".into(),
+            pid: 123,
+            ticks: 42,
+            cgroup: "/guard".into(),
+            exe: "guardian".into(),
+            ram: 4 * planner::GB,
+            cpus: "0".into(),
+            phase: Phase::Warmup.name().into(),
+            observed: v.at - 50,
+            matched: true,
+            remote: false,
+        });
+        e.sample.at = v.at;
+        e.sample.slot = Some(289 * planner::SLOTS + 12_960);
+        e.sample.target = Some(290 * planner::SLOTS - 1);
+        e.sample.tps = Some(1234.);
+        e.sample.sps = Some(3.5);
+        e.sample.resident = 15 * planner::GB;
+        e.sample.ram = Some(4 * planner::GB);
+        Ok((v, e))
+    }
+
+    #[test]
+    fn live_status_warning_preserves_counters_and_replay_marker() -> Result<()> {
+        let (mut v, e) = reporting_failure()?;
+        v.repairs.insert(
+            289,
+            Repair {
+                mark: Some(crate::repair::ReplayMark {
+                    slot: 289 * planner::SLOTS + 5,
+                    estimated: false,
+                    reproduced: false,
+                    completed: false,
+                    diagnostic_error: None,
+                }),
+                last: "prior".into(),
+                replay_exit: None,
+                pending: 0,
+                turns: 0,
+                count: 1,
+                running: false,
+                due: 0,
+            },
+        );
+        for width in 16..=200 {
+            let item = v.live_item(&e, width, &mut LocalTotals::default());
+            assert_eq!(item.tint, GOLD);
+            let row = &item.rows[0];
+            assert!(row.chars().count() <= width && !row.contains('\n'));
+            assert!(row.contains("289") && row.contains("R2!"), "{width} {row}");
+        }
+        let mut totals = LocalTotals::default();
+        let item = v.live_item(&e, 160, &mut totals);
+        let detail = item.detail.join(" ");
+        assert!(detail.contains("R2 status update failed"));
+        assert!(detail.contains("Status 289   status update rejected"));
+        for field in ["Run R2!", "Generate", "1,234", "3.50", "15.0GB", "4.0GB"] {
+            assert!(item.rows[0].contains(field), "{field} in {}", item.rows[0]);
+        }
+        let line = item.line("", 0, 160);
+        assert!(
+            line.spans
+                .iter()
+                .any(|s| s.content == "|" && s.style.fg == Some(Color::Green))
+        );
+        v.failures.clear();
+        let mut baseline = LocalTotals::default();
+        let clear = v.live_item(&e, 160, &mut baseline);
+        assert_eq!(clear.tint, AQUA);
+        assert!(!clear.rows[0].contains("R2!"));
+        assert_eq!(
+            item.rows[0].split_once("Generate").unwrap().1,
+            clear.rows[0].split_once("Generate").unwrap().1
+        );
+        assert_eq!(totals.row(160), baseline.row(160));
+        Ok(())
+    }
+
+    #[test]
+    fn status_failures_stay_red_without_confirmed_production() -> Result<()> {
+        let (mut v, mut e) = reporting_failure()?;
+        let red = |v: &View, e: &Epoch| {
+            let item = v.live_item(e, 120, &mut LocalTotals::default());
+            assert_eq!(item.tint, CORAL);
+            assert!(!item.rows[0].contains("R2!"));
+        };
+        for phase in [Phase::Attention, Phase::Repair, Phase::External] {
+            red(&v, &Epoch { phase, ..e.clone() });
+        }
+        let unconfirmed = |change: fn(&mut Epoch)| {
+            let mut other = e.clone();
+            change(&mut other);
+            red(&v, &other);
+        };
+        unconfirmed(|e| e.held = true);
+        unconfirmed(|e| e.imported = true);
+        unconfirmed(|e| e.operation = None);
+        unconfirmed(|e| e.owner = None);
+        unconfirmed(|e| e.owner.as_mut().unwrap().remote = true);
+        unconfirmed(|e| e.owner.as_mut().unwrap().matched = false);
+        for at in [v.at - 181, v.at - 51, v.at + 1] {
+            let mut stale = e.clone();
+            stale.sample.at = at;
+            red(&v, &stale);
+        }
+        for checked in [None, Some(v.at - 126)] {
+            v.owners_checked = checked;
+            red(&v, &e);
+        }
+        v.owners_checked = Some(v.at);
+        v.controller = None;
+        red(&v, &e);
+        e.owner = None;
+        e.operation = None;
+        let queued = v.queued_item(&e, 120, false);
+        assert_eq!(queued.tint, CORAL);
+        assert!(queued.rows[0].contains("Resolve status"));
+        Ok(())
+    }
+
     #[test]
     fn sizes_follow_replay_order_and_ratio_uses_unrounded_bytes() {
         let mut e = Epoch::new(275, 1);

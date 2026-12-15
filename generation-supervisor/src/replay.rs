@@ -210,7 +210,7 @@ impl ReplayPlan {
     pub(crate) fn diagnostic_replay(
         &self,
         source: &FileProof,
-        guard: impl FnMut(u64, bool) -> Result<()>,
+        guard: impl FnMut(u64, Option<u64>) -> Result<()>,
     ) -> Result<Job> {
         self.prepare_replay(|| self.diagnostic_snapshot(source, guard))
     }

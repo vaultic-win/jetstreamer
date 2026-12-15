@@ -241,13 +241,13 @@ impl std::fmt::Display for BadChecksum {
 impl std::error::Error for BadChecksum {}
 
 pub(super) fn measure(path: &Path, snapshot: Option<&Snapshot>) -> Result<FileProof> {
-    measure_guarded(path, snapshot, || Ok(()))
+    measure_guarded(path, snapshot, |_| Ok(()))
 }
 
 fn measure_guarded(
     path: &Path,
     snapshot: Option<&Snapshot>,
-    mut guard: impl FnMut() -> Result<()>,
+    mut guard: impl FnMut(u64) -> Result<()>,
 ) -> Result<FileProof> {
     let (mut file, stamp) = open(path)?;
     ensure!(
@@ -264,7 +264,7 @@ fn measure_guarded(
     let mut buf = vec![0; 1 << 20];
     let mut left = stamp.length;
     while left > 0 {
-        guard()?;
+        guard(stamp.length - left)?;
         let chunk = left.min(buf.len() as u64) as usize;
         file.read_exact(&mut buf[..chunk])?;
         sha.update(&buf[..chunk]);
@@ -359,7 +359,7 @@ impl ReplayPlan {
     pub(super) fn diagnostic_snapshot(
         &self,
         source: &FileProof,
-        mut guard: impl FnMut(u64, bool) -> Result<()>,
+        mut guard: impl FnMut(u64, Option<u64>) -> Result<()>,
     ) -> Result<()> {
         self.validate()?;
         let dir = source.path.parent().context("snapshot parent")?;
@@ -388,7 +388,7 @@ impl ReplayPlan {
         File::open(parent)?.sync_all()?;
 
         let staged = self.staging_path();
-        guard(0, false)?;
+        guard(0, None)?;
         let mut copy = OpenOptions::new()
             .create_new(true)
             .write(true)
@@ -399,21 +399,23 @@ impl ReplayPlan {
         while copied < source.bytes {
             let n = (source.bytes - copied).min(buf.len() as u64) as usize;
             file.read_exact(&mut buf[..n])?;
-            guard(copied, false)?;
+            guard(copied, None)?;
             copy.write_all(&buf[..n])?;
             copied += n as u64;
         }
         copy.sync_all()?;
         // Validate the destination bytes, not just the input stream. The
         // inventory checks cover CRC32C and optional MD5, the receipt SHA-256.
-        let measured = measure_guarded(&staged, Some(&self.snapshot), || guard(copied, true))?;
+        let measured = measure_guarded(&staged, Some(&self.snapshot), |verified| {
+            guard(copied, Some(verified))
+        })?;
         ensure!(
             measured.sha256 == source.sha256
                 && measured.identity.mode & 0o7777 == 0o400
                 && measured.identity == Identity::from(&copy.metadata()?),
             "diagnostic snapshot copy does not match its receipt"
         );
-        guard(copied, true)?;
+        guard(copied, Some(measured.bytes))?;
         unchanged(&source.path, &file, &stamp)?;
         unchanged(&staged, &copy, &measured.identity)?;
         publish(&staged, &dest)

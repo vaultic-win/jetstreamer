@@ -123,7 +123,12 @@ pub fn classify(stderr: &[u8]) -> String {
     };
     (if has(&["serviceusage.services.use","userprojectaccessdenied","requester pays","billing project","billing account","user project","userprojectmissing","billingdisabled"]) {
         "GCS billing denied: ask the billing administrator to check serviceusage.services.use on the approved project"
-    } else if has(&["invalid_grant","invalid_rapt","reauth","auth login","login required","interaction_required","no credential","401","unauthenticated","credentials have been revoked"]) {
+    } else if has(&[
+        "invalid_grant", "invalid_rapt", "invalid_token", "reauth", "auth login",
+        "login required", "interaction_required", "no credential", "401",
+        "unauthenticated", "credentials have been revoked", "token has been expired or revoked",
+        "does not have any valid credentials",
+    ]) {
         "GCS sign-in required: refresh the selected personal gcloud login in your own terminal"
     } else if has(&["storage.objects.list"]) {
         "GCS listing denied: the source owner must authorize storage.objects.list"
@@ -614,6 +619,11 @@ mod tests {
         }
         for (stderr, expected) in [
             ("403 reauth related error (invalid_rapt)", "sign-in"),
+            ("invalid_token", "sign-in"),
+            (
+                "The current account does not have any valid credentials",
+                "sign-in",
+            ),
             ("403 serviceusage.services.use", "billing"),
             ("userProjectMissing", "billing"),
             ("403 storage.objects.get", "read denied"),

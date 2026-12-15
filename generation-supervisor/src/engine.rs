@@ -296,6 +296,28 @@ pub fn setup(db: &State, g: &Gcloud, plan: &ReplayPlan) -> Result<()> {
  event(c,Some(plan.epoch),"personal_login_verified",&json!({"binding":sha(serde_json::to_vec(g)?),"snapshot":plan.snapshot_uri(),"uid":unsafe{libc::geteuid()},"host":db.config.node}))
  })
 }
+// Backoff limits the frequency of checks, never the time allowed for sign-in.
+fn defer_login(c: &Connection, message: &str) -> Result<(u32, i64)> {
+    let count = get::<u32>(c, "gcloud_failures")?
+        .unwrap_or(0)
+        .saturating_add(1);
+    let until = now() + (60i64 << count.saturating_sub(1).min(4)).min(900);
+    put(c, "gcloud_failures", &count)?;
+    put(c, "gcloud_retry", &until)?;
+    put(c, "gcloud_error", &message)?;
+    Ok((count, until))
+}
+
+fn login_refresh_due(c: &Connection, at: i64) -> Result<bool> {
+    if get::<i64>(c, "gcloud_retry")?.unwrap_or_default() > at {
+        return Ok(false);
+    }
+    // A failed download can invalidate a successful probe from seconds ago.
+    Ok(get::<u32>(c, "gcloud_failures")?.unwrap_or_default() > 0
+        || !get::<i64>(c, "gcloud_checked")?
+            .is_some_and(|t| (0..auth::RENEWAL_INTERVAL.as_secs() as i64).contains(&(at - t))))
+}
+
 // One login per campaign. Refresh only while source work remains. The
 // operation-specific preflight must still check the exact requested object.
 fn refresh_login(db: &State, cfg: &Config) -> Result<()> {
@@ -305,18 +327,13 @@ fn refresh_login(db: &State, cfg: &Config) -> Result<()> {
         if db.epochs()?.iter().any(|e| {
             intake.includes(e.epoch)
                 && cfg.assigned.contains(&e.epoch)
-                && matches!(e.phase, Phase::Planned | Phase::Acquire)
+                && matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire)
         }) {
             bail!("No personal GCS binding. Use setup to validate the login and object access.")
         }
         return Ok(());
     };
-    if get::<i64>(&db.conn, "gcloud_retry")?.unwrap_or_default() > at {
-        return Ok(());
-    }
-    if get::<i64>(&db.conn, "gcloud_checked")?
-        .is_some_and(|t| (0..auth::RENEWAL_INTERVAL.as_secs() as i64).contains(&(at - t)))
-    {
+    if !login_refresh_due(&db.conn, at)? {
         return Ok(());
     }
     let rows = db.epochs()?;
@@ -335,7 +352,11 @@ fn refresh_login(db: &State, cfg: &Config) -> Result<()> {
                 && !e.imported
                 && matches!(
                     e.phase,
-                    Phase::Planned | Phase::Acquire | Phase::Warmup | Phase::Generate
+                    Phase::Planned
+                        | Phase::Preflight
+                        | Phase::Acquire
+                        | Phase::Warmup
+                        | Phase::Generate
                 )
         })
         .min_by_key(|e| (e.operation.is_some(), e.epoch))
@@ -343,28 +364,23 @@ fn refresh_login(db: &State, cfg: &Config) -> Result<()> {
         return Ok(());
     };
     let plan = cfg.plan(next.epoch)?;
-    let result = auth::refresh(&g, &plan);
+    record_login_refresh(db, &plan, auth::refresh(&g, &plan))
+}
+
+fn record_login_refresh(db: &State, plan: &ReplayPlan, result: Result<()>) -> Result<()> {
     db.transaction(|c| {
         if let Err(ref e) = result {
             let msg = e.to_string();
-            let count = get::<u32>(c, "gcloud_failures")?
-                .unwrap_or(0)
-                .saturating_add(1);
-            put(c, "gcloud_failures", &count)?;
-            put(
-                c,
-                "gcloud_retry",
-                &(now() + (60i64 << count.saturating_sub(1).min(4)).min(900)),
-            )?;
-            put(c, "gcloud_error", &msg)?;
+            let (count, _) = defer_login(c, &msg)?;
             if count == 1 {
-                event(c, Some(next.epoch), "gcloud_refresh_blocked", &msg)?;
+                event(c, Some(plan.epoch), "gcloud_refresh_blocked", &msg)?;
             }
         } else {
             put(c, "gcloud_checked", &now())?;
+            put(c, "gcloud_retry", &0)?;
             put(c, "gcloud_failures", &0)?;
             put(c, "gcloud_error", &Value::Null)?;
-            event(c, Some(next.epoch), "gcloud_renewed", &plan.snapshot_uri())?;
+            event(c, Some(plan.epoch), "gcloud_renewed", &plan.snapshot_uri())?;
         }
         Ok(())
     })?;
@@ -1063,6 +1079,7 @@ pub(crate) fn ready_for_dispatch(db: &State, e: &Epoch) -> Result<bool> {
     }
     if matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire)
         && (get::<Gcloud>(&db.conn, "gcloud")?.is_none()
+            || get::<u32>(&db.conn, "gcloud_failures")?.unwrap_or_default() > 0
             || get::<i64>(&db.conn, "gcloud_retry")?.unwrap_or(0) > now())
     {
         return Ok(false);
@@ -1787,10 +1804,7 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
  }
  if matches!(order.action,Action::Download(..)|Action::Probe(_))&&
  ["sign-in required","not signed in","billing denied","read denied","listing denied","login required","credential"].iter().any(|x|message.contains(x)){
- let count=get::<u32>(c,"gcloud_failures")?.unwrap_or(0).saturating_add(1);
- let until=now()+(60i64<<count.saturating_sub(1).min(4)).min(900);
- put(c,"gcloud_retry",&until)?;put(c,"gcloud_failures",&count)?;
- put(c,"gcloud_error",&message)?;
+ let (_,until)=defer_login(c,message)?;
  e.transition(Phase::Reconcile,message)?;e.restart_after=until;
  return record(c,e,"login_gate")
  }

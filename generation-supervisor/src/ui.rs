@@ -1592,6 +1592,15 @@ impl View {
                 self.diagnostic_summary(e)
             ));
         }
+        if let Some(cursor) = e.sample.execution {
+            let slot = |n: Option<u64>| n.map(grouped).unwrap_or_else(|| "—".into());
+            lines.push(format!(
+                "Execution at {}  ·  Current slot {}  ·  Last applied entry in slot {}",
+                timestamp(cursor.at),
+                slot(cursor.current),
+                slot(cursor.applied)
+            ));
+        }
         if let Some(position) = self.replay_position(e) {
             lines.push(format!("| {}", position.summary()));
         }

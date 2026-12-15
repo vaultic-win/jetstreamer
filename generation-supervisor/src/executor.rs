@@ -26,7 +26,9 @@ use std::{
 };
 use uuid::Uuid;
 mod resources;
+pub(crate) mod stall;
 mod telemetry;
+mod trace;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Action {
@@ -40,6 +42,9 @@ pub enum Action {
     },
     DiagnosticReplay {
         snapshot: Box<replay::FileProof>,
+        /// Omitted on historical orders, whose runtime is a fixed limit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stall_timeout_secs: Option<u64>,
     },
 }
 impl Action {
@@ -305,11 +310,24 @@ pub fn image() -> Result<String> {
     Ok(sha(fs::read("/proc/self/exe")?))
 }
 impl Order {
-    fn check_diagnostic_limits(&self) -> Result<()> {
-        if let Action::DiagnosticReplay { snapshot } = &self.action {
+    pub(crate) fn stall_timeout(&self) -> Option<u64> {
+        match &self.action {
+            Action::DiagnosticReplay {
+                stall_timeout_secs, ..
+            } => *stall_timeout_secs,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn check_diagnostic_limits(&self) -> Result<()> {
+        if let Action::DiagnosticReplay { snapshot, .. } = &self.action {
             let source = snapshot.path.parent().context("missing snapshot parent")?;
+            let valid = match self.stall_timeout() {
+                Some(seconds) => seconds == stall::SECONDS && self.runtime == 0,
+                None => (1..=10_800).contains(&self.runtime),
+            };
             ensure!(
-                (1..=crate::storage::policy::REPAIR_SECONDS as u64).contains(&self.runtime)
+                valid
                     && self.plan.storage.is_none()
                     && self.plan.root.file_name()
                         == Some(std::ffi::OsStr::new(&self.id.to_string()))
@@ -322,6 +340,16 @@ impl Order {
             );
         }
         Ok(())
+    }
+
+    fn scope_runtime(&self) -> String {
+        if self.stall_timeout().is_some() {
+            // The independent guardian enforces inactivity even while the
+            // controller is offline. A fixed systemd age would kill useful work.
+            "infinity".into()
+        } else {
+            self.runtime.to_string()
+        }
     }
 
     fn unit(&self) -> String {
@@ -378,7 +406,7 @@ impl Order {
             &format!("--property=MemoryMax={}", self.memory),
             "--property=MemorySwapMax=0",
             "--property=TasksMax=4096",
-            &format!("--property=RuntimeMaxSec={}", self.runtime),
+            &format!("--property=RuntimeMaxSec={}", self.scope_runtime()),
             "--",
         ])
         .arg(std::env::current_exe()?)
@@ -455,7 +483,7 @@ impl Order {
                 let p: Progress = read(&dir.join("progress.json"))?;
                 let expected: &Path = match &self.action {
                     Action::Download(g, _) | Action::Probe(g) => &g.executable,
-                    Action::DiagnosticReplay { snapshot } if p.child == owner.pid => {
+                    Action::DiagnosticReplay { snapshot, .. } if p.child == owner.pid => {
                         ensure!(
                             p.child_ticks == owner.ticks
                                 && p.phase == Phase::Warmup
@@ -511,7 +539,12 @@ impl Order {
         );
         Ok(Check::Closed(Box::new(data)))
     }
-    fn job(&self, owner: &Owner, started: Instant) -> Result<CommandSpec> {
+    fn job(
+        &self,
+        owner: &Owner,
+        started: Instant,
+        watch: &mut stall::Watch,
+    ) -> Result<CommandSpec> {
         match &self.action {
             Action::Probe(g) => {
                 auth::ensure_login(g)?;
@@ -519,7 +552,7 @@ impl Order {
             }
             Action::Download(g, obj) => self.plan.download(g, &serde_json::to_vec(obj)?),
             Action::Replay => self.plan.replay(),
-            Action::DiagnosticReplay { snapshot } => {
+            Action::DiagnosticReplay { snapshot, .. } => {
                 let mut setup = Progress {
                     phase: Phase::Warmup,
                     sample: Sample {
@@ -530,14 +563,21 @@ impl Order {
                     child_ticks: owner.ticks,
                     exe: owner.exe.clone().into(),
                 };
-                self.plan.diagnostic_replay(snapshot, |copied, verifying| {
+                self.plan.diagnostic_replay(snapshot, |copied, verified| {
+                    let verifying = verified.is_some();
+                    let at = now();
+                    if self.stall_timeout().is_some() {
+                        let tick = Instant::now();
+                        watch.setup(tick, at, copied, verified);
+                        ensure!(!watch.expired(tick), stall::REASON);
+                        setup.sample.diagnostic_progress_at = Some(watch.changed_at);
+                    }
                     ensure!(!self.runtime_reached(started), "runtime limit reached");
                     ensure!(
                         fs2::available_space(&self.plan.root)?
                             > self.disk_floor.saturating_add(snapshot.bytes - copied),
                         "diagnostic snapshot copy: disk overrun"
                     );
-                    let at = now();
                     if at >= setup.sample.at + 10
                         || verifying && setup.sample.verifying_since.is_none()
                     {
@@ -604,6 +644,9 @@ impl Order {
     }
 
     fn runtime_reached(&self, started: Instant) -> bool {
+        if self.stall_timeout().is_some() {
+            return false;
+        }
         // Leave time for the scope to persist the diagnostic, even if a
         // large cache scan is still running. Include dispatch and setup.
         let elapsed = started.elapsed().as_secs();
@@ -703,11 +746,11 @@ fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Re
             );
         }
         Action::Replay | Action::DiagnosticReplay { .. } => {
-            if let Some(x) = counters
+            let observed = counters
                 .lock()
-                .map_err(|_| anyhow::anyhow!("telemetry unavailable"))?
-                .replay
-                .as_ref()
+                .map_err(|_| anyhow::anyhow!("telemetry unavailable"))?;
+            s.execution = observed.trace.execution();
+            if let Some(x) = observed.replay.as_ref()
                 && (!x.warmup || p.phase != Phase::Generate)
             {
                 p.phase = if x.warmup {
@@ -800,9 +843,21 @@ struct Failure {
     stderr_hint: telemetry::ReplayHint,
     stderr_excerpt: Option<String>,
     resources: resources::FailureResources,
+    // Older guardians wrote neither field. Keep their checked projection stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progress_counts: Option<ProgressCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trace: Option<trace::Trace>,
 }
 
-pub(crate) fn checked_failure(r: &ResultFile) -> Result<Value> {
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProgressCounts {
+    transactions: u64,
+    accounts: u64,
+}
+
+pub(crate) fn checked_failure(r: &ResultFile, order: &Order) -> Result<Value> {
     ensure!(r.result.is_null(), "unexpected replay payload");
     let Some(report) = &r.replay_failure else {
         return Ok(Value::Null); // Pre-v2 guardian, or no child diagnostic.
@@ -813,6 +868,11 @@ pub(crate) fn checked_failure(r: &ResultFile) -> Result<Value> {
             && r.exit != Some(0)
             && failure.schema == "generation-supervisor-replay-failure-v2"
             && failure.id == r.id
+            && order.id == r.id
+            && failure
+                .trace
+                .as_ref()
+                .is_none_or(|trace| trace.valid(order))
             && failure.spec_sha256 == r.spec_sha256
             && failure.exit == r.exit
             && matches!(failure.phase, Phase::Warmup | Phase::Generate)
@@ -832,22 +892,28 @@ fn remember_failure(
     counters: &telemetry::Shared,
     signal: Option<i32>,
 ) {
-    let (hint, excerpt, latest) = counters
+    let (hint, excerpt, latest, trace) = counters
         .lock()
         .map(|c| {
             (
                 c.replay_hint,
                 c.replay_stderr.clone(),
                 c.replay.clone().map(|p| (p, c.replay_at)),
+                c.trace.report(order),
             )
         })
         .unwrap_or_default();
     let mut failure = replay_failure(rf.id, &rf.spec_sha256, rf.exit, p, hint);
     // The last completed cache walk can lag behind the replay counter at a
     // guard stop. Use the typed counter without waiting for another walk.
-    if matches!(order.action, Action::DiagnosticReplay { .. })
-        && let Some((latest, at)) = latest
-    {
+    // Also keep these counters from older nodes without the trace channel.
+    if let Some((latest, at)) = latest {
+        if let (Some(transactions), Some(accounts)) = (latest.transactions, latest.accounts) {
+            failure["progress_counts"] = json!(ProgressCounts {
+                transactions,
+                accounts
+            });
+        }
         failure["phase"] = json!(if latest.warmup {
             Phase::Warmup
         } else {
@@ -855,6 +921,9 @@ fn remember_failure(
         });
         failure["slot"] = json!(latest.slot);
         failure["sampled_at"] = json!(at);
+    }
+    if let Some(trace) = trace {
+        failure["trace"] = json!(trace);
     }
     failure["signal"] = json!(signal);
     failure["stderr_excerpt"] = json!(telemetry::safe_replay_stderr(&excerpt).then_some(excerpt));
@@ -886,8 +955,13 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             return Ok(());
         }
     }
-    let spec = order.job(owner, started)?;
+    let mut watch = stall::Watch::new(started, now());
+    let spec = order.job(owner, started, &mut watch)?;
     if matches!(order.action, Action::DiagnosticReplay { .. }) {
+        ensure!(
+            order.stall_timeout().is_none() || !watch.expired(Instant::now()),
+            stall::REASON
+        );
         ensure!(!order.runtime_reached(started), "runtime limit reached");
         ensure!(!order.yield_requested()?, "pressure yield");
     }
@@ -927,7 +1001,8 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             Ok(())
         });
     }
-    let mut child = cmd.spawn()?;
+    let counters = telemetry::Counters::new(&order.action);
+    let (mut child, mut listener) = trace::spawn(cmd, order, &counters)?;
     let pid = child.id();
     let start = ticks(pid)?;
     let mut p = Progress {
@@ -937,7 +1012,6 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         child_ticks: start,
         exe: spec.program.clone(),
     };
-    let counters = telemetry::Counters::new(&order.action);
     let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let a = counters.clone();
     let b = counters.clone();
@@ -948,12 +1022,15 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     let stderr = thread::spawn(move || telemetry::stream(err, b, gcs || replay_job, true));
     // A guard shutdown may have to return before the pipe readers
     // finish. Take the completed lines already available without waiting.
-    let stopped =
+    let mut stopped =
         |rf: &mut ResultFile, p: &Progress, status: std::io::Result<std::process::ExitStatus>| {
             if replay_job && let Ok(cg) = groupdir(&owner.cgroup) {
                 let signal = status
                     .ok()
                     .and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
+                if let Some(reader) = listener.take() {
+                    reader.finish();
+                }
                 remember_failure(order, rf, &cg, p, &counters, signal);
             }
         };
@@ -997,13 +1074,26 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                 break status;
             }
             if std::os::unix::process::ExitStatusExt::signal(&status) == Some(libc::SIGKILL) {
-                if diagnostic {
-                    stopped(rf, &p, Ok(status));
-                }
+                stopped(rf, &p, Ok(status));
                 rf.error = Some(crate::engine::relief::REASON.into());
                 return Ok(());
             }
             break status;
+        }
+        if order.stall_timeout().is_some() {
+            let tick = Instant::now();
+            if let Ok(observed) = counters.lock() {
+                watch.replay(tick, now(), &observed);
+            }
+            p.sample.diagnostic_progress_at = Some(watch.changed_at);
+            if watch.expired(tick) {
+                if let Some(status) = child.try_wait()? {
+                    break status;
+                }
+                kill(pid);
+                stopped(rf, &p, child.wait());
+                bail!(stall::REASON)
+            }
         }
         let limited = disk_floor_reached(order);
         if limited.as_ref().is_ok_and(|hit| *hit)
@@ -1035,17 +1125,37 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         }
         thread::sleep(Duration::from_secs(1));
     };
-    if let Some(h) = sampler {
-        p = gather(h)?;
+    // Drain the independent channel immediately. Keep the failure even
+    // if collecting the final allocation or checking descendants fails.
+    if let Some(reader) = listener {
+        reader.finish();
     }
-    let stdout = stdout
-        .join()
-        .map_err(|_| anyhow::anyhow!("stdout reader stopped"))?;
-    let stderr = stderr
-        .join()
-        .map_err(|_| anyhow::anyhow!("stderr reader stopped"))?;
     rf.exit = exit.code();
     let cg = groupdir(&owner.cgroup)?;
+    if !exit.success() && replay_job {
+        // Give stderr a chance to deliver the terminal backup, but don't
+        // wait for an inherited pipe or a slow directory walk to save it.
+        let limit = Instant::now() + Duration::from_secs(1);
+        while !stderr.is_finished() && Instant::now() < limit {
+            thread::sleep(Duration::from_millis(10));
+        }
+        remember_failure(
+            order,
+            rf,
+            &cg,
+            &p,
+            &counters,
+            std::os::unix::process::ExitStatusExt::signal(&exit),
+        );
+    }
+    let measured = sampler.map(gather).transpose();
+    let stdout = stdout.join();
+    let stderr = stderr.join();
+    if let Some(sample) = measured? {
+        p = sample;
+    }
+    let stdout = stdout.map_err(|_| anyhow::anyhow!("stdout reader stopped"))?;
+    let stderr = stderr.map_err(|_| anyhow::anyhow!("stderr reader stopped"))?;
     let remaining = fs::read_to_string(cg.join("cgroup.procs"))?;
     ensure!(
         remaining
@@ -1056,18 +1166,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     if exit.success() && matches!(order.action, Action::Download(..)) {
         p.sample.verifying_since = Some(now());
     }
-    let measured = snapshot(order, &mut p, &counters);
-    if !exit.success() && replay_job {
-        remember_failure(
-            order,
-            rf,
-            &cg,
-            &p,
-            &counters,
-            std::os::unix::process::ExitStatusExt::signal(&exit),
-        );
-    }
-    measured?;
+    snapshot(order, &mut p, &counters)?;
     ensure!(!disk_floor_reached(order)?, "final disk overrun");
     if !exit.success() {
         if fs::read_to_string(cg.join("memory.events"))?
@@ -1266,7 +1365,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
 
-    fn diagnostic_order() -> Result<(tempfile::TempDir, Order)> {
+    pub(super) fn diagnostic_order() -> Result<(tempfile::TempDir, Order)> {
         let (tmp, mut plan, proof) = replay::tests::diagnostic_fixture()?;
         let id = Uuid::new_v4();
         plan.root = tmp.path().join("diagnostics").join(id.to_string());
@@ -1281,6 +1380,7 @@ mod tests {
                 plan,
                 action: Action::DiagnosticReplay {
                     snapshot: Box::new(proof),
+                    stall_timeout_secs: None,
                 },
                 node: "fixture".into(),
                 boot: "boot".into(),
@@ -1297,13 +1397,46 @@ mod tests {
     }
 
     #[test]
+    fn stall_policy_is_bound_and_has_no_scope_or_guardian_age_limit() -> Result<()> {
+        let (_tmp, mut order) = diagnostic_order()?;
+        assert_eq!(order.scope_runtime(), "10800");
+        assert!(!serde_json::to_string(&order)?.contains("stall_timeout_secs"));
+        let legacy = order.digest()?;
+        order.issued -= 7 * 86400;
+        let start = Instant::now() - Duration::from_secs(86_400);
+        for (runtime, seconds, valid) in [
+            (0, None, false),
+            (10_800, Some(1800), false),
+            (0, Some(0), false),
+            (0, Some(1801), false),
+            (0, Some(1799), false),
+            (0, Some(1800), true),
+        ] {
+            order.runtime = runtime;
+            if let Action::DiagnosticReplay {
+                stall_timeout_secs, ..
+            } = &mut order.action
+            {
+                *stall_timeout_secs = seconds;
+            }
+            assert_eq!(order.check_diagnostic_limits().is_ok(), valid);
+        }
+        assert_ne!(order.digest()?, legacy);
+        let resumed: Order = serde_json::from_slice(&serde_json::to_vec(&order)?)?;
+        assert_eq!(resumed.scope_runtime(), "infinity");
+        assert!(!resumed.runtime_reached(start));
+        assert_eq!(resumed.stall_timeout(), Some(1800));
+        Ok(())
+    }
+
+    #[test]
     fn diagnostic_is_bounded_and_has_no_archive_success_receipt() -> Result<()> {
         let (_tmp, mut order) = diagnostic_order()?;
         order.check_diagnostic_limits()?;
         let digest = order.digest()?;
         let mut restored: Order = serde_json::from_slice(&serde_json::to_vec(&order)?)?;
         assert_eq!(restored.digest()?, digest);
-        let Action::DiagnosticReplay { snapshot } = &mut restored.action else {
+        let Action::DiagnosticReplay { snapshot, .. } = &mut restored.action else {
             panic!("lost snapshot binding")
         };
         snapshot.sha256 = "0".repeat(64);
@@ -1330,16 +1463,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn diagnostic_stop_keeps_last_counter_and_only_redacted_failure() -> Result<()> {
-        let (tmp, order) = diagnostic_order()?;
-        let counters = telemetry::Counters::new(&order.action);
-        let input = concat!(
-            "progress slot 109300000/109727999 (1%) txs=17 accounts=2 slots_per_sec=4.0\n",
-            "error: unexpected HTTP status 503 Service Unavailable fetching https://private.invalid/path\n"
-        );
-        telemetry::stream(input.as_bytes(), counters.clone(), true, true);
-        let mut receipt = ResultFile {
+    pub(super) fn stopped_fixture(order: &Order) -> Result<(ResultFile, Progress)> {
+        let receipt = ResultFile {
             id: order.id,
             owner: Owner {
                 host: order.node.clone(),
@@ -1372,6 +1497,19 @@ mod tests {
             child_ticks: 43,
             exe: order.plan.node.path.clone(),
         };
+        Ok((receipt, previous))
+    }
+
+    #[test]
+    fn diagnostic_stop_keeps_last_counter_and_only_redacted_failure() -> Result<()> {
+        let (tmp, order) = diagnostic_order()?;
+        let counters = telemetry::Counters::new(&order.action);
+        let input = concat!(
+            "progress slot 109300000/109727999 (1%) txs=17 accounts=2 slots_per_sec=4.0\n",
+            "error: unexpected HTTP status 503 Service Unavailable fetching https://private.invalid/path\n"
+        );
+        telemetry::stream(input.as_bytes(), counters.clone(), true, true);
+        let (mut receipt, previous) = stopped_fixture(&order)?;
         fs::write(tmp.path().join("memory.peak"), "456")?;
         remember_failure(
             &order,
@@ -1381,9 +1519,14 @@ mod tests {
             &counters,
             Some(libc::SIGKILL),
         );
-        let checked = checked_failure(&receipt)?;
+        let checked = checked_failure(&receipt, &order)?;
         assert_eq!(checked["phase"], json!(Phase::Generate));
         assert_eq!(checked["slot"], 109300000);
+        assert_eq!(
+            checked["progress_counts"],
+            json!({"transactions":17,"accounts":2})
+        );
+        assert!(checked.get("trace").is_none());
         assert_eq!(checked["signal"], libc::SIGKILL);
         assert_eq!(checked["stderr_hint"], "http_status");
         assert_eq!(checked["resources"]["memory_peak_bytes"], 456);
@@ -1396,7 +1539,7 @@ mod tests {
         );
         assert!(!checked.to_string().contains("private"));
         receipt.replay_failure.as_mut().unwrap()["stderr_excerpt"] = json!(input);
-        assert!(checked_failure(&receipt).is_err());
+        assert!(checked_failure(&receipt, &order).is_err());
         Ok(())
     }
 

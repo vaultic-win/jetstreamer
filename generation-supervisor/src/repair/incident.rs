@@ -31,7 +31,7 @@ pub(super) fn checked_replay(
             && digest(&t.evidence, 64),
         "unmatched replay receipts"
     );
-    let diagnostic = checked_failure(&r)?;
+    let diagnostic = checked_failure(&r, &order)?;
     Ok((order, r, diagnostic, drain_sha))
 }
 
@@ -162,7 +162,7 @@ pub(super) fn lane(db: &State, epoch: u64, ticket: &str) -> Result<Option<Incide
     );
     match &order.action {
         crate::executor::Action::Replay => {
-            checked_failure(&r)?;
+            checked_failure(&r, &order)?;
         }
         crate::executor::Action::Deliver {
             publisher, plan, ..
@@ -222,7 +222,7 @@ impl Incident {
         let guarded =
             |cause: &str| error == format!("{} failed: {cause}", old.action.initial().name());
         let diagnostics = if matches!(old.action, crate::executor::Action::Replay) {
-            checked_failure(&self.result)?
+            checked_failure(&self.result, old)?
         } else {
             Value::Null
         };

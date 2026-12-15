@@ -813,7 +813,7 @@ fn clear_barrier(dir: &Path, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-// A transport failure during GET/HEAD must not authorize a PUT. For
+// A failure during GET/HEAD must not authorize a PUT. For
 // pre-journal versions require the operator's exact request fingerprint
 // for this writer, and the original send-time failure followed by an
 // unchanged-preimage observation. Later read failures alone cannot qualify.
@@ -821,11 +821,11 @@ fn retry_source(
     db: &State,
     op: &StatusOperation,
     request: &Bound,
-    transport: bool,
+    journaled: bool,
     sampled: i64,
 ) -> Result<()> {
     let generation = status_generation(db, op.epoch)?;
-    if transport && op.generation == generation {
+    if journaled && op.generation == generation {
         return Ok(());
     }
     let review = state::get::<(i64, String)>(&db.conn, "review_status_request")?;
@@ -834,25 +834,33 @@ fn retry_source(
             && review == Some((db.generation, request.sha256.clone())),
         "unresolved status request, recheck operation before retry"
     );
-    if !transport {
+    if !journaled {
         let sent = request.path.symlink_metadata()?.mtime();
         let mut stmt = db.conn.prepare(
-            "SELECT at, data FROM events WHERE epoch=? AND at>=?
+            "SELECT at, data, kind FROM events WHERE epoch=? AND at>=?
              AND kind IN ('status_blocked','status_reconciled') ORDER BY rowid LIMIT 2",
         )?;
         let events = stmt
             .query_map(params![op.epoch, sampled], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         ensure!(
             events.len() == 2
+                && events.iter().all(|event| event.2 == "status_blocked")
                 && sent >= sampled
                 && (0..=31).contains(&(events[0].0 - sent))
-                && events[0].1 == serde_json::to_string(&live::TransportUncertain.to_string())?
+                && (events[0].1 == serde_json::to_string(&live::TransportUncertain.to_string())?
+                    || (events[0].1 == r#""conditional R2 status operation refused (429)""#
+                        && state::now().saturating_sub(events[0].0)
+                            >= mutation::throttle_delay(0)))
                 && events[1].0 >= events[0].0
                 && events[1].1 == r#""unresolved status request, recheck operation before retry""#,
-            "missing reviewed send-time transport evidence"
+            "missing reviewed send-time status evidence"
         );
     }
     Ok(())
@@ -865,12 +873,12 @@ fn retry_claim(
     file: &Option<Value>,
     plan: &Plan,
     request: &Bound,
-    transport: bool,
+    journaled: bool,
 ) -> Result<u64> {
     let status = p.sample.as_ref().context("not a status publication")?;
     let sampled = DateTime::parse_from_rfc3339(&status.sampled_at_utc)?.timestamp();
-    retry_source(db, &p.op, request, transport, sampled)?;
-    retry_evidence(db, e, p, file, plan, transport, sampled)?;
+    retry_source(db, &p.op, request, journaled, sampled)?;
+    retry_evidence(db, e, p, file, plan, journaled, sampled)?;
     let owner = e.owner.as_ref().context("missing retry owner")?;
     let order = assert_current(db, e, Some(owner))?.context("missing live order")?;
     let (size, identity) = storage_output(db, e, &order)?.context("status output unavailable")?;
@@ -887,7 +895,7 @@ fn retry_evidence(
     p: &Pending,
     file: &Option<Value>,
     plan: &Plan,
-    transport: bool,
+    journaled: bool,
     sampled: i64,
 ) -> Result<()> {
     let status = p.sample.as_ref().context("not a status publication")?;
@@ -912,7 +920,7 @@ fn retry_evidence(
             && old["origin_started"] == p.origin_started
             && old["producer_clock"] == p.producer_clock
             && active_phase(e, &dir(db, p.operation_id))? == Some(status.phase)
-            && (transport || status.phase == StatusPhase::Replay)
+            && (journaled || status.phase == StatusPhase::Replay)
             && !db.paused()?
             && !state::get::<bool>(&db.conn, "drain")?.unwrap_or(false)
             && sampled <= now
@@ -1008,8 +1016,8 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
             return Ok(true);
         }
         let retrying = std::cell::Cell::new(false);
-        let retry = |request: &Bound, transport: bool| {
-            let writer = retry_claim(db, e, &p, &file, plan, request, transport)?;
+        let retry = |request: &Bound, journaled: bool| {
+            let writer = retry_claim(db, e, &p, &file, plan, request, journaled)?;
             retrying.set(true);
             Ok(writer)
         };
@@ -1725,6 +1733,63 @@ mod tests {
         assert!(check(&e, &stale, &pending, &file).is_err());
         pending.sample.as_mut().unwrap().jet_size_bytes += 1;
         assert!(check(&e, &plan, &pending, &file).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_429_needs_send_time_evidence_and_exact_successor_review() -> Result<()> {
+        let root = tmp();
+        let db = controller(root.path(), "source")?;
+        let e = published(&db)?;
+        let prior = prior(&e)?.unwrap();
+        let receipt: Value = serde_json::from_slice(&prior.receipt.read()?)?;
+        let op: StatusOperation = serde_json::from_value(receipt["operation"].clone())?;
+        let request = journal::commit(&db.dir, "request.json", b"pending")?;
+        let sent = state::now() - 120;
+        File::open(&request.path)?
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(sent as u64))?;
+        let sampled = sent - 2;
+        let refused = "conditional R2 status operation refused (429)";
+        let unresolved = "unresolved status request, recheck operation before retry";
+        let block = |at: i64, message: &str| -> Result<()> {
+            db.conn.execute(
+                "INSERT INTO events(at,epoch,kind,data) VALUES(?,?,'status_blocked',?)",
+                params![at, e.epoch, serde_json::to_string(message)?],
+            )?;
+            Ok(())
+        };
+        block(sent + 1, refused)?;
+        block(sent + 23, unresolved)?;
+        assert!(retry_source(&db, &op, &request, false, sampled).is_err());
+        drop(db);
+        let db = controller(root.path(), "source")?;
+        let check = || retry_source(&db, &op, &request, false, sampled);
+        assert!(check().is_err());
+        for fingerprint in [state::sha("other"), request.sha256.clone()] {
+            state::put(
+                &db.conn,
+                "review_status_request",
+                &(db.generation, &fingerprint),
+            )?;
+            assert_eq!(check().is_ok(), fingerprint == request.sha256);
+        }
+        for (at, kind, message) in [
+            (sent + 32, "status_blocked", refused),
+            (sent + 1, "status_reconciled", refused),
+            (sent + 1, "status_blocked", "archive HEAD refused (429)"),
+            (
+                sent + 1,
+                "status_blocked",
+                "conditional R2 status operation refused (503)",
+            ),
+        ] {
+            db.conn.execute(
+                "UPDATE events SET at=?, kind=?, data=? WHERE seq=(SELECT min(seq) FROM events
+                 WHERE epoch=? AND kind IN ('status_blocked','status_reconciled'))",
+                params![at, kind, serde_json::to_string(message)?, e.epoch],
+            )?;
+            assert!(check().is_err());
+        }
         Ok(())
     }
 

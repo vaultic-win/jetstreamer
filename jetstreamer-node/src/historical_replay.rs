@@ -503,13 +503,8 @@ impl HistoricalReplay {
                 .first()
                 .and_then(|scheduled| scheduled.tx.signatures.first())
                 .map(ToString::to_string);
-            self.cursor.start_inflight(
-                entry.slot,
-                entry.entry_index,
-                entry.start_index,
-                entry.tx_count,
-                signature.clone(),
-            );
+            self.cursor
+                .start_inflight(&entry, entry.tx_count, signature.clone());
             let inflight_guard = InFlightGuard {
                 cursor: self.cursor.clone(),
             };
@@ -659,6 +654,9 @@ impl HistoricalReplay {
             {
                 Ok(transactions) => transactions,
                 Err(error) => {
+                    if let Some(trace) = &self.cursor.trace {
+                        trace.start(&entry);
+                    }
                     self.failure.record(format!(
                         "historical transaction encoding failed at slot {} entry {}: {error}",
                         entry.slot, entry.entry_index
@@ -703,13 +701,8 @@ impl HistoricalReplay {
         let first_slot = first.entry.slot;
         let first_entry_index = first.entry.entry_index;
         let first_signature = ready_entry_signature(&first.entry);
-        self.cursor.start_inflight(
-            first_slot,
-            first_entry_index,
-            first.entry.start_index,
-            first.entry.tx_count,
-            first_signature,
-        );
+        self.cursor
+            .start_inflight(&first.entry, first.entry.tx_count, first_signature);
         let execute_guard = InFlightGuard {
             cursor: self.cursor.clone(),
         };
@@ -779,6 +772,7 @@ impl HistoricalReplay {
                             ));
                         }
                         if !outcomes_verified {
+                            self.cursor.update_inflight_stage("historical_verify");
                             Self::verify_outcomes(&mut current.entry, &current_outcomes)?;
                             outcomes_verified = true;
                         }
@@ -812,8 +806,8 @@ impl HistoricalReplay {
                         }
                         let entry = &mut current.entry;
                         let signature = ready_entry_signature(entry);
-                        self.cursor.update_inflight_stage("historical_verify");
                         if !outcomes_verified {
+                            self.cursor.update_inflight_stage("historical_verify");
                             Self::verify_outcomes(entry, &current_outcomes)?;
                         }
                         #[cfg(called_program_demotion_replay)]
@@ -871,9 +865,7 @@ impl HistoricalReplay {
                         if let Some(next) = entries.next() {
                             current = next;
                             self.cursor.start_inflight(
-                                current.entry.slot,
-                                current.entry.entry_index,
-                                current.entry.start_index,
+                                &current.entry,
                                 current.entry.tx_count,
                                 ready_entry_signature(&current.entry),
                             );

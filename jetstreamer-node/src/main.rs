@@ -56,6 +56,8 @@ compile_error!("epoch163 first-output128 diagnostic requires an exclusive build"
 
 mod checkpoint_export;
 mod ready_entry_drain;
+mod replay_trace;
+mod replay_trace_wire;
 mod source_checkpoint;
 use checkpoint_export::{
     validate_checkpoint_export_directory, validate_checkpoint_export_evidence,
@@ -1951,6 +1953,9 @@ impl BankReplay {
             .zip(group.iter())
             .map(|(result, entry)| {
                 result.unwrap_or_else(|err| {
+                    if let Some(trace) = &self.cursor.trace {
+                        trace.start(entry);
+                    }
                     let message = format!(
                         "transaction sanitize failed at slot {} entry {}: {}",
                         entry.slot, entry.entry_index, err
@@ -2067,8 +2072,7 @@ impl BankReplay {
     /// block-boundary tick (which registers the slot's recent blockhash and
     /// completes the bank) must follow all commits.
     fn register_tick_entry(&self, entry: ReadyEntry) {
-        self.cursor
-            .start_inflight(entry.slot, entry.entry_index, entry.start_index, 0, None);
+        self.cursor.start_inflight(&entry, 0, None);
         let _inflight_guard = InFlightGuard {
             cursor: self.cursor.clone(),
         };
@@ -2147,13 +2151,8 @@ impl BankReplay {
                 .first()
                 .and_then(|scheduled| scheduled.tx.signatures.first())
                 .map(|sig| sig.to_string());
-            self.cursor.start_inflight(
-                first.slot,
-                first.entry_index,
-                first.start_index,
-                group.iter().map(|e| e.tx_count).sum(),
-                signature,
-            );
+            self.cursor
+                .start_inflight(first, group.iter().map(|e| e.tx_count).sum(), signature);
         }
         let _inflight_guard = InFlightGuard {
             cursor: self.cursor.clone(),
@@ -2258,13 +2257,8 @@ impl BankReplay {
             .first()
             .and_then(|scheduled| scheduled.tx.signatures.first())
             .map(|sig| sig.to_string());
-        self.cursor.start_inflight(
-            slot,
-            first.entry_index,
-            first.start_index,
-            group.iter().map(|e| e.tx_count).sum(),
-            signature,
-        );
+        self.cursor
+            .start_inflight(first, group.iter().map(|e| e.tx_count).sum(), signature);
         let _inflight_guard = InFlightGuard {
             cursor: self.cursor.clone(),
         };
@@ -2365,9 +2359,7 @@ impl BankReplay {
             .and_then(|scheduled| scheduled.tx.signatures.first())
             .map(|sig| sig.to_string());
         self.cursor.start_inflight(
-            first.slot,
-            first.entry_index,
-            first.start_index,
+            first,
             wave.iter().map(|pb| pb.entry.tx_count).sum(),
             signature,
         );
@@ -2418,6 +2410,9 @@ impl BankReplay {
         results: Vec<Result<(), TransactionError>>,
         elapsed: Duration,
     ) {
+        if let Some(trace) = &self.cursor.trace {
+            trace.verify_entry(&entry);
+        }
         let phase_post_start = Instant::now();
         if results.len() != entry.txs.len() {
             let message = format!(
@@ -2789,6 +2784,7 @@ struct RangeProgress {
 struct ReplayFailure {
     shutdown: Arc<AtomicBool>,
     error: Mutex<Option<String>>,
+    trace: Option<Arc<replay_trace::ReplayTrace>>,
 }
 
 #[derive(Debug)]
@@ -2799,6 +2795,7 @@ struct ReplayCursor {
     tx_count: AtomicU64,
     signature: Mutex<Option<String>>,
     inflight: Mutex<Option<InFlightEntry>>,
+    trace: Option<Arc<replay_trace::ReplayTrace>>,
 }
 
 #[derive(Debug)]
@@ -2884,6 +2881,7 @@ impl ReplayCursor {
             tx_count: AtomicU64::new(0),
             signature: Mutex::new(None),
             inflight: Mutex::new(None),
+            trace: None,
         }
     }
 
@@ -2903,6 +2901,14 @@ impl ReplayCursor {
         if let Ok(mut guard) = self.signature.lock() {
             *guard = signature;
         }
+        if let Some(trace) = &self.trace {
+            trace.applied(replay_trace_wire::Entry {
+                slot,
+                entry: entry_index as u64,
+                tx_start: tx_start as u64,
+                tx_count: tx_count as u64,
+            });
+        }
     }
 
     fn snapshot(&self) -> (u64, u64, u64, u64, Option<String>) {
@@ -2914,19 +2920,17 @@ impl ReplayCursor {
         (slot, entry_index, tx_start, tx_count, signature)
     }
 
-    fn start_inflight(
-        &self,
-        slot: Slot,
-        entry_index: usize,
-        tx_start: usize,
-        tx_count: usize,
-        signature: Option<String>,
-    ) {
+    fn start_inflight(&self, entry: &ReadyEntry, tx_count: usize, signature: Option<String>) {
+        // The watchdog can cover an entire wave. The trace always carries
+        // the coordinates and count of the individual entry.
+        if let Some(trace) = &self.trace {
+            trace.start(entry);
+        }
         if let Ok(mut guard) = self.inflight.lock() {
             *guard = Some(InFlightEntry {
-                slot,
-                entry_index,
-                tx_start,
+                slot: entry.slot,
+                entry_index: entry.entry_index,
+                tx_start: entry.start_index,
                 tx_count,
                 signature,
                 stage: "start",
@@ -2936,6 +2940,9 @@ impl ReplayCursor {
     }
 
     fn update_inflight_stage(&self, stage: &'static str) {
+        if let Some(trace) = &self.trace {
+            trace.stage(stage);
+        }
         if let Ok(mut guard) = self.inflight.lock()
             && let Some(ref mut entry) = *guard
         {
@@ -3076,6 +3083,9 @@ impl log::Log for AbortOnErrorLogger {
                 // any firehose error logs.
                 return;
             }
+            if let Some(trace) = &self.cursor.trace {
+                trace.failure();
+            }
             let (slot, entry_index, tx_start, tx_count, signature) = self.cursor.snapshot();
             eprintln!(
                 "replay cursor at error: slot={slot} entry={entry_index} tx_start={tx_start} tx_count={tx_count} sig={}",
@@ -3148,12 +3158,16 @@ impl ReplayFailure {
         Self {
             shutdown,
             error: Mutex::new(None),
+            trace: None,
         }
     }
 
     fn record(&self, message: String) {
         let mut guard = self.error.lock().expect("replay failure lock");
         if guard.is_none() {
+            if let Some(trace) = &self.trace {
+                trace.failure();
+            }
             warn!("replay failure: {message}");
             *guard = Some(message);
             self.shutdown.store(true, Ordering::SeqCst);
@@ -12699,7 +12713,10 @@ async fn run_geyser_replay(
     // clear last-run counts before this epoch's replay begins (no notifications
     // are in flight here — the previous epoch's replay has fully returned).
     progress.reset_counts();
-    let failure = Arc::new(ReplayFailure::new(shutdown.clone()));
+    let failure = Arc::new(ReplayFailure {
+        trace: cursor.trace.clone(),
+        ..ReplayFailure::new(shutdown.clone())
+    });
     plugin::reset();
     info!("direct plugin notifier enabled");
     let ledger_dir = ledger_dir.to_path_buf();
@@ -13078,6 +13095,10 @@ async fn run_geyser_replay(
         info!("starting replay at epoch {epoch} slot {replay_start}");
     }
     progress.reset_last_slots(replay_start.saturating_sub(1));
+    let trace_run = cursor
+        .trace
+        .as_deref()
+        .and_then(|trace| trace.bind(epoch, progress.clone()));
 
     let slot_presence = build_slot_presence_map(
         replay_start,
@@ -13415,6 +13436,9 @@ async fn run_geyser_replay(
                 }
                 if phase_start.is_none() {
                     phase_start = Some(Instant::now());
+                }
+                if let Some(trace) = &cursor.trace {
+                    trace.sample();
                 }
                 let latest = progress.latest_slot.load(Ordering::Relaxed);
                 let tx_count = progress.tx_count.load(Ordering::Relaxed);
@@ -14409,6 +14433,9 @@ async fn run_geyser_replay(
                     .map(|m| m.archive_sha256),
             },
         )?;
+        if let Some(run) = trace_run {
+            run.success();
+        }
         return Ok(ReplayRunOutcome::Paused(report));
     }
     let bootstrap_handoff_archive_sha256 = bootstrap_handoff_manifest
@@ -14417,6 +14444,9 @@ async fn run_geyser_replay(
     #[cfg(feature = "epoch169-v1-5-8-bridge-73184041")]
     let bootstrap_handoff_archive_sha256 =
         bootstrap_handoff_archive_sha256.or_else(|| Some(epoch169_bridge::snapshot_digest()));
+    if let Some(run) = trace_run {
+        run.success();
+    }
     Ok(ReplayRunOutcome::Completed(Box::new(ReplayRunResult {
         execution,
         carried_state,
@@ -17127,6 +17157,11 @@ async fn run_mixed_runtime_root_cohort_first_epoch(
     let mut terminal_evidence = None;
     let mut carried_state = None;
     for (index, span) in spans.iter().enumerate() {
+        if index != 0
+            && let Some(trace) = &cursor.trace
+        {
+            trace.setup(epoch);
+        }
         let is_terminal = index + 1 == spans.len();
         let bootstrap_slot = current_bootstrap.slot()?;
         let plan = QualificationPlan {
@@ -20131,6 +20166,8 @@ async fn run_epoch_range_supervisor_serial(
 
 #[tokio::main]
 async fn main() {
+    // Protect the supervisor's private descriptor before spawning any children.
+    let trace = replay_trace::ReplayTrace::inherited();
     let probe_args: Vec<_> = env::args().skip(1).collect();
     #[cfg(feature = "epoch227-v1-6-25-checkpoint-98095759")]
     if probe_args == [epoch227_checkpoint::CAPABILITY_ARG] {
@@ -20301,7 +20338,10 @@ async fn main() {
         return;
     }
     let shutdown = Arc::new(AtomicBool::new(false));
-    let cursor = Arc::new(ReplayCursor::new());
+    let cursor = Arc::new(ReplayCursor {
+        trace,
+        ..ReplayCursor::new()
+    });
     let restart_tracker = Arc::new(RestartTracker::new());
     setup_logger(shutdown.clone(), cursor.clone(), restart_tracker.clone());
     {
@@ -22933,6 +22973,10 @@ async fn main() {
             .map(|plan| plan.replay_start)
             .unwrap_or_else(|| epoch_to_slot_range(effective_start).0),
     ));
+    // The mixed-runtime first member can run outside the ordinary epoch loop.
+    if let Some(trace) = &cursor.trace {
+        trace.setup(effective_start);
+    }
     let first_epoch_spans = plan_runtime_spans_for_invocation(
         runtime_slot_range(effective_start, qualification),
         allow_candidate_runtime,
@@ -23048,6 +23092,11 @@ async fn main() {
         if shutdown.load(Ordering::SeqCst) {
             info!("shutdown requested; stopping before epoch {epoch}");
             break;
+        }
+        if epoch != effective_start
+            && let Some(trace) = &cursor.trace
+        {
+            trace.setup(epoch);
         }
         if total_epochs > 1 {
             info!(

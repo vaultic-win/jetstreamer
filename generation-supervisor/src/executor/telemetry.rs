@@ -192,6 +192,7 @@ fn replay_hint(line: &[u8], previous: ReplayHint) -> ReplayHint {
 
 #[derive(Default)]
 pub(super) struct Counters {
+    pub(super) trace: super::trace::Receiver,
     pub(super) replay: Option<replay::Progress>,
     pub(super) replay_at: i64,
     pub(super) replay_hint: ReplayHint,
@@ -415,6 +416,7 @@ pub(super) fn stream(
                     && let Ok(mut c) = counters.lock()
                 {
                     if inspect {
+                        c.trace.stderr(&line);
                         redact::append(&mut c.replay_stderr, &line);
                     }
                     c.observe(&line, stderr);

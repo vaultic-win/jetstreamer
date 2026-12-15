@@ -113,8 +113,9 @@ fn diagnostic_uses_an_independent_verified_copy_only() -> Result<()> {
         checks.push((copied, checking));
         Ok(())
     })?;
-    assert!(checks.contains(&(0, false)));
-    assert!(checks.contains(&(original.bytes, true)));
+    assert!(checks.contains(&(0, None)));
+    assert!(checks.contains(&(original.bytes, Some(0))));
+    assert!(checks.contains(&(original.bytes, Some(original.bytes))));
     let copy = plan.verify_snapshot()?;
     assert_eq!(copy.sha256, original.sha256);
     assert_ne!(copy.identity.inode, original.identity.inode);
@@ -187,7 +188,7 @@ fn diagnostic_guard_interrupts_copy_and_verification_before_install() -> Result<
         let (_tmp, plan, proof) = diagnostic_fixture()?;
         let err = plan
             .diagnostic_snapshot(&proof, |_, verifying| {
-                ensure!(verifying != interrupt_verification, "guard stop");
+                ensure!(verifying.is_some() != interrupt_verification, "guard stop");
                 Ok(())
             })
             .unwrap_err();

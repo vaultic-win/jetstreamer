@@ -74,6 +74,17 @@ fn previous(db: &State, e: &Epoch) -> Option<Stopped> {
         .then_some(old)
 }
 
+// An exact typed error wins over asynchronous execution and input
+// samples. A cursor alone can never identify or reproduce an error.
+fn estimate(diagnostic: &Value, sample: &Value) -> Option<u64> {
+    let last = &diagnostic["trace"]["last"];
+    last["current"]["slot"]
+        .as_u64()
+        .or_else(|| last["applied"]["slot"].as_u64())
+        .or_else(|| diagnostic["slot"].as_u64())
+        .or_else(|| sample["slot"].as_u64())
+}
+
 pub(crate) fn replay_mark(
     db: &State,
     e: &Epoch,
@@ -102,7 +113,7 @@ pub(crate) fn replay_mark(
     let original = site(&diagnostic);
     let slot = original
         .map(|s| s.slot)
-        .or_else(|| case.failure["sample"]["slot"].as_u64())?;
+        .or_else(|| estimate(&diagnostic, &case.failure["sample"]))?;
     let mut mark = ReplayMark {
         slot,
         estimated: original.is_none(),

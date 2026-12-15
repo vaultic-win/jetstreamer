@@ -4,6 +4,7 @@
 use super::*;
 use rusqlite::OptionalExtension;
 use storage::policy::REPAIR_SECONDS;
+mod legacy;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,11 +85,10 @@ fn validate(db: &State, e: &Epoch, run: &Run, order: &Order) -> Result<()> {
             && matches!(&order.action, Action::DiagnosticReplay { .. })
             && order.plan.storage.is_none()
             && order.plan.root == workspace(db, order.id)
-            && order.dir == db.dir.join("ops").join(order.id.to_string())
-            && (1..=REPAIR_SECONDS as u64).contains(&order.runtime),
+            && order.dir == db.dir.join("ops").join(order.id.to_string()),
         "diagnostic binding mismatch"
     );
-    Ok(())
+    order.check_diagnostic_limits()
 }
 
 pub(super) fn check_running(db: &State, e: &Epoch, order: &Order) -> Result<()> {
@@ -125,7 +125,7 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
     validate(db, &e, &run, &order)?;
     let mut view = json!({"epoch":n,"attempt":e.attempt,"ticket":ticket,
         "original":run.original,"operation":run.operation,"spec_sha256":run.spec,
-        "started":order.issued,"deadline":order.issued+order.runtime as i64,
+        "started":order.issued,
         "state":"running","production":false});
     let sample = if let Some(hash) = &run.receipt {
         let proof = receipt(&db.conn, n, "diagnostic_drain", hash)?;
@@ -162,6 +162,17 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
     view["transactions"] = json!(sample.tx);
     view["sampled_at"] = json!(sample.at);
     view["resident_bytes"] = json!(sample.resident);
+    if let Some(seconds) = order.stall_timeout() {
+        let at = sample.diagnostic_progress_at.unwrap_or(order.issued);
+        view["stall_timeout_secs"] = json!(seconds);
+        view["last_progress_at"] = json!(at);
+        view["stall_deadline"] = json!(at.saturating_add(seconds as i64));
+    } else {
+        view["deadline"] = json!(order.issued.saturating_add(order.runtime as i64));
+    }
+    if let Some(execution) = sample.execution {
+        view["execution"] = json!(execution);
+    }
     Ok(Some(view))
 }
 
@@ -189,9 +200,12 @@ fn outcome(order: &Order, r: &ResultFile) -> Result<(&'static str, Value)> {
         );
         return Ok(("completed", Value::Null));
     }
-    let detail = executor::checked_failure(r)?;
+    let detail = executor::checked_failure(r, order)?;
     let status = match r.error.as_deref() {
         Some(s) if s == relief::REASON || s.ends_with("failed: pressure yield") => "pressure_yield",
+        Some(s) if order.stall_timeout().is_some() && s.ends_with(executor::stall::REASON) => {
+            "stalled"
+        }
         Some(s) if s.ends_with("runtime limit reached") => "time_limit",
         Some(s) if s.ends_with("memory limit exceeded") => "memory_limit",
         Some(s) if s.ends_with("disk overrun") => "disk_limit",
@@ -287,16 +301,23 @@ fn reserve(db: &State, e: &mut Epoch, ticket: &str, original: Uuid, order: &Orde
     };
     validate(db, e, &run, order)?;
     db.transaction(|c|{
-        ensure!(eligible(e) && e.operation.is_none() && e.owner.is_none() && load(c,e)?.is_none()
+        ensure!(eligible(e) && e.operation.is_none() && e.owner.is_none()
             && !get::<bool>(c,"pause")?.unwrap_or(true) && !get::<bool>(c,"drain")?.unwrap_or(false)
             && c.query_row::<bool,_,_>("SELECT EXISTS(SELECT 1 FROM tickets WHERE id=? AND epoch=? AND result IS NULL AND json_extract(request,'$.attempt')=?)",
                 params![ticket,e.epoch,e.attempt],|r|r.get(0))?,
             "diagnostic ticket no longer eligible");
+        if let Some(prior) = load(c,e)? {
+            ensure!(order.stall_timeout() == Some(executor::stall::SECONDS)
+                && prior.original == original && legacy::replaceable(db, e, ticket, &prior)?,
+                "diagnostic already attempted");
+            crate::state::evidence(c,e.epoch,"diagnostic_replaced",
+                &json!({"prior":prior, "replacement":order.id, "reason":"legacy_runtime_limit"}))?;
+        }
         c.execute("INSERT INTO effects(id,epoch,generation,started,kind,spec) VALUES(?,?,?,?,'diagnostic',?)",
             params![order.id.to_string(),e.epoch,db.generation,order.issued,serde_json::to_string(order)?])?;
         put(c,&key(e.epoch,e.attempt),&run)?;
         e.operation=Some(order.id);
-        e.sample=Sample::default();
+        e.sample=Sample{diagnostic_progress_at:order.stall_timeout().map(|_|order.issued), ..Sample::default()};
         e.since=order.issued;
         e.reason="Diagnostic replay · validating the retained snapshot".into();
         admission_intent(c,db.generation,e.epoch,&json!({"action":"diagnostic","ticket":ticket,"operation":order.id,"original":original}))?;
@@ -317,11 +338,15 @@ fn launch(
     if !eligible(&e)
         || e.operation.is_some()
         || e.owner.is_some()
-        || load(&db.conn, &e)?.is_some()
         || !release.exclusive.contains(&n)
         || !ready_for_dispatch(db, &e)?
         || e.restart_after > now()
         || retirement::awaiting_cache_review(&db.conn, &e)?
+    {
+        return Ok(false);
+    }
+    if let Some(prior) = load(&db.conn, &e)?
+        && !legacy::replaceable(db, &e, ticket, &prior)?
     {
         return Ok(false);
     }
@@ -381,9 +406,8 @@ fn launch(
         "diagnostic workspace unavailable"
     );
     executable_volume(parent)?;
-    let runtime = cfg.limits.max_runtime_secs.min(REPAIR_SECONDS as u64);
     let issued = now();
-    if release.valid_until.saturating_sub(issued) < runtime as i64 + 125
+    if release.valid_until.saturating_sub(issued) < executor::stall::SECONDS as i64 + 125
         || issued - plan.at > 70
         || !snapshot_ok(db, cfg)?
     {
@@ -396,6 +420,7 @@ fn launch(
         plan: p,
         action: Action::DiagnosticReplay {
             snapshot: Box::new(source),
+            stall_timeout_secs: Some(executor::stall::SECONDS),
         },
         node: db.config.node.clone(),
         boot: boot()?,
@@ -403,7 +428,7 @@ fn launch(
         issued,
         cpus,
         memory,
-        runtime,
+        runtime: 0,
         disk_floor: cfg.limits.floor,
         budget,
         image: hash.into(),
@@ -423,7 +448,9 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
          AND j.kind='warmup' AND json_extract(j.spec,'$.attempt')=json_extract(t.request,'$.attempt')
          WHERE t.result IS NULL AND j.result IS NOT NULL AND json_extract(e.data,'$.phase')='repair'
          AND NOT EXISTS(SELECT 1 FROM effects d WHERE d.epoch=t.epoch AND d.kind='diagnostic'
-            AND json_extract(d.spec,'$.attempt')=json_extract(t.request,'$.attempt'))
+         AND json_extract(d.spec,'$.attempt')=json_extract(t.request,'$.attempt')
+         AND (d.result IS NULL OR json_extract(d.spec,'$.runtime')!=10800 OR
+              COALESCE(json_extract(d.result,'$.error'),'')!='Warm up failed: runtime limit reached'))
          ORDER BY json_extract(t.request,'$.created')-j.started,t.epoch")?;
     let rows = q.query_map([], |r| {
         Ok((
@@ -477,7 +504,7 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    fn fixture() -> Result<(TempDir, State, Epoch, String, Order, Order, ResultFile)> {
+    pub(super) fn fixture() -> Result<(TempDir, State, Epoch, String, Order, Order, ResultFile)> {
         with_error(None)
     }
     fn with_error(
@@ -499,6 +526,7 @@ mod tests {
         private(&order.dir)?;
         order.action = Action::DiagnosticReplay {
             snapshot: Box::new(proof),
+            stall_timeout_secs: None,
         };
         let txt: String = db.conn.query_row(
             "SELECT result FROM effects WHERE id=?",
@@ -531,6 +559,43 @@ mod tests {
         assert!(queue(&db.conn, &[n], true, at)?.is_empty());
         finished(&db, &mut e, &order, &r)?;
         assert!(queue(&db.conn, &[n], false, later)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn resumed_diagnostic_reports_a_rolling_stall_deadline_and_distinct_exit() -> Result<()> {
+        let (_root, db, mut e, ticket, old, mut order, mut r) = fixture()?;
+        order.runtime = 0;
+        order.issued -= 14_400;
+        if let Action::DiagnosticReplay {
+            stall_timeout_secs, ..
+        } = &mut order.action
+        {
+            *stall_timeout_secs = Some(1800);
+        }
+        let n = e.epoch;
+        reserve(&db, &mut e, &ticket, old.id, &order)?;
+        let update = now() - 1;
+        e.sample.diagnostic_progress_at = Some(update);
+        db.save(&mut e, "progress")?;
+        let dir = db.dir.clone();
+        drop(db);
+        let db = State::open(&dir, None, true)?;
+        let mut e = db.epoch(n)?;
+        check_running(&db, &e, &order)?;
+        let view = evidence(&db, n, &ticket)?.unwrap();
+        assert!(view.get("deadline").is_none());
+        assert_eq!(view["stall_timeout_secs"], 1800);
+        assert_eq!(view["last_progress_at"], update);
+        assert_eq!(view["stall_deadline"], update + 1800);
+        r.spec_sha256 = order.digest()?;
+        r.exit = None;
+        r.replay_failure = None;
+        r.error = Some(format!("Warm up failed: {}", executor::stall::REASON));
+        finished(&db, &mut e, &order, &r)?;
+        assert_eq!(evidence(&db, n, &ticket)?.unwrap()["state"], "stalled");
+        assert!(queue(&db.conn, &[n], false, now() + REPAIR_SECONDS)?.is_empty());
+        assert!(e.owner.is_none() && e.operation.is_none());
         Ok(())
     }
 

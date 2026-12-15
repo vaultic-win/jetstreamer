@@ -41,6 +41,17 @@ impl std::fmt::Display for TransportUncertain {
 }
 impl std::error::Error for TransportUncertain {}
 
+// Only the response to an If-Match status PUT can produce this proof.
+// A throttled observation never grants authority to send a mutation.
+#[derive(Debug)]
+pub(super) struct StatusThrottled;
+impl std::fmt::Display for StatusThrottled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("conditional R2 status replacement throttled (429)")
+    }
+}
+impl std::error::Error for StatusThrottled {}
+
 fn keyed(key: &[u8], data: &str) -> [u8; 32] {
     let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key length");
     mac.update(data.as_bytes());
@@ -321,6 +332,9 @@ impl LiveR2 {
         };
         match (status, response.status()) {
             (Some(_), StatusCode::OK) => Ok(Some(tag(response.headers())?)),
+            (Some(_), StatusCode::TOO_MANY_REQUESTS) if before.is_some() => {
+                Err(StatusThrottled.into())
+            }
             (None, StatusCode::NO_CONTENT) => Ok(None),
             (_, StatusCode::PRECONDITION_FAILED | StatusCode::CONFLICT) => {
                 bail!("status precondition failed; reconcile")

@@ -210,8 +210,23 @@ impl Phase {
         }
     }
 }
+/// Display-only execution coordinates from the replay node. Input slot
+/// notifications can be many entries ahead of executed work.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionSample {
+    pub at: i64,
+    pub current: Option<u64>,
+    pub applied: Option<u64>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 pub struct Sample {
+    /// Last useful advancement seen by the private guardian, never a poll time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostic_progress_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<ExecutionSample>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jet_bytes: Option<u64>,
     pub at: i64,

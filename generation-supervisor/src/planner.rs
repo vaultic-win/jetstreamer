@@ -435,8 +435,7 @@ struct Step {
 }
 impl Step {
     fn duration(&self, q: f64) -> i64 {
-        // The diagnostic window is a fixed reservation, not a production
-        // duration learned from replay timings.
+        // The private replay reservation is independent of production timings.
         if self.phase == Phase::Repair {
             return self.base as i64;
         }
@@ -853,12 +852,27 @@ fn task<'a>(
     // complete any stage or supply resident bytes to the fresh attempt.
     let diagnostic = diagnostic_replay(e);
     if diagnostic {
-        let elapsed = at.saturating_sub(e.since).max(0);
+        let estimate = if e.sample.diagnostic_progress_at.is_some() {
+            // Project occupancy to the end of the cohort. No forecast
+            // releases a live reservation or stops its guardian.
+            let end = (e.private_tail.map_or(e.epoch, |tail| tail.through) + 1) * SLOTS;
+            let window = crate::executor::stall::SECONDS as f64;
+            e.sample
+                .slot
+                .zip(e.sample.sps)
+                .filter(|(_, rate)| rate.is_finite() && *rate > 0.)
+                .map_or(window, |(slot, rate)| {
+                    (end.saturating_sub(slot) as f64 / rate).max(window)
+                })
+        } else {
+            let elapsed = at.saturating_sub(e.since).max(0);
+            (storage::policy::REPAIR_SECONDS - elapsed).max(1) as f64
+        };
         stages.insert(
             0,
             Step {
                 phase: Repair,
-                base: (storage::policy::REPAIR_SECONDS - elapsed).max(1) as f64,
+                base: estimate,
                 times: vec![],
             },
         );
@@ -2135,6 +2149,24 @@ mod tests {
             reserve_with_ratio(e, &[], &l, observed),
             reserve(e, &[], &l)
         );
+    }
+
+    #[test]
+    fn advancing_repairs_keep_their_reservation_beyond_the_old_deadline() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(2);
+        let e = &mut rows[0];
+        e.phase = Phase::Repair;
+        e.operation = Some(Uuid::new_v4());
+        e.since = AT - 25_200;
+        e.sample.diagnostic_progress_at = Some(AT - 10);
+        e.sample.slot = Some(e.epoch * SLOTS + 12_000);
+        e.sample.sps = Some(2.);
+        let plan = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(plan.epochs[0].phase_eta, AT + 210_000);
+        rows[0].sample.sps = None;
+        let plan = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(plan.epochs[0].phase_eta, AT + 1800);
+        Ok(())
     }
 
     #[test]

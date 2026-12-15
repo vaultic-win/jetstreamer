@@ -49,10 +49,19 @@ impl Position {
         if !(warm..end).contains(&mark.slot) {
             return None;
         }
-        let slot = e.sample.slot.filter(|&n| {
-            live && (warm..end).contains(&n)
-                && e.sample.target == Some(if n < start { start - 1 } else { end - 1 })
-        });
+        // Firehose notifications can run ahead of verification. When an
+        // execution channel exists, do not fall back to the input high-water
+        // mark even if no entry has been applied or the trace is stale.
+        let slot = match e.sample.execution {
+            Some(cursor) => cursor.applied.filter(|_| {
+                cursor.at > 0 && (0..=180).contains(&e.sample.at.saturating_sub(cursor.at))
+            }),
+            None => e
+                .sample
+                .slot
+                .filter(|&n| e.sample.target == Some(if n < start { start - 1 } else { end - 1 })),
+        }
+        .filter(|n| live && (warm..end).contains(n));
         // Use the failed stage's scale during setup. Once a warmup failure
         // has been passed, keep it at the left edge of the recording bar.
         let warmup = mark.slot < start && slot.is_none_or(|n| n < start);
@@ -277,6 +286,28 @@ mod tests {
         assert_eq!(bar.color, Color::Red);
         // Drained diagnostics restore the original sample. It cannot fill the bar.
         assert_eq!(bar.text, "───|────────");
+    }
+
+    #[test]
+    fn input_read_ahead_and_unconfirmed_work_cannot_turn_a_traced_replay_green() {
+        let mut e = Epoch::new(294, 1);
+        let n = e.epoch * SLOTS + 1;
+        e.sample.at = 10_000;
+        e.sample.slot = Some(n + 27);
+        e.sample.target = Some(n + SLOTS - 2);
+        for (applied, at, status) in [
+            (None, 10_000, Status::Prior),
+            (Some(n), 10_000, Status::Prior),
+            (Some(n + 1), 9_819, Status::Prior),
+            (Some(n + 1), 9_999, Status::Passed),
+        ] {
+            e.sample.execution = Some(crate::state::ExecutionSample {
+                at,
+                current: Some(n + 2),
+                applied,
+            });
+            assert_eq!(Position::new(&e, mark(n), true).unwrap().status, status);
+        }
     }
 
     #[test]

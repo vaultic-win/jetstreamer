@@ -569,6 +569,63 @@ fn intent(
 }
 
 #[test]
+fn expired_gcs_login_waits_across_restart_until_the_saved_binding_is_verified() -> Result<()> {
+    let (_tmp, db, mut e, plan) = campaign()?;
+    put(&db.conn, "gcloud", &login())?;
+    let (probe, mut result) = intent(&db, &mut e, &plan, Action::Probe(login()))?;
+    result.result = metadata(&plan);
+    finished(&db, &mut e, &probe, &result)?;
+    assert!(!login_refresh_due(&db.conn, now())?);
+
+    let (download, mut result) = intent(
+        &db,
+        &mut e,
+        &plan,
+        Action::Download(login(), metadata(&plan)),
+    )?;
+    result.exit = Some(1);
+    result.safe = false;
+    result.error = Some(auth::classify(b"Token has been expired or revoked."));
+    finished(&db, &mut e, &download, &result)?;
+    assert_eq!(e.phase, Phase::Reconcile);
+    assert!(e.operation.is_none() && e.owner.is_none());
+    assert!(!login_refresh_due(&db.conn, e.restart_after - 1)?);
+    assert!(login_refresh_due(&db.conn, e.restart_after)?);
+
+    let path = db.dir.clone();
+    drop(db);
+    let db = State::open(&path, None, true)?;
+    assert_eq!(db.epoch(e.epoch)?, e);
+    e.transition(Phase::Planned, "re-enrolled after backoff")?;
+    e.restart_after = 0;
+    // Even after the counter saturates, only the next check becomes due.
+    put(&db.conn, "gcloud_failures", &u32::MAX)?;
+    for _ in 0..2 {
+        put(&db.conn, "gcloud_retry", &0)?;
+        assert!(login_refresh_due(&db.conn, now())?);
+        assert!(!ready_for_dispatch(&db, &e)?);
+        let start = now();
+        let failed = Err(anyhow::Error::msg(auth::classify(b"invalid_rapt")));
+        assert!(record_login_refresh(&db, &plan, failed).is_err());
+        let retry = get::<i64>(&db.conn, "gcloud_retry")?.unwrap();
+        assert!((start + 900..=now() + 900).contains(&retry));
+        assert_eq!(get::<u32>(&db.conn, "gcloud_failures")?, Some(u32::MAX));
+    }
+    put(&db.conn, "gcloud_retry", &0)?;
+    record_login_refresh(&db, &plan, Ok(()))?;
+    assert!(ready_for_dispatch(&db, &e)?);
+    assert!(!login_refresh_due(&db.conn, now())?);
+    assert_eq!(get::<Gcloud>(&db.conn, "gcloud")?, Some(login()));
+    assert_eq!(get::<Value>(&db.conn, "gcloud_error")?, Some(Value::Null));
+    assert_eq!(
+        db.conn
+            .query_row("SELECT count(*) FROM tickets", [], |r| r.get::<_, u32>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
 fn only_one_accepted_metadata_receipt_survives_restart() -> Result<()> {
     let (_root, db, mut e, p) = campaign()?;
     let (o, mut result) = intent(&db, &mut e, &p, Action::Probe(login()))?;
@@ -997,7 +1054,7 @@ fn diagnosed_replay(diagnostic: bool) -> Result<(TempDir, State, Epoch, ReplayPl
     r.error = Some("Warm up failed: Warm up engine returned Some(1), outputs retained".into());
     if diagnostic {
         attach_diagnostic(&mut r, &e, "error: No space left on device (os error 28)");
-        assert!(!executor::checked_failure(&r)?.is_null());
+        assert!(!executor::checked_failure(&r, &o)?.is_null());
     } else {
         assert!(serde_json::to_value(&r)?.get("replay_failure").is_none());
     }
@@ -1281,6 +1338,62 @@ fn attach_diagnostic(r: &mut ResultFile, e: &Epoch, text: &str) {
         "exit":1,"sampled_at":e.sample.at,"stderr_hint":"no_space",
         "stderr_excerpt":text,"resources":{"memory_peak_bytes":1234}
     }));
+}
+
+#[test]
+fn a_drained_crash_reports_the_unconfirmed_entry_separately_from_input_read_ahead() -> Result<()> {
+    let (_root, db, mut e, _, order, mut r) = replay_in_progress()?;
+    e.transition(Phase::Generate, "producing")?;
+    e.sample.slot = Some(109300027);
+    e.sample.at = now();
+    r.safe = false;
+    r.exit = None;
+    r.error = Some("replay node terminated".into());
+    attach_diagnostic(&mut r, &e, "removed");
+    let failure = r.replay_failure.as_mut().unwrap();
+    failure["exit"] = Value::Null;
+    failure["stderr_excerpt"] = Value::Null;
+    failure["stderr_hint"] = json!("unknown");
+    failure["signal"] = json!(libc::SIGKILL);
+    failure["trace"] = json!({
+        "received_at":now(), "rejected_frames":0, "missing_frames":0, "stderr_fallback":false,
+        "last":{"version":1,"seq":40,"epoch":e.epoch,"stage":"verify","activity":"verify",
+            "current":{"slot":109300000,"entry":8,"tx_start":7,"tx_count":3},
+            "applied":{"slot":109300000,"entry":7,"tx_start":6,"tx_count":1},
+            "counts":{"latest_slot":109300027,"last_entry_slot":109300026,"last_tx_slot":109300027,
+            "last_block_meta_slot":109300025,"last_account_update_slot":109299999,
+            "tx_count":3183,"account_update_count":4756}}
+    });
+    let original = failure["trace"].clone();
+    for (path, invalid) in [
+        ("/last/epoch", json!(e.epoch + 1)),
+        ("/last/counts/last_tx_slot", json!(u64::MAX)),
+        ("/last/applied/slot", json!(0)),
+        ("/stderr_fallback", json!(true)),
+        ("/missing_frames", json!(40)),
+    ] {
+        let mut altered: ResultFile = serde_json::from_value(serde_json::to_value(&r)?)?;
+        *altered.replay_failure.as_mut().unwrap()["trace"]
+            .pointer_mut(path)
+            .unwrap() = invalid;
+        assert!(
+            executor::checked_failure(&altered, &order).is_err(),
+            "{path}"
+        );
+    }
+    finished(&db, &mut e, &order, &r)?;
+    let id: String = db
+        .conn
+        .query_row("SELECT id FROM tickets", [], |r| r.get(0))?;
+    let incident = crate::repair::lane_incident(&db, e.epoch, &id)?.unwrap();
+    assert_eq!(incident["diagnostic"]["trace"], original);
+    assert_eq!(incident["last_slot"], 109300027);
+    assert_eq!(incident["diagnostic"]["signal"], libc::SIGKILL);
+    assert!(incident["exhausted"].is_null());
+    let mark = crate::repair::replay_mark(&db, &e, &id, 1).unwrap();
+    assert_eq!(mark.slot, 109300000);
+    assert!(mark.estimated && !mark.reproduced);
+    Ok(())
 }
 
 #[test]

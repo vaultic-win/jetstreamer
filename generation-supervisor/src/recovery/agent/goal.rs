@@ -741,7 +741,7 @@ fn references(
         sources["exit_status"] = json!(reference(
             &src,
             "rf.exit = exit.code();",
-            "\n    measured?;"
+            "\n    ensure!(!disk_floor_reached(order)?"
         ));
     }
     if focus == Focus::Reader || (focus == Focus::Replay && missing) {
@@ -773,7 +773,7 @@ fn capture_note(incident: &Value) -> Value {
     if capture.is_null() {
         return Value::Null;
     }
-    json!({"capture":capture,"interpretation":"The action summarizes diagnostics.actions[0]. Exit and signal describe the replay node. No independent worker status is recorded. A missing or null replay_failure means this authenticated result contains no diagnostic. If stderr_excerpt_retained is false, no approved stderr is available for this attempt. Do not ask again for unavailable logs or status, infer that stderr was empty, or infer a cause. The last cgroup sample may be after teardown and is not a peak. Use a different source focus or identify a specific new check. The reference revision does not identify the failed build."})
+    json!({"capture":capture,"interpretation":"The action summarizes diagnostics.actions[0]. Exit and signal describe the replay node. No independent worker status is recorded. When present, trace.last.current is unconfirmed work and applied is the last entry reported applied. Notification counts can run ahead. Messages can be lost on a crash. A missing or null replay_failure means this authenticated result contains no diagnostic. If stderr_excerpt_retained is false, no approved stderr is available for this attempt. Do not ask again for unavailable logs or status, infer that stderr was empty, or infer a cause. The last cgroup sample may be after teardown and is not a peak. Use a different source focus or identify a specific new check. The reference revision does not identify the failed build."})
 }
 
 pub(crate) fn run(

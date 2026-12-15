@@ -137,7 +137,7 @@ enum Cmd {
         /// Follow operator-approved releases supplied with bind, including after restart.
         #[arg(long, conflicts_with_all=["once","execute"])]
         follow: bool,
-        /// Review one legacy uncertain replay status replacement by its exact request.json SHA-256.
+        /// Review one unresolved replay status replacement by its exact request.json SHA-256.
         #[arg(long, requires = "follow", value_parser = parse_review)]
         review_status_request: Option<String>,
         /// Check imported holds and run isolated repair turns alongside other work.
@@ -149,7 +149,7 @@ enum Cmd {
         /// Continue isolated, resumable Codex goals for failed lanes with checked handbacks.
         #[arg(long, requires = "recover", conflicts_with = "investigate_replay")]
         repair_lanes: bool,
-        /// Reproduce unexplained local replay failures once in isolated, three-hour repair scopes.
+        /// Reproduce local failures privately. Stop after 30 minutes without progress.
         #[arg(long, requires = "repair_lanes")]
         diagnostic_replays: bool,
         /// Exact source commit to analyze.

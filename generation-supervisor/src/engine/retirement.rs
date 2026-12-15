@@ -115,7 +115,7 @@ fn failed(
         let retry = v["retry"].as_str().context("missing replay restart")?;
         let failure = repair::replay_restart(db, &e, retry)?;
         let action = &failure["diagnostics"]["actions"][0];
-        let diagnostic = executor::checked_failure(&receipt)?;
+        let diagnostic = executor::checked_failure(&receipt, &order)?;
         ensure!(
             (matches!(receipt.exit, Some(1..=255))
                 || receipt.exit.is_none() && !diagnostic.is_null())

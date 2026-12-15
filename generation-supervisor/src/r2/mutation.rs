@@ -7,6 +7,9 @@ use super::*;
 use serde_json::{Value, json};
 
 trait Backend {
+    fn now(&self) -> i64 {
+        crate::state::now()
+    }
     fn observe(&self, n: u64) -> Result<Observation>;
     fn change(
         &self,
@@ -102,6 +105,68 @@ impl Action<'_> {
 
 fn read_json(bound: &Bound) -> Result<Value> {
     Ok(serde_json::from_slice(&bound.read()?)?)
+}
+
+pub(super) fn throttle_delay(attempt: u32) -> i64 {
+    (30_i64 << attempt.min(5)).min(900)
+}
+
+// Each definitive 429 authorizes consideration of one more attempt. The
+// next send consumes that proof durably, even if the writer dies before I/O.
+// Keep the original one-shot retry.json name and transport semantics.
+#[derive(Default)]
+struct RetryHistory {
+    attempt: u32,
+    last: Option<Bound>,
+    throttled: Option<Bound>,
+}
+
+impl RetryHistory {
+    fn retry_name(&self) -> String {
+        if self.attempt == 0 {
+            "retry.json".into()
+        } else {
+            format!("retry-{}.json", self.attempt + 1)
+        }
+    }
+
+    fn refusal(&self, request: &Bound, at: i64) -> Value {
+        json!({"schema":"generation-supervisor-status-429-v1", "request":request,
+            "send":self.last.as_ref().unwrap_or(request), "attempt":self.attempt, "at":at})
+    }
+
+    fn load(dir: &Path, request: &Bound, now: i64) -> Result<Self> {
+        let mut history = Self::default();
+        loop {
+            let path = dir.join(format!("throttle-{}.json", history.attempt));
+            history.throttled = existing(&path)?;
+            if let Some(proof) = &history.throttled {
+                let record = read_json(proof)?;
+                let at = record["at"].as_i64().context("missing throttle time")?;
+                ensure!(
+                    at > 0 && record == history.refusal(request, at),
+                    "foreign status throttle"
+                );
+                ensure!(
+                    now.saturating_sub(at) >= throttle_delay(history.attempt),
+                    "R2 status replacement in 429 backoff"
+                );
+            }
+            let Some(next) = existing(&dir.join(history.retry_name()))? else {
+                return Ok(history);
+            };
+            let record = read_json(&next)?;
+            ensure!(
+                record["schema"] == "generation-supervisor-status-retry-v1"
+                    && record["request"] == json!(request)
+                    && record["throttled"] == json!(history.throttled)
+                    && (history.attempt == 0 || history.throttled.is_some()),
+                "unbound status retry"
+            );
+            history.last = Some(next);
+            history.attempt += 1;
+        }
+    }
 }
 
 impl StatusOperation {
@@ -326,6 +391,17 @@ impl StatusOperation {
         let n = self.epoch;
         let before = previous.map(|o| &o.object);
         let after = action.proposal().map(EpochStatus::encode).transpose()?;
+        let sent = existing(&dir.join("request.json"))?;
+        let mut history = if let Some(request) = &sent {
+            RetryHistory::load(dir, request, client.now())?
+        } else {
+            ensure!(
+                existing(&dir.join("retry.json"))?.is_none()
+                    && existing(&dir.join("throttle-0.json"))?.is_none(),
+                "missing original status request"
+            );
+            RetryHistory::default()
+        };
         let initial = client.observe(n)?;
         initial.destination.validate()?;
         ensure!(initial.pair.epoch == n, "wrong observation epoch");
@@ -389,10 +465,8 @@ impl StatusOperation {
             "destination changed"
         );
         check()?;
-        let sent = existing(&dir.join("request.json"))?;
         let recovered = current.status.as_ref().map(|o| &o.bytes) == after.as_ref();
         let mut acknowledgement = None;
-        let mut retry_record = existing(&dir.join("retry.json"))?;
         if recovered {
             let sent = sent.context("unexplained absence or unowned matching bytes")?;
             ensure!(read_json(&sent)? == json!(intent), "foreign request");
@@ -405,7 +479,9 @@ impl StatusOperation {
             let uncertain = existing(&dir.join("transport.json"))?;
             let reply = existing(&dir.join("reply.json"))?;
             ensure!(
-                reply.is_none() && retry_record.is_none(),
+                reply.is_none()
+                    && existing(&dir.join("retry-transport.json"))?.is_none()
+                    && (history.last.is_none() || history.throttled.is_some()),
                 "status send already recorded; authenticate outcome"
             );
             let request = if let Some(request) = sent {
@@ -423,17 +499,23 @@ impl StatusOperation {
                 action.allowed(&initial.pair)?;
                 if let Some(proof) = &uncertain {
                     ensure!(
-                        read_json(proof)? == json!(request),
+                        read_json(proof)? == json!(request)
+                            && (history.last.is_some() || history.throttled.is_none()),
                         "foreign transport outcome"
                     );
                 }
-                // Only the fenced controller can authorize this one extra
-                // If-Match PUT. Even a crash before send consumes the retry.
-                let generation = authorize(&request, uncertain.is_some())?;
+                let generation =
+                    authorize(&request, uncertain.is_some() || history.throttled.is_some())?;
                 ensure!(generation >= self.generation, "stale status retry writer");
                 let record = json!({"schema":"generation-supervisor-status-retry-v1",
-                    "request":request,"transport":uncertain,"writer_generation":generation});
-                retry_record = Some(commit(dir, "retry.json", &serde_json::to_vec(&record)?)?);
+                    "request":request,"transport":uncertain,"writer_generation":generation,
+                    "throttled":history.throttled});
+                history.last = Some(commit(
+                    dir,
+                    &history.retry_name(),
+                    &serde_json::to_vec(&record)?,
+                )?);
+                history.attempt += 1;
                 request
             } else {
                 ensure!(uncertain.is_none(), "unexpected status transport record");
@@ -443,8 +525,12 @@ impl StatusOperation {
             let result = match client.change(n, before, action.proposal()) {
                 Ok(value) => value,
                 Err(err) => {
-                    if err.is::<live::TransportUncertain>() {
-                        let name = if retry_record.is_some() {
+                    if err.is::<live::StatusThrottled>() {
+                        let name = format!("throttle-{}.json", history.attempt);
+                        let refusal = history.refusal(&request, client.now());
+                        commit(dir, &name, &serde_json::to_vec(&refusal)?)?;
+                    } else if err.is::<live::TransportUncertain>() {
+                        let name = if history.last.is_some() {
                             "retry-transport.json"
                         } else {
                             "transport.json"
@@ -487,7 +573,7 @@ impl StatusOperation {
             "intent":intent,"owner":self.owner,"operation":self,"epoch":n,"key":status_key(n)?,
             "bucket":BUCKET,"destination":observed.destination,"previous_etag":before.map(|o|&o.etag),
             "object":observed.status,"readback_sha256":after.as_ref().map(|v|digest(v)),
-            "retry":retry_record,"request_journaled":true,"response_definitive":acknowledgement.is_some(),"recovered":recovered,
+            "retry":history.last,"request_journaled":true,"response_definitive":acknowledgement.is_some(),"recovered":recovered,
             "authenticated_readback":true,"marker_observed":observed.pair.checksum.is_some(),
             "verified_at_utc":chrono::Utc::now().to_rfc3339()
         }))?;
@@ -504,6 +590,8 @@ mod tests {
     // Private disposable store. The mutation interface has no archive key.
     struct Disposable {
         row: RefCell<Observation>,
+        clock: Cell<i64>,
+        throttled: Cell<bool>,
         writes: Cell<u32>,
         reads: Cell<u32>,
         disconnect: Cell<bool>,
@@ -523,6 +611,8 @@ mod tests {
                     },
                     status: None,
                 }),
+                clock: Cell::new(1_000),
+                throttled: Cell::new(false),
                 reads: Cell::new(0),
                 writes: Cell::new(0),
                 disconnect: Cell::new(false),
@@ -533,6 +623,9 @@ mod tests {
         }
     }
     impl Backend for Disposable {
+        fn now(&self) -> i64 {
+            self.clock.get()
+        }
         fn observe(&self, n: u64) -> Result<Observation> {
             self.reads.set(self.reads.get() + 1);
             let row = self.row.borrow();
@@ -557,6 +650,9 @@ mod tests {
             ensure!(row.status.as_ref() == before, "precondition failed");
             if after.is_some() {
                 ensure!(row.pair.checksum.is_none(), "late status");
+            }
+            if self.throttled.get() && before.is_some() && after.is_some() {
+                return Err(live::StatusThrottled.into());
             }
             self.writes.set(self.writes.get() + 1);
             row.status = after.map(|s| s.encode().map(object)).transpose()?;
@@ -594,6 +690,104 @@ mod tests {
         sample.elapsed_execution_millis += 2000;
         sample.jet_size_bytes += 33;
         sample
+    }
+
+    #[test]
+    fn durable_429_backoff_doubles_rechecks_and_recovers_once() -> Result<()> {
+        let create = tmp();
+        let replace = tmp();
+        let b = Disposable::empty();
+        let old = put(create.path(), &b, &op(1), &status(), None)?;
+        let d = replace.path();
+        let sample = replacement();
+        let approvals = Cell::new(0);
+        let authorize = |request: &Bound, journaled: bool| {
+            assert!(journaled);
+            assert_eq!(request, &existing(&d.join("request.json"))?.unwrap());
+            approvals.set(approvals.get() + 1);
+            Ok(2)
+        };
+        let send = || {
+            op(2).apply_checked(
+                d,
+                &b,
+                Some(&old),
+                Action::Publish(&sample),
+                || Ok(()),
+                Some(&authorize),
+            )
+        };
+        b.throttled.set(true);
+        for (attempt, delay) in [30, 60, 120, 240, 480, 900, 900].into_iter().enumerate() {
+            assert!(send().unwrap_err().is::<live::StatusThrottled>());
+            let proof = existing(&d.join(format!("throttle-{attempt}.json")))?.unwrap();
+            let record = read_json(&proof)?;
+            assert_eq!(record["attempt"], attempt);
+            let reads = b.reads.get();
+            b.clock.set(b.now() + delay - 1);
+            assert!(send().unwrap_err().to_string().contains("429 backoff"));
+            assert_eq!(b.reads.get(), reads);
+            assert_eq!(approvals.get(), attempt);
+            assert_eq!(b.writes.get(), 1);
+            b.clock.set(b.now() + 1);
+        }
+        b.throttled.set(false);
+        let done = send()?;
+        assert_eq!(op(2).owned(done.clone())?.validated()?, sample);
+        assert_eq!(send()?, done);
+        assert_eq!((b.writes.get(), approvals.get()), (2, 7));
+        Ok(())
+    }
+
+    #[test]
+    fn a_throttle_cannot_override_a_conflict_or_reuse_a_consumed_send() -> Result<()> {
+        for fault in 0..6 {
+            let create = tmp();
+            let replace = tmp();
+            let b = Disposable::empty();
+            let old = put(create.path(), &b, &op(1), &status(), None)?;
+            let d = replace.path();
+            let sample = replacement();
+            b.throttled.set(true);
+            assert!(put(d, &b, &op(2), &sample, Some(&old)).is_err());
+            b.clock.set(b.now() + 30);
+            b.throttled.set(false);
+            match fault {
+                0 => b.row.borrow_mut().status.as_mut().unwrap().etag = "different".into(),
+                1 => {
+                    b.row.borrow_mut().pair.checksum =
+                        Some(object(checksum_bytes(227, &"a".repeat(64))?))
+                }
+                2 => b.disconnect.set(true),
+                3 => b.unsupported.set(true),
+                4 => {
+                    let request = existing(&d.join("request.json"))?.unwrap();
+                    commit(d, "transport.json", &serde_json::to_vec(&request)?)?;
+                }
+                _ => (),
+            }
+            let permit = |_: &Bound, _: bool| {
+                ensure!(fault != 5, "no longer live");
+                Ok(2)
+            };
+            let send = || {
+                op(2).apply_checked(
+                    d,
+                    &b,
+                    Some(&old),
+                    Action::Publish(&sample),
+                    || Ok(()),
+                    Some(&permit),
+                )
+            };
+            assert!(send().is_err());
+            assert_eq!(d.join("retry.json").exists(), matches!(fault, 2 | 3));
+            b.unsupported.set(false);
+            b.clock.set(b.now() + 3600);
+            assert!(send().is_err());
+            assert_eq!(b.writes.get(), 1);
+        }
+        Ok(())
     }
 
     #[test]

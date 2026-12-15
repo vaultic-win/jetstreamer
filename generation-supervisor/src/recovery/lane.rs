@@ -68,6 +68,14 @@ fn marker(v: &V) -> Option<(String, String)> {
     Some((v["operation"].as_str()?.into(), v["state"].as_str()?.into()))
 }
 
+fn diagnostic_deadline(view: &V) -> Option<i64> {
+    (view["state"] == "running").then(|| {
+        view["stall_deadline"]
+            .as_i64()
+            .or_else(|| view["deadline"].as_i64())
+    })?
+}
+
 fn same_diagnostic(current: Option<&V>, request: &V) -> bool {
     let prior = request.get("diagnostic_replay");
     current == prior
@@ -226,7 +234,7 @@ pub(crate) fn local_until(db: &State, e: &Epoch, at: i64) -> Result<Option<i64>>
     // extend the diagnostic. Expiry alone never authorizes parking.
     let deadline = replay
         .as_ref()
-        .and_then(|v| v["deadline"].as_i64())
+        .and_then(diagnostic_deadline)
         .unwrap_or_default();
     Ok(Some(
         r.due
@@ -679,11 +687,11 @@ fn finish(
             // tickets. Leave provider and pull request backoff untouched.
             if current
                 && s.review.is_none()
-                && let Some(deadline) = replay.as_ref().and_then(|v| v["deadline"].as_i64())
-                && deadline > now()
+                && let Some(deadline) = replay.as_ref().and_then(diagnostic_deadline)
                 && matches!(s.status.as_str(), "continuing" | "handback declined")
             {
-                s.due = s.due.min(now() + 300).min(deadline);
+                let at = now();
+                s.due = s.due.min(at + 300).min(deadline.max(at + 30));
             }
         } else if let Err(f) = &reply {
             s.unavailable(*f)
