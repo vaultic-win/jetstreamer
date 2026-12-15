@@ -135,9 +135,26 @@ events exist. The parent separately requires a trusted result and drain.
 After accepted local cleanup, `r2::checked_boundary` can validate retained
 neighbor evidence offline. It cannot establish a new landing.
 
-Lost status replies can reconcile against the exact intended outcome.
-Unresolved sends, ambiguous multipart operations and unknown staged objects
-require review. There is no automatic resume or abort of unknown uploads.
+Lost status replies reconcile against the exact intended outcome first.
+For a transport failure recorded during a status replacement, the same
+controller can retry the original bytes once with the original If-Match
+condition. Both authenticated observations must still show the owned object
+and no marker. The worker, attempt, origin, output identity, phase and
+forecast must still be valid. The next pass measures fresh progress.
+A refusal, a conflict, a create or a retirement cannot trigger this retry.
+
+When upgrading a controller with an unresolved replay status replacement,
+review the original request, intent, prior receipt and send-time failure.
+Only the immediate successor running with the same approved binding can use
+`run --follow --review-status-request SHA256` with the digest of that exact
+`STATE/status/<uuid>/request.json`. For older journals the supervisor also
+requires a transport error at send time followed by the unchanged-object
+observation. A durable `retry.json` consumes the single retry before the
+network call. Preserve it even if the process exits. Never replace missing
+evidence or clear the pending operation by hand.
+
+Other unresolved sends, ambiguous multipart operations and unknown staged
+objects require review. There is no automatic resume or abort of unknown uploads.
 `disarm` blocks future mutation checks and cannot recall an in-flight request.
 Preserve the writer fence until the executor has drained.
 

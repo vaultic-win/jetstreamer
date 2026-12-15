@@ -30,6 +30,17 @@ pub struct LiveR2 {
     client: Client,
 }
 
+// Only a failed HTTP send is uncertain. Never infer retryability from an
+// error message, an HTTP rejection or failure to parse a response.
+#[derive(Debug)]
+pub(super) struct TransportUncertain;
+impl std::fmt::Display for TransportUncertain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("R2 transport uncertain; authenticate current identity before retry")
+    }
+}
+impl std::error::Error for TransportUncertain {}
+
 fn keyed(key: &[u8], data: &str) -> [u8; 32] {
     let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key length");
     mac.update(data.as_bytes());
@@ -156,9 +167,7 @@ impl LiveR2 {
         if !body.is_empty() {
             builder = builder.body(body);
         }
-        builder.send().map_err(|_| {
-            anyhow!("R2 transport uncertain; authenticate current identity before retry")
-        })
+        builder.send().map_err(|_| TransportUncertain.into())
     }
 
     fn head(&self, epoch: u64) -> Result<Option<ArchiveHead>> {

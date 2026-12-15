@@ -11,6 +11,18 @@ use std::{
     },
 };
 
+fn parse_review(hash: &str) -> std::result::Result<String, String> {
+    if hash.len() == 64
+        && hash
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    {
+        Ok(hash.to_owned())
+    } else {
+        Err("expected the lowercase SHA-256 of one reviewed request.json".into())
+    }
+}
+
 #[derive(Parser)]
 #[command(version, about = "Durable Jetstreamer epoch orchestration")]
 struct Cli {
@@ -125,6 +137,9 @@ enum Cmd {
         /// Follow operator-approved releases supplied with bind, including after restart.
         #[arg(long, conflicts_with_all=["once","execute"])]
         follow: bool,
+        /// Review one legacy uncertain replay status replacement by its exact request.json SHA-256.
+        #[arg(long, requires = "follow", value_parser = parse_review)]
+        review_status_request: Option<String>,
         /// Check imported holds and run isolated repair turns alongside other work.
         #[arg(long="repair-source", alias="recover", conflicts_with_all=["once","range"],requires_all=["revision","codex"])]
         recover: Option<PathBuf>,
@@ -483,6 +498,7 @@ fn main() -> Result<()> {
             execute,
             offload,
             follow,
+            review_status_request,
             recover,
             investigate_replay,
             repair_lanes,
@@ -508,6 +524,13 @@ fn main() -> Result<()> {
                     range(&s)? == (db.config.first, db.config.last),
                     "different range already enrolled"
                 )
+            }
+            if let Some(request) = review_status_request {
+                db.transaction(|c| {
+                    let review = (db.generation, request);
+                    put(c, "review_status_request", &review)?;
+                    event(c, None, "status_request_reviewed", &review)
+                })?;
             }
             let config = execute
                 .map(|path| engine::load_config(&db, &path, sha256.as_deref().unwrap_or_default()))

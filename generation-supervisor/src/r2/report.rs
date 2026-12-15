@@ -673,6 +673,7 @@ fn candidate(
             let forecast = timestamp(row.eta)?;
             if !cycle
                 && !transferred
+                && !last.is_some_and(|v| v["refresh_after_recovery"] == true)
                 && let Some(previous) = old_sample.as_ref()
             {
                 let eta = previous.landing()?;
@@ -812,6 +813,141 @@ fn clear_barrier(dir: &Path, id: Uuid) -> Result<()> {
     Ok(())
 }
 
+// A transport failure during GET/HEAD must not authorize a PUT. For
+// pre-journal versions require the operator's exact request fingerprint
+// for this writer, and the original send-time failure followed by an
+// unchanged-preimage observation. Later read failures alone cannot qualify.
+fn retry_source(
+    db: &State,
+    op: &StatusOperation,
+    request: &Bound,
+    transport: bool,
+    sampled: i64,
+) -> Result<()> {
+    let generation = status_generation(db, op.epoch)?;
+    if transport && op.generation == generation {
+        return Ok(());
+    }
+    let review = state::get::<(i64, String)>(&db.conn, "review_status_request")?;
+    ensure!(
+        op.generation.checked_add(1) == Some(generation)
+            && review == Some((db.generation, request.sha256.clone())),
+        "unresolved status request, recheck operation before retry"
+    );
+    if !transport {
+        let sent = request.path.symlink_metadata()?.mtime();
+        let mut stmt = db.conn.prepare(
+            "SELECT at, data FROM events WHERE epoch=? AND at>=?
+             AND kind IN ('status_blocked','status_reconciled') ORDER BY rowid LIMIT 2",
+        )?;
+        let events = stmt
+            .query_map(params![op.epoch, sampled], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ensure!(
+            events.len() == 2
+                && sent >= sampled
+                && (0..=31).contains(&(events[0].0 - sent))
+                && events[0].1 == serde_json::to_string(&live::TransportUncertain.to_string())?
+                && events[1].0 >= events[0].0
+                && events[1].1 == r#""unresolved status request, recheck operation before retry""#,
+            "missing reviewed send-time transport evidence"
+        );
+    }
+    Ok(())
+}
+
+fn retry_claim(
+    db: &State,
+    e: &Epoch,
+    p: &Pending,
+    file: &Option<Value>,
+    plan: &Plan,
+    request: &Bound,
+    transport: bool,
+) -> Result<u64> {
+    let status = p.sample.as_ref().context("not a status publication")?;
+    let sampled = DateTime::parse_from_rfc3339(&status.sampled_at_utc)?.timestamp();
+    retry_source(db, &p.op, request, transport, sampled)?;
+    retry_evidence(db, e, p, file, plan, transport, sampled)?;
+    let owner = e.owner.as_ref().context("missing retry owner")?;
+    let order = assert_current(db, e, Some(owner))?.context("missing live order")?;
+    let (size, identity) = storage_output(db, e, &order)?.context("status output unavailable")?;
+    ensure!(
+        identity == *file && size >= status.jet_size_bytes,
+        "status retry output changed"
+    );
+    status_generation(db, e.epoch)
+}
+
+fn retry_evidence(
+    db: &State,
+    e: &Epoch,
+    p: &Pending,
+    file: &Option<Value>,
+    plan: &Plan,
+    transport: bool,
+    sampled: i64,
+) -> Result<()> {
+    let status = p.sample.as_ref().context("not a status publication")?;
+    let now = state::now();
+    let latest = plan
+        .epochs
+        .iter()
+        .find(|row| row.epoch == e.epoch)
+        .context("missing latest forecast")?;
+    let old = e.status.as_ref().context("missing prior status")?;
+    let owner = e.owner.as_ref().context("missing status owner")?;
+    ensure!(
+        !e.held
+            && !e.imported
+            && e.operation == Some(p.operation_id)
+            && e.attempt == p.attempt
+            && owner.iid == p.op.owner
+            && old["owner_iid"] == owner.iid
+            && old["origin_attempt"] == e.attempt
+            && old["operation_id"] == json!(p.operation_id)
+            && old["origin_iid"] == p.op.origin
+            && old["origin_started"] == p.origin_started
+            && old["producer_clock"] == p.producer_clock
+            && active_phase(e, &dir(db, p.operation_id))? == Some(status.phase)
+            && (transport || status.phase == StatusPhase::Replay)
+            && !db.paused()?
+            && !state::get::<bool>(&db.conn, "drain")?.unwrap_or(false)
+            && sampled <= now
+            && status.landing()?.timestamp() > now
+            && (0..=1800).contains(&(now - plan.at))
+            && latest.eta > now,
+        "status retry no longer current"
+    );
+    let evidence = |kind: &str, sha: &str| -> Result<Value> {
+        let raw: String = db.conn.query_row(
+            "SELECT data FROM evidence WHERE epoch=? AND kind=? AND sha=?",
+            params![e.epoch, kind, sha],
+            |row| row.get(0),
+        )?;
+        ensure!(state::sha(&raw) == sha, "changed status evidence");
+        Ok(serde_json::from_str(&raw)?)
+    };
+    let event = evidence("status_event", &p.op.evidence_sha256)?;
+    let forecast = evidence("status_model", &p.op.model_sha256)?;
+    ensure!(
+        event["epoch"] == e.epoch
+            && event["campaign"] == json!(db.config.id)
+            && event["owner"] == json!(owner)
+            && event["attempt"] == p.attempt
+            && event["operation"] == json!(p.operation_id)
+            && event["origin"] == p.op.origin
+            && event["file"] == json!(file)
+            && event["sample"] == json!(status)
+            && forecast["epoch"] == e.epoch
+            && forecast["eta"] == status.landing()?.timestamp(),
+        "unbound retry evidence"
+    );
+    Ok(())
+}
+
 fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> Result<bool> {
     let epoch = e.epoch;
     let pending_key = format!("pending_status_{epoch}");
@@ -871,12 +1007,18 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
             db.transaction(|c| state::put(c, &pending_key, &Value::Null))?;
             return Ok(true);
         }
+        let retrying = std::cell::Cell::new(false);
+        let retry = |request: &Bound, transport: bool| {
+            let writer = retry_claim(db, e, &p, &file, plan, request, transport)?;
+            retrying.set(true);
+            Ok(writer)
+        };
         let mut check = || {
-            if current {
+            if current || retrying.get() {
                 assert_current(db, e, e.owner.as_ref())?;
             } else {
-                // An older generation may only observe identical bytes and
-                // recover the corresponding private receipt. Never resend.
+                // Observation alone never grants send authority. An explicit
+                // review is scoped to one request and one successor writer.
                 ensure!(sent, "stale write");
                 db.transaction(|_| Ok(()))?;
             }
@@ -892,12 +1034,15 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
         if _lock.is_some() {
             super::journal::commit(&opdir, "status-pending", current_id.as_bytes())?;
         }
-        let outcome = p.op.publish(&log, live, status, prior.as_ref(), &mut check);
+        let outcome =
+            p.op.report_status(&log, live, status, prior.as_ref(), &mut check, &retry);
         if _lock.is_some() && (outcome.is_ok() || existing(&log.join("request.json"))?.is_none()) {
             clear_barrier(&opdir, current_id)?;
         }
         let owned = outcome?;
-        let record = json!({"payload":status,"sampled_at_utc":status.sampled_at_utc,"owned":owned,
+        // Preserve the exact original sample on recovery, then force a fresh
+        // measured update on the next normal pass even if ETA barely moved.
+        let record = json!({"refresh_after_recovery":sent,"payload":status,"sampled_at_utc":status.sampled_at_utc,"owned":owned,
             "etag":owned.object.etag,"sha256":digest(&owned.object.bytes),"origin_iid":p.op.origin,
             "owner_iid":p.op.owner,"origin_started":p.origin_started,"origin_attempt":p.attempt,
             "operation_id":p.operation_id,"producer_clock":p.producer_clock,"file":file});
@@ -1483,6 +1628,150 @@ mod tests {
         }));
         db.save(&mut e, "fixture")?;
         Ok(e)
+    }
+
+    #[test]
+    fn retry_rejects_a_stale_plan_changed_origin_or_replaced_worker() -> Result<()> {
+        let root = tmp();
+        let db = controller(root.path(), "source")?;
+        let mut e = published(&db)?;
+        state::put(&db.conn, "pause", &false)?;
+        let old = prior(&e)?.unwrap();
+        let receipt: Value = serde_json::from_slice(&old.receipt.read()?)?;
+        let mut op: StatusOperation = serde_json::from_value(receipt["operation"].clone())?;
+        let last = e.status.as_ref().unwrap();
+        let id: Uuid = serde_json::from_value(last["operation_id"].clone())?;
+        let owner: Owner = serde_json::from_value(
+            serde_json::from_str::<Value>(&db.conn.query_row::<String, _, _>(
+                "SELECT result FROM effects WHERE id=?",
+                [id.to_string()],
+                |row| row.get(0),
+            )?)?["owner"]
+                .clone(),
+        )?;
+        e.owner = Some(owner.clone());
+        e.operation = Some(id);
+        e.phase = Phase::Generate;
+        let sampled = state::now();
+        let mut plan = idle_plan(sampled);
+        plan.epochs.push(planner::Forecast {
+            epoch: e.epoch,
+            lane: 1,
+            host: owner.host,
+            start: sampled,
+            eta: sampled + 300,
+            phase_eta: sampled + 200,
+            plan_only: false,
+            reserve: 0,
+            pct: 5.,
+            epoch_pct: 5.,
+            assumption: String::new(),
+            stages: vec![],
+        });
+        let sample = EpochStatus::measured(
+            e.epoch,
+            20,
+            timestamp(owner.observed)?,
+            timestamp(sampled)?,
+            timestamp(sampled + 300)?,
+            StatusPhase::Replay,
+        )?;
+        let file = Some(last["file"].clone());
+        op.model_sha256 = state::evidence(&db.conn, e.epoch, "status_model", &plan.epochs[0])?;
+        op.evidence_sha256 = state::evidence(
+            &db.conn,
+            e.epoch,
+            "status_event",
+            &json!({
+                "epoch":e.epoch,"campaign":db.config.id,"owner":e.owner,"operation":id,"attempt":e.attempt,
+                "origin":op.origin,"file":file,"sample":sample
+            }),
+        )?;
+        let mut pending = Pending {
+            op,
+            attempt: e.attempt,
+            operation_id: id,
+            origin_started: owner.observed,
+            producer_clock: true,
+            sample: Some(sample),
+            previous: Some(old),
+            landing: None,
+        };
+        let check = |epoch: &Epoch, plan: &Plan, p: &Pending, file: &Option<Value>| {
+            retry_evidence(&db, epoch, p, file, plan, false, sampled)
+        };
+        check(&e, &plan, &pending, &file)?;
+        for i in 0..9 {
+            let mut changed = e.clone();
+            match i {
+                0 => changed.operation = Some(Uuid::new_v4()),
+                1 => changed.owner.as_mut().unwrap().iid = "c".repeat(32),
+                2 => changed.owner.as_mut().unwrap().ticks += 1,
+                3 => changed.attempt += 1,
+                4 => changed.phase = Phase::Acquire,
+                5 => changed.held = true,
+                6 => changed.imported = true,
+                7 => changed.status.as_mut().unwrap()["origin_started"] = json!(0),
+                _ => changed.status.as_mut().unwrap()["operation_id"] = Value::Null,
+            }
+            assert!(check(&changed, &plan, &pending, &file).is_err());
+        }
+        assert!(check(&e, &plan, &pending, &None).is_err());
+        let mut stale = plan.clone();
+        stale.at -= 1801;
+        assert!(check(&e, &stale, &pending, &file).is_err());
+        stale.at = sampled;
+        stale.epochs[0].eta = sampled;
+        assert!(check(&e, &stale, &pending, &file).is_err());
+        pending.sample.as_mut().unwrap().jet_size_bytes += 1;
+        assert!(check(&e, &plan, &pending, &file).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn review_binds_one_uncertain_request_to_its_immediate_successor() -> Result<()> {
+        let root = tmp();
+        let db = controller(root.path(), "source")?;
+        let e = published(&db)?;
+        let prior = prior(&e)?.unwrap();
+        let r: Value = serde_json::from_slice(&prior.receipt.read()?)?;
+        let op: StatusOperation = serde_json::from_value(r["operation"].clone())?;
+        let request = journal::commit(&db.dir, "request.json", b"one")?;
+        let other = journal::commit(&db.dir, "other.json", b"two")?;
+        let at = request.path.metadata()?.mtime();
+        retry_source(&db, &op, &request, true, at)?;
+        assert!(retry_source(&db, &op, &request, false, at).is_err());
+        drop(db);
+        let db = controller(root.path(), "source")?;
+        assert!(retry_source(&db, &op, &request, true, at).is_err());
+        state::put(
+            &db.conn,
+            "review_status_request",
+            &(db.generation, &request.sha256),
+        )?;
+        assert!(retry_source(&db, &op, &request, false, at).is_err());
+        let blocked =
+            |message: &str| state::event(&db.conn, Some(e.epoch), "status_blocked", &message);
+        blocked(&live::TransportUncertain.to_string())?;
+        assert!(retry_source(&db, &op, &request, false, at).is_err());
+        blocked("unresolved status request, recheck operation before retry")?;
+        retry_source(&db, &op, &request, false, at)?;
+        assert!(retry_source(&db, &op, &other, false, at).is_err());
+        assert!(retry_source(&db, &op, &request, false, at + 1).is_err());
+        db.conn.execute(
+            "UPDATE events SET data='null' WHERE kind='status_blocked'",
+            [],
+        )?;
+        assert!(retry_source(&db, &op, &request, false, at).is_err());
+        drop(db);
+        let db = controller(root.path(), "source")?;
+        state::put(
+            &db.conn,
+            "review_status_request",
+            &(db.generation, &request.sha256),
+        )?;
+        assert!(retry_source(&db, &op, &request, true, at).is_err());
+        Ok(())
     }
 
     #[test]

@@ -46,6 +46,10 @@ pub struct StatusOperation {
     pub handoff_sha256: Option<String>,
 }
 
+// Observation (including recovery of an old generation's already committed
+// bytes) is deliberately separate from authority to transmit a replacement.
+pub(super) type RetryCheck<'a> = dyn Fn(&Bound, bool) -> Result<u64> + 'a;
+
 enum Action<'a> {
     Publish(&'a EpochStatus),
     Ready(&'a Bound, &'a Pair),
@@ -155,6 +159,26 @@ impl StatusOperation {
     ) -> Result<OwnedStatus> {
         let b = self.apply(dir, live, previous, Action::Publish(status), check)?;
         self.owned(b)
+    }
+
+    pub(super) fn report_status(
+        &self,
+        dir: &Path,
+        live: &LiveR2,
+        status: &EpochStatus,
+        previous: Option<&OwnedStatus>,
+        check: impl FnMut() -> Result<()>,
+        retry: &RetryCheck<'_>,
+    ) -> Result<OwnedStatus> {
+        let result = self.apply_checked(
+            dir,
+            live,
+            previous,
+            Action::Publish(status),
+            check,
+            Some(retry),
+        )?;
+        self.owned(result)
     }
 
     fn owned(&self, receipt: Bound) -> Result<OwnedStatus> {
@@ -282,7 +306,19 @@ impl StatusOperation {
         client: &impl Backend,
         previous: Option<&OwnedStatus>,
         action: Action<'_>,
+        check: impl FnMut() -> Result<()>,
+    ) -> Result<Bound> {
+        self.apply_checked(dir, client, previous, action, check, None)
+    }
+
+    fn apply_checked(
+        &self,
+        dir: &Path,
+        client: &impl Backend,
+        previous: Option<&OwnedStatus>,
+        action: Action<'_>,
         mut check: impl FnMut() -> Result<()>,
+        retry: Option<&RetryCheck<'_>>,
     ) -> Result<Bound> {
         private_dir(dir)?;
         self.prior(previous, &action)?;
@@ -356,6 +392,7 @@ impl StatusOperation {
         let sent = existing(&dir.join("request.json"))?;
         let recovered = current.status.as_ref().map(|o| &o.bytes) == after.as_ref();
         let mut acknowledgement = None;
+        let mut retry_record = existing(&dir.join("retry.json"))?;
         if recovered {
             let sent = sent.context("unexplained absence or unowned matching bytes")?;
             ensure!(read_json(&sent)? == json!(intent), "foreign request");
@@ -365,13 +402,58 @@ impl StatusOperation {
                 current.status.as_ref() == before,
                 "conditional version changed"
             );
+            let uncertain = existing(&dir.join("transport.json"))?;
+            let reply = existing(&dir.join("reply.json"))?;
             ensure!(
-                sent.is_none(),
-                "unresolved status request, recheck operation before retry"
+                reply.is_none() && retry_record.is_none(),
+                "status send already recorded; authenticate outcome"
             );
-            commit(dir, "request.json", &serde_json::to_vec(&intent)?)?;
+            let request = if let Some(request) = sent {
+                let authorize =
+                    retry.context("unresolved status request, recheck operation before retry")?;
+                ensure!(
+                    action.proposal().is_some()
+                        && previous.is_some_and(|p| p.owner == self.owner)
+                        && self.handoff_sha256.is_none()
+                        && initial.status.as_ref() == before
+                        && initial.pair == current.pair
+                        && read_json(&request)? == json!(intent),
+                    "not an unchanged, owned status replacement"
+                );
+                action.allowed(&initial.pair)?;
+                if let Some(proof) = &uncertain {
+                    ensure!(
+                        read_json(proof)? == json!(request),
+                        "foreign transport outcome"
+                    );
+                }
+                // Only the fenced controller can authorize this one extra
+                // If-Match PUT. Even a crash before send consumes the retry.
+                let generation = authorize(&request, uncertain.is_some())?;
+                ensure!(generation >= self.generation, "stale status retry writer");
+                let record = json!({"schema":"generation-supervisor-status-retry-v1",
+                    "request":request,"transport":uncertain,"writer_generation":generation});
+                retry_record = Some(commit(dir, "retry.json", &serde_json::to_vec(&record)?)?);
+                request
+            } else {
+                ensure!(uncertain.is_none(), "unexpected status transport record");
+                commit(dir, "request.json", &serde_json::to_vec(&intent)?)?
+            };
             check()?;
-            let result = client.change(n, before, action.proposal())?;
+            let result = match client.change(n, before, action.proposal()) {
+                Ok(value) => value,
+                Err(err) => {
+                    if err.is::<live::TransportUncertain>() {
+                        let name = if retry_record.is_some() {
+                            "retry-transport.json"
+                        } else {
+                            "transport.json"
+                        };
+                        commit(dir, name, &serde_json::to_vec(&request)?)?;
+                    }
+                    return Err(err);
+                }
+            };
             commit(dir, "reply.json", &serde_json::to_vec(&result)?)?;
             acknowledgement = Some(result);
         }
@@ -405,7 +487,7 @@ impl StatusOperation {
             "intent":intent,"owner":self.owner,"operation":self,"epoch":n,"key":status_key(n)?,
             "bucket":BUCKET,"destination":observed.destination,"previous_etag":before.map(|o|&o.etag),
             "object":observed.status,"readback_sha256":after.as_ref().map(|v|digest(v)),
-            "request_journaled":true,"response_definitive":acknowledgement.is_some(),"recovered":recovered,
+            "retry":retry_record,"request_journaled":true,"response_definitive":acknowledgement.is_some(),"recovered":recovered,
             "authenticated_readback":true,"marker_observed":observed.pair.checksum.is_some(),
             "verified_at_utc":chrono::Utc::now().to_rfc3339()
         }))?;
@@ -424,6 +506,7 @@ mod tests {
         row: RefCell<Observation>,
         writes: Cell<u32>,
         reads: Cell<u32>,
+        disconnect: Cell<bool>,
         lost: Cell<bool>,
         unsupported: Cell<bool>,
         race: Cell<bool>,
@@ -442,6 +525,7 @@ mod tests {
                 }),
                 reads: Cell::new(0),
                 writes: Cell::new(0),
+                disconnect: Cell::new(false),
                 lost: Cell::new(false),
                 unsupported: Cell::new(false),
                 race: Cell::new(false),
@@ -461,6 +545,9 @@ mod tests {
             before: Option<&Object>,
             after: Option<&EpochStatus>,
         ) -> Result<Option<String>> {
+            if self.disconnect.replace(false) {
+                return Err(live::TransportUncertain.into());
+            }
             ensure!(!self.unsupported.get(), "unsupported conditional mutation");
             let mut row = self.row.borrow_mut();
             ensure!(n == row.pair.epoch && (after.is_some() || before.is_some()));
@@ -473,7 +560,9 @@ mod tests {
             }
             self.writes.set(self.writes.get() + 1);
             row.status = after.map(|s| s.encode().map(object)).transpose()?;
-            ensure!(!self.lost.replace(false), "acknowledgement lost");
+            if self.lost.replace(false) {
+                return Err(live::TransportUncertain.into());
+            }
             Ok(row.status.as_ref().map(|o| o.etag.clone()))
         }
     }
@@ -499,6 +588,191 @@ mod tests {
     ) -> Result<OwnedStatus> {
         op.owned(op.apply(d, b, old, Action::Publish(s), || Ok(()))?)
     }
+    fn replacement() -> EpochStatus {
+        let mut sample = status();
+        sample.sampled_at_utc = "2026-12-13T21:00:02Z".into();
+        sample.elapsed_execution_millis += 2000;
+        sample.jet_size_bytes += 33;
+        sample
+    }
+
+    #[test]
+    fn uncertain_replacement_retries_once_and_recovers_a_lost_response() -> Result<()> {
+        for lost in [false, true] {
+            let create = tmp();
+            let replace = tmp();
+            let b = Disposable::empty();
+            let old = put(create.path(), &b, &op(1), &status(), None)?;
+            let d = replace.path();
+            let s = replacement();
+            b.disconnect.set(true);
+            assert!(
+                put(d, &b, &op(2), &s, Some(&old))
+                    .unwrap_err()
+                    .is::<live::TransportUncertain>()
+            );
+            assert_eq!(b.writes.get(), 1);
+            let request = existing(&d.join("request.json"))?.unwrap();
+            let transport = existing(&d.join("transport.json"))?.unwrap();
+            assert_eq!(read_json(&transport)?, json!(request));
+            // Plain observation without the reporter's live claim is insufficient.
+            assert!(put(d, &b, &op(2), &s, Some(&old)).is_err());
+            let requests = Cell::new(0);
+            let retry = |r: &Bound, proof: bool| {
+                assert!(proof && r == &request);
+                requests.set(requests.get() + 1);
+                Ok(2)
+            };
+            let send = || {
+                op(2).apply_checked(
+                    d,
+                    &b,
+                    Some(&old),
+                    Action::Publish(&s),
+                    || Ok(()),
+                    Some(&retry),
+                )
+            };
+            b.lost.set(lost);
+            if lost {
+                assert!(send().unwrap_err().is::<live::TransportUncertain>());
+            }
+            let done = send()?;
+            assert_eq!(done, send()?);
+            let result = read_json(&done)?;
+            assert_eq!(result["authenticated_readback"], true);
+            assert_eq!(result["recovered"], lost);
+            assert_eq!(result["response_definitive"], !lost);
+            let retry: Bound = serde_json::from_value(result["retry"].clone())?;
+            let audit = read_json(&retry)?;
+            assert_eq!(audit["request"], json!(request));
+            assert_eq!(audit["writer_generation"], 2);
+            assert_eq!(audit["transport"], json!(transport));
+            assert_eq!(op(2).owned(done)?.validated()?, s);
+            assert_eq!((requests.get(), b.writes.get()), (1, 2));
+            request.verify()?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn retry_preserves_preconditions_and_cannot_send_a_third_time() -> Result<()> {
+        for fault in 0..12 {
+            let create = tmp();
+            let replace = tmp();
+            let b = Disposable::empty();
+            let old = put(create.path(), &b, &op(1), &status(), None)?;
+            let d = replace.path();
+            let s = replacement();
+            b.disconnect.set(fault != 0);
+            b.unsupported.set(fault == 0);
+            assert!(put(d, &b, &op(2), &s, Some(&old)).is_err());
+            b.unsupported.set(false);
+            let retry = |_: &Bound, proof: bool| {
+                ensure!(proof && fault != 1, "no valid retry authorization");
+                Ok(if fault == 2 { 1 } else { 2 })
+            };
+            match fault {
+                3 => b.row.borrow_mut().status.as_mut().unwrap().version = Some("other".into()),
+                4 => b.row.borrow_mut().status.as_mut().unwrap().etag = "different".into(),
+                5 => b.row.borrow_mut().status.as_mut().unwrap().bytes.push(0),
+                6 => {
+                    b.row.borrow_mut().pair.checksum =
+                        Some(object(checksum_bytes(227, &"d".repeat(64))?))
+                }
+                7 => b.disconnect.set(true),
+                8 => b.race.set(true),
+                9 => b.unsupported.set(true),
+                10 => {
+                    commit(d, "reply.json", br#""previous""#)?;
+                }
+                _ => (),
+            }
+            let mut count = 0;
+            let mut check = || {
+                count += 1;
+                ensure!(
+                    fault != 11 || count != 3,
+                    "claim changed after recording retry"
+                );
+                Ok(())
+            };
+            assert!(
+                op(2)
+                    .apply_checked(
+                        d,
+                        &b,
+                        Some(&old),
+                        Action::Publish(&s),
+                        &mut check,
+                        Some(&retry)
+                    )
+                    .is_err()
+            );
+            b.unsupported.set(false);
+            if matches!(fault, 7..=9 | 11) {
+                assert!(d.join("retry.json").is_file());
+                b.row.borrow_mut().status = Some(old.object.clone());
+                assert!(
+                    op(2)
+                        .apply_checked(
+                            d,
+                            &b,
+                            Some(&old),
+                            Action::Publish(&s),
+                            || Ok(()),
+                            Some(&retry)
+                        )
+                        .is_err()
+                );
+            } else {
+                assert!(!d.join("retry.json").exists());
+            }
+            assert_eq!(b.writes.get(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn transport_error_never_reissues_create_or_delete() -> Result<()> {
+        let b = Disposable::empty();
+        let create = tmp();
+        let permit = |_: &Bound, _: bool| -> Result<u64> { panic!("must not request retry") };
+        let put_new = || {
+            op(1).apply_checked(
+                create.path(),
+                &b,
+                None,
+                Action::Publish(&status()),
+                || Ok(()),
+                Some(&permit),
+            )
+        };
+        b.disconnect.set(true);
+        assert!(put_new().is_err());
+        assert!(put_new().is_err());
+        let good = tmp();
+        let old = put(good.path(), &b, &op(2), &status(), None)?;
+        let d = tmp();
+        let drain = commit(d.path(), "drain.json", b"drain")?;
+        let terminal = commit(d.path(), "terminal.json", b"terminal")?;
+        let delete = || {
+            op(3).apply_checked(
+                d.path(),
+                &b,
+                Some(&old),
+                Action::Inactive(&terminal, &drain),
+                || Ok(()),
+                Some(&permit),
+            )
+        };
+        b.disconnect.set(true);
+        assert!(delete().is_err());
+        assert!(delete().is_err());
+        assert_eq!(b.writes.get(), 1);
+        Ok(())
+    }
+
     #[test]
     fn disposable_publication_succession_lost_ack_and_verified_retirement() -> Result<()> {
         let create = tmp();
