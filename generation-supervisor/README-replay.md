@@ -75,7 +75,7 @@ Use `generation-supervisor --state "$STATE" audit-cohort --inputs "$INPUTS" --sh
 }
 ```
 
-All members must share one manifest entry, runtime and producer, with publication coverage through the final member. Optional slot overrides must cover the predecessor and the entire group. The check verifies the bound binaries, genesis, checkpoint ordering, evidence digests, skipped tails and adjacent terminal-to-parent slots and hashes. It accepts local draft expectations and lists absent reader bindings. It does not check reader enrollment, contact remote services, create work orders or authorize replay. General joint execution remains unsupported. Use `check-inputs` for a singleton or the private tail below.
+All members must share one manifest entry, runtime and producer, with publication coverage through the final member. Multi-epoch cohorts require a root bootstrap. Only a singleton may bootstrap from an hourly snapshot. Optional slot overrides must cover the predecessor and the entire group. The check verifies the bound binaries, genesis, checkpoint ordering, evidence digests, skipped tails and adjacent terminal-to-parent slots and hashes. It accepts local draft expectations and lists absent reader bindings. It does not check reader enrollment, contact remote services, create work orders or authorize replay. General joint execution remains unsupported. Use `check-inputs` for a singleton or the private tail below.
 
 ## Private verification in epoch 260
 

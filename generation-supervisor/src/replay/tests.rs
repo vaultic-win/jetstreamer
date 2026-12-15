@@ -131,6 +131,37 @@ fn joint_manifest() -> Value {
 }
 
 #[test]
+fn hourly_bootstrap_is_only_valid_for_a_single_epoch() {
+    let mut hourly = record(FIRST - 4);
+    hourly["source"] = json!("hourly");
+    for field in ["uri", "versioned_uri"] {
+        hourly[field] = json!(
+            hourly[field]
+                .as_str()
+                .unwrap()
+                .replace("/snapshot-", "/hourly/snapshot-")
+        );
+    }
+
+    let singleton_dir = tempfile::tempdir().unwrap();
+    let mut singleton = manifest();
+    singleton["verification_cohorts"][0]["bootstrap"] = hourly.clone();
+    let plans = template(singleton_dir.path(), singleton)
+        .expand(EPOCH, EPOCH)
+        .unwrap();
+    assert_eq!(plans[0].cohort().unwrap().slot, FIRST - 4);
+
+    let joint_dir = tempfile::tempdir().unwrap();
+    let mut joint = joint_manifest();
+    joint["verification_cohorts"][0]["bootstrap"] = hourly;
+    assert!(
+        template(joint_dir.path(), joint)
+            .joint(EPOCH, EPOCH + 1)
+            .is_err()
+    );
+}
+
+#[test]
 fn joint_preparation_refuses_private_overlapping_and_mixed_bindings() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

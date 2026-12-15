@@ -142,7 +142,7 @@ struct Record {
     versioned_uri: String,
 }
 impl Record {
-    fn snapshot(&self, bucket: &str, bootstrap: bool) -> Result<Snapshot> {
+    fn snapshot(&self, bucket: &str, allow_hourly: bool) -> Result<Snapshot> {
         ensure!(
             self.generation > 0 && self.size > 0 && self.size <= 5 * (1u64 << 40),
             "invalid GCS object generation or length"
@@ -158,9 +158,10 @@ impl Record {
         );
         let name = match self.source.as_str() {
             "root" if self.anchor_slot == self.slot => format!("{}/{name}", self.slot),
-            "hourly" if bootstrap && self.anchor_slot <= self.slot => {
+            "hourly" if allow_hourly && self.anchor_slot <= self.slot => {
                 format!("{}/hourly/{name}", self.anchor_slot)
             }
+            "hourly" if !allow_hourly => bail!("hourly snapshots require a single-epoch bootstrap"),
             _ => bail!("invalid checkpoint or bootstrap anchor"),
         };
         ensure!(
@@ -338,7 +339,7 @@ impl Manifest {
                     .all(|ext| e.accepted_extensions.iter().any(|s| s == ext)),
             "incompatible runtime, extension or publication gate"
         );
-        let bootstrap = e.bootstrap.snapshot(&self.bucket, true)?;
+        let bootstrap = e.bootstrap.snapshot(&self.bucket, epoch == last)?;
         let first = epoch * SLOTS;
         let slot = e.bootstrap.slot;
         ensure!(
