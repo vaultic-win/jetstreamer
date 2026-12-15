@@ -735,6 +735,7 @@ impl Store<'_> {
             .map(|l| l.input.directory.clone())
             .collect::<Vec<_>>();
         let mut pending = false;
+        let mut outbound = BTreeSet::new();
         // Journal first, including remote-only and partially removed trees.
         // Never rediscover a returned directory under its new inode.
         let mut q = self
@@ -742,10 +743,19 @@ impl Store<'_> {
             .prepare("SELECT data FROM storage_artifacts WHERE node=?")?;
         for row in q.query_map([&self.node], |r| r.get::<_, String>(0))? {
             let a: Artifact = serde_json::from_str(&row?)?;
-            pending |= !matches!(
-                a.phase,
-                Retained | RemoteOnly | Cleared | Removed | Allocated | Writing
-            );
+            match a.phase {
+                Reserved | Uploading | Verifying
+                    if a.set
+                        .as_ref()
+                        .context("missing outbound set")?
+                        .controller()?
+                        .is_some() =>
+                {
+                    outbound.insert(a.epoch);
+                }
+                Retained | RemoteOnly | Cleared | Removed | Allocated | Writing => {}
+                _ => pending = true,
+            }
             let Some(r) = a.lane.as_ref() else { continue };
             protected.push(r.input.directory.clone());
             if r.automatic.is_none()
@@ -764,7 +774,11 @@ impl Store<'_> {
             }
         }
         drop(q);
-        if defer_discovery || pending || paused(self.db)? || eligible.values().any(Option::is_some)
+        if defer_discovery
+            || pending
+            || outbound.len() >= archive::BATCH
+            || paused(self.db)?
+            || eligible.values().any(Option::is_some)
         {
             return Ok(());
         }
@@ -786,10 +800,16 @@ impl Store<'_> {
         {
             return Ok(());
         }
+        // Discover at most one fresh epoch each pass. An automatic outbound
+        // transfer may share its next batch with another epoch, but never
+        // hold a pending return, cleanup or manual intent behind a new hash.
         // No filesystem search outside epoch-N after the one-time migration.
         for item in migration::records(self.db)? {
             let path = item.destination(&self.root)?;
-            if !item.complete || protected.iter().any(|p| overlaps(p, &path)) {
+            if !item.complete
+                || outbound.contains(&item.epoch)
+                || protected.iter().any(|p| overlaps(p, &path))
+            {
                 continue;
             }
             let id = stable_id(&serde_json::to_vec(&item)?);

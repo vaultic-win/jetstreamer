@@ -1,6 +1,9 @@
 //! The advisor is an ephemeral Codex client, with an empty home, no shell,
 //! plugins, MCP, web search or shared sessions. Only the parent checks edits.
 //! An edit is always a proposal, even if its syntax and reproduction pass.
+pub(crate) mod goal;
+mod pull;
+pub(crate) mod review;
 use crate::repair::provider::{production_rules, safe};
 use crate::state::{publish, sha};
 use anyhow::{Context, Result, bail, ensure};
@@ -102,7 +105,7 @@ impl Config {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Advice {
     pub summary: String,
@@ -213,6 +216,11 @@ fn parse(raw: &[u8]) -> Result<(Advice, Uuid)> {
     }
     ensure!(complete, "incomplete turn");
     let a = result.context("missing result")?;
+    validate_advice(&a)?;
+    Ok((a, id.context("missing session")?))
+}
+
+fn validate_advice(a: &Advice) -> Result<()> {
     for s in [&a.summary, &a.next] {
         ensure!(
             !s.trim().is_empty() && s.len() <= 1500 && !s.chars().any(char::is_control) && safe(s),
@@ -229,7 +237,7 @@ fn parse(raw: &[u8]) -> Result<(Advice, Uuid)> {
             "unsafe edit"
         )
     }
-    Ok((a, id.context("missing session")?))
+    Ok(())
 }
 
 // Bounded stdout and duration. Kill only the dedicated process group while

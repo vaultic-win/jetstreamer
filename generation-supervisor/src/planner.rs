@@ -858,7 +858,6 @@ fn task<'a>(
             } else {
                 0
             }),
-            uploader: i == PUBLISH,
             ..Use::default()
         };
     }
@@ -889,14 +888,14 @@ fn task<'a>(
 
 // Half-open resource intervals. A map entry holds usage from its timestamp
 // through (but excluding) the next entry. Reserving a later slot leaves all
-// earlier gaps usable, including gaps before a queued publisher.
+// earlier gaps usable. Each epoch reserves a lane, RAM and staging through
+// its own commit. Only scratch restores require a shared exclusive slot.
 #[derive(Default, Clone, Copy)]
 struct Use {
     lanes: usize,
     ram: u64,
     disk: u64,
     restoring: bool,
-    uploader: bool,
 }
 impl Use {
     fn add(&mut self, need: Use) {
@@ -904,7 +903,6 @@ impl Use {
         self.disk = self.disk.saturating_add(need.disk);
         self.ram = self.ram.saturating_add(need.ram);
         self.restoring |= need.restoring;
-        self.uploader |= need.uploader;
     }
     fn fits(self, need: Use, cap: Use) -> bool {
         // A single oversized request has an explicit assumed upgrade. Never
@@ -912,7 +910,7 @@ impl Use {
         self.lanes.saturating_add(need.lanes) <= cap.lanes.max(need.lanes)
             && self.ram.saturating_add(need.ram) <= cap.ram.max(need.ram)
             && self.disk.saturating_add(need.disk) <= cap.disk.max(need.disk)
-            && !(self.uploader && need.uploader || self.restoring && need.restoring)
+            && !(self.restoring && need.restoring)
     }
 }
 struct Calendar {
@@ -977,7 +975,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         cap,
     };
     let mut result = Vec::with_capacity(jobs.len());
-    // Use one quantile for the entire host, including the delivery queue.
+    // Use one quantile for the entire host, including concurrent deliveries.
     let durations = |j: &Task| {
         let mut v = j.stages.iter().map(|s| s.duration(q)).collect::<Vec<_>>();
         if !v.is_empty() && q > 1. - j.failures {
@@ -1281,10 +1279,7 @@ fn scoped_forecast(
             continue;
         }
         let Some(need) = j.current() else { continue };
-        if need.uploader && placed.uploader {
-            continue;
-        }
-        if !need.uploader && !map_ok {
+        if !j.delivery_only() && !map_ok {
             limit = "vm.max_map_count";
         } else if need.ram > cap.ram.saturating_sub(placed.ram) {
             limit = "RAM";
@@ -1394,8 +1389,10 @@ fn scoped_forecast(
             "CPU"
         } else if ram < publisher_ram(l) {
             "RAM"
+        } else if slots < jobs.iter().filter(|j| !j.stages.is_empty()).count() {
+            limit
         } else {
-            "serial delivery"
+            "delivery"
         }
     } else {
         limit
@@ -2416,7 +2413,6 @@ mod tests {
                 .filter(|s| s.start <= t && s.end > t)
                 .collect::<Vec<_>>();
             assert!(active.len() <= 2);
-            assert!(active.iter().filter(|s| is_delivery(s.phase)).count() <= 1);
         }
         rows.swap(0, 1);
         assert!(forecast(&c, &rows, &l, &h, &[], false, AT).is_err());
@@ -2451,9 +2447,78 @@ mod tests {
         rows[1].archive_bytes = GB;
         rows[1].operation = Some(Uuid::new_v4());
         let plan = forecast(&c, &rows, &l, &h, &[], false, AT)?;
-        assert_eq!(plan.epochs[0].start, plan.epochs[1].eta);
+        assert_eq!(plan.slots, 2);
+        assert!(plan.epochs.iter().all(|f| f.start == AT));
         assert!(plan.epochs[1].assumption.contains("No stage counter"));
         assert!(!plan.conditional);
+        Ok(())
+    }
+
+    #[test]
+    fn simultaneous_replays_can_deliver_together_through_commit() -> Result<()> {
+        let (c, rows, l, h) = fixture(2);
+        let plan = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        let [a, b] = plan.epochs.as_slice() else {
+            panic!("expected two epochs");
+        };
+        assert_eq!(a.start, AT);
+        for f in [a, b] {
+            assert_eq!(f.eta, plan.eta);
+            assert_eq!(end(f, Phase::Commit), f.eta);
+            assert!(f.stages.windows(2).all(|p| p[0].end == p[1].start));
+        }
+        for stage in &a.stages {
+            assert_eq!(end(b, stage.phase), stage.end);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_deliveries_charge_every_live_claim_before_backfill() -> Result<()> {
+        let (c, mut rows, mut l, mut h) = fixture(3);
+        for row in &mut rows {
+            row.phase = Phase::LocalChecks;
+            row.archive_bytes = 100 * GB;
+        }
+        rows[0].phase = Phase::Upload;
+        rows[1].phase = Phase::Readback;
+        active(&mut rows[0], 40 * GIB);
+        active(&mut rows[1], publisher_ram(&l));
+        rows[1].owner.as_mut().unwrap().cpus = "8-15".into();
+        h.map_limit = 0; // Only replay and intake require the higher limit.
+        l.max_lanes = 3;
+        h.cores.truncate(l.cpu_per_lane * 3);
+        h.free = l.floor + l.guard_margin + l.staging * 3;
+        h.ram = l.ram_floor + 40 * GIB + publisher_ram(&l) * 2;
+        let full = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(full.growth, 2 * l.staging);
+        assert_eq!(full.slots, 3);
+        assert!(!full.conditional);
+        assert!(
+            full.epochs
+                .iter()
+                .all(|f| f.start == AT && f.reserve == l.staging)
+        );
+
+        for limit in ["disk", "RAM", "CPU", "lane cap"] {
+            let mut h = h.clone();
+            let mut l = l.clone();
+            match limit {
+                "disk" => h.free -= 1,
+                "RAM" => h.ram -= 1,
+                "CPU" => h.cores.truncate(h.cores.len() - 1),
+                _ => l.max_lanes -= 1,
+            }
+            let tight = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+            assert!(tight.bottleneck.starts_with(limit));
+            assert_eq!(tight.growth, 2 * l.staging);
+            assert_eq!(tight.slots, 2);
+            assert!(tight.epochs[..2].iter().all(|f| f.start == AT));
+            assert_eq!(
+                tight.epochs[2].start,
+                tight.epochs[0].eta.min(tight.epochs[1].eta)
+            );
+        }
         Ok(())
     }
 
@@ -2548,7 +2613,7 @@ mod tests {
         let mut next = forecast(&c, &rows, &l, &h, &[], true, AT + 3600)?;
         explain_change(&mut next, &prior);
         assert_eq!(next.eta - prior.eta, 3600);
-        assert!(next.bottleneck.starts_with("serial delivery"));
+        assert!(next.bottleneck.starts_with("delivery"));
         assert!(next.bottleneck.contains("unchanged work estimate"));
         Ok(())
     }

@@ -494,7 +494,10 @@ mod tests {
     #[test]
     fn transferred_snapshot_restores_after_restart_then_reparks_without_source_paths() -> Result<()>
     {
-        use crate::storage::{manage, transfer};
+        use crate::{
+            recovery::chat,
+            storage::{manage, transfer},
+        };
         use serde_json::{Value, json};
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let (tmp, plan) = crate::replay::tests::fixture();
@@ -587,8 +590,19 @@ mod tests {
         let mut busy = e.clone();
         busy.held = true;
         assert!(export(&busy)?.is_none());
+        // Tickets without conversation history keep their original wire format.
+        let legacy = serde_json::to_vec(&export(&e)?.context("missing handoff")?)?;
+        let old: transfer::Ticket = serde_json::from_slice(&legacy)?;
+        assert!(json!(old).get("repair_history").is_none());
+        assert!(serde_json::to_vec(&old)? == legacy);
+        chat::fixture(&source.conn, n)?;
+        chat::fixture(&source.conn, n + 1)?;
+        let history = chat::export(&source.conn, n)?;
+        assert!(!history.is_empty());
         let packet = export(&e)?.context("missing handoff")?;
         let wire = serde_json::to_vec(&packet)?;
+        assert_eq!(json!(packet)["repair_history"], json!(history));
+        assert!(json!(packet)["manifest"] == json!(old)["manifest"]);
         let digest = sha(&wire);
         let import = |db: &State, packet| {
             transfer::import(db, &to, until, &plan, db.epoch(n)?, packet, &digest)
@@ -599,7 +613,22 @@ mod tests {
         let mut wrong = json!(packet);
         wrong["tags"][0] = json!("not-a-strong-etag");
         assert!(import(&target, serde_json::from_value(wrong)?).is_err());
+        let mut wrong = json!(packet);
+        wrong["repair_history"] = json!(chat::export(&source.conn, n + 1)?);
+        assert!(import(&target, serde_json::from_value(wrong)?).is_err());
+        let mut wrong = json!(packet);
+        wrong["repair_history"][0]["body"]["message"]["summary"] = json!("tampered");
+        assert!(import(&target, serde_json::from_value(wrong)?).is_err());
         assert!(explain(&target.conn, &to.node)?.is_empty());
+        // A failed adoption must not leave even a partial conversation behind.
+        target.conn.execute_batch(
+            "CREATE TEMP TRIGGER fail_adoption BEFORE UPDATE ON epochs
+             BEGIN SELECT RAISE(ABORT, 'adoption interrupted'); END;",
+        )?;
+        let error = import(&target, serde_json::from_slice(&wire)?).unwrap_err();
+        assert!(error.to_string().contains("adoption interrupted"));
+        target.conn.execute_batch("DROP TRIGGER fail_adoption")?;
+        assert!(chat::export(&target.conn, n)?.is_empty());
         state::put(
             &target.conn,
             "status_failures",
@@ -616,6 +645,7 @@ mod tests {
         let target_path = target.dir.clone();
         drop(target);
         let target = State::open(&target_path, None, true)?;
+        assert_eq!(chat::export(&target.conn, n)?, history);
         memory.scope = to.clone();
         memory.cipher = Cipher::load(&target, &to, until)?;
         let adopted = target.epoch(n)?;
@@ -650,18 +680,17 @@ mod tests {
             key.starts_with(&format!("{}epoch-{n}/{next}/", ScratchScope::SHARED_PREFIX))
         }));
         drop(s);
-        assert!(
-            transfer::export(
-                &target,
-                &adopted,
-                &to,
-                until,
-                Uuid::new_v4(),
-                &recipient,
-                Value::Null
-            )?
-            .is_some()
-        );
+        let next_packet = transfer::export(
+            &target,
+            &adopted,
+            &to,
+            until,
+            Uuid::new_v4(),
+            &recipient,
+            Value::Null,
+        )?
+        .context("missing onward handoff")?;
+        assert_eq!(json!(next_packet)["repair_history"], json!(history));
         Ok(())
     }
 }

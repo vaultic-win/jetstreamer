@@ -3,7 +3,9 @@
 //! destination or executor. No changes to imported epochs or their artifacts.
 mod agent;
 mod capacity;
+pub(crate) mod chat;
 pub(crate) mod investigation;
+pub(crate) mod lane;
 pub(crate) use capacity::group;
 mod checkpoint;
 mod checks;
@@ -30,6 +32,7 @@ pub struct Options {
     pub codex: PathBuf,
     pub probe_gcs: bool,
     pub investigate_replay: bool,
+    pub repair_lanes: bool,
     pub billing_project: Option<String>,
 }
 
@@ -74,6 +77,14 @@ fn evidence_row(db: &State, n: u64, kind: &str, digest: Option<&str>) -> Result<
     .transpose()
 }
 pub fn explain(db: &State, n: u64) -> Result<V> {
+    let mut v = explain_recovery(db, n)?;
+    if let Some(agent) = lane::explain(db, n)? {
+        v["epoch"] = json!(n);
+        v["repair_agent"] = agent;
+    }
+    Ok(v)
+}
+fn explain_recovery(db: &State, n: u64) -> Result<V> {
     let investigation = investigation::explain(db, n)?;
     let Some(work) = get::<Work>(&db.conn, &key(n))? else {
         return Ok(investigation
@@ -396,6 +407,7 @@ pub struct Recovery {
     cancel: Arc<AtomicBool>,
     jobs: BTreeMap<u64, Job>,
     investigations: Option<investigation::Queue>,
+    lanes: Option<lane::Queue>,
     gcs: Option<JoinHandle<Result<V>>>,
     next_poll: i64,
     sources: BTreeMap<&'static str, String>,
@@ -404,6 +416,9 @@ impl Drop for Recovery {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::SeqCst);
         if let Some(q) = &mut self.investigations {
+            q.join();
+        }
+        if let Some(q) = &mut self.lanes {
             q.join();
         }
         for job in std::mem::take(&mut self.jobs).into_values() {
@@ -417,10 +432,14 @@ impl Drop for Recovery {
 impl Recovery {
     pub fn start(db: &State, o: Options) -> Result<Self> {
         ensure!(
-            db.config.first == 201
-                && db.config.last == 300
-                && db.config.node == node()?
-                && get::<String>(&db.conn, "import")?.is_some(),
+            db.config.node == node()?
+                && ((db.config.first == 201
+                    && db.config.last == 300
+                    && get::<String>(&db.conn, "import")?.is_some())
+                    || (o.repair_lanes
+                        && !o.probe_gcs
+                        && o.billing_project.is_none()
+                        && get::<String>(&db.conn, "import")?.is_none())),
             "import checks require the local Foundation import"
         );
         let cfg = agent::Config::new(o.repository, o.revision, o.codex, db.dir.clone())?;
@@ -431,6 +450,12 @@ impl Recovery {
         let rows = db.epochs()?;
         db.transaction(|c|{
             put(c,"recovery_generation",&db.generation)?;
+            if o.repair_lanes {
+                put(c,"lane-agent-generation",&db.generation)?;
+                for e in &rows {
+                    if !e.imported && (e.attempt>0 || e.phase==Phase::Repair) {chat::seed(c,e.epoch)?;}
+                }
+            }
             // Retry immediately when the probe or the selected billing project changes.
             let probe_id=sha(format!("personal-gcs-4:{probe_gcs}:{:?}",o.billing_project));
             if get::<String>(c,"probe_id")?.as_ref()!=Some(&probe_id) {
@@ -452,6 +477,7 @@ impl Recovery {
             cancel: Arc::default(),
             jobs: BTreeMap::new(),
             investigations: o.investigate_replay.then(Default::default),
+            lanes: o.repair_lanes.then(Default::default),
             gcs: None,
             next_poll: 0,
             sources: BTreeMap::new(),
@@ -709,6 +735,7 @@ impl Recovery {
                     .investigations
                     .as_ref()
                     .map_or(0, investigation::Queue::len)
+                + self.lanes.as_ref().map_or(0, lane::Queue::len)
                 < 6
             && !(n == 264 && self.gcs.is_some())
         {
@@ -814,7 +841,24 @@ impl Recovery {
         }
         Ok(())
     }
-    pub(crate) fn investigate(&mut self, db: &State) -> Result<()> {
+    pub(crate) fn investigate(
+        &mut self,
+        db: &State,
+        runtime: &crate::engine::Config,
+    ) -> Result<()> {
+        if let Some(q) = &mut self.lanes {
+            q.tick(
+                db,
+                runtime,
+                &self.cfg,
+                &self.cancel,
+                runtime
+                    .limits
+                    .max_lanes
+                    .max(6)
+                    .saturating_sub(self.jobs.len()),
+            )?;
+        }
         if let Some(q) = &mut self.investigations {
             q.tick(
                 db,
@@ -1019,6 +1063,7 @@ mod tests {
             cancel: Arc::default(),
             jobs: BTreeMap::new(),
             investigations: None,
+            lanes: None,
             gcs: None,
             next_poll: 0,
             sources: BTreeMap::new(),

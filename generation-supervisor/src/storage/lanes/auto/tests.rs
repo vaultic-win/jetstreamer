@@ -523,3 +523,27 @@ fn compact_header_validation_is_deferred_until_offload_enrollment() -> Result<()
     );
     Ok(())
 }
+
+#[test]
+fn discovery_can_fill_another_epoch_but_still_defers_for_a_return() -> Result<()> {
+    let f = Fixture::new()?;
+    let mut s = f.store()?;
+    s.migrate_at(&f.db, &f.release, &f.base, true, false)?;
+    let b = Backend::for_scope(f.release.scope()?);
+    let id = crate::storage::tests::closed(&s, Kind::Ledger)?;
+    s.parts_left.set(Some(1));
+    assert!(
+        s.park_for_controller(id, sha(b"qualified"), reserve(), &b)
+            .unwrap_err()
+            .is::<scratch::BatchComplete>()
+    );
+    assert_eq!(s.load(id)?.phase, Uploading);
+    s.enroll_lanes(&f.db, &f.release, true)?;
+    assert!(s.lanes.is_empty());
+    s.enroll_lanes(&f.db, &f.release, false)?;
+    assert_eq!(s.lanes.len(), 1);
+    assert_eq!(s.load(*s.lanes.keys().next().unwrap())?.epoch, EPOCH);
+    assert_eq!(s.load(id)?.phase, Uploading);
+    assert_eq!(b.object_count(), 1);
+    Ok(())
+}

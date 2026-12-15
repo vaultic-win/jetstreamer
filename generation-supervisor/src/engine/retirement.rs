@@ -3,7 +3,43 @@
 use super::*;
 use storage::Phase::{Cleared, Removed, Removing, Retained, Writing};
 
+// Give maintenance one opportunity to inspect the superseded replay before
+// allocating fresh, disjoint IDs. If anything is ambiguous, preserve all
+// pins and let the new attempt compete on actual available space.
+pub(super) fn awaiting_cache_review(c: &Connection, e: &Epoch) -> Result<bool> {
+    use rusqlite::OptionalExtension;
+    if e.phase != Phase::Planned || !e.artifacts.is_empty() || e.attempt == 0 {
+        return Ok(false);
+    }
+    let key = format!("superseded:{}:{}", e.epoch, e.attempt);
+    // Use the exact stored bytes, including the original sample's numbers.
+    let Some(raw) = c
+        .query_row("SELECT v FROM settings WHERE k=?", [&key], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?
+    else {
+        return Ok(false);
+    };
+    let v: Value = serde_json::from_str(&raw)?;
+    Ok(v["reason"] == repair::RETRY
+        && v["retry"].is_string()
+        && get::<bool>(c, &format!("released:{}", sha(&raw)))? != Some(true)
+        && get::<Option<String>>(c, &format!("gate:{key}"))?
+            .flatten()
+            .is_none())
+}
+
+#[cfg(test)]
 pub(super) fn sweep_failed(db: &State, rows: &[storage::StorageSummary]) -> Result<()> {
+    sweep_failed_bound(db, rows, None)
+}
+
+pub(super) fn sweep_failed_bound(
+    db: &State,
+    rows: &[storage::StorageSummary],
+    release: Option<(&Config, &str)>,
+) -> Result<()> {
     for e in db
         .epochs()?
         .into_iter()
@@ -23,7 +59,7 @@ pub(super) fn sweep_failed(db: &State, rows: &[storage::StorageSummary]) -> Resu
         if get::<bool>(&db.conn, &format!("released:{hash}"))? == Some(true) {
             continue;
         }
-        let result = failed(db, rows, &key, &raw, &hash);
+        let result = failed(db, rows, &key, &raw, &hash, release);
         gate(&db.conn, &key, result)?;
     }
     Ok(())
@@ -35,6 +71,7 @@ fn failed(
     key: &str,
     raw: &str,
     hash: &str,
+    release: Option<(&Config, &str)>,
 ) -> Result<()> {
     let c = &db.conn;
     let v: Value = serde_json::from_str(raw)?;
@@ -42,6 +79,11 @@ fn failed(
     let attempt = v["attempt"].as_u64().context("attempt")?;
     let ids: [Uuid; 3] = serde_json::from_value(v["artifacts"].clone())?;
     let e = db.epoch(n)?;
+    if v["reason"] == repair::RETRY && (v["retry"].is_null() || e.attempt > attempt) {
+        // Older handbacks never authorized cleanup. Once the next attempt
+        // has started we also leave any previously blocked cleanup alone.
+        return Ok(());
+    }
     ensure!(
         attempt > 0
             && key == format!("superseded:{n}:{attempt}")
@@ -58,6 +100,79 @@ fn failed(
         "changed supersession evidence"
     );
     let (order, receipt, digest) = terminal(db, n, attempt, &ids)?;
+    if v["reason"] == repair::RETRY {
+        let (cfg, revision) = release.context("missing retry release")?;
+        ensure!(
+            cfg.assigned.contains(&n)
+                && !db.paused()?
+                && !get::<bool>(c, "drain")?.unwrap_or(false)
+                && matches!(e.phase, Phase::Reconcile | Phase::Planned)
+                && !handoff::queued(db, n)?
+                && Intake::load(c, &db.config)?.includes(n),
+            "protected replay attempt"
+        );
+        repair::check_retry_dispatch(c, &e, cfg, revision)?;
+        let retry = v["retry"].as_str().context("missing replay restart")?;
+        let failure = repair::replay_restart(db, &e, retry)?;
+        let action = &failure["diagnostics"]["actions"][0];
+        let diagnostic = executor::checked_failure(&receipt)?;
+        ensure!(
+            (matches!(receipt.exit, Some(1..=255))
+                || receipt.exit.is_none() && !diagnostic.is_null())
+                && failure["artifacts"] == json!(ids)
+                && failure["reason_sha"] == sha(receipt.error.as_ref().context("missing error")?)
+                && action["id"] == json!(order.id)
+                && action["spec_sha"] == receipt.spec_sha256
+                && action["guard_safe"] == false
+                && action["exit"] == json!(receipt.exit)
+                && metadata(&order.dir.join("order.json"))? == serde_json::to_string(&order)?,
+            "unbound replay failure"
+        );
+        check_unpublished(db, &e, &ids, &order, &receipt)?;
+        let s = store(db)?;
+        let roles = assignment(rows, n, attempt, ids)?;
+        let locked = storage::explain(c, &db.config.node)?;
+        let current = assignment(&locked, n, attempt, ids)?;
+        let cache = roles[1];
+        ensure!(
+            roles
+                .iter()
+                .zip(current)
+                .all(|(r, now)| r.node == db.config.node
+                    && r.kind == now.kind
+                    && r.phase == now.phase
+                    && r.scratch_set.is_none()
+                    && now.scratch_set.is_none()
+                    && r.consumers == now.consumers)
+                && matches!(roles[0].phase, Retained | Cleared)
+                && !roles[0].consumers.is_empty()
+                && roles[2].kind == Kind::Archive
+                && roles[2].phase == Writing
+                && roles[2].consumers == [roles[2].creator.clone()]
+                && matches!(cache.phase, Writing | Retained)
+                && (cache.consumers == [cache.creator.clone()] || cache.consumers.is_empty()),
+            "unexpected replay custody"
+        );
+        for id in ids {
+            s.path(id)?;
+        }
+        // Only a closed, numeric accounts cache can be regenerated. Neither
+        // the input nor the output (even an empty .jet) loses a single pin.
+        let manifest = s.failed_cache_digest(cache.id)?;
+        let body = json!({"epoch":n,"attempt":attempt,"cache":cache.id,"manifest":manifest,
+            "operation":order.id,"drain":digest,"retry":retry,"superseded":hash});
+        let raw = serde_json::to_string(&body)?;
+        ensure!(
+            !cache.consumers.is_empty() || has_proof(c, n, "lane_retry_cache", &sha(&raw), &raw)?,
+            "unexplained cache release"
+        );
+        let proof = evidence(c, n, "lane_retry_cache", &body)?;
+        s.prove(cache.id, Gate::Drained, &digest)?;
+        s.prove(cache.id, Gate::NoStagedUsers, &digest)?;
+        s.prove(cache.id, Gate::Obsolete, &proof)?;
+        s.release(cache.id, &cache.creator)?;
+        return put(c, &format!("released:{hash}"), &true);
+    }
     let permanent = v["reason"] == FAILED;
     if v["reason"] == relief::REASON {
         ensure!(
@@ -328,21 +443,19 @@ fn supersede(db: &State, rows: &[storage::StorageSummary], mut e: Epoch) -> Resu
     })
 }
 
-fn diagnosis(
+fn check_unpublished(
     db: &State,
     e: &Epoch,
     ids: &[Uuid; 3],
     order: &Order,
     receipt: &ResultFile,
-    drain: &str,
-) -> Result<Value> {
+) -> Result<()> {
     let c = &db.conn;
     let n = e.epoch;
     let attempt = e.attempt;
     ensure!(
         attempt > 0
             && order.attempt == attempt
-            && e.phase == Phase::Attention
             && !e.held
             && !e.imported
             && !e.prior_verified
@@ -356,20 +469,12 @@ fn diagnosis(
             && e.status.as_ref().is_none_or(|v| v["file"].is_null())
             && get::<Value>(c, &format!("pending_status_{n}"))?.is_none_or(|v| v.is_null())
             && matches!(order.action, Action::Replay)
-            && matches!(receipt.exit, Some(1..=255))
             && receipt.result.is_null(),
         "not a terminal, unpublished replay"
     );
-    // Only a normal, nonzero producer exit past the executor's final guard
-    // and child-drain checks qualifies. Never infer this from elapsed time.
-    let message = format!(
-        "Warm up failed: Warm up engine returned {:?}, outputs retained",
-        receipt.exit
-    );
     let owner = &receipt.owner;
     ensure!(
-        receipt.error.as_ref() == Some(&message)
-            && order.dir.canonicalize()? == order.dir
+        order.dir.canonicalize()? == order.dir
             && owner.matched
             && !owner.remote
             && owner.host == order.node
@@ -378,18 +483,23 @@ fn diagnosis(
             && owner.cgroup.ends_with(&format!("/{}", owner.unit))
             && metadata(&order.dir.join("owner.json"))? == serde_json::to_string(owner)?
             && metadata(&order.dir.join("result.json"))? == serde_json::to_string(receipt)?
-            && !order.dir.join("archive-batch.json").try_exists()?,
+            && matches!(fs::symlink_metadata(order.dir.join("archive-batch.json")),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound),
         "ambiguous producer failure"
     );
     ensure!(
         !c.query_row::<bool, _, _>(
             "SELECT EXISTS(SELECT 1 FROM landings WHERE epoch=?
-             UNION ALL SELECT 1 FROM effects WHERE epoch=? AND result IS NULL
+             UNION ALL SELECT 1 FROM effects WHERE result IS NULL
+                  AND (epoch=? OR instr(spec,?) OR instr(spec,?) OR instr(spec,?))
              UNION ALL SELECT 1 FROM settings WHERE k IN (?,?,?,?,?)
              UNION ALL SELECT 1 FROM tickets WHERE epoch=? AND result IS NULL)",
             params![
                 n,
                 n,
+                ids[0].to_string(),
+                ids[1].to_string(),
+                ids[2].to_string(),
                 format!("delivery:{n}"),
                 format!("archive:{n}"),
                 format!("cleanup:{n}:{attempt}"),
@@ -403,6 +513,33 @@ fn diagnosis(
             .iter()
             .all(|other| other.epoch == n || other.artifacts.iter().all(|id| !ids.contains(id))),
         "conflicting delivery, retry or artifact reference"
+    );
+    Ok(())
+}
+
+fn diagnosis(
+    db: &State,
+    e: &Epoch,
+    ids: &[Uuid; 3],
+    order: &Order,
+    receipt: &ResultFile,
+    drain: &str,
+) -> Result<Value> {
+    let c = &db.conn;
+    let n = e.epoch;
+    let attempt = e.attempt;
+    check_unpublished(db, e, ids, order, receipt)?;
+    // Only a normal, nonzero producer exit past the executor's final guard
+    // and child-drain checks qualifies. Never infer this from elapsed time.
+    let message = format!(
+        "Warm up failed: Warm up engine returned {:?}, outputs retained",
+        receipt.exit
+    );
+    ensure!(
+        e.phase == Phase::Attention
+            && matches!(receipt.exit, Some(1..=255))
+            && receipt.error.as_ref() == Some(&message),
+        "ambiguous terminal diagnosis"
     );
     let (ticket, request, result): (String, String, String) = c.query_row(
         "SELECT id,request,result FROM tickets WHERE epoch=? ORDER BY rowid DESC LIMIT 1",
@@ -478,4 +615,232 @@ fn diagnosis(
         "advice":sha(serde_json::to_vec(&advice)?),"failure":t["evidence"],
         "drain":drain,"operation":order.id}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn restart() -> Result<(TempDir, State, Epoch, Order, Config)> {
+        let (dir, db, n, id) = review_fixture(None)?;
+        let original = db.epoch(n)?;
+        let mut e = original.clone();
+        let ids: [Uuid; 3] = original.artifacts.as_slice().try_into()?;
+        let (order, receipt, _) = terminal(&db, n, e.attempt, &ids)?;
+        publish(
+            &order.dir.join("owner.json"),
+            &serde_json::to_vec(&receipt.owner)?,
+        )?;
+        publish(
+            &order.dir.join("result.json"),
+            &serde_json::to_vec(&receipt)?,
+        )?;
+        publish(&order.dir.join("order.json"), &serde_json::to_vec(&order)?)?;
+        fs::write(order.plan.archive_path(), b"partial replay")?;
+        let cfg = db.transaction(|c| {
+            let cfg = repair::approve_replay_for_test(&db, n, &id)?;
+            e.transition(Phase::ValidateFix, "verified")?;
+            record(c, &mut e, "validated_diagnosis")?;
+            e.transition(Phase::Reconcile, "reviewed")?;
+            record(c, &mut e, "repair_complete")?;
+            retain_failed(c, &mut e, repair::RETRY)?;
+            e.restart_after = 0;
+            record(c, &mut e, "repair_disposition")?;
+            Ok(cfg)
+        })?;
+        e.transition(Phase::Planned, "fresh attempt")?;
+        db.save(&mut e, "enrolled")?;
+        assert!(awaiting_cache_review(&db.conn, &e)?);
+        Ok((dir, db, original, order, cfg))
+    }
+
+    fn sweep(db: &State, cfg: &Config) -> Result<()> {
+        let rows = storage::explain(&db.conn, &db.config.node)?;
+        sweep_failed_bound(db, &rows, Some((cfg, "approved")))
+    }
+
+    #[test]
+    fn verified_replay_restart_releases_only_the_disposable_cache() -> Result<()> {
+        let (_root, db, old, order, cfg) = restart()?;
+        let n = old.epoch;
+        let key = format!("superseded:{n}:{}", old.attempt);
+        let saved = get::<Value>(&db.conn, &key)?.unwrap();
+        let hash = sha(serde_json::to_vec(&saved)?);
+        let before = storage::explain(&db.conn, &db.config.node)?;
+        let dir = db.dir.clone();
+        drop(db);
+        let db = State::open(&dir, None, true)?;
+        put(&db.conn, "pause", &false)?;
+        // An interruption before the completion bit must be resumable.
+        for i in 0..3 {
+            if i == 1 {
+                db.conn.execute(
+                    "DELETE FROM settings WHERE k=?",
+                    [format!("released:{hash}")],
+                )?;
+            }
+            sweep(&db, &cfg)?;
+            let gate = get::<Option<String>>(&db.conn, &format!("gate:{key}"))?.flatten();
+            assert!(gate.is_none(), "{gate:?}");
+            assert_eq!(
+                get::<bool>(&db.conn, &format!("released:{hash}"))?,
+                Some(true)
+            );
+            assert!(!awaiting_cache_review(&db.conn, &db.epoch(n)?)?);
+            assert_eq!(get::<Value>(&db.conn, &key)?.as_ref(), Some(&saved));
+            for row in storage::explain(&db.conn, &db.config.node)? {
+                if row.id == old.artifacts[1] {
+                    assert_eq!(row.kind, Kind::Cache);
+                    assert!(row.consumers.is_empty());
+                    assert_eq!(row.reason, "eligible");
+                } else {
+                    let prior = before.iter().find(|r| r.id == row.id).unwrap();
+                    assert_eq!(row.phase, prior.phase);
+                    assert_eq!(row.consumers, prior.consumers);
+                    assert!(!row.consumers.is_empty());
+                }
+            }
+        }
+        let proof: String = db.conn.query_row(
+            "SELECT data FROM evidence WHERE epoch=? AND kind='lane_retry_cache'",
+            [n],
+            |r| r.get(0),
+        )?;
+        let proof: Value = serde_json::from_str(&proof)?;
+        assert_eq!(proof["retry"], saved["retry"]);
+        assert_eq!(proof["cache"], json!(old.artifacts[1]));
+        assert_eq!(proof["superseded"], hash);
+        assert_eq!(fs::read(order.plan.archive_path())?, b"partial replay");
+        assert_eq!(fs::read(order.plan.snapshot_path())?, b"snapshot bytes");
+        for file in ["owner.json", "order.json", "result.json", "drain.json"] {
+            metadata(&order.dir.join(file))?;
+        }
+        let mut fresh = db.epoch(n)?;
+        allocate(&db, &mut fresh)?;
+        assert_eq!(fresh.attempt, old.attempt + 1);
+        assert!(fresh.artifacts.iter().all(|id| !old.artifacts.contains(id)));
+        Ok(())
+    }
+
+    #[test]
+    fn ambiguous_restarts_keep_every_pin() -> Result<()> {
+        for case in [
+            "log",
+            "reader",
+            "held",
+            "imported",
+            "new owner",
+            "remote",
+            "receipt",
+            "drain",
+            "order",
+            "owner",
+            "answer",
+            "marker",
+            "evidence",
+            "event",
+            "approval",
+            "landing",
+            "pending",
+            "release",
+            "archive",
+            "pause",
+            "scratch",
+        ] {
+            let (_root, db, old, order, mut cfg) = restart()?;
+            let n = old.epoch;
+            let c = &db.conn;
+            let mut e = db.epoch(n)?;
+            match case {
+                "log" => fs::write(order.plan.cache_path().join("receipt.json"), b"diagnostic")?,
+                "reader" => store(&db)?.pin(old.artifacts[1], "reader")?,
+                "held" | "imported" | "new owner" | "remote" => {
+                    e.held = case == "held";
+                    e.imported = case == "imported";
+                    if case == "new owner" {
+                        e.operation = Some(Uuid::new_v4());
+                    }
+                    if case == "remote" {
+                        e.inventory = "archive-only".into();
+                    }
+                    db.save(&mut e, "protected")?;
+                }
+                "receipt" => publish(&order.dir.join("archive-batch.json"), b"batch")?,
+                "drain" | "order" | "owner" => {
+                    fs::write(order.dir.join(format!("{case}.json")), b"{}")?
+                }
+                "answer" => {
+                    c.execute("UPDATE turns SET message=json_set(message,'$.restart_stage',json('false')) WHERE role='controller'",[])?;
+                }
+                "marker" => {
+                    c.execute("DELETE FROM settings WHERE k GLOB 'lane-retry-used:*'", [])?;
+                }
+                "evidence" => {
+                    c.execute("DELETE FROM evidence WHERE kind='repair_failure'", [])?;
+                }
+                "event" => {
+                    c.execute("DELETE FROM events WHERE kind='lane_retry_verified'", [])?;
+                }
+                "approval" => {
+                    c.execute("UPDATE tickets SET result='{}'", [])?;
+                }
+                "landing" => {
+                    c.execute(
+                        "INSERT INTO landings VALUES(?,?,?,?)",
+                        params![n, "landed", now(), "{}"],
+                    )?;
+                }
+                "pending" => {
+                    c.execute("UPDATE effects SET result=NULL", [])?;
+                }
+                "release" => cfg.limits.max_runtime_secs += 1,
+                "archive" => put(c, &format!("archive:{n}"), &json!({}))?,
+                "pause" => put(c, "pause", &true)?,
+                "scratch" => {}
+                _ => unreachable!(),
+            }
+            let mut rows = storage::explain(c, &db.config.node)?;
+            if case == "scratch" {
+                rows.iter_mut()
+                    .find(|r| r.id == old.artifacts[1])
+                    .unwrap()
+                    .scratch_set = Some(Uuid::new_v4());
+            }
+            sweep_failed_bound(&db, &rows, Some((&cfg, "approved")))?;
+            assert!(!awaiting_cache_review(c, &e)?, "{case}");
+            assert!(
+                storage::explain(c, &db.config.node)?
+                    .iter()
+                    .all(|r| !r.consumers.is_empty()),
+                "{case}"
+            );
+            assert!(
+                order.plan.cache_path().join("accounts/100.1").is_file(),
+                "{case}"
+            );
+            assert_eq!(fs::read(order.plan.archive_path())?, b"partial replay");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn verification_uses_fresh_scratch_without_replacing_prior_receipts() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let (_root, db, _, _) = review_fixture(None)?;
+        let prior = Uuid::new_v4();
+        let old = fresh_delivery_directory(&db, prior)?;
+        private(&old.join("delivery"))?;
+        private(&old.join("receipts"))?;
+        let marker = old.join("delivery/create-intent.json");
+        publish(&marker, b"preserve")?;
+        assert!(fresh_delivery_directory(&db, prior).is_err());
+        let other = Uuid::new_v4();
+        let next = fresh_delivery_directory(&db, other)?;
+        assert_ne!(old, next);
+        symlink(old.join("missing"), &next)?;
+        assert!(fresh_delivery_directory(&db, other).is_err());
+        assert_eq!(fs::read(marker)?, b"preserve");
+        Ok(())
+    }
 }

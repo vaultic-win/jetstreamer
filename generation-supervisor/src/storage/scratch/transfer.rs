@@ -4,6 +4,7 @@
 use super::*;
 use crate::{
     r2,
+    recovery::chat,
     replay::{FileProof, ReplayPlan, Snapshot},
     state::{self, Epoch, State},
 };
@@ -28,6 +29,10 @@ pub(crate) struct Ticket {
     proofs: BTreeMap<Gate, String>,
     tags: Vec<String>,
     key: [u8; 32],
+    // Private context only. Never copy execution rights or put these turns
+    // in the scratch objects, manifest, status or event journal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    repair_history: Vec<Value>,
 }
 
 fn warmup(e: &Epoch) -> bool {
@@ -76,6 +81,7 @@ impl Ticket {
             "wrong scratch handoff or replay cohort"
         );
         plan.validate()?;
+        chat::validate(e.epoch, &self.repair_history)?;
         let c: Contents = serde_json::from_str(&self.manifest)?;
         c.scope.validate()?;
         ensure!(
@@ -245,6 +251,7 @@ pub(crate) fn export(
         proofs: a.proofs,
         tags,
         key: remote::Cipher::load(db, scope, until)?.set_key(e.epoch, c.set)?,
+        repair_history: chat::export(&db.conn, e.epoch)?,
     };
     ticket.check(plan, scope)?;
     Ok(Some(ticket))
@@ -474,6 +481,7 @@ pub(crate) fn import(
         state::put(tx, &format!("received-proof:{id}"), &pin)?;
         state::put(tx, &format!("received-intent:{id}"), &intent)?;
         state::put(tx, &format!("received:{n}"), &digest)?;
+        chat::import(tx, n, &ticket.repair_history)?;
         if let Some(mut failures) = state::get::<BTreeMap<u64, String>>(tx, "status_failures")?
             && failures
                 .get(&n)

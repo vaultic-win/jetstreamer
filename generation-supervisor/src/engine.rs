@@ -403,9 +403,7 @@ fn lock(path: &Path) -> Result<File> {
     Ok(f)
 }
 fn leases(db: &State, destination: &r2::Destination) -> Result<Vec<File>> {
-    let uid = unsafe { libc::geteuid() };
-    let root = PathBuf::from(format!("/run/user/{uid}/generation-supervisor"));
-    private(&root)?;
+    let root = executor::lock_root()?;
     let mut locks = vec![];
     for n in db.config.first..=db.config.last {
         locks.push(lock(
@@ -816,6 +814,13 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
         if e.held || e.phase != Phase::Reconcile || e.restart_after > now() {
             continue;
         }
+        if !gate(
+            &db.conn,
+            &format!("retry:{n}"),
+            repair::check_retry_dispatch(&db.conn, &e, cfg, &release.source_revision),
+        )? {
+            continue;
+        }
         let plan = match cfg.plan(n) {
             Ok(p) => p,
             Err(err) => {
@@ -907,6 +912,15 @@ fn plan_for(db: &State, cfg: &Config, e: &Epoch) -> Result<ReplayPlan> {
     let p = plan.with_storage(snapshot, cache, s.path(e.artifacts[2])?)?;
     Ok(p)
 }
+fn fresh_delivery_directory(db: &State, id: Uuid) -> Result<PathBuf> {
+    let dir = db.dir.join("ops").join(id.to_string());
+    match fs::symlink_metadata(&dir) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(dir),
+        Err(err) => Err(err.into()),
+        Ok(_) => bail!("delivery requires a fresh operation directory"),
+    }
+}
+
 fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> Result<Action> {
     let n = e.epoch;
     let g = || get::<Gcloud>(&db.conn, "gcloud")?.context("enroll a personal login with setup");
@@ -918,6 +932,9 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
         )),
         Phase::Warmup => Ok(Action::Replay),
         Phase::LocalChecks => {
+            // Every delivery (including a recheck) gets new private scratch.
+            // Its predecessor's receipts and upload intents remain evidence.
+            let op = fresh_delivery_directory(db, id)?;
             let a: replay::Archive =
                 get(&db.conn, &format!("archive:{n}"))?.context("unproved archive")?;
             ensure!(
@@ -978,7 +995,7 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
             let delivery = r2::Delivery {
                 epoch: n,
                 directory: plan.output_dir(),
-                receipt_directory: db.dir.join("ops").join(id.to_string()).join("receipts"),
+                receipt_directory: op.join("receipts"),
                 reader_plan: r2::Bound {
                     path: reader.path.clone(),
                     sha256: reader.sha256.clone(),
@@ -1025,11 +1042,10 @@ fn cpu_candidates(cores: &[usize], in_use: &BTreeSet<usize>) -> Result<Vec<usize
 fn queue_charge(mut available: u64, pending: &mut [(bool, i64, u64, u64)]) -> u64 {
     pending.sort_unstable();
     let start = available;
-    let mut delivery_reserved = false;
-    for &(producer, _, _, bytes) in pending.iter() {
-        if bytes <= available && (producer || !delivery_reserved) {
+    // Distinct deliveries can overlap. Each needs its own staging window.
+    for &(_, _, _, bytes) in pending.iter() {
+        if bytes <= available {
             available -= bytes;
-            delivery_reserved |= !producer;
         }
     }
     start - available
@@ -1149,7 +1165,6 @@ fn fit(
         .saturating_add(get::<u64>(&db.conn, "storage_overlap_bytes")?.unwrap_or_default());
     let mut pending = Vec::new();
     let mut running = 0;
-    let mut publishing = false;
     let mut resuming = 0;
     let new_intake = matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire)
         && get::<Option<String>>(&db.conn, "gate:storage")?
@@ -1181,10 +1196,13 @@ fn fit(
         }
         if let Some(id) = other.operation {
             let job = effect(db, id)?;
-            publishing |= matches!(job.action, Action::Deliver { .. });
-            // SDK users have distinct immutable source names and epoch
-            // destinations. Only canonical delivery needs the global lock.
-            if matches!(job.action, Action::Deliver { .. }) && e.phase == Phase::LocalChecks {
+            // An older controller's starting guardian may still need to
+            // acquire the exclusive account lock before publishing its owner.
+            if e.phase == Phase::LocalChecks
+                && job.generation != db.generation
+                && other.owner.is_none()
+                && matches!(job.action, Action::Deliver { .. })
+            {
                 return Ok(None);
             }
             in_use.extend(job.cpus);
@@ -1282,11 +1300,6 @@ fn fit(
                 bytes,
             ));
         }
-    }
-    // Only one publisher can run. A live publisher already holds its full
-    // staging reserve, and sequential deliveries can reuse that space.
-    if publishing {
-        pending.retain(|(producer, ..)| *producer);
     }
     disk = disk.saturating_add(queue_charge(h.free.saturating_sub(disk), &mut pending));
     let free = cpu_candidates(&h.cores, &in_use)?;
@@ -1420,6 +1433,18 @@ fn admit(
         }
     }
     for mut e in ready {
+        // Reconciliation can precede placement by hours. A replacement
+        // controller must still run the approved remedy on this attempt.
+        if !gate(
+            &db.conn,
+            &format!("retry:{}", e.epoch),
+            repair::check_retry_dispatch(&db.conn, &e, cfg, &release.source_revision),
+        )? {
+            continue;
+        }
+        if retirement::awaiting_cache_review(&db.conn, &e)? {
+            continue;
+        }
         let key = format!("fit:{}", e.epoch);
         let checked = fit(db, &e, cfg, &plan, offload.as_ref());
         let Ok(fitted) = checked else {
@@ -1469,6 +1494,19 @@ fn admit(
             !e.imported,
             "imported lane must finish restoration and enrollment first"
         );
+        // Backfill around an older exclusive publisher without consuming
+        // an attempt. The guardian independently holds this shared lease
+        // for its lifetime, including across a controller restart.
+        let _publisher = if e.phase == Phase::LocalChecks {
+            let Some(lease) =
+                executor::publication_lease(&executor::lock_root()?, &cfg.destination)?
+            else {
+                continue;
+            };
+            Some(lease)
+        } else {
+            None
+        };
         let id = Uuid::new_v4();
         let prepare = (|| -> Result<Order> {
             allocate(db, &mut e)?;
@@ -1704,6 +1742,9 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
  let changed=c.execute("UPDATE effects SET result=? WHERE id=? AND result IS NULL AND epoch=?",params![serde_json::to_string(r)?,order.id.to_string(),n])?;
  ensure!(changed==1,"duplicate result");e.operation=None;e.owner=None;
  let hash=evidence(c,n,"drain",&drain)?;
+ if matches!(order.action,Action::Replay | Action::Deliver{..}){
+    repair::clear_retry_dispatch(c,n)?;
+ }
  if !success{
  let message=r.error.as_deref().unwrap_or("unsuccessful closure");
  if relief::confirmed(c,order,r)? {
@@ -1751,7 +1792,7 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
  put(c,&format!("archive:{n}"),&a)?;evidence(c,n,"archive",&a)?;
  record_measurement(c,e,order,"completed",true)?;
  put(c,&format!("cleanup:{n}:{}",e.attempt),&hash)?;
- e.transition(Phase::LocalChecks,"Sealed archive waiting for the exclusive uploader")?;
+ e.transition(Phase::LocalChecks,"Sealed archive ready for delivery")?;
  }
  Action::Deliver{plan,..}=>{
  let v=&r.result;
@@ -2075,12 +2116,13 @@ mod retirement;
 fn retire(
     db: &State,
     cfg: &Config,
+    revision: &str,
     preferred: Option<storage::ResumeRequest>,
     release_until: (i64, bool),
     pin: Option<&r2::Bound>,
 ) -> Result<storage::Maintenance> {
     let entries = storage::explain(&db.conn, &db.config.node)?;
-    retirement::sweep_failed(db, &entries)?;
+    retirement::sweep_failed_bound(db, &entries, Some((cfg, revision)))?;
     // No implicit adoption of existing local directories, even if a legacy
     // directory happens to have the right basename or its process disappears.
     for e in db
@@ -2229,7 +2271,12 @@ fn retain_failed(c: &Connection, e: &mut Epoch, reason: &str) -> Result<()> {
     );
     if !e.artifacts.is_empty() {
         ensure!(e.artifacts.len() == 3, "partial failed assignment");
-        let archived = json!({"approval":get::<String>(c,"approved_config")?,"attempt":e.attempt,"artifacts":e.artifacts,"epoch":e.epoch,"reason":reason,"sample":e.sample});
+        let mut archived = json!({"approval":get::<String>(c,"approved_config")?,"attempt":e.attempt,"artifacts":e.artifacts,"epoch":e.epoch,"reason":reason,"sample":e.sample});
+        if reason == repair::RETRY {
+            archived["retry"] = json!(
+                repair::pending_retry(c, e.epoch)?.context("missing verified replay restart")?
+            );
+        }
         evidence(c, e.epoch, "superseded", &archived)?;
         put(
             c,
@@ -2242,7 +2289,12 @@ fn retain_failed(c: &Connection, e: &mut Epoch, reason: &str) -> Result<()> {
     e.archive_bytes = 0;
     Ok(())
 }
+#[cfg(test)]
 fn repair_tick(db: &State, cfg: &repair::Config) -> Result<bool> {
+    repair_tick_bound(db, cfg, None)
+}
+
+fn repair_tick_bound(db: &State, cfg: &repair::Config, runtime: Option<&Config>) -> Result<bool> {
     let mut changed = false;
     for out in repair::tick(db, cfg)? {
         let mut e = db.epoch(out.epoch)?;
@@ -2250,21 +2302,51 @@ fn repair_tick(db: &State, cfg: &repair::Config) -> Result<bool> {
             e.phase == Phase::Repair && e.operation.is_none() && e.attempt == out.attempt,
             "superseded ticket"
         );
+        // Store requires autocommit for its independent generation fence.
+        // Hold its exclusive lock across disposition, including the final
+        // handback checks, so a maintenance batch cannot move these bytes.
+        let sealed = if out.retry && out.patch.is_none() {
+            get::<replay::Archive>(&db.conn, &format!("archive:{}", out.epoch))?
+        } else {
+            None
+        };
+        let _storage = if sealed.is_some() || out.diagnosis == repair::RETRY {
+            ensure!(e.artifacts.len() == 3, "missing retry artifacts");
+            let s = store(db)?;
+            if let Some(a) = &sealed {
+                ensure!(
+                    a.epoch == e.epoch
+                        && a.path
+                            == s.path(e.artifacts[2])?
+                                .join(format!("epoch-{}.jet", e.epoch)),
+                    "unbound prior archive"
+                );
+            } else {
+                for &id in &e.artifacts {
+                    s.path(id)?;
+                }
+            }
+            Some(s)
+        } else {
+            None
+        };
         db.transaction(|c| {
+            if out.diagnosis == repair::RETRY
+                && !repair::accept_retry(
+                    db,
+                    runtime.context("retry needs an enrolled release")?,
+                    &out,
+                )?
+            {
+                return Ok(());
+            }
             repair::record(c, &out)?;
             e.transition(Phase::ValidateFix, &out.reason)?;
             record(c, &mut e, "validated_diagnosis")?;
             if out.retry && out.patch.is_none() {
                 e.transition(Phase::Reconcile, "Recheck before retry")?;
                 record(c, &mut e, "repair_complete")?;
-                let sealed: Option<replay::Archive> = get(c, &format!("archive:{}", out.epoch))?;
-                if let Some(a) = sealed {
-                    ensure!(
-                        e.artifacts.len() == 3
-                            && a.path
-                                .starts_with(store(db)?.recorded_path(e.artifacts[2])?),
-                        "unbound prior archive"
-                    );
+                if sealed.is_some() {
                     e.transition(
                         Phase::LocalChecks,
                         "Repeat delivery checks with original archive",
@@ -2274,6 +2356,10 @@ fn repair_tick(db: &State, cfg: &repair::Config) -> Result<bool> {
                     Phase::Acquire | Phase::Preflight | Phase::Reconcile | Phase::Planned
                 ) {
                     e.transition(Phase::Planned, "Revalidate before download")?;
+                } else if matches!(out.retry_from, Phase::Warmup | Phase::Generate)
+                    && out.diagnosis == repair::RETRY
+                {
+                    retain_failed(c, &mut e, repair::RETRY)?;
                 } else if matches!(out.retry_from, Phase::Warmup | Phase::Generate)
                     && out.diagnosis == "transfer"
                     && get::<String>(c, &format!("transient:{}:{}", e.epoch, e.attempt))?.is_some()
@@ -2285,7 +2371,11 @@ fn repair_tick(db: &State, cfg: &repair::Config) -> Result<bool> {
                         "Replay attempt requires a reviewed restart point",
                     )?
                 }
-                e.restart_after = now() + 60;
+                e.restart_after = if out.diagnosis == repair::RETRY {
+                    0
+                } else {
+                    now() + 60
+                };
             } else {
                 // A provider outage left a backoff on this ticket. Once a
                 // final diagnosis arrives, an expired wait is not a retry.
@@ -2462,6 +2552,7 @@ pub fn approve(
             &release.source_revision,
             digest,
         )?;
+        repair::clear_retry_dispatch(c, epoch)?;
         put(c, "approved_config", &digest)?;
         put(c, "approved_runtime", &config.runtime_hash(&release)?)?;
         e.transition(Phase::Reconcile, "Qualified repair release approved")?;
@@ -2609,6 +2700,8 @@ fn process_requests(db: &State, live: bool, between_batches: bool) -> Result<boo
                     }
                     "replan" => {}
                     "recheck" => {
+                        let counter = get::<i64>(c, "lane-agent-recheck")?.unwrap_or_default();
+                        put(c, "lane-agent-recheck", &counter.saturating_add(1))?;
                         put(c, "gcloud_retry", &0)?;
                         put(c, "gcloud_checked", &0)?;
                     }
@@ -3001,14 +3094,17 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             Poll::default()
         };
         dirty |= workers.changed;
-        if enabled.is_some() && !workers.unresolved && !db.paused()? && !stop.load(Ordering::SeqCst)
+        if let Some(active) = enabled
+            && !workers.unresolved
+            && !db.paused()?
+            && !stop.load(Ordering::SeqCst)
         {
             if let Some(worker) = &mut recovery {
                 gate(
                     &db.conn,
                     "investigation",
                     worker
-                        .investigate(db)
+                        .investigate(db, &active.cfg)
                         .context("Replay investigation evidence or queue unavailable"),
                 )?;
             }
@@ -3053,7 +3149,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 dirty |= matches!(port, Ok(true));
                 gate(&db.conn, "scratch_handoff", port.map(|_| ()))?;
                 let mut preferred = None;
-                let repair = repair_tick(db, &cfg.repairs);
+                let repair = repair_tick_bound(db, &cfg.repairs, Some(cfg));
                 dirty |= matches!(repair, Ok(true));
                 gate(&db.conn, "repair", repair.map(|_| ()))?;
                 if !db.paused()? && snapshot_ok(db, cfg)? {
@@ -3082,6 +3178,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 {
                     let other = db.maintenance()?;
                     let config = cfg.clone();
+                    let revision = release.source_revision.clone();
                     let until = (
                         release.valid_until,
                         release.scratch_cleanup_prefix.as_deref()
@@ -3089,7 +3186,14 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                     );
                     let offload = release.offload.clone();
                     maintenance = Some(thread::spawn(move || {
-                        retire(&other, &config, preferred, until, offload.as_ref())
+                        retire(
+                            &other,
+                            &config,
+                            &revision,
+                            preferred,
+                            until,
+                            offload.as_ref(),
+                        )
                     }));
                     last_gc = now();
                 }

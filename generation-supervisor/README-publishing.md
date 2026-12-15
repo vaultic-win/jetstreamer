@@ -1,10 +1,11 @@
 # Publishing epochs to R2
 
-The foreground controller inventories the entire campaign. Its executor runs
-one qualified `jetstreamer-r2` process for one assigned epoch at a time.
-The controller writes progress separately. **A remote pair alone never earns
-landing credit.** Keep local bytes and evidence until the original operation
-has passed acceptance.
+The foreground controller inventories the entire campaign. It can publish
+distinct assigned epochs in parallel with one qualified `jetstreamer-r2`
+process per epoch. Each delivery needs a free lane, dedicated CPU placement,
+RAM and its own staging space. The controller writes progress separately.
+**A remote pair alone never earns landing credit.** Keep local bytes and
+evidence until the original operation has passed acceptance.
 
 ## Install and enroll
 
@@ -93,6 +94,13 @@ terminal and drain evidence plus a caller-supplied all-host inactivity check,
 including on recovery. A missing local PID never authorizes removal.
 
 ## Delivery and recovery
+
+Each guardian holds an exclusive epoch lock through verification, upload,
+readback and commit. It also holds a shared lock on the destination account.
+An older guardian holding that lock exclusively can finish before new
+deliveries start. Restarting the controller preserves the running guardians,
+their resource reservations and their separate operation journals. Each
+upload still uses 64 MiB parts with up to eight concurrent requests.
 
 The executor binds a `r2::SupervisorPlan` to the UUID, attempt, generation,
 destination, uploader hash, archive size and digest, reader plan and any owned

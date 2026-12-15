@@ -1,0 +1,21 @@
+name: Generation supervisor
+on:
+  pull_request:
+    branches: [account-updates]
+    paths:
+      - 'generation-supervisor/**'
+      - '.github/workflows/generation-supervisor.yaml'
+permissions:
+  contents: read
+jobs:
+  supervisor:
+    name: generation-supervisor tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the standalone supervisor
+        working-directory: generation-supervisor
+        run: cargo test --locked

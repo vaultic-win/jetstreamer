@@ -166,6 +166,37 @@ On failure, newer guardians can save a private `ops/<operation-id>/replay-failur
 
 To request advice, add `--investigate-replay` to the controller’s [`run --repair-source` command](README.md#run-import-checks-alongside-scheduling), keeping `--revision` and `--codex`. This permits paid model calls with selected private evidence and pinned source. Only pending tickets for stopped local replay failures with valid receipts qualify. An isolated agent without tools reviews each ticket once. If the provider is unavailable, the controller limits retries of the model call. Advice cannot approve a fix or trigger a replay retry. The repair broker below has separate controls.
 
+## Dedicated repair goals
+
+For ongoing repairs, replace `--investigate-replay` with `--repair-lanes` on the same controller. Keep `--repair-source`, `--revision` and `--codex`. Each eligible stopped epoch gets a private Codex thread, a native goal and a durable conversation. This mode uses paid Astra Ultra calls via the enrolled Codex provider. The server checks the model and effort on thread creation and resume. The agent receives filtered diagnostics, selected source excerpts and prior observations. It has no shell tools, GitHub credentials, worker controls or R2 access. Never paste credentials into a chat.
+
+An unexplained crash deserves investigation. A signal or coincident exit time alone proves neither exhaustion nor a code defect. When a guardian proves a memory, runtime or disk limit, the coordinator checks for a real resource correction and a fresh fit. The source agent investigates unsupported behavior in `account-updates`. Transport retries retain their separate policy.
+
+The coordinator waits for the matching terminal goal and completed turn before asking for a JSON disposition. An advancing goal has no elapsed-time cutoff. Invalid output receives a specific correction in the same thread. A failed provider call for overload, high demand, rate limiting or disconnection resumes that thread with backoff, up to one hour between attempts. These failures consume no replay attempts. The controller rechecks ownership, failure and drain receipts before acting.
+
+| Outcome | Controller action |
+|---|---|
+| `request_more_time` | Continue with the next source focus or submit an exact edit for review. |
+| `reset_goal` | Reissue the investigation goal in this thread, keeping the conversation and failed attempt. |
+| `offload_for_capacity` | Allow a limited parking window only under measured pressure and the ordinary storage checks. |
+| `resolved_retry` | Require the completed goal, exact current one-use retry basis, matching stage policy, and fresh admission checks. |
+
+The reply includes `outcome`, `focus`, `advice`, `basis` and the boolean `restart_stage`. Only a retry can supply a basis. A fresh replay uses `true`. After physical drain, only the verified superseded numeric accounts cache can retire through the storage collector. Preserve partial archives, inputs, prior attempts and diagnostics. Verification uses `false`, a fresh operation directory and the sealed archive. Preserve prior upload intents, receipts and remote objects. Other outcomes use an empty basis and `false`. No answer can supply a removal path, command or permission to weaken verification.
+
+### Repair pull requests
+
+Only the coordinator can publish a proposed source edit. It checks the exact file, pinned source and syntax, constructs the commit with the repository identity in a disposable bare repository and opens a content-addressed epoch branch against `vaultic-win/jetstreamer:account-updates`. It does not execute the proposal on the coordinator. GitHub must report successful checks including the applicable test job, approval from an independent repository writer on the exact head and a clean merge. Failed checks or requested changes go back to the same agent. A changed head, stale base or failed check cannot trigger a merge. After merging, the coordinator verifies the remote ancestry, the merged tree and the candidate blob. The goal stays unresolved until an independently qualified execution release contains that fix and the retry checks pass. GitHub’s merge API can pin the head but cannot atomically pin the base. Keep the base protected against concurrent changes. A mismatch in the resulting merge parents blocks handback. Merging does not replace a production binary.
+
+The controller needs a working SSH agent and GitHub CLI in `/usr/bin/gh` or `/home/ubuntu/.local/bin/gh`. Supply a repository-scoped GitHub credential to the coordinator through `GH_TOKEN` or a private owner-only, single-link file at `/home/ubuntu/.config/generation-supervisor/github.token`. The file is read on demand so access can be restored without a controller restart. Keep it outside campaign state. Missing access keeps the proposal pending. No direct branch push substitutes for a PR.
+
+Use `diagnose` in a private terminal to inspect the session and decision history. Encrypted scratch carries the approved conversation with its epoch. Imported text cannot authorize actions. For the exceptional **operator intervention** state, print and copy the locked resume command. Close that chat before requesting a recheck.
+
+```sh
+"$GS" --state "$STATE" diagnose --epoch 290 --resume-command
+# After the resumed session closes
+"$GS" --state "$STATE" control recheck
+```
+
 ## Optional repair broker
 
 The default keeps tickets queued. Enabling repairs authorizes external disclosure of structured diagnostics, prior repair turns, pinned rule sections and the explicitly selected source blobs. Review the exact pinned revision and source files before enabling this. Use an absolute canonical `repairs.repository` and set `repairs.revision` to the release's full commit. Its Horizon R2 skill must match the approved rules digest. Set `enabled` to true and keep `model` exactly `gpt-astra-ultra`. Default `concurrency` is 1, `max_failures` 3 and `timeout_secs` 300. Provide `OPENAI_API_KEY` only to the trusted controller. The broker checks the official model endpoint and each Responses API model ID. An unavailable or unconfirmed model leaves the ticket queued. There is no alternate model or custom proxy.

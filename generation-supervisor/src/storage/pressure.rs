@@ -218,6 +218,11 @@ pub fn plan_pressure(d: &DiskPressure, eligible_cleanup: bool, cold: &[ColdSet])
 
 impl Store<'_> {
     pub fn pressure(&self, d: &DiskPressure, offers: &[ColdSet]) -> Result<PressurePlan> {
+        let (cleanup, candidates) = self.pressure_candidates(offers)?;
+        Ok(plan_pressure(d, cleanup, &candidates))
+    }
+
+    pub(super) fn pressure_candidates(&self, offers: &[ColdSet]) -> Result<(bool, Vec<ColdSet>)> {
         let mut candidates = vec![];
         let mut cleanup = false;
         for summary in explain(self.db, &self.node)? {
@@ -250,6 +255,6 @@ impl Store<'_> {
                 candidates.push(c.clone());
             }
         }
-        Ok(plan_pressure(d, cleanup, &candidates))
+        Ok((cleanup, candidates))
     }
 }

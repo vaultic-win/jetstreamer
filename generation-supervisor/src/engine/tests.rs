@@ -181,11 +181,18 @@ fn queue_backfills_around_oversized_requests_but_respects_real_priority() {
             100,
             &mut [(true, 1, 212, 80), (false, 1, 210, 20), (false, 2, 211, 20)]
         ),
-        100
+        40
     );
     assert_eq!(
         queue_charge(100, &mut [(false, 1, 210, 20), (false, 2, 211, 20)]),
-        20
+        40
+    );
+    assert_eq!(
+        queue_charge(
+            100,
+            &mut [(true, 1, 212, 60), (false, 1, 210, 20), (false, 2, 211, 20)]
+        ),
+        100
     );
 }
 

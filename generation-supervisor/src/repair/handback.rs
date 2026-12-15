@@ -1,0 +1,1006 @@
+//! Only the coordinator can mint a retry opportunity. The agent can return
+//! the exact token, never choose an operation, command, limit or release.
+use super::*;
+use crate::{engine, executor::Action, planner, replay, storage};
+use incident::Incident;
+use state::{get, put};
+
+pub(crate) const RETRY: &str = "verified_lane_retry";
+
+pub(super) fn claimed(db: &State, id: &str) -> Result<bool> {
+    Ok(
+        get::<i64>(&db.conn, "lane-agent-generation")? == Some(db.generation)
+            && get::<Value>(&db.conn, &format!("lane-agent:{id}"))?.is_some(),
+    )
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub(super) struct Grant {
+    // The token expires with the controller and the exact affected attempt.
+    pub(super) generation: i64,
+    id: String,
+    // The fingerprint deliberately excludes attempt, time, host observations,
+    // ticket and provider text. The same remedy cannot finance another try.
+    fingerprint: String,
+    // A committed remedy must still be in effect when the lane runs,
+    // even after a controller restart or a wait for capacity.
+    #[serde(default)]
+    dispatch: String,
+    #[serde(default)]
+    stage: String,
+    #[serde(default)]
+    restart_stage: bool,
+    reason: String,
+}
+
+impl Grant {
+    fn disposition(phase: Phase) -> Option<(&'static str, bool)> {
+        match phase {
+            Phase::Warmup | Phase::Generate => Some(("replay", true)),
+            Phase::LocalChecks
+            | Phase::Upload
+            | Phase::Readback
+            | Phase::Playback
+            | Phase::Commit => Some(("verification", false)),
+            _ => None,
+        }
+    }
+
+    fn matches_phase(&self, t: &Ticket) -> bool {
+        Self::disposition(t.failed_phase) == Some((self.stage.as_str(), self.restart_stage))
+    }
+
+    fn basis(&self) -> Value {
+        json!({"id":self.id,"reason":self.reason,"stage":self.stage,"restart_stage":self.restart_stage})
+    }
+
+    fn controller_turn(&self) -> Value {
+        json!({"status":"agent_handback","basis":self.id,"reason":self.reason,
+            "stage":self.stage,"restart_stage":self.restart_stage})
+    }
+
+    fn accepts(&self, basis: &str, restart_stage: bool) -> bool {
+        self.id == basis && self.restart_stage == restart_stage
+    }
+
+    fn new(
+        generation: i64,
+        t: &Ticket,
+        release: &str,
+        dispatch: String,
+        correction: &Value,
+        reason: &str,
+    ) -> Result<Self> {
+        let (stage, restart_stage) =
+            Self::disposition(t.failed_phase).context("unsupported retry stage")?;
+        let fingerprint = sha(serde_json::to_vec(&(t.epoch, correction))?);
+        let id = sha(serde_json::to_vec(&(
+            generation,
+            &t.id,
+            t.attempt,
+            &t.evidence,
+            release,
+            &dispatch,
+            &fingerprint,
+            stage,
+            restart_stage,
+        ))?);
+        Ok(Self {
+            generation,
+            id,
+            fingerprint,
+            dispatch,
+            stage: stage.into(),
+            restart_stage,
+            reason: reason.into(),
+        })
+    }
+
+    fn marker(&self, epoch: u64) -> String {
+        format!("lane-retry-used:{epoch}:{}", self.fingerprint)
+    }
+
+    fn outcome(&self, t: &Ticket) -> Outcome {
+        Outcome {
+            epoch: t.epoch,
+            ticket: t.id.clone(),
+            attempt: t.attempt,
+            diagnosis: RETRY.into(),
+            retry_from: t.failed_phase,
+            reason: self.reason.clone(),
+            patch: None,
+            proof: None,
+            retry: true,
+        }
+    }
+}
+
+// Bind this epoch's qualified plan and execution limits. A fresh ownership
+// lease, lane-count adjustment or independent assignment can coexist with it.
+fn dispatch_scope(
+    cfg: &engine::Config,
+    plan: &replay::ReplayPlan,
+    revision: &str,
+) -> Result<String> {
+    let l = &cfg.limits;
+    Ok(sha(serde_json::to_vec(&(
+        plan,
+        cfg.replay.private_tails.get(&plan.epoch),
+        &cfg.destination,
+        &cfg.uploader,
+        &cfg.rules,
+        revision,
+        l.ram_per_lane,
+        l.ram_floor,
+        l.cpu_per_lane,
+        l.max_runtime_secs,
+        l.floor,
+        l.guard_margin,
+        l.staging,
+        l.vm_maps,
+    ))?))
+}
+
+fn pending_key(epoch: u64) -> String {
+    format!("lane-retry-pending:{epoch}")
+}
+
+pub(crate) fn pending_retry(c: &Connection, epoch: u64) -> Result<Option<String>> {
+    get(c, &pending_key(epoch))
+}
+
+// Replay approval covers the fresh attempt from preflight through replay.
+// Delivery approval only covers the existing archive and its original attempt.
+pub(crate) fn check_retry_dispatch(
+    c: &Connection,
+    e: &Epoch,
+    cfg: &engine::Config,
+    revision: &str,
+) -> Result<()> {
+    let Some(receipt) = pending_retry(c, e.epoch)? else {
+        return Ok(());
+    };
+    let plan = cfg.plan(e.epoch)?;
+    check_pending(c, e, &receipt, &dispatch_scope(cfg, &plan, revision)?)
+}
+
+fn check_pending(c: &Connection, e: &Epoch, receipt: &str, scope: &str) -> Result<()> {
+    let proof = evidence(c, e.epoch, "lane_retry", receipt)?;
+    let t = lookup(c, proof["ticket"].as_str().context("missing retry ticket")?)?;
+    let g: Grant = serde_json::from_value(proof["grant"].clone())?;
+    let failure = evidence(c, e.epoch, "repair_failure", &t.evidence)?;
+    let prior: [Uuid; 3] = serde_json::from_value(failure["artifacts"].clone())?;
+    let bound = match t.failed_phase {
+        Phase::Warmup | Phase::Generate if e.artifacts.is_empty() => {
+            matches!(e.phase, Phase::Reconcile | Phase::Planned) && e.attempt == t.attempt
+        }
+        Phase::Warmup | Phase::Generate => {
+            matches!(
+                e.phase,
+                Phase::Reconcile
+                    | Phase::Planned
+                    | Phase::Preflight
+                    | Phase::Acquire
+                    | Phase::Warmup
+            ) && Some(e.attempt) == t.attempt.checked_add(1)
+                && e.artifacts.len() == 3
+                && e.artifacts.iter().all(|id| !prior.contains(id))
+        }
+        Phase::LocalChecks | Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit => {
+            e.phase == Phase::LocalChecks && e.attempt == t.attempt && e.artifacts == prior
+        }
+        _ => false,
+    };
+    ensure!(
+        bound
+            && g.matches_phase(&t)
+            && t.epoch == e.epoch
+            && proof["attempt"] == t.attempt
+            && proof["failure"] == t.evidence
+            && get::<String>(c, &g.marker(e.epoch))?.as_deref() == Some(receipt)
+            && digest(scope, 64)
+            && g.dispatch == scope,
+        "retry requires the original approved correction and attempt"
+    );
+    Ok(())
+}
+
+// An old or merely staged decision cannot authorize retirement. Require the
+// committed replay grant and both sides of the disposition for this ticket.
+pub(crate) fn replay_restart(db: &State, e: &Epoch, receipt: &str) -> Result<Value> {
+    let c = &db.conn;
+    let n = e.epoch;
+    let proof = evidence(c, n, "lane_retry", receipt)?;
+    let t = lookup(c, proof["ticket"].as_str().context("missing retry ticket")?)?;
+    let g: Grant = serde_json::from_value(proof["grant"].clone())?;
+    let out = g.outcome(&t);
+    let turn = |role: &str| -> Result<Value> {
+        let raw: String = c.query_row(
+            "SELECT message FROM turns WHERE epoch=? AND ticket=? AND role=? ORDER BY seq DESC LIMIT 1",
+            params![n, t.id, role], |r| r.get(0))?;
+        Ok(serde_json::from_str(&raw)?)
+    };
+    ensure!(
+        g.restart_stage
+            && g.matches_phase(&t)
+            && t.epoch == n
+            && t.attempt == e.attempt
+            && t.session == format!("{}:{n}", db.config.id)
+            && proof
+                == json!({"ticket":t.id,"epoch":n,"attempt":t.attempt,"failure":t.evidence,
+                "grant":g,"generation":g.generation})
+            && pending_retry(c, n)?.as_deref() == Some(receipt)
+            && get::<String>(c, &g.marker(n))?.as_deref() == Some(receipt)
+            && evidence_seq(c, &t.id)? == 0
+            && turn("failure")? == json!(t)
+            && turn("controller")? == g.controller_turn()
+            && turn("parent")? == json!(out)
+            && c.query_row::<bool, _, _>(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE epoch=?1 AND kind='lane_retry_verified'
+                    AND data=?2) AND EXISTS(SELECT 1 FROM tickets WHERE epoch=?1 AND id=?3
+                    AND result=?4 AND rowid=(SELECT MAX(rowid) FROM tickets WHERE epoch=?1))",
+                params![
+                    n,
+                    serde_json::to_string(receipt)?,
+                    t.id,
+                    serde_json::to_string(&out)?
+                ],
+                |r| r.get(0)
+            )?,
+        "unverified replay restart"
+    );
+    let failure = evidence(c, n, "repair_failure", &t.evidence)?;
+    ensure!(
+        failure["campaign"] == json!(db.config.id)
+            && failure["epoch"] == n
+            && failure["attempt"] == e.attempt
+            && failure["phase"] == json!(t.failed_phase)
+            && failure["reason_sha"] == t.reason_sha
+            && failure["archive_bytes"] == 0,
+        "changed replay incident"
+    );
+    Ok(failure)
+}
+
+// Only a drained replay/delivery or an explicit reviewed replacement ends
+// this constraint. Losing a dispatch acknowledgement must preserve it.
+pub(crate) fn clear_retry_dispatch(c: &Connection, epoch: u64) -> Result<()> {
+    ensure!(
+        !c.is_autocommit(),
+        "clear retry in the terminal transaction"
+    );
+    c.execute("DELETE FROM settings WHERE k=?", [pending_key(epoch)])?;
+    Ok(())
+}
+
+fn correction(
+    case: &Incident,
+    p: &replay::ReplayPlan,
+    uploader: &str,
+    l: &planner::Limits,
+) -> Result<Option<(Value, &'static str)>> {
+    let old = &case.order;
+    let is_replay = matches!(old.action, Action::Replay);
+    let exhausted = case.exhausted()?;
+    let stage = if is_replay { "replay" } else { "delivery" };
+    let memory = if is_replay {
+        l.ram_per_lane
+    } else {
+        l.ram_per_lane.min(32 * planner::GIB)
+    };
+    if exhausted == Some(incident::Limit::Memory) {
+        if memory > old.memory
+            && planner::host(&old.plan.output_dir())?.ram >= l.ram_floor.saturating_add(memory)
+        {
+            return Ok(Some((
+                json!([stage, "memory", memory]),
+                "A larger enrolled memory limit and measured host headroom cover the guardian's OOM event",
+            )));
+        }
+        return Ok(None);
+    }
+    if exhausted == Some(incident::Limit::Runtime) {
+        return Ok((is_replay && l.max_runtime_secs > old.runtime).then(|| {
+            (
+                json!([stage, "runtime", l.max_runtime_secs]),
+                "The enrolled replay runtime exceeds the exhausted limit",
+            )
+        }));
+    }
+    if exhausted == Some(incident::Limit::Disk) {
+        let enough = old
+            .disk_floor
+            .max(l.floor)
+            .saturating_add(l.guard_margin)
+            .saturating_add(l.staging.max(old.budget));
+        if fs2::available_space(old.plan.output_dir())? > enough {
+            return Ok(Some((
+                json!([stage, "disk"]),
+                "Measured free space now covers the original operation budget above the guard floor",
+            )));
+        }
+        return Ok(None);
+    }
+    match &old.action {
+        Action::Replay => {
+            let code = |plan: &replay::ReplayPlan| {
+                json!([
+                    plan.node.sha256,
+                    plan.worker.sha256,
+                    plan.slot_ranges.as_ref().map(|r| &r.sha256)
+                ])
+            };
+            Ok((code(p) != code(&old.plan)).then(|| {
+                (
+                    json!([stage, "release", code(p)]),
+                    "Enrolled replay binaries or qualified slot ranges changed",
+                )
+            }))
+        }
+        Action::Deliver { plan, .. } => {
+            let reader = &p
+                .reader
+                .as_ref()
+                .context("missing qualified reader")?
+                .sha256;
+            let changed =
+                plan.uploader_sha256 != uploader || plan.delivery.reader_plan.sha256 != *reader;
+            Ok(changed.then(|| {
+                (
+                    json!([stage, "release", uploader, reader]),
+                    "Enrolled uploader or qualified reader changed for the retained archive",
+                )
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
+// No Store::open in a controller transaction. Recheck the exact inventory
+// rows here. The engine uses Store::path for physical inode and mount checks
+// immediately before entering the disposition transaction.
+fn custody(db: &State, case: &Incident, e: &Epoch) -> Result<bool> {
+    use storage::{Kind, Phase::*};
+    let c = &db.conn;
+    let n = e.epoch;
+    let job = &case.order;
+    let replay = matches!(job.action, Action::Replay);
+    let creator = format!("e{n}-a{}", e.attempt);
+    let consumer = format!("replay-{n}-{}", e.attempt);
+    let ledger = storage::explain(c, &db.config.node)?;
+    let root = db.config.root.join(format!("epoch-{n}"));
+    let roles = [
+        (Kind::Snapshot, job.plan.snapshot_dir()),
+        (Kind::Cache, job.plan.cache_path()),
+        (Kind::Archive, job.plan.output_dir()),
+    ];
+    if e.artifacts.len() != 3
+        || db.epochs()?.iter().any(|other| {
+            other.epoch != n && other.artifacts.iter().any(|id| e.artifacts.contains(id))
+        })
+    {
+        return Ok(false);
+    }
+    for (i, (id, (kind, path))) in e.artifacts.iter().zip(roles).enumerate() {
+        let Some(row) = ledger.iter().find(|a| a.id == *id) else {
+            return Ok(false);
+        };
+        if row.kind != kind
+            || row.creator != creator
+            || row.epoch != n
+            || root.join(id.to_string()) != path
+        {
+            return Ok(false);
+        }
+        if i != 2 && !replay {
+            // Replay inputs may already have retired after the archive seal.
+            continue;
+        }
+        if !matches!(row.phase, Writing | Retained | Cleared)
+            || row.consumers.is_empty()
+            || row
+                .consumers
+                .iter()
+                .any(|x| x != &creator && !(i == 0 && x == &consumer))
+            || path.canonicalize()? != path
+            || !path.is_dir()
+        {
+            return Ok(false);
+        }
+    }
+    if get::<Value>(c, &format!("superseded:{n}:{}", e.attempt))?.is_some()
+        || c.query_row::<bool, _, _>(
+            "SELECT EXISTS (SELECT 1 FROM landings WHERE epoch=?)",
+            [n],
+            |r| r.get(0),
+        )?
+    {
+        return Ok(false);
+    }
+    let archive = get::<replay::Archive>(c, &format!("archive:{n}"))?;
+    let prior = get::<Uuid>(c, &format!("delivery:{n}"))?;
+    match &job.action {
+        Action::Replay => Ok(archive.is_none()
+            && prior.is_none()
+            && e.archive_bytes == 0
+            && e.inventory == "missing"
+            && !job.dir.join("archive-batch.json").try_exists()?
+            && get::<Value>(c, &format!("cleanup:{n}:{}", e.attempt))?.is_none()),
+        Action::Deliver { plan, .. } => {
+            let Some(a) = archive else { return Ok(false) };
+            if prior != Some(job.id)
+                || a.epoch != n
+                || a.bytes != plan.archive_length
+                || a.sha256 != plan.archive_sha256
+                || a.path != job.plan.archive_path()
+                || job.dir.join("delivery/landing.json").try_exists()?
+            {
+                return Ok(false);
+            }
+            let digest = sha(serde_json::to_vec(&a)?);
+            ensure!(
+                evidence(c, n, "archive", &digest)? == json!(a),
+                "changed archive receipt"
+            );
+            job.plan.revalidate_archive(&a)?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn grant(db: &State, cfg: &engine::Config, epoch: u64, ticket: &str) -> Result<Option<Grant>> {
+    let c = &db.conn;
+    if db.paused()?
+        || get::<bool>(c, "drain")?.unwrap_or(false)
+        || get::<i64>(c, "generation")? != Some(db.generation)
+        || !cfg.assigned.contains(&epoch)
+    {
+        return Ok(None);
+    }
+    let Some(case) = incident::lane(db, epoch, ticket)? else {
+        return Ok(None);
+    };
+    if incident_count(c, &case.ticket)? > cfg.repairs.max_failures {
+        return Ok(None);
+    }
+    let e = db.epoch(epoch)?;
+    if !engine::ready_for_dispatch(db, &e)?
+        || e.private_tail != cfg.replay.private_tails.get(&epoch).copied()
+    {
+        return Ok(None);
+    }
+    let p = cfg.plan(epoch)?;
+    let old = &case.order.plan;
+    if p.snapshot != old.snapshot
+        || (matches!(case.order.action, Action::Deliver { .. })
+            && p.manifest_fingerprint != old.manifest_fingerprint)
+        || p.private_tail != old.private_tail
+        || matches!(&case.order.action,Action::Deliver{plan,..} if plan.destination!=cfg.destination)
+    {
+        return Ok(None);
+    }
+    let Some((proof, reason)) = correction(&case, &p, &cfg.uploader.sha256, &cfg.limits)? else {
+        return Ok(None);
+    };
+    let release = sha(serde_json::to_vec(cfg)?);
+    if !custody(db, &case, &e)? {
+        return Ok(None);
+    }
+    let current = cfg.validate(db)?;
+    if !current.exclusive.contains(&epoch) || current.valid_until <= now() {
+        return Ok(None);
+    }
+    let g = Grant::new(
+        db.generation,
+        &case.ticket,
+        &release,
+        dispatch_scope(cfg, &p, &current.source_revision)?,
+        &proof,
+        reason,
+    )?;
+    if get::<Value>(c, &g.marker(epoch))?.is_some() {
+        return Ok(None);
+    }
+    p.verify_enrollment()?;
+    Ok(Some(g))
+}
+
+pub(crate) fn retry_basis(
+    db: &State,
+    cfg: &engine::Config,
+    epoch: u64,
+    ticket: &str,
+) -> Result<Option<Value>> {
+    let q = queue(&db.conn, ticket)?;
+    if q.ready.is_some() || q.running.is_some() {
+        return Ok(None);
+    }
+    Ok(grant(db, cfg, epoch, ticket)?.map(|g| g.basis()))
+}
+
+pub(crate) fn request_retry(
+    db: &State,
+    cfg: &engine::Config,
+    epoch: u64,
+    ticket: &str,
+    basis: &str,
+    restart_stage: bool,
+) -> Result<bool> {
+    let c = &db.conn;
+    ensure!(
+        !c.is_autocommit(),
+        "request handback in the controller transaction"
+    );
+    let mut q = queue(c, ticket)?;
+    if !digest(basis, 64) || q.ready.is_some() || q.running.is_some() || !claimed(db, ticket)? {
+        return Ok(false);
+    }
+    let Some(g) = grant(db, cfg, epoch, ticket)? else {
+        return Ok(false);
+    };
+    if !g.accepts(basis, restart_stage) {
+        return Ok(false);
+    }
+    let t = lookup(c, ticket)?;
+    q.config = sha(serde_json::to_vec(&cfg.repairs)?);
+    q.evidence_seq = evidence_seq(c, ticket)?;
+    q.ready = Some(g.outcome(&t));
+    journal(c, &t, "controller", &g.controller_turn())?;
+    q.handback = Some(g);
+    put(c, &key(ticket), &q)?;
+    Ok(true)
+}
+
+/// Recompute mutable facts at the last transaction boundary. A lost basis
+/// leaves both the ticket and the artifacts under the same agent.
+pub(crate) fn accept_retry(db: &State, cfg: &engine::Config, out: &Outcome) -> Result<bool> {
+    let c = &db.conn;
+    ensure!(
+        !c.is_autocommit(),
+        "accept handback in the disposition transaction"
+    );
+    let current = grant(db, cfg, out.epoch, &out.ticket)?;
+    consume(db, out, current.as_ref())
+}
+
+fn consume(db: &State, out: &Outcome, current: Option<&Grant>) -> Result<bool> {
+    let c = &db.conn;
+    let mut q = queue(c, &out.ticket)?;
+    let t = lookup(c, &out.ticket)?;
+    let g = q.handback.as_ref().context("unbound retry")?;
+    ensure!(
+        q.ready.as_ref() == Some(out) && out == &g.outcome(&t),
+        "substituted retry"
+    );
+    if !g.matches_phase(&t)
+        || g.generation != db.generation
+        || !claimed(db, &t.id)?
+        || current != Some(g)
+    {
+        q.ready = None;
+        q.handback = None;
+        put(c, &key(&t.id), &q)?;
+        journal(c, &t, "controller", &json!({"status":"stale_handback"}))?;
+        return Ok(false);
+    }
+    let receipt = state::evidence(
+        c,
+        t.epoch,
+        "lane_retry",
+        &json!({
+            "ticket":t.id,"attempt":t.attempt,"epoch":t.epoch,"failure":t.evidence,
+            "grant":g,"generation":db.generation
+        }),
+    )?;
+    c.execute(
+        "INSERT INTO settings(k,v) VALUES(?,?)",
+        params![g.marker(t.epoch), serde_json::to_string(&receipt)?],
+    )?;
+    c.execute(
+        "INSERT INTO settings(k,v) VALUES(?,?)",
+        params![pending_key(t.epoch), serde_json::to_string(&receipt)?],
+    )?;
+    state::event(c, Some(t.epoch), "lane_retry_verified", &receipt)?;
+    Ok(true)
+}
+
+pub(super) fn verified(c: &Connection, t: &Ticket, q: &Queue, out: &Outcome) -> Result<bool> {
+    let Some(g) = &q.handback else {
+        return Ok(out.diagnosis != RETRY);
+    };
+    let Some(receipt) = get::<String>(c, &g.marker(t.epoch))? else {
+        return Ok(false);
+    };
+    Ok(g.matches_phase(t)
+        && &g.outcome(t) == out
+        && get::<i64>(c, "generation")? == Some(g.generation)
+        && !get::<bool>(c, "pause")?.unwrap_or(true)
+        && !get::<bool>(c, "drain")?.unwrap_or(false)
+        && evidence(c, t.epoch, "lane_retry", &receipt)?
+            == json!({
+                "ticket":t.id,"attempt":t.attempt,"epoch":t.epoch,"failure":t.evidence,
+                "grant":g,"generation":g.generation
+            }))
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use crate::r2;
+
+    fn config(p: &replay::ReplayPlan) -> Result<engine::Config> {
+        let pin = json!({"path":"/test/bound","sha256":sha("bound")});
+        let mut cfg: engine::Config = serde_json::from_value(json!({
+            "destination":{"account":"a".repeat(32),"bucket":r2::BUCKET,"public_origin":r2::PUBLIC_ORIGIN},
+            "rules":pin,"uploader":pin,"ownership":pin,"assigned":[p.epoch],
+            "replay":replay::example_template()
+        }))?;
+        cfg.replay.manifests =
+            BTreeMap::from([(p.manifest.clone(), p.manifest_fingerprint.clone())]);
+        cfg.replay.node = p.node.clone();
+        cfg.replay.workers = BTreeMap::from([(replay::runtime(p.epoch)?.into(), p.worker.clone())]);
+        cfg.replay.reader = Some(p.node.clone());
+        Ok(cfg)
+    }
+
+    // Stage and consume a synthetic correction in the same transaction as
+    // the engine's test disposition. The controller and drain are genuine.
+    pub(crate) fn approve_replay_for_test(
+        db: &State,
+        epoch: u64,
+        id: &str,
+    ) -> Result<engine::Config> {
+        let c = &db.conn;
+        let case = incident::lane(db, epoch, id)?.unwrap();
+        let t = case.ticket;
+        let cfg = config(&case.order.plan)?;
+        let g = Grant::new(
+            db.generation,
+            &t,
+            "release",
+            dispatch_scope(&cfg, &cfg.plan(epoch)?, "approved")?,
+            &json!(["replay", "runtime", cfg.limits.max_runtime_secs]),
+            "new runtime",
+        )?;
+        let out = g.outcome(&t);
+        put(c, "pause", &false)?;
+        put(c, "lane-agent-generation", &db.generation)?;
+        put(c, &format!("lane-agent:{id}"), &json!({"status":"working"}))?;
+        put(
+            c,
+            &key(id),
+            &Queue {
+                handback: Some(g.clone()),
+                ready: Some(out.clone()),
+                ..Queue::default()
+            },
+        )?;
+        journal(c, &t, "controller", &g.controller_turn())?;
+        assert!(consume(db, &out, Some(&g))?);
+        record(c, &out)?;
+        Ok(cfg)
+    }
+
+    #[test]
+    fn restart_choice_is_bound_to_the_failed_stage() -> Result<()> {
+        let (_root, db, _, id) = engine::review_fixture(None)?;
+        let mut t = lookup(&db.conn, &id)?;
+        let grant = |t: &Ticket| {
+            Grant::new(
+                db.generation,
+                t,
+                "release",
+                sha("dispatch"),
+                &json!("fix"),
+                "fixed",
+            )
+        };
+        let original = grant(&t)?;
+        for (phase, stage, restart) in [
+            (Phase::Warmup, "replay", true),
+            (Phase::Generate, "replay", true),
+            (Phase::LocalChecks, "verification", false),
+            (Phase::Upload, "verification", false),
+            (Phase::Readback, "verification", false),
+            (Phase::Playback, "verification", false),
+            (Phase::Commit, "verification", false),
+        ] {
+            t.failed_phase = phase;
+            let g = grant(&t)?;
+            assert_eq!(
+                g.basis(),
+                json!({"id":g.id,"stage":stage,"restart_stage":restart,"reason":"fixed"})
+            );
+            assert_eq!(original.id == g.id, restart);
+            assert!(g.matches_phase(&t) && g.accepts(&g.id, restart));
+            assert!(!g.accepts(&g.id, !restart));
+            assert!(!g.accepts(&sha("foreign"), restart));
+            let mut stale = g.clone();
+            stale.restart_stage = !restart;
+            assert!(!stale.matches_phase(&t));
+            let mut old = g.basis();
+            old.as_object_mut().unwrap().remove("stage");
+            old.as_object_mut().unwrap().remove("restart_stage");
+            old["generation"] = json!(g.generation);
+            old["fingerprint"] = json!(g.fingerprint);
+            assert!(!serde_json::from_value::<Grant>(old)?.matches_phase(&t));
+        }
+        t.failed_phase = Phase::Acquire;
+        assert!(grant(&t).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn claimed_ticket_cannot_bypass_identical_incident_limit() -> Result<()> {
+        let (_root, db, n, id) = engine::review_fixture(None)?;
+        let case = incident::lane(&db, n, &id)?.unwrap();
+        let mut cfg = config(&case.order.plan)?;
+        cfg.repairs.max_failures = 1;
+        put(&db.conn, "pause", &false)?;
+        db.conn.execute(
+            "INSERT INTO tickets(rowid,id,epoch,incident,request,result)
+             SELECT 0,'earlier',epoch,incident,request,'{}' FROM tickets WHERE id=?",
+            [&id],
+        )?;
+        assert!(incident::lane(&db, n, &id)?.is_some());
+        assert_eq!(incident_count(&db.conn, &case.ticket)?, 2);
+        assert!(retry_basis(&db, &cfg, n, &id)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn stopped_attempt_needs_a_drain_and_exact_local_inventory() -> Result<()> {
+        let (_root, db, n, id) = engine::review_fixture(None)?;
+        let case = incident::lane(&db, n, &id)?.unwrap();
+        let e = db.epoch(n)?;
+        assert!(custody(&db, &case, &e)?);
+        assert_eq!(
+            lane_incident(&db, n, &id)?.unwrap()["phase"],
+            json!(Phase::Generate)
+        );
+        assert!(lane_incident(&db, n + 1, &id)?.is_none());
+        let mut foreign = e.clone();
+        foreign.artifacts.swap(1, 2);
+        assert!(!custody(&db, &case, &foreign)?);
+        db.save(&mut foreign, "changed")?;
+        assert!(lane_incident(&db, n, &id)?.is_none());
+        foreign.artifacts.swap(1, 2);
+        db.save(&mut foreign, "restored")?;
+        db.conn
+            .execute("DELETE FROM evidence WHERE kind='drain'", [])?;
+        assert!(lane_incident(&db, n, &id).is_err());
+        Ok(())
+    }
+
+    fn delivery(case: &mut Incident) {
+        let n = case.ticket.epoch;
+        let upload = sha("uploader");
+        case.order.plan.reader = Some(replay::Bound {
+            path: "/test/reader".into(),
+            sha256: sha("reader"),
+        });
+        case.order.action = Action::Deliver {
+            publisher: r2::Bound {
+                path: "/test/upload".into(),
+                sha256: upload.clone(),
+            },
+            plan: Box::new(r2::SupervisorPlan {
+                epoch: n,
+                attempt_id: format!("{n}-1"),
+                operation_id: case.order.id.to_string(),
+                generation: case.order.generation as u64,
+                destination: r2::Destination {
+                    account: "a".repeat(32),
+                    bucket: r2::BUCKET.into(),
+                    public_origin: r2::PUBLIC_ORIGIN.into(),
+                },
+                delivery: r2::Delivery {
+                    epoch: n,
+                    directory: case.order.plan.output_dir(),
+                    receipt_directory: case.order.dir.join("receipts"),
+                    reader_plan: r2::Bound {
+                        path: "/test/reader".into(),
+                        sha256: sha("reader"),
+                    },
+                    part_size_mib: 64,
+                    concurrency: 8,
+                },
+                archive_sha256: sha("archive"),
+                archive_length: 7,
+                staged_etag: None,
+                uploader_sha256: upload.clone(),
+            }),
+            verify: false,
+        };
+    }
+
+    #[test]
+    fn delivery_incident_keeps_only_the_drained_operation_projection() -> Result<()> {
+        let (_root, db, n, id) = engine::review_fixture(None)?;
+        let mut case = incident::lane(&db, n, &id)?.unwrap();
+        delivery(&mut case);
+        let mut e = db.epoch(n)?;
+        e.archive_bytes = 7;
+        let reason = "Local checks failed: private reader detail /redacted/private";
+        case.result.error = Some(reason.into());
+        // The child exited cleanly. The guardian failed its own checks.
+        case.result.exit = Some(0);
+        case.drain["exit"] = json!(0);
+        case.result.spec_sha256 = case.order.digest()?;
+        let result = serde_json::to_string(&case.result)?;
+        case.drain["result_sha256"] = json!(sha(&result));
+        let ticket = db.transaction(|c| {
+            c.execute("DELETE FROM tickets WHERE id=?", [id])?;
+            c.execute(
+                "UPDATE effects SET kind='local_checks',spec=?,result=? WHERE id=?",
+                params![
+                    serde_json::to_string(&case.order)?,
+                    result,
+                    case.order.id.to_string()
+                ],
+            )?;
+            state::record(c, &mut e, "delivery")?;
+            state::evidence(c, n, "drain", &case.drain)?;
+            issue(c, &e, Phase::Playback, reason)
+        })?;
+        let view = lane_incident(&db, n, &ticket)?.unwrap();
+        assert_eq!(view["phase"], json!(Phase::Playback));
+        assert_eq!(view["archive_sha256"], sha("archive"));
+        assert_eq!(view["reader_sha256"], sha("reader"));
+        assert!(!view.to_string().contains("/redacted/private"));
+        assert!(replay_incident(&db, n, &ticket)?.is_none());
+        let t = lookup(&db.conn, &ticket)?;
+        let mut cfg = config(&case.order.plan)?;
+        let scope = dispatch_scope(&cfg, &cfg.plan(n)?, "approved")?;
+        let g = Grant::new(
+            db.generation,
+            &t,
+            "release",
+            scope,
+            &json!(["delivery", "release"]),
+            "new reader",
+        )?;
+        let receipt = state::evidence(
+            &db.conn,
+            n,
+            "lane_retry",
+            &json!({
+                "ticket":t.id,"attempt":t.attempt,"epoch":n,"failure":t.evidence,
+                "grant":g,"generation":db.generation
+            }),
+        )?;
+        put(&db.conn, &g.marker(n), &receipt)?;
+        put(&db.conn, &pending_key(n), &receipt)?;
+        e.phase = Phase::LocalChecks;
+        check_retry_dispatch(&db.conn, &e, &cfg, "approved")?;
+        assert!(replay_restart(&db, &e, &receipt).is_err());
+        e.artifacts.swap(0, 2);
+        assert!(check_retry_dispatch(&db.conn, &e, &cfg, "approved").is_err());
+        e.artifacts.swap(0, 2);
+        cfg.uploader.sha256 = sha("old uploader");
+        assert!(check_retry_dispatch(&db.conn, &e, &cfg, "approved").is_err());
+        db.conn.execute("UPDATE effects SET kind='warmup'", [])?;
+        assert!(lane_incident(&db, n, &ticket)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn changed_release_must_address_the_failed_stage() -> Result<()> {
+        let (_root, db, n, id) = engine::review_fixture(None)?;
+        let mut case = incident::lane(&db, n, &id)?.unwrap();
+        let mut p = case.order.plan.clone();
+        let limits = planner::Limits::default();
+        let upload = sha("uploader");
+        let fix = |c: &Incident, p: &replay::ReplayPlan| correction(c, p, &upload, &limits);
+        assert!(fix(&case, &p)?.is_none());
+        p.reader = Some(replay::Bound {
+            path: "/test/reader".into(),
+            sha256: sha("reader"),
+        });
+        assert!(fix(&case, &p)?.is_none());
+        p.worker.sha256 = sha("repaired worker");
+        assert!(fix(&case, &p)?.is_some());
+        case.result.error = Some("Warm up failed: runtime limit reached".into());
+        case.order.runtime = limits.max_runtime_secs;
+        assert!(fix(&case, &p)?.is_none());
+        case.order.runtime -= 1;
+        let (proof, _) = fix(&case, &p)?.unwrap();
+        assert_eq!(proof, json!(["replay", "runtime", limits.max_runtime_secs]));
+        case.result.error = Some("Local checks failed: failed validation".into());
+        delivery(&mut case);
+        assert!(fix(&case, &p)?.is_none());
+        p.reader.as_mut().unwrap().sha256 = sha("repaired reader");
+        assert!(fix(&case, &p)?.is_some());
+        case.result.error = Some("Local checks failed: runtime limit reached".into());
+        assert!(fix(&case, &p)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn only_same_controller_and_same_basis_can_release_a_staged_retry_once() -> Result<()> {
+        let (_root, db, n, id) = engine::review_fixture(None)?;
+        let t = lookup(&db.conn, &id)?;
+        let mut cfg = config(&incident::lane(&db, n, &id)?.unwrap().order.plan)?;
+        cfg.limits.max_runtime_secs = 200;
+        let scope = dispatch_scope(&cfg, &cfg.plan(n)?, "approved")?;
+        let fix = json!(["replay", "runtime", 200]);
+        let grant = |generation, t: &Ticket| {
+            Grant::new(generation, t, "release", scope.clone(), &fix, "new limit")
+        };
+        let g = grant(db.generation, &t)?;
+        let mut later = t.clone();
+        later.attempt += 1;
+        later.id.push('a');
+        assert_ne!(g.id, grant(db.generation, &later)?.id);
+        assert_eq!(g.marker(n), grant(db.generation, &later)?.marker(n));
+        assert_ne!(g.id, grant(db.generation + 1, &t)?.id);
+        let out = g.outcome(&t);
+        let c = &db.conn;
+        put(c, "pause", &false)?;
+        put(c, "lane-agent-generation", &db.generation)?;
+        put(
+            c,
+            &format!("lane-agent:{id}"),
+            &json!({"status":"working","turns":1,"failures":0,"repeated":0,
+                "last_answer":"","focus":"replay","due":0,"generation":db.generation,
+                "context":"","recheck":0,"offload_until":0}),
+        )?;
+        assert!(tick(&db, &Config::default())?.is_empty());
+        assert!(queue(c, &id)?.blocker.is_empty());
+        let stage = || {
+            put(
+                c,
+                &key(&id),
+                &Queue {
+                    handback: Some(g.clone()),
+                    ready: Some(out.clone()),
+                    ..Queue::default()
+                },
+            )
+        };
+        stage()?;
+        assert!(db.transaction(|c| record(c, &out)).is_err());
+        assert!(!db.transaction(|_| consume(&db, &out, None))?);
+        assert!(queue(c, &id)?.ready.is_none());
+        assert!(get::<String>(c, &g.marker(n))?.is_none());
+        stage()?;
+        assert_eq!(tick(&db, &Config::default())?, vec![out.clone()]);
+        db.transaction(|c| {
+            assert!(consume(&db, &out, Some(&g))?);
+            record(c, &out)
+        })?;
+        assert!(get::<String>(c, &g.marker(n))?.is_some());
+        assert!(db.transaction(|_| consume(&db, &out, Some(&g))).is_err());
+        assert!(db.transaction(|c| record(c, &out)).is_err());
+        // A crash after disposition must not let the old runtime back in.
+        let dir = db.dir.clone();
+        drop(db);
+        let db = State::open(&dir, None, true)?;
+        let c = &db.conn;
+        let mut e = db.epoch(n)?;
+        e.phase = Phase::Reconcile;
+        e.artifacts.clear();
+        cfg.ownership.sha256 = sha("renewed");
+        cfg.limits.max_lanes += 1;
+        check_retry_dispatch(c, &e, &cfg, "approved")?;
+        e.phase = Phase::Warmup;
+        e.attempt += 1;
+        e.artifacts = vec![Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+        check_retry_dispatch(c, &e, &cfg, "approved")?;
+        assert!(check_retry_dispatch(c, &e, &cfg, "other").is_err());
+        e.attempt += 1;
+        assert!(check_retry_dispatch(c, &e, &cfg, "approved").is_err());
+        e.attempt -= 1;
+        cfg.limits.max_runtime_secs -= 1;
+        assert!(check_retry_dispatch(c, &e, &cfg, "approved").is_err());
+        cfg.limits.max_runtime_secs += 1;
+        cfg.replay.node.sha256 = sha("reverted");
+        assert!(check_retry_dispatch(c, &e, &cfg, "approved").is_err());
+        assert!(clear_retry_dispatch(c, n).is_err());
+        db.transaction(|c| clear_retry_dispatch(c, n))?;
+        assert!(get::<String>(c, &pending_key(n))?.is_none());
+        assert!(get::<String>(c, &g.marker(n))?.is_some());
+        Ok(())
+    }
+}

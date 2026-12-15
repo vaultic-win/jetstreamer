@@ -57,6 +57,13 @@ pub(crate) fn intent(db: &State, e: &Epoch, t: i64) -> Result<Intent> {
             reason: "ownership or prior handoff unresolved",
         });
     }
+    if let Some(until) = crate::recovery::lane::local_until(db, e)? {
+        return Ok(if until > t {
+            RepairLocal { until }
+        } else {
+            Offload
+        });
+    }
     if let Some(until) = repair_deadline(db, e)?
         && t < until
     {

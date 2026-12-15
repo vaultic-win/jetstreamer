@@ -25,9 +25,16 @@ use std::{
 };
 use uuid::Uuid;
 
+mod handback;
 mod incident;
 pub(crate) mod provider;
-pub(crate) use incident::replay_incident;
+#[cfg(test)]
+pub(crate) use handback::tests::approve_replay_for_test;
+pub(crate) use handback::{
+    RETRY, accept_retry, check_retry_dispatch, clear_retry_dispatch, pending_retry, replay_restart,
+    request_retry, retry_basis,
+};
+pub(crate) use incident::{lane_incident, replay_incident};
 pub(crate) mod resources;
 mod sandbox;
 pub use resources::{ResourceRequest, resource_request};
@@ -516,6 +523,8 @@ struct Queue {
     config: String,
     evidence_seq: i64,
     ready: Option<Outcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handback: Option<handback::Grant>,
 }
 fn key(id: &str) -> String {
     format!("repair:{id}")
@@ -527,6 +536,13 @@ fn evidence_seq(c: &Connection, id: &str) -> Result<i64> {
     Ok(c.query_row(
         "SELECT COALESCE(MAX(seq),0) FROM turns WHERE ticket=? AND role='evidence'",
         [id],
+        |r| r.get(0),
+    )?)
+}
+fn incident_count(c: &Connection, t: &Ticket) -> Result<u32> {
+    Ok(c.query_row(
+        "SELECT COUNT(*) FROM tickets WHERE epoch=? AND incident=?",
+        params![t.epoch, t.incident],
         |r| r.get(0),
     )?)
 }
@@ -567,6 +583,7 @@ pub fn record(c: &Connection, out: &Outcome) -> Result<()> {
     ensure!(
         pending(c, &t)?
             && q.ready.as_ref() == Some(out)
+            && handback::verified(c, &t, &q, out)?
             && evidence_seq(c, &t.id)? == q.evidence_seq,
         "stale or unvalidated repair outcome"
     );
@@ -692,11 +709,26 @@ struct Stopped {
 }
 
 fn stopped_replay(db: &State, epoch: u64, id: &str) -> Option<Stopped> {
+    stopped(db, epoch, id, false)
+}
+
+fn stopped(db: &State, epoch: u64, id: &str, delivery: bool) -> Option<Stopped> {
     let c = &db.conn;
     let t = lookup(c, id).ok()?;
     if t.epoch != epoch
         || t.session != format!("{}:{epoch}", db.config.id)
-        || !matches!(t.failed_phase, Phase::Warmup | Phase::Generate)
+        || !(if delivery {
+            matches!(
+                t.failed_phase,
+                Phase::LocalChecks
+                    | Phase::Upload
+                    | Phase::Readback
+                    | Phase::Playback
+                    | Phase::Commit
+            )
+        } else {
+            matches!(t.failed_phase, Phase::Warmup | Phase::Generate)
+        })
         || !pending(c, &t).ok()?
     {
         return None;
@@ -704,7 +736,10 @@ fn stopped_replay(db: &State, epoch: u64, id: &str) -> Option<Stopped> {
     let f = evidence(c, epoch, "repair_failure", &t.evidence).ok()?;
     let action = &f["diagnostics"]["actions"][0];
     let exit: Option<u8> = serde_json::from_value(action.get("exit")?.clone()).ok()?;
-    if exit == Some(0)
+    // A delivery child can exit successfully and still fail the guardian's
+    // independent acceptance. The matching failed result, error, drain and
+    // absence of a landing remain mandatory for its handback.
+    if (exit == Some(0) && !delivery)
         || action["guard_safe"] != false
         || f["campaign"] != json!(db.config.id)
         || f["epoch"] != epoch
@@ -717,15 +752,18 @@ fn stopped_replay(db: &State, epoch: u64, id: &str) -> Option<Stopped> {
     let op = action["id"].as_str()?;
     let (spec, result): (String, String) = c
         .query_row(
-            "SELECT spec,result FROM effects WHERE id=? AND epoch=? AND kind='warmup'",
-            params![op, epoch],
+            "SELECT spec,result FROM effects WHERE id=? AND epoch=? AND kind=?",
+            params![op, epoch, if delivery { "local_checks" } else { "warmup" }],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .ok()?;
     let order: Value = serde_json::from_str(&spec).ok()?;
     let r: Value = serde_json::from_str(&result).ok()?;
-    (order["action"] == "Replay"
-        && order["id"] == op
+    ((if delivery {
+        order["action"]["Deliver"].is_object()
+    } else {
+        order["action"] == "Replay"
+    }) && order["id"] == op
         && order["attempt"] == t.attempt
         && action["spec_sha"] == sha(&spec)
         && r["spec_sha256"] == action["spec_sha"]
@@ -1099,12 +1137,17 @@ pub fn tick(db: &State, cfg: &Config) -> Result<Vec<Outcome>> {
         }
         let seq = evidence_seq(&db.conn, &t.id)?;
         if state.running.is_some()
+            || state
+                .handback
+                .as_ref()
+                .is_some_and(|g| g.generation != db.generation)
             || state.evidence_seq != seq
             || (!state.config.is_empty() && state.config != cfg_sha)
         {
             // An interrupted response never authorizes a retry. Rehydrate
             // from the last committed turn and record the discontinuity.
             state.ready = None;
+            state.handback = None;
             state.running = None;
             state.due = 0;
             state.config = cfg_sha.clone();
@@ -1121,18 +1164,18 @@ pub fn tick(db: &State, cfg: &Config) -> Result<Vec<Outcome>> {
             })?;
         }
         if let Some(out) = state.ready {
-            results.push(out);
+            if state.handback.is_none() || !paused {
+                results.push(out);
+            }
             continue;
         }
-        if paused || state.due > now() {
+        // Agent ownership is generation-scoped. A handback already staged
+        // above has priority, but never start a second investigator.
+        if paused || state.due > now() || handback::claimed(db, &t.id)? {
             continue;
         }
         state.config = cfg_sha.clone();
-        let failures: u32 = db.conn.query_row(
-            "SELECT COUNT(*) FROM tickets WHERE epoch=? AND incident=?",
-            params![t.epoch, t.incident],
-            |r| r.get(0),
-        )?;
+        let failures = incident_count(&db.conn, &t)?;
         if failures > cfg.max_failures {
             let out = escalation(
                 &t,

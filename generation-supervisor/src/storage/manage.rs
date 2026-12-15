@@ -4,12 +4,14 @@
 //! Production scratch uses a campaign-bound directory, encryption and the
 //! existing destination login. Older private marker enrollments stay separate.
 use super::*;
+mod spills;
 use crate::{
     planner::{self, Limits, Plan},
     state::{self, State},
 };
 use rusqlite::OptionalExtension;
 use serde_json::json;
+use spills::Spills;
 
 // Admission adds this u64 to the device reservation on every fit. Only
 // unfinished transfer bytes belong here. Installed trees are already charged
@@ -794,8 +796,8 @@ fn schedule_restore(
     due.iter().find(|r| r.fits(d)).map(|r| r.id)
 }
 
-/// A runnable warmup may take the next batch from one unrelated automatic
-/// spill. The outbound files are still local and its staging is still booked.
+/// A runnable warmup may take the next batch from unrelated automatic
+/// spills. All outbound files remain local and their staging stays booked.
 /// Leave removals, installs, manual transfers and other restores serialized.
 fn interruptible_spill(
     s: &Store<'_>,
@@ -816,31 +818,30 @@ fn interruptible_spill(
     if snapshot.phase != RemoteOnly || snapshot.kind != Kind::Snapshot || snapshot.lane.is_some() {
         return Ok(None);
     }
-    let mut outbound = None;
+    let mut outbound = false;
     for row in rows {
         match row.phase {
-            Reserved | Uploading | Verifying
-                if outbound.is_none() && row.epoch != snapshot.epoch =>
-            {
-                outbound = Some(row);
-            }
-            Allocated | Writing | Retained | Cleared | RemoteOnly | Removed => {}
+            Reserved | Uploading | Verifying if row.epoch != snapshot.epoch => {}
+            Allocated | Writing | Retained | Cleared | RemoteOnly | Removed => continue,
             _ => return Ok(None),
         }
+        let a = s.load(row.id)?;
+        let set = a.set.as_ref().context("missing pending spill")?;
+        ensure!(
+            a.phase == row.phase && Some(set.id()?) == row.scratch_set,
+            "spill changed"
+        );
+        if !set.automatic(&a, scope)? {
+            return Ok(None);
+        }
+        s.lane_fence(&a)?;
+        s.verify_dir(&a)?;
+        s.check_tree(&a)?;
+        outbound = true;
     }
-    let Some(row) = outbound else { return Ok(None) };
-    let a = s.load(row.id)?;
-    let set = a.set.as_ref().context("missing pending spill")?;
-    ensure!(
-        a.phase == row.phase && Some(set.id()?) == row.scratch_set,
-        "spill changed"
-    );
-    if !set.automatic(&a, scope)? {
+    if !outbound {
         return Ok(None);
     }
-    s.lane_fence(&a)?;
-    s.verify_dir(&a)?;
-    s.check_tree(&a)?;
     // Keep the measured writer-rate guard as well as the candidate's peak.
     let hard = DiskPressure {
         candidate_peak: r.peak,
@@ -942,43 +943,10 @@ fn offer(
     l: &Limits,
 ) -> Result<Option<ColdSet>> {
     let e = db.epoch(a.epoch)?;
-    let policy = policy::intent(db, &e, now())?;
-    if !matches!(policy, policy::Intent::Dispatch | policy::Intent::Offload) {
+    if !a.portable_idle(&e) && !a.cold(&e) {
         return Ok(None);
     }
-    let deadline = if a.proofs.contains_key(&Gate::Yielded) && a.cold(&e) {
-        i64::MAX
-    } else if a.portable_idle(&e) {
-        let Some(next) = s.lanes.get(&a.id) else {
-            return Ok(None);
-        };
-        s.lane_fence(a)?;
-        next.unwrap_or(i64::MAX)
-    } else if a.cold(&e) {
-        let f = plan
-            .epochs
-            .iter()
-            .find(|f| f.epoch == a.epoch)
-            .context("missing forecast")?;
-        // A speculative start for a status-blocked or oversized lane is
-        // not a reservation. A known short retry still avoids a round trip.
-        if policy == policy::Intent::Dispatch
-            && lane_bytes(db, &e, l)?
-                <= plan
-                    .free
-                    .saturating_sub(plan.floor)
-                    .saturating_sub(plan.growth)
-        {
-            f.start
-        } else if e.phase == state::Phase::Warmup
-            && e.restart_after > now()
-            && crate::engine::ready_for_dispatch(db, &e)?
-        {
-            e.restart_after
-        } else {
-            i64::MAX
-        }
-    } else {
+    let Some(next_use_in_secs) = next_use(s, db, a, plan, l, &e)? else {
         return Ok(None);
     };
     let upload_and_verify_secs = scratch_seconds(a.manifest.logical(), None, l);
@@ -990,8 +958,58 @@ fn offer(
         staging: l.staging,
         upload_and_verify_secs,
         restore_secs,
-        next_use_in_secs: deadline.saturating_sub(now()).saturating_sub(120).max(0) as u64,
+        next_use_in_secs,
     }))
+}
+
+fn next_use(
+    s: &Store<'_>,
+    db: &State,
+    a: &Artifact,
+    plan: &Plan,
+    l: &Limits,
+    e: &state::Epoch,
+) -> Result<Option<u64>> {
+    let policy = policy::intent(db, e, now())?;
+    if !matches!(policy, policy::Intent::Dispatch | policy::Intent::Offload) {
+        return Ok(None);
+    }
+    let deadline = if a.proofs.contains_key(&Gate::Yielded) {
+        i64::MAX
+    } else if a.lane.is_some() {
+        let Some(next) = s.lanes.get(&a.id) else {
+            return Ok(None);
+        };
+        s.lane_fence(a)?;
+        next.unwrap_or(i64::MAX)
+    } else {
+        let f = plan
+            .epochs
+            .iter()
+            .find(|f| f.epoch == a.epoch)
+            .context("missing forecast")?;
+        // A speculative start for a status-blocked or oversized lane is
+        // not a reservation. A known short retry still avoids a round trip.
+        if policy == policy::Intent::Dispatch
+            && lane_bytes(db, e, l)?
+                <= plan
+                    .free
+                    .saturating_sub(plan.floor)
+                    .saturating_sub(plan.growth)
+        {
+            f.start
+        } else if e.phase == state::Phase::Warmup
+            && e.restart_after > now()
+            && crate::engine::ready_for_dispatch(db, e)?
+        {
+            e.restart_after
+        } else {
+            i64::MAX
+        }
+    };
+    Ok(Some(
+        deadline.saturating_sub(now()).saturating_sub(120).max(0) as u64,
+    ))
 }
 
 /// Only the bytes not already included in filesystem usage are reserved.
@@ -1220,7 +1238,9 @@ pub(crate) fn can_prepare_resume(
         return Ok(rows
             .iter()
             .filter(|r| matches!(r.phase, Reserved | Uploading | Verifying))
-            .any(|r| r.bytes >= shortfall));
+            .map(|r| u128::from(r.bytes))
+            .sum::<u128>()
+            >= u128::from(shortfall));
     }
     let plan = planner::latest(&db.conn)?.context("missing restore forecast")?;
     let mut store = managed_store(db)?;
@@ -1275,8 +1295,8 @@ pub(crate) fn can_prepare_resume(
             >= shortfall as u128)
 }
 
-/// Run on a blocking owner thread under the campaign lock. Make one new
-/// transfer decision per iteration, then recompute from measured availability.
+/// Run one bounded transfer batch on a blocking owner thread under the
+/// campaign lock, then recompute from measured availability.
 /// No pressure condition alters an artifact's release policy.
 pub fn maintain(db: &State, limits: &Limits, cfg: Option<&ScratchScope>) -> Result<()> {
     rotate(db, limits, cfg, None, None, None, None).map(|_| ())
@@ -1488,7 +1508,6 @@ pub(crate) fn rotate(
         }
         let t = now();
         let due = if pending {
-            offers.clear();
             match (request, cfg) {
                 (Some(req), Some(scope)) if active && !idle_spill && !storage_only => {
                     interruptible_spill(&store, &rows, scope, req, &restores, &d, t)?
@@ -1505,10 +1524,23 @@ pub(crate) fn rotate(
                 })
                 .or(first)
         };
-        if due.is_some() {
+        let mut spills = if active && due.is_none() {
+            Spills::from_pending(
+                &store,
+                db,
+                cfg.context("missing scope")?,
+                &rows,
+                &plan,
+                limits,
+                &restores,
+            )?
+        } else {
+            None
+        };
+        if spills.as_ref().is_none_or(|s| s.full()) || (pending && preferred.is_some()) {
             offers.clear();
         }
-        if due.is_none() && !pending {
+        if due.is_none() && !offers.is_empty() {
             let before: Vec<_> = offers.iter().map(|c| c.id).collect();
             // The emergency outbound floor is never a replay budget.
             if !idle_spill {
@@ -1529,7 +1561,10 @@ pub(crate) fn rotate(
             d.safe_spill_secs = d.safe_spill_secs.max(min);
         }
         prefer_idle_imports(&d, &store.lanes, &mut offers);
-        let decision = store.pressure(&d, &offers)?;
+        let decision = match &mut spills {
+            Some(s) => s.plan(&store, &rows, &d, &offers)?,
+            None => store.pressure(&d, &offers)?,
+        };
         let spill = matches!(decision.next, PressureAction::ReserveSpill(_));
         // A large queued lane is a soft target. Only measured writer
         // pressure and actual transfer intents can stall smaller fits.
@@ -1554,8 +1589,9 @@ pub(crate) fn rotate(
                 _ => None,
             };
             if let Some((action,id)) = choice {
+                let group = spills.as_ref().map(|s| s.ids.as_slice()).unwrap_or_default();
                 let item = rows.iter().find(|r| r.id == id).context("lost transfer input")?;
-                state::put(c, "storage_choice", &json!({"at":t,"action":action,"artifact":id,"epoch":item.epoch,"plan":plan.id,"allocated_bytes":item.bytes}))?;
+                state::put(c, "storage_choice", &json!({"at":t,"action":action,"artifact":id,"epoch":item.epoch,"plan":plan.id,"allocated_bytes":item.bytes,"spill_group":group}))?;
             }
             StorageHold::save(
                 c, db.generation,
@@ -1610,7 +1646,7 @@ pub(crate) fn rotate(
         } else {
             R2Scratch::enrolled(db, cfg)?
         };
-        if !pending && due.is_none() && matches!(decision.next, PressureAction::ReserveSpill(_)) {
+        if spill {
             if cfg.campaign.is_some() {
                 b = b.renew_cleanup(db, &store)?;
             }
@@ -1620,6 +1656,9 @@ pub(crate) fn rotate(
         }
         store.parts_left.set(Some(archive::BATCH));
         dispatched = true;
+        if let Some(group) = spills.filter(|s| s.ids.len() > 1) {
+            return group.run(&store, db, limits, &d, &plan, &b);
+        }
         dispatch(
             &store,
             db,
@@ -1717,7 +1756,7 @@ fn dispatch(
         Vec::new()
     };
     // A restore reservation already covers its own staged files. Book the
-    // paused spill separately on the first batch and every subsequent renewal.
+    // paused spills separately on the first batch and every subsequent renewal.
     let mut booked = d.clone();
     if pending && (due.is_some() || work.iter().any(|row| row.phase == Restoring)) {
         for row in work
@@ -1736,8 +1775,9 @@ fn dispatch(
         work.sort_by_key(|r| match r.phase {
             DeletePending | Deleting | Restored => 0,
             Restoring | Installing => 1,
-            Reserved | Uploading | Verifying | Parked | Evicting => 2,
-            _ => 3,
+            Parked | Evicting => 2,
+            Reserved | Uploading | Verifying => 3,
+            _ => 4,
         });
         for row in work {
             match row.phase {
@@ -1786,6 +1826,17 @@ fn dispatch(
                     if matches!(row.phase, Restoring | Reserved | Uploading | Verifying) {
                         let set = a.set.as_ref().context("missing transfer budget")?;
                         let old = set.reservation();
+                        // Even when a manual intent forces serial recovery,
+                        // every other active staging reservation still counts.
+                        let mut budget = d.clone();
+                        if row.phase != Restoring {
+                            budget.committed_growth = d
+                                .committed_growth
+                                .max(d.forecast_growth)
+                                .checked_add(d.restore_overlap.saturating_sub(old.staging))
+                                .context("sibling staging overflow")?;
+                        }
+                        let d = &budget;
                         if set.controller()?.is_some()
                             && (old.expires_at <= now().saturating_add(60)
                                 || old.floor != d.floor

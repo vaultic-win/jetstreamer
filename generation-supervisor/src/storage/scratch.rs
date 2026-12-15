@@ -1,4 +1,5 @@
 pub(crate) mod transfer;
+mod upload;
 
 use super::remote::{Removal, valid_tag};
 use super::*;
@@ -448,7 +449,8 @@ impl Store<'_> {
     /// Reserve one closed tree. Reissuing park while interrupted continues the
     /// same keys. A fresh spill after a completed restore always gets a new set.
     pub fn park(&self, id: Uuid, plan: Parking, b: &dyn ScratchBackend) -> Result<Uuid> {
-        self.park_as(id, plan, b, None)
+        let mut a = self.reserve_spill(id, plan, b, None)?;
+        self.finish_spill(&mut a, b)
     }
 
     pub(super) fn park_for_controller(
@@ -458,9 +460,20 @@ impl Store<'_> {
         reservation: Reservation,
         b: &dyn ScratchBackend,
     ) -> Result<Uuid> {
+        let mut a = self.reserve_controller_spill(id, restart_cursor, reservation, b)?;
+        self.finish_spill(&mut a, b)
+    }
+
+    pub(super) fn reserve_controller_spill(
+        &self,
+        id: Uuid,
+        restart_cursor: String,
+        reservation: Reservation,
+        b: &dyn ScratchBackend,
+    ) -> Result<Artifact> {
         let set = Uuid::new_v4();
         let controller = format!("controller-{set}");
-        self.park_as(
+        self.reserve_spill(
             id,
             Parking {
                 consumers: BTreeSet::from([controller.clone()]),
@@ -472,13 +485,13 @@ impl Store<'_> {
         )
     }
 
-    fn park_as(
+    fn reserve_spill(
         &self,
         id: Uuid,
         plan: Parking,
         b: &dyn ScratchBackend,
         controller: Option<(Uuid, String)>,
-    ) -> Result<Uuid> {
+    ) -> Result<Artifact> {
         let mut a = self.load(id)?;
         self.lane_fence(&a)?;
         self.bind_scope(b.scope())?;
@@ -583,9 +596,18 @@ impl Store<'_> {
             );
             self.renew(&mut a, plan.reservation)?;
         }
-        let set = a.set.as_ref().unwrap().contents(&a, b.scope())?.set;
+        Ok(a)
+    }
+
+    fn finish_spill(&self, a: &mut Artifact, b: &dyn ScratchBackend) -> Result<Uuid> {
+        let set = a
+            .set
+            .as_ref()
+            .context("missing spill")?
+            .contents(a, b.scope())?
+            .set;
         if a.phase != RemoteOnly {
-            self.resume(&mut a, b)?;
+            self.resume(a, b)?;
         }
         Ok(set)
     }
@@ -711,174 +733,6 @@ impl Store<'_> {
             "UPDATE storage_objects SET etag=?,uploaded_at=unixepoch() WHERE set_id=? AND ordinal=? AND binding=? AND etag IS NULL AND delete_intent IS NULL AND absent_at IS NULL",
             params![tag, o.set.to_string(), o.ordinal, o.key()]
         )? == 1, "duplicate upload acknowledgement");
-        Ok(())
-    }
-
-    /// Read-only preparation and create-only writes run on transport workers.
-    /// The controller alone checks leases, mutates SQLite and commits the index.
-    fn send_batch(
-        &self,
-        a: &Artifact,
-        c: &Contents,
-        dir: &File,
-        b: &dyn ScratchBackend,
-        batch: Vec<&Object>,
-    ) -> Result<()> {
-        let set = a.set.as_ref().context("missing upload reservation")?;
-        enum Action {
-            Acknowledged(String),
-            Create(Vec<u8>),
-        }
-        let prepared = parallel::transfer(b, batch, |backend, o| {
-            let data = if o.manifest {
-                let bytes = set.manifest.as_bytes();
-                o.verify(bytes)?;
-                bytes.to_owned()
-            } else {
-                archive::read(dir, &c.source, o)?
-            };
-            if let Some(d) = backend.fetch(o)? {
-                o.verify(&d.body)?;
-                return Ok((o, Action::Acknowledged(d.etag)));
-            }
-            Ok((o, Action::Create(data)))
-        });
-        let mut writes = vec![];
-        for result in prepared {
-            let (o, action) = result?;
-            match action {
-                Action::Acknowledged(tag) => self.acknowledge(o, tag)?,
-                Action::Create(data) => writes.push((o, data)),
-            }
-        }
-        if !writes.is_empty() {
-            self.scratch_mutation_fence(a)?;
-            set.reservation.verify(&self.root, 0)?;
-            let results = parallel::transfer(b, writes, |backend, (o, body)| {
-                Ok((o, backend.put_if_absent(o, &body)?))
-            });
-            // Persist successful siblings even when another response was lost.
-            let mut error = None;
-            for response in results {
-                match response {
-                    Ok((o, tag)) => self.acknowledge(o, tag)?,
-                    Err(e) => {
-                        error.get_or_insert(e);
-                    }
-                }
-            }
-            if let Some(e) = error {
-                return Err(e);
-            }
-        }
-        Ok(())
-    }
-
-    fn verify_batch(&self, b: &dyn ScratchBackend, batch: Vec<(&Object, String)>) -> Result<()> {
-        let checked = parallel::transfer(b, batch, |backend, (o, tag)| {
-            Self::read_back(backend, o, &tag)?;
-            Ok(o)
-        });
-        for item in checked {
-            let o = item?;
-            ensure!(self.db.execute(
-                "UPDATE storage_objects SET verified=?,verified_at=unixepoch() WHERE set_id=? AND ordinal=? AND binding=?",
-                params![self.generation, o.set.to_string(), o.ordinal, o.key()])? == 1, "scratch binding conflict");
-        }
-        Ok(())
-    }
-
-    fn upload(
-        &self,
-        a: &mut Artifact,
-        c: &Contents,
-        b: &dyn ScratchBackend,
-        objects: &[Object],
-    ) -> Result<()> {
-        if a.phase == Reserved {
-            self.save_with(
-                a,
-                Uploading,
-                "reserved immutable objects",
-                &c.set.to_string(),
-                |tx| Self::record_objects(tx, objects),
-            )?;
-        }
-        use archive::BATCH;
-        if a.phase == Uploading {
-            self.verify_dir(a)?;
-            self.check_unused(a)?;
-            let (parent, name) = self.location(a)?;
-            let dir = local::open_dir(&parent, &name)?;
-            let (manifest, data) = objects.split_last().context("missing manifest")?;
-            let mut batch = vec![];
-            for o in data {
-                let row = self.lookup(o)?;
-                ensure!(
-                    row.intent.is_none() && !row.cleared,
-                    "attempt to reuse retired key"
-                );
-                if row.etag.is_some() {
-                    continue;
-                }
-                self.take_part()?;
-                batch.push(o);
-                if batch.len() == BATCH || self.parts_left.get() == Some(0) {
-                    self.send_batch(a, c, &dir, b, std::mem::take(&mut batch))?;
-                }
-            }
-            if !batch.is_empty() {
-                self.send_batch(a, c, &dir, b, batch)?;
-            }
-            let row = self.lookup(manifest)?;
-            ensure!(
-                row.intent.is_none() && !row.cleared,
-                "attempt to reuse retired key"
-            );
-            if row.etag.is_none() {
-                self.take_part()?;
-                self.send_batch(a, c, &dir, b, vec![manifest])?;
-            } else {
-                self.verify_object(b, manifest)?;
-            }
-            self.save(a, Verifying, "verify all remote bytes", &c.set.to_string())?;
-        }
-        if matches!(a.phase, Verifying | Parked | Evicting) {
-            let mut batch = vec![];
-            for o in objects {
-                let row = self.lookup(o)?;
-                ensure!(
-                    !row.cleared && row.intent.is_none(),
-                    "scratch object retired"
-                );
-                if self.parts_left.get().is_some() && row.verified == Some(self.generation) {
-                    continue;
-                }
-                self.take_part()?;
-                batch.push((o, row.etag.context("missing scratch upload")?));
-                if batch.len() == BATCH || self.parts_left.get() == Some(0) {
-                    self.verify_batch(b, std::mem::take(&mut batch))?;
-                }
-            }
-            if !batch.is_empty() {
-                self.verify_batch(b, batch)?;
-            }
-            if a.phase == Verifying {
-                a.set
-                    .as_ref()
-                    .context("missing reservation")?
-                    .reservation
-                    .verify(&self.root, 0)?;
-                self.check_tree(a)?;
-                self.save(
-                    a,
-                    Parked,
-                    "verified custody",
-                    &objects.last().unwrap().digest,
-                )?;
-            }
-            self.retire(a, true)?;
-        }
         Ok(())
     }
 
@@ -1279,7 +1133,11 @@ impl Store<'_> {
         self.save(a, Cleared, "all scratch keys confirmed absent", &receipt)
     }
 
-    pub(super) fn resume(&self, a: &mut Artifact, b: &dyn ScratchBackend) -> Result<()> {
+    fn open_transfer(
+        &self,
+        a: &mut Artifact,
+        b: &dyn ScratchBackend,
+    ) -> Result<(Contents, Vec<Object>)> {
         self.fence()?;
         self.lane_fence(a)?;
         self.bind_scope(b.scope())?;
@@ -1306,8 +1164,18 @@ impl Store<'_> {
             }
             tx.commit()?;
         }
+        Ok((c, objects))
+    }
+
+    pub(super) fn resume(&self, a: &mut Artifact, b: &dyn ScratchBackend) -> Result<()> {
+        if matches!(
+            a.phase,
+            Reserved | Uploading | Verifying | Parked | Evicting
+        ) {
+            return self.resume_spills(std::slice::from_mut(a), b);
+        }
+        let (c, objects) = self.open_transfer(a, b)?;
         match a.phase {
-            Reserved | Uploading | Verifying | Parked | Evicting => self.upload(a, &c, b, &objects),
             Restoring | Installing => self.download(a, &c, b, &objects),
             Restored | DeletePending | Deleting => self.cleanup(a, &c, b, &objects),
             _ => bail!("invalid scratch operation"),

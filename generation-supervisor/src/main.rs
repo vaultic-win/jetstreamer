@@ -103,6 +103,9 @@ enum Cmd {
     Recovery {
         #[arg(long)]
         epoch: u64,
+        /// Print only the locked Codex resume command for an agent awaiting operator intervention.
+        #[arg(long)]
+        resume_command: bool,
     },
     /// Run the scheduler. Plain run is read-only outside the state directory.
     Run {
@@ -128,6 +131,9 @@ enum Cmd {
         /// Automatically investigate drained replay failures using isolated, read-only agents.
         #[arg(long, requires = "recover")]
         investigate_replay: bool,
+        /// Continue isolated, resumable Codex goals for failed lanes with checked handbacks.
+        #[arg(long, requires = "recover", conflicts_with = "investigate_replay")]
+        repair_lanes: bool,
         /// Exact source commit to analyze.
         #[arg(long, requires = "recover")]
         revision: Option<String>,
@@ -479,6 +485,7 @@ fn main() -> Result<()> {
             follow,
             recover,
             investigate_replay,
+            repair_lanes,
             revision,
             codex,
             probe_gcs,
@@ -509,6 +516,7 @@ fn main() -> Result<()> {
                 Some(repository) => Some(generation_supervisor::recovery::Options {
                     repository,
                     investigate_replay,
+                    repair_lanes,
                     revision: revision.context("missing revision")?,
                     codex: codex.context("missing Codex")?,
                     probe_gcs,
@@ -643,8 +651,22 @@ fn main() -> Result<()> {
                         "snapshot_bytes":p.snapshot.size,"inputs_checked":true,"admission":false}),
                     )
                 }
-                Cmd::Recovery { epoch } => {
-                    print(&generation_supervisor::recovery::explain(&db, epoch)?)
+                Cmd::Recovery {
+                    epoch,
+                    resume_command,
+                } => {
+                    let report = generation_supervisor::recovery::explain(&db, epoch)?;
+                    if resume_command {
+                        println!(
+                            "{}",
+                            report["repair_agent"]["operator_resume"]
+                                .as_str()
+                                .context("no session awaiting operator intervention")?
+                        );
+                        Ok(())
+                    } else {
+                        print(&report)
+                    }
                 }
                 Cmd::Explain { epoch, evidence } => {
                     let row = db.epoch(epoch)?;

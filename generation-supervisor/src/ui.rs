@@ -763,7 +763,10 @@ impl View {
                     if let Some(n) = slot {
                         summary.push_str(&format!(" · last slot {}", grouped(n)));
                     }
-                    if let Some(label) = crate::recovery::investigation::label(db, &repair.last)? {
+                    if crate::recovery::lane::label(&tx, &repair.last)?.is_none()
+                        && let Some(label) =
+                            crate::recovery::investigation::label(db, &repair.last)?
+                    {
                         summary.push_str(&format!(" · Agent {label}"));
                     }
                     repair.replay_exit = Some(summary);
@@ -775,6 +778,21 @@ impl View {
                     repair.running =
                         controller.is_some() && queue["running"].as_i64() == controller;
                     repair.due = queue["due"].as_i64().unwrap_or_default();
+                }
+                if repair.pending > 0
+                    && let Some((status, turns, generation, due)) =
+                        crate::recovery::lane::label(&tx, &repair.last)?
+                {
+                    repair.running = controller.is_some() && generation == controller;
+                    repair.turns = turns;
+                    repair.due = due;
+                    let detail = repair.replay_exit.take().unwrap_or_default();
+                    let label = if status == "working" && !repair.running {
+                        "resuming"
+                    } else {
+                        &status
+                    };
+                    repair.replay_exit = Some(format!("Agent {label} · {detail}"));
                 }
                 repairs.insert(epoch, repair);
             }

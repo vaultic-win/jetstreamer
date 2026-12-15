@@ -1,0 +1,843 @@
+//! The controller owns the ticket. One isolated Codex thread per epoch
+//! continues across attempts. It can request a handback, never run it.
+use super::*;
+use crate::{engine, repair, storage};
+use agent::goal::{self, Failure, Focus, Outcome, Reply};
+use agent::review::Review;
+use rusqlite::Connection;
+use std::collections::BTreeSet;
+
+const GENERATION: &str = "lane-agent-generation";
+const INTERVENTION: &str = "operator intervention";
+fn key(id: &str) -> String {
+    format!("lane-agent:{id}")
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Session {
+    // Advance only after the coordinator has durably handled a decision.
+    #[serde(default)]
+    decisions: u64,
+    #[serde(default)]
+    review: Option<Review>,
+    #[serde(default)]
+    capacity_only: bool,
+    turns: u64,
+    failures: u32,
+    #[serde(default)]
+    provider_delay: i64,
+    #[serde(default)]
+    provider_resume: i64,
+    repeated: u32,
+    last_answer: String,
+    status: String,
+    focus: Focus,
+    due: i64,
+    generation: Option<i64>,
+    context: String,
+    recheck: i64,
+    offload_until: i64,
+}
+
+fn recheck(c: &Connection) -> Result<i64> {
+    Ok(get(c, "lane-agent-recheck")?.unwrap_or_default())
+}
+
+impl Session {
+    fn next(&mut self, outcome: &str) {
+        self.generation = None;
+        self.status = outcome.into();
+        self.due = now()
+            + match self.turns {
+                0 | 1 => 15,
+                2 => 30,
+                3 => 90,
+                4..=6 => 300,
+                7..=12 => 900,
+                _ => 1800,
+            };
+    }
+    fn unavailable(&mut self, f: Failure) {
+        if matches!(f, Failure::Transient) {
+            // Gent's goal backoff, measured from the last resumption.
+            // A provider outage is never charged as a failed repair.
+            let at = now();
+            self.provider_delay = if (0..=300).contains(&(at - self.provider_resume)) {
+                self.provider_delay.saturating_mul(2).clamp(15, 3600)
+            } else {
+                0
+            };
+            self.generation = None;
+            self.status = "resuming provider".into();
+            self.due = at + self.provider_delay;
+            self.provider_resume = self.due;
+            return;
+        }
+        self.next(&format!("retrying ({f:?})"));
+        self.failures = if matches!(f, Failure::Stuck) {
+            16
+        } else {
+            self.failures.saturating_add(1)
+        };
+        self.due = now() + (30i64 << self.failures.min(6)).min(1800);
+    }
+    fn intervention(&mut self, db: &State, n: u64) -> Result<()> {
+        if (self.failures >= 16 || self.repeated >= 16)
+            && goal::resume_command(&db.dir, n).is_some()
+        {
+            self.status = INTERVENTION.into();
+            self.recheck = recheck(&db.conn)?;
+            self.due = 0;
+        }
+        Ok(())
+    }
+}
+
+type DisplayStatus = (String, usize, Option<i64>, i64);
+pub(crate) fn label(c: &Connection, id: &str) -> Result<Option<DisplayStatus>> {
+    Ok(get::<Session>(c, &key(id))?.map(|r| (r.status, r.turns as usize, r.generation, r.due)))
+}
+
+pub(super) fn explain(db: &State, n: u64) -> Result<Option<V>> {
+    let history = chat::export(&db.conn, n)?;
+    let id: Option<String> = db
+        .conn
+        .query_row(
+            "SELECT id FROM tickets WHERE epoch=? AND result IS NULL ORDER BY rowid DESC LIMIT 1",
+            [n],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let session = id
+        .as_deref()
+        .map(|id| get::<Session>(&db.conn, &key(id)))
+        .transpose()?
+        .flatten();
+    if history.is_empty() && session.is_none() {
+        return Ok(None);
+    }
+    let resume = session
+        .as_ref()
+        .filter(|r| r.status == INTERVENTION)
+        .and_then(|_| goal::resume_command(&db.dir, n));
+    Ok(Some(
+        json!({"ticket":id,"session":session,"conversation":history,"operator_resume":resume}),
+    ))
+}
+
+pub(crate) fn local_until(db: &State, e: &Epoch) -> Result<Option<i64>> {
+    if e.phase != Phase::Repair
+        || e.imported
+        || get::<i64>(&db.conn, GENERATION)? != Some(db.generation)
+    {
+        return Ok(None);
+    }
+    let id:Option<String>=db.conn.query_row("SELECT id FROM tickets WHERE epoch=? AND result IS NULL AND json_extract(request,'$.attempt')=? ORDER BY rowid DESC LIMIT 1",params![e.epoch,e.attempt],|r|r.get(0)).optional()?;
+    let Some(id) = id else { return Ok(None) };
+    let Some(r) = get::<Session>(&db.conn, &key(&id))? else {
+        return Ok(None);
+    };
+    if r.capacity_only {
+        return Ok(None);
+    }
+    // Only an explicit handback and fresh measured need release the local
+    // repair hold. Storage must still prove eligibility and safe custody.
+    if r.offload_until > now() && pressure(db)? {
+        return Ok(Some(0));
+    }
+    Ok(Some(r.due.max(now() / 300 * 300 + 600)))
+}
+
+fn pressure(db: &State) -> Result<bool> {
+    let Some(p) = planner::latest(&db.conn)? else {
+        return Ok(false);
+    };
+    let reserve = p
+        .floor
+        .saturating_add(p.growth)
+        .saturating_add(get::<u64>(&db.conn, "storage_overlap_bytes")?.unwrap_or_default());
+    Ok((0..=120).contains(&(now() - p.at))
+        && p.free <= reserve
+        && fs2::available_space(&db.config.root)? <= reserve)
+}
+
+fn away(db: &State, e: &Epoch) -> Result<bool> {
+    use storage::Phase::*;
+    Ok(storage::explain(&db.conn, &db.config.node)?
+        .iter()
+        .any(|a| {
+            a.epoch == e.epoch
+                && e.artifacts.contains(&a.id)
+                && matches!(
+                    a.phase,
+                    Reserved
+                        | Uploading
+                        | Verifying
+                        | Parked
+                        | Evicting
+                        | RemoteOnly
+                        | Restoring
+                        | Installing
+                        | Restored
+                        | DeletePending
+                        | Deleting
+                )
+        }))
+}
+
+struct Job {
+    epoch: u64,
+    context: String,
+    handle: JoinHandle<AgentResult>,
+}
+enum Response {
+    Chat(Box<Reply>),
+    Pull(V),
+}
+type AgentResult = std::result::Result<Response, Failure>;
+#[derive(Default)]
+pub(super) struct Queue {
+    jobs: BTreeMap<String, Job>,
+    poll: i64,
+}
+impl Queue {
+    pub(super) fn len(&self) -> usize {
+        self.jobs.len()
+    }
+    pub(super) fn join(&mut self) {
+        for j in std::mem::take(&mut self.jobs).into_values() {
+            let _ = j.handle.join();
+        }
+    }
+
+    pub(super) fn tick(
+        &mut self,
+        db: &State,
+        runtime: &engine::Config,
+        cfg: &agent::Config,
+        cancel: &Arc<AtomicBool>,
+        capacity: usize,
+    ) -> Result<()> {
+        self.poll_with(
+            db,
+            Some((runtime, cfg)),
+            capacity,
+            |n, focus, prompt, review| {
+                let cfg = cfg.clone();
+                let cancel = cancel.clone();
+                thread::Builder::new()
+                    .name(format!("repair-E{n}"))
+                    .spawn(move || {
+                        if let Some(review) = review {
+                            let status = review
+                                .advance(cfg, n, &cancel)
+                                .unwrap_or_else(|_| json!({"status":"unavailable"}));
+                            return Ok(Response::Pull(status));
+                        }
+                        goal::run(cfg, n, focus, prompt, cancel)
+                            .map(|r| Response::Chat(Box::new(r)))
+                    })
+            },
+        )
+    }
+
+    fn poll_with(
+        &mut self,
+        db: &State,
+        runtime: Option<(&engine::Config, &agent::Config)>,
+        capacity: usize,
+        launch: impl Fn(u64, Focus, V, Option<Review>) -> std::io::Result<JoinHandle<AgentResult>>,
+    ) -> Result<()> {
+        if now() < self.poll || db.paused()? || get::<bool>(&db.conn, "drain")?.unwrap_or(false) {
+            return Ok(());
+        }
+        self.poll = now() + 5;
+        let finished: Vec<_> = self
+            .jobs
+            .iter()
+            .filter(|(_, j)| j.handle.is_finished())
+            .map(|(k, _)| k.clone())
+            .collect();
+        for id in finished {
+            let j = self.jobs.remove(&id).unwrap();
+            let reply = j.handle.join().unwrap_or(Err(Failure::Protocol));
+            if let Err(error) = finish(db, runtime, j.epoch, &id, &j.context, reply) {
+                // A stale evidence chain must never release a lane. Reconcile
+                // a failed save under this same controller on the next pass.
+                finish(db, runtime, j.epoch, &id, &j.context, Err(Failure::Session))?;
+                return Err(error);
+            }
+        }
+        let mut q=db.conn.prepare("SELECT epoch,id FROM tickets WHERE result IS NULL AND json_extract(request,'$.class')!='transport' ORDER BY rowid")?;
+        let mut open = q
+            .query_map([], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(q);
+        let mut sessions = BTreeMap::new();
+        for (_, id) in &open {
+            sessions.insert(
+                id.clone(),
+                get::<Session>(&db.conn, &key(id))?.unwrap_or_default(),
+            );
+        }
+        open.sort_by_key(|(_, id)| sessions[id].due);
+        let mut busy: BTreeSet<_> = self.jobs.values().map(|j| j.epoch).collect();
+        for (n, id) in &open {
+            let n = *n;
+            let s = sessions.get_mut(id).unwrap();
+            if busy.contains(&n)
+                || s.generation == Some(db.generation)
+                || (s.generation.is_none() && s.due > now())
+                || runtime.is_some_and(|(r, _)| !r.assigned.contains(&n))
+            {
+                continue;
+            }
+            if s.status == INTERVENTION {
+                if recheck(&db.conn)? <= s.recheck {
+                    continue;
+                }
+                s.failures = 0;
+                s.repeated = 0;
+            }
+            let Some(incident) = repair::lane_incident(db, n, id)? else {
+                continue;
+            };
+            let queued = get::<V>(&db.conn, &format!("repair:{id}"))?.unwrap_or_default();
+            if !queued["ready"].is_null() || queued["running"] == db.generation {
+                continue;
+            }
+            if away(db, &db.epoch(n)?)? {
+                s.next("offloaded");
+                s.due = now() + 60;
+                db.transaction(|c| put(c, &key(id), &s))?;
+                continue;
+            }
+            if !incident["exhausted"].is_null() && s.review.is_none() {
+                // A resource incident needs a verified new fit, not a code
+                // patch. Reuse the exact same one-shot grant and drain gates.
+                s.next("waiting for capacity");
+                s.capacity_only = true;
+                s.due = now() + 60;
+                db.transaction(|c| {
+                    put(c, &key(id), &s)?;
+                    if let Some((cfg, _)) = runtime
+                        && let Some(basis) = repair::retry_basis(db, cfg, n, id)?
+                        && repair::request_retry(
+                            db,
+                            cfg,
+                            n,
+                            id,
+                            basis["id"].as_str().context("capacity token")?,
+                            basis["restart_stage"]
+                                .as_bool()
+                                .context("missing stage policy")?,
+                        )?
+                    {
+                        s.status = "capacity restored".into();
+                        put(c, &key(id), &s)?;
+                        event(c, Some(n), "capacity_retry_checked", &basis)?;
+                    }
+                    Ok(())
+                })?;
+                continue;
+            }
+            if self.len() >= capacity {
+                if s.status.is_empty() {
+                    s.status = "assigned".into();
+                    db.transaction(|c| put(c, &key(id), &s))?;
+                }
+                continue;
+            }
+            let at = incident["exited_at"].as_i64().context("missing exit")?;
+            let mut nearby = vec![];
+            for (other, k) in &open {
+                if *other != n
+                    && let Ok(Some(peer)) = repair::lane_incident(db, *other, k)
+                    && peer["exited_at"]
+                        .as_i64()
+                        .is_some_and(|t| t.abs_diff(at) <= 1800)
+                {
+                    nearby.push(peer);
+                    if nearby.len() == 4 {
+                        break;
+                    }
+                }
+            }
+            if s.turns == 0 && !incident["reader_sha256"].is_null() {
+                s.focus = Focus::Delivery
+            }
+            let cleared = release_covers(db, runtime, &s.review)?;
+            if !cleared
+                && s.review
+                    .as_ref()
+                    .is_some_and(|r| r.state["status"] == "merged")
+            {
+                // Merge provenance is already verified. A later API outage
+                // must not erase it or prevent checking the local release.
+                s.next("merged, awaiting release");
+                s.due = now() + 300;
+                db.transaction(|c| put(c, &key(id), &s))?;
+                continue;
+            }
+            let inspect = s
+                .review
+                .clone()
+                .filter(|r| !cleared && r.state["status"] != "rejected");
+            let basis = if cleared {
+                runtime
+                    .map(|(cfg, _)| repair::retry_basis(db, cfg, n, id))
+                    .transpose()?
+                    .flatten()
+            } else {
+                None
+            };
+            let request = json!({"epoch":n,"role":"controller","incident":incident,"nearby":nearby,
+                "retry_basis":basis,"pull_request":s.review.as_ref().map(|r|&r.state),
+                "review_only":inspect.is_some(),"capacity_pressure":pressure(db)?,"source_focus":s.focus,
+                "turn":s.turns+1,"cycle":s.decisions+1,"previous_status":s.status});
+            let prompt = db.transaction(|c| {
+                chat::seed(c, n)?;
+                let earlier = chat::recent(c, n)?;
+                chat::append(c, n, request.clone())?;
+                s.context = sha(serde_json::to_vec(&request)?);
+                s.turns += 1;
+                s.generation = Some(db.generation);
+                s.status = if inspect.is_some() {
+                    "checking PR"
+                } else {
+                    "working"
+                }
+                .into();
+                // An advancing goal has no expiry. The in-process job and
+                // per-epoch file lock fence resumption after a restart.
+                s.due = 0;
+                s.offload_until = 0;
+                put(c, &key(id), &s)?;
+                event(
+                    c,
+                    Some(n),
+                    "lane_agent_started",
+                    &json!({"ticket":id,"turn":s.turns,"context":s.context}),
+                )?;
+                Ok(json!({"request":request,"history":earlier}))
+            })?;
+            busy.insert(n);
+            match launch(n, s.focus, prompt, inspect) {
+                Ok(handle) => {
+                    self.jobs.insert(
+                        id.clone(),
+                        Job {
+                            epoch: n,
+                            context: s.context.clone(),
+                            handle,
+                        },
+                    );
+                }
+                Err(_) => finish(db, runtime, n, id, &s.context, Err(Failure::Start))?,
+            }
+        }
+        Ok(())
+    }
+}
+
+fn release_covers(
+    db: &State,
+    runtime: Option<(&engine::Config, &agent::Config)>,
+    review: &Option<Review>,
+) -> Result<bool> {
+    let Some(review) = review else {
+        return Ok(true);
+    };
+    let Some((runtime, cfg)) = runtime else {
+        return Ok(false);
+    };
+    Ok(review.state["status"] == "merged"
+        && review.qualified(cfg, &runtime.validate(db)?.source_revision))
+}
+
+fn finish(
+    db: &State,
+    runtime: Option<(&engine::Config, &agent::Config)>,
+    n: u64,
+    id: &str,
+    context: &str,
+    reply: AgentResult,
+) -> Result<()> {
+    db.transaction(|c| {
+        let mut s = get::<Session>(c, &key(id))?.context("missing agent session")?;
+        if s.generation != Some(db.generation) || s.context != context {
+            return Ok(());
+        }
+        let history = chat::export(c, n)?;
+        let request = &history.last().context("missing conversation")?["body"]["message"];
+        ensure!(
+            sha(serde_json::to_vec(request)?) == context,
+            "repair request changed"
+        );
+        let current = repair::lane_incident(db, n, id)?.as_ref() == request.get("incident")
+            && !db.paused()?
+            && !get::<bool>(c, "drain")?.unwrap_or(false)
+            && !away(db, &db.epoch(n)?)?
+            && runtime.is_none_or(|(r, _)| r.assigned.contains(&n));
+        let mut message = json!({"epoch":n,"role":"agent","context":context,"turn":s.turns});
+        if let Ok(Response::Pull(status)) = &reply {
+            ensure!(request["review_only"] == true, "unexpected PR result");
+            let review = s.review.as_mut().context("missing PR proposal")?;
+            review.state = status.clone();
+            let label = match status["status"].as_str() {
+                Some("awaiting_access") => "needs GitHub access",
+                Some("pending") => "PR checks pending",
+                Some("rejected") => "PR needs revision",
+                Some("merged") => "merged, awaiting release",
+                _ => "retrying PR check",
+            };
+            s.next(label);
+            s.due = now()
+                + match status["status"].as_str() {
+                    Some("awaiting_access" | "merged") => 300,
+                    Some("rejected") => 5,
+                    _ => 60,
+                };
+            message["role"] = json!("controller");
+            message["pull_request"] = status.clone();
+        } else if let Ok(Response::Chat(answer)) = &reply {
+            message["reply"] = json!(answer);
+            let source = s.focus;
+            s.decisions += 1;
+            s.provider_delay = 0;
+            s.provider_resume = 0;
+            let signature = sha(serde_json::to_vec(&answer.decision)?);
+            s.repeated = if s.last_answer == signature {
+                s.repeated.saturating_add(1)
+            } else {
+                0
+            };
+            s.last_answer = signature;
+            s.focus = answer.decision.focus;
+            s.failures = 0;
+            if !current {
+                s.next("stale response")
+            } else if goal::source_allowed(&request["incident"])
+                && let Some(review) = Review::new(source, answer)
+            {
+                s.review = Some(review);
+                s.next("preparing PR");
+                s.due = now() + 5;
+            } else {
+                match answer.decision.outcome {
+                    Outcome::RequestMoreTime => s.next("continuing"),
+                    Outcome::ResetGoal => {
+                        s.next("resetting goal");
+                        s.due = now() + 5;
+                    }
+                    Outcome::OffloadForCapacity
+                        if request["capacity_pressure"] == true && pressure(db)? =>
+                    {
+                        s.next("capacity offload requested");
+                        s.offload_until = now() + 300;
+                        s.due = s.offload_until;
+                    }
+                    Outcome::ResolvedRetry
+                        if answer.goal_status == "complete"
+                            && request["retry_basis"]["id"] == answer.decision.basis
+                            && request["retry_basis"]["restart_stage"]
+                                == answer.decision.restart_stage
+                            && answer.decision.advice.original.is_empty()
+                            && answer.decision.advice.replacement.is_empty()
+                            && release_covers(db, runtime, &s.review)?
+                            && let Some((cfg, _)) = runtime
+                            && repair::request_retry(
+                                db,
+                                cfg,
+                                n,
+                                id,
+                                &answer.decision.basis,
+                                answer.decision.restart_stage,
+                            )? =>
+                    {
+                        s.next("returned for retry");
+                        s.due = now() + 30;
+                    }
+                    _ => s.next("handback declined"),
+                }
+            }
+        } else if let Err(f) = &reply {
+            s.unavailable(*f)
+        }
+        if s.status != "returned for retry" {
+            s.intervention(db, n)?;
+        }
+        message["coordinator"] = json!(s.status);
+        chat::append_response(c, n, message)?;
+        put(c, &key(id), &s)?;
+        event(
+            c,
+            Some(n),
+            "lane_agent_finished",
+            &json!({"ticket":id,"turn":s.turns,"status":s.status,"next":s.due}),
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::review_fixture;
+
+    fn enqueue(db: &State, queue: &mut Queue, outcome: Outcome) -> Result<()> {
+        put(&db.conn, GENERATION, &db.generation)?;
+        put(&db.conn, "pause", &false)?;
+        queue.poll = 0;
+        queue.poll_with(db, None, 6, |n, _, prompt, _| {
+            assert_eq!(prompt["request"]["incident"]["epoch"], n);
+            assert!(prompt["request"]["retry_basis"].is_null());
+            let reply = Reply {
+                decision: goal::Decision {
+                    outcome,
+                    restart_stage: false,
+                    basis: if outcome == Outcome::ResolvedRetry {
+                        "b".repeat(64)
+                    } else {
+                        String::new()
+                    },
+                    focus: Focus::Response,
+                    advice: agent::Advice {
+                        summary: "Frame mismatch".into(),
+                        next: "Trace response".into(),
+                        original: "".into(),
+                        replacement: "".into(),
+                    },
+                },
+                thread: uuid::Uuid::new_v4(),
+                revision: "1".repeat(40),
+                file: "test".into(),
+                source_sha256: "2".repeat(64),
+                candidate_sha256: None,
+                check: "analysis".into(),
+                comments: vec![],
+                goal_status: "complete".into(),
+            };
+            Ok(thread::spawn(move || Ok(Response::Chat(Box::new(reply)))))
+        })?;
+        assert_eq!(queue.len(), 1);
+        while !queue.jobs.values().next().unwrap().handle.is_finished() {
+            thread::yield_now()
+        }
+        Ok(())
+    }
+
+    fn collect(db: &State, queue: &mut Queue) -> Result<()> {
+        queue.poll = 0;
+        queue.poll_with(db, None, 6, |_, _, _, _| panic!("duplicate repair session"))
+    }
+
+    #[test]
+    fn lease_restart_and_portable_history() -> Result<()> {
+        let (_root, db, n, id) = review_fixture(None)?;
+        let mut q = Queue::default();
+        collect(&db, &mut q)?;
+        let initial = db.epoch(n)?;
+        enqueue(&db, &mut q, Outcome::RequestMoreTime)?;
+        collect(&db, &mut Queue::default())?;
+        assert!(local_until(&db, &initial)?.unwrap() > now());
+        collect(&db, &mut q)?;
+        let mut s = get::<Session>(&db.conn, &key(&id))?.unwrap();
+        assert_eq!(s.status, "continuing");
+        assert_eq!(s.focus, Focus::Response);
+        assert_eq!(db.epoch(n)?, initial);
+        assert_eq!(chat::export(&db.conn, n)?.len(), 2);
+        let dir = db.dir.clone();
+        drop(db);
+        let db = State::open(&dir, None, true)?;
+        collect(&db, &mut Queue::default())?;
+        s.due = 0;
+        put(&db.conn, &key(&id), &s)?;
+        let mut queue = Queue::default();
+        queue.poll_with(&db, None, 6, |_, focus, prompt, _| {
+            assert_eq!(focus, Focus::Response);
+            assert_eq!(
+                prompt["history"]["messages"][1]["body"]["message"]["reply"]["decision"]["advice"]
+                    ["summary"],
+                "Frame mismatch"
+            );
+            Err(std::io::Error::other("provider unavailable"))
+        })?;
+        let s = get::<Session>(&db.conn, &key(&id))?.unwrap();
+        assert_eq!(s.failures, 1);
+        assert!(s.due > now());
+        assert_eq!(chat::export(&db.conn, n)?.len(), 4);
+        assert!(chat::export(&db.conn, n + 1)?.is_empty());
+        db.conn.execute("DELETE FROM evidence WHERE rowid=(SELECT max(rowid) FROM evidence WHERE kind='lane_conversation_v1')",[])?;
+        assert!(chat::export(&db.conn, n).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn merged_proof_survives_offline_release_wait() -> Result<()> {
+        let (_root, db, _, id) = review_fixture(None)?;
+        let mut q = Queue::default();
+        enqueue(&db, &mut q, Outcome::RequestMoreTime)?;
+        collect(&db, &mut q)?;
+        let mut s = get::<Session>(&db.conn, &key(&id))?.unwrap();
+        let proof = json!({"status":"merged","merge":"a".repeat(40)});
+        s.review = Some(serde_json::from_value(json!({
+            "base":"0".repeat(40),"original":"a".repeat(64),"expected":"b".repeat(64),
+            "focus":"replay","state":proof,
+            "advice":{"summary":"edit","next":"verify","original":"old","replacement":"new"}
+        }))?);
+        s.due = 0;
+        put(&db.conn, &key(&id), &s)?;
+        collect(&db, &mut q)?;
+        let saved = get::<Session>(&db.conn, &key(&id))?.unwrap();
+        assert_eq!(saved.review.unwrap().state, proof);
+        assert_eq!(saved.turns, s.turns);
+        assert!(saved.due > now());
+        assert_eq!(saved.status, "merged, awaiting release");
+        Ok(())
+    }
+
+    #[test]
+    fn long_goal_keeps_every_comment_in_order_in_the_portable_log() -> Result<()> {
+        let (_root, db, n, _) = review_fixture(None)?;
+        let text = "progress 🔍 ".repeat(4700);
+        let message = json!({"epoch":n,"role":"agent","turn":1,"context":"goal-1",
+            "reply":{"comments":[text,text,text],"decision":{"outcome":"request_more_time"}}});
+        db.transaction(|c| chat::append_response(c, n, message))?;
+        let history = chat::export(&db.conn, n)?;
+        let last = &history.last().unwrap()["body"]["message"];
+        assert_eq!(last["reply"]["decision"]["outcome"], "request_more_time");
+        for i in 0..3 {
+            let recovered = history
+                .iter()
+                .map(|e| &e["body"]["message"])
+                .filter(|m| m["index"] == i)
+                .map(|m| m["text"].as_str().unwrap())
+                .collect::<String>();
+            assert_eq!(recovered, text);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_goal_rejoins_its_round_in_the_next_generation() -> Result<()> {
+        let (_root, db, n, id) = review_fixture(None)?;
+        let mut q = Queue::default();
+        enqueue(&db, &mut q, Outcome::RequestMoreTime)?;
+        q.join();
+        let dir = db.dir.clone();
+        drop(db);
+        let db = State::open(&dir, None, true)?;
+        let old = get::<Session>(&db.conn, &key(&id))?.unwrap();
+        assert_ne!(old.generation, Some(db.generation));
+        let mut new = Queue::default();
+        new.poll_with(&db, None, 6, |e, _, prompt, _| {
+            assert_eq!(e, n);
+            assert_eq!(prompt["request"]["cycle"], 1);
+            assert_eq!(prompt["request"]["turn"], 2);
+            Ok(thread::spawn(|| Err(Failure::Start)))
+        })?;
+        assert_eq!(new.len(), 1);
+        new.join();
+        Ok(())
+    }
+
+    #[test]
+    fn forged_or_stale_handoffs_cannot_release_a_lane() -> Result<()> {
+        for outcome in [
+            Outcome::ResolvedRetry,
+            Outcome::OffloadForCapacity,
+            Outcome::RequestMoreTime,
+        ] {
+            let (_root, db, n, id) = review_fixture(None)?;
+            let mut q = Queue::default();
+            enqueue(&db, &mut q, outcome)?;
+            let mut e = db.epoch(n)?;
+            if outcome == Outcome::RequestMoreTime {
+                e.held = true;
+                db.save(&mut e, "operator hold")?;
+            }
+            collect(&db, &mut q)?;
+            let row = get::<Session>(&db.conn, &key(&id))?.unwrap();
+            assert_eq!(
+                row.status,
+                if e.held {
+                    "stale response"
+                } else {
+                    "handback declined"
+                }
+            );
+            assert_eq!(row.offload_until, 0);
+            assert_eq!(db.epoch(n)?, e);
+            assert!(repair::tick(&db, &repair::Config::default())?.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn capacity_does_not_consume_repairs_or_trigger_intervention() -> Result<()> {
+        let (_root, db, n, _) = review_fixture(None)?;
+        let mut s = Session::default();
+        for delay in [0, 15, 30, 60, 120, 240, 480, 960, 1920, 3600]
+            .into_iter()
+            .chain([3600; 20])
+        {
+            s.unavailable(Failure::Transient);
+            s.intervention(&db, n)?;
+            assert_eq!(s.provider_delay, delay);
+            assert_eq!((s.failures, s.decisions, s.generation), (0, 0, None));
+            assert_eq!(s.status, "resuming provider");
+            s.provider_resume = now();
+        }
+        s.provider_resume = now() - 301;
+        s.unavailable(Failure::Transient);
+        assert_eq!(s.provider_delay, 0);
+        Ok(())
+    }
+    #[test]
+    fn reset_goal_preserves_the_ticket_and_advances_the_round() -> Result<()> {
+        let (_root, db, n, id) = review_fixture(None)?;
+        let mut q = Queue::default();
+        enqueue(&db, &mut q, Outcome::ResetGoal)?;
+        collect(&db, &mut q)?;
+        let row = get::<Session>(&db.conn, &key(&id))?.unwrap();
+        assert_eq!(row.status, "resetting goal");
+        assert_eq!(row.decisions, 1);
+        assert_eq!(row.offload_until, 0);
+        assert_eq!(db.epoch(n)?.phase, Phase::Repair);
+        Ok(())
+    }
+
+    #[test]
+    fn operator_is_exceptional_and_recheck_returns_control() -> Result<()> {
+        let (_root, db, n, id) = review_fixture(None)?;
+        let dir = goal::home(&db.dir, n);
+        private(&dir)?;
+        let uuid = uuid::Uuid::new_v4();
+        publish(&dir.join("epoch-thread"), uuid.to_string().as_bytes())?;
+        let mut s = Session::default();
+        for _ in 0..15 {
+            s.unavailable(Failure::Output);
+            s.intervention(&db, n)?;
+            assert_ne!(s.status, INTERVENTION);
+        }
+        s.unavailable(Failure::Output);
+        s.intervention(&db, n)?;
+        put(&db.conn, &key(&id), &s)?;
+        put(&db.conn, "pause", &false)?;
+        let status = explain(&db, n)?.unwrap();
+        assert_eq!(s.status, INTERVENTION);
+        assert!(
+            status["operator_resume"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("codex resume {uuid}"))
+        );
+        collect(&db, &mut Queue::default())?;
+        put(&db.conn, "lane-agent-recheck", &1)?;
+        let mut q = Queue::default();
+        enqueue(&db, &mut q, Outcome::RequestMoreTime)?;
+        collect(&db, &mut q)?;
+        assert_eq!(label(&db.conn, &id)?.unwrap().0, "continuing");
+        Ok(())
+    }
+}

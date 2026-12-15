@@ -876,6 +876,15 @@ impl View {
         // This timer never promises another replay attempt.
         let ticket = self.repairs.get(&e.epoch).filter(|t| t.pending > 0);
         if let Some(t) = ticket {
+            if t.replay_exit
+                .as_deref()
+                .is_some_and(|s| s.starts_with("Agent operator intervention"))
+            {
+                return format!(
+                    "Operator intervention · diagnose --epoch {} --resume-command",
+                    e.epoch
+                );
+            }
             if t.running {
                 return "Repair in progress".into();
             }
@@ -941,7 +950,7 @@ impl View {
             Phase::Planned | Phase::Preflight => "Check source and resource fit",
             Phase::Acquire => "Await download slot and resource fit",
             Phase::Warmup => "Check local snapshot and replay fit",
-            Phase::LocalChecks => "Await exclusive publisher and staging",
+            Phase::LocalChecks => "Await delivery resources and staging",
             Phase::Reconcile if e.imported => "Qualify inputs and enroll replay",
             _ => return compact(&e.reason),
         }

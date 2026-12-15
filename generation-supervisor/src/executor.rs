@@ -218,18 +218,50 @@ fn mac(key: &[u8], bytes: &[u8]) -> Result<Vec<u8>> {
     h.update(bytes);
     Ok(h.finalize().into_bytes().to_vec())
 }
-fn lock(path: &Path) -> Result<File> {
-    let f = OpenOptions::new()
+pub(crate) fn lock_root() -> Result<PathBuf> {
+    let uid = unsafe { libc::geteuid() };
+    let root = PathBuf::from(format!("/run/user/{uid}/generation-supervisor"));
+    private(&root)?;
+    Ok(root)
+}
+
+fn lock_file(path: &Path) -> Result<File> {
+    Ok(OpenOptions::new()
         .read(true)
         .write(true)
         .mode(0o600)
         .create(true)
         .truncate(false)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
+        .open(path)?)
+}
+
+fn lock(path: &Path) -> Result<File> {
+    let f = lock_file(path)?;
     FileExt::try_lock_exclusive(&f)?;
     Ok(f)
 }
+
+fn lane_lock(root: &Path, epoch: u64) -> Result<File> {
+    lock(&root.join(format!("executing-{epoch}.lock")))
+}
+
+/// Each publisher already owns the exclusive epoch lock. Keep a shared
+/// lease on the old account lock so a surviving exclusive writer and a
+/// downgraded controller cannot overlap this generation's publishers.
+pub(crate) fn publication_lease(
+    root: &Path,
+    destination: &r2::Destination,
+) -> Result<Option<File>> {
+    destination.validate()?;
+    let file = lock_file(&root.join(format!("publishing-{}.lock", destination.account)))?;
+    match FileExt::try_lock_shared(&file) {
+        Ok(()) => Ok(Some(file)),
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub fn image() -> Result<String> {
     Ok(sha(fs::read("/proc/self/exe")?))
 }
@@ -954,25 +986,22 @@ pub fn worker(dir: &Path) -> Result<()> {
     let _lock = lock(&dir.join("run.lock"))?;
     // A surviving guardian fences competing controllers after Ctrl+C, even
     // if the operator accidentally selects another database on restart.
-    let uid = unsafe { libc::geteuid() };
-    let root = PathBuf::from(format!("/run/user/{uid}/generation-supervisor"));
-    private(&root)?;
-    let _lane = lock(&root.join(format!("executing-{}.lock", order.plan.epoch)))?;
+    let root = lock_root()?;
+    let _lane = lane_lock(&root, order.plan.epoch)?;
     // The read-only look-ahead has no publication claim. Serialize the
     // producer with any other local controller executing that epoch.
     let _tail = if matches!(order.action, Action::Replay)
         && let Some(last) = order.plan.private_tail
     {
-        Some(lock(&root.join(format!("executing-{last}.lock")))?)
+        Some(lane_lock(&root, last)?)
     } else {
         None
     };
     let _publisher = if let Action::Deliver { plan, .. } = &order.action {
-        plan.destination.validate()?;
-        Some(lock(&root.join(format!(
-            "publishing-{}.lock",
-            plan.destination.account
-        )))?)
+        Some(
+            publication_lease(&root, &plan.destination)?
+                .context("exclusive account publisher still running")?,
+        )
     } else {
         None
     };
@@ -1069,6 +1098,35 @@ pub fn worker(dir: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn publishers_share_only_the_account_lock_and_respect_legacy_writers() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let destination = r2::Destination {
+            account: "a".repeat(32),
+            bucket: r2::BUCKET.into(),
+            public_origin: r2::PUBLIC_ORIGIN.into(),
+        };
+        let account = root.join(format!("publishing-{}.lock", destination.account));
+        let legacy = lock(&account)?;
+        assert!(publication_lease(root, &destination)?.is_none());
+        drop(legacy);
+
+        let lane_a = lane_lock(root, 211)?;
+        let a = publication_lease(root, &destination)?.unwrap();
+        let _lane_b = lane_lock(root, 212)?;
+        let b = publication_lease(root, &destination)?.unwrap();
+        assert!(lane_lock(root, 211).is_err());
+        assert!(lock(&account).is_err());
+        drop((lane_a, a));
+        assert!(lane_lock(root, 211).is_ok());
+        assert!(lane_lock(root, 212).is_err());
+        assert!(lock(&account).is_err());
+        drop(b);
+        let _legacy = lock(&account)?;
+        Ok(())
+    }
 
     #[test]
     fn cache_sizes_count_sparse_files_once_and_ignore_link_targets() -> Result<()> {
