@@ -3684,7 +3684,7 @@ mod tests {
                 .join("\n");
             for expected in [
                 "1 active",
-                "1 queued",
+                "1 in repair",
                 "1 held",
                 "Forecast 4 slots",
                 "Target 6",
@@ -3708,7 +3708,7 @@ mod tests {
                 "╭─ Free disk",
                 "━",
                 "203  Fix",
-                "Retry in 1m 30s",
+                "Recheck in 1m 30s",
             ] {
                 assert!(display.contains(expected), "{expected} in {display}");
             }
@@ -3759,6 +3759,95 @@ mod tests {
         assert!(view.capacity().contains("Idle unknown"));
         for field in ["3.50", "4.0GB", "15.0GB", "51.0%"] {
             assert!(!view.lanes(77).items[0].rows[0].contains(field));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn idle_slot_distinguishes_assignment_gaps_from_repair_rechecks() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut v = View::read(&reader)?;
+        v.controller = Some(53);
+        v.owners_checked = Some(v.at);
+        v.mode = "EXECUTE";
+        v.plan.as_mut().unwrap().slots = 2;
+        v.epochs[1].operation = Some(Uuid::new_v4());
+        v.epochs[1].phase = Phase::Generate;
+        v.epochs[2].phase = Phase::Repair;
+        v.epochs[2].restart_after = v.at + 300;
+        let mut unassigned = Epoch::new(204, v.at);
+        unassigned.imported = true;
+        unassigned.phase = Phase::Reconcile;
+        v.epochs.push(unassigned);
+        v.routes = serde_json::json!({
+            "at":v.at, "controller_generation":53, "execution_release_current":true,
+            "release_valid_until":v.at+600, "range_revision":0,
+            "admissible_assignment":[202,203]
+        });
+        let line = v.capacity();
+        for part in [
+            "1 active",
+            "0 queued",
+            "1 in repair",
+            "1 unassigned",
+            "1 held",
+            "Est. idle 1/2",
+            "no assigned backfill",
+        ] {
+            assert!(line.contains(part), "{part} missing from {line}");
+        }
+        let lanes = v.lanes(140);
+        let repair = lanes.items.iter().find(|r| r.key == "epoch:203").unwrap();
+        assert!(repair.rows[0].contains("Recheck in 5m 00s"));
+        assert!(!repair.rows[0].contains("Retry"));
+        v.repairs.insert(
+            203,
+            Repair {
+                count: 1,
+                pending: 1,
+                turns: 0,
+                last: "incident".into(),
+                running: false,
+                due: v.at + 30,
+            },
+        );
+        let next = |v: &View| {
+            v.repair_list(140)
+                .items
+                .into_iter()
+                .find(|r| r.key == "epoch:203")
+                .unwrap()
+                .rows
+                .join(" ")
+        };
+        assert!(next(&v).contains("Recheck in 30s"));
+        v.repairs.get_mut(&203).unwrap().running = true;
+        assert!(next(&v).contains("Repair in progress"));
+        v.repairs.remove(&203);
+        v.gates
+            .push("Gate storage   Recheck capacity between R2 batches".into());
+        assert!(v.capacity().contains("no assigned backfill"));
+        v.mode = "EXECUTE PAUSED";
+        assert!(v.capacity().contains("admissions paused"));
+        v.mode = "EXECUTE";
+        v.epochs[2].phase = Phase::Warmup;
+        assert!(v.capacity().contains("1 queued"));
+        assert!(v.capacity().contains("R2 batch"));
+        assert!(!v.capacity().contains("no assigned backfill"));
+        v.epochs[2].phase = Phase::Repair;
+        for (field, value) in [
+            ("controller_generation", 52),
+            ("range_revision", 1),
+            ("at", v.at - 71),
+            ("release_valid_until", v.at),
+        ] {
+            let old = v.routes[field].take();
+            v.routes[field] = value.into();
+            let line = v.capacity();
+            assert!(line.contains("1 pending"), "{line}");
+            assert!(!line.contains("unassigned") && !line.contains("no assigned backfill"));
+            v.routes[field] = old;
         }
         Ok(())
     }
@@ -3892,7 +3981,7 @@ mod tests {
         assert_eq!(view.verified(), 52);
         assert_eq!(view.remaining(), 48);
         assert_eq!(view.lanes(100).items.len(), 48);
-        assert!(view.capacity().contains("47 queued  1 held"));
+        assert!(view.capacity().contains("47 pending  1 held"));
         let chart = view.chart(120);
         let caption = chart[1].to_string();
         assert!(

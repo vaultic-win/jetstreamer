@@ -375,7 +375,7 @@ impl View {
         Some((occupied, p.slots))
     }
 
-    fn start_gate(&self) -> Option<&'static str> {
+    fn start_gate(&self, no_backfill: bool) -> Option<&'static str> {
         if self.controller.is_none() {
             Some("controller offline")
         } else if self.shadow() {
@@ -413,6 +413,10 @@ impl View {
         {
             // The batch gate can clear between ticks without opening a lane.
             Some("All planned slots busy")
+        } else if no_backfill {
+            // Completing a scratch batch cannot add an assignment. The
+            // independent storage line still reports the transfer gate.
+            Some("no assigned backfill")
         } else if self
             .gates
             .iter()
@@ -424,21 +428,67 @@ impl View {
         }
     }
 
+    // A forecast covers the entire campaign. Only the current controller's
+    // release, intersected with current intake, can identify assigned work.
+    fn assignment(&self) -> Option<std::collections::BTreeSet<u64>> {
+        let r = &self.routes;
+        if self.stale()
+            || self.owners_checked.is_none()
+            || r["controller_generation"].as_i64()? != self.controller?
+            || r["range_revision"].as_u64()? != self.intake.revision
+            || !(0..=70).contains(&self.at.saturating_sub(r["at"].as_i64()?))
+            || r["execution_release_current"] != true
+            || r["release_valid_until"].as_i64()? <= self.at
+        {
+            return None;
+        }
+        r["admissible_assignment"]
+            .as_array()?
+            .iter()
+            .map(|n| n.as_u64())
+            .collect()
+    }
+
     pub(super) fn capacity(&self) -> String {
-        let (mut queued, mut held) = (0, 0);
+        let assigned = self.assignment();
+        let (mut queued, mut repair, mut unassigned, mut held) = (0, 0, 0, 0);
         for e in self.epochs.iter().filter(|e| self.waiting(e)) {
             match self.lane_state(e) {
                 LaneState::Held => held += 1,
+                LaneState::Repair | LaneState::Repairing => repair += 1,
+                _ if assigned.as_ref().is_some_and(|a| !a.contains(&e.epoch)) => unassigned += 1,
                 _ => queued += 1,
             }
         }
+        let queue_label = if assigned.is_some() {
+            "queued"
+        } else {
+            "pending"
+        };
+        let mut counts = format!("{queued} {queue_label}");
+        if repair > 0 {
+            counts.push_str(&format!("  {repair} in repair"));
+        }
+        if unassigned > 0 {
+            counts.push_str(&format!("  {unassigned} unassigned"));
+        }
         // The planner's slot count is an estimate. Missing or expired measurements
         // must never read as idle hardware, even when no operation is recorded.
-        let idle = self.planned_slots().map_or_else(
+        let slots = self.planned_slots();
+        let idle = slots.map_or_else(
             || "Idle unknown".to_string(),
             |(occupied, slots)| format!("Est. idle {}/{slots}", slots.saturating_sub(occupied)),
         );
-        let gate = self.start_gate().unwrap_or("fit required");
+        let no_backfill = queued == 0
+            && held + repair + unassigned > 0
+            && slots.is_some_and(|(used, slots)| used < slots)
+            && assigned.as_ref().is_some_and(|a| {
+                !self
+                    .epochs
+                    .iter()
+                    .any(|e| a.contains(&e.epoch) && !e.delivery_complete() && self.storage_lane(e))
+            });
+        let gate = self.start_gate(no_backfill).unwrap_or("fit required");
         let disk = if self.routes["at"]
             .as_i64()
             .is_some_and(|t| (0..=70).contains(&self.at.saturating_sub(t)))
@@ -456,7 +506,7 @@ impl View {
             .count();
         let label = if self.stale() { "last seen" } else { "active" };
         format!(
-            "{n} {label}  {queued} queued  {held} held  {idle} · {gate}{}",
+            "{n} {label}  {counts}  {held} held  {idle} · {gate}{}",
             disk.unwrap_or_default()
         )
     }
@@ -822,6 +872,20 @@ impl View {
         if let Some(step) = self.storage_step(e) {
             return step;
         }
+        // The repair broker writes its recheck deadline into restart_after.
+        // This timer never promises another replay attempt.
+        let ticket = self.repairs.get(&e.epoch).filter(|t| t.pending > 0);
+        if let Some(t) = ticket {
+            if t.running {
+                return "Repair in progress".into();
+            }
+            if t.due > self.at {
+                return format!("Recheck in {}", duration(t.due - self.at));
+            }
+        }
+        if e.restart_after > self.at && e.phase == Phase::Repair {
+            return format!("Recheck in {}", duration(e.restart_after - self.at));
+        }
         if e.restart_after > self.at {
             return format!("Retry in {}", duration(e.restart_after - self.at));
         }
@@ -834,13 +898,7 @@ impl View {
                 duration(deadline - self.at)
             );
         }
-        if let Some(t) = self.repairs.get(&e.epoch).filter(|t| t.pending > 0) {
-            if t.running {
-                return "Repair in progress".into();
-            }
-            if t.due > self.at {
-                return format!("Retry repair in {}", duration(t.due - self.at));
-            }
+        if ticket.is_some() {
             return "Review open repair ticket".into();
         }
         if e.held
@@ -876,7 +934,7 @@ impl View {
         {
             return compact(&e.reason);
         }
-        if let Some(reason) = self.start_gate() {
+        if let Some(reason) = self.start_gate(false) {
             return reason.into();
         }
         match e.phase {
