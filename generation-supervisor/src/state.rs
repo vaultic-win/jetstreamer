@@ -239,6 +239,13 @@ pub struct Sample {
     pub verifying_since: Option<i64>,
     pub peak: u64,
 }
+impl Sample {
+    pub(crate) fn fresh_through(&self, at: i64) -> Option<i64> {
+        let end = self.at.saturating_add(20);
+        (self.at > 0 && (self.at..=end).contains(&at)).then_some(end)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Owner {
     pub host: String,

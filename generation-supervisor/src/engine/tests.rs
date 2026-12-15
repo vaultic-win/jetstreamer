@@ -28,6 +28,39 @@ fn busy_reports_get_one_pass_before_the_next_transfer_batch() {
 }
 
 #[test]
+fn slow_report_returns_to_worker_poll_without_repeating_completed_work() -> Result<()> {
+    let (_tmp, db, mut e, p) = campaign()?;
+    let (_, r) = intent(&db, &mut e, &p, Action::Probe(login()))?;
+    e.owner = Some(r.owner);
+    let mut workers = Poll::default();
+    // At the start of the report one sample is already ten seconds old.
+    for at in [110, 100, 109] {
+        e.sample.at = at;
+        workers.observe(&e, 110);
+    }
+    assert!(!workers.expired(120));
+    assert!(workers.expired(121));
+    let mut reports = ReportCadence::default();
+    reports.checked(121, true, &Ok(Some(())));
+    assert!(!reports.due(122, false, true));
+    // The same old receipt won't keep the next turn from making progress.
+    let mut next = Poll::default();
+    e.sample.at = 100;
+    next.observe(&e, 122);
+    assert!(!next.expired(150));
+    e.sample.at = 121;
+    next.observe(&e, 122);
+    assert!(!next.expired(141));
+    assert!(next.expired(142));
+    // A pending inventory, unlike a completed report, must resume at once.
+    reports.checked(142, true, &Ok(None));
+    assert!(reports.due(143, false, true));
+    reports.checked(143, true, &Ok(Some(())));
+    assert!(!reports.due(144, false, true));
+    Ok(())
+}
+
+#[test]
 fn busy_inventory_stays_pending_through_restart_and_completes_once() -> Result<()> {
     let (tmp, db, e, _) = campaign()?;
     let dest = r2::Destination {

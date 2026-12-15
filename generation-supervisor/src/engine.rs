@@ -1794,23 +1794,42 @@ fn advance_delivery(c: &Connection, e: &mut Epoch, to: Phase) -> Result<()> {
 struct Poll {
     changed: bool,
     unresolved: bool,
+    fresh_through: Option<i64>,
+}
+
+impl Poll {
+    // Already stale samples pay the conservative price immediately. Only a
+    // sample that was fresh at collection can warrant another poll after I/O.
+    fn observe(&mut self, e: &Epoch, at: i64) {
+        if e.operation.is_some()
+            && e.owner.as_ref().is_some_and(|o| o.matched && !o.remote)
+            && let Some(end) = e.sample.fresh_through(at)
+        {
+            self.fresh_through = Some(self.fresh_through.map_or(end, |old| old.min(end)));
+        }
+    }
+
+    fn expired(&self, at: i64) -> bool {
+        self.fresh_through.is_some_and(|end| at > end)
+    }
 }
 
 fn poll(db: &State) -> Result<Poll> {
     let mut state = Poll::default();
-    for e in db.epochs()? {
+    for mut e in db.epochs()? {
         let Some(id) = e.operation else { continue };
         // A partially observable scope still owns its reservation. Retry the
         // same durable intent on the next tick and collect its peers now.
         let component = format!("worker:{}", e.epoch);
-        let result = poll_one(db, e, id);
+        let result = poll_one(db, &mut e, id);
         state.changed |= matches!(result, Ok(true));
         state.unresolved |= !gate(&db.conn, &component, result.map(|_| ()))?;
+        state.observe(&e, now());
     }
     Ok(state)
 }
 
-fn poll_one(db: &State, mut e: Epoch, id: Uuid) -> Result<bool> {
+fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
     let mut dirty = false;
     let order = effect(db, id)?;
     ensure!(
@@ -1844,7 +1863,7 @@ fn poll_one(db: &State, mut e: Epoch, id: Uuid) -> Result<bool> {
                     e.owner = Some(o.clone());
                     if let Some(p) = p {
                         if matches!(order.action, Action::Deliver { .. }) {
-                            advance_delivery(c, &mut e, p.phase)?;
+                            advance_delivery(c, e, p.phase)?;
                         } else {
                             e.transition(p.phase, p.phase.name())?;
                         }
@@ -1859,13 +1878,13 @@ fn poll_one(db: &State, mut e: Epoch, id: Uuid) -> Result<bool> {
                     } else {
                         e.reason = format!("{} · guardian matched", e.phase.name());
                     }
-                    record(c, &mut e, "progress")
+                    record(c, e, "progress")
                 })?;
                 dirty |= changed;
             }
         }
         Check::Closed(r) => {
-            finished(db, &mut e, &order, &r)?;
+            finished(db, e, &order, &r)?;
             dirty = true;
         }
         Check::Lost => {
@@ -1905,11 +1924,11 @@ fn poll_one(db: &State, mut e: Epoch, id: Uuid) -> Result<bool> {
                         e.transition(Phase::Warmup, "Recover original replay reservation")?;
                     }
                     e.restart_after = now() + 30 * count as i64;
-                    record(c, &mut e, "effect_reconciled")
+                    record(c, e, "effect_reconciled")
                 } else {
                     e.held = true;
                     e.transition(Phase::Attention, msg)?;
-                    record(c, &mut e, "incomplete")
+                    record(c, e, "incomplete")
                 }
             })?;
             dirty = true;
@@ -2747,8 +2766,10 @@ impl ReportCadence {
         self.last_check = at;
         // An event check during rotation can skip a sample on the storage
         // flock. Give it one uncontended pass before the next batch starts.
-        // Keep the normal retry interval for a failed inventory request.
-        self.retry_between_batches = !between_batches && result.is_ok();
+        // A slow inventory may also defer its audit until the next worker
+        // poll. Keep the normal retry interval for a failed request.
+        self.retry_between_batches =
+            matches!(result, Ok(None)) || (!between_batches && result.is_ok());
     }
 }
 
@@ -2758,6 +2779,7 @@ fn cycle(
     live: &r2::LiveR2,
     sudo: bool,
     between_batches: bool,
+    repoll: Option<&Poll>,
 ) -> Result<Option<()>> {
     let pending = get::<bool>(&db.conn, "report_pending")?.unwrap_or(false);
     if !pending && now() >= get::<i64>(&db.conn, "next_report")?.unwrap_or(0) {
@@ -2768,7 +2790,7 @@ fn cycle(
         &cfg.limits,
         &cfg.destination,
         cfg.dashboard.as_ref(),
-        between_batches,
+        between_batches && !repoll.is_some_and(|p| p.expired(now())),
     )
 }
 
@@ -2777,7 +2799,7 @@ fn finish_cycle(
     limits: &Limits,
     destination: &r2::Destination,
     dashboard: Option<&crate::dashboard::Board>,
-    between_batches: bool,
+    can_audit: bool,
 ) -> Result<Option<()>> {
     let accepted = get::<i64>(&db.conn, "inventory_at")?.unwrap_or_default();
     if accepted == 0 {
@@ -2785,9 +2807,10 @@ fn finish_cycle(
     }
     let ongoing = get::<bool>(&db.conn, "report_pending")?.unwrap_or(false);
     // Collect the inventory on time, but do not consume its one full status
-    // audit while our own transfer can prevent sampling the live outputs.
+    // audit while our own transfer can prevent sampling the live outputs
+    // or while a fresh worker poll is needed for the audit plan.
     // The durable pending bit also fences admission across a restart.
-    if ongoing && !between_batches {
+    if ongoing && !can_audit {
         return Ok(None);
     }
     let due = ongoing && get::<i64>(&db.conn, "status_inventory_at")? != Some(accepted);
@@ -3001,15 +3024,21 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             let (cfg, release, client) = (&r.cfg, &r.release, &r.client);
             gate(&db.conn, "resource_relief", relief::check(db, cfg))?;
             let between_batches = maintenance.is_none();
+            let mut repoll = false;
             if reports.due(now(), dirty, between_batches) && !stop.load(Ordering::SeqCst) {
-                let result = cycle(db, cfg, client, options.sudo_read, between_batches);
+                let live = (!options.once).then_some(&workers);
+                let result = cycle(db, cfg, client, options.sudo_read, between_batches, live);
                 reports.checked(now(), between_batches, &result);
                 if let Some(outcome) = result.transpose() {
                     gate(&db.conn, "publication", outcome)?;
                 }
+                // A slow status readback can outlive both the plan and the
+                // samples backing it. Return to normal owner reconciliation
+                // before replanning or admitting work, even on report error.
+                repoll = live.is_some_and(|p| p.expired(now()));
             }
             dirty = false;
-            if !stop.load(Ordering::SeqCst) && between_batches {
+            if !repoll && !stop.load(Ordering::SeqCst) && between_batches {
                 replanned = plan_after_work(db, limits, replanned)?;
                 let port = handoff::tick(db, r);
                 dirty |= matches!(port, Ok(true));

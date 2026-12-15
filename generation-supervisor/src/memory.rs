@@ -68,8 +68,7 @@ pub(crate) fn local(e: &Epoch, node: &str, boot: &str, at: i64) -> Option<Usage>
         && owner.host == node
         && !owner.remote
         && owner.boot == boot
-        && e.sample.at > 0
-        && (0..=20).contains(&at.saturating_sub(e.sample.at))
+        && e.sample.fresh_through(at).is_some()
         && e.sample.ram == Some(m.current)
         && m.current > 0
         && m.anon <= m.working

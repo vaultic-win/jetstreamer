@@ -607,10 +607,7 @@ pub(crate) fn stage_bytes(e: &Epoch, l: &Limits) -> u64 {
 }
 
 fn fresh(e: &Epoch, at: i64) -> bool {
-    e.operation.is_some()
-        && e.owner.is_some()
-        && e.sample.at > 0
-        && (0..=20).contains(&at.saturating_sub(e.sample.at))
+    e.operation.is_some() && e.owner.is_some() && e.sample.fresh_through(at).is_some()
 }
 
 fn stage_bytes_at(e: &Epoch, phase: Phase, l: &Limits, at: i64, snapshot_prior: u64) -> u64 {
@@ -2083,6 +2080,25 @@ mod tests {
         }
         assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 6);
         assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT + 21)?.slots, 5);
+        Ok(())
+    }
+
+    #[test]
+    fn seven_live_lanes_recover_the_eighth_slot_only_with_renewed_samples() -> Result<()> {
+        let (c, mut rows, mut l, mut h) = fixture(48);
+        h.cores = (0..64).collect();
+        h.ram = l.ram_floor + (8 * 98 - 7 * 60) * GIB;
+        l.max_lanes = 8;
+        for e in &mut rows[..7] {
+            generating(e, &l);
+        }
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT + 20)?.slots, 8);
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT + 21)?.slots, 7);
+        for e in &mut rows[..7] {
+            e.sample.at = AT + 20;
+            *e.sample.slot.as_mut().unwrap() += 32;
+        }
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT + 21)?.slots, 8);
         Ok(())
     }
 
