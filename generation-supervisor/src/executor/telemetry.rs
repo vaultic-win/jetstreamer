@@ -21,20 +21,115 @@ pub(super) enum ReplayHint {
     Unknown,
     HttpStatus,
     FirehoseTimeout,
+    FirehoseStreamEnd,
+    FirehoseRead,
+    Firehose,
     PermissionDenied,
     NoSpace,
     Memory,
     Checkpoint,
     HashMismatch,
     WorkerExit,
+    WorkerIpc,
+    WorkerTimeout,
+    WorkerRejected,
+    WorkerFailure,
+    TransactionMismatch,
+    WriteVersionMismatch,
+    ReplayIncomplete,
+    EntryTimeout,
+    AccountUpdatesStalled,
+    SnapshotVerification,
+    LoggerAbort,
     Panic,
 }
 
-fn replay_hint(line: &[u8]) -> ReplayHint {
+// The historical parent wraps worker errors once per entry or batch.
+// A batch may also wrap an outcome discrepancy in a consumer error.
+fn historical_hint(error: &str) -> Option<ReplayHint> {
+    use ReplayHint::*;
+    let wrapped = error.starts_with("historical worker failed at slot ")
+        || error.starts_with("historical worker batch failed from slot ");
+    let cause = if wrapped {
+        error.split_once(": ")?.1
+    } else {
+        error
+    };
+    let cause = cause
+        .strip_prefix("entry response consumer failed: ")
+        .unwrap_or(cause);
+    if [
+        "historical execution mismatch at slot ",
+        "historical outcome count mismatch at slot ",
+        "historical signature mismatch at slot ",
+        "historical fee mismatch at slot ",
+        "transaction execution mismatch at slot ",
+        "transaction result length mismatch at slot ",
+        "transaction signature mismatch at slot ",
+    ]
+    .iter()
+    .any(|prefix| cause.starts_with(prefix))
+    {
+        return Some(TransactionMismatch);
+    }
+    if cause.starts_with("historical live write stream is not contiguous:")
+        || cause.starts_with("historical terminal write cursor ")
+    {
+        return Some(WriteVersionMismatch);
+    }
+    let Some(worker) = cause.strip_prefix("historical worker ") else {
+        return wrapped.then_some(WorkerFailure);
+    };
+    Some(if worker.starts_with("rejected the request (") {
+        WorkerRejected
+    } else if worker.contains(" request ") && worker.contains(" timed out after ") {
+        WorkerTimeout
+    } else if worker.starts_with("exited unsuccessfully: ")
+        || worker.contains(" after exiting with ")
+    {
+        WorkerExit
+    } else if worker.starts_with("closed stdout while request ")
+        || worker.starts_with("ipc thread stopped during ")
+        || worker.starts_with("i/o failed: ")
+        || (worker.contains(" request ") && worker.contains(" write failed: "))
+    {
+        WorkerIpc
+    } else {
+        WorkerFailure
+    })
+}
+
+fn replay_hint(line: &[u8], previous: ReplayHint) -> ReplayHint {
     use ReplayHint::*;
     let Ok(text) = std::str::from_utf8(line) else {
         return Unknown;
     };
+    // SnapshotVerifier emits one error split over a header and bullet lines.
+    // An unrelated line must invalidate that context.
+    if previous == SnapshotVerification
+        && let Some(item) = text.strip_prefix("- ")
+        && (item.starts_with("legacy accounts hash mismatch at slot ")
+            || item.starts_with("accounts-lt hash mismatch at slot ")
+            || item.starts_with("legacy accounts-hash checkpoint ")
+            || item.starts_with("accounts-lt checkpoint at slot ")
+            || item
+                .strip_prefix("... ")
+                .and_then(|s| s.strip_suffix(" more"))
+                .is_some_and(|n| n.parse::<usize>().is_ok()))
+    {
+        return SnapshotVerification;
+    }
+    // AbortOnErrorLogger prints this instead of the usual error envelope.
+    if text.starts_with("replay cursor at error: slot=") && text.contains(" sig=") {
+        return LoggerAbort;
+    }
+    if text.starts_with("account updates stalled (")
+        && text.contains(" cursor_slot=")
+        && text.contains(" inflight_sig=")
+        && !text.contains("skipping abort")
+    {
+        return AccountUpdatesStalled;
+    }
     let Some(error) = text.strip_prefix("error: ") else {
         return if text.starts_with("thread '") && text.contains("' panicked at ") {
             Panic
@@ -43,7 +138,13 @@ fn replay_hint(line: &[u8]) -> ReplayHint {
         };
     };
     let error = error.to_ascii_lowercase();
-    if error.starts_with("unexpected http status ") {
+    if error == "snapshot verification failed:"
+        || error.starts_with("snapshot verification incomplete: ")
+    {
+        SnapshotVerification
+    } else if error.starts_with("entry execution exceeded timeout: slot ") {
+        EntryTimeout
+    } else if error.starts_with("unexpected http status ") {
         HttpStatus
     } else if error.starts_with("firehose error at slot ")
         && error.contains(": timeout while waiting for operation: ")
@@ -59,8 +160,28 @@ fn replay_hint(line: &[u8]) -> ReplayHint {
         HashMismatch
     } else if error.contains("checkpoint") {
         Checkpoint
+    } else if let Some(hint) = historical_hint(&error) {
+        hint
     } else if error.contains("worker exited") {
         WorkerExit
+    } else if error.starts_with("replay incomplete: ")
+        || (error.starts_with("slot ") && error.contains(" replay mismatch: "))
+    {
+        ReplayIncomplete
+    } else if let Some((_, cause)) = error
+        .strip_prefix("firehose error at slot ")
+        .and_then(|rest| rest.split_once(": "))
+    {
+        if cause.starts_with("stream ended before the slot range was fully processed") {
+            FirehoseStreamEnd
+        } else if cause.starts_with("error reading until block: ")
+            || cause.starts_with("error getting block: ")
+            || cause.starts_with("reqwest error: ")
+        {
+            FirehoseRead
+        } else {
+            Firehose
+        }
     } else {
         Unknown
     }
@@ -275,12 +396,12 @@ pub(super) fn stream(
         for &b in &buf[..n] {
             if matches!(b, b'\r' | b'\n') {
                 // Inspect only complete lines, even after the separate raw
-                // capture has filled. Keep only the last nonempty line's label.
+                // capture has filled. Keep only the terminal diagnostic's label.
                 if inspect && !line.is_empty() {
                     hint = if oversized {
                         ReplayHint::Unknown
                     } else {
-                        replay_hint(&line)
+                        replay_hint(&line, hint)
                     };
                 }
                 if !oversized
@@ -505,6 +626,130 @@ mod tests {
             stream(input.as_bytes(), counters.clone(), true, true);
             assert_eq!(counters.lock().unwrap().replay_hint, expected);
         }
+    }
+
+    #[test]
+    fn deployed_node_failures_yield_only_private_labels_and_never_grant_retries() {
+        use ReplayHint::*;
+        let batch = "error: historical worker batch failed from slot 127479609 entry 1 through slot 127479609 entry 5: ";
+        let consumer = "entry response consumer failed: ";
+        let entry = "error: historical worker failed at slot 127479609 entry 4: ";
+        let source = "error: firehose error at slot 127479609: ";
+        let mut cases = vec![
+            (
+                format!(
+                    "{entry}historical worker process-entry request 33 timed out after 20s; worker was terminated"
+                ),
+                WorkerTimeout,
+            ),
+            (
+                format!("{batch}historical worker closed stdout while request 41 was outstanding"),
+                WorkerIpc,
+            ),
+            (
+                format!(
+                    "{batch}historical worker closed stdout while request 42 was outstanding after exiting with exit status: 1"
+                ),
+                WorkerExit,
+            ),
+            (
+                format!(
+                    "{entry}historical worker IPC thread stopped during process-entry request 6"
+                ),
+                WorkerIpc,
+            ),
+            (
+                format!(
+                    "{entry}historical worker process-entry request 5 write failed: private-value"
+                ),
+                WorkerIpc,
+            ),
+            (
+                format!("{batch}historical worker rejected the request (Execution): private-value"),
+                WorkerRejected,
+            ),
+            (
+                format!("{batch}entry response identifies (0, 1), expected (0, 2)"),
+                WorkerFailure,
+            ),
+            (
+                format!(
+                    "{batch}{consumer}historical execution mismatch at slot 127479609 entry 1 transaction 1 signature private-value: expected None, got Some(...)"
+                ),
+                TransactionMismatch,
+            ),
+            (
+                format!(
+                    "{batch}{consumer}historical live write stream is not contiguous: expected version 2, got 4 at slot 127479609"
+                ),
+                WriteVersionMismatch,
+            ),
+            (
+                format!(
+                    "{source}stream ended before the slot range was fully processed (connection closed mid-transfer)"
+                ),
+                FirehoseStreamEnd,
+            ),
+            (
+                format!("{source}Error reading until block: private-value"),
+                FirehoseRead,
+            ),
+            (
+                format!("{source}Entry handler error: private-value"),
+                Firehose,
+            ),
+        ];
+        cases.extend([
+            ("error: historical fee mismatch at slot 127479609 entry 1 transaction 7: expected 0, got 1".into(), TransactionMismatch),
+            ("error: replay incomplete: slot 127479609 still has buffered data".into(), ReplayIncomplete),
+            ("error: entry execution exceeded timeout: slot 127479609 entry 7 sig=private-value".into(), EntryTimeout),
+            ("replay cursor at error: slot=127479609 entry=7 tx_start=2 tx_count=1 sig=private-value".into(), LoggerAbort),
+            ("account updates stalled (generate): count 100 unchanged for 9 slots cursor_slot=127479609 inflight_sig=private-value".into(), AccountUpdatesStalled),
+        ]);
+        for (text, expected) in cases {
+            let c = Counters::new(&Action::Replay);
+            let input = format!("{text}\n");
+            let captured = stream(input.as_bytes(), c.clone(), true, true);
+            assert_eq!(captured, input.as_bytes());
+            assert!(!crate::repair::transient_replay_for(295, &captured));
+            let hint = c.lock().unwrap().replay_hint;
+            assert_eq!(hint, expected);
+            let label = serde_json::to_string(&hint).unwrap();
+            assert!(!label.contains("private-value"));
+            assert!(!label.contains("127479609"));
+        }
+    }
+
+    #[test]
+    fn snapshot_context_ends_on_unrelated_or_incomplete_lines() {
+        let header = "error: snapshot verification failed:\n";
+        let item = "- legacy accounts hash mismatch at slot 127479609: expected private-value, got other\n";
+        let inspect = |input: &[u8]| {
+            let c = Counters::new(&Action::Replay);
+            stream(input, c.clone(), false, true);
+            c.lock().unwrap().replay_hint
+        };
+        let summary = format!("{header}{}- ... 2 more\n", item.repeat(5));
+        assert_eq!(
+            inspect(summary.as_bytes()),
+            ReplayHint::SnapshotVerification
+        );
+        for bad in [
+            item.to_owned(),
+            format!("{header}noise\n{item}"),
+            format!("{header}- unexpected\n"),
+            format!("{summary}partial"),
+            format!("{summary}{}\n", "x".repeat(LINE_LIMIT + 1)),
+            format!(
+                "{summary}account updates stalled (generate): cursor_slot=1 inflight_sig=private-value (skipping abort)\n"
+            ),
+        ] {
+            assert_eq!(inspect(bad.as_bytes()), ReplayHint::Unknown);
+        }
+        assert_eq!(
+            inspect(b"error: historical worker rejected the request (bad): \xff\n"),
+            ReplayHint::Unknown
+        );
     }
 
     #[test]
