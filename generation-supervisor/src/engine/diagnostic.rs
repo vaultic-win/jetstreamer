@@ -478,8 +478,14 @@ mod tests {
     use tempfile::TempDir;
 
     fn fixture() -> Result<(TempDir, State, Epoch, String, Order, Order, ResultFile)> {
+        with_error(None)
+    }
+    fn with_error(
+        error: Option<&str>,
+    ) -> Result<(TempDir, State, Epoch, String, Order, Order, ResultFile)> {
         use std::os::unix::fs::PermissionsExt;
-        let (root, db, n, id) = super::super::review_fixture(None)?;
+        let (root, db, n, id) =
+            super::super::tests::review_fixture_with_hint(error, "transaction_mismatch")?;
         let e = db.epoch(n)?;
         let old = repair::diagnostic_source(&db, &e, &id)?.context("not eligible")?;
         fs::set_permissions(old.plan.snapshot_path(), fs::Permissions::from_mode(0o400))?;
@@ -558,6 +564,8 @@ mod tests {
         finished(&db, &mut e, &order, &r)?;
         assert!(finished(&db, &mut e, &order, &r).is_err());
         assert_eq!(evidence(&db, n, &ticket)?.unwrap()["state"], "completed");
+        let mark = repair::replay_mark(&db, &e, &ticket, 1).unwrap();
+        assert!(mark.completed && !mark.reproduced);
         assert_eq!(original, repair::lane_incident(&db, n, &ticket)?.unwrap());
         assert!(reserve(&db, &mut e, &ticket, old.id, &order).is_err());
         assert_eq!(e.attempt, before.attempt);
@@ -580,6 +588,38 @@ mod tests {
                     .get::<_, i64>(0))?,
             1
         );
+        Ok(())
+    }
+
+    #[test]
+    fn marker_requires_a_matching_failure_and_drain_on_the_same_ticket() -> Result<()> {
+        let message =
+            "error: historical signature mismatch at slot 109299995 entry 12 transaction 3";
+        for (new, repeated) in [
+            (message.to_owned(), true),
+            (message.replace("entry 12", "entry 13"), false),
+        ] {
+            let (_tmp, db, mut e, ticket, old, order, mut r) = with_error(Some(message))?;
+            reserve(&db, &mut e, &ticket, old.id, &order)?;
+            let mark = repair::replay_mark(&db, &e, &ticket, 1).unwrap();
+            assert_eq!(mark.slot, 109299995);
+            assert!(!mark.estimated && !mark.reproduced);
+            let report = r.replay_failure.as_mut().unwrap();
+            report["id"] = json!(r.id);
+            report["spec_sha256"] = json!(r.spec_sha256);
+            report["stderr_excerpt"] = json!(new);
+            finished(&db, &mut e, &order, &r)?;
+            let after = repair::replay_mark(&db, &e, &ticket, 1).unwrap();
+            assert_eq!(after.reproduced, repeated);
+            assert_eq!(after.diagnostic_error, Some(mark.slot));
+            assert_eq!(e.sample.slot, Some(109300000));
+            assert!(repair::replay_mark(&db, &e, "wrong", 1).is_none());
+            db.conn.execute(
+                "UPDATE evidence SET data=data||' ' WHERE kind='diagnostic_drain'",
+                [],
+            )?;
+            assert!(repair::replay_mark(&db, &e, &ticket, 1).is_none());
+        }
         Ok(())
     }
 

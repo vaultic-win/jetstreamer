@@ -28,6 +28,9 @@ use uuid::Uuid;
 mod handback;
 pub(crate) use handback::diagnostic_source;
 mod incident;
+mod marker;
+mod replay_site;
+pub(crate) use marker::{ReplayMark, replay_mark};
 pub(crate) mod provider;
 #[cfg(test)]
 pub(crate) use handback::tests::approve_replay_for_test;
@@ -738,6 +741,14 @@ fn stopped(db: &State, epoch: u64, id: &str, delivery: bool) -> Option<Stopped> 
     {
         return None;
     }
+    checked_stop(db, t, delivery)
+}
+
+// Validate the original operation independently of whether its ticket is
+// still open. Only the read-only retry display also uses this for old tickets.
+fn checked_stop(db: &State, t: Ticket, delivery: bool) -> Option<Stopped> {
+    let c = &db.conn;
+    let epoch = t.epoch;
     let f = evidence(c, epoch, "repair_failure", &t.evidence).ok()?;
     let action = &f["diagnostics"]["actions"][0];
     let exit: Option<u8> = serde_json::from_value(action.get("exit")?.clone()).ok()?;

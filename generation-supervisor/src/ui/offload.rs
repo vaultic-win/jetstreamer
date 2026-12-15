@@ -351,6 +351,7 @@ impl View {
                     detail.extend(self.details(e));
                 }
                 Item {
+                    bar: None,
                     group: t.group(),
                     key: format!("transfer:{}", s.id),
                     rows: vec![clip(&line, width)],

@@ -1249,6 +1249,13 @@ fn approval_can_reuse_a_verified_download_only_before_first_replay() -> Result<(
 
 /// A real journal transition and physical-drain record without an engine or provider.
 pub(crate) fn review_fixture(excerpt: Option<&str>) -> Result<(TempDir, State, u64, String)> {
+    review_fixture_with_hint(excerpt, "no_space")
+}
+
+pub(super) fn review_fixture_with_hint(
+    excerpt: Option<&str>,
+    hint: &str,
+) -> Result<(TempDir, State, u64, String)> {
     let (root, db, mut e, _, order, mut r) = replay_in_progress()?;
     r.exit = Some(1);
     r.safe = false;
@@ -1258,6 +1265,7 @@ pub(crate) fn review_fixture(excerpt: Option<&str>) -> Result<(TempDir, State, u
     e.sample.at = now();
     if let Some(text) = excerpt {
         attach_diagnostic(&mut r, &e, text);
+        r.replay_failure.as_mut().unwrap()["stderr_hint"] = json!(hint);
     }
     finished(&db, &mut e, &order, &r)?;
     let id: String = db
@@ -1296,5 +1304,38 @@ fn a_checked_report_can_have_resources_but_no_retained_excerpt() -> Result<()> {
     assert_eq!(view["capture"]["last_cgroup_sample_bytes"], 42);
     assert_eq!(view["diagnostic"]["resources"]["memory_peak_bytes"], 1234);
     assert!(!view.to_string().contains("private failure detail"));
+    Ok(())
+}
+
+#[test]
+fn only_the_immediate_approved_retry_inherits_a_replay_marker() -> Result<()> {
+    let (_tmp, db, n, ticket) = review_fixture(None)?;
+    let mut e = db.epoch(n)?;
+    let mark = repair::replay_mark(&db, &e, &ticket, 1).unwrap();
+    assert_eq!(mark.slot, 109300000);
+    assert!(mark.estimated && !mark.reproduced);
+    db.transaction(|c| {
+        repair::approve_replay_for_test(&db, n, &ticket)?;
+        e.transition(Phase::ValidateFix, "verified")?;
+        e.transition(Phase::Reconcile, "reviewed")?;
+        retain_failed(c, &mut e, repair::RETRY)?;
+        record(c, &mut e, "repair_disposition")
+    })?;
+    assert!(repair::replay_mark(&db, &e, &ticket, 0).is_none());
+    e.attempt += 1;
+    e.phase = Phase::Generate;
+    e.operation = Some(Uuid::new_v4());
+    let resume = repair::replay_mark(&db, &e, &ticket, 0).unwrap();
+    assert_eq!(resume.slot, mark.slot);
+    assert!(!resume.reproduced && !resume.completed);
+    assert!(repair::replay_mark(&db, &e, "wrong", 0).is_none());
+    e.attempt += 1;
+    assert!(repair::replay_mark(&db, &e, &ticket, 0).is_none());
+    e.attempt -= 1;
+    db.conn.execute(
+        "UPDATE evidence SET data=data||' ' WHERE kind='lane_retry'",
+        [],
+    )?;
+    assert!(repair::replay_mark(&db, &e, &ticket, 0).is_none());
     Ok(())
 }

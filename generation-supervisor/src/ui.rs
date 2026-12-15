@@ -33,6 +33,7 @@ use uuid::Uuid;
 
 mod compact;
 mod dashboard;
+mod marker;
 mod offload;
 mod usage;
 use offload::Group;
@@ -325,6 +326,7 @@ struct Revision {
     constraint: String,
 }
 struct Repair {
+    mark: Option<crate::repair::ReplayMark>,
     last: String,
     replay_exit: Option<String>,
     pending: usize,
@@ -749,6 +751,7 @@ impl View {
                     Repair {
                         count: r.get(1)?,
                         replay_exit: None,
+                        mark: None,
                         pending: r.get(2)?,
                         last: r.get(3)?,
                         turns: r.get(4)?,
@@ -800,6 +803,9 @@ impl View {
                     } else {
                         format!("Agent {label} · {detail}")
                     });
+                }
+                if let Some(e) = epochs.iter().find(|e| e.epoch == epoch) {
+                    repair.mark = crate::repair::replay_mark(db, e, &repair.last, repair.pending);
                 }
                 repairs.insert(epoch, repair);
             }
@@ -1453,6 +1459,9 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
                 v.diagnostic_summary(e)
             )?;
         }
+        if let Some(position) = v.replay_position(e) {
+            writeln!(out, "       | {}", position.summary())?;
+        }
         if let Some(line) = v.traffic_line(e) {
             writeln!(out, "       {line}")?;
         }
@@ -1508,6 +1517,7 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
 }
 
 struct Item {
+    bar: Option<marker::Bar>,
     group: Group,
     key: String,
     rows: Vec<String>,
@@ -1581,6 +1591,9 @@ impl View {
                 "Private replay · {} · no production credit",
                 self.diagnostic_summary(e)
             ));
+        }
+        if let Some(position) = self.replay_position(e) {
+            lines.push(format!("| {}", position.summary()));
         }
         if let Some(minimums) = self.repair_minimums(e) {
             lines.push(minimums);
@@ -1848,6 +1861,7 @@ impl View {
                 ]
             };
             items.push(Item {
+                bar: None,
                 group: Group::Other,
                 key: format!("epoch:{}", e.epoch),
                 rows: rows.into_iter().map(|row| clip(&row, width)).collect(),
@@ -1961,6 +1975,7 @@ impl View {
                     TEXT
                 };
                 Item {
+                    bar: None,
                     group: Group::Other,
                     key: s.id.to_string(),
                     rows,
@@ -1997,7 +2012,7 @@ impl View {
             } else {
                 vec![format!("{:>4}  {eta:<16}  {delta}",r.id),format!("      {reason}")]
             };
-            Item{group:Group::Other,key:r.id.to_string(),rows,tint:if r.previous.is_some_and(|p|p<r.eta){GOLD}else{TEXT},
+            Item{bar:None,group:Group::Other,key:r.id.to_string(),rows,tint:if r.previous.is_some_and(|p|p<r.eta){GOLD}else{TEXT},
                 detail:vec![format!("Plan {}   Captured {}",r.id,timestamp(r.at)),format!("Finish {}    P10 {low}    P90 {high}",timestamp(r.eta)),reason]}
         }).collect();
         List{header:if width>=105 {"  Rev  Measured      Finish        Change          P10           P90           Constraint"}else{" Rev  Finish        Change"}.into(),local_total:None,items,empty:"No committed forecast revisions."}
@@ -2239,24 +2254,18 @@ impl Browser {
                         format!(" {} ", "─".repeat(len)).fg(MUTED),
                     ]));
                 }
-                for (i, line) in item.rows.iter().enumerate() {
+                for i in 0..item.rows.len() {
                     let selected = index == self.index;
                     let marker = match (selected, i) {
                         (true, 0) => " ▶ ",
                         (true, _) => " │ ",
                         _ => "   ",
                     };
-                    rows.push(
-                        Line::from(vec![
-                            marker.fg(AQUA).bold(),
-                            clip(line, width).fg(if i == 0 { item.tint } else { MUTED }),
-                        ])
-                        .style(if selected {
-                            Style::new().bold()
-                        } else {
-                            Style::default()
-                        }),
-                    );
+                    rows.push(item.line(marker, i, width).style(if selected {
+                        Style::new().bold()
+                    } else {
+                        Style::default()
+                    }));
                 }
                 if footer > 0
                     && let Some(total) = list.total_after(index, top + self.page)
@@ -4194,6 +4203,7 @@ mod tests {
             Repair {
                 count: 1,
                 replay_exit: None,
+                mark: None,
                 pending: 1,
                 turns: 0,
                 last: "incident".into(),

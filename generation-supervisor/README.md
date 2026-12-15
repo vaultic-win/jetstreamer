@@ -51,6 +51,8 @@ The capacity line separates the assigned queue from repairs, holds and unassigne
 
 Open replay tickets show the failed stage, exit code and last sampled slot when the ticket evidence matches the current attempt and saved worker result. Press Enter for details on narrow screens. The last slot records observed progress and does not establish the cause of failure or a safe restart point.
 
+The **|** on a repair bar marks the previous failure. Yellow means the position is known or estimated. A **~** identifies the last sampled slot when the exact error location is missing. Red means the same error type and coordinates recurred on an open repair. Green means fresh replay progress passed the marker or the diagnostic finished successfully. Passing an estimate only confirms progress past that sample. The next approved replay keeps the marker. A private diagnostic stays private and cannot authorize a production retry.
+
 The TUI uses AM/PM and localizes each timestamp independently, including the daylight saving transition. Set `TZ` to an IANA zone such as `Europe/Paris` or `UTC` to override it. Otherwise the viewer uses the system zone, defaulting to `America/New_York` on UTC or unconfigured hosts. The calendar and delivery counts use the same absolute completion times from the saved plan. A partial final week is marked. Longer forecasts group whole weeks to fit.
 
 ### Size and ratio columns

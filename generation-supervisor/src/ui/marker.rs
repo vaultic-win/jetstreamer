@@ -1,0 +1,342 @@
+//! Replay position belongs to this attempt. The marker belongs to its
+//! incident. These are display coordinates, never a production checkpoint.
+use super::*;
+use crate::{planner::SLOTS, repair::ReplayMark};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Status {
+    Prior,
+    Reproduced,
+    Passed,
+}
+
+impl Status {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Prior => "Prior",
+            Self::Passed => "Passed",
+            Self::Reproduced => "Reproduced",
+        }
+    }
+
+    fn color(self) -> Color {
+        match self {
+            Self::Prior => Color::Yellow,
+            Self::Reproduced => Color::Red,
+            Self::Passed => Color::Green,
+        }
+    }
+}
+
+pub(super) struct Position {
+    mark: ReplayMark,
+    status: Status,
+    first: u64,
+    length: u64,
+    done: Option<u64>,
+    warmup: bool,
+}
+
+impl Position {
+    fn new(e: &Epoch, mark: ReplayMark, live: bool) -> Option<Self> {
+        let start = e.epoch.checked_mul(SLOTS)?;
+        let warm = start.checked_sub(e.warmup_slots)?;
+        let through = e.private_tail.map_or(e.epoch, |p| p.through);
+        if e.private_tail.is_some() && through != e.epoch.checked_add(1)? {
+            return None;
+        }
+        let end = through.checked_add(1)?.checked_mul(SLOTS)?;
+        if !(warm..end).contains(&mark.slot) {
+            return None;
+        }
+        let slot = e.sample.slot.filter(|&n| {
+            live && (warm..end).contains(&n)
+                && e.sample.target == Some(if n < start { start - 1 } else { end - 1 })
+        });
+        // Use the failed stage's scale during setup. Once a warmup failure
+        // has been passed, keep it at the left edge of the recording bar.
+        let warmup = mark.slot < start && slot.is_none_or(|n| n < start);
+        let (first, last) = if warmup { (warm, start) } else { (start, end) };
+        let length = last.checked_sub(first)?;
+        let done = slot.filter(|&n| n >= first).map(|n| n - first + 1);
+        let status = if mark.completed || slot.is_some_and(|n| n > mark.slot) {
+            Status::Passed
+        } else if mark.reproduced {
+            Status::Reproduced
+        } else {
+            Status::Prior
+        };
+        Some(Self {
+            mark,
+            status,
+            first,
+            length,
+            done,
+            warmup,
+        })
+    }
+
+    pub(super) fn summary(&self) -> String {
+        let n = grouped(self.mark.slot);
+        let mut label = match (self.status, self.mark.estimated) {
+            (Status::Prior, true) => format!("Previous stop near slot {n} (last sample)"),
+            (Status::Prior, false) => format!("Previous error at slot {n}"),
+            (Status::Passed, true) => format!("Passed the last sampled slot {n} (approximate)"),
+            (Status::Passed, false) => format!("Passed the previous error at slot {n}"),
+            (Status::Reproduced, _) => format!("Reproduced the previous error at slot {n}"),
+        };
+        if self.status != Status::Reproduced
+            && let Some(n) = self.mark.diagnostic_error
+        {
+            label.push_str(&format!(" · Diagnostic error at slot {}", grouped(n)));
+        }
+        label
+    }
+
+    /// Replace exactly one cell, even at the first and last slots.
+    pub(super) fn bar(&self, width: usize) -> Bar {
+        let index =
+            self.mark.slot.saturating_sub(self.first) as u128 * width as u128 / self.length as u128;
+        let filled = self.done.unwrap_or_default() as u128 * width as u128 / self.length as u128;
+        let mut text = String::with_capacity(3 * width);
+        for i in 0..width as u128 {
+            text.push(if i == index {
+                '|'
+            } else if i < filled {
+                '━'
+            } else {
+                '─'
+            });
+        }
+        Bar {
+            text,
+            color: self.status.color(),
+        }
+    }
+
+    pub(super) fn progress(
+        &self,
+        bar: &Bar,
+        room: usize,
+        fallback: &str,
+        pid: Option<u32>,
+    ) -> String {
+        let mut text = bar.text.clone();
+        if let Some(done) = self.done {
+            let fraction = pct((100.0 * done as f64 / self.length as f64).min(99.9));
+            if text.chars().count() + fraction.len() < room {
+                text.push(' ');
+                text.push_str(&fraction);
+            }
+        }
+        let mut append = |message: &str| {
+            if !message.is_empty() && text.chars().count() + message.chars().count() + 2 <= room {
+                text.push_str("  ");
+                text.push_str(message);
+            }
+        };
+        if !fallback.is_empty() {
+            append(fallback);
+        } else if self.warmup {
+            append("Warmup");
+        }
+        let approximate = if self.mark.estimated { "~" } else { "" };
+        append(&format!(
+            "{} {approximate}{}",
+            self.status.label(),
+            grouped(self.mark.slot)
+        ));
+        if let Some(pid) = pid {
+            append(&format!("PID {pid}"));
+        }
+        text
+    }
+}
+
+impl View {
+    pub(super) fn replay_position(&self, e: &Epoch) -> Option<Position> {
+        let mark = self.repairs.get(&e.epoch)?.mark?;
+        Position::new(e, mark, self.fresh_replay_sample(e))
+    }
+
+    pub(super) fn fresh_replay_sample(&self, e: &Epoch) -> bool {
+        !self.stale()
+            && self.owners_checked.is_some()
+            && !e.imported
+            && !e.held
+            && e.operation.is_some()
+            && e.owner.as_ref().is_some_and(|o| {
+                o.matched
+                    && !o.remote
+                    && o.host == self.node
+                    && e.sample.at >= o.observed.max(e.since)
+            })
+            && (0..=180).contains(&self.at.saturating_sub(e.sample.at))
+    }
+}
+
+pub(super) struct Bar {
+    pub(super) text: String,
+    color: Color,
+}
+
+impl Item {
+    // Apply color to the meter we generated only. All other characters,
+    // including a literal pipe in a different field, retain their row tint.
+    pub(super) fn line(&self, prefix: &'static str, i: usize, width: usize) -> Row {
+        let mut spans = vec![prefix.fg(AQUA).bold()];
+        let row = clip(&self.rows[i], width);
+        let tint = if i == 0 { self.tint } else { MUTED };
+        if i == 0
+            && let Some(bar) = &self.bar
+            && let Some((lead, tail)) = row.split_once(&bar.text)
+        {
+            spans.push(lead.to_owned().fg(tint));
+            for ch in bar.text.chars() {
+                spans.push(match ch {
+                    '|' => "|".fg(bar.color).bold(),
+                    '━' => "━".fg(AQUA),
+                    _ => "─".fg(MUTED),
+                });
+            }
+            spans.push(tail.to_owned().fg(tint));
+        } else {
+            spans.push(row.fg(tint));
+        }
+        Line::from(spans)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn mark(slot: u64) -> ReplayMark {
+        ReplayMark {
+            slot,
+            estimated: false,
+            reproduced: false,
+            completed: false,
+            diagnostic_error: None,
+        }
+    }
+
+    #[test]
+    fn an_archived_sample_draws_one_estimate_on_both_repair_views() -> Result<()> {
+        let (_tmp, db, epoch, _) = crate::engine::review_fixture(None)?;
+        let view = View::read(&db)?;
+        for list in [view.lanes(140), view.repair_list(140)] {
+            let row = list
+                .items
+                .iter()
+                .find(|i| i.key == format!("epoch:{epoch}"))
+                .unwrap();
+            let line = row.line("   ", 0, 140);
+            assert_eq!(
+                line.spans
+                    .iter()
+                    .filter(|s| s.content == "|" && s.style.fg == Some(Color::Yellow))
+                    .count(),
+                1
+            );
+            assert!(!line.to_string().contains('━'));
+            assert!(
+                row.detail
+                    .iter()
+                    .any(|s| s.contains("near slot 109,300,000 (last sample)"))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_fresh_progress_strictly_past_the_slot_turns_green() {
+        let mut e = Epoch::new(253, 1);
+        let start = e.epoch * SLOTS;
+        let n = start + SLOTS / 4;
+        let prior = mark(n);
+        e.sample.target = Some(start + SLOTS - 1);
+        for (slot, live, color) in [
+            (n - 1, true, Color::Yellow),
+            (n, true, Color::Yellow),
+            (n + 1, false, Color::Yellow),
+            (n + 1, true, Color::Green),
+        ] {
+            e.sample.slot = Some(slot);
+            let bar = Position::new(&e, prior, live).unwrap().bar(12);
+            assert_eq!(bar.text.chars().position(|ch| ch == '|'), Some(3));
+            assert_eq!(bar.color, color);
+        }
+        e.sample.target = None;
+        assert_eq!(
+            Position::new(&e, prior, true).unwrap().status,
+            Status::Prior
+        );
+        let mut repeat = prior;
+        repeat.reproduced = true;
+        let bar = Position::new(&e, repeat, false).unwrap().bar(12);
+        assert_eq!(bar.color, Color::Red);
+        // Drained diagnostics restore the original sample. It cannot fill the bar.
+        assert_eq!(bar.text, "───|────────");
+    }
+
+    #[test]
+    fn warmup_tail_and_epoch_edges_use_the_corresponding_slot_range() {
+        let mut e = Epoch::new(253, 1);
+        let start = e.epoch * SLOTS;
+        e.warmup_slots = 100;
+        let bar = |e: &Epoch, n| Position::new(e, mark(n), true).map(|p| p.bar(10).text);
+        assert_eq!(bar(&e, start - 101), None);
+        assert_eq!(bar(&e, start - 50).unwrap(), "─────|────");
+        assert_eq!(bar(&e, start).unwrap(), "|─────────");
+        assert_eq!(bar(&e, start + SLOTS - 1).unwrap(), "─────────|");
+        assert_eq!(bar(&e, start + SLOTS), None);
+        e.sample.slot = Some(start + 10);
+        e.sample.target = Some(start + SLOTS - 1);
+        let passed = Position::new(&e, mark(start - 50), true).unwrap().bar(10);
+        assert_eq!(passed.color, Color::Green);
+        assert!(passed.text.starts_with('|'));
+        e.private_tail = Some(crate::replay::PrivateTail {
+            through: 254,
+            index_and_log_bytes: 1,
+        });
+        e.sample.target = Some(start + SLOTS * 2 - 1);
+        e.sample.slot = Some(start + SLOTS + 2);
+        assert_eq!(bar(&e, start + SLOTS).unwrap(), "━━━━━|────");
+        assert_eq!(bar(&e, start + SLOTS * 2), None);
+    }
+
+    #[test]
+    fn only_the_marker_cell_changes_color_even_when_selected() {
+        let e = Epoch::new(253, 1);
+        for color in [Color::Yellow, Color::Red, Color::Green] {
+            let mut bar = Position::new(&e, mark(253 * SLOTS + SLOTS / 2), false)
+                .unwrap()
+                .bar(21);
+            bar.color = color;
+            let item = Item {
+                rows: vec![format!("Repair | {}  test", bar.text)],
+                bar: Some(bar),
+                key: String::new(),
+                detail: vec![],
+                group: Group::Queue,
+                tint: GOLD,
+            };
+            let line = item.line(" ▶ ", 0, 80).bold();
+            assert_eq!(line.to_string(), format!(" ▶ {}", item.rows[0]));
+            let cells: Vec<_> = line
+                .spans
+                .iter()
+                .filter(|s| s.style.fg == Some(color))
+                .collect();
+            assert_eq!(cells.len(), 1);
+            assert_eq!(cells[0].content, "|");
+            assert!(
+                !item
+                    .line("   ", 0, 12)
+                    .spans
+                    .iter()
+                    .any(|s| s.style.fg == Some(color))
+            );
+        }
+    }
+}

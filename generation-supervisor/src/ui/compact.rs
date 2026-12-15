@@ -559,17 +559,7 @@ impl View {
     // A diagnostic can report the private snapshot copy before the
     // replay child starts. Neither is a production completion fraction.
     pub(super) fn diagnostic_ratio(&self, e: &Epoch) -> Option<String> {
-        let owner = e.owner.as_ref()?;
-        if !diagnostic_replay(e)
-            || self.lane_state(e) != LaneState::Diagnostic
-            || e.imported
-            || e.held
-            || !owner.matched
-            || owner.remote
-            || owner.host != self.node
-            || e.sample.at < owner.observed.max(e.since)
-            || !(0..=180).contains(&self.at.saturating_sub(e.sample.at))
-        {
+        if !self.fresh_replay_sample(e) {
             return None;
         }
         planner::diagnostic_sizes(e).map(|sizes| apparent_ratio(Some(sizes)))
@@ -668,13 +658,14 @@ impl View {
         };
         let [disk, ram, jet, car, snapshot, anon, file] =
             bytes.map(|n| n.map_or_else(|| "—".into(), size));
+        let position = self.replay_position(e);
         let mut progress = if diagnostic_replay(e) {
             self.diagnostic_progress(e)
         } else if stale {
             "Owner stale".to_owned()
         } else if verifying.is_some() {
             "Checksum pending".into()
-        } else if let Some(n) = measured.filter(|_| current) {
+        } else if let Some(n) = measured.filter(|_| current && position.is_none()) {
             let bar = if width < 86 {
                 2
             } else {
@@ -694,6 +685,8 @@ impl View {
             } else {
                 pct(n)
             }
+        } else if current && position.is_some() && e.sample.slot.is_some() {
+            String::new()
         } else if !recent && e.sample.at > 0 {
             "Stale".into()
         } else if !current && e.operation.is_some() {
@@ -713,11 +706,12 @@ impl View {
             progress.push_str(&format!("  {speed}"));
         }
         if width >= 168
+            && position.is_none()
             && let Some(o) = &e.owner
         {
             progress.push_str(&format!("  {}  PID {}", clip(&label(&o.host), 12), o.pid));
         }
-        let mut row = Metrics {
+        let mut metrics = Metrics {
             epoch: &e.epoch.to_string(),
             state: state.tag(),
             stage: &name,
@@ -733,9 +727,22 @@ impl View {
             sps: if current { &sps } else { "—" },
             elapsed: &elapsed,
             eta: &eta,
-            progress: &progress,
+            progress: "",
+        };
+        let mut bar = None;
+        if width >= 70
+            && let Some(position) = position
+        {
+            let room = width.saturating_sub(metrics.row(width).chars().count());
+            if room >= 3 {
+                let meter = position.bar(if room < 12 { room } else { (room - 7).min(21) });
+                progress =
+                    position.progress(&meter, room, &progress, e.owner.as_ref().map(|o| o.pid));
+                bar = Some(meter);
+            }
         }
-        .row(width);
+        metrics.progress = &progress;
+        let mut row = metrics.row(width);
         if !stale && let Some((t, _)) = self.traffic_sample(e) {
             // A public reader reports a service deadline and CPU, never a
             // measured byte fraction from TCP traffic.
@@ -814,6 +821,7 @@ impl View {
         let mut detail = self.details(e);
         detail.insert(1, format!("Stage elapsed {elapsed}    ETA {eta}"));
         Item {
+            bar,
             group,
             key: format!("epoch:{}", e.epoch),
             rows: vec![clip(&row, width)],
@@ -834,6 +842,7 @@ impl View {
         let action = match r.state() {
             WorkState::Reviewed => {
                 return Item {
+                    bar: None,
                     group: Group::Queue,
                     key: format!("recovery:{}", e.epoch),
                     rows: vec![columns(e.epoch, "Past", "Reviewed", "Analysis only", width)],
@@ -881,6 +890,7 @@ impl View {
             info.insert_str(0, clocks);
         }
         Item {
+            bar: None,
             group: Group::Queue,
             key: format!("recovery:{}", e.epoch),
             rows: vec![columns(e.epoch, "Check", &r.stage_name(), &info, width)],
@@ -1046,6 +1056,14 @@ impl View {
         if let Some(minimums) = self.repair_minimums(e) {
             info = format!("{minimums}  {info}");
         }
+        let mut bar = None;
+        if width >= 72
+            && let Some(position) = self.replay_position(e)
+        {
+            let meter = position.bar(width.saturating_sub(78).clamp(5, 21));
+            info = format!("{}  {info}", meter.text);
+            bar = Some(meter);
+        }
         let row = if repairs {
             let name = if diagnostic_replay(e) {
                 "Diagnostic replay"
@@ -1072,6 +1090,7 @@ impl View {
             }
         };
         Item {
+            bar,
             group: if repairs { Group::Other } else { Group::Queue },
             key: format!("epoch:{}", e.epoch),
             rows: vec![row],
@@ -1136,6 +1155,7 @@ impl View {
             }
         }));
         items.extend(self.gates.iter().map(|g| Item {
+            bar: None,
             group: Group::Queue,
             key: format!("gate:{g}"),
             rows: vec![clip(&compact(g), width)],

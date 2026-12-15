@@ -3,10 +3,13 @@
 use super::*;
 use crate::executor::{Order, ResultFile, checked_failure};
 
-pub(crate) fn replay_incident(db: &State, epoch: u64, ticket: &str) -> Result<Option<Value>> {
-    let Some(case) = stopped_replay(db, epoch, ticket) else {
-        return Ok(None);
-    };
+// Shared by the investigator and the monitor. Keep the historical plan
+// lookup and the rest of the investigation report out of the redraw path.
+pub(super) fn checked_replay(
+    db: &State,
+    case: &Stopped,
+) -> Result<(Order, ResultFile, Value, String)> {
+    let epoch = case.ticket.epoch;
     let order: Order = serde_json::from_str(&case.spec)?;
     let r: ResultFile = serde_json::from_str(&case.result)?;
     let t = &case.ticket;
@@ -29,6 +32,16 @@ pub(crate) fn replay_incident(db: &State, epoch: u64, ticket: &str) -> Result<Op
         "unmatched replay receipts"
     );
     let diagnostic = checked_failure(&r)?;
+    Ok((order, r, diagnostic, drain_sha))
+}
+
+pub(crate) fn replay_incident(db: &State, epoch: u64, ticket: &str) -> Result<Option<Value>> {
+    let Some(case) = stopped_replay(db, epoch, ticket) else {
+        return Ok(None);
+    };
+    let t = &case.ticket;
+    let (order, r, diagnostic, drain_sha) = checked_replay(db, &case)?;
+    let result_sha = sha(&case.result);
     let sample: state::Sample = serde_json::from_value(case.failure["sample"].clone())?;
     // This describes the authenticated result only. A missing excerpt does
     // not establish that stderr was empty. Never read an unbound sidecar.
