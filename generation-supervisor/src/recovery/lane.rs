@@ -273,28 +273,25 @@ fn pressure(db: &State) -> Result<bool> {
         && fs2::available_space(&db.config.root)? <= reserve)
 }
 
-fn away(db: &State, e: &Epoch) -> Result<bool> {
+fn storage_status(phase: storage::Phase) -> Option<&'static str> {
     use storage::Phase::*;
+    match phase {
+        Reserved | Uploading => Some("offloading"),
+        Verifying => Some("verifying offload"),
+        Parked | Evicting => Some("reclaiming space"),
+        RemoteOnly => Some("offloaded"),
+        Restoring | Installing => Some("restoring"),
+        Restored | DeletePending | Deleting => Some("confirming restore"),
+        _ => None,
+    }
+}
+
+fn away(db: &State, e: &Epoch) -> Result<Option<&'static str>> {
     Ok(storage::explain(&db.conn, &db.config.node)?
         .iter()
-        .any(|a| {
-            a.epoch == e.epoch
-                && e.artifacts.contains(&a.id)
-                && matches!(
-                    a.phase,
-                    Reserved
-                        | Uploading
-                        | Verifying
-                        | Parked
-                        | Evicting
-                        | RemoteOnly
-                        | Restoring
-                        | Installing
-                        | Restored
-                        | DeletePending
-                        | Deleting
-                )
-        }))
+        .filter(|a| a.epoch == e.epoch && e.artifacts.contains(&a.id))
+        .filter_map(|a| storage_status(a.phase))
+        .min_by_key(|status| *status == "offloaded"))
 }
 
 struct Job {
@@ -457,8 +454,8 @@ impl Queue {
             }
             let epoch = db.epoch(n)?;
             let can_hand_back = idle(&epoch, replay.as_ref());
-            if away(db, &epoch)? {
-                s.next("offloaded");
+            if let Some(status) = away(db, &epoch)? {
+                s.next(status);
                 s.due = now() + 60;
                 db.transaction(|c| put(c, &key(id), &s))?;
                 continue;
@@ -645,7 +642,7 @@ fn finish(
             && repair::lane_incident(db, n, id)?.as_ref() == request.get("incident")
             && !db.paused()?
             && !get::<bool>(c, "drain")?.unwrap_or(false)
-            && !away(db, &epoch)?
+            && away(db, &epoch)?.is_none()
             && runtime.is_none_or(|(r, _)| r.assigned.contains(&n));
         let mut message = json!({"epoch":n,"role":"agent","context":context,"turn":s.turns});
         if current {
@@ -939,6 +936,18 @@ mod tests {
         }
         assert_eq!(chat::export(&db.conn, n)?, history);
         Ok(())
+    }
+
+    #[test]
+    fn only_remote_custody_is_reported_as_offloaded() {
+        use storage::Phase::*;
+        assert_eq!(storage_status(Retained), None);
+        assert_eq!(storage_status(Uploading), Some("offloading"));
+        assert_eq!(storage_status(Verifying), Some("verifying offload"));
+        assert_eq!(storage_status(Parked), Some("reclaiming space"));
+        assert_eq!(storage_status(RemoteOnly), Some("offloaded"));
+        assert_eq!(storage_status(Restoring), Some("restoring"));
+        assert_eq!(storage_status(Cleared), None);
     }
 
     #[test]

@@ -292,6 +292,11 @@ impl Store<'_> {
                     "verified custody",
                     &spill.objects.last().context("missing manifest")?.digest,
                 )?;
+                // A full local rehash and process census need a fresh budget.
+                // Never spend the tail of a repair readback lease on eviction.
+                if self.repair_batch.is_some() {
+                    return Err(BatchComplete.into());
+                }
             }
             self.retire(a, true)?;
             if spills.len() > 1 {

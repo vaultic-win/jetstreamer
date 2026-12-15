@@ -65,7 +65,7 @@ impl Pin {
 
     pub(in crate::storage) fn outbound_fence(&self, s: &Store<'_>, a: &Artifact) -> Result<()> {
         s.fence()?;
-        let (id, until, end) = s
+        let permit = s
             .repair_batch
             .context("repair requires a fresh controller batch")?;
         let row: String =
@@ -80,11 +80,12 @@ impl Pin {
             |r| r.get(0),
         )?;
         ensure!(
-            open && id == a.id
+            open && permit.id == a.id
                 && self.matches(a)
-                && s.parts_left.get().is_some_and(|n| n <= 1)
-                && now() < until
-                && Instant::now() < end
+                && (1..=archive::BATCH).contains(&permit.parts)
+                && s.parts_left.get().is_some_and(|n| n <= permit.parts)
+                && now() < permit.until
+                && Instant::now() < permit.end
                 && !lanes::paused(s.db)?
                 && !get::<bool>(s.db, "drain")?.unwrap_or(false)
                 && idle(&e)
@@ -335,6 +336,35 @@ impl Store<'_> {
 }
 
 const WINDOW: u64 = 60;
+const WIDTH: &str = "repair_outbound_width";
+// Local block buffers, authenticated readback, encryption and compression
+// can coexist. Charge six full volume buffers per slot above the RAM floor.
+const PART_RAM: u64 = 6 * archive::VOLUME as u64;
+
+#[derive(Clone, Copy)]
+pub(in crate::storage) struct Permit {
+    id: Uuid,
+    until: i64,
+    end: Instant,
+    parts: usize,
+}
+
+fn batch_width(ram: u64, floor: u64, target: usize) -> usize {
+    let slots = ram.saturating_sub(floor) / PART_RAM;
+    target.clamp(1, archive::BATCH).min(slots as usize)
+}
+
+// Only tune the next wave. Unknown PUT outcomes must first go through
+// ordinary exact-key reconciliation. A full wave never gets extra time.
+fn next_width(parts: usize, elapsed: Duration, success: bool) -> usize {
+    if !success || elapsed.as_secs() >= WINDOW * 3 / 4 {
+        (parts / 2).max(1)
+    } else if elapsed.as_secs() < WINDOW / 2 {
+        (parts + 1).min(archive::BATCH)
+    } else {
+        parts
+    }
+}
 
 #[derive(Default, Serialize, Deserialize)]
 struct Writers {
@@ -416,7 +446,7 @@ fn measured_rate(db: &State, t: i64) -> Result<Option<u64>> {
 }
 
 // This is a read-only stream of an existing file, never a restore or a
-// production fit. Give one part a bounded network window. Keep the full host
+// production fit. Give one set a bounded network window. Keep the full host
 // floor including guard, staging, and at least one further guard for growth.
 // Charge twice the measured aggregate over the entire window if larger.
 fn outbound_growth(d: &DiskPressure, l: &Limits, rate: u64, repair_active: bool) -> u64 {
@@ -568,18 +598,32 @@ impl Batch {
         {
             return deferred("awaiting outbound staging and measured writer headroom");
         }
-        let duration = Duration::from_secs(WINDOW);
-        let end = Instant::now() + duration;
+        let target = get::<(Uuid, usize)>(&db.conn, WIDTH)?
+            .filter(|(id, _)| *id == self.id)
+            .map_or(2, |(_, width)| width);
+        let ram = planner::host(&s.root)?.ram;
+        let parts = batch_width(ram, l.ram_floor, target);
+        if parts == 0 {
+            return deferred("awaiting outbound memory headroom");
+        }
+        let start = Instant::now();
+        let end = start + Duration::from_secs(WINDOW);
         b.deadline = Some(end);
-        s.repair_batch = Some((a.id, self.until.min(t + WINDOW as i64), end));
-        s.parts_left.set(Some(1));
+        s.repair_batch = Some(Permit {
+            id: a.id,
+            until: self.until.min(t + WINDOW as i64),
+            end,
+            parts,
+        });
+        s.parts_left.set(Some(parts));
         let r = Reservation {
             receipt: state::evidence(
                 &db.conn,
                 e.epoch,
                 "repair-outbound-batch",
                 &json!({"id":self.id,"pin":self.pin,"plan":plan.id,"at":t,"generation":db.generation,
-                    "floor":d.floor,"growth":growth,"staging":l.staging,"seconds":WINDOW}),
+                    "floor":d.floor,"growth":growth,"staging":l.staging,"seconds":WINDOW,
+                    "parts":parts,"available_ram":ram,"ram_floor":l.ram_floor,"ram_per_part":PART_RAM}),
             )?,
             expires_at: t + WINDOW as i64,
             other_growth: growth,
@@ -618,7 +662,14 @@ impl Batch {
             "rotation_decisions",
             &json!({"generation":db.generation,"items":{}}),
         )?;
-        s.resume(&mut a, b)?;
+        let result = s.resume(&mut a, b);
+        let success = result.is_ok()
+            || result
+                .as_ref()
+                .is_err_and(|err| err.is::<scratch::BatchComplete>());
+        let next = next_width(parts, start.elapsed(), success);
+        db.transaction(|c| state::put(c, WIDTH, &(self.id, next)))?;
+        result?;
         Ok(true)
     }
 }
@@ -628,6 +679,29 @@ mod tests {
     use super::*;
     use crate::storage::tests::{Backend, reserve};
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn repair_wave_shares_ram_and_backs_off_on_slow_or_failed_requests() {
+        let floor = Limits::default().ram_floor;
+        assert_eq!(batch_width(0, floor, 4), 0);
+        assert_eq!(batch_width(floor + PART_RAM - 1, floor, 4), 0);
+        for n in 1..=archive::BATCH {
+            assert_eq!(
+                batch_width(floor + n as u64 * PART_RAM, floor, usize::MAX),
+                n
+            );
+        }
+        assert_eq!(batch_width(u64::MAX, floor, usize::MAX), archive::BATCH);
+        assert_eq!(batch_width(u64::MAX, floor, 2), 2);
+        let fast = Duration::from_secs(20);
+        assert_eq!(next_width(2, fast, true), 3);
+        assert_eq!(next_width(4, fast, true), 4);
+        assert_eq!(next_width(3, Duration::from_secs(35), true), 3);
+        assert_eq!(next_width(4, Duration::from_secs(45), true), 2);
+        assert_eq!(next_width(4, fast, false), 2);
+        assert_eq!(next_width(2, fast, false), 1);
+        assert_eq!(next_width(1, fast, false), 1);
+    }
 
     #[test]
     fn outbound_window_does_not_spend_the_floor_or_admit_a_restore() {
@@ -717,7 +791,12 @@ mod tests {
         changed = e.clone();
         changed.archive_bytes = 1;
         assert!(!candidate(&s.load(id)?, &changed));
-        let lease = (id, now() + 60, Instant::now() + Duration::from_secs(60));
+        let lease = Permit {
+            id,
+            until: now() + 60,
+            end: Instant::now() + Duration::from_secs(60),
+            parts: 1,
+        };
         s.repair_batch = Some(lease);
         s.parts_left.set(Some(1));
         let lend = |p| s.reserve_automatic(id, cursor.clone(), reserve(), &b, Some(p));
@@ -768,8 +847,32 @@ mod tests {
         assert!(!in_transit(&db.conn, 296, "other")?);
         s.parts_left.set(Some(1));
         assert!(s.resume(&mut s.load(id)?, &b).is_err());
-        s.repair_batch = Some((id, now() - 1, lease.2));
+        for bad in [
+            Permit {
+                until: now() - 1,
+                ..lease
+            },
+            Permit {
+                end: Instant::now(),
+                ..lease
+            },
+            Permit { parts: 0, ..lease },
+            Permit {
+                parts: archive::BATCH + 1,
+                ..lease
+            },
+            Permit {
+                id: Uuid::new_v4(),
+                ..lease
+            },
+        ] {
+            s.repair_batch = Some(bad);
+            assert!(s.resume(&mut s.load(id)?, &b).is_err());
+        }
+        s.repair_batch = Some(lease);
+        s.parts_left.set(Some(2));
         assert!(s.resume(&mut s.load(id)?, &b).is_err());
+        s.parts_left.set(Some(1));
         s.repair_batch = Some(lease);
         state::put(&db.conn, "pause", &true)?;
         assert!(s.resume(&mut s.load(id)?, &b).is_err());
@@ -790,16 +893,25 @@ mod tests {
         assert!(!err.is::<scratch::BatchComplete>());
         assert!(path.exists());
         let mut a = s.load(id)?;
-        for _ in 0..3 {
-            s.parts_left.set(Some(1));
-            match s.resume(&mut a, &b) {
-                Err(e) if e.is::<scratch::BatchComplete>() => continue,
-                r => {
-                    r?;
-                    break;
-                }
-            }
-        }
+        s.repair_batch = Some(Permit {
+            parts: archive::BATCH,
+            ..lease
+        });
+        s.parts_left.set(Some(archive::BATCH));
+        assert!(
+            s.resume(&mut a, &b)
+                .unwrap_err()
+                .is::<scratch::BatchComplete>()
+        );
+        assert_eq!(a.phase, Parked);
+        assert_eq!(s.parts_left.get(), Some(archive::BATCH - 2));
+        assert!(path.exists());
+        s.repair_batch = None;
+        assert!(s.resume(&mut a, &b).is_err());
+        assert!(path.exists());
+        s.repair_batch = Some(lease);
+        s.parts_left.set(Some(1));
+        s.resume(&mut a, &b)?;
         s.parts_left.set(None);
         assert_eq!(a.phase, RemoteOnly);
         assert!(!path.exists());

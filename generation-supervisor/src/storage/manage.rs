@@ -1407,7 +1407,7 @@ pub(crate) fn rotate(
                 .checked_add(limits.staging)
                 .context("repair forecast overflow")?;
         }
-        // Serialize the one-part repair path before ordinary spill grouping.
+        // Serialize the single-set repair path before ordinary spill grouping.
         // Never lend its streaming budget to admission, restore or other sets.
         let scratch_until = release_until.map(|expiry| {
             if offload.is_some() {

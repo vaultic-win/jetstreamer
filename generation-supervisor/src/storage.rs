@@ -473,7 +473,7 @@ pub struct Store<'a> {
     lanes: BTreeMap<Uuid, Option<i64>>,
     lane_expiry: i64,
     // Never persisted. Generic recovery may not use a prior streaming fit.
-    repair_batch: Option<(Uuid, i64, std::time::Instant)>,
+    repair_batch: Option<manage::repair::Permit>,
     #[cfg(test)]
     probe: Option<fn(&Path) -> Result<()>>,
 }
@@ -1071,6 +1071,8 @@ impl<'a> Store<'a> {
                 || {
                     if a.lane.is_some() {
                         self.verify_dir(a)?;
+                    }
+                    if a.lane.is_some() || a.set.as_ref().is_some_and(|s| s.repair.is_some()) {
                         self.lane_fence(a)?;
                     }
                     Ok(())
