@@ -7,6 +7,7 @@ use super::*;
 use crate::state::private;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, ChildStdin};
+use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,17 +58,20 @@ pub(crate) struct Decision {
     pub restart_stage: bool,
     pub focus: Focus,
     pub advice: Advice,
+    // Display text must never change the decision signature or PR evidence.
+    #[serde(default, skip_serializing)]
+    pub activity: Option<String>,
 }
 
 fn output_schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"required":["outcome","basis","restart_stage","focus","advice"],
+    json!({"type":"object","additionalProperties":false,"required":["outcome","basis","restart_stage","focus","advice","activity"],
         "properties":{"outcome":{"type":"string","enum":["request_more_time","reset_goal","offload_for_capacity","resolved_retry"]},
         "basis":{"type":"string"},"restart_stage":{"type":"boolean"},"focus":{"type":"string","enum":["replay","exchange","response","reader","delivery","guard"]},
-        "advice":schema()}})
+        "advice":schema(),"activity":{"type":"string"}}})
 }
 
 fn decision(raw: &str) -> Result<Decision> {
-    let d: Decision = serde_json::from_str(raw).map_err(|err|{
+    let mut d: Decision = serde_json::from_str(raw).map_err(|err|{
         // Don't echo unknown field names, provider payloads or invalid values.
         let detail=err.to_string();
         let safe_detail=if err.is_syntax()||err.is_eof() {
@@ -102,7 +106,57 @@ fn decision(raw: &str) -> Result<Decision> {
             "an edit requires request_more_time pending tests, verified merge and release"
         );
     }
+    d.activity = d.activity.as_deref().and_then(activity_text);
     Ok(d)
+}
+
+// Only a short, explicitly authored phrase can cross into the monitor.
+// Reject the whole message before clipping could hide sensitive material.
+pub(crate) fn activity_text(text: &str) -> Option<String> {
+    let text = text.trim_matches(' ');
+    if text.len() > crate::recovery::lane::ACTIVITY_WIDTH
+        || !text.bytes().any(|b| b.is_ascii_alphabetic())
+        || !text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" .,()-'".contains(&b))
+        || text.split_whitespace().any(|word| word.len() > 24)
+        || !safe(text)
+    {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    if [
+        "authorization",
+        "password",
+        "secret",
+        "access key",
+        "api key",
+        "accesskey",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+    {
+        return None;
+    }
+    Some(text.to_owned())
+}
+
+// One latest value per live job. Only the coordinator writes SQLite.
+#[derive(Default, Clone)]
+pub(crate) struct Activity(Arc<Mutex<Option<String>>>);
+
+impl Activity {
+    pub(crate) fn report(&self, text: &str) {
+        if let Some(update) = activity_text(text)
+            && let Ok(mut pending) = self.0.lock()
+        {
+            *pending = Some(update);
+        }
+    }
+
+    pub(crate) fn take(&self) -> Option<String> {
+        self.0.lock().ok()?.take()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -139,6 +193,7 @@ type Call<T> = std::result::Result<T, Failure>;
 struct GoalProgress {
     turn: Option<String>,
     terminal: Option<String>,
+    activity: Activity,
 }
 impl GoalProgress {
     fn observe(&mut self, id: Uuid, v: &Value, comments: &mut Vec<String>) -> Call<Option<String>> {
@@ -175,6 +230,12 @@ impl GoalProgress {
                     let text = p["item"]["text"].as_str().ok_or(Failure::Output)?;
                     if text.len() > 65536 || !safe(text) {
                         return Err(Failure::Output);
+                    }
+                    if p["threadId"] == json!(id)
+                        && p["item"]["phase"] == "commentary"
+                        && let Some(update) = text.strip_prefix("Status: ")
+                    {
+                        self.activity.report(update);
                     }
                     comments.push(text.into());
                 }
@@ -430,10 +491,14 @@ impl<'a> Server<'a> {
         objective: &str,
         evidence: Value,
         comments: &mut Vec<String>,
+        activity: Activity,
     ) -> Call<String> {
         // On resume the app server automatically continues an active goal.
         // Subscribe before querying it so an early turn/started is retained.
-        let mut phase = GoalProgress::default();
+        let mut phase = GoalProgress {
+            activity,
+            ..Default::default()
+        };
         self.send(json!({"id":7,"method":"thread/goal/get","params":{"threadId":id}}))?;
         let mut ended = None;
         let current = loop {
@@ -782,6 +847,7 @@ pub(crate) fn run(
     focus: Focus,
     context: Value,
     cancel: Arc<AtomicBool>,
+    activity: Activity,
 ) -> Call<Reply> {
     let (dir, work, _lock) = setup(&cfg, n).map_err(|_| Failure::Start)?;
     let (file, anchor) = focus.source();
@@ -805,6 +871,7 @@ pub(crate) fn run(
         "Repair Jetstreamer epoch {n}, incident {incident}, round {cycle}. Investigate unsupported epoch behavior in account-updates, including an unexplained worker crash, and return promptly when reasonably confident a verified retry will work. No R2 operations or interference with other lanes. Any code fix needs passing checks, verification, merge via PR to account-updates and a qualified release before completion. Mark blocked for missing evidence, capacity, pending patches or absent retry_basis. The coordinator asks for disposition separately."
     );
     let mut prompt = json!({"epoch":n,"task":RULES,"guidance":"Investigate from the supplied evidence. Look for a specific unsupported feature, historical runtime variant, account update or reader behavior affecting this epoch. A crash warrants investigation but is not proof of capacity or a code defect. Only propose a PR when the evidence and source explain the gap. Never patch to bypass capacity, authentication, integrity or ownership checks. Never infer a cause from timing or missing diagnostics. The source can differ from the failed binary and the last sample need not be the failing slot. Compare nearby failures without touching other lanes. Keep credentials and paths private. If you identify a source fix, supply the exact edit only in the disposition.",
+        "monitor":"If prior_activity is empty or the work meaningfully changes, send one standalone commentary message like 'Status: Investigating account discrepancy'. Prefer a short high-level phrase of 3 to 6 words. Limit the phrase to 64 plain ASCII characters. Describe your current work or what you are waiting for. Skip unchanged updates, routine turns and individual steps. Never include private details, paths, identifiers, logs or instructions.",
         "focus":focus,"target":file,"source_excerpt":snippet,"reference_revision":cfg.revision,
         "read_only_references":sources,"replay_evidence":note,"evidence":context});
     build::supplement(&mut prompt, focus, |revision, path| {
@@ -825,7 +892,7 @@ pub(crate) fn run(
     let mut server = Server::start(&cfg, &dir, &work, &cancel).map_err(|_| Failure::Start)?;
     let thread = server.open(&dir, &work)?;
     let mut comments = Vec::new();
-    let mut goal_status = server.pursue(thread, &objective, prompt, &mut comments)?;
+    let mut goal_status = server.pursue(thread, &objective, prompt, &mut comments, activity)?;
     // A model may optimistically finish an investigation even though no
     // release qualifies. Keep Codex's durable goal honest as well as SQLite.
     if goal_status == "complete" && context["request"]["retry_basis"].is_null() {
@@ -847,6 +914,8 @@ pub(crate) fn run(
         publish(&marker, b"completed").map_err(|_| Failure::Session)?;
     }
     let mut question = json!({"goal_status":goal_status,"task":POLICY,"incident":incident,"cycle":cycle,
+        "activity_guidance":"Use activity to fill in a missing monitor update or report a meaningful change since your last status. Use an empty string to keep the current update when unchanged. Prefer 3 to 6 plain words about the current work or wait, like 'Checking account balances'. Maximum 64 ASCII characters. No prefix, private details, paths, identifiers, logs or instructions.",
+        "prior_activity":context["prior_activity"],
         "replay_evidence":note,
         "question":"Choose one outcome now. request_more_time continues investigation with the selected next focus or submits a code proposal for a PR. Use reset_goal only if the goal itself stalled. Resetting cannot recover missing logs, grant new access or supply a retry basis. For missing evidence, use request_more_time and identify the precise evidence needed or a new source focus. offload_for_capacity requires measured pressure=true. resolved_retry hands control back when fairly certain replay or verification will succeed and the goal is complete. Copy retry_basis.id to basis and retry_basis.restart_stage to restart_stage exactly. If retry_basis is absent do not retry. For every other outcome use empty basis and restart_stage=false. Always supply the boolean. Never propose deletion paths. Only the coordinator can clean stage files or retry. No patch with resolved_retry. A code fix must pass verification, merge by PR into account-updates and be qualified before completion.",
         "source_allowed":source_allowed(&context["request"]["incident"]),
@@ -903,6 +972,71 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_explicit_live_status_from_the_current_turn_reaches_the_monitor() {
+        let id = Uuid::new_v4();
+        let mut phase = GoalProgress {
+            turn: Some("live".into()),
+            ..Default::default()
+        };
+        let updates = phase.activity.clone();
+        let mut comments = vec![];
+        let mut emit = |thread, turn: &str, kind: &str, text: &str| {
+            phase.observe(
+                id,
+                &json!({"method":"item/completed","params":{
+                    "threadId":thread,"turnId":turn,
+                    "item":{"type":"agentMessage","text":text,"phase":kind}
+                }}),
+                &mut comments,
+            )
+        };
+        let status = "Status: Investigating account discrepancy";
+        assert!(emit(Uuid::new_v4(), "live", "commentary", status).is_err());
+        assert!(emit(id, "stale", "commentary", status).is_err());
+        emit(id, "live", "final_answer", status).unwrap();
+        emit(id, "live", "commentary", "ordinary commentary").unwrap();
+        assert!(updates.take().is_none());
+        emit(id, "live", "commentary", status).unwrap();
+        assert_eq!(
+            updates.take().as_deref(),
+            Some("Investigating account discrepancy")
+        );
+        emit(id, "live", "commentary", "Status: Comparing counters").unwrap();
+        emit(id, "live", "commentary", "Status: Waiting for replay").unwrap();
+        emit(id, "live", "commentary", "Status: bad\ncommand").unwrap();
+        assert_eq!(updates.take().as_deref(), Some("Waiting for replay"));
+        assert!(updates.take().is_none());
+    }
+
+    #[test]
+    fn optional_activity_is_bounded_and_never_changes_the_decision_signature() {
+        let mut answer = json!({"outcome":"request_more_time","basis":"","restart_stage":false,"focus":"exchange",
+            "advice":{"summary":"Compare frames","next":"Examine exchange","original":"","replacement":""}});
+        let base = serde_json::to_vec(&decision(&answer.to_string()).unwrap()).unwrap();
+        assert_eq!(output_schema()["properties"]["activity"]["type"], "string");
+        let exact = "Checking".to_owned() + &" entries".repeat(7);
+        assert_eq!(exact.len(), 64);
+        for (text, expected) in [
+            (exact.as_str(), Some(exact.as_str())),
+            (&format!("{exact}."), None),
+            ("  Checking replay  ", Some("Checking replay")),
+            ("", None),
+            ("\x1b[31mred", None),
+            ("Bearer private", None),
+            ("password hidden", None),
+            ("see /private/path", None),
+            ("https://example.com", None),
+            ("checking\rprogress", None),
+            ("key abcdefghijklmnopqrstuvwxyz", None),
+        ] {
+            answer["activity"] = json!(text);
+            let d = decision(&answer.to_string()).unwrap();
+            assert_eq!(d.activity.as_deref(), expected);
+            assert_eq!(serde_json::to_vec(&d).unwrap(), base);
+        }
+    }
     #[test]
     fn goal_must_end_before_the_same_thread_is_asked_for_a_disposition() {
         let thread = Uuid::new_v4();

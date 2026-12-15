@@ -326,6 +326,7 @@ struct Revision {
     constraint: String,
 }
 struct Repair {
+    activity: Option<String>,
     mark: Option<crate::repair::ReplayMark>,
     last: String,
     replay_exit: Option<String>,
@@ -750,6 +751,7 @@ impl View {
                     r.get(0)?,
                     Repair {
                         count: r.get(1)?,
+                        activity: None,
                         replay_exit: None,
                         mark: None,
                         pending: r.get(2)?,
@@ -761,6 +763,11 @@ impl View {
                 ))
             })? {
                 let (epoch, mut repair) = row?;
+                let lane = if repair.pending == 1 {
+                    crate::recovery::lane::label(&tx, &repair.last)?
+                } else {
+                    None
+                };
                 if repair.pending == 1
                     && let Some((phase, exit, slot)) =
                         crate::repair::replay_exit(db, epoch, &repair.last)
@@ -769,7 +776,7 @@ impl View {
                     if let Some(n) = slot {
                         summary.push_str(&format!(" · last slot {}", grouped(n)));
                     }
-                    if crate::recovery::lane::label(&tx, &repair.last)?.is_none()
+                    if lane.is_none()
                         && let Some(label) =
                             crate::recovery::investigation::label(db, &repair.last)?
                     {
@@ -785,18 +792,16 @@ impl View {
                         controller.is_some() && queue["running"].as_i64() == controller;
                     repair.due = queue["due"].as_i64().unwrap_or_default();
                 }
-                if repair.pending > 0
-                    && let Some((status, turns, generation, due)) =
-                        crate::recovery::lane::label(&tx, &repair.last)?
-                {
-                    repair.running = controller.is_some() && generation == controller;
-                    repair.turns = turns;
-                    repair.due = due;
+                if let Some(lane) = lane {
+                    repair.running = controller.is_some() && lane.generation == controller;
+                    repair.turns = lane.turns;
+                    repair.due = lane.due;
+                    repair.activity = lane.activity;
                     let detail = repair.replay_exit.take().unwrap_or_default();
-                    let label = if status == "working" && !repair.running {
+                    let label = if lane.status == "working" && !repair.running {
                         "resuming"
                     } else {
-                        &status
+                        &lane.status
                     };
                     repair.replay_exit = Some(if detail.is_empty() {
                         format!("Agent {label}")
@@ -2605,6 +2610,40 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn repair_activity_comes_only_from_the_open_ticket() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut session = serde_json::json!({
+            "turns":3, "failures":0, "repeated":0, "last_answer":"", "status":"continuing",
+            "focus":"response", "due":0, "context":"test", "recheck":0, "offload_until":0
+        });
+        let read = || -> Result<Option<String>> {
+            Ok(View::read(&reader)?.repairs.remove(&201).unwrap().activity)
+        };
+        state::put(&db.conn, "lane-agent:test", &session)?;
+        assert_eq!(read()?, None);
+        session["activity"] = serde_json::json!("Investigating account discrepancy");
+        state::put(&db.conn, "lane-agent:test", &session)?;
+        assert_eq!(
+            read()?.as_deref(),
+            Some("Investigating account discrepancy")
+        );
+        session["activity"] = serde_json::json!("private\ntext");
+        state::put(&db.conn, "lane-agent:test", &session)?;
+        assert_eq!(read()?, None);
+        session["activity"] = serde_json::json!("Old activity");
+        state::put(&db.conn, "lane-agent:test", &session)?;
+        db.conn
+            .execute("UPDATE tickets SET result='{}' WHERE id='test'", [])?;
+        assert_eq!(read()?, None);
+        db.conn.execute(
+            "INSERT INTO tickets VALUES('new',201,'repair','request',NULL)",
+            [],
+        )?;
+        assert_eq!(read()?, None);
+        Ok(())
+    }
+    #[test]
     fn diagnostic_replay_keeps_repair_visible_without_counting_production() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         let _online = engine::register(&db, true)?;
@@ -4211,6 +4250,7 @@ mod tests {
             203,
             Repair {
                 count: 1,
+                activity: None,
                 replay_exit: None,
                 mark: None,
                 pending: 1,

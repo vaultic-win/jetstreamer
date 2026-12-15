@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 const GENERATION: &str = "lane-agent-generation";
 const INTERVENTION: &str = "operator intervention";
 const RESETTING: &str = "resetting goal";
+pub(crate) const ACTIVITY_WIDTH: usize = 64;
 fn key(id: &str) -> String {
     format!("lane-agent:{id}")
 }
@@ -32,6 +33,8 @@ struct Session {
     repeated: u32,
     last_answer: String,
     status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    activity: Option<String>,
     focus: Focus,
     due: i64,
     generation: Option<i64>,
@@ -159,9 +162,21 @@ impl Session {
     }
 }
 
-type DisplayStatus = (String, usize, Option<i64>, i64);
+pub(crate) struct DisplayStatus {
+    pub status: String,
+    pub turns: usize,
+    pub generation: Option<i64>,
+    pub due: i64,
+    pub activity: Option<String>,
+}
 pub(crate) fn label(c: &Connection, id: &str) -> Result<Option<DisplayStatus>> {
-    Ok(get::<Session>(c, &key(id))?.map(|r| (r.status, r.turns as usize, r.generation, r.due)))
+    Ok(get::<Session>(c, &key(id))?.map(|r| DisplayStatus {
+        status: r.status,
+        turns: r.turns as usize,
+        generation: r.generation,
+        due: r.due,
+        activity: r.activity.as_deref().and_then(goal::activity_text),
+    }))
 }
 
 pub(super) fn explain(db: &State, n: u64) -> Result<Option<V>> {
@@ -285,6 +300,7 @@ fn away(db: &State, e: &Epoch) -> Result<bool> {
 struct Job {
     epoch: u64,
     context: String,
+    activity: goal::Activity,
     handle: JoinHandle<AgentResult>,
 }
 enum Response {
@@ -319,7 +335,7 @@ impl Queue {
             db,
             Some((runtime, cfg)),
             capacity,
-            |n, focus, prompt, review| {
+            |n, focus, prompt, review, activity| {
                 let cfg = cfg.clone();
                 let cancel = cancel.clone();
                 thread::Builder::new()
@@ -331,7 +347,7 @@ impl Queue {
                                 .unwrap_or_else(|_| json!({"status":"unavailable"}));
                             return Ok(Response::Pull(status));
                         }
-                        goal::run(cfg, n, focus, prompt, cancel)
+                        goal::run(cfg, n, focus, prompt, cancel, activity)
                             .map(|r| Response::Chat(Box::new(r)))
                     })
             },
@@ -343,7 +359,13 @@ impl Queue {
         db: &State,
         runtime: Option<(&engine::Config, &agent::Config)>,
         capacity: usize,
-        launch: impl Fn(u64, Focus, V, Option<Review>) -> std::io::Result<JoinHandle<AgentResult>>,
+        launch: impl Fn(
+            u64,
+            Focus,
+            V,
+            Option<Review>,
+            goal::Activity,
+        ) -> std::io::Result<JoinHandle<AgentResult>>,
     ) -> Result<()> {
         if now() < self.poll || db.paused()? || get::<bool>(&db.conn, "drain")?.unwrap_or(false) {
             return Ok(());
@@ -358,10 +380,26 @@ impl Queue {
         for id in finished {
             let j = self.jobs.remove(&id).unwrap();
             let reply = j.handle.join().unwrap_or(Err(Failure::Protocol));
-            if let Err(error) = finish(db, runtime, j.epoch, &id, &j.context, reply) {
+            if let Err(error) = finish(
+                db,
+                runtime,
+                j.epoch,
+                &id,
+                &j.context,
+                reply,
+                j.activity.take(),
+            ) {
                 // A stale evidence chain must never release a lane. Reconcile
                 // a failed save under this same controller on the next pass.
-                finish(db, runtime, j.epoch, &id, &j.context, Err(Failure::Session))?;
+                finish(
+                    db,
+                    runtime,
+                    j.epoch,
+                    &id,
+                    &j.context,
+                    Err(Failure::Session),
+                    None,
+                )?;
                 return Err(error);
             }
         }
@@ -374,6 +412,20 @@ impl Queue {
         for (n, id) in &open {
             let mut s = get::<Session>(&db.conn, &key(id))?.unwrap_or_default();
             let replay = diagnostic(db, *n, id)?;
+            // Publish during a long investigation without taking a decision,
+            // waking the lane or counting an agent message as replay progress.
+            if let Some(job) = self.jobs.get(id)
+                && let Some(update) = job.activity.take()
+                && s.activity.as_ref() != Some(&update)
+                && s.generation == Some(db.generation)
+                && job.epoch == *n
+                && job.context == s.context
+                && s.diagnostic == replay.as_ref().and_then(marker)
+                && repair::lane_incident(db, *n, id)?.is_some()
+            {
+                s.activity = Some(update);
+                db.transaction(|c| put(c, &key(id), &s))?;
+            }
             s.wake(replay.as_ref());
             sessions.insert(id.clone(), (s, replay));
         }
@@ -524,21 +576,24 @@ impl Queue {
                     "lane_agent_started",
                     &json!({"ticket":id,"turn":s.turns,"context":s.context}),
                 )?;
-                Ok(json!({"request":request,"history":earlier,"entry":entry}))
+                Ok(json!({"request":request,"history":earlier,"entry":entry,
+                    "prior_activity":s.activity.as_deref().and_then(goal::activity_text)}))
             })?;
             busy.insert(n);
-            match launch(n, s.focus, prompt, inspect) {
+            let activity = goal::Activity::default();
+            match launch(n, s.focus, prompt, inspect, activity.clone()) {
                 Ok(handle) => {
                     self.jobs.insert(
                         id.clone(),
                         Job {
                             epoch: n,
                             context: s.context.clone(),
+                            activity,
                             handle,
                         },
                     );
                 }
-                Err(_) => finish(db, runtime, n, id, &s.context, Err(Failure::Start))?,
+                Err(_) => finish(db, runtime, n, id, &s.context, Err(Failure::Start), None)?,
             }
         }
         Ok(())
@@ -567,6 +622,7 @@ fn finish(
     id: &str,
     context: &str,
     reply: AgentResult,
+    activity: Option<String>,
 ) -> Result<()> {
     db.transaction(|c| {
         let mut s = get::<Session>(c, &key(id))?.context("missing agent session")?;
@@ -592,6 +648,16 @@ fn finish(
             && !away(db, &epoch)?
             && runtime.is_none_or(|(r, _)| r.assigned.contains(&n));
         let mut message = json!({"epoch":n,"role":"agent","context":context,"turn":s.turns});
+        if current {
+            // A disposition can supersede a final, not-yet-polled update.
+            let update = match &reply {
+                Ok(Response::Chat(answer)) => answer.decision.activity.clone().or(activity),
+                _ => activity,
+            };
+            if let Some(update) = update {
+                s.activity = Some(update);
+            }
+        }
         if let Ok(Response::Pull(status)) = &reply {
             ensure!(request["review_only"] == true, "unexpected PR result");
             let review = s.review.as_mut().context("missing PR proposal")?;
@@ -720,12 +786,13 @@ mod tests {
         put(&db.conn, GENERATION, &db.generation)?;
         put(&db.conn, "pause", &false)?;
         queue.poll = 0;
-        queue.poll_with(db, None, 6, |n, _, prompt, _| {
+        queue.poll_with(db, None, 6, |n, _, prompt, _, _| {
             assert_eq!(prompt["request"]["incident"]["epoch"], n);
             assert!(prompt["request"]["retry_basis"].is_null());
             let reply = Reply {
                 decision: goal::Decision {
                     outcome,
+                    activity: Some("Checking frame order".into()),
                     restart_stage: false,
                     basis: if outcome == Outcome::ResolvedRetry {
                         "b".repeat(64)
@@ -760,7 +827,65 @@ mod tests {
 
     fn collect(db: &State, queue: &mut Queue) -> Result<()> {
         queue.poll = 0;
-        queue.poll_with(db, None, 6, |_, _, _, _| panic!("duplicate repair session"))
+        queue.poll_with(db, None, 6, |_, _, _, _, _| {
+            panic!("duplicate repair session")
+        })
+    }
+
+    #[test]
+    fn activity_is_live_ticket_scoped_and_durable_without_advancing_the_agent() -> Result<()> {
+        let (_root, db, n, id) = review_fixture(None)?;
+        put(&db.conn, "pause", &false)?;
+        let mut queue = Queue::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let wait = std::cell::Cell::new(Some(rx));
+        queue.poll_with(&db, None, 1, |_, _, prompt, _, _| {
+            assert!(prompt["prior_activity"].is_null());
+            let rx = wait.take().unwrap();
+            Ok(thread::spawn(move || {
+                let _ = rx.recv();
+                Err(Failure::Transient)
+            }))
+        })?;
+        let update = queue.jobs[&id].activity.clone();
+        let before = get::<V>(&db.conn, &key(&id))?.unwrap();
+        assert!(before.get("activity").is_none());
+        let history = chat::export(&db.conn, n)?;
+        update.report("Checking replay counters");
+        collect(&db, &mut queue)?;
+        let mut saved = get::<V>(&db.conn, &key(&id))?.unwrap();
+        assert_eq!(
+            saved.as_object_mut().unwrap().remove("activity"),
+            Some(json!("Checking replay counters"))
+        );
+        assert_eq!(saved, before);
+        assert_eq!(chat::export(&db.conn, n)?, history);
+        assert!(label(&db.conn, "other")?.is_none());
+        let old = std::mem::take(&mut queue.jobs.get_mut(&id).unwrap().context);
+        update.report("Foreign update");
+        collect(&db, &mut queue)?;
+        queue.jobs.get_mut(&id).unwrap().context = old;
+        assert_eq!(
+            label(&db.conn, &id)?.unwrap().activity.as_deref(),
+            Some("Checking replay counters")
+        );
+        update.report("Waiting for replay");
+        tx.send(())?;
+        while !queue.jobs[&id].handle.is_finished() {
+            thread::yield_now()
+        }
+        // A transient provider failure may schedule an immediate retry.
+        queue.poll = 0;
+        queue.poll_with(&db, None, 0, |_, _, _, _, _| panic!("unexpected retry"))?;
+        let dir = db.dir.clone();
+        drop(db);
+        let db = State::open(&dir, None, true)?;
+        assert_eq!(
+            label(&db.conn, &id)?.unwrap().activity.as_deref(),
+            Some("Waiting for replay")
+        );
+        assert_eq!(explain(&db, n)?.unwrap()["session"]["decisions"], 0);
+        Ok(())
     }
 
     #[test]
@@ -958,8 +1083,9 @@ mod tests {
         s.due = 0;
         put(&db.conn, &key(&id), &s)?;
         let mut queue = Queue::default();
-        queue.poll_with(&db, None, 6, |_, focus, prompt, _| {
+        queue.poll_with(&db, None, 6, |_, focus, prompt, _, _| {
             assert_eq!(focus, Focus::Response);
+            assert_eq!(prompt["prior_activity"], "Checking frame order");
             assert_eq!(
                 prompt["history"]["messages"][1]["body"]["message"]["reply"]["decision"]["advice"]
                     ["summary"],
@@ -1035,7 +1161,7 @@ mod tests {
         let old = get::<Session>(&db.conn, &key(&id))?.unwrap();
         assert_ne!(old.generation, Some(db.generation));
         let mut new = Queue::default();
-        new.poll_with(&db, None, 6, |e, _, prompt, _| {
+        new.poll_with(&db, None, 6, |e, _, prompt, _, _| {
             assert_eq!(e, n);
             assert_eq!(prompt["request"]["cycle"], 1);
             assert_eq!(prompt["request"]["turn"], 2);
@@ -1063,6 +1189,7 @@ mod tests {
             }
             collect(&db, &mut q)?;
             let row = get::<Session>(&db.conn, &key(&id))?.unwrap();
+            assert_eq!(row.activity.is_none(), e.held);
             assert_eq!(
                 row.status,
                 if e.held {
@@ -1188,7 +1315,7 @@ mod tests {
         let mut q = Queue::default();
         enqueue(&db, &mut q, Outcome::RequestMoreTime)?;
         collect(&db, &mut q)?;
-        assert_eq!(label(&db.conn, &id)?.unwrap().0, "continuing");
+        assert_eq!(label(&db.conn, &id)?.unwrap().status, "continuing");
         Ok(())
     }
 }

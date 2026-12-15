@@ -1073,11 +1073,13 @@ impl View {
         detail.insert(1, format!("Next   {info}"));
         if let Some(r) = ticket {
             let turns = format!("{} turn{}", r.turns, if r.turns == 1 { "" } else { "s" });
-            if repairs {
-                info = format!("{} open  {turns}  {info}", r.pending);
-            }
             if let Some(exit) = &r.replay_exit {
                 info.push_str(&format!("  {exit}"));
+            }
+            if repairs {
+                // Prioritize the live slot and CAR:JET, or the next step and
+                // failure site. Ticket counts are always available in detail.
+                info.push_str(&format!("  {} open  {turns}", r.pending));
             }
             detail.insert(
                 1,
@@ -1209,17 +1211,6 @@ impl View {
     }
 
     pub(super) fn repair_list(&self, width: usize) -> List {
-        // Keep running checks first. Open incidents must not disappear below
-        // pages of historical import reviews and scheduled rechecks.
-        let recovery = self.recovery_rows();
-        let running = recovery.partition_point(|(_, r)| r.state() == WorkState::Running);
-        let mut items: Vec<_> = recovery
-            .into_iter()
-            .map(|(e, r)| Item {
-                group: Group::Other,
-                ..self.recovery_item(e, r, width, true)
-            })
-            .collect();
         let (open, other): (Vec<_>, Vec<_>) = self
             .epochs
             .iter()
@@ -1235,13 +1226,65 @@ impl View {
                         || self.requests.contains_key(&e.epoch))
             })
             .partition(|e| self.open_ticket(e));
-        items.splice(
-            running..running,
-            open.into_iter().map(|e| self.queued_item(e, width, true)),
-        );
-        items.extend(other.into_iter().map(|e| self.queued_item(e, width, true)));
+        const ACTIVITY: &str = "Agent activity";
+        // Leave space for the usual next step and failure site. Long updates
+        // can borrow space down to 78 cells for the marker, slot and CAR:JET.
+        let activity = |e: &Epoch| {
+            self.repairs
+                .get(&e.epoch)
+                .filter(|r| r.pending > 0)
+                .and_then(|r| r.activity.as_deref())
+        };
+        let longest = open
+            .iter()
+            .chain(&other)
+            .copied()
+            .filter_map(activity)
+            .map(str::len)
+            .max()
+            .unwrap_or_default();
+        let available = width
+            .saturating_sub(128)
+            .max(longest)
+            .max(ACTIVITY.len())
+            .min(width.saturating_sub(80))
+            .min(crate::recovery::lane::ACTIVITY_WIDTH);
+        let width = if available >= ACTIVITY.len() {
+            width - available - 2
+        } else {
+            width
+        };
+        let append = |row: &mut String, value: &str| {
+            if available >= ACTIVITY.len() {
+                *row = format!("{row:<width$}  {}", clip(value, available));
+            }
+        };
+        let mut header = clip("Epoch  State  Repair            Timing / next step", width);
+        append(&mut header, ACTIVITY);
+        let queued = |e: &Epoch| {
+            let mut item = self.queued_item(e, width, true);
+            if let Some(value) = activity(e) {
+                let value = compact(value);
+                append(&mut item.rows[0], &value);
+                item.detail.insert(1, format!("{ACTIVITY}   {value}"));
+            }
+            item
+        };
+        // Keep running checks first. Open incidents must not disappear below
+        // pages of historical import reviews and scheduled rechecks.
+        let recovery = self.recovery_rows();
+        let running = recovery.partition_point(|(_, r)| r.state() == WorkState::Running);
+        let mut items: Vec<_> = recovery
+            .into_iter()
+            .map(|(e, r)| Item {
+                group: Group::Other,
+                ..self.recovery_item(e, r, width, true)
+            })
+            .collect();
+        items.splice(running..running, open.into_iter().map(queued));
+        items.extend(other.into_iter().map(queued));
         List {
-            header: clip("Epoch  State  Repair            Timing / next step", width),
+            header,
             local_total: None,
             items,
             empty: "No open incidents or repair history.",
@@ -1309,6 +1352,7 @@ mod metric_tests {
                     diagnostic_error: None,
                 }),
                 last: "prior".into(),
+                activity: None,
                 replay_exit: None,
                 pending: 0,
                 turns: 0,
@@ -1348,6 +1392,80 @@ mod metric_tests {
             clear.rows[0].split_once("Generate").unwrap().1
         );
         assert_eq!(totals.row(160), baseline.row(160));
+        Ok(())
+    }
+
+    #[test]
+    fn repairs_align_agent_activity_without_losing_live_diagnostics() -> Result<()> {
+        let (mut v, mut e) = reporting_failure()?;
+        v.failures.clear();
+        e.phase = Phase::Repair;
+        e.car_bytes = 500 * planner::GB;
+        e.sample.jet_bytes = Some(6 * planner::GB);
+        v.epochs[0] = e;
+        let update = "Investigating account discrepancy while checking replay progress";
+        assert_eq!(update.len(), 64);
+        v.repairs.insert(
+            289,
+            Repair {
+                activity: Some(update.into()),
+                mark: Some(crate::repair::ReplayMark {
+                    slot: 289 * planner::SLOTS + 5,
+                    estimated: false,
+                    reproduced: false,
+                    completed: false,
+                    diagnostic_error: None,
+                }),
+                last: "current".into(),
+                replay_exit: Some("Agent continuing".into()),
+                pending: 1,
+                turns: 20,
+                count: 1,
+                running: false,
+                due: 0,
+            },
+        );
+        for width in [30, 80, 94, 115, 144, 200] {
+            let list = v.repair_list(width);
+            let item = &list.items[0];
+            let row = &item.rows[0];
+            assert!(
+                list.header.chars().count() <= width && row.chars().count() <= width,
+                "width {width}: {} | {row}",
+                list.header
+            );
+            assert!(item.detail.join(" ").contains(update));
+            if width < 94 {
+                assert!(!list.header.contains("Agent activity"));
+                continue;
+            }
+            let start = list
+                .header
+                .split_once("Agent activity")
+                .unwrap()
+                .0
+                .chars()
+                .count();
+            assert!(
+                row.contains("Slot ") && row.contains("CAR:JET 2.50×"),
+                "{row}"
+            );
+            assert!(
+                item.line("", 0, width)
+                    .spans
+                    .iter()
+                    .any(|s| s.content == "|" && s.style.fg == Some(Color::Green))
+            );
+            let tail: String = row.chars().skip(start).collect();
+            assert_eq!(tail, clip(update, width - start));
+            assert_eq!(tail.ends_with('…'), width < 144);
+        }
+        assert!(!v.lanes(200).items[0].rows[0].contains(update));
+        v.repairs.get_mut(&289).unwrap().pending = 0;
+        let list = v.repair_list(200);
+        assert!(list.header.contains("Agent activity"));
+        assert!(!list.items[0].rows[0].contains(update));
+        assert!(!list.items[0].detail.join(" ").contains(update));
         Ok(())
     }
 

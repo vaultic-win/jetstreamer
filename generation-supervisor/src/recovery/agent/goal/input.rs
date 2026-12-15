@@ -38,9 +38,10 @@ impl Injection {
         let mut history = prompt["evidence"]["history"].take();
         let entry = prompt["evidence"]["entry"].take();
         let path = marker(home, id, entry.as_str().context("missing chat entry")?);
-        // Only the launch counter and previous scheduler status vary on
-        // an identical retry. Bind all source bytes and current evidence.
+        // Bind source and evidence, excluding display-only activity,
+        // the launch counter and the previous scheduler status.
         let mut semantic = prompt.clone();
+        semantic["evidence"]["prior_activity"].take();
         let request = &mut semantic["evidence"]["request"];
         request["turn"].take();
         request["previous_status"].take();
@@ -150,6 +151,12 @@ mod tests {
         assert_eq!(v["evidence"]["history"]["messages"][0]["digest"], "failure");
         assert_eq!(v["evidence"]["request"], retry()["evidence"]["request"]);
         assert!(v["resume"].is_string() && v["source_excerpt"].is_null());
+        let mut updated = retry();
+        updated["evidence"]["prior_activity"] = json!("Waiting for replay");
+        let next = Injection::new(home.path(), id, "goal", &current, updated)?;
+        let sent: Value = serde_json::from_str(&next.text)?;
+        assert!(sent["resume"].is_string() && sent["source_excerpt"].is_null());
+        assert_eq!(sent["evidence"]["prior_activity"], "Waiting for replay");
         fs::write(&seed.path, b"truncated")?;
         assert_eq!(build(id)?.text, before);
         Ok(())
