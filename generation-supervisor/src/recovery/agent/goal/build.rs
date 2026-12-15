@@ -36,6 +36,66 @@ fn entry_stream(src: &str) -> Option<Vec<String>> {
         .collect()
 }
 
+fn shared_protocol(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<String> {
+    const PROTOCOL: &str = "historical-runtime/protocol-schema/src/lib.rs";
+    let node = load(NODE, PROTOCOL).ok()?;
+    (load(WORKER, PROTOCOL).ok()? == node).then_some(node)
+}
+
+// Only a follow-up investigation needs both sides of the comparison.
+// Keep a pair together or omit it, including on a missing or unsafe excerpt.
+fn comparison(focus: Focus, load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<Value> {
+    if focus == Focus::Reader {
+        let frames = load(NODE, "jetstreamer-firehose/src/node.rs").ok()?;
+        let firehose = load(NODE, "jetstreamer-firehose/src/firehose.rs").ok()?;
+        let metadata = load(NODE, "jetstreamer-firehose/src/transaction_status_meta.rs").ok()?;
+        // A referenced fragment that cannot be found is an error before
+        // the missing-status policy. Neither path proves an observed failure.
+        return Some(json!({
+            "reader_fragments":reference(&frames, "pub(crate) fn reassemble_dataframes_bounded(", "\n    /// Iterates over every node")?,
+            "reader_hash":reference(&frames, "pub fn verify_hash(", "\n/// Unified representation")?,
+            "reader_source":reference(&firehose, "let reassembled_metadata = nodes.reassemble_dataframes_bounded(", "let message_hash =")?,
+            "reader_frame":reference(&firehose, "fn decode_transaction_status_meta_from_frame(", "\n#[derive(Debug, Default)]\nstruct DecodedRewards")?,
+            "reader_decode":reference(&metadata, "fn validate_decoded_metadata(", "\n#[cfg(test)]")?,
+        }));
+    }
+    if !matches!(focus, Focus::Replay | Focus::Response) {
+        return None;
+    }
+    let runtime = load(WORKER, "historical-runtime/v1_8_11/worker/src/runtime.rs").ok()?;
+    let node = load(NODE, "jetstreamer-node/src/historical.rs").ok()?;
+    let commit = reference(
+        &runtime,
+        "fn commit_prevalidated_entry(",
+        "\n    fn validate_entry_batch(",
+    )?;
+    if focus == Focus::Replay {
+        let replay = load(NODE, "jetstreamer-node/src/historical_replay.rs").ok()?;
+        let protocol = shared_protocol(load)?;
+        Some(json!({
+            "worker_commit":commit,
+            "worker_errors":reference(&runtime, "fn normalize_transaction_error(", "\n#[cfg(test)]")?,
+            "node_errors":reference(&node, "pub fn normalize_transaction_error(", "\n/// Convert a historical transaction status")?,
+            "shared_errors":reference(&protocol, "pub enum TransactionError {", "\n#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]\npub struct WorkerError {")?,
+            "node_verification":reference(&replay, "fn verify_outcomes(", "\n    fn take_checkpoint_slot(")?,
+        }))
+    } else {
+        let db = load(
+            WORKER,
+            "historical-runtime/v1_8_11/vendor/solana-runtime-1.8.11/src/accounts_db.rs",
+        )
+        .ok()?;
+        Some(json!({
+            "worker_commit":commit,
+            "worker_advance":reference(&runtime, "fn advance_to(", "\n    #[cfg(feature = \"epoch271-boundary-trace\")]\n    fn new_child_with_reward_trace(")?,
+            "worker_drain":reference(&runtime, "fn freeze_root_and_drain(", "\n    #[cfg(test)]\n    fn from_test_bank(")?,
+            "worker_write":reference(&runtime, "fn normalize_account_write(", "\nfn normalize_transaction_error(")?,
+            "worker_storage":reference(&db, "pub fn ordered_account_writes_since(", "\n    pub fn set_hash(")?,
+            "node_writes":reference(&node, "fn validate_account_write(", "\nfn validate_write_versions(")?,
+        }))
+    }
+}
+
 fn detail(focus: Focus, data: &mut Value, mut load: impl FnMut(&str, &str) -> Result<String>) {
     if focus == Focus::Reader {
         if let Ok(src) = load(NODE, "jetstreamer-node/src/compatibility/missing_status.rs") {
@@ -62,19 +122,25 @@ fn detail(focus: Focus, data: &mut Value, mut load: impl FnMut(&str, &str) -> Re
                 "\n#[cfg(test)]"
             ));
         }
-    } else if focus == Focus::Response {
-        const PROTOCOL: &str = "historical-runtime/protocol-schema/src/lib.rs";
-        if let Ok(src) = load(NODE, PROTOCOL)
-            && load(WORKER, PROTOCOL).is_ok_and(|worker| worker == src)
-        {
-            data["shared_limits"] = json!(reference(
-                &src,
-                "pub const PROTOCOL_VERSION:",
-                "pub const MAINNET_GENESIS_HASH:"
-            ));
-            data["shared_framing"] =
-                json!(reference(&src, "pub fn write_frame<", "\n#[cfg(test)]"));
-        }
+    } else if focus == Focus::Response
+        && let Some(src) = shared_protocol(&mut load)
+    {
+        data["shared_limits"] = json!(reference(
+            &src,
+            "pub const PROTOCOL_VERSION:",
+            "pub const MAINNET_GENESIS_HASH:"
+        ));
+        data["shared_framing"] = json!(reference(&src, "pub fn write_frame<", "\n#[cfg(test)]"));
+    }
+}
+
+fn attach(prompt: &mut Value, name: &str, data: Value) {
+    prompt["read_only_references"]["ordered_build"][name] = data;
+    if !input::allowed(&prompt.to_string()) {
+        prompt["read_only_references"]["ordered_build"]
+            .as_object_mut()
+            .unwrap()
+            .remove(name);
     }
 }
 
@@ -92,6 +158,7 @@ pub(super) fn supplement(
     {
         return;
     }
+    let follow_up = request["cycle"].as_u64().is_some_and(|cycle| cycle > 1);
     let mut extra = json!({});
     let mut build = json!({
         "node_revision":NODE, "node_seal_sha256":NODE_SEAL,
@@ -208,16 +275,13 @@ pub(super) fn supplement(
         return;
     }
     if matches!(focus, Focus::Reader | Focus::Response) {
-        detail(focus, &mut extra, load);
+        detail(focus, &mut extra, &mut load);
         if !extra.as_object().unwrap().is_empty() {
-            prompt["read_only_references"]["ordered_build"]["detail"] = extra;
-            if !input::allowed(&prompt.to_string()) {
-                prompt["read_only_references"]["ordered_build"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("detail");
-            }
+            attach(prompt, "detail", extra);
         }
+    }
+    if follow_up && let Some(pair) = comparison(focus, &mut load) {
+        attach(prompt, "comparison", pair);
     }
 }
 
@@ -296,11 +360,7 @@ mod tests {
 
     #[test]
     fn follow_up_evidence_uses_complete_reader_and_wire_contracts() {
-        let load = |_: &str, path: &str| -> Result<String> {
-            Ok(fs::read_to_string(
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path),
-            )?)
-        };
+        let load = checkout;
         let mut reader = prompt();
         supplement(&mut reader, Focus::Reader, load);
         let info = &reader["read_only_references"]["ordered_build"]["detail"];
@@ -375,6 +435,145 @@ mod tests {
             }
         });
         assert!(v["read_only_references"]["ordered_build"]["detail"]["shared_limits"].is_null());
+    }
+
+    fn checkout(_: &str, path: &str) -> Result<String> {
+        Ok(fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path),
+        )?)
+    }
+
+    #[test]
+    fn comparison_is_for_follow_up_decisions_only() {
+        for cycle in [1, 2] {
+            for focus in [Focus::Replay, Focus::Response, Focus::Reader, Focus::Guard] {
+                let mut v = prompt();
+                v["evidence"]["request"]["turn"] = json!(15);
+                v["evidence"]["request"]["cycle"] = json!(cycle);
+                supplement(&mut v, focus, |revision, path| {
+                    if !path.contains("protocol-schema/") {
+                        assert_eq!(
+                            revision,
+                            if path.starts_with("historical-runtime/") {
+                                WORKER
+                            } else {
+                                NODE
+                            }
+                        );
+                    }
+                    checkout(revision, path)
+                });
+                let pair = &v["read_only_references"]["ordered_build"]["comparison"];
+                assert_eq!(v["source_excerpt"], "editable");
+                assert_eq!(v["target"], "current");
+                assert!(input::allowed(&v.to_string()));
+                if cycle == 1 || focus == Focus::Guard {
+                    assert!(pair.is_null());
+                    continue;
+                }
+                if focus == Focus::Reader {
+                    for (key, expected) in [
+                        ("reader_fragments", "Missing CID:"),
+                        ("reader_fragments", "Expected DataFrame, got"),
+                        ("reader_hash", "data hash mismatch:"),
+                        ("reader_source", "!reassembled_metadata.is_empty()"),
+                        ("reader_frame", "decompressed.as_slice()"),
+                        ("reader_decode", "metadata.pre_balances.is_empty()"),
+                        (
+                            "reader_decode",
+                            "OldFaithfulMetaEncoding::Protobuf => decode_protobuf",
+                        ),
+                    ] {
+                        assert!(pair[key].as_str().unwrap().contains(expected), "{key}");
+                    }
+                    assert!(pair["worker_commit"].is_null());
+                    continue;
+                }
+                assert!(
+                    pair["worker_commit"]
+                        .as_str()
+                        .unwrap()
+                        .contains(".map(normalize_transaction_error)")
+                );
+                if focus == Focus::Replay {
+                    for (key, expected) in [
+                        ("node_errors", "Old::Custom(*code)"),
+                        ("worker_errors", "WireInstructionError::Custom(code)"),
+                        ("shared_errors", "instruction_index: u8"),
+                        ("node_verification", "actual.error != expected_error"),
+                    ] {
+                        assert!(pair[key].as_str().unwrap().contains(expected), "{key}");
+                    }
+                    assert!(pair["worker_drain"].is_null());
+                } else {
+                    for (key, expected) in [
+                        ("worker_advance", "self.freeze_root_and_drain()?"),
+                        ("worker_drain", "self.write_cursor = next;"),
+                        ("worker_write", "write_version: write.write_version"),
+                        ("worker_storage", "writes.sort_unstable_by_key"),
+                        ("node_writes", "advanced && actual == previous_slot"),
+                    ] {
+                        assert!(pair[key].as_str().unwrap().contains(expected), "{key}");
+                    }
+                    assert!(pair["node_errors"].is_null());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn incomplete_or_unsafe_source_cannot_supply_a_comparison() {
+        for (focus, target, from, to) in [
+            (Focus::Reader, "node.rs", "Missing CID:", "authorization:"),
+            (
+                Focus::Reader,
+                "firehose.rs",
+                "fn decode_transaction_status_meta_from_frame(",
+                "absent",
+            ),
+            (
+                Focus::Replay,
+                "protocol-schema/src/lib.rs",
+                "Custom(u32)",
+                "Custom(u64)",
+            ),
+            (
+                Focus::Replay,
+                "worker/src/runtime.rs",
+                "WireInstructionError::Custom(code)",
+                "authorization:",
+            ),
+            (
+                Focus::Response,
+                "accounts_db.rs",
+                "pub fn ordered_account_writes_since(",
+                "absent",
+            ),
+        ] {
+            let result = comparison(focus, &mut |revision, path| {
+                let text = checkout(revision, path)?;
+                let source = if focus == Focus::Reader { NODE } else { WORKER };
+                if revision == source && path.ends_with(target) {
+                    assert!(text.contains(from));
+                    return Ok(text.replace(from, to));
+                }
+                Ok(text)
+            });
+            assert!(result.is_none());
+        }
+        let mut v = prompt();
+        v["evidence"]["request"]["cycle"] = json!(2);
+        let mut base = v.clone();
+        supplement(&mut base, Focus::Response, |rev, path| {
+            if path.ends_with("accounts_db.rs") {
+                bail!("no storage history")
+            }
+            checkout(rev, path)
+        });
+        assert!(base["read_only_references"]["ordered_build"]["detail"]["entry_end"].is_string());
+        v["source_excerpt"] = json!("x".repeat(240 * 1024 - base.to_string().len()));
+        supplement(&mut v, Focus::Response, checkout);
+        assert_eq!(v["read_only_references"], base["read_only_references"]);
     }
 
     #[test]
