@@ -15,16 +15,22 @@ const WORKER: &str = "1dc5025454610bb141626a4e31b85e5ec7317445";
 // Long functions must be complete, in source order, with each part
 // independently bounded and screened. Never splice around a missing arm.
 fn entry_stream(src: &str) -> Option<Vec<String>> {
-    let markers = [
-        "fn process_entry_stream<F>(",
-        "ResponseBody::EntryProcessedChunk(chunk) => {",
-        "protocol::EntryProcessedChunkBody::Writes(writes) => {",
-        "protocol::EntryProcessedChunkBody::End {",
-        "pub fn freeze_checkpoint(",
-    ];
-    let start = src.find(markers[0])?;
-    let tail = &src[start..];
-    let end = tail.find(markers[4])? + markers[4].len();
+    contiguous_parts(
+        src,
+        &[
+            "fn process_entry_stream<F>(",
+            "ResponseBody::EntryProcessedChunk(chunk) => {",
+            "protocol::EntryProcessedChunkBody::Writes(writes) => {",
+            "protocol::EntryProcessedChunkBody::End {",
+            "pub fn freeze_checkpoint(",
+        ],
+    )
+}
+
+fn contiguous_parts(src: &str, markers: &[&str]) -> Option<Vec<String>> {
+    let tail = &src[src.find(*markers.first()?)?..];
+    let last = *markers.last()?;
+    let end = tail.find(last)? + last.len();
     let mut rest = &tail[..end];
     markers
         .windows(2)
@@ -40,6 +46,65 @@ fn shared_protocol(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Optio
     const PROTOCOL: &str = "historical-runtime/protocol-schema/src/lib.rs";
     let node = load(NODE, PROTOCOL).ok()?;
     (load(WORKER, PROTOCOL).ok()? == node).then_some(node)
+}
+
+// Compare the transaction subtotal, complete wire size and checkpoint split
+// from the same node. Require the two images to agree on the wire format.
+fn batches(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<Value> {
+    let replay = load(NODE, "jetstreamer-node/src/historical_replay.rs").ok()?;
+    let node = load(NODE, "jetstreamer-node/src/historical.rs").ok()?;
+    let protocol = shared_protocol(load)?;
+    Some(json!({
+        "limits":reference(&replay, "const HISTORICAL_BATCH_MAX_SLOTS:", "\n#[cfg(test)]")?,
+        "encode":reference(&replay, "fn process_ready_entries_batched(", "\n    fn process_ready_batch(")?,
+        "partition":reference(&replay, "fn partition_entry_batches(", "\nfn checkpoint_refresh_required(")?,
+        "checkpoint":reference(&replay, "fn take_checkpoint_slot(", "\n    fn verify_checkpoint(")?,
+        "dispatch_parts":contiguous_parts(&replay, &[
+            "fn process_ready_batch(",
+            "HistoricalEntryStreamItem::End {",
+            "pub(crate) fn verify_latest_bank(",
+        ])?,
+        "request":reference(&node, "pub fn process_entries_with<F>(", "\n    fn process_entry_stream<F>(")?,
+        "validate":reference(&node, "fn validate_encoded_transactions(", "\nfn validate_account_write(")?,
+        "wire":reference(&protocol, "pub const PROTOCOL_VERSION:", "\n#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]\npub struct Response {")?,
+    }))
+}
+
+// The worker tags writes per execution wave. Its scheduling and signature
+// lookup must be interpreted with the bank's lock policy from that build.
+fn attribution(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<Value> {
+    let runtime = load(WORKER, "historical-runtime/v1_8_11/worker/src/runtime.rs").ok()?;
+    let bank = load(
+        WORKER,
+        "historical-runtime/v1_8_11/vendor/solana-runtime-1.8.11/src/bank.rs",
+    )
+    .ok()?;
+    let accounts = load(
+        WORKER,
+        "historical-runtime/v1_8_11/vendor/solana-runtime-1.8.11/src/accounts.rs",
+    )
+    .ok()?;
+    Some(json!({
+        "waves":reference(&runtime, "fn transaction_waves(", "\nfn normalize_account_write(")?,
+        "prepare":reference(&bank, "pub fn prepare_batch<", "\n    pub fn prepare_hashed_batch<")?,
+        "demotion":reference(&bank, "pub fn demote_program_write_locks(", "\n    pub fn stakes_remove_delegation_if_inactive_enabled(")?,
+        "locks":reference(&accounts, "pub fn lock_accounts<", "\n    /// Once accounts are unlocked")?,
+        "conflict":reference(&accounts, "fn lock_account(", "\n    fn unlock_account(")?,
+    }))
+}
+
+fn recorder(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<Value> {
+    let replay = load(NODE, "jetstreamer-node/src/historical_replay.rs").ok()?;
+    let plugin = load(NODE, "jetstreamer-node/src/plugin.rs").ok()?;
+    let horizon = load(NODE, "jetstreamer-node/src/horizon.rs").ok()?;
+    Some(json!({
+        "emit":reference(&replay, "fn emit_writes(", "\n    fn pause_completed_bounded_warmup(")?,
+        "notify":reference(&plugin, "pub fn notify_transaction_range(", "\npub fn notify_block(")?,
+        "update":reference(&horizon, "pub fn note_historical_account_update(", "\n/// A committed transaction")?,
+        "record":reference(&horizon, "fn record_owned_update(", "\n    /// Records a whole batch")?,
+        "commit":reference(&horizon, "pub fn record_committed_entry(", "\n    /// Emits everything still buffered")?,
+        "route":reference(&horizon, "fn route_update(", "\n    /// Requires a decoded parent link")?,
+    }))
 }
 
 // Only a follow-up investigation needs both sides of the comparison.
@@ -280,8 +345,24 @@ pub(super) fn supplement(
             attach(prompt, "detail", extra);
         }
     }
-    if follow_up && let Some(pair) = comparison(focus, &mut load) {
+    if !follow_up {
+        return;
+    }
+    if let Some(pair) = comparison(focus, &mut load) {
         attach(prompt, "comparison", pair);
+    }
+    if matches!(focus, Focus::Replay | Focus::Exchange)
+        && let Some(parts) = batches(&mut load)
+    {
+        attach(prompt, "batches", parts);
+    }
+    if focus == Focus::Response {
+        if let Some(parts) = attribution(&mut load) {
+            attach(prompt, "attribution", parts);
+        }
+        if let Some(parts) = recorder(&mut load) {
+            attach(prompt, "recorder", parts);
+        }
     }
 }
 
@@ -441,6 +522,143 @@ mod tests {
         Ok(fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path),
         )?)
+    }
+
+    #[test]
+    fn follow_up_shows_batch_and_wave_boundaries_only_for_matching_focus() {
+        for cycle in [1, 2] {
+            for focus in [
+                Focus::Replay,
+                Focus::Exchange,
+                Focus::Response,
+                Focus::Guard,
+            ] {
+                let mut v = prompt();
+                v["evidence"]["request"]["cycle"] = json!(cycle);
+                supplement(&mut v, focus, checkout);
+                let build = &v["read_only_references"]["ordered_build"];
+                let batch = &build["batches"];
+                let writes = &build["attribution"];
+                assert_eq!(
+                    batch.is_object(),
+                    cycle > 1 && matches!(focus, Focus::Replay | Focus::Exchange)
+                );
+                assert_eq!(writes.is_object(), cycle > 1 && focus == Focus::Response);
+                assert_eq!(build["recorder"].is_object(), writes.is_object());
+                if batch.is_object() {
+                    for (field, marker) in [
+                        ("limits", "32 * 1024 * 1024"),
+                        ("encode", "saturating_add(8)"),
+                        ("partition", "crosses_checkpoint"),
+                        ("checkpoint", "state.current_slot != slot"),
+                        ("request", "validate_request_frame_size(&body)?"),
+                        ("validate", "bincode::serialized_size(body)"),
+                        ("wire", "ProcessEntries(Vec<EntryRequest>)"),
+                    ] {
+                        assert!(batch[field].as_str().unwrap().contains(marker), "{field}");
+                    }
+                    let src = checkout(NODE, "jetstreamer-node/src/historical_replay.rs").unwrap();
+                    let start = src.find("fn process_ready_batch(").unwrap();
+                    let end = src[start..]
+                        .find("pub(crate) fn verify_latest_bank(")
+                        .unwrap();
+                    let parts: Vec<String> =
+                        serde_json::from_value(batch["dispatch_parts"].clone()).unwrap();
+                    assert_eq!(parts.concat(), src[start..start + end]);
+                    assert!(parts.iter().all(|p| p.len() <= 8192));
+                }
+                if writes.is_object() {
+                    for (field, marker) in [
+                        ("emit", "write.transaction_signature"),
+                        ("notify", "TRANSACTION_CURSOR.lock()"),
+                        ("update", "recorder.record_owned_update("),
+                        ("record", "state.route_update("),
+                        ("commit", "state.emit_complete_below("),
+                        ("route", "assembly.post_orphans.push(update)"),
+                    ] {
+                        assert!(
+                            build["recorder"][field].as_str().unwrap().contains(marker),
+                            "{field}"
+                        );
+                    }
+                    for (field, marker) in [
+                        ("waves", "fn writable_key_attribution("),
+                        ("prepare", "self.demote_program_write_locks()"),
+                        ("demotion", "feature_set::demote_program_write_locks"),
+                        ("locks", "get_account_keys_by_lock_type"),
+                        ("conflict", "TransactionError::AccountInUse"),
+                    ] {
+                        assert!(writes[field].as_str().unwrap().contains(marker), "{field}");
+                    }
+                }
+                assert!(input::allowed(&v.to_string()));
+                assert_eq!(v["source_excerpt"], "editable");
+            }
+        }
+    }
+
+    #[test]
+    fn incomplete_batches_or_waves_do_not_displace_existing_evidence() {
+        for (focus, group, path, from, to) in [
+            (
+                Focus::Replay,
+                "batches",
+                "historical_replay.rs",
+                "HistoricalEntryStreamItem::End {",
+                "absent",
+            ),
+            (
+                Focus::Exchange,
+                "batches",
+                "historical.rs",
+                "fn validate_account_write(",
+                "absent",
+            ),
+            (
+                Focus::Replay,
+                "batches",
+                "protocol-schema/src/lib.rs",
+                "pub struct Request {",
+                "pub struct Other {",
+            ),
+            (
+                Focus::Response,
+                "recorder",
+                "horizon.rs",
+                "fn record_owned_update(",
+                "absent",
+            ),
+            (
+                Focus::Response,
+                "attribution",
+                "accounts.rs",
+                "fn lock_account(",
+                "absent",
+            ),
+            (
+                Focus::Response,
+                "attribution",
+                "bank.rs",
+                "pub fn prepare_batch<",
+                "pub fn prepare_batch< authorization:",
+            ),
+        ] {
+            let mut v = prompt();
+            v["evidence"]["request"]["cycle"] = json!(2);
+            supplement(&mut v, focus, |rev, file| {
+                let text = checkout(rev, file)?;
+                if file.ends_with(path) && (!file.contains("protocol-schema/") || rev == WORKER) {
+                    assert!(text.contains(from));
+                    Ok(text.replace(from, to))
+                } else {
+                    Ok(text)
+                }
+            });
+            let build = &v["read_only_references"]["ordered_build"];
+            assert!(build.get(group).is_none(), "{path}");
+            assert_eq!(build["node_revision"], NODE);
+            assert!(input::allowed(&v.to_string()));
+        }
     }
 
     #[test]

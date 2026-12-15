@@ -1139,6 +1139,10 @@ mod tests {
         let account = root.join(format!("publishing-{}.lock", destination.account));
         let legacy = lock(&account)?;
         assert!(publication_lease(root, &destination)?.is_none());
+        // A parallel test can fork while we hold a lock. The child then
+        // shares the open file description until exec, so close alone does
+        // not guarantee immediate reacquisition in this test.
+        FileExt::unlock(&legacy)?;
         drop(legacy);
 
         let lane_a = lane_lock(root, 211)?;
@@ -1147,10 +1151,13 @@ mod tests {
         let b = publication_lease(root, &destination)?.unwrap();
         assert!(lane_lock(root, 211).is_err());
         assert!(lock(&account).is_err());
+        FileExt::unlock(&lane_a)?;
+        FileExt::unlock(&a)?;
         drop((lane_a, a));
         assert!(lane_lock(root, 211).is_ok());
         assert!(lane_lock(root, 212).is_err());
         assert!(lock(&account).is_err());
+        FileExt::unlock(&b)?;
         drop(b);
         let _legacy = lock(&account)?;
         Ok(())
