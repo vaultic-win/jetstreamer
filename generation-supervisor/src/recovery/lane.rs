@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 const GENERATION: &str = "lane-agent-generation";
 const INTERVENTION: &str = "operator intervention";
+const RESETTING: &str = "resetting goal";
 fn key(id: &str) -> String {
     format!("lane-agent:{id}")
 }
@@ -529,8 +530,14 @@ fn finish(
                 match answer.decision.outcome {
                     Outcome::RequestMoreTime => s.next("continuing"),
                     Outcome::ResetGoal => {
-                        s.next("resetting goal");
-                        s.due = now() + 5;
+                        // A stalled goal gets a prompt reset. Repeated requests
+                        // can otherwise loop on the same unavailable evidence.
+                        s.next(RESETTING);
+                        s.due = if request["previous_status"] == RESETTING {
+                            s.due.min(now() + 300)
+                        } else {
+                            now() + 5
+                        };
                     }
                     Outcome::OffloadForCapacity
                         if request["capacity_pressure"] == true && pressure(db)? =>
@@ -828,13 +835,30 @@ mod tests {
     fn reset_goal_preserves_the_ticket_and_advances_the_round() -> Result<()> {
         let (_root, db, n, id) = review_fixture(None)?;
         let mut q = Queue::default();
+        for (i, delay) in [5, 30, 90, 300, 300, 300, 300, 300].into_iter().enumerate() {
+            enqueue(&db, &mut q, Outcome::ResetGoal)?;
+            let before = now();
+            collect(&db, &mut q)?;
+            let mut row = get::<Session>(&db.conn, &key(&id))?.unwrap();
+            assert_eq!(row.status, "resetting goal");
+            assert_eq!(row.decisions, i as u64 + 1);
+            assert!((before + delay..=now() + delay).contains(&row.due));
+            assert_eq!(row.offload_until, 0);
+            assert_eq!(db.epoch(n)?.phase, Phase::Repair);
+            row.due = 0;
+            put(&db.conn, &key(&id), &row)?;
+        }
+        // An intervening investigation ends the reset streak.
+        enqueue(&db, &mut q, Outcome::RequestMoreTime)?;
+        collect(&db, &mut q)?;
+        let mut row = get::<Session>(&db.conn, &key(&id))?.unwrap();
+        row.due = 0;
+        put(&db.conn, &key(&id), &row)?;
         enqueue(&db, &mut q, Outcome::ResetGoal)?;
+        let before = now();
         collect(&db, &mut q)?;
         let row = get::<Session>(&db.conn, &key(&id))?.unwrap();
-        assert_eq!(row.status, "resetting goal");
-        assert_eq!(row.decisions, 1);
-        assert_eq!(row.offload_until, 0);
-        assert_eq!(db.epoch(n)?.phase, Phase::Repair);
+        assert!((before + 5..=now() + 5).contains(&row.due));
         Ok(())
     }
 

@@ -172,12 +172,12 @@ For ongoing repairs, replace `--investigate-replay` with `--repair-lanes` on the
 
 An unexplained crash deserves investigation. A signal or coincident exit time alone proves neither exhaustion nor a code defect. When a guardian proves a memory, runtime or disk limit, the coordinator checks for a real resource correction and a fresh fit. The source agent investigates unsupported behavior in `account-updates`. Transport retries retain their separate policy.
 
-The coordinator waits for the matching terminal goal and completed turn before asking for a JSON disposition. An advancing goal has no elapsed-time cutoff. Invalid output receives a specific correction in the same thread. A failed provider call for overload, high demand, rate limiting or disconnection resumes that thread with backoff, up to one hour between attempts. These failures consume no replay attempts. The controller rechecks ownership, failure and drain receipts before acting.
+The coordinator waits for the matching terminal goal and completed turn before asking for a JSON disposition. An advancing goal has no elapsed-time cutoff. Invalid output receives a specific correction in the same thread. A failed provider call for overload, high demand, rate limiting or disconnection resumes that thread with backoff, up to one hour between attempts. Provider retries consume no replay attempts. Only completed decisions increase the delay before the next investigation. The controller rechecks ownership, failure and drain receipts before acting.
 
 | Outcome | Controller action |
 |---|---|
 | `request_more_time` | Continue with the next source focus or submit an exact edit for review. |
-| `reset_goal` | Reissue the investigation goal in this thread, keeping the conversation and failed attempt. |
+| `reset_goal` | Reissue a stalled goal in this thread, keeping the conversation and failed attempt. The first reset is scheduled after five seconds. Consecutive resets use the investigation delay capped at five minutes. |
 | `offload_for_capacity` | Allow a limited parking window only under measured pressure and the ordinary storage checks. |
 | `resolved_retry` | Require the completed goal, exact current one-use retry basis, matching stage policy, and fresh admission checks. |
 
