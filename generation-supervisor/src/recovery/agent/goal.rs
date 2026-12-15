@@ -1,5 +1,6 @@
 //! Private, persistent Codex threads, one per epoch. The app server is
 //! ephemeral. Only the controller may apply a typed handback.
+mod input;
 mod provider;
 use super::*;
 use crate::state::private;
@@ -426,7 +427,7 @@ impl<'a> Server<'a> {
         &mut self,
         id: Uuid,
         objective: &str,
-        evidence: String,
+        evidence: Value,
         comments: &mut Vec<String>,
     ) -> Call<String> {
         // On resume the app server automatically continues an active goal.
@@ -483,9 +484,12 @@ impl<'a> Server<'a> {
                     return Ok(status.into());
                 }
             }
+            let input = input::Injection::new(&self.home, id, objective, &current, evidence)
+                .map_err(|_| Failure::Source)?;
             self.rpc(3,"thread/inject_items",json!({"threadId":id,"items":[
-                {"type":"message","role":"user","content":[{"type":"input_text","text":evidence}]}
+                {"type":"message","role":"user","content":[{"type":"input_text","text":input.text}]}
             ]}))?;
+            input.acknowledge();
             let g = self.rpc(
                 5,
                 "thread/goal/set",
@@ -794,10 +798,10 @@ pub(crate) fn run(
     let objective = format!(
         "Repair Jetstreamer epoch {n}, incident {incident}, round {cycle}. Investigate unsupported epoch behavior in account-updates, including an unexplained worker crash, and return promptly when reasonably confident a verified retry will work. No R2 operations or interference with other lanes. Any code fix needs passing checks, verification, merge via PR to account-updates and a qualified release before completion. Mark blocked for missing evidence, capacity, pending patches or absent retry_basis. The coordinator asks for disposition separately."
     );
-    let prompt=json!({"epoch":n,"task":RULES,"guidance":"Investigate from the supplied evidence. Look for a specific unsupported feature, historical runtime variant, account update or reader behavior affecting this epoch. A crash warrants investigation but is not proof of capacity or a code defect. Only propose a PR when the evidence and source explain the gap. Never patch to bypass capacity, authentication, integrity or ownership checks. Never infer a cause from timing or missing diagnostics. The source can differ from the failed binary and the last sample need not be the failing slot. Compare nearby failures without touching other lanes. Keep credentials and paths private. If you identify a source fix, supply the exact edit only in the disposition.",
+    let prompt = json!({"epoch":n,"task":RULES,"guidance":"Investigate from the supplied evidence. Look for a specific unsupported feature, historical runtime variant, account update or reader behavior affecting this epoch. A crash warrants investigation but is not proof of capacity or a code defect. Only propose a PR when the evidence and source explain the gap. Never patch to bypass capacity, authentication, integrity or ownership checks. Never infer a cause from timing or missing diagnostics. The source can differ from the failed binary and the last sample need not be the failing slot. Compare nearby failures without touching other lanes. Keep credentials and paths private. If you identify a source fix, supply the exact edit only in the disposition.",
         "focus":focus,"target":file,"source_excerpt":snippet,"reference_revision":cfg.revision,
-        "read_only_references":sources,"replay_evidence":note,"evidence":context}).to_string();
-    if prompt.len() > 240 * 1024 || !safe(&prompt) {
+        "read_only_references":sources,"replay_evidence":note,"evidence":context});
+    if !input::allowed(&prompt.to_string()) {
         return Err(Failure::Source);
     }
     let mut server = Server::start(&cfg, &dir, &work, &cancel).map_err(|_| Failure::Start)?;

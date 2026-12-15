@@ -401,7 +401,7 @@ impl Queue {
             let prompt = db.transaction(|c| {
                 chat::seed(c, n)?;
                 let earlier = chat::recent(c, n)?;
-                chat::append(c, n, request.clone())?;
+                let entry = chat::append(c, n, request.clone())?;
                 s.context = sha(serde_json::to_vec(&request)?);
                 s.turns += 1;
                 s.generation = Some(db.generation);
@@ -422,7 +422,7 @@ impl Queue {
                     "lane_agent_started",
                     &json!({"ticket":id,"turn":s.turns,"context":s.context}),
                 )?;
-                Ok(json!({"request":request,"history":earlier}))
+                Ok(json!({"request":request,"history":earlier,"entry":entry}))
             })?;
             busy.insert(n);
             match launch(n, s.focus, prompt, inspect) {

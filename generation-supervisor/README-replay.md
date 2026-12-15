@@ -174,6 +174,8 @@ An unexplained crash deserves investigation. A signal or coincident exit time al
 
 The replay incident's `capture` section distinguishes an absent or null embedded failure report from a validated v2 report. A v2 report can contain resource counters without a retained stderr excerpt. The exit code and signal belong to the replay node. The last memory sample can follow worker teardown. Goal and disposition prompts carry the same evidence limits, including on resume. Supplemental source excerpts describe the selected Git revision and grant no additional edit or retry permissions.
 
+On resume, the coordinator sends the current request and conversation records since the last input that Codex acknowledged in that thread. If it cannot match a local acknowledgment, it sends the usual bounded history. A provider retry can reuse identical source excerpts within the same goal. Changed evidence, a new goal or a new revision gets fresh excerpts. The full conversation stays in the epoch journal for handoff.
+
 The coordinator waits for the matching terminal goal and completed turn before asking for a JSON disposition. An advancing goal has no elapsed-time cutoff. Invalid output receives a specific correction in the same thread. A failed provider call for overload, high demand, rate limiting or disconnection resumes that thread with backoff, up to one hour between attempts. Provider retries consume no replay attempts. Only completed decisions increase the delay before the next investigation. The controller rechecks ownership, failure and drain receipts before acting.
 
 | Outcome | Controller action |

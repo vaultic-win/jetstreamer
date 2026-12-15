@@ -69,7 +69,7 @@ pub(crate) fn import(c: &Connection, epoch: u64, history: &[V]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn append(c: &Connection, epoch: u64, message: V) -> Result<()> {
+pub(super) fn append(c: &Connection, epoch: u64, message: V) -> Result<String> {
     ensure!(
         !c.is_autocommit(),
         "conversation requires controller transaction"
@@ -79,7 +79,11 @@ pub(super) fn append(c: &Connection, epoch: u64, message: V) -> Result<()> {
     validate(epoch, &entries)?;
     let last = entries.last().unwrap();
     evidence(c, epoch, KIND, last)?;
-    put(c, &format!("chat-head:{epoch}"), &last["digest"])
+    put(c, &format!("chat-head:{epoch}"), &last["digest"])?;
+    Ok(last["digest"]
+        .as_str()
+        .context("missing chat digest")?
+        .into())
 }
 
 // Long-running goals can emit many messages before a disposition. Split
@@ -110,7 +114,7 @@ pub(super) fn append_response(c: &Connection, n: u64, mut message: V) -> Result<
         message["reply"]["comments"] = json!([]);
         message["separate_comments"] = json!(true);
     }
-    append(c, n, message)
+    append(c, n, message).map(drop)
 }
 
 // Import old, already filtered advisor replies once. No raw worker logs,
