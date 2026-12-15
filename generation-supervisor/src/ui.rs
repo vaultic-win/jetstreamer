@@ -1535,9 +1535,10 @@ struct ActivityColumn {
 }
 impl ActivityColumn {
     fn fit(width: usize, longest: usize) -> Option<Self> {
-        // Keep the marker, slot and CAR:JET readable on smaller terminals.
+        // Leave room for the last failure slot alongside the clocks and
+        // marker. Only borrow that space for messages that actually need it.
         let right = width
-            .saturating_sub(128)
+            .saturating_sub(168)
             .max(longest)
             .max(ACTIVITY.len())
             .min(width.saturating_sub(80))

@@ -1578,6 +1578,22 @@ mod metric_tests {
         // On drain the queued epoch itself carries the update.
         v.epochs[0].operation = None;
         v.epochs[0].owner = None;
+        let ticket = v.repairs.get_mut(&289).unwrap();
+        ticket.replay_exit =
+            Some("Agent continuing · Generate · exit 1 · last slot 124,848,005".into());
+        ticket.mark = Some(crate::repair::ReplayMark {
+            slot: 289 * planner::SLOTS + 5,
+            estimated: false,
+            reproduced: false,
+            completed: false,
+            diagnostic_error: None,
+        });
+        let wide = v.lanes(210);
+        let row = &wide.items[0].rows[0];
+        assert!(
+            row.contains('|') && row.contains("last slot 124,848,005") && row.ends_with(update),
+            "{row}"
+        );
         for width in [30, 80, 94, 120, 200] {
             let list = v.lanes(width);
             assert_eq!(list.items.len(), 1);
