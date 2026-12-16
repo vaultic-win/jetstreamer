@@ -54,6 +54,10 @@ struct Session {
     diagnostic: Option<(String, String)>,
 }
 
+// Up to four pre-exit samples and a 4 KiB instruction observation in
+// addition to the bounded parent failure, resource totals and RPC lead.
+const DIAGNOSTIC_LIMIT: usize = 28 * 1024;
+
 // Only the engine can validate the diagnostic order and drain and project
 // checked_failure. Never forward an effect, arbitrary setting or raw log.
 fn diagnostic(db: &State, n: u64, id: &str) -> Result<Option<V>> {
@@ -66,7 +70,7 @@ fn diagnostic(db: &State, n: u64, id: &str) -> Result<Option<V>> {
                 && v["epoch"] == n
                 && v["operation"].is_string()
                 && v["state"].is_string()
-                && raw.len() <= 16 * 1024
+                && raw.len() <= DIAGNOSTIC_LIMIT
                 && repair::provider::safe(&raw),
             "invalid diagnostic projection"
         );

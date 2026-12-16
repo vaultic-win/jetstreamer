@@ -1,4 +1,6 @@
 mod leader_schedule;
+mod observation;
+mod observation_wire;
 mod poh_backend;
 mod runtime;
 mod snapshot;
@@ -22,6 +24,7 @@ const ENTRY_CHUNK_OVERHEAD_BYTES: u64 = 256;
 struct Worker {
     hello_complete: bool,
     state: Option<RuntimeState>,
+    trace: Option<observation::Trace>,
 }
 
 impl Worker {
@@ -29,6 +32,7 @@ impl Worker {
         Self {
             hello_complete: false,
             state: None,
+            trace: None,
         }
     }
 
@@ -78,11 +82,12 @@ impl Worker {
                         "worker is already initialized".to_string(),
                     ));
                 }
-                let (state, initialized) =
+                let (mut state, initialized) =
                     RuntimeState::initialize(&ledger_path, &initial_state, scratch_root.as_deref())
                         .map_err(|message| {
                             worker_error(WorkerErrorCode::InvalidGenesis, message)
                         })?;
+                state.trace = self.trace.take();
                 self.state = Some(state);
                 Ok((ResponseBody::Initialized(initialized), false))
             }
@@ -217,11 +222,27 @@ fn worker_error(code: WorkerErrorCode, message: String) -> WorkerError {
 }
 
 fn main() -> io::Result<()> {
+    let trace = observation::Trace::inherited();
+    if std::env::args_os()
+        .skip(1)
+        .eq(std::iter::once(std::ffi::OsString::from(
+            "--probe-worker-trace-v1",
+        )))
+    {
+        if !trace
+            .as_ref()
+            .map_or(false, |t| t.send(&observation_wire::Observation::probe()))
+        {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut input = stdin.lock();
     let mut output = stdout.lock();
     let mut worker = Worker::new();
+    worker.trace = trace;
     while let Some(request) = read_frame::<Request, _>(&mut input)? {
         let request_id = request.id;
         let shutdown = match request.body {

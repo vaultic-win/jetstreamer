@@ -176,7 +176,8 @@ pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
             "top_level_program":o.top_level_program, "blockhash":o.blockhash, "parent_slot":o.parent_slot,
             "chain_success":true, "signature_matched":site.signature_sha256.is_some(),
             "receipt_sha256":digest,"retry_authorized":false});
-        if serde_json::to_vec(v)?.len() + serde_json::to_vec(&extra)?.len() + 32 <= 16 * 1024 {
+        if serde_json::to_vec(v)?.len() + serde_json::to_vec(&extra)?.len() + 32 <= DIAGNOSTIC_LIMIT
+        {
             v["finalized_position"] = extra;
         }
     }

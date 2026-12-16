@@ -28,8 +28,6 @@ pub(super) fn successor(db: &State, order: &Order) -> Result<Option<Value>> {
         let replacement: Uuid = serde_json::from_value(proof["replacement"].clone())?;
         let next = effect(db, replacement)?;
         let run: Run = get(c, &key(n, order.attempt))?.context("no successor reservation")?;
-        let mut expected = order.plan.clone();
-        expected.root = next.plan.root.clone();
         // Legacy receipts may predate the successor digest. For those,
         // a changed identity needs the original controller restore proof.
         let successor_bound = match proof.get("replacement_spec") {
@@ -46,25 +44,20 @@ pub(super) fn successor(db: &State, order: &Order) -> Result<Option<Value>> {
         };
         ensure!(
             successor_bound
+                && capture::same_replay(order, &next)
                 && ((proof["reason"] == "legacy_runtime_limit"
                     && order.runtime == 10_800
-                    && order.stall_timeout().is_none()
-                    && capture::same_snapshot(order, &next))
-                    || (proof["reason"] == capture::REASON
-                        && capture::same_inputs(order, &next)
-                        && capture::checked(db, &prior, order)?))
+                    && order.stall_timeout().is_none())
+                    || capture::checked(db, &prior, order)?
+                        .is_some_and(|upgrade| proof["reason"] == upgrade.reason()
+                            && upgrade.same_inputs(order, &next)))
                 && prior.operation == order.id
                 && prior.spec == order.digest()?
                 && prior.receipt.is_some()
                 && prior.ticket == run.ticket
                 && prior.original == run.original
-                && replacement != order.id
                 && run.operation == replacement
                 && next.digest()? == run.spec
-                && next.node == order.node
-                && next.attempt == order.attempt
-                && next.stall_timeout() == Some(executor::stall::SECONDS)
-                && expected == next.plan
                 && (next.plan.root == path(db, replacement)
                     || next.plan.root == workspace(db, n, replacement))
                 && c.query_row::<bool, _, _>(
@@ -103,8 +96,8 @@ pub(super) fn successor(db: &State, order: &Order) -> Result<Option<Value>> {
         }
         let mut link = json!({"replacement":replacement,"evidence":hash,
             "drain":prior.receipt,"ticket":prior.ticket,"original":prior.original});
-        if proof["reason"] == capture::REASON {
-            link["reason"] = json!(capture::REASON);
+        if proof["reason"] != "legacy_runtime_limit" {
+            link["reason"] = proof["reason"].clone();
         }
         return Ok(Some(link));
     }

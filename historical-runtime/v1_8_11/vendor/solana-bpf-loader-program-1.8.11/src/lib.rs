@@ -6,6 +6,7 @@ pub mod serialization;
 pub mod syscalls;
 pub mod upgradeable;
 pub mod upgradeable_with_jit;
+mod vm_error;
 pub mod with_jit;
 
 use crate::{
@@ -23,7 +24,7 @@ use solana_rbpf::{
     verifier::{self, VerifierError},
     vm::{Config, EbpfVm, InstructionMeter},
 };
-use solana_runtime::message_processor::MessageProcessor;
+use solana_runtime::{message_processor::MessageProcessor, vm_failure};
 use solana_sdk::{
     account::{ReadableAccount, WritableAccount},
     account_utils::State,
@@ -955,6 +956,16 @@ impl Executor for BpfExecutor {
             if let Some((program_id, return_data)) = return_data {
                 stable_log::program_return(&logger, program_id, return_data);
             }
+            let failure = |kind, syscall, pc| vm_failure::VmFailure {
+                program_id: *program_id,
+                kind,
+                syscall,
+                invoke_depth,
+                pc,
+                units_before: before,
+                units_after: after,
+                use_jit,
+            };
             match result {
                 Ok(status) => {
                     if status != SUCCESS {
@@ -966,11 +977,13 @@ impl Executor for BpfExecutor {
                         } else {
                             status.into()
                         };
+                        vm_failure::record(failure("ProgramStatus", None, None), &error);
                         stable_log::program_failure(&logger, program_id, &error);
                         return Err(error);
                     }
                 }
                 Err(error) => {
+                    let (kind, syscall, pc) = vm_error::classify(&error);
                     let error = match error {
                         EbpfError::UserError(BpfError::SyscallError(
                             SyscallError::InstructionError(error),
@@ -980,6 +993,7 @@ impl Executor for BpfExecutor {
                             InstructionError::ProgramFailedToComplete
                         }
                     };
+                    vm_failure::record(failure(kind, syscall, pc), &error);
                     stable_log::program_failure(&logger, program_id, &error);
                     return Err(error);
                 }
@@ -1200,6 +1214,51 @@ mod tests {
                 &mut MockInvokeContext::new(keyed_accounts)
             )
         );
+    }
+
+    #[test]
+    fn test_vm_failure_capture_preserves_bank_result_with_logs_off() {
+        use solana_sdk::transaction::Transaction;
+
+        let (genesis, payer) = create_genesis_config(LAMPORTS_PER_SOL);
+        let mut bank = Bank::new(&genesis);
+        bank.add_builtin(
+            "solana_bpf_loader_program",
+            bpf_loader::id(),
+            process_instruction,
+        );
+        bank.set_bpf_compute_budget(Some(BpfComputeBudget {
+            max_units: 1,
+            ..BpfComputeBudget::default()
+        }));
+        let id = Pubkey::new_unique();
+        let mut program = AccountSharedData::new(LAMPORTS_PER_SOL, 0, &bpf_loader::id());
+        program.set_data(include_bytes!("../test_elfs/noop_aligned.so").to_vec());
+        program.set_executable(true);
+        bank.store_account(&id, &program);
+        let tx = Transaction::new_signed_with_payer(
+            &[Instruction::new_with_bytes(id, &[], vec![])],
+            Some(&payer.pubkey()),
+            &[&payer],
+            bank.last_blockhash(),
+        );
+        let expected = Err(TransactionError::InstructionError(
+            0,
+            InstructionError::ProgramFailedToComplete,
+        ));
+        assert_eq!(bank.process_transaction(&tx), expected);
+        bank.clear_signatures();
+        let wave = vm_failure::capture_wave();
+        assert_eq!(bank.process_transaction(&tx), expected);
+        let failures = wave.finish();
+        let vm = failures.get(0, 0).unwrap();
+        assert_eq!(vm.program_id, id);
+        assert_eq!(vm.invoke_depth, 1);
+        assert_eq!(vm.kind, "ExceededMaxInstructions");
+        assert_eq!(vm.syscall, None);
+        assert!(vm.pc.is_some());
+        assert_eq!((vm.units_before, vm.units_after), (1, 0));
+        assert!(!vm.use_jit);
     }
 
     #[test]

@@ -2,7 +2,10 @@
 //! this anonymous channel. Never mix telemetry with the worker protocol,
 //! the transport retry classifier, or a successful result.
 pub(super) mod probe;
+mod recent;
+pub(super) mod worker;
 use super::*;
+pub(super) use recent::Recent;
 use std::{
     io::ErrorKind,
     os::{fd::AsRawFd, unix::net::UnixDatagram},
@@ -91,6 +94,8 @@ impl Trace {
 
 #[derive(Default)]
 pub(super) struct Receiver {
+    worker: worker::Window,
+    pub(super) recent: Recent,
     scope: Option<Scope>,
     last: Option<Trace>,
     rejected: u64,
@@ -98,6 +103,19 @@ pub(super) struct Receiver {
 }
 
 impl Receiver {
+    pub(super) fn sample(&mut self, elapsed: Duration, resources: resources::Live) {
+        self.recent.push(elapsed, resources, self.latest());
+    }
+
+    pub(super) fn worker_report(
+        &self,
+        order: &Order,
+        mismatch: Option<&telemetry::Mismatch>,
+        trace: Option<&Trace>,
+    ) -> Option<worker::Report> {
+        self.worker.report(order, mismatch, trace)
+    }
+
     pub(super) fn latest(&self) -> Option<Frame> {
         self.last.map(|t| t.last)
     }
@@ -175,13 +193,13 @@ impl Receiver {
 
 pub(super) struct Listener {
     stop: Arc<AtomicBool>,
-    reader: Option<thread::JoinHandle<()>>,
+    readers: Vec<thread::JoinHandle<()>>,
 }
 
 impl Listener {
     pub(super) fn finish(mut self) {
         self.stop.store(true, Ordering::Release);
-        if let Some(reader) = self.reader.take() {
+        for reader in self.readers.drain(..) {
             let _ = reader.join();
         }
     }
@@ -193,8 +211,14 @@ impl Drop for Listener {
     }
 }
 
-fn listen(socket: UnixDatagram, stop: &AtomicBool, scope: Scope, counters: telemetry::Shared) {
-    let mut buf = [0; MAX_FRAME + 1];
+fn listen(
+    socket: UnixDatagram,
+    stop: &AtomicBool,
+    scope: Scope,
+    counters: telemetry::Shared,
+    worker: bool,
+) {
+    let mut buf = [0; observation_wire::MAX_FRAME + 1];
 
     // The child may die without a final message. Drain the kernel queue
     // after wait(), even on SIGKILL. Never wait on an inherited writer.
@@ -217,7 +241,11 @@ fn listen(socket: UnixDatagram, stop: &AtomicBool, scope: Scope, counters: telem
                 let Ok(mut c) = counters.lock() else {
                     break;
                 };
-                c.trace.observe(scope, &buf[..n]);
+                if worker {
+                    c.trace.worker.observe(scope, &buf[..n]);
+                } else {
+                    c.trace.observe(scope, &buf[..n]);
+                }
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(e)
@@ -242,11 +270,11 @@ pub(super) fn node_command(node: &replay::Bound) -> Result<(Command, File)> {
     Ok((cmd, image))
 }
 
-fn inherit(cmd: &mut Command, tx: &UnixDatagram) -> Result<()> {
+fn inherit(cmd: &mut Command, tx: &UnixDatagram, name: &str) -> Result<()> {
     tx.set_nonblocking(true)?;
     let fd = tx.as_raw_fd();
     ensure!(fd > 2, "replay channel overlaps stdio");
-    cmd.env(FD_ENV, fd.to_string());
+    cmd.env(name, fd.to_string());
     // SAFETY: the descriptor stays live through spawn, only the child
     // clears CLOEXEC, and fcntl is async-signal-safe.
     unsafe {
@@ -268,25 +296,42 @@ pub(super) fn spawn(
     if !order.action.is_replay() {
         return Ok((cmd.spawn()?, None));
     }
-    let (rx, tx) = UnixDatagram::pair()?;
-    rx.set_read_timeout(Some(Duration::from_millis(50)))?;
-    inherit(&mut cmd, &tx)?;
     let scope = Scope::new(order);
     counters
         .lock()
         .map_err(|_| anyhow::anyhow!("trace receiver unavailable"))?
         .trace
         .scope = Some(scope);
-    let stop = Arc::new(AtomicBool::new(false));
-    let done = stop.clone();
-    let counters = counters.clone();
-    let reader = thread::Builder::new()
-        .name("replay-trace".into())
-        .spawn(move || listen(rx, &done, scope, counters))?;
-    let listener = Listener {
-        stop,
-        reader: Some(reader),
+    let mut listener = Listener {
+        stop: Arc::new(AtomicBool::new(false)),
+        readers: Vec::new(),
     };
+    // Separate kernel queues. Failed transactions must never crowd out
+    // the parent cursor or be able to impersonate parent telemetry.
+    let mut writers = Vec::new();
+    for (name, worker) in [(FD_ENV, false), (observation_wire::FD_ENV, true)] {
+        if worker && !worker::enabled(order) {
+            continue;
+        }
+        let (rx, tx) = UnixDatagram::pair()?;
+        rx.set_read_timeout(Some(Duration::from_millis(50)))?;
+        inherit(&mut cmd, &tx, name)?;
+        writers.push(tx);
+        let done = listener.stop.clone();
+        let counters = counters.clone();
+        listener.readers.push(
+            thread::Builder::new()
+                .name(
+                    if worker {
+                        "worker-trace"
+                    } else {
+                        "replay-trace"
+                    }
+                    .into(),
+                )
+                .spawn(move || listen(rx, &done, scope, counters, worker))?,
+        );
+    }
     Ok((cmd.spawn()?, Some(listener)))
 }
 

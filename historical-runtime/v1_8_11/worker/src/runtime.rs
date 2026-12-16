@@ -15,7 +15,6 @@ use solana_runtime::{
     builtins::ActivationType,
 };
 use solana_sdk::{
-    account::from_account,
     clock::{MAX_PROCESSING_AGE, MAX_RECENT_BLOCKHASHES},
     feature_set,
     genesis_config::{ClusterType, GenesisConfig},
@@ -23,10 +22,8 @@ use solana_sdk::{
     instruction::InstructionError,
     pubkey::Pubkey,
     system_program,
-    sysvar::{slot_hashes, slot_hashes::SlotHashes},
     transaction::{Transaction, TransactionError},
 };
-use solana_vote_program::vote_instruction::VoteInstruction;
 use std::{cmp, collections::HashMap, env, ops::Range, path::Path, sync::Arc};
 use tempfile::TempDir;
 
@@ -52,6 +49,7 @@ const ACCOUNTS_CLEAN_INTERVAL_ROOTS: u64 = 100;
 const ACCOUNTS_SHRINK_RECOVERY_PER_ROOT: usize = 250;
 
 pub struct RuntimeState {
+    pub(crate) trace: Option<crate::observation::Trace>,
     bank: Arc<Bank>,
     stable_cluster: bool,
     _source: InitializedSource,
@@ -201,6 +199,7 @@ impl RuntimeState {
         };
         Ok((
             Self {
+                trace: None,
                 bank: Arc::new(bank),
                 stable_cluster,
                 _source: source,
@@ -311,6 +310,9 @@ impl RuntimeState {
 
         let mut outcomes = Vec::new();
         if transactions.is_empty() {
+            if let Some(trace) = &self.trace {
+                trace.cursor(&self.bank, request.entry_index, 0, 0);
+            }
             self.bank.register_tick(&validation.hash);
             writes.extend(self.drain_writes(None)?);
         } else {
@@ -331,6 +333,10 @@ impl RuntimeState {
                     self.bank.demote_program_write_locks(),
                 )?;
                 let batch = self.bank.prepare_batch(wave_transactions.iter());
+                let vm_wave = self.trace.as_ref().map(|trace| {
+                    trace.cursor(&self.bank, request.entry_index, wave.start, wave.len());
+                    solana_runtime::vm_failure::capture_wave()
+                });
                 let (results, _balances, _inner_instructions, _log_messages) =
                     self.bank.load_execute_and_commit_transactions(
                         &batch,
@@ -340,42 +346,8 @@ impl RuntimeState {
                         false,
                         &mut ExecuteTimings::default(),
                     );
+                let vm_failures = vm_wave.map(|scope| scope.finish());
                 drop(batch);
-                if env::var_os("JETSTREAMER_HISTORICAL_TRACE").is_some() {
-                    for (transaction, result) in
-                        wave_transactions.iter().zip(&results.execution_results)
-                    {
-                        if !matches!(
-                            result.0,
-                            Err(TransactionError::InstructionError(
-                                _,
-                                InstructionError::Custom(2)
-                            ))
-                        ) {
-                            continue;
-                        }
-                        let slot_hashes = self
-                            .bank
-                            .get_account(&slot_hashes::id())
-                            .and_then(|account| from_account::<SlotHashes, _>(&account));
-                        let vote =
-                            transaction
-                                .message
-                                .instructions
-                                .get(0)
-                                .and_then(|instruction| {
-                                    bincode::deserialize::<VoteInstruction>(&instruction.data).ok()
-                                });
-                        eprintln!(
-                            "historical trace: bank_slot={} parent_slot={} parent_hash={:?} vote={:?} slot_hashes={:?}",
-                            self.bank.slot(),
-                            self.bank.parent_slot(),
-                            self.bank.parent().map(|parent| parent.hash()),
-                            vote,
-                            slot_hashes,
-                        );
-                    }
-                }
                 if let Some((wave_index, error)) = results
                     .fee_collection_results
                     .iter()
@@ -401,16 +373,38 @@ impl RuntimeState {
                         .ok_or_else(|| {
                             format!("missing fee calculator for transaction {}", index)
                         })?;
+                    let error = results.execution_results[wave_index]
+                        .0
+                        .clone()
+                        .err()
+                        .map(normalize_transaction_error);
+                    if let (
+                        Some(trace),
+                        Some(WireTransactionError::InstructionError {
+                            instruction_index,
+                            error,
+                        }),
+                    ) = (&self.trace, &error)
+                    {
+                        let vm = vm_failures
+                            .as_ref()
+                            .and_then(|wave| wave.get(wave_index, *instruction_index));
+                        trace.failure(
+                            &self.bank,
+                            request.entry_index,
+                            index,
+                            transaction,
+                            *instruction_index,
+                            error,
+                            vm,
+                        );
+                    }
                     outcomes.push(TransactionOutcome {
                         signature: transaction
                             .signatures
                             .get(0)
                             .map(|signature| signature.as_ref().to_vec()),
-                        error: results.execution_results[wave_index]
-                            .0
-                            .clone()
-                            .err()
-                            .map(normalize_transaction_error),
+                        error,
                         fee: fee_calculator.calculate_fee(&transaction.message),
                     });
                 }
@@ -765,7 +759,8 @@ impl RuntimeState {
     fn require_epoch271_voted_parent(&self) -> Result<(), String> {
         const VOTED_HASH: &str = "CpiM3jB7wSwJXEUsPmiRp13x6apw8cu1J5FBgiRXSNku";
         let bank = &self.bank;
-        if bank.slot() != 117_071_999 || !bank.is_frozen() || bank.hash().to_string() != VOTED_HASH {
+        if bank.slot() != 117_071_999 || !bank.is_frozen() || bank.hash().to_string() != VOTED_HASH
+        {
             return Err("epoch 271 comparison requires the exact voted parent bank".into());
         }
         Ok(())
@@ -894,6 +889,7 @@ impl RuntimeState {
         let cursor = bank.accounts().accounts_db.next_write_version();
         let last_entry_hash = bank.last_blockhash();
         Self {
+            trace: None,
             bank: Arc::new(bank),
             stable_cluster,
             _source: InitializedSource::Genesis,
@@ -1422,7 +1418,10 @@ mod tests {
         signature::{Keypair, Signer},
         system_instruction, system_program, system_transaction, sysvar,
     };
-    use solana_vote_program::vote_state::{VoteInit, VoteState};
+    use solana_vote_program::{
+        vote_instruction::VoteInstruction,
+        vote_state::{VoteInit, VoteState},
+    };
 
     fn set_exact_mainnet_native_programs(genesis: &mut GenesisConfig) {
         genesis.cluster_type = ClusterType::MainnetBeta;
@@ -2055,6 +2054,134 @@ mod tests {
             state.process_entry(request).unwrap_err(),
             "entry fee collection failed for transaction 0: AccountLoadedTwice"
         );
+    }
+
+    #[test]
+    fn instruction_evidence_uses_entry_offsets_and_failing_index_on_both_paths() {
+        use crate::observation_wire::{Cursor, Observation, MAX_FRAME};
+        let (mut state, payer) = test_state(2, Some(4));
+        let (trace, rx) = crate::observation::test_pair();
+        state.trace = Some(trace);
+        // The shared payer makes each transaction its own execution wave.
+        for entry in 0..2 {
+            let recipient = Keypair::new().pubkey();
+            let recent = state.bank.last_blockhash();
+            let success = system_transaction::transfer(&payer, &recipient, 1, recent);
+            let fail = Transaction::new_signed_with_payer(
+                &[
+                    system_instruction::transfer(&payer.pubkey(), &recipient, 1),
+                    system_instruction::transfer(&payer.pubkey(), &recipient, 2_000_000),
+                ],
+                Some(&payer.pubkey()),
+                &[&payer],
+                recent,
+            );
+            let request = request_for(&state, 0, entry, 1, &[success, fail.clone()]);
+            let processed = if entry == 0 {
+                state.process_entry(request).unwrap()
+            } else {
+                state.process_entries(vec![request]).unwrap().remove(0)
+            };
+            assert!(processed.outcomes[0].error.is_none());
+            let mut buf = [0; MAX_FRAME + 1];
+            for offset in 0..2 {
+                let n = rx.recv(&mut buf).unwrap();
+                let cursor: Cursor = serde_json::from_slice(&buf[..n]).unwrap();
+                assert!(cursor.valid());
+                assert_eq!(
+                    cursor,
+                    Cursor {
+                        version: 1,
+                        slot: 0,
+                        parent_slot: 0,
+                        entry,
+                        offset,
+                        count: 1
+                    }
+                );
+                assert!(serde_json::from_slice::<Observation>(&buf[..n]).is_err());
+            }
+            let n = rx.recv(&mut buf).unwrap();
+            assert!(serde_json::from_slice::<Cursor>(&buf[..n]).is_err());
+            let packet: Observation = serde_json::from_slice(&buf[..n]).unwrap();
+            assert!(packet.valid());
+            assert_eq!(
+                (
+                    packet.slot,
+                    packet.entry,
+                    packet.offset,
+                    packet.instruction_index
+                ),
+                (0, entry, 1, 1)
+            );
+            let digest = |bytes: &[u8]| {
+                solana_sdk::hash::hash(bytes)
+                    .as_ref()
+                    .iter()
+                    .map(|b| format!("{:02x}", b))
+                    .collect::<String>()
+            };
+            assert_eq!(packet.signature_sha256, digest(fail.signatures[0].as_ref()));
+            assert_eq!(
+                packet.instruction_data_sha256,
+                digest(&fail.message.instructions[1].data)
+            );
+            assert_eq!(packet.program_id, "00".repeat(32));
+            assert_eq!(packet.account_count, 2);
+            assert!(packet.accounts[0].signer);
+            assert!(packet.vote.is_none() && packet.vm.is_none());
+            assert_eq!(
+                serde_json::to_value(&processed.outcomes[1].error).unwrap(),
+                serde_json::json!({"InstructionError":{"instruction_index":1,"error":packet.error}})
+            );
+            assert_eq!(
+                rx.recv(&mut buf).unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
+    }
+
+    #[test]
+    fn only_validated_ticks_send_a_zero_count_cursor() {
+        use crate::observation_wire::Cursor;
+        let (mut state, _) = test_state(2, Some(4));
+        let (trace, rx) = crate::observation::test_pair();
+        state.trace = Some(trace);
+        let mut buf = [0; 256];
+        let tick = request_for(&state, 0, 0, 4, &[]);
+        let mut bad = tick.clone();
+        bad.hash[0] ^= 1;
+        assert!(state.process_entry(bad).is_err());
+        assert_eq!(
+            rx.recv(&mut buf).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        state.process_entry(tick).unwrap();
+        let n = rx.recv(&mut buf).unwrap();
+        let cursor: Cursor = serde_json::from_slice(&buf[..n]).unwrap();
+        assert_eq!(
+            cursor,
+            Cursor {
+                version: 1,
+                slot: 0,
+                parent_slot: 0,
+                entry: 0,
+                offset: 0,
+                count: 0
+            }
+        );
+        assert!(cursor.valid());
+        assert!(!Cursor {
+            offset: 1,
+            ..cursor
+        }
+        .valid());
+        assert!(!Cursor {
+            count: 1,
+            offset: u64::MAX,
+            ..cursor
+        }
+        .valid());
     }
 
     #[test]

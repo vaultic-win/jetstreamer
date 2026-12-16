@@ -141,6 +141,11 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
         view["base_parent_sha256"] = json!(order.plan.node.sha256);
         view["trace_source_revision"] = json!(sender.source_revision);
     }
+    if let Some(observer) = order.worker_trace() {
+        view["worker_sha256"] = json!(observer.worker.sha256);
+        view["base_worker_sha256"] = json!(observer.base_worker_sha256);
+        view["worker_trace_source_revision"] = json!(observer.source_revision);
+    }
     let sample = if let Some(hash) = &run.receipt {
         let proof = receipt(&db.conn, n, "diagnostic_drain", hash)?;
         let raw: String = db.conn.query_row(
@@ -377,16 +382,24 @@ fn reserve_checked(
         if let Some(prior) = current {
             ensure!(order.stall_timeout() == Some(executor::stall::SECONDS)
                 && prior.original == original, "diagnostic already attempted");
+            let previous = effect(db, prior.operation)?;
             let reason = if legacy::replaceable(db, e, ticket, &prior)? {
+                ensure!(capture::same_replay(&previous, order), "changed diagnostic inputs");
                 "legacy_runtime_limit"
             } else {
-                ensure!(capture::replaceable(db, e, ticket, &prior)?
-                    && capture::same_inputs(&effect(db, prior.operation)?, order),
-                    "diagnostic already attempted");
-                capture::REASON
+                let upgrade = capture::replaceable(db, e, ticket, &prior)?
+                    .context("diagnostic already attempted")?;
+                ensure!(upgrade.same_inputs(&previous, order), "changed diagnostic inputs");
+                upgrade.reason()
             };
             crate::state::evidence(c,e.epoch,"diagnostic_replaced",
                 &json!({"prior":prior, "replacement":order.id,"replacement_spec":run.spec,"reason":reason}))?;
+        } else {
+            // A missing run pointer must never reopen a spent reservation.
+            ensure!(!c.query_row::<bool,_,_>(
+                "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=? AND kind='diagnostic'
+                 AND json_extract(spec,'$.attempt')=?)",
+                params![e.epoch,e.attempt], |r|r.get(0))?, "missing diagnostic history");
         }
         c.execute("INSERT INTO effects(id,epoch,generation,started,kind,spec) VALUES(?,?,?,?,'diagnostic',?)",
             params![order.id.to_string(),e.epoch,db.generation,order.issued,serde_json::to_string(order)?])?;
@@ -425,9 +438,22 @@ fn launch(
     }
     if let Some(prior) = load(&db.conn, &e)?
         && !legacy::replaceable(db, &e, ticket, &prior)?
-        && (release.trace_sender.is_none() || !capture::replaceable(db, &e, ticket, &prior)?)
     {
-        return Ok(false);
+        if release.trace_sender.is_none() {
+            return Ok(false);
+        }
+        let Some(upgrade) = capture::replaceable(db, &e, ticket, &prior)? else {
+            return Ok(false);
+        };
+        // A release may cover other runtimes only. Do not reserve an
+        // uninstrumented replay or spend the upgrade for this epoch.
+        let mut proposed = effect(db, prior.operation)?;
+        proposed.trace_sender = release.trace_sender.clone();
+        if (upgrade == capture::Upgrade::Trace && proposed.image == hash)
+            || (upgrade == capture::Upgrade::Worker && proposed.worker_trace().is_none())
+        {
+            return Ok(false);
+        }
     }
     let queue = get::<Value>(&db.conn, &format!("repair:{ticket}"))?.unwrap_or_default();
     let agent = get::<Value>(&db.conn, &format!("lane-agent:{ticket}"))?.unwrap_or_default();
@@ -531,13 +557,18 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
          WHERE t.result IS NULL AND j.result IS NOT NULL AND json_extract(e.data,'$.phase')='repair'
          AND NOT EXISTS(SELECT 1 FROM effects d WHERE d.epoch=t.epoch AND d.kind='diagnostic'
          AND json_extract(d.spec,'$.attempt')=json_extract(t.request,'$.attempt')
-         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender') IS NOT NULL OR
-              NOT ((json_extract(d.spec,'$.runtime')=10800 AND
+         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.worker_trace') IS NOT NULL OR
+              NOT ((json_extract(d.spec,'$.trace_sender') IS NULL AND
+                   ((json_extract(d.spec,'$.runtime')=10800 AND
                      COALESCE(json_extract(d.result,'$.error'),'')='Warm up failed: runtime limit reached')
                    OR (COALESCE(json_extract(d.result,'$.exit'),0)=1 AND
                        json_extract(d.result,'$.replay_failure.execution_mismatch') IS NULL AND
                        COALESCE(json_extract(d.result,'$.replay_failure.stderr_hint'),'') IN
-                           ('transaction_mismatch','unknown')))))
+                           ('transaction_mismatch','unknown'))))
+                   OR (COALESCE(json_extract(d.result,'$.exit'),0)=1 AND
+                       json_extract(d.result,'$.replay_failure.worker_execution') IS NULL AND
+                       json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
+                       json_type(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError') IS 'object'))))
          ORDER BY json_extract(t.request,'$.created')-j.started,t.epoch")?;
     let rows = q.query_map([], |r| {
         Ok((

@@ -138,15 +138,23 @@ fn running_renewal(
         "changed runtime deferred until existing jobs drain"
     );
     if active.trace_sender != release.trace_sender {
-        // Live opt-in only. A different worker, release scope, renewal,
-        // executable replacement or downgrade requires separate review.
+        // A first parent enrollment or a first diagnostic-only observer on
+        // the exact same parent. Never swap a previously approved image.
+        let first = match (&active.trace_sender, &release.trace_sender) {
+            (None, Some(_)) => true,
+            (Some(old), Some(new)) if old.worker_trace.is_none() && new.worker_trace.is_some() => {
+                let mut parent = new.clone();
+                parent.worker_trace = None;
+                &parent == old
+            }
+            _ => false,
+        };
         let mut expected = serde_json::to_value(active)?;
         expected["trace_sender"] = json!(release.trace_sender);
         let mut expected_config = serde_json::to_value(old)?;
         expected_config["ownership"] = json!(next.ownership);
         ensure!(
-            active.trace_sender.is_none()
-                && release.trace_sender.is_some()
+            first
                 && expected == serde_json::to_value(release)?
                 && expected_config == serde_json::to_value(next)?,
             "only an isolated first trace enrollment is allowed while jobs are live"
@@ -647,6 +655,12 @@ pub(super) fn report(
     if let Some(sender) = runtime.and_then(|r| r.release.trace_sender.as_ref()) {
         data["trace_sender"] =
             json!({"source_revision":sender.source_revision,"sha256":sender.node.sha256});
+        if let Some(observer) = &sender.worker_trace {
+            data["trace_sender"]["diagnostic_worker"] = json!({
+                "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
+                "base_worker_sha256":observer.base_worker_sha256
+            });
+        }
     }
     data["active_range"] = json!(intake.label());
     data["continuing"] = json!(intake.carry);
@@ -868,6 +882,7 @@ mod tests {
         next.ownership = extended.ownership;
         let mut proposed = active.clone();
         proposed.trace_sender = Some(executor::TraceSender {
+            worker_trace: None,
             node: replay::Bound {
                 path: tmp.path().join("new"),
                 sha256: sha("new"),
@@ -888,6 +903,36 @@ mod tests {
             .validate(&next.replay)?;
         running_renewal(&db, &old, &active, &next, &proposed)?;
         assert_ne!(next.runtime_hash(&proposed)?, previous_hash);
+        let mut with_observer = proposed.clone();
+        let sender = with_observer.trace_sender.as_mut().unwrap();
+        sender.worker_trace = Some(executor::WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("worker-observer"),
+                sha256: sha("observer"),
+            },
+            source_revision: "3".repeat(40),
+            base_worker_sha256: sha("worker"),
+        });
+        running_renewal(&db, &next, &proposed, &next, &with_observer)?;
+        assert_ne!(
+            next.runtime_hash(&with_observer)?,
+            next.runtime_hash(&proposed)?
+        );
+        assert!(running_renewal(&db, &next, &with_observer, &next, &proposed).is_err());
+        let mut changed = with_observer.clone();
+        changed.trace_sender.as_mut().unwrap().source_revision = "4".repeat(40);
+        assert!(running_renewal(&db, &next, &proposed, &next, &changed).is_err());
+        changed = with_observer.clone();
+        changed
+            .trace_sender
+            .as_mut()
+            .unwrap()
+            .worker_trace
+            .as_mut()
+            .unwrap()
+            .worker
+            .sha256 = sha("replacement");
+        assert!(running_renewal(&db, &next, &with_observer, &next, &changed).is_err());
         let mut mixed = next.clone();
         mixed.limits.max_lanes += 1;
         assert!(running_renewal(&db, &old, &active, &mixed, &proposed).is_err());

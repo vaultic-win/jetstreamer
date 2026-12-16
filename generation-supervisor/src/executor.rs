@@ -27,7 +27,11 @@ use std::{
 use uuid::Uuid;
 mod resources;
 mod sender;
-pub use sender::TraceSender;
+pub use sender::{TraceSender, WorkerObserver};
+// Shared with pinned Rust 1.52.1, which predates Option::is_none_or.
+#[allow(clippy::unnecessary_map_or)]
+#[path = "../../historical-runtime/v1_8_11/worker/src/observation_wire.rs"]
+mod observation_wire;
 pub(crate) mod stall;
 mod telemetry;
 mod trace;
@@ -873,6 +877,10 @@ struct Failure {
     progress_counts: Option<ProgressCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trace: Option<trace::Trace>,
+    #[serde(default, skip_serializing_if = "trace::Recent::is_empty")]
+    recent: trace::Recent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_execution: Option<trace::worker::Report>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -913,6 +921,14 @@ pub(crate) fn checked_failure(r: &ResultFile, order: &Order) -> Result<Value> {
                 .trace
                 .as_ref()
                 .is_none_or(|trace| trace.valid(order))
+            && failure.recent.valid(order)
+            && failure.worker_execution.as_ref().is_none_or(|report| {
+                report.valid(
+                    order,
+                    failure.execution_mismatch.as_ref(),
+                    failure.trace.as_ref(),
+                )
+            })
             && failure.spec_sha256 == r.spec_sha256
             && failure.exit == r.exit
             && failure.execution_mismatch.as_ref().is_none_or(|pair| {
@@ -940,15 +956,24 @@ fn remember_failure(
     counters: &telemetry::Shared,
     signal: Option<i32>,
 ) {
-    let (hint, excerpt, latest, trace, mismatch) = counters
+    let (hint, excerpt, latest, trace, mismatch, recent, worker) = counters
         .lock()
         .map(|c| {
+            let trace = c.trace.report(order);
+            let excerpt =
+                telemetry::safe_replay_stderr(&c.replay_stderr).then_some(c.replay_stderr.as_str());
+            let mismatch = c
+                .execution_mismatch
+                .as_ref()
+                .filter(|pair| matches_failure(pair, order, c.replay_hint, excerpt));
             (
                 c.replay_hint,
-                c.replay_stderr.clone(),
+                excerpt.map(str::to_owned),
                 c.replay.clone().map(|p| (p, c.replay_at)),
-                c.trace.report(order),
-                c.execution_mismatch.clone(),
+                trace,
+                mismatch.cloned(),
+                c.trace.recent.clone(),
+                c.trace.worker_report(order, mismatch, trace.as_ref()),
             )
         })
         .unwrap_or_default();
@@ -975,10 +1000,13 @@ fn remember_failure(
         failure["trace"] = json!(trace);
     }
     failure["signal"] = json!(signal);
-    let excerpt = telemetry::safe_replay_stderr(&excerpt).then_some(excerpt);
-    if let Some(pair) = mismatch
-        && matches_failure(&pair, order, hint, excerpt.as_deref())
-    {
+    if !recent.is_empty() {
+        failure["recent"] = json!(recent);
+    }
+    if let Some(report) = worker {
+        failure["worker_execution"] = json!(report);
+    }
+    if let Some(pair) = mismatch {
         failure["execution_mismatch"] = json!(pair);
     }
     failure["stderr_excerpt"] = json!(excerpt);
@@ -1030,7 +1058,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         }
     }
     let mut watch = stall::Watch::new(started, now());
-    let spec = order.job(owner, started, &mut watch)?;
+    let mut spec = order.job(owner, started, &mut watch)?;
     if matches!(order.action, Action::DiagnosticReplay { .. }) {
         ensure!(
             order.stall_timeout().is_none() || !watch.expired(Instant::now()),
@@ -1043,6 +1071,9 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         is_live(owner) && fs2::available_space(order.plan.output_dir())? > order.disk_floor,
         "lost guardian or protected disk floor"
     );
+    if let Some(observer) = order.worker_trace() {
+        observer.stage(&order.plan.root, &mut spec)?;
+    }
     let (mut cmd, image) = if order.trace_sender.is_some() {
         let node = order.replay_node()?;
         ensure!(node.path == spec.program, "unexpected trace sender");
@@ -1129,6 +1160,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         h.join()
             .map_err(|_| anyhow::anyhow!("allocation sampler panicked"))?
     };
+    let group = replay_job.then(|| groupdir(&owner.cgroup).ok()).flatten();
     let exit = loop {
         let secs = begin.elapsed().as_secs();
         if sampler.as_ref().is_some_and(|h| h.is_finished()) {
@@ -1194,6 +1226,13 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         }
         if let Some(s) = child.try_wait()? {
             break s;
+        }
+        if let Some(group) = &group {
+            // Don't block the socket or stderr readers on filesystem I/O.
+            let live = resources::Live::read(group, &order.plan.output_dir());
+            if let Ok(mut c) = counters.lock() {
+                c.trace.sample(begin.elapsed(), live);
+            }
         }
         if secs >= next && sampler.is_none() {
             let job = order.clone();

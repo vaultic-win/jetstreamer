@@ -55,59 +55,7 @@ enum TransactionError {
     InvalidWritableAccount,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-enum InstructionError {
-    GenericError,
-    InvalidArgument,
-    InvalidInstructionData,
-    InvalidAccountData,
-    AccountDataTooSmall,
-    InsufficientFunds,
-    IncorrectProgramId,
-    MissingRequiredSignature,
-    AccountAlreadyInitialized,
-    UninitializedAccount,
-    UnbalancedInstruction,
-    ModifiedProgramId,
-    ExternalAccountLamportSpend,
-    ExternalAccountDataModified,
-    ReadonlyLamportChange,
-    ReadonlyDataModified,
-    DuplicateAccountIndex,
-    ExecutableModified,
-    RentEpochModified,
-    NotEnoughAccountKeys,
-    AccountDataSizeChanged,
-    AccountNotExecutable,
-    AccountBorrowFailed,
-    AccountBorrowOutstanding,
-    DuplicateAccountOutOfSync,
-    Custom(u32),
-    InvalidError,
-    ExecutableDataModified,
-    ExecutableLamportChange,
-    ExecutableAccountNotRentExempt,
-    UnsupportedProgramId,
-    CallDepth,
-    MissingAccount,
-    ReentrancyNotAllowed,
-    MaxSeedLengthExceeded,
-    InvalidSeeds,
-    InvalidRealloc,
-    ComputationalBudgetExceeded,
-    PrivilegeEscalation,
-    ProgramEnvironmentSetupFailure,
-    ProgramFailedToComplete,
-    ProgramFailedToCompile,
-    Immutable,
-    IncorrectAuthority,
-    BorshIoError,
-    AccountNotRentExempt,
-    InvalidAccountOwner,
-    ArithmeticOverflow,
-    UnsupportedSysvar,
-    IllegalOwner,
-}
+use crate::executor::observation_wire::{InstructionError, Observation};
 
 fn number<T: std::str::FromStr>(s: &str) -> Option<T> {
     if !s.bytes().all(|b| b.is_ascii_digit()) || (s.starts_with('0') && s.len() > 1) {
@@ -193,6 +141,15 @@ impl Outcome {
 }
 
 impl Mismatch {
+    pub(crate) fn identifies(&self, observed: &Observation, transaction: u64) -> bool {
+        observed.slot == self.slot
+            && observed.entry == self.entry
+            && self.transaction == transaction
+            && self.signature_sha256.as_ref() == Some(&observed.signature_sha256)
+            && matches!(&self.actual, Outcome::Error(TransactionError::InstructionError { instruction_index, error })
+                if *instruction_index == observed.instruction_index && *error == observed.error)
+    }
+
     pub(crate) fn parse(line: &[u8]) -> Option<Self> {
         if line.len() > super::LINE_LIMIT {
             return None;

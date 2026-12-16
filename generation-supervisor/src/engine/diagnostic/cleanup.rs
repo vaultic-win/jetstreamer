@@ -4,6 +4,8 @@
 mod flat;
 #[cfg(test)]
 mod flat_tests;
+#[cfg(test)]
+mod worker_tests;
 use super::*;
 use storage::local::disposable::{Scratch, unused};
 
@@ -52,6 +54,37 @@ pub(super) fn retired(db: &State, order: &Order, prior: &Run) -> Result<bool> {
         && claim.spec == prior.spec
         && proof["workspace"] == json!(claim)
         && drain["workspace_sha256"] == sha(bytes)
+        && !order.plan.root.try_exists()?)
+}
+
+// A scoped retirement pins its own workspace. A pre-claim flat one
+// instead pins the exact successor that authorized physical disposal.
+pub(super) fn retired_predecessor(
+    db: &State,
+    order: &Order,
+    prior: &Run,
+    link: &Value,
+    hash: &str,
+) -> Result<bool> {
+    if order.plan.root == workspace(db, order.plan.epoch, order.id) {
+        return retired(db, order, prior);
+    }
+    let Some(proof) = get::<Value>(&db.conn, &marker(order.id))? else {
+        return Ok(false);
+    };
+    let Some(drain) = &prior.receipt else {
+        return Ok(false);
+    };
+    let mut successor = json!({"replacement":link["replacement"],"evidence":hash,
+        "drain":drain,"ticket":prior.ticket,"original":prior.original});
+    if link["reason"] != "legacy_runtime_limit" {
+        successor["reason"] = link["reason"].clone();
+    }
+    Ok(proof["drain"] == *drain
+        && proof["successor"] == successor
+        && serde_json::from_value::<Scratch>(proof["legacy_directory"].clone()).is_ok()
+        && sha(read_private(order, "order.json")?) == prior.spec
+        && sha(read_private(order, "diagnostic-drain.json")?) == *drain
         && !order.plan.root.try_exists()?)
 }
 
@@ -126,7 +159,10 @@ fn verified(db: &State, order: &Order, prior: Option<&Value>) -> Result<(Scratch
                 && !proof["ticket"].is_null()
                 && (successor.get("replacement").is_none()
                     || status == "time_limit"
-                    || (status == "failed" && successor["reason"] == capture::REASON)),
+                    || (status == "failed"
+                        && [capture::Upgrade::Trace, capture::Upgrade::Worker]
+                            .iter()
+                            .any(|u| successor["reason"] == u.reason()))),
             "legacy drain or supersession changed"
         );
         let directory = match prior {

@@ -237,6 +237,13 @@ enum Cmd {
         sha256: String,
         #[arg(long)]
         revision: String,
+        /// Optional observer for isolated v1.8.11 diagnostics only.
+        #[arg(long, requires_all = ["worker_sha256", "worker_revision"])]
+        worker: Option<PathBuf>,
+        #[arg(long, requires = "worker", value_parser=parse_review)]
+        worker_sha256: Option<String>,
+        #[arg(long, requires = "worker")]
+        worker_revision: Option<String>,
     },
     /// Inspect one epoch's replay inputs offline, even before a release exists.
     CheckInputs {
@@ -507,6 +514,9 @@ fn main() -> Result<()> {
             node,
             sha256,
             revision,
+            worker,
+            worker_sha256,
+            worker_revision,
         } => {
             let db = State::open(&dir, None, false)?;
             let cfg = engine::load_config(&db, &config, &config_sha256)?;
@@ -516,6 +526,15 @@ fn main() -> Result<()> {
                 replay::Bound { path: node, sha256 },
                 revision,
             )?;
+            if let (Some(path), Some(sha256), Some(revision)) =
+                (worker, worker_sha256, worker_revision)
+            {
+                return print(&sender.with_worker(
+                    &cfg.replay,
+                    replay::Bound { path, sha256 },
+                    revision,
+                )?);
+            }
             print(&sender)
         }
         Cmd::Check { config, sha256 } => {

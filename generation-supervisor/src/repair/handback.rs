@@ -695,6 +695,7 @@ pub(super) mod tests {
 
     fn trace_sender(plan: &replay::ReplayPlan) -> Result<TraceSender> {
         Ok(TraceSender {
+            worker_trace: None,
             node: replay::Bound {
                 path: "/test/instrumented".into(),
                 sha256: sha("instrumented"),

@@ -74,6 +74,38 @@ fn pressure(text: &str, key: &str) -> Option<u64> {
         .ok()
 }
 
+// Counters are cumulative within this guardian's cgroup. Keep unavailable
+// kernel fields null, including on hosts without PSI or CPU bandwidth limits.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Live {
+    memory_bytes: Option<u64>,
+    pids: Option<u64>,
+    cpu_usage_us: Option<u64>,
+    throttled_us: Option<u64>,
+    memory_full_us: Option<u64>,
+    io_full_us: Option<u64>,
+    cpu_some_us: Option<u64>,
+    disk_free_bytes: Option<u64>,
+}
+
+impl Live {
+    pub(super) fn read(group: &Path, data: &Path) -> Self {
+        let counter = |name: &str| read(&group.join(name)).unwrap_or_default();
+        let cpu = counter("cpu.stat");
+        Self {
+            memory_bytes: counter("memory.current").trim().parse().ok(),
+            pids: counter("pids.current").trim().parse().ok(),
+            cpu_usage_us: event(&cpu, "usage_usec"),
+            throttled_us: event(&cpu, "throttled_usec"),
+            memory_full_us: pressure(&counter("memory.pressure"), "full"),
+            io_full_us: pressure(&counter("io.pressure"), "full"),
+            cpu_some_us: pressure(&counter("cpu.pressure"), "some"),
+            disk_free_bytes: fs2::available_space(data).ok(),
+        }
+    }
+}
+
 pub(super) fn snapshot(group: &Path, data: &Path, floor: u64) -> FailureResources {
     let counter = |name: &str| read(&group.join(name)).unwrap_or_default();
     let (memory_max_bytes, memory_unlimited) = limit(&counter("memory.max"));

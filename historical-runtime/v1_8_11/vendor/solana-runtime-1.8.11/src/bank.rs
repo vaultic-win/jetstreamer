@@ -3785,7 +3785,8 @@ impl Bank {
         let executed: Vec<TransactionExecutionResult> = loaded_txs
             .iter_mut()
             .zip(hashed_txs.as_transactions_iter())
-            .map(|(accs, tx)| match accs {
+            .enumerate()
+            .map(|(batch_index, (accs, tx))| match accs {
                 (Err(e), _nonce_rollback) => {
                     transaction_log_messages.push(None);
                     inner_instructions.push(None);
@@ -3877,6 +3878,7 @@ impl Bank {
                         inner_instructions.push(None);
                     }
 
+                    crate::vm_failure::finish_transaction(batch_index, &process_result);
                     let nonce_rollback =
                         if let Err(TransactionError::InstructionError(_, _)) = &process_result {
                             error_counters.instruction_error += 1;

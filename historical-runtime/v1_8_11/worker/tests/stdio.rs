@@ -7,8 +7,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-#[test]
-fn worker_remains_alive_across_framed_requests() -> io::Result<()> {
+fn worker_path() -> io::Result<std::path::PathBuf> {
     // This historical Cargo predates the compile-time CARGO_BIN_EXE_* variable
     // used by newer workspaces. Integration tests live in target/debug/deps;
     // Cargo still builds the package binary next to that directory.
@@ -18,7 +17,12 @@ fn worker_remains_alive_across_framed_requests() -> io::Result<()> {
         executable.pop();
     }
     executable.push("jetstreamer-historical-worker-v1-8-11");
-    let mut child = Command::new(&executable)
+    Ok(executable)
+}
+
+#[test]
+fn worker_remains_alive_across_framed_requests() -> io::Result<()> {
+    let mut child = Command::new(worker_path()?)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -65,5 +69,52 @@ fn worker_remains_alive_across_framed_requests() -> io::Result<()> {
     assert_eq!(response.body, ResponseBody::ShuttingDown);
     drop(output);
     assert!(child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn probe_requires_an_exact_invocation_and_emits_one_private_datagram() -> io::Result<()> {
+    use std::os::unix::{io::AsRawFd, net::UnixDatagram, process::CommandExt};
+
+    let (tx, rx) = UnixDatagram::pair()?;
+    let fd = tx.as_raw_fd();
+    let mut cmd = Command::new(worker_path()?);
+    cmd.env_clear()
+        .env("JETSTREAMER_WORKER_TRACE_FD", fd.to_string())
+        .arg("--probe-worker-trace-v1")
+        .stdin(Stdio::null());
+    // The parent keeps its close-on-exec descriptor. Only the probe child
+    // needs to inherit the socket, and fcntl is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let result = cmd.output()?;
+    assert!(result.status.success());
+    assert!(result.stdout.is_empty() && result.stderr.is_empty());
+    rx.set_nonblocking(true)?;
+    let mut buf = [0; 4097];
+    let n = rx.recv(&mut buf)?;
+    assert!(n < buf.len());
+    let packet: serde_json::Value = serde_json::from_slice(&buf[..n])?;
+    assert_eq!(packet["version"], 1);
+    assert_eq!(packet["error"], "ProgramFailedToComplete");
+    assert_eq!(packet["vm"]["kind"], "ExceededMaxInstructions");
+    assert_eq!(
+        rx.recv(&mut buf).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+
+    let normal = cmd.arg("extra-argument").output()?;
+    assert!(normal.status.success());
+    assert!(normal.stdout.is_empty() && normal.stderr.is_empty());
+    assert_eq!(
+        rx.recv(&mut buf).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
     Ok(())
 }

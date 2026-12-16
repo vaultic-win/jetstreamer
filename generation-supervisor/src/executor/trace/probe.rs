@@ -137,16 +137,41 @@ pub(crate) fn check(node: &Bound, revision: &str) -> Result<()> {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
         "invalid trace sender revision"
     );
+    let (rx, stdout, stderr) = invoke(node, "--probe-replay-trace", super::FD_ENV)?;
+    verify(rx, revision, &stdout, &stderr)
+}
+
+pub(crate) fn check_worker(worker: &Bound) -> Result<()> {
+    use crate::executor::observation_wire as wire;
+    let (rx, out, err) = invoke(worker, "--probe-worker-trace-v1", wire::FD_ENV)?;
+    ensure!(
+        out.is_empty() && err.is_empty(),
+        "unexpected worker trace probe output"
+    );
+    rx.set_nonblocking(true)?;
+    let mut buf = [0; wire::MAX_FRAME + 1];
+    let n = rx.recv(&mut buf)?;
+    ensure!(
+        n <= wire::MAX_FRAME
+            && serde_json::from_slice::<wire::Observation>(&buf[..n])?
+                == wire::Observation::probe()
+            && matches!(rx.recv(&mut buf), Err(e) if e.kind() == ErrorKind::WouldBlock),
+        "invalid worker trace probe"
+    );
+    Ok(())
+}
+
+fn invoke(node: &Bound, flag: &str, env: &str) -> Result<(UnixDatagram, Vec<u8>, Vec<u8>)> {
     let (mut cmd, image) = super::node_command(node)?;
     let (rx, tx) = UnixDatagram::pair()?;
     let (stdout, out) = UnixStream::pair()?;
     let (stderr, err) = UnixStream::pair()?;
     cmd.env_clear()
-        .arg("--probe-replay-trace")
+        .arg(flag)
         .stdin(Stdio::null())
         .stdout(OwnedFd::from(out))
         .stderr(OwnedFd::from(err));
-    inherit(&mut cmd, &tx)?;
+    inherit(&mut cmd, &tx, env)?;
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut child = cmd.spawn()?;
     drop(image);
@@ -167,7 +192,7 @@ pub(crate) fn check(node: &Bound, revision: &str) -> Result<()> {
             }
         }
     }
-    verify(rx, revision, &read_reply(stdout)?, &read_reply(stderr)?)
+    Ok((rx, read_reply(stdout)?, read_reply(stderr)?))
 }
 
 #[cfg(test)]

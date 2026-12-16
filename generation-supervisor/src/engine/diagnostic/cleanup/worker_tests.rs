@@ -1,0 +1,337 @@
+use super::super::tests::fixture;
+use super::*;
+use capture::Upgrade;
+use flat_tests::traced;
+
+fn bind(result: &mut ResultFile, order: &Order) -> Result<()> {
+    result.id = order.id;
+    result.spec_sha256 = order.digest()?;
+    result.owner.unit = order.unit();
+    result.owner.cgroup = format!("/user.slice/{}", order.unit());
+    result.owner.iid = order.id.simple().to_string();
+    Ok(())
+}
+
+fn mismatch(result: &mut ResultFile, order: &Order, warmup: bool) -> Result<()> {
+    bind(result, order)?;
+    let slot = order.plan.epoch * planner::SLOTS + 3 - if warmup { 4 } else { 0 };
+    let phase = if warmup { "warmup" } else { "generate" };
+    result.replay_failure = Some(json!({
+        "schema":"generation-supervisor-replay-failure-v2", "id":order.id,
+        "spec_sha256":result.spec_sha256, "exit":1, "phase":phase, "slot":slot-1,
+        "sampled_at":order.issued, "stderr_hint":"transaction_mismatch",
+        "stderr_excerpt":format!("error: historical execution mismatch at slot {slot} entry 0 transaction 4 signature [redacted] expected [redacted] got [redacted] error: [redacted]"),
+        "execution_mismatch":{"slot":slot, "entry":0, "transaction":4, "expected":"Success",
+            "actual":{"Error":{"InstructionError":{"instruction_index":2,"error":{"Custom":2}}}}},
+        "resources":{"memory_max_bytes":order.memory, "memory_oom_events":0,
+            "memory_oom_kill_events":0, "pids_max_events":0,
+            "disk_floor_bytes":order.disk_floor, "disk_free_bytes":order.disk_floor+1}
+    }));
+    result.observed = order.issued + 1;
+    Ok(())
+}
+
+fn observing(db: &State, previous: &Order) -> Result<Order> {
+    let mut next = traced(db, previous)?;
+    next.image = sha("worker-aware guardian");
+    next.issued = previous.issued + 2;
+    let sender = next.trace_sender.as_mut().unwrap();
+    sender.worker_trace = Some(executor::WorkerObserver {
+        worker: replay::Bound {
+            path: db.dir.join("observing-worker"),
+            sha256: sha("observing-worker"),
+        },
+        source_revision: "d".repeat(40),
+        base_worker_sha256: previous.plan.worker.sha256.clone(),
+    });
+    Ok(next)
+}
+
+// The shared journal fixture is epoch 253. Create a fresh synthetic
+// campaign in the observed worker's runtime, with the same test bytes.
+fn campaign() -> Result<(
+    tempfile::TempDir,
+    State,
+    Epoch,
+    String,
+    Order,
+    Order,
+    ResultFile,
+)> {
+    let (tmp, _, _, _, mut original, mut order, mut result) = fixture()?;
+    let n = 294;
+    let db = State::open(
+        &tmp.path().join("worker-state"),
+        Some(Campaign::new(
+            node()?,
+            n,
+            n,
+            tmp.path().join("worker-data"),
+        )?),
+        true,
+    )?;
+    let mut e = db.epoch(n)?;
+    e.inventory = "missing".into();
+    e.snapshot_bytes = original.plan.snapshot.size;
+    e.transition(Phase::Planned, "test")?;
+    allocate(&db, &mut e)?;
+    let path = |i: usize| {
+        db.config
+            .root
+            .join(format!("epoch-{n}"))
+            .join(e.artifacts[i].to_string())
+    };
+    original.plan.epoch = n;
+    original.plan.storage = Some(replay::StorageDirs {
+        snapshot: path(0),
+        cache: path(1),
+        output: path(2),
+    });
+    original.dir = db.dir.join("ops").join(original.id.to_string());
+    private(&original.dir)?;
+    let Action::DiagnosticReplay { snapshot, .. } = &mut order.action else {
+        unreachable!()
+    };
+    fs::copy(&snapshot.path, original.plan.snapshot_path())?;
+    snapshot.path = original.plan.snapshot_path();
+    snapshot.identity = (&fs::metadata(&snapshot.path)?).into();
+    bind(&mut result, &original)?;
+    e.operation = Some(original.id);
+    for phase in [
+        Phase::Preflight,
+        Phase::Acquire,
+        Phase::Warmup,
+        Phase::Generate,
+    ] {
+        e.transition(phase, "test")?;
+    }
+    db.conn.execute(
+        "INSERT INTO effects VALUES(?,?,?,?,'warmup',?,NULL)",
+        params![
+            original.id.to_string(),
+            n,
+            db.generation,
+            original.issued,
+            serde_json::to_string(&original)?
+        ],
+    )?;
+    finished(&db, &mut e, &original, &result)?;
+    let ticket: String = db
+        .conn
+        .query_row("SELECT id FROM tickets", [], |r| r.get(0))?;
+    put(&db.conn, "pause", &false)?;
+    order.plan.epoch = n;
+    let previous = traced(&db, &order)?;
+    Ok((tmp, db, e, ticket, original, previous, result))
+}
+
+#[test]
+fn worker_upgrade_requires_retirement_and_spends_once_even_on_lost_dispatch() -> Result<()> {
+    let (_tmp, db, mut e, ticket, original, previous, mut result) = campaign()?;
+    let n = e.epoch;
+    let before = e.clone();
+    let incident = repair::lane_incident(&db, n, &ticket)?.unwrap();
+    reserve(&db, &mut e, &ticket, original.id, &previous)?;
+    private(&previous.plan.root)?;
+    created(&previous)?;
+    publish(
+        &previous.dir.join("order.json"),
+        &serde_json::to_vec(&previous)?,
+    )?;
+    mismatch(&mut result, &previous, false)?;
+    finish(&db, &mut e, &previous, Some(&result))?;
+    let prior = load(&db.conn, &e)?.unwrap();
+    assert!(capture::replaceable(&db, &e, &ticket, &prior)?.is_none());
+    retire(&db, &previous, i64::MAX, || Ok(()))?;
+    assert_eq!(
+        capture::replaceable(&db, &e, &ticket, &prior)?,
+        Some(Upgrade::Worker)
+    );
+    assert_eq!(
+        queue(&db.conn, &[n], false, now() + REPAIR_SECONDS)?,
+        vec![(n, ticket.clone())]
+    );
+    let mut next = observing(&db, &previous)?;
+    // The observer may be qualified separately after the guardian rollout.
+    next.image = previous.image.clone();
+    for bad in 0..6 {
+        let mut candidate = next.clone();
+        let sender = candidate.trace_sender.as_mut().unwrap();
+        match bad {
+            0 => sender.worker_trace = None,
+            1 => sender.worker_trace.as_mut().unwrap().base_worker_sha256 = sha("wrong"),
+            2 => sender.source_revision = "f".repeat(40),
+            3 => candidate.plan.manifest_fingerprint = sha("wrong"),
+            4 => candidate.plan.private_tail = Some(n + 1),
+            _ => {
+                if let Action::DiagnosticReplay { snapshot, .. } = &mut candidate.action {
+                    snapshot.identity.inode += 1;
+                }
+            }
+        }
+        assert!(
+            reserve(&db, &mut e, &ticket, original.id, &candidate).is_err(),
+            "{bad}"
+        );
+    }
+    reserve(&db, &mut e, &ticket, original.id, &next)?;
+    let view = evidence(&db, n, &ticket)?.unwrap();
+    assert_eq!(view["production"], false);
+    assert_eq!(view["worker_sha256"], sha("observing-worker"));
+    assert_eq!(view["base_worker_sha256"], original.plan.worker.sha256);
+    assert_eq!(view["worker_trace_source_revision"], "d".repeat(40));
+    assert!(!view.to_string().contains("observing-worker"));
+    finish(&db, &mut e, &next, None)?;
+    let path = db.dir.clone();
+    drop(db);
+    let db = State::open(&path, None, true)?;
+    let mut e = db.epoch(n)?;
+    assert!(queue(&db.conn, &[n], false, now() + REPAIR_SECONDS)?.is_empty());
+    assert_eq!(evidence(&db, n, &ticket)?.unwrap()["state"], "interrupted");
+    assert_eq!(repair::lane_incident(&db, n, &ticket)?.unwrap(), incident);
+    assert_eq!(e.phase, Phase::Repair);
+    assert_eq!(e.artifacts, before.artifacts);
+    assert_eq!(e.attempt, before.attempt);
+    assert!(e.operation.is_none() && e.owner.is_none());
+    // A stale run pointer cannot hide even an unstarted diagnostic.
+    put(&db.conn, &key(n, e.attempt), &prior)?;
+    let again = observing(&db, &previous)?;
+    assert!(reserve(&db, &mut e, &ticket, original.id, &again).is_err());
+    db.conn
+        .execute("DELETE FROM settings WHERE k=?", [key(n, e.attempt)])?;
+    assert!(reserve(&db, &mut e, &ticket, original.id, &again).is_err());
+    Ok(())
+}
+
+#[test]
+fn warmup_requires_typed_actual_instruction_error_and_resource_headroom() -> Result<()> {
+    let (_tmp, db, mut e, ticket, original, previous, mut result) = campaign()?;
+    reserve(&db, &mut e, &ticket, original.id, &previous)?;
+    mismatch(&mut result, &previous, true)?;
+    let failure = result.replay_failure.clone().unwrap();
+    for (pointer, value) in [
+        ("/resources/memory_oom_kill_events", json!(1)),
+        ("/resources/pids_max_events", Value::Null),
+        ("/resources/disk_free_bytes", json!(previous.disk_floor)),
+        (
+            "/execution_mismatch/expected",
+            json!({"Error":"AccountInUse"}),
+        ),
+        (
+            "/execution_mismatch/actual",
+            json!({"Error":"SignatureFailure"}),
+        ),
+        ("/execution_mismatch/transaction", json!(3)),
+        ("/slot", json!(0)),
+    ] {
+        let mut changed = failure.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        result.replay_failure = Some(changed);
+        if let Ok((_, detail)) = outcome(&previous, &result) {
+            assert!(
+                capture::missing(&previous, &result, &detail).is_none(),
+                "{pointer}"
+            );
+        }
+    }
+    result.replay_failure = Some(failure);
+    let (_, mut detail) = outcome(&previous, &result)?;
+    assert_eq!(
+        capture::missing(&previous, &result, &detail),
+        Some(Upgrade::Worker)
+    );
+    let mut other = previous.clone();
+    other.plan.epoch = 253;
+    let mut candidate = observing(&db, &other)?;
+    candidate
+        .trace_sender
+        .as_mut()
+        .unwrap()
+        .workers
+        .insert("solana-v1.8.11".into(), previous.plan.worker.sha256.clone());
+    candidate.replay_node()?;
+    assert!(candidate.worker_trace().is_none());
+    assert!(!Upgrade::Worker.same_inputs(&other, &candidate));
+    detail["worker_execution"] = json!({});
+    assert!(capture::missing(&previous, &result, &detail).is_none());
+    finish(&db, &mut e, &previous, Some(&result))?;
+    let prior = load(&db.conn, &e)?.unwrap();
+    let pressure = format!("yield:{}", previous.id);
+    put(&db.conn, &pressure, &prior.spec)?;
+    assert!(capture::checked(&db, &prior, &previous)?.is_none());
+    db.conn
+        .execute("DELETE FROM settings WHERE k=?", [pressure])?;
+    assert_eq!(
+        capture::checked(&db, &prior, &previous)?,
+        Some(Upgrade::Worker)
+    );
+    db.conn.execute(
+        "UPDATE evidence SET data=data||' ' WHERE kind='diagnostic_drain'",
+        [],
+    )?;
+    assert!(capture::checked(&db, &prior, &previous).is_err());
+    Ok(())
+}
+
+#[test]
+fn trace_then_worker_requires_the_exact_retired_chain() -> Result<()> {
+    let (_tmp, db, mut e, ticket, original, traced_order, mut result) = campaign()?;
+    let mut masked = traced(&db, &traced_order)?;
+    masked.trace_sender = None;
+    masked.issued = traced_order.issued - 1;
+    masked.image = sha("pre-trace");
+    for order in [&masked, &traced_order] {
+        reserve(&db, &mut e, &ticket, original.id, order)?;
+        private(&order.plan.root)?;
+        created(order)?;
+        publish(&order.dir.join("order.json"), &serde_json::to_vec(order)?)?;
+        mismatch(&mut result, order, false)?;
+        if order.id == masked.id {
+            result
+                .replay_failure
+                .as_mut()
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove("execution_mismatch");
+        }
+        finish(&db, &mut e, order, Some(&result))?;
+        retire(&db, order, i64::MAX, || Ok(()))?;
+    }
+    let prior = load(&db.conn, &e)?.unwrap();
+    let worker = observing(&db, &traced_order)?;
+    assert_eq!(
+        capture::replaceable(&db, &e, &ticket, &prior)?,
+        Some(Upgrade::Worker)
+    );
+    let key = marker(masked.id);
+    let retired = get::<Value>(&db.conn, &key)?.unwrap();
+    put(&db.conn, &key, &Value::Null)?;
+    assert!(reserve(&db, &mut e, &ticket, original.id, &worker).is_err());
+    put(&db.conn, &key, &retired)?;
+    reserve(&db, &mut e, &ticket, original.id, &worker)?;
+    private(&worker.plan.root)?;
+    created(&worker)?;
+    publish(
+        &worker.dir.join("order.json"),
+        &serde_json::to_vec(&worker)?,
+    )?;
+    mismatch(&mut result, &worker, false)?;
+    finish(&db, &mut e, &worker, Some(&result))?;
+    retire(&db, &worker, i64::MAX, || Ok(()))?;
+    let latest = load(&db.conn, &e)?.unwrap();
+    assert!(capture::replaceable(&db, &e, &ticket, &latest)?.is_none());
+    assert!(queue(&db.conn, &[e.epoch], false, now() + REPAIR_SECONDS)?.is_empty());
+    let mut again = observing(&db, &worker)?;
+    again.image = sha("even newer");
+    assert!(reserve(&db, &mut e, &ticket, original.id, &again).is_err());
+    assert_eq!(
+        db.conn.query_row(
+            "SELECT count(*) FROM evidence WHERE kind='diagnostic_replaced'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )?,
+        2
+    );
+    Ok(())
+}

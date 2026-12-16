@@ -2468,6 +2468,7 @@ fn call<'a>(
 
     // Process instruction
 
+    solana_runtime::vm_failure::begin_cpi();
     #[allow(clippy::deref_addrof)]
     match MessageProcessor::process_cross_program_instruction(
         &message,
@@ -2478,6 +2479,7 @@ fn call<'a>(
     ) {
         Ok(()) => (),
         Err(err) => {
+            solana_runtime::vm_failure::forward_cpi(&err);
             return Err(SyscallError::InstructionError(err).into());
         }
     }

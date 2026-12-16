@@ -207,7 +207,7 @@ fn superseded_attempt_requires_closed_ticket_and_matching_evidence() -> Result<(
 const OLD_EXECUTION: &str = "error: historical worker batch failed from slot 109299998 entry 143 through slot 109300001 entry 119: entry response consumer failed: historical execution mismatch at slot 109300001 entry 0 transaction 0 signature [redacted] expected [redacted] got [redacted] error: [redacted]";
 const OLD_QUEUE: &str = "error: [redacted] entry [redacted] closed: [redacted] on a [redacted]";
 
-fn traced(db: &State, old: &Order) -> Result<Order> {
+pub(super) fn traced(db: &State, old: &Order) -> Result<Order> {
     let mut next = old.clone();
     next.id = Uuid::new_v4();
     next.dir = db.dir.join("ops").join(next.id.to_string());
@@ -223,6 +223,7 @@ fn traced(db: &State, old: &Order) -> Result<Order> {
     };
     *stall_timeout_secs = Some(1800);
     next.trace_sender = Some(executor::TraceSender {
+        worker_trace: None,
         node: replay::Bound {
             path: db.dir.join("sender"),
             sha256: sha("instrumented"),
@@ -246,8 +247,11 @@ fn only_one_instrumented_upgrade_and_only_after_checked_drain() -> Result<()> {
     ] {
         let (_t, db, mut e, old, prior, mut r) = closed_with(Some(failure))?;
         let n = e.epoch;
-        assert!(capture::replaceable(&db, &e, &prior.ticket, &prior)?);
-        assert!(!capture::replaceable(&db, &e, "other", &prior)?);
+        assert_eq!(
+            capture::replaceable(&db, &e, &prior.ticket, &prior)?,
+            Some(capture::Upgrade::Trace)
+        );
+        assert!(capture::replaceable(&db, &e, "other", &prior)?.is_none());
         assert_eq!(
             queue(&db.conn, &[n], false, now() + REPAIR_SECONDS)?,
             vec![(n, prior.ticket.clone())]
@@ -281,7 +285,7 @@ fn only_one_instrumented_upgrade_and_only_after_checked_drain() -> Result<()> {
         reserve(&db, &mut e, &prior.ticket, prior.original, &next)?;
         assert!(flat::successor(&db, &old)?.is_none());
         assert!(queue(&db.conn, &[n], false, now() + REPAIR_SECONDS)?.is_empty());
-        assert!(!capture::replaceable(&db, &e, &prior.ticket, &prior)?);
+        assert!(capture::replaceable(&db, &e, &prior.ticket, &prior)?.is_none());
         publish(&next.dir.join("order.json"), &serde_json::to_vec(&next)?)?;
         r.id = next.id;
         r.spec_sha256 = next.digest()?;
@@ -293,7 +297,7 @@ fn only_one_instrumented_upgrade_and_only_after_checked_drain() -> Result<()> {
         record(&db.conn, &mut e, "progress")?;
         assert_eq!(
             flat::successor(&db, &old)?.unwrap()["reason"],
-            capture::REASON
+            capture::Upgrade::Trace.reason()
         );
         let f = r.replay_failure.as_mut().unwrap();
         f["id"] = json!(next.id);
@@ -336,12 +340,12 @@ fn no_upgrade_on_unrelated_errors_pressure_or_untrusted_drain() -> Result<()> {
         ),
     ] {
         let (_t, db, e, _, prior, _) = closed_with(Some(error))?;
-        assert!(!capture::replaceable(&db, &e, &prior.ticket, &prior)?);
+        assert!(capture::replaceable(&db, &e, &prior.ticket, &prior)?.is_none());
     }
     let (_t, db, e, old, prior, _) = closed_with(Some(("transaction_mismatch", OLD_EXECUTION)))?;
     let key = format!("yield:{}", old.id);
     put(&db.conn, &key, &prior.spec)?;
-    assert!(!capture::replaceable(&db, &e, &prior.ticket, &prior)?);
+    assert!(capture::replaceable(&db, &e, &prior.ticket, &prior)?.is_none());
     db.conn.execute("DELETE FROM settings WHERE k=?", [key])?;
     db.conn.execute("UPDATE evidence SET data=json_set(data,'$.physically_drained',0) WHERE kind='diagnostic_drain'",[])?;
     assert!(capture::replaceable(&db, &e, &prior.ticket, &prior).is_err());
@@ -376,7 +380,10 @@ fn retired_timeout_then_masked_failure_can_upgrade_once_even_if_dispatch_is_lost
         queue(&db.conn, &[e.epoch], false, now() + REPAIR_SECONDS)?.len(),
         1
     );
-    assert!(capture::replaceable(&db, &e, &p.ticket, &p)?);
+    assert_eq!(
+        capture::replaceable(&db, &e, &p.ticket, &p)?,
+        Some(capture::Upgrade::Trace)
+    );
     let third = traced(&db, &second)?;
     reserve(&db, &mut e, &p.ticket, p.original, &third)?;
     finish(&db, &mut e, &third, None)?;
@@ -385,7 +392,7 @@ fn retired_timeout_then_masked_failure_can_upgrade_once_even_if_dispatch_is_lost
     let db = State::open(&path, None, true)?;
     let mut e = db.epoch(e.epoch)?;
     assert!(queue(&db.conn, &[e.epoch], false, now() + REPAIR_SECONDS)?.is_empty());
-    assert!(!capture::replaceable(&db, &e, &p.ticket, &p)?);
+    assert!(capture::replaceable(&db, &e, &p.ticket, &p)?.is_none());
     let fourth = traced(&db, &second)?;
     assert!(reserve(&db, &mut e, &p.ticket, p.original, &fourth).is_err());
     assert!(flat::successor(&db, &second)?.is_none());
@@ -397,7 +404,7 @@ fn retired_timeout_then_masked_failure_can_upgrade_once_even_if_dispatch_is_lost
 fn scoped_capture_requires_exact_retirement_before_restart() -> Result<()> {
     let (_t, db, mut e, order, prior, _) = closed_layout(Some(("unknown", OLD_QUEUE)), true)?;
     let next = traced(&db, &order)?;
-    assert!(!capture::replaceable(&db, &e, &prior.ticket, &prior)?);
+    assert!(capture::replaceable(&db, &e, &prior.ticket, &prior)?.is_none());
     retire(&db, &order, i64::MAX, || Ok(()))?;
     let key = marker(order.id);
     let proof = get::<Value>(&db.conn, &key)?.unwrap();
