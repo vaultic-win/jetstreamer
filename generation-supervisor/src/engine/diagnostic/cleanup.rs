@@ -1,6 +1,9 @@
 //! The scratch copy has no route into production. Keep all operation files,
-//! chat, source inputs and original failure. Missing creation or drain proof
-//! is a hold, never evidence that a workspace is disposable.
+//! chat, source inputs and original failure. Old flat copies need a separate
+//! supersession record and identity checks before joining normal retirement.
+mod flat;
+#[cfg(test)]
+mod flat_tests;
 use super::*;
 use storage::local::disposable::{Scratch, unused};
 
@@ -61,10 +64,12 @@ pub(super) fn claim_hash(order: &Order) -> Result<String> {
     Ok(sha(read_private(order, "workspace.json")?))
 }
 
-fn verified(db: &State, order: &Order) -> Result<(Claim, String)> {
+fn verified(db: &State, order: &Order, prior: Option<&Value>) -> Result<(Scratch, String, Value)> {
     let n = order.plan.epoch;
+    let legacy = order.plan.root == flat::path(db, order.id);
     ensure!(
-        order.plan.root == workspace(db, n, order.id)
+        (legacy || order.plan.root == workspace(db, n, order.id))
+            && order.plan.storage.is_none()
             && order.dir == db.dir.join("ops").join(order.id.to_string())
             && order.node == db.config.node
             && matches!(order.action, Action::DiagnosticReplay { .. }),
@@ -72,18 +77,10 @@ fn verified(db: &State, order: &Order) -> Result<(Claim, String)> {
     );
     order.check_diagnostic_limits()?;
     let read = |name: &str| read_private(order, name);
-    let claim_bytes = read("workspace.json")?;
-    let claim: Claim = serde_json::from_slice(&claim_bytes)?;
     let id = order.id.to_string();
     let spec = order.digest()?;
     let raw:String=db.conn.query_row("SELECT result FROM effects WHERE id=? AND epoch=? AND kind='diagnostic' AND result IS NOT NULL",params![id,n],|r|r.get(0))?;
-    ensure!(
-        claim.operation == order.id
-            && claim.epoch == n
-            && claim.spec == spec
-            && sha(read("order.json")?) == spec,
-        "creation binding changed"
-    );
+    ensure!(sha(read("order.json")?) == spec, "creation binding changed");
     let digest = sha(read("diagnostic-drain.json")?);
     let proof = receipt(&db.conn, n, "diagnostic_drain", &digest)?;
     let r: ResultFile = serde_json::from_str(&raw)?;
@@ -96,11 +93,39 @@ fn verified(db: &State, order: &Order) -> Result<(Claim, String)> {
             && proof["physically_drained"] == true
             && proof["lost"] == false
             && proof["state"] == status
-            && proof["workspace_sha256"] == sha(claim_bytes)
             && proof["result_sha256"] == sha(&raw),
         "drain evidence mismatch"
     );
-    Ok((claim, digest))
+    if legacy {
+        let successor = flat::successor(db, order)?.context("no verified successor")?;
+        ensure!(
+            proof.get("workspace_sha256").is_none()
+                && !order.dir.join("workspace.json").try_exists()?
+                && successor["drain"] == digest
+                && successor["original"] == proof["original"]
+                && successor["ticket"] == proof["ticket"]
+                && !proof["ticket"].is_null()
+                && (successor.get("replacement").is_none() || status == "time_limit"),
+            "legacy drain or supersession changed"
+        );
+        let directory = match prior {
+            Some(p) => serde_json::from_value(p["legacy_directory"].clone())?,
+            None => flat::capture(order, r.observed)?,
+        };
+        let intent = json!({"legacy_directory":directory,"successor":successor,"drain":digest});
+        return Ok((directory, digest, intent));
+    }
+    let claim_bytes = read("workspace.json")?;
+    let claim: Claim = serde_json::from_slice(&claim_bytes)?;
+    ensure!(
+        claim.operation == order.id
+            && claim.epoch == n
+            && claim.spec == spec
+            && proof["workspace_sha256"] == sha(claim_bytes),
+        "creation binding changed"
+    );
+    let intent = json!({"workspace":claim,"drain":digest});
+    Ok((claim.directory, digest, intent))
 }
 
 fn retire(
@@ -114,8 +139,6 @@ fn retire(
     if get::<Value>(&db.conn, &marker(id))?.is_some() {
         return Ok(());
     }
-    let (claim, digest) = verified(db, order)?;
-    let proof = json!({"workspace":claim,"drain":digest});
     let fence = || -> Result<()> {
         ensure!(
             now() < expires
@@ -130,16 +153,18 @@ fn retire(
     let path = &order.plan.root;
     let key = intent(id);
     let prior = get::<Value>(&db.conn, &key)?;
+    let (directory, digest, proof) = verified(db, order, prior.as_ref())?;
+    fence()?;
     if let Some(ref p) = prior {
         ensure!(p == &proof, "changed cleanup intent");
     } else {
         ensure!(
-            claim.directory == Scratch::capture(path)?,
+            directory == Scratch::capture(path)?,
             "diagnostic workspace changed before removal"
         );
         db.transaction(|c| put(c, &key, &proof))?;
     }
-    claim.directory.clear(path, check, fence)?;
+    directory.clear(path, check, fence)?;
     db.transaction(|c| {
         ensure!(
             get::<Value>(c, &key)?.as_ref() == Some(&proof),
@@ -173,15 +198,20 @@ fn run(db: &State, expires: i64) -> Result<()> {
    .query_map([],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for raw in ids {
         let order = effect(db, Uuid::parse_str(&raw)?)?;
-        // Pre-upgrade workspaces are inventoried, with no inferred delete
-        // authority. Failed setup may have produced no directory at all.
-        if order.plan.root != workspace(db, order.plan.epoch, order.id) {
+        let legacy = order.plan.root == flat::path(db, order.id);
+        if !legacy && order.plan.root != workspace(db, order.plan.epoch, order.id) {
             continue;
         }
-        if !order.dir.join("workspace.json").try_exists()? && !order.plan.root.try_exists()? {
+        if !order.dir.join("workspace.json").try_exists()?
+            && !order.plan.root.try_exists()?
+            && get::<Value>(&db.conn, &intent(order.id))?.is_none()
+        {
             continue;
         }
         let result = (|| -> Result<()> {
+            if legacy && flat::successor(db, &order)?.is_none() {
+                return Ok(());
+            }
             let _lock = lock(&order.dir.join("run.lock"))?;
             let Check::Closed(r) = order.check()? else {
                 bail!("unconfirmed worker drain")

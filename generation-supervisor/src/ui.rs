@@ -4578,14 +4578,14 @@ mod tests {
         plan(&db)?;
         let at = View::read(&reader)?.history[0].at;
         for (id, offset, bytes) in [
-            (2, 20, 800_000_000_000i64),
-            (3, 20, 900_000_000_000),
-            (4, 60, 1_400_000_000_000),
+            (2, 120, 800_000_000_000i64),
+            (3, 120, 900_000_000_000),
+            (4, 360, 1_400_000_000_000),
         ] {
             db.conn.execute("INSERT INTO plans SELECT ?,?,json_set(data,'$.free',?,'$.at',?) FROM plans WHERE id=1",rusqlite::params![id,at+offset,bytes,at+offset])?;
         }
         let mut v = View::read(&reader)?;
-        v.at = at + 60;
+        v.at = at + 360;
         let graph = v.compact_header(80, 24);
         for row in &graph[..6] {
             assert_eq!(row.width(), 80, "{row}");
@@ -4600,12 +4600,12 @@ mod tests {
             "100% │",
             "50% │",
             " 0% │",
-            "1m 00s",
+            "6m 00s",
         ] {
             assert!(plot.contains(expected), "{expected} in {plot}");
         }
         // The earliest, emptiest disk is the lowest bar. The newer of
-        // the two readings at +20s wins and the time gaps remain empty.
+        // the two readings at +120s wins and the time gaps remain empty.
         let bottom = graph[3].to_string();
         let bars: Vec<_> = bottom
             .split_once(" 0% │")
@@ -4649,6 +4649,41 @@ mod tests {
                 .to_string()
                 .contains("Waiting for disk samples")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn disk_history_covers_normal_jitter_and_leaves_outages_visible() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let at = View::read(&reader)?.history[0].at;
+        let mut t = at;
+        for id in 2..=200 {
+            t += [60, 60, 61, 19, 63, 74, 60, 62][id % 8];
+            db.conn.execute(
+                "INSERT INTO plans SELECT ?,?,json_set(data,'$.at',?) FROM plans WHERE id=1",
+                rusqlite::params![id, t, t],
+            )?;
+        }
+        let mut v = View::read(&reader)?;
+        v.at = t;
+        let bottom = |v: &View| {
+            v.compact_header(215, 52)[3]
+                .to_string()
+                .split_once(" 0% │")
+                .unwrap()
+                .1
+                .split(" │")
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        let plot = bottom(&v);
+        assert!(plot.len() > 100 && plot.chars().all(|x| x == '█'), "{plot}");
+        v.history[0].at += 180;
+        v.at += 180;
+        let plot = bottom(&v);
+        assert!(plot.contains("  ") && plot.ends_with('█'), "{plot}");
         Ok(())
     }
 

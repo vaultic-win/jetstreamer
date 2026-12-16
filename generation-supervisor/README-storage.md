@@ -17,11 +17,12 @@ The running controller refreshes the scan every five minutes. A scan walks the c
 | Agent workspace | Clear idle contents under the epoch lock, preserve leased jobs, chat, resume metadata and one handover. |
 | New diagnostic | Admit only with an empty epoch slot. Bind the new directory to the operation before copying. After drain, verify the result, journal, creation record, ownership, mount and no-consumer census. |
 | Pending removal | Record intent in SQLite before unlinking. Retry against the same directory identity, sync the parent, confirm absence, then record retirement. A crash after removal resumes at the absence check. |
-| Legacy hold, unconfirmed, orphan or reappeared | Keep visible for investigation. A filename, age or lack of a matching record cannot authorize deletion. |
+| Superseded flat diagnostic | Remove the whole retired copy once a recorded replacement has started or the original attempt has been superseded and its ticket closed. Verify the original drain, directory lifetime, private snapshot and lack of users first. |
+| Other legacy hold, unconfirmed, orphan or reappeared | Keep visible for investigation. A filename, age or lack of a matching record cannot authorize deletion. |
 | Storage artifact or restore staging | Resolve through the existing storage journal and its verification and consumer gates. |
 | Operation files, state, receipts and chat | Retain as recovery and audit history. These can grow across rounds. |
 
-The executing repair controller reconciles eligible scratch on startup and every minute. Pause, drain, expired authority and disputed ownership prevent new cleanup. A refusal stays visible until a successful pass. A blocked scoped diagnostic prevents another disposable copy in that epoch. Old flat diagnostic paths remain bound to their original orders and lack the new creation receipt. The sweep leaves their bytes and the original failed attempts in place.
+The executing repair controller reconciles eligible scratch on startup and every minute. Pause, drain, expired authority and disputed ownership prevent new cleanup. A refusal stays visible until a successful pass. A blocked scoped diagnostic prevents another disposable copy in that epoch. Old flat diagnostic paths remain bound to their original orders and lack the new creation receipt. The sweep can release them only with the separate supersession evidence above. It preserves the original failed attempt, inputs and operation records. A manual deletion without a retirement record shows up as missing.
 
 ## Local setup
 

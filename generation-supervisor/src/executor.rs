@@ -352,7 +352,7 @@ impl Order {
         }
     }
 
-    fn unit(&self) -> String {
+    pub(crate) fn unit(&self) -> String {
         format!(
             "generation-supervisor-{}-{}.scope",
             self.plan.epoch,

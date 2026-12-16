@@ -77,7 +77,9 @@ impl Disk {
 }
 
 // History is newest revision first. Select the most recent reading in each
-// equal time bucket. Never interpolate across a gap or invent a zero sample.
+// equal time bucket. Revisions arrive about once a minute with occasional
+// early updates. Carry the last reading through scheduling jitter, but
+// leave genuine gaps (over one and a half plan intervals) empty.
 fn timeline(history: &[Revision], cols: usize, at: i64) -> Option<(i64, i64, Vec<Option<Disk>>)> {
     let mut points = BTreeMap::new();
     for r in history {
@@ -93,13 +95,21 @@ fn timeline(history: &[Revision], cols: usize, at: i64) -> Option<(i64, i64, Vec
     let end = *points.last_key_value()?.0;
     let start = *points.keys().nth(points.len().saturating_sub(cols))?;
     let mut bins = vec![None; cols];
+    let mut prev = None;
     for (&t, &disk) in points.range(start..) {
         let col = if start == end {
             cols - 1
         } else {
             (((t - start) as u128 * (cols - 1) as u128) / (end - start) as u128) as usize
         };
+        if let Some((last_time, last_col, last_disk)) = prev
+            && t - last_time <= 90
+            && col > last_col + 1
+        {
+            bins[last_col + 1..col].fill(Some(last_disk));
+        }
         bins[col] = Some(disk);
+        prev = Some((t, col, disk));
     }
     Some((start, end, bins))
 }

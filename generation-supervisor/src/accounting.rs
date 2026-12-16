@@ -126,8 +126,6 @@ impl Catalog {
                             "reappeared"
                         } else if status == "active" {
                             status
-                        } else if path == root.join(&id) {
-                            "legacy hold"
                         } else if status == "interrupted" {
                             "unconfirmed"
                         } else if get::<serde_json::Value>(
@@ -137,6 +135,8 @@ impl Catalog {
                         .is_some()
                         {
                             "removing"
+                        } else if path == root.join(&id) {
+                            "legacy hold"
                         } else {
                             "pending"
                         };
