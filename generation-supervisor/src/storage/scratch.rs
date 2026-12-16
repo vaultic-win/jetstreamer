@@ -499,6 +499,21 @@ impl Store<'_> {
         )
     }
 
+    // Sealed trees are indivisible. Reject the whole upload instead of
+    // dropping members or changing the bytes promised by an existing journal.
+    fn check_upload_tree(a: &Artifact) -> Result<()> {
+        // Every directory has a manifest entry, including empty directories.
+        // Only relative paths in the actual payload count.
+        ensure!(
+            !a.manifest
+                .0
+                .iter()
+                .any(|e| e.directory && Path::new(&e.path).ends_with("target")),
+            "scratch upload contains a target directory"
+        );
+        Ok(())
+    }
+
     fn reserve_spill(
         &self,
         id: Uuid,
@@ -533,6 +548,7 @@ impl Store<'_> {
             "only approved cold data is parkable"
         );
         if matches!(a.phase, Retained | Cleared) {
+            Self::check_upload_tree(&a)?;
             if let Some(reason) = a.blocker(true) {
                 bail!("{reason}")
             }
@@ -1161,6 +1177,11 @@ impl Store<'_> {
     ) -> Result<(Contents, Vec<Object>)> {
         self.fence()?;
         self.lane_fence(a)?;
+        // A previously reserved spill can resume without reserve_spill.
+        // Readback, restore and cleanup of older sets must still work.
+        if matches!(a.phase, Reserved | Uploading) {
+            Self::check_upload_tree(a)?;
+        }
         self.bind_scope(b.scope())?;
         let set = a.set.as_ref().context("missing parked set")?;
         let mut c = set.contents(a, b.scope())?;
@@ -1309,15 +1330,24 @@ mod archive_tests {
     use std::{fs, os::unix::fs::PermissionsExt};
 
     fn cache(s: &Store<'_>, files: usize) -> Result<Uuid> {
+        cache_named(s, files, "accounts")
+    }
+
+    fn cache_named(s: &Store<'_>, files: usize, name: &str) -> Result<Uuid> {
         let id = s.allocate(229, Kind::Cache, "archive-test")?;
         let root = s.begin(id)?;
-        let accounts = root.join("accounts");
+        let accounts = root.join(name);
         fs::create_dir(&accounts)?;
         for i in 0..files {
             fs::write(accounts.join(format!("{i}.0")), format!("block-{i:04}"))?;
         }
         fs::create_dir(root.join("empty-dir"))?;
         fs::write(root.join("empty"), "")?;
+        freeze(s, id)?;
+        Ok(id)
+    }
+
+    fn freeze(s: &Store<'_>, id: Uuid) -> Result<()> {
         s.close(id)?;
         for g in [
             Gate::Drained,
@@ -1327,7 +1357,7 @@ mod archive_tests {
         ] {
             s.prove(id, g, &sha(b"checked"))?;
         }
-        Ok(id)
+        Ok(())
     }
 
     fn open<'a>(db: &'a Connection, root: &Path, generation: u64) -> Result<Store<'a>> {
@@ -1336,6 +1366,43 @@ mod archive_tests {
         let mut s = Store::open(db, "test-node", root, generation)?;
         s.probe = Some(|_| Ok(()));
         Ok(s)
+    }
+
+    #[test]
+    fn target_directories_block_the_whole_spill_before_reservation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Connection::open_in_memory()?;
+        let s = open(&db, dir.path(), 1)?;
+        let b = Backend::new();
+        for name in ["target", "nested/target", "sub/crate/target/debug"] {
+            let id = s.allocate(229, Kind::Cache, "archive-test")?;
+            let root = s.begin(id)?;
+            fs::create_dir_all(root.join(name))?;
+            fs::write(root.join("data"), "keep")?;
+            if name.ends_with("debug") {
+                fs::write(root.join(name).join("binary"), "keep")?;
+            }
+            freeze(&s, id)?;
+            let err = s
+                .park_for_controller(id, sha(b"checked"), reserve(), &b)
+                .unwrap_err();
+            assert!(err.to_string().contains("target directory"));
+            let a = s.load(id)?;
+            assert_eq!(a.phase, Retained);
+            assert!(a.set.is_none());
+            s.check_tree(&a)?;
+        }
+        assert_eq!(b.object_count(), 0);
+        assert_eq!(b.fetches.get(), 0);
+
+        let id = s.allocate(229, Kind::Cache, "archive-test")?;
+        let root = s.begin(id)?;
+        fs::create_dir(root.join("target-data"))?;
+        fs::write(root.join("target-data/target"), "regular file")?;
+        freeze(&s, id)?;
+        s.park_for_controller(id, sha(b"checked"), reserve(), &b)?;
+        assert_eq!(b.object_count(), 2);
+        Ok(())
     }
 
     #[test]
@@ -1364,7 +1431,16 @@ mod archive_tests {
     /// Recreate a V1 serial upload using only the old journal fields. One
     /// response is missing even though the corresponding PUT succeeded.
     fn legacy(s: &Store<'_>, b: &Backend, full: bool) -> Result<(Uuid, Uuid, Vec<String>)> {
-        let id = cache(s, 8)?;
+        legacy_named(s, b, full, "accounts")
+    }
+
+    fn legacy_named(
+        s: &Store<'_>,
+        b: &Backend,
+        full: bool,
+        name: &str,
+    ) -> Result<(Uuid, Uuid, Vec<String>)> {
+        let id = cache_named(s, 8, name)?;
         let set = Uuid::new_v4();
         let mut a = s.load(id)?;
         let c = Contents {
@@ -1424,6 +1500,42 @@ mod archive_tests {
             &set.to_string(),
         )?;
         Ok((id, set, keys))
+    }
+
+    #[test]
+    fn legacy_target_spill_cannot_upload_more_but_completed_sets_can_return() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("target");
+        fs::create_dir(&root)?;
+        let db = Connection::open_in_memory()?;
+        let s = open(&db, &root, 1)?;
+        let b = Backend::new();
+        let (id, _, keys) = legacy_named(&s, &b, false, "target")?;
+        let err = s.resume(&mut s.load(id)?, &b).unwrap_err();
+        assert!(err.to_string().contains("target directory"));
+        assert_eq!(b.object_count(), keys.len());
+        assert_eq!(b.fetches.get(), 0);
+        assert_eq!(s.load(id)?.phase, Uploading);
+
+        let (id, set, _) = legacy_named(&s, &b, true, "target")?;
+        let mut a = s.load(id)?;
+        // Model the last pre-upgrade acknowledgement and transition to readback.
+        let index = a.set.as_ref().unwrap();
+        let objects = index.contents(&a, b.scope())?.objects(&index.manifest)?;
+        let manifest = objects.last().unwrap();
+        s.acknowledge(manifest, b.fetch(manifest)?.unwrap().etag)?;
+        s.save(
+            &mut a,
+            Verifying,
+            "verify all remote bytes",
+            &set.to_string(),
+        )?;
+        s.resume(&mut a, &b)?;
+        let path = s.restore(id, set, reserve(), &b)?;
+        assert_eq!(fs::read(path.join("target/0.0"))?, b"block-0000");
+        s.accept_restore(id, set, "old", &sha(b"accepted"), &b)?;
+        assert_eq!(b.object_count(), keys.len());
+        Ok(())
     }
 
     #[test]

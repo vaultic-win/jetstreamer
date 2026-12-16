@@ -33,6 +33,9 @@ pub(super) fn managed_store(db: &State) -> Result<Store<'_>> {
 // Repair workers have their own storage lock. A retired worker may leave
 // a durable intent behind, but a running worker retains exclusive ownership.
 fn sweep_repairs(db: &State) -> Result<()> {
+    if db.paused()? || state::get::<bool>(&db.conn, "drain")?.unwrap_or(false) {
+        return Ok(());
+    }
     let node = format!("gs-repair-{}", db.config.id);
     let registered: Option<String> = db
         .conn
@@ -52,7 +55,7 @@ fn sweep_repairs(db: &State) -> Result<()> {
     );
     match Store::open(&db.conn, &node, &root, u64::try_from(db.generation)?) {
         Ok(store) => {
-            store.sweep()?;
+            store.sweep_repositories()?;
         }
         Err(e)
             if e.downcast_ref::<std::io::Error>()

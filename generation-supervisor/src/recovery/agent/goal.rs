@@ -6,7 +6,7 @@ mod provider;
 mod reset;
 use super::*;
 use crate::state::private;
-pub(crate) use reset::reset_idle;
+pub(crate) use reset::{clear_idle_targets, reset_idle};
 use std::io::{BufRead, BufReader};
 use std::process::{Child, ChildStdin};
 use std::sync::Mutex;

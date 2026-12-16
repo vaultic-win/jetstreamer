@@ -23,6 +23,14 @@ use std::{
 const REPO: &str = "vaultic-win/jetstreamer";
 const REMOTE: &str = "git@github-matt-vaultic:vaultic-win/jetstreamer.git";
 const BASE: &str = "account-updates";
+const FETCH: &[&str] = &[
+    "fetch",
+    "--no-tags",
+    "--no-write-fetch-head",
+    "--no-auto-maintenance",
+    "--no-recurse-submodules",
+];
+const VERIFY: &str = "refs/verify/pull";
 
 fn regression(file: &str) -> Option<&'static str> {
     use Focus::*;
@@ -305,17 +313,14 @@ impl Gate<'_> {
         Ok(repo.clone())
     }
 
-    // All network traffic and tree/index writes use a disposable bare repo.
-    // Only rev-parse and commit-tree consult the source repository. The latter
-    // uses its configured identity, with all new objects redirected to scratch.
-    fn git(&self, args: &[&str], input: &[u8]) -> Result<String> {
+    fn git_command(&self) -> Command {
         let mut cmd = self.cmd("/usr/bin/git");
         cmd.env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("GIT_NO_LAZY_FETCH", "1")
-            .env("GIT_ALLOW_PROTOCOL", "ssh")
+            .env("GIT_ALLOW_PROTOCOL", "")
             .env("GIT_INDEX_FILE", self.dir.join("index"))
             .args([
                 "-c",
@@ -327,19 +332,28 @@ impl Gate<'_> {
                 "-c",
                 "gc.auto=0",
             ]);
+        cmd
+    }
+
+    fn git(&self, args: &[&str], input: &[u8]) -> Result<String> {
+        let mut cmd = self.git_command();
         match args[0] {
-            "rev-parse" | "commit-tree" => {
+            // Keep the source repository's configured identity. Write the
+            // proposal commit into the disposable object store only.
+            "commit-tree" => {
                 cmd.current_dir(&self.cfg.repo)
                     .env("HOME", "/home/ubuntu")
                     .env_remove("GIT_CONFIG_NOSYSTEM")
-                    .env_remove("GIT_CONFIG_GLOBAL");
-                if args[0] == "commit-tree" {
-                    cmd.env("GIT_OBJECT_DIRECTORY", self.dir.join("objects"));
-                }
+                    .env_remove("GIT_CONFIG_GLOBAL")
+                    .env("GIT_OBJECT_DIRECTORY", self.dir.join("objects"));
             }
             "fetch" | "push" => {
-                cmd.env("SSH_AUTH_SOCK", &self.socket)
-                   .env("GIT_SSH_COMMAND","/usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10");
+                cmd.env("GIT_ALLOW_PROTOCOL", "ssh")
+                    .env("SSH_AUTH_SOCK", &self.socket)
+                    .env(
+                        "GIT_SSH_COMMAND",
+                        "/usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10",
+                    );
             }
             _ => {}
         }
@@ -347,26 +361,37 @@ impl Gate<'_> {
         self.run(cmd, input)
     }
 
-    fn tree(&self, file: &str, candidate: &str) -> Result<(String, String)> {
-        let objects = self.git(
+    fn tree(&self, name: &str, file: &str, candidate: &str) -> Result<(String, String)> {
+        let base = oid(&self.cfg.revision)?;
+        let source = &self.cfg.repo;
+        ensure!(
+            source.is_absolute() && source.canonicalize()? == *source,
+            "invalid source repository"
+        );
+        self.git(
             &[
-                "rev-parse",
-                "--path-format=absolute",
-                "--git-path",
-                "objects",
+                "init",
+                "--bare",
+                "--template=",
+                &format!("--initial-branch={name}"),
+                ".",
             ],
             &[],
         )?;
+        // A direct fetch copies the pinned snapshot, including the unchanged
+        // blobs. Scratch borrows neither a path nor an inode from the source.
+        let mut fetch = self.git_command();
+        fetch
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .args(FETCH)
+            .args(["--depth=1", "--"])
+            .arg(source)
+            .arg(format!("{base}:refs/heads/{name}"));
+        self.run(fetch, &[])?;
         ensure!(
-            Path::new(&objects).is_absolute() && !objects.contains(['\r', '\n']),
-            "invalid object store"
+            self.git(&["cat-file", "-t", base], &[])? == "commit",
+            "expected pinned commit"
         );
-        self.git(&["init", "--bare", "--template=", "."], &[])?;
-        fs::write(
-            self.dir.join("objects/info/alternates"),
-            format!("{objects}\n"),
-        )?;
-        let base = &self.cfg.revision;
         let old = self.git(&["ls-tree", base, "--", file], &[])?;
         ensure!(
             old.starts_with("100644 blob ") && old.ends_with(&format!("\t{file}")),
@@ -385,19 +410,60 @@ impl Gate<'_> {
         Ok((tree, entry))
     }
 
-    fn fetch(&self, branch: &str) -> Result<()> {
-        self.git(
-            &[
-                "fetch",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "--no-auto-maintenance",
-                REMOTE,
-                &format!("refs/heads/{branch}:refs/heads/{branch}"),
-            ],
-            &[],
-        )?;
-        Ok(())
+    fn fetch(&self, branch: &str) -> Result<String> {
+        self.verification_tip(branch, 1, |args| self.git(args, &[]))
+    }
+
+    // Normal log formatting hides parents at the shallow boundary. Check
+    // the actual Git object without fetching history behind the pinned base.
+    fn matches_commit(&self, head: &str, tree: &str, title: &str) -> Result<bool> {
+        let raw = self.git(&["cat-file", "commit", head], &[])?;
+        let (header, message) = raw.split_once("\n\n").context("invalid proposal commit")?;
+        let mut parents = header.lines().filter_map(|s| s.strip_prefix("parent "));
+        Ok(
+            header.lines().next() == Some(format!("tree {tree}").as_str())
+                && parents.next() == Some(self.cfg.revision.as_str())
+                && parents.next().is_none()
+                && message == title,
+        )
+    }
+
+    fn verification_tip(
+        &self,
+        branch: &str,
+        depth: usize,
+        fetch: impl FnOnce(&[&str]) -> Result<String>,
+    ) -> Result<String> {
+        let spec = format!("refs/heads/{branch}:{VERIFY}");
+        let mut args = FETCH.to_vec();
+        let limit = format!("--depth={depth}");
+        args.extend([&limit, "--", REMOTE, spec.as_str()]);
+        fetch(&args)?;
+        let head = self.git(&["show-ref", "--hash", "--verify", VERIFY], &[])?;
+        oid(&head)?;
+        self.git(&["update-ref", "-d", VERIFY, &head], &[])?;
+        Ok(head)
+    }
+
+    // The base can advance between merge and verification. Deepen the
+    // temporary view only until both parents of the merge are visible.
+    // A divergent base must never trigger an unrestricted history fetch.
+    fn merged_tip(
+        &self,
+        merge: &str,
+        fetch: impl Fn(&[&str]) -> Result<String>,
+    ) -> Result<Option<String>> {
+        for depth in [2, 3, 4, 8, 16, 32, 64] {
+            let tip = self.verification_tip(BASE, depth, &fetch)?;
+            let commits = self.git(&["rev-list", "--parents", &tip, "--"], &[])?;
+            if commits
+                .lines()
+                .any(|line| line.split_once(' ').is_some_and(|(id, _)| id == merge))
+            {
+                return Ok(Some(tip));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -466,11 +532,8 @@ pub(super) fn advance(
     };
     let pulls = &repo["pullRequests"];
     let title = format!("Repair epoch {epoch} in {file}");
-    let (tree, entry) = gate.tree(file, candidate)?;
-    let check_commit = |head: &str| -> Result<bool> {
-        let details = gate.git(&["show", "-s", "--format=%T%n%P%n%B", head, "--"], &[])?;
-        Ok(details == format!("{tree}\n{}\n{title}", cfg.revision))
-    };
+    let (tree, entry) = gate.tree(&name, file, candidate)?;
+    let check_commit = |head: &str| gate.matches_commit(head, &tree, &title);
     let found = &pulls["nodes"][0];
     let remote_head = &repo["branch"]["target"]["oid"];
     if pulls["totalCount"] == 0 && pulls["nodes"] == json!([]) {
@@ -499,10 +562,8 @@ pub(super) fn advance(
         } else {
             oid(remote_head.as_str().context("invalid branch")?)?.to_owned()
         };
-        gate.fetch(&name)?;
         ensure!(
-            gate.git(&["show-ref", "--hash", "--verify", &reference], &[])? == head
-                && check_commit(&head)?,
+            gate.fetch(&name)? == head && check_commit(&head)?,
             "unexpected proposal branch"
         );
         let opened = gate.api(&format!("repos/{REPO}/pulls"),"POST",
@@ -564,10 +625,7 @@ pub(super) fn advance(
         if !ready(&p, test) {
             return Ok(status("pending"));
         }
-        gate.fetch(&name)?;
-        if gate.git(&["show-ref", "--hash", "--verify", &reference], &[])? != head
-            || !check_commit(head)?
-        {
+        if gate.fetch(&name)? != head || !check_commit(head)? {
             return Ok(status("rejected"));
         }
         // Refresh after the SSH roundtrip. Also use the GitHub merge API's
@@ -596,17 +654,9 @@ pub(super) fn advance(
         );
         merge.to_owned()
     };
-    gate.fetch(BASE)?;
-    let tip = gate.git(
-        &[
-            "show-ref",
-            "--hash",
-            "--verify",
-            "refs/heads/account-updates",
-        ],
-        &[],
-    )?;
-    oid(&tip)?;
+    let Some(tip) = gate.merged_tip(&merge, |args| gate.git(args, &[]))? else {
+        return Ok(status("pending"));
+    };
     gate.git(&["merge-base", "--is-ancestor", &merge, &tip], &[])?;
     // Exact parents imply head containment. Require the reviewed tree at the
     // merge *and* the exact regular file blob at the freshly fetched tip.
@@ -642,6 +692,160 @@ mod tests {
             "author":{"login":"author"},"latestOpinionatedReviews":{"pageInfo":{"hasNextPage":false},
                 "nodes":[{"state":"APPROVED","commit":{"oid":"head"},"author":{"login":"reviewer"}}]},
             "reviewDecision":"APPROVED","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","isDraft":false})
+    }
+
+    #[test]
+    fn scratch_owns_the_pinned_snapshot_after_the_source_moves() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let source = root.join("local source");
+        fs::create_dir(&source)?;
+        let git = |args: &[&str]| -> Result<String> {
+            let out = session::command("/usr/bin/git", &source)
+                .env("HOME", "/home/ubuntu")
+                .env("GIT_ALLOW_PROTOCOL", "")
+                .args([
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-c",
+                    "user.useConfigOnly=true",
+                    "-c",
+                    "commit.gpgSign=false",
+                ])
+                .args(args)
+                .output()?;
+            ensure!(out.status.success(), "fixture Git command failed: {args:?}");
+            Ok(String::from_utf8(out.stdout)?.trim_end().to_owned())
+        };
+        git(&["init", "--template=", "--initial-branch=fixture", "."])?;
+        // Use only the configured identity, just as the controller does.
+        if git(&["var", "GIT_AUTHOR_IDENT"]).is_err() {
+            eprintln!("No configured Git identity for the PR commit fixture");
+            return Ok(());
+        }
+        fs::write(source.join("proposal"), "original")?;
+        git(&["add", "proposal"])?;
+        git(&["commit", "-m", "Parent"])?;
+        fs::write(source.join("sibling"), "pinned")?;
+        git(&["add", "sibling"])?;
+        git(&["commit", "-m", "Base"])?;
+        let revision = git(&["rev-parse", "HEAD"])?;
+        git(&["tag", "unrelated"])?;
+        fs::write(source.join("sibling"), "later")?;
+        git(&["commit", "-am", "Later"])?;
+
+        let cfg = Config {
+            repo: source.clone(),
+            revision,
+            root: root.join("state"),
+            cli: PathBuf::new(),
+            cli_hash: String::new(),
+            rule_hash: String::new(),
+            rustfmt: PathBuf::new(),
+        };
+        let scratch = session::scratch(&cfg.root, 230, session::Purpose::Pull)?;
+        let gate = Gate {
+            cfg: &cfg,
+            dir: scratch.path(),
+            socket: PathBuf::new(),
+            token: Default::default(),
+            gh: ("", String::new()),
+            cancel: &AtomicBool::new(false),
+            deadline: Instant::now() + Duration::from_secs(60),
+        };
+        let name = branch(230, &cfg.revision, "proposal", "candidate");
+        let reference = format!("refs/heads/{name}");
+        let (tree, _) = gate.tree(&name, "proposal", "candidate")?;
+        let head = gate.git(
+            &["commit-tree", &tree, "-p", &cfg.revision, "-m", "Repair"],
+            &[],
+        )?;
+        assert!(git(&["cat-file", "-e", &head]).is_err());
+        assert_eq!(git(&["status", "--porcelain"])?, "");
+        assert_eq!(gate.git(&["symbolic-ref", "HEAD"], &[])?, reference);
+        assert_eq!(gate.git(&["rev-list", "--count", "HEAD"], &[])?, "1");
+        assert_eq!(
+            gate.git(&["for-each-ref", "--format=%(refname) %(objectname)"], &[])?,
+            format!("{reference} {}", cfg.revision)
+        );
+        assert_eq!(gate.git(&["remote"], &[])?, "");
+        assert!(!fs::read_to_string(gate.dir.join("config"))?.contains(&*source.to_string_lossy()));
+        for name in [
+            "objects/info/alternates",
+            "objects/info/http-alternates",
+            "FETCH_HEAD",
+        ] {
+            assert!(!gate.dir.join(name).try_exists()?);
+        }
+        let mut dirs = vec![gate.dir.join("objects")];
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                let meta = entry.metadata()?;
+                if meta.is_dir() {
+                    dirs.push(entry.path());
+                } else {
+                    assert!(meta.is_file() && meta.nlink() == 1);
+                }
+            }
+        }
+        // Exercise both verification fetches entirely over the local file
+        // transport. The base advances again after the merge.
+        git(&["checkout", "-b", &name, &cfg.revision])?;
+        fs::write(source.join("proposal"), "candidate")?;
+        git(&["commit", "-am", "Repair"])?;
+        let remote_head = git(&["rev-parse", "HEAD"])?;
+        git(&["checkout", "-b", BASE, &cfg.revision])?;
+        git(&["merge", "--no-ff", &name, "-m", "Merge"])?;
+        let merge = git(&["rev-parse", "HEAD"])?;
+        git(&["commit", "--allow-empty", "-m", "Advance"])?;
+        let fetch = |args: &[&str]| {
+            let mut cmd = gate.git_command();
+            cmd.env("GIT_ALLOW_PROTOCOL", "file");
+            for &arg in args {
+                if arg == REMOTE {
+                    cmd.arg(&source);
+                } else {
+                    cmd.arg(arg);
+                }
+            }
+            gate.run(cmd, &[])
+        };
+        assert_eq!(gate.verification_tip(&name, 1, fetch)?, remote_head);
+        assert!(gate.matches_commit(&remote_head, &tree, "Repair")?);
+        assert!(!gate.matches_commit(&remote_head, &tree, "Other")?);
+        let tip = gate
+            .merged_tip(&merge, fetch)?
+            .context("missing verified merge")?;
+        assert_eq!(tip, git(&["rev-parse", "HEAD"])?);
+        fs::rename(&source, root.join("moved"))?;
+        assert_eq!(
+            gate.git(&["for-each-ref", "--format=%(refname)"], &[])?,
+            reference
+        );
+        gate.git(&["merge-base", "--is-ancestor", &merge, &tip], &[])?;
+        assert_eq!(
+            gate.git(&["show", "-s", "--format=%T%n%P", &merge, "--"], &[])?,
+            format!("{tree}\n{} {remote_head}", cfg.revision)
+        );
+        gate.git(&["fsck", "--strict", "--no-reflogs", &head], &[])?;
+        assert_eq!(gate.git(&["rev-list", "--count", &cfg.revision], &[])?, "1");
+        assert!(gate.matches_commit(&head, &tree, "Repair")?);
+        assert!(gate.matches_commit(&remote_head, &tree, "Repair")?);
+        assert!(!gate.matches_commit(&merge, &tree, "Merge")?);
+        let checkout = root.join("checkout");
+        fs::create_dir(&checkout)?;
+        gate.git(
+            &[
+                &format!("--work-tree={}", checkout.display()),
+                "checkout-index",
+                "--all",
+            ],
+            &[],
+        )?;
+        assert_eq!(fs::read(checkout.join("proposal"))?, b"candidate");
+        assert_eq!(fs::read(checkout.join("sibling"))?, b"pinned");
+        Ok(())
     }
 
     #[test]

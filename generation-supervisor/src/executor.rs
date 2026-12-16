@@ -143,13 +143,13 @@ pub enum Check {
     Closed(Box<ResultFile>),
     Lost,
 }
-fn systemctl(unit: &str) -> Result<Value> {
+pub(crate) fn systemctl(unit: &str) -> Result<Value> {
     let r = Command::new("/usr/bin/systemctl")
         .args([
             "--user",
             "show",
             "--no-pager",
-            "--property=InvocationID,LoadState,ActiveState,ControlGroup,Result",
+            "--property=InvocationID,LoadState,ActiveState,ControlGroup,Result,Id,Job",
             "--",
             unit,
         ])

@@ -778,24 +778,85 @@ impl Checkout {
         );
         Ok(out.stdout)
     }
-    pub fn add(&self, path: &Path) -> Result<()> {
-        self.git(&[
-            "add",
-            "--detach",
+    // A linked checkout leaves administrative data and patch objects in
+    // another repository. Fetch just the approved tip via upload-pack so
+    // every object lives in the epoch, even when the source is local.
+    pub fn clone_epoch(&self, path: &Path, epoch: u64) -> Result<()> {
+        ensure!(
+            Self::new(&self.repository, &self.revision)? == *self,
+            "source changed"
+        );
+        let branch = format!("repair/epoch-{epoch}");
+        let run = |args: &[&str]| -> Result<Vec<u8>> {
+            // Bound the whole Git process group, including upload-pack. A
+            // failed or timed-out fetch remains enrolled in Writing.
+            let out = Command::new("/usr/bin/timeout")
+                .args(["--kill-after=5s", "120s", "/usr/bin/git"])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_NO_REPLACE_OBJECTS", "1")
+                .env("GIT_NO_LAZY_FETCH", "1")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env(
+                    "GIT_ALLOW_PROTOCOL",
+                    if args[0] == "fetch" { "file" } else { "" },
+                )
+                .current_dir(path)
+                .env("TMPDIR", path)
+                .args([
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-c",
+                    "gc.auto=0",
+                ])
+                .args(args)
+                .output()?;
+            ensure!(out.status.success(), "epoch repository {} failed", args[0]);
+            Ok(out.stdout)
+        };
+        let format = if self.revision.len() == 40 {
+            "--object-format=sha1"
+        } else {
+            "--object-format=sha256"
+        };
+        run(&[
+            "init",
+            "--quiet",
+            "--template=",
+            format,
+            "--initial-branch",
+            &branch,
+            ".",
+        ])?;
+        // Never materialize a symlink in a managed artifact, even during
+        // interrupted checkout. The sandbox excludes the historical stub.
+        run(&["config", "core.symlinks", "false"])?;
+        run(&[
+            "fetch",
+            "--depth=1",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-auto-maintenance",
+            "--no-recurse-submodules",
             "--",
-            path.to_str().context("checkout path")?,
+            self.repository.to_str().context("repository path")?,
             &self.revision,
         ])?;
-        let tree = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-            .open(path)?;
-        tree.set_permissions(
-            <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700),
-        )?;
-        tree.sync_all()?;
+        run(&["checkout", "--quiet", "-b", &branch, &self.revision])?;
+        ensure!(
+            run(&["rev-list", "--all"])? == format!("{}\n", self.revision).as_bytes()
+                && run(&["for-each-ref", "--format=%(refname)"])?
+                    == format!("refs/heads/{branch}\n").as_bytes()
+                && !path.join(".git/objects/info/alternates").try_exists()?,
+            "expected one independent epoch branch and revision"
+        );
         Ok(())
     }
+    // Only old, already registered linked worktrees use these operations.
     pub fn registered(&self, path: &Path) -> Result<bool> {
         let list = self.git(&["list", "--porcelain", "-z"])?;
         let rows = list.split(|b| *b == 0).collect::<Vec<_>>();
@@ -803,7 +864,8 @@ impl Checkout {
             if row.strip_prefix(b"worktree ") == Some(path.as_os_str().as_bytes()) {
                 ensure!(
                     rows.get(i + 1).copied() == Some(format!("HEAD {}", self.revision).as_bytes())
-                        && rows.get(i + 2).copied() == Some(&b"detached"[..]),
+                        && rows.get(i + 2).copied() == Some(&b"detached"[..])
+                        && rows.get(i + 3).is_some_and(|r| r.is_empty()),
                     "not the enrolled detached checkout"
                 );
                 return Ok(true);

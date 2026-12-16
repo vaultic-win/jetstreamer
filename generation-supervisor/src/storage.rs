@@ -19,8 +19,8 @@
 //! # Ok(()) }
 //! ```
 //!
-//! Allocate a Kind::Worktree and call `checkout` instead of `begin` for a detached
-//! supervisor checkout. Call `recover(Some(&backend))` on restart. A spill uses
+//! Allocate a Kind::Worktree and call `checkout` instead of `begin` for an independent
+//! single-branch shallow repository. Call `recover(Some(&backend))` on restart. A spill uses
 //! `park`, `restore`, then `accept_restore` per registered consumer. The last
 //! acknowledgement drives conditional deletion. Preserve active pins until use ends.
 //!
@@ -74,6 +74,7 @@ pub use manage::{maintain, probe, probe_campaign};
 pub(crate) mod policy;
 mod pressure;
 mod remote;
+mod repository;
 mod scratch;
 use local::{Checkout, Identity, Manifest};
 pub use pressure::*;
@@ -486,6 +487,15 @@ pub struct Store<'a> {
     pub(crate) probe: Option<fn(&Path) -> Result<()>>,
 }
 
+impl Drop for Store<'_> {
+    fn drop(&mut self) {
+        // A concurrent fork can hold the same open file description until
+        // exec closes it. Release our flock at the end of the Store lifetime
+        // so a new controller can immediately acquire its own lock.
+        let _ = fs2::FileExt::unlock(&self.lock);
+    }
+}
+
 impl<'a> Store<'a> {
     pub fn open(db: &'a Connection, node: &str, root: &Path, generation: u64) -> Result<Self> {
         check_node(node)?;
@@ -593,6 +603,12 @@ impl<'a> Store<'a> {
         let current = a.phase;
         ensure!(
             current == next
+                || (current == Allocated
+                    && next == Removed
+                    && a.kind == Kind::Worktree
+                    && a.dir.is_none()
+                    && a.checkout.is_none()
+                    && a.consumers.is_empty())
                 || matches!(
                     (current, next),
                     (Allocated, Writing)
@@ -752,32 +768,35 @@ impl<'a> Store<'a> {
         Ok(())
     }
 
+    /// New checkouts own their entire Git directory. The legacy checkout
+    /// field is reserved for registrations already held by another repository.
     pub fn checkout(&self, id: Uuid, repository: &Path, revision: &str) -> Result<PathBuf> {
         let mut a = self.load(id)?;
         ensure!(a.kind == Kind::Worktree, "requires registered worktree");
-        let checkout = Checkout::new(repository, revision)?;
-        if let Some(c) = &a.checkout {
-            ensure!(c == &checkout, "different worktree registration");
-        }
-        // The journal binds the epoch parent for new repair worktrees.
-        // Existing worktrees without that binding keep their flat paths.
-        let (parent, name) = self.location(&a)?;
+        let source = Checkout::new(repository, revision)?;
         let path = self.disk_path(&a);
-        if a.phase == Allocated {
-            if a.checkout.is_none() {
-                a.checkout = Some(checkout.clone());
-                self.save(
-                    &mut a,
-                    Allocated,
-                    "git add intent",
-                    &serde_json::to_string(&checkout)?,
-                )?;
-                checkout.add(&path)?;
+        if let Some(c) = &a.checkout {
+            ensure!(c == &source, "different worktree registration");
+            c.verify(&self.path(id)?)?;
+        } else {
+            let detail = serde_json::to_string(&source)?;
+            if a.phase == Allocated {
+                let (parent, name) = self.location(&a)?;
+                let tree = local::mkdir(&parent, &name)?;
+                a.dir = Some(local::identity(&tree)?);
+                // No Git command can write before the directory identity
+                // and source have committed to the independent journal.
+                self.save(&mut a, Writing, "epoch repository intent", &detail)?;
+                self.verify_dir(&a)?;
+                source.clone_epoch(&path, a.epoch)?;
+                tree.sync_all()?;
+                self.verify_dir(&a)?;
+                self.save(&mut a, Writing, "epoch repository ready", &detail)?;
+            } else {
+                ensure!(self.db.query_row::<bool,_,_>(
+                    "SELECT EXISTS(SELECT 1 FROM storage_journal WHERE id=? AND event='epoch repository ready' AND proof=?)",
+                    params![id.to_string(),detail],|r|r.get(0))?, "checkout missing or changed");
             }
-            checkout.verify(&path)?;
-            a.dir = Some(local::identity(&local::open_dir(&parent, &name)?)?);
-            self.verify_dir(&a)?;
-            self.save(&mut a, Writing, "git add completed", revision)?;
         }
         self.path(id)
     }
@@ -798,7 +817,13 @@ impl<'a> Store<'a> {
             ensure!(a.manifest == manifest, "closed tree changed");
         } else {
             a.manifest = manifest;
-            let evidence = serde_json::to_string(&a.manifest)?;
+            // A source tree can have tens of thousands of members. The
+            // complete manifest lives in the active row until retirement.
+            let evidence = if a.kind == Kind::Worktree && a.checkout.is_none() {
+                a.manifest.digest()?
+            } else {
+                serde_json::to_string(&a.manifest)?
+            };
             self.save(&mut a, Retained, "closed", &evidence)?;
         }
         a.manifest.digest()
@@ -1115,6 +1140,9 @@ impl<'a> Store<'a> {
             a.before = Some(fs2::available_space(&self.root)?);
             let proof = serde_json::to_string(&(a.manifest.digest()?, a.before, &a.proofs))?;
             self.lane_fence(a)?;
+            if a.kind == Kind::Worktree {
+                self.repository_fence()?;
+            }
             self.save(a, intent, "local removal intent", &proof)?;
         }
         if let Some(c) = &a.checkout {
@@ -1122,6 +1150,7 @@ impl<'a> Store<'a> {
                 self.verify_dir(a)?;
                 local::check_metadata(&parent, &name, &a.manifest)?;
                 self.check_unused(a)?;
+                self.repository_fence()?;
                 c.remove(&path)?;
             }
             ensure!(!c.registered(&path)?, "Git removal pending");
@@ -1136,6 +1165,9 @@ impl<'a> Store<'a> {
                         permit.confirm(true)?;
                     }
                     self.check_remainder(a, absent)?;
+                    if a.kind == Kind::Worktree {
+                        self.repository_fence()?;
+                    }
                     self.lane_fence(a)
                 },
                 || {
@@ -1158,6 +1190,9 @@ impl<'a> Store<'a> {
         ensure!(!local::present(&parent, &name)?, "removal not confirmed");
         a.after = Some(fs2::available_space(&self.root)?);
         let detail = serde_json::to_string(&(a.before, a.after))?;
+        if a.kind == Kind::Worktree && a.checkout.is_none() {
+            a.manifest = Manifest::default();
+        }
         self.save(
             a,
             if parked { RemoteOnly } else { Removed },

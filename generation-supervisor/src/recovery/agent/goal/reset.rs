@@ -100,11 +100,24 @@ enum Area {
     Disposable,
 }
 
-fn clear(parent: &File, area: Area, depth: usize) -> Result<()> {
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Cleanup {
+    All,
+    Targets,
+}
+
+fn clear(parent: &File, area: Area, depth: usize, cleanup: Cleanup) -> Result<()> {
     ensure!(depth < 128, "agent scratch nesting limit");
     let path = pinned(parent);
     for item in fs::read_dir(&path)? {
         let name = item?.file_name();
+        let text = name.to_str().unwrap_or_default();
+        if cleanup == Cleanup::Targets
+            && area == Area::Home
+            && !matches!(text, "workspace" | "scratch" | "target")
+        {
+            continue;
+        }
         let leaf = path.join(&name);
         let entry = match child(parent, &name, libc::O_PATH) {
             Ok(file) => file,
@@ -113,7 +126,6 @@ fn clear(parent: &File, area: Area, depth: usize) -> Result<()> {
             Err(e) => return Err(e.into()),
         };
         let meta = entry.metadata()?;
-        let text = name.to_str().unwrap_or_default();
         if area == Area::Home {
             if text == NOTE
                 && meta.is_file()
@@ -137,7 +149,9 @@ fn clear(parent: &File, area: Area, depth: usize) -> Result<()> {
             }
         }
         if !meta.is_dir() {
-            fs::remove_file(leaf)?;
+            if cleanup == Cleanup::All {
+                fs::remove_file(leaf)?;
+            }
             continue;
         }
         let dir = match child(parent, &name, DIRECTORY) {
@@ -154,14 +168,18 @@ fn clear(parent: &File, area: Area, depth: usize) -> Result<()> {
             // Creators take a shared lock until the new child has its own
             // lease. Live advisor and PR jobs need no goal session lock.
             if exclusive(&dir)? {
-                clear(&dir, Area::Scratch, depth + 1)?;
+                clear(&dir, Area::Scratch, depth + 1, cleanup)?;
             }
             continue;
         }
         if area == Area::Scratch && !exclusive(&dir)? {
             continue;
         }
-        clear(&dir, Area::Disposable, depth + 1)?;
+        if cleanup == Cleanup::Targets && text != "target" {
+            clear(&dir, Area::Disposable, depth + 1, cleanup)?;
+            continue;
+        }
+        clear(&dir, Area::Disposable, depth + 1, Cleanup::All)?;
         // Manual resume uses this empty cwd while holding session.lock.
         if (area != Area::Home || text != "workspace")
             && let Err(e) = fs::remove_dir(leaf)
@@ -180,7 +198,7 @@ pub(super) struct Round {
 }
 
 impl Round {
-    pub(super) fn begin(root: &Path, n: u64) -> Result<Option<Self>> {
+    fn acquire(root: &Path, n: u64) -> Result<Option<Self>> {
         ensure!(
             root.is_absolute() && root.canonicalize()? == root,
             "invalid state root"
@@ -214,17 +232,25 @@ impl Round {
         if !exclusive(&lock)? {
             return Ok(None);
         }
-        clear(&dir, Area::Home, 0)?;
         Ok(Some(Self {
             dir,
             _lock: lock,
-            clean_on_drop: true,
+            clean_on_drop: false,
         }))
+    }
+
+    pub(super) fn begin(root: &Path, n: u64) -> Result<Option<Self>> {
+        let Some(mut round) = Self::acquire(root, n)? else {
+            return Ok(None);
+        };
+        clear(&round.dir, Area::Home, 0, Cleanup::All)?;
+        round.clean_on_drop = true;
+        Ok(Some(round))
     }
 
     pub(super) fn finish(mut self) -> Result<()> {
         self.clean_on_drop = false;
-        clear(&self.dir, Area::Home, 0)
+        clear(&self.dir, Area::Home, 0, Cleanup::All)
     }
 
     pub(super) fn prior(&self) -> Option<String> {
@@ -265,14 +291,23 @@ impl Drop for Round {
         // Early errors and cancellations drop all children before this guard.
         // A later idle pass handles an interrupted or failed cleanup.
         if self.clean_on_drop {
-            let _ = clear(&self.dir, Area::Home, 0);
+            let _ = clear(&self.dir, Area::Home, 0, Cleanup::All);
         }
     }
 }
 
 pub(crate) fn reset_idle(root: &Path, epoch: u64) -> Result<()> {
-    if let Some(mut round) = Round::begin(root, epoch)? {
-        round.clean_on_drop = false;
+    if let Some(round) = Round::acquire(root, epoch)? {
+        clear(&round.dir, Area::Home, 0, Cleanup::All)?;
+    }
+    Ok(())
+}
+
+/// A repair spill may reclaim Cargo output without resetting the session.
+/// Keep the session lock and the same scratch creation and job leases as reset.
+pub(crate) fn clear_idle_targets(root: &Path, epoch: u64) -> Result<()> {
+    if let Some(round) = Round::acquire(root, epoch)? {
+        clear(&round.dir, Area::Home, 0, Cleanup::Targets)?;
     }
     Ok(())
 }
@@ -312,6 +347,57 @@ pub(super) fn note(text: &str) -> Option<String> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn offload_removes_only_idle_target_directories_in_the_selected_lane() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("state");
+        let home = session::private_home(&root, 274)?;
+        let other = session::private_home(&root, 295)?.join("workspace/target");
+        private(&other)?;
+        fs::write(other.join("other"), b"untouched")?;
+        let stale = home.join("scratch/pr-old/crate");
+        let workspace = home.join("workspace");
+        for dir in [&stale, &workspace] {
+            private(&dir.join("target/release"))?;
+            fs::write(dir.join("target/release/binary"), b"build")?;
+            fs::write(dir.join("Cargo.toml"), b"keep")?;
+        }
+        private(&workspace.join("target-data"))?;
+        fs::write(workspace.join("target-data/target"), b"file")?;
+        symlink(&other, stale.join("target/link"))?;
+        symlink(&other, workspace.join("link"))?;
+        private(&home.join("sessions/target"))?;
+        fs::write(home.join("logs_2.sqlite"), b"keep")?;
+        let active = session::scratch(&root, 274, session::Purpose::Pull)?;
+        private(&active.path().join("target"))?;
+        let lock = home.join("session.lock");
+        publish(&lock, b"")?;
+        let session = File::open(lock)?;
+        fs2::FileExt::try_lock_exclusive(&session)?;
+        clear_idle_targets(&root, 274)?;
+        assert!(workspace.join("target").is_dir());
+        assert!(stale.join("target").is_dir());
+        drop(session);
+        let creating = File::open(home.join("scratch"))?;
+        fs2::FileExt::lock_shared(&creating)?;
+        clear_idle_targets(&root, 274)?;
+        assert!(!workspace.join("target").try_exists()?);
+        assert!(stale.join("target").is_dir());
+        drop(creating);
+        clear_idle_targets(&root, 274)?;
+        clear_idle_targets(&root, 274)?;
+        assert!(!stale.join("target").try_exists()?);
+        assert!(active.path().join("target").is_dir());
+        assert!(home.join("sessions/target").is_dir());
+        assert!(workspace.join("link").is_symlink());
+        assert_eq!(fs::read(other.join("other"))?, b"untouched");
+        assert_eq!(fs::read(workspace.join("target-data/target"))?, b"file");
+        assert_eq!(fs::read(stale.join("Cargo.toml"))?, b"keep");
+        assert_eq!(fs::read(workspace.join("Cargo.toml"))?, b"keep");
+        assert_eq!(fs::read(home.join("logs_2.sqlite"))?, b"keep");
+        Ok(())
+    }
 
     #[test]
     fn reset_keeps_thread_state_and_does_not_touch_other_epochs_or_audit_data() -> Result<()> {

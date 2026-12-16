@@ -10,11 +10,12 @@ Open **Storage** in the monitor or read the latest persisted scan. To scan immed
 generation-supervisor --state "$HOME/.jetstreamer-private/generation-supervisor/foundation" disk-inventory
 ```
 
-The running controller refreshes the scan every five minutes. A scan walks the campaign state and artifact roots, including hidden files, operation receipts, agent homes, restore staging, repair worktrees and every diagnostic in the effect journal. It counts allocated blocks once per inode, skips symlink targets and refuses mount crossings. An unreadable or changing tree can produce a partial report. The monitor warns after 15 minutes. The scan is observational. Available space comes from the filesystem. For imported lanes at external paths use `explain-storage`. Other campaigns, operator backups and external builds are outside the two scanned roots.
+The running controller refreshes the scan every five minutes. A scan walks the campaign state and artifact roots, including hidden files, operation receipts, agent homes, restore staging, repair repositories and every diagnostic in the effect journal. It counts allocated blocks once per inode, skips symlink targets and refuses mount crossings. An unreadable or changing tree can produce a partial report. The monitor warns after 15 minutes. The scan is observational. Available space comes from the filesystem. For imported lanes at external paths use `explain-storage`. Other campaigns, operator backups and external builds are outside the two scanned roots.
 
 | Entry | Cleanup rule |
 | --- | --- |
 | Agent workspace | Clear idle contents under the epoch lock, preserve leased jobs, chat, resume metadata and one handover. |
+| Repair repository | Create one independent depth-one checkout for the trial. Keep its diff and test evidence in SQLite. Retire the checkout after its scope drains and the host census clears. |
 | New diagnostic | Admit only with an empty epoch slot. Bind the new directory to the operation before copying. After drain, verify the result, journal, creation record, ownership, mount and no-consumer census. |
 | Pending removal | Record intent in SQLite before unlinking. Retry against the same directory identity, sync the parent, confirm absence, then record retirement. A crash after removal resumes at the absence check. |
 | Superseded flat diagnostic | Remove the whole retired copy once a recorded replacement has started or the original attempt has been superseded and its ticket closed. Verify the original drain, directory lifetime, private snapshot and lack of users first. |
@@ -36,7 +37,7 @@ generation-supervisor --state /srv/campaign/state explain-storage
 generation-supervisor --state /srv/campaign/state status
 ```
 
-The **Storage** tab in `tui` also includes the separate repair worktree registry. Select a row and press Enter to see its ID, blockers, dependence on other jobs, and any linked scratch set. Use `explain-storage --node gs-repair-<campaign-uuid>` with the actual node name for the repair registry alone. `doctor` shows controller gates. The storage collector runs in execution mode or under a storage-only release. Opening the TUI or running the read-only controller does not start a transfer or retirement.
+The **Storage** tab in `tui` also includes the separate repair repository registry. Select a row and press Enter to see its ID, blockers, dependence on other jobs, and any linked scratch set. Use `explain-storage --node gs-repair-<campaign-uuid>` with the actual node name for the repair registry alone. `doctor` shows controller gates. The storage collector runs in execution mode or under a storage-only release. Opening the TUI or running the read-only controller does not start a transfer or retirement.
 
 ### Process census
 
@@ -200,6 +201,10 @@ Between batches the coordinator can pause all automatic uploads and readbacks to
 
 Under critical disk pressure a repair agent can request an encrypted offload of its original downloaded snapshot. The coordinator checks the current ticket, drained replay, any completed diagnostic, acquisition receipt and exclusive replay pin. It keeps the pin with the scratch set through restart and restore. The cache, replay output and diagnostic evidence stay local. A stale request, an active owner or another consumer prevents a new offload.
 
+When a fresh repair offload is eligible, the controller first removes idle Cargo `target/` directories from that epoch’s agent home, workspace and scratch jobs. Session locks and job leases protect active builds. The controller checks pressure again before it reserves the snapshot. If removing build output resolved the shortfall, the snapshot stays local.
+
+Build directories never enter new scratch uploads. A sealed input containing a `target/` directory blocks the entire transfer, including a resumed upload. The supervisor cannot silently change an authenticated manifest. Older completed sets remain restorable. The transfer ticket carries the repair conversation. Disposable Git checkouts, build products and agent credentials are excluded.
+
 When the ordinary writer reserve already exceeds available space, this path streams one repair snapshot at a time. A batch starts with up to two volumes and can grow to four, all sharing a 60-second network deadline. Slow or failed batches reduce concurrency. Each slot requires 1.5 GiB of available memory above the RAM floor. The controller checks capacity again before local retirement. It keeps the full disk floor, staging and an extra growth allowance of at least one guard margin or twice the measured writer growth over the window, whichever is larger. Each batch needs fresh matched writer samples. The usual capacity checks still apply to admission and restoration. After complete readback and measured local relief, the snapshot waits for room for both its return and a diagnostic copy. A verified restore reattaches the same replay pin and binds the new file identity to the original receipt.
 
 The managed replay adapter issues parking proofs for exact snapshot-only trees. The automatic offload release also covers closed imports migrated with `migrate-lanes --offload "$RELEASE" --sha256 "$RELEASE_SHA256" --sudo-read`. Preview before adding `--apply` on the stopped campaign. The move uses same-device renames into `epoch-N`. Enrollment checks the full file contents before transfer. The controller leaves live, conflicting and unrecognized directories in place.
@@ -220,7 +225,13 @@ Restore requires room for the full local copy plus staging and retained growth. 
 
 After interruption, restart the approved controller using the **same** state and roots. Inspect `explain-storage`, the Storage tab, `status` and `doctor`. Missing evidence, expired permissions, a conflicting object or changed inode is a reconciliation issue. Preserve both copies and the journal. A missing object without prior deletion intent cannot count as cleanup. A host loss cannot count as verified restoration.
 
-Git worktrees use their own registration and Git removal.
+### Repair repository lifetime
+
+Each isolated patch test gets `<artifact-root>/.repair/epoch-N/<uuid>` and a single local branch `repair/epoch-N` at the approved revision. The controller records the candidate diff, ticket, generation and directory identity before Git writes files. The depth-one fetch copies the objects locally without tags, remotes, hard links or shared object directories. The sealed test mount hides Git metadata and puts build output on temporary storage.
+
+After each trial and during storage maintenance the controller checks the repair lock, scope, directory identity, sealed contents, consumer pins and host census. An interrupted checkout can be retired once its writers have stopped. An interrupted removal resumes against the saved manifest. A cleanup receipt never counts as a successful test. An active user, unexpected file in a sealed checkout or missing evidence keeps the checkout and blocks another trial for that epoch.
+
+The registry retains the `Worktree` kind for compatibility. Older enrolled linked worktrees still require their original Git registration and retirement proofs. The supervisor removes those individually through Git without force. It never prunes unrelated operator checkouts.
 
 ### Local cleanup after delivery
 

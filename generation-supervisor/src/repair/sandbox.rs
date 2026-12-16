@@ -2,7 +2,7 @@
 //! single-file unified diff. The test sees a sealed source bind and disposable
 //! build directory in a fresh, unprivileged, networkless PID/mount namespace.
 use super::*;
-use crate::storage::{Gate, Kind, Store};
+use crate::storage::{Kind, Phase as StoragePhase, Store};
 use rusqlite::OpenFlags;
 use std::{
     fs,
@@ -198,11 +198,11 @@ fn workspace(dir: &Path, cfg: &Config, path: &str) -> Result<()> {
             && fs::read(&p)? == blob(cfg, path)?.as_bytes(),
         "patch base drift"
     );
-    // The tracked legacy link is outside all test targets. Skip only this
-    // exact link in the disposable worktree index. The artifact ledger
-    // intentionally refuses to seal any symlink, even a tracked one.
+    // core.symlinks=false turns the historical link into an inert stub.
+    // Exclude only the known blob, without ever following a filesystem link.
     let link = "historical-runtime/v1_8_14/worker/src/poh_backend.rs";
-    if dir.join(link).is_symlink() {
+    let stub = dir.join(link);
+    if stub.try_exists()? {
         let tracked = git(dir)
             .args(["ls-files", "--stage", "--", link])
             .output()?;
@@ -211,24 +211,12 @@ fn workspace(dir: &Path, cfg: &Config, path: &str) -> Result<()> {
                 && tracked.stdout
                     == format!("120000 dae11c56018576521ff79c928da8869d2fac004a 0\t{link}\n")
                         .as_bytes()
-                && fs::read_link(dir.join(link))?
-                    == Path::new("../../../v1_8_11/worker/src/poh_backend.rs")
-                && dir
-                    .join(link)
-                    .parent()
-                    .context("link parent")?
-                    .canonicalize()?
-                    == dir.join(link).parent().unwrap(),
-            "unknown link target"
+                && stub.canonicalize()? == stub
+                && stub.is_file()
+                && fs::read(&stub)? == b"../../../v1_8_11/worker/src/poh_backend.rs",
+            "unknown historical source stub"
         );
-        ensure!(
-            git(dir)
-                .args(["update-index", "--skip-worktree", "--", link])
-                .status()?
-                .success(),
-            "could not isolate link"
-        );
-        fs::remove_file(dir.join(link))?;
+        fs::remove_file(stub)?;
     }
     Ok(())
 }
@@ -285,8 +273,11 @@ fn command(task: &Task, dir: &Path, package: &str, unit: &str) -> Command {
         .arg(dir)
         .args([
             "/src",
-            "--ro-bind",
-            "/dev/null",
+            "--size",
+            "4096",
+            "--tmpfs",
+            "/src/.git",
+            "--remount-ro",
             "/src/.git",
             "--chdir",
             "/src",
@@ -575,70 +566,89 @@ fn validate(task: &Task, diff: &str, proof: &mut Proof) -> Result<()> {
             Err(err) => return Err(err),
         }
     };
+    ensure!(
+        !store
+            .sweep_repositories()?
+            .iter()
+            .any(|r| r.epoch == task.ticket.epoch
+                && r.kind == Kind::Worktree
+                && r.phase != StoragePhase::Removed),
+        "previous epoch checkout pending cleanup"
+    );
+    fence()?;
     let id = store.allocate_epoch(task.ticket.epoch, Kind::Worktree, &task.ticket.id)?;
     proof.worktree = Some(id);
     proof.unit = format!("gs-repair-{}.scope", id.simple());
-    let dir = store.checkout(id, &cfg.repository, &cfg.revision)?;
-    store.pin(id, &task.ticket.id)?;
-    workspace(&dir, cfg, path)?;
-    fence()?;
-    let check = apply(&dir, path, diff, "--check");
-    if check.as_ref().is_err_and(out_of_disk) {
-        return check;
-    }
-    if check.is_ok() {
-        apply(&dir, path, diff, "")?;
-        let patched = fs::read(dir.join(path))?;
-        ensure!(patched != blob(cfg, path)?.as_bytes(), "empty diff");
-        proof.postimage = Some(sha(&patched));
-        let mut cmd = command(task, &dir, package, &proof.unit);
-        proof.command_sha = Some(sha(serde_json::to_vec(
-            &cmd.get_args().collect::<Vec<_>>(),
-        )?));
-        test_scope(&mut cmd, proof, cfg.timeout_secs)?;
-        apply(&dir, path, diff, "--reverse")?;
-        ensure!(
-            fs::read(dir.join(path))? == blob(cfg, path)?.as_bytes(),
-            "worktree did not return to base"
-        );
-        proof.passed = proof.exit == Some(0) && !proof.exhausted_ram;
-        proof.retry_turn = proof.exit == Some(101) && !proof.exhausted_ram;
-        proof.reason = if proof.exhausted_ram {
-            "The isolated test scope recorded an out-of-memory event"
-        } else if proof.passed {
-            "Offline tests passed. Review the patch and qualify a replacement release"
-        } else if proof.retry_turn {
-            "Offline Rust tests failed. Revise the proposed source fix"
+    store.plan_repository(id, &cfg.revision, task.turn, diff)?;
+    let result = (|| -> Result<()> {
+        let dir = store.checkout(id, &cfg.repository, &cfg.revision)?;
+        workspace(&dir, cfg, path)?;
+        fence()?;
+        let check = apply(&dir, path, diff, "--check");
+        if check.as_ref().is_err_and(out_of_disk) {
+            return check;
+        }
+        if check.is_ok() {
+            apply(&dir, path, diff, "")?;
+            let patched = fs::read(dir.join(path))?;
+            ensure!(patched != blob(cfg, path)?.as_bytes(), "empty diff");
+            proof.postimage = Some(sha(&patched));
+            let mut cmd = command(task, &dir, package, &proof.unit);
+            proof.command_sha = Some(sha(serde_json::to_vec(
+                &cmd.get_args().collect::<Vec<_>>(),
+            )?));
+            // Freeze the exact tested postimage before handing out the
+            // read-only bind. No reverse patch or Git cleanup is necessary.
+            proof.manifest = Some(store.close(id)?);
+            fence()?;
+            test_scope(&mut cmd, proof, cfg.timeout_secs)?;
+            proof.passed = proof.exit == Some(0) && !proof.exhausted_ram;
+            proof.retry_turn = proof.exit == Some(101) && !proof.exhausted_ram;
+            proof.reason = if proof.exhausted_ram {
+                "The isolated test scope recorded an out-of-memory event"
+            } else if proof.passed {
+                "Offline tests passed. Review the patch and qualify a replacement release"
+            } else if proof.retry_turn {
+                "Offline Rust tests failed. Revise the proposed source fix"
+            } else {
+                "Isolated test failed or sandbox unavailable. Inspect the controller's repair evidence"
+            };
         } else {
-            "Isolated test failed or sandbox unavailable. Inspect the controller's repair evidence"
-        };
-    } else {
-        proof.reason = "Diff does not apply to the pinned source";
-        // git apply --check returned without spawning a compiler.
-        proof.drained = true;
-        proof.retry_turn = true;
+            proof.reason = "Diff does not apply to the pinned source";
+            // git apply --check returned without spawning a compiler.
+            proof.drained = true;
+            proof.retry_turn = true;
+        }
+        fence()?;
+        if proof.manifest.is_none() {
+            proof.manifest = Some(store.close(id)?);
+        }
+        Ok(())
+    })();
+    if let Err(err) = &result {
+        proof.passed = false;
+        proof.retry_turn = false;
+        if out_of_disk(err)
+            && let Ok(dir) = store.path(id)
+        {
+            proof.disk_bytes = disk_usage(&dir).unwrap_or_default();
+        }
     }
-    fence()?;
-    proof.manifest = Some(store.close(id)?);
-    let hash = state::evidence(
+    state::evidence(
         &conn,
         task.ticket.epoch,
         "repair_worktree",
-        &json!({
-        "ticket":task.ticket.id,"revision":cfg.revision,"worktree":id,"diff":diff,"diff_sha":sha(diff),"evidence":proof}),
+        &json!({"ticket":task.ticket.id,"revision":cfg.revision,"worktree":id,
+            "diff":diff,"diff_sha":sha(diff),"evidence":proof,"interrupted":result.is_err()}),
     )?;
-    for gate in [
-        Gate::Provenance,
-        Gate::TestsDrained,
-        Gate::BinariesIndependent,
-        Gate::Drained,
-        Gate::NoStagedUsers,
-        Gate::Obsolete,
-    ] {
-        store.prove(id, gate, &hash)?;
-    }
-    store.release(id, &task.ticket.id)?;
-    store.sweep()?;
+    let swept = store.sweep_repositories();
+    result?;
+    ensure!(
+        swept?
+            .iter()
+            .any(|r| r.id == id && r.phase == StoragePhase::Removed),
+        "repair repository cleanup pending"
+    );
     Ok(())
 }
 pub(super) fn exercise(task: &Task, diff: &str) -> Proof {
@@ -670,7 +680,7 @@ pub(super) fn exercise(task: &Task, diff: &str) -> Proof {
                     .join(".repair")
                     .join(format!("epoch-{}", task.ticket.epoch))
                     .join(id.to_string());
-                p.disk_bytes = disk_usage(&dir).unwrap_or_default();
+                p.disk_bytes = disk_usage(&dir).unwrap_or(p.disk_bytes);
             }
             "The repair workspace exhausted available disk or quota"
         } else {

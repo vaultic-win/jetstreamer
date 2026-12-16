@@ -631,6 +631,12 @@ impl Batch {
             staging: l.staging,
         };
         if self.fresh {
+            // Only a current offload request may reclaim idle build output.
+            // If that clears the pressure, leave the snapshot in place.
+            if lane::local_until(db, &e, now())? != Some(0) {
+                return deferred("repair request expired or critical pressure cleared");
+            }
+            crate::recovery::clear_idle_targets(&db.dir, e.epoch)?;
             if lane::local_until(db, &e, now())? != Some(0) {
                 return deferred("repair request expired or critical pressure cleared");
             }
