@@ -7,7 +7,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+pub(super) mod mismatch;
 mod redact;
+pub(super) use mismatch::Mismatch;
 pub(crate) use redact::safe_replay_stderr;
 
 const LINE_LIMIT: usize = 16 * 1024;
@@ -197,6 +199,7 @@ pub(super) struct Counters {
     pub(super) replay_at: i64,
     pub(super) replay_hint: ReplayHint,
     pub(super) replay_stderr: String,
+    pub(super) execution_mismatch: Option<Mismatch>,
     replay_job: bool,
     delivery: Option<Delivery>,
 }
@@ -376,6 +379,7 @@ pub(super) fn stream(
     let mut oversized = false;
     let inspect = stderr && counters.lock().is_ok_and(|c| c.replay_job);
     let mut hint = ReplayHint::Unknown;
+    let mut mismatch = None;
     let mut buf = [0; LINE_LIMIT];
     loop {
         let n = match input.read(&mut buf) {
@@ -387,6 +391,9 @@ pub(super) fn stream(
                     } else {
                         ReplayHint::Unknown
                     };
+                    if c.replay_hint == ReplayHint::TransactionMismatch {
+                        c.execution_mismatch = mismatch;
+                    }
                 }
                 break;
             }
@@ -409,6 +416,13 @@ pub(super) fn stream(
                         ReplayHint::Unknown
                     } else {
                         replay_hint(&line, hint)
+                    };
+                    // Keep only a complete terminal mismatch. A later fee or
+                    // signature error shares this hint and must clear the pair.
+                    mismatch = if hint == ReplayHint::TransactionMismatch {
+                        Mismatch::parse(&line)
+                    } else {
+                        None
                     };
                 }
                 if !oversized
@@ -662,6 +676,44 @@ mod tests {
         assert_eq!(state.replay.as_ref().unwrap().slot, Some(99));
         assert_eq!(state.replay_stderr, format!("{worker}\n{cause}"));
         assert!(safe_replay_stderr(&state.replay_stderr));
+    }
+
+    #[test]
+    fn replay_queue_diagnostics_require_exact_safe_messages() {
+        for text in [
+            "error: ready entry channel closed: sending on a disconnected channel",
+            "error: ready-entry consumer panicked before verified drainage",
+            "error: ready-entry drainage cancelled before execution",
+        ] {
+            assert!(safe_replay_stderr(text));
+            assert!(!safe_replay_stderr(&format!("{text} private")));
+        }
+        assert!(safe_replay_stderr(
+            "error: [redacted] entry [redacted] closed: [redacted] on a [redacted]"
+        ));
+    }
+
+    #[test]
+    fn outcome_pair_requires_a_complete_terminal_replay_stderr_line() {
+        let good = "error: historical execution mismatch at slot 42 entry 0 transaction 0 signature <none>: expected None, got Some(AccountNotFound)";
+        let fee =
+            "error: historical fee mismatch at slot 42 entry 0 transaction 0: expected 0, got 1";
+        for (input, stderr, expect) in [
+            (format!("{good}\n"), true, true),
+            (format!("{good}\n"), false, false),
+            (good.into(), true, false),
+            (format!("{good}\npartial"), true, false),
+            (format!("{good}\n{fee}\n"), true, false),
+            (
+                format!("{good}\n{}\n", "x".repeat(LINE_LIMIT + 1)),
+                true,
+                false,
+            ),
+        ] {
+            let c = Counters::new(&Action::Replay);
+            stream(input.as_bytes(), c.clone(), false, stderr);
+            assert_eq!(c.lock().unwrap().execution_mismatch.is_some(), expect);
+        }
     }
 
     #[test]

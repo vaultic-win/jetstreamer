@@ -29,6 +29,7 @@ mod resources;
 pub(crate) mod stall;
 mod telemetry;
 mod trace;
+pub(crate) use telemetry::mismatch::historical_transaction;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Action {
@@ -851,6 +852,8 @@ struct Failure {
     slot: Option<u64>,
     stderr_hint: telemetry::ReplayHint,
     stderr_excerpt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    execution_mismatch: Option<telemetry::Mismatch>,
     resources: resources::FailureResources,
     // Older guardians wrote neither field. Keep their checked projection stable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -864,6 +867,21 @@ struct Failure {
 struct ProgressCounts {
     transactions: u64,
     accounts: u64,
+}
+
+fn matches_failure(
+    pair: &telemetry::Mismatch,
+    order: &Order,
+    hint: telemetry::ReplayHint,
+    excerpt: Option<&str>,
+) -> bool {
+    order.action.is_replay()
+        && hint == telemetry::ReplayHint::TransactionMismatch
+        && (order.plan.epoch.saturating_sub(1)..=order.plan.through())
+            .contains(&(pair.slot / crate::planner::SLOTS))
+        && excerpt
+            .and_then(|s| s.lines().next_back())
+            .is_some_and(|line| pair.matches(line))
 }
 
 pub(crate) fn checked_failure(r: &ResultFile, order: &Order) -> Result<Value> {
@@ -884,6 +902,14 @@ pub(crate) fn checked_failure(r: &ResultFile, order: &Order) -> Result<Value> {
                 .is_none_or(|trace| trace.valid(order))
             && failure.spec_sha256 == r.spec_sha256
             && failure.exit == r.exit
+            && failure.execution_mismatch.as_ref().is_none_or(|pair| {
+                matches_failure(
+                    pair,
+                    order,
+                    failure.stderr_hint,
+                    failure.stderr_excerpt.as_deref(),
+                )
+            })
             && matches!(failure.phase, Phase::Warmup | Phase::Generate)
             && failure.stderr_excerpt.as_deref().is_none_or(
                 |s| telemetry::safe_replay_stderr(s) && crate::repair::provider::safe(s)
@@ -901,7 +927,7 @@ fn remember_failure(
     counters: &telemetry::Shared,
     signal: Option<i32>,
 ) {
-    let (hint, excerpt, latest, trace) = counters
+    let (hint, excerpt, latest, trace, mismatch) = counters
         .lock()
         .map(|c| {
             (
@@ -909,6 +935,7 @@ fn remember_failure(
                 c.replay_stderr.clone(),
                 c.replay.clone().map(|p| (p, c.replay_at)),
                 c.trace.report(order),
+                c.execution_mismatch.clone(),
             )
         })
         .unwrap_or_default();
@@ -935,7 +962,13 @@ fn remember_failure(
         failure["trace"] = json!(trace);
     }
     failure["signal"] = json!(signal);
-    failure["stderr_excerpt"] = json!(telemetry::safe_replay_stderr(&excerpt).then_some(excerpt));
+    let excerpt = telemetry::safe_replay_stderr(&excerpt).then_some(excerpt);
+    if let Some(pair) = mismatch
+        && matches_failure(&pair, order, hint, excerpt.as_deref())
+    {
+        failure["execution_mismatch"] = json!(pair);
+    }
+    failure["stderr_excerpt"] = json!(excerpt);
     failure["resources"] = json!(resources::snapshot(
         cg,
         &order.plan.output_dir(),
@@ -1549,6 +1582,53 @@ mod tests {
         assert!(!checked.to_string().contains("private"));
         receipt.replay_failure.as_mut().unwrap()["stderr_excerpt"] = json!(input);
         assert!(checked_failure(&receipt, &order).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn checked_mismatch_keeps_only_typed_outcomes_bound_to_the_error() -> Result<()> {
+        let (tmp, order) = diagnostic_order()?;
+        let counters = telemetry::Counters::new(&order.action);
+        let slot = order.plan.epoch * crate::planner::SLOTS + 42;
+        let signature = bs58::encode([17; 64]).into_string();
+        let input = format!(
+            "error: historical worker batch failed from slot {slot} entry 0 through slot {slot} entry 5: entry response consumer failed: historical execution mismatch at slot {slot} entry 2 transaction 3 signature {signature}: expected None, got Some(InstructionError {{ instruction_index: 4, error: Custom(123) }})\n"
+        );
+        telemetry::stream(input.as_bytes(), counters.clone(), false, true);
+        let (mut receipt, previous) = stopped_fixture(&order)?;
+        receipt.exit = Some(1);
+        remember_failure(&order, &mut receipt, tmp.path(), &previous, &counters, None);
+        let checked = checked_failure(&receipt, &order)?;
+        assert!(!checked.to_string().contains(&signature));
+        assert_eq!(
+            checked["execution_mismatch"],
+            json!({
+                "slot":slot, "entry":2, "transaction":3, "expected":"Success",
+                "actual":{"Error":{"InstructionError":{"instruction_index":4,"error":{"Custom":123}}}}
+            })
+        );
+        let report = receipt.replay_failure.clone().unwrap();
+        for (pointer, value) in [
+            ("/execution_mismatch/slot", json!(slot + 1)),
+            ("/execution_mismatch/transaction", json!(0)),
+            ("/execution_mismatch/expected", json!("private")),
+            ("/execution_mismatch/actual", json!("Success")),
+            ("/stderr_hint", json!("unknown")),
+            ("/stderr_excerpt", Value::Null),
+        ] {
+            let mut changed = report.clone();
+            *changed.pointer_mut(pointer).unwrap() = value;
+            receipt.replay_failure = Some(changed);
+            assert!(checked_failure(&receipt, &order).is_err(), "{pointer}");
+        }
+        let mut legacy = report;
+        legacy.as_object_mut().unwrap().remove("execution_mismatch");
+        receipt.replay_failure = Some(legacy);
+        assert!(
+            checked_failure(&receipt, &order)?
+                .get("execution_mismatch")
+                .is_none()
+        );
         Ok(())
     }
 

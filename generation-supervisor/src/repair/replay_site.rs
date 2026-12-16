@@ -31,36 +31,19 @@ fn entry(text: &str) -> Option<(u64, u64)> {
 }
 
 fn historical(message: &str) -> Option<Site> {
-    let (bounds, cause) =
-        if let Some(batch) = message.strip_prefix("historical worker batch failed from slot ") {
-            let (range, cause) = batch.split_once(": ")?;
-            let (first, last) = range.split_once(" through slot ")?;
-            (Some(entry(first)?..=entry(last)?), cause)
-        } else if let Some(single) = message.strip_prefix("historical worker failed at slot ") {
-            let (at, cause) = single.split_once(": ")?;
-            let point = entry(at)?;
-            (Some(point..=point), cause)
-        } else {
-            (None, message)
-        };
-    let cause = cause
-        .strip_prefix("entry response consumer failed: ")
-        .unwrap_or(cause);
-    let (kind, location) = cause
-        .strip_prefix("historical ")?
-        .split_once(" mismatch at slot ")?;
-    let (point, transaction) = location.split_once(" transaction ")?;
-    let (slot, index) = entry(point)?;
-    if bounds.is_some_and(|range| !range.contains(&(slot, index))) {
-        return None;
-    }
+    let (kind, slot, index, transaction) = crate::executor::historical_transaction(message)?;
     let signature = match kind {
         "execution" => {
-            let suffix = " signature [redacted] expected [redacted] got [redacted]";
-            let transaction = transaction
-                .strip_suffix(" error: [redacted]")
-                .unwrap_or(transaction);
-            FailureKind::Execution(index, number(transaction.strip_suffix(suffix)?)?)
+            let (tx, outcomes) = transaction.split_once(" signature [redacted] expected ")?;
+            let (expected, actual) = outcomes.split_once(" got ")?;
+            // Either side can contain a nested instruction error.
+            if ![expected, actual]
+                .iter()
+                .all(|v| matches!(*v, "[redacted]" | "[redacted] error: [redacted]"))
+            {
+                return None;
+            }
+            FailureKind::Execution(index, number(tx)?)
         }
         "signature" => FailureKind::SignatureMismatch(index, number(transaction)?),
         "fee" => {
@@ -134,6 +117,22 @@ mod tests {
         ] {
             assert_eq!(parse(MISMATCH, &format!("{prefix}{cause}")), Some(actual));
         }
+    }
+
+    #[test]
+    fn either_outcome_can_include_a_redacted_instruction_error() {
+        let both = BATCH.replace(
+            "expected [redacted]",
+            "expected [redacted] error: [redacted]",
+        );
+        let site = parse(MISMATCH, BATCH).unwrap();
+        assert_eq!(parse(MISMATCH, &both), Some(site));
+        assert_eq!(
+            parse(MISMATCH, both.strip_suffix(" error: [redacted]").unwrap()),
+            Some(site)
+        );
+        assert!(parse(MISMATCH, &format!("{both} error: [redacted]")).is_none());
+        assert!(parse(MISMATCH, &both.replace("error: [redacted]", "error: other")).is_none());
     }
 
     #[test]

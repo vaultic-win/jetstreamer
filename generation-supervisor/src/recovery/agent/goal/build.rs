@@ -123,6 +123,36 @@ fn entry_assembly(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option
     }))
 }
 
+// Older guardians masked several words in the channel error. This is only
+// a search hint for the read-only references, never a classification.
+fn queue_clue(request: &Value) -> bool {
+    [&request["incident"], &request["diagnostic_replay"]]
+        .iter()
+        .any(|run| {
+            run["diagnostic"]["stderr_excerpt"]
+                .as_str()
+                .is_some_and(|text| {
+                    text.contains("ready entry channel closed:")
+                        || text.contains("[redacted] entry [redacted] closed:")
+                })
+        })
+}
+
+// A sender can notice disconnection before the consumer is joined. Include
+// the first-error rule and the verifier override together with both ends.
+fn ready_queue(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<Value> {
+    let main = load(NODE, "jetstreamer-node/src/main.rs").ok()?;
+    let drain = load(NODE, "jetstreamer-node/src/ready_entry_drain.rs").ok()?;
+    Some(json!({
+        "record":reference(&main, "impl ReplayFailure {", "\nmod slot_presence;")?,
+        "notify":reference(&main, "impl EntryNotifier for BankEntryNotifier {", "\nstruct BankBlockParentNotifier {")?,
+        "send":reference(&main, "fn send_ready_entries(", "\nfn enforce_firehose_backpressure(")?,
+        "receive":reference(&main, "let ready_queue_capacity = ready_entry_queue_capacity();", "\n    let slot_range = replay_start..")?,
+        "drain":reference(&drain, "pub(crate) fn consume<T>(", "\n#[cfg(test)]")?,
+        "shutdown":reference(&main, "let _ = progress_handle.join();", "\n    if let Some(verifier) = snapshot_verifier.as_ref() {")?,
+    }))
+}
+
 // Keep the drain, bank refresh and evidence checks in the same group.
 // A planned checkpoint or progress sample cannot establish the terminal slot.
 fn finalization(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<Value> {
@@ -267,6 +297,9 @@ pub(super) fn supplement(
         return;
     }
     let follow_up = request["cycle"].as_u64().is_some_and(|cycle| cycle > 1);
+    let show_queue = follow_up
+        && matches!(focus, Focus::Replay | Focus::Guard | Focus::Response)
+        && queue_clue(request);
     let mut extra = json!({});
     let mut build = json!({
         "node_revision":NODE, "node_seal_sha256":NODE_SEAL,
@@ -421,6 +454,9 @@ pub(super) fn supplement(
         && let Some(parts) = slot_emission(&mut load)
     {
         attach(prompt, "slot_emission", parts);
+    }
+    if show_queue && let Some(parts) = ready_queue(&mut load) {
+        attach(prompt, "ready_queue", parts);
     }
 }
 
@@ -752,6 +788,89 @@ mod tests {
                 assert!(input::allowed(&v.to_string()));
             }
         }
+    }
+
+    #[test]
+    fn closed_queue_exposes_both_ends_and_error_precedence_only_on_follow_up() {
+        for (run, line) in [
+            (
+                "diagnostic_replay",
+                "error: [redacted] entry [redacted] closed: [redacted] on a [redacted]",
+            ),
+            (
+                "incident",
+                "error: ready entry channel closed: sending on a disconnected channel",
+            ),
+        ] {
+            for (focus, cycle, expected) in [
+                (Focus::Replay, 1, false),
+                (Focus::Reader, 2, false),
+                (Focus::Guard, 2, true),
+                (Focus::Replay, 2, true),
+                (Focus::Response, 2, true),
+            ] {
+                let mut v = prompt();
+                let request = &mut v["evidence"]["request"];
+                request["cycle"] = json!(cycle);
+                request[run]["diagnostic"]["stderr_excerpt"] = json!(line);
+                let original = v.clone();
+                supplement(&mut v, focus, checkout);
+                let build = &v["read_only_references"]["ordered_build"];
+                let queue = &build["ready_queue"];
+                assert_eq!(queue.is_object(), expected);
+                assert_eq!(v["evidence"], original["evidence"]);
+                assert!(input::allowed(&v.to_string()));
+                if expected {
+                    for (field, text) in [
+                        ("record", "if guard.is_none()"),
+                        ("notify", "send_ready_entries("),
+                        ("send", "failure.record("),
+                        ("receive", "ready_failure.error_message()"),
+                        ("drain", "process(entries)?"),
+                        ("drain", "consumer panicked before verified drainage"),
+                        ("shutdown", "ready_entry_drain::close("),
+                        ("shutdown", "verifier.error_summary()"),
+                        ("shutdown", "failure.error_message()"),
+                    ] {
+                        assert!(queue[field].as_str().unwrap().contains(text), "{field}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn queue_sources_are_atomic_and_last_in_the_budget() {
+        let mut v = prompt();
+        v["evidence"]["request"]["cycle"] = json!(2);
+        assert!(!queue_clue(&v["evidence"]["request"]));
+        v["evidence"]["request"]["incident"]["diagnostic"]["stderr_excerpt"] =
+            json!("error: ready entry channel closed: sending on a disconnected channel");
+        let mut base = v.clone();
+        supplement(&mut base, Focus::Replay, |revision, path| {
+            ensure!(!path.ends_with("ready_entry_drain.rs"), "missing");
+            checkout(revision, path)
+        });
+        let build = &base["read_only_references"]["ordered_build"];
+        assert!(build.get("ready_queue").is_none());
+        assert!(build["finalization"].is_object());
+        for (from, to) in [
+            ("fn send_ready_entries(", "absent"),
+            ("process(entries)?", "authorization:"),
+            ("impl ReplayFailure {", "absent"),
+        ] {
+            assert!(
+                ready_queue(&mut |revision, path| {
+                    assert_eq!(revision, NODE);
+                    Ok(checkout(revision, path)?.replace(from, to))
+                })
+                .is_none()
+            );
+        }
+        v["source_excerpt"] = json!("x".repeat(240 * 1024 - base.to_string().len()));
+        supplement(&mut v, Focus::Replay, checkout);
+        assert_eq!(v["read_only_references"], base["read_only_references"]);
+        assert!(input::allowed(&v.to_string()));
     }
 
     #[test]

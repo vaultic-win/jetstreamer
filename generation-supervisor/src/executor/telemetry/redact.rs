@@ -163,6 +163,18 @@ fn render(text: &str) -> Option<String> {
     if panic {
         return Some("thread '[redacted]' panicked at [redacted]".into());
     }
+    // Keep exact node diagnostics without admitting arbitrary channel names,
+    // panic payloads or worker messages into the general vocabulary.
+    if matches!(
+        line,
+        "error: ready entry channel closed: sending on a disconnected channel"
+            | "error: ready-entry consumer panicked before verified drainage"
+            | "error: ready-entry drainage cancelled before channel exhaustion"
+            | "error: ready-entry drainage cancelled before execution"
+            | "error: ready-entry drainage cancelled during execution"
+    ) {
+        return Some(line.to_owned());
+    }
     let mut output = String::new();
     let mut previous = "";
     let mut masked = false;
