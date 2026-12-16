@@ -1339,7 +1339,11 @@ impl View {
             key: format!("gate:merge-corruption:{epoch}"),
             rows: vec![clip(&corruption_alert(epoch), width)],
             tint: Color::Red,
-            detail: vec![corruption_alert(epoch)],
+            detail: vec![
+                corruption_alert(epoch),
+                "Press h for a chat handoff, then y to copy it in tmux.".into(),
+                format!("CLI   r2-handoff --epoch {epoch}"),
+            ],
         }));
         items.extend(self.gates.iter().map(|g| Item {
             bar: None,

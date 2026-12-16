@@ -62,6 +62,12 @@ enum Cmd {
         #[arg(long)]
         sha256: String,
     },
+    /// Print a copyable, read-only investigation prompt for a confirmed R2 alert.
+    #[command(name = "r2-handoff")]
+    R2Handoff {
+        #[arg(long)]
+        epoch: u64,
+    },
     /// Inspect an epoch and the retained evidence references.
     Explain {
         #[arg(long)]
@@ -797,6 +803,10 @@ fn main() -> Result<()> {
                     } else {
                         print(&report)
                     }
+                }
+                Cmd::R2Handoff { epoch } => {
+                    println!("{}", ui::r2_handoff(&db, epoch)?);
+                    Ok(())
                 }
                 Cmd::Explain { epoch, evidence } => {
                     let row = db.epoch(epoch)?;

@@ -33,6 +33,8 @@ use uuid::Uuid;
 
 mod compact;
 mod dashboard;
+mod handoff;
+pub use handoff::r2_handoff;
 mod inventory;
 mod marker;
 mod offload;
@@ -547,21 +549,7 @@ impl View {
             .collect();
         // Corruption persists independently of controller generations, repair
         // tickets and intake. Only the numeric key belongs on a public screen.
-        let mut corrupt_epochs = vec![];
-        {
-            let mut stmt = tx.prepare(
-                "SELECT k FROM settings WHERE k GLOB 'merge-corruption:*' AND v <> 'null'",
-            )?;
-            for key in stmt.query_map([], |r| r.get::<_, String>(0))? {
-                if let Some(epoch) = key?
-                    .strip_prefix("merge-corruption:")
-                    .and_then(|s| s.parse::<u64>().ok())
-                {
-                    corrupt_epochs.push(epoch);
-                }
-            }
-            corrupt_epochs.sort_unstable();
-        }
+        let corrupt_epochs = handoff::epochs(&tx)?;
         let mut gates = vec![];
         {
             let mut stmt = tx.prepare(
@@ -1417,7 +1405,11 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
     let v = View::read(db)?;
     let mut out = format!("{}\n", v.headline());
     for &epoch in &v.corrupt_epochs {
-        writeln!(out, "{}", corruption_alert(epoch))?;
+        writeln!(
+            out,
+            "{} · r2-handoff --epoch {epoch}",
+            corruption_alert(epoch)
+        )?;
     }
     if let Some(route) = &v.route_summary {
         writeln!(out, "Route   {route}")?;
@@ -2165,6 +2157,7 @@ impl View {
 
 #[derive(Default)]
 struct Browser {
+    handoff: Option<handoff::Panel>,
     tab: usize,
     index: usize,
     detail: bool,
@@ -2198,6 +2191,9 @@ impl Browser {
     fn compose(&mut self, v: &View, w: usize, h: usize) -> Vec<Row> {
         if h == 0 || w == 0 {
             return Vec::new();
+        }
+        if let Some(panel) = &mut self.handoff {
+            return panel.draw(w, h);
         }
         let mut rows = v.corruption_banner(w);
         if w < 30 || h < 10 {
@@ -2500,6 +2496,12 @@ impl Browser {
         }
     }
     fn key(&mut self, key: KeyCode, db: &State) -> Result<bool> {
+        if let Some(panel) = &mut self.handoff {
+            if !panel.key(key, db) {
+                self.handoff = None;
+            }
+            return Ok(true);
+        }
         if let Some(input) = &mut self.jump {
             match key {
                 KeyCode::Esc => self.jump = None,
@@ -2547,6 +2549,12 @@ impl Browser {
         };
         match key {
             KeyCode::Char('q') => return Ok(false),
+            KeyCode::Char('h') => {
+                self.handoff = handoff::Panel::open(db, self.selected.as_deref())?;
+                if self.handoff.is_none() {
+                    self.inform("No active R2 corruption alerts.");
+                }
+            }
             KeyCode::Char('/') => {
                 self.jump = Some(String::new());
                 self.notice = None;
@@ -2686,7 +2694,7 @@ mod tests {
         assert_eq!(start(header, title), start(row, value), "{header} | {row}");
     }
 
-    fn sample() -> Result<(tempfile::TempDir, State, State)> {
+    pub(super) fn sample() -> Result<(tempfile::TempDir, State, State)> {
         let dir = tempfile::tempdir()?;
         let cfg = Campaign::new("test-node".into(), 201, 203, dir.path().join("data"))?;
         let owner = State::open(&dir.path().join("state"), Some(cfg), true)?;
@@ -3748,7 +3756,8 @@ mod tests {
         for &epoch in &view.corrupt_epochs {
             assert!(lanes.items.iter().any(|i| {
                 i.key == format!("gate:merge-corruption:{epoch}")
-                    && i.detail == [corruption_alert(epoch)]
+                    && i.detail[0] == corruption_alert(epoch)
+                    && i.detail[1].contains("handoff")
             }));
         }
         db.conn

@@ -24,6 +24,8 @@ With `CARGO_TARGET_DIR` set, use the binary under that directory's `release/`. F
 | `run --headless` and `tui` | Keep a controller running and attach from another terminal. |
 | `1` to `5`, Tab, arrows, Enter, Esc | Inspect lanes, the entire plan, storage, repairs and forecast history. Open or close the selected record. |
 | `/`, digits, Enter | Jump to an epoch and inspect the latest sample, blockers and stage estimates. Esc cancels an entry or returns to the list. |
+| `h`, then `y` | Open a confirmed R2 alert as a chat handoff and copy it in tmux. Use left and right to switch alerts and Esc to return. |
+| `r2-handoff --epoch 231` | Print the investigation prompt for an active alert. Use the affected archive epoch. |
 | `q` or Ctrl+C | Exit this terminal. In `run` the controller stops after its current work. Independent workers may still be running. In `tui` only the view closes. |
 | `p`, `d`, `r`, `f` | Request pause, drain, resume or replan from the current controller. Shadow accepts only `f`. An offline controller accepts no commands. |
 | `status --all`, `plan`, `stats`, `routes` | Print all rows, the full JSON schedule, observed CAR size statistics or the controller’s latest capacity and release checks. |
@@ -53,7 +55,7 @@ The capacity line separates the assigned queue from repairs, holds and unassigne
 
 Open replay tickets show the failed stage, exit code and last sampled slot when the ticket evidence matches the current attempt and saved worker result. Press Enter for details on narrow screens. The last slot records observed progress and does not establish the cause of failure or a safe restart point.
 
-**R2 CORRUPTION** names the affected archive epoch, which may differ from the repair ticket. The alert persists across restarts and blocks further repair merges on this controller. Follow the [operator response](README-replay.md#merge-failures-and-release).
+**R2 CORRUPTION** names the affected archive epoch, which may differ from the repair ticket. The alert persists across restarts and blocks further repair merges on this controller. Press **h** on any tab to see a ready-to-paste investigation prompt. Follow the [operator response](README-replay.md#merge-failures-and-release).
 
 The **|** on a repair bar marks the previous failure. Yellow means the position is known or estimated. A **~** identifies the last sampled slot when the exact error location is missing. Red means the same error type and coordinates recurred on an open repair. Green means fresh replay progress passed the marker or the diagnostic finished successfully. Passing an estimate only confirms progress past that sample. The next approved replay keeps the marker. A private diagnostic stays private and cannot authorize a production retry.
 

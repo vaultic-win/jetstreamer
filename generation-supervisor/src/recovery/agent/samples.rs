@@ -279,6 +279,20 @@ struct Bucket {
     len: u64,
 }
 
+enum ChecksumTarget {
+    Index,
+    Bucket(Bucket),
+}
+
+impl ChecksumTarget {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Index => "index",
+            Self::Bucket(_) => "bucket",
+        }
+    }
+}
+
 fn header_len(prefix: &[u8]) -> Result<u64> {
     let mut rest = prefix
         .strip_prefix(b"JSHZN1\0\0")
@@ -371,7 +385,7 @@ fn payload(bucket: Bucket, frame: &[u8]) -> Result<(u64, &[u8])> {
 fn corroborate(
     budget: &Budget<'_>,
     row: &r2::Observation,
-    kind: &'static str,
+    target: ChecksumTarget,
     expected: u64,
     observed: u64,
     ranges: &[(u64, &[u8])],
@@ -379,13 +393,14 @@ fn corroborate(
     if observed == expected {
         return Ok(());
     }
+    let kind = target.label();
     let epoch = row.pair.epoch;
     let archive = row.pair.archive.as_ref().context("missing archive")?;
     let live = r2::LiveR2::from_env(&row.destination)
         .map_err(|_| anyhow!("suspect {kind} checksum; independent R2 reader unavailable"))?;
     confirm(
         row,
-        kind,
+        target,
         expected,
         observed,
         ranges,
@@ -416,7 +431,7 @@ fn corroborate(
 
 fn confirm(
     row: &r2::Observation,
-    kind: &str,
+    target: ChecksumTarget,
     expected: u64,
     observed: u64,
     ranges: &[(u64, &[u8])],
@@ -443,14 +458,21 @@ fn confirm(
         pair == row.pair,
         "authenticated R2 pair changed during spot check"
     );
+    let mut evidence = json!({"epoch":epoch, "etag":archive.etag, "archive_bytes":archive.length,
+        "sidecar_sha256":pair.classify()?.sidecar_sha256, "ranges":evidence,
+        "expected_xxh64":format!("{expected:016x}"), "observed_xxh64":format!("{observed:016x}"),
+        "public_matches_authenticated":true, "pair_rechecked":true});
+    if let ChecksumTarget::Bucket(bucket) = target {
+        evidence["bucket"] = json!(bucket.number);
+        evidence["first_slot"] = json!(bucket.first);
+        evidence["slots"] = json!(bucket.slots);
+    }
     Err(Corruption {
         epoch,
-        reason: format!("confirmed {kind} checksum mismatch"),
-        evidence: json!({"epoch":epoch, "etag":archive.etag, "archive_bytes":archive.length,
-            "sidecar_sha256":pair.classify()?.sidecar_sha256, "ranges":evidence,
-            "expected_xxh64":format!("{expected:016x}"), "observed_xxh64":format!("{observed:016x}"),
-            "public_matches_authenticated":true, "pair_rechecked":true}),
-    }.into())
+        reason: format!("confirmed {} checksum mismatch", target.label()),
+        evidence,
+    }
+    .into())
 }
 
 fn output(path: &Path) -> Result<File> {
@@ -480,7 +502,7 @@ fn sample(
     corroborate(
         budget,
         row,
-        "index",
+        ChecksumTarget::Index,
         f.hash,
         xxh64(&index, 0),
         &[(size - FOOTER, &tail), (f.offset, &index)],
@@ -495,7 +517,7 @@ fn sample(
     corroborate(
         budget,
         row,
-        "bucket",
+        ChecksumTarget::Bucket(bucket),
         expected,
         xxh64(data, 0),
         &[(bucket.offset, &frame)],
@@ -744,7 +766,7 @@ pub(super) mod tests {
         let check = |last: &[u8], pair: Result<r2::Pair>| {
             confirm(
                 &o,
-                "index",
+                ChecksumTarget::Index,
                 3,
                 4,
                 evidence,
@@ -764,6 +786,9 @@ pub(super) mod tests {
         let err = check(b"tag", Ok(o.pair.clone()));
         let bad = err.downcast_ref::<Corruption>().unwrap();
         assert_eq!(bad.epoch, 220);
+        for key in ["bucket", "first_slot", "slots"] {
+            assert!(bad.evidence.get(key).is_none());
+        }
         assert_eq!(bad.evidence["ranges"][0]["sha256"], sha(b"bad"));
         assert!(!bad.evidence.to_string().contains("private-metadata"));
         let mut changed = o.pair.clone();
@@ -771,6 +796,47 @@ pub(super) mod tests {
         assert!(!check(b"tag", Ok(changed)).is::<Corruption>());
         assert!(!check(b"tag", Err(anyhow!("transport"))).is::<Corruption>());
         assert!(!check(b"NEW", Ok(o.pair.clone())).is::<Corruption>());
+    }
+
+    #[test]
+    fn confirmed_bucket_records_numeric_coordinates_and_full_frame_hash() -> Result<()> {
+        let o = row(220);
+        let first = 220 * SLOTS + 17 * 128;
+        let mut frame = ints(&[first, 128, 0, 3, 3, xxh64(b"abc", 0)]);
+        frame.extend([0; 32]);
+        frame.extend(b"bad");
+        let bucket = Bucket {
+            number: 17,
+            first,
+            slots: 128,
+            offset: 100,
+            len: frame.len() as u64,
+        };
+        let (expected, data) = payload(bucket, &frame)?;
+        let error = confirm(
+            &o,
+            ChecksumTarget::Bucket(bucket),
+            expected,
+            xxh64(data, 0),
+            &[(bucket.offset, &frame)],
+            |offset, len| {
+                assert_eq!((offset, len), (bucket.offset, bucket.len));
+                Ok(frame.clone())
+            },
+            || Ok(o.pair.clone()),
+        )
+        .unwrap_err();
+        let bad = error.downcast_ref::<Corruption>().unwrap();
+        assert_eq!(bad.reason, "confirmed bucket checksum mismatch");
+        assert_eq!(bad.evidence["bucket"].as_u64(), Some(17));
+        assert_eq!(bad.evidence["first_slot"].as_u64(), Some(first));
+        assert_eq!(bad.evidence["slots"].as_u64(), Some(128));
+        assert_eq!(bad.evidence["ranges"][0]["sha256"], sha(&frame));
+        assert_eq!(
+            bad.evidence["observed_xxh64"],
+            format!("{:016x}", xxh64(b"bad", 0))
+        );
+        Ok(())
     }
 
     #[test]

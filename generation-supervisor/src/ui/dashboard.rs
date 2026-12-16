@@ -246,7 +246,7 @@ impl View {
             .join(", ");
         let noun = if rest.is_empty() { "Epoch" } else { "Epochs" };
         let mut title = format!("R2 CORRUPTION · {noun} {ids}");
-        let full = format!("{title} · {BLOCKED_MERGE}");
+        let full = format!("{title} · {BLOCKED_MERGE} · h chat handoff");
         if full.chars().count() <= width {
             return vec![red(&full)];
         }
@@ -256,10 +256,10 @@ impl View {
                 title = format!("R2 CORRUPTION · {first} +{}", rest.len());
             }
         }
-        let action = if BLOCKED_MERGE.chars().count() <= width {
-            BLOCKED_MERGE
+        let action = if width >= 50 {
+            "MERGE BLOCKED · OPERATOR REQUIRED · h chat handoff"
         } else {
-            "MERGE BLOCKED · NEEDS OPERATOR"
+            "MERGE BLOCKED OPERATOR h brief"
         };
         vec![red(&title), red(action)]
     }
