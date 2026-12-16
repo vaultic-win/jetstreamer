@@ -575,7 +575,7 @@ fn validate(task: &Task, diff: &str, proof: &mut Proof) -> Result<()> {
             Err(err) => return Err(err),
         }
     };
-    let id = store.allocate(task.ticket.epoch, Kind::Worktree, &task.ticket.id)?;
+    let id = store.allocate_epoch(task.ticket.epoch, Kind::Worktree, &task.ticket.id)?;
     proof.worktree = Some(id);
     proof.unit = format!("gs-repair-{}.scope", id.simple());
     let dir = store.checkout(id, &cfg.repository, &cfg.revision)?;
@@ -664,7 +664,12 @@ pub(super) fn exercise(task: &Task, diff: &str) -> Proof {
         p.reason = if out_of_disk(&err) {
             p.exhausted_disk = true;
             if let Some(id) = p.worktree {
-                let dir = task.campaign.root.join(".repair").join(id.to_string());
+                let dir = task
+                    .campaign
+                    .root
+                    .join(".repair")
+                    .join(format!("epoch-{}", task.ticket.epoch))
+                    .join(id.to_string());
                 p.disk_bytes = disk_usage(&dir).unwrap_or_default();
             }
             "The repair workspace exhausted available disk or quota"

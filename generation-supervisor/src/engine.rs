@@ -2905,6 +2905,14 @@ fn gate(c: &Connection, component: &str, out: Result<()>) -> Result<bool> {
     Ok(status.is_none())
 }
 
+// A pending task or a wait between attempts must not clear a previous refusal.
+fn maintenance_gate(c: &Connection, key: &str, result: Result<bool>) -> Result<()> {
+    if !matches!(result, Ok(false)) {
+        gate(c, key, result.map(|_| ()))?;
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct ReportCadence {
     last_check: i64,
@@ -3093,8 +3101,13 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     let mut binding_valid = !options.follow;
     let mut last_route = 0;
     let mut sizes = sizes::Probes::default();
+    let mut inventory = crate::accounting::Monitor::default();
+    let mut sweeper = diagnostic::cleanup::Sweeper::default();
     let mut maintenance: Option<thread::JoinHandle<Result<storage::Maintenance>>> = None;
     while !stop.load(Ordering::SeqCst) {
+        if !options.once {
+            maintenance_gate(&db.conn, "disk_inventory", inventory.tick(db))?;
+        }
         if maintenance.as_ref().is_some_and(|h| h.is_finished()) {
             let res = maintenance
                 .take()
@@ -3175,6 +3188,16 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                     worker
                         .investigate(db, &active.cfg)
                         .context("Replay investigation evidence or queue unavailable"),
+                )?;
+            }
+            if recovery.is_some()
+                && !options.once
+                && !get::<bool>(&db.conn, "drain")?.unwrap_or(false)
+            {
+                maintenance_gate(
+                    &db.conn,
+                    "scratch_cleanup",
+                    sweeper.tick(db, active.release.valid_until),
                 )?;
             }
             sizes.tick(db)?;
@@ -3293,6 +3316,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             thread::sleep(Duration::from_millis(200));
         }
     }
+    maintenance_gate(&db.conn, "scratch_cleanup", sweeper.finish())?;
     if let Some(h) = maintenance {
         gate(
             &db.conn,

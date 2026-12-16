@@ -60,7 +60,7 @@ use uuid::Uuid;
 
 mod archive;
 mod lanes;
-mod local;
+pub(crate) mod local;
 mod parallel;
 pub(crate) use lanes::awaiting_return;
 pub use lanes::{Offload, inspect_lane, migrate_lanes};
@@ -637,7 +637,10 @@ impl<'a> Store<'a> {
     pub(crate) fn allocate_epoch(&self, epoch: u64, kind: Kind, creator: &str) -> Result<Uuid> {
         ensure!(
             (1..=1_000_000).contains(&epoch)
-                && matches!(kind, Kind::Snapshot | Kind::Cache | Kind::Archive),
+                && matches!(
+                    kind,
+                    Kind::Snapshot | Kind::Cache | Kind::Archive | Kind::Worktree
+                ),
             "invalid epoch allocation"
         );
         self.fence()?;
@@ -748,7 +751,10 @@ impl<'a> Store<'a> {
         if let Some(c) = &a.checkout {
             ensure!(c == &checkout, "different worktree registration");
         }
-        let path = self.root.join(id.to_string());
+        // The journal binds the epoch parent for new repair worktrees.
+        // Existing worktrees without that binding keep their flat paths.
+        let (parent, name) = self.location(&a)?;
+        let path = self.disk_path(&a);
         if a.phase == Allocated {
             if a.checkout.is_none() {
                 a.checkout = Some(checkout.clone());
@@ -761,10 +767,8 @@ impl<'a> Store<'a> {
                 checkout.add(&path)?;
             }
             checkout.verify(&path)?;
-            a.dir = Some(local::identity(&local::open_dir(
-                &self.lock,
-                &id.to_string(),
-            )?)?);
+            a.dir = Some(local::identity(&local::open_dir(&parent, &name)?)?);
+            self.verify_dir(&a)?;
             self.save(&mut a, Writing, "git add completed", revision)?;
         }
         self.path(id)
@@ -778,7 +782,7 @@ impl<'a> Store<'a> {
         );
         self.verify_dir(&a)?;
         if let Some(c) = &a.checkout {
-            c.verify(&self.root.join(id.to_string()))?;
+            c.verify(&self.disk_path(&a))?;
         }
         let manifest = self.snapshot_tree(&a)?;
         self.verify_dir(&a)?;

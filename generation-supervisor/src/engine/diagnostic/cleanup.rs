@@ -1,0 +1,325 @@
+//! The scratch copy has no route into production. Keep all operation files,
+//! chat, source inputs and original failure. Missing creation or drain proof
+//! is a hold, never evidence that a workspace is disposable.
+use super::*;
+use storage::local::disposable::{Scratch, unused};
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Claim {
+    operation: Uuid,
+    epoch: u64,
+    spec: String,
+    directory: Scratch,
+}
+/// Called by the guardian immediately after mkdir, before the first byte of
+/// the private copy. An older guardian never provided this identity.
+pub(crate) fn created(order: &Order) -> Result<()> {
+    ensure!(
+        matches!(order.action, Action::DiagnosticReplay { .. }),
+        "not diagnostic"
+    );
+    let claim = Claim {
+        operation: order.id,
+        epoch: order.plan.epoch,
+        spec: order.digest()?,
+        directory: Scratch::capture(&order.plan.root)?,
+    };
+    publish(
+        &order.dir.join("workspace.json"),
+        &serde_json::to_vec(&claim)?,
+    )
+}
+fn marker(id: Uuid) -> String {
+    format!("diagnostic_retired:{id}")
+}
+fn intent(id: Uuid) -> String {
+    format!("diagnostic_removing:{id}")
+}
+
+fn read_private(order: &Order, name: &str) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(order.dir.join(name))?;
+    let m = f.metadata()?;
+    ensure!(
+        m.is_file()
+            && m.nlink() == 1
+            && m.uid() == unsafe { libc::geteuid() }
+            && m.mode() & 0o077 == 0
+            && m.len() <= 16 << 20,
+        "untrusted diagnostic receipt"
+    );
+    let mut bytes = vec![];
+    f.take(m.len() + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 == m.len(), "diagnostic receipt changed");
+    Ok(bytes)
+}
+pub(super) fn claim_hash(order: &Order) -> Result<String> {
+    Ok(sha(read_private(order, "workspace.json")?))
+}
+
+fn verified(db: &State, order: &Order) -> Result<(Claim, String)> {
+    let n = order.plan.epoch;
+    ensure!(
+        order.plan.root == workspace(db, n, order.id)
+            && order.dir == db.dir.join("ops").join(order.id.to_string())
+            && order.node == db.config.node
+            && matches!(order.action, Action::DiagnosticReplay { .. }),
+        "unbound diagnostic root"
+    );
+    order.check_diagnostic_limits()?;
+    let read = |name: &str| read_private(order, name);
+    let claim_bytes = read("workspace.json")?;
+    let claim: Claim = serde_json::from_slice(&claim_bytes)?;
+    let id = order.id.to_string();
+    let spec = order.digest()?;
+    let raw:String=db.conn.query_row("SELECT result FROM effects WHERE id=? AND epoch=? AND kind='diagnostic' AND result IS NOT NULL",params![id,n],|r|r.get(0))?;
+    ensure!(
+        claim.operation == order.id
+            && claim.epoch == n
+            && claim.spec == spec
+            && sha(read("order.json")?) == spec,
+        "creation binding changed"
+    );
+    let digest = sha(read("diagnostic-drain.json")?);
+    let proof = receipt(&db.conn, n, "diagnostic_drain", &digest)?;
+    let r: ResultFile = serde_json::from_str(&raw)?;
+    let (status, _) = outcome(order, &r)?;
+    ensure!(
+        proof["operation"] == id
+            && proof["epoch"] == n
+            && proof["attempt"] == order.attempt
+            && proof["spec_sha256"] == spec
+            && proof["physically_drained"] == true
+            && proof["lost"] == false
+            && proof["state"] == status
+            && proof["workspace_sha256"] == sha(claim_bytes)
+            && proof["result_sha256"] == sha(&raw),
+        "drain evidence mismatch"
+    );
+    Ok((claim, digest))
+}
+
+fn retire(
+    db: &State,
+    order: &Order,
+    expires: i64,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let id = order.id;
+    let n = order.plan.epoch;
+    if get::<Value>(&db.conn, &marker(id))?.is_some() {
+        return Ok(());
+    }
+    let (claim, digest) = verified(db, order)?;
+    let proof = json!({"workspace":claim,"drain":digest});
+    let fence = || -> Result<()> {
+        ensure!(
+            now() < expires
+                && !db.paused()?
+                && !get::<bool>(&db.conn, "drain")?.unwrap_or(false)
+                && get::<i64>(&db.conn, "generation")? == Some(db.generation),
+            "diagnostic cleanup deferred"
+        );
+        Ok(())
+    };
+    fence()?;
+    let path = &order.plan.root;
+    let key = intent(id);
+    let prior = get::<Value>(&db.conn, &key)?;
+    if let Some(ref p) = prior {
+        ensure!(p == &proof, "changed cleanup intent");
+    } else {
+        ensure!(
+            claim.directory == Scratch::capture(path)?,
+            "diagnostic workspace changed before removal"
+        );
+        db.transaction(|c| put(c, &key, &proof))?;
+    }
+    claim.directory.clear(path, check, fence)?;
+    db.transaction(|c| {
+        ensure!(
+            get::<Value>(c, &key)?.as_ref() == Some(&proof),
+            "lost cleanup intent"
+        );
+        put(c, &marker(id), &proof)?;
+        c.execute("delete from settings where k=?", [key])?;
+        event(
+            c,
+            Some(n),
+            "diagnostic_workspace_retired",
+            &json!({"operation":id,"drain":digest}),
+        )
+    })
+}
+
+fn run(db: &State, expires: i64) -> Result<()> {
+    let mut failures = BTreeSet::new();
+    for n in db.config.first..=db.config.last {
+        if db
+            .dir
+            .join("lane-agents")
+            .join(format!("epoch-{n}"))
+            .try_exists()?
+            && crate::recovery::reset_idle(&db.dir, n).is_err()
+        {
+            failures.insert(n);
+        }
+    }
+    let ids=db.conn.prepare("SELECT id FROM effects WHERE kind='diagnostic' AND result IS NOT NULL AND NOT EXISTS (SELECT 1 FROM settings WHERE k='diagnostic_retired:'||effects.id) ORDER BY started")?
+   .query_map([],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for raw in ids {
+        let order = effect(db, Uuid::parse_str(&raw)?)?;
+        // Pre-upgrade workspaces are inventoried, with no inferred delete
+        // authority. Failed setup may have produced no directory at all.
+        if order.plan.root != workspace(db, order.plan.epoch, order.id) {
+            continue;
+        }
+        if !order.dir.join("workspace.json").try_exists()? && !order.plan.root.try_exists()? {
+            continue;
+        }
+        let result = (|| -> Result<()> {
+            let _lock = lock(&order.dir.join("run.lock"))?;
+            let Check::Closed(r) = order.check()? else {
+                bail!("unconfirmed worker drain")
+            };
+            let saved: String =
+                db.conn
+                    .query_row("select result from effects where id=?", [&raw], |row| {
+                        row.get(0)
+                    })?;
+            ensure!(
+                serde_json::to_string(&r)? == saved,
+                "guardian result changed"
+            );
+            retire(db, &order, expires, || unused(&order.plan.root))
+        })();
+        if result.is_err() {
+            failures.insert(order.plan.epoch);
+        }
+    }
+    ensure!(
+        failures.is_empty(),
+        "Agent or diagnostic cleanup pending for epochs {failures:?}"
+    );
+    Ok(())
+}
+
+#[derive(Default)]
+pub(crate) struct Sweeper {
+    task: Option<thread::JoinHandle<Result<()>>>,
+    next: i64,
+}
+impl Sweeper {
+    pub(crate) fn tick(&mut self, db: &State, expires: i64) -> Result<bool> {
+        let completed = self.task.as_ref().is_some_and(|h| h.is_finished());
+        if completed {
+            self.task
+                .take()
+                .unwrap()
+                .join()
+                .map_err(|_| anyhow::anyhow!("scratch cleanup interrupted"))??;
+            put(&db.conn, "scratch_checked", &now())?;
+        }
+        if self.task.is_none() && now() >= self.next {
+            self.next = now() + 60;
+            let db = db.maintenance()?;
+            self.task = Some(
+                thread::Builder::new()
+                    .name("scratch-reconcile".into())
+                    .spawn(move || {
+                        unsafe {
+                            libc::nice(19);
+                        }
+                        run(&db, expires)
+                    })?,
+            );
+        }
+        Ok(completed)
+    }
+    pub(crate) fn finish(self) -> Result<bool> {
+        let Some(t) = self.task else { return Ok(false) };
+        t.join()
+            .map_err(|_| anyhow::anyhow!("scratch cleanup interrupted"))??;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::fixture;
+    use super::*;
+
+    #[test]
+    fn restart_cannot_forget_disposal_or_delete_evidence_or_a_later_tree() -> Result<()> {
+        let (_t, db, mut e, ticket, old, order, r) = fixture()?;
+        let id = order.id;
+        let n = e.epoch;
+        reserve(&db, &mut e, &ticket, old.id, &order)?;
+        private(&order.plan.root)?;
+        created(&order)?;
+        publish(&order.dir.join("order.json"), &serde_json::to_vec(&order)?)?;
+        let test = order.plan.root.join("state");
+        private(&test)?;
+        fs::write(test.join("work"), b"scratch")?;
+        assert!(retire(&db, &order, i64::MAX, || Ok(())).is_err());
+        finish(&db, &mut e, &order, Some(&r))?;
+        let before = evidence(&db, n, &ticket)?;
+        assert!(retire(&db, &order, now() - 1, || Ok(())).is_err());
+        assert!(retire(&db, &order, i64::MAX, || bail!("open consumer")).is_err());
+        assert!(get::<Value>(&db.conn, &intent(id))?.is_some());
+        assert!(test.exists());
+        let path = db.dir.clone();
+        drop(db);
+        let db = State::open(&path, None, true)?;
+        put(&db.conn, "pause", &true)?;
+        assert!(retire(&db, &order, i64::MAX, || Ok(())).is_err());
+        put(&db.conn, "pause", &false)?;
+        retire(&db, &order, i64::MAX, || Ok(()))?;
+        assert!(!test.exists());
+        assert!(old.plan.snapshot_path().is_file());
+        assert_eq!(evidence(&db, n, &ticket)?, before);
+        assert!(get::<Value>(&db.conn, &marker(id))?.is_some());
+        assert!(get::<Value>(&db.conn, &intent(id))?.is_none());
+        private(&test)?;
+        retire(&db, &order, i64::MAX, || panic!())?;
+        assert!(test.exists());
+        Ok(())
+    }
+    #[test]
+    fn no_delete_on_missing_or_changed_proof_or_unmatched_exit() -> Result<()> {
+        for i in 0..6 {
+            let (_t, db, mut e, ticket, old, order, r) = fixture()?;
+            reserve(&db, &mut e, &ticket, old.id, &order)?;
+            private(&order.plan.root)?;
+            created(&order)?;
+            publish(&order.dir.join("order.json"), &serde_json::to_vec(&order)?)?;
+            finish(&db, &mut e, &order, (i != 0).then_some(&r))?;
+            match i {
+                1 => fs::write(order.dir.join("order.json"), b"invalid")?,
+                2 => fs::remove_file(order.dir.join("workspace.json"))?,
+                3 => fs::write(order.dir.join("diagnostic-drain.json"), b"{}")?,
+                4 => {
+                    db.conn.execute(
+                        "UPDATE effects SET result=result||' ' WHERE kind='diagnostic'",
+                        [],
+                    )?;
+                }
+                5 => {
+                    let path = order.dir.join("workspace.json");
+                    let mut bytes = fs::read(&path)?;
+                    bytes.push(b' ');
+                    fs::write(path, bytes)?;
+                }
+                _ => {}
+            }
+            assert!(retire(&db, &order, i64::MAX, || panic!()).is_err());
+            assert!(order.plan.root.exists());
+            assert!(get::<Value>(&db.conn, &marker(order.id))?.is_none());
+        }
+        Ok(())
+    }
+}

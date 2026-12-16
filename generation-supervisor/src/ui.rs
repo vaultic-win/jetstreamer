@@ -33,6 +33,7 @@ use uuid::Uuid;
 
 mod compact;
 mod dashboard;
+mod inventory;
 mod marker;
 mod offload;
 mod usage;
@@ -515,6 +516,7 @@ struct View {
     forecasts: BTreeMap<u64, Forecast>,
     plan: Option<Plan>,
     storage: Vec<StorageSummary>,
+    allocation: Option<crate::accounting::Report>,
     transfer_counts: BTreeMap<uuid::Uuid, offload::Counts>,
     history: Vec<Revision>,
     landed: BTreeMap<u64, i64>,
@@ -699,6 +701,7 @@ impl View {
             }
         }
         let transfer_counts = offload::counts(&tx, &storage, generation)?;
+        let allocation = crate::accounting::latest(&tx)?;
         let mut history = vec![];
         {
             let mut stmt = tx.prepare(
@@ -849,6 +852,7 @@ impl View {
             plan,
             forecasts,
             storage,
+            allocation,
             transfer_counts,
             history,
             landed,
@@ -1944,7 +1948,7 @@ impl View {
         }
     }
     fn storage_list(&self, width: usize) -> List {
-        let items = self
+        let mut items: Vec<_> = self
             .storage
             .iter()
             .map(|s| {
@@ -2035,11 +2039,18 @@ impl View {
                 }
             })
             .collect();
-        let columns = "Epoch  Kind       Copy               Bytes       Age";
+        items.splice(..0, self.inventory_items(width));
+        let columns = if self.allocation.is_some() {
+            "Epoch  Kind       State              Bytes  Age / Run"
+        } else {
+            "Epoch  Kind       Copy               Bytes       Age"
+        };
         let header = if width >= 112 {
             format!("{columns}   Transfer / release gate")
         } else if width >= columns.len() {
             columns.to_owned()
+        } else if self.allocation.is_some() {
+            " Ep Kind      Bytes / State".into()
         } else {
             "Epoch  Kind       Copy".into()
         };
@@ -4806,6 +4817,119 @@ mod tests {
         );
         row.phase = storage::Phase::Deleting;
         assert!(v.object_progress(&row, 36).unwrap().contains("0/4 objects"));
+        Ok(())
+    }
+
+    #[test]
+    fn storage_inventory_counts_once_and_keeps_earlier_diagnostic_runs() -> Result<()> {
+        use crate::accounting::{Entry, Report};
+        let (_dir, _db, reader) = sample()?;
+        let mut v = View::read(&reader)?;
+        assert!(v.allocation.is_none());
+        assert!(v.storage_list(75).items.is_empty());
+        let artifact = Uuid::new_v4();
+        let earlier = Uuid::new_v4().to_string();
+        let current = Uuid::new_v4().to_string();
+        let entry = |kind: &str, id: &str, status: &str, bytes| Entry {
+            epoch: Some(201),
+            kind: kind.into(),
+            id: id.into(),
+            status: status.into(),
+            bytes,
+            files: 2,
+            ..Default::default()
+        };
+        v.storage.push(StorageSummary {
+            id: artifact,
+            node: v.node.clone(),
+            epoch: 201,
+            kind: storage::Kind::Cache,
+            phase: storage::Phase::Retained,
+            creator: "cache".into(),
+            bytes: 500,
+            reason: "pinned".into(),
+            age_secs: 75,
+            consumers: vec![],
+            measured_free: None,
+            scratch_objects: None,
+            scratch_set: None,
+        });
+        v.allocation = Some(Report {
+            started: v.at - 35,
+            finished: v.at - 30,
+            complete: true,
+            bytes: 999,
+            entries: vec![
+                entry("artifact", &artifact.to_string(), "retained", 500),
+                entry("diagnostic", &current, "active", 120),
+                entry("diagnostic", &earlier, "drained", 350),
+                entry("agent", "lane-201", "retained", 29),
+            ],
+        });
+        let list = v.storage_list(100);
+        assert_eq!(list.items.len(), 5);
+        let summary = list.items[0].detail.join(" ");
+        for part in [
+            "999B allocated",
+            "30s ago",
+            "Idle agent scratch",
+            "Diagnostic   470B",
+            "Agent   29B",
+        ] {
+            assert!(summary.contains(part), "{part} in {summary}");
+        }
+        assert!(!summary.contains("stale"));
+        for (i, id, status) in [
+            (1, earlier.as_str(), "drained"),
+            (2, current.as_str(), "active"),
+            (3, "lane-201", "retained"),
+        ] {
+            let run = &list.items[i];
+            assert!(run.rows[0].contains(status) && run.rows[0].contains(id));
+            assert!(run.detail.join(" ").contains("2 files"));
+        }
+        assert_eq!(list.items[4].key, artifact.to_string());
+        Ok(())
+    }
+
+    #[test]
+    fn storage_inventory_marks_old_or_partial_reports_without_rendering_raw_labels() -> Result<()> {
+        let (_dir, _db, reader) = sample()?;
+        let mut v = View::read(&reader)?;
+        v.allocation = Some(crate::accounting::Report {
+            started: v.at - 902,
+            finished: v.at - 900,
+            complete: false,
+            bytes: 32,
+            entries: ["agent", "diagnostic", "/PRIVATE"]
+                .into_iter()
+                .map(|kind| crate::accounting::Entry {
+                    kind: kind.into(),
+                    epoch: None,
+                    id: "/PRIVATE/run".into(),
+                    status: "PRIVATE\x1b[31m".into(),
+                    bytes: 10,
+                    files: 1,
+                    ..Default::default()
+                })
+                .collect(),
+        });
+        assert!(!v.storage_list(100).items[0].rows[0].contains("stale"));
+        v.at += 1;
+        for width in [27, 48, 54, 75, 112] {
+            let list = v.storage_list(width);
+            assert_eq!(list.items.len(), 3);
+            let summary = list.items[0].rows.join(" ");
+            for part in ["partial", "stale", "15m 01s ago"] {
+                assert!(summary.contains(part), "{summary}");
+            }
+            for item in list.items {
+                assert!(item.rows.iter().all(|line| line.chars().count() <= width));
+                for line in item.rows.iter().chain(&item.detail) {
+                    assert!(!line.contains("PRIVATE") && !line.contains('\x1b'));
+                }
+            }
+        }
         Ok(())
     }
 

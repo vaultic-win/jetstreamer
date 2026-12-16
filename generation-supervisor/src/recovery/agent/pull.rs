@@ -7,7 +7,7 @@
 //! including the applicable GitHub Actions regression job. The standalone
 //! supervisor is outside the root Cargo workspace, so its own test job is
 //! mandatory for changes there. Missing approval or CI evidence stays pending.
-use super::{Config, capture, goal::Focus};
+use super::{Config, capture, goal::Focus, session};
 use crate::state::sha;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -248,12 +248,7 @@ struct Gate<'a> {
 
 impl Gate<'_> {
     fn cmd(&self, path: &str) -> Command {
-        let mut c = Command::new(path);
-        c.current_dir(self.dir)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", self.dir);
-        c
+        session::command(path, self.dir)
     }
 
     fn run(&self, cmd: Command, input: &[u8]) -> Result<String> {
@@ -449,9 +444,7 @@ pub(super) fn advance(
     let Some(gh) = gh_pin() else {
         return Ok(unavailable);
     };
-    let temp = tempfile::Builder::new()
-        .prefix("pr-")
-        .tempdir_in(&cfg.root)?;
+    let temp = session::scratch(&cfg.root, epoch, session::Purpose::Pull)?;
     let gate = Gate {
         cfg,
         dir: temp.path(),

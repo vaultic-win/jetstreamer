@@ -2,6 +2,27 @@
 
 The supervisor tracks each artifact by UUID. New attempts use the campaign’s private artifact root. A separately released input from an imported lane stays at its original path until verified eviction. Keep the SQLite journal, proofs and backups on durable storage **outside** both trees. Losing the journal can make scratch data unrecoverable. Keep an independently restorable copy of state using `backup` and protect it like the original.
 
+## Inspect allocations and cleanup
+
+Open **Storage** in the monitor or read the latest persisted scan. To scan immediately, add `--scan` to the command below.
+
+```sh
+generation-supervisor --state "$HOME/.jetstreamer-private/generation-supervisor/foundation" disk-inventory
+```
+
+The running controller refreshes the scan every five minutes. A scan walks the campaign state and artifact roots, including hidden files, operation receipts, agent homes, restore staging, repair worktrees and every diagnostic in the effect journal. It counts allocated blocks once per inode, skips symlink targets and refuses mount crossings. An unreadable or changing tree can produce a partial report. The monitor warns after 15 minutes. The scan is observational. Available space comes from the filesystem. For imported lanes at external paths use `explain-storage`. Other campaigns, operator backups and external builds are outside the two scanned roots.
+
+| Entry | Cleanup rule |
+| --- | --- |
+| Agent workspace | Clear idle contents under the epoch lock, preserve leased jobs, chat, resume metadata and one handover. |
+| New diagnostic | Admit only with an empty epoch slot. Bind the new directory to the operation before copying. After drain, verify the result, journal, creation record, ownership, mount and no-consumer census. |
+| Pending removal | Record intent in SQLite before unlinking. Retry against the same directory identity, sync the parent, confirm absence, then record retirement. A crash after removal resumes at the absence check. |
+| Legacy hold, unconfirmed, orphan or reappeared | Keep visible for investigation. A filename, age or lack of a matching record cannot authorize deletion. |
+| Storage artifact or restore staging | Resolve through the existing storage journal and its verification and consumer gates. |
+| Operation files, state, receipts and chat | Retain as recovery and audit history. These can grow across rounds. |
+
+The executing repair controller reconciles eligible scratch on startup and every minute. Pause, drain, expired authority and disputed ownership prevent new cleanup. A refusal stays visible until a successful pass. A blocked scoped diagnostic prevents another disposable copy in that epoch. Old flat diagnostic paths remain bound to their original orders and lack the new creation receipt. The sweep leaves their bytes and the original failed attempts in place.
+
 ## Local setup
 
 Run the controller as the operator who owns the campaign and the personal gcloud login. Use a Linux host with local locking, SQLite WAL and full sync support, `/proc`, `openat2` and no-replace rename. Use absolute paths without symlinks. Keep the state and artifact roots separate, operator-owned and mode 0700. Keep other writers, nested mount points and unrelated files out of the artifact root. Retain the same node name, directory, device and mount identity across restarts.

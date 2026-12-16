@@ -270,7 +270,7 @@ mod tests {
         let mut next = order.clone();
         next.id = Uuid::new_v4();
         next.dir = db.dir.join("ops").join(next.id.to_string());
-        next.plan.root = workspace(&db, next.id);
+        next.plan.root = workspace(&db, e.epoch, next.id);
         private(&next.dir)?;
         assert!(reserve(&db, &mut e, &ticket, old.id, &next).is_err());
         next.runtime = 0;

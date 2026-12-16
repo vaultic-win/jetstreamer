@@ -1,4 +1,5 @@
 //! Linux managed trees. Use only the opened root and no-crossing descriptor lookups.
+pub(crate) mod disposable;
 use super::*;
 use std::{
     ffi::CString,
@@ -41,7 +42,7 @@ pub(super) fn identity(file: &File) -> Result<Identity> {
         mount,
     })
 }
-pub(super) fn private_root(root: &Path) -> Result<File> {
+pub(crate) fn private_root(root: &Path) -> Result<File> {
     ensure!(
         root.is_absolute() && root.parent().is_some() && fs::canonicalize(root)? == root,
         "require an exact private root"
@@ -100,7 +101,7 @@ fn open(dir: &File, path: &str, flags: i32, mode: u64) -> Result<File> {
     }
     Ok(unsafe { File::from_raw_fd(fd as i32) })
 }
-pub(super) fn open_dir(dir: &File, path: &str) -> Result<File> {
+pub(crate) fn open_dir(dir: &File, path: &str) -> Result<File> {
     open(dir, path, libc::O_RDONLY | libc::O_DIRECTORY, 0)
 }
 pub(super) fn read_file(dir: &File, path: &str) -> Result<File> {

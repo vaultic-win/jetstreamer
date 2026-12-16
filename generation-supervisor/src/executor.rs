@@ -563,7 +563,16 @@ impl Order {
                     child_ticks: owner.ticks,
                     exe: owner.exe.clone().into(),
                 };
+                let mut recorded = false;
                 self.plan.diagnostic_replay(snapshot, |copied, verified| {
+                    if !recorded {
+                        ensure!(
+                            copied == 0 && verified.is_none(),
+                            "missing initial workspace checkpoint"
+                        );
+                        crate::engine::diagnostic::cleanup::created(self)?;
+                        recorded = true;
+                    }
                     let verifying = verified.is_some();
                     let at = now();
                     if self.stall_timeout().is_some() {

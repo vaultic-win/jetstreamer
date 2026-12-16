@@ -420,6 +420,39 @@ fn strict_artifact_release_matrix() -> Result<()> {
 }
 
 #[test]
+fn repair_worktrees_keep_their_journaled_parent_across_restarts() -> Result<()> {
+    let host = Host::new()?;
+    let store = host.open(1)?;
+    let flat = store.allocate(274, Kind::Worktree, "old")?;
+    let scoped = store.allocate_epoch(274, Kind::Worktree, "new")?;
+    let other = store.allocate_epoch(295, Kind::Worktree, "other")?;
+    let root = host.tmp.path();
+    let parent = root.join("epoch-274");
+    assert!(store.begin(scoped).is_err());
+    assert_eq!(
+        store.recorded_path(scoped)?,
+        parent.join(scoped.to_string())
+    );
+    assert_eq!(store.recorded_path(flat)?, root.join(flat.to_string()));
+    drop(store);
+    let reopened = host.open(2)?;
+    assert_eq!(
+        reopened.recorded_path(scoped)?,
+        parent.join(scoped.to_string())
+    );
+    fs::rename(&parent, root.join("old-parent"))?;
+    fs::create_dir(&parent)?;
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700))?;
+    assert!(reopened.recorded_path(scoped).is_err());
+    assert_eq!(reopened.recorded_path(flat)?, root.join(flat.to_string()));
+    assert_eq!(
+        reopened.recorded_path(other)?,
+        root.join("epoch-295").join(other.to_string())
+    );
+    Ok(())
+}
+
+#[test]
 fn registry_does_not_grant_arbitrary_paths() -> Result<()> {
     let host = Host::new()?;
     let s = host.open(5)?;

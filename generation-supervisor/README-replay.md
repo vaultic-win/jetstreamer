@@ -176,6 +176,14 @@ For ongoing repairs, replace `--investigate-replay` with `--repair-lanes` on the
 
 Agents can send a short message such as `Status: Investigating account discrepancy` during an investigation or update `activity` when returning a decision. Use a few words when the work changes, up to 64 plain ASCII characters. An empty update keeps the previous message across turns and controller restarts. Updates have no effect on retries, replay progress or stall detection.
 
+### What survives a repair round
+
+Managed Codex processes run with a Linux Landlock filesystem policy (ABI 3 or newer). They can execute the enrolled CLI, read the public files needed for DNS, TLS and time, and access their own epoch home. The advisor gets only its disposable subdirectory. Startup fails closed if the policy cannot be installed. The provider needs network access. Landlock alone does not isolate networking or every metadata operation. Manual operator sessions use the session lock and a read-only CLI.
+
+The controller creates each job under `lane-agents/epoch-N/scratch` and sets private temporary and cache paths. The managed thread has a read-only workspace, receives filtered evidence and cannot run shell commands. The controller clears the workspace and removes temporary files, logs and caches on entry, exit and idle reconciliation. A live session lock or job lease protects active work. Conversation history, the thread and goal databases, resume markers, locks and provider configuration survive. Separate Git review and test worktrees remain subject to their own artifact checks.
+
+On start and resume, agents learn that their work area will be cleared. The controller can save one optional `handover.md` from the final JSON `handover` string. It accepts at most 2,048 ASCII characters of plain text. An empty string clears it. An invalid or missing field leaves the prior note alone. The note is untrusted context and grants no permission to retry, delete or publish.
+
 ### Reproduce a failure in its lane
 
 Append `--repair-lanes --diagnostic-replays` to the existing `run --follow --repair-source … --revision …` command. Use the same campaign state. The controller handles failures on its own polling cycle, independently of external health checks.
@@ -184,7 +192,7 @@ After a confirmed drain, an unexplained local replay failure gets first choice o
 
 The three hours above govern scheduling priority only. A new diagnostic runs as long as work advances. Its guardian uses a monotonic 30-minute inactivity timer that survives controller restarts. Copying and rehashing the private snapshot, increasing slot, transaction or account counters and newly applied entries count as progress. Repeated samples, elapsed time, reported rates and agent messages cannot extend the timer. A GCS login wait occurs before source work and has no expiry. A GCS outage cannot extend a local replay’s stall timer.
 
-The guardian runs the original replay under the same account in `diagnostics/<operation-id>`. Each failed attempt normally gets one diagnostic. Older live guardians keep their original signed deadlines. After confirmed drain, one new diagnostic may start from the retained snapshot if a checked receipt proves the old three-hour cap stopped an advancing run, the original ticket remains eligible and the normal admission checks pass. It uses a fresh directory and preserves the old evidence. Pressure makes diagnostic work yield first. Stopping a run grants no disk credit.
+The guardian runs the original replay under the same account in `diagnostics/epoch-<epoch>/<operation-id>`. Each failed attempt normally gets one diagnostic. Older live guardians keep their original signed deadlines. After confirmed drain, one new diagnostic may start from the retained snapshot if a checked receipt proves the old three-hour cap stopped an advancing run, the original ticket remains eligible and the normal admission checks pass. It uses a fresh directory and preserves the old evidence. Pressure makes diagnostic work yield first. Stopping a run grants no disk credit.
 
 The epoch remains in repair. Its existing thread sees progress and the checked result. The TUI separates diagnostic rates from production. A diagnostic can finish early, fail or time out before it reaches the original failure. Its output cannot be promoted, published or counted as a production attempt. A production retry still requires the ordinary handback and admission checks. The timer alone never authorizes offload. Parking a managed repair requires a current request from its agent, critical disk pressure confirmed by both the plan and the filesystem, and normal storage authorization.
 

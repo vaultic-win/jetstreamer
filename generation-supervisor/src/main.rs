@@ -96,6 +96,12 @@ enum Cmd {
         #[arg(long)]
         sha256: String,
     },
+    /// Physical disk use including every diagnostic, agent and unassigned tree.
+    DiskInventory {
+        /// Scan both roots now without changing the controller or its journal.
+        #[arg(long)]
+        scan: bool,
+    },
     /// Inspect managed artifacts, retirement gates and scratch copies.
     ExplainStorage {
         #[arg(long)]
@@ -715,6 +721,17 @@ fn main() -> Result<()> {
                         }
                     }
                     Ok(())
+                }
+                Cmd::DiskInventory { scan } => {
+                    use generation_supervisor::accounting;
+                    let report = if scan {
+                        accounting::scan(&db)?
+                    } else {
+                        accounting::latest(&db.conn)?.context(
+                            "inventory pending, use --scan for an immediate read-only scan",
+                        )?
+                    };
+                    print(&report)
                 }
                 Cmd::ExplainStorage { node } => print(&storage::explain(
                     &db.conn,

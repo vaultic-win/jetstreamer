@@ -125,6 +125,7 @@ mod tests {
         let mut reply = Reply {
             thread: Uuid::new_v4(),
             decision: Decision {
+                handover: None,
                 activity: None,
                 outcome: Outcome::RequestMoreTime,
                 focus,

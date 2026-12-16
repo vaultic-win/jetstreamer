@@ -789,6 +789,7 @@ mod tests {
             let reply = Reply {
                 decision: goal::Decision {
                     outcome,
+                    handover: None,
                     activity: Some("Checking frame order".into()),
                     restart_stage: false,
                     basis: if outcome == Outcome::ResolvedRetry {

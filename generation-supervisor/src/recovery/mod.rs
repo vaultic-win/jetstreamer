@@ -6,6 +6,7 @@ mod capacity;
 pub(crate) mod chat;
 pub(crate) mod investigation;
 pub(crate) mod lane;
+pub(crate) use agent::goal::reset_idle;
 pub(crate) use capacity::group;
 mod checkpoint;
 mod checks;

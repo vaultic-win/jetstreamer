@@ -1,4 +1,5 @@
 //! Durable Jetstreamer epoch orchestration.
+pub mod accounting;
 pub mod auth;
 pub mod dashboard;
 pub mod engine;

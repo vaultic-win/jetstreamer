@@ -1,9 +1,10 @@
 //! A diagnostic is a child of the failed attempt, never a new production
 //! attempt. It uses the normal effect fence, scope and physical drain. Only
-//! the repair thread gets its evidence. It has no delivery or cleanup path.
+//! the repair thread gets its evidence. Only its disposable workspace can be reaped.
 use super::*;
 use rusqlite::OptionalExtension;
 use storage::policy::REPAIR_SECONDS;
+pub(crate) mod cleanup;
 mod legacy;
 
 #[derive(Serialize, Deserialize)]
@@ -71,8 +72,11 @@ pub(crate) fn consistent(db: &State, e: &Epoch, ticket: &str, original: Uuid) ->
     }
 }
 
-fn workspace(db: &State, id: Uuid) -> PathBuf {
-    db.dir.join("diagnostics").join(id.to_string())
+fn workspace(db: &State, epoch: u64, id: Uuid) -> PathBuf {
+    db.dir
+        .join("diagnostics")
+        .join(format!("epoch-{epoch}"))
+        .join(id.to_string())
 }
 
 fn validate(db: &State, e: &Epoch, run: &Run, order: &Order) -> Result<()> {
@@ -84,7 +88,10 @@ fn validate(db: &State, e: &Epoch, run: &Run, order: &Order) -> Result<()> {
             && order.digest()? == run.spec
             && matches!(&order.action, Action::DiagnosticReplay { .. })
             && order.plan.storage.is_none()
-            && order.plan.root == workspace(db, order.id)
+            // Older orders pin the flat path in their signed digest. Never
+            // move a workspace or substitute the other layout for a record.
+            && (order.plan.root == workspace(db, e.epoch, order.id)
+                || order.plan.root == db.dir.join("diagnostics").join(order.id.to_string()))
             && order.dir == db.dir.join("ops").join(order.id.to_string()),
         "diagnostic binding mismatch"
     );
@@ -232,11 +239,16 @@ pub(super) fn finish(
         )
     };
     // A crash between the file and SQLite must be replayable byte-for-byte.
-    let proof = json!({"operation":order.id,"original":run.original,"ticket":run.ticket,
+    let mut proof = json!({"operation":order.id,"original":run.original,"ticket":run.ticket,
         "epoch":e.epoch,"attempt":e.attempt,"spec_sha256":run.spec,"result_sha256":sha(&raw),
         "sample":e.sample,"lost":r.is_none(),"physically_drained":r.is_some(),
         "state":status});
     if r.is_some() {
+        if order.plan.root == workspace(db, e.epoch, order.id)
+            && let Ok(hash) = cleanup::claim_hash(order)
+        {
+            proof["workspace_sha256"] = json!(hash);
+        }
         publish(
             &order.dir.join("diagnostic-drain.json"),
             &serde_json::to_vec(&proof)?,
@@ -296,7 +308,26 @@ pub(crate) fn acquired_snapshot(db: &State, e: &Epoch, old: &Order) -> Result<re
     Ok(file)
 }
 
+// At most one outstanding private workspace per epoch, even across
+// tickets and attempts. A crash or a cleanup veto cannot create a growing
+// queue of new multi-GB copies. Old flat roots are never reused.
+fn empty_workspace_slot(db: &State, n: u64) -> Result<bool> {
+    let dir = db.dir.join("diagnostics").join(format!("epoch-{n}"));
+    if !dir.try_exists()? {
+        return Ok(true);
+    }
+    let fd = storage::local::private_root(&dir)?;
+    use std::os::fd::AsRawFd;
+    Ok(fs::read_dir(format!("/proc/self/fd/{}", fd.as_raw_fd()))?
+        .next()
+        .is_none())
+}
+
 fn reserve(db: &State, e: &mut Epoch, ticket: &str, original: Uuid, order: &Order) -> Result<()> {
+    ensure!(
+        order.plan.root == workspace(db, e.epoch, order.id) && empty_workspace_slot(db, e.epoch)?,
+        "new diagnostic requires an empty epoch workspace"
+    );
     let run = Run {
         ticket: ticket.into(),
         original,
@@ -352,6 +383,9 @@ fn launch(
     {
         return Ok(false);
     }
+    if !empty_workspace_slot(db, n)? {
+        return Ok(false);
+    }
     if let Some(prior) = load(&db.conn, &e)?
         && !legacy::replaceable(db, &e, ticket, &prior)?
     {
@@ -404,8 +438,10 @@ fn launch(
     let source = snapshot(db, &e, &old, &s)?;
     let id = Uuid::new_v4();
     p.storage = None;
-    p.root = workspace(db, id);
+    p.root = workspace(db, n, id);
     let parent = p.root.parent().context("missing diagnostic parent")?;
+    // Refuse a substituted ancestor before creating an epoch directory.
+    private(&db.dir.join("diagnostics"))?;
     private(parent)?;
     ensure!(
         fs::metadata(parent)?.dev() == fs::metadata(&db.config.root)?.dev()
@@ -528,7 +564,7 @@ mod tests {
         order.id = Uuid::new_v4();
         order.runtime = 10_800;
         order.plan.storage = None;
-        order.plan.root = workspace(&db, order.id);
+        order.plan.root = workspace(&db, n, order.id);
         order.dir = db.dir.join("ops").join(order.id.to_string());
         private(&order.dir)?;
         order.action = Action::DiagnosticReplay {
@@ -548,6 +584,54 @@ mod tests {
         r.owner.iid = order.id.simple().to_string();
         put(&db.conn, "pause", &false)?;
         Ok((root, db, e, id, old, order, r))
+    }
+
+    #[test]
+    fn each_epoch_has_one_scoped_slot_even_after_a_crash() -> Result<()> {
+        let (_root, db, mut e, ticket, original, order, _) = fixture()?;
+        let previous = workspace(&db, e.epoch, Uuid::new_v4());
+        private(&previous)?;
+        assert!(!empty_workspace_slot(&db, e.epoch)?);
+        assert!(empty_workspace_slot(&db, e.epoch + 1)?);
+        assert!(reserve(&db, &mut e, &ticket, original.id, &order).is_err());
+        assert!(e.operation.is_none());
+        fs::remove_dir(previous)?;
+        assert!(empty_workspace_slot(&db, e.epoch)?);
+        reserve(&db, &mut e, &ticket, original.id, &order)?;
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_workspace_is_valid_only_for_its_original_bound_order() -> Result<()> {
+        let (_root, db, mut e, ticket, original, mut order, _) = fixture()?;
+        let base = db.dir.join("diagnostics");
+        let leaf = order.id.to_string();
+        let scoped = base.join(format!("epoch-{}", e.epoch)).join(&leaf);
+        assert_eq!(order.plan.root, scoped);
+        order.plan.root = base.join(&leaf);
+        let mut saved = Run {
+            ticket: ticket.clone(),
+            original: original.id,
+            operation: order.id,
+            spec: order.digest()?,
+            prior_sample: e.sample.clone(),
+            prior_since: e.since,
+            receipt: None,
+        };
+        validate(&db, &e, &saved, &order)?;
+        assert!(reserve(&db, &mut e, &ticket, original.id, &order).is_err());
+        order.plan.root = scoped;
+        assert!(validate(&db, &e, &saved, &order).is_err());
+        for wrong in [
+            base.join(format!("epoch-{}", e.epoch + 1)).join(&leaf),
+            workspace(&db, e.epoch, Uuid::new_v4()),
+        ] {
+            order.plan.root = wrong;
+            saved.spec = order.digest()?;
+            assert!(validate(&db, &e, &saved, &order).is_err());
+            assert!(reserve(&db, &mut e, &ticket, original.id, &order).is_err());
+        }
+        Ok(())
     }
 
     #[test]
