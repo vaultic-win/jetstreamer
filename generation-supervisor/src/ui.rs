@@ -4597,9 +4597,9 @@ mod tests {
             .join("\n");
         for expected in [
             "Disk used · 65.0% · 1.4TB free",
-            "78.0%",
-            "64.0%",
-            "50.0%",
+            "100% │",
+            "50% │",
+            " 0% │",
             "1m 00s",
         ] {
             assert!(plot.contains(expected), "{expected} in {plot}");
@@ -4608,7 +4608,7 @@ mod tests {
         // the two readings at +20s wins and the time gaps remain empty.
         let bottom = graph[3].to_string();
         let bars: Vec<_> = bottom
-            .split_once("50.0% │")
+            .split_once(" 0% │")
             .unwrap()
             .1
             .chars()
@@ -4616,8 +4616,18 @@ mod tests {
             .enumerate()
             .filter(|(_, c)| *c != ' ')
             .collect();
-        assert_eq!(bars, [(0, '▁'), (9, '█'), (27, '█')]);
-        assert_eq!(plot.matches('█').count(), 4);
+        assert_eq!(bars, [(0, '█'), (9, '█'), (27, '█')]);
+        let levels = |row: usize, label: &str| {
+            let text = graph[row].to_string();
+            let mut cells = text.split_once(label).unwrap().1.chars();
+            [
+                cells.next().unwrap(),
+                cells.nth(8).unwrap(),
+                cells.nth(17).unwrap(),
+            ]
+        };
+        assert_eq!(levels(2, "50% │"), ['▄', '█', '█']);
+        assert_eq!(levels(1, "100% │"), [' ', '▃', ' ']);
         assert!(!plot.contains("80.0%"));
         let wide = v.compact_header(215, 52);
         assert!(
@@ -4657,8 +4667,9 @@ mod tests {
         v.at = at + 4;
         let header = v.compact_header(80, 24);
         assert!(header[0].to_string().contains("Disk used · 50.0%"));
-        assert!(header[1].to_string().contains("51.0%"));
-        assert!(header[3].to_string().contains("49.0%"));
+        assert!(header[1].to_string().contains("100% │"));
+        assert!(header[2].to_string().contains("50% │▄"));
+        assert!(header[3].to_string().contains(" 0% │█"));
         for (free, title) in [(0, "100.0%"), (200, "0.0%")] {
             v.history[2].free = Some(free);
             let header = v.compact_header(68, 24);
@@ -4668,6 +4679,19 @@ mod tests {
                     .contains(&format!("Disk used · {title}"))
             );
             assert!(header[..6].iter().all(|line| line.width() == 68));
+            for (i, tick) in ["100% │", "50% │", " 0% │"].iter().enumerate() {
+                let row = header[i + 1].to_string();
+                let cells = row.split_once(tick).unwrap().1;
+                // The first reading stays at 50% even when the other
+                // endpoint changes from completely full to empty.
+                assert_eq!(cells.chars().next().unwrap(), [' ', '▄', '█'][i]);
+                let end = if free == 0 {
+                    '█'
+                } else {
+                    [' ', ' ', '·'][i]
+                };
+                assert_eq!(cells.chars().nth(21).unwrap(), end);
+            }
         }
         Ok(())
     }

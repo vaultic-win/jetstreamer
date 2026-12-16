@@ -126,7 +126,18 @@ fn b64(path: &Path) -> String {
 impl Archive {
     /// A 259 landing alone does not authorize dropping the paired private
     /// 260. Compare the preserved batch with the independently proven copy.
+    #[cfg(test)]
     pub(crate) fn covers_tail(&self, epoch: u64, sha: &str, length: u64) -> Result<bool> {
+        self.check_tail(false, epoch, sha, length)
+    }
+
+    pub(crate) fn check_tail(
+        &self,
+        resuming: bool,
+        epoch: u64,
+        sha: &str,
+        length: u64,
+    ) -> Result<bool> {
         let r: Receipt = serde_json::from_slice(&self.receipt.read()?)?;
         let [first, tail] = r.outcome.members.as_slice() else {
             return Ok(false);
@@ -146,7 +157,11 @@ impl Archive {
         {
             return Ok(false);
         }
-        r.check_pairs(self.path.parent().context("missing private output")?)?;
+        // An interrupted removal may have already unlinked the sidecar.
+        // Recovery instead verifies the whole frozen manifest and its exact remainder.
+        if !resuming {
+            r.check_pairs(self.path.parent().context("missing private output")?)?;
+        }
         Ok(true)
     }
 }

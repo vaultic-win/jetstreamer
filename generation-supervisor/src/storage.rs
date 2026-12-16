@@ -379,9 +379,17 @@ pub fn explain(db: &Connection, node: &str) -> Result<Vec<StorageSummary>> {
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
         let a: Artifact = serde_json::from_str(&row.get::<_, String>(0)?)?;
-        let reason = row
-            .get::<_, Option<String>>(2)?
-            .unwrap_or_else(|| a.reason());
+        let reason = match row.get::<_, Option<String>>(2)? {
+            Some(blocker) => blocker,
+            None if a.kind == Kind::Archive
+                && matches!(a.phase, Retained | Cleared)
+                && a.blocker(false).is_none()
+                && db.table_exists(None, "epochs")? =>
+            {
+                "awaiting fresh per-epoch R2 inventory".into()
+            }
+            None => a.reason(),
+        };
         let scratch_set = a.set.as_ref().map(|s| s.id()).transpose()?;
         let scratch_objects = scratch_set
             .filter(|_| matches!(a.phase, RemoteOnly | Restoring | Uploading | Verifying))
@@ -475,7 +483,7 @@ pub struct Store<'a> {
     // Never persisted. Generic recovery may not use a prior streaming fit.
     repair_batch: Option<manage::repair::Permit>,
     #[cfg(test)]
-    probe: Option<fn(&Path) -> Result<()>>,
+    pub(crate) probe: Option<fn(&Path) -> Result<()>>,
 }
 
 impl<'a> Store<'a> {
@@ -1021,7 +1029,68 @@ impl<'a> Store<'a> {
         }
     }
 
+    pub(crate) fn removing(&self, id: Uuid) -> Result<bool> {
+        Ok(self.load(id)?.phase == Removing)
+    }
+
+    /// Only the executing controller can supply a fresh delivery permit.
+    /// Never recover a half-removed archive using stale journal gates alone.
+    pub(crate) fn retire_landed(&self, permit: &crate::engine::landed::Permit<'_>) -> Result<()> {
+        let id = permit.id;
+        let mut a = self.load(id)?;
+        ensure!(
+            a.kind == Kind::Archive
+                && a.epoch == permit.archive.epoch
+                && a.creator == permit.creator
+                && a.lane.is_none()
+                && a.checkout.is_none()
+                && a.set.is_none()
+                && a.consumers.iter().all(|v| v == &permit.creator),
+            "archive registration changed or still in use"
+        );
+        if a.phase == Writing {
+            self.close(id)?;
+            a = self.load(id)?;
+        }
+        ensure!(
+            matches!(a.phase, Retained | Removing),
+            "archive is not local"
+        );
+        a.manifest
+            .check_landed(&permit.archive, permit.tail.as_ref())?;
+        for g in [
+            Gate::Drained,
+            Gate::NoStagedUsers,
+            Gate::RecoveryProved,
+            Gate::CanonicalLanding,
+            Gate::FullVerification,
+            Gate::PluginPlayback,
+        ] {
+            self.prove(id, g, &permit.proof)?;
+        }
+        self.prove(id, Gate::LeftBoundary, &permit.links[0])?;
+        self.prove(id, Gate::RightBoundary, &permit.links[1])?;
+        self.release(id, &permit.creator)?;
+        let mut a = self.load(id)?;
+        self.retire_inner(&mut a, false, Some(permit))
+    }
+
     fn retire(&self, a: &mut Artifact, parked: bool) -> Result<()> {
+        ensure!(
+            a.kind != Kind::Archive
+                || (parked && a.auto_archive())
+                || !self.db.table_exists(None, "epochs")?,
+            "managed archive needs fresh R2 confirmation"
+        );
+        self.retire_inner(a, parked, None)
+    }
+
+    fn retire_inner(
+        &self,
+        a: &mut Artifact,
+        parked: bool,
+        landing: Option<&crate::engine::landed::Permit<'_>>,
+    ) -> Result<()> {
         if let Some(reason) = a.blocker(parked) {
             bail!("{reason}")
         }
@@ -1031,26 +1100,20 @@ impl<'a> Store<'a> {
         let resuming = matches!(a.phase, Removing | Evicting);
         if !resuming {
             self.verify_dir(a)?;
-            ensure!(
-                local::snapshot(&parent, &name)? == a.manifest,
-                "identity differs from frozen manifest"
-            );
+            if let Some(permit) = landing {
+                // close() hashed every file. Rebind every inode, size, mtime
+                // and ctime instead of streaming the entire epoch twice.
+                local::check_metadata(&parent, &name, &a.manifest)?;
+                permit.confirm(false)?;
+            } else {
+                ensure!(
+                    local::snapshot(&parent, &name)? == a.manifest,
+                    "identity differs from frozen manifest"
+                );
+            }
             self.check_unused(a)?;
             a.before = Some(fs2::available_space(&self.root)?);
             let proof = serde_json::to_string(&(a.manifest.digest()?, a.before, &a.proofs))?;
-            if a.kind == Kind::Archive
-                && !(parked && a.auto_archive())
-                && self.db.table_exists(None, "epochs")?
-            {
-                crate::engine::archive_eligible(
-                    self.db,
-                    a.epoch,
-                    a.id,
-                    a.proofs
-                        .get(&Gate::CanonicalLanding)
-                        .context("missing archive landing")?,
-                )?;
-            }
             self.lane_fence(a)?;
             self.save(a, intent, "local removal intent", &proof)?;
         }
@@ -1069,10 +1132,17 @@ impl<'a> Store<'a> {
                 &a.manifest,
                 resuming,
                 |absent| {
+                    if resuming && let Some(permit) = landing {
+                        permit.confirm(true)?;
+                    }
                     self.check_remainder(a, absent)?;
                     self.lane_fence(a)
                 },
                 || {
+                    if let Some(permit) = landing {
+                        self.fence()?;
+                        permit.fence()?;
+                    }
                     if a.lane.is_some() {
                         self.verify_dir(a)?;
                     }
@@ -1104,6 +1174,13 @@ impl<'a> Store<'a> {
         self.fence()?;
         for item in explain(self.db, &self.node)? {
             let mut a = self.load(item.id)?;
+            if a.kind == Kind::Archive
+                && matches!(a.phase, Retained | Cleared | Removing)
+                && self.db.table_exists(None, "epochs")?
+            {
+                // The landing queue drives permanent removal and recovery.
+                continue;
+            }
             let result = match a.phase {
                 Retained | Cleared if a.blocker(false).is_none() => self.retire(&mut a, false),
                 Removing => self.retire(&mut a, false),

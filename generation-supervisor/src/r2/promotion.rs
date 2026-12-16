@@ -466,6 +466,10 @@ fn validate_documents(
 /// not grant landing credit, execute a reader or require an archive inode.
 /// Both peers must be undisputed and in the same enrolled destination.
 pub fn checked_boundary(proof: &Value, epoch: u64) -> Result<Value> {
+    checked_output(proof, epoch, None)
+}
+
+pub(crate) fn checked_output(proof: &Value, epoch: u64, archive: Option<&Path>) -> Result<Value> {
     campaign(epoch)?;
     let destination: Destination = serde_json::from_value(proof["destination"].clone())?;
     destination.validate()?;
@@ -504,6 +508,10 @@ pub fn checked_boundary(proof: &Value, epoch: u64) -> Result<Value> {
         part_size_mib: r.multipart_part_size >> 20,
         concurrency: 1,
     };
+    ensure!(
+        archive.is_none_or(|p| p == d.directory.join(&r.archive_key)),
+        "local verification was for a different output"
+    );
     d.args(true)?;
     validate_documents(&d, &r, &remote, reports, &local, false)?;
     let stream: [u8; 32] = serde_json::from_value(
@@ -659,6 +667,9 @@ impl LiveR2 {
 }
 
 #[cfg(test)]
+pub(crate) use tests::test_landing;
+
+#[cfg(test)]
 mod tests {
     use super::super::{
         journal::commit,
@@ -667,15 +678,76 @@ mod tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt};
 
+    // The first slot is skipped. Capture the two neighboring finalized links
+    // separately from the reader expectation, just as the coordinator sees them.
+    fn finalized_links(root: &Path, first: u64, last: u64) -> Result<Vec<Bound>> {
+        let mut refs = Vec::new();
+        let mut capture = |name: &str, method: &str, params: Value, result: Value| -> Result<()> {
+            let id = refs.len() + 1;
+            let response = commit(
+                root,
+                &format!("{name}.json"),
+                &serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))?,
+            )?;
+            let request = commit(
+                root,
+                &format!("{name}-request.json"),
+                &serde_json::to_vec(&json!({
+                    "endpoint":"https://api.mainnet-beta.solana.com",
+                    "started_unix_seconds":1,"received_unix_seconds":2,
+                    "request":{"jsonrpc":"2.0","id":id,"method":method,"params":params},
+                    "response_sha256":response.sha256
+                }))?,
+            )?;
+            refs.extend([request, response]);
+            Ok(())
+        };
+        capture(
+            "first-block-census",
+            "getBlocks",
+            json!([first,first+1023,{"commitment":"finalized"}]),
+            json!((first + 1..=first + 1023).collect::<Vec<_>>()),
+        )?;
+        capture(
+            "terminal-block-census",
+            "getBlocks",
+            json!([last-1023,last+1024,{"commitment":"finalized"}]),
+            json!((last - 1023..=last + 1024).collect::<Vec<_>>()),
+        )?;
+        for (name, slot, parent, height, key) in [
+            ("parent-block", first - 2, first - 3, first - 2, 1u8),
+            ("first-block", first + 1, first - 2, first - 1, 2),
+            ("terminal-block", last, last - 1, last - 2, 4),
+            ("successor-block", last + 1, last, last - 1, 5),
+        ] {
+            capture(
+                name,
+                "getBlock",
+                json!([slot,{"commitment":"finalized","transactionDetails":"none","rewards":false,"maxSupportedTransactionVersion":0}]),
+                json!({
+                    "blockhash":bs58::encode([key; 32]).into_string(),
+                    "previousBlockhash":bs58::encode([key - 1; 32]).into_string(),
+                    "blockHeight":height,"parentSlot":parent,"blockTime":1
+                }),
+            )?;
+        }
+        Ok(refs)
+    }
+
     fn fixture(root: &Path) -> Result<(Delivery, Pair)> {
-        let epoch = 227;
+        let directory = root.join("output");
+        fs::create_dir(&directory)?;
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+        fixture_in(root, directory, 227)
+    }
+
+    fn fixture_in(root: &Path, directory: PathBuf, epoch: u64) -> Result<(Delivery, Pair)> {
         let first = epoch * SLOTS;
         let last = first + SLOTS - 1;
-        let directory = root.join("output");
         let receipt_directory = root.join("receipts");
         let scratch = root.join("reports");
-        let reports = scratch.join("epoch-227-test");
-        for d in [&directory, &receipt_directory, &scratch, &reports] {
+        let reports = scratch.join(format!("epoch-{epoch}-test"));
+        for d in [&receipt_directory, &scratch, &reports] {
             fs::create_dir(d)?;
             fs::set_permissions(d, fs::Permissions::from_mode(0o700))?;
         }
@@ -720,15 +792,17 @@ mod tests {
                 "cargo_features":[],"rustc_flags":[],"minimum_thread_stack_bytes":null
             }),
         )?;
-        let hash = bs58::encode([44; 32]).into_string();
+        let parent_hash = bs58::encode([1; 32]).into_string();
+        let terminal_hash = bs58::encode([4; 32]).into_string();
         let parent = first - 2;
+        let refs = finalized_links(root, first, last)?;
         let boundary = writer(
             root,
             "boundary.json",
             json!({
                 "schema":"horizon-current-reader-epoch-expectation-v1","epoch":epoch,
-                "parent_slot":parent,"parent_blockhash":hash,"terminal_slot":last,"terminal_blockhash":hash,
-                "independent_evidence":[evidence],"provenance_sha256":null
+                "parent_slot":parent,"parent_blockhash":parent_hash,"terminal_slot":last,"terminal_blockhash":terminal_hash,
+                "independent_evidence":refs,"provenance_sha256":null
             }),
         )?;
         let plan = writer(
@@ -737,7 +811,7 @@ mod tests {
             json!({"schema":"horizon-current-reader-plan-v1","reader_commit":revision,
             "origin_url":"git@example.invalid:owner/test.git","repository":root,"threads":4,
             "minimum_free_bytes":100,"maximum_archive_bytes":1000,"pipeline":pipeline,"full_verifier":full,"qualification":q,
-            "epoch_expectations":{"227":boundary},"scratch_directory":scratch}),
+            "epoch_expectations":{(epoch.to_string()):boundary},"scratch_directory":scratch}),
         )?;
         let inventory = writer(
             &reports,
@@ -790,7 +864,7 @@ mod tests {
                 "schema":"horizon-current-reader-local-acceptance-v1","fetched_branch_commit":revision,
                 "reader_plan":plan,"full_verifier":full,"full_exit_code":0,"source_equivalence":equivalence,
                 "minimum_thread_stack_bytes":null,"local_playback":local,
-                "full_invocation":[directory.join(&key),"--full","--threads","4","--anchor",parent.to_string(),hash,"--expected-terminal",last.to_string(),hash]
+                "full_invocation":[directory.join(&key),"--full","--threads","4","--anchor",parent.to_string(),parent_hash,"--expected-terminal",last.to_string(),terminal_hash]
             }),
         )?;
         let remote = writer(
@@ -807,7 +881,7 @@ mod tests {
         )?;
         writer(
             &receipt_directory,
-            "epoch-227.r2.json",
+            &format!("epoch-{epoch}.r2.json"),
             json!({
                 "schema":"jetstreamer-horizon-r2-receipt-v1","bucket":BUCKET,"epoch":epoch,"archive_key":key,
                 "checksum_key":checksum_key(epoch)?,"archive_length":bytes.len(),"archive_sha256":sha,
@@ -827,12 +901,25 @@ mod tests {
             pair,
         ))
     }
+    pub(crate) fn test_landing(base: &Path, output: &Path) -> Result<Value> {
+        let root = base.join("landing-296");
+        fs::create_dir_all(&root)?;
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        let (_, proof, _) = assemble(fixture_in(&root, output.to_owned(), 296)?)?;
+        let proof = json!(proof);
+        checked_boundary(&proof, 296)?;
+        Ok(proof)
+    }
+
     fn assembled(root: &Path) -> Result<(Delivery, VerifiedDelivery, String)> {
-        let (d, pair) = fixture(root)?;
+        assemble(fixture(root)?)
+    }
+
+    fn assemble((d, pair): (Delivery, Pair)) -> Result<(Delivery, VerifiedDelivery, String)> {
         let (r, receipt, local, _, composite) = verify_chain(&d)?;
         verify_remote(&r, &pair)?;
         let proof = VerifiedDelivery {
-            epoch: 227,
+            epoch: d.epoch,
             destination: super::super::tests::dest(),
             receipt,
             local,
@@ -840,7 +927,7 @@ mod tests {
             reader_plan: d.reader_plan.clone(),
             pair,
             archive_sha256: r.archive_sha256.clone(),
-            sidecar_body_sha256: digest(&checksum_bytes(227, &r.archive_sha256)?),
+            sidecar_body_sha256: digest(&checksum_bytes(d.epoch, &r.archive_sha256)?),
             stream_digest: hex::encode([7; 32]),
             verified_unix_seconds: r.verified_unix_seconds,
         };

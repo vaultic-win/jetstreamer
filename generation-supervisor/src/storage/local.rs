@@ -254,6 +254,99 @@ impl Entry {
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Manifest(pub Vec<Entry>);
 impl Manifest {
+    pub(super) fn check_landed(
+        &self,
+        archive: &crate::replay::Archive,
+        tail: Option<&crate::r2::Pair>,
+    ) -> Result<()> {
+        use crate::r2;
+        let mut expected = BTreeMap::new();
+        let mut add = |n: u64, digest: &str, bytes: u64| -> Result<()> {
+            let checksum = r2::checksum_bytes(n, digest)?;
+            expected.insert(r2::archive_key(n)?, (bytes, digest.to_owned()));
+            expected.insert(
+                r2::checksum_key(n)?,
+                (checksum.len() as u64, sha(&checksum)),
+            );
+            Ok(())
+        };
+        add(archive.epoch, &archive.sha256, archive.bytes)?;
+        if let Some(other) = tail {
+            let row = other.classify()?;
+            add(
+                other.epoch,
+                row.sidecar_sha256
+                    .as_deref()
+                    .context("missing tail checksum")?,
+                row.archive_length.context("missing tail length")?,
+            )?;
+        }
+        let key = r2::archive_key(archive.epoch)?;
+        let mut indexes = BTreeMap::new();
+        for item in &self.0 {
+            if item.path.is_empty() && item.directory {
+                continue;
+            }
+            if item.directory && item.path == "compact-indexes" {
+                continue;
+            }
+            if let Some(index) = item.path.strip_prefix("compact-indexes/") {
+                let (epoch, name) = index.split_once('/').unwrap_or((index, ""));
+                let n = epoch.parse::<u64>()?;
+                ensure!(
+                    n.to_string() == epoch
+                        && (archive.epoch - 1..=tail.map_or(archive.epoch, |p| p.epoch))
+                            .contains(&n),
+                    "foreign compact index directory"
+                );
+                if !item.directory {
+                    let (cid, _) = lanes::index_name(n, name).context("unknown compact index")?;
+                    ensure!(
+                        *indexes.entry(n).or_insert(cid) == cid
+                            && cid
+                                .bytes()
+                                .all(|c| c.is_ascii_lowercase() || (b'2'..=b'7').contains(&c)),
+                        "conflicting compact index"
+                    );
+                } else {
+                    ensure!(name.is_empty(), "unexpected nested index directory");
+                }
+                continue;
+            }
+            ensure!(!item.directory, "nested archive output");
+            if item.path == "genesis.bin" {
+                ensure!(
+                    item.size == 132_347
+                        && item.hash
+                            == "45296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef0",
+                    "unrecognized genesis"
+                );
+                continue;
+            }
+            if item.path == key {
+                let id = &archive.identity;
+                ensure!(
+                    item.id.dev == id.device
+                        && item.id.inode == id.inode
+                        && item.size == id.length
+                        && id.link_count == 1
+                        && id.uid == item.uid
+                        && id.gid == item.gid
+                        && item.mode == id.mode & 0o777
+                        && item.modified == (id.modified_seconds, id.modified_nanoseconds)
+                        && item.changed == (id.changed_seconds, id.changed_nanoseconds),
+                    "local archive differs from committed producer inode"
+                );
+            }
+            ensure!(
+                expected.remove(&item.path) == Some((item.size, item.hash.clone())),
+                "unverified file in archive output"
+            );
+        }
+        ensure!(expected.is_empty(), "missing local archive or sidecar");
+        Ok(())
+    }
+
     pub fn allocated(&self) -> u64 {
         self.0.iter().map(|e| e.allocated).sum()
     }

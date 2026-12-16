@@ -9,6 +9,7 @@ use crate::{
 use serde_json::{Value, json};
 
 mod auto;
+pub(super) use auto::index_name;
 pub use auto::migrate_lanes;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

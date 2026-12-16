@@ -27,6 +27,8 @@ use std::{
 use uuid::Uuid;
 pub(crate) mod diagnostic;
 mod handoff;
+pub(crate) mod landed;
+mod landing_links;
 pub(crate) mod relief;
 mod routes;
 mod sizes;
@@ -2042,6 +2044,12 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
 /// Accept a boundary only from two independently qualified current-reader
 /// receipts. Both sides must describe exactly the same parent/block link.
 fn boundary(c: &Connection, left: u64, right: u64) -> Result<Option<String>> {
+    peer_link(c, left, right, None)
+}
+
+// A new landing can postdate the fleet cut. Its own authenticated pair
+// is checked separately under the local mutation lock before unlinking.
+fn peer_link(c: &Connection, left: u64, right: u64, fresh: Option<u64>) -> Result<Option<String>> {
     use rusqlite::OptionalExtension;
     let load = |epoch: u64| -> Result<Option<(Value, Value)>> {
         let raw:Option<String>=c.query_row("SELECT proof FROM landings JOIN epochs USING(epoch) WHERE epoch=? AND json_extract(data,'$.held')=0",[epoch],|r|r.get(0)).optional()?;
@@ -2060,12 +2068,16 @@ fn boundary(c: &Connection, left: u64, right: u64) -> Result<Option<String>> {
             }
             get(c, &format!("prior_delivery:{epoch}"))?.context("missing earlier proof")?
         };
-        let rows = get::<Vec<r2::Observation>>(c, "inventory")?.context("no accepted cut")?;
-        if !rows.iter().any(|o| {
-            o.pair.epoch == epoch
-                && proof["pair"] == json!(o.pair)
-                && proof["destination"] == json!(o.destination)
-        }) {
+        if fresh != Some(epoch)
+            && !get::<Vec<r2::Observation>>(c, "inventory")?
+                .unwrap_or_default()
+                .iter()
+                .any(|o| {
+                    o.pair.epoch == epoch
+                        && proof["pair"] == json!(o.pair)
+                        && proof["destination"] == json!(o.destination)
+                })
+        {
             return Ok(None);
         }
         let endpoint = r2::checked_boundary(&proof, epoch)?;
@@ -2092,7 +2104,7 @@ fn boundary(c: &Connection, left: u64, right: u64) -> Result<Option<String>> {
     let proof = json!({"schema":"generation-supervisor-boundary-v1","left":left,"right":right,"left_delivery":a["receipt"],"right_delivery":b["receipt"],"slot":end["terminal_slot"],"hash":end["terminal_blockhash"]});
     Ok(Some(evidence(c, left, "boundary", &proof)?))
 }
-fn private_tail_covered(c: &Connection, e: &Epoch) -> Result<bool> {
+fn private_tail_covered(c: &Connection, e: &Epoch, resuming: bool) -> Result<bool> {
     let Some(t) = e.private_tail else {
         return Ok(true);
     };
@@ -2130,7 +2142,8 @@ fn private_tail_covered(c: &Connection, e: &Epoch) -> Result<bool> {
     {
         return Ok(false);
     }
-    archive.covers_tail(
+    archive.check_tail(
+        resuming,
         n,
         pair.sidecar_sha256
             .as_deref()
@@ -2139,40 +2152,6 @@ fn private_tail_covered(c: &Connection, e: &Epoch) -> Result<bool> {
     )
 }
 
-/// Recheck dependencies at the point where the local collector takes
-/// the first irreversible step, including after an interrupted sweep.
-pub fn archive_eligible(c: &Connection, n: u64, artifact: Uuid, proof: &str) -> Result<()> {
-    let cut = get::<i64>(c, "inventory_at")?.context("no authenticated inventory")?;
-    ensure!(
-        (0..1800).contains(&(now() - cut)),
-        "stale release inventory"
-    );
-    let (state, stored): (String, String) = c.query_row(
-        "SELECT e.data,l.proof FROM epochs e JOIN landings l USING(epoch) WHERE e.epoch=?",
-        [n],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let e: Epoch = serde_json::from_str(&state)?;
-    ensure!(
-        e.phase == Phase::Landed
-            && e.landed.is_some()
-            && !e.imported
-            && !e.held
-            && e.status.is_none()
-            && e.operation.is_none()
-            && e.owner.is_none()
-            && e.artifacts.get(2) == Some(&artifact)
-            && sha(&stored) == proof,
-        "unconfirmed archive release"
-    );
-    ensure!(
-        boundary(c, n - 1, n)?.is_some()
-            && boundary(c, n, n + 1)?.is_some()
-            && private_tail_covered(c, &e)?,
-        "missing current adjacent boundary"
-    );
-    Ok(())
-}
 mod retirement;
 fn retire(
     db: &State,
@@ -2271,46 +2250,6 @@ fn retire(
                     }
                     s.release(id, &consumer)?;
                 }
-            }
-        }
-        if e.phase == Phase::Landed && e.status.is_none() && completed.is_some() {
-            let id = e.artifacts[2];
-            let row = entries.iter().find(|a| a.id == id).context("archive")?;
-            if matches!(
-                row.phase,
-                storage::Phase::Removed | storage::Phase::Removing
-            ) {
-                continue;
-            }
-            if !private_tail_covered(&db.conn, &e)? {
-                continue;
-            }
-            let s = store(db)?;
-            if row.phase == storage::Phase::Writing {
-                s.close(id)?;
-            }
-            let receipt: String =
-                db.conn
-                    .query_row("SELECT proof FROM landings WHERE epoch=?", [n], |r| {
-                        r.get(0)
-                    })?;
-            let hash = sha(&receipt);
-            for g in [
-                Gate::CanonicalLanding,
-                Gate::FullVerification,
-                Gate::PluginPlayback,
-                Gate::Drained,
-                Gate::NoStagedUsers,
-                Gate::RecoveryProved,
-            ] {
-                s.prove(id, g, &hash)?;
-            }
-            s.release(id, &creator)?;
-            if let Some(h) = boundary(&db.conn, n - 1, n)? {
-                s.prove(id, Gate::LeftBoundary, &h)?
-            }
-            if let Some(h) = boundary(&db.conn, n, n + 1)? {
-                s.prove(id, Gate::RightBoundary, &h)?
             }
         }
     }
@@ -3235,7 +3174,21 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 repoll = live.is_some_and(|p| p.expired(now()));
             }
             dirty = false;
-            if !repoll && !stop.load(Ordering::SeqCst) && between_batches {
+            // Reserve the first free maintenance turn for a verified landing.
+            // Read the durable queue even after restart or an interrupted status CAS.
+            if !stop.load(Ordering::SeqCst)
+                && between_batches
+                && !db.paused()?
+                && let Some(n) = landed::pending(db, &cfg.assigned)?
+            {
+                let other = db.maintenance()?;
+                let destination = cfg.destination.clone();
+                let until = release.valid_until;
+                maintenance = Some(thread::spawn(move || {
+                    landed::collect(&other, n, &destination, until)?;
+                    Ok(storage::Maintenance::Idle)
+                }));
+            } else if !repoll && !stop.load(Ordering::SeqCst) && between_batches {
                 replanned = plan_after_work(db, limits, replanned)?;
                 let port = handoff::tick(db, r);
                 dirty |= matches!(port, Ok(true));

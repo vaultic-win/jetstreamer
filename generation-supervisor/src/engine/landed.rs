@@ -1,0 +1,562 @@
+//! Local retirement follows a committed, verified landing. The landing and
+//! storage rows are the queue, including after a crash between any two writes.
+use super::*;
+
+pub(super) fn pending(db: &State, assigned: &BTreeSet<u64>) -> Result<Option<u64>> {
+    let mut q = db.conn.prepare(
+        "SELECT l.epoch FROM landings l JOIN epochs e USING(epoch)
+         JOIN storage_artifacts a ON a.id=json_extract(e.data,'$.artifacts[2]')
+         WHERE a.node=? AND json_extract(a.data,'$.phase') != 'Removed'
+           AND json_extract(e.data,'$.status') IS NULL
+           AND json_extract(e.data,'$.held')=0 AND json_extract(e.data,'$.imported')=0
+         ORDER BY l.at, l.epoch",
+    )?;
+    for row in q.query_map([&db.config.node], |r| r.get::<_, u64>(0))? {
+        let n = row?;
+        if assigned.contains(&n)
+            && get::<i64>(&db.conn, &format!("retire_after:{n}"))?.unwrap_or_default() <= now()
+            && status_clear(&db.conn, n)?
+        {
+            return Ok(Some(n));
+        }
+    }
+    Ok(None)
+}
+
+fn status_clear(c: &Connection, n: u64) -> Result<bool> {
+    Ok(
+        !get::<Value>(c, &format!("pending_status_{n}"))?.is_some_and(|v| !v.is_null())
+            && !get::<BTreeMap<u64, String>>(c, "status_failures")?
+                .is_some_and(|v| v.contains_key(&n)),
+    )
+}
+
+pub(super) fn eligible(c: &Connection, n: u64, id: Uuid, hash: &str) -> Result<Epoch> {
+    let (state, stored, at): (String, String, i64) = c.query_row(
+        "SELECT e.data,l.proof,l.at FROM epochs e JOIN landings l USING(epoch) WHERE e.epoch=?",
+        [n],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let e: Epoch = serde_json::from_str(&state)?;
+    ensure!(
+        e.epoch == n
+            && e.phase == Phase::Landed
+            && e.landed == Some(at)
+            && !e.imported
+            && !e.held
+            && e.inventory == "ready-pair"
+            && e.status.is_none()
+            && e.operation.is_none()
+            && e.owner.is_none()
+            && e.artifacts.len() == 3
+            && e.artifacts[2] == id
+            && sha(stored) == hash
+            && status_clear(c, n)?
+            && !c.query_row::<bool, _, _>(
+                "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=? AND result IS NULL)",
+                [n],
+                |r| r.get(0)
+            )?
+            && get::<String>(c, &format!("cleanup:{n}:{}", e.attempt))?.is_some(),
+        "unconfirmed archive release"
+    );
+    Ok(e)
+}
+
+type Inspect<'a> = dyn Fn(u64) -> Result<r2::Observation> + 'a;
+
+pub(crate) struct Permit<'a> {
+    db: &'a State,
+    destination: &'a r2::Destination,
+    until: i64,
+    inspect: &'a Inspect<'a>,
+    pub(crate) id: Uuid,
+    pub(crate) creator: String,
+    pub(crate) archive: replay::Archive,
+    pub(crate) proof: String,
+    pub(crate) links: [String; 2],
+    pub(crate) tail: Option<r2::Pair>,
+    delivery: Value,
+}
+
+impl Permit<'_> {
+    pub(crate) fn fence(&self) -> Result<()> {
+        let c = &self.db.conn;
+        let n = self.archive.epoch;
+        ensure!(
+            now() < self.until
+                && !self.db.paused()?
+                && get::<String>(c, "mode")?.as_deref() == Some("execute")
+                && !Intake::load(c, &self.db.config)?
+                    .transferred
+                    .contains_key(&n)
+                && get::<String>(c, "destination")?
+                    == Some(sha(serde_json::to_vec(self.destination)?)),
+            "archive cleanup inactive or lease changed"
+        );
+        let e = eligible(c, n, self.id, &self.proof)?;
+        ensure!(
+            self.creator == format!("e{n}-a{}", e.attempt)
+                && e.archive_bytes == self.archive.bytes
+                && e.private_tail.map(|t| t.through) == self.tail.as_ref().map(|p| p.epoch)
+                && get::<replay::Archive>(c, &format!("archive:{n}"))?.as_ref()
+                    == Some(&self.archive),
+            "producer binding changed"
+        );
+        Ok(())
+    }
+
+    // Use this epoch's signed observation after the potentially long disk
+    // scan. It must never advance the age of the whole campaign inventory.
+    pub(crate) fn confirm(&self, resuming: bool) -> Result<()> {
+        self.fence()?;
+        let c = &self.db.conn;
+        let n = self.archive.epoch;
+        ensure!(
+            self.links == links(c, &self.delivery, &self.archive, &self.proof)?,
+            "changed archive boundary"
+        );
+        if let Some(tail) = &self.tail {
+            ensure!(
+                private_tail_covered(c, &self.db.epoch(n)?, resuming)?,
+                "private output still needed"
+            );
+            let observed = (self.inspect)(tail.epoch)?;
+            ensure!(
+                observed.destination == *self.destination
+                    && observed.status.is_none()
+                    && observed.pair == *tail,
+                "private tail changed on R2"
+            );
+        }
+        let observed = (self.inspect)(n)?;
+        ensure!(
+            observed.destination == *self.destination
+                && observed.status.is_none()
+                && self.delivery["pair"] == json!(observed.pair),
+            "R2 archive, marker or status changed before local removal"
+        );
+        self.fence()?;
+        evidence(
+            c,
+            n,
+            "landing_rechecked",
+            &json!({"artifact":self.id,"delivery":self.proof,
+            "links":self.links,"observed":observed,"tail":self.tail}),
+        )?;
+        Ok(())
+    }
+}
+
+fn links(
+    c: &Connection,
+    delivery: &Value,
+    archive: &replay::Archive,
+    hash: &str,
+) -> Result<[String; 2]> {
+    let n = archive.epoch;
+    let endpoint = r2::checked_output(delivery, n, Some(&archive.path))?;
+    ensure!(
+        endpoint["terminal_slot"] == archive.terminal_slot
+            && endpoint["terminal_blockhash"] == archive.terminal_blockhash
+            && delivery["archive_sha256"] == archive.sha256
+            && delivery["pair"]["archive"]["length"] == archive.bytes,
+        "reader disagrees with local archive"
+    );
+    let (left, right) = landing_links::finalized(&endpoint, n)?;
+    let side = |first: u64, link: Option<Value>| -> Result<String> {
+        // A contradictory qualified neighbor is a veto even with a complete
+        // set of independently captured finalized block headers.
+        let peer = peer_link(c, first, first + 1, Some(n))?;
+        if let Some(link) = link {
+            evidence(
+                c,
+                n,
+                "finalized_boundary",
+                &json!({"delivery":hash,"link":link}),
+            )
+        } else {
+            let cut = get::<i64>(c, "inventory_at")?.context("no adjacent delivery inventory")?;
+            ensure!(
+                (0..1800).contains(&(now() - cut)),
+                "stale adjacent delivery inventory"
+            );
+            peer.with_context(|| format!("missing finalized link {first}/{}", first + 1))
+        }
+    };
+    Ok([side(n - 1, left)?, side(n, right)?])
+}
+
+fn retire(
+    db: &State,
+    storage: &Store<'_>,
+    n: u64,
+    destination: &r2::Destination,
+    until: i64,
+    inspect: &Inspect<'_>,
+) -> Result<()> {
+    let c = &db.conn;
+    let e = db.epoch(n)?;
+    let id = *e.artifacts.get(2).context("missing output registration")?;
+    let raw: String = c.query_row("SELECT proof FROM landings WHERE epoch=?", [n], |row| {
+        row.get(0)
+    })?;
+    let proof = sha(&raw);
+    eligible(c, n, id, &proof)?;
+    let delivery: Value = serde_json::from_str(&raw)?;
+    let archive =
+        get::<replay::Archive>(c, &format!("archive:{n}"))?.context("missing producer proof")?;
+    ensure!(
+        archive.epoch == n
+            && delivery["destination"] == json!(destination)
+            && archive.path == storage.recorded_path(id)?.join(r2::archive_key(n)?),
+        "wrong landing destination or producer path"
+    );
+    let tail = if let Some(t) = e.private_tail {
+        let cut = get::<i64>(c, "inventory_at")?.context("no private tail inventory")?;
+        ensure!(
+            (0..1800).contains(&(now() - cut))
+                && private_tail_covered(c, &e, storage.removing(id)?)?,
+            "private tail still needs independent delivery and both boundaries"
+        );
+        Some(
+            get::<Vec<r2::Observation>>(c, "inventory")?
+                .context("missing inventory")?
+                .into_iter()
+                .find(|o| o.pair.epoch == t.through)
+                .context("missing independent tail")?
+                .pair,
+        )
+    } else {
+        None
+    };
+    let links = links(c, &delivery, &archive, &proof)?;
+    let permit = Permit {
+        db,
+        destination,
+        until,
+        inspect,
+        id,
+        creator: format!("e{n}-a{}", e.attempt),
+        archive,
+        proof,
+        links,
+        tail,
+        delivery,
+    };
+    permit.fence()?;
+    storage.retire_landed(&permit)
+}
+
+pub(super) fn collect(db: &State, n: u64, destination: &r2::Destination, until: i64) -> Result<()> {
+    let result = (|| {
+        let client = r2::LiveR2::from_env(destination)?;
+        let storage = store(db)?;
+        let root = PathBuf::from(std::env::var_os("HOME").context("missing home")?)
+            .join(".jetstreamer-private/r2-receipts");
+        private(&root)?;
+        let mutation =
+            lock(&root.join("local-mutation.lock")).context("local mutation lock unavailable")?;
+        let m = mutation.metadata()?;
+        ensure!(
+            m.is_file()
+                && m.nlink() == 1
+                && m.uid() == unsafe { libc::geteuid() }
+                && m.mode() & 0o077 == 0,
+            "unsafe local mutation lock"
+        );
+        retire(db, &storage, n, destination, until, &|epoch| {
+            client.inspect(epoch)
+        })
+    })();
+    // A held private tail, unavailable login or busy consumer must not
+    // monopolize maintenance or prevent retirement of another epoch.
+    db.transaction(|c| {
+        let reason = result.as_ref().err().map(|e| e.to_string());
+        let epoch = db.epoch(n)?;
+        let id = epoch.artifacts.get(2).context("missing output binding")?;
+        c.execute(
+            "UPDATE storage_artifacts SET blocker=? WHERE id=?
+             AND json_extract(data,'$.phase')!='Removed'",
+            params![reason, id.to_string()],
+        )?;
+        let retry = if reason.is_some() { now() + 60 } else { 0 };
+        put(c, &format!("retire_after:{n}"), &retry)?;
+        gate(c, &format!("retirement:{n}"), result)?;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+    const N: u64 = 296;
+
+    struct Fixture {
+        _root: TempDir,
+        state: State,
+        output: PathBuf,
+        observed: r2::Observation,
+        proof: Value,
+    }
+    impl Fixture {
+        fn new() -> Result<Self> {
+            let root = tempfile::tempdir()?;
+            let db = State::open(
+                &root.path().join("state"),
+                Some(Campaign::new(node()?, N, N, root.path().join("data"))?),
+                true,
+            )?;
+            let mut e = db.epoch(N)?;
+            e.transition(Phase::Planned, "test")?;
+            allocate(&db, &mut e)?;
+            let output = store(&db)?.path(e.artifacts[2])?;
+            let proof = r2::test_landing(root.path(), &output)?;
+            let observed = r2::Observation {
+                destination: serde_json::from_value(proof["destination"].clone())?,
+                pair: serde_json::from_value(proof["pair"].clone())?,
+                status: None,
+            };
+            let path = output.join(r2::archive_key(N)?);
+            let m = fs::metadata(&path)?;
+            let archive = replay::Archive {
+                epoch: N,
+                path,
+                bytes: m.len(),
+                sha256: proof["archive_sha256"].as_str().unwrap().into(),
+                identity: (&m).into(),
+                transaction_id: "test".into(),
+                receipt: serde_json::from_value(proof["receipt"].clone())?,
+                terminal_slot: (N + 1) * 432000 - 1,
+                terminal_blockhash: bs58::encode([4; 32]).into_string(),
+                manifest_fingerprint: sha("fixture"),
+            };
+            let c = &db.conn;
+            put(c, "archive:296", &archive)?;
+            put(c, "cleanup:296:1", &sha("terminal"))?;
+            put(c, "mode", &"execute")?;
+            put(c, "pause", &false)?;
+            put(
+                c,
+                "destination",
+                &sha(serde_json::to_vec(&observed.destination)?),
+            )?;
+            let mut old = observed.clone();
+            old.pair.archive = None;
+            old.pair.checksum = None;
+            put(c, "inventory", &[old])?;
+            put(c, "inventory_at", &1)?;
+            let at = now();
+            c.execute(
+                "INSERT INTO landings VALUES(296,'receipt',?,?)",
+                params![at, proof.to_string()],
+            )?;
+            e.phase = Phase::Landed;
+            e.inventory = "ready-pair".into();
+            e.archive_bytes = m.len();
+            e.landed = Some(at);
+            db.save(&mut e, "completed")?;
+            Ok(Self {
+                _root: root,
+                state: db,
+                output,
+                observed,
+                proof,
+            })
+        }
+        fn due(&self) -> Result<bool> {
+            Ok(pending(&self.state, &[N].into())? == Some(N))
+        }
+        fn run(&self, inspect: &Inspect<'_>) -> Result<()> {
+            let mut storage = store(&self.state)?;
+            storage.probe = Some(|_| Ok(()));
+            retire(
+                &self.state,
+                &storage,
+                N,
+                &self.observed.destination,
+                now() + 120,
+                inspect,
+            )
+        }
+    }
+
+    #[test]
+    fn cleanup_preempts_inventory_and_preserves_readback_receipts() -> Result<()> {
+        let f = Fixture::new()?;
+        let db = &f.state;
+        for n in [N - 1, N] {
+            let dir = f.output.join(format!("compact-indexes/{n}"));
+            private(&dir)?;
+            let name = format!(
+                "epoch-{n}-bafyrei{}-mainnet-slot-to-cid.index",
+                "a".repeat(52)
+            );
+            fs::write(dir.join(name), b"compact")?;
+        }
+        assert!(f.due()?);
+        assert_eq!(pending(db, &BTreeSet::new())?, None);
+        f.run(&|n| {
+            assert_eq!(n, N);
+            Ok(f.observed.clone())
+        })?;
+        assert!(!f.output.exists());
+        assert!(!f.due()?);
+        assert_eq!(get::<i64>(&db.conn, "inventory_at")?, Some(1));
+        assert!(
+            get::<Vec<r2::Observation>>(&db.conn, "inventory")?.unwrap()[0]
+                .pair
+                .archive
+                .is_none()
+        );
+        assert_eq!(
+            db.conn.query_row(
+                "SELECT count(*) FROM evidence WHERE kind='finalized_boundary'",
+                [],
+                |r| r.get::<_, u64>(0)
+            )?,
+            2
+        );
+        assert_eq!(db.epoch(N)?.phase, Phase::Landed);
+        r2::checked_boundary(&f.proof, N)?;
+        Ok(())
+    }
+
+    #[test]
+    fn foreign_pair_missing_marker_or_pending_status_holds_both_files() -> Result<()> {
+        let f = Fixture::new()?;
+        let c = &f.state.conn;
+        for (key, value) in [
+            ("pending_status_296", json!({"intent":true})),
+            ("status_failures", json!({"296":"uncertain"})),
+        ] {
+            put(c, key, &value)?;
+            assert!(!f.due()?);
+            assert!(f.run(&|_| panic!()).is_err());
+            c.execute("DELETE FROM settings WHERE k=?", [key])?;
+        }
+        assert!(f.due()?);
+        for case in 0..5 {
+            let mut next = f.observed.clone();
+            match case {
+                0 => next.pair.checksum = None,
+                1 => next.pair.archive = None,
+                2 => next.pair.archive.as_mut().unwrap().etag = "changed".into(),
+                3 => next.destination.account = "2".repeat(32),
+                _ => next.status = next.pair.checksum.clone(),
+            }
+            let err = f.run(&|_| Ok(next.clone())).unwrap_err();
+            assert!(err.to_string().contains("marker or status"), "{err}");
+            store(&f.state)?.sweep()?;
+            assert!(f.output.join("epoch-296.jet").is_file());
+            assert!(f.output.join("epoch-296.jet.sha256").is_file());
+        }
+        f.run(&|_| Ok(f.observed.clone()))?;
+        assert!(!f.output.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_cleanup_requires_fresh_pair_and_intact_remainder() -> Result<()> {
+        use std::cell::Cell;
+        thread_local! { static CALLS:Cell<i32>=const {Cell::new(0)}; }
+        let mut f = Fixture::new()?;
+        {
+            let mut s = store(&f.state)?;
+            s.probe = Some(|_| {
+                ensure!(CALLS.replace(1) == 0, "interrupted after intent");
+                Ok(())
+            });
+            let result = retire(
+                &f.state,
+                &s,
+                N,
+                &f.observed.destination,
+                now() + 120,
+                &|_| Ok(f.observed.clone()),
+            );
+            assert_eq!(result.unwrap_err().to_string(), "interrupted after intent");
+            assert!(s.removing(f.state.epoch(N)?.artifacts[2])?);
+        }
+        fs::remove_file(f.output.join("epoch-296.jet.sha256"))?;
+        drop(f.state);
+        f.state = State::open(&f._root.path().join("state"), None, true)?;
+        assert!(f.due()?);
+        store(&f.state)?.sweep()?;
+        let path = f.output.join("epoch-296.jet");
+        assert!(path.exists());
+        put(&f.state.conn, "pause", &false)?;
+        put(&f.state.conn, "mode", &"execute")?;
+        assert!(f.run(&|_| bail!("offline")).is_err());
+        assert!(path.exists());
+        f.run(&|_| Ok(f.observed.clone()))?;
+        assert!(!f.output.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn provenance_and_consumer_gates_apply_before_retirement() -> Result<()> {
+        let f = Fixture::new()?;
+        let db = &f.state;
+        let mut e = db.epoch(N)?;
+        e.imported = true;
+        db.save(&mut e, "import")?;
+        assert!(!f.due()?);
+        assert!(f.run(&|_| panic!()).is_err());
+        e.imported = false;
+        e.held = true;
+        db.save(&mut e, "hold")?;
+        assert!(!f.due()?);
+        e.held = false;
+        db.save(&mut e, "clear")?;
+        put(&db.conn, "pause", &true)?;
+        assert!(f.run(&|_| panic!()).is_err());
+        put(&db.conn, "pause", &false)?;
+        store(db)?.pin(e.artifacts[2], "pending-reader")?;
+        assert!(f.run(&|_| panic!()).is_err());
+        store(db)?.release(e.artifacts[2], "pending-reader")?;
+        let archive = f.output.join("epoch-296.jet");
+        fs::rename(&archive, f._root.path().join("original"))?;
+        fs::write(&archive, b"example bytes")?;
+        assert!(f.run(&|_| panic!()).is_err());
+        assert!(archive.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn no_retirement_from_unreadable_evidence_or_a_different_producer() -> Result<()> {
+        let f = Fixture::new()?;
+        assert!(
+            r2::checked_output(
+                &f.proof,
+                N,
+                Some(&f._root.path().join("other/epoch-296.jet"))
+            )
+            .is_err()
+        );
+        let receipt = Path::new(f.proof["receipt"]["path"].as_str().unwrap());
+        fs::rename(receipt, f._root.path().join("missing"))?;
+        assert!(f.run(&|_| panic!()).is_err());
+        assert!(f.output.join("epoch-296.jet").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn unexpected_output_survives_and_lease_rechecked_after_readback() -> Result<()> {
+        let f = Fixture::new()?;
+        fs::write(f.output.join("epoch-297.jet"), b"private tail")?;
+        assert!(f.run(&|_| panic!()).is_err());
+        assert!(f.output.join("epoch-297.jet").exists());
+        let g = Fixture::new()?;
+        let err = g
+            .run(&|_| {
+                put(&g.state.conn, "pause", &true)?;
+                Ok(g.observed.clone())
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("inactive"));
+        assert!(g.output.join("epoch-296.jet").exists());
+        Ok(())
+    }
+}

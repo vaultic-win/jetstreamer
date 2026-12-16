@@ -810,7 +810,7 @@ fn shadow_requests_cannot_take_ownership_or_authorize_cleanup() -> Result<()> {
     queue_control(&db, db.generation, "replan")?;
     assert!(requests(&db, false)?);
     assert!(!requests(&db, false)?);
-    assert!(archive_eligible(&db.conn, e.epoch, e.artifacts[2], &sha("untrusted")).is_err());
+    assert!(landed::eligible(&db.conn, e.epoch, e.artifacts[2], &sha("untrusted")).is_err());
     assert!(request(&db, "delete").is_err());
     assert!(db.epoch(e.epoch)?.landed.is_none());
     Ok(())

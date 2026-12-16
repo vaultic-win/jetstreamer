@@ -294,7 +294,7 @@ fn shape_hint(dir: &File, epoch: u64, kind: Kind) -> Result<u64> {
     Ok(bytes)
 }
 
-fn index_name(epoch: u64, name: &str) -> Option<(&str, &str)> {
+pub(in crate::storage) fn index_name(epoch: u64, name: &str) -> Option<(&str, &str)> {
     let body = name
         .strip_prefix(&format!("epoch-{epoch}-"))?
         .strip_suffix(".index")?;

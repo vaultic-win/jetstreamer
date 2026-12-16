@@ -286,27 +286,19 @@ impl View {
             rows.push(card(w, "Waiting for next sample", MUTED));
             rows.push(card(w, "", MUTED));
         } else {
-            // Use whole percent bounds and at least two percentage points
-            // of range. Small fluctuations shouldn't fill the chart.
-            let mut lo = 100_f64;
-            let mut hi = 0_f64;
-            for disk in values.iter().flatten() {
-                lo = lo.min(disk.used_pct().floor());
-                hi = hi.max(disk.used_pct().ceil());
-            }
-            if hi - lo < 2. {
-                lo = (lo - 1.).clamp(0., 98.);
-                hi = lo + 2.;
-            }
+            // Fixed bounds keep equal disk usage at the same height as
+            // the time window scrolls. Three rows give 24 eighth-blocks.
             for y in (0..3).rev() {
-                let axis = pct(lo + (hi - lo) * y as f64 / 2.);
+                let axis = ["0%", "50%", "100%"][y];
                 let plot: String = values
                     .iter()
                     .map(|v| match v {
                         None => ' ',
                         Some(disk) => {
-                            let level =
-                                1 + ((disk.used_pct() - lo) * 23. / (hi - lo)).round() as usize;
+                            let level = (disk.used_pct() * 24. / 100.).round() as usize;
+                            if level == 0 && y == 0 {
+                                return '·'; // A measured baseline, distinct from a gap.
+                            }
                             [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']
                                 [level.saturating_sub(8 * y).min(8)]
                         }

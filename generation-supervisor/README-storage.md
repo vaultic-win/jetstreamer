@@ -219,4 +219,12 @@ Restore requires room for the full local copy plus staging and retained growth. 
 
 After interruption, restart the approved controller using the **same** state and roots. Inspect `explain-storage`, the Storage tab, `status` and `doctor`. Missing evidence, expired permissions, a conflicting object or changed inode is a reconciliation issue. Preserve both copies and the journal. A missing object without prior deletion intent cannot count as cleanup. A host loss cannot count as verified restoration.
 
-Git worktrees use their own registration and Git removal. Archive cleanup separately requires proof of canonical landing, full verification, plugin playback, both adjacent boundaries, a closed and unused local copy, and confirmed recovery or obsolescence. An unresolved archive boundary holds that archive independently of its input cache.
+Git worktrees use their own registration and Git removal.
+
+### Local cleanup after delivery
+
+Once the supervisor has recorded a verified landing and cleared its owned status, the first available storage turn goes to the local archive before new admissions. The controller keeps polling existing workers during the disk scan. It uses the durable landing and output registration to resume cleanup after a restart. No capacity threshold or scheduled inventory is required.
+
+The controller rechecks whole-object R2 readback, full verification and matching local and remote plugin playback. It proves each adjacent boundary from the reader's pinned finalized block census and linked headers, including skipped slots, or from two verified deliveries. An unresolved link holds the output. Epoch 259 also has a private epoch 260 in its output tree. Releasing that tree requires an independently delivered, identical 260 and both of its boundary proofs.
+
+Under the storage and local mutation locks, the controller checks the producer inode, hashes the archive and checksum, and makes a fresh authenticated R2 observation for the same epoch. That observation leaves the campaign inventory timestamp unchanged. It checks for other consumers and journals the intent before removing the sidecar, archive, and recognized local replay inputs. Removal ends with a synced parent and confirmed absence. Recovery rechecks the remaining files and remote evidence. A blocker appears under storage and is retried after a minute while execution remains authorized. An imported ready pair alone never enrolls a local file for deletion.
