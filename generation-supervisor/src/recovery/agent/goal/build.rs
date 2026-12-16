@@ -276,6 +276,69 @@ fn detail(focus: Focus, data: &mut Value, mut load: impl FnMut(&str, &str) -> Re
     }
 }
 
+// These are leads for interpreting a checked mismatch, never a reconstruction
+// of slot hashes, VM logs, or the identity of an invoked program.
+fn instruction_context(
+    request: &Value,
+    load: &mut impl FnMut(&str, &str) -> Result<String>,
+) -> Option<Value> {
+    let replay = &request["diagnostic_replay"];
+    let incident = &request["incident"];
+    let mismatch = &replay["diagnostic"]["execution_mismatch"];
+    if replay["state"] != "failed"
+        || replay["production"] != false
+        || mismatch["expected"] != "Success"
+        || replay["epoch"] != request["epoch"].as_u64()?
+        || replay["epoch"] != incident["epoch"]
+        || replay["original"] != incident["operation"].as_str()?
+    {
+        return None;
+    }
+    let slot = mismatch["slot"].as_u64()?;
+    let transaction = mismatch["transaction"].as_u64()?;
+    let instruction = &mismatch["actual"]["Error"]["InstructionError"];
+    let index = u8::try_from(instruction["instruction_index"].as_u64()?).ok()?;
+    const BANK: &str = "historical-runtime/v1_8_11/vendor/solana-runtime-1.8.11/src/bank.rs";
+    if instruction["error"] == "ProgramFailedToComplete" {
+        let bank = load(WORKER, BANK).ok()?;
+        let loader = load(
+            WORKER,
+            "historical-runtime/v1_8_11/vendor/solana-bpf-loader-program-1.8.11/src/lib.rs",
+        )
+        .ok()?;
+        return Some(json!({
+            "scope":"Compare worker_commit recording flags with the Bank parameters and possible loader errors. These sources cannot identify the executed branch or recover a VM trace.",
+            "bank_execution":reference(&bank, "pub fn load_execute_and_commit_transactions(", "\n    /// Process a Transaction. This is used for unit tests")?,
+            "loader_execution":reference(&loader, "impl Executor for BpfExecutor {", "\n#[cfg(test)]")?,
+        }));
+    }
+
+    // Custom codes are program-specific. Only use this search hint for
+    // the matching finalized position already checked by lane::comparison.
+    let position = &replay["finalized_position"];
+    if instruction["error"] != json!({"Custom":2})
+        || position["chain_success"] != true
+        || position["slot"] != slot
+        || position["transaction"] != transaction
+        || position["instruction"] != index
+        || position["top_level_program"] != "Vote111111111111111111111111111111111111111"
+    {
+        return None;
+    }
+    let bank = load(WORKER, BANK).ok()?;
+    let runtime = load(WORKER, "historical-runtime/v1_8_11/worker/src/runtime.rs").ok()?;
+    Some(json!({
+        "scope":"The finalized top-level vote instruction is a positional lead only. Check signature_matched separately. Neither the failing program nor the actual parent hash and SlotHashes contents can be inferred here.",
+        "worker_advance":reference(&runtime, "fn advance_to(", "\n    #[cfg(feature = \"epoch271-boundary-trace\")]\n    fn new_child_with_reward_trace(")?,
+        "child_bank_parts":contiguous_parts(&bank, &[
+            "fn _new_from_parent(",
+            "let parent_epoch = parent.epoch();",
+            "\n    /// Returns all ancestors excluding self.slot.",
+        ])?,
+        "slot_hashes":reference(&bank, "fn update_slot_hashes(", "\n    pub fn get_slot_history(")?,
+    }))
+}
+
 fn attach(prompt: &mut Value, name: &str, data: Value) {
     prompt["read_only_references"]["ordered_build"][name] = data;
     if !input::allowed(&prompt.to_string()) {
@@ -480,6 +543,12 @@ pub(super) fn supplement(
     if show_queue && let Some(parts) = ready_queue(&mut load) {
         attach(prompt, "ready_queue", parts);
     }
+    if matches!(focus, Focus::Replay | Focus::Response)
+        && prompt["read_only_references"]["ordered_build"]["comparison"].is_object()
+        && let Some(parts) = instruction_context(&prompt["evidence"]["request"], &mut load)
+    {
+        attach(prompt, "instruction_context", parts);
+    }
 }
 
 #[cfg(test)]
@@ -668,6 +737,160 @@ mod tests {
         Ok(fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path),
         )?)
+    }
+
+    fn mismatch_prompt(error: Value) -> Value {
+        let mut v = prompt();
+        let r = &mut v["evidence"]["request"];
+        r["epoch"] = json!(210);
+        r["cycle"] = json!(2);
+        r["incident"]["epoch"] = json!(210);
+        r["incident"]["operation"] = json!("original");
+        r["diagnostic_replay"] = json!({
+            "epoch":210,"original":"original","state":"failed","production":false,
+            "diagnostic":{"execution_mismatch":{"slot":90720001,"transaction":7,"expected":"Success",
+                "actual":{"Error":{"InstructionError":{"instruction_index":1,"error":error}}}}},
+        });
+        v
+    }
+
+    #[test]
+    fn failed_vm_exposes_both_recording_flags_and_loader_error_paths() {
+        for focus in [Focus::Replay, Focus::Response] {
+            let mut v = mismatch_prompt(json!("ProgramFailedToComplete"));
+            let evidence = v["evidence"].clone();
+            supplement(&mut v, focus, |rev, file| {
+                if file.starts_with("historical-runtime/v1_8_11/") {
+                    assert_eq!(rev, WORKER);
+                }
+                checkout(rev, file)
+            });
+            let build = &v["read_only_references"]["ordered_build"];
+            assert!(build["comparison"]["worker_commit"].is_string());
+            let parts = &build["instruction_context"];
+            assert!(
+                parts["bank_execution"]
+                    .as_str()
+                    .unwrap()
+                    .contains("enable_log_recording: bool")
+            );
+            let loader = parts["loader_execution"].as_str().unwrap();
+            assert!(loader.contains("SyscallError::InstructionError(error)"));
+            assert!(loader.contains("InstructionError::ProgramFailedToComplete"));
+            assert!(parts.get("slot_hashes").is_none());
+            assert_eq!(v["evidence"], evidence);
+            assert_eq!(v["target"], "current");
+        }
+    }
+
+    #[test]
+    fn vote_lead_requires_the_same_finalized_position() {
+        let mut v = mismatch_prompt(json!({"Custom":2}));
+        let r = &mut v["evidence"]["request"];
+        assert!(instruction_context(r, &mut |_, _| unreachable!()).is_none());
+        r["diagnostic_replay"]["finalized_position"] = json!({
+            "slot":90720001,"transaction":7,"instruction":1,"chain_success":true,
+            "signature_matched":false,"retry_authorized":false,
+            "top_level_program":"Vote111111111111111111111111111111111111111"
+        });
+        for (key, other) in [
+            ("slot", json!(90720002)),
+            ("transaction", json!(8)),
+            ("instruction", json!(2)),
+            ("chain_success", json!(false)),
+            ("top_level_program", json!("other")),
+        ] {
+            let mut wrong = r.clone();
+            wrong["diagnostic_replay"]["finalized_position"][key] = other;
+            assert!(instruction_context(&wrong, &mut |_, _| unreachable!()).is_none());
+        }
+        let before = r.clone();
+        supplement(&mut v, Focus::Replay, checkout);
+        let parts = &v["read_only_references"]["ordered_build"]["instruction_context"];
+        let child: Vec<String> = serde_json::from_value(parts["child_bank_parts"].clone()).unwrap();
+        assert!(child.concat().contains("parent_hash: parent.hash()"));
+        assert_eq!(
+            child.concat().matches("new.update_slot_hashes()").count(),
+            2
+        );
+        assert!(
+            parts["worker_advance"]
+                .as_str()
+                .unwrap()
+                .contains("Bank::new_from_parent")
+        );
+        assert!(
+            parts["slot_hashes"]
+                .as_str()
+                .unwrap()
+                .contains("slot_hashes.add(self.parent_slot, self.parent_hash)")
+        );
+        assert!(
+            parts["scope"]
+                .as_str()
+                .unwrap()
+                .contains("positional lead only")
+        );
+        assert_eq!(v["evidence"]["request"], before);
+    }
+
+    #[test]
+    fn instruction_references_ignore_unrelated_or_incomplete_evidence() {
+        let v = mismatch_prompt(json!("ProgramFailedToComplete"));
+        let replay = &v["evidence"]["request"];
+        for (path, value) in [
+            ("/state", json!("running")),
+            ("/production", json!(true)),
+            ("/epoch", json!(211)),
+            ("/original", json!("elsewhere")),
+            ("/diagnostic/execution_mismatch/expected", json!("Error")),
+            (
+                "/diagnostic/execution_mismatch/actual/Error/InstructionError/instruction_index",
+                json!(256),
+            ),
+            (
+                "/diagnostic/execution_mismatch/actual/Error/InstructionError/error",
+                json!("other"),
+            ),
+        ] {
+            let mut wrong = replay.clone();
+            *wrong["diagnostic_replay"].pointer_mut(path).unwrap() = value;
+            assert!(instruction_context(&wrong, &mut |_, _| unreachable!()).is_none());
+        }
+        for (cycle, focus) in [(1, Focus::Replay), (2, Focus::Reader), (2, Focus::Guard)] {
+            let mut other = v.clone();
+            other["evidence"]["request"]["cycle"] = json!(cycle);
+            supplement(&mut other, focus, |rev, file| {
+                assert!(!file.contains("solana-bpf-loader"));
+                checkout(rev, file)
+            });
+        }
+    }
+
+    #[test]
+    fn partial_or_oversized_instruction_context_never_replaces_earlier_evidence() {
+        let v = mismatch_prompt(json!("ProgramFailedToComplete"));
+        let mut base = v.clone();
+        supplement(&mut base, Focus::Replay, |rev, path| {
+            ensure!(!path.contains("solana-bpf-loader"), "unavailable");
+            checkout(rev, path)
+        });
+        let build = &base["read_only_references"]["ordered_build"];
+        assert!(build["comparison"].is_object());
+        assert!(build.get("instruction_context").is_none());
+        let mut unsafe_ref = v.clone();
+        supplement(&mut unsafe_ref, Focus::Replay, |rev, path| {
+            Ok(checkout(rev, path)?.replace(
+                "impl Executor for BpfExecutor {",
+                "impl Executor for BpfExecutor { authorization:",
+            ))
+        });
+        assert_eq!(unsafe_ref, base);
+        let mut tight = v;
+        tight["source_excerpt"] = json!("x".repeat(240 * 1024 - base.to_string().len()));
+        supplement(&mut tight, Focus::Replay, checkout);
+        assert_eq!(tight["read_only_references"], base["read_only_references"]);
+        assert!(input::allowed(&tight.to_string()));
     }
 
     #[test]
