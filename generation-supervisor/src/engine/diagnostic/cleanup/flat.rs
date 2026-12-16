@@ -30,14 +30,29 @@ pub(super) fn successor(db: &State, order: &Order) -> Result<Option<Value>> {
         let run: Run = get(c, &key(n, order.attempt))?.context("no successor reservation")?;
         let mut expected = order.plan.clone();
         expected.root = next.plan.root.clone();
-        let source = |o: &Order| match &o.action {
-            Action::DiagnosticReplay { snapshot, .. } => Some(snapshot.clone()),
-            _ => None,
+        // Legacy receipts may predate the successor digest. For those,
+        // a changed identity needs the original controller restore proof.
+        let successor_bound = match proof.get("replacement_spec") {
+            Some(pin) => pin == &run.spec,
+            None => {
+                if proof["reason"] != "legacy_runtime_limit" {
+                    bail!("missing replacement digest");
+                }
+                if capture::input(order) != capture::input(&next) {
+                    capture::check_snapshot(&store(db)?, &e, prior.original, order, &next)?;
+                }
+                true
+            }
         };
         ensure!(
-            proof["reason"] == "legacy_runtime_limit"
-                && order.runtime == 10_800
-                && order.stall_timeout().is_none()
+            successor_bound
+                && ((proof["reason"] == "legacy_runtime_limit"
+                    && order.runtime == 10_800
+                    && order.stall_timeout().is_none()
+                    && capture::same_snapshot(order, &next))
+                    || (proof["reason"] == capture::REASON
+                        && capture::same_inputs(order, &next)
+                        && capture::checked(db, &prior, order)?))
                 && prior.operation == order.id
                 && prior.spec == order.digest()?
                 && prior.receipt.is_some()
@@ -50,7 +65,6 @@ pub(super) fn successor(db: &State, order: &Order) -> Result<Option<Value>> {
                 && next.attempt == order.attempt
                 && next.stall_timeout() == Some(executor::stall::SECONDS)
                 && expected == next.plan
-                && source(&next) == source(order)
                 && (next.plan.root == path(db, replacement)
                     || next.plan.root == workspace(db, n, replacement))
                 && c.query_row::<bool, _, _>(
@@ -87,8 +101,12 @@ pub(super) fn successor(db: &State, order: &Order) -> Result<Option<Value>> {
         {
             return Ok(None);
         }
-        return Ok(Some(json!({"replacement":replacement,"evidence":hash,
-            "drain":prior.receipt,"ticket":prior.ticket,"original":prior.original})));
+        let mut link = json!({"replacement":replacement,"evidence":hash,
+            "drain":prior.receipt,"ticket":prior.ticket,"original":prior.original});
+        if proof["reason"] == capture::REASON {
+            link["reason"] = json!(capture::REASON);
+        }
+        return Ok(Some(link));
     }
 
     // A production handback can also supersede the last diagnostic of

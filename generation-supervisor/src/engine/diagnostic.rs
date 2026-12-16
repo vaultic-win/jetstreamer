@@ -4,6 +4,7 @@
 use super::*;
 use rusqlite::OptionalExtension;
 use storage::policy::REPAIR_SECONDS;
+mod capture;
 pub(crate) mod cleanup;
 mod legacy;
 
@@ -329,7 +330,19 @@ fn empty_workspace_slot(db: &State, n: u64) -> Result<bool> {
         .is_none())
 }
 
+#[cfg(test)]
 fn reserve(db: &State, e: &mut Epoch, ticket: &str, original: Uuid, order: &Order) -> Result<()> {
+    reserve_checked(db, e, ticket, original, order, &store(db)?)
+}
+
+fn reserve_checked(
+    db: &State,
+    e: &mut Epoch,
+    ticket: &str,
+    original: Uuid,
+    order: &Order,
+    storage: &Store<'_>,
+) -> Result<()> {
     ensure!(
         order.plan.root == workspace(db, e.epoch, order.id) && empty_workspace_slot(db, e.epoch)?,
         "new diagnostic requires an empty epoch workspace"
@@ -344,18 +357,36 @@ fn reserve(db: &State, e: &mut Epoch, ticket: &str, original: Uuid, order: &Orde
         receipt: None,
     };
     validate(db, e, &run, order)?;
+    // Verify any custody change under the storage lock, outside the write
+    // transaction. A replacement cannot use a different predecessor inside it.
+    let bound = if let Some(prior) = load(&db.conn, e)? {
+        let previous = effect(db, prior.operation)?;
+        capture::check_snapshot(storage, e, original, &previous, order)?;
+        Some(prior.operation)
+    } else {
+        None
+    };
     db.transaction(|c|{
         ensure!(eligible(e) && e.operation.is_none() && e.owner.is_none()
             && !get::<bool>(c,"pause")?.unwrap_or(true) && !get::<bool>(c,"drain")?.unwrap_or(false)
             && c.query_row::<bool,_,_>("SELECT EXISTS(SELECT 1 FROM tickets WHERE id=? AND epoch=? AND result IS NULL AND json_extract(request,'$.attempt')=?)",
                 params![ticket,e.epoch,e.attempt],|r|r.get(0))?,
             "diagnostic ticket no longer eligible");
-        if let Some(prior) = load(c,e)? {
+        let current=load(c,e)?;
+        ensure!(bound == current.as_ref().map(|r|r.operation), "diagnostic predecessor changed");
+        if let Some(prior) = current {
             ensure!(order.stall_timeout() == Some(executor::stall::SECONDS)
-                && prior.original == original && legacy::replaceable(db, e, ticket, &prior)?,
-                "diagnostic already attempted");
+                && prior.original == original, "diagnostic already attempted");
+            let reason = if legacy::replaceable(db, e, ticket, &prior)? {
+                "legacy_runtime_limit"
+            } else {
+                ensure!(capture::replaceable(db, e, ticket, &prior)?
+                    && capture::same_inputs(&effect(db, prior.operation)?, order),
+                    "diagnostic already attempted");
+                capture::REASON
+            };
             crate::state::evidence(c,e.epoch,"diagnostic_replaced",
-                &json!({"prior":prior, "replacement":order.id, "reason":"legacy_runtime_limit"}))?;
+                &json!({"prior":prior, "replacement":order.id,"replacement_spec":run.spec,"reason":reason}))?;
         }
         c.execute("INSERT INTO effects(id,epoch,generation,started,kind,spec) VALUES(?,?,?,?,'diagnostic',?)",
             params![order.id.to_string(),e.epoch,db.generation,order.issued,serde_json::to_string(order)?])?;
@@ -394,6 +425,7 @@ fn launch(
     }
     if let Some(prior) = load(&db.conn, &e)?
         && !legacy::replaceable(db, &e, ticket, &prior)?
+        && (release.trace_sender.is_none() || !capture::replaceable(db, &e, ticket, &prior)?)
     {
         return Ok(false);
     }
@@ -483,7 +515,7 @@ fn launch(
         budget,
         image: hash.into(),
     };
-    reserve(db, &mut e, ticket, old.id, &order)?;
+    reserve_checked(db, &mut e, ticket, old.id, &order, &s)?;
     if order.dispatch().is_err() {
         event(&db.conn, Some(n), "diagnostic_dispatch_interrupted", &id)?;
     }
@@ -499,8 +531,13 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
          WHERE t.result IS NULL AND j.result IS NOT NULL AND json_extract(e.data,'$.phase')='repair'
          AND NOT EXISTS(SELECT 1 FROM effects d WHERE d.epoch=t.epoch AND d.kind='diagnostic'
          AND json_extract(d.spec,'$.attempt')=json_extract(t.request,'$.attempt')
-         AND (d.result IS NULL OR json_extract(d.spec,'$.runtime')!=10800 OR
-              COALESCE(json_extract(d.result,'$.error'),'')!='Warm up failed: runtime limit reached'))
+         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender') IS NOT NULL OR
+              NOT ((json_extract(d.spec,'$.runtime')=10800 AND
+                     COALESCE(json_extract(d.result,'$.error'),'')='Warm up failed: runtime limit reached')
+                   OR (COALESCE(json_extract(d.result,'$.exit'),0)=1 AND
+                       json_extract(d.result,'$.replay_failure.execution_mismatch') IS NULL AND
+                       COALESCE(json_extract(d.result,'$.replay_failure.stderr_hint'),'') IN
+                           ('transaction_mismatch','unknown')))))
          ORDER BY json_extract(t.request,'$.created')-j.started,t.epoch")?;
     let rows = q.query_map([], |r| {
         Ok((

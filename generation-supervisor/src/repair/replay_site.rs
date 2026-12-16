@@ -1,4 +1,4 @@
-//! Display only. A checked error can report a site, never a retry point.
+//! A checked error can report a site, never a production retry point.
 //! Neither a sampled cursor nor the surrounding batch identifies the failure.
 use serde_json::Value;
 
@@ -86,6 +86,11 @@ pub(super) fn site(diagnostic: &Value) -> Option<Site> {
         _ => return None,
     };
     Some(Site { slot, signature })
+}
+
+pub(crate) fn execution_site(diagnostic: &Value) -> Option<u64> {
+    let failure = site(diagnostic)?;
+    matches!(failure.signature, FailureKind::Execution(..)).then_some(failure.slot)
 }
 
 #[cfg(test)]

@@ -31,6 +31,7 @@ mod incident;
 mod marker;
 mod replay_site;
 pub(crate) use marker::{ReplayMark, replay_mark};
+pub(crate) use replay_site::execution_site;
 pub(crate) mod provider;
 #[cfg(test)]
 pub(crate) use handback::tests::approve_replay_for_test;

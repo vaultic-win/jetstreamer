@@ -996,6 +996,25 @@ fn remember_failure(
     );
 }
 
+// A terminal mismatch is committed only at stderr EOF. Give the readers
+// one shared grace period after the replay exits, including guard stops.
+// An inherited descriptor must never turn this into an unbounded join.
+fn replay_readers_finished(
+    stderr: &thread::JoinHandle<Vec<u8>>,
+    stdout: Option<&thread::JoinHandle<Vec<u8>>>,
+    grace: Duration,
+) -> bool {
+    let deadline = Instant::now() + grace;
+    while !stderr.is_finished() || stdout.is_some_and(|h| !h.is_finished()) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        thread::sleep(left.min(Duration::from_millis(10)));
+    }
+    true
+}
+
 fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     let started = Instant::now();
     if let Action::Download(_, metadata) = &order.action {
@@ -1083,8 +1102,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     let stdout = thread::spawn(move || telemetry::stream(out, a, probe, false));
     let replay_job = order.action.is_replay();
     let stderr = thread::spawn(move || telemetry::stream(err, b, gcs || replay_job, true));
-    // A guard shutdown may have to return before the pipe readers
-    // finish. Take the completed lines already available without waiting.
+    // Guard stops do not use stdout or the transport classifier.
     let mut stopped =
         |rf: &mut ResultFile, p: &Progress, status: std::io::Result<std::process::ExitStatus>| {
             if replay_job && let Ok(cg) = groupdir(&owner.cgroup) {
@@ -1094,6 +1112,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                 if let Some(reader) = listener.take() {
                     reader.finish();
                 }
+                replay_readers_finished(&stderr, None, Duration::from_secs(1));
                 remember_failure(order, rf, &cg, p, &counters, signal);
             }
         };
@@ -1196,12 +1215,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     rf.exit = exit.code();
     let cg = groupdir(&owner.cgroup)?;
     if !exit.success() && replay_job {
-        // Give stderr a chance to deliver the terminal backup, but don't
-        // wait for an inherited pipe or a slow directory walk to save it.
-        let limit = Instant::now() + Duration::from_secs(1);
-        while !stderr.is_finished() && Instant::now() < limit {
-            thread::sleep(Duration::from_millis(10));
-        }
+        let finished = replay_readers_finished(&stderr, Some(&stdout), Duration::from_secs(1));
         remember_failure(
             order,
             rf,
@@ -1210,6 +1224,9 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             &counters,
             std::os::unix::process::ExitStatusExt::signal(&exit),
         );
+        // Keep the single, filtered record even on timeout. Do not use a
+        // partial raw buffer to classify a retry or wait on an open pipe.
+        ensure!(finished, "replay output readers did not drain");
     }
     let measured = sampler.map(gather).transpose();
     let stdout = stdout.join();
@@ -1605,6 +1622,75 @@ mod tests {
         assert!(!checked.to_string().contains("private"));
         receipt.replay_failure.as_mut().unwrap()["stderr_excerpt"] = json!(input);
         assert!(checked_failure(&receipt, &order).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn replay_readers_wait_for_eof_without_trusting_a_partial_failure() -> Result<()> {
+        use std::os::unix::net::UnixStream;
+        let (tmp, order) = diagnostic_order()?;
+        let (mut receipt, previous) = stopped_fixture(&order)?;
+        receipt.exit = Some(1);
+        let counters = telemetry::Counters::new(&order.action);
+        let shared = counters.clone();
+        let (pipe, mut writer) = UnixStream::pair()?;
+        let stderr = thread::spawn(move || telemetry::stream(pipe, shared, true, true));
+        let slot = order.plan.epoch * crate::planner::SLOTS;
+        writeln!(
+            writer,
+            "error: historical execution mismatch at slot {slot} entry 0 transaction 0 signature <none>: expected None, got Some(InstructionError {{ instruction_index: 1, error: Custom(123) }})"
+        )?;
+        // The record is terminated but the writer could still contradict it.
+        assert!(!replay_readers_finished(&stderr, None, Duration::ZERO));
+        assert!(counters.lock().unwrap().execution_mismatch.is_none());
+        drop(writer);
+        assert!(replay_readers_finished(
+            &stderr,
+            None,
+            Duration::from_secs(1)
+        ));
+        stderr.join().unwrap();
+        remember_failure(&order, &mut receipt, tmp.path(), &previous, &counters, None);
+        let checked = checked_failure(&receipt, &order)?;
+        assert_eq!(checked["execution_mismatch"]["slot"], slot);
+        assert!(
+            checked["stderr_excerpt"]
+                .as_str()
+                .unwrap()
+                .ends_with(" got [redacted] error: [redacted]")
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(order.dir.join("replay-failure.json"))?)?,
+            checked
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn replay_readers_inherited_stdout_cannot_block_failure_capture() -> Result<()> {
+        use std::os::unix::net::UnixStream;
+        let counters = telemetry::Counters::new(&Action::Replay);
+        let (pipe, writer) = UnixStream::pair()?;
+        let stdout = thread::spawn(move || telemetry::stream(pipe, counters, false, false));
+        let stderr = thread::spawn(Vec::new);
+        assert!(replay_readers_finished(
+            &stderr,
+            None,
+            Duration::from_secs(1)
+        ));
+        assert!(!replay_readers_finished(
+            &stderr,
+            Some(&stdout),
+            Duration::from_millis(1)
+        ));
+        drop(writer);
+        assert!(replay_readers_finished(
+            &stderr,
+            Some(&stdout),
+            Duration::from_secs(1)
+        ));
+        stdout.join().unwrap();
+        stderr.join().unwrap();
         Ok(())
     }
 

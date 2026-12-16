@@ -36,6 +36,25 @@ pub(crate) fn created(order: &Order) -> Result<()> {
 fn marker(id: Uuid) -> String {
     format!("diagnostic_retired:{id}")
 }
+pub(super) fn retired(db: &State, order: &Order, prior: &Run) -> Result<bool> {
+    let Some(proof) = get::<Value>(&db.conn, &marker(order.id))? else {
+        return Ok(false);
+    };
+    let Some(hash) = prior.receipt.as_ref() else {
+        return Ok(false);
+    };
+    let drain = receipt(&db.conn, order.plan.epoch, "diagnostic_drain", hash)?;
+    let bytes = read_private(order, "workspace.json")?;
+    let claim: Claim = serde_json::from_slice(&bytes)?;
+    Ok(proof["drain"] == *hash
+        && claim.operation == order.id
+        && claim.epoch == order.plan.epoch
+        && claim.spec == prior.spec
+        && proof["workspace"] == json!(claim)
+        && drain["workspace_sha256"] == sha(bytes)
+        && !order.plan.root.try_exists()?)
+}
+
 fn intent(id: Uuid) -> String {
     format!("diagnostic_removing:{id}")
 }
@@ -105,7 +124,9 @@ fn verified(db: &State, order: &Order, prior: Option<&Value>) -> Result<(Scratch
                 && successor["original"] == proof["original"]
                 && successor["ticket"] == proof["ticket"]
                 && !proof["ticket"].is_null()
-                && (successor.get("replacement").is_none() || status == "time_limit"),
+                && (successor.get("replacement").is_none()
+                    || status == "time_limit"
+                    || (status == "failed" && successor["reason"] == capture::REASON)),
             "legacy drain or supersession changed"
         );
         let directory = match prior {
