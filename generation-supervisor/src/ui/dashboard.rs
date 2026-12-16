@@ -271,7 +271,7 @@ impl View {
             let split = w >= 68;
             let forecast = w >= 90 && h >= 30;
             // Both left panels share an edge. Favor the calendar on smaller
-            // screens while reserving 33 columns for a compact pie and key.
+            // screens while reserving 33 columns for the disk totals.
             let left = if split {
                 let preferred = (w - 1) * 3 / 5;
                 let minimum = if forecast { 90 } else { 0 };

@@ -3,7 +3,7 @@
 //! disposal authority or available space from an observational scan.
 use crate::{
     state::{State, get, now, put},
-    storage::local,
+    storage::{Kind, local},
 };
 use anyhow::{Result, ensure};
 use rusqlite::Connection;
@@ -20,6 +20,8 @@ const KEY: &str = "disk_inventory_v1";
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Entry {
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_kind: Option<Kind>,
     pub epoch: Option<u64>,
     pub id: String,
     pub status: String,
@@ -43,6 +45,66 @@ pub struct Report {
     pub complete: bool,
     pub bytes: u64,
     pub entries: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<Disk>,
+}
+
+/// Allocated blocks on the artifact filesystem, paired with statvfs at
+/// scan completion. The report itself can also cover a separate state disk.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Disk {
+    pub capacity: u64,
+    pub free: u64,
+    pub cache: u64,
+    pub jet: u64,
+    pub ledger: u64,
+    pub snapshots: u64,
+    pub diagnostics: u64,
+    pub support: u64,
+}
+
+impl Disk {
+    pub fn managed(&self) -> Option<u64> {
+        let total = [
+            self.cache,
+            self.jet,
+            self.ledger,
+            self.snapshots,
+            self.diagnostics,
+            self.support,
+        ]
+        .into_iter()
+        .try_fold(0u64, u64::checked_add)?;
+        (self.capacity > 0 && total <= self.capacity.checked_sub(self.free)?).then_some(total)
+    }
+
+    fn summarize(entries: &[Entry], free: u64, capacity: u64) -> Option<Self> {
+        let mut disk = Self {
+            free,
+            capacity,
+            ..Default::default()
+        };
+        for entry in entries {
+            if entry.errors != 0 {
+                return None;
+            }
+            if matches!(entry.status.as_str(), "orphan" | "reappeared" | "unbound") {
+                continue;
+            }
+            let jet = entry.parts.get("jet").copied().unwrap_or(0);
+            disk.jet = disk.jet.checked_add(jet)?;
+            let bucket = match (entry.kind.as_str(), entry.artifact_kind) {
+                ("artifact", Some(Kind::Cache)) => &mut disk.cache,
+                ("artifact", Some(Kind::Ledger | Kind::Archive)) => &mut disk.ledger,
+                ("artifact", Some(Kind::Snapshot)) => &mut disk.snapshots,
+                ("diagnostic", _) => &mut disk.diagnostics,
+                _ => &mut disk.support,
+            };
+            *bucket = bucket.checked_add(entry.bytes.checked_sub(jet)?)?;
+        }
+        disk.managed()?;
+        Some(disk)
+    }
 }
 pub fn latest(c: &Connection) -> Result<Option<Report>> {
     get(c, KEY)
@@ -64,6 +126,7 @@ impl Entry {
             // Display only. A non-UTF8 name cannot be faithfully encoded in JSON.
             path: path.to_string_lossy().into_owned().into(),
             kind: kind.into(),
+            artifact_kind: None,
             epoch,
             id: id.into(),
             status: status.into(),
@@ -84,7 +147,11 @@ impl Entry {
             self.files += 1;
         }
         if !part.is_empty() {
-            *self.parts.entry(part.into()).or_default() += bytes;
+            if let Some(total) = self.parts.get_mut(part) {
+                *total += bytes;
+            } else {
+                self.parts.insert(part.into(), bytes);
+            }
         }
     }
 }
@@ -147,7 +214,7 @@ impl Catalog {
             }
         }
         {
-            let mut stmt=c.prepare("SELECT a.id,n.root,json_extract(a.data,'$.epoch'),json_extract(a.data,'$.phase'),json_extract(a.data,'$.epoch_dir') is not null,json_extract(a.data,'$.set.manifest') FROM storage_artifacts a JOIN storage_nodes n ON n.node=a.node WHERE json_extract(a.data,'$.lane') is null")?;
+            let mut stmt=c.prepare("SELECT a.id,n.root,json_extract(a.data,'$.epoch'),json_extract(a.data,'$.phase'),json_extract(a.data,'$.epoch_dir') is not null,json_extract(a.data,'$.set.manifest'),json_extract(a.data,'$.kind') FROM storage_artifacts a JOIN storage_nodes n ON n.node=a.node WHERE json_extract(a.data,'$.lane') is null")?;
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
                 let id: String = r.get(0)?;
@@ -183,7 +250,10 @@ impl Catalog {
                     path.push(format!("epoch-{n}"));
                 }
                 path.push(&id);
-                let e = Entry::new(&path, kind, Some(n), &id, &phase);
+                let mut e = Entry::new(&path, kind, Some(n), &id, &phase);
+                e.artifact_kind = Some(serde_json::from_value(serde_json::Value::String(
+                    r.get(6)?,
+                ))?);
                 this.rows.insert(path, e);
             }
         }
@@ -276,13 +346,13 @@ impl Walk {
         };
         (Entry::new(path, kind, n, name, status), next)
     }
-    fn root(&mut self, path: &Path, level: Level) -> Result<()> {
+    fn root(&mut self, path: &Path, level: Level) -> Result<File> {
         let f = local::private_root(path)?;
         let mut e = Entry::new(path, "state", None, "root", "retained");
         e.charge(&f.metadata()?, "");
         self.walk(&f, &mut e, level, "", 0);
         self.entries.push(e);
-        Ok(())
+        Ok(f)
     }
     fn walk(&mut self, dir: &File, e: &mut Entry, level: Level, part: &str, depth: usize) {
         if depth >= 128 {
@@ -333,7 +403,19 @@ impl Walk {
                     part
                 };
             if meta.is_dir() || meta.nlink() <= 1 || self.links.insert((meta.dev(), meta.ino())) {
-                entry.charge(&meta, sub);
+                // The replay writes JETs in the cache before moving them to
+                // the output directory. Charge the physical file only once.
+                let part = if matches!(
+                    entry.artifact_kind,
+                    Some(Kind::Cache | Kind::Archive | Kind::Ledger)
+                ) && meta.is_file()
+                    && name.ends_with(".jet")
+                {
+                    "jet"
+                } else {
+                    sub
+                };
+                entry.charge(&meta, part);
             }
             if meta.is_dir() {
                 match raw
@@ -348,7 +430,7 @@ impl Walk {
                 }
             }
             if !matches!(level, Level::Tree) {
-                self.entries.push(entry.clone());
+                self.entries.push(std::mem::take(entry));
             }
         }
     }
@@ -359,8 +441,18 @@ pub fn scan(db: &State) -> Result<Report> {
         catalog: Catalog::read(db)?,
         ..Default::default()
     };
-    walk.root(&db.dir, Level::State)?;
-    walk.root(&db.config.root, Level::Artifacts)?;
+    let state = walk.root(&db.dir, Level::State)?;
+    let first_artifact = walk.entries.len();
+    let artifacts = walk.root(&db.config.root, Level::Artifacts)?;
+    let start = if state.metadata()?.dev() == artifacts.metadata()?.dev() {
+        0
+    } else {
+        first_artifact
+    };
+    let mount = PathBuf::from(format!("/proc/self/fd/{}", artifacts.as_raw_fd()));
+    let disk = crate::planner::disk_space(&mount)
+        .ok()
+        .and_then(|(free, capacity)| Disk::summarize(&walk.entries[start..], free, capacity?));
     for mut x in walk
         .catalog
         .rows
@@ -384,6 +476,7 @@ pub fn scan(db: &State) -> Result<Report> {
         complete: walk.entries.iter().all(|e| e.errors == 0),
         bytes: walk.entries.iter().map(|e| e.bytes).sum(),
         entries: walk.entries,
+        disk,
     })
 }
 #[derive(Default)]
@@ -424,6 +517,82 @@ mod tests {
     use super::*;
     use crate::state::{Campaign, private};
     use uuid::Uuid;
+    #[test]
+    fn disk_charges_live_jet_blocks_once_across_cache_and_ledger() -> Result<()> {
+        use crate::storage::Store;
+        let t = tempfile::tempdir()?;
+        let root = t.path().join("artifacts");
+        let db = State::open(
+            &t.path().join("state"),
+            Some(Campaign::new("test".into(), 274, 275, root.clone())?),
+            true,
+        )?;
+        let store = Store::open(&db.conn, "test", &root, db.generation as u64)?;
+        let begin = |kind| store.begin(store.allocate_epoch(274, kind, "test")?);
+        let cache = begin(Kind::Cache)?;
+        let output = begin(Kind::Archive)?;
+        let snap = begin(Kind::Snapshot)?;
+        let sub = cache.join("work/run/archives");
+        private(&sub)?;
+        let jet = sub.join("epoch-274.jet");
+        fs::write(&jet, [2; 8192])?;
+        File::options().write(true).open(&jet)?.set_len(1 << 30)?;
+        let allocated = fs::metadata(&jet)?.blocks() * 512;
+        assert!(allocated > 0 && allocated < 1 << 30);
+        fs::write(cache.join("bank"), [4; 4096])?;
+        fs::write(output.join("index"), [6; 4096])?;
+        fs::write(snap.join("snapshot"), [8; 8192])?;
+        fs::write(root.join("unknown.jet"), [9; 4096])?;
+        let dest = output.join("epoch-274.jet");
+        for stage in 0..3 {
+            if stage == 1 {
+                fs::hard_link(&jet, &dest)?;
+            }
+            if stage == 2 {
+                fs::remove_file(&jet)?;
+            }
+            let report = scan(&db)?;
+            let disk = report.disk.as_ref().unwrap();
+            assert_eq!(disk.jet, allocated);
+            assert!(disk.cache >= 4096 && disk.ledger >= 4096 && disk.snapshots >= 8192);
+            assert_eq!(
+                disk.managed().unwrap() + fs::metadata(root.join("unknown.jet"))?.blocks() * 512,
+                report.bytes
+            );
+            let mut legacy = serde_json::to_value(&report)?;
+            legacy.as_object_mut().unwrap().remove("disk");
+            assert!(serde_json::from_value::<Report>(legacy)?.disk.is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unusable_disk_counts_never_wrap_or_invent_ownership() {
+        let mut entry = Entry {
+            kind: "diagnostic".into(),
+            bytes: 80,
+            ..Default::default()
+        };
+        let check = |e: &Entry| Disk::summarize(std::slice::from_ref(e), 20, 100);
+        assert_eq!(check(&entry).unwrap().diagnostics, 80);
+        entry.bytes = 81;
+        assert!(check(&entry).is_none());
+        entry.status = "orphan".into();
+        assert_eq!(check(&entry).unwrap().managed(), Some(0));
+        entry.errors = 1;
+        assert!(check(&entry).is_none());
+        assert!(
+            Disk {
+                capacity: u64::MAX,
+                jet: u64::MAX,
+                cache: 1,
+                ..Default::default()
+            }
+            .managed()
+            .is_none()
+        );
+    }
+
     #[test]
     fn invalid_names_never_prevent_saving_a_partial_report() -> Result<()> {
         use std::os::unix::ffi::OsStrExt;

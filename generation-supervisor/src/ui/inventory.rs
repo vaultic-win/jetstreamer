@@ -3,7 +3,7 @@
 use super::*;
 use crate::accounting::Entry;
 
-const STALE_AFTER: i64 = 15 * 60;
+pub(super) const STALE_AFTER: i64 = 15 * 60;
 const RETENTION: &str = "Idle agent scratch and proven drained diagnostic copies are disposable.";
 
 fn file_count(files: u64) -> String {

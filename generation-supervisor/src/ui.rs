@@ -4573,7 +4573,7 @@ mod tests {
     }
 
     #[test]
-    fn disk_pie_shows_the_latest_valid_reading_and_never_mixes_samples() -> Result<()> {
+    fn disk_bar_shows_the_latest_valid_reading_and_never_mixes_samples() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         plan(&db)?;
         let at = View::read(&reader)?.history[0].at;
@@ -4605,9 +4605,9 @@ mod tests {
                 "Disk used · 65.0%",
                 "■ Used",
                 "■ Free",
-                "2.6TB",
-                "1.4TB",
-                "4.0TB",
+                "2.60TB",
+                "1.40TB",
+                "4.00TB",
                 "35.0%",
                 &clock(at + 60),
                 "█",
@@ -4618,13 +4618,110 @@ mod tests {
                     "missing {expected} at {w}×{h} in {text}"
                 );
             }
-            assert!(!text.contains("100% │"));
+            if w >= 90 && h >= 30 {
+                assert!(text.contains("100%"));
+            }
         }
         v.at = at;
         let single = header(&v, 80, 24);
         assert!(single.contains("Disk used · 50.0%") && single.contains("▒"));
         v.history.clear();
         assert!(header(&v, 215, 52).contains("Waiting for disk samples"));
+        Ok(())
+    }
+
+    #[test]
+    fn disk_shares_use_only_a_complete_consistent_scan_and_scale_to_the_terminal() -> Result<()> {
+        use crate::accounting::{Disk, Report};
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut v = View::read(&reader)?;
+        let scan = Report {
+            started: v.at - 6,
+            finished: v.at - 4,
+            complete: true,
+            bytes: 400,
+            entries: vec![],
+            disk: Some(Disk {
+                capacity: 1000,
+                free: 250,
+                cache: 210,
+                jet: 110,
+                diagnostics: 40,
+                snapshots: 15,
+                ledger: 20,
+                support: 5,
+            }),
+        };
+        v.allocation = Some(scan.clone());
+        for width in 68..=240 {
+            for height in [24, 30] {
+                let rows = v.compact_header(width, height);
+                let text = rows
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                for part in [
+                    "Disk used · 75.0%",
+                    "Coordinator",
+                    "400B",
+                    "40.0%",
+                    "Other",
+                    "350B",
+                    "35.0%",
+                    "Free",
+                    "250B",
+                    "25.0%",
+                ] {
+                    assert!(
+                        text.contains(part),
+                        "{width}x{height} missing {part} in {text}"
+                    );
+                }
+                assert!(rows.iter().all(|r| r.width() <= width));
+                if width >= 90 && height == 30 {
+                    for part in [
+                        "Replay cache",
+                        "52.5%",
+                        "JET files",
+                        "27.5%",
+                        "Diagnostics",
+                        "Snapshots",
+                        "Ledger files",
+                        "State & jobs",
+                        "Usable",
+                    ] {
+                        assert!(
+                            text.contains(part),
+                            "{width}x{height} missing {part} in {text}"
+                        );
+                    }
+                }
+            }
+        }
+        for case in 0..6 {
+            let mut bad = scan.clone();
+            match case {
+                0 => bad.complete = false,
+                1 => bad.finished = v.at + 1,
+                2 => {
+                    bad.started = v.at - 1000;
+                    bad.finished = v.at - 901
+                }
+                3 => bad.disk.as_mut().unwrap().free = 700,
+                4 => bad.bytes = 399,
+                _ => bad.disk = None,
+            }
+            v.allocation = Some(bad);
+            let rows = v.compact_header(215, 52);
+            assert!(rows[0].to_string().contains("Disk used · 50.0%"));
+            assert!(
+                !rows
+                    .iter()
+                    .any(|line| line.to_string().contains("Coordinator"))
+            );
+        }
         Ok(())
     }
 
@@ -4667,7 +4764,7 @@ mod tests {
     }
 
     #[test]
-    fn disk_pie_handles_full_and_empty_without_phantom_slices() -> Result<()> {
+    fn disk_bar_handles_full_and_empty_without_phantom_segments() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         plan(&db)?;
         let mut v = View::read(&reader)?;
@@ -4875,6 +4972,7 @@ mod tests {
             scratch_set: None,
         });
         v.allocation = Some(Report {
+            disk: None,
             started: v.at - 35,
             finished: v.at - 30,
             complete: true,
@@ -4917,6 +5015,7 @@ mod tests {
         let (_dir, _db, reader) = sample()?;
         let mut v = View::read(&reader)?;
         v.allocation = Some(crate::accounting::Report {
+            disk: None,
             started: v.at - 902,
             finished: v.at - 900,
             complete: false,

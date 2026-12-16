@@ -12,6 +12,8 @@ generation-supervisor --state "$HOME/.jetstreamer-private/generation-supervisor/
 
 The running controller refreshes the scan every five minutes. A scan walks the campaign state and artifact roots, including hidden files, operation receipts, agent homes, restore staging, repair repositories and every diagnostic in the effect journal. It counts allocated blocks once per inode, skips symlink targets and refuses mount crossings. An unreadable or changing tree can produce a partial report. The monitor warns after 15 minutes. The scan is observational. Available space comes from the filesystem. For imported lanes at external paths use `explain-storage`. Other campaigns, operator backups and external builds are outside the two scanned roots.
 
+The dashboard groups registered cache, JET files, snapshots, diagnostics, ledger files, and remaining state and jobs under **Coordinator**. Active JET files are counted separately even while inside the cache. Diagnostic runs include their own private ledger, state and snapshot copies. **Other** is the residual used space, including unassigned trees, unrelated files and filesystem overhead. **Free** is space available to the current user. The chart excludes campaign state on another filesystem. These categories describe space usage and grant no cleanup authority.
+
 | Entry | Cleanup rule |
 | --- | --- |
 | Agent workspace | Clear idle contents under the epoch lock, preserve leased jobs, chat, resume metadata and one handover. |
