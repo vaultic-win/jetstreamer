@@ -27,6 +27,35 @@ fn acknowledged(path: &Path) -> Option<String> {
     (value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())).then_some(value)
 }
 
+// Keep every message after the last injection acknowledged by this exact
+// thread. Only the prompt copy is trimmed, including after a host transfer.
+fn trim_history(home: &Path, id: Uuid, history: &mut Value) -> Result<Option<String>> {
+    let older = history["older_records"]
+        .as_u64()
+        .context("missing history size")?;
+    let entries = history["messages"]
+        .as_array_mut()
+        .context("missing conversation")?;
+    let last = entries
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, record)| {
+            let message = &record["body"]["message"];
+            if message["role"] != "controller" {
+                return None;
+            }
+            let path = marker(home, id, record["digest"].as_str()?);
+            acknowledged(&path).map(|digest| (index, digest))
+        });
+    let Some((index, previous)) = last else {
+        return Ok(None);
+    };
+    entries.drain(..=index);
+    history["older_records"] = json!(older + index as u64 + 1);
+    Ok(Some(previous))
+}
+
 impl Injection {
     pub fn new(
         home: &Path,
@@ -34,57 +63,43 @@ impl Injection {
         objective: &str,
         current: &Value,
         mut prompt: Value,
+        supplement: impl FnOnce(&mut Value),
     ) -> Result<Self> {
-        let mut history = prompt["evidence"]["history"].take();
         let entry = prompt["evidence"]["entry"].take();
         let path = marker(home, id, entry.as_str().context("missing chat entry")?);
+        let previous = trim_history(home, id, &mut prompt["evidence"]["history"])?;
+        // Budget optional source against the actual outgoing history, then
+        // fingerprint the selected excerpts so a retry cannot omit new ones.
+        supplement(&mut prompt);
         // Bind source and evidence, excluding display-only activity,
         // the launch counter and the previous scheduler status.
+        let history = prompt["evidence"]["history"].take();
         let mut semantic = prompt.clone();
         semantic["evidence"]["prior_activity"].take();
         let request = &mut semantic["evidence"]["request"];
         request["turn"].take();
         request["previous_status"].take();
         let fingerprint = sha(serde_json::to_vec(&(id, objective, semantic))?);
-        let older = history["older_records"]
-            .as_u64()
-            .context("missing history size")?;
-        let entries = history["messages"]
-            .as_array_mut()
-            .context("missing conversation")?;
-        let last = entries
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(index, record)| {
-                let message = &record["body"]["message"];
-                if message["role"] != "controller" {
-                    return None;
-                }
-                let path = marker(home, id, record["digest"].as_str()?);
-                acknowledged(&path).map(|digest| (index, digest))
-            });
-        if let Some((index, previous)) = last {
-            entries.drain(..=index);
-            // Include everything since the acknowledged request, even an
-            // imported exchange, PR feedback or a failed provider attempt.
-            if previous == fingerprint
-                && current["threadId"] == json!(id)
-                && current["objective"] == objective
-                && prompt["evidence"]["request"]["previous_status"] == "resuming provider"
-                && let [entry] = entries.as_slice()
-                && let response = &entry["body"]["message"]
-                && response["role"] == "agent"
-                && response["coordinator"] == "resuming provider"
-                && response["reply"].is_null()
-            {
-                prompt["source_excerpt"].take();
-                prompt["read_only_references"].take();
-                prompt["resume"] = json!(
-                    "Continue this goal using the identical source excerpts already supplied in this thread. Recheck the current evidence and retry basis. Only the coordinator can authorize a retry. If the excerpts are unavailable, use request_more_time with the same focus."
-                );
-            }
-            history["older_records"] = json!(older + index as u64 + 1);
+        // Include everything since the acknowledged request, even an
+        // imported exchange, PR feedback or a failed provider attempt.
+        if previous.as_ref() == Some(&fingerprint)
+            && current["threadId"] == json!(id)
+            && current["objective"] == objective
+            && prompt["evidence"]["request"]["previous_status"] == "resuming provider"
+            && let [entry] = history["messages"]
+                .as_array()
+                .context("missing conversation")?
+                .as_slice()
+            && let response = &entry["body"]["message"]
+            && response["role"] == "agent"
+            && response["coordinator"] == "resuming provider"
+            && response["reply"].is_null()
+        {
+            prompt["source_excerpt"].take();
+            prompt["read_only_references"].take();
+            prompt["resume"] = json!(
+                "Continue this goal using the identical source excerpts already supplied in this thread. Recheck the current evidence and retry basis. Only the coordinator can authorize a retry. If the excerpts are unavailable, use request_more_time with the same focus."
+            );
         }
         prompt["evidence"]["history"] = history;
         let text = prompt.to_string();
@@ -128,17 +143,52 @@ mod tests {
     }
 
     #[test]
+    fn provider_retry_binds_the_supplement_after_history_trim() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let id = Uuid::new_v4();
+        let current = json!({"threadId":id,"objective":"goal"});
+        let add = |p: &mut Value| {
+            p["read_only_references"]["extra"] = json!("new source");
+        };
+        // The base evidence is identical, but the previous prompt lacked
+        // this source. The first retry must actually deliver the excerpt.
+        let send = |p| Injection::new(home.path(), id, "goal", &current, p, add);
+        Injection::new(
+            home.path(),
+            id,
+            "goal",
+            &Value::Null,
+            prompt("first", 1, json!([])),
+            |_| {},
+        )?
+        .acknowledge();
+        let first = send(retry())?;
+        let v: Value = serde_json::from_str(&first.text)?;
+        assert_eq!(v["read_only_references"]["extra"], "new source");
+        assert!(v.get("resume").is_none());
+        first.acknowledge();
+        let mut next = retry();
+        next["evidence"]["entry"] = json!("third");
+        next["evidence"]["history"]["messages"][0]["digest"] = json!("second");
+        let v: Value = serde_json::from_str(&send(next)?.text)?;
+        assert!(v["resume"].is_string());
+        assert!(v["read_only_references"].is_null());
+        Ok(())
+    }
+
+    #[test]
     fn reuse_requires_an_acknowledged_input_in_the_same_thread() -> Result<()> {
         let home = tempfile::tempdir()?;
         let id = Uuid::new_v4();
         let current = json!({"threadId":id,"objective":"goal"});
-        let build = |thread| Injection::new(home.path(), thread, "goal", &current, retry());
+        let build = |thread| Injection::new(home.path(), thread, "goal", &current, retry(), |_| {});
         let seed = Injection::new(
             home.path(),
             id,
             "goal",
             &Value::Null,
             prompt("first", 1, json!([])),
+            |_| {},
         )?;
         let before = build(id)?.text;
         assert!(before.len() > 21000);
@@ -153,7 +203,7 @@ mod tests {
         assert!(v["resume"].is_string() && v["source_excerpt"].is_null());
         let mut updated = retry();
         updated["evidence"]["prior_activity"] = json!("Waiting for replay");
-        let next = Injection::new(home.path(), id, "goal", &current, updated)?;
+        let next = Injection::new(home.path(), id, "goal", &current, updated, |_| {})?;
         let sent: Value = serde_json::from_str(&next.text)?;
         assert!(sent["resume"].is_string() && sent["source_excerpt"].is_null());
         assert_eq!(sent["evidence"]["prior_activity"], "Waiting for replay");
@@ -173,10 +223,11 @@ mod tests {
             "goal",
             &Value::Null,
             prompt("first", 1, json!([])),
+            |_| {},
         )?
         .acknowledge();
         let check = |current: &Value, p: Value| -> Result<()> {
-            let sent = Injection::new(home.path(), id, "goal", current, p.clone())?;
+            let sent = Injection::new(home.path(), id, "goal", current, p.clone(), |_| {})?;
             let body: Value = serde_json::from_str(&sent.text)?;
             assert_eq!(body["source_excerpt"], p["source_excerpt"]);
             assert_eq!(body["read_only_references"], p["read_only_references"]);
@@ -233,7 +284,7 @@ mod tests {
             )?);
             Ok(p)
         })?;
-        let seed = Injection::new(home.path(), id, "goal", &Value::Null, first)?;
+        let seed = Injection::new(home.path(), id, "goal", &Value::Null, first, |_| {})?;
         assert!(seed.text.contains("seed"));
         seed.acknowledge();
         db.transaction(|c| {
@@ -253,13 +304,13 @@ mod tests {
         let mut input = retry();
         input["evidence"]["history"] = chat::recent(&db.conn, n)?;
         let current = json!({"threadId":id,"objective":"goal"});
-        let sent = Injection::new(home.path(), id, "goal", &current, input.clone())?;
+        let sent = Injection::new(home.path(), id, "goal", &current, input.clone(), |_| {})?;
         let v: Value = serde_json::from_str(&sent.text)?;
         assert_eq!(v["evidence"]["history"]["messages"], json!(history[2..]));
         assert!(v["source_excerpt"].is_string());
         assert_eq!(chat::export(&db.conn, n)?, history);
         let other = tempfile::tempdir()?;
-        let imported = Injection::new(other.path(), id, "goal", &current, input)?;
+        let imported = Injection::new(other.path(), id, "goal", &current, input, |_| {})?;
         assert!(imported.text.contains("seed"));
         Ok(())
     }

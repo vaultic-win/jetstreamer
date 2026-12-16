@@ -543,6 +543,7 @@ impl<'a> Server<'a> {
         evidence: Value,
         comments: &mut Vec<String>,
         activity: Activity,
+        supplement: impl FnOnce(&mut Value),
     ) -> Call<String> {
         // On resume the app server automatically continues an active goal.
         // Subscribe before querying it so an early turn/started is retained.
@@ -625,8 +626,9 @@ impl<'a> Server<'a> {
                     return Ok(status.into());
                 }
             }
-            let input = input::Injection::new(&self.home, id, objective, &current, evidence)
-                .map_err(|_| Failure::Source)?;
+            let input =
+                input::Injection::new(&self.home, id, objective, &current, evidence, supplement)
+                    .map_err(|_| Failure::Source)?;
             self.rpc(3,"thread/inject_items",json!({"threadId":id,"items":[
                 {"type":"message","role":"user","content":[{"type":"input_text","text":input.text}]}
             ]}))?;
@@ -960,23 +962,11 @@ pub(crate) fn run(
     let mut objective = format!(
         "Repair Jetstreamer epoch {n}, incident {incident}, round {cycle}. Investigate unsupported epoch behavior in account-updates, including an unexplained worker crash, and return promptly when reasonably confident a verified retry will work. No R2 operations or interference with other lanes. Any code fix needs passing checks, verification, direct merge to account-updates and a qualified release before completion. Mark blocked for missing evidence, capacity, pending patches or absent retry_basis. The coordinator asks for disposition separately."
     );
-    let mut prompt = json!({"epoch":n,"task":RULES,"guidance":"Investigate from the supplied evidence. Look for a specific unsupported feature, historical runtime variant, account update or reader behavior affecting this epoch. A crash warrants investigation but is not proof of capacity or a code defect. Only propose an edit when the evidence and source explain the gap. Never patch to bypass capacity, authentication, integrity or ownership checks. Never infer a cause from timing or missing diagnostics. The source can differ from the failed binary and the last sample need not be the failing slot. Compare nearby failures without touching other lanes. Keep credentials and paths private. If you identify a source fix, supply the exact edit only in the disposition.",
+    let prompt = json!({"epoch":n,"task":RULES,"guidance":"Investigate from the supplied evidence. Look for a specific unsupported feature, historical runtime variant, account update or reader behavior affecting this epoch. A crash warrants investigation but is not proof of capacity or a code defect. Only propose an edit when the evidence and source explain the gap. Never patch to bypass capacity, authentication, integrity or ownership checks. Never infer a cause from timing or missing diagnostics. The source can differ from the failed binary and the last sample need not be the failing slot. Compare nearby failures without touching other lanes. Keep credentials and paths private. If you identify a source fix, supply the exact edit only in the disposition.",
         "monitor":"If prior_activity is empty or the work meaningfully changes, write one standalone plain commentary line like 'Status: Investigating account discrepancy'. Do not call a messaging tool. Prefer a short high-level phrase of 3 to 6 words. Limit the phrase to 64 plain ASCII characters. Describe your current work or what you are waiting for. Skip unchanged updates, routine turns and individual steps. Never include private details, paths, identifiers, logs or instructions.",
         "handover_guidance":HANDOVER,"prior_handover":prior,
         "focus":focus,"target":file,"source_excerpt":snippet,"reference_revision":cfg.revision,
         "read_only_references":sources,"replay_evidence":note,"evidence":context,"cleanup":session::CLEANUP});
-    build::supplement(&mut prompt, focus, |revision, path| {
-        // The pinned node main.rs exceeds the normal 1 MiB edit target limit.
-        cfg.blob_at(
-            revision,
-            path,
-            if path == "jetstreamer-node/src/main.rs" {
-                2 << 20
-            } else {
-                1 << 20
-            },
-        )
-    });
     if !input::allowed(&prompt.to_string()) {
         return Err(Failure::Source);
     }
@@ -984,7 +974,28 @@ pub(crate) fn run(
         Server::start(&cfg, &dir, &work, scratch.path(), &cancel).map_err(|_| Failure::Start)?;
     let thread = server.open(&dir, &work)?;
     let mut comments = Vec::new();
-    let mut goal_status = server.pursue(thread, &mut objective, prompt, &mut comments, activity)?;
+    let supplement = |prompt: &mut Value| {
+        build::supplement(prompt, focus, |revision, path| {
+            // The pinned node main.rs exceeds the normal 1 MiB edit target limit.
+            cfg.blob_at(
+                revision,
+                path,
+                if path == "jetstreamer-node/src/main.rs" {
+                    2 << 20
+                } else {
+                    1 << 20
+                },
+            )
+        })
+    };
+    let mut goal_status = server.pursue(
+        thread,
+        &mut objective,
+        prompt,
+        &mut comments,
+        activity,
+        supplement,
+    )?;
     // A model may optimistically finish an investigation even though no
     // release qualifies. Keep Codex's durable goal honest as well as SQLite.
     if goal_status == "complete" && context["request"]["retry_basis"].is_null() {
@@ -1271,6 +1282,7 @@ mod tests {
                 Value::Null,
                 &mut comments,
                 Activity::default(),
+                |_| unreachable!("active goal must not inject more input"),
             );
             assert!(comments.is_empty());
             assert!(!server.confirmed(id, "g", "blocked"));
@@ -1311,7 +1323,8 @@ mod tests {
                 &mut "g".to_owned(),
                 json!({"evidence":{"request":{"diagnostic_replay":{"state":"running"}}}}),
                 &mut vec![],
-                Activity::default()
+                Activity::default(),
+                |_| unreachable!("active goal must not inject more input")
             ),
             Err(Failure::MessagingLoop)
         ));
@@ -1332,7 +1345,8 @@ mod tests {
                     &mut "g".to_owned(),
                     Value::Null,
                     &mut vec![],
-                    Activity::default()
+                    Activity::default(),
+                    |_| unreachable!("active goal must not inject more input")
                 ),
                 Err(Failure::Goal)
             ));

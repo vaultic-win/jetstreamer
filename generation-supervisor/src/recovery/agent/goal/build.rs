@@ -755,6 +755,58 @@ mod tests {
     }
 
     #[test]
+    fn acknowledged_history_frees_room_for_instruction_context_only_in_its_thread() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let id = Uuid::new_v4();
+        let seed = input::Injection::new(
+            home.path(),
+            id,
+            "prior",
+            &Value::Null,
+            json!({"evidence":{"entry":"first","request":{},"history":{"messages":[],"older_records":0}}}),
+            |_| {},
+        )?;
+        let mut v = mismatch_prompt(json!("ProgramFailedToComplete"));
+        v["evidence"]["entry"] = json!("second");
+        let feedback = json!({"body":{"message":{"role":"agent","coordinator":"continuing"}}});
+        v["evidence"]["history"] = json!({"older_records":7,"messages":[
+            {"digest":"first","body":{"message":{"role":"controller","context":"x".repeat(92*1024)}}},
+            feedback
+        ]});
+        let add = |p: &mut Value| supplement(p, Focus::Replay, checkout);
+        // Reproduce an overflowing last group with the full history while
+        // leaving all earlier comparisons and new feedback intact.
+        let mut size = v.clone();
+        size["evidence"]["history"]["messages"][0]["body"]["message"]["context"] = json!("");
+        add(&mut size);
+        assert!(size["read_only_references"]["ordered_build"]["instruction_context"].is_object());
+        let pad = 240 * 1024 - size.to_string().len() - 92 * 1024 + 1024;
+        v["padding"] = json!("x".repeat(pad));
+        assert!(input::allowed(&v.to_string()));
+        let send = |thread| -> Result<Value> {
+            let sent =
+                input::Injection::new(home.path(), thread, "next", &Value::Null, v.clone(), add)?;
+            assert!(input::allowed(&sent.text));
+            Ok(serde_json::from_str(&sent.text)?)
+        };
+        let full = send(id)?;
+        assert_eq!(full["evidence"]["history"], v["evidence"]["history"]);
+        let ordered = &full["read_only_references"]["ordered_build"];
+        assert!(ordered["comparison"].is_object());
+        assert!(ordered.get("instruction_context").is_none());
+        seed.acknowledge();
+        assert_eq!(send(Uuid::new_v4())?, full);
+        let resumed = send(id)?;
+        assert_eq!(
+            resumed["evidence"]["history"],
+            json!({"older_records":8,"messages":[feedback]})
+        );
+        assert_eq!(resumed["evidence"]["request"], v["evidence"]["request"]);
+        assert!(resumed["read_only_references"]["ordered_build"]["instruction_context"]["loader_execution"].is_string());
+        Ok(())
+    }
+
+    #[test]
     fn failed_vm_exposes_both_recording_flags_and_loader_error_paths() {
         for focus in [Focus::Replay, Focus::Response] {
             let mut v = mismatch_prompt(json!("ProgramFailedToComplete"));
