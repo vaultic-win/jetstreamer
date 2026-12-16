@@ -210,7 +210,7 @@ impl Entry {
             parts: vec![],
         })
     }
-    pub(super) fn matches_held_jet(&self, stamp: &super::held_jets::Stamp) -> bool {
+    pub(super) fn matches_recovery_file(&self, stamp: &super::held_jets::Stamp) -> bool {
         !self.directory
             && self.id.dev == stamp.device
             && self.id.inode == stamp.inode
@@ -423,22 +423,21 @@ fn walk(dir: &File, base: &str, items: &mut Vec<Entry>, freeze: bool) -> Result<
     }
     Ok(())
 }
-/// Metadata only. An operator can move a root-owned sealed JET into a
+/// Metadata only. An operator can move a root-owned recovery file into a
 /// private recovery directory without changing its owner or opening it for
 /// reading. This is never a content manifest for retirement or transfer.
-pub(super) fn held_jet_metadata(dir: &File) -> Result<Manifest> {
+pub(super) fn recovery_metadata(dir: &File) -> Result<Manifest> {
     let mut entries = vec![Entry::inspect(dir, String::new())?];
     for item in fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))? {
         let name = item?
             .file_name()
             .into_string()
-            .map_err(|_| anyhow::anyhow!("invalid JET name"))?;
+            .map_err(|_| anyhow::anyhow!("invalid recovery name"))?;
         let f = open(dir, &name, libc::O_PATH, 0)?;
         let m = f.metadata()?;
         ensure!(
             m.is_file()
                 && m.nlink() == 1
-                && name.ends_with(".jet")
                 && (m.uid() == 0 || m.uid() == unsafe { libc::geteuid() })
                 && m.mode() & 0o7133 == 0,
             "unexpected file in recovery archive"

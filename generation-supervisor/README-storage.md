@@ -262,3 +262,24 @@ generation-supervisor --state "$STATE" import-held-jets --plan "$PLAN" --sha256 
 ```
 
 Confirmation checks the entire directory against the planned identities, allowing the rename to advance ctime. It records metadata without opening the contents and pins each archive for legacy recovery. Repeating confirmation checks the sealed metadata including the new ctime. Inspect `explain --epoch N --evidence` for the original-to-managed mapping, `explain-storage` for the retained archive, and `disk-inventory --scan` for allocated JET bytes. Restart the controller after verifying the import.
+
+## Import held snapshots and compact indexes
+
+Use the same offline procedure and stamp format as held JETs with a separate
+`generation-supervisor-held-inputs-v1` plan. Run `import-held-inputs` in place
+of `import-held-jets` for both steps. Submit all reviewed inputs for each
+held epoch together. Preparation reserves a separate Snapshot or Ledger
+directory per epoch and type. Match each file by its numbered key in the
+returned mapping. A sealed recovery archive can coexist with these inputs.
+Changed sibling manifests, other allocations and partial imports from a
+different plan block the operation.
+
+Only include complete snapshots from the epoch or its preceding 1,024 slots
+and the epoch's compact indexes. The `slot-N.index` form also accepts the
+immediate predecessor needed for continuity. Review membership and provenance
+before preparing the plan. Keep shared inputs at their original paths if
+another epoch still depends on them. The filename checks and inode manifests
+establish custody only. They do not verify the snapshot or authorize replay.
+Inspect `held_input_import` evidence for the mapping and revalidate any old
+path or file identity before using the data. No automatic retirement or
+scratch transfer is allowed.

@@ -60,7 +60,7 @@ use uuid::Uuid;
 
 mod archive;
 mod held_jets;
-pub use held_jets::{JetImportStep, import_held_jets};
+pub use held_jets::{JetImportStep, import_held_inputs, import_held_jets};
 mod lanes;
 pub(crate) mod local;
 mod parallel;
@@ -85,7 +85,7 @@ use scratch::Set;
 pub(crate) use scratch::transfer;
 pub use scratch::{Parking, Reservation};
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Temporary,
     Worktree,
@@ -211,6 +211,9 @@ impl Artifact {
         use Gate::*;
         if self.kind == Kind::Archive && self.creator.starts_with(held_jets::PREFIX) {
             return Some("held JET recovery material, identity only".into());
+        }
+        if self.creator.starts_with(held_jets::INPUT_PREFIX) {
+            return Some("held recovery input, identity only".into());
         }
         if !parking && self.lane.is_some() {
             return Some("portable input requires verified scratch custody".into());
@@ -668,7 +671,7 @@ impl<'a> Store<'a> {
             (1..=1_000_000).contains(&epoch)
                 && matches!(
                     kind,
-                    Kind::Snapshot | Kind::Cache | Kind::Archive | Kind::Worktree
+                    Kind::Snapshot | Kind::Cache | Kind::Archive | Kind::Worktree | Kind::Ledger
                 ),
             "invalid epoch allocation"
         );

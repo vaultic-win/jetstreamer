@@ -101,6 +101,18 @@ enum Cmd {
         #[arg(long)]
         sudo_read: bool,
     },
+    /// Reserve private storage for held snapshots and compact indexes, or confirm the reviewed physical moves.
+    ImportHeldInputs {
+        #[arg(long)]
+        plan: PathBuf,
+        #[arg(long, value_parser = parse_review)]
+        sha256: String,
+        #[arg(long, value_enum)]
+        step: storage::JetImportStep,
+        /// Use the existing read-only receipt observer for stale external owners.
+        #[arg(long)]
+        sudo_read: bool,
+    },
     /// Select all qualified missing epochs inside the imported campaign.
     Catalog {
         #[arg(long)]
@@ -508,6 +520,16 @@ fn main() -> Result<()> {
             let pin = generation_supervisor::r2::Bound { path: plan, sha256 };
             let db = State::open(&dir, None, true)?;
             print(&storage::import_held_jets(&db, &pin, step, sudo_read)?)
+        }
+        Cmd::ImportHeldInputs {
+            plan,
+            sha256,
+            step,
+            sudo_read,
+        } => {
+            let pin = generation_supervisor::r2::Bound { path: plan, sha256 };
+            let db = State::open(&dir, None, true)?;
+            print(&storage::import_held_inputs(&db, &pin, step, sudo_read)?)
         }
         Cmd::MigrateLanes {
             offload,

@@ -1,4 +1,4 @@
-//! Physical custody of historical outputs is separate from replay admission.
+//! Physical custody of historical files is separate from replay admission.
 //! The operator moves the exact reviewed inodes between prepare and confirm.
 //! Neither step can invoke an external mover or grant it elevated privileges.
 use super::*;
@@ -11,8 +11,79 @@ use serde_json::{Value, json};
 use std::os::unix::fs::MetadataExt;
 
 pub(super) const PREFIX: &str = "held-jets-";
+pub(super) const INPUT_PREFIX: &str = "held-inputs-";
 const PIN: &str = "legacy-recovery";
 const SCHEMA: &str = "generation-supervisor-held-jets-v1";
+const INPUT_SCHEMA: &str = "generation-supervisor-held-inputs-v1";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Jets,
+    Inputs,
+}
+
+impl Scope {
+    fn kind(self, name: &str, n: u64) -> Option<Kind> {
+        if self == Self::Jets {
+            return (name.ends_with(".jet")
+                && (name == format!("epoch-{n}.jet")
+                    || name.starts_with(&format!("epoch-{n}-"))
+                    || name == "source.jet"))
+                .then_some(Kind::Archive);
+        }
+        if name == format!("{n}.index")
+            || name == format!("slot-{n}.index")
+            || n.checked_sub(1)
+                .is_some_and(|prev| name == format!("slot-{prev}.index"))
+        {
+            return Some(Kind::Ledger);
+        }
+        if let Some(index) = name.strip_prefix(&format!("epoch-{n}-")) {
+            let (cid, field) = index.split_once("-mainnet-")?;
+            return (cid.starts_with("bafy")
+                && cid.len() > 4
+                && cid
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                && matches!(field, "slot-to-cid.index" | "cid-to-offset-and-size.index"))
+            .then_some(Kind::Ledger);
+        }
+        let (slot, id) = name
+            .strip_prefix("snapshot-")?
+            .strip_suffix(".tar.zst")?
+            .split_once('-')?;
+        let slot = slot.parse::<u64>().ok()?;
+        let start = n.checked_mul(crate::planner::SLOTS)?;
+        // Root bootstrap snapshots can immediately precede the first slot.
+        (slot >= start.saturating_sub(1024)
+            && slot / crate::planner::SLOTS <= n
+            && (32..=44).contains(&id.len())
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() && !b"0OIl".contains(&c)))
+        .then_some(Kind::Snapshot)
+    }
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Jets => PREFIX,
+            Self::Inputs => INPUT_PREFIX,
+        }
+    }
+    fn labels(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Jets => (
+                "held JET import intent",
+                "held JET import confirmed",
+                "held_jet_import",
+            ),
+            Self::Inputs => (
+                "held input import intent",
+                "held input import confirmed",
+                "held_input_import",
+            ),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum, PartialEq, Eq)]
 pub enum JetImportStep {
@@ -54,16 +125,20 @@ pub(super) struct Stamp {
 type Group<'a> = BTreeMap<String, &'a Source>;
 
 impl Plan {
-    fn groups(&self, db: &State) -> Result<BTreeMap<u64, Group<'_>>> {
+    fn groups(&self, db: &State, scope: Scope) -> Result<BTreeMap<(u64, Kind), Group<'_>>> {
         check_hash(&self.cut)?;
         ensure!(
-            self.schema == SCHEMA
+            self.schema
+                == match scope {
+                    Scope::Jets => SCHEMA,
+                    Scope::Inputs => INPUT_SCHEMA,
+                }
                 && self.campaign == db.config.id
                 && !self.files.is_empty()
                 && state::get::<String>(&db.conn, "import")?.as_ref() == Some(&self.cut),
-            "foreign or empty held JET plan"
+            "foreign or empty recovery plan"
         );
-        let mut groups: BTreeMap<u64, Group<'_>> = BTreeMap::new();
+        let mut groups: BTreeMap<(u64, Kind), Group<'_>> = BTreeMap::new();
         let mut paths = BTreeSet::new();
         let mut inodes = BTreeSet::new();
         let dev = db.config.root.metadata()?.dev();
@@ -76,6 +151,9 @@ impl Plan {
                 .context("missing filename")?;
             let n = s.epoch;
             let t = &s.stamp;
+            let kind = scope
+                .kind(leaf, n)
+                .with_context(|| format!("invalid recovery filename at index {i}"))?;
             ensure!(
                 p.is_absolute()
                     && !p.starts_with(&db.dir)
@@ -84,11 +162,7 @@ impl Plan {
                     && text[1..]
                         .split('/')
                         .all(|part| !matches!(part, "" | "." | ".."))
-                    && leaf.ends_with(".jet")
                     && leaf.len() <= 220
-                    && (leaf == format!("epoch-{n}.jet")
-                        || leaf.starts_with(&format!("epoch-{n}-"))
-                        || leaf == "source.jet")
                     && t.device == dev
                     && t.inode != 0
                     && t.bytes > 0
@@ -97,10 +171,10 @@ impl Plan {
                     && (t.uid == 0 || t.uid == unsafe { libc::geteuid() })
                     && paths.insert(p)
                     && inodes.insert((t.device, t.inode)),
-                "invalid or duplicate held JET at index {i}"
+                "invalid or duplicate recovery file at index {i}"
             );
             groups
-                .entry(n)
+                .entry((n, kind))
                 .or_default()
                 .insert(format!("{i:06}-{leaf}"), s);
         }
@@ -147,24 +221,24 @@ fn inspect(s: &Store<'_>, a: &Artifact, files: &Group<'_>, complete: bool) -> Re
     let dir = local::private_root(&s.disk_path(a))?;
     ensure!(
         Some(local::identity(&dir)?) == a.dir,
-        "held JET directory replaced"
+        "recovery directory replaced"
     );
-    let manifest = local::held_jet_metadata(&dir)?;
+    let manifest = local::recovery_metadata(&dir)?;
     for item in &manifest.0[1..] {
-        let source = files.get(&item.path).context("unplanned JET")?;
+        let source = files.get(&item.path).context("unplanned recovery file")?;
         ensure!(
-            item.matches_held_jet(&source.stamp),
-            "held JET identity changed"
+            item.matches_recovery_file(&source.stamp),
+            "recovery file identity changed"
         );
     }
     ensure!(
         !complete || manifest.0.len() == files.len() + 1,
-        "incomplete JET relocation"
+        "incomplete recovery relocation"
     );
     if a.phase == Retained {
         ensure!(
             a.manifest == manifest,
-            "held JET changed after confirmation"
+            "recovery file changed after confirmation"
         );
     }
     dir.sync_all()?;
@@ -180,29 +254,80 @@ pub fn import_held_jets(
     step: JetImportStep,
     sudo_read: bool,
 ) -> Result<Value> {
+    import(db, plan, step, sudo_read, Scope::Jets)
+}
+
+pub fn import_held_inputs(
+    db: &State,
+    plan: &Bound,
+    step: JetImportStep,
+    sudo_read: bool,
+) -> Result<Value> {
+    import(db, plan, step, sudo_read, Scope::Inputs)
+}
+
+fn import(
+    db: &State,
+    plan: &Bound,
+    step: JetImportStep,
+    sudo_read: bool,
+    scope: Scope,
+) -> Result<Value> {
     let body: Plan = serde_json::from_slice(&plan.read()?)?;
-    let groups = body.groups(db)?;
+    let groups = body.groups(db, scope)?;
     let store = manage::managed_store(db)?;
-    let creator = format!("{PREFIX}{}", plan.sha256);
+    let creator = format!("{}{}", scope.prefix(), plan.sha256);
+    let (intent, confirmation, event) = scope.labels();
     let rows = explain(&db.conn, &db.config.node)?;
-    // No reservation until every epoch has passed the owner and conflict checks.
     let mut reservations = BTreeMap::new();
-    for &n in groups.keys() {
+    // Inputs and archives may coexist, but only a sealed, independently
+    // pinned sibling may belong to another plan. Never attach a live lane.
+    for n in groups.keys().map(|k| k.0).collect::<BTreeSet<_>>() {
         idle(db, n, sudo_read)?;
-        let mut existing = rows.iter().filter(|r| r.epoch == n);
-        match (existing.next(), existing.next()) {
-            (None, None) if step == JetImportStep::Prepare => (),
-            (Some(r), None) if r.kind == Kind::Archive && r.creator == creator => {
-                reservations.insert(n, r.id);
+        for row in rows.iter().filter(|r| r.epoch == n) {
+            let key = (n, row.kind);
+            if row.creator == creator && groups.contains_key(&key) {
+                ensure!(
+                    reservations.insert(key, row.id).is_none(),
+                    "duplicate recovery reservation"
+                );
+                continue;
             }
-            _ => bail!("missing or conflicting JET reservation for epoch {n}"),
+            let sibling = match scope {
+                Scope::Inputs => row.kind == Kind::Archive && row.creator.starts_with(PREFIX),
+                Scope::Jets => {
+                    matches!(row.kind, Kind::Snapshot | Kind::Ledger)
+                        && row.creator.starts_with(INPUT_PREFIX)
+                }
+            };
+            let a = store.load(row.id)?;
+            ensure!(
+                sibling
+                    && a.phase == Retained
+                    && a.epoch_dir.is_some()
+                    && a.consumers == [PIN.to_owned()].into()
+                    && a.proofs.is_empty()
+                    && a.set.is_none()
+                    && a.lane.is_none(),
+                "conflicting recovery reservation for epoch {n}"
+            );
+            store.verify_dir(&a)?;
+            ensure!(
+                local::recovery_metadata(&local::private_root(&store.disk_path(&a))?)?
+                    == a.manifest,
+                "changed recovery sibling"
+            );
         }
     }
+    ensure!(
+        step == JetImportStep::Prepare || reservations.len() == groups.len(),
+        "missing recovery reservation"
+    );
     let mut work = Vec::new();
-    for (&n, files) in &groups {
-        let id = match reservations.get(&n) {
+    for (&(n, kind), files) in &groups {
+        let id = match reservations.get(&(n, kind)) {
             Some(id) => *id,
-            None => store.allocate_epoch(n, Kind::Archive, &creator)?,
+            None => store.allocate_epoch(n, kind, &creator)?,
         };
         let mut a = store.load(id)?;
         if a.phase == Allocated && step == JetImportStep::Prepare {
@@ -214,18 +339,13 @@ pub fn import_held_jets(
                 local::mkdir(&parent, &name)?
             };
             ensure!(
-                local::held_jet_metadata(&dir)?.0.len() == 1,
+                local::recovery_metadata(&dir)?.0.len() == 1,
                 "unbound directory not empty"
             );
             a.dir = Some(local::identity(&dir)?);
             store.verify_dir(&a)?;
             a.consumers.insert(PIN.into());
-            store.save(
-                &mut a,
-                Writing,
-                "held JET import intent",
-                &serde_json::to_string(files)?,
-            )?;
+            store.save(&mut a, Writing, intent, &serde_json::to_string(files)?)?;
         }
         ensure!(
             matches!(a.phase, Writing | Retained)
@@ -249,21 +369,15 @@ pub fn import_held_jets(
         if step == JetImportStep::Confirm && a.phase == Writing {
             a.manifest = inspect(&store, &a, files, true)?;
             let digest = a.manifest.digest()?;
-            store.save_with(
-                &mut a,
-                Retained,
-                "held JET import confirmed",
-                &digest,
-                |tx| {
-                    let evidence = state::evidence(tx, n, "held_jet_import", &mapping)?;
-                    state::event(
-                        tx,
-                        Some(n),
-                        "held_jet_import",
-                        &json!({"evidence":evidence,"metadata_sha256":digest}),
-                    )
-                },
-            )?;
+            store.save_with(&mut a, Retained, confirmation, &digest, |tx| {
+                let evidence = state::evidence(tx, n, event, &mapping)?;
+                state::event(
+                    tx,
+                    Some(n),
+                    event,
+                    &json!({"evidence":evidence,"metadata_sha256":digest}),
+                )
+            })?;
         }
         results.push(json!({"mapping":mapping,"phase":a.phase}));
     }
@@ -426,13 +540,13 @@ mod tests {
         let f = Fixture::new()?;
         let mut p: Plan = serde_json::from_slice(&f.plan.read()?)?;
         p.files[1].stamp.inode = p.files[0].stamp.inode;
-        assert!(p.groups(&f.db).is_err());
+        assert!(p.groups(&f.db, Scope::Jets).is_err());
         let mut p: Plan = serde_json::from_slice(&f.plan.read()?)?;
         p.files[1].epoch = 230;
-        assert!(p.groups(&f.db).is_err());
+        assert!(p.groups(&f.db, Scope::Jets).is_err());
         p.files[1].epoch = 229;
         p.campaign = Uuid::new_v4();
-        assert!(p.groups(&f.db).is_err());
+        assert!(p.groups(&f.db, Scope::Jets).is_err());
         assert!(f.run(Confirm).is_err());
         let mut e = f.db.epoch(229)?;
         e.held = false;
@@ -443,6 +557,106 @@ mod tests {
         f.db.save(&mut e, "test")?;
         assert!(f.run(Prepare).is_err());
         assert!(explain(&f.db.conn, &f.db.config.node)?.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn input_names_are_epoch_bound_and_separate_from_outputs() {
+        let snapshot = "snapshot-98927417-528ZGQNBRBC7RWW9SXMSBrPsa8Gf2admhkyKWe3n8ZmT.tar.zst";
+        assert_eq!(Scope::Inputs.kind(snapshot, 229), Some(Kind::Snapshot));
+        assert_eq!(Scope::Inputs.kind(snapshot, 227), None);
+        assert_eq!(Scope::Jets.kind(snapshot, 229), None);
+        for name in [
+            "229.index",
+            "slot-228.index",
+            "slot-229.index",
+            "epoch-229-bafyrei-mainnet-slot-to-cid.index",
+        ] {
+            assert_eq!(Scope::Inputs.kind(name, 229), Some(Kind::Ledger));
+            assert_eq!(Scope::Jets.kind(name, 229), None);
+        }
+        for name in [
+            "228.index",
+            "slot-230.index",
+            "slot-227.index",
+            "epoch-230-bafyrei-mainnet-slot-to-cid.index",
+            "epoch-229.jet",
+            "source.jet",
+            "snapshot-1-invalid.tar.zst",
+            "snapshot-98927417-a.tar.zst",
+            "unknown.index",
+        ] {
+            assert_eq!(Scope::Inputs.kind(name, 229), None);
+        }
+    }
+
+    #[test]
+    fn held_inputs_resume_beside_a_jet_without_changing_the_epoch() -> Result<()> {
+        let f = Fixture::new()?;
+        let archive = f.destinations()?;
+        for (p, d) in f.sources.iter().zip(&archive) {
+            fs::rename(p, d)?;
+        }
+        let proof = f.run(Confirm)?;
+        let before = serde_json::to_value(f.db.epoch(229)?)?;
+        let mut files = vec![];
+
+        for name in [
+            "229.index",
+            "snapshot-98927417-528ZGQNBRBC7RWW9SXMSBrPsa8Gf2admhkyKWe3n8ZmT.tar.zst",
+        ] {
+            let path = f.dir.path().join(name);
+            fs::write(&path, [0; 4096])?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o400))?;
+            let m = path.metadata()?;
+            files.push(json!({"epoch":229,"original":path,"stamp":{
+                "device":m.dev(),"inode":m.ino(),"bytes":m.len(),"allocated":m.blocks()*512,
+                "uid":m.uid(),"gid":m.gid(),"mode":0o400,
+                "modified":[m.mtime(),m.mtime_nsec()],"changed":[m.ctime(),m.ctime_nsec()]}}));
+        }
+        let body = serde_json::to_vec(
+            &json!({"schema":INPUT_SCHEMA,"campaign":f.db.config.id,"cut":sha(b"legacy"),"files":files}),
+        )?;
+        let pin = Bound {
+            path: f.dir.path().join("inputs.json"),
+            sha256: sha(&body),
+        };
+        state::publish(&pin.path, &body)?;
+        assert!(import_held_jets(&f.db, &pin, Prepare, false).is_err());
+        let run = |step| import_held_inputs(&f.db, &pin, step, false);
+        assert!(run(Confirm).is_err());
+        let planned = run(Prepare)?;
+        let rows = planned["artifacts"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert!(run(Confirm).is_err());
+            assert_eq!(run(Prepare)?, planned);
+            let a = &row["mapping"];
+            let (name, file) = a["files"].as_object().unwrap().iter().next().unwrap();
+            fs::rename(
+                file["original"].as_str().unwrap(),
+                Path::new(a["directory"].as_str().unwrap()).join(name),
+            )?;
+        }
+        let completed = run(Confirm)?;
+        assert_eq!(run(Confirm)?, completed);
+        assert_eq!(f.run(Confirm)?, proof);
+        assert_eq!(serde_json::to_value(f.db.epoch(229)?)?, before);
+        let store = manage::managed_store(&f.db)?;
+        let artifacts = store.sweep()?;
+        assert_eq!(artifacts.len(), 3);
+        for row in artifacts {
+            let a = store.load(row.id)?;
+            assert!(
+                a.phase == Retained
+                    && a.blocker(true).is_some()
+                    && a.blocker(false).is_some()
+                    && a.proofs.is_empty()
+            );
+        }
+        let disk = crate::accounting::scan(&f.db)?.disk.unwrap();
+        assert!(disk.jet > 0 && disk.ledger > 0 && disk.snapshots > 0);
+        fs::set_permissions(&archive[0], fs::Permissions::from_mode(0o600))?;
+        assert!(run(Confirm).is_err());
         Ok(())
     }
 }
