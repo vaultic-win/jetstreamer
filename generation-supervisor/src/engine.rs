@@ -1991,6 +1991,11 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                     if let Some(mut p) = p {
                         let prior =
                             (same_scope && (diagnostic || p.phase == e.phase)).then_some(&e.sample);
+                        // An operation starts with an empty sample. Keep timing
+                        // history only across checks of the same live owner.
+                        p.sample.replay_pace = prior
+                            .filter(|_| !changed && p.phase == Phase::Generate)
+                            .and_then(|old| planner::ReplayPace::update(old, &p.sample));
                         p.sample.record_memory(memory, prior);
                         if diagnostic {
                             e.reason = format!("Diagnostic replay · {}", p.phase.name());

@@ -1,0 +1,152 @@
+//! Generation ETA uses elapsed time between matched slot counters. A single
+//! burst of skipped slots should not set the pace for days of remaining work.
+use crate::state::Sample;
+use serde::{Deserialize, Serialize};
+
+pub(super) const MAX_GAP: i64 = 180;
+const HORIZON: i64 = 1800;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReplayPace {
+    seconds: i64,
+    sps: f64,
+}
+
+impl ReplayPace {
+    /// Average all the slots and seconds during the first half hour. Then
+    /// give each new interval its share of half an hour, gradually forgetting
+    /// older rates. No sample list or extra reads are needed after restart.
+    pub(crate) fn update(old: &Sample, new: &Sample) -> Option<Self> {
+        let elapsed = new.at.checked_sub(old.at)?;
+        let slot = new.slot?;
+        if old.at <= 0 || old.target != new.target || slot > new.target? {
+            return None;
+        }
+        let delta = slot.checked_sub(old.slot?)?;
+        if elapsed == 0 && delta == 0 {
+            return old.replay_pace;
+        }
+        if !(1..=MAX_GAP).contains(&elapsed) {
+            return None;
+        }
+        let prior = old
+            .replay_pace
+            .filter(|p| (1..=HORIZON).contains(&p.seconds) && p.sps >= 0. && p.sps.is_finite())
+            .unwrap_or(Self {
+                seconds: 0,
+                sps: 0.,
+            });
+        let seconds = (prior.seconds + elapsed).min(HORIZON);
+        let sps = (prior.sps * (seconds - elapsed) as f64 + delta as f64) / seconds as f64;
+        Some(Self { seconds, sps })
+    }
+}
+
+impl Sample {
+    pub(super) fn forecast_sps(&self) -> Option<f64> {
+        self.replay_pace
+            .map(|pace| pace.sps)
+            .filter(|rate| *rate > 0. && rate.is_finite())
+            .or(self.sps)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn advance(old: &Sample, seconds: i64, slots: u64) -> Sample {
+        let mut next = Sample {
+            at: old.at + seconds,
+            slot: Some(old.slot.unwrap() + slots),
+            target: old.target,
+            sps: Some(slots as f64 / seconds as f64),
+            ..Default::default()
+        };
+        next.replay_pace = ReplayPace::update(old, &next);
+        next
+    }
+
+    fn first() -> Sample {
+        Sample {
+            at: 1,
+            slot: Some(100),
+            target: Some(432_000),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn pace_weights_time_including_idle_intervals_and_resumes_from_old_state() {
+        let raw = serde_json::to_value(first()).unwrap();
+        assert!(raw.get("replay_pace").is_none());
+        let old = serde_json::from_value(raw).unwrap();
+        let burst = advance(&old, 10, 60);
+        let idle = advance(&burst, 20, 0);
+        assert_eq!(idle.sps, Some(0.));
+        assert_eq!(idle.forecast_sps(), Some(2.));
+        let saved = serde_json::to_vec(&idle).unwrap();
+        let restored = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(ReplayPace::update(&idle, &restored), idle.replay_pace);
+        assert_eq!(advance(&restored, 10, 40).forecast_sps(), Some(2.5));
+    }
+
+    #[test]
+    fn brief_bursts_are_smoothed_but_a_sustained_change_replaces_the_old_rate() {
+        let mut sample = first();
+        for tick in 0..360 {
+            sample = advance(&sample, 10, if tick % 2 == 0 { 4 } else { 36 });
+            if tick >= 179 {
+                assert!((sample.forecast_sps().unwrap() - 2.).abs() < 0.01);
+            }
+        }
+        assert_eq!(sample.sps, Some(3.6));
+        for _ in 0..360 {
+            sample = advance(&sample, 10, 10);
+        }
+        assert!((1.0..1.15).contains(&sample.forecast_sps().unwrap()));
+        assert_eq!(sample.replay_pace.unwrap().seconds, HORIZON);
+    }
+
+    #[test]
+    fn discontinuities_do_not_carry_a_generation_rate_forward() {
+        let old = advance(&first(), 10, 30);
+        let next = advance(&old, 10, 10);
+        for bad in [
+            Sample {
+                at: old.at - 1,
+                ..next.clone()
+            },
+            Sample {
+                at: old.at,
+                ..next.clone()
+            },
+            Sample {
+                at: old.at + MAX_GAP + 1,
+                ..next.clone()
+            },
+            Sample {
+                slot: None,
+                ..next.clone()
+            },
+            Sample {
+                slot: Some(100),
+                ..next.clone()
+            },
+            Sample {
+                slot: Some(432_001),
+                ..next.clone()
+            },
+            Sample {
+                target: Some(864_000),
+                ..next.clone()
+            },
+            Sample {
+                target: None,
+                ..next
+            },
+        ] {
+            assert_eq!(ReplayPace::update(&old, &bad), None);
+        }
+    }
+}

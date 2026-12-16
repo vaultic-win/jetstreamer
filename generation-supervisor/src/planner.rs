@@ -10,8 +10,10 @@ use std::{
     path::Path,
 };
 
+mod pace;
 mod ratio;
 mod sizes;
+pub use pace::ReplayPace;
 pub(crate) use ratio::diagnostic_sizes;
 pub use ratio::{ObservedRatio, replay_sizes};
 pub use sizes::Measurements;
@@ -607,7 +609,12 @@ fn counters(e: &Epoch, phase: Phase) -> Option<(u64, u64, Option<f64>)> {
             if !(first..=last).contains(&target) || !(first..=target).contains(&slot) {
                 return None;
             }
-            (target - first + 1, slot - first + 1, s.sps)
+            let rate = if phase == Generate {
+                s.forecast_sps()
+            } else {
+                s.sps
+            };
+            (target - first + 1, slot - first + 1, rate)
         }
         Acquire | Upload | Readback => {
             let total = s.total.unwrap_or(if phase == Acquire {
@@ -824,7 +831,7 @@ fn task<'a>(
             if let Some((units, done, rate)) = counters(e, phase) {
                 pct_done = (done as f64 * 100. / units as f64).min(99.9);
                 completed += median * pct_done / 100.;
-                let weight = if s.at > 0 && (0..=180).contains(&at.saturating_sub(s.at)) {
+                let weight = if s.at > 0 && (0..=pace::MAX_GAP).contains(&at.saturating_sub(s.at)) {
                     0.8
                 } else {
                     plan_only = true;
@@ -875,7 +882,7 @@ fn task<'a>(
             let window = crate::executor::stall::SECONDS as f64;
             e.sample
                 .slot
-                .zip(e.sample.sps)
+                .zip(e.sample.forecast_sps())
                 .filter(|(_, rate)| rate.is_finite() && *rate > 0.)
                 .map_or(window, |(slot, rate)| {
                     (end.saturating_sub(slot) as f64 / rate).max(window)
@@ -2165,6 +2172,37 @@ mod tests {
             reserve_with_ratio(e, &[], &l, observed),
             reserve(e, &[], &l)
         );
+    }
+
+    #[test]
+    fn production_and_repair_project_to_the_private_tail_at_sustained_speed() -> Result<()> {
+        let (_, mut rows, limits, host) = fixture(1);
+        let campaign = Campaign::new("host".into(), 259, 259, "/fixture".into())?;
+        let e = &mut rows[0];
+        e.epoch = 259;
+        e.private_tail = Some(crate::replay::PrivateTail {
+            through: 260,
+            index_and_log_bytes: 7 * GB,
+        });
+        generating(e, &limits);
+        e.sample.target = Some(261 * SLOTS - 1);
+        e.sample.slot = Some(260 * SLOTS - 1);
+        let mut old = e.sample.clone();
+        old.at -= 60;
+        old.slot = Some(260 * SLOTS - 121);
+        e.sample.replay_pace = ReplayPace::update(&old, &e.sample);
+        e.sample.sps = Some(5.);
+        let plan = forecast(&campaign, &rows, &limits, &host, &[], false, AT)?;
+        assert_eq!(plan.epochs[0].phase_eta, AT + 216_000);
+        assert_eq!(plan.epochs[0].pct, 50.);
+        assert!(plan.epochs[0].eta > plan.epochs[0].phase_eta);
+        rows[0].phase = Phase::Repair;
+        rows[0].sample.diagnostic_progress_at = Some(AT);
+        let repair = forecast(&campaign, &rows, &limits, &host, &[], false, AT)?;
+        assert_eq!(repair.epochs[0].phase_eta, AT + 216_000);
+        assert_eq!(repair.epochs[0].pct, 0.);
+        assert_eq!(rows[0].sample.sps, Some(5.));
+        Ok(())
     }
 
     #[test]

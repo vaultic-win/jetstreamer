@@ -236,6 +236,10 @@ pub struct Sample {
     pub bytes: Option<u64>,
     pub total: Option<u64>,
     pub sps: Option<f64>,
+    /// Controller estimate for the planner only. The guardian still supplies
+    /// the short-interval display rate and owns diagnostic stall detection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_pace: Option<crate::planner::ReplayPace>,
     pub tps: Option<f64>,
     pub bps: Option<f64>,
     pub cache: u64,
