@@ -1442,7 +1442,7 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
     let rows = v.all();
     writeln!(
         out,
-        "\n{:<6} {:<13} {:<17} {:>7}   Schedule",
+        "\n{:<6} {:<13} {:<17} {:<7}   Schedule",
         "Epoch", "Host", "Phase", "Step"
     )?;
     if rows.is_empty() {
@@ -1451,7 +1451,7 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
     for e in rows {
         writeln!(
             out,
-            "{:<6} {:<13} {:<17} {:>7}   {}",
+            "{:<6} {:<13} {:<17} {:<7}   {}",
             e.epoch,
             clip(&v.host(e), 13),
             clip(&v.row_phase(e), 17),
@@ -1586,31 +1586,13 @@ impl List {
         match group {
             Group::Server | Group::External | Group::Other => self.header.clone(),
             Group::Queue => {
-                let mut heading = clip(
-                    if width < 64 {
-                        " Ep Stage        Age / ETA / Next step"
-                    } else if width < 80 {
-                        "Epoch  State  Stage             Age / ETA / Next step"
-                    } else {
-                        "Epoch  State  Stage             Elapsed / ETA / Next step"
-                    },
-                    width,
-                );
+                let mut heading = compact::queue_heading(width);
                 if let Some(column) = self.queue_activity {
                     column.append(&mut heading, ACTIVITY);
                 }
                 heading
             }
-            Group::Transfer | Group::Remote => clip(
-                if width < 57 {
-                    " Ep State       Age / ETA / Progress"
-                } else if width < 90 {
-                    "Epoch  State      Artifact  Size  Age / ETA / Progress"
-                } else {
-                    "Epoch  State      Artifact      Size  Elapsed / ETA / Progress"
-                },
-                width,
-            ),
+            Group::Transfer | Group::Remote => offload::heading(width),
         }
     }
 }
@@ -1891,11 +1873,11 @@ impl View {
             } else {
                 self.schedule(e)
             };
-            let line = format!("{l:>3} {:>5}  {:<16} {p:>6}", e.epoch, clip(&name, 16));
+            let line = format!("{l:<3} {:<5}  {:<16} {p:<6}", e.epoch, clip(&name, 16));
             let rows = if width >= 112 {
-                vec![format!("{line}  {info:<64}  {resource:>9}")]
+                vec![format!("{line}  {:<64}  {resource}", clip(&info, 64))]
             } else if width >= 54 {
-                vec![format!("{line}   {resource:>9}"), format!("    {info}")]
+                vec![format!("{line}   {resource}"), format!("    {info}")]
             } else {
                 let eta = f.map_or_else(|| "—".into(), |f| date(f.eta, self.at));
                 let when = if playback {
@@ -1910,7 +1892,7 @@ impl View {
                     format!("ETA {eta}")
                 };
                 vec![
-                    format!("{:>4}  {:<16} {p:>6}", e.epoch, clip(&name, 16)),
+                    format!("{:<4}  {:<16} {p}", e.epoch, clip(&name, 16)),
                     format!("    {when}"),
                 ]
             };
@@ -1928,16 +1910,16 @@ impl View {
         }
         let header = if width >= 112 {
             format!(
-                "{:>3} {:>5}  {:<16} {:>6}  {:<64}  {:>9}",
+                "{:<3} {:<5}  {:<16} {:<6}  {:<64}  {}",
                 "Ln", "Epoch", "State", "Est.", "Start → Finish  /  Remaining", "Reserve"
             )
         } else if width >= 54 {
             format!(
-                "{:>3} {:>5}  {:<16} {:>6}   {:>9}",
+                "{:<3} {:<5}  {:<16} {:<6}   {}",
                 "Ln", "Epoch", "State", "Est.", "Reserve"
             )
         } else {
-            format!("{:>4}  {:<16} {:>6}", "Ep", "State", "Est.")
+            format!("{:<4}  {:<16} {}", "Ep", "State", "Est.")
         };
         List {
             header,
@@ -1981,10 +1963,13 @@ impl View {
                 ];
                 let kind = format!("{:?}", s.kind);
                 let age = duration(s.age_secs.min(i64::MAX as u64) as i64);
-                let first = format!(
-                    "{:>5}  {kind:<10} {phase:<14} {:>9}  {age:>8}",
-                    s.epoch,
-                    size(s.bytes)
+                let first = inventory::columns(
+                    width,
+                    &s.epoch.to_string(),
+                    &kind,
+                    &phase,
+                    &size(s.bytes),
+                    &format!("{age:<8}"),
                 );
                 let overdue = s.age_secs >= 10
                     && (s.reason == "eligible"
@@ -1997,14 +1982,14 @@ impl View {
                 let rows = if let Some(progress) = self.object_progress(
                     s,
                     if width >= 78 {
-                        width.saturating_sub(first.len() + 2)
+                        width.saturating_sub(first.chars().count() + 3)
                     } else {
                         width.saturating_sub(7)
                     },
                 ) {
                     detail.push(progress.clone());
                     if width >= 78 {
-                        vec![clip(&format!("{first}  {progress}"), width)]
+                        vec![clip(&format!("{first}   {progress}"), width)]
                     } else {
                         vec![
                             clip(&first, width),
@@ -2018,7 +2003,7 @@ impl View {
                         label(&s.reason)
                     )]
                 } else {
-                    vec![first, format!("       {}", label(&s.reason))]
+                    vec![clip(&first, width), format!("       {}", label(&s.reason))]
                 };
                 let tint = if overdue {
                     CORAL
@@ -2040,22 +2025,24 @@ impl View {
             })
             .collect();
         items.splice(..0, self.inventory_items(width));
-        let columns = if self.allocation.is_some() {
-            "Epoch  Kind       State              Bytes  Age / Run"
+        let (state, age) = if self.allocation.is_some() {
+            ("State", "Age / Run")
         } else {
-            "Epoch  Kind       Copy               Bytes       Age"
+            ("Copy", "Age")
         };
-        let header = if width >= 112 {
-            format!("{columns}   Transfer / release gate")
-        } else if width >= columns.len() {
-            columns.to_owned()
-        } else if self.allocation.is_some() {
-            " Ep Kind      Bytes / State".into()
-        } else {
-            "Epoch  Kind       Copy".into()
-        };
+        let mut header = inventory::columns(
+            width,
+            if width < 54 { "Ep" } else { "Epoch" },
+            "Kind",
+            state,
+            "Bytes",
+            age,
+        );
+        if width >= 112 {
+            header = format!("{header:<55}Transfer / release gate");
+        }
         List {
-            header,
+            header: clip(&header, width),
             queue_activity: None,
             local_total: None,
             items,
@@ -2063,22 +2050,88 @@ impl View {
         }
     }
     fn revisions(&self, width: usize) -> List {
-        let items=self.history.iter().map(|r|{
-            let delta=movement(r.eta,r.previous);
-            let recorded=date(r.at,self.at);
-            let eta=date(r.eta,self.at);
-            let low=date(r.lo,self.at);
-            let high=date(r.hi,self.at);
-            let reason=label(&r.constraint);
-            let rows=if width>=105 {
-                vec![format!("{:>5}  {recorded:<16}  {eta:<16}  {delta:<14}  {low:<16}  {high:<16}  {reason}",r.id)]
+        // Local dates vary with the hour, year and time zone. Use one set
+        // of widths for this history and its heading.
+        let mut revision_w: usize = if width >= 105 { 5 } else { 4 };
+        let mut date_w: usize = 16;
+        let mut change_w: usize = 14;
+        let history: Vec<_> = self
+            .history
+            .iter()
+            .map(|r| {
+                let dates = [r.at, r.eta, r.lo, r.hi].map(|t| date(t, self.at));
+                let delta = movement(r.eta, r.previous);
+                revision_w = revision_w.max(r.id.to_string().len());
+                date_w = dates.iter().fold(date_w, |w, s| w.max(s.chars().count()));
+                change_w = change_w.max(delta.chars().count());
+                (r, dates, delta)
+            })
+            .collect();
+        let columns = |id: &str,
+                       recorded: &str,
+                       eta: &str,
+                       delta: &str,
+                       low: &str,
+                       high: &str,
+                       reason: &str| {
+            let line = if width >= 105 {
+                format!(
+                    "{id:<revision_w$}  {recorded:<date_w$}  {eta:<date_w$}  {delta:<change_w$}  {low:<date_w$}  {high:<date_w$}  {reason}"
+                )
             } else {
-                vec![format!("{:>4}  {eta:<16}  {delta}",r.id),format!("      {reason}")]
+                format!("{id:<revision_w$}  {eta:<date_w$}  {delta}")
             };
-            Item{bar:None,group:Group::Other,key:r.id.to_string(),rows,tint:if r.previous.is_some_and(|p|p<r.eta){GOLD}else{TEXT},
-                detail:vec![format!("Plan {}   Captured {}",r.id,timestamp(r.at)),format!("Finish {}    P10 {low}    P90 {high}",timestamp(r.eta)),reason]}
-        }).collect();
-        List{header:if width>=105 {"  Rev  Measured      Finish        Change          P10           P90           Constraint"}else{" Rev  Finish        Change"}.into(),queue_activity:None,local_total:None,items,empty:"No committed forecast revisions."}
+            clip(&line, width)
+        };
+        let items = history
+            .into_iter()
+            .map(|(r, [recorded, eta, low, high], delta)| {
+                let reason = label(&r.constraint);
+                let mut rows = vec![columns(
+                    &r.id.to_string(),
+                    &recorded,
+                    &eta,
+                    &delta,
+                    &low,
+                    &high,
+                    &reason,
+                )];
+                if width < 105 {
+                    rows.push(clip(&format!("{:<revision_w$}  {reason}", ""), width));
+                }
+                Item {
+                    bar: None,
+                    group: Group::Other,
+                    key: r.id.to_string(),
+                    rows,
+                    tint: if r.previous.is_some_and(|p| p < r.eta) {
+                        GOLD
+                    } else {
+                        TEXT
+                    },
+                    detail: vec![
+                        format!("Plan {}   Captured {}", r.id, timestamp(r.at)),
+                        format!("Finish {}    P10 {low}    P90 {high}", timestamp(r.eta)),
+                        reason,
+                    ],
+                }
+            })
+            .collect();
+        List {
+            header: columns(
+                "Rev",
+                "Measured",
+                "Finish",
+                "Change",
+                "P10",
+                "P90",
+                "Constraint",
+            ),
+            queue_activity: None,
+            local_total: None,
+            items,
+            empty: "No committed forecast revisions.",
+        }
     }
 }
 
@@ -2593,6 +2646,18 @@ mod tests {
     use crate::state::Campaign;
     use ratatui::backend::TestBackend;
     use std::fs;
+
+    fn assert_column(header: &str, row: &str, title: &str, value: &str) {
+        let start = |s: &str, key: &str| {
+            s.split_once(key)
+                .unwrap_or_else(|| panic!("missing {key} in {s}"))
+                .0
+                .chars()
+                .count()
+        };
+        assert_eq!(start(header, title), start(row, value), "{header} | {row}");
+    }
+
     fn sample() -> Result<(tempfile::TempDir, State, State)> {
         let dir = tempfile::tempdir()?;
         let cfg = Campaign::new("test-node".into(), 201, 203, dir.path().join("data"))?;
@@ -3601,7 +3666,7 @@ mod tests {
             "1 new landing",
             "stale status",
             "missing lock",
-            "202  Hold",
+            "202    Hold",
         ] {
             assert!(out.contains(part), "{part}");
         }
@@ -3954,6 +4019,14 @@ mod tests {
         };
         assert!(line(&view, 100).contains("Elapsed 42s  ETA 1m 00s"));
         assert!(line(&view, 42).contains("Age 42s ETA 1m"));
+        for width in [42, 63, 64, 79, 80, 100] {
+            let header = view.lanes(width).heading(Group::Queue, width);
+            let row = line(&view, width);
+            assert_column(&header, &row, "Ep", "202");
+            assert_column(&header, &row, "Stage", "Warm up");
+            let label = if width < 80 { "Age" } else { "Elapsed" };
+            assert_column(&header, &row, label, label);
+        }
         view.epochs[1].restart_after = now + 180;
         assert!(line(&view, 100).contains("Elapsed 42s  ETA —  Retry in 3m 00s"));
         Ok(())
@@ -3989,7 +4062,7 @@ mod tests {
         view.epochs.push(local.clone());
         local.epoch = 303;
         view.epochs.push(local);
-        for width in [27, 40, 54, 55, 64, 70, 75, 86, 119, 120, 140] {
+        for width in [27, 40, 54, 55, 64, 70, 75, 86, 100, 110, 119, 120, 135, 140] {
             let list = view.lanes(width);
             let total = list.local_total.as_deref().unwrap();
             assert!(total.chars().count() <= width);
@@ -4005,10 +4078,7 @@ mod tests {
                     ("Slots/s", "0.01", 64),
                 ] {
                     if width >= min_width {
-                        let end = |s: &str, key: &str| {
-                            s.split_once(key).unwrap().0.chars().count() + key.len()
-                        };
-                        assert_eq!(end(total, value), end(&list.header, header), "{total}");
+                        assert_column(&list.header, total, header, value);
                     }
                 }
             }
@@ -4198,7 +4268,7 @@ mod tests {
                 "Proven high-water 5",
                 "Trial 7",
                 "Est. idle 3/4",
-                "202  Op",
+                if width == 80 { "202  Op" } else { "202   Op" },
                 "Warm up",
                 "51.0%",
                 "3.50",
@@ -4214,7 +4284,7 @@ mod tests {
                 "╭─ Lanes · 1 active",
                 "╭─ Disk used",
                 "━",
-                "203  Fix",
+                "203    Fix",
                 "Recheck in 1m 30s",
             ] {
                 assert!(display.contains(expected), "{expected} in {display}");
@@ -5116,6 +5186,28 @@ mod tests {
         assert!(v.epochs[1].delivery_complete());
         v.storage.push(row);
         v.storage.push(second);
+        for width in [42, 56, 57, 75, 89, 90, 120] {
+            let list = v.lanes(width);
+            for (group, state, kind, size) in [
+                (Group::Transfer, "Uploading", "Cache", "68.0GB"),
+                (Group::Remote, "Offloaded", "Archive", "16.0GB"),
+            ] {
+                let header = list.heading(group, width);
+                let row = &list
+                    .items
+                    .iter()
+                    .find(|item| item.group == group)
+                    .unwrap()
+                    .rows[0];
+                assert_column(&header, row, "State", state);
+                let timing = if width < 90 { "Age" } else { "Elapsed" };
+                assert_column(&header, row, timing, timing);
+                if width >= 57 {
+                    assert_column(&header, row, "Artifact", kind);
+                    assert_column(&header, row, "Size", size);
+                }
+            }
+        }
         let list = v.lanes(75);
         assert!(
             list.heading(Group::Transfer, 75)
@@ -5150,7 +5242,7 @@ mod tests {
         assert!(!page.contains("PRIVATE"));
         browser.key(KeyCode::End, &reader)?;
         let end = browser.compose(&v, 68, 16);
-        assert!(end.iter().any(|r| r.to_string().contains("▶   202")));
+        assert!(end.iter().any(|r| r.to_string().contains("▶ 202")));
         second = v.storage.pop().unwrap();
         second.phase = storage::Phase::Retained;
         second.scratch_set = None;

@@ -1,6 +1,19 @@
 //! Local retirement follows a committed, verified landing. The landing and
 //! storage rows are the queue, including after a crash between any two writes.
 use super::*;
+pub(crate) mod held;
+
+pub(super) enum Job {
+    Output(u64),
+    Imports(u64, Option<r2::Bound>),
+}
+
+pub(super) fn next(db: &State, cfg: &Config) -> Result<Option<Job>> {
+    if let Some(n) = pending(db, &cfg.assigned)? {
+        return Ok(Some(Job::Output(n)));
+    }
+    held::pending_imports(db, &cfg.assigned, &cfg.existing_proofs)
+}
 
 pub(super) fn pending(db: &State, assigned: &BTreeSet<u64>) -> Result<Option<u64>> {
     let mut q = db.conn.prepare(
@@ -160,11 +173,21 @@ fn links(
             && delivery["pair"]["archive"]["length"] == archive.bytes,
         "reader disagrees with local archive"
     );
-    let (left, right) = landing_links::finalized(&endpoint, n)?;
+    verified_links(c, delivery, &endpoint, n, hash)
+}
+
+fn verified_links(
+    c: &Connection,
+    delivery: &Value,
+    endpoint: &Value,
+    n: u64,
+    hash: &str,
+) -> Result<[String; 2]> {
+    let (left, right) = landing_links::finalized(endpoint, n)?;
     let side = |first: u64, link: Option<Value>| -> Result<String> {
         // A contradictory qualified neighbor is a veto even with a complete
         // set of independently captured finalized block headers.
-        let peer = peer_link(c, first, first + 1, Some(n))?;
+        let peer = peer_link(c, first, first + 1, Some((delivery, endpoint)))?;
         if let Some(link) = link {
             evidence(
                 c,
@@ -245,38 +268,75 @@ fn retire(
     storage.retire_landed(&permit)
 }
 
-pub(super) fn collect(db: &State, n: u64, destination: &r2::Destination, until: i64) -> Result<()> {
+pub(crate) fn local_mutation_lock() -> Result<File> {
+    let root = PathBuf::from(std::env::var_os("HOME").context("missing home")?)
+        .join(".jetstreamer-private/r2-receipts");
+    private(&root)?;
+    let mutation =
+        lock(&root.join("local-mutation.lock")).context("local mutation lock unavailable")?;
+    let m = mutation.metadata()?;
+    ensure!(
+        m.is_file()
+            && m.nlink() == 1
+            && m.uid() == unsafe { libc::geteuid() }
+            && m.mode() & 0o077 == 0,
+        "unsafe local mutation lock"
+    );
+    Ok(mutation)
+}
+
+pub(super) fn collect(
+    db: &State,
+    job: Job,
+    destination: &r2::Destination,
+    until: i64,
+) -> Result<()> {
+    let n = match &job {
+        Job::Output(n) | Job::Imports(n, _) => *n,
+    };
     let result = (|| {
         let client = r2::LiveR2::from_env(destination)?;
         let storage = store(db)?;
-        let root = PathBuf::from(std::env::var_os("HOME").context("missing home")?)
-            .join(".jetstreamer-private/r2-receipts");
-        private(&root)?;
-        let mutation =
-            lock(&root.join("local-mutation.lock")).context("local mutation lock unavailable")?;
-        let m = mutation.metadata()?;
-        ensure!(
-            m.is_file()
-                && m.nlink() == 1
-                && m.uid() == unsafe { libc::geteuid() }
-                && m.mode() & 0o077 == 0,
-            "unsafe local mutation lock"
-        );
-        retire(db, &storage, n, destination, until, &|epoch| {
-            client.inspect(epoch)
-        })
+        let _mutation = local_mutation_lock()?;
+        match &job {
+            Job::Output(_) => retire(db, &storage, n, destination, until, &|epoch| {
+                client.inspect(epoch)
+            }),
+            Job::Imports(_, prior) => held::retire(
+                db,
+                &storage,
+                n,
+                destination,
+                until,
+                prior.as_ref(),
+                &|epoch| client.inspect(epoch),
+            ),
+        }
     })();
     // A held private tail, unavailable login or busy consumer must not
     // monopolize maintenance or prevent retirement of another epoch.
     db.transaction(|c| {
         let reason = result.as_ref().err().map(|e| e.to_string());
-        let epoch = db.epoch(n)?;
-        let id = epoch.artifacts.get(2).context("missing output binding")?;
-        c.execute(
-            "UPDATE storage_artifacts SET blocker=? WHERE id=?
-             AND json_extract(data,'$.phase')!='Removed'",
-            params![reason, id.to_string()],
-        )?;
+        match job {
+            Job::Output(_) => {
+                let epoch = db.epoch(n)?;
+                let id = epoch.artifacts.get(2).context("missing output binding")?;
+                c.execute(
+                    "UPDATE storage_artifacts SET blocker=? WHERE id=?
+                     AND json_extract(data,'$.phase')!='Removed'",
+                    params![reason, id.to_string()],
+                )?;
+            }
+            Job::Imports(_, _) => {
+                c.execute(
+                    "UPDATE storage_artifacts SET blocker=? WHERE node=? AND json_extract(data,'$.epoch')=?
+                     AND json_extract(data,'$.phase') IN ('Retained','Removing')
+                     AND (json_extract(data,'$.creator') GLOB 'held-jets-*'
+                       OR json_extract(data,'$.creator') GLOB 'held-inputs-*')",
+                    params![reason, db.config.node, n],
+                )?;
+            }
+        }
         let retry = if reason.is_some() { now() + 60 } else { 0 };
         put(c, &format!("retire_after:{n}"), &retry)?;
         gate(c, &format!("retirement:{n}"), result)?;
@@ -299,12 +359,16 @@ mod tests {
     }
     impl Fixture {
         fn new() -> Result<Self> {
+            Self::before_replay(|_, _| Ok(()))
+        }
+        fn before_replay(setup: impl FnOnce(&State, &Path) -> Result<()>) -> Result<Self> {
             let root = tempfile::tempdir()?;
             let db = State::open(
                 &root.path().join("state"),
                 Some(Campaign::new(node()?, N, N, root.path().join("data"))?),
                 true,
             )?;
+            setup(&db, root.path())?;
             let mut e = db.epoch(N)?;
             e.transition(Phase::Planned, "test")?;
             allocate(&db, &mut e)?;
@@ -377,6 +441,48 @@ mod tests {
                 inspect,
             )
         }
+    }
+
+    #[test]
+    fn retained_import_follows_managed_output_only_after_its_verified_retirement() -> Result<()> {
+        let mut originals = Vec::new();
+        let f = Fixture::before_replay(|db, root| {
+            originals = held::tests::import(db, root, true)?;
+            let mut e = db.epoch(N)?;
+            e.held = false;
+            e.imported = false;
+            e.phase = Phase::Reconcile;
+            db.save(&mut e, "new replay")
+        })?;
+        let db = &f.state;
+        held::tests::inventory(db, &f.observed)?;
+        let run = || {
+            let mut s = store(db)?;
+            s.probe = Some(|_| Ok(()));
+            held::retire(
+                db,
+                &s,
+                N,
+                &f.observed.destination,
+                now() + 120,
+                None,
+                &|_| Ok(f.observed.clone()),
+            )
+        };
+        assert!(run().is_err());
+        f.run(&|_| Ok(f.observed.clone()))?;
+        assert!(originals.iter().all(|p| p.exists()));
+        assert!(run().is_err()); // snapshot and cache still have a replay pin
+        {
+            let s = store(db)?;
+            for &id in &db.epoch(N)?.artifacts[..2] {
+                s.close(id)?;
+                s.release(id, "e296-a1")?;
+            }
+        }
+        run()?;
+        assert!(originals.iter().all(|p| !p.exists()));
+        Ok(())
     }
 
     #[test]

@@ -12,18 +12,21 @@ use std::os::unix::fs::MetadataExt;
 
 pub(super) const PREFIX: &str = "held-jets-";
 pub(super) const INPUT_PREFIX: &str = "held-inputs-";
-const PIN: &str = "legacy-recovery";
+mod retirement;
+mod shrink;
+pub use shrink::compact_held;
+pub(super) const PIN: &str = "legacy-recovery";
 const SCHEMA: &str = "generation-supervisor-held-jets-v1";
 const INPUT_SCHEMA: &str = "generation-supervisor-held-inputs-v1";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Scope {
+pub(super) enum Scope {
     Jets,
     Inputs,
 }
 
 impl Scope {
-    fn kind(self, name: &str, n: u64) -> Option<Kind> {
+    pub(super) fn kind(self, name: &str, n: u64) -> Option<Kind> {
         if self == Self::Jets {
             return (name.ends_with(".jet")
                 && (name == format!("epoch-{n}.jet")
@@ -231,10 +234,13 @@ fn inspect(s: &Store<'_>, a: &Artifact, files: &Group<'_>, complete: bool) -> Re
             "recovery file identity changed"
         );
     }
-    ensure!(
-        !complete || manifest.0.len() == files.len() + 1,
-        "incomplete recovery relocation"
-    );
+    if complete && manifest.0.len() != files.len() + 1 {
+        ensure!(
+            a.phase == Retained && s.original_manifest(a)?.0.len() == files.len() + 1,
+            "incomplete recovery relocation"
+        );
+        s.confirmed_import(a)?;
+    }
     if a.phase == Retained {
         ensure!(
             a.manifest == manifest,
@@ -364,8 +370,16 @@ fn import(
     for (mut a, files) in work {
         let n = a.epoch;
         let path = store.disk_path(&a);
-        let mapping = json!({"epoch":n,"artifact":a.id,"directory":path,"identity":a.dir,"files":files,
+        let mut mapping = json!({"epoch":n,"artifact":a.id,"directory":path,"identity":a.dir,"files":files,
             "plan_sha256":plan.sha256,"content_verified":false});
+        if a.phase == Retained && a.manifest.0.len() != files.len() + 1 {
+            let present: BTreeSet<_> = a.manifest.0.iter().map(|item| item.path.as_str()).collect();
+            mapping["files"]
+                .as_object_mut()
+                .context("missing import members")?
+                .retain(|name, _| present.contains(name.as_str()));
+            mapping["compacted"] = json!(true);
+        }
         if step == JetImportStep::Confirm && a.phase == Writing {
             a.manifest = inspect(&store, &a, files, true)?;
             let digest = a.manifest.digest()?;

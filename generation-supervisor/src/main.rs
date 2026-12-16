@@ -120,6 +120,17 @@ enum Cmd {
         #[arg(long)]
         sha256: String,
     },
+    /// Remove independently reviewed duplicate indexes and known non-archive fixtures.
+    CompactHeld {
+        #[arg(long)]
+        plan: PathBuf,
+        #[arg(long, value_parser = parse_review)]
+        sha256: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        sudo_read: bool,
+    },
     /// Physical disk use including every diagnostic, agent and unassigned tree.
     DiskInventory {
         /// Scan both roots now without changing the controller or its journal.
@@ -520,6 +531,16 @@ fn main() -> Result<()> {
             let pin = generation_supervisor::r2::Bound { path: plan, sha256 };
             let db = State::open(&dir, None, true)?;
             print(&storage::import_held_jets(&db, &pin, step, sudo_read)?)
+        }
+        Cmd::CompactHeld {
+            plan,
+            sha256,
+            apply,
+            sudo_read,
+        } => {
+            let pin = generation_supervisor::r2::Bound { path: plan, sha256 };
+            let db = State::open(&dir, None, true)?;
+            print(&storage::compact_held(&db, &pin, apply, sudo_read)?)
         }
         Cmd::ImportHeldInputs {
             plan,

@@ -60,7 +60,7 @@ use uuid::Uuid;
 
 mod archive;
 mod held_jets;
-pub use held_jets::{JetImportStep, import_held_inputs, import_held_jets};
+pub use held_jets::{JetImportStep, compact_held, import_held_inputs, import_held_jets};
 mod lanes;
 pub(crate) mod local;
 mod parallel;
@@ -207,6 +207,10 @@ fn required(kind: Kind) -> &'static [Gate] {
 }
 
 impl Artifact {
+    fn recovery_import(&self) -> bool {
+        self.creator.starts_with(held_jets::PREFIX)
+            || self.creator.starts_with(held_jets::INPUT_PREFIX)
+    }
     fn blocker(&self, parking: bool) -> Option<String> {
         use Gate::*;
         if self.kind == Kind::Archive && self.creator.starts_with(held_jets::PREFIX) {
@@ -1035,6 +1039,10 @@ impl<'a> Store<'a> {
             matches!(phase, Writing | Retained | Cleared),
             "restore consumers stay pinned until remote cleanup"
         );
+        ensure!(
+            consumer != held_jets::PIN || !a.recovery_import(),
+            "release requires verified replacement of the held import"
+        );
         ensure!(a.consumers.remove(consumer), "unknown consumer");
         a.released.insert(consumer.into());
         self.save(&mut a, phase, "release", consumer)
@@ -1217,6 +1225,11 @@ impl<'a> Store<'a> {
         self.fence()?;
         for item in explain(self.db, &self.node)? {
             let mut a = self.load(item.id)?;
+            if a.recovery_import() {
+                // Even after an interrupted unlink the dedicated landing queue
+                // must authenticate the replacement again.
+                continue;
+            }
             if a.kind == Kind::Archive
                 && matches!(a.phase, Retained | Cleared | Removing)
                 && self.db.table_exists(None, "epochs")?

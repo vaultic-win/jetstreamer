@@ -25,6 +25,40 @@ impl Group {
     }
 }
 
+fn transfer_columns(
+    width: usize,
+    epoch: &str,
+    state: &str,
+    kind: &str,
+    size: &str,
+    timing: &str,
+) -> String {
+    if width < 57 {
+        format!("{epoch:<3} {state:<10}  {timing}")
+    } else {
+        format!("{epoch:<5}  {state:<10} {kind:<9} {size:<8} {timing}")
+    }
+}
+
+pub(super) fn heading(width: usize) -> String {
+    let timing = if width < 90 {
+        "Age / ETA / Progress"
+    } else {
+        "Elapsed / ETA / Progress"
+    };
+    clip(
+        &transfer_columns(
+            width,
+            if width < 57 { "Ep" } else { "Epoch" },
+            "State",
+            "Artifact",
+            "Size",
+            timing,
+        ),
+        width,
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Transfer {
     Queued,
@@ -316,23 +350,20 @@ impl View {
                     .filter(|_| !self.stale())
                     .and_then(|c| c.eta(s.phase, self.at))
                     .map_or_else(|| "—".into(), duration);
-                let mut line = if width >= 90 {
-                    format!(
-                        "{:>5}  {:<10} {:<9} {:>8}  Elapsed {elapsed}  ETA {eta}",
-                        s.epoch,
-                        t.tag(),
-                        kind,
-                        size(s.bytes)
-                    )
+                let timing = if width >= 90 {
+                    format!("Elapsed {elapsed}  ETA {eta}")
                 } else {
                     let short = |s: &str| s.split_whitespace().next().unwrap_or("—").to_string();
-                    let prefix = if width >= 57 {
-                        format!("{:>5}  {:<10} {kind} {}", s.epoch, t.tag(), size(s.bytes))
-                    } else {
-                        format!("{:>3} {}", s.epoch, t.tag())
-                    };
-                    format!("{prefix}  Age {} ETA {}", short(&elapsed), short(&eta))
+                    format!("Age {} ETA {}", short(&elapsed), short(&eta))
                 };
+                let mut line = transfer_columns(
+                    width,
+                    &s.epoch.to_string(),
+                    t.tag(),
+                    &kind,
+                    &size(s.bytes),
+                    &timing,
+                );
                 if let Some(progress) =
                     self.object_progress(s, width.saturating_sub(line.chars().count() + 2))
                 {

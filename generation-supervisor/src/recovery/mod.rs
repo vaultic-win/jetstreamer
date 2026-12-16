@@ -413,6 +413,18 @@ pub struct Recovery {
     next_poll: i64,
     sources: BTreeMap<&'static str, String>,
 }
+
+fn next_gcs_check(checked: i64, result: &V) -> i64 {
+    let delay = if result["authenticated"] == true {
+        1500
+    } else if result["failure"].as_str().is_some_and(auth::needs_sign_in) {
+        auth::SIGN_IN_RETRY_SECS
+    } else {
+        900
+    };
+    checked.saturating_add(delay)
+}
+
 impl Drop for Recovery {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::SeqCst);
@@ -463,6 +475,15 @@ impl Recovery {
                 put(c,"probe_id",&probe_id)?;
                 put(c,"recovery_gcs_due",&0)?;
                 c.execute("DELETE FROM settings WHERE k IN ('recovery_gcs','recovery_gcs_at')",[])?;
+            } else if probe_gcs
+                && let Some(checked) = get::<i64>(c, "recovery_gcs_at")?
+                && let Some(result) = get::<V>(c, "recovery_gcs")?
+            {
+                // Shorten a sign-in wait saved by an older controller.
+                let due = next_gcs_check(checked, &result);
+                if get::<i64>(c, "recovery_gcs_due")?.is_some_and(|old| old > due) {
+                    put(c, "recovery_gcs_due", &due)?;
+                }
             }
             for e in rows.iter().filter(|e|eligible(e)&&!e.owner.as_ref().is_some_and(|o|o.matched)){
                 let mut w=load(db,e.epoch)?;
@@ -504,11 +525,7 @@ impl Recovery {
                 put(c, "recovery_gcs", &data)?;
                 let checked = now();
                 put(c, "recovery_gcs_at", &checked)?;
-                put(
-                    c,
-                    "recovery_gcs_due",
-                    &(checked + if ok { 1500 } else { 900 }),
-                )?;
+                put(c, "recovery_gcs_due", &next_gcs_check(checked, &data))?;
                 let mut w = load(db, 264)?;
                 w.due = 0;
                 w.refresh = true;
@@ -1069,6 +1086,17 @@ mod tests {
             next_poll: 0,
             sources: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn recovery_rechecks_sign_in_every_minute_then_resumes_normal_cadence() {
+        let rejected =
+            |stderr: &[u8]| json!({"authenticated":false,"failure":auth::classify(stderr)});
+        assert_eq!(next_gcs_check(100, &rejected(b"invalid_rapt")), 160);
+        assert_eq!(next_gcs_check(160, &rejected(b"login required")), 220);
+        assert_eq!(next_gcs_check(220, &json!({"authenticated":true})), 1720);
+        assert_eq!(next_gcs_check(100, &rejected(b"429")), 1000);
+        assert_eq!(next_gcs_check(100, &rejected(b"403")), 1000);
     }
 
     #[test]

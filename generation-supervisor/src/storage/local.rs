@@ -222,7 +222,7 @@ impl Entry {
             && self.modified == stamp.modified
             && self.changed >= stamp.changed
     }
-    fn same_metadata(&self, other: &Self, partial: bool) -> bool {
+    pub(super) fn same_metadata(&self, other: &Self, partial: bool) -> bool {
         self.id == other.id
             && self.path == other.path
             && self.directory == other.directory
@@ -427,25 +427,102 @@ fn walk(dir: &File, base: &str, items: &mut Vec<Entry>, freeze: bool) -> Result<
 /// private recovery directory without changing its owner or opening it for
 /// reading. This is never a content manifest for retirement or transfer.
 pub(super) fn recovery_metadata(dir: &File) -> Result<Manifest> {
-    let mut entries = vec![Entry::inspect(dir, String::new())?];
+    recovery_tree(dir, unsafe { libc::geteuid() })
+}
+
+fn recovery_tree(dir: &File, uid: u32) -> Result<Manifest> {
+    let meta = dir.metadata()?;
+    ensure!(
+        meta.is_dir() && meta.uid() == uid && meta.mode() & 0o7777 == 0o700,
+        "invalid recovery directory"
+    );
+    let mut entries = vec![Entry::from_metadata(dir, String::new(), &meta)?];
     for item in fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))? {
         let name = item?
             .file_name()
             .into_string()
             .map_err(|_| anyhow::anyhow!("invalid recovery name"))?;
-        let f = open(dir, &name, libc::O_PATH, 0)?;
-        let m = f.metadata()?;
-        ensure!(
-            m.is_file()
-                && m.nlink() == 1
-                && (m.uid() == 0 || m.uid() == unsafe { libc::geteuid() })
-                && m.mode() & 0o7133 == 0,
-            "unexpected file in recovery archive"
-        );
-        entries.push(Entry::from_metadata(&f, name, &m)?);
+        entries.push(recovery_member(dir, &name, uid)?);
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(Manifest(entries))
+}
+
+fn recovery_member(dir: &File, name: &str, uid: u32) -> Result<Entry> {
+    component(name)?;
+    let f = open(dir, name, libc::O_PATH, 0)?;
+    let m = f.metadata()?;
+    ensure!(
+        m.is_file()
+            && m.nlink() == 1
+            && (m.uid() == 0 || m.uid() == uid)
+            && matches!(
+                m.mode() & 0o7777,
+                0o400 | 0o440 | 0o444 | 0o600 | 0o640 | 0o644
+            ),
+        "unexpected file in recovery archive"
+    );
+    Entry::from_metadata(&f, name.to_owned(), &m)
+}
+
+// Recovery imports are flat. Only their directory timestamps and block
+// count may change as a suffix is removed. File stamps remain exact.
+pub(super) fn recovery_remainder(
+    root: &File,
+    name: &str,
+    expected: &Manifest,
+    partial: bool,
+) -> Result<usize> {
+    if partial && !present(root, name)? {
+        return Ok(0);
+    }
+    let actual = recovery_metadata(&open_dir(root, name)?)?;
+    ensure!(
+        if partial {
+            actual.0.len() <= expected.0.len()
+                && expected.0[0].same_metadata(&actual.0[0], true)
+                && actual.0[1..] == expected.0[1..actual.0.len()]
+        } else {
+            actual == *expected
+        },
+        "recovery tree differs from the confirmed import"
+    );
+    Ok(actual.0.len())
+}
+
+pub(super) fn unlink_recovery_member(dir: &File, item: &Entry) -> Result<()> {
+    ensure!(
+        !item.directory && *item == recovery_member(dir, &item.path, unsafe { libc::geteuid() })?,
+        "recovery member changed at unlink"
+    );
+    unlink_entry(dir, &item.path, false)
+}
+
+pub(super) fn remove_recovery(
+    root: &File,
+    name: &str,
+    expected: &Manifest,
+    partial: bool,
+    unused: impl FnOnce(bool) -> Result<()>,
+    fence: impl Fn() -> Result<()>,
+) -> Result<()> {
+    let remaining = recovery_remainder(root, name, expected, partial)?;
+    unused(remaining == 0)?;
+    for item in expected.0[..remaining].iter().rev() {
+        fence()?;
+        let dir = open_dir(root, name)?;
+        let head = Entry::inspect(&dir, String::new())?;
+        ensure!(
+            expected.0[0].same_metadata(&head, true),
+            "recovery directory changed at unlink"
+        );
+        if item.directory {
+            unlink_entry(root, name, true)?;
+        } else {
+            unlink_recovery_member(&dir, item)?;
+        }
+    }
+    Ok(())
 }
 
 /// Enumerate a complete portable tree without opening any regular file for
@@ -622,17 +699,18 @@ pub(super) fn remove_manifest(
             item.same_metadata(&entry, true),
             "identity changed at unlink"
         );
-        let component = component(leaf)?;
-        let flags = if item.directory {
-            libc::AT_REMOVEDIR
-        } else {
-            0
-        };
-        if unsafe { libc::unlinkat(parent.as_raw_fd(), component.as_ptr(), flags) } != 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        parent.sync_all()?;
+        unlink_entry(&parent, leaf, item.directory)?;
     }
+    Ok(())
+}
+
+fn unlink_entry(parent: &File, leaf: &str, directory: bool) -> Result<()> {
+    let component = component(leaf)?;
+    let flags = if directory { libc::AT_REMOVEDIR } else { 0 };
+    if unsafe { libc::unlinkat(parent.as_raw_fd(), component.as_ptr(), flags) } != 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    parent.sync_all()?;
     Ok(())
 }
 
@@ -1016,6 +1094,15 @@ const MAX_REQUEST: usize = 8192;
 enum CensusRequest {
     Artifact(ArtifactRequest),
     Lane(LaneRequest),
+    Held(HeldRequest),
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HeldRequest {
+    canonical_root: PathBuf,
+    held_v1: Uuid,
+    directory: Identity,
+    missing_ok: bool,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1038,6 +1125,24 @@ fn parse_request(bytes: &[u8]) -> Result<CensusRequest> {
     let root = match &request {
         CensusRequest::Artifact(r) => {
             ensure!(!r.artifact.is_nil(), "invalid artifact ID");
+            &r.canonical_root
+        }
+        CensusRequest::Held(r) => {
+            let n = r
+                .canonical_root
+                .file_name()
+                .and_then(|v| v.to_str())
+                .and_then(|s| s.strip_prefix("epoch-"))
+                .context("expected epoch directory")?;
+            let epoch: u64 = n.parse()?;
+            ensure!(
+                !r.held_v1.is_nil()
+                    && r.directory.inode != 0
+                    && r.directory.mount != 0
+                    && (1..=1_000_000).contains(&epoch)
+                    && epoch.to_string() == n,
+                "invalid recovery census request"
+            );
             &r.canonical_root
         }
         CensusRequest::Lane(r) => {
@@ -1104,6 +1209,12 @@ type CensusIds = BTreeSet<(u64, u64)>;
 fn census_tree(request: &CensusRequest, uid: u32) -> Result<(PathBuf, CensusIds)> {
     let (root, name, expected, missing_ok) = match request {
         CensusRequest::Artifact(r) => (&r.canonical_root, r.artifact.to_string(), None, true),
+        CensusRequest::Held(r) => (
+            &r.canonical_root,
+            r.held_v1.to_string(),
+            Some(&r.directory),
+            r.missing_ok,
+        ),
         CensusRequest::Lane(r) => (
             &r.canonical_root,
             r.lane_v1.clone(),
@@ -1142,7 +1253,40 @@ fn census_tree(request: &CensusRequest, uid: u32) -> Result<(PathBuf, CensusIds)
             ensure!(&identity(&dir)? == expected, "lane directory replaced");
         }
         ids.insert((m.dev(), m.ino()));
-        owned_ids(&dir, uid, 0, &mut ids)?;
+        if matches!(request, CensusRequest::Held(_)) {
+            // Derive inodes inside the caller's private UUID directory. Never
+            // accept inode lists, follow links, open data, or descend a tree.
+            let members = recovery_tree(&dir, uid)?;
+            for item in &members.0[1..] {
+                let (index, leaf) = item
+                    .path
+                    .split_once('-')
+                    .context("unrecognized recovery file")?;
+                let epoch = root
+                    .file_name()
+                    .and_then(|v| v.to_str())
+                    .and_then(|v| v.strip_prefix("epoch-"))
+                    .context("missing epoch")?
+                    .parse()?;
+                ensure!(
+                    index.len() >= 6
+                        && index.bytes().all(|c| c.is_ascii_digit())
+                        && [
+                            super::held_jets::Scope::Jets,
+                            super::held_jets::Scope::Inputs
+                        ]
+                        .into_iter()
+                        .any(|s| s.kind(leaf, epoch).is_some()),
+                    "unrecognized recovery member"
+                );
+                ensure!(
+                    ids.insert((item.id.dev, item.id.inode)),
+                    "duplicate recovery member"
+                );
+            }
+        } else {
+            owned_ids(&dir, uid, 0, &mut ids)?;
+        }
     } else {
         // Only a final absence check may reach this branch for a lane.
         // Never feed user-supplied inode numbers to the privileged scan.
@@ -1183,6 +1327,31 @@ pub(super) fn check_processes(target: &Path, manifest: &Manifest) -> Result<()> 
         )?,
     };
     checked_helper(&serde_json::to_vec(&CensusRequest::Artifact(request))?)
+}
+
+pub(super) fn check_held_processes(
+    target: &Path,
+    manifest: &Manifest,
+    missing_ok: bool,
+) -> Result<()> {
+    let head = manifest.0.first().context("missing recovery manifest")?;
+    let body = serde_json::to_vec(&CensusRequest::Held(HeldRequest {
+        canonical_root: target.parent().context("no epoch directory")?.to_owned(),
+        held_v1: Uuid::parse_str(
+            target
+                .file_name()
+                .and_then(|v| v.to_str())
+                .context("no recovery ID")?,
+        )?,
+        directory: head.identity().clone(),
+        missing_ok,
+    }))?;
+    if unsafe { libc::geteuid() } == 0 {
+        let (path, mut ids) = census_tree(&parse_request(&body)?, 0)?;
+        ids.extend(manifest.0.iter().map(|e| (e.id.dev, e.id.inode)));
+        return scan_host(&path, &ids);
+    }
+    checked_helper(&body)
 }
 
 pub(super) fn check_lane_processes(
@@ -1268,6 +1437,46 @@ mod privilege_tests {
     use super::*;
     use serde_json::json;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn held_census_is_flat_and_bound_to_the_epoch_and_directory() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let p = temp.path().join("epoch-296");
+        let id = Uuid::new_v4();
+        let d = p.join(id.to_string());
+        crate::state::private(&d)?;
+        let dir = private_root(&d)?;
+        let uid = unsafe { libc::geteuid() };
+        let mut msg =
+            json!({"canonical_root":p,"held_v1":id,"directory":identity(&dir)?,"missing_ok":false});
+        let check =
+            |msg: &serde_json::Value| census_tree(&parse_request(&serde_json::to_vec(msg)?)?, uid);
+        let file = d.join("000001-epoch-296.jet");
+        fs::write(&file, [7; 128])?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o400))?;
+        assert_eq!(check(&msg)?.1.len(), 2);
+        let mut altered = msg.clone();
+        altered["directory"]["inode"] = json!(1);
+        assert!(check(&altered).is_err());
+        altered = msg.clone();
+        altered["extra"] = json!(1);
+        assert!(check(&altered).is_err());
+        let foreign = d.join("000002-epoch-295.jet");
+        fs::hard_link(&file, &foreign)?;
+        assert!(check(&msg).is_err());
+        fs::remove_file(&foreign)?;
+        fs::rename(&file, &foreign)?;
+        assert!(check(&msg).is_err());
+        fs::remove_file(&foreign)?;
+        fs::create_dir(&foreign)?;
+        assert!(check(&msg).is_err());
+        fs::remove_dir(&foreign)?;
+        fs::remove_dir(&d)?;
+        assert!(check(&msg).is_err());
+        msg["missing_ok"] = json!(true);
+        assert!(check(&msg)?.1.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn lane_census_has_a_distinct_closed_wire_format() -> Result<()> {

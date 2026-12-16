@@ -589,9 +589,11 @@ fn expired_gcs_login_waits_across_restart_until_the_saved_binding_is_verified() 
     result.exit = Some(1);
     result.safe = false;
     result.error = Some(auth::classify(b"Token has been expired or revoked."));
+    let rejected = now();
     finished(&db, &mut e, &download, &result)?;
     assert_eq!(e.phase, Phase::Reconcile);
     assert!(e.operation.is_none() && e.owner.is_none());
+    assert!((rejected + 60..=now() + 60).contains(&e.restart_after));
     assert!(!login_refresh_due(&db.conn, e.restart_after - 1)?);
     assert!(login_refresh_due(&db.conn, e.restart_after)?);
 
@@ -599,7 +601,7 @@ fn expired_gcs_login_waits_across_restart_until_the_saved_binding_is_verified() 
     drop(db);
     let db = State::open(&path, None, true)?;
     assert_eq!(db.epoch(e.epoch)?, e);
-    e.transition(Phase::Planned, "re-enrolled after backoff")?;
+    e.transition(Phase::Planned, "re-enrolled after sign-in wait")?;
     e.restart_after = 0;
     // Even after the counter saturates, only the next check becomes due.
     put(&db.conn, "gcloud_failures", &u32::MAX)?;
@@ -611,13 +613,17 @@ fn expired_gcs_login_waits_across_restart_until_the_saved_binding_is_verified() 
         let failed = Err(anyhow::Error::msg(auth::classify(b"invalid_rapt")));
         assert!(record_login_refresh(&db, &plan, failed).is_err());
         let retry = get::<i64>(&db.conn, "gcloud_retry")?.unwrap();
-        assert!((start + 900..=now() + 900).contains(&retry));
+        assert!((start + 60..=now() + 60).contains(&retry));
+        assert!(!login_refresh_due(&db.conn, retry - 1)?);
+        assert!(login_refresh_due(&db.conn, retry)?);
         assert_eq!(get::<u32>(&db.conn, "gcloud_failures")?, Some(u32::MAX));
     }
     put(&db.conn, "gcloud_retry", &0)?;
     record_login_refresh(&db, &plan, Ok(()))?;
     assert!(ready_for_dispatch(&db, &e)?);
-    assert!(!login_refresh_due(&db.conn, now())?);
+    let verified = get::<i64>(&db.conn, "gcloud_checked")?.unwrap();
+    assert!(!login_refresh_due(&db.conn, verified + 45 * 60 - 1)?);
+    assert!(login_refresh_due(&db.conn, verified + 45 * 60)?);
     assert_eq!(get::<Gcloud>(&db.conn, "gcloud")?, Some(login()));
     assert_eq!(get::<Value>(&db.conn, "gcloud_error")?, Some(Value::Null));
     assert_eq!(
@@ -625,6 +631,43 @@ fn expired_gcs_login_waits_across_restart_until_the_saved_binding_is_verified() 
             .query_row("SELECT count(*) FROM tickets", [], |r| r.get::<_, u32>(0))?,
         0
     );
+    Ok(())
+}
+
+#[test]
+fn a_saved_long_wait_is_shortened_once_only_for_sign_in() -> Result<()> {
+    let (_tmp, db, _, _) = campaign()?;
+    put(&db.conn, "gcloud_failures", &5)?;
+    put(&db.conn, "gcloud_retry", &1000)?;
+    put(&db.conn, "gcloud_error", &auth::classify(b"429"))?;
+    assert!(!login_refresh_due(&db.conn, 100)?);
+    assert_eq!(get::<i64>(&db.conn, "gcloud_retry")?, Some(1000));
+
+    put(&db.conn, "gcloud_error", &auth::classify(b"invalid_rapt"))?;
+    assert!(!login_refresh_due(&db.conn, 100)?);
+    assert_eq!(get::<i64>(&db.conn, "gcloud_retry")?, Some(160));
+    assert!(!login_refresh_due(&db.conn, 159)?);
+    assert!(login_refresh_due(&db.conn, 160)?);
+    Ok(())
+}
+
+#[test]
+fn only_sign_in_failures_get_a_fixed_one_minute_retry() -> Result<()> {
+    let (_tmp, db, _, _) = campaign()?;
+    for (message, seconds) in [
+        (auth::classify(b"429"), 60),
+        (auth::classify(b"429"), 120),
+        (auth::classify(b"403 storage.objects.get"), 240),
+        (auth::classify(b"billing project"), 480),
+        (auth::classify(b"503"), 900),
+        ("selected user is not signed in".into(), 60),
+        (auth::classify(b"invalid_grant"), 60),
+        (auth::classify(b"401"), 60),
+    ] {
+        let start = now();
+        let (_, retry) = defer_login(&db.conn, &message)?;
+        assert!((start + seconds..=now() + seconds).contains(&retry));
+    }
     Ok(())
 }
 

@@ -154,7 +154,7 @@ CLOUDSDK_CONFIG="$HOME/.config/gcloud" /home/linuxbrew/.linuxbrew/bin/gcloud aut
 
 For reauthentication, put the approved email after `login`. Open the URL printed by gcloud, finish sign-in and MFA, and return any verification code only to that same gcloud prompt. Never send it to the supervisor, an agent or a log. Leave a live downloader's SDK configuration alone. Rerun setup with the controller stopped and existing SDK users drained if you need to change the binding.
 
-Normal noninteractive requests allow silent renewal. The controller schedules a check after 45 minutes while relevant work remains, defers it during active SDK operations, and backs off from one to fifteen minutes after failures. Use `generation-supervisor --state /srv/campaign/state control recheck` to request a fresh check of the saved binding in execute mode. A required browser challenge still needs the login owner.
+Normal noninteractive requests allow silent renewal. The controller schedules a check after 45 minutes while relevant work remains and defers it during active SDK operations. It rechecks once a minute while sign-in is required, with no time limit. Other failures retain the one-to-fifteen-minute backoff. Use `generation-supervisor --state /srv/campaign/state control recheck` to request a fresh check of the saved binding in execute mode. A required browser challenge still needs the login owner.
 
 Billing denial requires `serviceusage.services.use` on the approved billing project. A denied object read requires `storage.objects.get` on the source. Contact the appropriate administrator. A missing or changed generation requires renewed source review. Do not substitute another snapshot or silently change projects.
 

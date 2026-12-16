@@ -6,6 +6,22 @@ use crate::accounting::Entry;
 pub(super) const STALE_AFTER: i64 = 15 * 60;
 const RETENTION: &str = "Idle agent scratch and proven drained diagnostic copies are disposable.";
 
+// Inventory runs and registered artifacts share one header in the storage tab.
+pub(super) fn columns(
+    width: usize,
+    epoch: &str,
+    kind: &str,
+    state: &str,
+    bytes: &str,
+    age_or_run: &str,
+) -> String {
+    if width >= 54 {
+        format!("{epoch:<5}  {kind:<10} {state:<14} {bytes:<9}  {age_or_run}")
+    } else {
+        format!("{epoch:<3} {kind:<10} {bytes:<9} {state:<14} {age_or_run}")
+    }
+}
+
 fn file_count(files: u64) -> String {
     match files {
         1 => "1 file".into(),
@@ -111,11 +127,7 @@ impl View {
             };
             let epoch = entry.epoch.map_or_else(|| "—".into(), |n| n.to_string());
             let bytes = size(entry.bytes);
-            let row = if width >= 54 {
-                format!("{epoch:>5}  {kind:<10} {status:<14} {bytes:>9}  {id}")
-            } else {
-                format!("{epoch:>3} {kind} {bytes} {status} {id}")
-            };
+            let row = columns(width, &epoch, kind, status, &bytes, &id);
             items.push(Item {
                 bar: None,
                 group: Group::Other,

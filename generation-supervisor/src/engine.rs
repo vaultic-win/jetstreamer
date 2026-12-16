@@ -312,12 +312,17 @@ pub fn setup(db: &State, g: &Gcloud, plan: &ReplayPlan) -> Result<()> {
  event(c,Some(plan.epoch),"personal_login_verified",&json!({"binding":sha(serde_json::to_vec(g)?),"snapshot":plan.snapshot_uri(),"uid":unsafe{libc::geteuid()},"host":db.config.node}))
  })
 }
-// Backoff limits the frequency of checks, never the time allowed for sign-in.
+// Wait indefinitely for sign-in. Other errors retain their bounded backoff.
 fn defer_login(c: &Connection, message: &str) -> Result<(u32, i64)> {
     let count = get::<u32>(c, "gcloud_failures")?
         .unwrap_or(0)
         .saturating_add(1);
-    let until = now() + (60i64 << count.saturating_sub(1).min(4)).min(900);
+    let delay = if auth::needs_sign_in(message) {
+        auth::SIGN_IN_RETRY_SECS
+    } else {
+        (60i64 << count.saturating_sub(1).min(4)).min(900)
+    };
+    let until = now() + delay;
     put(c, "gcloud_failures", &count)?;
     put(c, "gcloud_retry", &until)?;
     put(c, "gcloud_error", &message)?;
@@ -325,7 +330,19 @@ fn defer_login(c: &Connection, message: &str) -> Result<(u32, i64)> {
 }
 
 fn login_refresh_due(c: &Connection, at: i64) -> Result<bool> {
-    if get::<i64>(c, "gcloud_retry")?.unwrap_or_default() > at {
+    let retry = get::<i64>(c, "gcloud_retry")?.unwrap_or_default();
+    if retry > at {
+        // Older controllers persisted waits of up to 15 minutes. Cap one
+        // such wait once, without resetting the clock on subsequent polls.
+        let limit = at.saturating_add(auth::SIGN_IN_RETRY_SECS);
+        if retry > limit
+            && get::<Option<String>>(c, "gcloud_error")?
+                .flatten()
+                .as_deref()
+                .is_some_and(auth::needs_sign_in)
+        {
+            put(c, "gcloud_retry", &limit)?;
+        }
         return Ok(false);
     }
     // A failed download can invalidate a successful probe from seconds ago.
@@ -1834,7 +1851,7 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
  put(c,&format!("transient:{n}:{}",e.attempt),&hash)?;
  }
  if matches!(order.action,Action::Download(..)|Action::Probe(_))&&
- ["sign-in required","not signed in","billing denied","read denied","listing denied","login required","credential"].iter().any(|x|message.contains(x)){
+ (auth::needs_sign_in(message)||["billing denied","read denied","listing denied"].iter().any(|x|message.contains(x))){
  let (_,until)=defer_login(c,message)?;
  e.transition(Phase::Reconcile,message)?;e.restart_after=until;
  return record(c,e,"login_gate")
@@ -2084,11 +2101,23 @@ fn boundary(c: &Connection, left: u64, right: u64) -> Result<Option<String>> {
     peer_link(c, left, right, None)
 }
 
-// A new landing can postdate the fleet cut. Its own authenticated pair
-// is checked separately under the local mutation lock before unlinking.
-fn peer_link(c: &Connection, left: u64, right: u64, fresh: Option<u64>) -> Result<Option<String>> {
+// A new landing can postdate the fleet cut. An independently authenticated
+// replacement can also belong to a held import, without a landings row.
+// Supply that checked receipt directly so contradictory neighbors still veto.
+fn peer_link(
+    c: &Connection,
+    left: u64,
+    right: u64,
+    fresh: Option<(&Value, &Value)>,
+) -> Result<Option<String>> {
     use rusqlite::OptionalExtension;
     let load = |epoch: u64| -> Result<Option<(Value, Value)>> {
+        if let Some((delivery, endpoint)) = fresh
+            && delivery["epoch"] == epoch
+        {
+            ensure!(endpoint["epoch"] == epoch, "wrong fresh boundary");
+            return Ok(Some((delivery.clone(), endpoint.clone())));
+        }
         let raw:Option<String>=c.query_row("SELECT proof FROM landings JOIN epochs USING(epoch) WHERE epoch=? AND json_extract(data,'$.held')=0",[epoch],|r|r.get(0)).optional()?;
         let proof: Value = if let Some(s) = raw {
             serde_json::from_str(&s)?
@@ -2105,15 +2134,14 @@ fn peer_link(c: &Connection, left: u64, right: u64, fresh: Option<u64>) -> Resul
             }
             get(c, &format!("prior_delivery:{epoch}"))?.context("missing earlier proof")?
         };
-        if fresh != Some(epoch)
-            && !get::<Vec<r2::Observation>>(c, "inventory")?
-                .unwrap_or_default()
-                .iter()
-                .any(|o| {
-                    o.pair.epoch == epoch
-                        && proof["pair"] == json!(o.pair)
-                        && proof["destination"] == json!(o.destination)
-                })
+        if !get::<Vec<r2::Observation>>(c, "inventory")?
+            .unwrap_or_default()
+            .iter()
+            .any(|o| {
+                o.pair.epoch == epoch
+                    && proof["pair"] == json!(o.pair)
+                    && proof["destination"] == json!(o.destination)
+            })
         {
             return Ok(None);
         }
@@ -2132,6 +2160,7 @@ fn peer_link(c: &Connection, left: u64, right: u64, fresh: Option<u64>) -> Resul
     };
     ensure!(
         right == left + 1
+            && a["destination"] == b["destination"]
             && end["terminal_slot"].is_u64()
             && end["terminal_slot"] == next["parent_slot"]
             && end["terminal_blockhash"].is_string()
@@ -3227,13 +3256,13 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             if !stop.load(Ordering::SeqCst)
                 && between_batches
                 && !db.paused()?
-                && let Some(n) = landed::pending(db, &cfg.assigned)?
+                && let Some(job) = landed::next(db, cfg)?
             {
                 let other = db.maintenance()?;
                 let destination = cfg.destination.clone();
                 let until = release.valid_until;
                 maintenance = Some(thread::spawn(move || {
-                    landed::collect(&other, n, &destination, until)?;
+                    landed::collect(&other, job, &destination, until)?;
                     Ok(storage::Maintenance::Idle)
                 }));
             } else if !repoll && !stop.load(Ordering::SeqCst) && between_batches {

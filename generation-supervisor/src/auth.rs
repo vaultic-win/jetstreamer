@@ -25,7 +25,20 @@ use std::{
 };
 
 pub const RENEWAL_INTERVAL: Duration = Duration::from_secs(45 * 60);
+pub(crate) const SIGN_IN_RETRY_SECS: i64 = 60;
 const LIMIT: usize = 64 * 1024;
+
+/// Match the sanitized SDK refusal or the saved account missing from auth list.
+pub(crate) fn needs_sign_in(message: &str) -> bool {
+    [
+        "sign-in required",
+        "not signed in",
+        "login required",
+        "credential",
+    ]
+    .iter()
+    .any(|s| message.contains(s))
+}
 
 pub(crate) fn personal(account: &str) -> bool {
     let Some((user, domain)) = account.split_once('@') else {

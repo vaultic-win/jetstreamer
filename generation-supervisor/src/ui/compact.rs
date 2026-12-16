@@ -86,54 +86,51 @@ impl Metrics<'_> {
         self.render(width, None)
     }
 
-    fn render(&self, width: usize, title: Option<&str>) -> String {
-        let mut row = if self.r2_warning {
-            // Spend padding around the state, not space in the progress bar.
-            // The smallest layout normally hides the state column entirely.
-            if width < 34 {
-                format!("{:>3} R2! ", self.epoch)
-            } else {
-                let w = if width < 86 { 3 } else { 4 };
-                format!("{:>w$} {} R2! ", self.epoch, self.state)
-            }
-        } else if width < 34 {
-            format!("{:>3} ", self.epoch)
+    fn prefix(&self, width: usize) -> String {
+        if width < 34 {
+            format!("{:<3} ", self.epoch)
         } else if width < 86 {
-            format!("{:>4}  {:<4} ", self.epoch, self.state)
+            format!("{:<4} {:<5} ", self.epoch, self.state)
+        } else if self.r2_warning {
+            format!("{:<5} {:<3} R2! ", self.epoch, self.state)
         } else {
-            format!("{:>5}  {:<5} ", self.epoch, self.state)
-        };
+            format!("{:<5} {:<7} ", self.epoch, self.state)
+        }
+    }
+
+    fn render(&self, width: usize, title: Option<&str>) -> String {
+        let mut row = self.prefix(width);
         let mut metrics = String::new();
         if width >= 55 {
             metrics.push_str(&format!(
-                " {:>7} {:>7}",
+                " {:<7} {:<7}",
                 clip(self.disk, 7),
                 clip(self.ram, 7)
             ));
         }
         if width >= 100 {
-            metrics.push_str(&format!(" {:>8}", clip(self.snapshot, 8)));
+            metrics.push_str(&format!(" {:<8}", clip(self.snapshot, 8)));
         }
         if width >= 86 {
             metrics.push_str(&format!(
-                " {:>7} {:>7}",
+                " {:<7} {:<7}",
                 clip(self.car, 7),
                 clip(self.jet, 7)
             ));
         }
         if width >= 110 {
-            metrics.push_str(&format!(" {:>7}", clip(self.ratio, 7)));
+            metrics.push_str(&format!(" {:<7}", clip(self.ratio, 7)));
         }
         if width >= 135 {
             metrics.push_str(&format!(
-                " {:>7} {:>7}",
+                " {:<7} {:<7}",
                 clip(self.anon, 7),
                 clip(self.file, 7)
             ));
         }
         if width >= 64 {
             metrics.push_str(&format!(
-                " {:>w$} {:>7}",
+                " {:<w$} {:<7}",
                 clip(self.tps, if width >= 135 { 9 } else { 7 }),
                 clip(self.sps, 7),
                 w = if width >= 135 { 9 } else { 7 }
@@ -144,7 +141,7 @@ impl Metrics<'_> {
         let time_w = Self::time_width(width);
         let short = |s: &str| {
             if s.chars().count() > time_w {
-                s.split_whitespace().next().unwrap_or("—").to_owned()
+                clip(s.split_whitespace().next().unwrap_or("—"), time_w)
             } else {
                 s.to_owned()
             }
@@ -164,9 +161,14 @@ impl Metrics<'_> {
             let lead = row.len() + stage_w + 2 * (time_w + 1);
             return clip(&format!("{:<lead$}{metrics}", clip(title, lead)), width);
         }
+        let stage = if width < 86 && self.r2_warning {
+            // Keep both the mode and warning without moving the clocks.
+            clip(&format!("R2! {}", self.stage), stage_w.max(4))
+        } else {
+            clip(self.stage, stage_w)
+        };
         row.push_str(&format!(
-            "{:<stage_w$} {:>time_w$} {:>time_w$}{metrics}",
-            clip(self.stage, stage_w),
+            "{stage:<stage_w$} {:<time_w$} {:<time_w$}{metrics}",
             short(self.elapsed),
             short(self.eta)
         ));
@@ -197,7 +199,7 @@ impl Metrics<'_> {
                 "Elapsed"
             },
             eta: "ETA",
-            progress: if width < 86 { "Done" } else { "Progress" },
+            progress: if width < 87 { "Done" } else { "Progress" },
         }
         .row(width)
     }
@@ -303,13 +305,54 @@ impl LocalTotals {
     }
 }
 
-fn columns(epoch: u64, state: &str, stage: &str, info: &str, width: usize) -> String {
+fn columns(
+    epoch: impl std::fmt::Display,
+    state: &str,
+    stage: &str,
+    info: &str,
+    width: usize,
+) -> String {
     let stage_width = if width < 45 { 12 } else { 16 };
     clip(
         &format!(
-            "{epoch:>5}  {state:<5}  {:<stage_width$}  {info}",
+            "{epoch:<5}  {state:<5}  {:<stage_width$}  {info}",
             clip(stage, stage_width)
         ),
+        width,
+    )
+}
+
+fn queue_columns(
+    epoch: impl std::fmt::Display,
+    state: &str,
+    stage: &str,
+    info: &str,
+    width: usize,
+) -> String {
+    if width >= 64 {
+        return columns(epoch, state, stage, info, width);
+    }
+    let stage_width = width.saturating_sub(20).clamp(8, 12);
+    clip(
+        &format!(
+            "{epoch:<3} {:<stage_width$} {info}",
+            clip(stage, stage_width)
+        ),
+        width,
+    )
+}
+
+pub(super) fn queue_heading(width: usize) -> String {
+    let info = if width < 80 {
+        "Age / ETA / Next step"
+    } else {
+        "Elapsed / ETA / Next step"
+    };
+    queue_columns(
+        if width < 64 { "Ep" } else { "Epoch" },
+        "State",
+        "Stage",
+        info,
         width,
     )
 }
@@ -810,11 +853,13 @@ impl View {
                 && let Some(limit) = self.service_limit(e)
                 && limit.timestamp() > self.at
             {
-                row = format!(
-                    "{:>5}  {}  {elapsed}  {eta}  {}",
-                    e.epoch,
-                    name,
-                    clock(limit.timestamp())
+                row = clip(
+                    &format!(
+                        "{}{name}  {}",
+                        metrics.prefix(width),
+                        clock(limit.timestamp())
+                    ),
+                    width,
                 );
             } else if !fields.is_empty() {
                 let summary = fields.join("  ");
@@ -840,11 +885,11 @@ impl View {
                     }
                     .row(width);
                 } else {
-                    row = columns(
-                        e.epoch,
-                        state.tag(),
-                        &name,
-                        &format!("{elapsed} elapsed  ETA {eta}  {summary}"),
+                    row = clip(
+                        &format!(
+                            "{}{name:<16}  {elapsed} elapsed  ETA {eta}  {summary}",
+                            metrics.prefix(width)
+                        ),
                         width,
                     );
                 }
@@ -876,13 +921,20 @@ impl View {
     // Model advice and reports are details only. The short action comes
     // exclusively from the worker's state and the measured capacity record.
     fn recovery_item(&self, e: &Epoch, r: &Recovery, width: usize, repairs: bool) -> Item {
+        let row = |state: &str, stage: &str, info: &str| {
+            if repairs {
+                columns(e.epoch, state, stage, info, width)
+            } else {
+                queue_columns(e.epoch, state, stage, info, width)
+            }
+        };
         let action = match r.state() {
             WorkState::Reviewed => {
                 return Item {
                     bar: None,
                     group: Group::Queue,
                     key: format!("recovery:{}", e.epoch),
-                    rows: vec![columns(e.epoch, "Past", "Reviewed", "Analysis only", width)],
+                    rows: vec![row("Past", "Reviewed", "Analysis only")],
                     tint: MUTED,
                     detail: self.details(e),
                 };
@@ -934,7 +986,7 @@ impl View {
             bar: None,
             group: Group::Queue,
             key: format!("recovery:{}", e.epoch),
-            rows: vec![columns(e.epoch, "Check", &r.stage_name(), &info, width)],
+            rows: vec![row("Check", &r.stage_name(), &info)],
             tint: r.tint(),
             detail: self.details(e),
         }
@@ -1122,17 +1174,12 @@ impl View {
             if width < 64 {
                 let age = elapsed.split_whitespace().next().unwrap_or("—");
                 let left = eta.split_whitespace().next().unwrap_or("—");
-                let clocks = format!("Age {age} ETA {left}");
-                let stage = clip(
-                    e.phase.name(),
-                    width.saturating_sub(5 + clocks.chars().count()).min(12),
-                );
-                clip(&format!("{:>3} {stage} {clocks}  {info}", e.epoch), width)
+                info = format!("Age {age} ETA {left}  {info}");
             } else {
                 let age = if width < 80 { "Age" } else { "Elapsed" };
                 info = format!("{age} {elapsed}  ETA {eta}  {info}");
-                columns(e.epoch, state.tag(), e.phase.name(), &info, width)
             }
+            queue_columns(e.epoch, state.tag(), e.phase.name(), &info, width)
         };
         Item {
             bar,
@@ -1167,7 +1214,13 @@ impl View {
             Item {
                 group: Group::Queue,
                 key: format!("agent:{}", e.epoch),
-                rows: vec![columns(e.epoch, "Agent", "Replay review", &step, left)],
+                rows: vec![queue_columns(
+                    e.epoch,
+                    "Agent",
+                    "Replay review",
+                    &step,
+                    left,
+                )],
                 tint: self.lane_state(e).tint(),
                 bar: None,
                 detail: self.details(e),
@@ -1189,7 +1242,11 @@ impl View {
                     .bar
                     .as_ref()
                     .map_or(String::new(), |b| format!("{}  ", b.text));
-                item.rows[0] = clip(&format!("{:>5}  {tag:<5}  {meter}{value}", e.epoch), width);
+                item.rows[0] = if width < 64 {
+                    queue_columns(e.epoch, "", tag, &value, width)
+                } else {
+                    clip(&format!("{:<5}  {tag:<5}  {meter}{value}", e.epoch), width)
+                };
             }
             item.detail.insert(1, format!("{ACTIVITY}   {value}"));
         }
@@ -1310,7 +1367,7 @@ impl View {
             .unwrap_or_default();
         let column = ActivityColumn::fit(width, longest);
         let left = column.map_or(width, |c| c.left);
-        let mut header = clip("Epoch  State  Repair            Timing / next step", left);
+        let mut header = columns("Epoch", "State", "Repair", "Timing / next step", left);
         if let Some(column) = column {
             column.append(&mut header, ACTIVITY);
         }
@@ -1341,6 +1398,63 @@ impl View {
 #[cfg(test)]
 mod metric_tests {
     use super::*;
+
+    #[test]
+    fn worker_values_start_at_their_headings_across_width_changes() {
+        let metrics = Metrics {
+            epoch: "7",
+            state: "Run",
+            stage: "Go",
+            elapsed: "1s",
+            eta: "2m",
+            disk: "3B",
+            ram: "4B",
+            snapshot: "5B",
+            car: "6B",
+            jet: "8B",
+            ratio: "9×",
+            anon: "—",
+            file: "0B",
+            tps: "123",
+            sps: "0.25",
+            progress: "50%",
+            ..Default::default()
+        };
+        for width in 27..=200 {
+            let heading = Metrics::header(width);
+            let row = metrics.row(width);
+            assert!(heading.chars().count() <= width && row.chars().count() <= width);
+            for (name, value) in [
+                ("Ep", metrics.epoch),
+                ("Mode", metrics.state),
+                ("State", metrics.state),
+                ("Stage", metrics.stage),
+                ("Elapsed", metrics.elapsed),
+                ("Age", metrics.elapsed),
+                ("ETA", metrics.eta),
+                ("Disk", metrics.disk),
+                ("RAM", metrics.ram),
+                ("Snapshot", metrics.snapshot),
+                (".car", metrics.car),
+                (".jet", metrics.jet),
+                ("CAR:JET", metrics.ratio),
+                ("Anon", metrics.anon),
+                ("File", metrics.file),
+                ("TPS", metrics.tps),
+                ("Slots/s", metrics.sps),
+                ("Progress", metrics.progress),
+                ("Done", metrics.progress),
+            ] {
+                if let Some((prefix, _)) = heading.split_once(name) {
+                    assert_eq!(
+                        row.split_once(value).map(|(s, _)| s.chars().count()),
+                        Some(prefix.chars().count()),
+                        "{width} {name}: {heading} | {row}"
+                    );
+                }
+            }
+        }
+    }
 
     fn reporting_failure() -> Result<(View, Epoch)> {
         let dir = tempfile::tempdir()?;

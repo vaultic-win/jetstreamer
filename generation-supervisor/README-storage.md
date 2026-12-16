@@ -281,5 +281,56 @@ before preparing the plan. Keep shared inputs at their original paths if
 another epoch still depends on them. The filename checks and inode manifests
 establish custody only. They do not verify the snapshot or authorize replay.
 Inspect `held_input_import` evidence for the mapping and revalidate any old
-path or file identity before using the data. No automatic retirement or
-scratch transfer is allowed.
+path or file identity before using the data. These imports remain ineligible
+for scratch transfer.
+
+## Retirement of held recovery files
+
+In execute mode, the controller can retire an assigned epoch's imported JETs,
+snapshots and indexes once it verifies a replacement. A new local replay must
+finish its own verified landing and local output retirement first. For an
+earlier delivery, enroll the receipt bundle in `existing_proofs`. The
+controller checks full verification, local and remote playback, both adjacent
+boundaries, the current authenticated inventory and a fresh R2 observation.
+An archive and checksum alone cannot release a recovery pin.
+
+The controller checks the original import journal, exact remaining file
+identities, active consumers, related private tails and host process census.
+Use the matching version of the read-only census helper for root-owned
+recovery files. An interrupted removal keeps the `legacy-recovery` pin until
+the controller rechecks the evidence, syncs the parent directory and confirms
+absence. Inspect `held_import_retired` evidence for the replacement and
+artifact IDs. This operation preserves the epoch's hold history and never
+adds a landing.
+
+### Compact an idle import
+
+Use `compact-held` offline while the controller is stopped. Keep all other
+users and scheduled jobs away from the selected directories. The command
+locks the campaign and local mutations, checks host processes, and requires
+the original import journal, evidence and exact file identities. It can
+remove duplicate indexes only when a different file in the same artifact
+has the same SHA-256 and remains in place. It also recognizes the exact
+2 MiB test vector from the two tmpfs projection fixtures. Incomplete JETs
+may contain useful buckets and stay protected.
+
+The private plan uses schema `generation-supervisor-compact-held-v1`, the
+same `campaign` and `cut` as the import and an `artifacts` object keyed by
+artifact UUID. Each value maps a numbered filename to an object with
+`sha256` and `keep`. Set `keep` to the surviving numbered filename, or
+`null` for a known fixture. Review the full selection for each artifact
+together. Run a check before applying it. Use `--sudo-read` on both
+commands when a retired external owner needs a privileged status check.
+
+```sh
+generation-supervisor --state "$STATE" compact-held --plan "$PLAN" --sha256 "$SHA"
+generation-supervisor --state "$STATE" compact-held --plan "$PLAN" --sha256 "$SHA" --apply
+```
+
+The journal keeps the original manifest and the removal intent. Repeating
+the same plan reconciles interrupted unlinks and confirms the remaining
+members. A different plan cannot replace a recorded selection. The
+`held_import_compacted` receipt binds the old and new manifests, file
+digests and survivor names. Repeating the original import confirmation
+lists only the current files. The recovery pin stays in place until the
+verified replacement passes the separate retirement checks above.
