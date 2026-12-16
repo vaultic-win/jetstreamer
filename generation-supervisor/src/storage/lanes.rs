@@ -171,8 +171,7 @@ pub fn inspect_lane(db: &State, epoch: u64, kind: Kind, directory: &Path) -> Res
 
 // Imported status on the original epoch can predate an authenticated refresh.
 fn unclaimed(c: &Connection, epoch: u64) -> Result<()> {
-    let pending =
-        state::get::<Value>(c, &format!("pending_status_{epoch}"))?.is_some_and(|s| !s.is_null());
+    let pending = state::status_pending(c, epoch)?;
     let failed = state::get::<BTreeMap<u64, String>>(c, "status_failures")?
         .is_some_and(|m| m.contains_key(&epoch));
     let observed: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM settings s, json_each(s.v) item

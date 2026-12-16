@@ -73,7 +73,7 @@ generation-supervisor --state /srv/campaign/state explain --epoch 227 --evidence
 | --- | --- |
 | `epoch-N.jet` | Immutable multipart archive. The controller requests 64 MiB parts and concurrency 8. |
 | `epoch-N.jet.sha256` | Immutable readiness marker. The exact body is the lowercase archive SHA-256, two spaces, the archive filename and one LF. |
-| `epoch-N.epoch-status.json` | Mutable progress. Create only if absent, replace or delete only with the exact owned prior bytes and strong ETag. |
+| `epoch-N.epoch-status.json` | Mutable progress. Create only if absent. Replacements require a matching publication receipt. Every replacement and deletion requires exact prior bytes and a strong ETag. |
 
 `r2::LiveR2::from_env` supplies signed `inspect` and `inventory` calls.
 `r2::report` consumes the controller's coordinated 1,800-second inventory,
@@ -83,12 +83,32 @@ forecast remaining milliseconds, sample time in UTC and phase
 (`verification`, `replay`, `upload` or `readback`). Imported, held and
 unowned jobs cannot publish. A matched executor and a fresh forecast are
 required. Repair tasks with no such executor do not get a fresh countdown.
-Foreign or conflicting statuses remain for investigation.
+An executing controller automatically checks for **orphaned status files**
+on each accepted inventory. It can also use the last audited inventory while
+it is fresh after a restart or a change of assignment. Only epochs in both
+the active intake range and the exclusive writer release qualify. An epoch
+carried from a previous range, an active owner, a repair, a pending write
+or an incoming transfer protects its status. Pausing or draining the
+controller suspends this cleanup.
+
+For an idle epoch with no claim or matching local publication, the controller
+accepts older JSON formats with the correct numeric `epoch`. It rereads the
+exact status and archive pair, journals the expected version in SQLite and
+issues an `If-Match` DELETE for `epoch-N.epoch-status.json`. It confirms
+absence and checks the pair again. The original inventory remains in evidence.
+A lost reply can be reconciled from absence. A retry requires a later inventory
+with the identical prior object and pair. A different version blocks the
+request. No archive or checksum is modified, and status removal grants no
+delivery credit or replay authority.
+
+An imported status with a prior receipt stays protected until the appropriate
+legacy handoff or drain is verified. Its bytes and ETag must still match.
+A conflicting owned status or an invalid epoch stays unresolved.
 
 `r2::StatusOperation` journals intent, conditional request and authenticated
 readback in `STATE/status/<uuid>/`. An unresolved request blocks the next
 owner. The uploader and reporter share a lock and a durable pending marker
-around readiness commit. Automatic retirement requires a verified landing
+around readiness commit. Normal retirement of an owned status requires a verified landing
 and a fresh matching pair. The separate `retire_inactive` API requires
 terminal and drain evidence plus a caller-supplied all-host inactivity check,
 including on recovery. A missing local PID never authorizes removal.

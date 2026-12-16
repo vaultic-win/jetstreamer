@@ -304,6 +304,10 @@ impl LiveR2 {
         Ok(results)
     }
 
+    pub(crate) fn remove_orphan(&self, epoch: u64, old: &Object) -> Result<()> {
+        self.write_status(epoch, Some(old), None).map(|_| ())
+    }
+
     pub(super) fn write_status(
         &self,
         epoch: u64,

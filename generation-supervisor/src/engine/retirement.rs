@@ -470,7 +470,7 @@ fn check_unpublished(
             && e.inventory == "missing"
             && e.restart_after == 0
             && e.status.as_ref().is_none_or(|v| v["file"].is_null())
-            && get::<Value>(c, &format!("pending_status_{n}"))?.is_none_or(|v| v.is_null())
+            && !status_pending(c, n)?
             && matches!(order.action, Action::Replay)
             && receipt.result.is_null(),
         "not a terminal, unpublished replay"

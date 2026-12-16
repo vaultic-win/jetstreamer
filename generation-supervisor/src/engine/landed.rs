@@ -24,11 +24,8 @@ pub(super) fn pending(db: &State, assigned: &BTreeSet<u64>) -> Result<Option<u64
 }
 
 fn status_clear(c: &Connection, n: u64) -> Result<bool> {
-    Ok(
-        !get::<Value>(c, &format!("pending_status_{n}"))?.is_some_and(|v| !v.is_null())
-            && !get::<BTreeMap<u64, String>>(c, "status_failures")?
-                .is_some_and(|v| v.contains_key(&n)),
-    )
+    Ok(!status_pending(c, n)?
+        && !get::<BTreeMap<u64, String>>(c, "status_failures")?.is_some_and(|v| v.contains_key(&n)))
 }
 
 pub(super) fn eligible(c: &Connection, n: u64, id: Uuid, hash: &str) -> Result<Epoch> {
@@ -429,6 +426,7 @@ mod tests {
         let c = &f.state.conn;
         for (key, value) in [
             ("pending_status_296", json!({"intent":true})),
+            ("orphan_status:296", json!(sha("unconfirmed delete"))),
             ("status_failures", json!({"296":"uncertain"})),
         ] {
             put(c, key, &value)?;

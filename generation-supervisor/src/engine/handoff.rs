@@ -37,6 +37,56 @@ pub(super) fn queued(db: &State, n: u64) -> Result<bool> {
     Ok(inbox(db, n).try_exists()? && get::<String>(&db.conn, &format!("received:{n}"))?.is_none())
 }
 
+/// A crash can leave the private ticket durable before the queue marker.
+/// Preserve its status before-image without making it eligible for adoption.
+pub(super) fn reserved(db: &State, n: u64) -> Result<bool> {
+    if queued(db, n)? {
+        return Ok(true);
+    }
+    let dir = db.dir.join("incoming");
+    let meta = match dir.symlink_metadata() {
+        Ok(m) => m,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    ensure!(
+        meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
+        "expected private incoming directory"
+    );
+    // Read only the routing fields. Older tickets may have different payloads,
+    // and a later range change can exclude an unrelated ticket's epoch.
+    #[derive(Deserialize)]
+    struct Address {
+        target: Uuid,
+        epoch: TicketEpoch,
+    }
+    #[derive(Deserialize)]
+    struct TicketEpoch {
+        epoch: u64,
+    }
+    let received = get::<String>(&db.conn, &format!("received:{n}"))?;
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|ext| ext != "ticket") {
+            continue;
+        }
+        let digest = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .context("invalid private ticket name")?;
+        let bytes = read_private(&path, digest)?;
+        let address: Address = serde_json::from_slice(&bytes)
+            .map_err(|_| anyhow::anyhow!("invalid private ticket address"))?;
+        if address.target == db.config.id
+            && address.epoch.epoch == n
+            && received.as_deref() != Some(digest)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn decode(db: &State, data: &[u8]) -> Result<Ticket> {
     let ticket: Ticket = serde_json::from_slice(data)
         .map_err(|_| anyhow::anyhow!("invalid private scratch ticket"))?;
@@ -63,6 +113,9 @@ fn target(e: &Epoch) -> bool {
 /// Queue an exact private copy. Only the controller can consume it, after
 /// re-checking its live release, ownership and the remote before-image.
 pub fn accept_handoff(db: &State, file: &Path, digest: &str) -> Result<Value> {
+    let directory = File::open(&db.dir)?;
+    FileExt::try_lock_exclusive(&directory)
+        .context("status reconciliation or release bind in progress")?;
     let bytes = read_private(file, digest)?;
     let ticket = decode(db, &bytes)?;
     let n = ticket.epoch.epoch;
@@ -70,6 +123,10 @@ pub fn accept_handoff(db: &State, file: &Path, digest: &str) -> Result<Value> {
         ensure!(prior == digest, "conflicting scratch ticket");
         return Ok(json!({"received":n,"sha256":digest}));
     }
+    ensure!(
+        !status_pending(&db.conn, n)?,
+        "status reconciliation pending"
+    );
     ensure!(
         target(&db.epoch(n)?),
         "destination already owns work or needs reconciliation"
@@ -222,6 +279,77 @@ pub(super) fn tick(db: &State, r: &routes::Runtime) -> Result<bool> {
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn partial_ticket_reserves_only_its_epoch_without_queueing() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().join("state");
+        let db = State::open(
+            &dir,
+            Some(Campaign::new(node()?, 201, 203, temp.path().join("data"))?),
+            true,
+        )?;
+        assert!(!reserved(&db, 202)?);
+        let incoming = dir.join("incoming");
+        assert!(!incoming.exists());
+        private(&incoming)?;
+        let bytes = serde_json::to_vec(&json!({
+            "target":db.config.id, "epoch":{"epoch":202}, "legacy_payload":true
+        }))?;
+        let digest = sha(&bytes);
+        let ticket = incoming.join(format!("{digest}.ticket"));
+        publish(&ticket, &bytes)?;
+        drop(db);
+        let db = State::open(&dir, None, true)?;
+        assert!(!queued(&db, 202)?);
+        assert!(reserved(&db, 202)?);
+        assert!(!reserved(&db, 201)?);
+        publish(&inbox(&db, 203), b"marker")?;
+        assert!(queued(&db, 203)? && reserved(&db, 203)?);
+        put(&db.conn, "received:202", &sha("other"))?;
+        assert!(reserved(&db, 202)?);
+        put(&db.conn, "received:202", &digest)?;
+        assert!(!reserved(&db, 202)?);
+        fs::write(&ticket, b"altered")?;
+        assert!(reserved(&db, 202).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pending_status_blocks_a_new_handoff_but_not_a_received_duplicate() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let db = State::open(
+            &temp.path().join("state"),
+            Some(Campaign::new(node()?, 201, 203, temp.path().join("data"))?),
+            true,
+        )?;
+        let download = replay::FileProof {
+            path: db.dir.clone(),
+            bytes: 0,
+            sha256: sha(""),
+            identity: (&db.dir.metadata()?).into(),
+        };
+        let bytes = serde_json::to_vec(&json!({
+            "schema":"generation-supervisor-scratch-handoff-v1",
+            "source":Uuid::new_v4(), "target":db.config.id, "epoch":db.epoch(202)?,
+            "predecessor":null, "snapshot":null, "download":download,
+            "input":{"bucket":"bucket","name":"name","generation":"1","size":1,"crc32c":"test"},
+            "closed":"", "manifest":"", "proofs":{}, "tags":[], "key":vec![1u8; 32]
+        }))?;
+        let path = temp.path().join("ticket");
+        publish(&path, &bytes)?;
+        let hash = sha(&bytes);
+        put(&db.conn, "pending_status_202", &true)?;
+        assert_eq!(
+            accept_handoff(&db, &path, &hash).unwrap_err().to_string(),
+            "status reconciliation pending"
+        );
+        assert!(!reserved(&db, 202)?);
+        put(&db.conn, "received:202", &hash)?;
+        assert_eq!(accept_handoff(&db, &path, &hash)?["received"], 202);
+        Ok(())
+    }
+
     #[test]
     fn ticket_requires_private_exact_bytes_and_single_owner() -> Result<()> {
         let temp = tempfile::tempdir()?;

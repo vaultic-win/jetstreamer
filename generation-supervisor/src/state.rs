@@ -400,6 +400,19 @@ pub fn get<T: serde::de::DeserializeOwned>(c: &Connection, k: &str) -> Result<Op
     raw.map(|x| serde_json::from_str(&x).map_err(Into::into))
         .transpose()
 }
+/// Both owned publications and unclaimed-status removals can survive a crash
+/// before status_failures is updated. Neither may be overtaken by a handoff.
+pub(crate) fn status_pending(c: &Connection, n: u64) -> Result<bool> {
+    Ok(
+        get::<Value>(c, &format!("pending_status_{n}"))?.is_some_and(|v| !v.is_null())
+            || orphan_request(c, n)?.is_some(),
+    )
+}
+
+pub(crate) fn orphan_request(c: &Connection, n: u64) -> Result<Option<String>> {
+    Ok(get::<Option<String>>(c, &format!("orphan_status:{n}"))?.flatten())
+}
+
 pub fn event(c: &Connection, e: Option<u64>, kind: &str, data: &impl Serialize) -> Result<()> {
     c.execute(
         "INSERT INTO events(at,epoch,kind,data) VALUES(?,?,?,?)",

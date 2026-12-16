@@ -85,7 +85,9 @@ fn busy_inventory_stays_pending_through_restart_and_completes_once() -> Result<(
     put(&db.conn, "report_pending", &true)?;
     put(&db.conn, "status_inventory_at", &(at - 1800))?;
     for _ in 0..2 {
-        assert!(finish_cycle(&db, &limits, &dest, None, false)?.is_none());
+        assert!(
+            finish_cycle(&db, &limits, |due| r2::report(&db, &dest, due), None, false)?.is_none()
+        );
     }
     drop(db);
     let db = State::open(&tmp.path().join("state"), None, true)?;
@@ -94,8 +96,8 @@ fn busy_inventory_stays_pending_through_restart_and_completes_once() -> Result<(
         get::<i64>(&db.conn, "status_inventory_at")?,
         Some(at - 1800)
     );
-    assert!(finish_cycle(&db, &limits, &dest, None, true)?.is_some());
-    assert!(finish_cycle(&db, &limits, &dest, None, true)?.is_some());
+    assert!(finish_cycle(&db, &limits, |due| r2::report(&db, &dest, due), None, true)?.is_some());
+    assert!(finish_cycle(&db, &limits, |due| r2::report(&db, &dest, due), None, true)?.is_some());
     assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(false));
     assert_eq!(get::<i64>(&db.conn, "status_inventory_at")?, Some(at));
     assert_eq!(get::<i64>(&db.conn, "next_report")?, Some(at + 1800));

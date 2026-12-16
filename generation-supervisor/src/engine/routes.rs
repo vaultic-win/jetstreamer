@@ -233,6 +233,17 @@ fn renewal_only_retunes_the_next_lane_count() {
 }
 
 impl Runtime {
+    pub(super) fn check_binding(&self, db: &State) -> Result<()> {
+        if let Some(pin) = &self.binding {
+            ensure!(
+                Binding::read(db)?.as_ref() == Some(pin),
+                "execution binding changed"
+            );
+            pin.config.verify()?;
+        }
+        Ok(())
+    }
+
     pub fn new(db: &State, cfg: Config) -> Result<Self> {
         let release = reviewed(db, &cfg)?;
         let client = r2::LiveR2::from_env(&cfg.destination)?;

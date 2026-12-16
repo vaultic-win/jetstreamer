@@ -197,7 +197,7 @@ mod mutation;
 mod report;
 pub use mutation::StatusOperation;
 pub use report::report;
-pub(crate) use report::{export_predecessor, import_predecessor};
+pub(crate) use report::{export_predecessor, import_predecessor, report_with_takeover};
 
 #[cfg(test)]
 #[allow(dead_code)]

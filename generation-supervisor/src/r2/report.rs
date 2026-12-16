@@ -526,8 +526,7 @@ pub(crate) fn export_predecessor(db: &State, e: &Epoch) -> Result<Value> {
         current.status == e.status
             && current.operation.is_none()
             && current.owner.is_none()
-            && state::get::<Value>(&db.conn, &format!("pending_status_{}", e.epoch))?
-                .is_none_or(|p| p.is_null()),
+            && !state::status_pending(&db.conn, e.epoch)?,
         "active, changed or pending predecessor status"
     );
     let Some(old) = prior(e)? else {
@@ -568,8 +567,7 @@ fn status_generation(db: &State, epoch: u64) -> Result<u64> {
 /// claim, matching destination, exact before-image and conditional write.
 pub(crate) fn import_predecessor(db: &State, e: &mut Epoch, proof: &Value) -> Result<()> {
     ensure!(
-        state::get::<Value>(&db.conn, &format!("pending_status_{}", e.epoch))?
-            .is_none_or(|p| p.is_null()),
+        !state::status_pending(&db.conn, e.epoch)?,
         "pending target publication"
     );
     let Some(mut old) = prior(e)? else {
@@ -1134,14 +1132,40 @@ fn completed_intake(db: &State, e: &Epoch) -> Result<bool> {
 /// inventory cut. Events otherwise issue targeted reads, never a second poll.
 /// Individual errors stay visible without preventing independent work.
 pub fn report(db: &State, dest: &Destination, cycle: bool) -> Result<()> {
+    report_inner(db, dest, cycle, None)
+}
+
+type Reconcile<'a> = dyn Fn(&Epoch, &Observation) -> Result<bool> + 'a;
+
+pub(crate) fn report_with_takeover(
+    db: &State,
+    dest: &Destination,
+    cycle: bool,
+    cleanup: impl Fn(&Epoch, &Observation) -> Result<bool>,
+) -> Result<()> {
+    report_inner(db, dest, cycle, Some(&cleanup))
+}
+
+fn report_inner(
+    db: &State,
+    dest: &Destination,
+    cycle: bool,
+    cleanup: Option<&Reconcile<'_>>,
+) -> Result<()> {
     dest.validate()?;
     db.transaction(|_| Ok(()))?;
     let now = state::now();
-    let cut = if cycle {
+    let cut = if cycle || cleanup.is_some() {
         let at = state::get::<i64>(&db.conn, "inventory_at")?.context("no accepted cut")?;
         let previous = state::get::<i64>(&db.conn, "status_inventory_at")?;
         ensure!(
-            at <= now && now - at < 1800 && previous.is_none_or(|prev| at - prev >= 1800),
+            at <= now
+                && now - at < 1800
+                && if cycle {
+                    previous.is_none_or(|prev| at - prev >= 1800)
+                } else {
+                    previous == Some(at)
+                },
             "early or stale status cycle"
         );
         let rows = state::get::<Vec<Observation>>(&db.conn, "inventory")?
@@ -1153,16 +1177,18 @@ pub fn report(db: &State, dest: &Destination, cycle: bool) -> Result<()> {
                 && rows.iter().all(|r| &r.destination == dest),
             "incomplete scope inventory"
         );
-        let mut audit = Vec::new();
-        for row in &rows {
-            let entry = row.pair.classify()?;
-            audit.push(json!({"epoch":entry.epoch,"pair":entry.state,"etag":row.status.as_ref().map(|s|&s.etag),
+        if cycle {
+            let mut audit = Vec::new();
+            for row in &rows {
+                let entry = row.pair.classify()?;
+                audit.push(json!({"epoch":entry.epoch,"pair":entry.state,"etag":row.status.as_ref().map(|s|&s.etag),
                 "status_sha256":row.status.as_ref().map(|s|digest(&s.bytes))}));
+            }
+            db.transaction(|c| {
+                state::evidence(c, 0, "status_inventory", &json!({"at":at,"audit":audit}))?;
+                state::put(c, "status_inventory_at", &at)
+            })?;
         }
-        db.transaction(|c| {
-            state::evidence(c, 0, "status_inventory", &json!({"at":at,"audit":audit}))?;
-            state::put(c, "status_inventory_at", &at)
-        })?;
         Some(rows)
     } else {
         None
@@ -1179,8 +1205,7 @@ pub fn report(db: &State, dest: &Destination, cycle: bool) -> Result<()> {
                 && e.status.is_some()
                 && !intake.transferred.contains_key(&n))
             && e.operation.is_none()
-            && !state::get::<Value>(&db.conn, &format!("pending_status_{n}"))?
-                .is_some_and(|v| !v.is_null())
+            && !state::status_pending(&db.conn, n)?
         {
             failures.remove(&n);
             continue;
@@ -1189,6 +1214,19 @@ pub fn report(db: &State, dest: &Destination, cycle: bool) -> Result<()> {
             let pending = state::get::<Value>(&db.conn, &format!("pending_status_{n}"))?
                 .is_some_and(|v| !v.is_null());
             if let Some(rows) = &cut {
+                let o = &rows[(n - db.config.first) as usize];
+                if !pending
+                    && let Some(cleanup) = cleanup
+                    && cleanup(&e, o)?
+                {
+                    return Ok(true);
+                }
+            }
+            ensure!(
+                state::orphan_request(&db.conn, n)?.is_none(),
+                "unresolved orphan status removal"
+            );
+            if cycle && let Some(rows) = &cut {
                 let o = &rows[(n - db.config.first) as usize];
                 if let Some(s) = &o.status {
                     s.validate(STATUS_LIMIT)?;
@@ -1925,6 +1963,10 @@ mod tests {
         state::put(&db.conn, "pending_status_253", &true)?;
         assert!(export_predecessor(&db, &e).is_err());
         state::put(&db.conn, "pending_status_253", &Value::Null)?;
+        state::put(&db.conn, "orphan_status:253", &digest(b"unsettled"))?;
+        assert!(export_predecessor(&db, &e).is_err());
+        assert!(import_predecessor(&db, &mut empty, &none).is_err());
+        state::put(&db.conn, "orphan_status:253", &Value::Null)?;
         db.conn
             .execute("DELETE FROM evidence WHERE kind='drain'", [])?;
         assert!(export_predecessor(&db, &e).is_err());

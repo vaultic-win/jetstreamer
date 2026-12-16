@@ -32,6 +32,7 @@ mod landing_links;
 pub(crate) mod relief;
 mod routes;
 mod sizes;
+mod takeover;
 pub use handoff::accept_handoff;
 pub use routes::bind;
 
@@ -785,6 +786,7 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
         }
         let mut e = db.epoch(n)?;
         if e.operation.is_some()
+            || orphan_request(&db.conn, n)?.is_some()
             || matches!(
                 e.phase,
                 Phase::Landed | Phase::ReadyPair | Phase::Repair | Phase::ValidateFix
@@ -1086,12 +1088,9 @@ pub(crate) fn ready_for_dispatch(db: &State, e: &Epoch) -> Result<bool> {
     {
         return Ok(false);
     }
-    Ok(
-        !get::<Value>(&db.conn, &format!("pending_status_{}", e.epoch))?
-            .is_some_and(|v| !v.is_null())
-            && !get::<BTreeMap<u64, String>>(&db.conn, "status_failures")?
-                .is_some_and(|m| m.contains_key(&e.epoch)),
-    )
+    Ok(!status_pending(&db.conn, e.epoch)?
+        && !get::<BTreeMap<u64, String>>(&db.conn, "status_failures")?
+            .is_some_and(|m| m.contains_key(&e.epoch)))
 }
 
 enum Placement {
@@ -1998,8 +1997,7 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                 .status
                 .as_ref()
                 .is_none_or(|v| v["operation_id"] != json!(order.id))
-                && get::<Value>(&db.conn, &format!("pending_status_{}", e.epoch))?
-                    .is_none_or(|v| v.is_null());
+                && !status_pending(&db.conn, e.epoch)?;
             let read_only = matches!(order.action, Action::Probe(_) | Action::Download(..));
             let can_retry = (before_entry || read_only) && no_owned_status;
             db.transaction(|c| {
@@ -2876,29 +2874,30 @@ impl ReportCadence {
 
 fn cycle(
     db: &State,
-    cfg: &Config,
-    live: &r2::LiveR2,
+    runtime: &routes::Runtime,
     sudo: bool,
     between_batches: bool,
     repoll: Option<&Poll>,
 ) -> Result<Option<()>> {
+    let cfg = &runtime.cfg;
     let pending = get::<bool>(&db.conn, "report_pending")?.unwrap_or(false);
     if !pending && now() >= get::<i64>(&db.conn, "next_report")?.unwrap_or(0) {
-        refresh(db, cfg, live, sudo)?;
+        refresh(db, cfg, &runtime.client, sudo)?;
     }
+    let can_audit = between_batches && !repoll.is_some_and(|p| p.expired(now()));
     finish_cycle(
         db,
         &cfg.limits,
-        &cfg.destination,
+        |due| takeover::report(db, runtime, due, can_audit),
         cfg.dashboard.as_ref(),
-        between_batches && !repoll.is_some_and(|p| p.expired(now())),
+        can_audit,
     )
 }
 
 fn finish_cycle(
     db: &State,
     limits: &Limits,
-    destination: &r2::Destination,
+    report: impl FnOnce(bool) -> Result<()>,
     dashboard: Option<&crate::dashboard::Board>,
     can_audit: bool,
 ) -> Result<Option<()>> {
@@ -2918,7 +2917,7 @@ fn finish_cycle(
     if due {
         planner::replan(db, limits)?;
     }
-    let statuses = r2::report(db, destination, due);
+    let statuses = report(due);
     let ok = gate(&db.conn, "statuses", statuses)?;
     if ongoing {
         if let Some(b) = dashboard {
@@ -3157,13 +3156,13 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         // Unknown worker identity or closure prevents a trusted census.
         // Preserve the worker and keep polling without starting new mutations.
         if let Some(r) = enabled.filter(|_| !workers.unresolved && !stop.load(Ordering::SeqCst)) {
-            let (cfg, release, client) = (&r.cfg, &r.release, &r.client);
+            let (cfg, release) = (&r.cfg, &r.release);
             gate(&db.conn, "resource_relief", relief::check(db, cfg))?;
             let between_batches = maintenance.is_none();
             let mut repoll = false;
             if reports.due(now(), dirty, between_batches) && !stop.load(Ordering::SeqCst) {
                 let live = (!options.once).then_some(&workers);
-                let result = cycle(db, cfg, client, options.sudo_read, between_batches, live);
+                let result = cycle(db, r, options.sudo_read, between_batches, live);
                 reports.checked(now(), between_batches, &result);
                 if let Some(outcome) = result.transpose() {
                     gate(&db.conn, "publication", outcome)?;
