@@ -20169,6 +20169,19 @@ async fn main() {
     // Protect the supervisor's private descriptor before spawning any children.
     let trace = replay_trace::ReplayTrace::inherited();
     let probe_args: Vec<_> = env::args().skip(1).collect();
+    if probe_args
+        .first()
+        .is_some_and(|arg| arg == "--probe-replay-trace")
+    {
+        match replay_trace::probe(&probe_args, trace.as_ref()) {
+            Ok(report) => println!("{report}"),
+            Err(error) => {
+                eprintln!("{error}");
+                exit(2);
+            }
+        }
+        return;
+    }
     #[cfg(feature = "epoch227-v1-6-25-checkpoint-98095759")]
     if probe_args == [epoch227_checkpoint::CAPABILITY_ARG] {
         match epoch227_checkpoint::capability() {

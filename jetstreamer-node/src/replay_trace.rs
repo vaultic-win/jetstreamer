@@ -261,6 +261,58 @@ fn write_failure(mut out: impl Write, frame: Frame) -> std::io::Result<()> {
     out.write_all(&line)
 }
 
+/// Exercise the real cursor and failure hooks without opening replay inputs.
+/// The receiver must independently check the datagrams and stderr copy.
+pub(super) fn probe(
+    args: &[String],
+    trace: Option<&Arc<ReplayTrace>>,
+) -> Result<serde_json::Value, &'static str> {
+    if args != ["--probe-replay-trace"] {
+        return Err("the replay trace probe accepts no arguments");
+    }
+    let trace = trace.ok_or("the replay trace probe requires a private datagram socket")?;
+    const SLOT: u64 = 109_296_042;
+    let progress = Arc::new(ReplayProgress::new(SLOT));
+    let binding = trace
+        .bind(253, progress.clone())
+        .ok_or("replay trace already bound")?;
+    let cursor = crate::ReplayCursor {
+        trace: Some(trace.clone()),
+        ..crate::ReplayCursor::new()
+    };
+    for index in 0..2 {
+        let entry = ReadyEntry {
+            slot: SLOT,
+            entry_index: index,
+            start_index: index * 2,
+            tx_count: 2,
+            txs: Vec::new(),
+            hash: Default::default(),
+            num_hashes: 1,
+        };
+        cursor.start_inflight(&entry, entry.tx_count, None);
+        cursor.update_inflight_stage("historical_batch_execute");
+        cursor.update_inflight_stage("historical_verify");
+        if index == 0 {
+            cursor.update(SLOT, index, entry.start_index, entry.tx_count, None);
+        }
+        cursor.finish_inflight();
+    }
+    // Input notifications can run ahead of the entry under verification.
+    progress.note_tx_slot(SLOT + 7);
+    progress.inc_tx();
+    progress.note_entry_slot(SLOT + 6);
+    progress.note_block_meta_slot(SLOT + 5);
+    progress.note_account_update_slot(SLOT);
+    progress.inc_account_update();
+    // An unsuccessful binding emits the terminal frame and bounded stderr line.
+    drop(binding);
+    Ok(serde_json::json!({
+        "schema": "jetstreamer-replay-trace-probe-v1",
+        "source_revision": env!("JETSTREAMER_BUILD_REVISION"),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +348,68 @@ mod tests {
             hash: Default::default(),
             num_hashes: 1,
         }
+    }
+
+    #[test]
+    fn offline_probe_requires_one_argument_and_a_socket() {
+        let (trace, rx) = pair();
+        let flag = String::from("--probe-replay-trace");
+        assert!(probe(std::slice::from_ref(&flag), None).is_err());
+        assert!(probe(&[flag, "extra".into()], Some(&trace)).is_err());
+        assert!(probe(&[], Some(&trace)).is_err());
+        assert_eq!(
+            rx.recv(&mut [0; 1]).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
+    fn offline_probe_emits_both_real_cursor_positions_and_read_ahead() {
+        let (trace, rx) = pair();
+        let report = probe(&["--probe-replay-trace".into()], Some(&trace)).unwrap();
+        assert_eq!(report["schema"], "jetstreamer-replay-trace-probe-v1");
+        assert_eq!(
+            report["source_revision"],
+            env!("JETSTREAMER_BUILD_REVISION")
+        );
+        use Stage::*;
+        let stages = [
+            Sample, Start, Execute, Verify, Applied, Start, Execute, Verify,
+        ];
+        for (i, stage) in stages.into_iter().enumerate() {
+            let frame = read(&rx, i as u64 + 1, stage);
+            assert_eq!(frame.epoch, 253);
+            assert_eq!(frame.counts.latest_slot, 109_296_041);
+        }
+        let frame = read(&rx, 9, Failure);
+        assert_eq!(frame.activity, Some(Verify));
+        for (actual, index) in [(frame.applied, 0), (frame.current, 1)] {
+            assert_eq!(
+                actual,
+                Some(Entry {
+                    slot: 109_296_042,
+                    entry: index,
+                    tx_start: 2 * index,
+                    tx_count: 2,
+                })
+            );
+        }
+        assert_eq!(
+            frame.counts,
+            Counts {
+                latest_slot: 109_296_049,
+                last_tx_slot: 109_296_049,
+                last_entry_slot: 109_296_048,
+                last_block_meta_slot: 109_296_047,
+                last_account_update_slot: 109_296_042,
+                tx_count: 1,
+                account_update_count: 1,
+            }
+        );
+        assert_eq!(
+            rx.recv(&mut [0; 1]).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
     }
 
     #[test]
