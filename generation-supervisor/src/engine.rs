@@ -1159,6 +1159,57 @@ fn dispatch_rank(e: &Epoch, inventory: &[storage::StorageSummary]) -> u8 {
     }
 }
 
+// The merge runner has one bounded tmpfs inside its 24 GiB cgroup.
+// Charge the full cap and export allowance to admissions even if Cargo
+// has not faulted in its pages yet. The runner is background CPU work.
+const MERGE_MEMORY: u64 = 24 * planner::GIB;
+const MERGE_SCRATCH: u64 = 4 * planner::GIB;
+
+pub(crate) fn merge_capacity(db: &State, cfg: &Config) -> Result<bool> {
+    if get::<bool>(&db.conn, "pressure")?.unwrap_or(false) {
+        return Ok(false);
+    }
+    let Some(plan) = planner::latest(&db.conn)? else {
+        return Ok(false);
+    };
+    let at = now();
+    if !(0..=120).contains(&at.saturating_sub(plan.at)) {
+        return Ok(false);
+    }
+    let h = planner::host(&db.config.root)?;
+    let l = &cfg.limits;
+    let epochs = db.epochs()?;
+    let node = &db.config.node;
+    let model = crate::memory::Model::observe(epochs.iter(), node, &h.boot, at);
+    let mut ram = l.ram_floor.saturating_add(MERGE_MEMORY);
+    let mut disk = l
+        .floor
+        .saturating_add(l.guard_margin)
+        .saturating_add(get::<u64>(&db.conn, "storage_overlap_bytes")?.unwrap_or_default())
+        .saturating_add(MERGE_SCRATCH);
+    if repair::active(db) > 0 {
+        ram = ram.saturating_add(8 * planner::GIB);
+        disk = disk.saturating_add(l.staging);
+    }
+    let mut growth = 0u64;
+    for row in &epochs {
+        if let Some(id) = row.operation {
+            let order = effect(db, id)?;
+            let (price, resident) = model.running(row, order.memory, node, &h.boot, at);
+            ram = ram.saturating_add(price.saturating_sub(resident));
+            growth = growth.saturating_add(planner::stage_bytes(row, l));
+        } else if row.owner.as_ref().is_some_and(|o| !o.remote)
+            && !crate::legacy_exit::idle_claim(db, row)
+        {
+            return Ok(false);
+        }
+    }
+    let disk = disk.saturating_add(growth.max(plan.growth));
+    Ok(h.ram >= ram
+        && h.free.min(plan.free) >= disk
+        && fs2::available_space(&db.dir)? >= MERGE_SCRATCH)
+}
+
 /// Measure under the single writer lock, after including dispatched work that
 /// has yet to leave the Starting state. Never finance admission from a forecast.
 fn fit(
@@ -1219,6 +1270,15 @@ fn fit(
     let mut ram = l.ram_floor;
     let mut disk = (l.floor + l.guard_margin)
         .saturating_add(get::<u64>(&db.conn, "storage_overlap_bytes")?.unwrap_or_default());
+    if db.conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE k GLOB 'lane-agent:*'
+            AND json_extract(v,'$.status')='checking merge' AND json_extract(v,'$.generation')=?)",
+        [db.generation],
+        |row| row.get::<_, bool>(0),
+    )? {
+        ram = ram.saturating_add(MERGE_MEMORY);
+        disk = disk.saturating_add(MERGE_SCRATCH);
+    }
     let mut pending = Vec::new();
     let mut running = 0;
     let mut resuming = 0;

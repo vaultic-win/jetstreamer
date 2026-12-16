@@ -229,7 +229,9 @@ After interruption, restart the approved controller using the **same** state and
 
 ### Repair repository lifetime
 
-Each isolated patch test gets `<artifact-root>/.repair/epoch-N/<uuid>` and a single local branch `repair/epoch-N` at the approved revision. The controller records the candidate diff, ticket, generation and directory identity before Git writes files. The depth-one fetch copies the objects locally without tags, remotes, hard links or shared object directories. The sealed test mount hides Git metadata and puts build output on temporary storage.
+[Direct repair merges](README-replay.md#direct-repair-merges) use a disposable bare repository in `<state>/lane-agents/epoch-N/scratch/pr-*`. The controller copies the pinned revision, fetches `account-updates` and exports the proposed tree without Git metadata. The isolated runner reads the export and sparse R2 samples and writes build output to temporary memory. A job lease protects the scratch directory. The controller retains the tested commits and evidence in its journal so reconciliation can resume after scratch cleanup.
+
+The [optional repair broker](README-replay.md#optional-repair-broker) gives each isolated patch test `<artifact-root>/.repair/epoch-N/<uuid>` and a single local branch `repair/epoch-N` at the approved revision. The controller records the candidate diff, ticket, generation and directory identity before Git writes files. The depth-one fetch copies the objects locally without tags, remotes, hard links or shared object directories. The sealed test mount hides Git metadata and puts build output on temporary storage.
 
 After each trial and during storage maintenance the controller checks the repair lock, scope, directory identity, sealed contents, consumer pins and host census. An interrupted checkout can be retired once its writers have stopped. An interrupted removal resumes against the saved manifest. A cleanup receipt never counts as a successful test. An active user, unexpected file in a sealed checkout or missing evidence keeps the checkout and blocks another trial for that epoch.
 

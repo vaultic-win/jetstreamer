@@ -1,6 +1,6 @@
 # generation-supervisor
 
-A Rust controller for generating and publishing Jetstreamer epochs on Linux. It owns a durable plan, worker admissions, recovery, proof collection and storage cleanup. The terminal renders the persisted plan. An optional repair agent can inspect a failure and propose a fix.
+A Rust controller for generating and publishing Jetstreamer epochs on Linux. It owns a durable plan, worker admissions, recovery, proof collection and storage cleanup. The terminal renders the persisted plan. Optional repair lanes can investigate failures, test fixes and merge them directly into `account-updates`.
 
 **Start in shadow mode.** It refreshes local process identity, measures host capacity and saves forecasts. It never contacts R2, signs in to Google, calls a model, starts an epoch, cleans files or changes the dashboard. The display counts an undisputed archive with its canonical `.sha256` as verified. It tracks new landings and local cleanup evidence separately.
 
@@ -52,6 +52,8 @@ During generation, the slots/s column shows recent speed. Production and diagnos
 The capacity line separates the assigned queue from repairs, holds and unassigned epochs. Queued work still needs a fresh fit. If the viewer lacks a current assignment for this controller and intake range, it shows pending work without guessing eligibility. A repair countdown marks the next ticket check. Restarting replay requires a separate retry decision.
 
 Open replay tickets show the failed stage, exit code and last sampled slot when the ticket evidence matches the current attempt and saved worker result. Press Enter for details on narrow screens. The last slot records observed progress and does not establish the cause of failure or a safe restart point.
+
+**R2 CORRUPTION** names the affected archive epoch, which may differ from the repair ticket. The alert persists across restarts and blocks further repair merges on this controller. Follow the [operator response](README-replay.md#merge-failures-and-release).
 
 The **|** on a repair bar marks the previous failure. Yellow means the position is known or estimated. A **~** identifies the last sampled slot when the exact error location is missing. Red means the same error type and coordinates recurred on an open repair. Green means fresh replay progress passed the marker or the diagnostic finished successfully. Passing an estimate only confirms progress past that sample. The next approved replay keeps the marker. A private diagnostic stays private and cannot authorize a production retry.
 
@@ -157,7 +159,9 @@ Up to six isolated Astra Ultra turns can review source concurrently. The control
 
 The import checker cannot apply edits, start a replay, publish to R2, release an owner or clean imported files. A reviewed correction must land in the repository and be selected by revision on restart. Older invocations using `--recover` and `recovery` still work.
 
-For [persistent epoch repair goals](README-replay.md#dedicated-repair-goals), add `--repair-lanes` to the controller command above. This includes crash investigation, a separate code PR workflow and verified handback. Add `--diagnostic-replays` to reproduce a failed local replay in its own lane. An advancing diagnostic has no time limit. The guardian stops it after 30 minutes without progress. A managed repair stays local unless the agent requests offload and the coordinator confirms critical disk pressure.
+For [persistent epoch repair goals](README-replay.md#dedicated-repair-goals), add `--repair-lanes` to the controller command above. **This authorizes direct Git pushes to `account-updates` during active execution.** An independent merge agent reviews each eligible proposal. The controller runs local checks and plays random segments from three verified R2 archives before pushing. Review the [requirements and manual checks](README-replay.md#direct-repair-merges) on each server first. A merged fix still needs a qualified execution release.
+
+Add `--diagnostic-replays` to reproduce a failed local replay in its own lane. An advancing diagnostic has no time limit. The guardian stops it after 30 minutes without progress. A managed repair stays local unless the agent requests offload and the coordinator confirms critical disk pressure.
 
 For one-shot advice on stopped local replays, add `--investigate-replay` to the `run --repair-source` command above. This separate opt-in permits paid, advisory model calls for pending failures with valid receipts. It leaves retry and approval decisions unchanged. See [Investigate a stopped replay](README-replay.md#investigate-a-stopped-replay) for evidence and privacy limits.
 
@@ -231,7 +235,7 @@ Delivery and installed warmups take precedence. A runnable parked input can requ
 
 ### Deployment boundaries
 
-* The optional Astra Ultra broker retains the conversation per epoch. It has no upload, replay, verification, shell or cleanup authority. Deployment is disabled by default. Its source proposal can be tested in isolation, and operator qualification is required to integrate it.
+* The [optional repair broker](README-replay.md#optional-repair-broker) has its own configuration and manual approval process. Its model has no upload, replay, verification, shell or cleanup authority. The controller's [direct merge workflow](README-replay.md#direct-repair-merges) is enabled separately by `--repair-lanes`. Neither workflow deploys a binary.
 * Automatic local retirement is limited to registered, provably unused artifacts. With the default production scratch setting and approved directory, the controller proactively parks idle inputs under `generation-supervisor-scratch/epoch-<n>/` in the production R2 bucket using the existing login and campaign encryption key and protects imminent work. It favors delivery and resuming work over fresh intake. The replay integration currently supplies parking evidence for eligible snapshots. Live caches stay protected. Imported directories require a separate, exact portable-input release. Cleanup follows verified restoration and deletes only the exact owned versions. See [storage and enrollment](README-storage.md).
 * Authenticated reporting in execute mode uses the accepted predecessor's 1,800-second minimum, including idle cycles. The optional dashboard publisher requires a separately enrolled board, revision and grant. No schedule is installed or retired by setup. Historical playback audits alone cannot establish full promotion.
 * Shadow operation and local tests do not qualify cloud behavior, an end-to-end production lane, an agent deployment or cross-host exclusion. Prove those independently before enabling live publication.

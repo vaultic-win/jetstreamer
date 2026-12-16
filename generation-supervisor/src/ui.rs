@@ -524,6 +524,7 @@ struct View {
     requests: BTreeMap<u64, crate::repair::ResourceRequest>,
     recovery: BTreeMap<u64, Recovery>,
     traffic: Option<serde_json::Value>,
+    corrupt_epochs: Vec<u64>,
     gates: Vec<String>,
     failures: BTreeMap<u64, String>,
     missing: usize,
@@ -544,6 +545,23 @@ impl View {
             .into_iter()
             .map(|(id, why)| (id, label(&why)))
             .collect();
+        // Corruption persists independently of controller generations, repair
+        // tickets and intake. Only the numeric key belongs on a public screen.
+        let mut corrupt_epochs = vec![];
+        {
+            let mut stmt = tx.prepare(
+                "SELECT k FROM settings WHERE k GLOB 'merge-corruption:*' AND v <> 'null'",
+            )?;
+            for key in stmt.query_map([], |r| r.get::<_, String>(0))? {
+                if let Some(epoch) = key?
+                    .strip_prefix("merge-corruption:")
+                    .and_then(|s| s.parse::<u64>().ok())
+                {
+                    corrupt_epochs.push(epoch);
+                }
+            }
+            corrupt_epochs.sort_unstable();
+        }
         let mut gates = vec![];
         {
             let mut stmt = tx.prepare(
@@ -860,6 +878,7 @@ impl View {
             requests,
             recovery,
             traffic,
+            corrupt_epochs,
             gates,
             failures,
             missing,
@@ -1387,10 +1406,19 @@ impl View {
     }
 }
 
+const BLOCKED_MERGE: &str = "MERGE BLOCKED · OPERATOR REQUIRED";
+
+fn corruption_alert(epoch: u64) -> String {
+    format!("R2 CORRUPTION · Epoch {epoch} · {BLOCKED_MERGE}")
+}
+
 pub fn text(db: &State, entire: bool) -> Result<String> {
     use std::fmt::Write;
     let v = View::read(db)?;
     let mut out = format!("{}\n", v.headline());
+    for &epoch in &v.corrupt_epochs {
+        writeln!(out, "{}", corruption_alert(epoch))?;
+    }
     if let Some(route) = &v.route_summary {
         writeln!(out, "Route   {route}")?;
     }
@@ -2168,10 +2196,10 @@ impl Browser {
         self.notice = Some((message.into(), std::time::Instant::now()));
     }
     fn compose(&mut self, v: &View, w: usize, h: usize) -> Vec<Row> {
-        let mut rows = Vec::new();
         if h == 0 || w == 0 {
-            return rows;
+            return Vec::new();
         }
+        let mut rows = v.corruption_banner(w);
         if w < 30 || h < 10 {
             rows.push(Line::from(" Resize to 30×10").fg(GOLD));
             rows.push(Line::from(" q exit").fg(TEXT));
@@ -2180,7 +2208,7 @@ impl Browser {
         let medium = w >= 68;
         // Tab switches only change the panel below the navigation bar.
         // Keep the graphs, metrics and even narrow tab labels in place.
-        rows = v.compact_header(w, h);
+        rows.extend(v.compact_header(w, h - rows.len()));
         let mut tabs = vec![Span::raw(if w >= 51 { " " } else { "" })];
         let labels = match w {
             68.. => TABS,
@@ -3687,6 +3715,90 @@ mod tests {
         assert_eq!(View::read(&r)?.active().len(), 1);
         Ok(())
     }
+    #[test]
+    fn merge_corruption_survives_restart_and_status_never_shows_evidence() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        assert!(View::read(&reader)?.corruption_banner(30).is_empty());
+        for epoch in [203, 99, 202, 201] {
+            state::put(
+                &db.conn,
+                &format!("merge-corruption:{epoch}"),
+                &serde_json::json!({
+                    "epoch":epoch, "repair_epoch":201, "at":1,
+                    "evidence":{"private":"DO_NOT_SHOW\u{1b}[2J"}
+                }),
+            )?;
+        }
+        let dir = db.dir.clone();
+        drop(db);
+        let db = State::open(&dir, None, true)?;
+        let view = View::read(&reader)?;
+        assert_eq!(view.corrupt_epochs, [99, 201, 202, 203]);
+        for all in [false, true] {
+            let status = text(&reader, all)?;
+            assert_eq!(status.matches("R2 CORRUPTION").count(), 4);
+            for &epoch in &view.corrupt_epochs {
+                assert!(status.contains(&corruption_alert(epoch)));
+            }
+            assert!(!status.contains("DO_NOT_SHOW"));
+        }
+        let narrow = view.corruption_banner(30);
+        assert!(narrow[0].to_string().contains("99 +3"));
+        let lanes = view.lanes(27);
+        for &epoch in &view.corrupt_epochs {
+            assert!(lanes.items.iter().any(|i| {
+                i.key == format!("gate:merge-corruption:{epoch}")
+                    && i.detail == [corruption_alert(epoch)]
+            }));
+        }
+        db.conn
+            .execute("DELETE FROM settings WHERE k GLOB 'merge-corruption:*'", [])?;
+        assert!(View::read(&reader)?.corruption_banner(30).is_empty());
+        assert!(!text(&reader, false)?.contains("R2 CORRUPTION"));
+        Ok(())
+    }
+
+    #[test]
+    fn merge_corruption_stays_red_above_every_tab_even_at_minimum_size() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        state::put(&db.conn, "gate:storage", &"Disk pressure")?;
+        for epoch in [201, 203] {
+            state::put(
+                &db.conn,
+                &format!("merge-corruption:{epoch}"),
+                &serde_json::json!({"epoch":epoch, "evidence":"DO_NOT_SHOW"}),
+            )?;
+        }
+        let view = View::read(&reader)?;
+        let mut browser = Browser::default();
+        for (w, h) in [(30, 10), (34, 16), (80, 24), (140, 40)] {
+            let mut ui = Terminal::new(TestBackend::new(w, h))?;
+            for tab in 0..5 {
+                browser.switch(tab);
+                browser.inform("Replan requested");
+                for detail in [false, true] {
+                    browser.detail = detail;
+                    ui.draw(|frame| browser.draw(frame, &view))?;
+                    let cells = &ui.backend().buffer().content;
+                    let banner = cells
+                        .iter()
+                        .take(usize::from(w) * 2)
+                        .filter(|c| c.fg == Color::Red)
+                        .map(|c| c.symbol())
+                        .collect::<String>();
+                    for word in ["R2 CORRUPTION", "201", "203", "MERGE BLOCKED", "OPERATOR"] {
+                        assert!(banner.contains(word), "{w}×{h} tab {tab} · {banner}");
+                    }
+                    let screen = cells.iter().map(|c| c.symbol()).collect::<String>();
+                    assert!(!screen.contains("DO_NOT_SHOW"));
+                    assert!(screen.contains("2 Plan") || screen.contains("2 Entire plan"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn all_views_and_widths_render() -> Result<()> {
         let (_dir, db, r) = sample()?;

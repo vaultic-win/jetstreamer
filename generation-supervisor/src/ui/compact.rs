@@ -1333,6 +1333,14 @@ impl View {
                 self.ticket_item(e, width, queue_activity, false)
             }
         }));
+        items.extend(self.corrupt_epochs.iter().map(|&epoch| Item {
+            bar: None,
+            group: Group::Queue,
+            key: format!("gate:merge-corruption:{epoch}"),
+            rows: vec![clip(&corruption_alert(epoch), width)],
+            tint: Color::Red,
+            detail: vec![corruption_alert(epoch)],
+        }));
         items.extend(self.gates.iter().map(|g| Item {
             bar: None,
             group: Group::Queue,

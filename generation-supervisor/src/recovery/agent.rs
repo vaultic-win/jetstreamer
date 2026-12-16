@@ -2,8 +2,10 @@
 //! plugins, MCP, web search or shared sessions. Only the parent checks edits.
 //! An edit is always a proposal, even if its syntax and reproduction pass.
 pub(crate) mod goal;
+mod merge_tests;
 mod pull;
 pub(crate) mod review;
+mod samples;
 mod session;
 use crate::repair::provider::{production_rules, safe};
 use crate::state::{publish, sha};
@@ -359,8 +361,18 @@ fn ask(
     prompt: Vec<u8>,
     cancel: &AtomicBool,
 ) -> Result<(Advice, Uuid, session::Scratch)> {
+    ask_with_budget(cfg, epoch, prompt, cancel, 480)
+}
+
+fn ask_with_budget(
+    cfg: &Config,
+    epoch: u64,
+    prompt: Vec<u8>,
+    cancel: &AtomicBool,
+    seconds: u64,
+) -> Result<(Advice, Uuid, session::Scratch)> {
     ensure!(
-        prompt.len() < 256 * 1024 && sha(fs::read(&cfg.cli)?) == cfg.cli_hash,
+        seconds > 0 && prompt.len() < 256 * 1024 && sha(fs::read(&cfg.cli)?) == cfg.cli_hash,
         "advisor binding changed"
     );
     let tmp = session::scratch(&cfg.root, epoch, session::Purpose::Advisor)?;
@@ -408,7 +420,7 @@ fn ask(
         cmd.args(["-c", setting]);
     }
     cmd.arg("-");
-    let output = capture(cmd, prompt, 480, cancel).context("advisor process")?;
+    let output = capture(cmd, prompt, seconds.min(480), cancel).context("advisor process")?;
     let (a, thread_id) = parse(&output).context("advisor protocol")?;
     Ok((a, thread_id, tmp))
 }

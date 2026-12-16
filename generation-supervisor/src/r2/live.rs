@@ -181,6 +181,32 @@ impl LiveR2 {
         builder.send().map_err(|_| TransportUncertain.into())
     }
 
+    /// Independent read of a single pinned archive segment. Never switch to an
+    /// unconditional GET if an object has been replaced.
+    pub(crate) fn sample_range(
+        &self,
+        epoch: u64,
+        start: u64,
+        end: u64,
+        tag: &str,
+    ) -> Result<Response> {
+        etag(tag)?;
+        ensure!(
+            end >= start && end - start < 128 << 20,
+            "invalid archive sample range"
+        );
+        self.send(
+            Method::GET,
+            &archive_key(epoch)?,
+            BTreeMap::from([
+                ("range", format!("bytes={start}-{end}")),
+                ("if-match", format!("\"{tag}\"")),
+                ("accept-encoding", "identity".into()),
+            ]),
+            vec![],
+        )
+    }
+
     fn head(&self, epoch: u64) -> Result<Option<ArchiveHead>> {
         let response = self.send(
             Method::HEAD,

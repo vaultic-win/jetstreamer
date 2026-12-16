@@ -24,6 +24,10 @@ struct Session {
     decisions: u64,
     #[serde(default)]
     review: Option<Review>,
+    // A persisted write permit is local to this ticket and its incident.
+    // The candidate is independently bound to the tested commit receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merge_context: Option<String>,
     #[serde(default)]
     capacity_only: bool,
     turns: u64,
@@ -149,7 +153,7 @@ impl Session {
     fn next(&mut self, outcome: &str) {
         self.generation = None;
         self.status = outcome.into();
-        // Launches include provider retries and PR polls. Only completed
+        // Launches include provider retries and merge polls. Only completed
         // decisions advance the investigation's own backoff.
         self.due = now()
             + match self.decisions {
@@ -329,7 +333,157 @@ fn away(db: &State, e: &Epoch) -> Result<Option<&'static str>> {
         .min_by_key(|status| *status == "offloaded"))
 }
 
+fn inventory(
+    db: &State,
+    destination: &crate::r2::Destination,
+) -> Result<Vec<crate::r2::Observation>> {
+    let at = get::<i64>(&db.conn, "inventory_at")?.unwrap_or(0);
+    if !(0..1800).contains(&(now() - at))
+        || get::<i64>(&db.conn, "status_inventory_at")? != Some(at)
+        || get::<String>(&db.conn, "inventory_dest")?.as_ref() != Some(&destination.account)
+    {
+        return Ok(vec![]);
+    }
+    let mut rows = get::<Vec<crate::r2::Observation>>(&db.conn, "inventory")?.unwrap_or_default();
+    ensure!(
+        rows.iter()
+            .map(|r| r.pair.epoch)
+            .eq(db.config.first..=db.config.last)
+            && rows.iter().all(|r| &r.destination == destination),
+        "invalid merge inventory"
+    );
+    let ready: BTreeSet<_> = db
+        .epochs()?
+        .into_iter()
+        .filter(Epoch::delivery_complete)
+        .map(|e| e.epoch)
+        .collect();
+    rows.retain(|r| ready.contains(&r.pair.epoch));
+    Ok(rows)
+}
+
+fn merge_context(id: &str, incident: &V, replay: Option<&V>) -> Result<String> {
+    // Allow progress on the same running diagnostic. A drain, a new
+    // operation, or newly confirmed failure evidence requires a new review.
+    let running = replay.filter(|v| v["state"] == "running").and_then(marker);
+    let closed = replay.filter(|v| v["state"] != "running");
+    Ok(sha(serde_json::to_vec(&(id, incident, running, closed))?))
+}
+
+// Executed on the isolated merge thread, immediately before the sole push.
+// The engine started this poll only for an assigned lane. Its immutable
+// assignment is valid only for this generation of the controller.
+pub(super) fn allow_push(
+    root: &std::path::Path,
+    n: u64,
+    review: &Review,
+    destination: &crate::r2::Destination,
+    samples_current: impl FnOnce(&[crate::r2::Observation]) -> Result<bool>,
+) -> Result<bool> {
+    permit(root, n, review, |db| {
+        // Fetching and reconciling Git history can span a reporting boundary.
+        // Read eligibility and sample identities from the same permit snapshot.
+        let latest = inventory(db, destination)?;
+        ensure!(!latest.is_empty(), "waiting for fresh inventory");
+        samples_current(&latest)
+    })
+}
+
+fn permit(
+    root: &std::path::Path,
+    n: u64,
+    review: &Review,
+    check_inventory: impl FnOnce(&State) -> Result<bool>,
+) -> Result<bool> {
+    let db = State::open(root, None, false)?;
+    let c = &db.conn;
+    let _snapshot = c.unchecked_transaction()?;
+    if db.paused()?
+        || get::<bool>(c, "drain")?.unwrap_or(false)
+        || blocked(c)?
+        || get::<i64>(c, GENERATION)? != Some(db.generation)
+        || get::<i64>(c, "generation")? != Some(db.generation)
+    {
+        return Ok(false);
+    }
+    let Some(id) = c
+        .query_row(
+            "SELECT id FROM tickets WHERE epoch=? AND result IS NULL",
+            [n],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+    else {
+        return Ok(false);
+    };
+    let Some(session) = get::<Session>(c, &key(&id))? else {
+        return Ok(false);
+    };
+    let queued = get::<V>(c, &format!("repair:{id}"))?.unwrap_or_default();
+    if session.generation != Some(db.generation)
+        || session.status != "checking merge"
+        || !queued["ready"].is_null()
+        || queued["running"] == db.generation
+        || serde_json::to_value(&session.review)? != serde_json::to_value(review)?
+        || away(&db, &db.epoch(n)?)?.is_some()
+    {
+        return Ok(false);
+    }
+    let Some(incident) = repair::lane_incident(&db, n, &id)? else {
+        return Ok(false);
+    };
+    Ok(check_inventory(&db)?
+        && goal::source_allowed(&incident)
+        && session.merge_context
+            == Some(merge_context(
+                &id,
+                &incident,
+                diagnostic(&db, n, &id)?.as_ref(),
+            )?))
+}
+
+fn alert(c: &Connection, n: u64, status: &V) -> Result<()> {
+    if status["status"] == "corruption" {
+        let epoch = status["epoch"]
+            .as_u64()
+            .context("missing affected R2 epoch")?;
+        let detail = &status["evidence"];
+        ensure!(
+            detail["epoch"] == epoch
+                && detail["public_matches_authenticated"] == true
+                && detail["pair_rechecked"] == true
+                && ["expected_xxh64", "observed_xxh64"].iter().all(|k| {
+                    detail[*k]
+                        .as_str()
+                        .is_some_and(|d| d.len() == 16 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+                })
+                && detail["ranges"].as_array().is_some_and(|a| !a.is_empty())
+                && detail["expected_xxh64"] != detail["observed_xxh64"],
+            "missing independent archive confirmation"
+        );
+        let proof = json!({"epoch":epoch,"repair_epoch":n,"at":now(),"evidence":detail,"reason":status["reason"]});
+        let id = evidence(c, epoch, "confirmed_r2_corruption", &proof)?;
+        put(c, &format!("merge-corruption:{epoch}"), &proof)?;
+        event(
+            c,
+            Some(epoch),
+            "confirmed_r2_corruption",
+            &json!({"repair_epoch":n,"evidence":id}),
+        )?;
+    }
+    Ok(())
+}
+
+fn blocked(c: &Connection) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE k GLOB 'merge-corruption:*' AND v <> 'null')",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 struct Job {
+    merging: bool,
     epoch: u64,
     context: String,
     activity: goal::Activity,
@@ -337,7 +491,7 @@ struct Job {
 }
 enum Response {
     Chat(Box<Reply>),
-    Pull(V),
+    Merge(Box<Review>),
 }
 type AgentResult = std::result::Result<Response, Failure>;
 #[derive(Default)]
@@ -370,16 +524,24 @@ impl Queue {
             Some((runtime, cfg)),
             capacity,
             |n, focus, prompt, review, activity| {
+                let rows = if review.is_some() {
+                    inventory(db, &runtime.destination).map_err(std::io::Error::other)?
+                } else {
+                    vec![]
+                };
                 let cfg = cfg.clone();
                 let cancel = cancel.clone();
                 thread::Builder::new()
-                    .name(format!("repair-E{n}"))
+                    .name(if review.is_some() {
+                        format!("merge-E{n}")
+                    } else {
+                        format!("repair-E{n}")
+                    })
                     .spawn(move || {
                         if let Some(review) = review {
-                            let status = review
-                                .advance(cfg, n, &cancel)
-                                .unwrap_or_else(|_| json!({"status":"unavailable"}));
-                            return Ok(Response::Pull(status));
+                            return Ok(Response::Merge(Box::new(
+                                review.advance(cfg, n, rows, &cancel, &activity),
+                            )));
                         }
                         goal::run(cfg, n, focus, prompt, cancel, activity)
                             .map(|r| Response::Chat(Box::new(r)))
@@ -574,7 +736,14 @@ impl Queue {
             if s.turns == 0 && !incident["reader_sha256"].is_null() {
                 s.focus = Focus::Delivery
             }
-            let cleared = release_covers(db, runtime, &s.review)?;
+            let covered = release_covers(db, runtime, n, &s.review)?;
+            if covered == Some(false)
+                && let Some(review) = s.review.as_mut()
+            {
+                review.state["status"] = json!("rejected");
+                review.state["reason"] = json!("a later release changed the repair");
+            }
+            let cleared = covered == Some(true);
             if !cleared
                 && s.review
                     .as_ref()
@@ -587,10 +756,45 @@ impl Queue {
                 db.transaction(|c| put(c, &key(id), &s))?;
                 continue;
             }
+            if let Some(review) = s.review.as_mut()
+                && !cleared
+                && review.state["status"] != "rejected"
+                && review.needs_checks()
+            {
+                if blocked(&db.conn)? || self.jobs.values().any(|j| j.merging) {
+                    continue;
+                }
+                if s.merge_context != Some(merge_context(id, &incident, replay.as_ref())?)
+                    || !goal::source_allowed(&incident)
+                {
+                    review.state = json!({"status":"rejected","reason":"repair evidence changed"});
+                } else if let Some((cfg, _)) = runtime {
+                    let wait = if inventory(db, &cfg.destination)?.len() < 3 {
+                        Some("waiting for verified R2 samples")
+                    } else if !engine::merge_capacity(db, cfg)? {
+                        Some("waiting for merge capacity")
+                    } else {
+                        None
+                    };
+                    if let Some(label) = wait {
+                        s.next(label);
+                        s.activity = Some(label.to_string());
+                        s.due = now() + 60;
+                        db.transaction(|c| put(c, &key(id), &s))?;
+                        continue;
+                    }
+                    // Stored with the poll request before any background work.
+                    review.start_checks();
+                }
+            }
             let inspect = s
                 .review
                 .clone()
                 .filter(|r| !cleared && r.state["status"] != "rejected");
+            let merging = inspect.is_some();
+            if merging && (self.jobs.values().any(|j| j.merging) || blocked(&db.conn)?) {
+                continue;
+            }
             let basis = if cleared && can_hand_back {
                 runtime
                     .map(|(cfg, _)| repair::retry_basis(db, cfg, n, id))
@@ -601,7 +805,7 @@ impl Queue {
             };
             let mut request = json!({"epoch":n,"role":"controller","incident":incident,"nearby":nearby,
                 "runtime_selection":if inspect.is_none() { repair::lane_selection(db, n, id) } else { None },
-                "retry_basis":basis,"pull_request":s.review.as_ref().map(|r|&r.state),
+                "retry_basis":basis,"pull_request":s.review.as_ref().map(Review::summary),
                 "review_only":inspect.is_some(),"capacity_pressure":can_hand_back && pressure(db)?,"source_focus":s.focus,
                 "turn":s.turns+1,"cycle":s.decisions+1,"previous_status":s.status});
             if let Some(view) = replay.take() {
@@ -615,7 +819,7 @@ impl Queue {
                 s.turns += 1;
                 s.generation = Some(db.generation);
                 s.status = if inspect.is_some() {
-                    "checking PR"
+                    "checking merge"
                 } else {
                     "working"
                 }
@@ -642,6 +846,7 @@ impl Queue {
                     self.jobs.insert(
                         id.clone(),
                         Job {
+                            merging,
                             epoch: n,
                             context: s.context.clone(),
                             activity,
@@ -659,16 +864,19 @@ impl Queue {
 fn release_covers(
     db: &State,
     runtime: Option<(&engine::Config, &agent::Config)>,
+    n: u64,
     review: &Option<Review>,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     let Some(review) = review else {
-        return Ok(true);
+        return Ok(Some(true));
     };
     let Some((runtime, cfg)) = runtime else {
-        return Ok(false);
+        return Ok(None);
     };
-    Ok(review.state["status"] == "merged"
-        && review.qualified(cfg, &runtime.validate(db)?.source_revision))
+    if review.state["status"] != "merged" {
+        return Ok(None);
+    }
+    Ok(review.in_release(cfg, &runtime.validate(db)?.source_revision, n))
 }
 
 fn finish(
@@ -714,26 +922,31 @@ fn finish(
                 s.activity = Some(update);
             }
         }
-        if let Ok(Response::Pull(status)) = &reply {
-            ensure!(request["review_only"] == true, "unexpected PR result");
-            let review = s.review.as_mut().context("missing PR proposal")?;
-            review.state = status.clone();
-            let label = match status["status"].as_str() {
-                Some("awaiting_access") => "needs GitHub access",
-                Some("pending") => "PR checks pending",
-                Some("rejected") => "PR needs revision",
-                Some("merged") => "merged, awaiting release",
-                _ => "retrying PR check",
+        if let Ok(Response::Merge(review)) = &reply {
+            ensure!(
+                request["review_only"] == true && s.review.is_some(),
+                "unexpected merge result"
+            );
+            alert(c, n, &review.state)?;
+            let status = review.summary();
+            let (label, delay) = match status["status"].as_str() {
+                Some("awaiting_access") => ("needs SSH agent", 300),
+                Some("tested") => ("tested, ready to push", 1),
+                Some("waiting_inventory") => ("waiting for verified R2 samples", 60),
+                Some("contended") => ("branch advanced, retesting", 5),
+                Some("corruption") => ("R2 corruption, merge blocked", 300),
+                Some("legacy_review") => ("legacy PR needs review", 1800),
+                Some("timeout") => ("merge check timed out", 60),
+                Some("rejected") => ("merge needs revision", 5),
+                Some("merged") => ("merged, awaiting release", 300),
+                _ => ("retrying merge check", 120),
             };
             s.next(label);
-            s.due = now()
-                + match status["status"].as_str() {
-                    Some("awaiting_access" | "merged") => 300,
-                    Some("rejected") => 5,
-                    _ => 60,
-                };
+            s.activity = Some(status["stage"].as_str().unwrap_or(label).to_owned());
+            s.due = now() + delay;
+            s.review = Some((**review).clone());
             message["role"] = json!("controller");
-            message["pull_request"] = status.clone();
+            message["pull_request"] = status;
         } else if let Ok(Response::Chat(answer)) = &reply {
             message["reply"] = json!(answer);
             let source = s.focus;
@@ -754,8 +967,9 @@ fn finish(
             } else if goal::source_allowed(&request["incident"])
                 && let Some(review) = Review::new(source, answer)
             {
+                s.merge_context = Some(merge_context(id, &request["incident"], replay.as_ref())?);
                 s.review = Some(review);
-                s.next("preparing PR");
+                s.next("preparing merge");
                 s.due = now() + 5;
             } else {
                 match answer.decision.outcome {
@@ -788,7 +1002,7 @@ fn finish(
                                 == answer.decision.restart_stage
                             && answer.decision.advice.original.is_empty()
                             && answer.decision.advice.replacement.is_empty()
-                            && release_covers(db, runtime, &s.review)?
+                            && release_covers(db, runtime, n, &s.review)? == Some(true)
                             && let Some((cfg, _)) = runtime
                             && repair::request_retry(
                                 db,
@@ -806,7 +1020,7 @@ fn finish(
                 }
             }
             // Check for new evidence during a diagnostic even on mature
-            // tickets. Leave provider and pull request backoff untouched.
+            // tickets. Leave provider and merge backoff untouched.
             if current
                 && s.review.is_none()
                 && let Some(deadline) = replay.as_ref().and_then(diagnostic_deadline)
@@ -837,6 +1051,102 @@ fn finish(
 mod tests {
     use super::*;
     use crate::engine::review_fixture;
+
+    #[test]
+    fn only_corroborated_corruption_survives_restart_and_blocks_merges() -> Result<()> {
+        let (_root, db, n, _) = review_fixture(None)?;
+        let mut status = json!({"status":"corruption","epoch":n,"reason":"confirmed bucket checksum mismatch",
+            "evidence":{"epoch":n,"expected_xxh64":"1".repeat(16),"observed_xxh64":"2".repeat(16),
+             "ranges":[{"offset":500,"bytes":300,"sha256":"a".repeat(64)}],
+             "public_matches_authenticated":true,"pair_rechecked":true}});
+        assert!(!blocked(&db.conn)?);
+        for (key, value) in [
+            ("epoch", json!(n + 1)),
+            ("ranges", json!([])),
+            ("expected_xxh64", json!("2".repeat(16))),
+            ("observed_xxh64", V::Null),
+            ("public_matches_authenticated", json!(false)),
+            ("pair_rechecked", json!(false)),
+        ] {
+            let mut changed = status.clone();
+            changed["evidence"][key] = value;
+            assert!(db.transaction(|c| alert(c, n, &changed)).is_err());
+        }
+        status["status"] = json!("unavailable");
+        db.transaction(|c| alert(c, n, &status))?;
+        assert!(!blocked(&db.conn)?);
+        status["status"] = json!("corruption");
+        db.transaction(|c| alert(c, n, &status))?;
+        let opened = State::open(&db.dir, None, false)?;
+        assert!(blocked(&opened.conn)?);
+        let proof = get::<V>(&opened.conn, &format!("merge-corruption:{n}"))?.unwrap();
+        assert_eq!(proof["evidence"], status["evidence"]);
+        assert_eq!(
+            opened.conn.query_row(
+                "SELECT count(*) FROM events WHERE kind='confirmed_r2_corruption' AND epoch=?",
+                [n],
+                |r| r.get::<_, u64>(0)
+            )?,
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn write_permit_is_bound_to_live_agent_ticket_incident_and_generation() -> Result<()> {
+        let (_root, db, n, id) = review_fixture(None)?;
+        let incident = repair::lane_incident(&db, n, &id)?.unwrap();
+        let r: Review =
+            serde_json::from_value(json!({"base":"0".repeat(40),"original":"a".repeat(64),
+            "expected":"b".repeat(64),"focus":"replay","state":{"status":"tested"},
+            "advice":{"summary":"edit","next":"verify","original":"old","replacement":"new"}}))?;
+        let mut s = Session {
+            generation: Some(db.generation),
+            status: "checking merge".into(),
+            review: Some(r.clone()),
+            merge_context: Some(merge_context(&id, &incident, None)?),
+            ..Default::default()
+        };
+        let allow = || permit(&db.dir, n, &r, |_| Ok(true));
+        put(&db.conn, GENERATION, &db.generation)?;
+        put(&db.conn, "pause", &false)?;
+        put(&db.conn, &key(&id), &s)?;
+        assert!(allow()?);
+        assert!(!permit(&db.dir, n, &r, |_| Ok(false))?);
+        let destination = crate::r2::Destination {
+            account: "a".repeat(32),
+            bucket: crate::r2::BUCKET.into(),
+            public_origin: crate::r2::PUBLIC_ORIGIN.into(),
+        };
+        put(&db.conn, "inventory_at", &(now() - 1801))?;
+        assert!(allow_push(&db.dir, n, &r, &destination, |_| Ok(true)).is_err());
+        for setting in ["pause", "drain"] {
+            put(&db.conn, setting, &true)?;
+            assert!(!allow()?);
+            put(&db.conn, setting, &false)?;
+        }
+        let running = json!({"state":"running","operation":"x","slot":3});
+        let mut later = running.clone();
+        later["slot"] = json!(4);
+        assert_eq!(
+            merge_context(&id, &incident, Some(&running))?,
+            merge_context(&id, &incident, Some(&later))?
+        );
+        for stale in [
+            merge_context(&id, &incident, Some(&running))?,
+            merge_context("other", &incident, None)?,
+            merge_context(&id, &json!({"changed":true}), None)?,
+        ] {
+            s.merge_context = Some(stale);
+            put(&db.conn, &key(&id), &s)?;
+            assert!(!allow()?);
+        }
+        s.merge_context = Some(merge_context(&id, &incident, None)?);
+        s.generation = Some(db.generation - 1);
+        put(&db.conn, &key(&id), &s)?;
+        assert!(!allow()?);
+        Ok(())
+    }
 
     fn enqueue(db: &State, queue: &mut Queue, outcome: Outcome) -> Result<()> {
         put(&db.conn, GENERATION, &db.generation)?;

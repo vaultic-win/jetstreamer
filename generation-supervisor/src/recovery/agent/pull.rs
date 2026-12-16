@@ -1,26 +1,19 @@
-//! Controller only. A proposal is keyed by epoch, pinned Git revision, path and
-//! complete postimage. Never check it out or run it. A merge receipt is source
-//! provenance, not a build, deployment or permission to restart an epoch.
-//!
-//! Require an approved, clean PR and a nonempty, complete GitHub check rollup.
-//! Require every reported context to pass (no neutral/skipped or partial pages),
-//! including the applicable GitHub Actions regression job. The standalone
-//! supervisor is outside the root Cargo workspace, so its own test job is
-//! mandatory for changes there. Missing approval or CI evidence stays pending.
-use super::{Config, capture, goal::Focus, session};
+//! A repair owns one file in an exported snapshot. The remote is the only
+//! shared serialization point. Never update a checkout or use a force push.
+use super::{Advice, Config, capture, check, excerpt, goal::Focus, session, validate_advice};
 use crate::state::sha;
 use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     env, fs,
-    os::unix::fs::{FileTypeExt, MetadataExt},
+    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt},
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
-const REPO: &str = "vaultic-win/jetstreamer";
 const REMOTE: &str = "git@github-matt-vaultic:vaultic-win/jetstreamer.git";
 const BASE: &str = "account-updates";
 const FETCH: &[&str] = &[
@@ -30,18 +23,61 @@ const FETCH: &[&str] = &[
     "--no-auto-maintenance",
     "--no-recurse-submodules",
 ];
-const VERIFY: &str = "refs/verify/pull";
+const REMOTE_REF: &str = "refs/verify/account-updates";
 
-fn regression(file: &str) -> Option<&'static str> {
-    use Focus::*;
-    [Replay, Exchange, Response, Reader, Delivery, Guard]
-        .iter()
-        .any(|focus| file == focus.source().0)
-        .then_some(if file.starts_with("generation-supervisor/") {
-            "generation-supervisor tests"
-        } else {
-            "cargo test (default)"
-        })
+/// Apply the change from base to proposed to a concurrent writer's version.
+/// A clean output equal to current means the change is already present.
+pub(super) fn integrate(
+    dir: &Path,
+    base: &str,
+    current: &str,
+    proposed: &str,
+    cancel: &AtomicBool,
+    deadline: Instant,
+) -> Result<Option<String>> {
+    ensure!(
+        !cancel.load(Ordering::Acquire) && Instant::now() < deadline,
+        "content merge interrupted"
+    );
+    let scratch = tempfile::Builder::new()
+        .prefix("integrate-")
+        .tempdir_in(dir)?;
+    let root = scratch.path();
+    for (name, text) in [("base", base), ("current", current), ("proposed", proposed)] {
+        ensure!(
+            text.len() <= 1 << 20 && !text.contains('\0'),
+            "invalid merge input"
+        );
+        fs::write(root.join(name), text)?;
+    }
+    // capture bounds stdout, suppresses stderr and rejects nonzero exits.
+    // Keep Git's conflict count separate so only a clean file is returned.
+    // All shell text and arguments are constants. Never trim the source.
+    let mut cmd = session::command("/bin/sh", root);
+    cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CEILING_DIRECTORIES", dir)
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .args([
+            "-c",
+            r#"/usr/bin/git merge-file -p current base proposed
+printf '%s' "$?" > status"#,
+        ]);
+    let seconds = deadline
+        .saturating_duration_since(Instant::now())
+        .as_secs()
+        .min(10);
+    ensure!(seconds > 0, "content merge timed out");
+    let output = capture(cmd, vec![], seconds, cancel)?;
+    ensure!(
+        !cancel.load(Ordering::Acquire) && Instant::now() < deadline,
+        "content merge interrupted"
+    );
+    match fs::read_to_string(root.join("status"))?.parse::<i32>()? {
+        0 => Ok(Some(String::from_utf8(output)?)),
+        1..=127 if !output.is_empty() => Ok(None),
+        _ => anyhow::bail!("content merge failed"),
+    }
 }
 
 fn oid(s: &str) -> Result<&str> {
@@ -54,202 +90,12 @@ fn oid(s: &str) -> Result<&str> {
     Ok(s)
 }
 
-fn branch(epoch: u64, revision: &str, file: &str, candidate: &str) -> String {
-    let digest = sha(format!("{revision}\0{file}\0{candidate}"));
-    format!("repair/epoch-{epoch}-{digest}")
-}
-
-const LOOKUP: &str = r#"query($head:String!, $ref:String!) {
- repository(owner:"vaultic-win", name:"jetstreamer") {
-   nameWithOwner viewerPermission
-   base:ref(qualifiedName:"refs/heads/account-updates"){target{oid}}
-   branch:ref(qualifiedName:$ref){target{oid}}
-   pullRequests(first:2, headRefName:$head, states:[OPEN, CLOSED, MERGED]) {
-     totalCount nodes { number headRefOid }
-   }
- }
-}"#;
-
-const REVIEW: &str = r#"query($number:Int!) {
- repository(owner:"vaultic-win", name:"jetstreamer") {
-   nameWithOwner viewerPermission
-   pullRequest(number:$number) {
-     number headRepository{nameWithOwner} headRefName headRefOid baseRefName baseRefOid
-     state isDraft mergeable mergeStateStatus reviewDecision changedFiles mergeCommit{oid}
-     author { login }
-     latestOpinionatedReviews(first:50, writersOnly:true) {
-       pageInfo { hasNextPage }
-       nodes { state author { login } commit { oid } }
-     }
-     commits(last:1) { totalCount nodes { commit {
-       oid statusCheckRollup { state contexts(first:100) {
-         totalCount pageInfo { hasNextPage } nodes {
-           __typename
-           ... on CheckRun {
-             name status conclusion isRequired(pullRequestNumber:$number)
-             checkSuite { app { slug databaseId } }
-           }
-           ... on StatusContext { context state isRequired(pullRequestNumber:$number) }
-         }
-       }}
-     }}}
-   }
- }
-}"#;
-
-fn checks(rollup: &Value, required_test: &str) -> bool {
-    let contexts = &rollup["contexts"];
-    let Some(nodes) = contexts["nodes"].as_array() else {
-        return false;
-    };
-    if rollup["state"] != "SUCCESS"
-        || contexts["pageInfo"]["hasNextPage"] != false
-        || contexts["totalCount"].as_u64() != Some(nodes.len() as u64)
-    {
-        return false;
-    }
-    let mut regression = false;
-    for check in nodes {
-        if !check["isRequired"].is_boolean() {
-            return false;
-        }
-        match check["__typename"].as_str() {
-            Some("CheckRun")
-                if check["status"] == "COMPLETED" && check["conclusion"] == "SUCCESS" =>
-            {
-                if check["name"] == required_test {
-                    let app = &check["checkSuite"]["app"];
-                    if regression || app["slug"] != "github-actions" || app["databaseId"] != 15368 {
-                        return false;
-                    }
-                    regression = true;
-                }
-            }
-            Some("StatusContext")
-                if check["state"] == "SUCCESS" && check["context"] != required_test => {}
-            _ => return false,
-        }
-    }
-    regression
-}
-
-fn matches_pr(p: &Value, number: u64, branch: &str, head: &str) -> bool {
-    p["number"] == number
-        && p["headRepository"]["nameWithOwner"] == REPO
-        && p["baseRefName"] == BASE
-        && p["headRefName"] == branch
-        && p["headRefOid"] == head
-        && p["changedFiles"] == 1
-        && p["commits"]["totalCount"] == 1
-        && p["commits"]["nodes"][0]["commit"]["oid"] == head
-}
-
-// GitHub can retain approvals across pushes and can leave reviewDecision
-// null without a branch rule. In both cases require an independent writer
-// to have approved this exact head. Never trust a partial page of reviews.
-fn reviewed(p: &Value) -> bool {
-    let reviews = &p["latestOpinionatedReviews"];
-    let Some(author) = p["author"]["login"].as_str().filter(|a| !a.is_empty()) else {
-        return false;
-    };
-    (p["reviewDecision"] == "APPROVED" || p.get("reviewDecision") == Some(&Value::Null))
-        && reviews["pageInfo"]["hasNextPage"] == false
-        && reviews["nodes"].as_array().is_some_and(|nodes| {
-            nodes.iter().all(|r| r["state"] == "APPROVED")
-                && nodes.iter().any(|r| {
-                    r["commit"]["oid"] == p["headRefOid"]
-                        && r["author"]["login"]
-                            .as_str()
-                            .is_some_and(|a| !a.is_empty() && !author.eq_ignore_ascii_case(a))
-                })
-        })
-}
-
-// Send a failed proposal back to its epoch chat instead of polling a
-// terminal failure forever. Do not expose reviewer comments or CI logs.
-fn revision_needed(p: &Value) -> Option<&'static str> {
-    if p["reviewDecision"] == "CHANGES_REQUESTED" {
-        Some("changes_requested")
-    } else if matches!(
-        p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str(),
-        Some("FAILURE" | "ERROR")
-    ) {
-        Some("checks_failed")
-    } else {
-        None
-    }
-}
-
-fn approved(p: &Value, test: &str) -> bool {
-    p["isDraft"] == false
-        && reviewed(p)
-        && checks(
-            &p["commits"]["nodes"][0]["commit"]["statusCheckRollup"],
-            test,
-        )
-}
-
-fn ready(p: &Value, test: &str) -> bool {
-    p["state"] == "OPEN"
-        && p["mergeable"] == "MERGEABLE"
-        && p["mergeStateStatus"] == "CLEAN"
-        && approved(p, test)
-}
-
-// No PATH lookup, interactive login, key discovery, config extensions or
-// inherited agent environment. Pin the installed executable for this operation.
-fn gh_pin() -> Option<(&'static str, String)> {
-    ["/usr/bin/gh", "/home/ubuntu/.local/bin/gh"]
-        .into_iter()
-        .find_map(|path| {
-            let m = fs::symlink_metadata(path).ok()?;
-            if !(m.is_file()
-                && m.len() < 128 << 20
-                && m.mode() & 0o6022 == 0
-                && m.mode() & 0o111 != 0
-                && (m.uid() == 0 || m.uid() == unsafe { libc::geteuid() })
-                && Path::new(path).canonicalize().ok()? == Path::new(path))
-            {
-                return None;
-            }
-            Some((path, sha(fs::read(path).ok()?)))
-        })
-}
-
-// Optional host-local credential, outside every campaign, CODEX_HOME
-// and exported transcript. Permission changes or links fail closed.
-fn private_token(path: &Path) -> Option<String> {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
-    let m = file.metadata().ok()?;
-    if !m.is_file()
-        || m.nlink() != 1
-        || m.mode() & 0o7177 != 0
-        || m.uid() != unsafe { libc::geteuid() }
-        || path.canonicalize().ok()? != path
-    {
-        return None;
-    }
-    let mut value = String::new();
-    file.take(4097).read_to_string(&mut value).ok()?;
-    let token = value.trim_end_matches('\n');
-    if token.is_empty() || value.len() > 4096 || !token.bytes().all(|b| b.is_ascii_graphic()) {
-        return None;
-    }
-    Some(token.into())
-}
-
-struct Gate<'a> {
+pub(super) struct Gate<'a> {
     cfg: &'a Config,
     dir: &'a Path,
     socket: PathBuf,
-    token: std::ffi::OsString,
-    gh: (&'static str, String),
+    #[cfg(test)]
+    local: Option<PathBuf>,
     cancel: &'a AtomicBool,
     deadline: Instant,
 }
@@ -264,53 +110,17 @@ impl Gate<'_> {
             .deadline
             .saturating_duration_since(Instant::now())
             .as_secs()
-            .min(30);
+            .min(90);
         ensure!(
             budget > 0 && !self.cancel.load(Ordering::Relaxed),
-            "PR gate stopped"
+            "merge gate stopped"
         );
         let bytes = capture(cmd, input.to_vec(), budget, self.cancel)
-            .map_err(|_| anyhow::anyhow!("PR command unavailable"))?;
+            .map_err(|_| anyhow::anyhow!("merge command unavailable"))?;
         Ok(std::str::from_utf8(&bytes)
-            .context("invalid PR response")?
+            .context("invalid merge response")?
             .trim_end_matches('\n')
             .into())
-    }
-
-    fn api(&self, endpoint: &str, method: &str, body: Value) -> Result<Value> {
-        ensure!(sha(fs::read(self.gh.0)?) == self.gh.1, "GitHub CLI changed");
-        let mut cmd = self.cmd(self.gh.0);
-        cmd.env("GH_TOKEN", &self.token)
-            .env("GH_CONFIG_DIR", self.dir)
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .args([
-                "api",
-                "--hostname",
-                "github.com",
-                "--method",
-                method,
-                endpoint,
-                "--input",
-                "-",
-            ]);
-        let response = self.run(cmd, &serde_json::to_vec(&body)?)?;
-        serde_json::from_str(&response).map_err(|_| anyhow::anyhow!("invalid GitHub response"))
-    }
-
-    fn query(&self, query: &str, vars: Value) -> Result<Value> {
-        let response = self.api("graphql", "POST", json!({"query":query,"variables":vars}))?;
-        let repo = &response["data"]["repository"];
-        ensure!(
-            response["errors"].is_null()
-                && repo["nameWithOwner"] == REPO
-                && matches!(
-                    repo["viewerPermission"].as_str(),
-                    Some("WRITE" | "MAINTAIN" | "ADMIN")
-                ),
-            "GitHub repository access missing"
-        );
-        Ok(repo.clone())
     }
 
     fn git_command(&self) -> Command {
@@ -348,6 +158,11 @@ impl Gate<'_> {
                     .env("GIT_OBJECT_DIRECTORY", self.dir.join("objects"));
             }
             "fetch" | "push" => {
+                #[cfg(test)]
+                if self.local.is_some() {
+                    cmd.env("GIT_ALLOW_PROTOCOL", "file").args(args);
+                    return self.run(cmd, input);
+                }
                 cmd.env("GIT_ALLOW_PROTOCOL", "ssh")
                     .env("SSH_AUTH_SOCK", &self.socket)
                     .env(
@@ -361,7 +176,7 @@ impl Gate<'_> {
         self.run(cmd, input)
     }
 
-    fn tree(&self, name: &str, file: &str, candidate: &str) -> Result<(String, String)> {
+    fn snapshot(&self, name: &str) -> Result<()> {
         let base = oid(&self.cfg.revision)?;
         let source = &self.cfg.repo;
         ensure!(
@@ -392,6 +207,10 @@ impl Gate<'_> {
             self.git(&["cat-file", "-t", base], &[])? == "commit",
             "expected pinned commit"
         );
+        Ok(())
+    }
+
+    pub(super) fn tree(&self, base: &str, file: &str, candidate: &str) -> Result<String> {
         let old = self.git(&["ls-tree", base, "--", file], &[])?;
         ensure!(
             old.starts_with("100644 blob ") && old.ends_with(&format!("\t{file}")),
@@ -407,303 +226,535 @@ impl Gate<'_> {
         self.git(&["update-index", "--cacheinfo", "100644", &blob, file], &[])?;
         let tree = self.git(&["write-tree"], &[])?;
         oid(&tree)?;
-        Ok((tree, entry))
+        Ok(tree)
     }
 
-    fn fetch(&self, branch: &str) -> Result<String> {
-        self.verification_tip(branch, 1, |args| self.git(args, &[]))
+    pub(super) fn new<'a>(
+        cfg: &'a Config,
+        dir: &'a Path,
+        cancel: &'a AtomicBool,
+        deadline: Instant,
+    ) -> Result<Gate<'a>> {
+        let socket = env::var_os("SSH_AUTH_SOCK")
+            .map(PathBuf::from)
+            .context("no SSH agent")?;
+        ensure!(
+            socket.is_absolute()
+                && fs::symlink_metadata(&socket).is_ok_and(
+                    |m| m.file_type().is_socket() && m.uid() == unsafe { libc::geteuid() }
+                ),
+            "invalid SSH agent"
+        );
+        let gate = Gate {
+            cfg,
+            dir,
+            socket,
+            cancel,
+            deadline,
+            #[cfg(test)]
+            local: None,
+        };
+        let mut agent = gate.cmd("/usr/bin/ssh-add");
+        agent.env("SSH_AUTH_SOCK", &gate.socket).arg("-l");
+        ensure!(!gate.run(agent, &[])?.is_empty(), "no SSH identity");
+        Ok(gate)
     }
 
-    // Normal log formatting hides parents at the shallow boundary. Check
-    // the actual Git object without fetching history behind the pinned base.
-    fn matches_commit(&self, head: &str, tree: &str, title: &str) -> Result<bool> {
-        let raw = self.git(&["cat-file", "commit", head], &[])?;
-        let (header, message) = raw.split_once("\n\n").context("invalid proposal commit")?;
-        let mut parents = header.lines().filter_map(|s| s.strip_prefix("parent "));
-        Ok(
-            header.lines().next() == Some(format!("tree {tree}").as_str())
-                && parents.next() == Some(self.cfg.revision.as_str())
-                && parents.next().is_none()
-                && message == title,
-        )
+    fn remote(&self) -> &str {
+        #[cfg(test)]
+        if let Some(local) = &self.local {
+            return local.to_str().unwrap();
+        }
+        REMOTE
     }
 
-    fn verification_tip(
-        &self,
-        branch: &str,
-        depth: usize,
-        fetch: impl FnOnce(&[&str]) -> Result<String>,
-    ) -> Result<String> {
-        let spec = format!("refs/heads/{branch}:{VERIFY}");
+    /// Fetch only account-updates, negotiating from the local shallow copy.
+    /// Do not cap the number of intervening epochs at an arbitrary depth.
+    pub(super) fn start(&self) -> Result<String> {
+        self.snapshot("source")?;
+        let tip = self.fetch()?;
+        self.ancestor(&self.cfg.revision, &tip)?;
+        Ok(tip)
+    }
+    fn fetch(&self) -> Result<String> {
+        let spec = format!("refs/heads/{BASE}:{REMOTE_REF}");
         let mut args = FETCH.to_vec();
-        let limit = format!("--depth={depth}");
-        args.extend([&limit, "--", REMOTE, spec.as_str()]);
-        fetch(&args)?;
-        let head = self.git(&["show-ref", "--hash", "--verify", VERIFY], &[])?;
-        oid(&head)?;
-        self.git(&["update-ref", "-d", VERIFY, &head], &[])?;
-        Ok(head)
+        args.extend(["--", self.remote(), spec.as_str()]);
+        self.git(&args, &[])?;
+        let tip = self.git(&["rev-parse", "--verify", REMOTE_REF], &[])?;
+        Ok(oid(&tip)?.to_owned())
+    }
+    fn ancestor(&self, base: &str, tip: &str) -> Result<()> {
+        self.git(&["merge-base", "--is-ancestor", oid(base)?, oid(tip)?], &[])?;
+        Ok(())
     }
 
-    // The base can advance between merge and verification. Deepen the
-    // temporary view only until both parents of the merge are visible.
-    // A divergent base must never trigger an unrestricted history fetch.
-    fn merged_tip(
+    pub(super) fn source(&self, tip: &str, file: &str) -> Result<String> {
+        let read = |rev: &str, path: &str| self.git(&["ls-tree", rev, "--", path], &[]);
+        let rules = read(&self.cfg.revision, super::RULES)?;
+        ensure!(
+            !rules.is_empty() && rules == read(oid(tip)?, super::RULES)?,
+            "changed production rules"
+        );
+        let entry = read(tip, file)?;
+        ensure!(
+            entry.starts_with("100644 blob ") && entry.ends_with(&format!("\t{file}")),
+            "unexpected source mode"
+        );
+        let mut cmd = self.git_command();
+        cmd.args(["cat-file", "blob", &format!("{tip}:{file}")]);
+        let bytes = capture(
+            cmd,
+            vec![],
+            self.deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs()
+                .min(10),
+            self.cancel,
+        )?;
+        Ok(String::from_utf8(bytes)?)
+    }
+
+    pub(super) fn export(&self, dir: &Path, file: &str, candidate: &str) -> Result<()> {
+        fs::DirBuilder::new().mode(0o700).create(dir)?;
+        let mut cmd = self.git_command();
+        cmd.env("GIT_WORK_TREE", dir).args([
+            "checkout-index",
+            "--all",
+            &format!("--prefix={}/", dir.display()),
+        ]);
+        self.run(cmd, &[])?;
+        ensure!(
+            dir.join(file).canonicalize()? == dir.join(file)
+                && fs::read(dir.join(file))? == candidate.as_bytes(),
+            "export mismatch"
+        );
+        Ok(())
+    }
+
+    fn commit(&self, tree: &str, parents: &[&str], subject: &str) -> Result<Commit> {
+        let mut args = vec!["commit-tree", oid(tree)?];
+        for p in parents {
+            args.extend(["-p", oid(p)?]);
+        }
+        args.extend(["-m", subject]);
+        let id = self.git(&args, &[])?;
+        let raw = self.git(&["cat-file", "commit", oid(&id)?], &[])? + "\n";
+        let commit = Commit { id, raw };
+        commit.validate(self, tree, parents, subject)?;
+        Ok(commit)
+    }
+
+    /// This is the write-ahead record. The next lane poll gets it only after
+    /// the SQLite transaction commits. No worktree or Git index must survive.
+    pub(super) fn seal(&self, plan: Tested) -> Result<Intent> {
+        let (subject, title) = plan.titles()?;
+        let head = self.commit(&plan.tree, &[&plan.tip], &subject)?;
+        let merge = self.commit(&plan.tree, &[&plan.tip, &head.id], &title)?;
+        Ok(Intent { plan, head, merge })
+    }
+
+    /// Recreate the exact two tested objects after a restart. An interrupted
+    /// push is reconciled by ancestry before any retry, even if another
+    /// machine has appended commits in the meantime.
+    pub(super) fn finish(
         &self,
-        merge: &str,
-        fetch: impl Fn(&[&str]) -> Result<String>,
-    ) -> Result<Option<String>> {
-        for depth in [2, 3, 4, 8, 16, 32, 64] {
-            let tip = self.verification_tip(BASE, depth, &fetch)?;
-            let commits = self.git(&["rev-list", "--parents", &tip, "--"], &[])?;
-            if commits
-                .lines()
-                .any(|line| line.split_once(' ').is_some_and(|(id, _)| id == merge))
-            {
-                return Ok(Some(tip));
+        tip: &str,
+        epoch: u64,
+        focus: Focus,
+        original: &str,
+        intent: &Intent,
+        authorize: impl FnOnce() -> Result<bool>,
+    ) -> Result<Value> {
+        let Tested {
+            tip: base,
+            tree,
+            edit,
+            candidate_sha256,
+            ..
+        } = &intent.plan;
+        let (file, anchor) = focus.source();
+        ensure!(
+            intent.plan.epoch == epoch
+                && intent.plan.source == self.cfg.revision
+                && intent.plan.file == file
+                && intent.plan.proposal_sha256 == original,
+            "foreign merge intent"
+        );
+        self.ancestor(base, tip)?;
+        let input = self.source(base, file)?;
+        validate_advice(edit)?;
+        let candidate = check(edit, &input, excerpt(&input, anchor)?)?.context("empty merge")?;
+        ensure!(
+            sha(&candidate) == *candidate_sha256
+                && !super::super::checks::denies_change(file, &input, &candidate)
+                && self.tree(base, file, &candidate)? == *tree,
+            "merge tree changed"
+        );
+        let (subject, title) = intent.plan.titles()?;
+        intent.head.validate(self, tree, &[base], &subject)?;
+        intent
+            .merge
+            .validate(self, tree, &[base, &intent.head.id], &title)?;
+        let merge = &intent.merge.id;
+        let mut remote_tip = tip.to_owned();
+        if tip == base {
+            // The sole write is a normal, non-forced update to the fixed ref.
+            // A concurrent writer makes this a non-fast-forward. Git also
+            // compares the advertised old OID atomically at receive-pack.
+            let spec = format!("{merge}:refs/heads/{BASE}");
+            // Read-only reconciliation of a lost response remains possible
+            // even after the diagnostic closes. Never start a stale write.
+            if !authorize()? {
+                return Ok(
+                    json!({"status":"rejected", "reason":"repair superseded or validation expired"}),
+                );
             }
-        }
-        Ok(None)
-    }
-}
-
-/// Advances one proposal by at most one GitHub write. Restart after any
-/// interruption by discovering the branch and *all* matching PRs again.
-pub(super) fn advance(
-    cfg: &Config,
-    epoch: u64,
-    file: &str,
-    candidate: &str,
-    cancel: &AtomicBool,
-) -> Result<Value> {
-    let Some(test) = regression(file) else {
-        return Ok(json!({"status":"rejected"}));
-    };
-    if oid(&cfg.revision).is_err()
-        || candidate.trim().is_empty()
-        || candidate.len() > (1 << 20)
-        || candidate.contains('\0')
-    {
-        return Ok(json!({"status":"rejected"}));
-    }
-    let unavailable = json!({"status":"awaiting_access"});
-    let Some(token) = env::var_os("GH_TOKEN")
-        .filter(|t| !t.is_empty())
-        .or_else(|| {
-            private_token(Path::new(
-                "/home/ubuntu/.config/generation-supervisor/github.token",
-            ))
-            .map(Into::into)
-        })
-    else {
-        return Ok(unavailable);
-    };
-    let Some(socket) = env::var_os("SSH_AUTH_SOCK").map(PathBuf::from) else {
-        return Ok(unavailable);
-    };
-    if !socket.is_absolute()
-        || !fs::symlink_metadata(&socket)
-            .is_ok_and(|m| m.file_type().is_socket() && m.uid() == unsafe { libc::geteuid() })
-    {
-        return Ok(unavailable);
-    }
-    let Some(gh) = gh_pin() else {
-        return Ok(unavailable);
-    };
-    let temp = session::scratch(&cfg.root, epoch, session::Purpose::Pull)?;
-    let gate = Gate {
-        cfg,
-        dir: temp.path(),
-        socket,
-        token,
-        gh,
-        cancel,
-        deadline: Instant::now() + Duration::from_secs(120),
-    };
-    let mut agent = gate.cmd("/usr/bin/ssh-add");
-    agent.env("SSH_AUTH_SOCK", &gate.socket).arg("-l");
-    if !gate.run(agent, &[]).is_ok_and(|r| !r.is_empty()) {
-        return Ok(unavailable);
-    }
-    let name = branch(epoch, &cfg.revision, file, candidate);
-    let reference = format!("refs/heads/{name}");
-    let Ok(repo) = gate.query(LOOKUP, json!({"head":name,"ref":reference})) else {
-        return Ok(unavailable);
-    };
-    let pulls = &repo["pullRequests"];
-    let title = format!("Repair epoch {epoch} in {file}");
-    let (tree, entry) = gate.tree(&name, file, candidate)?;
-    let check_commit = |head: &str| gate.matches_commit(head, &tree, &title);
-    let found = &pulls["nodes"][0];
-    let remote_head = &repo["branch"]["target"]["oid"];
-    if pulls["totalCount"] == 0 && pulls["nodes"] == json!([]) {
-        if repo["base"]["target"]["oid"] != cfg.revision {
-            return Ok(json!({"status":"rejected","reason":"stale_base"}));
-        }
-        let head = if repo["branch"].is_null() {
-            let revision = gate.git(
-                &["commit-tree", &tree, "-p", &cfg.revision, "-m", &title],
-                &[],
-            )?;
-            oid(&revision)?;
-            // The empty expected old value is a create-only compare-and-swap.
-            // Never replace, update or delete a pre-existing remote branch.
-            gate.git(
+            let push = self.git(
                 &[
                     "push",
                     "--no-follow-tags",
-                    &format!("--force-with-lease={reference}:"),
-                    REMOTE,
-                    &format!("{revision}:{reference}"),
+                    "--recurse-submodules=no",
+                    "--",
+                    self.remote(),
+                    &spec,
+                ],
+                &[],
+            );
+            remote_tip = self.fetch()?;
+            if remote_tip == *base {
+                push?;
+                anyhow::bail!("push not confirmed");
+            }
+        }
+        if self.ancestor(merge, &remote_tip).is_err() {
+            // Distinguish a proven competing writer from a fetch failure.
+            let missing = self.git(
+                &[
+                    "rev-list",
+                    "--max-count=1",
+                    merge,
+                    &format!("^{remote_tip}"),
                 ],
                 &[],
             )?;
-            revision
-        } else {
-            oid(remote_head.as_str().context("invalid branch")?)?.to_owned()
-        };
+            ensure!(missing == *merge, "unknown merge outcome");
+            return Ok(json!({"status":"contended","remote_tip":remote_tip}));
+        }
+        Ok(
+            json!({"status":"merged","merge":merge,"head":intent.head.id,"remote_tip":remote_tip,
+            "candidate_sha256":candidate_sha256,"proposal_sha256":original,"tree":tree,
+            "receipt":intent.plan.digest()?}),
+        )
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Commit {
+    id: String,
+    raw: String,
+}
+impl Commit {
+    fn validate(&self, gate: &Gate<'_>, tree: &str, parents: &[&str], subject: &str) -> Result<()> {
+        let (header, message) = self.raw.split_once("\n\n").context("invalid commit")?;
+        let mut lines = header.lines();
         ensure!(
-            gate.fetch(&name)? == head && check_commit(&head)?,
-            "unexpected proposal branch"
+            lines.next() == Some(format!("tree {}", oid(tree)?).as_str()),
+            "wrong tree"
         );
-        let opened = gate.api(&format!("repos/{REPO}/pulls"),"POST",
-            json!({"head":name,"base":BASE,"title":title,"body":format!(
-            "Please review this single-file change for epoch {epoch}.\n\nSource revision `{}`\n\nCandidate SHA-256 `{}`\n\nRequired regression job: `{test}`.",cfg.revision,sha(candidate))}))?;
-        let number = opened["number"]
+        for p in parents {
+            ensure!(
+                lines.next() == Some(format!("parent {}", oid(p)?).as_str()),
+                "wrong commit parents"
+            );
+        }
+        ensure!(
+            lines.next().is_some_and(|s| s.starts_with("author "))
+                && lines.next().is_some_and(|s| s.starts_with("committer "))
+                && lines.next().is_none()
+                && message == format!("{subject}\n")
+                && gate.git(
+                    &["hash-object", "-w", "-t", "commit", "--stdin"],
+                    self.raw.as_bytes()
+                )? == oid(&self.id)?,
+            "invalid commit identity"
+        );
+        Ok(())
+    }
+}
+
+// Recheck the immutable manifest structure when restoring a tested intent.
+// The collector and the offline reader independently verify the actual bytes.
+fn sample_receipt(proof: &Value) -> Result<()> {
+    let digest = |v: &Value| {
+        v.as_str().is_some_and(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+    };
+    let rows = proof["samples"]
+        .as_array()
+        .context("missing archive samples")?;
+    ensure!(
+        proof["schema"] == "r2-bucket-samples-v1"
+            && digest(&proof["validator_sha256"])
+            && rows.len() == 3,
+        "invalid archive sample manifest"
+    );
+    let mut previous = 0;
+    for row in rows {
+        let epoch = row["epoch"].as_u64().context("missing sample epoch")?;
+        let size = row["archive_bytes"]
             .as_u64()
-            .filter(|n| *n > 0)
-            .context("missing PR number")?;
+            .context("missing archive length")?;
+        let first = row["first_slot"].as_u64().context("missing sample start")?;
+        let slots = row["slots"].as_u64().context("missing sample length")?;
+        let ranges = row["ranges"].as_array().context("missing archive ranges")?;
         ensure!(
-            opened["head"]["sha"] == head
-                && opened["head"]["ref"] == name
-                && opened["base"]["ref"] == BASE
-                && opened["base"]["repo"]["full_name"] == REPO
-                && opened["head"]["repo"]["full_name"] == REPO,
-            "unexpected opened PR"
+            epoch > previous
+                && crate::r2::archive_key(epoch).is_ok()
+                && size <= 5 << 40
+                && row["etag"]
+                    .as_str()
+                    .is_some_and(|tag| !tag.is_empty() && tag.len() <= 256)
+                && digest(&row["sidecar_sha256"])
+                && row["bucket"].as_u64().is_some_and(|n| n < 432_000)
+                && first / 432_000 == epoch
+                && (1..=65535).contains(&slots)
+                && first % 432_000 + slots <= 432_000
+                && ranges.len() == 4,
+            "invalid archive sample"
         );
-        return Ok(json!({"status":"pending","head":head,"number":number}));
+        previous = epoch;
+        let mut end = 0;
+        for (i, range) in ranges.iter().enumerate() {
+            let offset = range["offset"].as_u64().context("missing range offset")?;
+            let bytes = range["bytes"].as_u64().context("missing range length")?;
+            ensure!(
+                digest(&range["sha256"])
+                    && (1..=128 << 20).contains(&bytes)
+                    && offset >= end
+                    && (i != 0 || offset == 0)
+                    && (i != 3 || (offset == end && bytes == 48)),
+                "invalid archive range"
+            );
+            end = offset.checked_add(bytes).context("range overflow")?;
+        }
+        ensure!(end == size, "archive footer does not match length");
     }
-    if pulls["totalCount"] != 1 || pulls["nodes"].as_array().is_none_or(|ns| ns.len() != 1) {
-        return Ok(json!({"status":"rejected","reason":"ambiguous_branch"}));
+    Ok(())
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Tested {
+    pub epoch: u64,
+    pub source: String,
+    pub tip: String,
+    pub file: String,
+    pub proposal_sha256: String,
+    pub edit: Advice,
+    pub candidate_sha256: String,
+    pub tree: String,
+    pub samples: Value,
+    pub checks: Value,
+    pub reviewer: String,
+    pub rounds: u8,
+}
+impl Tested {
+    fn digest(&self) -> Result<String> {
+        Ok(sha(serde_json::to_vec(self)?))
     }
-    let number = found["number"]
-        .as_u64()
-        .filter(|n| *n > 0)
-        .context("missing PR number")?;
-    let head = oid(found["headRefOid"].as_str().context("missing head")?)?;
-    let status = |s: &str| json!({"status":s,"number":number,"head":head});
-    let review = || -> Result<Value> {
-        let mut r = gate.query(REVIEW, json!({"number":number}))?;
-        Ok(r["pullRequest"].take())
-    };
-    let p = review()?;
-    if !matches_pr(&p, number, &name, head) || p["state"] == "CLOSED" {
-        return Ok(status("rejected"));
-    }
-    let merge = if p["state"] == "MERGED" {
-        // A closed PR or a successful API return alone never proves provenance.
-        if !approved(&p, test) {
-            return Ok(status("pending"));
-        }
-        oid(p["mergeCommit"]["oid"]
-            .as_str()
-            .context("missing merge id")?)?
-        .to_owned()
-    } else {
-        if p["state"] != "OPEN"
-            || remote_head != head
-            || p["baseRefOid"] != cfg.revision
-            || repo["base"]["target"]["oid"] != cfg.revision
-        {
-            return Ok(status("rejected"));
-        }
-        if let Some(reason) = revision_needed(&p) {
-            let mut rejected = status("rejected");
-            rejected["reason"] = json!(reason);
-            return Ok(rejected);
-        }
-        if !ready(&p, test) {
-            return Ok(status("pending"));
-        }
-        if gate.fetch(&name)? != head || !check_commit(head)? {
-            return Ok(status("rejected"));
-        }
-        // Refresh after the SSH roundtrip. Also use the GitHub merge API's
-        // atomic expected-head precondition. No auto-merge or admin bypass.
-        let fresh = review()?;
-        if !matches_pr(&fresh, number, &name, head)
-            || fresh["baseRefOid"] != cfg.revision
-            || !ready(&fresh, test)
-        {
-            return Ok(status("pending"));
-        }
-        let result = gate.api(
-            &format!("repos/{REPO}/pulls/{number}/merge"),
-            "PUT",
-            json!({"merge_method":"merge","sha":head,"commit_title":title,
-                "commit_message":format!("Merge reviewed repair #{number} for epoch {epoch}.")}),
-        )?;
-        ensure!(result["merged"] == true, "merge refused");
-        let merge = oid(result["sha"].as_str().context("missing merge id")?)?;
-        let confirmed = review()?;
+    fn titles(&self) -> Result<(String, String)> {
+        sample_receipt(&self.samples)?;
         ensure!(
-            matches_pr(&confirmed, number, &name, head)
-                && confirmed["state"] == "MERGED"
-                && confirmed["mergeCommit"]["oid"] == merge,
-            "merge not confirmed"
+            self.checks["status"] == "passed"
+                && self.checks["tree"] == self.tree
+                && self.checks["archive_regression"] == true
+                && self.checks["offline"] == true,
+            "missing local regression receipt"
         );
-        merge.to_owned()
-    };
-    let Some(tip) = gate.merged_tip(&merge, |args| gate.git(args, &[]))? else {
-        return Ok(status("pending"));
-    };
-    gate.git(&["merge-base", "--is-ancestor", &merge, &tip], &[])?;
-    // Exact parents imply head containment. Require the reviewed tree at the
-    // merge *and* the exact regular file blob at the freshly fetched tip.
-    if !check_commit(head)?
-        || gate.git(&["show", "-s", "--format=%T%n%P", &merge, "--"], &[])?
-            != format!("{tree}\n{} {head}", cfg.revision)
-        || gate.git(&["ls-tree", &tip, "--", file], &[])? != entry
-    {
-        return Ok(status("rejected"));
+        Ok((
+            format!("Repair epoch {} in {}", self.epoch, self.file),
+            format!(
+                "Merge epoch {} repair into {BASE}\n\nLocal validation {}",
+                self.epoch,
+                self.digest()?
+            ),
+        ))
     }
-    Ok(
-        json!({"status":"merged","number":number,"head":head,"merge":merge,
-        "remote_tip":tip,"candidate_sha256":sha(candidate),"regression":test}),
-    )
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Intent {
+    plan: Tested,
+    head: Commit,
+    merge: Commit,
+}
+impl Intent {
+    pub(super) fn samples_current(&self, rows: &[crate::r2::Observation]) -> Result<bool> {
+        sample_receipt(&self.plan.samples)?;
+        for sample in self.plan.samples["samples"].as_array().unwrap() {
+            let Some(row) = rows.iter().find(|r| sample["epoch"] == r.pair.epoch) else {
+                return Ok(false);
+            };
+            let proof = row.pair.classify()?;
+            if proof.state != crate::r2::InventoryState::ReadyPair
+                || proof.sidecar_sha256.as_deref() != sample["sidecar_sha256"].as_str()
+                || proof.archive_length != sample["archive_bytes"].as_u64()
+                || proof.archive_etag.as_deref() != sample["etag"].as_str()
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn parent(&self) -> &str {
+        &self.plan.tip
+    }
+
+    pub(super) fn edit(&self) -> &Advice {
+        &self.plan.edit
+    }
+
+    pub(super) fn validated(&self) -> Result<Value> {
+        Ok(
+            json!({"status":"tested","receipt":self.plan.digest()?,"tree":self.plan.tree,
+            "base":self.plan.tip,"candidate_sha256":self.plan.candidate_sha256}),
+        )
+    }
+    pub(super) fn covers(&self, state: &Value, proposal: &str) -> bool {
+        self.merge.id == state["merge"]
+            && self.plan.proposal_sha256 == proposal
+            && self.plan.candidate_sha256 == state["candidate_sha256"]
+            && self.plan.digest().is_ok_and(|d| d == state["receipt"])
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
-    const TEST: &str = "cargo test (default)";
+    #[test]
+    fn concurrent_edits_preserve_exact_bytes_and_detect_conflicts() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let cancel = AtomicBool::new(false);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let merge = |base, current, proposed| {
+            integrate(root.path(), base, current, proposed, &cancel, deadline)
+        };
+        let base = "first\nshared\nlast";
+        let a = "one\nshared\nlast";
+        let b = "first\nshared\ntwo";
+        let both = "one\nshared\ntwo";
+        assert_eq!(merge(base, a, b)?.as_deref(), Some(both));
+        assert_eq!(merge(base, b, a)?.as_deref(), Some(both));
+        assert_eq!(merge(base, a, a)?.as_deref(), Some(a));
+        assert_eq!(merge(base, both, a)?.as_deref(), Some(both));
+        // After reverting only A, integrating A changes the file again.
+        assert_ne!(merge(base, b, a)?.as_deref(), Some(b));
+        assert_eq!(merge(base, a, "another\nshared\nlast")?, None);
+        let exact = "one\r\n\r\n";
+        assert_eq!(merge(base, base, exact)?.as_deref(), Some(exact));
+        assert!(merge(base, a, "invalid\0blob").is_err());
+        cancel.store(true, Ordering::Release);
+        assert!(merge(base, a, b).is_err());
+        assert_eq!(fs::read_dir(root.path())?.count(), 0);
+        Ok(())
+    }
 
-    fn passing() -> Value {
-        let run = json!({"__typename":"CheckRun","name":TEST,"isRequired":true,
-            "status":"COMPLETED","conclusion":"SUCCESS",
-            "checkSuite":{"app":{"slug":"github-actions","databaseId":15368}}});
-        let contexts = json!({"totalCount":1,"nodes":[run],"pageInfo":{"hasNextPage":false}});
-        let commit =
-            json!({"oid":"head","statusCheckRollup":{"state":"SUCCESS","contexts":contexts}});
-        json!({"number":11,"state":"OPEN","headRepository":{"nameWithOwner":REPO},
-            "headRefName":"repair","baseRefName":BASE,"headRefOid":"head","changedFiles":1,
-            "commits":{"totalCount":1,"nodes":[{"commit":commit}]},
-            "author":{"login":"author"},"latestOpinionatedReviews":{"pageInfo":{"hasNextPage":false},
-                "nodes":[{"state":"APPROVED","commit":{"oid":"head"},"author":{"login":"reviewer"}}]},
-            "reviewDecision":"APPROVED","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","isDraft":false})
+    fn samples() -> Value {
+        let rows = [201u64, 230, 298].map(|epoch| {
+            let ranges = [(0, 64), (64, 512), (4096, 256), (4352, 48)].map(|(offset, bytes)| {
+                json!({"offset":offset,"bytes":bytes,"sha256":sha(format!("{epoch}:{offset}"))})
+            });
+            json!({"epoch":epoch,"archive_bytes":4400,"etag":format!("etag-{epoch}"),
+                "sidecar_sha256":sha(epoch.to_string()),"ranges":ranges,
+                "bucket":0,"first_slot":epoch * 432_000,"slots":1024})
+        });
+        json!({"schema":"r2-bucket-samples-v1","samples":rows,"validator_sha256":sha("validator")})
     }
 
     #[test]
-    fn scratch_owns_the_pinned_snapshot_after_the_source_moves() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path().canonicalize()?;
-        let source = root.join("local source");
+    fn requires_three_distinct_complete_archive_samples() -> Result<()> {
+        sample_receipt(&samples())?;
+        for (path, value) in [
+            ("/schema", json!("unknown")),
+            ("/validator_sha256", Value::Null),
+            ("/samples", json!([])),
+            ("/samples/1", samples()["samples"][0].clone()),
+            ("/samples/2/slots", json!(0)),
+            ("/samples/1/sidecar_sha256", json!("")),
+            ("/samples/1/ranges/1/sha256", json!("bad")),
+            ("/samples/0/ranges/2/offset", json!(u64::MAX)),
+            ("/samples/2/ranges/3/bytes", json!(47)),
+        ] {
+            let mut proof = samples();
+            *proof.pointer_mut(path).unwrap() = value;
+            assert!(sample_receipt(&proof).is_err(), "{path}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires read-only Git SSH, authenticated inventory and host sandbox"]
+    fn live_merge_checks_without_publication() -> Result<()> {
+        let path = PathBuf::from(env::var_os("GS_R2_SAMPLE_INVENTORY").context("inventory")?);
+        let root = tempfile::tempdir_in(path.parent().unwrap())?;
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let head = Command::new("git")
+            .current_dir(repo)
+            .args(["rev-parse", "HEAD"])
+            .output()?;
+        let cfg = Config::new(
+            repo.into(),
+            String::from_utf8(head.stdout)?.trim().to_string(),
+            "/home/ubuntu/.local/bin/codex".into(),
+            root.path().into(),
+        )?;
+        let tmp = session::scratch(root.path(), 201, session::Purpose::Pull)?;
+        let work = tmp.path();
+        let deadline = Instant::now() + Duration::from_secs(1800);
+        let cancel = AtomicBool::new(false);
+        let gate = Gate::new(&cfg, work, &cancel, deadline)?;
+        let tip = gate.start().context("read account-updates")?;
+        let (file, _) = Focus::Reader.source();
+        let original = gate.source(&tip, file)?;
+        let candidate = format!("{original}\n// Local export check\n");
+        let tree = gate.tree(&tip, file, &candidate)?;
+        let checkout = work.join("checkout");
+        gate.export(&checkout, file, &candidate)
+            .context("candidate export")?;
+        let rows: Vec<crate::r2::Observation> = serde_json::from_slice(&fs::read(path)?)?;
+        let evidence = super::super::samples::collect(&rows, work, &cancel, deadline)?;
+        sample_receipt(&evidence)?;
+        for item in evidence["samples"].as_array().unwrap() {
+            eprintln!(
+                "Checking epoch {} bucket {} slots {}",
+                item["epoch"], item["bucket"], item["slots"]
+            );
+        }
+        let status = super::super::merge_tests::run(
+            &cfg,
+            file,
+            &tree,
+            &checkout,
+            &work.join("samples"),
+            &cancel,
+            deadline,
+        )?;
+        assert_eq!(status["tree"], tree);
+        assert_eq!(status["archive_regression"], true);
+        Ok(())
+    }
+    fn fixture(root: &Path) -> Result<(Config, PathBuf)> {
+        let source = root.join("source");
         fs::create_dir(&source)?;
         let git = |args: &[&str]| -> Result<String> {
             let out = session::command("/usr/bin/git", &source)
                 .env("HOME", "/home/ubuntu")
-                .env("GIT_ALLOW_PROTOCOL", "")
                 .args([
                     "-c",
                     "core.hooksPath=/dev/null",
@@ -717,270 +768,197 @@ mod tests {
             ensure!(out.status.success(), "fixture Git command failed: {args:?}");
             Ok(String::from_utf8(out.stdout)?.trim_end().to_owned())
         };
-        git(&["init", "--template=", "--initial-branch=fixture", "."])?;
-        // Use only the configured identity, just as the controller does.
-        if git(&["var", "GIT_AUTHOR_IDENT"]).is_err() {
-            eprintln!("No configured Git identity for the PR commit fixture");
-            return Ok(());
+        git(&[
+            "init",
+            "--template=",
+            "--initial-branch=account-updates",
+            ".",
+        ])?;
+        let file = Focus::Reader.source().0;
+        for path in [file, super::super::RULES] {
+            fs::create_dir_all(source.join(path).parent().unwrap())?;
+            fs::write(source.join(path), "fn start() {}\nfn other() {}\n")?;
         }
-        fs::write(source.join("proposal"), "original")?;
-        git(&["add", "proposal"])?;
-        git(&["commit", "-m", "Parent"])?;
-        fs::write(source.join("sibling"), "pinned")?;
-        git(&["add", "sibling"])?;
-        git(&["commit", "-m", "Base"])?;
+        git(&["add", file, super::super::RULES])?;
+        git(&["commit", "-m", "Fixture base"])?;
         let revision = git(&["rev-parse", "HEAD"])?;
-        git(&["tag", "unrelated"])?;
-        fs::write(source.join("sibling"), "later")?;
-        git(&["commit", "-am", "Later"])?;
+        let remote = root.join("origin.git");
+        git(&[
+            "clone",
+            "--bare",
+            "--no-local",
+            ".",
+            remote.to_str().unwrap(),
+        ])?;
+        Ok((
+            Config {
+                repo: source,
+                revision,
+                root: root.join("state"),
+                cli: PathBuf::new(),
+                cli_hash: String::new(),
+                rule_hash: String::new(),
+                rustfmt: PathBuf::new(),
+            },
+            remote,
+        ))
+    }
 
-        let cfg = Config {
-            repo: source.clone(),
-            revision,
-            root: root.join("state"),
-            cli: PathBuf::new(),
-            cli_hash: String::new(),
-            rule_hash: String::new(),
-            rustfmt: PathBuf::new(),
-        };
-        let scratch = session::scratch(&cfg.root, 230, session::Purpose::Pull)?;
-        let gate = Gate {
-            cfg: &cfg,
-            dir: scratch.path(),
+    fn local<'a>(cfg: &'a Config, remote: &Path, dir: &'a Path) -> Gate<'a> {
+        static CANCEL: AtomicBool = AtomicBool::new(false);
+        Gate {
+            cfg,
+            dir,
             socket: PathBuf::new(),
-            token: Default::default(),
-            gh: ("", String::new()),
-            cancel: &AtomicBool::new(false),
-            deadline: Instant::now() + Duration::from_secs(60),
+            local: Some(remote.to_owned()),
+            cancel: &CANCEL,
+            deadline: Instant::now() + Duration::from_secs(90),
+        }
+    }
+
+    fn prepare(g: &Gate<'_>, base: &str, n: u64, old: &str, new: &str) -> Result<Intent> {
+        let (file, anchor) = Focus::Reader.source();
+        let original = g.source(base, file)?;
+        let edit = Advice {
+            original: old.into(),
+            replacement: new.into(),
+            summary: "fixture".into(),
+            next: "revise".into(),
         };
-        let name = branch(230, &cfg.revision, "proposal", "candidate");
-        let reference = format!("refs/heads/{name}");
-        let (tree, _) = gate.tree(&name, "proposal", "candidate")?;
-        let head = gate.git(
-            &["commit-tree", &tree, "-p", &cfg.revision, "-m", "Repair"],
-            &[],
+        let candidate = check(&edit, &original, excerpt(&original, anchor)?)?.unwrap();
+        let tree = g.tree(base, file, &candidate)?;
+        g.export(&g.dir.join("checkout"), file, &candidate)?;
+        let checks =
+            json!({"tree":tree,"status":"passed","archive_regression":true,"offline":true});
+        g.seal(Tested {
+            epoch: n,
+            source: g.cfg.revision.clone(),
+            tip: base.to_owned(),
+            file: file.into(),
+            proposal_sha256: sha(new),
+            edit,
+            candidate_sha256: sha(candidate),
+            tree,
+            samples: samples(),
+            checks,
+            reviewer: "test".into(),
+            rounds: 1,
+        })
+    }
+
+    #[test]
+    fn two_coordinators_retest_on_contention_and_reconcile_lost_push_response() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let (cfg, remote) = fixture(root.path())?;
+        let scratch = |n| session::scratch(&cfg.root, n, session::Purpose::Pull);
+        let dir_a = scratch(274)?;
+        let dir_b = scratch(290)?;
+        let a = local(&cfg, &remote, dir_a.path());
+        let b = local(&cfg, &remote, dir_b.path());
+        let base = a.start()?;
+        assert_eq!(b.start()?, base);
+        let fix_a = prepare(&a, &base, 274, "start", "first")?;
+        let fix_b = prepare(&b, &base, 290, "other", "second")?;
+        let mut observations = [201u64, 230, 298].map(|epoch| {
+            let mut row = super::super::samples::tests::row(epoch);
+            let head = row.pair.archive.as_mut().unwrap();
+            head.length = 4400;
+            head.etag = format!("etag-{epoch}");
+            row.pair.checksum.as_mut().unwrap().bytes =
+                crate::r2::checksum_bytes(epoch, &sha(epoch.to_string())).unwrap();
+            row
+        });
+        assert!(fix_a.samples_current(&observations)?);
+        assert!(!fix_a.samples_current(&observations[..2])?);
+        let old = observations[0].clone();
+        observations[0].pair.archive.as_mut().unwrap().etag = "replacement".into();
+        assert!(!fix_a.samples_current(&observations)?);
+        observations[0] = old;
+        observations[1].pair.checksum.as_mut().unwrap().bytes =
+            crate::r2::checksum_bytes(230, &sha("changed"))?;
+        assert!(!fix_a.samples_current(&observations)?);
+        let saved = serde_json::to_vec(&fix_a)?;
+        let mut tampered = fix_a.clone();
+        tampered.plan.checks["status"] = json!("failed");
+        assert!(
+            a.finish(&base, 274, Focus::Reader, &sha("first"), &tampered, || Ok(
+                true
+            ))
+            .is_err()
+        );
+        assert!(
+            a.finish(&base, 290, Focus::Reader, &sha("first"), &fix_a, || Ok(
+                true
+            ))
+            .is_err()
+        );
+        let denied = a.finish(&base, 274, Focus::Reader, &sha("first"), &fix_a, || {
+            Ok(false)
+        })?;
+        assert_eq!(denied["status"], "rejected");
+        assert_eq!(a.fetch()?, base);
+        let receipt = a.finish(&base, 274, Focus::Reader, &sha("first"), &fix_a, || {
+            Ok(true)
+        })?;
+        assert_eq!(receipt["status"], "merged");
+        assert!(fix_a.covers(&receipt, &sha("first")));
+        assert_eq!(
+            b.finish(&base, 290, Focus::Reader, &sha("second"), &fix_b, || Ok(
+                true
+            ))?["status"],
+            "contended"
+        );
+        let later = b.fetch()?;
+        assert_eq!(later, fix_a.merge.id);
+        assert_eq!(
+            b.finish(&later, 290, Focus::Reader, &sha("second"), &fix_b, || Ok(
+                true
+            ))?["status"],
+            "contended"
+        );
+        drop(dir_a);
+        drop(dir_b);
+        let dir_c = scratch(290)?;
+        let c = local(&cfg, &remote, dir_c.path());
+        assert_eq!(c.start()?, later);
+        let tested = prepare(&c, &later, 290, "other", "second")?;
+        let last = c.finish(&later, 290, Focus::Reader, &sha("second"), &tested, || {
+            Ok(true)
+        })?;
+        assert_eq!(last["status"], "merged");
+        let dir_d = scratch(274)?;
+        let d = local(&cfg, &remote, dir_d.path());
+        let tip = d.start()?;
+        let verified = d.finish(
+            &tip,
+            274,
+            Focus::Reader,
+            &sha("first"),
+            &serde_json::from_slice(&saved)?,
+            || panic!("a completed push requires no new write permit"),
         )?;
-        assert!(git(&["cat-file", "-e", &head]).is_err());
-        assert_eq!(git(&["status", "--porcelain"])?, "");
-        assert_eq!(gate.git(&["symbolic-ref", "HEAD"], &[])?, reference);
-        assert_eq!(gate.git(&["rev-list", "--count", "HEAD"], &[])?, "1");
+        assert_eq!(verified["merge"], fix_a.merge.id);
+        assert_eq!(d.fetch()?, tip);
         assert_eq!(
-            gate.git(&["for-each-ref", "--format=%(refname) %(objectname)"], &[])?,
-            format!("{reference} {}", cfg.revision)
+            d.source(&tip, Focus::Reader.source().0)?,
+            "fn first() {}\nfn second() {}\n"
         );
-        assert_eq!(gate.git(&["remote"], &[])?, "");
-        assert!(!fs::read_to_string(gate.dir.join("config"))?.contains(&*source.to_string_lossy()));
-        for name in [
-            "objects/info/alternates",
-            "objects/info/http-alternates",
-            "FETCH_HEAD",
-        ] {
-            assert!(!gate.dir.join(name).try_exists()?);
-        }
-        let mut dirs = vec![gate.dir.join("objects")];
-        while let Some(dir) = dirs.pop() {
-            for entry in fs::read_dir(dir)? {
-                let entry = entry?;
-                let meta = entry.metadata()?;
-                if meta.is_dir() {
-                    dirs.push(entry.path());
-                } else {
-                    assert!(meta.is_file() && meta.nlink() == 1);
-                }
-            }
-        }
-        // Exercise both verification fetches entirely over the local file
-        // transport. The base advances again after the merge.
-        git(&["checkout", "-b", &name, &cfg.revision])?;
-        fs::write(source.join("proposal"), "candidate")?;
-        git(&["commit", "-am", "Repair"])?;
-        let remote_head = git(&["rev-parse", "HEAD"])?;
-        git(&["checkout", "-b", BASE, &cfg.revision])?;
-        git(&["merge", "--no-ff", &name, "-m", "Merge"])?;
-        let merge = git(&["rev-parse", "HEAD"])?;
-        git(&["commit", "--allow-empty", "-m", "Advance"])?;
-        let fetch = |args: &[&str]| {
-            let mut cmd = gate.git_command();
-            cmd.env("GIT_ALLOW_PROTOCOL", "file");
-            for &arg in args {
-                if arg == REMOTE {
-                    cmd.arg(&source);
-                } else {
-                    cmd.arg(arg);
-                }
-            }
-            gate.run(cmd, &[])
-        };
-        assert_eq!(gate.verification_tip(&name, 1, fetch)?, remote_head);
-        assert!(gate.matches_commit(&remote_head, &tree, "Repair")?);
-        assert!(!gate.matches_commit(&remote_head, &tree, "Other")?);
-        let tip = gate
-            .merged_tip(&merge, fetch)?
-            .context("missing verified merge")?;
-        assert_eq!(tip, git(&["rev-parse", "HEAD"])?);
-        fs::rename(&source, root.join("moved"))?;
         assert_eq!(
-            gate.git(&["for-each-ref", "--format=%(refname)"], &[])?,
-            reference
+            d.git(
+                &[
+                    "rev-list",
+                    "--first-parent",
+                    "--count",
+                    &format!("{base}..{tip}")
+                ],
+                &[]
+            )?,
+            "2"
         );
-        gate.git(&["merge-base", "--is-ancestor", &merge, &tip], &[])?;
         assert_eq!(
-            gate.git(&["show", "-s", "--format=%T%n%P", &merge, "--"], &[])?,
-            format!("{tree}\n{} {remote_head}", cfg.revision)
+            cfg.blob(Focus::Reader.source().0)?,
+            "fn start() {}\nfn other() {}\n"
         );
-        gate.git(&["fsck", "--strict", "--no-reflogs", &head], &[])?;
-        assert_eq!(gate.git(&["rev-list", "--count", &cfg.revision], &[])?, "1");
-        assert!(gate.matches_commit(&head, &tree, "Repair")?);
-        assert!(gate.matches_commit(&remote_head, &tree, "Repair")?);
-        assert!(!gate.matches_commit(&merge, &tree, "Merge")?);
-        let checkout = root.join("checkout");
-        fs::create_dir(&checkout)?;
-        gate.git(
-            &[
-                &format!("--work-tree={}", checkout.display()),
-                "checkout-index",
-                "--all",
-            ],
-            &[],
-        )?;
-        assert_eq!(fs::read(checkout.join("proposal"))?, b"candidate");
-        assert_eq!(fs::read(checkout.join("sibling"))?, b"pinned");
         Ok(())
-    }
-
-    #[test]
-    fn token_file_must_be_private_and_single_link() -> Result<()> {
-        use std::os::unix::fs::{PermissionsExt, symlink};
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("fixture");
-        fs::write(&path, b"dummy\n")?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
-        assert!(private_token(&path).is_none());
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-        fs::write(&path, b"dummy\n")?;
-        assert_eq!(private_token(&path).as_deref(), Some("dummy"));
-        let link = dir.path().join("link");
-        symlink(&path, &link)?;
-        assert!(private_token(&link).is_none());
-        fs::hard_link(&path, dir.path().join("other"))?;
-        assert!(private_token(&path).is_none());
-        Ok(())
-    }
-    #[test]
-    fn focus_only_and_content_addressed_branch() {
-        for path in [
-            ".github/workflows/rust.yaml",
-            "../historical.rs",
-            "jetstreamer-node/src/./historical.rs",
-        ] {
-            assert!(regression(path).is_none());
-        }
-        assert_eq!(regression(Focus::Replay.source().0), Some(TEST));
-        assert_eq!(
-            regression(Focus::Guard.source().0),
-            Some("generation-supervisor tests")
-        );
-        let a = branch(230, "a", "b", "c");
-        assert_eq!(a, branch(230, "a", "b", "c"));
-        assert_ne!(a, branch(231, "a", "b", "c"));
-        assert_ne!(a, branch(230, "d", "b", "c"));
-        assert_ne!(a, branch(230, "a", "bc", ""));
-        assert_ne!(a, branch(230, "a", "b", "C"));
-    }
-
-    #[test]
-    fn approval_mergeability_and_target_are_independent() {
-        let valid = |v: &Value| matches_pr(v, 11, "repair", "head") && ready(v, TEST);
-        assert!(valid(&passing()));
-        for (path, bad) in [
-            ("/number", json!(12)),
-            ("/headRefOid", json!("moved")),
-            ("/changedFiles", json!(2)),
-            ("/headRepository/nameWithOwner", json!("fork/jetstreamer")),
-            ("/baseRefName", json!("main")),
-            ("/headRefName", json!("fork")),
-            ("/state", json!("CLOSED")),
-            ("/isDraft", json!(true)),
-            ("/mergeable", json!("UNKNOWN")),
-            ("/mergeStateStatus", json!("BLOCKED")),
-            ("/reviewDecision", json!("REVIEW_REQUIRED")),
-            ("/latestOpinionatedReviews", Value::Null),
-            (
-                "/latestOpinionatedReviews/nodes/0/author/login",
-                json!("AUTHOR"),
-            ),
-            ("/latestOpinionatedReviews/nodes/0/commit/oid", json!("old")),
-            (
-                "/latestOpinionatedReviews/pageInfo/hasNextPage",
-                json!(true),
-            ),
-            ("/commits/totalCount", json!(2)),
-            ("/commits/nodes/0/commit/oid", json!("other")),
-        ] {
-            let mut v = passing();
-            *v.pointer_mut(path).unwrap() = bad;
-            assert!(!valid(&v), "{path}");
-        }
-    }
-
-    #[test]
-    fn failed_checks_return_to_the_epoch_agent_without_failed_check_text() {
-        let mut p = passing();
-        assert!(REVIEW.contains("writersOnly:true"));
-        for state in ["PENDING", "SUCCESS", "EXPECTED"] {
-            p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = json!(state);
-            assert_eq!(revision_needed(&p), None);
-        }
-        for state in ["ERROR", "FAILURE"] {
-            p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = json!(state);
-            assert_eq!(revision_needed(&p), Some("checks_failed"));
-            assert!(!ready(&p, TEST));
-        }
-        p["reviewDecision"] = json!("CHANGES_REQUESTED");
-        assert_eq!(revision_needed(&p), Some("changes_requested"));
-    }
-
-    #[test]
-    fn unprotected_branch_still_requires_successful_ci_and_review() {
-        let mut p = passing();
-        p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][0]["isRequired"] =
-            json!(false);
-        p["reviewDecision"] = Value::Null;
-        p["author"] = json!({"login":"author"});
-        p["latestOpinionatedReviews"] = json!({"pageInfo":{"hasNextPage":false},
-            "nodes":[{"state":"APPROVED","commit":{"oid":"head"},"author":{"login":"reviewer"}}]});
-        assert!(ready(&p, TEST));
-        p["reviewDecision"] = json!("CHANGES_REQUESTED");
-        assert!(!ready(&p, TEST));
-        p["reviewDecision"] = Value::Null;
-        p["latestOpinionatedReviews"]["nodes"][0]["commit"]["oid"] = json!("old");
-        assert!(!ready(&p, TEST));
-    }
-
-    #[test]
-    fn no_missing_truncated_spoofed_or_failed_checks() {
-        assert!(!ready(&passing(), "generation-supervisor tests"));
-        for (path, bad) in [
-            ("/nodes", json!([])),
-            ("/totalCount", json!(2)),
-            ("/pageInfo/hasNextPage", json!(true)),
-            ("/nodes/0/isRequired", json!(0)),
-            ("/nodes/0/isRequired", Value::Null),
-            ("/nodes/0/conclusion", json!("SKIPPED")),
-            ("/nodes/0/status", json!("QUEUED")),
-            ("/nodes/0/checkSuite/app/databaseId", json!(999)),
-            ("/nodes/0/name", json!("cargo check (default)")),
-        ] {
-            let mut p = passing();
-            let contexts = &mut p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"];
-            *contexts.pointer_mut(path).unwrap() = bad;
-            assert!(!ready(&p, TEST), "{path}");
-        }
-        let mut p = passing();
-        let contexts = &mut p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"];
-        contexts["totalCount"] = json!(2);
-        contexts["nodes"].as_array_mut().unwrap().push(json!({
-            "__typename":"StatusContext","isRequired":true,"context":"other","state":"FAILURE"}));
-        assert!(!ready(&p, TEST));
     }
 }

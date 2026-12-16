@@ -231,6 +231,39 @@ impl View {
         rows
     }
 
+    /// Keep the action visible even when a list of affected epochs won't fit.
+    /// Lanes and both status modes retain a separate entry for every epoch.
+    pub(super) fn corruption_banner(&self, width: usize) -> Vec<Row> {
+        let Some((first, rest)) = self.corrupt_epochs.split_first() else {
+            return vec![];
+        };
+        let red = |s: &str| Line::from(clip(s, width)).fg(Color::Red).bold();
+        let ids = self
+            .corrupt_epochs
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let noun = if rest.is_empty() { "Epoch" } else { "Epochs" };
+        let mut title = format!("R2 CORRUPTION · {noun} {ids}");
+        let full = format!("{title} · {BLOCKED_MERGE}");
+        if full.chars().count() <= width {
+            return vec![red(&full)];
+        }
+        if title.chars().count() > width {
+            title = format!("R2 CORRUPTION · {ids}");
+            if !rest.is_empty() && title.chars().count() > width {
+                title = format!("R2 CORRUPTION · {first} +{}", rest.len());
+            }
+        }
+        let action = if BLOCKED_MERGE.chars().count() <= width {
+            BLOCKED_MERGE
+        } else {
+            "MERGE BLOCKED · NEEDS OPERATOR"
+        };
+        vec![red(&title), red(action)]
+    }
+
     pub(super) fn compact_header(&self, w: usize, h: usize) -> Vec<Row> {
         let carry = self.carryover_count();
         let title = if carry == 0 {

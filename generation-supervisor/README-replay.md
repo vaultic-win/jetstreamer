@@ -182,7 +182,7 @@ To request advice, add `--investigate-replay` to the controller’s [`run --repa
 
 ## Dedicated repair goals
 
-For ongoing repairs, replace `--investigate-replay` with `--repair-lanes` on the same controller. Keep `--repair-source`, `--revision` and `--codex`. Each eligible stopped epoch gets a private Codex thread, a native goal and a durable conversation. This mode uses paid Astra Ultra calls via the enrolled Codex provider. The server checks the model and effort on thread creation and resume. The agent receives filtered diagnostics, selected source excerpts and prior observations. It has no shell tools, GitHub credentials, worker controls or R2 access. Never paste credentials into a chat.
+For ongoing repairs, replace `--investigate-replay` with `--repair-lanes` on the same controller. **This enables [direct repair merges](#direct-repair-merges).** Keep `--repair-source`, `--revision` and `--codex`. Each eligible stopped epoch gets a private Codex thread, a native goal and a durable conversation. This mode uses paid Astra Ultra calls via the enrolled Codex provider. The server checks the model and effort on thread creation and resume. The agent receives filtered diagnostics, selected source excerpts and prior observations. It has no shell tools, GitHub credentials, worker controls or R2 access. Never paste credentials into a chat.
 
 **Agent activity** shows the latest update for each open ticket in **Lanes → Waiting & repair** and **Repairs**. During a diagnostic replay, the worker’s metrics stay under **On server** and the update appears on a separate **Agent** row. Press Enter on the repair or agent row to see the full message on a narrow screen.
 
@@ -237,11 +237,42 @@ The coordinator waits for the matching terminal goal and completed turn before a
 
 The reply includes `outcome`, `focus`, `advice`, `basis` and the boolean `restart_stage`. Only a retry can supply a basis. A fresh replay uses `true`. After physical drain, only the verified superseded numeric accounts cache can retire through the storage collector. Preserve partial archives, inputs, prior attempts and diagnostics. Verification uses `false`, a fresh operation directory and the sealed archive. Preserve prior upload intents, receipts and remote objects. Other outcomes use an empty basis and `false`. No answer can supply a removal path, command or permission to weaken verification.
 
-### Repair pull requests
+### Direct repair merges
 
-Only the coordinator can publish a proposed source edit. It checks the exact file, pinned source and syntax. Its disposable bare repository under `lane-agents/epoch-N/scratch/pr-*` has one content-addressed branch and a depth-one copy of the approved revision. It holds its own objects and has no configured remote. The controller constructs the proposal commit with the source repository’s configured identity and opens a PR against `vaultic-win/jetstreamer:account-updates`. It does not execute the proposal on the coordinator. GitHub must report successful checks including the applicable test job, approval from an independent repository writer on the exact head and a clean merge. Failed checks or requested changes go back to the same agent. A changed head, stale base or failed check cannot trigger a merge. After merging, the coordinator verifies the remote ancestry, the merged tree and the candidate blob. Verification fetches use a temporary ref and deepen only as needed, up to 64 generations. If ancestry cannot be established within that bound the review stays pending. The goal stays unresolved until an independently qualified execution release contains that fix and the retry checks pass. GitHub’s merge API can pin the head but cannot atomically pin the base. Keep the base protected against concurrent changes. A mismatch in the resulting merge parents blocks handback. Merging does not replace a production binary.
+**Enabling `--repair-lanes` permits the controller to push tested fixes directly to `vaultic-win/jetstreamer:account-updates`.** Use `--investigate-replay` for advice only. New reviews start for assigned local tickets during active execution with a valid `--execute` or `--follow` release, resolved worker claims and admissions open. Pause and drain stop new checks. A push already in flight may finish.
 
-The controller needs a working SSH agent and GitHub CLI in `/usr/bin/gh` or `/home/ubuntu/.local/bin/gh`. Supply a repository-scoped GitHub credential to the coordinator through `GH_TOKEN` or a private owner-only, single-link file at `/home/ubuntu/.config/generation-supervisor/github.token`. The file is read on demand so access can be restored without a controller restart. Keep it outside campaign state. Missing access keeps the proposal pending. No direct branch push substitutes for a PR.
+Before enabling this on each server, check the following.
+
+* Configure the source repository’s Git identity, the SSH alias in `git@github-matt-vaultic:vaultic-win/jetstreamer.git`, trusted host keys and an operator-owned `SSH_AUTH_SOCK` with a loaded identity. The remote must allow ordinary pushes to the branch. This workflow needs no GitHub CLI, API token, pull request or hosted CI job. A pre-upgrade **legacy PR needs review** ticket stays with the operator.
+* Install the Rust toolchain and cache frozen dependencies in `/home/ubuntu/.cargo/registry`. The non-root controller uses `sudo -n` to launch and stop isolated systemd check units. Verify namespace support and permissions on this host. Each unit runs as the controller user with private networking, read-only inputs, an eight-CPU quota, 24 GiB RAM, zero swap and 16 GiB of temporary storage.
+* Keep authenticated R2 archive and status inventories current for the same destination. They must share a timestamp less than 30 minutes old. Sampling needs at least three verified archive and checksum pairs without a hold, owner or active operation.
+
+#### What the controller checks
+
+1. A stopped lane can submit one syntax-checked, unambiguous replacement in its selected Rust excerpt. Capacity, access, transport and conflict incidents are ineligible. The pinned revision must be an ancestor of the current tip and the production rules must match. An independent merge agent reviews the current source, resolves overlaps and corrects defects. It receives filtered context and has no shell, Git or R2 access.
+2. The controller sorts eligible epochs and randomly picks one from each third. It reads real public R2 ranges pinned by ETag for the header, index, footer and one random eligible bucket per epoch, up to 128 MiB per bucket. It checks framing and checksums, then saves sparse samples. These checks cover only the selected ranges.
+3. The controller builds the affected target with frozen offline Cargo, runs the relevant tests and archive examples, then exercises the candidate reader with chain verification and checks slot order across each sampled bucket. Review, reads, tests and up to two corrections share **one 30-minute budget per proposal**. Each correction must change the edit and pass the checks again using the same samples. A restart or concurrent push does not reset the timer.
+4. At **tested, ready to push**, the controller has saved the tested tree, receipts and exact commits. On the next poll, the controller rechecks the ticket, branch tip and sampled archive identities before pushing the two-parent merge without force. Each controller runs one merge job at a time. Servers with separate state and disjoint campaign ownership can share the branch. If another server advances it, the controller fetches the new tip and retests any outstanding change. It checks remote ancestry after a lost reply or restart to avoid duplicate merges.
+
+#### Merge failures and release
+
+Missing access, stale inventory and unavailable checks can delay the merge until its validation window expires. After expiry, the controller can still check whether an earlier push succeeded. Rejected changes or exhausted correction attempts return to the repair thread. A reader failure, changed object or network error alone cannot establish corruption.
+
+**R2 CORRUPTION** requires an index or bucket checksum mismatch, matching bytes from independent authenticated range reads and an unchanged authenticated archive and sidecar pair. The controller records `confirmed_r2_corruption` against the sampled epoch and blocks further repair merges in that state directory. Inspect `explain --epoch <affected-epoch> --evidence` privately, preserve the evidence and escalate to the archive operator. The alert survives restart. The merge workflow never rewrites R2 objects.
+
+**Merged, awaiting release** means the operator must qualify and bind a release containing the merge. A three-way comparison checks that the repair survived later edits to the same file. Keep the required Git history available locally. A retry also requires a completed goal, the current one-use retry basis, drain and fresh admission checks.
+
+#### Manual checks without publication
+
+From `generation-supervisor`, point `GS_R2_SAMPLE_INVENTORY` to a JSON array of authenticated `r2::Observation` records for eligible epochs in a private, writable directory. Both ignored tests make real range requests. The second tests a disposable reader edit and also needs read-only Git access, a local HEAD reachable from `account-updates`, `/home/ubuntu/.local/bin/codex` and the isolated runner. Neither invokes a model or pushes a commit.
+
+```sh
+export GS_R2_SAMPLE_INVENTORY=/absolute/private/verified-observations.json
+cargo test --locked --lib live_r2_spot_check -- --ignored --nocapture
+cargo test --locked --lib live_merge_checks_without_publication -- --ignored --nocapture
+```
+
+### Inspect a repair session
 
 Use `diagnose` in a private terminal to inspect the session and decision history. Encrypted scratch carries the approved conversation with its epoch. Imported text cannot authorize actions. For the exceptional **operator intervention** state, print and copy the locked resume command. Close that chat before requesting a recheck.
 
