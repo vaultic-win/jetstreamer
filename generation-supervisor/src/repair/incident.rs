@@ -27,7 +27,7 @@ pub(super) fn checked_replay(
             && order.id.to_string() == case.failure["diagnostics"]["actions"][0]["id"]
             && evidence(&db.conn, epoch, "drain", &drain_sha)? == drain
             && digest(&order.plan.worker.sha256, 64)
-            && digest(&order.plan.node.sha256, 64)
+            && digest(&order.replay_node()?.sha256, 64)
             && digest(&t.evidence, 64),
         "unmatched replay receipts"
     );
@@ -91,15 +91,20 @@ pub(crate) fn replay_incident(db: &State, epoch: u64, ticket: &str) -> Result<Op
     } else {
         None
     };
-    Ok(Some(json!({
+    let mut view = json!({
         "epoch":epoch,"attempt":t.attempt,"operation":order.id,"failure_sha256":t.evidence,
         "drain_sha256":drain_sha,"result_sha256":result_sha,"exit":r.exit,"phase":t.failed_phase,
         "exited_at":r.observed,"issued_at":order.issued,"runtime_limit_s":order.runtime,
-        "parent_sha256":order.plan.node.sha256,"worker_sha256":order.plan.worker.sha256,
+        "parent_sha256":order.replay_node()?.sha256,"worker_sha256":order.plan.worker.sha256,
         "memory_limit_bytes":order.memory,"disk_floor_bytes":order.disk_floor,"planner_before_exit":disk,
         "sample_at":sample.at,"last_slot":sample.slot,"transactions":sample.tx,
         "disk_peak_bytes":sample.peak,"guard_reported":guard,"diagnostic":diagnostic,"capture":capture
-    })))
+    });
+    if let Some(sender) = &order.trace_sender {
+        view["base_parent_sha256"] = json!(order.plan.node.sha256);
+        view["trace_source_revision"] = json!(sender.source_revision);
+    }
+    Ok(Some(view))
 }
 
 /// A stopped delivery uses the same signed guardian and drain as replay.

@@ -86,6 +86,7 @@ pub fn bind(db: &State, path: PathBuf, sha256: String) -> Result<()> {
         let active = serde_json::from_slice(&prior.ownership.read()?)?;
         running_renewal(db, &prior, &active, &cfg, &release)?;
     }
+    probe_sender(&release)?;
     let next = db.dir.join(format!(".binding-{}", Uuid::new_v4()));
     publish(&next, &serde_json::to_vec(&pin)?)?;
     fs::rename(next, db.dir.join(PIN))?;
@@ -136,6 +137,35 @@ fn running_renewal(
         active.source_revision == release.source_revision,
         "changed runtime deferred until existing jobs drain"
     );
+    if active.trace_sender != release.trace_sender {
+        // Live opt-in only. A different worker, release scope, renewal,
+        // executable replacement or downgrade requires separate review.
+        let mut expected = serde_json::to_value(active)?;
+        expected["trace_sender"] = json!(release.trace_sender);
+        let mut expected_config = serde_json::to_value(old)?;
+        expected_config["ownership"] = json!(next.ownership);
+        ensure!(
+            active.trace_sender.is_none()
+                && release.trace_sender.is_some()
+                && expected == serde_json::to_value(release)?
+                && expected_config == serde_json::to_value(next)?,
+            "only an isolated first trace enrollment is allowed while jobs are live"
+        );
+        // A replay grant can precede preflight by hours. Don't strand that
+        // grant or clean up its old cache under a different execution image.
+        for &epoch in &old.assigned {
+            if repair::pending_retry(&db.conn, epoch)?.is_some() {
+                let e = db.epoch(epoch)?;
+                repair::check_retry_dispatch(
+                    &db.conn,
+                    &e,
+                    next,
+                    &release.source_revision,
+                    release.trace_sender.as_ref(),
+                )?;
+            }
+        }
+    }
     if old.assigned == next.assigned {
         ensure!(
             same_running_policy(serde_json::to_value(old)?, serde_json::to_value(next)?),
@@ -246,6 +276,7 @@ impl Runtime {
 
     pub fn new(db: &State, cfg: Config) -> Result<Self> {
         let release = reviewed(db, &cfg)?;
+        probe_sender(&release)?;
         let client = r2::LiveR2::from_env(&cfg.destination)?;
         let locks = leases(db, &cfg.destination)?;
         put(
@@ -284,6 +315,7 @@ impl Runtime {
             if running(db)? {
                 running_renewal(db, &prior.cfg, &prior.release, &cfg, &release)?;
             }
+            probe_sender(&release)?;
             prior.release = release;
             prior.cfg = cfg;
         } else {
@@ -293,6 +325,15 @@ impl Runtime {
         slot.as_mut().unwrap().binding = Some(pin);
         Ok(true)
     }
+}
+
+// Exercise the executable only after all policy checks, on bind and on
+// adoption (including restart). Offline configuration checks never run it.
+fn probe_sender(release: &Release) -> Result<()> {
+    if let Some(sender) = &release.trace_sender {
+        sender.probe()?;
+    }
+    Ok(())
 }
 
 fn reviewed(db: &State, c: &Config) -> Result<Release> {
@@ -603,6 +644,10 @@ pub(super) fn report(
             "enrolled":epochs.iter().any(|e|e.epoch==259 && !e.imported && e.private_tail.is_some()),
             "admission":false},
         "disk_only_projection":relief, "cohort_estimates":cohorts,"summary":summary});
+    if let Some(sender) = runtime.and_then(|r| r.release.trace_sender.as_ref()) {
+        data["trace_sender"] =
+            json!({"source_revision":sender.source_revision,"sha256":sender.node.sha256});
+    }
     data["active_range"] = json!(intake.label());
     data["continuing"] = json!(intake.carry);
     data["range_revision"] = json!(intake.revision);
@@ -755,6 +800,7 @@ mod tests {
             valid_until: 12345,
             transfers: BTreeMap::new(),
             offload: None,
+            trace_sender: None,
         };
         let active = release(&old);
         let check = |r: &Release| {
@@ -780,6 +826,93 @@ mod tests {
         assert!(check(&candidate).contains("changed runtime"));
         assert_eq!(db.epoch(233)?, prior);
         assert_eq!(db.epoch(234)?, e);
+        Ok(())
+    }
+
+    #[test]
+    fn trace_enrollment_only_adds_the_sender_and_preserves_pending_grants() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let db = State::open(
+            &tmp.path().join("state"),
+            Some(Campaign::new(node()?, 233, 234, tmp.path().join("data"))?),
+            true,
+        )?;
+        let (old, extended) = extension(tmp.path())?;
+        let active = Release {
+            schema: "generation-supervisor-owner-v1".into(),
+            campaign: db.config.id,
+            node: db.config.node.clone(),
+            boot: boot()?,
+            destination: old.destination.clone(),
+            scratch_cleanup_prefix: None,
+            exclusive: old.assigned.clone(),
+            rules_sha256: old.rules.sha256.clone(),
+            uploader_sha256: old.uploader.sha256.clone(),
+            source_revision: "1".repeat(40),
+            prior_writer_drained: true,
+            conditional_writes_verified: true,
+            valid_until: now() + 86400,
+            transfers: BTreeMap::new(),
+            offload: None,
+            trace_sender: None,
+        };
+        let previous_hash = sha(serde_json::to_vec(&json!([
+            old.uploader,
+            old.rules,
+            old.replay,
+            active.source_revision
+        ]))?);
+        assert_eq!(old.runtime_hash(&active)?, previous_hash);
+        assert!(serde_json::to_value(&active)?.get("trace_sender").is_none());
+        let mut next = old.clone();
+        next.ownership = extended.ownership;
+        let mut proposed = active.clone();
+        proposed.trace_sender = Some(executor::TraceSender {
+            node: replay::Bound {
+                path: tmp.path().join("new"),
+                sha256: sha("new"),
+            },
+            source_revision: "2".repeat(40),
+            base_node_sha256: old.replay.node.sha256.clone(),
+            workers: old
+                .replay
+                .workers
+                .iter()
+                .map(|(k, v)| (k.clone(), v.sha256.clone()))
+                .collect(),
+        });
+        proposed
+            .trace_sender
+            .as_ref()
+            .unwrap()
+            .validate(&next.replay)?;
+        running_renewal(&db, &old, &active, &next, &proposed)?;
+        assert_ne!(next.runtime_hash(&proposed)?, previous_hash);
+        let mut mixed = next.clone();
+        mixed.limits.max_lanes += 1;
+        assert!(running_renewal(&db, &old, &active, &mixed, &proposed).is_err());
+        for change in [
+            |r: &mut Release| r.valid_until += 1,
+            |r: &mut Release| {
+                r.exclusive.insert(234);
+            },
+            |r: &mut Release| {
+                r.offload = Some(r2::Bound {
+                    path: "/test/different".into(),
+                    sha256: sha("different"),
+                })
+            },
+        ] {
+            let mut mixed = proposed.clone();
+            change(&mut mixed);
+            assert!(running_renewal(&db, &old, &active, &next, &mixed).is_err());
+        }
+        assert!(running_renewal(&db, &next, &proposed, &old, &active).is_err());
+        let mut changed = proposed.clone();
+        changed.trace_sender.as_mut().unwrap().source_revision = "3".repeat(40);
+        assert!(running_renewal(&db, &next, &proposed, &next, &changed).is_err());
+        put(&db.conn, "lane-retry-pending:233", &sha("missing grant"))?;
+        assert!(running_renewal(&db, &old, &active, &next, &proposed).is_err());
         Ok(())
     }
 

@@ -95,6 +95,7 @@ fn validate(db: &State, e: &Epoch, run: &Run, order: &Order) -> Result<()> {
             && order.dir == db.dir.join("ops").join(order.id.to_string()),
         "diagnostic binding mismatch"
     );
+    order.replay_node()?;
     order.check_diagnostic_limits()
 }
 
@@ -134,6 +135,11 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
         "original":run.original,"operation":run.operation,"spec_sha256":run.spec,
         "started":order.issued,
         "state":"running","production":false});
+    if let Some(sender) = &order.trace_sender {
+        view["parent_sha256"] = json!(sender.node.sha256);
+        view["base_parent_sha256"] = json!(order.plan.node.sha256);
+        view["trace_source_revision"] = json!(sender.source_revision);
+    }
     let sample = if let Some(hash) = &run.receipt {
         let proof = receipt(&db.conn, n, "diagnostic_drain", hash)?;
         let raw: String = db.conn.query_row(
@@ -461,6 +467,7 @@ fn launch(
         generation: db.generation,
         attempt: e.attempt,
         plan: p,
+        trace_sender: release.trace_sender.clone(),
         action: Action::DiagnosticReplay {
             snapshot: Box::new(source),
             stall_timeout_secs: Some(executor::stall::SECONDS),

@@ -68,7 +68,7 @@ pub struct Config {
 }
 /// An operator release is a separate input from a recommendation in a
 /// forecast. A transfer from another controller must name its drain.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Release {
     pub schema: String,
@@ -90,6 +90,9 @@ pub struct Release {
     pub transfers: BTreeMap<u64, r2::Bound>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offload: Option<r2::Bound>,
+    /// Explicit permission for newly issued orders only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace_sender: Option<executor::TraceSender>,
 }
 pub fn load_config(db: &State, path: &Path, hash: &str) -> Result<Config> {
     let bytes = fs::read(path)?;
@@ -142,12 +145,18 @@ impl Config {
     /// Bind reviewed code separately from the time-limited release. Renewing
     /// the same host and artifact identities must not roll back a repair.
     fn runtime_hash(&self, r: &Release) -> Result<String> {
-        Ok(sha(serde_json::to_vec(&json!([
-            self.uploader,
-            self.rules,
-            self.replay,
-            r.source_revision
-        ]))?))
+        let mut pins = vec![
+            json!(self.uploader),
+            json!(self.rules),
+            json!(self.replay),
+            json!(r.source_revision),
+        ];
+        // Preserve every pre-trace approval. A later approved code repair
+        // also pins the exact executable that will actually process entries.
+        if let Some(sender) = &r.trace_sender {
+            pins.push(json!(sender));
+        }
+        Ok(sha(serde_json::to_vec(&pins)?))
     }
     /// Generate the release candidate from the whole inventory. The prior
     /// template assignment is deliberately ignored. This never starts work.
@@ -246,6 +255,10 @@ impl Config {
                 self.repairs.revision == r.source_revision,
                 "repair base differs from release"
             )
+        }
+        if let Some(sender) = &r.trace_sender {
+            sender.validate(&self.replay)?;
+            sender.node.executable()?;
         }
         self.rules.verify()?;
         self.uploader.verify()?;
@@ -838,7 +851,13 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
         if !gate(
             &db.conn,
             &format!("retry:{n}"),
-            repair::check_retry_dispatch(&db.conn, &e, cfg, &release.source_revision),
+            repair::check_retry_dispatch(
+                &db.conn,
+                &e,
+                cfg,
+                &release.source_revision,
+                release.trace_sender.as_ref(),
+            ),
         )? {
             continue;
         }
@@ -1477,7 +1496,13 @@ fn admit(
         if !gate(
             &db.conn,
             &format!("retry:{}", e.epoch),
-            repair::check_retry_dispatch(&db.conn, &e, cfg, &release.source_revision),
+            repair::check_retry_dispatch(
+                &db.conn,
+                &e,
+                cfg,
+                &release.source_revision,
+                release.trace_sender.as_ref(),
+            ),
         )? {
             continue;
         }
@@ -1563,6 +1588,11 @@ fn admit(
                 id,
                 generation: db.generation,
                 attempt: e.attempt,
+                trace_sender: if matches!(action, Action::Replay) {
+                    release.trace_sender.clone()
+                } else {
+                    None
+                },
                 plan: replay,
                 action,
                 node: db.config.node.clone(),
@@ -2158,13 +2188,15 @@ mod retirement;
 fn retire(
     db: &State,
     cfg: &Config,
-    revision: &str,
+    release: &Release,
     preferred: Option<storage::ResumeRequest>,
-    release_until: (i64, bool),
-    pin: Option<&r2::Bound>,
 ) -> Result<storage::Maintenance> {
     let entries = storage::explain(&db.conn, &db.config.node)?;
-    retirement::sweep_failed_bound(db, &entries, Some((cfg, revision)))?;
+    retirement::sweep_failed_bound(
+        db,
+        &entries,
+        Some((cfg, &release.source_revision, release.trace_sender.as_ref())),
+    )?;
     // No implicit adoption of existing local directories, even if a legacy
     // directory happens to have the right basename or its process disappears.
     for e in db
@@ -2255,7 +2287,15 @@ fn retire(
             }
         }
     }
-    let offload = pin.map(|p| storage::Offload::load(db, p)).transpose()?;
+    let release_until = (
+        release.valid_until,
+        release.scratch_cleanup_prefix.as_deref() == Some(storage::ScratchScope::SHARED_PREFIX),
+    );
+    let offload = release
+        .offload
+        .as_ref()
+        .map(|p| storage::Offload::load(db, p))
+        .transpose()?;
     storage::rotate(
         db,
         &cfg.limits,
@@ -3233,22 +3273,9 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 {
                     let other = db.maintenance()?;
                     let config = cfg.clone();
-                    let revision = release.source_revision.clone();
-                    let until = (
-                        release.valid_until,
-                        release.scratch_cleanup_prefix.as_deref()
-                            == Some(storage::ScratchScope::SHARED_PREFIX),
-                    );
-                    let offload = release.offload.clone();
+                    let release = release.clone();
                     maintenance = Some(thread::spawn(move || {
-                        retire(
-                            &other,
-                            &config,
-                            &revision,
-                            preferred,
-                            until,
-                            offload.as_ref(),
-                        )
+                        retire(&other, &config, &release, preferred)
                     }));
                     last_gc = now();
                 }

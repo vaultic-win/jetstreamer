@@ -6,6 +6,10 @@ use super::*;
 // binds its image, qualification.json (exact_source) and source.SHA256SUMS.
 // These identify deployment records, not a reproduction or a retry basis.
 const NODE_IMAGE: &str = "71c4ab059f8b08a9ba0321f5f038db1acd4483c2c2da799bc9bcce89bc8e9471";
+// Only this exact probe-qualified deployment can select the alternate Git
+// sources. Never treat the base image's seal as a seal on the trace build.
+const TRACE_NODE: &str = "412678229c6b5eb3da5e1ba0f51d878409157bd0";
+const TRACE_IMAGE: &str = "e9085dd00a253663ca141c74428bfeace6e9f72c016060f5772bd18221cef1a4";
 const WORKER_IMAGE: &str = "a09800fd088aaa3086387a2f0d1aba4b311ba1c92b1d0d1d84e2154e9a727e25";
 const NODE_SEAL: &str = "3c5af751221b95ea0b535e090c373ddcb73a06f2e1d7783a8c7abade64c7df1c";
 const WORKER_SEAL: &str = "388680eef161e5808d425011a0758c36ffdc2dc9ce3a57218ef74d1fab77ba03";
@@ -291,21 +295,39 @@ pub(super) fn supplement(
     let incident = &request["incident"];
     if focus == Focus::Delivery
         || request["runtime_selection"]["runtime"] != "solana-v1.8.11"
-        || incident["parent_sha256"] != NODE_IMAGE
         || incident["worker_sha256"] != WORKER_IMAGE
     {
         return;
     }
+    let node =
+        if incident["parent_sha256"] == NODE_IMAGE && incident["trace_source_revision"].is_null() {
+            NODE
+        } else if incident["parent_sha256"] == TRACE_IMAGE
+            && incident["base_parent_sha256"] == NODE_IMAGE
+            && incident["trace_source_revision"] == TRACE_NODE
+        {
+            TRACE_NODE
+        } else {
+            return;
+        };
+    // Each source group names the node or worker role. Resolve all node
+    // references together, even protocol and queue excerpts on later turns.
+    let mut load = |role: &str, path: &str| load(if role == NODE { node } else { role }, path);
     let follow_up = request["cycle"].as_u64().is_some_and(|cycle| cycle > 1);
     let show_queue = follow_up
         && matches!(focus, Focus::Replay | Focus::Guard | Focus::Response)
         && queue_clue(request);
     let mut extra = json!({});
     let mut build = json!({
-        "node_revision":NODE, "node_seal_sha256":NODE_SEAL,
+        "node_revision":node,
         "worker_revision":WORKER, "worker_seal_sha256":WORKER_SEAL,
         "scope":"Deployment sources for the ordered images only. Runtime selection describes the plan, not observed execution. Source alone cannot identify the failing branch. Only the current target can receive an edit."
     });
+    if node == NODE {
+        build["node_seal_sha256"] = json!(NODE_SEAL);
+    } else {
+        build["trace_node_sha256"] = json!(TRACE_IMAGE);
+    }
     if let Ok(src) = load(NODE, "jetstreamer-node/src/compatibility.rs") {
         build["runtime_range"] = json!(reference(
             &src,
@@ -488,6 +510,36 @@ mod tests {
             supplement(&mut v, Focus::Replay, |_, _| unreachable!());
             assert_eq!(v, original);
         }
+    }
+
+    #[test]
+    fn traced_incidents_use_only_the_qualified_node_and_original_worker_sources() {
+        let mut v = prompt();
+        let request = &mut v["evidence"]["request"];
+        request["cycle"] = json!(2);
+        request["incident"]["parent_sha256"] = json!(TRACE_IMAGE);
+        request["incident"]["base_parent_sha256"] = json!(NODE_IMAGE);
+        request["incident"]["trace_source_revision"] = json!(TRACE_NODE);
+        for field in [
+            "base_parent_sha256",
+            "parent_sha256",
+            "trace_source_revision",
+            "worker_sha256",
+        ] {
+            let mut changed = v.clone();
+            changed["evidence"]["request"]["incident"][field] = json!("0".repeat(64));
+            supplement(&mut changed, Focus::Replay, |_, _| unreachable!());
+        }
+        let mut roles = std::collections::BTreeSet::new();
+        supplement(&mut v, Focus::Replay, |rev, _| {
+            roles.insert(rev.to_owned());
+            bail!("missing optional excerpt")
+        });
+        assert_eq!(roles, [TRACE_NODE.to_owned(), WORKER.to_owned()].into());
+        let info = &v["read_only_references"]["ordered_build"];
+        assert_eq!(info["node_revision"], TRACE_NODE);
+        assert_eq!(info["trace_node_sha256"], TRACE_IMAGE);
+        assert!(info.get("node_seal_sha256").is_none());
     }
 
     #[test]

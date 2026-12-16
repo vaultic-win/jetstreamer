@@ -1,6 +1,7 @@
 //! The guardian is already a separate process. Give only its replay child
 //! this anonymous channel. Never mix telemetry with the worker protocol,
 //! the transport retry classifier, or a successful result.
+pub(super) mod probe;
 use super::*;
 use std::{
     io::ErrorKind,
@@ -230,6 +231,24 @@ fn listen(socket: UnixDatagram, stop: &AtomicBool, scope: Scope, counters: telem
     }
 }
 
+fn inherit(cmd: &mut Command, tx: &UnixDatagram) -> Result<()> {
+    tx.set_nonblocking(true)?;
+    let fd = tx.as_raw_fd();
+    ensure!(fd > 2, "replay channel overlaps stdio");
+    cmd.env(FD_ENV, fd.to_string());
+    // SAFETY: the descriptor stays live through spawn, only the child
+    // clears CLOEXEC, and fcntl is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(())
+}
+
 pub(super) fn spawn(
     mut cmd: Command,
     order: &Order,
@@ -240,9 +259,7 @@ pub(super) fn spawn(
     }
     let (rx, tx) = UnixDatagram::pair()?;
     rx.set_read_timeout(Some(Duration::from_millis(50)))?;
-    tx.set_nonblocking(true)?;
-    let fd = tx.as_raw_fd();
-    ensure!(fd > 2, "replay channel overlaps stdio");
+    inherit(&mut cmd, &tx)?;
     let scope = Scope::new(order);
     counters
         .lock()
@@ -259,17 +276,6 @@ pub(super) fn spawn(
         stop,
         reader: Some(reader),
     };
-    cmd.env(FD_ENV, fd.to_string());
-    // SAFETY: the descriptor stays live through spawn, only the child
-    // clears CLOEXEC, and fcntl is async-signal-safe.
-    unsafe {
-        cmd.pre_exec(move || {
-            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
     Ok((cmd.spawn()?, Some(listener)))
 }
 

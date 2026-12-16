@@ -1,0 +1,220 @@
+//! Exercise both ends of the real trace channel before accepting a sender.
+//! This command takes no replay inputs and must never inherit cloud credentials.
+use super::{
+    Frame, MAX_FRAME, Receiver, Scope, Stage, inherit,
+    wire::{Counts, Entry},
+};
+use crate::replay::Bound;
+use anyhow::{Result, ensure};
+use std::{
+    io::{ErrorKind, Read},
+    os::{
+        fd::OwnedFd,
+        unix::net::{UnixDatagram, UnixStream},
+    },
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+const EPOCH: u64 = 253;
+const SLOT: u64 = 109_296_042;
+
+fn expected() -> [Frame; 9] {
+    use Stage::{Applied, Execute, Failure, Sample, Start, Verify};
+    let entry = |index| Entry {
+        slot: SLOT,
+        entry: index,
+        tx_start: index * 2,
+        tx_count: 2,
+    };
+    let initial = Counts {
+        latest_slot: SLOT - 1,
+        last_tx_slot: SLOT - 1,
+        last_entry_slot: SLOT - 1,
+        last_block_meta_slot: SLOT - 1,
+        last_account_update_slot: SLOT - 1,
+        ..Counts::default()
+    };
+    let terminal = Counts {
+        latest_slot: SLOT + 7,
+        last_tx_slot: SLOT + 7,
+        last_entry_slot: SLOT + 6,
+        last_block_meta_slot: SLOT + 5,
+        last_account_update_slot: SLOT,
+        tx_count: 1,
+        account_update_count: 1,
+    };
+    let stages = [
+        Sample, Start, Execute, Verify, Applied, Start, Execute, Verify, Failure,
+    ];
+    std::array::from_fn(|i| Frame {
+        version: 1,
+        seq: i as u64 + 1,
+        epoch: EPOCH,
+        stage: stages[i],
+        activity: match stages[i] {
+            Sample => None,
+            Failure => Some(Verify),
+            stage => Some(stage),
+        },
+        current: match i {
+            1..=3 => Some(entry(0)),
+            5.. => Some(entry(1)),
+            _ => None,
+        },
+        applied: (i >= 4).then_some(entry(0)),
+        counts: if stages[i] == Failure {
+            terminal
+        } else {
+            initial
+        },
+    })
+}
+
+fn verify(rx: UnixDatagram, revision: &str, stdout: &[u8], stderr: &[u8]) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Report {
+        schema: String,
+        source_revision: String,
+    }
+    let report: Report = serde_json::from_slice(stdout)?;
+    ensure!(
+        report.schema == "jetstreamer-replay-trace-probe-v1" && report.source_revision == revision,
+        "trace sender build mismatch"
+    );
+    let scope = Scope {
+        first: EPOCH,
+        through: EPOCH,
+    };
+    let mut receiver = Receiver {
+        scope: Some(scope),
+        ..Receiver::default()
+    };
+    let mut buf = [0; MAX_FRAME + 1];
+    rx.set_nonblocking(true)?;
+    for frame in expected() {
+        let n = rx.recv(&mut buf)?;
+        receiver.observe(scope, &buf[..n]);
+        ensure!(
+            receiver.latest() == Some(frame) && receiver.rejected == 0,
+            "unexpected trace probe frame {}",
+            frame.seq
+        );
+    }
+    ensure!(
+        matches!(rx.recv(&mut buf), Err(e) if e.kind() == ErrorKind::WouldBlock),
+        "extra trace probe frame"
+    );
+    if let Some(line) = stderr.strip_suffix(b"\n")
+        && !line.contains(&b'\n')
+    {
+        receiver.stderr(line);
+    }
+    ensure!(
+        receiver.backup.map(|(frame, _)| frame) == receiver.latest(),
+        "trace failure fallback differs from socket"
+    );
+    Ok(())
+}
+
+// Both expected replies fit in one small write each. After exit, reject held
+// writers and excessive output rather than waiting indefinitely for EOF.
+fn read_reply(stream: UnixStream) -> Result<Vec<u8>> {
+    stream.set_nonblocking(true)?;
+    let mut bytes = Vec::new();
+    stream.take(2049).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 2048, "oversized trace probe reply");
+    Ok(bytes)
+}
+
+pub(crate) fn check(node: &Bound, revision: &str) -> Result<()> {
+    ensure!(
+        revision.len() == 40
+            && revision
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "invalid trace sender revision"
+    );
+    node.executable()?;
+    let (rx, tx) = UnixDatagram::pair()?;
+    let (stdout, out) = UnixStream::pair()?;
+    let (stderr, err) = UnixStream::pair()?;
+    let mut cmd = Command::new(&node.path);
+    cmd.env_clear()
+        .arg("--probe-replay-trace")
+        .stdin(Stdio::null())
+        .stdout(OwnedFd::from(out))
+        .stderr(OwnedFd::from(err));
+    inherit(&mut cmd, &tx)?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut child = cmd.spawn()?;
+    drop(cmd);
+    drop(tx);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                ensure!(status.success(), "trace probe failed");
+                break;
+            }
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            result => {
+                let _ = child.kill();
+                child.wait()?;
+                result?;
+                anyhow::bail!("trace probe timeout");
+            }
+        }
+    }
+    verify(rx, revision, &read_reply(stdout)?, &read_reply(stderr)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::executor::trace::wire::FAILURE_PREFIX;
+    use std::io::Write;
+
+    #[test]
+    fn check_all_frames_and_independent_failure_copy() -> Result<()> {
+        let frames = expected();
+        let report = br#"{"schema":"jetstreamer-replay-trace-probe-v1","source_revision":"abc"}"#;
+        let mut line = FAILURE_PREFIX.to_vec();
+        serde_json::to_writer(&mut line, &frames[8])?;
+        line.push(b'\n');
+        let run = |sent: &[Frame], rev: &str, stderr: &[u8]| {
+            let (rx, tx) = UnixDatagram::pair()?;
+            tx.set_nonblocking(true)?;
+            for frame in sent {
+                tx.send(&serde_json::to_vec(frame)?)?;
+            }
+            drop(tx);
+            verify(rx, rev, report, stderr)
+        };
+        run(&frames, "abc", &line)?;
+        for i in 0..frames.len() {
+            let mut changed = frames;
+            changed[i].counts.tx_count += 1;
+            assert!(run(&changed, "abc", &line).is_err());
+        }
+        assert!(run(&frames[..8], "abc", &line).is_err());
+        assert!(run(&[frames.as_slice(), &frames[..1]].concat(), "abc", &line).is_err());
+        assert!(run(&frames, "def", &line).is_err());
+        assert!(run(&frames, "abc", b"").is_err());
+        assert!(run(&frames, "abc", &[line.as_slice(), &line].concat()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn reject_oversize_or_open_probe_streams() -> Result<()> {
+        let (reader, writer) = UnixStream::pair()?;
+        assert!(read_reply(reader).is_err());
+        drop(writer);
+        let (reader, mut writer) = UnixStream::pair()?;
+        writer.write_all(&[0; 2049])?;
+        drop(writer);
+        assert!(read_reply(reader).is_err());
+        Ok(())
+    }
+}

@@ -522,6 +522,7 @@ fn intent(
         disk_floor: 1,
         budget: 10,
         image: sha("test"),
+        trace_sender: None,
     };
     private(&o.dir)?;
     let owner = Owner {

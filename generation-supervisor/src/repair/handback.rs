@@ -1,7 +1,11 @@
 //! Only the coordinator can mint a retry opportunity. The agent can return
 //! the exact token, never choose an operation, command, limit or release.
 use super::*;
-use crate::{engine, executor::Action, planner, replay, storage};
+use crate::{
+    engine,
+    executor::{Action, TraceSender},
+    planner, replay, storage,
+};
 use incident::Incident;
 use state::{get, put};
 
@@ -121,9 +125,10 @@ fn dispatch_scope(
     cfg: &engine::Config,
     plan: &replay::ReplayPlan,
     revision: &str,
+    sender: Option<&TraceSender>,
 ) -> Result<String> {
     let l = &cfg.limits;
-    Ok(sha(serde_json::to_vec(&(
+    let scope = (
         plan,
         cfg.replay.private_tails.get(&plan.epoch),
         &cfg.destination,
@@ -138,7 +143,13 @@ fn dispatch_scope(
         l.guard_margin,
         l.staging,
         l.vm_maps,
-    ))?))
+    );
+    // Keep old pending receipts byte-compatible. The sender constrains the
+    // approved dispatch, never the correction or its single-use fingerprint.
+    Ok(sha(match sender {
+        Some(pin) => serde_json::to_vec(&(scope, pin))?,
+        None => serde_json::to_vec(&scope)?,
+    }))
 }
 
 fn pending_key(epoch: u64) -> String {
@@ -156,12 +167,20 @@ pub(crate) fn check_retry_dispatch(
     e: &Epoch,
     cfg: &engine::Config,
     revision: &str,
+    sender: Option<&TraceSender>,
 ) -> Result<()> {
     let Some(receipt) = pending_retry(c, e.epoch)? else {
         return Ok(());
     };
     let plan = cfg.plan(e.epoch)?;
-    check_pending(c, e, &receipt, &dispatch_scope(cfg, &plan, revision)?)
+    // A pending delivery can only resume in LocalChecks. It runs no replay node.
+    let sender = sender.filter(|_| e.phase != Phase::LocalChecks);
+    check_pending(
+        c,
+        e,
+        &receipt,
+        &dispatch_scope(cfg, &plan, revision, sender)?,
+    )
 }
 
 fn check_pending(c: &Connection, e: &Epoch, receipt: &str, scope: &str) -> Result<()> {
@@ -517,7 +536,15 @@ fn grant(db: &State, cfg: &engine::Config, epoch: u64, ticket: &str) -> Result<O
         db.generation,
         &case.ticket,
         &release,
-        dispatch_scope(cfg, &p, &current.source_revision)?,
+        dispatch_scope(
+            cfg,
+            &p,
+            &current.source_revision,
+            current
+                .trace_sender
+                .as_ref()
+                .filter(|_| matches!(case.order.action, Action::Replay)),
+        )?,
         &proof,
         reason,
     )?;
@@ -666,12 +693,36 @@ pub(super) mod tests {
         Ok(cfg)
     }
 
+    fn trace_sender(plan: &replay::ReplayPlan) -> Result<TraceSender> {
+        Ok(TraceSender {
+            node: replay::Bound {
+                path: "/test/instrumented".into(),
+                sha256: sha("instrumented"),
+            },
+            source_revision: "d".repeat(40),
+            base_node_sha256: plan.node.sha256.clone(),
+            workers: BTreeMap::from([(
+                replay::runtime(plan.epoch)?.into(),
+                plan.worker.sha256.clone(),
+            )]),
+        })
+    }
+
     // Stage and consume a synthetic correction in the same transaction as
     // the engine's test disposition. The controller and drain are genuine.
     pub(crate) fn approve_replay_for_test(
         db: &State,
         epoch: u64,
         id: &str,
+    ) -> Result<engine::Config> {
+        approve_with_sender(db, epoch, id, None)
+    }
+
+    fn approve_with_sender(
+        db: &State,
+        epoch: u64,
+        id: &str,
+        sender: Option<&TraceSender>,
     ) -> Result<engine::Config> {
         let c = &db.conn;
         let case = incident::lane(db, epoch, id)?.unwrap();
@@ -681,7 +732,7 @@ pub(super) mod tests {
             db.generation,
             &t,
             "release",
-            dispatch_scope(&cfg, &cfg.plan(epoch)?, "approved")?,
+            dispatch_scope(&cfg, &cfg.plan(epoch)?, "approved", sender)?,
             &json!(["replay", "runtime", cfg.limits.max_runtime_secs]),
             "new runtime",
         )?;
@@ -874,7 +925,7 @@ pub(super) mod tests {
         assert!(replay_incident(&db, n, &ticket)?.is_none());
         let t = lookup(&db.conn, &ticket)?;
         let mut cfg = config(&case.order.plan)?;
-        let scope = dispatch_scope(&cfg, &cfg.plan(n)?, "approved")?;
+        let scope = dispatch_scope(&cfg, &cfg.plan(n)?, "approved", None)?;
         let g = Grant::new(
             db.generation,
             &t,
@@ -895,15 +946,61 @@ pub(super) mod tests {
         put(&db.conn, &g.marker(n), &receipt)?;
         put(&db.conn, &pending_key(n), &receipt)?;
         e.phase = Phase::LocalChecks;
-        check_retry_dispatch(&db.conn, &e, &cfg, "approved")?;
+        check_retry_dispatch(&db.conn, &e, &cfg, "approved", None)?;
+        let sender = trace_sender(&cfg.plan(n)?)?;
+        check_retry_dispatch(&db.conn, &e, &cfg, "approved", Some(&sender))?;
         assert!(replay_restart(&db, &e, &receipt).is_err());
         e.artifacts.swap(0, 2);
-        assert!(check_retry_dispatch(&db.conn, &e, &cfg, "approved").is_err());
+        assert!(check_retry_dispatch(&db.conn, &e, &cfg, "approved", None).is_err());
         e.artifacts.swap(0, 2);
         cfg.uploader.sha256 = sha("old uploader");
-        assert!(check_retry_dispatch(&db.conn, &e, &cfg, "approved").is_err());
+        assert!(check_retry_dispatch(&db.conn, &e, &cfg, "approved", None).is_err());
         db.conn.execute("UPDATE effects SET kind='warmup'", [])?;
         assert!(lane_incident(&db, n, &ticket)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_trace_sender_pins_a_retry_but_cannot_justify_or_repeat_it() -> Result<()> {
+        let (_root, db, n, id) = engine::review_fixture(None)?;
+        let mut case = incident::lane(&db, n, &id)?.unwrap();
+        let plan = case.order.plan.clone();
+        let sender = trace_sender(&plan)?;
+        case.order.trace_sender = Some(sender.clone());
+        assert_eq!(case.order.replay_node()?, &sender.node);
+        assert!(correction(&case, &plan, &sha("upload"), &planner::Limits::default())?.is_none());
+
+        let cfg = db.transaction(|_| approve_with_sender(&db, n, &id, Some(&sender)))?;
+        let c = &db.conn;
+        let mut e = db.epoch(n)?;
+        e.phase = Phase::Reconcile;
+        e.artifacts.clear();
+        check_retry_dispatch(c, &e, &cfg, "approved", Some(&sender))?;
+        assert!(check_retry_dispatch(c, &e, &cfg, "approved", None).is_err());
+        for edit in [
+            |s: &mut TraceSender| s.node.path = "/test/other".into(),
+            |s: &mut TraceSender| s.node.sha256 = sha("other"),
+            |s: &mut TraceSender| s.source_revision = "e".repeat(40),
+            |s: &mut TraceSender| s.base_node_sha256 = sha("other"),
+            |s: &mut TraceSender| s.workers.clear(),
+        ] {
+            let mut other = sender.clone();
+            edit(&mut other);
+            assert!(check_retry_dispatch(c, &e, &cfg, "approved", Some(&other)).is_err());
+        }
+        let receipt = pending_retry(c, n)?.unwrap();
+        let proof = evidence(c, n, "lane_retry", &receipt)?;
+        let traced: Grant = serde_json::from_value(proof["grant"].clone())?;
+        let untraced = Grant::new(
+            db.generation,
+            &case.ticket,
+            "release",
+            dispatch_scope(&cfg, &cfg.plan(n)?, "approved", None)?,
+            &json!(["replay", "runtime", cfg.limits.max_runtime_secs]),
+            "new runtime",
+        )?;
+        assert_ne!(traced.id, untraced.id);
+        assert_eq!(traced.marker(n), untraced.marker(n));
         Ok(())
     }
 
@@ -945,7 +1042,7 @@ pub(super) mod tests {
         let t = lookup(&db.conn, &id)?;
         let mut cfg = config(&incident::lane(&db, n, &id)?.unwrap().order.plan)?;
         cfg.limits.max_runtime_secs = 200;
-        let scope = dispatch_scope(&cfg, &cfg.plan(n)?, "approved")?;
+        let scope = dispatch_scope(&cfg, &cfg.plan(n)?, "approved", None)?;
         let fix = json!(["replay", "runtime", 200]);
         let grant = |generation, t: &Ticket| {
             Grant::new(generation, t, "release", scope.clone(), &fix, "new limit")
@@ -1005,20 +1102,22 @@ pub(super) mod tests {
         e.artifacts.clear();
         cfg.ownership.sha256 = sha("renewed");
         cfg.limits.max_lanes += 1;
-        check_retry_dispatch(c, &e, &cfg, "approved")?;
+        check_retry_dispatch(c, &e, &cfg, "approved", None)?;
+        let sender = trace_sender(&cfg.plan(n)?)?;
+        assert!(check_retry_dispatch(c, &e, &cfg, "approved", Some(&sender)).is_err());
         e.phase = Phase::Warmup;
         e.attempt += 1;
         e.artifacts = vec![Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
-        check_retry_dispatch(c, &e, &cfg, "approved")?;
-        assert!(check_retry_dispatch(c, &e, &cfg, "other").is_err());
+        check_retry_dispatch(c, &e, &cfg, "approved", None)?;
+        assert!(check_retry_dispatch(c, &e, &cfg, "other", None).is_err());
         e.attempt += 1;
-        assert!(check_retry_dispatch(c, &e, &cfg, "approved").is_err());
+        assert!(check_retry_dispatch(c, &e, &cfg, "approved", None).is_err());
         e.attempt -= 1;
         cfg.limits.max_runtime_secs -= 1;
-        assert!(check_retry_dispatch(c, &e, &cfg, "approved").is_err());
+        assert!(check_retry_dispatch(c, &e, &cfg, "approved", None).is_err());
         cfg.limits.max_runtime_secs += 1;
         cfg.replay.node.sha256 = sha("reverted");
-        assert!(check_retry_dispatch(c, &e, &cfg, "approved").is_err());
+        assert!(check_retry_dispatch(c, &e, &cfg, "approved", None).is_err());
         assert!(clear_retry_dispatch(c, n).is_err());
         db.transaction(|c| clear_retry_dispatch(c, n))?;
         assert!(get::<String>(c, &pending_key(n))?.is_none());

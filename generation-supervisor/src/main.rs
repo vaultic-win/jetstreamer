@@ -184,6 +184,19 @@ enum Cmd {
     },
     /// Show capacity and admission decisions from the last planning cycle.
     Routes,
+    /// Probe a sealed trace sender without starting replay. Prints the optional release field.
+    QualifyTrace {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, value_parser=parse_review)]
+        config_sha256: String,
+        #[arg(long)]
+        node: PathBuf,
+        #[arg(long, value_parser=parse_review)]
+        sha256: String,
+        #[arg(long)]
+        revision: String,
+    },
     /// Inspect one epoch's replay inputs offline, even before a release exists.
     CheckInputs {
         #[arg(long)]
@@ -447,6 +460,23 @@ fn main() -> Result<()> {
             let c = engine::load_config(&db, &config, &sha256)?;
             engine::approve(&db, &c, &sha256, epoch, &ticket, &patch, &proof)
         }
+        Cmd::QualifyTrace {
+            config,
+            config_sha256,
+            node,
+            sha256,
+            revision,
+        } => {
+            let db = State::open(&dir, None, false)?;
+            let cfg = engine::load_config(&db, &config, &config_sha256)?;
+            cfg.verify_inputs(&db)?;
+            let sender = generation_supervisor::executor::TraceSender::qualify(
+                &cfg.replay,
+                replay::Bound { path: node, sha256 },
+                revision,
+            )?;
+            print(&sender)
+        }
         Cmd::Check { config, sha256 } => {
             let db = State::open(&dir, None, false)?;
             let c = engine::load_config(&db, &config, &sha256)?;
@@ -637,6 +667,7 @@ fn main() -> Result<()> {
                         valid_until: 0,
                         transfers: Default::default(),
                         offload: None,
+                        trace_sender: None,
                     })
                 }
                 Cmd::Bind { config, sha256 } => {

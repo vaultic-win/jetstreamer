@@ -1498,6 +1498,7 @@ mod tests {
             disk_floor: 1,
             budget: 10,
             image: state::sha("fixture"),
+            trace_sender: None,
         }
     }
 

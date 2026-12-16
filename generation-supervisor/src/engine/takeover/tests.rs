@@ -53,6 +53,7 @@ impl Fixture {
             transfers: Default::default(),
             scratch_cleanup_prefix: None,
             offload: None,
+            trace_sender: None,
             uploader_sha256: sha("uploader"),
             rules_sha256: sha("rules"),
             source_revision: "a".repeat(40),

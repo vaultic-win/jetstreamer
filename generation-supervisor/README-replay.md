@@ -124,6 +124,18 @@ generation-supervisor --state /srv/campaign/state check --config /srv/campaign/c
 generation-supervisor --state /srv/campaign/state run --once
 ```
 
+### Enable crash telemetry for new replay orders
+
+A controller can enroll an instrumented node while existing workers finish on their original executables. Use a separate immutable, reviewed node build compatible with the existing workers and manifests. Run the qualification against the approved configuration.
+
+```text
+generation-supervisor --state /srv/campaign/state qualify-trace --config /srv/campaign/config.json --config-sha256 <current-config-digest> --node /srv/campaign/bin/traced-node --sha256 <node-digest> --revision <full-node-commit>
+```
+
+The command clears the child environment and runs a synthetic two-entry probe. It checks nine ordered messages on the private socket and the matching failure line on stderr. It opens no snapshot and starts no replay. The probe tests the diagnostic channel only. Verify normal replay compatibility independently.
+
+Add the returned object as `trace_sender` to a new copy of the ownership release. Update only the `ownership` path and digest in a new config. With a following controller, use `bind --config <new-config-path> --sha256 <new-config-digest>` after review. Check `routes` for the accepted trace revision and digest. Binding and controller adoption repeat the probe. Active orders, including the second member of a private cohort, keep their original node. A pending replay retry remains tied to the approved image. Tracing alone never authorizes a retry.
+
 ## Set up Google Cloud
 
 Use the actual download user's canonical, writable `0700` SDK directory. Keep the SDK configuration private. Avoid impersonation, credential overrides, custom storage endpoints and Application Default Credentials. The following command accepts the config or its `replay` object. It makes a **real metadata request** against the exact snapshot generation. A successful check saves the binding locally.

@@ -294,6 +294,7 @@ fn scope_drain() {
         disk_floor: 1,
         budget: 1000000,
         image: sha(fs::read(BIN).unwrap()),
+        trace_sender: None,
     };
     let raw = serde_json::to_vec(&order).unwrap();
     publish(&dir.join("order.json"), &raw).unwrap();

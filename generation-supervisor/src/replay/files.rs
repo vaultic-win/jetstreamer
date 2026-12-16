@@ -121,7 +121,7 @@ impl Bound {
         );
         Ok(bytes)
     }
-    pub(super) fn executable(&self) -> Result<()> {
+    pub(crate) fn executable(&self) -> Result<()> {
         self.validate()?;
         let proof = measure(&self.path, None)?;
         ensure!(

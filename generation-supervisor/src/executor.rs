@@ -26,6 +26,8 @@ use std::{
 };
 use uuid::Uuid;
 mod resources;
+mod sender;
+pub use sender::TraceSender;
 pub(crate) mod stall;
 mod telemetry;
 mod trace;
@@ -80,6 +82,8 @@ pub struct Order {
     pub disk_floor: u64,
     pub budget: u64,
     pub image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace_sender: Option<TraceSender>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Progress {
@@ -365,6 +369,7 @@ impl Order {
     }
     /// Called only after committing the SQLite intent and the reservation.
     pub fn dispatch(&self) -> Result<()> {
+        self.replay_node()?;
         self.check_diagnostic_limits()?;
         private(&self.dir)?;
         let bytes = serde_json::to_vec(self)?;
@@ -441,6 +446,7 @@ impl Order {
         Ok(())
     }
     pub fn check(&self) -> Result<Check> {
+        self.replay_node()?;
         let dir = &self.dir;
         let unit = self.unit();
         if !dir.join("owner.json").try_exists()? {
@@ -496,7 +502,7 @@ impl Order {
                         );
                         Path::new(&owner.exe)
                     }
-                    Action::Replay | Action::DiagnosticReplay { .. } => &self.plan.node.path,
+                    Action::Replay | Action::DiagnosticReplay { .. } => &self.replay_node()?.path,
                     Action::Deliver { publisher, .. } => &publisher.path,
                 };
                 ensure!(
@@ -552,7 +558,7 @@ impl Order {
                 self.plan.preflight(g)
             }
             Action::Download(g, obj) => self.plan.download(g, &serde_json::to_vec(obj)?),
-            Action::Replay => self.plan.replay(),
+            Action::Replay => self.execution_plan()?.replay(),
             Action::DiagnosticReplay { snapshot, .. } => {
                 let mut setup = Progress {
                     phase: Phase::Warmup,
@@ -565,46 +571,47 @@ impl Order {
                     exe: owner.exe.clone().into(),
                 };
                 let mut recorded = false;
-                self.plan.diagnostic_replay(snapshot, |copied, verified| {
-                    if !recorded {
-                        ensure!(
-                            copied == 0 && verified.is_none(),
-                            "missing initial workspace checkpoint"
-                        );
-                        crate::engine::diagnostic::cleanup::created(self)?;
-                        recorded = true;
-                    }
-                    let verifying = verified.is_some();
-                    let at = now();
-                    if self.stall_timeout().is_some() {
-                        let tick = Instant::now();
-                        watch.setup(tick, at, copied, verified);
-                        ensure!(!watch.expired(tick), stall::REASON);
-                        setup.sample.diagnostic_progress_at = Some(watch.changed_at);
-                    }
-                    ensure!(!self.runtime_reached(started), "runtime limit reached");
-                    ensure!(
-                        fs2::available_space(&self.plan.root)?
-                            > self.disk_floor.saturating_add(snapshot.bytes - copied),
-                        "diagnostic snapshot copy: disk overrun"
-                    );
-                    if at >= setup.sample.at + 10
-                        || verifying && setup.sample.verifying_since.is_none()
-                    {
-                        ensure!(is_live(owner), "lost diagnostic guardian");
-                        ensure!(!self.yield_requested()?, "pressure yield");
-                        let s = &mut setup.sample;
-                        s.at = at;
-                        s.bytes = Some(copied);
-                        s.resident = allocated(&self.plan.root)?;
-                        s.peak = s.peak.max(s.resident);
-                        if verifying {
-                            s.verifying_since.get_or_insert(at);
+                self.execution_plan()?
+                    .diagnostic_replay(snapshot, |copied, verified| {
+                        if !recorded {
+                            ensure!(
+                                copied == 0 && verified.is_none(),
+                                "missing initial workspace checkpoint"
+                            );
+                            crate::engine::diagnostic::cleanup::created(self)?;
+                            recorded = true;
                         }
-                        write_progress(self, &setup)?;
-                    }
-                    Ok(())
-                })
+                        let verifying = verified.is_some();
+                        let at = now();
+                        if self.stall_timeout().is_some() {
+                            let tick = Instant::now();
+                            watch.setup(tick, at, copied, verified);
+                            ensure!(!watch.expired(tick), stall::REASON);
+                            setup.sample.diagnostic_progress_at = Some(watch.changed_at);
+                        }
+                        ensure!(!self.runtime_reached(started), "runtime limit reached");
+                        ensure!(
+                            fs2::available_space(&self.plan.root)?
+                                > self.disk_floor.saturating_add(snapshot.bytes - copied),
+                            "diagnostic snapshot copy: disk overrun"
+                        );
+                        if at >= setup.sample.at + 10
+                            || verifying && setup.sample.verifying_since.is_none()
+                        {
+                            ensure!(is_live(owner), "lost diagnostic guardian");
+                            ensure!(!self.yield_requested()?, "pressure yield");
+                            let s = &mut setup.sample;
+                            s.at = at;
+                            s.bytes = Some(copied);
+                            s.resident = allocated(&self.plan.root)?;
+                            s.peak = s.peak.max(s.resident);
+                            if verifying {
+                                s.verifying_since.get_or_insert(at);
+                            }
+                            write_progress(self, &setup)?;
+                        }
+                        Ok(())
+                    })
             }
             Action::Deliver {
                 publisher,
@@ -1283,6 +1290,7 @@ pub fn worker(dir: &Path) -> Result<()> {
     auth.verify_slice(&tag)?;
     let order: Order = serde_json::from_slice(&bytes)?;
     order.check_diagnostic_limits()?;
+    order.replay_node()?;
     ensure!(
         order.dir == dir
             && order.issued <= now()
@@ -1434,6 +1442,7 @@ mod tests {
                 disk_floor: 1234,
                 budget: 1 << 30,
                 image: "a".repeat(64),
+                trace_sender: None,
             },
         ))
     }

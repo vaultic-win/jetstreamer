@@ -38,7 +38,7 @@ pub(super) fn sweep_failed(db: &State, rows: &[storage::StorageSummary]) -> Resu
 pub(super) fn sweep_failed_bound(
     db: &State,
     rows: &[storage::StorageSummary],
-    release: Option<(&Config, &str)>,
+    release: Option<(&Config, &str, Option<&executor::TraceSender>)>,
 ) -> Result<()> {
     for e in db
         .epochs()?
@@ -71,7 +71,7 @@ fn failed(
     key: &str,
     raw: &str,
     hash: &str,
-    release: Option<(&Config, &str)>,
+    release: Option<(&Config, &str, Option<&executor::TraceSender>)>,
 ) -> Result<()> {
     let c = &db.conn;
     let v: Value = serde_json::from_str(raw)?;
@@ -101,7 +101,7 @@ fn failed(
     );
     let (order, receipt, digest) = terminal(db, n, attempt, &ids)?;
     if v["reason"] == repair::RETRY {
-        let (cfg, revision) = release.context("missing retry release")?;
+        let (cfg, revision, sender) = release.context("missing retry release")?;
         ensure!(
             cfg.assigned.contains(&n)
                 && !db.paused()?
@@ -111,7 +111,7 @@ fn failed(
                 && Intake::load(c, &db.config)?.includes(n),
             "protected replay attempt"
         );
-        repair::check_retry_dispatch(c, &e, cfg, revision)?;
+        repair::check_retry_dispatch(c, &e, cfg, revision, sender)?;
         let retry = v["retry"].as_str().context("missing replay restart")?;
         let failure = repair::replay_restart(db, &e, retry)?;
         let action = &failure["diagnostics"]["actions"][0];
@@ -660,7 +660,7 @@ mod tests {
 
     fn sweep(db: &State, cfg: &Config) -> Result<()> {
         let rows = storage::explain(&db.conn, &db.config.node)?;
-        sweep_failed_bound(db, &rows, Some((cfg, "approved")))
+        sweep_failed_bound(db, &rows, Some((cfg, "approved", None)))
     }
 
     #[test]
@@ -810,7 +810,7 @@ mod tests {
                     .unwrap()
                     .scratch_set = Some(Uuid::new_v4());
             }
-            sweep_failed_bound(&db, &rows, Some((&cfg, "approved")))?;
+            sweep_failed_bound(&db, &rows, Some((&cfg, "approved", None)))?;
             assert!(!awaiting_cache_review(c, &e)?, "{case}");
             assert!(
                 storage::explain(c, &db.config.node)?
