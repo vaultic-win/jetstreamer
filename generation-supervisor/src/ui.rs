@@ -4573,159 +4573,120 @@ mod tests {
     }
 
     #[test]
-    fn graph_plots_percent_used_with_a_time_axis_and_gaps() -> Result<()> {
+    fn disk_pie_shows_the_latest_valid_reading_and_never_mixes_samples() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         plan(&db)?;
         let at = View::read(&reader)?.history[0].at;
-        for (id, offset, bytes) in [
-            (2, 120, 800_000_000_000i64),
-            (3, 120, 900_000_000_000),
-            (4, 360, 1_400_000_000_000),
+        for (id, offset, capacity, free) in [
+            (2, 60, 1_000_000_000_000i64, 500_000_000_000i64),
+            (3, 60, 4_000_000_000_000, 1_400_000_000_000),
+            (4, 30, 200, 80),
+            (5, 90, 0, 0),
+            (6, 90, 100, 101),
+            (7, 120, 100, 10),
         ] {
-            db.conn.execute("INSERT INTO plans SELECT ?,?,json_set(data,'$.free',?,'$.at',?) FROM plans WHERE id=1",rusqlite::params![id,at+offset,bytes,at+offset])?;
-        }
-        let mut v = View::read(&reader)?;
-        v.at = at + 360;
-        let graph = v.compact_header(80, 24);
-        for row in &graph[..6] {
-            assert_eq!(row.width(), 80, "{row}");
-        }
-        let plot = graph
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
-        for expected in [
-            "Disk used · 65.0% · 1.4TB free",
-            "100% │",
-            "50% │",
-            " 0% │",
-            "6m 00s",
-        ] {
-            assert!(plot.contains(expected), "{expected} in {plot}");
-        }
-        // The earliest, emptiest disk is the lowest bar. The newer of
-        // the two readings at +120s wins and the time gaps remain empty.
-        let bottom = graph[3].to_string();
-        let bars: Vec<_> = bottom
-            .split_once(" 0% │")
-            .unwrap()
-            .1
-            .chars()
-            .take(28)
-            .enumerate()
-            .filter(|(_, c)| *c != ' ')
-            .collect();
-        assert_eq!(bars, [(0, '█'), (9, '█'), (27, '█')]);
-        let levels = |row: usize, label: &str| {
-            let text = graph[row].to_string();
-            let mut cells = text.split_once(label).unwrap().1.chars();
-            [
-                cells.next().unwrap(),
-                cells.nth(8).unwrap(),
-                cells.nth(17).unwrap(),
-            ]
-        };
-        assert_eq!(levels(2, "50% │"), ['▄', '█', '█']);
-        assert_eq!(levels(1, "100% │"), [' ', '▃', ' ']);
-        assert!(!plot.contains("80.0%"));
-        let wide = v.compact_header(215, 52);
-        assert!(
-            wide[0]
-                .to_string()
-                .contains("Disk used · 65.0% · 2.6TB / 4.0TB · 1.4TB free")
-        );
-        v.at = at + 15;
-        let early = v.compact_header(80, 24);
-        assert!(
-            early[0]
-                .to_string()
-                .contains("Disk used · 50.0% · 2.0TB free")
-        );
-        assert!(early[2].to_string().contains("Waiting for next sample"));
-        v.history.clear();
-        assert!(
-            v.compact_header(80, 24)[2]
-                .to_string()
-                .contains("Waiting for disk samples")
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn disk_history_covers_normal_jitter_and_leaves_outages_visible() -> Result<()> {
-        let (_dir, db, reader) = sample()?;
-        plan(&db)?;
-        let at = View::read(&reader)?.history[0].at;
-        let mut t = at;
-        for id in 2..=200 {
-            t += [60, 60, 61, 19, 63, 74, 60, 62][id % 8];
-            db.conn.execute(
-                "INSERT INTO plans SELECT ?,?,json_set(data,'$.at',?) FROM plans WHERE id=1",
-                rusqlite::params![id, t, t],
-            )?;
-        }
-        let mut v = View::read(&reader)?;
-        v.at = t;
-        let bottom = |v: &View| {
-            v.compact_header(215, 52)[3]
-                .to_string()
-                .split_once(" 0% │")
-                .unwrap()
-                .1
-                .split(" │")
-                .next()
-                .unwrap()
-                .to_owned()
-        };
-        let plot = bottom(&v);
-        assert!(plot.len() > 100 && plot.chars().all(|x| x == '█'), "{plot}");
-        v.history[0].at += 180;
-        v.at += 180;
-        let plot = bottom(&v);
-        assert!(plot.contains("  ") && plot.ends_with('█'), "{plot}");
-        Ok(())
-    }
-
-    #[test]
-    fn disk_history_uses_each_capacity_and_skips_impossible_readings() -> Result<()> {
-        let (_dir, db, reader) = sample()?;
-        plan(&db)?;
-        let at = View::read(&reader)?.history[0].at;
-        for (id, capacity, free) in [(2, 200, 100), (3, 0, 0), (4, 100, 101)] {
             db.conn.execute(
                 "INSERT INTO plans SELECT ?,?,json_set(data,'$.disk_capacity',?,'$.free',?,'$.at',?) FROM plans WHERE id=1",
-                rusqlite::params![id,at+id,capacity,free,at+id],
+                rusqlite::params![id,at+offset,capacity,free,at+offset],
             )?;
         }
         let mut v = View::read(&reader)?;
-        v.at = at + 4;
-        let header = v.compact_header(80, 24);
-        assert!(header[0].to_string().contains("Disk used · 50.0%"));
-        assert!(header[1].to_string().contains("100% │"));
-        assert!(header[2].to_string().contains("50% │▄"));
-        assert!(header[3].to_string().contains(" 0% │█"));
-        for (free, title) in [(0, "100.0%"), (200, "0.0%")] {
-            v.history[2].free = Some(free);
-            let header = v.compact_header(68, 24);
-            assert!(
-                header[0]
-                    .to_string()
-                    .contains(&format!("Disk used · {title}"))
-            );
-            assert!(header[..6].iter().all(|line| line.width() == 68));
-            for (i, tick) in ["100% │", "50% │", " 0% │"].iter().enumerate() {
-                let row = header[i + 1].to_string();
-                let cells = row.split_once(tick).unwrap().1;
-                // The first reading stays at 50% even when the other
-                // endpoint changes from completely full to empty.
-                assert_eq!(cells.chars().next().unwrap(), [' ', '▄', '█'][i]);
-                let end = if free == 0 {
-                    '█'
-                } else {
-                    [' ', ' ', '·'][i]
-                };
-                assert_eq!(cells.chars().nth(21).unwrap(), end);
+        v.at = at + 90;
+        let header = |v: &View, w, h| {
+            v.compact_header(w, h)
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        for (w, h) in [(68, 24), (80, 24), (90, 30), (140, 39), (215, 52)] {
+            let text = header(&v, w, h);
+            for expected in [
+                "Disk used · 65.0%",
+                "■ Used",
+                "■ Free",
+                "2.6TB",
+                "1.4TB",
+                "4.0TB",
+                "35.0%",
+                &clock(at + 60),
+                "█",
+                "▒",
+            ] {
+                assert!(
+                    text.contains(expected),
+                    "missing {expected} at {w}×{h} in {text}"
+                );
+            }
+            assert!(!text.contains("100% │"));
+        }
+        v.at = at;
+        let single = header(&v, 80, 24);
+        assert!(single.contains("Disk used · 50.0%") && single.contains("▒"));
+        v.history.clear();
+        assert!(header(&v, 215, 52).contains("Waiting for disk samples"));
+        Ok(())
+    }
+
+    #[test]
+    fn disk_spans_the_left_stack_without_changing_tab_or_table_height() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut v = View::read(&reader)?;
+        for w in 68..=240 {
+            for h in [24, 30] {
+                let rows = v.compact_header(w, h);
+                let stacked = w >= 90 && h >= 30;
+                let height = if stacked { 14 } else { 6 };
+                let title = rows[0].to_string();
+                let (left, disk) = title.split_once("╮ ╭").unwrap();
+                let campaign = left.chars().count() + 1;
+                assert!(disk.starts_with("─ Disk used"));
+                assert_eq!(rows[height - 1].to_string().matches('╯').count(), 2);
+                assert!(rows[height].to_string().contains("Host 1m"));
+                for (i, row) in rows[..height].iter().enumerate() {
+                    let text = row.to_string();
+                    assert_eq!(row.width(), w, "{w}×{h} {text}");
+                    if i > 0 && i < height - 1 {
+                        assert_eq!(text.chars().nth(campaign + 1), Some('│'), "{w}×{h} {text}");
+                    }
+                }
+                if stacked {
+                    assert!(rows[6].to_string().starts_with("╭─ Projected finish · P50"));
+                    assert_eq!(rows[6].to_string().chars().nth(campaign - 1), Some('╮'));
+                    assert!(rows[12].to_string().contains("Deliveries"));
+                    if w == 215 {
+                        assert!((110..=135).contains(&campaign));
+                    }
+                }
+            }
+        }
+        v.plan = None;
+        assert!(v.compact_header(215, 52)[6].to_string().contains("Host 1m"));
+        Ok(())
+    }
+
+    #[test]
+    fn disk_pie_handles_full_and_empty_without_phantom_slices() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut v = View::read(&reader)?;
+        for (free, percentage, absent) in [(0, "100.0%", '▒'), (4_000_000_000_000, "0.0%", '█')]
+        {
+            v.history[0].free = Some(free);
+            for (w, h) in [(68, 24), (120, 40), (215, 52)] {
+                let rows = v.compact_header(w, h);
+                assert!(
+                    rows[0]
+                        .to_string()
+                        .contains(&format!("Disk used · {percentage}"))
+                );
+                let disk_col = rows[0].to_string().chars().position(|c| c == '╮').unwrap() + 2;
+                for row in &rows[1..if h == 24 { 5 } else { 13 }] {
+                    assert_eq!(row.width(), w);
+                    let line = row.to_string();
+                    assert!(!line.chars().skip(disk_col).any(|c| c == absent), "{line}");
+                }
             }
         }
         Ok(())
@@ -4753,9 +4714,9 @@ mod tests {
         state::put(&db.conn, "enrolled_host", &"another-machine")?;
         let v = View::read(&reader)?;
         assert!(
-            v.compact_header(80, 24)[2]
-                .to_string()
-                .contains("Waiting for disk samples")
+            v.compact_header(80, 24)
+                .iter()
+                .any(|row| row.to_string().contains("Waiting for disk samples"))
         );
         Ok(())
     }

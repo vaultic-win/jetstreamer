@@ -48,71 +48,7 @@ fn join(a: Row, b: Row) -> Row {
     Line::from(spans)
 }
 
-#[derive(Clone, Copy)]
-struct Disk {
-    free: u64,
-    capacity: u64,
-}
-
-impl Disk {
-    fn used_pct(self) -> f64 {
-        (self.capacity - self.free) as f64 * 100. / self.capacity as f64
-    }
-
-    fn title(self, width: usize) -> String {
-        let title = format!("Disk used · {}", pct(self.used_pct()));
-        let free = format!(" · {} free", size(self.free));
-        let usage = format!(
-            " · {} / {}",
-            size(self.capacity - self.free),
-            size(self.capacity)
-        );
-        for text in [format!("{title}{usage}{free}"), format!("{title}{free}")] {
-            if text.chars().count() + 5 <= width {
-                return text;
-            }
-        }
-        title
-    }
-}
-
-// History is newest revision first. Select the most recent reading in each
-// equal time bucket. Revisions arrive about once a minute with occasional
-// early updates. Carry the last reading through scheduling jitter, but
-// leave genuine gaps (over one and a half plan intervals) empty.
-fn timeline(history: &[Revision], cols: usize, at: i64) -> Option<(i64, i64, Vec<Option<Disk>>)> {
-    let mut points = BTreeMap::new();
-    for r in history {
-        if r.at > 0
-            && r.at <= at
-            && let (Some(free), Some(capacity)) = (r.free, r.disk_capacity)
-            && capacity > 0
-            && free <= capacity
-        {
-            points.entry(r.at).or_insert(Disk { free, capacity });
-        }
-    }
-    let end = *points.last_key_value()?.0;
-    let start = *points.keys().nth(points.len().saturating_sub(cols))?;
-    let mut bins = vec![None; cols];
-    let mut prev = None;
-    for (&t, &disk) in points.range(start..) {
-        let col = if start == end {
-            cols - 1
-        } else {
-            (((t - start) as u128 * (cols - 1) as u128) / (end - start) as u128) as usize
-        };
-        if let Some((last_time, last_col, last_disk)) = prev
-            && t - last_time <= 90
-            && col > last_col + 1
-        {
-            bins[last_col + 1..col].fill(Some(last_disk));
-        }
-        bins[col] = Some(disk);
-        prev = Some((t, col, disk));
-    }
-    Some((start, end, bins))
-}
+mod disk;
 
 /// Right-closed intervals from the plan cut. A delivery exactly on a tick
 /// belongs to that tick, just as it does in the cumulative plot above it.
@@ -152,6 +88,9 @@ fn delivery_strip(width: usize, start: i64, end: i64, projected: &[i64]) -> Row 
             }
             previous = total;
         }
+        if periods == 1 && strip.width() + 3 > width {
+            strip.spans[1] = format!(" · {}d", group * 7).fg(MUTED);
+        }
         if strip.width() + 3 <= width || periods == 1 {
             return sides(width, strip);
         }
@@ -173,18 +112,18 @@ impl View {
             .collect();
         projected.sort_unstable();
         let count = projected.len();
-        if count == 0 || width < 90 {
+        if count == 0 || width < 56 {
             return vec![];
         }
         let mut title = format!("Projected finish · P50 {}", timestamp(plan.eta));
 
         let low = timestamp(plan.p10);
         let high = timestamp(plan.p90);
-        let range = format!("  P10 {low}  P90 {high}");
-        if title.chars().count() + range.chars().count() + 5 <= width {
+        let range = format!("P10 {low}  P90 {high}");
+        let inline = title.chars().count() + range.chars().count() + 7 <= width;
+        if inline {
+            title.push_str("  ");
             title.push_str(&range);
-        } else {
-            title.push_str(&format!("  P10 {:.10}  P90 {:.10}", low, high));
         }
         let start = plan.at;
         let end = plan.eta.max(start).max(projected[count - 1]);
@@ -204,22 +143,37 @@ impl View {
             " · ".fg(MUTED),
             format!("{count} projected").fg(AQUA).bold(),
         ]);
-        if recorded > 0 {
-            let plural = if recorded == 1 { "" } else { "s" };
-            summary.push_span(" · ".fg(MUTED));
-            summary.push_span(format!("{recorded} new landing{plural} recorded").fg(BLUE));
-        }
         if plan.conditional {
             summary.push_span(" · conditional".fg(GOLD));
         }
         if plan.eta <= self.at {
             summary.push_span(" · elapsed".fg(CORAL));
         }
+        if recorded > 0 {
+            let plural = if recorded == 1 { "" } else { "s" };
+            let note = format!(" · {recorded} new landing{plural} recorded");
+            if summary.width() + note.chars().count() + 3 <= width {
+                summary.push_span(note.fg(BLUE));
+            }
+        }
         let stamp = format!(" · Plan {}", timestamp(start));
         if summary.width() + stamp.chars().count() + 3 <= width {
             summary.push_span(stamp.fg(MUTED));
         }
         rows.push(sides(width, summary));
+        // Keep the same panel height and the lane table in place when
+        // the two bounds need their own line.
+        let plot_rows = if inline {
+            3
+        } else {
+            let band = if range.chars().count() + 4 <= width {
+                range
+            } else {
+                format!("P10 {low:.10}  P90 {high:.10}")
+            };
+            rows.push(card(width, &band, MUTED));
+            2
+        };
 
         // Use the exact scheduled completion timestamps on a linear UTC
         // axis. The curve steps only on commits, regardless of epoch order.
@@ -227,12 +181,12 @@ impl View {
             .map(|col| {
                 let t = forecast(col);
                 let completed = projected.partition_point(|&eta| eta <= t);
-                (completed * 24).div_ceil(count)
+                (completed * plot_rows * 8).div_ceil(count)
             })
             .collect();
-        for row in (0..3).rev() {
+        for row in (0..plot_rows).rev() {
             let tick = match row {
-                2 => count.to_string(),
+                top if top == plot_rows - 1 => count.to_string(),
                 0 => "0".to_owned(),
                 _ => String::new(),
             };
@@ -252,13 +206,13 @@ impl View {
                 ]),
             ));
         }
-        let ticks = (cols / 34).clamp(3, 9);
+        let ticks = (cols / 26).clamp(2, 9);
         let mut axis = vec![' '; cols];
         for i in 0..ticks {
             let col = i * (cols - 1) / (ticks - 1);
             let t = forecast(col);
             let label = if end.saturating_sub(start) < ticks as i64 * 86400 {
-                date(t, start)
+                if cols < 52 { clock(t) } else { date(t, start) }
             } else {
                 timestamp(t).chars().take(10).collect()
             };
@@ -274,67 +228,6 @@ impl View {
         ));
         rows.push(delivery_strip(width, start, end, &projected));
         rows.push(bottom(width));
-        rows
-    }
-
-    fn disk_plot(&self, w: usize) -> Vec<Row> {
-        let cols = w - 12;
-        let Some((first, last, values)) = timeline(&self.history, cols, self.at) else {
-            return vec![
-                top(w, "Disk used", BLUE),
-                card(w, "", MUTED),
-                card(w, "Waiting for disk samples", MUTED),
-                card(w, "", MUTED),
-                card(w, "", MUTED),
-                bottom(w),
-            ];
-        };
-        let latest = values[cols - 1].expect("last sample sets the end of the timeline");
-        let mut rows = vec![top(w, &latest.title(w), BLUE)];
-        if first == last {
-            rows.push(card(w, "", MUTED));
-            rows.push(card(w, "Waiting for next sample", MUTED));
-            rows.push(card(w, "", MUTED));
-        } else {
-            // Fixed bounds keep equal disk usage at the same height as
-            // the time window scrolls. Three rows give 24 eighth-blocks.
-            for y in (0..3).rev() {
-                let axis = ["0%", "50%", "100%"][y];
-                let plot: String = values
-                    .iter()
-                    .map(|v| match v {
-                        None => ' ',
-                        Some(disk) => {
-                            let level = (disk.used_pct() * 24. / 100.).round() as usize;
-                            if level == 0 && y == 0 {
-                                return '·'; // A measured baseline, distinct from a gap.
-                            }
-                            [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']
-                                [level.saturating_sub(8 * y).min(8)]
-                        }
-                    })
-                    .collect();
-                rows.push(sides(
-                    w,
-                    Line::from(vec![format!("{axis:>7} │").fg(MUTED), plot.fg(BLUE)]),
-                ));
-            }
-        }
-        let axis = if first == last {
-            format!("Sampled {}", clock(last))
-        } else {
-            let elapsed = duration(last - first);
-            let end = clock(last);
-            let first = clock(first);
-            let room = cols.saturating_sub(first.len() + end.len());
-            if room >= elapsed.len() + 4 {
-                format!("        {first}{elapsed:^room$}{end}")
-            } else {
-                format!("{elapsed} to {end}")
-            }
-        };
-        rows.push(card(w, &axis, MUTED));
-        rows.push(bottom(w));
         rows
     }
 
@@ -376,7 +269,16 @@ impl View {
             rows.push(Line::from(format!("  {}", clip(&counts, w - 2))).fg(TEXT));
         } else {
             let split = w >= 68;
-            let left = if split { ((w - 1) / 2).min(58) } else { w };
+            let forecast = w >= 90 && h >= 30;
+            // Both left panels share an edge. Favor the calendar on smaller
+            // screens while reserving 33 columns for a compact pie and key.
+            let left = if split {
+                let preferred = (w - 1) * 3 / 5;
+                let minimum = if forecast { 90 } else { 0 };
+                preferred.max(minimum).min(w - 34)
+            } else {
+                w
+            };
             let bar = left.saturating_sub(12);
             let progress = verified as f64 * 100. / n.max(1) as f64;
             let filled = verified * bar / n.max(1);
@@ -420,16 +322,14 @@ impl View {
                 ),
                 bottom(left),
             ];
-            if split {
-                campaign = campaign
-                    .into_iter()
-                    .zip(self.disk_plot(w - left - 1))
-                    .map(|(a, b)| join(a, b))
-                    .collect();
+            if forecast {
+                campaign.extend(self.chart(left));
             }
-            rows.extend(campaign);
-            if w >= 90 && h >= 30 {
-                rows.extend(self.chart(w));
+            if split {
+                let disk = disk::panel(self, w - left - 1, campaign.len());
+                rows.extend(campaign.into_iter().zip(disk).map(|(a, b)| join(a, b)));
+            } else {
+                rows.extend(campaign);
             }
             let usage = self
                 .host_average
@@ -503,7 +403,7 @@ mod tests {
         let events: Vec<_> = (1..=1000).map(|day| day * DAY).collect();
         let end = *events.last().unwrap();
         let date = timestamp(end);
-        for width in 90..=215 {
+        for width in 56..=215 {
             let strip = delivery_strip(width, 0, end, &events);
             assert_eq!(strip.width(), width);
             assert!(strip.to_string().contains(&date[..10]));
