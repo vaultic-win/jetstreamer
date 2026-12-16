@@ -132,7 +132,7 @@ A controller can enroll an instrumented node while existing workers finish on th
 generation-supervisor --state /srv/campaign/state qualify-trace --config /srv/campaign/config.json --config-sha256 <current-config-digest> --node /srv/campaign/bin/traced-node --sha256 <node-digest> --revision <full-node-commit>
 ```
 
-The command clears the child environment and runs a synthetic two-entry probe. It checks nine ordered messages on the private socket and the matching failure line on stderr. It opens no snapshot and starts no replay. The probe tests the diagnostic channel only. Verify normal replay compatibility independently.
+The command clears the child environment and runs a synthetic two-entry probe. It checks nine ordered messages on the private socket and the matching failure line on stderr. It opens no snapshot and starts no replay. Both the probe and traced replay execute the file descriptor used to verify the node digest. The guardian repeats this check after snapshot setup. The probe tests the diagnostic channel only. Verify normal replay compatibility independently.
 
 Add the returned object as `trace_sender` to a new copy of the ownership release. Update only the `ownership` path and digest in a new config. With a following controller, use `bind --config <new-config-path> --sha256 <new-config-digest>` after review. Check `routes` for the accepted trace revision and digest. Binding and controller adoption repeat the probe. Active orders, including the second member of a private cohort, keep their original node. A pending replay retry remains tied to the approved image. Tracing alone never authorizes a retry.
 

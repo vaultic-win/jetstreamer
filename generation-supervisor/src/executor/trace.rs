@@ -231,6 +231,17 @@ fn listen(socket: UnixDatagram, stop: &AtomicBool, scope: Scope, counters: telem
     }
 }
 
+// Hash the image after any long snapshot setup and execute that very inode.
+// Hold the CLOEXEC descriptor through spawn. Only the trace socket survives exec.
+pub(super) fn node_command(node: &replay::Bound) -> Result<(Command, File)> {
+    let image = node.open_executable()?;
+    let fd = image.as_raw_fd();
+    ensure!(fd > 2, "replay executable overlaps stdio");
+    let mut cmd = Command::new(format!("/proc/self/fd/{fd}"));
+    cmd.arg0(&node.path);
+    Ok((cmd, image))
+}
+
 fn inherit(cmd: &mut Command, tx: &UnixDatagram) -> Result<()> {
     tx.set_nonblocking(true)?;
     let fd = tx.as_raw_fd();
@@ -283,6 +294,7 @@ pub(super) fn spawn(
 mod tests {
     use super::super::tests::{diagnostic_order, stopped_fixture};
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::ExitStatusExt;
     use wire::{Counts, Entry};
 
@@ -316,6 +328,27 @@ mod tests {
                 ..Counts::default()
             },
         }
+    }
+
+    #[test]
+    fn verified_sender_does_not_follow_a_replaced_path() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("replay-node");
+        fs::copy("/usr/bin/true", &path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o500))?;
+        let node = replay::Bound {
+            sha256: sha(fs::read(&path)?),
+            path,
+        };
+        let (mut cmd, image) = node_command(&node)?;
+        let swap = dir.path().join("replacement");
+        fs::copy("/usr/bin/false", &swap)?;
+        fs::set_permissions(&swap, fs::Permissions::from_mode(0o500))?;
+        fs::rename(swap, &node.path)?;
+        assert!(node_command(&node).is_err());
+        assert!(cmd.env_clear().status()?.success());
+        drop(image);
+        Ok(())
     }
 
     #[test]

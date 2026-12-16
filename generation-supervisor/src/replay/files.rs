@@ -122,8 +122,11 @@ impl Bound {
         Ok(bytes)
     }
     pub(crate) fn executable(&self) -> Result<()> {
+        self.open_executable().map(drop)
+    }
+    pub(crate) fn open_executable(&self) -> Result<File> {
         self.validate()?;
-        let proof = measure(&self.path, None)?;
+        let (proof, file) = measure_open(&self.path, None, |_| Ok(()))?;
         ensure!(
             proof.identity.mode & 0o111 != 0
                 && proof.identity.mode & 0o222 == 0
@@ -131,7 +134,7 @@ impl Bound {
             "executable binding mismatch: {}",
             self.path.display()
         );
-        Ok(())
+        Ok(file)
     }
 }
 
@@ -241,14 +244,14 @@ impl std::fmt::Display for BadChecksum {
 impl std::error::Error for BadChecksum {}
 
 pub(super) fn measure(path: &Path, snapshot: Option<&Snapshot>) -> Result<FileProof> {
-    measure_guarded(path, snapshot, |_| Ok(()))
+    measure_open(path, snapshot, |_| Ok(())).map(|(proof, _)| proof)
 }
 
-fn measure_guarded(
+fn measure_open(
     path: &Path,
     snapshot: Option<&Snapshot>,
     mut guard: impl FnMut(u64) -> Result<()>,
-) -> Result<FileProof> {
+) -> Result<(FileProof, File)> {
     let (mut file, stamp) = open(path)?;
     ensure!(
         stamp.length > 0 && snapshot.is_none_or(|s| s.size == stamp.length),
@@ -290,12 +293,13 @@ fn measure_guarded(
             .into());
         }
     }
-    Ok(FileProof {
+    let proof = FileProof {
         path: path.to_owned(),
         bytes: stamp.length,
         sha256,
         identity: stamp,
-    })
+    };
+    Ok((proof, file))
 }
 
 fn publish(staged: &Path, dest: &Path) -> Result<()> {
@@ -406,7 +410,7 @@ impl ReplayPlan {
         copy.sync_all()?;
         // Validate the destination bytes, not just the input stream. The
         // inventory checks cover CRC32C and optional MD5, the receipt SHA-256.
-        let measured = measure_guarded(&staged, Some(&self.snapshot), |verified| {
+        let (measured, _) = measure_open(&staged, Some(&self.snapshot), |verified| {
             guard(copied, Some(verified))
         })?;
         ensure!(

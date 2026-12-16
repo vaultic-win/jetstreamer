@@ -12,7 +12,7 @@ use std::{
         fd::OwnedFd,
         unix::net::{UnixDatagram, UnixStream},
     },
-    process::{Command, Stdio},
+    process::Stdio,
     thread,
     time::{Duration, Instant},
 };
@@ -137,11 +137,10 @@ pub(crate) fn check(node: &Bound, revision: &str) -> Result<()> {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
         "invalid trace sender revision"
     );
-    node.executable()?;
+    let (mut cmd, image) = super::node_command(node)?;
     let (rx, tx) = UnixDatagram::pair()?;
     let (stdout, out) = UnixStream::pair()?;
     let (stderr, err) = UnixStream::pair()?;
-    let mut cmd = Command::new(&node.path);
     cmd.env_clear()
         .arg("--probe-replay-trace")
         .stdin(Stdio::null())
@@ -150,6 +149,7 @@ pub(crate) fn check(node: &Bound, revision: &str) -> Result<()> {
     inherit(&mut cmd, &tx)?;
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut child = cmd.spawn()?;
+    drop(image);
     drop(cmd);
     drop(tx);
     loop {

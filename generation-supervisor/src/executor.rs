@@ -510,7 +510,13 @@ impl Order {
                     "unexpected child identity"
                 );
                 if ticks(p.child).ok() == Some(p.child_ticks) {
-                    ensure!(cgroup(p.child)? == owner.cgroup, "child escaped scope")
+                    if self.trace_sender.is_some() && p.child != owner.pid {
+                        // The child may have exited before the guardian published
+                        // its result. If still live, verify its actual executable.
+                        p.live_child(&owner)?;
+                    } else {
+                        ensure!(cgroup(p.child)? == owner.cgroup, "child escaped scope")
+                    }
                 }
                 Some(p)
             } else {
@@ -1018,7 +1024,14 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         is_live(owner) && fs2::available_space(order.plan.output_dir())? > order.disk_floor,
         "lost guardian or protected disk floor"
     );
-    let mut cmd = Command::new(&spec.program);
+    let (mut cmd, image) = if order.trace_sender.is_some() {
+        let node = order.replay_node()?;
+        ensure!(node.path == spec.program, "unexpected trace sender");
+        let (cmd, image) = trace::node_command(node)?;
+        (cmd, Some(image))
+    } else {
+        (Command::new(&spec.program), None)
+    };
     cmd.current_dir(&order.plan.root)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -1052,6 +1065,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     }
     let counters = telemetry::Counters::new(&order.action);
     let (mut child, mut listener) = trace::spawn(cmd, order, &counters)?;
+    drop(image);
     let pid = child.id();
     let start = ticks(pid)?;
     let mut p = Progress {
