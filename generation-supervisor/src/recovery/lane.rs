@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 const GENERATION: &str = "lane-agent-generation";
 const INTERVENTION: &str = "operator intervention";
 const RESETTING: &str = "resetting goal";
+const WAITING_ON_DIAGNOSTIC: &str = "waiting on diagnostic";
 pub(crate) const ACTIVITY_WIDTH: usize = 64;
 fn key(id: &str) -> String {
     format!("lane-agent:{id}")
@@ -95,6 +96,33 @@ fn recheck(c: &Connection) -> Result<i64> {
 }
 
 impl Session {
+    fn failed(&mut self, failure: Failure, current_diagnostic: Option<&V>) {
+        if matches!(failure, Failure::MessagingLoop)
+            && self.review.is_none()
+            && let Some(mark) = current_diagnostic.and_then(marker)
+            && mark.1 == "running"
+        {
+            // A blocked messaging loop has no disposition. Release the agent
+            // slot and wait for new diagnostic evidence, even across restarts.
+            self.generation = None;
+            self.status = WAITING_ON_DIAGNOSTIC.into();
+            self.activity = Some("Waiting for diagnostic result".into());
+            self.diagnostic = Some(mark);
+            self.due = self.provider_resume;
+        } else {
+            self.unavailable(failure);
+        }
+    }
+
+    fn waiting_on(&self, diagnostic: Option<&V>) -> bool {
+        self.status == WAITING_ON_DIAGNOSTIC
+            && self
+                .diagnostic
+                .as_ref()
+                .is_some_and(|(_, state)| state == "running")
+            && self.diagnostic == diagnostic.and_then(marker)
+    }
+
     // Progress counters can change on every poll. Wake the existing thread
     // once on launch and once on drain. A provider cooldown still applies.
     fn wake(&mut self, diagnostic: Option<&V>) {
@@ -423,15 +451,17 @@ impl Queue {
                 s.activity = Some(update);
                 db.transaction(|c| put(c, &key(id), &s))?;
             }
+            let waiting = s.waiting_on(replay.as_ref());
             s.wake(replay.as_ref());
-            sessions.insert(id.clone(), (s, replay));
+            sessions.insert(id.clone(), (s, replay, waiting));
         }
         open.sort_by_key(|(_, id)| sessions[id].0.due);
         let mut busy: BTreeSet<_> = self.jobs.values().map(|j| j.epoch).collect();
         for (n, id) in &open {
             let n = *n;
-            let (s, replay) = sessions.get_mut(id).unwrap();
-            if busy.contains(&n)
+            let (s, replay, waiting) = sessions.get_mut(id).unwrap();
+            if *waiting
+                || busy.contains(&n)
                 || s.generation == Some(db.generation)
                 || (s.generation.is_none() && s.due > now())
                 || runtime.is_some_and(|(r, _)| !r.assigned.contains(&n))
@@ -757,7 +787,7 @@ fn finish(
                 s.due = s.due.min(at + 300).min(deadline.max(at + 30));
             }
         } else if let Err(f) = &reply {
-            s.unavailable(*f)
+            s.failed(*f, if current { replay.as_ref() } else { None });
         }
         if unchanged && s.status != "returned for retry" {
             s.intervention(db, n)?;
@@ -883,6 +913,40 @@ mod tests {
             Some("Waiting for replay")
         );
         assert_eq!(explain(&db, n)?.unwrap()["session"]["decisions"], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn messaging_loop_waits_for_diagnostic_transition_across_restarts() -> Result<()> {
+        let mut s = Session {
+            generation: Some(3),
+            decisions: 4,
+            failures: 2,
+            provider_resume: now() + 60,
+            ..Default::default()
+        };
+        let mut replay = json!({"operation":"a","state":"running","slot":10});
+        s.failed(Failure::MessagingLoop, Some(&replay));
+        let mut s: Session = serde_json::from_value(serde_json::to_value(s)?)?;
+        assert_eq!(s.status, WAITING_ON_DIAGNOSTIC);
+        assert_eq!((s.generation, s.decisions, s.failures), (None, 4, 2));
+        replay["slot"] = json!(200);
+        s.due = 0;
+        assert!(s.waiting_on(Some(&replay)));
+        let mut next = replay.clone();
+        next["operation"] = json!("b");
+        assert!(!s.waiting_on(Some(&next)));
+        replay["state"] = json!("completed");
+        assert!(!s.waiting_on(Some(&replay)));
+        s.wake(Some(&replay));
+        assert_eq!(s.due, s.provider_resume);
+        assert_eq!(s.diagnostic, marker(&replay));
+        for diagnostic in [None, Some(&replay)] {
+            let mut retry = Session::default();
+            retry.failed(Failure::MessagingLoop, diagnostic);
+            assert_eq!((retry.failures, retry.decisions), (1, 0));
+            assert!(retry.due > now() && !retry.waiting_on(diagnostic));
+        }
         Ok(())
     }
 

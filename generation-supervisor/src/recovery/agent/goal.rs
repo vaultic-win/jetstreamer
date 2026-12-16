@@ -192,6 +192,7 @@ pub(crate) enum Failure {
     Cancelled,
     Stuck,
     Transient,
+    MessagingLoop,
 }
 type Call<T> = std::result::Result<T, Failure>;
 
@@ -200,6 +201,8 @@ struct GoalProgress {
     turn: Option<String>,
     terminal: Option<String>,
     activity: Activity,
+    // One investigation can span multiple automatic turns.
+    saw_async: bool,
 }
 impl GoalProgress {
     fn observe(&mut self, id: Uuid, v: &Value, comments: &mut Vec<String>) -> Call<Option<String>> {
@@ -233,6 +236,18 @@ impl GoalProgress {
                 Some("agentMessage")
                     if self.turn.is_some() && self.turn.as_deref() == p["turnId"].as_str() =>
                 {
+                    // The server reports messaging calls as ordinary assistant
+                    // messages, even with phase=final_answer. Discard the body.
+                    if p["item"]["delivery"] == "async" {
+                        if p["threadId"] != json!(id) {
+                            return Err(Failure::Protocol);
+                        }
+                        if self.saw_async {
+                            return Err(Failure::MessagingLoop);
+                        }
+                        self.saw_async = true;
+                        return Ok(None);
+                    }
                     let text = p["item"]["text"].as_str().ok_or(Failure::Output)?;
                     if text.len() > 65536 || !safe(text) {
                         return Err(Failure::Output);
@@ -470,6 +485,32 @@ impl<'a> Server<'a> {
         Ok(id)
     }
 
+    fn verify_goal(&mut self, id: Uuid, objective: &str, status: &str) -> Call<()> {
+        let g = self.rpc(6, "thread/goal/get", json!({"threadId":id}))?;
+        if g["goal"]["threadId"] != json!(id)
+            || g["goal"]["objective"] != objective
+            || g["goal"]["status"] != status
+        {
+            return Err(Failure::Goal);
+        }
+        Ok(())
+    }
+
+    fn block(&mut self, request: u32, id: Uuid, objective: &str) -> Call<()> {
+        let blocked = self.rpc(
+            request,
+            "thread/goal/set",
+            json!({"threadId":id,"status":"blocked","origin":"automatic"}),
+        )?;
+        if blocked["goal"]["threadId"] != json!(id)
+            || blocked["goal"]["objective"] != objective
+            || blocked["goal"]["status"] != "blocked"
+        {
+            return Err(Failure::Goal);
+        }
+        Ok(())
+    }
+
     fn pursue(
         &mut self,
         id: Uuid,
@@ -500,8 +541,12 @@ impl<'a> Server<'a> {
             {
                 continue;
             }
-            if let Some(status) = phase.observe(id, &v, comments)? {
-                ended = Some(status);
+            match phase.observe(id, &v, comments) {
+                // The resumed objective has not yet been authenticated.
+                Err(Failure::MessagingLoop) => return Err(Failure::Protocol),
+                Err(err) => return Err(err),
+                Ok(Some(status)) => ended = Some(status),
+                Ok(None) => {}
             }
         };
         if !current.is_null() && current["threadId"] != json!(id) {
@@ -524,14 +569,20 @@ impl<'a> Server<'a> {
             if current["objective"] == objective
                 && let Some(status @ ("complete" | "blocked")) = current["status"].as_str()
             {
-                let last = self.rpc(
-                    8,
-                    "thread/turns/list",
-                    json!({"threadId":id,
-                    "limit":1,"sortDirection":"desc","itemsView":"notLoaded"}),
-                )?;
-                if last["data"][0]["status"] == "completed" || self.confirmed(id, objective, status)
-                {
+                // The controller can block a messaging loop just as a turn
+                // finishes. Only a confirmed investigation can reuse a block.
+                if status == "complete" {
+                    let last = self.rpc(
+                        8,
+                        "thread/turns/list",
+                        json!({"threadId":id,
+                        "limit":1,"sortDirection":"desc","itemsView":"notLoaded"}),
+                    )?;
+                    if last["data"][0]["status"] == "completed" {
+                        return Ok(status.into());
+                    }
+                }
+                if self.confirmed(id, objective, status) {
                     return Ok(status.into());
                 }
             }
@@ -555,16 +606,19 @@ impl<'a> Server<'a> {
         }
         loop {
             let v = self.next()?;
-            if let Some(status) = phase.observe(id, &v, comments)? {
+            let observed = match phase.observe(id, &v, comments) {
+                Err(Failure::MessagingLoop) => {
+                    // Stop automatic continuation without certifying a turn.
+                    self.verify_goal(id, objective, "active")?;
+                    self.block(31, id, objective)?;
+                    return Err(Failure::MessagingLoop);
+                }
+                result => result?,
+            };
+            if let Some(status) = observed {
                 // update_goal can precede a final assistant message. Check
                 // the durable objective only after its matching turn ended.
-                let g = self.rpc(6, "thread/goal/get", json!({"threadId":id}))?;
-                if g["goal"]["threadId"] != json!(id)
-                    || g["goal"]["objective"] != objective
-                    || g["goal"]["status"] != status
-                {
-                    return Err(Failure::Goal);
-                }
+                self.verify_goal(id, objective, &status)?;
                 return Ok(status);
             }
         }
@@ -634,6 +688,9 @@ impl<'a> Server<'a> {
                 }
                 Some("item/completed") => {
                     let item = &p["item"];
+                    if item["delivery"] == "async" {
+                        return Err(Failure::Protocol);
+                    }
                     match item["type"].as_str() {
                         Some("agentMessage")
                             if p["turnId"].as_str() == turn.as_deref() && turn.is_some() =>
@@ -892,17 +949,7 @@ pub(crate) fn run(
     // A model may optimistically finish an investigation even though no
     // release qualifies. Keep Codex's durable goal honest as well as SQLite.
     if goal_status == "complete" && context["request"]["retry_basis"].is_null() {
-        let blocked = server.rpc(
-            9,
-            "thread/goal/set",
-            json!({"threadId":thread,"status":"blocked","origin":"automatic"}),
-        )?;
-        if blocked["goal"]["threadId"] != json!(thread)
-            || blocked["goal"]["objective"] != objective
-            || blocked["goal"]["status"] != "blocked"
-        {
-            return Err(Failure::Goal);
-        }
+        server.block(9, thread, &objective)?;
         goal_status = "blocked".into();
     }
     let marker = server.confirmation(thread, &objective, &goal_status);
@@ -924,17 +971,7 @@ pub(crate) fn run(
     }
     let decision = server.decide(thread, question, &mut comments)?;
     if goal_status == "complete" && decision.outcome != Outcome::ResolvedRetry {
-        let blocked = server.rpc(
-            30,
-            "thread/goal/set",
-            json!({"threadId":thread,"status":"blocked","origin":"automatic"}),
-        )?;
-        if blocked["goal"]["threadId"] != json!(thread)
-            || blocked["goal"]["objective"] != objective
-            || blocked["goal"]["status"] != "blocked"
-        {
-            return Err(Failure::Goal);
-        }
+        server.block(30, thread, &objective)?;
         goal_status = "blocked".into();
     }
     drop(server);
@@ -1036,6 +1073,151 @@ mod tests {
         emit(id, "live", "commentary", "Status: bad\ncommand").unwrap();
         assert_eq!(updates.take().as_deref(), Some("Waiting for replay"));
         assert!(updates.take().is_none());
+    }
+
+    #[test]
+    fn async_messages_are_scoped_discarded_and_counted_across_turns() {
+        let id = Uuid::new_v4();
+        let mut phase = GoalProgress {
+            turn: Some("one".into()),
+            ..Default::default()
+        };
+        let mut comments = vec![];
+        let message = |thread: Value, turn: &str, kind: &str| {
+            json!({"method":"item/completed","params":{"threadId":thread,"turnId":turn,
+                "item":{"type":"agentMessage","delivery":"async","phase":kind,
+                "id":turn,"text":"Status: Checking entries"}}})
+        };
+        for (thread, turn) in [
+            (Value::Null, "one"),
+            (json!(Uuid::new_v4()), "one"),
+            (json!(id), "stale"),
+        ] {
+            assert!(matches!(
+                phase.observe(id, &message(thread, turn, "commentary"), &mut comments),
+                Err(Failure::Protocol)
+            ));
+        }
+        for event in [
+            message(json!(id), "one", "commentary"),
+            json!({"method":"turn/completed","params":{"threadId":id,"turn":{"id":"one","status":"completed"}}}),
+            json!({"method":"turn/started","params":{"threadId":id,"turn":{"id":"two"}}}),
+        ] {
+            assert!(phase.observe(id, &event, &mut comments).unwrap().is_none());
+        }
+        let second = message(json!(id), "two", "final_answer");
+        assert!(matches!(
+            phase.observe(id, &second, &mut comments),
+            Err(Failure::MessagingLoop)
+        ));
+        assert!(comments.is_empty() && phase.activity.take().is_none());
+    }
+
+    #[test]
+    fn messaging_loop_blocks_only_a_verified_goal_and_never_answers() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let cancel = AtomicBool::new(false);
+        let id = Uuid::new_v4();
+        let start = json!({"method":"turn/started","params":{"threadId":id,"turn":{"id":"t"}}});
+        let message = |key: &str| {
+            json!({"method":"item/completed","params":{"threadId":id,"turnId":"t",
+                "item":{"type":"agentMessage","delivery":"async","phase":"final_answer",
+                "id":key,"text":"ignored"}}})
+        };
+        let active =
+            json!({"id":7,"result":{"goal":{"threadId":id,"objective":"g","status":"active"}}});
+        let blocked =
+            json!({"id":31,"result":{"goal":{"threadId":id,"objective":"g","status":"blocked"}}});
+        // Feed the server recorded protocol shapes. The child only drains stdin.
+        fn server<'a>(
+            events: Vec<Value>,
+            cancel: &'a AtomicBool,
+            home: &Path,
+        ) -> Result<Server<'a>> {
+            let (tx, rx) = sync_channel(events.len());
+            for v in events {
+                tx.send(v).unwrap();
+            }
+            let mut child = std::process::Command::new("/bin/cat")
+                .env_clear()
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .process_group(0)
+                .spawn()?;
+            Ok(Server {
+                input: child.stdin.take(),
+                child,
+                events: rx,
+                last_activity: Instant::now(),
+                cancel,
+                home: home.into(),
+            })
+        }
+        let run = |events| -> Result<Call<String>> {
+            let mut server = server(events, &cancel, home.path())?;
+            let mut comments = vec![];
+            let result = server.pursue(id, "g", Value::Null, &mut comments, Activity::default());
+            assert!(comments.is_empty());
+            assert!(!server.confirmed(id, "g", "blocked"));
+            Ok(result)
+        };
+        let mut recheck = active.clone();
+        recheck["id"] = json!(6);
+        let events = |check, response| {
+            vec![
+                active.clone(),
+                start.clone(),
+                message("1"),
+                message("2"),
+                check,
+                response,
+            ]
+        };
+        assert!(matches!(
+            run(events(recheck.clone(), blocked.clone()))?,
+            Err(Failure::MessagingLoop)
+        ));
+        for (key, value) in [
+            ("threadId", json!(Uuid::new_v4())),
+            ("objective", json!("another goal")),
+            ("status", json!("blocked")),
+            ("status", json!("complete")),
+        ] {
+            let mut wrong = recheck.clone();
+            wrong["result"]["goal"][key] = value;
+            let mut mock = server(events(wrong, blocked.clone()), &cancel, home.path())?;
+            assert!(matches!(
+                mock.pursue(id, "g", Value::Null, &mut vec![], Activity::default()),
+                Err(Failure::Goal)
+            ));
+            // Even a valid block response must remain untouched.
+            assert_eq!(mock.events.try_recv().unwrap(), blocked);
+        }
+        for key in ["threadId", "status", "objective"] {
+            let mut wrong = blocked.clone();
+            wrong["result"]["goal"][key] = json!("wrong");
+            assert!(matches!(
+                run(events(recheck.clone(), wrong))?,
+                Err(Failure::Goal)
+            ));
+        }
+        assert!(matches!(
+            run(vec![start, message("1"), message("2"), active, blocked])?,
+            Err(Failure::Protocol)
+        ));
+        let answers = vec![
+            json!({"id":10,"result":{"turn":{"id":"t"}}}),
+            message("answer"),
+            json!({"method":"turn/completed","params":{"threadId":id,"turn":{"id":"t","status":"completed"}}}),
+        ];
+        let mut server = server(answers, &cancel, home.path())?;
+        let mut comments = vec![];
+        assert!(matches!(
+            server.answer(id, 10, String::new(), &mut comments),
+            Err(Failure::Protocol)
+        ));
+        assert!(comments.is_empty());
+        Ok(())
     }
 
     #[test]
