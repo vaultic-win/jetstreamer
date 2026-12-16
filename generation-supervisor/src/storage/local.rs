@@ -192,6 +192,9 @@ impl Entry {
             m.mode() & 0o7002 == 0 && m.uid() == unsafe { libc::geteuid() },
             "untrusted mode or owner"
         );
+        Self::from_metadata(file, path, &m)
+    }
+    fn from_metadata(file: &File, path: String, m: &fs::Metadata) -> Result<Self> {
         Ok(Self {
             id: identity(file)?,
             path,
@@ -206,6 +209,18 @@ impl Entry {
             hash: String::new(),
             parts: vec![],
         })
+    }
+    pub(super) fn matches_held_jet(&self, stamp: &super::held_jets::Stamp) -> bool {
+        !self.directory
+            && self.id.dev == stamp.device
+            && self.id.inode == stamp.inode
+            && self.uid == stamp.uid
+            && self.gid == stamp.gid
+            && self.mode == stamp.mode
+            && self.size == stamp.bytes
+            && self.allocated == stamp.allocated
+            && self.modified == stamp.modified
+            && self.changed >= stamp.changed
     }
     fn same_metadata(&self, other: &Self, partial: bool) -> bool {
         self.id == other.id
@@ -408,6 +423,32 @@ fn walk(dir: &File, base: &str, items: &mut Vec<Entry>, freeze: bool) -> Result<
     }
     Ok(())
 }
+/// Metadata only. An operator can move a root-owned sealed JET into a
+/// private recovery directory without changing its owner or opening it for
+/// reading. This is never a content manifest for retirement or transfer.
+pub(super) fn held_jet_metadata(dir: &File) -> Result<Manifest> {
+    let mut entries = vec![Entry::inspect(dir, String::new())?];
+    for item in fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))? {
+        let name = item?
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("invalid JET name"))?;
+        let f = open(dir, &name, libc::O_PATH, 0)?;
+        let m = f.metadata()?;
+        ensure!(
+            m.is_file()
+                && m.nlink() == 1
+                && name.ends_with(".jet")
+                && (m.uid() == 0 || m.uid() == unsafe { libc::geteuid() })
+                && m.mode() & 0o7133 == 0,
+            "unexpected file in recovery archive"
+        );
+        entries.push(Entry::from_metadata(&f, name, &m)?);
+    }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(Manifest(entries))
+}
+
 /// Enumerate a complete portable tree without opening any regular file for
 /// reading. Never use this as the content proof for parking or retirement.
 pub(super) fn portable_metadata(root: &File, name: &str) -> Result<Manifest> {

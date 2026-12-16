@@ -242,3 +242,23 @@ Once the supervisor has recorded a verified landing and cleared its owned status
 The controller rechecks whole-object R2 readback, full verification and matching local and remote plugin playback. It proves each adjacent boundary from the reader's pinned finalized block census and linked headers, including skipped slots, or from two verified deliveries. An unresolved link holds the output. Epoch 259 also has a private epoch 260 in its output tree. Releasing that tree requires an independently delivered, identical 260 and both of its boundary proofs.
 
 Under the storage and local mutation locks, the controller checks the producer inode, hashes the archive and checksum, and makes a fresh authenticated R2 observation for the same epoch. That observation leaves the campaign inventory timestamp unchanged. It checks for other consumers and journals the intent before removing the sidecar, archive, and recognized local replay inputs. Removal ends with a synced parent and confirmed absence. Recovery rechecks the remaining files and remote evidence. A blocker appears under storage and is retried after a minute while execution remains authorized. An imported ready pair alone never enrolls a local file for deletion.
+
+## Import held JET files
+
+Use this offline procedure for recovery material from idle imported epochs with incomplete remote pairs. It preserves every existing hold and records **physical custody only**. It grants no replay, verification, upload, offload, retirement or claim release. Keep the original receipts and sidecars. A historical consumer may require its old paths or refreshed file identities before any retry.
+
+Prepare a reviewed private JSON plan with schema `generation-supervisor-held-jets-v1`, the `campaign` UUID, the import `cut` digest and an ordered `files` array. Each entry contains the numeric `epoch`, absolute `original` path and a `stamp` from a single-link regular file. Include `device`, `inode`, logical `bytes`, `allocated` bytes (512 times the block count), `uid`, `gid`, permission `mode` as an integer, and `modified` and `changed` as Unix [seconds, nanoseconds] pairs. Reject any live use including services, open descriptors, mappings and mount references. Preserve the plan and its SHA-256 outside both managed trees.
+
+Stop only the controller for maintenance, keep its workers supervised by their existing units, and exclude competing writers for the full window. Back up the campaign. Invoke the following as the campaign owner. Add `--sudo-read` to both steps if required to recheck the historical owner receipts.
+
+```sh
+generation-supervisor --state "$STATE" import-held-jets --plan "$PLAN" --sha256 "$SHA" --step prepare
+```
+
+The command reserves an archive UUID per epoch and journals the exact move list. Review each returned `mapping`. Move each original to its key in `mapping.files` under `mapping.directory`. The numeric prefix distinguishes identical basenames. This step belongs to the host operator. Recheck the old and new directory identities, exact source stamps and absence of users under local mutation locks. Use same-mount no-replace renames, sync both parent directories and verify the original names are absent. Preserve ownership, permissions and every inode. Keep a durable move receipt. On interruption reuse the exact plan and reconcile both sides before continuing.
+
+```sh
+generation-supervisor --state "$STATE" import-held-jets --plan "$PLAN" --sha256 "$SHA" --step confirm
+```
+
+Confirmation checks the entire directory against the planned identities, allowing the rename to advance ctime. It records metadata without opening the contents and pins each archive for legacy recovery. Repeating confirmation checks the sealed metadata including the new ctime. Inspect `explain --epoch N --evidence` for the original-to-managed mapping, `explain-storage` for the retained archive, and `disk-inventory --scan` for allocated JET bytes. Restart the controller after verifying the import.

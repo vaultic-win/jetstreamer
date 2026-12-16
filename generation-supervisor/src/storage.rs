@@ -59,6 +59,8 @@ use std::{
 use uuid::Uuid;
 
 mod archive;
+mod held_jets;
+pub use held_jets::{JetImportStep, import_held_jets};
 mod lanes;
 pub(crate) mod local;
 mod parallel;
@@ -207,6 +209,9 @@ fn required(kind: Kind) -> &'static [Gate] {
 impl Artifact {
     fn blocker(&self, parking: bool) -> Option<String> {
         use Gate::*;
+        if self.kind == Kind::Archive && self.creator.starts_with(held_jets::PREFIX) {
+            return Some("held JET recovery material, identity only".into());
+        }
         if !parking && self.lane.is_some() {
             return Some("portable input requires verified scratch custody".into());
         }
