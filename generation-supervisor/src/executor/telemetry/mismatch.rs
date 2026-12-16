@@ -11,6 +11,10 @@ pub(crate) struct Mismatch {
     pub(crate) slot: u64,
     entry: u64,
     transaction: u64,
+    // A one-way check against a public finalized transaction. Older
+    // guardians and missing signatures allow only a positional comparison.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    signature_sha256: Option<String>,
     expected: Outcome,
     actual: Outcome,
 }
@@ -195,14 +199,21 @@ impl Mismatch {
         }
         let ((slot, entry, transaction), rest) = location(std::str::from_utf8(line).ok()?)?;
         let (signature, outcomes) = rest.split_once(": expected ")?;
-        if signature != "<none>" && bs58::decode(signature).onto(&mut [0u8; 64]).ok()? != 64 {
-            return None;
-        }
+        let signature_sha256 = if signature == "<none>" {
+            None
+        } else {
+            let mut bytes = [0u8; 64];
+            if bs58::decode(signature).onto(&mut bytes).ok()? != bytes.len() {
+                return None;
+            }
+            Some(crate::state::sha(bytes))
+        };
         let (expected, actual) = outcomes.split_once(", got ")?;
         let value = Self {
             slot,
             entry,
             transaction,
+            signature_sha256,
             expected: Outcome::parse(expected)?,
             actual: Outcome::parse(actual)?,
         };
@@ -216,6 +227,10 @@ impl Mismatch {
             return false;
         };
         point == (self.slot, self.entry, self.transaction)
+            && self
+                .signature_sha256
+                .as_ref()
+                .is_none_or(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
             && self.expected != self.actual
             && rest
                 == format!(
@@ -249,7 +264,7 @@ mod tests {
         assert_eq!(
             value,
             json!({
-                "slot": 42, "entry": 2, "transaction": 5, "expected": "Success",
+                "slot": 42, "entry": 2, "transaction": 5, "expected": "Success", "signature_sha256":crate::state::sha([0;64]),
                 "actual": {"Error":{"InstructionError":{"instruction_index":1, "error":{"Custom":123}}}}
             })
         );

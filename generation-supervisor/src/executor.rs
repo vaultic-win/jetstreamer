@@ -1712,7 +1712,7 @@ mod tests {
         assert_eq!(
             checked["execution_mismatch"],
             json!({
-                "slot":slot, "entry":2, "transaction":3, "expected":"Success",
+                "slot":slot, "entry":2, "transaction":3, "expected":"Success", "signature_sha256":crate::state::sha([17;64]),
                 "actual":{"Error":{"InstructionError":{"instruction_index":4,"error":{"Custom":123}}}}
             })
         );
@@ -1720,6 +1720,10 @@ mod tests {
         for (pointer, value) in [
             ("/execution_mismatch/slot", json!(slot + 1)),
             ("/execution_mismatch/transaction", json!(0)),
+            (
+                "/execution_mismatch/signature_sha256",
+                json!("untrusted text"),
+            ),
             ("/execution_mismatch/expected", json!("private")),
             ("/execution_mismatch/actual", json!("Success")),
             ("/stderr_hint", json!("unknown")),

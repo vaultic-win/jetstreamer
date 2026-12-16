@@ -908,7 +908,7 @@ pub(crate) fn run(
     let mut note = capture_note(failure);
     if context["request"].get("diagnostic_replay").is_some() {
         note["diagnostic_guidance"] = json!(
-            "The original incident and the isolated diagnostic_replay are separate runs. Compare their evidence and use any checked stderr excerpt from the diagnostic. Only execution_mismatch provides typed expected and actual outcomes. If absent, do not infer either value from masked text. A closed queue alone cannot explain why the receiver exited. While the replay runs, investigate from available facts. Progress is not a failure location. A timeout, interruption or successful reproduction attempt does not establish a fix or authorize a production retry."
+            "The original incident and the isolated diagnostic_replay are separate runs. Compare their evidence and use any checked stderr excerpt from the diagnostic. Only execution_mismatch provides typed expected and actual outcomes. If absent, do not infer either value from masked text. If present, finalized_position compares the top-level instruction at the same slot and transaction offset on public finalized mainnet. Unless signature_matched is true, this is a positional lead only. It cannot identify a nested error source, prove a cause or authorize retry. A closed queue alone cannot explain why the receiver exited. While the replay runs, investigate from available facts. Progress is not a failure location. A timeout, interruption or successful reproduction attempt does not establish a fix or authorize a production retry."
         );
     }
     let sources = references(focus, &failure["capture"], |path| cfg.blob(path));

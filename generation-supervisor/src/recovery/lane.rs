@@ -1,5 +1,6 @@
 //! The controller owns the ticket. One isolated Codex thread per epoch
 //! continues across attempts. It can request a handback, never run it.
+mod comparison;
 use super::*;
 use crate::{engine, repair, storage};
 use agent::goal::{self, Failure, Focus, Outcome, Reply};
@@ -52,8 +53,9 @@ struct Session {
 // Only the engine can validate the diagnostic order and drain and project
 // checked_failure. Never forward an effect, arbitrary setting or raw log.
 fn diagnostic(db: &State, n: u64, id: &str) -> Result<Option<V>> {
-    let view = engine::diagnostic::evidence(db, n, id)?;
-    if let Some(v) = &view {
+    let mut view = engine::diagnostic::evidence(db, n, id)?;
+    if let Some(v) = &mut view {
+        comparison::attach(&db.conn, v)?;
         let raw = serde_json::to_string(v)?;
         ensure!(
             v["ticket"] == id
@@ -69,7 +71,12 @@ fn diagnostic(db: &State, n: u64, id: &str) -> Result<Option<V>> {
 }
 
 fn marker(v: &V) -> Option<(String, String)> {
-    Some((v["operation"].as_str()?.into(), v["state"].as_str()?.into()))
+    let state = if v.get("finalized_position").is_some() {
+        "failed+position"
+    } else {
+        v["state"].as_str()?
+    };
+    Some((v["operation"].as_str()?.into(), state.into()))
 }
 
 fn diagnostic_deadline(view: &V) -> Option<i64> {
@@ -336,6 +343,7 @@ type AgentResult = std::result::Result<Response, Failure>;
 #[derive(Default)]
 pub(super) struct Queue {
     jobs: BTreeMap<String, Job>,
+    probes: comparison::Probes,
     poll: i64,
 }
 impl Queue {
@@ -343,6 +351,7 @@ impl Queue {
         self.jobs.len()
     }
     pub(super) fn join(&mut self) {
+        self.probes.join();
         for j in std::mem::take(&mut self.jobs).into_values() {
             let _ = j.handle.join();
         }
@@ -433,10 +442,30 @@ impl Queue {
             .query_map([], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(q);
+        if let Some(n) = self.probes.finished()
+            && !self.jobs.values().any(|j| j.epoch == n)
+        {
+            let current = if let Some((_, id)) = open.iter().find(|(epoch, _)| *epoch == n)
+                && runtime.is_some_and(|(cfg, _)| cfg.assigned.contains(&n))
+            {
+                engine::diagnostic::evidence(db, n, id)?
+            } else {
+                None
+            };
+            self.probes.collect(db, current.as_ref())?;
+        }
         let mut sessions = BTreeMap::new();
         for (n, id) in &open {
             let mut s = get::<Session>(&db.conn, &key(id))?.unwrap_or_default();
             let replay = diagnostic(db, *n, id)?;
+            if let Some(v) = replay.as_ref()
+                && runtime.is_some_and(|(cfg, _)| cfg.assigned.contains(n))
+                && !self.jobs.contains_key(id)
+                && s.review.is_none()
+                && s.status != INTERVENTION
+            {
+                self.probes.start(&db.conn, v)?;
+            }
             // Publish during a long investigation without taking a decision,
             // waking the lane or counting an agent message as replay progress.
             if let Some(job) = self.jobs.get(id)
