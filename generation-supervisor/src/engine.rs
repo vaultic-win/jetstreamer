@@ -1929,6 +1929,14 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
         diagnostic::check_running(db, e, &order)?;
     }
     match order.check()? {
+        Check::DrainPending if diagnostic => {
+            // The guardian no longer matches. Keep the operation and its
+            // last sample as evidence, but price the full limit until drain.
+            if let Some(owner) = e.owner.as_mut().filter(|o| o.matched) {
+                owner.matched = false;
+                db.save(e, "diagnostic_drain_pending")?;
+            }
+        }
         Check::Starting | Check::DrainPending => {}
         Check::Running(o, p) => {
             let o = *o;
@@ -1942,18 +1950,18 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
             {
                 // Read from the authenticated per-order cgroup. This works
                 // across controller upgrades without modifying worker receipts.
-                let memory = p.as_ref().and_then(|progress| {
-                    let prior = ((diagnostic || progress.phase == e.phase)
-                        && e.owner.as_ref().is_some_and(|old| {
-                            old.iid == o.iid && old.cgroup == o.cgroup && old.boot == o.boot
-                        }))
-                    .then_some(e.sample.memory)
-                    .flatten();
-                    crate::memory::Usage::read(&executor::groupdir(&o.cgroup).ok()?, prior)
-                });
+                let memory = p
+                    .as_ref()
+                    .and_then(|_| crate::memory::Usage::read(&executor::groupdir(&o.cgroup).ok()?));
                 db.transaction(|c| {
+                    let same_scope = e.owner.as_ref().is_some_and(|old| {
+                        old.iid == o.iid && old.cgroup == o.cgroup && old.boot == o.boot
+                    });
                     e.owner = Some(o.clone());
-                    if let Some(p) = p {
+                    if let Some(mut p) = p {
+                        let prior =
+                            (same_scope && (diagnostic || p.phase == e.phase)).then_some(&e.sample);
+                        p.sample.record_memory(memory, prior);
                         if diagnostic {
                             e.reason = format!("Diagnostic replay · {}", p.phase.name());
                         } else if matches!(order.action, Action::Deliver { .. }) {
@@ -1962,7 +1970,6 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                             e.transition(p.phase, p.phase.name())?;
                         }
                         e.sample = p.sample;
-                        e.sample.memory = memory;
                         if matches!(
                             order.action,
                             Action::Replay
@@ -1970,9 +1977,6 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                                 | Action::Deliver { .. }
                         ) {
                             e.sample.jet_bytes = sizes::jet(&order.plan, &o.cgroup);
-                        }
-                        if let Some(m) = memory {
-                            e.sample.ram = Some(m.current);
                         }
                     } else if !diagnostic {
                         e.reason = format!("{} · guardian matched", e.phase.name());

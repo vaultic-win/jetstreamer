@@ -249,14 +249,19 @@ pub struct Sample {
     /// Controller-side sample from the same operation's matched cgroup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<crate::memory::Usage>,
+    /// Retain only the peak across failed cgroup reads. No resident credit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior_peak_working: Option<u64>,
     /// The download child succeeded. Integrity verification still owns this stage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verifying_since: Option<i64>,
     pub peak: u64,
 }
 impl Sample {
+    pub(crate) const FRESH_SECS: i64 = 20;
+
     pub(crate) fn fresh_through(&self, at: i64) -> Option<i64> {
-        let end = self.at.saturating_add(20);
+        let end = self.at.saturating_add(Self::FRESH_SECS);
         (self.at > 0 && (self.at..=end).contains(&at)).then_some(end)
     }
 }

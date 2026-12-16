@@ -209,7 +209,7 @@ pub(super) fn confine(cmd: &mut Command, cli: &Path, home: &Path, work: &Path, s
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Purpose, codex, command, private_home, scratch};
+    use super::super::{Purpose, codex, command, goal_server, private_home, scratch};
     use super::*;
     use std::{ffi::CString, fs, os::unix::fs::symlink};
 
@@ -441,28 +441,14 @@ mod tests {
         let work = home.join("workspace");
         crate::state::private(&work)?;
         let tmp = scratch(&root, 231, Purpose::Goal)?;
-        let mut cmd = codex(&cli, &home, &work, tmp.path());
-        offline(&mut cmd);
-        cmd.args(["app-server", "--stdio", "--enable", "goals"]);
-        for feature in ["shell_tool", "shell_snapshot", "apps"] {
-            cmd.args(["--disable", feature]);
-        }
-        for setting in [
-            r#"model_reasoning_effort="ultra""#,
-            r#"model_provider="codex-lb""#,
+        let mut cmd = goal_server(
+            &cli,
+            &home,
+            &work,
+            tmp.path(),
             r#"model_providers.codex-lb={name="codex-lb",base_url="http://127.0.0.1:1/v1",wire_api="responses",supports_websockets=false}"#,
-            r#"approval_policy="never""#,
-            r#"sandbox_mode="read-only""#,
-            r#"web_search="disabled""#,
-            "project_doc_max_bytes=0",
-            "agents.enabled=false",
-            "analytics.enabled=false",
-            "check_for_update_on_startup=false",
-            "model_providers.codex-lb.request_max_retries=0",
-            "model_providers.codex-lb.stream_max_retries=0",
-        ] {
-            cmd.args(["-c", setting]);
-        }
+        );
+        offline(&mut cmd);
         let mut server = Server(
             cmd.stdin(Stdio::piped())
                 .stdout(Stdio::piped())

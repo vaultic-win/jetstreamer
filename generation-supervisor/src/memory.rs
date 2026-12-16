@@ -1,7 +1,7 @@
 //! Physical working sets for replay scheduling. Cgroup limits stay hard.
 //! Linux MemAvailable already includes reclaimable cache. Adding the whole
 //! cgroup to it before charging a lane would count file pages twice.
-use crate::state::{Epoch, Phase};
+use crate::state::{Epoch, Phase, Sample};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -43,18 +43,28 @@ impl Usage {
         })
     }
 
-    pub(crate) fn read(group: &Path, previous: Option<Self>) -> Option<Self> {
+    pub(crate) fn read(group: &Path) -> Option<Self> {
         let stat = fs::read_to_string(group.join("memory.stat")).ok()?;
         let current = fs::read_to_string(group.join("memory.current"))
             .ok()?
             .trim()
             .parse()
             .ok()?;
-        let mut m = Self::parse(current, &stat)?;
-        if let Some(old) = previous {
-            m.peak_working = m.peak_working.max(old.peak_working);
-        }
-        Some(m)
+        Self::parse(current, &stat)
+    }
+}
+
+impl Sample {
+    /// The caller supplies a predecessor only for the same scope and stage.
+    /// Never use an old reading for current usage, including after restart.
+    pub(crate) fn record_memory(&mut self, reading: Option<Usage>, previous: Option<&Self>) {
+        let peak = previous.and_then(|s| s.memory.map(|m| m.peak_working).or(s.prior_peak_working));
+        self.prior_peak_working = if reading.is_none() { peak } else { None };
+        self.memory = reading.map(|mut m| {
+            m.peak_working = m.peak_working.max(peak.unwrap_or_default());
+            self.ram = Some(m.current);
+            m
+        });
     }
 }
 
@@ -109,11 +119,16 @@ impl Model {
     }
 
     pub(crate) fn replay(&self, e: &Epoch, limit: u64) -> u64 {
+        self.reservation(e, limit, 0)
+    }
+
+    fn reservation(&self, e: &Epoch, limit: u64, own_peak: u64) -> u64 {
         self.peaks
             .get(&(e.epoch.saturating_sub(1) / 100, e.profile.clone()))
             .map_or(limit, |&peak| {
                 // Keep 50% growth headroom and at least half the hard budget
                 // for a comparable replay. Initial profiles pay the full limit.
+                let peak = peak.max(own_peak);
                 peak.saturating_add(peak / 2).clamp(limit / 2, limit)
             })
     }
@@ -133,6 +148,10 @@ impl Model {
         };
         let price = if e.phase == Phase::Generate {
             self.replay(e, limit).max(m.working.min(limit))
+        } else if m.anon > 0 && crate::planner::diagnostic_generating(e, at) {
+            // Price only this live diagnostic. Its own high water can raise
+            // its charge, but cannot train the production forecast.
+            self.reservation(e, limit, m.peak_working)
         } else {
             // Warmup may still be building the bank. Preserve the full
             // startup allowance until this invocation reaches generation.
@@ -145,6 +164,32 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_samples_retain_only_the_peak_within_one_stage() {
+        let usage = |n| Usage {
+            current: n,
+            working: n,
+            peak_working: n,
+            anon: n,
+            file: 0,
+        };
+        let mut s = Sample::default();
+        s.record_memory(Some(usage(150)), None);
+        for _ in 0..2 {
+            let mut gap = Sample::default();
+            gap.record_memory(None, Some(&s));
+            assert!(gap.memory.is_none() && gap.ram.is_none());
+            s = serde_json::from_slice(&serde_json::to_vec(&gap).unwrap()).unwrap();
+        }
+        let mut next = Sample::default();
+        next.record_memory(Some(usage(62)), Some(&s));
+        assert_eq!(next.ram, Some(62));
+        assert_eq!(next.memory.unwrap().peak_working, 150);
+        assert_eq!(next.prior_peak_working, None);
+        next.record_memory(Some(usage(65)), None);
+        assert_eq!(next.memory.unwrap().peak_working, 65);
+    }
+
     #[test]
     fn only_clean_file_pages_are_discounted() {
         let stat = "anon 50\nfile 90\nshmem 5\nfile_dirty 8\nfile_writeback 2\nunevictable 3\nfile_mapped 80\n";

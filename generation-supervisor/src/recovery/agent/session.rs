@@ -85,10 +85,72 @@ pub(super) fn codex(cli: &Path, home: &Path, work: &Path, scratch: &Path) -> Com
     cmd
 }
 
+pub(super) fn goal_server(
+    cli: &Path,
+    home: &Path,
+    work: &Path,
+    scratch: &Path,
+    provider: &str,
+) -> Command {
+    let mut cmd = codex(cli, home, work, scratch);
+    cmd.args(["app-server", "--stdio", "--enable", "goals"]);
+    // Landlock allows only the enrolled CLI to execute. Route the native
+    // goal calls directly so they never need the code mode host binary.
+    cmd.args([
+        "-c",
+        r#"features.code_mode.direct_only_tool_namespaces=["goals"]"#,
+    ]);
+    for feature in ["shell_tool", "shell_snapshot", "apps"] {
+        cmd.args(["--disable", feature]);
+    }
+    for s in [
+        r#"model_reasoning_effort="ultra""#,
+        r#"model_provider="codex-lb""#,
+        provider,
+        r#"approval_policy="never""#,
+        r#"sandbox_mode="read-only""#,
+        r#"web_search="disabled""#,
+        "project_doc_max_bytes=0",
+        "agents.enabled=false",
+        "analytics.enabled=false",
+        "check_for_update_on_startup=false",
+        "model_providers.codex-lb.request_max_retries=0",
+        "model_providers.codex-lb.stream_max_retries=0",
+    ] {
+        cmd.args(["-c", s]);
+    }
+    cmd
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn goal_calls_do_not_depend_on_executing_a_second_binary() -> Result<()> {
+        let t = tempfile::tempdir()?;
+        let root = t.path().join("state");
+        let home = private_home(&root, 231)?;
+        let temp = scratch(&root, 231, Purpose::Goal)?;
+        let cmd = goal_server(
+            Path::new("/usr/bin/false"),
+            &home,
+            &home,
+            temp.path(),
+            "test",
+        );
+        let args = cmd.get_args().collect::<Vec<_>>();
+        assert!(args.windows(2).any(|w| w
+            == [
+                "-c",
+                r#"features.code_mode.direct_only_tool_namespaces=["goals"]"#
+            ]));
+        for feature in ["shell_tool", "shell_snapshot", "apps"] {
+            assert!(args.windows(2).any(|w| w == ["--disable", feature]));
+        }
+        Ok(())
+    }
 
     #[test]
     fn session_cleanup_spares_other_sessions_epochs_and_durable_evidence() -> Result<()> {

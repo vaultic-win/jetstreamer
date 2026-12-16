@@ -537,6 +537,22 @@ fn live(e: &Epoch) -> bool {
 pub(crate) fn diagnostic_replay(e: &Epoch) -> bool {
     e.phase == Phase::Repair && e.operation.is_some()
 }
+/// A diagnostic remains in Repair throughout copy, warmup and generation.
+/// Use the guardian's slot and target, never a display label or the prior
+/// attempt's progress, to distinguish generation from startup.
+pub(crate) fn diagnostic_generating(e: &Epoch, at: i64) -> bool {
+    diagnostic_replay(e)
+        && !e.imported
+        && e.sample.diagnostic_progress_at.is_some_and(|t| {
+            t >= e.since && t <= e.sample.at && at.saturating_sub(t) <= Sample::FRESH_SECS
+        })
+        && e.sample.target.is_some_and(|target| {
+            let through = e.private_tail.map_or(e.epoch, |tail| tail.through);
+            target / SLOTS == through && target % SLOTS == SLOTS - 1
+        })
+        && counters(e, Phase::Generate).is_some()
+}
+
 fn proof_only(e: &Epoch) -> bool {
     matches!(e.phase, Phase::ReadyPair | Phase::Landed)
         || (e.inventory == "ready-pair" && !live(e) && e.artifacts.is_empty())
@@ -2224,6 +2240,86 @@ mod tests {
             assert_eq!(p.observed_ratio, None);
             assert_eq!(scale.proven, 0);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn only_current_diagnostic_generation_uses_comparable_memory() {
+        let (_, mut rows, l, h) = fixture(2);
+        for e in &mut rows {
+            generating(e, &l);
+        }
+        let e = &mut rows[1];
+        e.phase = Phase::Repair;
+        e.since = AT - 3600;
+        e.sample.diagnostic_progress_at = Some(AT);
+        e.sample.target = Some((e.epoch + 1) * SLOTS - 1);
+        e.sample.memory.as_mut().unwrap().peak_working = 100 * GIB;
+        let model = crate::memory::Model::observe(rows.iter(), "host", &h.boot, AT);
+        let e = &rows[1];
+        let limit = l.ram_per_lane;
+        let charge = |e: &Epoch, at| model.running(e, limit, "host", &h.boot, at);
+        assert_eq!(charge(e, AT), (150 * GIB, 60 * GIB));
+        assert_eq!(charge(e, AT + 21), (limit, 0));
+        // Neither other replays nor a new startup learn this diagnostic's peak.
+        assert_eq!(model.replay(&rows[0], limit), limit / 2);
+        let only = crate::memory::Model::observe([e].into_iter(), "host", &h.boot, AT);
+        assert_eq!(only.running(e, limit, "host", &h.boot, AT).0, limit);
+        let mut low = e.clone();
+        low.sample.memory.as_mut().unwrap().peak_working = 62 * GIB;
+        let mut peer = rows[0].clone();
+        peer.sample.memory.as_mut().unwrap().peak_working = 90 * GIB;
+        let model = crate::memory::Model::observe([&peer].into_iter(), "host", &h.boot, AT);
+        assert_eq!(model.running(&low, limit, "host", &h.boot, AT).0, 135 * GIB);
+        let mutations: &[fn(&mut Epoch)] = &[
+            |e| e.sample.slot = None,
+            |e| e.sample.slot = Some(e.epoch * SLOTS - 1),
+            |e| e.sample.target = Some(e.epoch * SLOTS - 1),
+            |e| e.sample.target = None,
+            |e| e.sample.target = e.sample.slot,
+            |e| e.sample.diagnostic_progress_at = None,
+            |e| e.sample.diagnostic_progress_at = Some(AT - 21),
+            |e| e.sample.diagnostic_progress_at = Some(AT + 1),
+            |e| e.since = AT + 1,
+            |e| e.imported = true,
+            |e| e.phase = Phase::Warmup,
+            |e| e.profile = "unseen".into(),
+            |e| e.operation = None,
+            |e| e.owner.as_mut().unwrap().matched = false,
+            |e| e.owner.as_mut().unwrap().remote = true,
+            |e| e.sample.memory.as_mut().unwrap().peak_working = 180 * GIB,
+            |e| e.sample.memory.as_mut().unwrap().anon = 0,
+        ];
+        for (i, mutate) in mutations.iter().enumerate() {
+            let mut changed = e.clone();
+            mutate(&mut changed);
+            assert_eq!(charge(&changed, AT).0, limit, "mutation {i}");
+        }
+    }
+
+    #[test]
+    fn diagnostic_frees_forecast_headroom_only_while_progress_is_fresh() -> Result<()> {
+        let (c, mut rows, mut l, mut h) = fixture(3);
+        l.max_lanes = 3;
+        for e in &mut rows[..2] {
+            generating(e, &l);
+        }
+        rows[1].phase = Phase::Repair;
+        rows[1].sample.target = Some((rows[1].epoch + 1) * SLOTS - 1);
+        // Two comparable running jobs with 60 GiB resident, plus a cold start.
+        h.ram = l.ram_floor + 3 * (l.ram_per_lane / 2) - 120 * GIB;
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 2);
+        rows[1].sample.diagnostic_progress_at = Some(AT);
+        let plan = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(plan.slots, 3);
+        assert_eq!(plan.epochs[2].start, AT);
+        assert!(plan.epochs[1].plan_only);
+        h.ram -= 1;
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 2);
+        h.ram += 1;
+        rows[1].since = AT - 300;
+        rows[1].sample.diagnostic_progress_at = Some(AT - Sample::FRESH_SECS - 1);
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 2);
         Ok(())
     }
 
