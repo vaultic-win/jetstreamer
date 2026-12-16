@@ -570,11 +570,11 @@ impl View {
         self.in_scope(e) && !admitted(e) && !self.storage_lane(e) && !e.delivery_complete()
     }
 
-    fn stage_times(&self, e: &Epoch, state: LaneState) -> (String, String) {
+    fn stage_times(&self, e: &Epoch, state: LaneState) -> (String, Option<i64>) {
         // The reader is a child of the upload service. Its own start time
         // is unknown, and the service limit is not a playback estimate.
         if state == LaneState::Seen || self.live_reader(e).is_some() {
-            return ("—".into(), "—".into());
+            return ("—".into(), None);
         }
         let verifying = e
             .sample
@@ -582,7 +582,7 @@ impl View {
             .filter(|_| e.phase == Phase::Acquire);
         let since = verifying.unwrap_or(e.since);
         if since <= 0 || since > self.at {
-            return ("—".into(), "—".into());
+            return ("—".into(), None);
         }
         let elapsed = duration(self.at - since);
         let stale_sample = admitted(e)
@@ -606,7 +606,7 @@ impl View {
                     && (f.stages.first().is_some_and(|s| s.phase == e.phase)
                         || (e.phase == Phase::External && f.observed_pct(e).is_some()))
             })
-            .map_or_else(|| "—".into(), |f| duration(f.phase_eta - self.at));
+            .map(|f| f.phase_eta - self.at);
         (elapsed, eta)
     }
 
@@ -650,7 +650,7 @@ impl View {
         }
     }
 
-    fn live_item(&self, e: &Epoch, width: usize, totals: &mut LocalTotals) -> Item {
+    fn live_item(&self, e: &Epoch, width: usize, totals: &mut LocalTotals) -> (Item, Option<i64>) {
         let state = self.lane_state(e);
         let stale = state == LaneState::Seen;
         let (tps, sps, speed) = current_rates(e, self.at);
@@ -664,7 +664,8 @@ impl View {
             .sample
             .verifying_since
             .filter(|_| e.phase == Phase::Acquire);
-        let (elapsed, eta) = self.stage_times(e, state);
+        let (elapsed, remaining) = self.stage_times(e, state);
+        let eta = remaining.map_or_else(|| "—".into(), duration);
         let current = recent && !stale && e.sample.at >= e.since;
         // status_failures tracks R2 reporting independently of the worker's
         // exit. Only a fresh, matched production operation can distinguish the
@@ -900,7 +901,7 @@ impl View {
         if r2_warning {
             detail.insert(2, "R2 status update failed · worker still running".into());
         }
-        Item {
+        let item = Item {
             bar,
             group,
             key: format!("epoch:{}", e.epoch),
@@ -915,7 +916,8 @@ impl View {
                 stage_color(e)
             },
             detail,
-        }
+        };
+        (item, remaining)
     }
 
     // Model advice and reports are details only. The short action comes
@@ -1169,7 +1171,8 @@ impl View {
             };
             columns(e.epoch, state.tag(), name, &info, width)
         } else {
-            let (elapsed, eta) = self.stage_times(e, state);
+            let (elapsed, remaining) = self.stage_times(e, state);
+            let eta = remaining.map_or_else(|| "—".into(), duration);
             detail.insert(1, format!("Stage elapsed {elapsed}    ETA {eta}"));
             if width < 64 {
                 let age = elapsed.split_whitespace().next().unwrap_or("—");
@@ -1255,12 +1258,18 @@ impl View {
 
     pub(super) fn lanes(&self, width: usize) -> List {
         let mut totals = LocalTotals::default();
-        let mut items: Vec<_> = self
+        // Use the same stage estimate as the ETA column, before rounding or clipping.
+        let mut active: Vec<_> = self
             .active()
             .into_iter()
-            .map(|e| self.live_item(e, width, &mut totals))
+            .map(|e| {
+                let (item, remaining) = self.live_item(e, width, &mut totals);
+                let key = (item.group, remaining.is_none(), remaining, e.epoch);
+                (key, item)
+            })
             .collect();
-        items.sort_by_key(|i| i.group);
+        active.sort_unstable_by_key(|(key, _)| *key);
+        let mut items: Vec<_> = active.into_iter().map(|(_, item)| item).collect();
         items.extend(self.transfers(width));
         // Running checks and dispatch candidates precede archived reviews.
         let mut pending: Vec<_> = self
@@ -1522,14 +1531,14 @@ mod metric_tests {
             },
         );
         for width in 16..=200 {
-            let item = v.live_item(&e, width, &mut LocalTotals::default());
+            let (item, _) = v.live_item(&e, width, &mut LocalTotals::default());
             assert_eq!(item.tint, GOLD);
             let row = &item.rows[0];
             assert!(row.chars().count() <= width && !row.contains('\n'));
             assert!(row.contains("289") && row.contains("R2!"), "{width} {row}");
         }
         let mut totals = LocalTotals::default();
-        let item = v.live_item(&e, 160, &mut totals);
+        let (item, _) = v.live_item(&e, 160, &mut totals);
         let detail = item.detail.join(" ");
         assert!(detail.contains("R2 status update failed"));
         assert!(detail.contains("Status 289   status update rejected"));
@@ -1544,7 +1553,7 @@ mod metric_tests {
         );
         v.failures.clear();
         let mut baseline = LocalTotals::default();
-        let clear = v.live_item(&e, 160, &mut baseline);
+        let (clear, _) = v.live_item(&e, 160, &mut baseline);
         assert_eq!(clear.tint, AQUA);
         assert!(!clear.rows[0].contains("R2!"));
         assert_eq!(
@@ -1729,7 +1738,7 @@ mod metric_tests {
     fn status_failures_stay_red_without_confirmed_production() -> Result<()> {
         let (mut v, mut e) = reporting_failure()?;
         let red = |v: &View, e: &Epoch| {
-            let item = v.live_item(e, 120, &mut LocalTotals::default());
+            let (item, _) = v.live_item(e, 120, &mut LocalTotals::default());
             assert_eq!(item.tint, CORAL);
             assert!(!item.rows[0].contains("R2!"));
         };

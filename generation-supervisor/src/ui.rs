@@ -3998,6 +3998,63 @@ mod tests {
     }
 
     #[test]
+    fn active_lanes_sort_by_live_stage_eta_and_follow_the_selected_epoch() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut view = View::read(&reader)?;
+        let now = view.plan.as_ref().unwrap().at;
+        view.at = now;
+        view.controller = Some(1);
+        view.owners_checked = Some(now);
+        for (e, seconds) in view.epochs.iter_mut().zip([30, 3601, 3600]) {
+            e.held = false;
+            e.operation = Some(Uuid::new_v4());
+            e.phase = Phase::Warmup;
+            e.since = now - 10;
+            e.sample.at = now;
+            let f = view.forecasts.get_mut(&e.epoch).unwrap();
+            f.phase_eta = now + seconds;
+            f.stages[0].end = f.phase_eta;
+            f.eta = now + 7200 + e.epoch as i64;
+        }
+        view.forecasts.get_mut(&201).unwrap().plan_only = true;
+        let order = |v: &View, width| {
+            v.lanes(width)
+                .items
+                .into_iter()
+                .map(|item| item.key)
+                .collect::<Vec<_>>()
+        };
+        // Both hours render identically. The earlier stage comes first even
+        // though its projected final delivery comes later.
+        for width in [30, 75, 120, 210] {
+            assert_eq!(order(&view, width), ["epoch:203", "epoch:202", "epoch:201"]);
+        }
+        let mut browser = Browser {
+            index: 1,
+            ..Default::default()
+        };
+        browser.compose(&view, 120, 40);
+        assert_eq!(browser.selected.as_deref(), Some("epoch:202"));
+        view.epochs[2].sample.at = now - 181;
+        browser.compose(&view, 120, 40);
+        assert_eq!(browser.index, 0);
+        assert_eq!(browser.selected.as_deref(), Some("epoch:202"));
+        assert_eq!(order(&view, 120), ["epoch:202", "epoch:201", "epoch:203"]);
+
+        view.epochs[2].sample.at = now;
+        view.forecasts.get_mut(&201).unwrap().plan_only = false;
+        view.forecasts.get_mut(&202).unwrap().phase_eta = now + 3600;
+        view.epochs.reverse();
+        assert_eq!(order(&view, 120), ["epoch:201", "epoch:202", "epoch:203"]);
+        let (_, remote) = traffic_fixture()?;
+        view.epochs[2].owner = remote.owner;
+        view.epochs[2].owner.as_mut().unwrap().remote = true;
+        assert_eq!(order(&view, 120), ["epoch:202", "epoch:203", "epoch:201"]);
+        Ok(())
+    }
+
+    #[test]
     fn waiting_lane_shows_stage_age_without_using_retry_as_eta() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         plan(&db)?;
