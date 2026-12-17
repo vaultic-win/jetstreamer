@@ -1,5 +1,6 @@
 //! One upgrade per missing observation, in order (parent, worker, boundary,
-//! freeze, ELF detail, loader validation, turbine activation). No production order or retry token is issued.
+//! freeze, ELF detail, loader validation, isolated feature checks). No production
+//! order or retry token is issued.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -11,6 +12,7 @@ pub(super) enum Upgrade {
     Elf,
     Loader,
     Turbine,
+    ReturnData,
 }
 
 impl Upgrade {
@@ -23,6 +25,7 @@ impl Upgrade {
             Self::Elf => "legacy_missing_elf_detail",
             Self::Loader => "legacy_missing_loader_validation",
             Self::Turbine => "legacy_missing_turbine_peers_shuffle",
+            Self::ReturnData => "legacy_return_data_account",
         }
     }
 }
@@ -37,7 +40,20 @@ pub(super) fn turbine_enrolled(order: &Order) -> bool {
         .is_some_and(|s| s.turbine_worker.is_some())
 }
 
-// This observer changes the replayed feature set. Preserve the original
+pub(super) const RETURN_DATA_EPOCH: u64 = executor::TraceSender::RETURN_DATA_EPOCH;
+
+pub(super) fn return_data_enrolled(order: &Order) -> bool {
+    order
+        .trace_sender
+        .as_ref()
+        .is_some_and(|s| s.return_data_worker.is_some())
+}
+
+pub(super) fn feature_experiment(order: &Order) -> bool {
+    turbine_enrolled(order) || return_data_enrolled(order)
+}
+
+// These observers change the replayed feature set. Preserve the original
 // execution path for every initial diagnostic and unrelated upgrade.
 pub(super) fn sender_for(
     grant: &executor::TraceSender,
@@ -52,6 +68,9 @@ pub(super) fn sender_for(
     }
     if upgrade != Some(Upgrade::Turbine) {
         sender.turbine_worker = None;
+    }
+    if upgrade != Some(Upgrade::ReturnData) || epoch != RETURN_DATA_EPOCH {
+        sender.return_data_worker = None;
     }
     sender
 }
@@ -157,6 +176,35 @@ fn missing_elf_detail(order: &Order, detail: &Value) -> Option<Upgrade> {
     .then_some(Upgrade::Elf)
 }
 
+// v1.8.11 looks up return_data_syscall_enabled under the old SDK address.
+// Only the canonical feature account in the restored Bank can activate it.
+// The symbol identifies a lead, not evidence that the feature was active.
+fn missing_return_data(order: &Order, detail: &Value) -> Option<Upgrade> {
+    let sender = order.trace_sender.as_ref()?;
+    let observer = order.worker_trace()?;
+    let worker = &detail["worker_execution"]["matched"];
+    let vm = &worker["vm"];
+    let elf = &vm["elf"];
+    let mismatch = &detail["execution_mismatch"];
+    let label = elf["symbol_sha256"].as_str()?;
+    (order.plan.epoch == RETURN_DATA_EPOCH
+        && mismatch["slot"].as_u64()? / planner::SLOTS == RETURN_DATA_EPOCH
+        && mismatch["slot"] == worker["bank_slot"]
+        && mismatch["actual"]["Error"]["InstructionError"]["error"] == worker["error"]
+        && worker["error"] == "ProgramFailedToComplete"
+        && worker["program_id"] == vm["program_id"]
+        && vm["invoke_depth"] == 1
+        && vm["kind"] == "ElfError"
+        && vm["use_jit"] == false
+        && vm["pc"].is_null()
+        && vm["syscall"].is_null()
+        && elf["kind"] == "UnresolvedSymbol"
+        && (label == sha("sol_set_return_data") || label == sha("sol_get_return_data"))
+        && sender.elf_worker.is_some()
+        && sender.loader_worker.as_ref().or(sender.elf_worker.as_ref()) == Some(observer))
+    .then_some(Upgrade::ReturnData)
+}
+
 // The Bank maps several pre-execution validation failures to the same
 // InstructionError. An account list is only a candidate signal; checked()
 // authenticates the finalized deployment and the exact instruction digest.
@@ -180,7 +228,7 @@ fn missing_loader_detail(order: &Order, detail: &Value) -> Option<Upgrade> {
 // checked_failure already matched both outcomes to the exact stderr site.
 pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Option<Upgrade> {
     let resources = &detail["resources"];
-    if turbine_enrolled(order)
+    if feature_experiment(order)
         || !detail["signal"].is_null()
         || result.exit != Some(1)
         || result.error.as_deref()
@@ -211,6 +259,7 @@ pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Opt
         }
         if order.worker_trace().is_some() || !detail["worker_execution"].is_null() {
             return missing_elf_detail(order, detail)
+                .or_else(|| missing_return_data(order, detail))
                 .or_else(|| missing_loader_detail(order, detail))
                 .or_else(|| missing_vote_observation(order, detail));
         }
@@ -285,7 +334,8 @@ impl Upgrade {
             return false;
         };
         if next.replay_node().is_err()
-            || turbine_enrolled(old)
+            || feature_experiment(old)
+            || return_data_enrolled(next) != (self == Self::ReturnData)
             || turbine_enrolled(next) != (self == Self::Turbine)
         {
             return false;
@@ -357,6 +407,25 @@ impl Upgrade {
                 }
                 old.worker_trace().is_some()
                     && next.worker_trace() == selected
+                    && previous == &sender
+            }
+            Self::ReturnData => {
+                let (Some(previous), Some(observer)) =
+                    (&old.trace_sender, sender.return_data_worker.take())
+                else {
+                    return false;
+                };
+                // The passive loader can be newer than the failed ELF
+                // diagnostic. If already present its pin must be identical.
+                sender.elf_worker = elf;
+                if previous.loader_worker.is_some() {
+                    sender.loader_worker = loader;
+                }
+                old.plan.epoch == RETURN_DATA_EPOCH
+                    && next.plan.epoch == RETURN_DATA_EPOCH
+                    && previous.elf_worker.is_some()
+                    && old.worker_trace().is_some()
+                    && next.worker_trace() == Some(&observer)
                     && previous == &sender
             }
             Self::Turbine => {
@@ -443,7 +512,10 @@ pub(super) fn checked(db: &State, prior: &Run, order: &Order) -> Result<Option<U
         return Ok(None);
     };
     let upgrade = missing(order, &r, &detail);
-    if matches!(upgrade, Some(Upgrade::Turbine | Upgrade::Loader)) {
+    if matches!(
+        upgrade,
+        Some(Upgrade::Turbine | Upgrade::Loader | Upgrade::ReturnData)
+    ) {
         // Use the closed predecessor, even during retirement when the
         // current diagnostic pointer already identifies the successor.
         let view = json!({
@@ -451,7 +523,9 @@ pub(super) fn checked(db: &State, prior: &Run, order: &Order) -> Result<Option<U
             "operation": prior.operation, "spec_sha256": prior.spec, "receipt_sha256": prior.receipt,
             "state": "failed", "production": false, "diagnostic": detail,
         });
-        let confirmed = if upgrade == Some(Upgrade::Loader) {
+        let confirmed = if upgrade == Some(Upgrade::ReturnData) {
+            crate::recovery::lane::confirmed_vm_call(&db.conn, &view)?
+        } else if upgrade == Some(Upgrade::Loader) {
             crate::recovery::lane::confirmed_deploy(&db.conn, &view)?
         } else {
             crate::recovery::lane::turbine_activation(&db.conn, &view)?
@@ -562,7 +636,7 @@ fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) 
         }
         if fixed {
             return Ok(i + 1 == previous.len()
-                && !turbine_enrolled(&next)
+                && !feature_experiment(&next)
                 && old.runtime == 10_800
                 && old.trace_sender.is_none()
                 && old.stall_timeout().is_none()

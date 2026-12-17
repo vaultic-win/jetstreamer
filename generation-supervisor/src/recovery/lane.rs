@@ -5,7 +5,7 @@ use super::*;
 use crate::{engine, repair, storage};
 use agent::goal::{self, Failure, Focus, Outcome, Reply};
 use agent::review::Review;
-pub(crate) use comparison::confirmed_deploy;
+pub(crate) use comparison::{confirmed_deploy, confirmed_vm_call};
 use rusqlite::Connection;
 use std::collections::BTreeSet;
 

@@ -8,6 +8,7 @@ build = "build.rs"
 
 [features]
 passive-loader-observer = ["solana-runtime/passive-loader-observer"]
+return-data-observer = ["passive-loader-observer", "solana-runtime/return-data-observer"]
 epoch271-boundary-trace = ["solana-runtime/epoch271-boundary-trace"]
 # Test-only escape hatch used to exercise sha2 0.9.9's portable backend on
 # SHA-NI hosts. Production builds leave this disabled and runtime-dispatch.

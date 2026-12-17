@@ -700,6 +700,7 @@ pub(super) mod tests {
             elf_worker: None,
             turbine_worker: None,
             loader_worker: None,
+            return_data_worker: None,
             worker_trace: None,
             node: replay::Bound {
                 path: "/test/instrumented".into(),

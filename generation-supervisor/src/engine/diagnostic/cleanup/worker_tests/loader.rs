@@ -1,7 +1,7 @@
 use super::*;
 use boundary::{start, with_boundary, with_freeze};
 
-fn with_loader(db: &State, prior: &Order) -> Result<Order> {
+pub(super) fn with_loader(db: &State, prior: &Order) -> Result<Order> {
     let mut next = elf::with_elf(db, prior)?;
     next.trace_sender.as_mut().unwrap().loader_worker = Some(executor::WorkerObserver {
         worker: replay::Bound {

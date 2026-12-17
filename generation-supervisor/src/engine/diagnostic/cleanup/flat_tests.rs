@@ -226,6 +226,7 @@ pub(super) fn traced(db: &State, old: &Order) -> Result<Order> {
         elf_worker: None,
         turbine_worker: None,
         loader_worker: None,
+        return_data_worker: None,
         freeze_worker: None,
         boundary_worker: None,
         worker_trace: None,

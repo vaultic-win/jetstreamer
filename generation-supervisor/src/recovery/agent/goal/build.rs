@@ -1,6 +1,7 @@
 //! Read-only historical source for a reviewed image pair. Neither the
 //! incident nor the model chooses a Git revision, filename or excerpt.
 use super::*;
+mod symbol;
 
 // The node seal binds its image and parent-source.txt. The worker seal
 // binds its image, qualification.json (exact_source) and source.SHA256SUMS.
@@ -339,11 +340,15 @@ fn instruction_context(
     if instruction["error"] == "ProgramFailedToComplete" {
         let bank = load(WORKER, BANK).ok()?;
         let loader = load(WORKER, BPF_LOADER).ok()?;
-        return Some(json!({
+        let mut parts = json!({
             "scope":"Compare worker_commit recording flags with the Bank parameters and possible loader errors. These sources cannot identify the executed branch or recover a VM trace.",
             "bank_execution":reference(&bank, "pub fn load_execute_and_commit_transactions(", "\n    /// Process a Transaction. This is used for unit tests")?,
             "loader_execution":reference(&loader, "impl Executor for BpfExecutor {", "\n#[cfg(test)]")?,
-        }));
+        });
+        if let Some(found) = symbol::identify(request, slot, transaction, index, load) {
+            parts["unresolved_symbol"] = found;
+        }
+        return Some(parts);
     }
 
     // Custom codes are program-specific. Only use this search hint for
@@ -577,8 +582,17 @@ pub(super) fn supplement(
     }
     if matches!(focus, Focus::Replay | Focus::Response)
         && prompt["read_only_references"]["ordered_build"]["comparison"].is_object()
-        && let Some(parts) = instruction_context(&prompt["evidence"]["request"], &mut load)
+        && let Some(mut parts) = instruction_context(&prompt["evidence"]["request"], &mut load)
     {
+        // The optional name lookup must never cost us the Bank and loader
+        // excerpts that would have fit without it.
+        if parts.get("unresolved_symbol").is_some() {
+            attach(prompt, "instruction_context", parts.clone());
+            if prompt["read_only_references"]["ordered_build"]["instruction_context"].is_object() {
+                return;
+            }
+            parts.as_object_mut().unwrap().remove("unresolved_symbol");
+        }
         attach(prompt, "instruction_context", parts);
     }
 }
@@ -765,13 +779,13 @@ mod tests {
         assert!(v["read_only_references"]["ordered_build"]["detail"]["shared_limits"].is_null());
     }
 
-    fn checkout(_: &str, path: &str) -> Result<String> {
+    pub(super) fn checkout(_: &str, path: &str) -> Result<String> {
         Ok(fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path),
         )?)
     }
 
-    fn mismatch_prompt(error: Value) -> Value {
+    pub(super) fn mismatch_prompt(error: Value) -> Value {
         let mut v = prompt();
         let r = &mut v["evidence"]["request"];
         r["epoch"] = json!(210);

@@ -462,6 +462,25 @@ pub(crate) fn confirmed_deploy(c: &Connection, v: &V) -> Result<bool> {
     Ok(false)
 }
 
+// A feature-account experiment is confined to a checked top-level VM
+// failure. Reopen the signed observation under its exact drain binding, even
+// when the current pointer already identifies a successor.
+pub(crate) fn confirmed_vm_call(c: &Connection, v: &V) -> Result<bool> {
+    let worker = &v["diagnostic"]["worker_execution"]["matched"];
+    if let Some(site) = Site::from_view(v)
+        && let Some((_, o)) = pinned::<Observation>(c, site.epoch, KIND, &site.key())?
+        && o.valid(&site)
+        && worker["error"] == "ProgramFailedToComplete"
+        && worker["bank_slot"] == site.slot
+        && worker["parent_slot"] == o.parent_slot
+        && let Some(comparison) = o.instruction_comparison(v)
+    {
+        return Ok(comparison["matches_worker_program"] == true
+            && comparison["matches_worker_data"] == true);
+    }
+    Ok(false)
+}
+
 // Invalid optional evidence is never shown, and cannot make an otherwise
 // valid diagnostic unavailable. Keep the original checked result unchanged.
 pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {

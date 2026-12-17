@@ -250,12 +250,30 @@ fn main() -> io::Result<()> {
             Some(observation_wire::Observation::freeze_probe())
         }
         #[cfg(feature = "passive-loader-observer")]
-        (Some(arg), None) if arg == "--probe-worker-loader-v1" => {
-            use solana_runtime::bank::mainnet_turbine_peers_shuffle_feature as turbine;
-            use solana_sdk::{feature_set::FeatureSet, genesis_config::ClusterType};
+        (Some(arg), None)
+            if arg == "--probe-worker-loader-v1" || arg == "--probe-worker-return-data-v1" =>
+        {
+            use solana_runtime::bank::{
+                feature_account_id, mainnet_turbine_peers_shuffle_feature as turbine,
+            };
+            use solana_sdk::{
+                feature_set::{return_data_syscall_enabled, FeatureSet},
+                genesis_config::ClusterType,
+            };
+
+            let alias = arg == "--probe-worker-return-data-v1";
+            let legacy = return_data_syscall_enabled::id();
+            let account = feature_account_id(Some(ClusterType::MainnetBeta), &legacy);
             let mut features = FeatureSet::default();
             turbine::register(ClusterType::MainnetBeta, &mut features);
-            if features.inactive.contains(&turbine::id()) || features.is_active(&turbine::id()) {
+            if alias != cfg!(feature = "return-data-observer")
+                || (account != legacy) != alias
+                || (alias && account.to_string() != "DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB")
+                || feature_account_id(Some(ClusterType::Development), &legacy) != legacy
+                || !features.inactive.contains(&legacy)
+                || features.inactive.contains(&turbine::id())
+                || features.is_active(&turbine::id())
+            {
                 std::process::exit(1);
             }
             Some(observation_wire::Observation::loader_probe())
@@ -494,6 +512,87 @@ fn serialized_size<T: serde::Serialize>(value: &T) -> io::Result<u64> {
 mod tests {
     use super::*;
     use std::convert::TryInto;
+
+    #[test]
+    fn return_data_alias_is_mainnet_only_and_opt_in() {
+        use solana_runtime::bank::feature_account_id;
+        use solana_sdk::{feature_set, genesis_config::ClusterType, pubkey::Pubkey};
+
+        let legacy = feature_set::return_data_syscall_enabled::id();
+        let canonical = "DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB"
+            .parse::<Pubkey>()
+            .unwrap();
+        assert_ne!(legacy, canonical);
+        let mainnet = Some(ClusterType::MainnetBeta);
+        let expected = if cfg!(feature = "return-data-observer") {
+            canonical
+        } else {
+            legacy
+        };
+        assert_eq!(feature_account_id(mainnet, &legacy), expected);
+        assert_eq!(feature_account_id(mainnet, &canonical), canonical);
+        for &cluster in &[
+            None,
+            Some(ClusterType::Devnet),
+            Some(ClusterType::Testnet),
+            Some(ClusterType::Development),
+        ] {
+            assert_eq!(feature_account_id(cluster, &legacy), legacy);
+        }
+        let other = feature_set::ed25519_program_enabled::id();
+        assert_eq!(feature_account_id(mainnet, &other), other);
+        assert_eq!(
+            feature_account_id(mainnet, &feature_set::sol_log_data_syscall_enabled::id())
+                .to_string(),
+            "6uaHcKPGUy4J7emLBgUTeufhJdiwhngW6a1R9B7c2ob9"
+        );
+    }
+
+    #[test]
+    fn return_data_activation_uses_the_feature_account_and_actual_child_slot() {
+        use solana_runtime::bank::Bank;
+        use solana_sdk::{
+            feature::{self, Feature},
+            feature_set::return_data_syscall_enabled,
+            genesis_config::{create_genesis_config, ClusterType},
+            pubkey::Pubkey,
+        };
+        use std::sync::Arc;
+
+        let (mut genesis, _) = create_genesis_config(1_000_000);
+        genesis.cluster_type = ClusterType::MainnetBeta;
+        let legacy = return_data_syscall_enabled::id();
+        let canonical = "DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB"
+            .parse::<Pubkey>()
+            .unwrap();
+        let pending = feature::create_account(&Feature::default(), 1_000_000);
+        genesis.add_account(canonical, pending.clone());
+        let parent = Arc::new(Bank::new(&genesis));
+        assert_eq!(parent.feature_set.activated_slot(&legacy), None);
+        assert_eq!(parent.get_account(&canonical), Some(pending.clone()));
+
+        let slot = genesis.epoch_schedule.get_first_slot_in_epoch(1) + 1;
+        let child = Bank::new_from_parent(&parent, &Pubkey::default(), slot);
+        let enabled = cfg!(feature = "return-data-observer");
+        let activation = if enabled { Some(slot) } else { None };
+        assert_eq!(child.feature_set.activated_slot(&legacy), activation);
+        assert!(!child.feature_set.is_active(&canonical));
+        assert!(child.get_account(&legacy).is_none());
+        let account = child.get_account(&canonical).unwrap();
+        assert_eq!(
+            feature::from_account(&account).unwrap().activated_at,
+            activation
+        );
+        let (_, writes) = child
+            .accounts()
+            .accounts_db
+            .ordered_account_writes_since(slot, 0);
+        assert_eq!(
+            writes.iter().filter(|w| w.pubkey == canonical).count(),
+            if enabled { 1 } else { 0 }
+        );
+        assert!(!writes.iter().any(|w| w.pubkey == legacy));
+    }
 
     #[test]
     fn turbine_activation_is_isolated_from_passive_loader_diagnostics() {

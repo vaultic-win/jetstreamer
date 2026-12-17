@@ -5,6 +5,7 @@ use flat_tests::traced;
 mod boundary;
 mod elf;
 mod loader;
+mod return_data;
 mod turbine;
 
 fn bind(result: &mut ResultFile, order: &Order) -> Result<()> {
@@ -62,8 +63,21 @@ fn campaign() -> Result<(
     Order,
     ResultFile,
 )> {
+    campaign_at(294)
+}
+
+fn campaign_at(
+    n: u64,
+) -> Result<(
+    tempfile::TempDir,
+    State,
+    Epoch,
+    String,
+    Order,
+    Order,
+    ResultFile,
+)> {
     let (tmp, _, _, _, mut original, mut order, mut result) = fixture()?;
-    let n = 294;
     let db = State::open(
         &tmp.path().join("worker-state"),
         Some(Campaign::new(

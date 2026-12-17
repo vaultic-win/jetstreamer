@@ -160,6 +160,12 @@ The v1.8.11 SDK omits `turbine_peers_shuffle`, which mainnet activated at slot 1
 
 Only a drained E294 diagnostic with the exact frozen opening vote mismatch and a matching finalized activation can select this worker. The coordinator spends that opportunity on reservation, including a lost dispatch. Initial diagnostics and other evidence upgrades retain their prior observer selection. Production worker selection and retry requirements remain unchanged.
 
+For an unresolved interpreter symbol, the repair agent compares the checked digest against the public syscall names in the pinned loader and the literal fallback `Unknown`. It receives a matching name and registration condition when available. This comparison cannot establish whether the feature was active in the failing Bank.
+
+The v1.8.11 SDK looks for return data at `BJVXq6NdLC7jCDGjfqJv7M1XHD4Y13VrpDqRF2U7UBcC`. Mainnet activated `DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB` at slot 117936008. Build a distinct worker in `historical-runtime/v1_8_11/worker` with `cargo build --locked --release --features return-data-observer`. Keep the existing flags, including the passive loader, and append `--return-data-worker <path> --return-data-worker-sha256 <digest> --return-data-worker-revision <commit>`. The dedicated probe checks the account selection. The restored Bank still controls activation, and the loader still uses the original SDK key.
+
+Only E295 can reserve this diagnostic, once per failed attempt. It requires an isolated, drained ELF or loader observation of a direct unresolved `sol_set_return_data` or `sol_get_return_data` call. The signed finalized position must match the local program, instruction digest and parent slot. A lost dispatch spends the reservation. Production retries and publication keep their existing checks.
+
 Add the returned object as `trace_sender` to a new copy of the ownership release. Update only the `ownership` path and digest in a new config. With a following controller, use `bind --config <new-config-path> --sha256 <new-config-digest>` after review. Check `routes` for the accepted trace revision and digest. Binding and controller adoption repeat the probe. Active orders, including the second member of a private cohort, keep their original node. A pending replay retry remains tied to the approved image. Tracing alone never authorizes a retry.
 
 ## Set up Google Cloud

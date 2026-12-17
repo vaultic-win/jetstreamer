@@ -201,6 +201,19 @@ fn running_renewal(
                 prior.loader_worker = None;
                 &prior == old
             }
+            (Some(old), Some(new))
+                if old.worker_trace.is_some()
+                    && old.boundary_worker.is_some()
+                    && old.freeze_worker.is_some()
+                    && old.elf_worker.is_some()
+                    && old.loader_worker.is_some()
+                    && old.return_data_worker.is_none()
+                    && new.return_data_worker.is_some() =>
+            {
+                let mut prior = new.clone();
+                prior.return_data_worker = None;
+                &prior == old
+            }
             _ => false,
         };
         let mut expected = serde_json::to_value(active)?;
@@ -722,6 +735,13 @@ pub(super) fn report(
                 "base_worker_sha256":observer.base_worker_sha256
             });
         }
+        if let Some(observer) = &sender.return_data_worker {
+            data["trace_sender"]["return_data_worker"] = json!({
+                "epoch": executor::TraceSender::RETURN_DATA_EPOCH,
+                "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
+                "base_worker_sha256":observer.base_worker_sha256
+            });
+        }
         if let Some(observer) = sender.default_observers().next_back() {
             data["trace_sender"]["diagnostic_worker"] = json!({
                 "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
@@ -954,6 +974,7 @@ mod tests {
             elf_worker: None,
             turbine_worker: None,
             loader_worker: None,
+            return_data_worker: None,
             worker_trace: None,
             node: replay::Bound {
                 path: tmp.path().join("new"),
@@ -1058,7 +1079,35 @@ mod tests {
             loader.trace_sender.as_ref().unwrap().loader_worker.clone();
         running_renewal(&db, &next, &turbine, &next, &both)?;
         running_renewal(&db, &next, &loader, &next, &both)?;
+        let mut all = both.clone();
+        all.trace_sender.as_mut().unwrap().return_data_worker = Some(executor::WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("return-data-observer"),
+                sha256: sha("return-data"),
+            },
+            source_revision: "a".repeat(40),
+            base_worker_sha256: sha("worker"),
+        });
+        let mut return_data = all.clone();
+        return_data.trace_sender.as_mut().unwrap().turbine_worker = None;
+        running_renewal(&db, &next, &both, &next, &all)?;
+        running_renewal(&db, &next, &loader, &next, &return_data)?;
+        running_renewal(&db, &next, &return_data, &next, &all)?;
+        assert_ne!(next.runtime_hash(&both)?, next.runtime_hash(&all)?);
+        let mut changed_loader = all.clone();
+        let sender = changed_loader.trace_sender.as_mut().unwrap();
+        sender.loader_worker.as_mut().unwrap().worker.sha256 = sha("replacement");
+        let mut changed_return = all.clone();
+        let sender = changed_return.trace_sender.as_mut().unwrap();
+        sender.return_data_worker.as_mut().unwrap().worker.sha256 = sha("replacement");
         for (prior, proposed) in [
+            (&both, &changed_loader),
+            (&all, &changed_return),
+            (&all, &both),
+            (&loader, &all),
+            (&turbine, &all),
+            (&elf, &return_data),
+            (&both, &return_data),
             (&frozen, &loader),
             (&elf, &both),
             (&turbine, &loader),

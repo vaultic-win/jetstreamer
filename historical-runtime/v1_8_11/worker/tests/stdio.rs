@@ -4,6 +4,7 @@ use jetstreamer_historical_protocol::{
 };
 use std::{
     io,
+    os::unix::net::UnixDatagram,
     process::{Command, Stdio},
 };
 
@@ -102,7 +103,14 @@ fn elf_probe_keeps_dump_positions_separate_from_execution_pc() -> io::Result<()>
 #[cfg(feature = "passive-loader-observer")]
 #[test]
 fn loader_probe_sends_one_validation_failure_without_a_vm() -> io::Result<()> {
-    let packet = probe("--probe-worker-loader-v1")?;
+    let (selected, other) = if cfg!(feature = "return-data-observer") {
+        ("--probe-worker-return-data-v1", "--probe-worker-loader-v1")
+    } else {
+        ("--probe-worker-loader-v1", "--probe-worker-return-data-v1")
+    };
+    let packet = probe(selected)?;
+    rejected_probe(other, false)?;
+    rejected_probe("--probe-worker-turbine-v1", true)?;
     assert_eq!(packet["error"], "InvalidAccountData");
     assert_eq!(packet["account_count"], 8);
     assert_eq!(
@@ -141,11 +149,12 @@ fn turbine_probe_reuses_the_freeze_packet() -> io::Result<()> {
     let packet = probe("--probe-worker-turbine-v1")?;
     assert_eq!(packet, probe("--probe-worker-freeze-v1")?);
     assert!(packet["vote"]["boundary"]["freeze"].is_object());
+    rejected_probe("--probe-worker-return-data-v1", true)?;
     Ok(())
 }
 
-fn probe(flag: &str) -> io::Result<serde_json::Value> {
-    use std::os::unix::{io::AsRawFd, net::UnixDatagram, process::CommandExt};
+fn probe_command(flag: &str) -> io::Result<(Command, UnixDatagram, UnixDatagram)> {
+    use std::os::unix::{io::AsRawFd, process::CommandExt};
 
     let (tx, rx) = UnixDatagram::pair()?;
     let fd = tx.as_raw_fd();
@@ -164,10 +173,27 @@ fn probe(flag: &str) -> io::Result<serde_json::Value> {
             Ok(())
         });
     }
+    rx.set_nonblocking(true)?;
+    Ok((cmd, tx, rx))
+}
+
+fn rejected_probe(flag: &str, falls_through_to_stdin: bool) -> io::Result<()> {
+    let (mut cmd, _tx, rx) = probe_command(flag)?;
+    let result = cmd.output()?;
+    assert_eq!(result.status.success(), falls_through_to_stdin);
+    assert!(result.stdout.is_empty() && result.stderr.is_empty());
+    assert_eq!(
+        rx.recv(&mut [0; 4097]).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+fn probe(flag: &str) -> io::Result<serde_json::Value> {
+    let (mut cmd, _tx, rx) = probe_command(flag)?;
     let result = cmd.output()?;
     assert!(result.status.success());
     assert!(result.stdout.is_empty() && result.stderr.is_empty());
-    rx.set_nonblocking(true)?;
     let mut buf = [0; 4097];
     let n = rx.recv(&mut buf)?;
     assert!(n < buf.len());

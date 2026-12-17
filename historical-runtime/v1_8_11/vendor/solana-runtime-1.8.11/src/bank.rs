@@ -161,6 +161,26 @@ mod mainnet_sol_log_data_feature {
     solana_sdk::declare_id!("6uaHcKPGUy4J7emLBgUTeufhJdiwhngW6a1R9B7c2ob9");
 }
 
+#[cfg(feature = "return-data-observer")]
+mod mainnet_return_data_feature {
+    solana_sdk::declare_id!("DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB");
+}
+
+/// Mainnet uses feature accounts shipped after v1.8.11. Resolve only the
+/// address read and written by the Bank. The loader still checks the SDK key.
+pub fn feature_account_id(cluster: Option<ClusterType>, feature_id: &Pubkey) -> Pubkey {
+    if cluster == Some(ClusterType::MainnetBeta) {
+        if *feature_id == feature_set::sol_log_data_syscall_enabled::id() {
+            return mainnet_sol_log_data_feature::id();
+        }
+        #[cfg(feature = "return-data-observer")]
+        if *feature_id == feature_set::return_data_syscall_enabled::id() {
+            return mainnet_return_data_feature::id();
+        }
+    }
+    *feature_id
+}
+
 /// Mainnet's turbine_peers_shuffle ID from the v1.9.12 SDK is absent from
 /// v1.8.11. Its activation writes a feature account even during offline replay.
 pub mod mainnet_turbine_peers_shuffle_feature {
@@ -169,8 +189,7 @@ pub mod mainnet_turbine_peers_shuffle_feature {
     solana_sdk::declare_id!("4VvpgRD6UsHvkXwpuQhtR5NG1G4esMaExeWuSEpsYRUa");
 
     pub fn register(cluster_type: ClusterType, features: &mut FeatureSet) {
-        // The loader observer must replay the feature set of the ELF
-        // observer, independently of the E294 activation experiment.
+        // Both loader observers exclude the E294 activation experiment.
         if !cfg!(feature = "passive-loader-observer")
             && cluster_type == ClusterType::MainnetBeta
             && !features.is_active(&id())
@@ -6087,16 +6106,7 @@ impl Bank {
         let slot = self.slot();
 
         for feature_id in &self.feature_set.inactive {
-            // Mainnet activated sol_log_data under the ID shipped after v1.8.11.
-            // Read and update that feature account while retaining the SDK's
-            // internal feature key for both loader syscall checks.
-            let account_id = if self.cluster_type == Some(ClusterType::MainnetBeta)
-                && *feature_id == feature_set::sol_log_data_syscall_enabled::id()
-            {
-                mainnet_sol_log_data_feature::id()
-            } else {
-                *feature_id
-            };
+            let account_id = feature_account_id(self.cluster_type, feature_id);
             let mut activated = None;
             if let Some(mut account) = self.get_account_with_fixed_root(&account_id) {
                 if let Some(mut feature) = feature::from_account(&account) {
@@ -12721,6 +12731,59 @@ pub(crate) mod tests {
         bank.feature_set = Arc::new(features);
         assert!(bank.compute_active_feature_set(false).is_empty());
         assert!(!bank.feature_set.is_active(&legacy));
+    }
+
+    #[cfg(feature = "return-data-observer")]
+    #[test]
+    fn mainnet_return_data_observer_preserves_native_activation_and_restore() {
+        let (mut genesis, _) = create_genesis_config(100_000);
+        genesis.cluster_type = ClusterType::MainnetBeta;
+        let parent = Arc::new(Bank::new(&genesis));
+        let mut bank = Bank::new_from_parent(&parent, &Pubkey::default(), 1);
+        let legacy = feature_set::return_data_syscall_enabled::id();
+        let canonical = mainnet_return_data_feature::id();
+        let pending = feature::create_account(&Feature::default(), 42);
+
+        // Neither a missing account nor an account at the old address is sufficient.
+        assert!(bank.compute_active_feature_set(true).is_empty());
+        assert!(bank.get_account(&canonical).is_none());
+        bank.store_account(&legacy, &pending);
+        assert!(bank.compute_active_feature_set(true).is_empty());
+        let mut wrong_owner = pending.clone();
+        wrong_owner.set_owner(system_program::id());
+        bank.store_account(&canonical, &wrong_owner);
+        assert!(bank.compute_active_feature_set(true).is_empty());
+        assert_eq!(bank.get_account(&canonical), Some(wrong_owner));
+
+        let future = Feature {
+            activated_at: Some(2),
+        };
+        let account = feature::create_account(&future, 42);
+        bank.store_account(&canonical, &account);
+        assert!(bank.compute_active_feature_set(false).is_empty());
+        assert!(bank.compute_active_feature_set(true).is_empty());
+        assert_eq!(bank.get_account(&canonical), Some(account));
+        assert!(!bank.feature_set.is_active(&legacy));
+
+        bank.store_account(&canonical, &pending);
+        let accounts = bank.accounts();
+        let cursor = accounts.accounts_db.next_write_version();
+        bank.feature_set = Arc::new(FeatureSet::default());
+        bank.finish_init(&genesis, None, true);
+        assert!(bank.feature_set.inactive.contains(&legacy));
+        assert_eq!(accounts.accounts_db.next_write_version(), cursor);
+        assert!(bank.compute_active_feature_set(true).contains(&legacy));
+        assert_eq!(bank.feature_set.activated_slot(&legacy), Some(1));
+        assert_eq!(bank.get_account(&legacy), Some(pending));
+        assert_eq!(accounts.accounts_db.next_write_version(), cursor + 1);
+
+        // Recover the activation from the canonical account without another write.
+        bank.feature_set = Arc::new(FeatureSet::default());
+        bank.finish_init(&genesis, None, true);
+        assert_eq!(bank.feature_set.activated_slot(&legacy), Some(1));
+        assert!(!bank.feature_set.is_active(&canonical));
+        assert!(bank.compute_active_feature_set(true).is_empty());
+        assert_eq!(accounts.accounts_db.next_write_version(), cursor + 1);
     }
 
     #[cfg(not(feature = "passive-loader-observer"))]

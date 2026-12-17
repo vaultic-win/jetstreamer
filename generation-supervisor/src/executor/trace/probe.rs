@@ -203,6 +203,17 @@ pub(crate) fn check_loader_worker(worker: &Bound) -> Result<()> {
     )
 }
 
+pub(crate) fn check_return_data_worker(worker: &Bound) -> Result<()> {
+    check_elf_worker(worker)?;
+    // The return-data build uses a distinct self-check and the same typed
+    // loader packet. Only the passive build accepts --probe-worker-loader-v1.
+    check_packet(
+        worker,
+        "--probe-worker-return-data-v1",
+        wire::Observation::loader_probe(),
+    )
+}
+
 fn check_packet(worker: &Bound, flag: &str, expected: wire::Observation) -> Result<()> {
     let (rx, out, err) = invoke(worker, flag, wire::FD_ENV)?;
     verify_packet(rx, &out, &err, expected)
