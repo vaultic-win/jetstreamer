@@ -87,6 +87,19 @@ pub struct Boundary {
     pub capitalization: u64,
     pub signature_count: u64,
     pub transition: Transition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freeze: Option<Freeze>,
+}
+
+/// Additional inputs to the frozen Bank hash and an independent commitment
+/// to its staking and voting records. A missing commitment is unknown.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Freeze {
+    pub accounts_delta_hash: String,
+    /// Eight bytes, in the order used by extend_and_hash, when applicable.
+    pub hard_fork_data: Option<String>,
+    pub reward_records_sha256: Option<String>,
 }
 
 /// Only the child-construction drain, excluding the preceding freeze and
@@ -191,8 +204,12 @@ pub enum InstructionError {
     IllegalOwner,
 }
 
+fn lower_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn digest(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+    lower_hex(s, 64)
 }
 
 impl Observation {
@@ -283,9 +300,40 @@ impl Observation {
                         voting_lamports: 3,
                     }),
                 },
+                freeze: None,
             }),
         });
         frame
+    }
+
+    pub fn freeze_probe() -> Self {
+        let mut frame = Self::boundary_probe();
+        // SHA256(SHA256(parent || delta || 17u64 LE || last) || 1u64 LE).
+        frame.parent_hash =
+            "1b2e590c0c9a42b148b2d312b969322541bfc0f4e21cdfca3a66888153392bff".into();
+        let vote = frame.vote.as_mut().unwrap();
+        vote.slot_hash = Some(frame.parent_hash.clone());
+        let boundary = vote.boundary.as_mut().unwrap();
+        boundary.bank_hash = frame.parent_hash.clone();
+        boundary.freeze = Some(Freeze {
+            accounts_delta_hash: "0a".repeat(32),
+            hard_fork_data: Some("0100000000000000".into()),
+            reward_records_sha256: Some(
+                "9ba6203c1c80368de0d7700a7e93b99b7ca52d0b62741cdf12237ffaf88e1376".into(),
+            ),
+        });
+        frame
+    }
+}
+
+impl Freeze {
+    fn valid(&self) -> bool {
+        digest(&self.accounts_delta_hash)
+            && self
+                .hard_fork_data
+                .as_deref()
+                .map_or(true, |s| lower_hex(s, 16))
+            && self.reward_records_sha256.as_deref().map_or(true, digest)
     }
 }
 
@@ -300,6 +348,7 @@ impl Boundary {
             && self.bank_hash == frame.parent_hash
             && digest(&self.parent_hash)
             && digest(&self.last_blockhash)
+            && self.freeze.as_ref().map_or(true, Freeze::valid)
             && t.parent_epoch < t.epoch
             && t.first_write_version <= t.slot_hashes_write_version
             && t.slot_hashes_write_version <= t.last_write_version

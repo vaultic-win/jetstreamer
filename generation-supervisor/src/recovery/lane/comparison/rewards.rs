@@ -90,7 +90,8 @@ impl Query {
         Some(Check {
             query: self,
             response_sha256: hex::encode(feed.hash.finalize()),
-            totals: block.rewards,
+            totals: block.rewards.totals,
+            records_sha256: Some(block.rewards.records_sha256),
         })
     }
 }
@@ -145,7 +146,7 @@ struct Block {
     parent_slot: u64,
     num_reward_partitions: Option<u64>,
     #[serde(deserialize_with = "aggregate::read_rows")]
-    rewards: Aggregate,
+    rewards: aggregate::Scanned,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -154,6 +155,9 @@ pub(super) struct Check {
     query: Query,
     response_sha256: String,
     totals: Aggregate,
+    // Historical totals-only receipts keep their original encoding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    records_sha256: Option<String>,
 }
 
 impl Check {
@@ -177,6 +181,12 @@ impl Check {
     }
 }
 
+fn valid_digest(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 pub(super) fn summary(c: &Connection, site: &Site, v: &V, position: &V) -> Result<Option<V>> {
     let Some(query) = Query::new(v, position) else {
         return Ok(None);
@@ -186,14 +196,20 @@ pub(super) fn summary(c: &Connection, site: &Site, v: &V, position: &V) -> Resul
         && check.response_sha256.len() == 64
         && check.response_sha256.bytes().all(|b| b.is_ascii_hexdigit())
     {
-        let local = &v["diagnostic"]["worker_execution"]["matched"]["vote"]["boundary"]["transition"]
-            ["rewards"];
+        let boundary = &v["diagnostic"]["worker_execution"]["matched"]["vote"]["boundary"];
         let totals = serde_json::to_value(check.totals)?;
-        return Ok(Some(
-            json!({"slot":query.slot,"parent_slot":query.parent_slot,
+        let mut summary = json!({"slot":query.slot,"parent_slot":query.parent_slot,
             "response_sha256":check.response_sha256,"receipt_sha256":digest,
-            "totals":totals,"matches_local_totals":&totals==local}),
-        ));
+            "totals":totals,"matches_local_totals":totals==boundary["transition"]["rewards"]});
+        if let Some(records) = check.records_sha256
+            && valid_digest(&records)
+            && let Some(local) = boundary["freeze"]["reward_records_sha256"].as_str()
+            && valid_digest(local)
+        {
+            summary["records_sha256"] = json!(records);
+            summary["matches_local_records"] = json!(records == local);
+        }
+        return Ok(Some(summary));
     }
     Ok(None)
 }
@@ -209,6 +225,46 @@ mod tests {
             {"pubkey":bs58::encode([3;32]).into_string(),"rewardType":"Staking","lamports":10,"postBalance":20},
             {"pubkey":bs58::encode([4;32]).into_string(),"rewardType":"Voting","lamports":7,"postBalance":9},
         ]}})
+    }
+
+    const RECORDS: &str = "49865ae1b2654ac26b9c01318a39bb668016b81e82f30536232f54ae6531d8c5";
+
+    #[test]
+    fn canonical_records_distinguish_equal_totals_without_storing_accounts() {
+        let scan = |rpc: V| -> Check {
+            Query {
+                position_sha256: sha("first"),
+                slot: 41,
+                parent_slot: 40,
+                last_blockhash: hex::encode([9; 32]),
+            }
+            .parse(rpc.to_string().as_bytes(), MAX_BYTES)
+            .unwrap()
+        };
+        let reference = scan(reply());
+        assert_eq!(reference.records_sha256.as_deref(), Some(RECORDS));
+        let mut reordered = reply();
+        let rows = reordered["result"]["rewards"].as_array_mut().unwrap();
+        rows.reverse();
+        rows.push(json!({"pubkey":bs58::encode([4;32]).into_string(),"rewardType":"Rent","lamports":-1,"postBalance":2}));
+        let same = scan(reordered);
+        assert_ne!(reference.response_sha256, same.response_sha256);
+        assert_eq!(reference.records_sha256, same.records_sha256);
+        for (key, value) in [
+            ("postBalance", json!(21)),
+            ("pubkey", json!(bs58::encode([7; 32]).into_string())),
+        ] {
+            let mut rpc = reply();
+            rpc["result"]["rewards"][0][key] = value;
+            let changed = scan(rpc);
+            assert_eq!(changed.totals, reference.totals);
+            assert_ne!(changed.records_sha256, reference.records_sha256);
+        }
+        let mut prior = serde_json::to_value(reference).unwrap();
+        prior.as_object_mut().unwrap().remove("records_sha256");
+        let old: Check = serde_json::from_value(prior.clone()).unwrap();
+        assert!(old.records_sha256.is_none());
+        assert_eq!(serde_json::to_value(old).unwrap(), prior);
     }
 
     #[test]
@@ -273,7 +329,16 @@ mod tests {
 
     #[test]
     fn enriches_existing_position_once_without_changing_retry_or_original_proof() -> Result<()> {
-        for local_vote in [7, 9] {
+        for (local_vote, records, agrees) in [
+            (7, None, None),
+            (9, None, None),
+            (7, Some(RECORDS), Some(true)),
+            (
+                7,
+                Some("0000000000000000000000000000000000000000000000000000000000000000"),
+                Some(false),
+            ),
+        ] {
             let (_root, db, n, id) = engine::review_fixture(None)?;
             let (mut v, mut rpc) = sample();
             v["epoch"] = json!(n);
@@ -282,6 +347,9 @@ mod tests {
             v.pointer_mut(path).unwrap()["transition"] = json!({"epoch":n,"parent_epoch":n-1,"rewards":{
                 "staking_count":1,"staking_lamports":10,"voting_count":1,"voting_lamports":local_vote
             }});
+            if let Some(local) = records {
+                v.pointer_mut(path).unwrap()["freeze"] = json!({"reward_records_sha256":local});
+            }
             rpc["result"]["transactions"][0] = signed(8);
             let site = Site::from_view(&v).unwrap();
             let obs = Observation::parse(
@@ -337,6 +405,17 @@ mod tests {
                 local_vote == 7
             );
             assert_eq!(checked["opening_rewards"]["totals"]["voting_lamports"], 7);
+            let opening = &checked["opening_rewards"];
+            assert_eq!(
+                opening
+                    .get("matches_local_records")
+                    .map(|v| v.as_bool().unwrap()),
+                agrees
+            );
+            assert_eq!(
+                opening.get("records_sha256").and_then(V::as_str),
+                agrees.map(|_| RECORDS)
+            );
             assert_eq!(checked["retry_authorized"], false);
             assert_eq!(after["diagnostic"], v["diagnostic"]);
             assert_eq!(db.epoch(n)?.version, before);

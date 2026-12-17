@@ -1,5 +1,5 @@
-//! One upgrade per missing observation, in order (parent, worker, boundary). Only the missing
-//! observation is being retried. No production order or retry token is issued.
+//! One upgrade per missing observation, in order (parent, worker, boundary,
+//! freeze). No production order or retry token is issued.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -7,6 +7,7 @@ pub(super) enum Upgrade {
     Trace,
     Worker,
     Boundary,
+    Freeze,
 }
 
 impl Upgrade {
@@ -15,6 +16,7 @@ impl Upgrade {
             Self::Trace => "legacy_missing_trace",
             Self::Worker => "legacy_missing_worker_execution",
             Self::Boundary => "legacy_missing_vote_boundary",
+            Self::Freeze => "legacy_missing_vote_freeze",
         }
     }
 }
@@ -50,26 +52,38 @@ fn first_bank(order: &Order, parent: u64) -> Option<bool> {
     Some(left?["child_slot"] == parent)
 }
 
-fn missing_boundary(order: &Order, detail: &Value) -> Option<Upgrade> {
+fn missing_vote_observation(order: &Order, detail: &Value) -> Option<Upgrade> {
     let sender = order.trace_sender.as_ref()?;
+    let observer = order.worker_trace()?;
     let matched = &detail["worker_execution"]["matched"];
     let parent = matched["parent_slot"].as_u64()?;
     let child = matched["bank_slot"].as_u64()?;
     let vote = &matched["vote"];
     // checked_failure already joined the worker to the actual instruction
     // by slot, entry, absolute transaction, signature, index and error.
-    (sender.boundary_worker.is_none()
-        && order.worker_trace().is_some()
-        && matched["error"] == json!({"Custom":2})
-        && matched["program_id"] == VOTE_PROGRAM
-        && vote["boundary"].is_null()
-        && vote["status"] == "Mismatch"
-        && vote["slots"].as_array()?.last()?.as_u64()? == parent
-        && vote["slot_hash"].as_str()? == matched["parent_hash"].as_str()?
-        && child > parent
-        && child / planner::SLOTS == parent / planner::SLOTS
-        && first_bank(order, parent)?)
-    .then_some(Upgrade::Boundary)
+    if sender.freeze_worker.is_some()
+        || matched["error"] != json!({"Custom":2})
+        || matched["program_id"] != VOTE_PROGRAM
+        || vote["status"] != "Mismatch"
+        || vote["slots"].as_array()?.last()?.as_u64()? != parent
+        || vote["slot_hash"].as_str()? != matched["parent_hash"].as_str()?
+        || child <= parent
+        || child / planner::SLOTS != parent / planner::SLOTS
+        || !first_bank(order, parent)?
+    {
+        return None;
+    }
+    // A missing packet from an already enrolled observer is terminal.
+    // checked_failure verified the boundary against the exact parent Bank
+    // and mainnet transition before projecting the authenticated result.
+    let boundary = &vote["boundary"];
+    match &sender.boundary_worker {
+        None if boundary.is_null() => Some(Upgrade::Boundary),
+        Some(pin) if pin == observer && boundary.is_object() && boundary["freeze"].is_null() => {
+            Some(Upgrade::Freeze)
+        }
+        _ => None,
+    }
 }
 
 // Only inspect the typed projection returned by outcome(). In particular,
@@ -105,7 +119,7 @@ pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Opt
             return None;
         }
         if order.worker_trace().is_some() || !detail["worker_execution"].is_null() {
-            return missing_boundary(order, detail);
+            return missing_vote_observation(order, detail);
         }
         return Some(Upgrade::Worker);
     }
@@ -183,21 +197,33 @@ impl Upgrade {
         match self {
             Self::Trace => old.trace_sender.is_none() && old.image != next.image,
             Self::Worker => {
-                // Both observers may have been enrolled between diagnostics.
+                // Several observers may have been enrolled between diagnostics.
+                sender.freeze_worker = None;
                 sender.boundary_worker = None;
                 sender.worker_trace = None;
                 next.worker_trace().is_some()
                     && old.trace_sender.as_ref().is_none_or(|old| old == &sender)
             }
             Self::Boundary => {
-                // verify_plan requires distinct images and pins both to the
-                // same base worker. Removing only the new observer must
-                // recover the *entire* previously used sender.
+                // A freeze observer also captures the boundary. Keep the
+                // original worker and the entire parent enrollment pinned.
+                let freeze = sender.freeze_worker.take();
                 let Some(boundary) = sender.boundary_worker.take() else {
                     return false;
                 };
                 old.worker_trace().is_some()
-                    && next.worker_trace() == Some(&boundary)
+                    && next.worker_trace() == Some(freeze.as_ref().unwrap_or(&boundary))
+                    && old.trace_sender.as_ref() == Some(&sender)
+            }
+            Self::Freeze => {
+                // Only the new pin may differ. verify_plan also checks that
+                // all three images are distinct and share the enrolled base.
+                let Some(freeze) = sender.freeze_worker.take() else {
+                    return false;
+                };
+                sender.boundary_worker.is_some()
+                    && old.worker_trace() == sender.boundary_worker.as_ref()
+                    && next.worker_trace() == Some(&freeze)
                     && old.trace_sender.as_ref() == Some(&sender)
             }
         }
@@ -306,7 +332,7 @@ fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) 
     let mut q = db.conn.prepare(
         "SELECT id FROM effects WHERE epoch=? AND
          (result IS NULL OR (kind='diagnostic' AND json_extract(spec,'$.attempt')=?))
-         ORDER BY rowid DESC LIMIT 5",
+         ORDER BY rowid DESC LIMIT 6",
     )?;
     let ids = q
         .query_map(params![e.epoch, e.attempt], |r| r.get::<_, String>(0))?
@@ -314,7 +340,9 @@ fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) 
     let [latest, previous @ ..] = ids.as_slice() else {
         return Ok(false);
     };
-    if latest != &order.id.to_string() || previous.len() > 3 {
+    // Four strictly ordered observations may follow the one separately
+    // retired runtime limit. Read one extra row to detect a longer history.
+    if latest != &order.id.to_string() || previous.len() > 4 {
         return Ok(false);
     }
     // A spent opportunity stays spent even if someone restores an old run

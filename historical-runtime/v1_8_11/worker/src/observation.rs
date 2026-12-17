@@ -1,12 +1,12 @@
 //! Lossy replay evidence, deliberately outside the historical protocol.
 //! Never wait for or read from a guardian, and never use stderr as a fallback.
 use crate::observation_wire::{
-    Account, Boundary, Cursor, Observation, Rewards, Transition, Vm, Vote, VoteStatus, FD_ENV,
-    MAX_FRAME, MAX_KEYS, MAX_VOTE_SLOTS,
+    Account, Boundary, Cursor, Freeze, Observation, Rewards, Transition, Vm, Vote, VoteStatus,
+    FD_ENV, MAX_FRAME, MAX_KEYS, MAX_VOTE_SLOTS,
 };
 use jetstreamer_historical_protocol::{AccountWrite, InstructionError};
 use solana_runtime::{
-    bank::{Bank, RewardType},
+    bank::{Bank, RewardInfo, RewardType},
     vm_failure::VmFailure,
 };
 use solana_sdk::{
@@ -14,6 +14,7 @@ use solana_sdk::{
     feature_set,
     hash::{hash, Hasher},
     program_utils::limited_deserialize,
+    pubkey::Pubkey,
     sysvar::{slot_hashes, slot_hashes::SlotHashes},
     transaction::Transaction,
 };
@@ -33,7 +34,7 @@ pub(crate) struct Trace {
     boundary: Option<Boundary>,
 }
 
-// Never rescan AccountsDb or retain accounts. Cap both passes over the
+// Never rescan AccountsDb or retain accounts. Cap all passes over the
 // already materialized epoch records and never report a partial total.
 const MAX_EPOCH_RECORDS: usize = 2_097_152;
 
@@ -53,6 +54,56 @@ fn rewards(bank: &Bank) -> Option<Rewards> {
         *lamports = lamports.checked_add(u64::try_from(reward.lamports).ok()?)?;
     }
     Some(totals)
+}
+
+// Freeze also adds fee and rent records. Keep only staking and voting,
+// including duplicates. Sorting these fixed-width bytes makes the digest
+// independent of the order in which parallel rewards reached the Bank.
+fn reward_records(records: &[(Pubkey, RewardInfo)]) -> Option<Vec<[u8; 49]>> {
+    if records.len() > MAX_EPOCH_RECORDS {
+        return None;
+    }
+    let mut rows = Vec::with_capacity(records.len());
+    for (key, reward) in records {
+        let mut row = [0; 49];
+        row[0] = match reward.reward_type {
+            RewardType::Staking => 1,
+            RewardType::Voting => 2,
+            _ => continue,
+        };
+        row[1..33].copy_from_slice(key.as_ref());
+        row[33..41].copy_from_slice(&reward.lamports.to_le_bytes());
+        row[41..].copy_from_slice(&reward.post_balance.to_le_bytes());
+        rows.push(row);
+    }
+    Some(rows)
+}
+
+fn reward_digest(mut rows: Vec<[u8; 49]>) -> String {
+    rows.sort_unstable();
+    let mut h = Hasher::default();
+    h.hash(b"jetstreamer-opening-rewards-v1\0");
+    h.hash(&(rows.len() as u64).to_le_bytes());
+    for row in &rows {
+        h.hash(row);
+    }
+    hex(h.result().as_ref())
+}
+
+fn freeze(bank: &Bank) -> Option<Freeze> {
+    let (delta, fork) = bank.take_freeze_inputs()?;
+    // Drop the read guard before sorting. No partial digest on contention
+    // or overflow, and no reward records retained on the trace.
+    let rows = bank
+        .rewards
+        .try_read()
+        .ok()
+        .and_then(|r| reward_records(&r));
+    Some(Freeze {
+        accounts_delta_hash: hex(delta.as_ref()),
+        hard_fork_data: fork.map(|buf| hex(&buf)),
+        reward_records_sha256: rows.map(reward_digest),
+    })
 }
 
 fn transition(parent_epoch: u64, bank: &Bank, writes: &[AccountWrite]) -> Option<Transition> {
@@ -91,7 +142,10 @@ impl Trace {
     // Capture a transition only if we created that child. A restored bank
     // has no construction drain and cannot supply this evidence.
     pub fn child_created(&mut self, parent_epoch: u64, bank: &Bank, writes: &[AccountWrite]) {
-        self.pending = transition(parent_epoch, bank, writes).map(|t| (bank.slot(), t));
+        self.pending = transition(parent_epoch, bank, writes).map(|t| {
+            bank.observe_freeze();
+            (bank.slot(), t)
+        });
     }
 
     pub fn frozen_parent(&mut self, bank: &Bank) {
@@ -108,6 +162,7 @@ impl Trace {
                 capitalization: bank.capitalization(),
                 signature_count: bank.signature_count(),
                 transition,
+                freeze: freeze(bank),
             })
         });
     }
@@ -182,9 +237,17 @@ impl Trace {
             if let Some(vote) = &mut frame.vote {
                 vote.boundary = Some(b.clone());
             }
-            // Check the encoded size before a single nonblocking send. A
-            // long vote must still produce its original packet if it fits.
-            if serde_json::to_writer(buf, &*frame).is_err() {
+            // Keep older evidence in preference to new fields, before the
+            // single nonblocking send. Never retry a failed socket write.
+            if serde_json::to_writer(&mut *buf, &*frame).is_err() {
+                if b.freeze.is_some() {
+                    if let Some(boundary) = frame.vote.as_mut().and_then(|v| v.boundary.as_mut()) {
+                        boundary.freeze = None;
+                    }
+                    if serde_json::to_writer(buf, &*frame).is_ok() {
+                        return;
+                    }
+                }
                 if let Some(vote) = &mut frame.vote {
                     vote.boundary = None;
                 }
@@ -453,6 +516,163 @@ mod tests {
     }
 
     #[test]
+    fn freeze_captures_the_actual_fork_once_and_does_not_depend_on_a_reward_lock() {
+        use solana_runtime::genesis_utils::create_genesis_config_with_leader;
+        use solana_sdk::hash::{extend_and_hash, hashv};
+        use std::sync::Arc;
+
+        let leader = Pubkey::new_from_array([7; 32]);
+        let mut genesis = create_genesis_config_with_leader(1_000_000, &leader, 500_000);
+        genesis.genesis_config.ticks_per_slot = 1;
+        let parent = Arc::new(Bank::new(&genesis.genesis_config));
+        parent.register_tick(&Hash::new_from_array([1; 32]));
+        parent.observe_freeze();
+        parent.freeze();
+        let held = parent.rewards.write().unwrap();
+        let observed = freeze(&parent).unwrap();
+        assert_eq!(observed.reward_records_sha256, None);
+        assert_eq!(observed.hard_fork_data, None);
+        assert!(freeze(&parent).is_none());
+        drop(held);
+
+        let child = Bank::new_from_parent(&parent, &leader, 1);
+        child.hard_forks().write().unwrap().register(1);
+        child.observe_freeze();
+        child.register_tick(&Hash::new_from_array([2; 32]));
+        child.freeze();
+        let cursor = child.accounts().accounts_db.next_write_version();
+        // Even a subsequent registration cannot change the frozen inputs.
+        child.hard_forks().write().unwrap().register(1);
+        let (delta, fork) = child.take_freeze_inputs().unwrap();
+        assert_eq!(fork, Some(1u64.to_le_bytes()));
+        let base = hashv(&[
+            child.parent_hash().as_ref(),
+            delta.as_ref(),
+            &child.signature_count().to_le_bytes(),
+            child.last_blockhash().as_ref(),
+        ]);
+        assert_eq!(extend_and_hash(&base, &fork.unwrap()), child.hash());
+        assert_eq!(child.accounts().accounts_db.next_write_version(), cursor);
+        assert!(child.take_freeze_inputs().is_none());
+    }
+
+    #[test]
+    fn reward_commitment_sorts_fixed_width_bytes_and_preserves_duplicates() {
+        use RewardType::{Fee, Rent, Staking, Voting};
+        let record = |kind, key, lamports, post_balance| {
+            (
+                Pubkey::new_from_array([key; 32]),
+                RewardInfo {
+                    reward_type: kind,
+                    lamports,
+                    post_balance,
+                    commission: None,
+                },
+            )
+        };
+        let digest = |records: &[_]| reward_digest(reward_records(records).unwrap());
+        // Same independent vector as the finalized RPC comparison.
+        assert_eq!(
+            digest(&[record(Voting, 4, 7, 9), record(Staking, 3, 10, 20)]),
+            "49865ae1b2654ac26b9c01318a39bb668016b81e82f30536232f54ae6531d8c5"
+        );
+        let stake = record(Staking, 4, -2, 256);
+        let vote = record(Voting, 2, 3, 200);
+        let mut rows = vec![
+            vote,
+            record(Fee, 5, 1, 1),
+            stake,
+            record(Staking, 4, 1, u64::MAX),
+            record(Rent, 6, -1, 0),
+            stake,
+        ];
+        let expected = "d5826521cd14bec25f5e7a88e127361ad7b6458584c76ee9f7e298742907e44e";
+        assert_eq!(digest(&rows), expected);
+        rows.reverse();
+        rows[0].1.commission = Some(99);
+        assert_eq!(digest(&rows), expected);
+        rows.remove(0);
+        assert_ne!(digest(&rows), expected);
+        assert_eq!(
+            digest(&[]),
+            "911cb00d91e4c0cbd145c2ff9a03989e8fc246b74ec5d8c79d341dc2c96c69e6"
+        );
+        let stake = record(Staking, 1, 10, 100);
+        let vote_probe = Observation::freeze_probe().vote.unwrap();
+        let proof = vote_probe.boundary.unwrap().freeze.unwrap();
+        assert_eq!(
+            Some(digest(&[vote, stake, stake])),
+            proof.reward_records_sha256
+        );
+    }
+
+    #[test]
+    fn freeze_preserves_legacy_probe_bytes_and_falls_back_before_dropping_boundary() {
+        let old = Observation::boundary_probe();
+        let full = Observation::freeze_probe();
+        for (probe, sha) in &[
+            (
+                Observation::probe(),
+                "794301b4a3e27f653032c2f8188c36167e6063eb163d2a849936288c4fec8e4c",
+            ),
+            (
+                old,
+                "68e15959f6b079a207b4e9f52f115b99ada6fdf58eac498e9326bd7a0681572a",
+            ),
+            (
+                full.clone(),
+                "3acfa5f159d0d99ab31f9379808033cec206bf2cf2c5514d62a4d8a6917b6e43",
+            ),
+        ] {
+            let bytes = serde_json::to_vec(probe).unwrap();
+            assert!(probe.valid());
+            assert_eq!(hex(hash(&bytes).as_ref()), *sha);
+            let decoded: Observation = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(&decoded, probe);
+        }
+        let (mut trace, _) = test_pair();
+        let mut frame = full.clone();
+        trace.boundary = frame.vote.as_mut().unwrap().boundary.take();
+        let mut legacy = full.clone();
+        let vote = legacy.vote.as_mut().unwrap();
+        vote.boundary.as_mut().unwrap().freeze = None;
+        let mut buf = serde_json::to_vec(&legacy).unwrap();
+        trace.attach_boundary(&mut frame, &mut buf);
+        assert_eq!(frame, legacy);
+        assert_eq!(buf, serde_json::to_vec(&legacy).unwrap());
+        trace.attach_boundary(&mut frame, &mut [0; MAX_FRAME]);
+        assert_eq!(frame, full);
+    }
+
+    #[test]
+    fn freeze_rejects_malformed_optional_fields_and_unknown_payloads() {
+        let value = serde_json::to_value(Observation::freeze_probe()).unwrap();
+        for (key, bad) in &[
+            ("accounts_delta_hash", "ff".repeat(31)),
+            ("accounts_delta_hash", "AA".repeat(32)),
+            ("hard_fork_data", "00".repeat(9)),
+            ("hard_fork_data", "GG".repeat(8)),
+            ("reward_records_sha256", String::new()),
+            ("reward_records_sha256", "AB".repeat(32)),
+        ] {
+            let mut invalid = value.clone();
+            invalid["vote"]["boundary"]["freeze"][*key] = serde_json::json!(bad);
+            assert!(!serde_json::from_value::<Observation>(invalid)
+                .unwrap()
+                .valid());
+        }
+        let mut unknown = value.clone();
+        unknown["vote"]["boundary"]["freeze"]["raw"] = serde_json::json!("untrusted");
+        assert!(serde_json::from_value::<Observation>(unknown).is_err());
+        let mut partial = value;
+        partial["vote"]["boundary"]["freeze"]["hard_fork_data"] = serde_json::Value::Null;
+        partial["vote"]["boundary"]["freeze"]["reward_records_sha256"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<Observation>(partial)
+            .unwrap()
+            .valid());
+    }
+
+    #[test]
     fn boundary_requires_a_matching_parent_and_checked_transition() {
         let frame = Observation::boundary_probe();
         assert!(frame.valid());
@@ -524,14 +744,25 @@ mod tests {
 
     #[test]
     fn boundary_with_full_accounts_and_vote_tail_fits_one_datagram() {
-        let mut frame = Observation::boundary_probe();
+        let mut frame = Observation::freeze_probe();
         frame.vm = Observation::probe().vm;
+        let vm = frame.vm.as_mut().unwrap();
+        vm.kind = "SyscallError".into();
+        vm.syscall = Some("InvokeContextBorrowFailed".into());
+        vm.invoke_depth = 64;
+        vm.pc = Some(u64::MAX);
+        vm.units_before = u64::MAX;
+        vm.units_after = u64::MAX;
+        frame.instruction_index = u8::MAX;
         frame.entry = u64::MAX;
         frame.offset = u64::MAX;
         frame.slot = u64::MAX;
         frame.bank_slot = frame.slot;
         frame.parent_slot = frame.slot - 1;
         frame.account_count = u16::MAX;
+        frame.accounts[0].signer = false;
+        frame.accounts[0].writable = false;
+        frame.accounts[0].index = u8::MAX;
         frame.accounts = vec![frame.accounts[0].clone(); MAX_KEYS];
         let vote = frame.vote.as_mut().unwrap();
         vote.slot_count = u16::MAX;
@@ -542,10 +773,16 @@ mod tests {
         b.capitalization = u64::MAX;
         b.signature_count = u64::MAX;
         let t = &mut b.transition;
-        t.first_write_version = u64::MAX - 10;
-        t.last_write_version = u64::MAX - 1;
+        t.parent_epoch = u64::MAX - 1;
+        t.epoch = u64::MAX;
+        t.optimize_epoch_boundary_updates = false;
+        t.first_write_version = 10_000_000_000_000_000_000;
+        t.last_write_version = u64::MAX;
+        t.write_count = t.last_write_version - t.first_write_version + 1;
         t.slot_hashes_write_version = t.last_write_version;
         let rewards = t.rewards.as_mut().unwrap();
+        rewards.voting_count = u64::MAX;
+        rewards.staking_count = u64::MAX;
         rewards.voting_lamports = u64::MAX;
         rewards.staking_lamports = u64::MAX;
         assert!(frame.valid());

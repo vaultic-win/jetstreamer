@@ -160,8 +160,31 @@ pub(crate) fn check_boundary_worker(worker: &Bound) -> Result<()> {
     )
 }
 
+pub(crate) fn check_freeze_worker(worker: &Bound) -> Result<()> {
+    check_boundary_worker(worker)?;
+    let expected = wire::Observation::freeze_probe();
+    ensure!(
+        expected
+            .vote
+            .as_ref()
+            .and_then(|vote| vote.boundary.as_ref())
+            .is_some_and(super::worker::freeze_hash_matches),
+        "invalid freeze probe Bank hash"
+    );
+    check_packet(worker, "--probe-worker-freeze-v1", expected)
+}
+
 fn check_packet(worker: &Bound, flag: &str, expected: wire::Observation) -> Result<()> {
     let (rx, out, err) = invoke(worker, flag, wire::FD_ENV)?;
+    verify_packet(rx, &out, &err, expected)
+}
+
+fn verify_packet(
+    rx: UnixDatagram,
+    out: &[u8],
+    err: &[u8],
+    expected: wire::Observation,
+) -> Result<()> {
     ensure!(
         out.is_empty() && err.is_empty(),
         "unexpected worker trace probe output"
@@ -258,6 +281,33 @@ mod tests {
         writer.write_all(&[0; 2049])?;
         drop(writer);
         assert!(read_reply(reader).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn each_worker_probe_requires_one_matching_packet_and_no_other_output() -> Result<()> {
+        let packets = [
+            wire::Observation::probe(),
+            wire::Observation::boundary_probe(),
+            wire::Observation::freeze_probe(),
+        ];
+        for (i, expected) in packets.iter().enumerate() {
+            let run = |sent: &[wire::Observation], out: &[u8], err: &[u8]| {
+                let (rx, tx) = UnixDatagram::pair()?;
+                for packet in sent {
+                    tx.send(&serde_json::to_vec(packet)?)?;
+                }
+                drop(tx);
+                verify_packet(rx, out, err, expected.clone())
+            };
+            for (j, packet) in packets.iter().enumerate() {
+                assert_eq!(run(std::slice::from_ref(packet), b"", b"").is_ok(), i == j);
+            }
+            assert!(run(&[], b"", b"").is_err());
+            assert!(run(&[expected.clone(), expected.clone()], b"", b"").is_err());
+            assert!(run(std::slice::from_ref(expected), b"x", b"").is_err());
+            assert!(run(std::slice::from_ref(expected), b"", b"x").is_err());
+        }
         Ok(())
     }
 }

@@ -251,6 +251,13 @@ enum Cmd {
         boundary_worker_sha256: Option<String>,
         #[arg(long, requires = "boundary_worker")]
         boundary_worker_revision: Option<String>,
+        /// Additional v1.8.11 diagnostic worker with frozen Bank hash inputs.
+        #[arg(long, requires_all = ["boundary_worker", "freeze_worker_sha256", "freeze_worker_revision"])]
+        freeze_worker: Option<PathBuf>,
+        #[arg(long, requires = "freeze_worker", value_parser=parse_review)]
+        freeze_worker_sha256: Option<String>,
+        #[arg(long, requires = "freeze_worker")]
+        freeze_worker_revision: Option<String>,
     },
     /// Inspect one epoch's replay inputs offline, even before a release exists.
     CheckInputs {
@@ -527,6 +534,9 @@ fn main() -> Result<()> {
             boundary_worker,
             boundary_worker_sha256,
             boundary_worker_revision,
+            freeze_worker,
+            freeze_worker_sha256,
+            freeze_worker_revision,
         } => {
             let db = State::open(&dir, None, false)?;
             let cfg = engine::load_config(&db, &config, &config_sha256)?;
@@ -548,6 +558,15 @@ fn main() -> Result<()> {
                 boundary_worker_revision,
             ) {
                 sender = sender.with_boundary_worker(
+                    &cfg.replay,
+                    replay::Bound { path, sha256 },
+                    revision,
+                )?;
+            }
+            if let (Some(path), Some(sha256), Some(revision)) =
+                (freeze_worker, freeze_worker_sha256, freeze_worker_revision)
+            {
+                sender = sender.with_freeze_worker(
                     &cfg.replay,
                     replay::Bound { path, sha256 },
                     revision,
@@ -957,6 +976,52 @@ fn executor_entry(dir: &std::path::Path) -> Result<()> {
 #[cfg(test)]
 mod commands {
     use super::*;
+
+    #[test]
+    fn freeze_qualification_requires_all_three_observer_pins() {
+        let digest = "1".repeat(64);
+        let revision = "a".repeat(40);
+        let base: [&str; 12] = [
+            "gs",
+            "qualify-trace",
+            "--config",
+            "/config",
+            "--config-sha256",
+            &digest,
+            "--node",
+            "/node",
+            "--sha256",
+            &digest,
+            "--revision",
+            &revision,
+        ];
+        let pins: [[&str; 2]; 9] = [
+            ["--worker", "/worker"],
+            ["--worker-sha256", &digest],
+            ["--worker-revision", &revision],
+            ["--boundary-worker", "/boundary"],
+            ["--boundary-worker-sha256", &digest],
+            ["--boundary-worker-revision", &revision],
+            ["--freeze-worker", "/freeze"],
+            ["--freeze-worker-sha256", &digest],
+            ["--freeze-worker-revision", &revision],
+        ];
+        let parse = |args: &[[&str; 2]]| {
+            Cli::try_parse_from(base.into_iter().chain(args.iter().flatten().copied()))
+        };
+        for count in [0, 3, 6, 9] {
+            assert!(parse(&pins[..count]).is_ok());
+        }
+        for (i, pin) in pins.iter().enumerate() {
+            let mut partial = pins.to_vec();
+            partial.remove(i);
+            assert!(parse(&partial).is_err(), "missing {}", pin[0]);
+        }
+        let mut invalid = pins;
+        invalid[7][1] = "not-a-sha256";
+        assert!(parse(&invalid).is_err());
+    }
+
     #[test]
     fn checks_can_run_during_execution_and_follow_never_implies_resume() {
         let common = [

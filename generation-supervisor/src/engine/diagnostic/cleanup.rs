@@ -163,7 +163,8 @@ fn verified(db: &State, order: &Order, prior: Option<&Value>) -> Result<(Scratch
                         && [
                             capture::Upgrade::Trace,
                             capture::Upgrade::Worker,
-                            capture::Upgrade::Boundary
+                            capture::Upgrade::Boundary,
+                            capture::Upgrade::Freeze,
                         ]
                         .iter()
                         .any(|u| successor["reason"] == u.reason()))),

@@ -696,6 +696,7 @@ pub(super) mod tests {
     fn trace_sender(plan: &replay::ReplayPlan) -> Result<TraceSender> {
         Ok(TraceSender {
             boundary_worker: None,
+            freeze_worker: None,
             worker_trace: None,
             node: replay::Bound {
                 path: "/test/instrumented".into(),

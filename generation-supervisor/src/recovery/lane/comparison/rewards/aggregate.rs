@@ -1,10 +1,11 @@
-//! Only the four child-construction reward totals survive the RPC scan.
+//! Persist totals and a canonical commitment. Never retain RPC rows or keys.
 use super::Object;
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{Error, SeqAccess, Visitor},
 };
-use std::{collections::HashSet, fmt};
+use sha2::{Digest, Sha256};
+use std::fmt;
 
 // Same ceiling as v1_8_11/worker/src/observation.rs. Never total a prefix.
 const MAX_ROWS: usize = 2_097_152;
@@ -30,21 +31,26 @@ struct Row {
     commission: Option<u8>,
 }
 
+pub(super) struct Scanned {
+    pub totals: Aggregate,
+    pub records_sha256: String,
+}
+
 struct Rows(usize);
 
 impl<'de> Visitor<'de> for Rows {
-    type Value = Aggregate;
+    type Value = Scanned;
 
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("a complete opening block reward list")
     }
 
-    fn visit_seq<S: SeqAccess<'de>>(self, mut rows: S) -> Result<Aggregate, S::Error> {
+    fn visit_seq<S: SeqAccess<'de>>(self, mut rows: S) -> Result<Scanned, S::Error> {
         // Multiple vote accounts can pay rent to the same node identity.
         // Count every row against the limit, but only require uniqueness
         // across the stake and vote accounts included in the totals.
         let mut count = 0;
-        let mut seen = HashSet::new();
+        let mut records = Vec::new();
         let mut total = Aggregate {
             staking_count: 0,
             staking_lamports: 0,
@@ -63,8 +69,8 @@ impl<'de> Visitor<'de> for Rows {
                 return Err(S::Error::custom("invalid reward key"));
             }
             let amounts = match row.reward_type.as_str() {
-                "Staking" => Some((&mut total.staking_count, &mut total.staking_lamports)),
-                "Voting" => Some((&mut total.voting_count, &mut total.voting_lamports)),
+                "Staking" => Some((1, &mut total.staking_count, &mut total.staking_lamports)),
+                "Voting" => Some((2, &mut total.voting_count, &mut total.voting_lamports)),
                 "Fee" | "Rent" => None,
                 _ => return Err(S::Error::custom("unknown reward type")),
             };
@@ -77,11 +83,16 @@ impl<'de> Visitor<'de> for Rows {
                     .and_then(|delta| row.post_balance.checked_add_signed(delta))
                     .is_none()
                 || (amounts.is_none() && row.commission.is_some())
-                || (amounts.is_some() && !seen.insert(key))
             {
-                return Err(S::Error::custom("invalid or duplicate reward"));
+                return Err(S::Error::custom("invalid reward"));
             }
-            if let Some((count, sum)) = amounts {
+            if let Some((tag, count, sum)) = amounts {
+                let mut record = [0u8; 49];
+                record[0] = tag;
+                record[1..33].copy_from_slice(&key);
+                record[33..41].copy_from_slice(&row.lamports.to_le_bytes());
+                record[41..].copy_from_slice(&row.post_balance.to_le_bytes());
+                records.push(record);
                 *count += 1;
                 *sum = sum
                     .checked_add(row.lamports as u64)
@@ -91,11 +102,32 @@ impl<'de> Visitor<'de> for Rows {
         if total.staking_count == 0 || total.voting_count == 0 {
             return Err(S::Error::custom("incomplete epoch rewards"));
         }
-        Ok(total)
+        // The same fixed-width encoding as the v1.8.11 observer. Reuse
+        // the sort for uniqueness checks instead of a second key set.
+        // Staking (1) precedes voting (2), then keys sort within each.
+        records.sort_unstable();
+        let (stake, vote) = records.split_at(total.staking_count as usize);
+        if records
+            .windows(2)
+            .any(|pair| pair[0][..33] == pair[1][..33])
+            || vote
+                .iter()
+                .any(|v| stake.binary_search_by(|s| s[1..33].cmp(&v[1..33])).is_ok())
+        {
+            return Err(S::Error::custom("duplicate reward"));
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(b"jetstreamer-opening-rewards-v1\0");
+        hasher.update((records.len() as u64).to_le_bytes());
+        hasher.update(records.as_flattened());
+        Ok(Scanned {
+            totals: total,
+            records_sha256: hex::encode(hasher.finalize()),
+        })
     }
 }
 
-pub(super) fn read_rows<'de, D: Deserializer<'de>>(d: D) -> Result<Aggregate, D::Error> {
+pub(super) fn read_rows<'de, D: Deserializer<'de>>(d: D) -> Result<Scanned, D::Error> {
     d.deserialize_seq(Rows(MAX_ROWS))
 }
 
@@ -107,7 +139,7 @@ mod tests {
     #[derive(Deserialize)]
     struct Block {
         #[serde(deserialize_with = "read_rows")]
-        rewards: Aggregate,
+        rewards: Scanned,
     }
 
     fn row(key: u8, kind: &str, amount: i64) -> Value {
@@ -122,7 +154,7 @@ mod tests {
 
     fn parse(rows: &Value) -> Option<Aggregate> {
         let raw = serde_json::to_vec(&json!({"rewards":rows})).unwrap();
-        Some(serde_json::from_slice::<Block>(&raw).ok()?.rewards)
+        Some(serde_json::from_slice::<Block>(&raw).ok()?.rewards.totals)
     }
 
     #[test]

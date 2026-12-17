@@ -231,6 +231,9 @@ fn main() -> io::Result<()> {
         (Some(arg), None) if arg == "--probe-worker-boundary-v1" => {
             Some(observation_wire::Observation::boundary_probe())
         }
+        (Some(arg), None) if arg == "--probe-worker-freeze-v1" => {
+            Some(observation_wire::Observation::freeze_probe())
+        }
         _ => None,
     };
     if let Some(frame) = probe {

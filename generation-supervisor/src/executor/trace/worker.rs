@@ -2,7 +2,8 @@
 //! the parent has verified the entry and reported its first mismatch. Never
 //! assume that the latest failed instruction caused a replay to stop.
 use super::*;
-use crate::executor::observation_wire::{Cursor, MAX_FRAME, Observation};
+use crate::executor::observation_wire::{Boundary, Cursor, MAX_FRAME, Observation};
+use sha2::Digest;
 use std::collections::VecDeque;
 
 // A worker can process an entire conflict-free wave before the entry reaches
@@ -47,6 +48,40 @@ fn correlated(
             .is_some_and(|tx| mismatch.is_some_and(|m| m.identifies(o, tx)))
 }
 
+// Reconstruct the historical v1.8.11 Bank hash independently of the
+// worker. The hard fork contribution extends the *finished* first digest.
+pub(super) fn freeze_hash_matches(b: &Boundary) -> bool {
+    let Some(freeze) = &b.freeze else {
+        return false;
+    };
+    let mut parent = [0; 32];
+    let mut delta = [0; 32];
+    let mut last = [0; 32];
+    if hex::decode_to_slice(&b.parent_hash, &mut parent).is_err()
+        || hex::decode_to_slice(&freeze.accounts_delta_hash, &mut delta).is_err()
+        || hex::decode_to_slice(&b.last_blockhash, &mut last).is_err()
+    {
+        return false;
+    }
+    let mut hash = Sha256::new()
+        .chain_update(parent)
+        .chain_update(delta)
+        .chain_update(b.signature_count.to_le_bytes())
+        .chain_update(last)
+        .finalize();
+    if let Some(data) = &freeze.hard_fork_data {
+        let mut extension = [0; 8];
+        if hex::decode_to_slice(data, &mut extension).is_err() {
+            return false;
+        }
+        hash = Sha256::new()
+            .chain_update(hash)
+            .chain_update(extension)
+            .finalize();
+    }
+    hex::encode(hash) == b.bank_hash
+}
+
 // The worker can also run with a custom epoch schedule in its own tests.
 // Here we know the enrolled mainnet schedule. Check it on both receipt
 // construction and revalidation so optional evidence cannot poison a stop.
@@ -56,10 +91,12 @@ fn boundary_permitted(o: &Observation, order: &Order) -> bool {
         .and_then(|v| v.boundary.as_ref())
         .is_none_or(|b| {
             order.worker_trace().is_some()
-                && order
-                    .trace_sender
-                    .as_ref()
-                    .is_some_and(|s| s.boundary_worker.is_some())
+                && order.trace_sender.as_ref().is_some_and(|s| {
+                    s.worker_trace.is_some()
+                        && s.boundary_worker.is_some()
+                        && (b.freeze.is_none()
+                            || (s.freeze_worker.is_some() && freeze_hash_matches(b)))
+                })
                 && b.transition.parent_epoch == b.parent_slot / crate::planner::SLOTS
                 && b.transition.epoch == b.slot / crate::planner::SLOTS
                 && b.transition.epoch == o.slot / crate::planner::SLOTS
@@ -196,6 +233,7 @@ mod tests {
         order.plan.epoch = 290;
         order.trace_sender = Some(TraceSender {
             boundary_worker: None,
+            freeze_worker: None,
             node: replay::Bound {
                 path: "/trace/parent".into(),
                 sha256: sha("parent"),
@@ -346,18 +384,7 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn parent_boundary_requires_the_qualified_observer_and_both_trace_channels() -> Result<()> {
-        let (_tmp, mut order) = diagnostic_order()?;
-        grant(&mut order);
-        let scope = Scope::new(&order);
-        let mut window = Window::default();
-        let mut receiver = Receiver::default();
-        receiver.observe(scope, &serde_json::to_vec(&frame())?);
-        let trace = receiver.report(&order);
-        let terminal = terminal().replace("ProgramFailedToComplete", "Custom(2)");
-        let mismatch = telemetry::Mismatch::parse(terminal.trim().as_bytes()).unwrap();
-        let mut packet = Observation::boundary_probe();
+    fn at_boundary(mut packet: Observation) -> Observation {
         packet.slot = SLOT;
         packet.bank_slot = SLOT;
         packet.parent_slot = SLOT - 1;
@@ -370,12 +397,10 @@ mod tests {
         boundary.transition.parent_epoch = 289;
         boundary.transition.epoch = 290;
         assert!(packet.valid());
-        window.observe(scope, &serde_json::to_vec(&packet)?);
-        let report = window
-            .report(&order, Some(&mismatch), trace.as_ref())
-            .unwrap();
-        assert_eq!(report.matched, None);
-        assert!(report.valid(&order, Some(&mismatch), trace.as_ref()));
+        packet
+    }
+
+    fn enroll_boundary(order: &mut Order) {
         order.trace_sender.as_mut().unwrap().boundary_worker = Some(WorkerObserver {
             worker: replay::Bound {
                 path: "/trace/boundary".into(),
@@ -384,6 +409,27 @@ mod tests {
             base_worker_sha256: order.plan.worker.sha256.clone(),
             source_revision: "d".repeat(40),
         });
+    }
+
+    #[test]
+    fn parent_boundary_requires_the_qualified_observer_and_both_trace_channels() -> Result<()> {
+        let (_tmp, mut order) = diagnostic_order()?;
+        grant(&mut order);
+        let scope = Scope::new(&order);
+        let mut window = Window::default();
+        let mut receiver = Receiver::default();
+        receiver.observe(scope, &serde_json::to_vec(&frame())?);
+        let trace = receiver.report(&order);
+        let terminal = terminal().replace("ProgramFailedToComplete", "Custom(2)");
+        let mismatch = telemetry::Mismatch::parse(terminal.trim().as_bytes()).unwrap();
+        let packet = at_boundary(Observation::boundary_probe());
+        window.observe(scope, &serde_json::to_vec(&packet)?);
+        let report = window
+            .report(&order, Some(&mismatch), trace.as_ref())
+            .unwrap();
+        assert_eq!(report.matched, None);
+        assert!(report.valid(&order, Some(&mismatch), trace.as_ref()));
+        enroll_boundary(&mut order);
         let report = window
             .report(&order, Some(&mismatch), trace.as_ref())
             .unwrap();
@@ -407,6 +453,79 @@ mod tests {
         assert!(!report.valid(&order, Some(&mismatch), None));
         order.action = Action::Replay;
         assert!(!report.valid(&order, Some(&mismatch), trace.as_ref()));
+        Ok(())
+    }
+
+    #[test]
+    fn freeze_inputs_must_reconstruct_the_bank_on_the_enrolled_diagnostic() -> Result<()> {
+        let (_tmp, mut order) = diagnostic_order()?;
+        grant(&mut order);
+        enroll_boundary(&mut order);
+        let scope = Scope::new(&order);
+        let mut receiver = Receiver::default();
+        receiver.observe(scope, &serde_json::to_vec(&frame())?);
+        let trace = receiver.report(&order);
+        let terminal = terminal().replace("ProgramFailedToComplete", "Custom(2)");
+        let mismatch = telemetry::Mismatch::parse(terminal.trim().as_bytes()).unwrap();
+        let report = |order: &Order, packet: &Observation| -> Result<Report> {
+            let mut window = Window::default();
+            window.observe(scope, &serde_json::to_vec(packet)?);
+            Ok(window
+                .report(order, Some(&mismatch), trace.as_ref())
+                .unwrap())
+        };
+        let packet = at_boundary(Observation::freeze_probe());
+        assert!(report(&order, &packet)?.matched.is_none());
+        let previous = order.clone();
+        order.trace_sender.as_mut().unwrap().freeze_worker = Some(WorkerObserver {
+            worker: replay::Bound {
+                path: "/trace/freeze".into(),
+                sha256: sha("freeze"),
+            },
+            base_worker_sha256: order.plan.worker.sha256.clone(),
+            source_revision: "f".repeat(40),
+        });
+        let saved = report(&order, &packet)?;
+        assert_eq!(saved.matched.as_ref(), Some(&packet));
+        assert!(saved.valid(&order, Some(&mismatch), trace.as_ref()));
+        assert!(!saved.valid(&previous, Some(&mismatch), trace.as_ref()));
+        assert!(!saved.valid(&order, None, trace.as_ref()));
+        assert!(!saved.valid(&order, Some(&mismatch), None));
+        for i in 0..6 {
+            let mut forged = saved.clone();
+            let packet = forged.matched.as_mut().unwrap();
+            let b = packet.vote.as_mut().unwrap().boundary.as_mut().unwrap();
+            let freeze = b.freeze.as_mut().unwrap();
+            match i {
+                0 => b.parent_hash = sha("parent"),
+                1 => b.last_blockhash = sha("last"),
+                2 => b.signature_count += 1,
+                3 => freeze.accounts_delta_hash = sha("delta"),
+                4 => freeze.hard_fork_data = None,
+                _ => freeze.hard_fork_data = Some("0000000000000001".into()),
+            }
+            assert!(packet.valid());
+            assert!(report(&order, packet)?.matched.is_none());
+            assert!(!forged.valid(&order, Some(&mismatch), trace.as_ref()));
+        }
+
+        // No hard fork. Use a multi-byte signature count to catch endian
+        // errors and allow the reward commitment to be unavailable.
+        let mut plain = packet;
+        plain.parent_hash =
+            "8282d7955f20be371815b3e4ece499ca6202716c7a0441ae5bf5fc1b0a52dc8d".into();
+        let vote = plain.vote.as_mut().unwrap();
+        vote.slot_hash = Some(plain.parent_hash.clone());
+        let b = vote.boundary.as_mut().unwrap();
+        b.signature_count = 0x1122_3344_5566_7788;
+        b.bank_hash = plain.parent_hash.clone();
+        let freeze = b.freeze.as_mut().unwrap();
+        freeze.hard_fork_data = None;
+        freeze.reward_records_sha256 = None;
+        assert_eq!(report(&order, &plain)?.matched.as_ref(), Some(&plain));
+        order.action = Action::Replay;
+        assert!(!saved.valid(&order, Some(&mismatch), trace.as_ref()));
+        assert!(report(&order, &plain)?.matched.is_none());
         Ok(())
     }
 

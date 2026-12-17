@@ -124,7 +124,7 @@ use solana_vote_program::{
 };
 use std::{
     borrow::Cow,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     convert::{TryFrom, TryInto},
     fmt, mem,
@@ -143,6 +143,19 @@ use std::{
 pub const SECONDS_PER_YEAR: f64 = 365.25 * 24.0 * 60.0 * 60.0;
 
 pub const MAX_LEADER_SCHEDULE_STAKES: Epoch = 5;
+
+// One optional observation on the synchronous replay thread. Keep these
+// inputs out of Bank state, snapshot serialization and the accounts index.
+#[derive(Clone, Copy)]
+struct FreezeObservation {
+    slot: Slot,
+    bank_id: BankId,
+    inputs: Option<(Hash, Hash, Option<[u8; 8]>)>,
+}
+
+thread_local! {
+    static FREEZE_OBSERVATION: Cell<Option<FreezeObservation>> = Cell::new(None);
+}
 
 mod mainnet_sol_log_data_feature {
     solana_sdk::declare_id!("6uaHcKPGUy4J7emLBgUTeufhJdiwhngW6a1R9B7c2ob9");
@@ -5231,6 +5244,32 @@ impl Bank {
         self.get_signature_status_slot(signature).is_some()
     }
 
+    /// Opt in for one epoch-opening Bank on this thread. A new request
+    /// discards any previous observation, including after an aborted replay.
+    pub fn observe_freeze(&self) {
+        let _ = FREEZE_OBSERVATION.try_with(|state| {
+            state.set(Some(FreezeObservation {
+                slot: self.slot(),
+                bank_id: self.bank_id(),
+                inputs: None,
+            }));
+        });
+    }
+
+    /// Consume even a mismatch. Re-reading bank_hash_info_at would scan
+    /// storage again and repopulate uncleaned_pubkeys after the freeze.
+    pub fn take_freeze_inputs(&self) -> Option<(Hash, Option<[u8; 8]>)> {
+        let observation = FREEZE_OBSERVATION.try_with(Cell::take).ok()??;
+        let (hash, delta, fork) = observation.inputs?;
+        if self.slot() != observation.slot
+            || self.bank_id() != observation.bank_id
+            || self.hash() != hash
+        {
+            return None;
+        }
+        Some((delta, fork))
+    }
+
     /// Hash the `accounts` HashMap. This represents a validator's interpretation
     ///  of the delta of the ledger since the last vote and up to now
     fn hash_internal_state(&self) -> Hash {
@@ -5246,6 +5285,7 @@ impl Bank {
             self.last_blockhash().as_ref(),
         ]);
 
+        let mut hard_fork_data = None;
         if let Some(buf) = self
             .hard_forks
             .read()
@@ -5253,8 +5293,24 @@ impl Bank {
             .get_hash_data(self.slot(), self.parent_slot())
         {
             info!("hard fork at bank {}", self.slot());
-            hash = extend_and_hash(&hash, &buf)
+            hash = extend_and_hash(&hash, &buf);
+            hard_fork_data = Some(buf);
         }
+
+        // Copy only the values actually hashed, including the extension
+        // from the original lock read. Never replace a captured freeze.
+        let _ = FREEZE_OBSERVATION.try_with(|state| {
+            if let Some(mut observation) = state.get() {
+                if observation.inputs.is_none()
+                    && observation.slot == self.slot()
+                    && observation.bank_id == self.bank_id()
+                    && self.freeze_started()
+                {
+                    observation.inputs = Some((hash, accounts_delta_hash.hash, hard_fork_data));
+                    state.set(Some(observation));
+                }
+            }
+        });
 
         #[cfg(feature = "epoch271-boundary-trace")]
         if matches!(self.slot(), 117_071_999 | 117_072_004 | 117_072_005) {

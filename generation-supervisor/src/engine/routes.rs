@@ -156,6 +156,16 @@ fn running_renewal(
                 prior.boundary_worker = None;
                 &prior == old
             }
+            (Some(old), Some(new))
+                if old.worker_trace.is_some()
+                    && old.boundary_worker.is_some()
+                    && old.freeze_worker.is_none()
+                    && new.freeze_worker.is_some() =>
+            {
+                let mut prior = new.clone();
+                prior.freeze_worker = None;
+                &prior == old
+            }
             _ => false,
         };
         let mut expected = serde_json::to_value(active)?;
@@ -664,11 +674,7 @@ pub(super) fn report(
     if let Some(sender) = runtime.and_then(|r| r.release.trace_sender.as_ref()) {
         data["trace_sender"] =
             json!({"source_revision":sender.source_revision,"sha256":sender.node.sha256});
-        if let Some(observer) = sender
-            .boundary_worker
-            .as_ref()
-            .or(sender.worker_trace.as_ref())
-        {
+        if let Some(observer) = sender.observers().next_back() {
             data["trace_sender"]["diagnostic_worker"] = json!({
                 "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
                 "base_worker_sha256":observer.base_worker_sha256
@@ -896,6 +902,7 @@ mod tests {
         let mut proposed = active.clone();
         proposed.trace_sender = Some(executor::TraceSender {
             boundary_worker: None,
+            freeze_worker: None,
             worker_trace: None,
             node: replay::Bound {
                 path: tmp.path().join("new"),
@@ -945,6 +952,38 @@ mod tests {
         running_renewal(&db, &next, &with_observer, &next, &extended)?;
         assert!(running_renewal(&db, &next, &extended, &next, &with_observer).is_err());
         assert!(running_renewal(&db, &next, &proposed, &next, &extended).is_err());
+        let mut frozen = extended.clone();
+        frozen.trace_sender.as_mut().unwrap().freeze_worker = Some(executor::WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("freeze-observer"),
+                sha256: sha("freeze"),
+            },
+            source_revision: "6".repeat(40),
+            base_worker_sha256: sha("worker"),
+        });
+        running_renewal(&db, &next, &extended, &next, &frozen)?;
+        assert_ne!(next.runtime_hash(&frozen)?, next.runtime_hash(&extended)?);
+        assert!(running_renewal(&db, &next, &frozen, &next, &extended).is_err());
+        assert!(running_renewal(&db, &next, &with_observer, &next, &frozen).is_err());
+        for edit in [
+            |s: &mut executor::TraceSender| s.worker_trace = None,
+            |s: &mut executor::TraceSender| s.boundary_worker = None,
+            |s: &mut executor::TraceSender| {
+                s.boundary_worker.as_mut().unwrap().source_revision = "a".repeat(40)
+            },
+            |s: &mut executor::TraceSender| {
+                s.worker_trace.as_mut().unwrap().worker.sha256 = sha("other")
+            },
+            |s: &mut executor::TraceSender| s.node.sha256 = sha("other"),
+        ] {
+            let mut changed = frozen.clone();
+            edit(changed.trace_sender.as_mut().unwrap());
+            assert!(running_renewal(&db, &next, &extended, &next, &changed).is_err());
+        }
+        let mut replacement = frozen.clone();
+        let sender = replacement.trace_sender.as_mut().unwrap();
+        sender.freeze_worker.as_mut().unwrap().worker.sha256 = sha("replacement");
+        assert!(running_renewal(&db, &next, &frozen, &next, &replacement).is_err());
         for edit in [
             |s: &mut executor::TraceSender| s.worker_trace = None,
             |s: &mut executor::TraceSender| {
@@ -995,6 +1034,7 @@ mod tests {
         assert!(running_renewal(&db, &next, &proposed, &next, &changed).is_err());
         put(&db.conn, "lane-retry-pending:233", &sha("missing grant"))?;
         assert!(running_renewal(&db, &old, &active, &next, &proposed).is_err());
+        assert!(running_renewal(&db, &next, &extended, &next, &frozen).is_err());
         Ok(())
     }
 
