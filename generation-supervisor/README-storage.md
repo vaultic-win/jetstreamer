@@ -254,6 +254,8 @@ The controller rechecks whole-object R2 readback, full verification and matching
 
 Under the storage and local mutation locks, the controller checks the producer inode, hashes the archive and checksum, and makes a fresh authenticated R2 observation for the same epoch. That observation leaves the campaign inventory timestamp unchanged. It checks for other consumers and journals the intent before removing the sidecar, archive, and recognized local replay inputs. Removal ends with a synced parent and confirmed absence. Recovery rechecks the remaining files and remote evidence. A blocker appears under storage and is retried after a minute while execution remains authorized. An imported ready pair alone never enrolls a local file for deletion.
 
+A controller crash can leave a partial receipt or status write in a guardian directory. Once delivery and status retirement are confirmed, cleanup compares the temporary file with the corresponding committed evidence. Its bytes must match a prefix of a drain receipt, the producer batch, or an archived status operation ID for that epoch. The cleanup manifest keeps the inode and digest across restarts. A live `status-pending` barrier, a replaced inode or an unknown file still blocks removal.
+
 ## Import held JET files
 
 Use this offline procedure for recovery material from idle imported epochs with incomplete remote pairs. It preserves every existing hold and records **physical custody only**. It grants no replay, verification, upload, offload, retirement or claim release. Keep the original receipts and sidecars. A historical consumer may require its old paths or refreshed file identities before any retry.

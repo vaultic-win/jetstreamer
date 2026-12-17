@@ -1,6 +1,7 @@
 //! Retire closed local guardians. Only the currently landed delivery can
 //! replace its original receipt with the already verified reader bundle.
 mod delivery;
+mod interrupted;
 use super::*;
 use crate::storage::local::{self, Manifest};
 use std::io::Read;
@@ -58,7 +59,9 @@ impl Archive {
                 !f.directory && allowed(&f.path) && matches!(f.mode, 0o400 | 0o600)
             };
             ensure!(
-                valid && f.size <= 32 << 20 && seen.insert(f.path.as_str()),
+                (valid || interrupted::allowed(f, order))
+                    && f.size <= 32 << 20
+                    && seen.insert(f.path.as_str()),
                 "unexpected operation contents"
             );
         }
@@ -75,7 +78,7 @@ impl Archive {
         let manifest = local::portable_snapshot(parent, name, |m| Self::layout(m, order))?;
         let dir = local::open_dir(parent, name)?;
         let mut files = BTreeMap::new();
-        for f in manifest.0.iter().filter(|f| !f.directory) {
+        for f in interrupted::documents(&manifest) {
             let mut raw = String::new();
             local::read_file(&dir, &f.path)?
                 .take(f.size + 1)
@@ -308,7 +311,7 @@ impl Cleanup<'_> {
         } else {
             Archive::capture(&dir, &path, name, order)?
         };
-        let mut documents = archive.manifest.0.iter().filter(|f| !f.directory);
+        let mut documents = interrupted::documents(&archive.manifest);
         ensure!(
             archive.path == path
                 && archive.parent == (m.dev(), m.ino())
@@ -321,6 +324,7 @@ impl Cleanup<'_> {
         );
         if let Some((order, raw)) = job {
             archive.verify(&db.conn, order, raw, prior.is_none())?;
+            interrupted::verify(&db.conn, self.n, &archive)?;
         }
         if done.is_some() {
             ensure!(
@@ -546,6 +550,7 @@ pub(in crate::engine) fn saved_batch(c: &Connection, a: &replay::Archive) -> Res
 
 #[cfg(test)]
 mod tests {
+    mod interrupted_tests;
     use super::*;
     use std::cell::Cell;
     use tempfile::TempDir;
