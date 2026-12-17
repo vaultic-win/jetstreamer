@@ -1611,6 +1611,27 @@ pub(crate) fn lane_limit(db: &State, l: &Limits) -> Result<usize> {
     Ok(scale.limit(l))
 }
 
+const HISTORY_BATCH: i64 = 256;
+
+// Only latest() needs a full Plan. Preserve the timeline and disk samples for
+// the UI and repair lookbacks, but retire per-epoch details on every revision.
+// Walk pre-existing history newest first, in the same transaction as the plan.
+fn summarize_history(c: &Connection, current: i64) -> Result<()> {
+    const CURSOR: &str = "plan_history_before";
+    let previous = current - 1;
+    let before = get::<i64>(c, CURSOR)?.unwrap_or(previous).min(previous);
+    let first = before.saturating_sub(HISTORY_BATCH).max(0);
+    c.execute(
+        "UPDATE plans SET data=json_remove(data,'$.epochs','$.measurements')
+         WHERE id=?1 OR (id>=?2 AND id<?3)",
+        params![previous, first, before],
+    )?;
+    if first < before {
+        put(c, CURSOR, &first)?;
+    }
+    Ok(())
+}
+
 pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
     let storage = storage::explain(&db.conn, &db.config.node)?;
     let rows = db.epochs()?;
@@ -1651,7 +1672,7 @@ pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
             "INSERT INTO plans VALUES(?,?,?)",
             params![p.id, p.at, serde_json::to_string(&p)?],
         )?;
-        Ok(())
+        summarize_history(c, p.id)
     })?;
     Ok(p)
 }
@@ -1685,6 +1706,81 @@ mod tests {
         let old: Plan = serde_json::from_value(data)?;
         assert_eq!(old.disk_capacity, None);
         assert!(serde_json::to_value(old)?.get("disk_capacity").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn replan_keeps_only_the_latest_details_and_all_historical_aggregates() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("state");
+        let cfg = Campaign::new(node()?, 201, 201, tmp.path().join("data"))?;
+        let db = State::open(&path, Some(cfg), true)?;
+        let mut epoch = db.epoch(201)?;
+        epoch.car_bytes = 180 * GB;
+        db.save(&mut epoch, "fixture")?;
+        let limits = Limits::default();
+        let first = replan(&db, &limits)?;
+        let second = replan(&db, &limits)?;
+        assert_eq!(second.previous, Some(first.eta));
+        drop(db);
+
+        let db = State::open(&path, None, true)?;
+        let prior = latest(&db.conn)?.unwrap();
+        assert_eq!(prior.id, second.id);
+        assert_eq!(prior.epochs[0].epoch, 201);
+        assert_eq!(replan(&db, &limits)?.previous, Some(second.eta));
+        let mut expected = serde_json::to_value(&prior)?;
+        assert_eq!(expected["measurements"]["201"]["car"], epoch.car_bytes);
+        let fields = expected.as_object_mut().unwrap();
+        fields.remove("epochs");
+        fields.remove("measurements");
+        let summary: String =
+            db.conn
+                .query_row("SELECT data FROM plans WHERE id=?", [second.id], |row| {
+                    row.get(0)
+                })?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&summary)?,
+            expected
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_plan_backfill_is_bounded_and_resumes_after_restart() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("state");
+        let cfg = Campaign::new(node()?, 201, 201, tmp.path().join("data"))?;
+        let db = State::open(&path, Some(cfg), true)?;
+        let (campaign, rows, limits, host) = fixture(1);
+        let mut old = forecast(&campaign, &rows, &limits, &host, &[], false, AT)?;
+        let count = HISTORY_BATCH * 2 + 5;
+        db.transaction(|c| {
+            let mut stmt = c.prepare("INSERT INTO plans VALUES(?,?,?)")?;
+            for id in 1..=count {
+                old.id = id;
+                stmt.execute(params![id, old.at, serde_json::to_string(&old)?])?;
+            }
+            Ok(())
+        })?;
+        drop(db);
+
+        for (step, remaining) in [HISTORY_BATCH + 4, 4, 0, 0].into_iter().enumerate() {
+            let db = State::open(&path, None, true)?;
+            let current = replan(&db, &limits)?;
+            assert_eq!(current.id, count + step as i64 + 1);
+            assert_eq!(latest(&db.conn)?.unwrap().epochs.len(), 1);
+            let (total, detailed, newest): (i64, i64, Option<i64>) = db.conn.query_row(
+                "SELECT count(*),count(json_type(data,'$.epochs')),
+                 max(id) FILTER (WHERE json_type(data,'$.measurements') IS NOT NULL)
+                 FROM plans WHERE id<?",
+                [current.id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            assert_eq!(total, current.id - 1);
+            assert_eq!(detailed, remaining);
+            assert_eq!(newest, (remaining > 0).then_some(remaining));
+        }
         Ok(())
     }
 

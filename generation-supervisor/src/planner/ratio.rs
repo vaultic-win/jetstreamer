@@ -152,6 +152,10 @@ impl History {
             }
         }
         for e in rows {
+            if e.phase == Phase::Landed && e.artifacts.is_empty() && e.archive_bytes == 0 {
+                self.0.remove(&e.epoch);
+                continue;
+            }
             if let Some(p) = self.0.get(&e.epoch)
                 && e.car_bytes > 0
                 && e.car_bytes != p.car

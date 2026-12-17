@@ -1,6 +1,7 @@
 //! Local retirement follows a committed, verified landing. The landing and
 //! storage rows are the queue, including after a crash between any two writes.
 use super::*;
+pub(super) mod compact;
 mod finish;
 pub(crate) mod held;
 mod operations;
@@ -23,7 +24,10 @@ pub(super) fn next(db: &State, cfg: &Config) -> Result<Option<Job>> {
     if let Some(job) = held::pending_imports(db, &cfg.assigned, &cfg.existing_proofs)? {
         return Ok(Some(job));
     }
-    Ok(finish::pending(db, &cfg.assigned)?.map(Job::Output))
+    if let Some(n) = finish::pending(db, &cfg.assigned)? {
+        return Ok(Some(Job::Output(n)));
+    }
+    Ok(compact::pending(db, &cfg.assigned)?.map(Job::Output))
 }
 
 pub(super) fn pending(db: &State, assigned: &BTreeSet<u64>) -> Result<Option<u64>> {
@@ -280,6 +284,13 @@ fn retire(
     if !removed {
         return storage.retire_landed(&permit);
     }
+    if c.query_row::<bool, _, _>(
+        "SELECT EXISTS(SELECT 1 FROM evidence WHERE epoch=? AND kind='local_cleanup_complete')",
+        [n],
+        |r| r.get(0),
+    )? {
+        return compact::run(db, storage, &permit);
+    }
     superseded::retire(db, storage, &permit)?;
     if finish::ready(db, n)? {
         finish::clean(db, storage, &permit)?;
@@ -339,6 +350,11 @@ pub(super) fn collect(
         match job {
             Job::Output(_) => {
                 let epoch = db.epoch(n)?;
+                // A completed metadata sweep has already removed the artifact
+                // and its retry keys in the same transaction as the done row.
+                if result.is_ok() && epoch.phase == Phase::Landed && epoch.artifacts.is_empty() {
+                    return Ok(());
+                }
                 let id = epoch.artifacts.get(2).context("missing output binding")?;
                 c.execute(
                     "UPDATE storage_artifacts SET blocker=? WHERE id=?
@@ -368,6 +384,7 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
     const N: u64 = 296;
+    mod compaction;
 
     struct Fixture {
         _root: TempDir,

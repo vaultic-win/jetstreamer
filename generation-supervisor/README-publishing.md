@@ -134,14 +134,14 @@ the checksum. Creating `epoch-N.jet.sha256` is the final publication write. The 
 
 When importing an existing range, an authenticated archive and valid canonical checksum count as verified. The planner removes the pair from the remaining workload without booking another playback. Missing or conflicting checksums, active operations and disputed identities still require reconciliation. Only the original operation and its receipts can establish a new local landing or authorize retirement of local files.
 
-Keep these records together.
+Keep these records together until cleanup finishes.
 
 * `STATE/ops/<uuid>/delivery/` holds `plan.json`, the private event journal
   and `landing.json`.
 * `STATE/ops/<uuid>/receipts/epoch-N.r2.json` binds the native receipt to
   the retained local and remote reports in the reader's scratch directory.
 * The operation's `result.json` and `drain.json` establish the executor
-  outcome and physical drain. SQLite retains accepted landing proofs.
+  outcome and physical drain. SQLite holds the proofs through physical cleanup.
 
 After interruption, preserve the original state directory, output and reader
 scratch. Reconcile that UUID first. Never clear pending files, launch a
@@ -152,8 +152,9 @@ identity, checks both playback reports and the journal, and requires the
 same authenticated pair before and after. A missing final journal
 acknowledgement can be tolerated when the native receipt and earlier required
 events exist. The parent separately requires a trusted result and drain.
-After accepted local cleanup, `r2::checked_boundary` can validate retained
-neighbor evidence offline. It cannot establish a new landing.
+After cleanup the controller discards the local proofs. A completed neighbor
+can still veto a mismatched boundary through its saved fingerprint and fresh
+pair identity. The completion entry cannot establish a new landing.
 
 Lost status replies reconcile against the exact intended outcome first.
 For a transport failure recorded during a status replacement, the same

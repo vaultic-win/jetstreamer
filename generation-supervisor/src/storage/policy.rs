@@ -102,6 +102,9 @@ pub(crate) fn decisions(
     let mut lanes = BTreeMap::new();
     let rotation = get::<Value>(&db.conn, "rotation_decisions")?.unwrap_or_default();
     for e in epochs {
+        if e.phase == P::Landed && e.artifacts.is_empty() {
+            continue;
+        }
         let policy = intent(db, e, t)?;
         let request = crate::repair::resource_request(db, e)?;
         let mut items = BTreeMap::new();
@@ -196,6 +199,18 @@ pub(crate) fn decisions(
 }
 
 pub(crate) fn persist(c: &Connection, current: &Value) -> Result<()> {
+    // A maintenance thread can finish retirement between sampling the lanes
+    // and taking this write transaction. Do not recreate the retired event.
+    let mut current = current.clone();
+    let mut stmt =
+        c.prepare("SELECT epoch FROM landings WHERE json_extract(proof,'$.done') IS NOT NULL")?;
+    for n in stmt.query_map([], |r| r.get::<_, u64>(0))? {
+        current
+            .as_object_mut()
+            .context("lane policy")?
+            .remove(&n?.to_string());
+    }
+    let current = &current;
     let old = get::<Value>(c, "lane_policy")?.unwrap_or_default();
     if old != *current {
         for (n, v) in current.as_object().context("lane policy")? {

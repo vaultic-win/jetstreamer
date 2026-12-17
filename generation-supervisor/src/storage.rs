@@ -74,6 +74,8 @@ pub(crate) use manage::{
 };
 pub use manage::{maintain, probe, probe_campaign};
 mod finished;
+mod forget;
+pub(crate) use forget::forget_landed;
 pub(crate) mod policy;
 mod pressure;
 mod remote;

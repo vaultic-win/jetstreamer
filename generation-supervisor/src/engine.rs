@@ -616,9 +616,11 @@ fn refresh(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<i6
                 |row| row.get(0),
             )?;
             let proof: Value = serde_json::from_str(&stored)?;
-            if proof["pair"] != json!(o.pair) {
+            if !landed::compact::matches(&db.conn, e.epoch, &proof, o)? {
                 e.held = true;
-                e.reason = "Landed pair changed. Freeze and revalidate original proof.".into();
+                e.reason =
+                    "Landed pair changed. Freeze and revalidate the canonical archive and marker."
+                        .into();
             }
         } else if e.operation.is_none() && e.owner.is_none() && !e.held {
             use r2::InventoryState::*;
@@ -2197,16 +2199,15 @@ fn peer_link(
             }
             get(c, &format!("prior_delivery:{epoch}"))?.context("missing earlier proof")?
         };
-        if !get::<Vec<r2::Observation>>(c, "inventory")?
-            .unwrap_or_default()
-            .iter()
-            .any(|o| {
-                o.pair.epoch == epoch
-                    && proof["pair"] == json!(o.pair)
-                    && proof["destination"] == json!(o.destination)
-            })
-        {
+        let inventory = get::<Vec<r2::Observation>>(c, "inventory")?.unwrap_or_default();
+        let Some(observed) = inventory.iter().find(|o| o.pair.epoch == epoch) else {
             return Ok(None);
+        };
+        if !landed::compact::matches(c, epoch, &proof, observed)? {
+            return Ok(None);
+        }
+        if proof.get("done").is_some() {
+            return landed::compact::peer(c, epoch, &proof, observed).map(Some);
         }
         let endpoint = r2::checked_saved(c, &proof, epoch, None)?;
         ensure!(
@@ -2221,17 +2222,45 @@ fn peer_link(
     let Some((b, next)) = load(right)? else {
         return Ok(None);
     };
+    // Bind the same two archive pairs and the common edge even if one
+    // side has already retired its local reader run and operation history.
+    let identity = |p: &Value| -> Result<String> {
+        if p["done"] == true {
+            Ok(p["pair_digest"]
+                .as_str()
+                .context("completed pair")?
+                .to_owned())
+        } else {
+            Ok(sha(json!([p["destination"], p["pair"]]).to_string()))
+        }
+    };
+    let edge = |p: &Value, v: &Value, side: &str| -> Result<String> {
+        if p["done"] == true {
+            Ok(v[side].as_str().context("completed edge")?.to_owned())
+        } else {
+            landed::compact::edge(v, side)
+        }
+    };
+    let terminal = edge(&a, &end, "terminal")?;
     ensure!(
         right == left + 1
             && a["destination"] == b["destination"]
-            && end["terminal_slot"].is_u64()
-            && end["terminal_slot"] == next["parent_slot"]
-            && end["terminal_blockhash"].is_string()
-            && end["terminal_blockhash"] == next["parent_blockhash"],
+            && terminal == edge(&b, &next, "parent")?,
         "boundary mismatch for {left}/{right}"
     );
-    let proof = json!({"schema":"generation-supervisor-boundary-v1","left":left,"right":right,"left_delivery":a["receipt"],"right_delivery":b["receipt"],"slot":end["terminal_slot"],"hash":end["terminal_blockhash"]});
-    Ok(Some(evidence(c, left, "boundary", &proof)?))
+    let proof = json!({"schema":"generation-supervisor-boundary-v2","left":left,"right":right,"left_pair":identity(&a)?,"right_pair":identity(&b)?,"edge":terminal});
+    if let Some(previous) = landed::compact::earlier_link(c, left, &a, &b, &end, &proof)? {
+        return Ok(Some(previous));
+    }
+    // Only the still-pending side needs a new journal entry.
+    let digest = if a["done"] != true {
+        evidence(c, left, "boundary", &proof)?
+    } else if b["done"] != true {
+        evidence(c, right, "boundary", &proof)?
+    } else {
+        sha(proof.to_string())
+    };
+    Ok(Some(digest))
 }
 fn private_tail_covered(c: &Connection, e: &Epoch, resuming: bool) -> Result<bool> {
     let Some(t) = e.private_tail else {
@@ -3069,6 +3098,9 @@ fn finish_cycle(
         }
         db.transaction(|c| {
             put(c, "report_pending", &false)?;
+            if ok {
+                landed::compact::expire_cuts(c)?;
+            }
             event(
                 c,
                 None,
