@@ -177,6 +177,18 @@ fn running_renewal(
                 prior.elf_worker = None;
                 &prior == old
             }
+            (Some(old), Some(new))
+                if old.worker_trace.is_some()
+                    && old.boundary_worker.is_some()
+                    && old.freeze_worker.is_some()
+                    && old.elf_worker.is_some()
+                    && old.turbine_worker.is_none()
+                    && new.turbine_worker.is_some() =>
+            {
+                let mut prior = new.clone();
+                prior.turbine_worker = None;
+                &prior == old
+            }
             _ => false,
         };
         let mut expected = serde_json::to_value(active)?;
@@ -685,7 +697,14 @@ pub(super) fn report(
     if let Some(sender) = runtime.and_then(|r| r.release.trace_sender.as_ref()) {
         data["trace_sender"] =
             json!({"source_revision":sender.source_revision,"sha256":sender.node.sha256});
-        if let Some(observer) = sender.observers().next_back() {
+        if let Some(observer) = &sender.turbine_worker {
+            data["trace_sender"]["turbine_worker"] = json!({
+                "epoch": executor::TraceSender::TURBINE_EPOCH,
+                "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
+                "base_worker_sha256":observer.base_worker_sha256
+            });
+        }
+        if let Some(observer) = sender.default_observers().next_back() {
             data["trace_sender"]["diagnostic_worker"] = json!({
                 "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
                 "base_worker_sha256":observer.base_worker_sha256
@@ -915,6 +934,7 @@ mod tests {
             boundary_worker: None,
             freeze_worker: None,
             elf_worker: None,
+            turbine_worker: None,
             worker_trace: None,
             node: replay::Bound {
                 path: tmp.path().join("new"),
@@ -990,6 +1010,40 @@ mod tests {
         assert_ne!(next.runtime_hash(&elf)?, next.runtime_hash(&frozen)?);
         assert!(running_renewal(&db, &next, &elf, &next, &frozen).is_err());
         assert!(running_renewal(&db, &next, &extended, &next, &elf).is_err());
+        let mut turbine = elf.clone();
+        turbine.trace_sender.as_mut().unwrap().turbine_worker = Some(executor::WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("turbine-observer"),
+                sha256: sha("turbine"),
+            },
+            source_revision: "8".repeat(40),
+            base_worker_sha256: sha("worker"),
+        });
+        running_renewal(&db, &next, &elf, &next, &turbine)?;
+        assert_ne!(next.runtime_hash(&turbine)?, next.runtime_hash(&elf)?);
+        assert!(running_renewal(&db, &next, &frozen, &next, &turbine).is_err());
+        assert!(running_renewal(&db, &next, &turbine, &next, &elf).is_err());
+        for edit in [
+            |s: &mut executor::TraceSender| s.elf_worker = None,
+            |s: &mut executor::TraceSender| {
+                s.elf_worker.as_mut().unwrap().worker.sha256 = sha("replacement")
+            },
+            |s: &mut executor::TraceSender| {
+                s.elf_worker.as_mut().unwrap().source_revision = "a".repeat(40)
+            },
+            |s: &mut executor::TraceSender| s.freeze_worker = None,
+            |s: &mut executor::TraceSender| s.boundary_worker = None,
+            |s: &mut executor::TraceSender| s.worker_trace = None,
+            |s: &mut executor::TraceSender| s.node.sha256 = sha("other"),
+        ] {
+            let mut changed = turbine.clone();
+            edit(changed.trace_sender.as_mut().unwrap());
+            assert!(running_renewal(&db, &next, &elf, &next, &changed).is_err());
+        }
+        let mut replacement = turbine.clone();
+        let sender = replacement.trace_sender.as_mut().unwrap();
+        sender.turbine_worker.as_mut().unwrap().worker.sha256 = sha("replacement");
+        assert!(running_renewal(&db, &next, &turbine, &next, &replacement).is_err());
         for edit in [
             |s: &mut executor::TraceSender| s.freeze_worker = None,
             |s: &mut executor::TraceSender| {
@@ -1080,6 +1134,7 @@ mod tests {
         assert!(running_renewal(&db, &old, &active, &next, &proposed).is_err());
         assert!(running_renewal(&db, &next, &extended, &next, &frozen).is_err());
         assert!(running_renewal(&db, &next, &frozen, &next, &elf).is_err());
+        assert!(running_renewal(&db, &next, &elf, &next, &turbine).is_err());
         Ok(())
     }
 

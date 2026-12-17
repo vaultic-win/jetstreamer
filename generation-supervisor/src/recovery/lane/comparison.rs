@@ -1,10 +1,35 @@
 //! Optional public corroboration for a checked historical mismatch. The RPC
-//! sees only a slot. Nothing here can produce a retry basis or a handback.
+//! sees public slots and a fixed feature filter. No RPC input supplies a
+//! production retry basis, executable path or handback.
+mod activations;
 mod boundary;
 mod rewards;
 
 use super::*;
+use serde::de::{Deserializer, MapAccess, Visitor, value::MapAccessDeserializer};
 use std::{io::Read, time::Duration};
+
+// Derived structs also accept positional arrays. Require named fields for
+// the JSON-RPC reply, block, rewards and feature accounts.
+struct Object<T>(T);
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Fields<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Fields<T> {
+            type Value = Object<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a named RPC object")
+            }
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> std::result::Result<Object<T>, M::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        d.deserialize_map(Fields(std::marker::PhantomData))
+    }
+}
 
 const KIND: &str = "diagnostic_finalized_position";
 const LIMIT: u64 = 16 * 1024 * 1024;
@@ -303,7 +328,14 @@ pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
                     if let Some(opening) = rewards::summary(c, &site, v, &extra)?
                         && with_link + serde_json::to_vec(&opening)?.len() + 32 <= DIAGNOSTIC_LIMIT
                     {
+                        let with_rewards = with_link + serde_json::to_vec(&opening)?.len() + 32;
                         extra["opening_rewards"] = opening;
+                        if let Some(features) = activations::summary(c, &site, &extra)?
+                            && with_rewards + serde_json::to_vec(&features)?.len() + 32
+                                <= DIAGNOSTIC_LIMIT
+                        {
+                            extra["feature_activations"] = features;
+                        }
                     }
                 }
             }
@@ -316,6 +348,7 @@ pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
 enum Measurement {
     Position(Box<Observation>),
     Rewards(rewards::Check),
+    Activations(activations::Check),
 }
 
 struct Pending {
@@ -364,6 +397,7 @@ impl Probes {
                         put(c, &p.site.key(), &digest)?;
                     }
                     Measurement::Rewards(check) => check.commit(c, &p.site, current)?,
+                    Measurement::Activations(check) => check.commit(c, &p.site, current)?,
                     _ => {}
                 }
                 Ok(())
@@ -381,26 +415,40 @@ impl Probes {
         };
         // One bounded background task at a time. After a restart the
         // transaction can already be committed but the opening block absent.
-        let (key, opening) = match v.get("finalized_position") {
+        enum Task {
+            Position(Option<boundary::Target>),
+            Rewards(rewards::Query),
+            Activations(activations::Query),
+        }
+        let (key, task) = match v.get("finalized_position") {
+            Some(position) if position.get("opening_rewards").is_some() => {
+                let Some(query) = activations::Query::new(position) else {
+                    return Ok(());
+                };
+                (activations::key(&site), Task::Activations(query))
+            }
             Some(position) => {
                 let Some(query) = rewards::Query::new(v, position) else {
                     return Ok(());
                 };
-                (rewards::key(&site), Some(query))
+                (rewards::key(&site), Task::Rewards(query))
             }
-            None => (site.key(), None),
+            None => (
+                site.key(),
+                Task::Position(boundary::Target::from_view(v, &site)),
+            ),
         };
         if self.retry.get(&key).is_some_and(|t| *t > now()) || has_pin(c, &key)? {
             return Ok(());
         }
         self.retry.insert(key, now() + 3600);
         let query = site.clone();
-        let target = boundary::Target::from_view(v, &site);
         if let Ok(handle) = thread::Builder::new()
             .name("finalized-position".into())
-            .spawn(move || match opening {
-                Some(q) => q.fetch().map(Measurement::Rewards),
-                None => fetch(query, target)
+            .spawn(move || match task {
+                Task::Activations(q) => q.fetch().map(Measurement::Activations),
+                Task::Rewards(q) => q.fetch().map(Measurement::Rewards),
+                Task::Position(target) => fetch(query, target)
                     .map(Box::new)
                     .map(Measurement::Position),
             })

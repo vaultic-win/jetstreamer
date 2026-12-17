@@ -1,5 +1,5 @@
 //! One upgrade per missing observation, in order (parent, worker, boundary,
-//! freeze, ELF detail). No production order or retry token is issued.
+//! freeze, ELF detail, turbine activation). No production order or retry token is issued.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -9,6 +9,7 @@ pub(super) enum Upgrade {
     Boundary,
     Freeze,
     Elf,
+    Turbine,
 }
 
 impl Upgrade {
@@ -19,8 +20,32 @@ impl Upgrade {
             Self::Boundary => "legacy_missing_vote_boundary",
             Self::Freeze => "legacy_missing_vote_freeze",
             Self::Elf => "legacy_missing_elf_detail",
+            Self::Turbine => "legacy_missing_turbine_peers_shuffle",
         }
     }
+}
+
+pub(super) const TURBINE_EPOCH: u64 = executor::TraceSender::TURBINE_EPOCH;
+pub(super) const TURBINE_SLOT: u64 = 127_008_000;
+
+pub(super) fn turbine_enrolled(order: &Order) -> bool {
+    order
+        .trace_sender
+        .as_ref()
+        .is_some_and(|s| s.turbine_worker.is_some())
+}
+
+// This observer changes the replayed feature set. Preserve the original
+// execution path for every initial diagnostic and unrelated upgrade.
+pub(super) fn sender_for(
+    grant: &executor::TraceSender,
+    upgrade: Option<Upgrade>,
+) -> executor::TraceSender {
+    let mut sender = grant.clone();
+    if upgrade != Some(Upgrade::Turbine) {
+        sender.turbine_worker = None;
+    }
+    sender
 }
 
 const MASKED_QUEUE: &str = "error: [redacted] entry [redacted] closed: [redacted] on a [redacted]";
@@ -63,15 +88,13 @@ fn missing_vote_observation(order: &Order, detail: &Value) -> Option<Upgrade> {
     let vote = &matched["vote"];
     // checked_failure already joined the worker to the actual instruction
     // by slot, entry, absolute transaction, signature, index and error.
-    if sender.freeze_worker.is_some()
-        || matched["error"] != json!({"Custom":2})
+    if matched["error"] != json!({"Custom":2})
         || matched["program_id"] != VOTE_PROGRAM
         || vote["status"] != "Mismatch"
         || vote["slots"].as_array()?.last()?.as_u64()? != parent
         || vote["slot_hash"].as_str()? != matched["parent_hash"].as_str()?
         || child <= parent
         || child / planner::SLOTS != parent / planner::SLOTS
-        || !first_bank(order, parent)?
     {
         return None;
     }
@@ -79,6 +102,24 @@ fn missing_vote_observation(order: &Order, detail: &Value) -> Option<Upgrade> {
     // checked_failure verified the boundary against the exact parent Bank
     // and mainnet transition before projecting the authenticated result.
     let boundary = &vote["boundary"];
+    if let Some(freeze) = &sender.freeze_worker {
+        // A freeze-capable observer may have been superseded by the ELF
+        // observer. Both must have reported the actual local freeze, not
+        // just an opening parent. checked() reopens the public comparisons.
+        return (order.plan.epoch == TURBINE_EPOCH
+            && parent == TURBINE_SLOT
+            && sender.elf_worker.as_ref().unwrap_or(freeze) == observer
+            && boundary["slot"] == parent
+            && boundary["freeze"]["accounts_delta_hash"].is_string()
+            && boundary["freeze"]["reward_records_sha256"].is_string()
+            && boundary["transition"]["rewards"].is_object()
+            && detail["execution_mismatch"]["actual"]["Error"]["InstructionError"]["error"]
+                == matched["error"])
+            .then_some(Upgrade::Turbine);
+    }
+    if !first_bank(order, parent)? {
+        return None;
+    }
     match &sender.boundary_worker {
         None if boundary.is_null() => Some(Upgrade::Boundary),
         Some(pin) if pin == observer && boundary.is_object() && boundary["freeze"].is_null() => {
@@ -112,7 +153,8 @@ fn missing_elf_detail(order: &Order, detail: &Value) -> Option<Upgrade> {
 // checked_failure already matched both outcomes to the exact stderr site.
 pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Option<Upgrade> {
     let resources = &detail["resources"];
-    if !detail["signal"].is_null()
+    if turbine_enrolled(order)
+        || !detail["signal"].is_null()
         || result.exit != Some(1)
         || result.error.as_deref()
             != Some("Warm up failed: Warm up engine returned Some(1), outputs retained")
@@ -214,7 +256,10 @@ impl Upgrade {
         let Some(mut sender) = next.trace_sender.clone() else {
             return false;
         };
-        if next.replay_node().is_err() {
+        if next.replay_node().is_err()
+            || turbine_enrolled(old)
+            || turbine_enrolled(next) != (self == Self::Turbine)
+        {
             return false;
         }
         let elf = sender.elf_worker.take();
@@ -266,6 +311,24 @@ impl Upgrade {
                 }
                 old.worker_trace().is_some()
                     && next.worker_trace() == Some(&elf)
+                    && previous == &sender
+            }
+            Self::Turbine => {
+                let (Some(previous), Some(turbine)) =
+                    (&old.trace_sender, sender.turbine_worker.take())
+                else {
+                    return false;
+                };
+                // Only the ELF pin may be new alongside the turbine pin.
+                // Preserve any ELF pin already bound by the prior order.
+                if previous.elf_worker.is_some() {
+                    sender.elf_worker = elf;
+                }
+                old.plan.epoch == TURBINE_EPOCH
+                    && next.plan.epoch == TURBINE_EPOCH
+                    && previous.freeze_worker.is_some()
+                    && old.worker_trace().is_some()
+                    && next.worker_trace() == Some(&turbine)
                     && previous == &sender
             }
         }
@@ -333,7 +396,20 @@ pub(super) fn checked(db: &State, prior: &Run, order: &Order) -> Result<Option<U
     let Some(("failed", r, detail)) = closed(db, prior, order)? else {
         return Ok(None);
     };
-    Ok(missing(order, &r, &detail))
+    let upgrade = missing(order, &r, &detail);
+    if upgrade == Some(Upgrade::Turbine) {
+        // Use the closed predecessor, even during retirement when the
+        // current diagnostic pointer already identifies the successor.
+        let view = json!({
+            "epoch": order.plan.epoch, "attempt": order.attempt, "ticket": prior.ticket,
+            "operation": prior.operation, "spec_sha256": prior.spec, "receipt_sha256": prior.receipt,
+            "state": "failed", "production": false, "diagnostic": detail,
+        });
+        if !crate::recovery::lane::turbine_activation(&db.conn, &view)? {
+            return Ok(None);
+        }
+    }
+    Ok(upgrade)
 }
 
 pub(super) fn replaceable(
@@ -374,7 +450,7 @@ fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) 
     let mut q = db.conn.prepare(
         "SELECT id FROM effects WHERE epoch=? AND
          (result IS NULL OR (kind='diagnostic' AND json_extract(spec,'$.attempt')=?))
-         ORDER BY rowid DESC LIMIT 7",
+         ORDER BY rowid DESC LIMIT 8",
     )?;
     let ids = q
         .query_map(params![e.epoch, e.attempt], |r| r.get::<_, String>(0))?
@@ -382,9 +458,9 @@ fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) 
     let [latest, previous @ ..] = ids.as_slice() else {
         return Ok(false);
     };
-    // Five strictly ordered observations may follow the one separately
+    // Six strictly ordered observations may follow the one separately
     // retired runtime limit. Read one extra row to detect a longer history.
-    if latest != &order.id.to_string() || previous.len() > 5 {
+    if latest != &order.id.to_string() || previous.len() > 6 {
         return Ok(false);
     }
     // A spent opportunity stays spent even if someone restores an old run
@@ -435,6 +511,7 @@ fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) 
         }
         if fixed {
             return Ok(i + 1 == previous.len()
+                && !turbine_enrolled(&next)
                 && old.runtime == 10_800
                 && old.trace_sender.is_none()
                 && old.stall_timeout().is_none()

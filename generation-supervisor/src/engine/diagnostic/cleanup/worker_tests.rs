@@ -4,6 +4,7 @@ use capture::Upgrade;
 use flat_tests::traced;
 mod boundary;
 mod elf;
+mod turbine;
 
 fn bind(result: &mut ResultFile, order: &Order) -> Result<()> {
     result.id = order.id;

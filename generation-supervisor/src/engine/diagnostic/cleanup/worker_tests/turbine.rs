@@ -1,0 +1,264 @@
+use super::*;
+use boundary::{add_boundary, add_freeze, start, vote_failure, with_freeze};
+use capture::{TURBINE_EPOCH, TURBINE_SLOT};
+
+fn with_turbine(db: &State, prior: &Order) -> Result<Order> {
+    let mut next = elf::with_elf(db, prior)?;
+    next.trace_sender.as_mut().unwrap().turbine_worker = Some(executor::WorkerObserver {
+        worker: replay::Bound {
+            path: db.dir.join("turbine-worker"),
+            sha256: sha("turbine-worker"),
+        },
+        source_revision: "b".repeat(40),
+        base_worker_sha256: prior.plan.worker.sha256.clone(),
+    });
+    Ok(next)
+}
+
+fn frozen(r: &mut ResultFile, order: &Order, parent: u64) -> Result<()> {
+    vote_failure(r, order, parent, parent + 1)?;
+    add_boundary(r, order.plan.epoch);
+    add_freeze(r)?;
+    let b =
+        &mut r.replay_failure.as_mut().unwrap()["worker_execution"]["matched"]["vote"]["boundary"];
+    b["freeze"]["reward_records_sha256"] = json!(sha("records"));
+    b["transition"]["rewards"] = json!({
+        "staking_count":1,"staking_lamports":10,"voting_count":1,"voting_lamports":7
+    });
+    Ok(())
+}
+
+#[test]
+fn turbine_is_only_for_the_exact_frozen_opening_mismatch() -> Result<()> {
+    let (_tmp, db, _, _, _, trace, mut r) = campaign()?;
+    assert_eq!(TURBINE_SLOT, TURBINE_EPOCH * planner::SLOTS);
+    let old = with_freeze(&db, &trace)?;
+    frozen(&mut r, &old, TURBINE_SLOT)?;
+    let (_, detail) = outcome(&old, &r)?;
+    assert_eq!(capture::missing(&old, &r, &detail), Some(Upgrade::Turbine));
+    let failure = r.replay_failure.take().unwrap();
+    for (path, value) in [
+        (
+            "/worker_execution/matched/vote/boundary/freeze",
+            Value::Null,
+        ),
+        (
+            "/worker_execution/matched/vote/boundary/freeze/accounts_delta_hash",
+            json!(sha("other")),
+        ),
+        (
+            "/worker_execution/matched/vote/boundary/freeze/reward_records_sha256",
+            Value::Null,
+        ),
+        (
+            "/worker_execution/matched/vote/boundary/transition/rewards",
+            Value::Null,
+        ),
+        (
+            "/worker_execution/matched/vote/boundary/slot",
+            json!(TURBINE_SLOT - 1),
+        ),
+        ("/worker_execution/matched/program_id", json!(sha("other"))),
+        ("/worker_execution/matched/error/Custom", json!(3)),
+        ("/execution_mismatch/transaction", json!(5)),
+        ("/resources/memory_oom_events", json!(1)),
+        ("/resources/disk_free_bytes", json!(old.disk_floor)),
+    ] {
+        let mut bad = failure.clone();
+        *bad.pointer_mut(path).unwrap() = value;
+        r.replay_failure = Some(bad);
+        if let Ok((_, detail)) = outcome(&old, &r) {
+            assert!(capture::missing(&old, &r, &detail).is_none(), "{path}");
+        }
+    }
+    let mut other = old.clone();
+    other.plan.epoch += 1;
+    for order in [&old, &other] {
+        let parent = if order.plan.epoch == TURBINE_EPOCH {
+            TURBINE_SLOT + 1
+        } else {
+            order.plan.epoch * planner::SLOTS
+        };
+        frozen(&mut r, order, parent)?;
+        let (_, detail) = outcome(order, &r)?;
+        assert!(capture::missing(order, &r, &detail).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn turbine_preserves_both_prior_lineages_and_is_excluded_from_other_orders() -> Result<()> {
+    let (_tmp, db, mut e, ticket, original, trace, _) = campaign()?;
+    let freeze = with_freeze(&db, &trace)?;
+    let elf = elf::with_elf(&db, &freeze)?;
+    let next = with_turbine(&db, &elf)?;
+    let grant = next.trace_sender.as_ref().unwrap();
+    for upgrade in [
+        None,
+        Some(Upgrade::Trace),
+        Some(Upgrade::Worker),
+        Some(Upgrade::Boundary),
+        Some(Upgrade::Freeze),
+        Some(Upgrade::Elf),
+    ] {
+        assert_eq!(Some(capture::sender_for(grant, upgrade)), elf.trace_sender);
+    }
+    assert_eq!(capture::sender_for(grant, Some(Upgrade::Turbine)), *grant);
+    assert!(reserve(&db, &mut e, &ticket, original.id, &next).is_err());
+    assert!(!Upgrade::Elf.same_inputs(&freeze, &next));
+    assert!(!Upgrade::Turbine.same_inputs(&trace, &next));
+    assert!(!Upgrade::Turbine.same_inputs(&next, &with_turbine(&db, &next)?));
+    for old in [&freeze, &elf] {
+        assert!(Upgrade::Turbine.same_inputs(old, &next));
+        for i in 0..10 {
+            let mut bad = next.clone();
+            let s = bad.trace_sender.as_mut().unwrap();
+            match i {
+                0 => s.turbine_worker = None,
+                1 => s.turbine_worker = s.elf_worker.clone(),
+                2 => s.elf_worker = None,
+                3 => s.freeze_worker.as_mut().unwrap().worker.sha256 = sha("other freeze"),
+                4 => s.boundary_worker.as_mut().unwrap().source_revision = "3".repeat(40),
+                5 => s.worker_trace.as_mut().unwrap().worker.path = db.dir.join("other worker"),
+                6 => s.source_revision = "4".repeat(40),
+                7 => s.node.sha256 = sha("other parent"),
+                8 => {
+                    s.workers.insert("other".into(), sha("other"));
+                }
+                _ => bad.plan.manifest_fingerprint = sha("other manifest"),
+            }
+            assert!(!Upgrade::Turbine.same_inputs(old, &bad), "{i}");
+        }
+    }
+    let mut changed = next.clone();
+    changed
+        .trace_sender
+        .as_mut()
+        .unwrap()
+        .elf_worker
+        .as_mut()
+        .unwrap()
+        .source_revision = "8".repeat(40);
+    assert!(!Upgrade::Turbine.same_inputs(&elf, &changed));
+    let mut other = freeze;
+    other.plan.epoch += 1;
+    assert!(!Upgrade::Turbine.same_inputs(&other, &with_turbine(&db, &other)?));
+    Ok(())
+}
+
+// Synthetic SQLite fixtures only. Exercise the same digest-linked comparison
+// readers as admission, using the real diagnostic projection and drain.
+fn comparisons(db: &State, view: &Value) -> Result<()> {
+    let pin = |kind: &str, data: Value| -> Result<String> {
+        let digest = crate::state::evidence(&db.conn, TURBINE_EPOCH, kind, &data)?;
+        let key = format!("{kind}:{}", view["operation"].as_str().unwrap());
+        put(&db.conn, &key, &digest)?;
+        Ok(digest)
+    };
+    let m = &view["diagnostic"]["execution_mismatch"];
+    let w = &view["diagnostic"]["worker_execution"]["matched"];
+    let b = &w["vote"]["boundary"];
+    let binding = sha(serde_json::to_vec(&(
+        &view["ticket"],
+        &view["attempt"],
+        &view["spec_sha256"],
+        &view["receipt_sha256"],
+        m,
+    ))?);
+    let position = pin(
+        "diagnostic_finalized_position",
+        json!({
+            "site":{"epoch":view["epoch"],"operation":view["operation"],"binding":binding,
+                "slot":m["slot"],"transaction":m["transaction"],"instruction":w["instruction_index"],
+                "signature_sha256":m["signature_sha256"]},
+            "top_level_program":"Vote111111111111111111111111111111111111111",
+            "blockhash":bs58::encode([9u8;32]).into_string(),"parent_slot":TURBINE_SLOT,
+            "response_sha256":sha("block"),
+            "predecessor_vote":{"matched_sha256":sha(serde_json::to_vec(w)?),
+                "source_slot":TURBINE_SLOT,"response_sha256":sha("parent block"),
+                "bank_hash":hex::decode(b["parent_hash"].as_str().unwrap())?}
+        }),
+    )?;
+    let rewards = pin(
+        "diagnostic_opening_rewards",
+        json!({
+            "query":{"position_sha256":position,"slot":TURBINE_SLOT,
+                "parent_slot":b["parent_slot"],"last_blockhash":b["last_blockhash"]},
+            "response_sha256":sha("rewards"),"totals":b["transition"]["rewards"],
+            "records_sha256":b["freeze"]["reward_records_sha256"]
+        }),
+    )?;
+    pin(
+        "diagnostic_feature_activations",
+        json!({
+            "query":{"position_sha256":position,"rewards_sha256":rewards,"slot":TURBINE_SLOT},
+            "response_sha256":sha("features"),"context_slot":TURBINE_SLOT+1,
+            "keys":["4VvpgRD6UsHvkXwpuQhtR5NG1G4esMaExeWuSEpsYRUa"]
+        }),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn turbine_reopens_all_comparisons_and_spends_once_even_on_lost_dispatch() -> Result<()> {
+    for with_elf in [false, true] {
+        let (_tmp, db, mut e, ticket, original, trace, mut r) = campaign()?;
+        let old = if with_elf {
+            elf::with_elf(&db, &trace)?
+        } else {
+            with_freeze(&db, &trace)?
+        };
+        let next = with_turbine(&db, &old)?;
+        let n = e.epoch;
+        start(&db, &mut e, &ticket, &original, &old)?;
+        frozen(&mut r, &old, TURBINE_SLOT)?;
+        finish(&db, &mut e, &old, Some(&r))?;
+        retire(&db, &old, i64::MAX, || Ok(()))?;
+        let saved = load(&db.conn, &e)?.unwrap();
+        assert_eq!(
+            queue(&db.conn, &[n], false, now() + REPAIR_SECONDS)?,
+            vec![(n, ticket.clone())]
+        );
+        assert!(capture::checked(&db, &saved, &old)?.is_none());
+        assert!(reserve(&db, &mut e, &ticket, original.id, &next).is_err());
+        let view = evidence(&db, n, &ticket)?.unwrap();
+        comparisons(&db, &view)?;
+        assert_eq!(
+            capture::replaceable(&db, &e, &ticket, &saved)?,
+            Some(Upgrade::Turbine)
+        );
+        for kind in [
+            "diagnostic_finalized_position",
+            "diagnostic_opening_rewards",
+            "diagnostic_feature_activations",
+        ] {
+            let name = format!("{kind}:{}", old.id);
+            let digest = get::<String>(&db.conn, &name)?.unwrap();
+            put(&db.conn, &name, &sha("stale"))?;
+            assert!(reserve(&db, &mut e, &ticket, original.id, &next).is_err());
+            put(&db.conn, &name, &digest)?;
+        }
+        reserve(&db, &mut e, &ticket, original.id, &next)?;
+        assert_eq!(
+            evidence(&db, n, &ticket)?.unwrap()["worker_sha256"],
+            sha("turbine-worker")
+        );
+        if with_elf {
+            frozen(&mut r, &next, TURBINE_SLOT)?;
+            finish(&db, &mut e, &next, Some(&r))?;
+            let prior = load(&db.conn, &e)?.unwrap();
+            assert!(capture::checked(&db, &prior, &next)?.is_none());
+        } else {
+            finish(&db, &mut e, &next, None)?;
+        }
+        assert!(queue(&db.conn, &[n], false, now() + REPAIR_SECONDS)?.is_empty());
+        assert_eq!(capture::checked(&db, &saved, &old)?, Some(Upgrade::Turbine));
+        put(&db.conn, &key(n, e.attempt), &saved)?;
+        let repeat = with_turbine(&db, &next)?;
+        assert!(reserve(&db, &mut e, &ticket, original.id, &repeat).is_err());
+        db.conn
+            .execute("DELETE FROM effects WHERE id=?", [next.id.to_string()])?;
+        assert!(reserve(&db, &mut e, &ticket, original.id, &repeat).is_err());
+    }
+    Ok(())
+}

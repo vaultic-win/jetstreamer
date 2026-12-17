@@ -215,7 +215,7 @@ fn boundary_requires_exact_additive_observer_and_survives_lost_dispatch() -> Res
     Ok(())
 }
 
-fn add_boundary(r: &mut ResultFile, epoch: u64) {
+pub(super) fn add_boundary(r: &mut ResultFile, epoch: u64) {
     let matched = &mut r.replay_failure.as_mut().unwrap()["worker_execution"]["matched"];
     matched["vote"]["boundary"] = json!({
         "parent_slot":epoch * planner::SLOTS - 1,"parent_hash":sha("prior"),"slot":matched["parent_slot"],
@@ -226,7 +226,7 @@ fn add_boundary(r: &mut ResultFile, epoch: u64) {
     });
 }
 
-fn add_freeze(r: &mut ResultFile) -> Result<()> {
+pub(super) fn add_freeze(r: &mut ResultFile) -> Result<()> {
     let matched = &mut r.replay_failure.as_mut().unwrap()["worker_execution"]["matched"];
     let delta = sha("delta");
     let hash = sha([

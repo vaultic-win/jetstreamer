@@ -234,6 +234,20 @@ fn main() -> io::Result<()> {
         (Some(arg), None) if arg == "--probe-worker-freeze-v1" => {
             Some(observation_wire::Observation::freeze_probe())
         }
+        (Some(arg), None) if arg == "--probe-worker-turbine-v1" => {
+            use solana_runtime::bank::mainnet_turbine_peers_shuffle_feature as turbine;
+            use solana_sdk::{feature_set::FeatureSet, genesis_config::ClusterType};
+
+            let mut features = FeatureSet::default();
+            turbine::register(ClusterType::MainnetBeta, &mut features);
+            if turbine::id().to_string() != "4VvpgRD6UsHvkXwpuQhtR5NG1G4esMaExeWuSEpsYRUa"
+                || !features.inactive.contains(&turbine::id())
+                || features.is_active(&turbine::id())
+            {
+                std::process::exit(1);
+            }
+            Some(observation_wire::Observation::freeze_probe())
+        }
         (Some(arg), None) if arg == "--probe-worker-elf-v1" => {
             Some(observation_wire::Observation::elf_probe())
         }
@@ -468,6 +482,57 @@ fn serialized_size<T: serde::Serialize>(value: &T) -> io::Result<u64> {
 mod tests {
     use super::*;
     use std::convert::TryInto;
+
+    #[test]
+    fn turbine_activation_writes_once_at_the_first_child_in_a_new_epoch() {
+        use solana_runtime::bank::{mainnet_turbine_peers_shuffle_feature, Bank};
+        use solana_sdk::{
+            feature::{self, Feature},
+            genesis_config::{create_genesis_config, ClusterType},
+            pubkey::Pubkey,
+        };
+        use std::sync::Arc;
+
+        let (mut genesis, _) = create_genesis_config(1_000_000);
+        genesis.cluster_type = ClusterType::MainnetBeta;
+        let id = mainnet_turbine_peers_shuffle_feature::id();
+        let pending = feature::create_account(&Feature::default(), 1_000_000);
+        genesis.add_account(id, pending.clone());
+        let parent = Arc::new(Bank::new(&genesis));
+        assert!(parent.feature_set.inactive.contains(&id));
+        assert_eq!(parent.get_account(&id).unwrap(), pending);
+
+        // Skip the first possible slot. The activation slot comes from the actual child.
+        let slot = genesis.epoch_schedule.get_first_slot_in_epoch(1) + 1;
+        let child = Arc::new(Bank::new_from_parent(&parent, &Pubkey::default(), slot));
+        assert_eq!(child.feature_set.activated_slot(&id), Some(slot));
+        assert!(!child.feature_set.inactive.contains(&id));
+        let (account, modified) = child.get_account_modified_slot(&id).unwrap();
+        assert_eq!(modified, slot);
+        assert_eq!(
+            feature::from_account(&account).unwrap().activated_at,
+            Some(slot)
+        );
+        let (_, writes) = child
+            .accounts()
+            .accounts_db
+            .ordered_account_writes_since(slot, 0);
+        assert_eq!(writes.iter().filter(|write| write.pubkey == id).count(), 1);
+
+        // Freezing the child can advance rent_epoch independently of feature
+        // activation. Compare the next Bank with the actual frozen account.
+        child.freeze();
+        let (frozen, modified) = child.get_account_modified_slot(&id).unwrap();
+        assert_eq!(modified, slot);
+        assert_eq!(
+            feature::from_account(&frozen).unwrap().activated_at,
+            Some(slot)
+        );
+        let next_slot = genesis.epoch_schedule.get_first_slot_in_epoch(2);
+        let next = Bank::new_from_parent(&child, &Pubkey::default(), next_slot);
+        assert_eq!(next.feature_set.activated_slot(&id), Some(slot));
+        assert_eq!(next.get_account_modified_slot(&id), Some((frozen, slot)));
+    }
 
     fn processed_entry(entry_index: u64) -> jetstreamer_historical_protocol::EntryProcessed {
         jetstreamer_historical_protocol::EntryProcessed {

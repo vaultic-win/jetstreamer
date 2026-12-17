@@ -183,6 +183,17 @@ pub(crate) fn check_elf_worker(worker: &Bound) -> Result<()> {
     )
 }
 
+pub(crate) fn check_turbine_worker(worker: &Bound) -> Result<()> {
+    check_elf_worker(worker)?;
+    // This flag checks the activation path inside the worker. Its evidence
+    // uses the existing frozen Bank packet, without extending the wire.
+    check_packet(
+        worker,
+        "--probe-worker-turbine-v1",
+        wire::Observation::freeze_probe(),
+    )
+}
+
 fn check_packet(worker: &Bound, flag: &str, expected: wire::Observation) -> Result<()> {
     let (rx, out, err) = invoke(worker, flag, wire::FD_ENV)?;
     verify_packet(rx, &out, &err, expected)

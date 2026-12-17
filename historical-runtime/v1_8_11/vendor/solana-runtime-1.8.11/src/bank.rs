@@ -161,6 +161,20 @@ mod mainnet_sol_log_data_feature {
     solana_sdk::declare_id!("6uaHcKPGUy4J7emLBgUTeufhJdiwhngW6a1R9B7c2ob9");
 }
 
+/// Mainnet's turbine_peers_shuffle ID from the v1.9.12 SDK is absent from
+/// v1.8.11. Its activation writes a feature account even during offline replay.
+pub mod mainnet_turbine_peers_shuffle_feature {
+    use super::{ClusterType, FeatureSet};
+
+    solana_sdk::declare_id!("4VvpgRD6UsHvkXwpuQhtR5NG1G4esMaExeWuSEpsYRUa");
+
+    pub fn register(cluster_type: ClusterType, features: &mut FeatureSet) {
+        if cluster_type == ClusterType::MainnetBeta && !features.is_active(&id()) {
+            features.inactive.insert(id());
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RentDebit {
     rent_collected: u64,
@@ -4998,6 +5012,12 @@ impl Bank {
         }
         self.feature_builtins = Arc::new(builtins.feature_builtins);
 
+        // Genesis and snapshot restore only discover existing activations.
+        // Child banks inherit pending keys for the normal epoch transition.
+        mainnet_turbine_peers_shuffle_feature::register(
+            genesis_config.cluster_type,
+            Arc::make_mut(&mut self.feature_set),
+        );
         self.apply_feature_activations(true, debug_do_not_add_builtins);
     }
 
@@ -12696,6 +12716,86 @@ pub(crate) mod tests {
         bank.feature_set = Arc::new(features);
         assert!(bank.compute_active_feature_set(false).is_empty());
         assert!(!bank.feature_set.is_active(&legacy));
+    }
+
+    #[test]
+    fn mainnet_turbine_restore_and_activation_write_once_and_change_bank_hash() {
+        let (mut genesis, _) = create_genesis_config(100_000);
+        genesis.cluster_type = ClusterType::MainnetBeta;
+        let id = mainnet_turbine_peers_shuffle_feature::id();
+        let parent = Arc::new(Bank::new(&genesis));
+        let mut bank = Bank::new_from_parent(&parent, &Pubkey::default(), 1);
+        let pending = feature::create_account(&Feature::default(), 42);
+        bank.store_account(&id, &pending);
+        let accounts = bank.accounts();
+        let cursor = accounts.accounts_db.next_write_version();
+        let pending_hash = bank.hash_internal_state();
+
+        // Snapshot restore starts with the SDK's default set and a populated AccountsDb.
+        bank.feature_set = Arc::new(FeatureSet::default());
+        bank.finish_init(&genesis, None, true);
+        assert!(bank.feature_set.inactive.contains(&id));
+        assert!(!bank.feature_set.is_active(&id));
+        assert_eq!(bank.get_account(&id), Some(pending));
+        assert_eq!(accounts.accounts_db.next_write_version(), cursor);
+        assert_eq!(bank.hash_internal_state(), pending_hash);
+
+        let activated = bank.compute_active_feature_set(true);
+        assert_eq!(activated.len(), 1);
+        assert!(activated.contains(&id));
+        assert_eq!(bank.feature_set.activated_slot(&id), Some(bank.slot()));
+        assert!(!bank.feature_set.inactive.contains(&id));
+        let account = bank.get_account(&id).unwrap();
+        assert_eq!(
+            feature::from_account(&account).unwrap().activated_at,
+            Some(bank.slot())
+        );
+        assert_eq!(accounts.accounts_db.next_write_version(), cursor + 1);
+        let active_hash = bank.hash_internal_state();
+        assert_ne!(active_hash, pending_hash);
+
+        // An already activated feature is recognized without replaying the write.
+        bank.feature_set = Arc::new(FeatureSet::default());
+        bank.finish_init(&genesis, None, true);
+        assert_eq!(bank.feature_set.activated_slot(&id), Some(bank.slot()));
+        assert!(bank.compute_active_feature_set(true).is_empty());
+        assert_eq!(accounts.accounts_db.next_write_version(), cursor + 1);
+        assert_eq!(bank.hash_internal_state(), active_hash);
+    }
+
+    #[test]
+    fn mainnet_turbine_requires_an_owned_feature_account_on_mainnet() {
+        let (mut genesis, _) = create_genesis_config(100_000);
+        genesis.cluster_type = ClusterType::MainnetBeta;
+        let id = mainnet_turbine_peers_shuffle_feature::id();
+        let mut bank = Bank::new(&genesis);
+        assert!(bank.compute_active_feature_set(true).is_empty());
+        assert!(bank.get_account(&id).is_none());
+        assert!(!bank.feature_set.is_active(&id));
+
+        let pending = feature::create_account(&Feature::default(), 42);
+        let mut wrong_owner = pending.clone();
+        wrong_owner.set_owner(system_program::id());
+        bank.store_account(&id, &wrong_owner);
+        assert!(bank.compute_active_feature_set(true).is_empty());
+        assert!(!bank.feature_set.is_active(&id));
+        assert_eq!(bank.get_account(&id), Some(wrong_owner));
+
+        bank.store_account(&id, &pending);
+        for &cluster in &[
+            ClusterType::Development,
+            ClusterType::Devnet,
+            ClusterType::Testnet,
+        ] {
+            genesis.cluster_type = cluster;
+            bank.cluster_type = Some(cluster);
+            bank.feature_set = Arc::new(FeatureSet::default());
+            bank.finish_init(&genesis, None, true);
+            assert!(bank.compute_active_feature_set(true).is_empty());
+            assert!(!bank.feature_set.inactive.contains(&id));
+            assert!(!bank.feature_set.is_active(&id));
+            assert_eq!(bank.get_account(&id).unwrap(), pending);
+        }
     }
 
     #[test]

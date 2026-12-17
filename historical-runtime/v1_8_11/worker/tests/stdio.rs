@@ -75,6 +75,7 @@ fn worker_remains_alive_across_framed_requests() -> io::Result<()> {
 #[test]
 fn probe_requires_an_exact_invocation_and_emits_one_private_datagram() -> io::Result<()> {
     let packet = probe("--probe-worker-trace-v1")?;
+    assert_eq!(packet["error"], "ProgramFailedToComplete");
     assert_eq!(packet["vm"]["kind"], "ExceededMaxInstructions");
     assert!(packet["vm"].get("elf").is_none());
     Ok(())
@@ -83,6 +84,7 @@ fn probe_requires_an_exact_invocation_and_emits_one_private_datagram() -> io::Re
 #[test]
 fn elf_probe_keeps_dump_positions_separate_from_execution_pc() -> io::Result<()> {
     let packet = probe("--probe-worker-elf-v1")?;
+    assert_eq!(packet["error"], "ProgramFailedToComplete");
     assert_eq!(packet["vm"]["kind"], "ElfError");
     assert!(packet["vm"]["pc"].is_null());
     assert_eq!(
@@ -94,6 +96,14 @@ fn elf_probe_keeps_dump_positions_separate_from_execution_pc() -> io::Result<()>
             "symbol_sha256": "0b".repeat(32)
         })
     );
+    Ok(())
+}
+
+#[test]
+fn turbine_probe_reuses_the_freeze_packet() -> io::Result<()> {
+    let packet = probe("--probe-worker-turbine-v1")?;
+    assert_eq!(packet, probe("--probe-worker-freeze-v1")?);
+    assert!(packet["vote"]["boundary"]["freeze"].is_object());
     Ok(())
 }
 
@@ -126,7 +136,6 @@ fn probe(flag: &str) -> io::Result<serde_json::Value> {
     assert!(n < buf.len());
     let packet: serde_json::Value = serde_json::from_slice(&buf[..n])?;
     assert_eq!(packet["version"], 1);
-    assert_eq!(packet["error"], "ProgramFailedToComplete");
     assert_eq!(
         rx.recv(&mut buf).unwrap_err().kind(),
         io::ErrorKind::WouldBlock

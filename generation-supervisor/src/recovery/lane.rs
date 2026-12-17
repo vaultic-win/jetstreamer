@@ -78,8 +78,21 @@ fn diagnostic(db: &State, n: u64, id: &str) -> Result<Option<V>> {
     Ok(view)
 }
 
+// The caller supplies a checked, closed diagnostic. Reconstruct the pinned
+// observation chain even if the ticket has since moved on to a successor.
+pub(crate) fn turbine_activation(c: &Connection, view: &V) -> Result<bool> {
+    let mut v = view.clone();
+    if let Some(fields) = v.as_object_mut() {
+        fields.remove("finalized_position");
+    }
+    comparison::attach(c, &mut v)?;
+    Ok(v["finalized_position"]["feature_activations"]["turbine_peers_shuffle"] == true)
+}
+
 fn marker(v: &V) -> Option<(String, String)> {
-    let state = if v["finalized_position"].get("opening_rewards").is_some() {
+    let state = if v["finalized_position"].get("feature_activations").is_some() {
+        "failed+feature-activations"
+    } else if v["finalized_position"].get("opening_rewards").is_some() {
         "failed+opening-rewards"
     } else if v.get("finalized_position").is_some() {
         "failed+position"

@@ -89,7 +89,9 @@ fn evidence_permitted(o: &Observation, order: &Order) -> bool {
     if o.vm.as_ref().is_some_and(|vm| vm.elf.is_some())
         && !order.trace_sender.as_ref().is_some_and(|s| {
             s.elf_worker.is_some()
-                && s.elf_worker.as_ref() == order.worker_trace()
+                && (s.elf_worker.as_ref() == order.worker_trace()
+                    || (s.turbine_worker.is_some()
+                        && s.turbine_worker.as_ref() == order.worker_trace()))
                 && order.replay_node().is_ok()
         })
     {
@@ -244,6 +246,7 @@ mod tests {
             boundary_worker: None,
             freeze_worker: None,
             elf_worker: None,
+            turbine_worker: None,
             node: replay::Bound {
                 path: "/trace/parent".into(),
                 sha256: sha("parent"),
@@ -411,6 +414,8 @@ mod tests {
         sender.freeze_worker = Some(pin("freeze"));
         let legacy = order.clone();
         order.trace_sender.as_mut().unwrap().elf_worker = Some(pin("elf"));
+        let mut turbine = order.clone();
+        turbine.trace_sender.as_mut().unwrap().turbine_worker = Some(pin("turbine"));
         let scope = Scope::new(&order);
         let mut receiver = Receiver::default();
         receiver.observe(scope, &serde_json::to_vec(&frame())?);
@@ -424,6 +429,7 @@ mod tests {
         window.observe(scope, &serde_json::to_vec(&packet)?);
         let report = |o| window.report(o, Some(&mismatch), trace.as_ref()).unwrap();
         assert!(report(&legacy).matched.is_none());
+        assert_eq!(report(&turbine).matched.as_ref(), Some(&packet));
         let saved = report(&order);
         assert_eq!(saved.matched.as_ref(), Some(&packet));
         let valid = |o: &Order| saved.valid(o, Some(&mismatch), trace.as_ref());

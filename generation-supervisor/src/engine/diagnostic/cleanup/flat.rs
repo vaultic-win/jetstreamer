@@ -46,6 +46,7 @@ pub(super) fn successor(db: &State, order: &Order) -> Result<Option<Value>> {
             successor_bound
                 && capture::same_replay(order, &next)
                 && ((proof["reason"] == "legacy_runtime_limit"
+                    && !capture::turbine_enrolled(&next)
                     && order.runtime == 10_800
                     && order.stall_timeout().is_none())
                     || capture::checked(db, &prior, order)?

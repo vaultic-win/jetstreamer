@@ -5,7 +5,6 @@ mod aggregate;
 
 use super::*;
 use aggregate::Aggregate;
-use serde::de::{Deserializer, MapAccess, Visitor, value::MapAccessDeserializer};
 use sha2::{Digest, Sha256};
 use std::io::{self, BufReader};
 
@@ -106,28 +105,6 @@ impl<R: Read> Read for Feed<R> {
         let n = self.inner.read(buf)?;
         self.hash.update(&buf[..n]);
         Ok(n)
-    }
-}
-
-// Derived structs also accept positional arrays. Require named fields for
-// the JSON-RPC reply, block and individual rewards.
-struct Object<T>(T);
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        struct Fields<T>(std::marker::PhantomData<T>);
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for Fields<T> {
-            type Value = Object<T>;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a named RPC object")
-            }
-            fn visit_map<M: MapAccess<'de>>(
-                self,
-                map: M,
-            ) -> std::result::Result<Object<T>, M::Error> {
-                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
-            }
-        }
-        d.deserialize_map(Fields(std::marker::PhantomData))
     }
 }
 
@@ -425,6 +402,52 @@ mod tests {
             s.due = 1000;
             s.wake(Some(&view()?));
             assert_eq!(s.due, 1000);
+            if agrees == Some(true) {
+                let query = activations::Query::new(checked).unwrap();
+                let activations = || {
+                    let reply = activations::tests::reply(41);
+                    Measurement::Activations(
+                        query
+                            .clone()
+                            .parse(&serde_json::to_vec(&reply).unwrap())
+                            .unwrap(),
+                    )
+                };
+                assert!(!turbine_activation(&db.conn, &v)?);
+                let mut forged = after.clone();
+                forged["finalized_position"]["feature_activations"] =
+                    json!({"turbine_peers_shuffle":true});
+                assert!(!turbine_activation(&db.conn, &forged)?);
+                ready(&site, activations()).collect(&db, Some(&stale))?;
+                assert_eq!(view()?, after);
+                ready(&site, activations()).collect(&db, Some(&v))?;
+                let with_features = view()?;
+                let features = &with_features["finalized_position"]["feature_activations"];
+                assert_eq!(features["slot"], 41);
+                assert_eq!(features["turbine_peers_shuffle"], true);
+                assert_eq!(
+                    with_features["finalized_position"]["retry_authorized"],
+                    false
+                );
+                assert!(turbine_activation(&db.conn, &v)?);
+                assert!(!turbine_activation(&db.conn, &stale)?);
+                assert_eq!(before, db.epoch(n)?.version);
+                assert!(repair::provider::safe(&with_features.to_string()));
+                s.wake(Some(&with_features));
+                assert_eq!(s.due, 0);
+                s.due = 500;
+                ready(&site, activations()).collect(&db, Some(&v))?;
+                s.wake(Some(&view()?));
+                assert_eq!(s.due, 500);
+                db.conn.execute(
+                    "UPDATE evidence SET data='{}' WHERE sha=?",
+                    [features["receipt_sha256"].as_str().unwrap()],
+                )?;
+                assert!(!turbine_activation(&db.conn, &v)?);
+                assert_eq!(view()?, after);
+            } else {
+                assert!(activations::Query::new(checked).is_none());
+            }
             let mut restarted = Probes::default();
             restarted.start(&db.conn, &after)?;
             assert!(restarted.pending.is_none());

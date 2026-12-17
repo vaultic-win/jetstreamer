@@ -150,6 +150,12 @@ The new worker must pass all previous probes and the ELF probe. After a matched 
 
 `worker_execution.matched.vm.elf` identifies the ELF error variant. For an unresolved symbol it also gives the instruction number in the ELF dump, the byte offset in the file and a digest of the reported symbol label. The interpreter can report the fallback label `Unknown`. The worker never forwards symbol text. When available, `finalized_position.instruction_comparison` compares the top-level program and instruction data from the same signature-matched finalized transaction. It does not compare all message fields or identify an inner invocation.
 
+After the signed predecessor, PoH linkage and complete reward records agree for an opening vote mismatch, the controller requests finalized feature accounts whose encoded activation slot equals the opening Bank. It saves the surviving public keys and response digest under `finalized_position.feature_activations`. An empty result cannot rule out historical activations. A current feature account does not supply the historical balance or account hash.
+
+The v1.8.11 SDK omits `turbine_peers_shuffle`, which mainnet activated at slot 127008000. The diagnostic worker registers the key as inactive on mainnet and lets the native Bank process the feature account. It never supplies account data or an expected Bank hash. To enroll it, retain the previous four observers and append `--turbine-worker <path> --turbine-worker-sha256 <digest> --turbine-worker-revision <commit>`. The new image must pass every earlier probe and `--probe-worker-turbine-v1`.
+
+Only a drained E294 diagnostic with the exact frozen opening vote mismatch and a matching finalized activation can select this worker. The coordinator spends that opportunity on reservation, including a lost dispatch. Initial diagnostics and other evidence upgrades retain their prior observer selection. Production worker selection and retry requirements remain unchanged.
+
 Add the returned object as `trace_sender` to a new copy of the ownership release. Update only the `ownership` path and digest in a new config. With a following controller, use `bind --config <new-config-path> --sha256 <new-config-digest>` after review. Check `routes` for the accepted trace revision and digest. Binding and controller adoption repeat the probe. Active orders, including the second member of a private cohort, keep their original node. A pending replay retry remains tied to the approved image. Tracing alone never authorizes a retry.
 
 ## Set up Google Cloud

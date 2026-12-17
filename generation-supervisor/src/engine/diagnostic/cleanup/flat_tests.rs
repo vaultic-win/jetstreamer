@@ -224,6 +224,7 @@ pub(super) fn traced(db: &State, old: &Order) -> Result<Order> {
     *stall_timeout_secs = Some(1800);
     next.trace_sender = Some(executor::TraceSender {
         elf_worker: None,
+        turbine_worker: None,
         freeze_worker: None,
         boundary_worker: None,
         worker_trace: None,

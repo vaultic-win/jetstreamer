@@ -31,6 +31,55 @@ struct Cli {
     #[command(subcommand)]
     command: Cmd,
 }
+#[derive(clap::Args)]
+struct QualifyTraceArgs {
+    #[arg(long)]
+    config: PathBuf,
+    #[arg(long, value_parser=parse_review)]
+    config_sha256: String,
+    #[arg(long)]
+    node: PathBuf,
+    #[arg(long, value_parser=parse_review)]
+    sha256: String,
+    #[arg(long)]
+    revision: String,
+    /// Optional observer for isolated v1.8.11 diagnostics only.
+    #[arg(long, requires_all = ["worker_sha256", "worker_revision"])]
+    worker: Option<PathBuf>,
+    #[arg(long, requires = "worker", value_parser=parse_review)]
+    worker_sha256: Option<String>,
+    #[arg(long, requires = "worker")]
+    worker_revision: Option<String>,
+    /// Additional v1.8.11 diagnostic worker with epoch-transition evidence.
+    #[arg(long, requires_all = ["worker", "boundary_worker_sha256", "boundary_worker_revision"])]
+    boundary_worker: Option<PathBuf>,
+    #[arg(long, requires = "boundary_worker", value_parser=parse_review)]
+    boundary_worker_sha256: Option<String>,
+    #[arg(long, requires = "boundary_worker")]
+    boundary_worker_revision: Option<String>,
+    /// Additional v1.8.11 diagnostic worker with frozen Bank hash inputs.
+    #[arg(long, requires_all = ["boundary_worker", "freeze_worker_sha256", "freeze_worker_revision"])]
+    freeze_worker: Option<PathBuf>,
+    #[arg(long, requires = "freeze_worker", value_parser=parse_review)]
+    freeze_worker_sha256: Option<String>,
+    #[arg(long, requires = "freeze_worker")]
+    freeze_worker_revision: Option<String>,
+    /// Additional v1.8.11 diagnostic worker with sanitized ELF loader errors.
+    #[arg(long, requires_all = ["freeze_worker", "elf_worker_sha256", "elf_worker_revision"])]
+    elf_worker: Option<PathBuf>,
+    #[arg(long, requires = "elf_worker", value_parser=parse_review)]
+    elf_worker_sha256: Option<String>,
+    #[arg(long, requires = "elf_worker")]
+    elf_worker_revision: Option<String>,
+    /// Additional v1.8.11 diagnostic worker for mainnet turbine activation.
+    #[arg(long, requires_all = ["elf_worker", "turbine_worker_sha256", "turbine_worker_revision"])]
+    turbine_worker: Option<PathBuf>,
+    #[arg(long, requires = "turbine_worker", value_parser=parse_review)]
+    turbine_worker_sha256: Option<String>,
+    #[arg(long, requires = "turbine_worker")]
+    turbine_worker_revision: Option<String>,
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Create a paused campaign. Repeating with the same arguments is safe.
@@ -226,46 +275,7 @@ enum Cmd {
     /// Show capacity and admission decisions from the last planning cycle.
     Routes,
     /// Probe a sealed trace sender without starting replay. Prints the optional release field.
-    QualifyTrace {
-        #[arg(long)]
-        config: PathBuf,
-        #[arg(long, value_parser=parse_review)]
-        config_sha256: String,
-        #[arg(long)]
-        node: PathBuf,
-        #[arg(long, value_parser=parse_review)]
-        sha256: String,
-        #[arg(long)]
-        revision: String,
-        /// Optional observer for isolated v1.8.11 diagnostics only.
-        #[arg(long, requires_all = ["worker_sha256", "worker_revision"])]
-        worker: Option<PathBuf>,
-        #[arg(long, requires = "worker", value_parser=parse_review)]
-        worker_sha256: Option<String>,
-        #[arg(long, requires = "worker")]
-        worker_revision: Option<String>,
-        /// Additional v1.8.11 diagnostic worker with epoch-transition evidence.
-        #[arg(long, requires_all = ["worker", "boundary_worker_sha256", "boundary_worker_revision"])]
-        boundary_worker: Option<PathBuf>,
-        #[arg(long, requires = "boundary_worker", value_parser=parse_review)]
-        boundary_worker_sha256: Option<String>,
-        #[arg(long, requires = "boundary_worker")]
-        boundary_worker_revision: Option<String>,
-        /// Additional v1.8.11 diagnostic worker with frozen Bank hash inputs.
-        #[arg(long, requires_all = ["boundary_worker", "freeze_worker_sha256", "freeze_worker_revision"])]
-        freeze_worker: Option<PathBuf>,
-        #[arg(long, requires = "freeze_worker", value_parser=parse_review)]
-        freeze_worker_sha256: Option<String>,
-        #[arg(long, requires = "freeze_worker")]
-        freeze_worker_revision: Option<String>,
-        /// Additional v1.8.11 diagnostic worker with sanitized ELF loader errors.
-        #[arg(long, requires_all = ["freeze_worker", "elf_worker_sha256", "elf_worker_revision"])]
-        elf_worker: Option<PathBuf>,
-        #[arg(long, requires = "elf_worker", value_parser=parse_review)]
-        elf_worker_sha256: Option<String>,
-        #[arg(long, requires = "elf_worker")]
-        elf_worker_revision: Option<String>,
-    },
+    QualifyTrace(Box<QualifyTraceArgs>),
     /// Inspect one epoch's replay inputs offline, even before a release exists.
     CheckInputs {
         #[arg(long)]
@@ -529,25 +539,29 @@ fn main() -> Result<()> {
             let c = engine::load_config(&db, &config, &sha256)?;
             engine::approve(&db, &c, &sha256, epoch, &ticket, &patch, &proof)
         }
-        Cmd::QualifyTrace {
-            config,
-            config_sha256,
-            node,
-            sha256,
-            revision,
-            worker,
-            worker_sha256,
-            worker_revision,
-            boundary_worker,
-            boundary_worker_sha256,
-            boundary_worker_revision,
-            freeze_worker,
-            freeze_worker_sha256,
-            freeze_worker_revision,
-            elf_worker,
-            elf_worker_sha256,
-            elf_worker_revision,
-        } => {
+        Cmd::QualifyTrace(args) => {
+            let QualifyTraceArgs {
+                config,
+                config_sha256,
+                node,
+                sha256,
+                revision,
+                worker,
+                worker_sha256,
+                worker_revision,
+                boundary_worker,
+                boundary_worker_sha256,
+                boundary_worker_revision,
+                freeze_worker,
+                freeze_worker_sha256,
+                freeze_worker_revision,
+                elf_worker,
+                elf_worker_sha256,
+                elf_worker_revision,
+                turbine_worker,
+                turbine_worker_sha256,
+                turbine_worker_revision,
+            } = *args;
             let db = State::open(&dir, None, false)?;
             let cfg = engine::load_config(&db, &config, &config_sha256)?;
             cfg.verify_inputs(&db)?;
@@ -586,6 +600,17 @@ fn main() -> Result<()> {
                 (elf_worker, elf_worker_sha256, elf_worker_revision)
             {
                 sender = sender.with_elf_worker(
+                    &cfg.replay,
+                    replay::Bound { path, sha256 },
+                    revision,
+                )?;
+            }
+            if let (Some(path), Some(sha256), Some(revision)) = (
+                turbine_worker,
+                turbine_worker_sha256,
+                turbine_worker_revision,
+            ) {
+                sender = sender.with_turbine_worker(
                     &cfg.replay,
                     replay::Bound { path, sha256 },
                     revision,
@@ -998,6 +1023,17 @@ mod commands {
 
     #[test]
     fn elf_qualification_requires_all_four_observer_pins() {
+        for count in 0..=4 {
+            check_observer_pins(count);
+        }
+    }
+
+    #[test]
+    fn turbine_qualification_requires_all_five_observer_pins() {
+        check_observer_pins(5);
+    }
+
+    fn check_observer_pins(count: usize) {
         let digest = "1".repeat(64);
         let revision = "a".repeat(40);
         let base: [&str; 12] = [
@@ -1014,7 +1050,7 @@ mod commands {
             "--revision",
             &revision,
         ];
-        let pins: [[&str; 2]; 12] = [
+        let pins: [[&str; 2]; 15] = [
             ["--worker", "/worker"],
             ["--worker-sha256", &digest],
             ["--worker-revision", &revision],
@@ -1027,28 +1063,29 @@ mod commands {
             ["--elf-worker", "/elf"],
             ["--elf-worker-sha256", &digest],
             ["--elf-worker-revision", &revision],
+            ["--turbine-worker", "/turbine"],
+            ["--turbine-worker-sha256", &digest],
+            ["--turbine-worker-revision", &revision],
         ];
         let parse = |args: &[[&str; 2]]| {
             Cli::try_parse_from(base.into_iter().chain(args.iter().flatten().copied()))
         };
-        for count in [0, 3, 6, 9, 12] {
-            let chain = &pins[..count];
-            assert!(parse(chain).is_ok());
-            for (i, pin) in chain.iter().enumerate() {
-                let mut partial = chain.to_vec();
-                partial.remove(i);
-                assert!(parse(&partial).is_err(), "missing {}", pin[0]);
-            }
+        let chain = &pins[..3 * count];
+        assert!(parse(chain).is_ok());
+        for (i, pin) in chain.iter().enumerate() {
+            let mut partial = chain.to_vec();
+            partial.remove(i);
+            assert!(parse(&partial).is_err(), "missing {}", pin[0]);
         }
-        for start in [0, 3, 6] {
-            let mut skipped = pins.to_vec();
+        for start in (0..chain.len().saturating_sub(3)).step_by(3) {
+            let mut skipped = chain.to_vec();
             skipped.drain(start..start + 3);
-            assert!(parse(&skipped).is_err(), "skipped {}", pins[start][0]);
+            assert!(parse(&skipped).is_err(), "skipped {}", chain[start][0]);
         }
-        for index in [1, 4, 7, 10] {
-            let mut invalid = pins;
+        for index in (1..chain.len()).step_by(3) {
+            let mut invalid = chain.to_vec();
             invalid[index][1] = "not-a-sha256";
-            assert!(parse(&invalid).is_err(), "invalid {}", pins[index][0]);
+            assert!(parse(&invalid).is_err(), "invalid {}", chain[index][0]);
         }
     }
 

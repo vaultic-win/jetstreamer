@@ -24,6 +24,9 @@ pub struct TraceSender {
     /// ELF evidence requires the complete freeze-capable lineage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elf_worker: Option<WorkerObserver>,
+    /// The v1.8.11 turbine diagnostic extends the ELF observer only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turbine_worker: Option<WorkerObserver>,
 }
 
 pub(super) const OBSERVED_RUNTIME: &str = "solana-v1.8.11";
@@ -116,6 +119,7 @@ impl TraceSender {
             boundary_worker: None,
             freeze_worker: None,
             elf_worker: None,
+            turbine_worker: None,
             node,
             source_revision,
             base_node_sha256: template.node.sha256.clone(),
@@ -220,12 +224,39 @@ impl TraceSender {
         Ok(self)
     }
 
-    pub(crate) fn observers(&self) -> impl DoubleEndedIterator<Item = &WorkerObserver> {
+    pub fn with_turbine_worker(
+        mut self,
+        template: &replay::ReplayTemplate,
+        worker: replay::Bound,
+        source_revision: String,
+    ) -> Result<Self> {
+        let elf = self.elf_worker.as_ref().context("missing ELF observer")?;
+        ensure!(
+            self.turbine_worker.is_none(),
+            "turbine worker already enrolled"
+        );
+        self.turbine_worker = Some(WorkerObserver {
+            worker,
+            source_revision,
+            base_worker_sha256: elf.base_worker_sha256.clone(),
+        });
+        self.validate(template)?;
+        self.probe()?;
+        Ok(self)
+    }
+
+    pub(crate) const TURBINE_EPOCH: u64 = 294;
+
+    pub(crate) fn default_observers(&self) -> impl DoubleEndedIterator<Item = &WorkerObserver> {
         self.worker_trace
             .iter()
             .chain(&self.boundary_worker)
             .chain(&self.freeze_worker)
             .chain(&self.elf_worker)
+    }
+
+    pub(crate) fn observers(&self) -> impl DoubleEndedIterator<Item = &WorkerObserver> {
+        self.default_observers().chain(&self.turbine_worker)
     }
 
     pub(crate) fn probe(&self) -> Result<()> {
@@ -240,6 +271,9 @@ impl TraceSender {
         }
         if let Some(observer) = &self.elf_worker {
             trace::probe::check_elf_worker(&observer.worker)?;
+        }
+        if let Some(observer) = &self.turbine_worker {
+            trace::probe::check_turbine_worker(&observer.worker)?;
         }
         trace::probe::check(&self.node, &self.source_revision)
     }
@@ -258,6 +292,10 @@ impl TraceSender {
         ensure!(
             self.elf_worker.is_none() || self.freeze_worker.is_some(),
             "missing freeze observer"
+        );
+        ensure!(
+            self.turbine_worker.is_none() || self.elf_worker.is_some(),
+            "missing ELF observer"
         );
         for (i, observer) in self.observers().enumerate() {
             observer.validate(self)?;
@@ -347,7 +385,12 @@ impl Order {
         {
             return None;
         }
-        self.trace_sender.as_ref()?.observers().next_back()
+        let sender = self.trace_sender.as_ref()?;
+        if self.plan.epoch == TraceSender::TURBINE_EPOCH {
+            sender.observers().next_back()
+        } else {
+            sender.default_observers().next_back()
+        }
     }
 
     pub(super) fn execution_plan(&self) -> Result<ReplayPlan> {
@@ -436,6 +479,7 @@ mod tests {
             boundary_worker: None,
             freeze_worker: None,
             elf_worker: None,
+            turbine_worker: None,
         };
         order.trace_sender = Some(grant.clone());
         let legacy = serde_json::to_string(&order)?;
@@ -516,6 +560,63 @@ mod tests {
         assert_eq!(old.digest()?, sha(&freeze_order));
         assert_ne!(order.digest()?, old.digest()?);
         assert_eq!(old.execution_plan()?.worker, freeze.worker);
+        let elf_order = serde_json::to_string(&order)?;
+        assert!(!elf_order.contains("turbine_worker"));
+        let turbine = WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("turbine"),
+                sha256: sha("turbine"),
+            },
+            source_revision: "b".repeat(40),
+            base_worker_sha256: base.sha256.clone(),
+        };
+        grant.turbine_worker = Some(turbine.clone());
+        order.trace_sender = Some(grant.clone());
+        assert_eq!(order.execution_plan()?.worker, turbine.worker);
+        let mut other = order.clone();
+        other.plan.epoch = 295;
+        assert_eq!(other.execution_plan()?.worker, elf.worker);
+        assert_eq!(order.plan, original);
+        assert_eq!(
+            grant.observers().collect::<Vec<_>>(),
+            vec![&observer, &extra, &freeze, &elf, &turbine]
+        );
+        let old = serde_json::from_str::<Order>(&elf_order)?;
+        assert_eq!(old.digest()?, sha(&elf_order));
+        assert_ne!(order.digest()?, old.digest()?);
+        assert_eq!(old.execution_plan()?.worker, elf.worker);
+        let mut template: replay::ReplayTemplate =
+            serde_json::from_value(replay::example_template())?;
+        template.node = original.node.clone();
+        template.workers = grant
+            .workers
+            .keys()
+            .map(|k| (k.clone(), base.clone()))
+            .collect();
+        grant.validate(&template)?;
+        let enroll = |sender: TraceSender| {
+            sender.with_turbine_worker(
+                &template,
+                turbine.worker.clone(),
+                turbine.source_revision.clone(),
+            )
+        };
+        assert_eq!(
+            enroll(grant.clone()).unwrap_err().to_string(),
+            "turbine worker already enrolled"
+        );
+        let mut incomplete = old.trace_sender.unwrap();
+        incomplete.elf_worker = None;
+        assert_eq!(
+            enroll(incomplete).unwrap_err().to_string(),
+            "missing ELF observer"
+        );
+        template
+            .workers
+            .get_mut(replay::runtime(previous_epoch)?)
+            .unwrap()
+            .path = turbine.worker.path.clone();
+        assert!(grant.validate(&template).is_err());
         order.plan.epoch = previous_epoch;
         assert_eq!(order.execution_plan()?.worker, base);
         order.plan.epoch = original.epoch;
@@ -523,6 +624,38 @@ mod tests {
         assert_eq!(order.execution_plan()?.worker, base);
         assert!(order.worker_trace().is_none());
         order.action = diagnostic;
+        for prior in [
+            &base,
+            &observer.worker,
+            &extra.worker,
+            &freeze.worker,
+            &elf.worker,
+        ] {
+            let mut changed = grant.clone();
+            changed.turbine_worker.as_mut().unwrap().worker.path = prior.path.clone();
+            assert!(changed.verify_plan(&order.plan).is_err());
+            let mut changed = grant.clone();
+            changed.turbine_worker.as_mut().unwrap().worker.sha256 = prior.sha256.clone();
+            assert!(changed.verify_plan(&order.plan).is_err());
+        }
+        for edit in [
+            |s: &mut TraceSender| s.elf_worker = None,
+            |s: &mut TraceSender| s.freeze_worker = None,
+            |s: &mut TraceSender| s.boundary_worker = None,
+            |s: &mut TraceSender| s.worker_trace = None,
+            |s: &mut TraceSender| {
+                s.turbine_worker.as_mut().unwrap().base_worker_sha256 = sha("foreign")
+            },
+            |s: &mut TraceSender| {
+                s.turbine_worker.as_mut().unwrap().source_revision = "X".repeat(40)
+            },
+        ] {
+            let mut changed = grant.clone();
+            edit(&mut changed);
+            order.trace_sender = Some(changed);
+            assert!(order.execution_plan().is_err());
+        }
+        grant.turbine_worker = None;
         for k in 0..13 {
             let mut changed = grant.clone();
             let w = changed.elf_worker.as_mut().unwrap();
@@ -616,6 +749,7 @@ mod tests {
             boundary_worker: None,
             freeze_worker: None,
             elf_worker: None,
+            turbine_worker: None,
             node: node.clone(),
             source_revision: "b".repeat(40),
             base_node_sha256: old.node.sha256.clone(),

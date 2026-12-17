@@ -145,6 +145,9 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
         view["worker_sha256"] = json!(observer.worker.sha256);
         view["base_worker_sha256"] = json!(observer.base_worker_sha256);
         view["worker_trace_source_revision"] = json!(observer.source_revision);
+        if capture::turbine_enrolled(&order) {
+            view["turbine_observer"] = json!(true);
+        }
     }
     let sample = if let Some(hash) = &run.receipt {
         let proof = receipt(&db.conn, n, "diagnostic_drain", hash)?;
@@ -384,7 +387,8 @@ fn reserve_checked(
                 && prior.original == original, "diagnostic already attempted");
             let previous = effect(db, prior.operation)?;
             let reason = if legacy::replaceable(db, e, ticket, &prior)? {
-                ensure!(capture::same_replay(&previous, order), "changed diagnostic inputs");
+                ensure!(!capture::turbine_enrolled(order)
+                    && capture::same_replay(&previous, order), "changed diagnostic inputs");
                 "legacy_runtime_limit"
             } else {
                 let upgrade = capture::replaceable(db, e, ticket, &prior)?
@@ -395,6 +399,7 @@ fn reserve_checked(
             crate::state::evidence(c,e.epoch,"diagnostic_replaced",
                 &json!({"prior":prior, "replacement":order.id,"replacement_spec":run.spec,"reason":reason}))?;
         } else {
+            ensure!(!capture::turbine_enrolled(order), "turbine requires a checked predecessor");
             // A missing run pointer must never reopen a spent reservation.
             ensure!(!c.query_row::<bool,_,_>(
                 "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=? AND kind='diagnostic'
@@ -436,12 +441,12 @@ fn launch(
     if !empty_workspace_slot(db, n)? {
         return Ok(false);
     }
-    if let Some(prior) = load(&db.conn, &e)?
+    let trace_sender = if let Some(prior) = load(&db.conn, &e)?
         && !legacy::replaceable(db, &e, ticket, &prior)?
     {
-        if release.trace_sender.is_none() {
+        let Some(grant) = release.trace_sender.as_ref() else {
             return Ok(false);
-        }
+        };
         let Some(upgrade) = capture::replaceable(db, &e, ticket, &prior)? else {
             return Ok(false);
         };
@@ -450,11 +455,17 @@ fn launch(
         let previous = effect(db, prior.operation)?;
         let mut proposed = previous.clone();
         proposed.image = hash.into();
-        proposed.trace_sender = release.trace_sender.clone();
+        proposed.trace_sender = Some(capture::sender_for(grant, Some(upgrade)));
         if !upgrade.permits(&previous, &proposed) {
             return Ok(false);
         }
-    }
+        proposed.trace_sender
+    } else {
+        release
+            .trace_sender
+            .as_ref()
+            .map(|grant| capture::sender_for(grant, None))
+    };
     let queue = get::<Value>(&db.conn, &format!("repair:{ticket}"))?.unwrap_or_default();
     let agent = get::<Value>(&db.conn, &format!("lane-agent:{ticket}"))?.unwrap_or_default();
     if !queue["ready"].is_null()
@@ -525,7 +536,7 @@ fn launch(
         generation: db.generation,
         attempt: e.attempt,
         plan: p,
-        trace_sender: release.trace_sender.clone(),
+        trace_sender,
         action: Action::DiagnosticReplay {
             snapshot: Box::new(source),
             stall_timeout_secs: Some(executor::stall::SECONDS),
@@ -560,8 +571,20 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
          WHERE t.result IS NULL AND j.result IS NOT NULL AND json_extract(e.data,'$.phase')='repair'
          AND NOT EXISTS(SELECT 1 FROM effects d WHERE d.epoch=t.epoch AND d.kind='diagnostic'
          AND json_extract(d.spec,'$.attempt')=json_extract(t.request,'$.attempt')
-         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.elf_worker') IS NOT NULL OR
-              CASE WHEN json_extract(d.spec,'$.trace_sender.worker_trace') IS NOT NULL
+         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.turbine_worker') IS NOT NULL OR
+              CASE WHEN json_extract(d.spec,'$.trace_sender.freeze_worker') IS NOT NULL
+                    AND json_extract(d.result,'$.replay_failure.worker_execution.matched.error.Custom') IS 2 THEN
+                NOT (d.epoch=?3 AND json_extract(d.result,'$.exit') IS 1 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.program_id') IS ?1 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.parent_slot') IS ?4 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vote.status') IS 'Mismatch' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.slot') IS ?4 AND
+                     json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.freeze.accounts_delta_hash') IS 'text' AND
+                     json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.freeze.reward_records_sha256') IS 'text' AND
+                     json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.transition.rewards') IS 'object')
+              WHEN json_extract(d.spec,'$.trace_sender.elf_worker') IS NOT NULL THEN 1
+              WHEN json_extract(d.spec,'$.trace_sender.worker_trace') IS NOT NULL
                     AND json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'ProgramFailedToComplete' THEN
                 NOT (json_extract(d.result,'$.exit') IS 1 AND
                      json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
@@ -606,13 +629,21 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
                        json_type(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError') IS 'object'))
               END))
          ORDER BY json_extract(t.request,'$.created')-j.started,t.epoch")?;
-    let rows = q.query_map(params![capture::VOTE_PROGRAM, planner::SLOTS], |r| {
-        Ok((
-            r.get::<_, u64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
-        ))
-    })?;
+    let rows = q.query_map(
+        params![
+            capture::VOTE_PROGRAM,
+            planner::SLOTS,
+            capture::TURBINE_EPOCH,
+            capture::TURBINE_SLOT
+        ],
+        |r| {
+            Ok((
+                r.get::<_, u64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        },
+    )?;
     let mut pending = Vec::new();
     for row in rows {
         let (n, t, created) = row?;
