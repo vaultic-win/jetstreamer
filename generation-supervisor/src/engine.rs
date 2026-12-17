@@ -34,6 +34,7 @@ mod routes;
 mod sizes;
 mod takeover;
 pub use handoff::accept_handoff;
+pub use landed::compact::restore_stats;
 pub use routes::bind;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

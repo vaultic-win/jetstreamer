@@ -152,9 +152,13 @@ impl History {
             }
         }
         for e in rows {
-            if e.phase == Phase::Landed && e.artifacts.is_empty() && e.archive_bytes == 0 {
+            // A retired file has no live progress. Preserve successful historical
+            // pairs even on older compact rows with no recorded archive length.
+            if e.phase == Phase::Landed
+                && e.artifacts.is_empty()
+                && self.0.get(&e.epoch).is_some_and(|p| p.sampled.is_some())
+            {
                 self.0.remove(&e.epoch);
-                continue;
             }
             if let Some(p) = self.0.get(&e.epoch)
                 && e.car_bytes > 0

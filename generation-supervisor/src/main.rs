@@ -386,7 +386,14 @@ enum Cmd {
     Doctor,
     #[command(hide = true)]
     Executor { dir: PathBuf },
-    /// Show archive and peak cache statistics by CAR size band.
+    /// Restore missing statistics for a retired epoch from this campaign's private backup.
+    RestoreStats {
+        #[arg(long)]
+        epoch: u64,
+        #[arg(long)]
+        backup: PathBuf,
+    },
+    /// Show archive, cache and stage timing statistics by CAR size band.
     Stats,
     /// Save and integrity-check a fresh SQLite snapshot. Preserve operation files separately.
     Backup {
@@ -446,6 +453,11 @@ fn main() -> Result<()> {
         State::open(&dir, Some(Campaign::new(node, first, last, root)?), true)
     };
     match cli.command {
+        Cmd::RestoreStats { epoch, backup } => {
+            let db = State::open(&dir, None, true)?;
+            let restored = engine::restore_stats(&db, epoch, &backup)?;
+            print(&serde_json::json!({"epoch":epoch, "restored":restored}))
+        }
         Cmd::Init {
             range: s,
             node: name,

@@ -1,9 +1,11 @@
-//! Keep just the completed identity and both edges needed by adjoining epochs.
+//! Preserve the verified identity, adjacent boundaries and measured planner inputs.
 //! No file paths, replay history, object bodies or agent conversations survive.
 //! Full receipts are necessary until *after* interrupted physical cleanup can
 //! no longer need them. The cleanup receipt is itself the restartable queue.
 use super::*;
+mod metrics;
 mod settings;
+pub use metrics::restore_stats;
 
 const FORMAT: &str = "generation-supervisor-done-v1";
 
@@ -291,14 +293,9 @@ pub(super) fn run(db: &State, storage: &Store<'_>, permit: &Permit<'_>) -> Resul
         storage::forget_landed(c, &db.config.node, n)?;
         settings::prune(c, n)?;
         expire_cuts(c)?;
-        for table in [
-            "turns",
-            "tickets",
-            "effects",
-            "events",
-            "observations",
-            "evidence",
-        ] {
+        let samples = metrics::read(c, n)?;
+        metrics::replace(c, n, &samples)?;
+        for table in ["turns", "tickets", "effects", "events", "evidence"] {
             c.execute(&format!("DELETE FROM {table} WHERE epoch=?"), [n])?;
         }
         let mut done = Epoch::new(n, at);
@@ -308,6 +305,7 @@ pub(super) fn run(db: &State, storage: &Store<'_>, permit: &Permit<'_>) -> Resul
         done.reason = "Verified on R2 and retired locally".into();
         done.landed = Some(at);
         done.private_tail = e.private_tail;
+        metrics::copy_totals(&e, &mut done);
         let count = c.execute(
             "UPDATE landings SET proof=? WHERE epoch=? AND proof=?",
             params![proof.to_string(), n, permit.delivery.to_string()],

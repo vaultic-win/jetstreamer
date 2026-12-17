@@ -267,9 +267,33 @@ pub fn statistics(c: &Connection) -> Result<serde_json::Value> {
     let mut out = vec![];
     for ((profile, band, heavy), v) in buckets {
         let ok: Vec<_> = v.iter().filter(|o| o.success).collect();
-        out.push(serde_json::json!({"profile":profile,"car_gb_lower":band,"car_gb_upper_exclusive":band+50,"long_warmup":heavy,"failed":v.len()-ok.len(),
- "jet_bytes":stats(ok.iter().map(|o|o.jet).collect()),"peak_cache_bytes":stats(ok.iter().map(|o|o.cache).collect()),
- "points":v.iter().map(|o|serde_json::json!({"epoch":o.epoch,"car":o.car,"jet":o.jet,"cache":o.cache,"success":o.success,"jet_ratio":ratio(o.jet,o.car),"cache_ratio":ratio(o.cache,o.car)})).collect::<Vec<_>>()}));
+        // As in the forecast, a retry cannot give one epoch extra weight.
+        let mut stages = BTreeMap::<Phase, BTreeMap<u64, u64>>::new();
+        for o in &ok {
+            for (&phase, &duration) in &o.seconds {
+                if duration > 0 {
+                    stages.entry(phase).or_default().insert(o.epoch, duration);
+                }
+            }
+        }
+        let durations = stages
+            .into_iter()
+            .map(|(phase, values)| (phase, stats(values.into_values().collect())))
+            .collect::<BTreeMap<_, _>>();
+        out.push(serde_json::json!({
+            "profile":profile, "car_gb_lower":band, "car_gb_upper_exclusive":band+50,
+            "long_warmup":heavy, "failed":v.len()-ok.len(),
+            "jet_bytes":stats(ok.iter().map(|o|o.jet).collect()),
+            "peak_cache_bytes":stats(ok.iter().map(|o|o.cache).collect()),
+            "stage_seconds":durations,
+            "points":v.iter().map(|o|serde_json::json!({
+                "epoch":o.epoch, "car":o.car, "jet":o.jet, "cache":o.cache,
+                "cache_apparent":o.cache_apparent, "peak":o.peak, "snapshot":o.snapshot,
+                "warmup_slots":o.warmup, "success":o.success, "seconds":o.seconds,
+                "jet_ratio":ratio(o.jet,o.car), "car_per_jet":ratio(o.car,o.jet),
+                "cache_ratio":ratio(o.cache,o.car)
+            })).collect::<Vec<_>>()
+        }));
     }
     Ok(serde_json::Value::Array(out))
 }
@@ -2131,6 +2155,25 @@ mod tests {
         assert_eq!(observe(&rows, AT + 1010, &observations)?, complete);
         assert_eq!(observe(&rows, AT + 1010, &[])?, complete);
         Ok(())
+    }
+
+    #[test]
+    fn retired_ratio_drops_partial_samples_but_keeps_measured_pairs() {
+        let (cfg, mut rows, l, h) = fixture(1);
+        let mut history = ratio::History::default();
+        measured(&mut rows[0], &l, SLOTS / 2, 200 * GB, 10 * GB);
+        assert!(history.observe(&cfg, &rows, &[], &h.boot, AT).is_some());
+        rows[0] = Epoch::new(201, AT);
+        rows[0].phase = Phase::Landed;
+        assert!(history.observe(&cfg, &rows, &[], &h.boot, AT).is_none());
+        let ratio = history
+            .observe(&cfg, &rows, &[obs(201)], &h.boot, AT)
+            .unwrap();
+        assert_eq!(ratio.car_per_jet, 1.8);
+        rows[0].car_bytes = 100 * GB;
+        rows[0].archive_bytes = 40 * GB;
+        let ratio = history.observe(&cfg, &rows, &[], &h.boot, AT).unwrap();
+        assert_eq!((ratio.epochs, ratio.car_per_jet), (1, 2.5));
     }
 
     #[test]
