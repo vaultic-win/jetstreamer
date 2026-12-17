@@ -79,7 +79,9 @@ fn diagnostic(db: &State, n: u64, id: &str) -> Result<Option<V>> {
 }
 
 fn marker(v: &V) -> Option<(String, String)> {
-    let state = if v.get("finalized_position").is_some() {
+    let state = if v["finalized_position"].get("opening_rewards").is_some() {
+        "failed+opening-rewards"
+    } else if v.get("finalized_position").is_some() {
         "failed+position"
     } else {
         v["state"].as_str()?

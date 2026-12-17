@@ -1,6 +1,7 @@
 //! Optional public corroboration for a checked historical mismatch. The RPC
 //! sees only a slot. Nothing here can produce a retry basis or a handback.
 mod boundary;
+mod rewards;
 
 use super::*;
 use std::{io::Read, time::Duration};
@@ -147,19 +148,25 @@ fn finalized(slot: u64, data: &[u8]) -> Option<V> {
         .then_some(reply)
 }
 
-fn fetch(site: Site, target: Option<boundary::Target>) -> Option<Observation> {
-    let client = reqwest::blocking::Client::builder()
+const RPC: &str = "https://api.mainnet-beta.solana.com";
+
+fn client(timeout: u64) -> Option<reqwest::blocking::Client> {
+    reqwest::blocking::Client::builder()
         .https_only(true)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(timeout))
         .build()
-        .ok()?;
+        .ok()
+}
+
+fn fetch(site: Site, target: Option<boundary::Target>) -> Option<Observation> {
+    let client = client(15)?;
     let block = |slot: u64| {
         let response = client
-            .post("https://api.mainnet-beta.solana.com")
+            .post(RPC)
             .json(
                 &json!({"jsonrpc":"2.0","id":slot,"method":"getBlock","params":[slot,
                 {"commitment":"finalized","transactionDetails":"full","encoding":"json","rewards":false,
@@ -178,25 +185,48 @@ fn fetch(site: Site, target: Option<boundary::Target>) -> Option<Observation> {
     Observation::parse(site, &data, target, block)
 }
 
+// Broken optional receipts neither mask the diagnostic nor authorize
+// overwriting an existing pin. Actual SQLite errors still propagate.
+fn has_pin(c: &Connection, key: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE k=?)",
+        [key],
+        |row| row.get(0),
+    )?)
+}
+
+fn pinned<T: serde::de::DeserializeOwned>(
+    c: &Connection,
+    epoch: u64,
+    kind: &str,
+    key: &str,
+) -> Result<Option<(String, T)>> {
+    let pin: Option<String> = c
+        .query_row("SELECT v FROM settings WHERE k=?", [key], |row| row.get(0))
+        .optional()?;
+    let Some(digest) = pin.and_then(|s| serde_json::from_str::<String>(&s).ok()) else {
+        return Ok(None);
+    };
+    let raw: Option<String> = c
+        .query_row(
+            "SELECT data FROM evidence WHERE epoch=? AND kind=? AND sha=?",
+            params![epoch, kind, digest],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(raw
+        .filter(|s| sha(s) == digest)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .map(|data| (digest, data)))
+}
+
 // Invalid optional evidence is never shown, and cannot make an otherwise
 // valid diagnostic unavailable. Keep the original checked result unchanged.
 pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
     let Some(site) = Site::from_view(v) else {
         return Ok(());
     };
-    let Some(digest) = get::<String>(c, &site.key())? else {
-        return Ok(());
-    };
-    let raw: Option<String> = c
-        .query_row(
-            "SELECT data FROM evidence WHERE epoch=? AND kind=? AND sha=?",
-            params![site.epoch, KIND, digest],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let Some(raw) = raw
-        && sha(&raw) == digest
-        && let Ok(o) = serde_json::from_str::<Observation>(&raw)
+    if let Some((digest, o)) = pinned::<Observation>(c, site.epoch, KIND, &site.key())?
         && o.valid(&site)
     {
         let mut extra = json!({"slot":site.slot,"transaction":site.transaction,"instruction":site.instruction,
@@ -206,10 +236,24 @@ pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
         let used = serde_json::to_vec(v)?.len() + serde_json::to_vec(&extra)?.len() + 32;
         if used <= DIAGNOSTIC_LIMIT {
             if let Some(proof) = &o.predecessor_vote
-                && let Some(summary) = proof.summary(&o, v)
+                && let Some((summary, link)) = proof.summary(&o, v)
                 && used + serde_json::to_vec(&summary)?.len() + 32 <= DIAGNOSTIC_LIMIT
             {
+                // Budget the existing evidence first, even if neither
+                // addition fits the agent's diagnostic envelope.
+                let with_link = used
+                    + serde_json::to_vec(&summary)?.len()
+                    + serde_json::to_vec(&link)?.len()
+                    + 64;
                 extra["predecessor_vote"] = summary;
+                if with_link <= DIAGNOSTIC_LIMIT {
+                    extra["worker_link"] = link;
+                    if let Some(opening) = rewards::summary(c, &site, v, &extra)?
+                        && with_link + serde_json::to_vec(&opening)?.len() + 32 <= DIAGNOSTIC_LIMIT
+                    {
+                        extra["opening_rewards"] = opening;
+                    }
+                }
             }
             v["finalized_position"] = extra;
         }
@@ -217,15 +261,20 @@ pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
     Ok(())
 }
 
+enum Measurement {
+    Position(Box<Observation>),
+    Rewards(rewards::Check),
+}
+
 struct Pending {
     site: Site,
-    handle: JoinHandle<Option<Observation>>,
+    handle: JoinHandle<Option<Measurement>>,
 }
 
 #[derive(Default)]
 pub(super) struct Probes {
     pending: Option<Pending>,
-    retry: BTreeMap<uuid::Uuid, i64>,
+    retry: BTreeMap<String, i64>,
 }
 
 impl Probes {
@@ -251,13 +300,19 @@ impl Probes {
         }
         let p = self.pending.take().unwrap();
         if let Ok(Some(result)) = p.handle.join()
-            && result.valid(&p.site)
-            && current.and_then(Site::from_view).as_ref() == Some(&p.site)
+            && let Some(current) = current
+            && Site::from_view(current).as_ref() == Some(&p.site)
         {
             db.transaction(|c| {
-                if get::<String>(c, &p.site.key())?.is_none() {
-                    let digest = crate::state::evidence(c, p.site.epoch, KIND, &result)?;
-                    put(c, &p.site.key(), &digest)?;
+                match result {
+                    Measurement::Position(obs)
+                        if obs.valid(&p.site) && !has_pin(c, &p.site.key())? =>
+                    {
+                        let digest = crate::state::evidence(c, p.site.epoch, KIND, &obs)?;
+                        put(c, &p.site.key(), &digest)?;
+                    }
+                    Measurement::Rewards(check) => check.commit(c, &p.site, current)?,
+                    _ => {}
                 }
                 Ok(())
             })?;
@@ -266,23 +321,37 @@ impl Probes {
     }
 
     pub(super) fn start(&mut self, c: &Connection, v: &V) -> Result<()> {
-        if self.pending.is_some() || v.get("finalized_position").is_some() {
+        if self.pending.is_some() {
             return Ok(());
         }
         let Some(site) = Site::from_view(v) else {
             return Ok(());
         };
-        if self.retry.get(&site.operation).is_some_and(|t| *t > now())
-            || get::<String>(c, &site.key())?.is_some()
-        {
+        // One bounded background task at a time. After a restart the
+        // transaction can already be committed but the opening block absent.
+        let (key, opening) = match v.get("finalized_position") {
+            Some(position) => {
+                let Some(query) = rewards::Query::new(v, position) else {
+                    return Ok(());
+                };
+                (rewards::key(&site), Some(query))
+            }
+            None => (site.key(), None),
+        };
+        if self.retry.get(&key).is_some_and(|t| *t > now()) || has_pin(c, &key)? {
             return Ok(());
         }
-        self.retry.insert(site.operation, now() + 3600);
+        self.retry.insert(key, now() + 3600);
         let query = site.clone();
         let target = boundary::Target::from_view(v, &site);
         if let Ok(handle) = thread::Builder::new()
             .name("finalized-position".into())
-            .spawn(move || fetch(query, target))
+            .spawn(move || match opening {
+                Some(q) => q.fetch().map(Measurement::Rewards),
+                None => fetch(query, target)
+                    .map(Box::new)
+                    .map(Measurement::Position),
+            })
         {
             self.pending = Some(Pending { site, handle });
         }
@@ -377,7 +446,7 @@ mod tests {
     fn ready(v: &V, reply: &V) -> Result<Probes> {
         let obs = compare(v, reply).unwrap();
         let site = obs.site.clone();
-        let handle = thread::spawn(move || Some(obs));
+        let handle = thread::spawn(move || Some(Measurement::Position(Box::new(obs))));
         while !handle.is_finished() {
             thread::yield_now();
         }

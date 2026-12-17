@@ -126,7 +126,7 @@ impl Target {
 }
 
 impl Proof {
-    pub(super) fn summary(&self, o: &Observation, view: &V) -> Option<V> {
+    pub(super) fn summary(&self, o: &Observation, view: &V) -> Option<(V, V)> {
         let t = Target::from_view(view, &o.site)?;
         if t.matched_sha256 != self.matched_sha256
             || o.parent_slot != t.slot
@@ -139,10 +139,14 @@ impl Proof {
             return None;
         }
         let hash = hex::encode(self.bank_hash);
-        Some(
+        Some((
             json!({"source_slot":self.source_slot,"response_sha256":self.response_sha256,
             "slot":t.parent_slot,"bank_hash":hash,"matches_local_parent_hash":hash == t.parent_hash}),
-        )
+            // Both were mandatory comparisons in Target::compare even for
+            // older proofs. The previous blockhash links PoH, not Bank state.
+            json!({"instruction_data_sha256":t.instruction_sha256,"matches_worker_instruction_data":true,
+            "previous_blockhash_hex":t.last_blockhash,"matches_local_last_blockhash":true}),
+        ))
     }
 }
 
@@ -292,7 +296,7 @@ fn scan(block: &V, slot: u64, excluded: &str) -> Option<Option<[u8; 32]>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
@@ -332,7 +336,7 @@ mod tests {
         }
     }
 
-    fn signed(bank: u8) -> V {
+    pub(in super::super) fn signed(bank: u8) -> V {
         let key = Ed25519KeyPair::from_seed_unchecked(&[bank; 32]).unwrap();
         let data = vote(6, 40, bank, true);
         let keys = json!([
@@ -356,7 +360,7 @@ mod tests {
                 "instructions":[{"programIdIndex":4,"accounts":[1,2,3,0],"data":bs58::encode(data).into_string()}]}}})
     }
 
-    fn sample() -> (V, V) {
+    pub(in super::super) fn sample() -> (V, V) {
         let (mut v, mut rpc) = super::super::tests::sample();
         let d = &mut v["diagnostic"];
         let m = &mut d["execution_mismatch"];
@@ -393,9 +397,18 @@ mod tests {
             rpc["result"]["transactions"][0] = signed(bank);
             let o = compare(&v, &rpc, |_| panic!("unnecessary request"));
             let proof = o.predecessor_vote.as_ref().unwrap();
-            let summary = proof.summary(&o, &v).unwrap();
+            let (summary, link) = proof.summary(&o, &v).unwrap();
             assert_eq!(summary["source_slot"], 42);
             assert_eq!(summary["slot"], 40);
+            assert_eq!(link["instruction_data_sha256"], sha(vote(2, 41, 7, false)));
+            assert_eq!(link["previous_blockhash_hex"], hex::encode([9; 32]));
+            assert_eq!(link["matches_worker_instruction_data"], true);
+            assert_eq!(link["matches_local_last_blockhash"], true);
+            let mut wrong = v.clone();
+            wrong["diagnostic"]["worker_execution"]["matched"]["instruction_data_sha256"] =
+                json!(sha("wrong"));
+            assert!(proof.summary(&o, &wrong).is_none());
+            assert!(compare(&wrong, &rpc, |_| None).predecessor_vote.is_none());
             assert_eq!(summary["bank_hash"], hex::encode([bank; 32]));
             assert_eq!(summary["matches_local_parent_hash"], bank == 8);
             assert!(
