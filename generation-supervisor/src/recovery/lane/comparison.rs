@@ -32,6 +32,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
 }
 
 const KIND: &str = "diagnostic_finalized_position";
+const LOADER_KIND: &str = "diagnostic_finalized_loader";
 const LIMIT: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -80,6 +81,9 @@ impl Site {
     fn key(&self) -> String {
         format!("{KIND}:{}", self.operation)
     }
+    fn loader_key(&self) -> String {
+        format!("{LOADER_KIND}:{}", self.operation)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -102,53 +106,126 @@ struct Observation {
         deserialize_with = "boundary::read_proof"
     )]
     predecessor_vote: Option<boundary::Proof>,
+    // A separate receipt lets a digest-only position gain the typed fact.
+    // Never change the encoding or overwrite the pin of an older position.
+    #[serde(skip)]
+    loader: Option<LoaderInstruction>,
+    #[serde(skip)]
+    loader_accounts: Option<String>,
 }
 
 fn read_digest<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Option<String>, D::Error> {
     let v = V::deserialize(d)?;
-    Ok(v.as_str()
-        .filter(|s| s.len() == 64 && s.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f')))
-        .map(str::to_owned))
+    Ok(hex32(&v).map(str::to_owned))
 }
 
-// Reuse the already fetched finalized transaction. Keep only a digest
-// of the top-level instruction, never the base58 data or arbitrary logs.
-fn instruction_digest(data: &V) -> Option<String> {
+fn hex32(v: &V) -> Option<&str> {
+    v.as_str()
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f')))
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+enum LoaderInstruction {
+    DeployWithMaxDataLen { max_data_len: u64 },
+    Other,
+}
+
+// Fixed-width bincode in the ordered SDK. An account list, instruction
+// offset or the presence of a buffer is never an instruction discriminator.
+fn deploy_bytes(max_data_len: u64) -> [u8; 12] {
+    let mut bytes = [0; 12];
+    bytes[..4].copy_from_slice(&2u32.to_le_bytes());
+    bytes[4..].copy_from_slice(&max_data_len.to_le_bytes());
+    bytes
+}
+
+fn inspect_instruction(data: &V, loader: bool) -> Option<(String, Option<LoaderInstruction>)> {
     let data = data.as_str()?;
     let mut decoded = [0u8; 1232]; // maximum transaction packet
     if data.len() > 2 * decoded.len() {
         return None;
     }
     let n = bs58::decode(data).onto(&mut decoded[..]).ok()?;
-    Some(sha(&decoded[..n]))
+    let instruction = loader.then(|| match &decoded[..n] {
+        [2, 0, 0, 0, length @ ..] if length.len() == 8 => LoaderInstruction::DeployWithMaxDataLen {
+            max_data_len: u64::from_le_bytes(length.try_into().unwrap()),
+        },
+        _ => LoaderInstruction::Other,
+    });
+    Some((sha(&decoded[..n]), instruction))
 }
 
 fn valid_key(s: &str) -> bool {
     (32..=44).contains(&s.len()) && bs58::decode(s).onto(&mut [0; 32]).ok() == Some(32)
 }
 
+// Match the worker's digest of every ordered (message index, public key)
+// pair, including repeats. The historical SDK resolves only static keys.
+fn deployment_accounts(message: &V, ix: &V) -> Option<String> {
+    let indices = ix["accounts"].as_array()?;
+    if !(8..=1232).contains(&indices.len()) {
+        return None;
+    }
+    let mut data = Vec::with_capacity(indices.len() * 33);
+    for index in indices {
+        let index = u8::try_from(index.as_u64()?).ok()?;
+        let field = message["accountKeys"][usize::from(index)].as_str()?;
+        let mut key = [0; 32];
+        if field.len() > 44 || bs58::decode(field).onto(&mut key).ok()? != key.len() {
+            return None;
+        }
+        data.push(index);
+        data.extend(key);
+    }
+    Some(sha(data))
+}
+
 impl Observation {
+    fn matches_loader(&self, view: &V) -> bool {
+        let worker = &view["diagnostic"]["worker_execution"]["matched"];
+        self.top_level_program == goal::UPGRADEABLE_LOADER
+            && worker["error"] == "InvalidAccountData"
+            && worker["bank_slot"] == self.site.slot
+            && worker["parent_slot"] == self.parent_slot
+            && self.instruction_comparison(view).is_some_and(|comparison| {
+                comparison["matches_worker_data"] == true
+                    && comparison["matches_worker_program"] == true
+            })
+    }
+
     fn instruction_comparison(&self, v: &V) -> Option<V> {
         let d = &v["diagnostic"];
         let w = &d["worker_execution"]["matched"];
         let digest = self.instruction_data_sha256.as_deref()?;
+        let loader = w["error"] == "InvalidAccountData"
+            && self.top_level_program == goal::UPGRADEABLE_LOADER;
         if w["slot"] != self.site.slot
             || w["entry"] != d["execution_mismatch"]["entry"]
             || w["signature_sha256"].as_str()? != self.site.signature_sha256.as_deref()?
             || w["instruction_index"] != self.site.instruction
-            || w["error"] != "ProgramFailedToComplete"
+            || (!loader && w["error"] != "ProgramFailedToComplete")
             || w["error"] != d["execution_mismatch"]["actual"]["Error"]["InstructionError"]["error"]
         {
             return None;
         }
         let program = hex::encode(bs58::decode(&self.top_level_program).into_vec().ok()?);
-        Some(json!({
+        let mut comparison = json!({
             "data_sha256": digest,
             "matches_worker_data": w["instruction_data_sha256"].as_str()? == digest,
             "matches_worker_program": w["program_id"].as_str()? == program,
-        }))
+        });
+        // Project from the checked receipts only. Keep the prior VM projection
+        // and the stored signed-position receipt byte-for-byte unchanged.
+        if loader {
+            w["entry"].as_u64()?;
+            comparison["program_id"] = json!(program);
+            comparison["worker_program_id"] = json!(hex32(&w["program_id"])?);
+            comparison["worker_data_sha256"] = json!(hex32(&w["instruction_data_sha256"])?);
+        }
+        Some(comparison)
     }
 
     fn valid(&self, site: &Site) -> bool {
@@ -192,13 +269,24 @@ impl Observation {
         if idx == 0 {
             return None;
         }
+        let program = msg["accountKeys"][usize::from(idx)].as_str()?;
+        let (instruction_data_sha256, loader) = inspect_instruction(
+            &instruction["data"],
+            program == goal::UPGRADEABLE_LOADER && site.signature_sha256.is_some(),
+        )
+        .map(|(digest, instruction)| (Some(digest), instruction))
+        .unwrap_or_default();
         let mut result = Self {
-            top_level_program: msg["accountKeys"][usize::from(idx)].as_str()?.into(),
+            top_level_program: program.into(),
             blockhash: block["blockhash"].as_str()?.into(),
             parent_slot: block["parentSlot"].as_u64()?,
             response_sha256: sha(data),
-            instruction_data_sha256: instruction_digest(&instruction["data"]),
+            instruction_data_sha256,
             predecessor_vote: None,
+            loader_accounts: loader
+                .as_ref()
+                .and_then(|_| deployment_accounts(msg, instruction)),
+            loader,
             site,
         };
         if !result.valid(&result.site) {
@@ -292,6 +380,88 @@ fn pinned<T: serde::de::DeserializeOwned>(
         .map(|data| (digest, data)))
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoaderCheck {
+    accounts_sha256: String,
+    position_sha256: String,
+    response_sha256: String,
+    instruction: LoaderInstruction,
+}
+
+impl LoaderCheck {
+    // On a fresh position these facts come from the very same response.
+    // On an old position recheck the exact block and instruction against the
+    // pinned position, even if the RPC's JSON encoding has changed.
+    fn commit(
+        c: &Connection,
+        current: &V,
+        expected: &str,
+        observed: &mut Observation,
+    ) -> Result<()> {
+        let site = &observed.site;
+        let key = site.loader_key();
+        if let Some(instruction) = observed.loader.take()
+            && let Some(accounts_sha256) = observed.loader_accounts.take()
+            && current["diagnostic"]["worker_execution"]["matched"]["accounts_sha256"]
+                == accounts_sha256
+            && !has_pin(c, &key)?
+            && let Some((digest, prior)) = pinned::<Observation>(c, site.epoch, KIND, &site.key())?
+            && digest == expected
+            && prior.valid(site)
+            && observed.valid(site)
+            && prior.blockhash == observed.blockhash
+            && prior.parent_slot == observed.parent_slot
+            && prior.matches_loader(current)
+            && observed.matches_loader(current)
+        {
+            let check = Self {
+                accounts_sha256,
+                position_sha256: digest,
+                response_sha256: observed.response_sha256.clone(),
+                instruction,
+            };
+            let pin = crate::state::evidence(c, site.epoch, LOADER_KIND, &check)?;
+            put(c, &key, &pin)?;
+        }
+        Ok(())
+    }
+}
+
+// Never trust a supplied projection or a typed label by itself. Reproduce
+// the canonical bytes and match the position and worker digests on every use.
+fn deployment(c: &Connection, o: &Observation, digest: &str, view: &V) -> Result<Option<V>> {
+    if o.matches_loader(view)
+        && let Some((pin, check)) =
+            pinned::<LoaderCheck>(c, o.site.epoch, LOADER_KIND, &o.site.loader_key())?
+        && hex32(&view["diagnostic"]["worker_execution"]["matched"]["accounts_sha256"])
+            == Some(check.accounts_sha256.as_str())
+        && check.position_sha256 == digest
+        && check.response_sha256.len() == 64
+        && check.response_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        && let LoaderInstruction::DeployWithMaxDataLen { max_data_len } = check.instruction
+        && o.instruction_data_sha256.as_ref() == Some(&sha(deploy_bytes(max_data_len)))
+    {
+        return Ok(Some(
+            json!({"instruction":"DeployWithMaxDataLen", "max_data_len":max_data_len, "accounts_sha256":check.accounts_sha256,
+            "receipt_sha256":pin}),
+        ));
+    }
+    Ok(None)
+}
+
+// Admission calls this on the checked, closed predecessor. Its operation can
+// differ from the current pointer during retirement. No RPC can run here.
+pub(crate) fn confirmed_deploy(c: &Connection, v: &V) -> Result<bool> {
+    if let Some(site) = Site::from_view(v)
+        && let Some((digest, o)) = pinned::<Observation>(c, site.epoch, KIND, &site.key())?
+        && o.valid(&site)
+    {
+        return Ok(deployment(c, &o, &digest, v)?.is_some());
+    }
+    Ok(false)
+}
+
 // Invalid optional evidence is never shown, and cannot make an otherwise
 // valid diagnostic unavailable. Keep the original checked result unchanged.
 pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
@@ -311,6 +481,15 @@ pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
                 && used + serde_json::to_vec(&comparison)?.len() + 40 <= DIAGNOSTIC_LIMIT
             {
                 extra["instruction_comparison"] = comparison;
+                if let Some(deploy) = deployment(c, &o, &digest, v)?
+                    && serde_json::to_vec(v)?.len()
+                        + serde_json::to_vec(&extra)?.len()
+                        + serde_json::to_vec(&deploy)?.len()
+                        + 64
+                        <= DIAGNOSTIC_LIMIT
+                {
+                    extra["loader"] = deploy;
+                }
             }
             if let Some(proof) = &o.predecessor_vote
                 && let Some((summary, link)) = proof.summary(&o, v)
@@ -347,6 +526,7 @@ pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
 
 enum Measurement {
     Position(Box<Observation>),
+    Loader(String, Box<Observation>),
     Rewards(rewards::Check),
     Activations(activations::Check),
 }
@@ -390,11 +570,15 @@ impl Probes {
         {
             db.transaction(|c| {
                 match result {
-                    Measurement::Position(obs)
+                    Measurement::Position(mut obs)
                         if obs.valid(&p.site) && !has_pin(c, &p.site.key())? =>
                     {
                         let digest = crate::state::evidence(c, p.site.epoch, KIND, &obs)?;
                         put(c, &p.site.key(), &digest)?;
+                        LoaderCheck::commit(c, current, &digest, &mut obs)?;
+                    }
+                    Measurement::Loader(digest, mut obs) if obs.valid(&p.site) => {
+                        LoaderCheck::commit(c, current, &digest, &mut obs)?;
                     }
                     Measurement::Rewards(check) => check.commit(c, &p.site, current)?,
                     Measurement::Activations(check) => check.commit(c, &p.site, current)?,
@@ -417,10 +601,25 @@ impl Probes {
         // transaction can already be committed but the opening block absent.
         enum Task {
             Position(Option<boundary::Target>),
+            Loader(String),
             Rewards(rewards::Query),
             Activations(activations::Query),
         }
         let (key, task) = match v.get("finalized_position") {
+            Some(position) if position["top_level_program"] == goal::UPGRADEABLE_LOADER => {
+                let Some((digest, prior)) =
+                    pinned::<Observation>(c, site.epoch, KIND, &site.key())?
+                else {
+                    return Ok(());
+                };
+                if position["receipt_sha256"] != digest
+                    || !prior.valid(&site)
+                    || !prior.matches_loader(v)
+                {
+                    return Ok(());
+                }
+                (site.loader_key(), Task::Loader(digest))
+            }
             Some(position) if position.get("opening_rewards").is_some() => {
                 let Some(query) = activations::Query::new(position) else {
                     return Ok(());
@@ -446,6 +645,9 @@ impl Probes {
         if let Ok(handle) = thread::Builder::new()
             .name("finalized-position".into())
             .spawn(move || match task {
+                Task::Loader(digest) => {
+                    fetch(query, None).map(|obs| Measurement::Loader(digest, Box::new(obs)))
+                }
                 Task::Activations(q) => q.fetch().map(Measurement::Activations),
                 Task::Rewards(q) => q.fetch().map(Measurement::Rewards),
                 Task::Position(target) => fetch(query, target)
@@ -622,6 +824,184 @@ mod tests {
             "matches_worker_program":true,"matches_worker_data":true})
         );
         Ok(())
+    }
+
+    fn loader_sample(n: u64, ticket: &str, bytes: &[u8]) -> (V, V) {
+        let (mut view, mut reply) = sample();
+        view["epoch"] = json!(n);
+        view["ticket"] = json!(ticket);
+        let mismatch = &mut view["diagnostic"]["execution_mismatch"];
+        mismatch["signature_sha256"] = json!(sha([42; 64]));
+        mismatch["actual"]["Error"]["InstructionError"]["error"] = json!("InvalidAccountData");
+        let program = goal::UPGRADEABLE_LOADER;
+        let message = &mut reply["result"]["transactions"][1]["transaction"]["message"];
+        message["accountKeys"][1] = json!(program);
+        message["accountKeys"][0] = json!(bs58::encode([42; 32]).into_string());
+        message["instructions"][1]["accounts"] = json!(vec![0; 8]);
+        message["instructions"][1]["data"] = json!(bs58::encode(bytes).into_string());
+        view["diagnostic"]["worker_execution"] = json!({"matched":{
+            "slot":127008001, "entry":3, "bank_slot":127008001, "parent_slot":127008000,
+            "signature_sha256":sha([42;64]), "instruction_index":1, "error":"InvalidAccountData",
+            "program_id":hex::encode(bs58::decode(program).into_vec().unwrap()),
+            "accounts_sha256":sha(([0u8].into_iter().chain([42;32])).cycle().take(8*33).collect::<Vec<_>>()),
+            "instruction_data_sha256":sha(bytes)
+        }});
+        (view, reply)
+    }
+
+    #[test]
+    fn loader_comparison_names_both_digests_and_requires_exact_signed_match() -> Result<()> {
+        let (_root, db, n, id) = engine::review_fixture(None)?;
+        let bytes = [2, 0, 0, 0, 0x34, 0x12, 0, 0, 0, 0, 0, 0];
+        let (view, rpc) = loader_sample(n, &id, &bytes);
+        ready(&view, &rpc)?.collect(&db, Some(&view))?;
+        let mut checked = view.clone();
+        attach(&db.conn, &mut checked)?;
+        let position = &checked["finalized_position"];
+        assert_eq!(position["retry_authorized"], false);
+        let comparison = &position["instruction_comparison"];
+        assert_eq!(comparison["matches_worker_data"], true);
+        assert_eq!(comparison["matches_worker_program"], true);
+        assert_eq!(comparison["program_id"], comparison["worker_program_id"]);
+        assert_eq!(comparison["worker_data_sha256"], sha(bytes));
+        assert_eq!(comparison["data_sha256"], sha(bytes));
+        assert_eq!(position["loader"]["instruction"], "DeployWithMaxDataLen");
+        assert_eq!(position["loader"]["max_data_len"], 0x1234);
+        assert!(confirmed_deploy(&db.conn, &view)?);
+        for (field, different) in [
+            ("program_id", "matches_worker_program"),
+            ("instruction_data_sha256", "matches_worker_data"),
+        ] {
+            let mut other = view.clone();
+            other["diagnostic"]["worker_execution"]["matched"][field] = json!(sha("wrong"));
+            attach(&db.conn, &mut other)?;
+            let f = &other["finalized_position"];
+            assert_eq!(f["instruction_comparison"][different], false);
+            assert!(f.get("loader").is_none());
+            assert!(!confirmed_deploy(&db.conn, &other)?);
+        }
+        for field in [
+            "entry",
+            "signature_sha256",
+            "instruction_index",
+            "parent_slot",
+            "accounts_sha256",
+            "bank_slot",
+            "program_id",
+            "instruction_data_sha256",
+            "error",
+        ] {
+            let mut stale = checked.clone();
+            stale["diagnostic"]["worker_execution"]["matched"][field] = V::Null;
+            assert!(!confirmed_deploy(&db.conn, &stale)?, "{field}");
+        }
+        for field in [
+            "ticket",
+            "attempt",
+            "operation",
+            "spec_sha256",
+            "receipt_sha256",
+        ] {
+            let mut stale = checked.clone();
+            stale[field] = json!("stale");
+            assert!(!confirmed_deploy(&db.conn, &stale)?, "{field}");
+        }
+        let mut probes = Probes::default();
+        probes.start(&db.conn, &checked)?;
+        assert!(probes.pending.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn loader_supplement_rechecks_prior_position_and_canonical_preimage() -> Result<()> {
+        let (_root, db, n, id) = engine::review_fixture(None)?;
+        let bytes = deploy_bytes(1_000_000);
+        let (view, rpc) = loader_sample(n, &id, &bytes);
+        let mut obs = compare(&view, &rpc).unwrap();
+        let site = obs.site.clone();
+        // Old receipt contains a digest but no instruction type or raw bytes.
+        let raw = serde_json::to_string(&obs)?;
+        assert!(!raw.contains("loader") && !raw.contains(&bs58::encode(bytes).into_string()));
+        let pin = crate::state::evidence(&db.conn, n, KIND, &obs)?;
+        put(&db.conn, &site.key(), &pin)?;
+        let mut projected = view.clone();
+        attach(&db.conn, &mut projected)?;
+        assert_eq!(
+            projected["finalized_position"]["instruction_comparison"]["matches_worker_data"],
+            true
+        );
+        assert!(projected["finalized_position"].get("loader").is_none());
+        projected["finalized_position"]["loader"] =
+            json!({"instruction":"DeployWithMaxDataLen","max_data_len":1_000_000});
+        assert!(!confirmed_deploy(&db.conn, &projected)?);
+
+        let mut wrong = rpc.clone();
+        wrong["result"]["blockhash"] = json!(bs58::encode([17; 32]).into_string());
+        LoaderCheck::commit(&db.conn, &view, &pin, &mut compare(&view, &wrong).unwrap())?;
+        LoaderCheck::commit(
+            &db.conn,
+            &view,
+            &sha("other"),
+            &mut compare(&view, &rpc).unwrap(),
+        )?;
+        for index in [json!(1), json!(2), json!(-1), V::Null] {
+            let mut wrong = rpc.clone();
+            wrong["result"]["transactions"][1]["transaction"]["message"]["instructions"][1]["accounts"]
+                [0] = index;
+            LoaderCheck::commit(&db.conn, &view, &pin, &mut compare(&view, &wrong).unwrap())?;
+        }
+        assert!(!has_pin(&db.conn, &site.loader_key())?);
+        LoaderCheck::commit(&db.conn, &view, &pin, &mut obs)?;
+        assert!(confirmed_deploy(&db.conn, &view)?);
+        let (same_pin, prior) = pinned::<Observation>(&db.conn, n, KIND, &site.key())?.unwrap();
+        assert_eq!(same_pin, pin);
+        assert_eq!(serde_json::to_string(&prior)?, raw);
+        let bad = LoaderCheck {
+            accounts_sha256: view["diagnostic"]["worker_execution"]["matched"]["accounts_sha256"]
+                .as_str()
+                .unwrap()
+                .into(),
+            position_sha256: pin,
+            response_sha256: sha("response"),
+            instruction: LoaderInstruction::DeployWithMaxDataLen {
+                max_data_len: 1_000_001,
+            },
+        };
+        let forged = crate::state::evidence(&db.conn, n, LOADER_KIND, &bad)?;
+        put(&db.conn, &site.loader_key(), &forged)?;
+        assert!(!confirmed_deploy(&db.conn, &projected)?);
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_exact_twelve_byte_loader_instruction_is_a_deployment() {
+        let exact = deploy_bytes(1234);
+        let mut wrong_tag = exact;
+        wrong_tag[0] = 3;
+        for bytes in [
+            wrong_tag.to_vec(),
+            exact[..11].to_vec(),
+            [exact.as_slice(), &[0]].concat(),
+        ] {
+            let (v, rpc) = loader_sample(290, "T", &bytes);
+            assert_eq!(
+                compare(&v, &rpc).unwrap().loader,
+                Some(LoaderInstruction::Other)
+            );
+        }
+        let (mut v, mut rpc) = loader_sample(290, "T", &exact);
+        rpc["result"]["transactions"][1]["transaction"]["message"]["accountKeys"][1] =
+            json!(PROGRAM);
+        let wrong = compare(&v, &rpc).unwrap();
+        assert!(wrong.loader.is_none() && wrong.instruction_comparison(&v).is_none());
+        rpc["result"]["transactions"][1]["transaction"]["message"]["accountKeys"][1] =
+            json!(goal::UPGRADEABLE_LOADER);
+        v["diagnostic"]["execution_mismatch"]
+            .as_object_mut()
+            .unwrap()
+            .remove("signature_sha256");
+        let unsigned = compare(&v, &rpc).unwrap();
+        assert!(unsigned.loader.is_none() && unsigned.instruction_comparison(&v).is_none());
     }
 
     #[test]

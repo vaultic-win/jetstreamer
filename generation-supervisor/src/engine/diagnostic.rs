@@ -455,7 +455,7 @@ fn launch(
         let previous = effect(db, prior.operation)?;
         let mut proposed = previous.clone();
         proposed.image = hash.into();
-        proposed.trace_sender = Some(capture::sender_for(grant, Some(upgrade)));
+        proposed.trace_sender = Some(capture::sender_for(grant, Some(upgrade), n));
         if !upgrade.permits(&previous, &proposed) {
             return Ok(false);
         }
@@ -464,7 +464,7 @@ fn launch(
         release
             .trace_sender
             .as_ref()
-            .map(|grant| capture::sender_for(grant, None))
+            .map(|grant| capture::sender_for(grant, None, n))
     };
     let queue = get::<Value>(&db.conn, &format!("repair:{ticket}"))?.unwrap_or_default();
     let agent = get::<Value>(&db.conn, &format!("lane-agent:{ticket}"))?.unwrap_or_default();
@@ -583,6 +583,15 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
                      json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.freeze.accounts_delta_hash') IS 'text' AND
                      json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.freeze.reward_records_sha256') IS 'text' AND
                      json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.transition.rewards') IS 'object')
+              WHEN json_extract(d.spec,'$.trace_sender.loader_worker') IS NOT NULL THEN 1
+              WHEN json_extract(d.spec,'$.trace_sender.worker_trace') IS NOT NULL
+                    AND json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'InvalidAccountData' THEN
+                NOT (json_extract(d.result,'$.exit') IS 1 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError.error') IS 'InvalidAccountData' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.program_id') IS ?5 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.loader') IS NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vm') IS NULL)
               WHEN json_extract(d.spec,'$.trace_sender.elf_worker') IS NOT NULL THEN 1
               WHEN json_extract(d.spec,'$.trace_sender.worker_trace') IS NOT NULL
                     AND json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'ProgramFailedToComplete' THEN
@@ -634,7 +643,8 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
             capture::VOTE_PROGRAM,
             planner::SLOTS,
             capture::TURBINE_EPOCH,
-            capture::TURBINE_SLOT
+            capture::TURBINE_SLOT,
+            executor::UPGRADEABLE_LOADER
         ],
         |r| {
             Ok((

@@ -99,6 +99,43 @@ fn elf_probe_keeps_dump_positions_separate_from_execution_pc() -> io::Result<()>
     Ok(())
 }
 
+#[cfg(feature = "passive-loader-observer")]
+#[test]
+fn loader_probe_sends_one_validation_failure_without_a_vm() -> io::Result<()> {
+    let packet = probe("--probe-worker-loader-v1")?;
+    assert_eq!(packet["error"], "InvalidAccountData");
+    assert_eq!(packet["account_count"], 8);
+    assert_eq!(
+        packet["program_id"],
+        "02a8f6914e88a1b0e210153ef763ae2b00c2b93d16c124d2c0537a1004800000"
+    );
+    assert!(packet["vm"].is_null());
+    assert_eq!(
+        packet["loader"],
+        serde_json::json!({
+            "step": "FromElf",
+            "max_data_len": 2048,
+            "program_len": 1024,
+            "program_sha256": "0c".repeat(32),
+            "flags": {
+                "reject_unresolved_syscalls": true,
+                "reject_section_virtual_address_file_offset_mismatch": true,
+                "verify_mul64_imm_nonzero": false,
+                "verify_shift32_imm": true,
+                "reject_all_writable_sections": true
+            },
+            "elf": {
+                "kind": "UnresolvedSymbol",
+                "instruction": 37,
+                "file_offset": 64,
+                "symbol_sha256": "0b".repeat(32)
+            }
+        })
+    );
+    Ok(())
+}
+
+#[cfg(not(feature = "passive-loader-observer"))]
 #[test]
 fn turbine_probe_reuses_the_freeze_packet() -> io::Result<()> {
     let packet = probe("--probe-worker-turbine-v1")?;

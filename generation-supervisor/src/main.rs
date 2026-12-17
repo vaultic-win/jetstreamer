@@ -78,6 +78,13 @@ struct QualifyTraceArgs {
     turbine_worker_sha256: Option<String>,
     #[arg(long, requires = "turbine_worker")]
     turbine_worker_revision: Option<String>,
+    /// Additional v1.8.11 observer for loader validation failures.
+    #[arg(long, requires_all = ["elf_worker", "loader_worker_sha256", "loader_worker_revision"])]
+    loader_worker: Option<PathBuf>,
+    #[arg(long, requires = "loader_worker", value_parser=parse_review)]
+    loader_worker_sha256: Option<String>,
+    #[arg(long, requires = "loader_worker")]
+    loader_worker_revision: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -561,6 +568,9 @@ fn main() -> Result<()> {
                 turbine_worker,
                 turbine_worker_sha256,
                 turbine_worker_revision,
+                loader_worker,
+                loader_worker_sha256,
+                loader_worker_revision,
             } = *args;
             let db = State::open(&dir, None, false)?;
             let cfg = engine::load_config(&db, &config, &config_sha256)?;
@@ -611,6 +621,15 @@ fn main() -> Result<()> {
                 turbine_worker_revision,
             ) {
                 sender = sender.with_turbine_worker(
+                    &cfg.replay,
+                    replay::Bound { path, sha256 },
+                    revision,
+                )?;
+            }
+            if let (Some(path), Some(sha256), Some(revision)) =
+                (loader_worker, loader_worker_sha256, loader_worker_revision)
+            {
+                sender = sender.with_loader_worker(
                     &cfg.replay,
                     replay::Bound { path, sha256 },
                     revision,
@@ -1024,16 +1043,22 @@ mod commands {
     #[test]
     fn elf_qualification_requires_all_four_observer_pins() {
         for count in 0..=4 {
-            check_observer_pins(count);
+            check_observer_pins(count, false);
         }
     }
 
     #[test]
     fn turbine_qualification_requires_all_five_observer_pins() {
-        check_observer_pins(5);
+        check_observer_pins(5, false);
     }
 
-    fn check_observer_pins(count: usize) {
+    #[test]
+    fn loader_qualification_requires_elf_and_allows_a_separate_turbine_pin() {
+        check_observer_pins(4, true);
+        check_observer_pins(5, true);
+    }
+
+    fn check_observer_pins(count: usize, loader: bool) {
         let digest = "1".repeat(64);
         let revision = "a".repeat(40);
         let base: [&str; 12] = [
@@ -1070,20 +1095,32 @@ mod commands {
         let parse = |args: &[[&str; 2]]| {
             Cli::try_parse_from(base.into_iter().chain(args.iter().flatten().copied()))
         };
-        let chain = &pins[..3 * count];
-        assert!(parse(chain).is_ok());
+        let mut chain = pins[..3 * count].to_vec();
+        if loader {
+            chain.extend([
+                ["--loader-worker", "/loader"],
+                ["--loader-worker-sha256", &digest],
+                ["--loader-worker-revision", &revision],
+            ]);
+        }
+        assert!(parse(&chain).is_ok());
         for (i, pin) in chain.iter().enumerate() {
-            let mut partial = chain.to_vec();
+            let mut partial = chain.clone();
             partial.remove(i);
             assert!(parse(&partial).is_err(), "missing {}", pin[0]);
         }
         for start in (0..chain.len().saturating_sub(3)).step_by(3) {
-            let mut skipped = chain.to_vec();
+            let mut skipped = chain.clone();
             skipped.drain(start..start + 3);
-            assert!(parse(&skipped).is_err(), "skipped {}", chain[start][0]);
+            assert_eq!(
+                parse(&skipped).is_ok(),
+                chain[start][0] == "--turbine-worker",
+                "skipped {}",
+                chain[start][0]
+            );
         }
         for index in (1..chain.len()).step_by(3) {
-            let mut invalid = chain.to_vec();
+            let mut invalid = chain.clone();
             invalid[index][1] = "not-a-sha256";
             assert!(parse(&invalid).is_err(), "invalid {}", chain[index][0]);
         }

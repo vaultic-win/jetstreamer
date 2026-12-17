@@ -9,7 +9,7 @@ use std::{
     rc::Rc,
 };
 
-// Only failed VM executions allocate entries. Drop excess observations, never
+// Only failures allocate entries. Drop excess observations, never
 // reuse another transaction's entry if a wave exhausts the diagnostic budget.
 const MAX_FAILURES: usize = 4096;
 
@@ -36,16 +36,61 @@ pub struct VmFailure {
     pub use_jit: bool,
 }
 
+/// A direct upgradeable-loader deployment, before any VM ran. Only the
+/// validation steps have an executable input and an actual rbpf config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoaderFailure {
+    pub max_data_len: usize,
+    pub step: DeployStep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeployStep {
+    ProgramState,
+    BufferState,
+    InvalidBuffer,
+    NativeInvoke,
+    FromElf(LoaderProgram, ElfFailure),
+    Verify(LoaderProgram, VerifierFailure),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoaderProgram {
+    pub len: usize,
+    pub sha256: [u8; 32],
+    pub reject_unresolved_syscalls: bool,
+    pub reject_section_virtual_address_file_offset_mismatch: bool,
+    pub verify_mul64_imm_nonzero: bool,
+    pub verify_shift32_imm: bool,
+    pub reject_all_writable_sections: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifierFailure {
+    pub kind: &'static str,
+    pub instruction: Option<usize>,
+}
+
 #[derive(Default)]
-pub struct WaveFailures(Vec<(usize, u8, VmFailure)>);
+pub struct WaveFailures {
+    vm: Vec<(usize, u8, VmFailure)>,
+    loader: Vec<(usize, u8, LoaderFailure)>,
+}
 
 impl WaveFailures {
     /// Indices are local to the Bank batch and the top-level transaction message.
     pub fn get(&self, batch_index: usize, instruction_index: u8) -> Option<&VmFailure> {
-        self.0
+        self.vm
             .binary_search_by_key(&(batch_index, instruction_index), |(tx, ix, _)| (*tx, *ix))
             .ok()
-            .map(|i| &self.0[i].2)
+            .map(|i| &self.vm[i].2)
+    }
+
+    pub fn loader(&self, batch_index: usize, instruction_index: u8) -> Option<&LoaderFailure> {
+        self.loader
+            .binary_search_by_key(&(batch_index, instruction_index), |(tx, ix, _)| (*tx, *ix))
+            .ok()
+            .map(|i| &self.loader[i].2)
     }
 }
 
@@ -71,6 +116,7 @@ struct Pending {
 #[derive(Default)]
 struct State {
     pending: Option<Pending>,
+    loader: Option<LoaderFailure>,
     failures: WaveFailures,
 }
 
@@ -162,20 +208,40 @@ pub fn record(failure: VmFailure, error: &InstructionError) {
     });
 }
 
+/// Called exclusively on direct DeployWithMaxDataLen errors. Loader errors
+/// cannot be forwarded through a VM frame. An error that crosses a CPI is
+/// accounted for by the VM channel alone.
+pub fn record_loader(failure: LoaderFailure) {
+    WAVE.with(|wave| {
+        if let Some(state) = wave.borrow_mut().as_mut() {
+            state.loader = Some(failure);
+        }
+    });
+}
+
 /// The Bank enumerates every batch slot, including pre-execution failures.
 /// Only accept a VM failure that reached the top level and survived the Bank's
 /// final result checks. Consume it even when the transaction succeeded.
 pub(crate) fn finish_transaction(batch_index: usize, result: &Result<(), TransactionError>) {
     WAVE.with(|wave| {
         if let Some(state) = wave.borrow_mut().as_mut() {
+            if let (
+                Some(loader),
+                Err(TransactionError::InstructionError(ix, InstructionError::InvalidAccountData)),
+            ) = (state.loader.take(), result)
+            {
+                if state.failures.loader.len() < MAX_FAILURES {
+                    state.failures.loader.push((batch_index, *ix, loader));
+                }
+            }
             if let (Some(pending), Err(TransactionError::InstructionError(ix, error))) =
                 (state.pending.take(), result)
             {
                 if pending.depth == 1
                     && pending.error == error_key(error)
-                    && state.failures.0.len() < MAX_FAILURES
+                    && state.failures.vm.len() < MAX_FAILURES
                 {
-                    state.failures.0.push((batch_index, *ix, pending.failure));
+                    state.failures.vm.push((batch_index, *ix, pending.failure));
                 }
             }
         }
@@ -295,7 +361,7 @@ mod tests {
         record(outer, &Trap);
         finish_error(5, 2, Trap);
         let errors = scope.finish();
-        assert_eq!(errors.0.len(), 2);
+        assert_eq!(errors.vm.len(), 2);
         assert_eq!(errors.get(1, 2), Some(&outer));
         assert_eq!(errors.get(5, 2), Some(&outer));
     }
@@ -320,7 +386,49 @@ mod tests {
         let errors = scope.finish();
         assert_eq!(errors.get(0, 0), None);
         assert_eq!(errors.get(1, 0), Some(&first));
-        assert!(capture_wave().finish().0.is_empty());
+        assert!(capture_wave().finish().vm.is_empty());
+    }
+
+    #[test]
+    fn loader_only_survives_matching_bank_results_in_the_same_wave() {
+        let loader = LoaderFailure {
+            max_data_len: 1024,
+            step: DeployStep::BufferState,
+        };
+        record_loader(loader);
+        let wave = capture_wave();
+        finish_error(0, 1, InstructionError::InvalidAccountData);
+        record_loader(loader);
+        finish_error(1, 1, Trap);
+        record_loader(loader);
+        finish_transaction(2, &Ok(()));
+        finish_error(3, 1, InstructionError::InvalidAccountData);
+        record_loader(loader);
+        finish_error(5, 1, InstructionError::InvalidAccountData);
+        finish_error(6, 1, InstructionError::InvalidAccountData);
+        let failures = wave.finish();
+        assert_eq!(failures.loader.len(), 1);
+        assert_eq!(failures.loader(5, 1), Some(&loader));
+        assert_eq!(failures.loader(5, 0), None);
+        assert_eq!(failures.get(5, 1), None);
+    }
+
+    #[test]
+    fn loader_budget_does_not_evict_vm_failures() {
+        let wave = capture_wave();
+        for tx in 0..=MAX_FAILURES {
+            record_loader(LoaderFailure {
+                max_data_len: tx,
+                step: DeployStep::InvalidBuffer,
+            });
+            finish_error(tx, 1, InstructionError::InvalidAccountData);
+        }
+        record(failure(1), &Trap);
+        finish_error(MAX_FAILURES + 1, 0, Trap);
+        let failures = wave.finish();
+        assert_eq!(failures.loader.len(), MAX_FAILURES);
+        assert_eq!(failures.loader(MAX_FAILURES, 1), None);
+        assert_eq!(failures.vm.len(), 1);
     }
 
     #[test]
@@ -332,7 +440,7 @@ mod tests {
             finish_error(tx, 0, Trap);
         }
         let errors = scope.finish();
-        assert_eq!(errors.0.len(), MAX_FAILURES);
+        assert_eq!(errors.vm.len(), MAX_FAILURES);
         assert_eq!(errors.get(0, 0), Some(&vm));
         assert_eq!(errors.get(MAX_FAILURES, 0), None);
     }

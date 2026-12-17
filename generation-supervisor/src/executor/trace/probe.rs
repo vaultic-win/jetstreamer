@@ -194,6 +194,15 @@ pub(crate) fn check_turbine_worker(worker: &Bound) -> Result<()> {
     )
 }
 
+pub(crate) fn check_loader_worker(worker: &Bound) -> Result<()> {
+    check_elf_worker(worker)?;
+    check_packet(
+        worker,
+        "--probe-worker-loader-v1",
+        wire::Observation::loader_probe(),
+    )
+}
+
 fn check_packet(worker: &Bound, flag: &str, expected: wire::Observation) -> Result<()> {
     let (rx, out, err) = invoke(worker, flag, wire::FD_ENV)?;
     verify_packet(rx, &out, &err, expected)
@@ -323,12 +332,30 @@ mod tests {
     }
 
     #[test]
+    fn loader_probe_rejects_missing_evidence_or_another_program() -> Result<()> {
+        let expected = wire::Observation::loader_probe();
+        for digest in [None, Some("ab".repeat(32))] {
+            let mut changed = expected.clone();
+            match digest {
+                None => changed.loader = None,
+                Some(hash) => changed.loader.as_mut().unwrap().program_sha256 = Some(hash),
+            }
+            assert!(changed.valid());
+            let (rx, tx) = UnixDatagram::pair()?;
+            tx.send(&serde_json::to_vec(&changed)?)?;
+            assert!(verify_packet(rx, b"", b"", expected.clone()).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn each_worker_probe_requires_one_matching_packet_and_no_other_output() -> Result<()> {
         let packets = [
             wire::Observation::probe(),
             wire::Observation::boundary_probe(),
             wire::Observation::freeze_probe(),
             wire::Observation::elf_probe(),
+            wire::Observation::loader_probe(),
         ];
         for (i, expected) in packets.iter().enumerate() {
             let run = |sent: &[wire::Observation], out: &[u8], err: &[u8]| {

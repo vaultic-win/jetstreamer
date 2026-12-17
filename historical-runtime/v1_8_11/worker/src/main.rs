@@ -234,6 +234,7 @@ fn main() -> io::Result<()> {
         (Some(arg), None) if arg == "--probe-worker-freeze-v1" => {
             Some(observation_wire::Observation::freeze_probe())
         }
+        #[cfg(not(feature = "passive-loader-observer"))]
         (Some(arg), None) if arg == "--probe-worker-turbine-v1" => {
             use solana_runtime::bank::mainnet_turbine_peers_shuffle_feature as turbine;
             use solana_sdk::{feature_set::FeatureSet, genesis_config::ClusterType};
@@ -247,6 +248,17 @@ fn main() -> io::Result<()> {
                 std::process::exit(1);
             }
             Some(observation_wire::Observation::freeze_probe())
+        }
+        #[cfg(feature = "passive-loader-observer")]
+        (Some(arg), None) if arg == "--probe-worker-loader-v1" => {
+            use solana_runtime::bank::mainnet_turbine_peers_shuffle_feature as turbine;
+            use solana_sdk::{feature_set::FeatureSet, genesis_config::ClusterType};
+            let mut features = FeatureSet::default();
+            turbine::register(ClusterType::MainnetBeta, &mut features);
+            if features.inactive.contains(&turbine::id()) || features.is_active(&turbine::id()) {
+                std::process::exit(1);
+            }
+            Some(observation_wire::Observation::loader_probe())
         }
         (Some(arg), None) if arg == "--probe-worker-elf-v1" => {
             Some(observation_wire::Observation::elf_probe())
@@ -484,7 +496,7 @@ mod tests {
     use std::convert::TryInto;
 
     #[test]
-    fn turbine_activation_writes_once_at_the_first_child_in_a_new_epoch() {
+    fn turbine_activation_is_isolated_from_passive_loader_diagnostics() {
         use solana_runtime::bank::{mainnet_turbine_peers_shuffle_feature, Bank};
         use solana_sdk::{
             feature::{self, Feature},
@@ -499,12 +511,23 @@ mod tests {
         let pending = feature::create_account(&Feature::default(), 1_000_000);
         genesis.add_account(id, pending.clone());
         let parent = Arc::new(Bank::new(&genesis));
-        assert!(parent.feature_set.inactive.contains(&id));
+        let passive = cfg!(feature = "passive-loader-observer");
+        assert_eq!(parent.feature_set.inactive.contains(&id), !passive);
         assert_eq!(parent.get_account(&id).unwrap(), pending);
 
         // Skip the first possible slot. The activation slot comes from the actual child.
         let slot = genesis.epoch_schedule.get_first_slot_in_epoch(1) + 1;
         let child = Arc::new(Bank::new_from_parent(&parent, &Pubkey::default(), slot));
+        if passive {
+            assert_eq!(child.feature_set.activated_slot(&id), None);
+            assert_eq!(child.get_account(&id).unwrap(), pending);
+            let (_, writes) = child
+                .accounts()
+                .accounts_db
+                .ordered_account_writes_since(slot, 0);
+            assert!(!writes.iter().any(|write| write.pubkey == id));
+            return;
+        }
         assert_eq!(child.feature_set.activated_slot(&id), Some(slot));
         assert!(!child.feature_set.inactive.contains(&id));
         let (account, modified) = child.get_account_modified_slot(&id).unwrap();

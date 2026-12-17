@@ -1,18 +1,19 @@
 //! Lossy replay evidence, deliberately outside the historical protocol.
 //! Never wait for or read from a guardian, and never use stderr as a fallback.
 use crate::observation_wire::{
-    Account, Boundary, Cursor, Elf, Freeze, Observation, Rewards, Transition, Vm, Vote, VoteStatus,
-    FD_ENV, MAX_FRAME, MAX_KEYS, MAX_VOTE_SLOTS,
+    Account, Boundary, Cursor, Elf, Freeze, Loader, LoaderFlags, LoaderStep, Observation, Rewards,
+    Transition, Verifier, Vm, Vote, VoteStatus, FD_ENV, MAX_FRAME, MAX_KEYS, MAX_VOTE_SLOTS,
 };
 use jetstreamer_historical_protocol::{AccountWrite, InstructionError};
 use solana_runtime::{
     bank::{Bank, RewardInfo, RewardType},
-    vm_failure::VmFailure,
+    vm_failure::{DeployStep, ElfFailure, LoaderFailure, VmFailure},
 };
 use solana_sdk::{
     account::from_account,
-    feature_set,
+    bpf_loader_upgradeable, feature_set,
     hash::{hash, Hasher},
+    loader_upgradeable_instruction::UpgradeableLoaderInstruction,
     program_utils::limited_deserialize,
     pubkey::Pubkey,
     sysvar::{slot_hashes, slot_hashes::SlotHashes},
@@ -264,6 +265,7 @@ impl Trace {
         instruction_index: u8,
         error: &InstructionError,
         vm: Option<&VmFailure>,
+        loader: Option<&LoaderFailure>,
     ) {
         if let Some(mut frame) = project(
             bank,
@@ -273,6 +275,7 @@ impl Trace {
             instruction_index,
             error,
             vm,
+            loader,
         ) {
             if self.boundary.is_some() {
                 self.attach_boundary(&mut frame, &mut [0; MAX_FRAME]);
@@ -360,6 +363,7 @@ fn project(
     instruction_index: u8,
     error: &InstructionError,
     vm: Option<&VmFailure>,
+    loader: Option<&LoaderFailure>,
 ) -> Option<Observation> {
     let message = &transaction.message;
     let ix = message.instructions.get(instruction_index as usize)?;
@@ -394,6 +398,22 @@ fn project(
             });
         }
     }
+    // Match the recorded deploy to the original top-level instruction. A
+    // mismatch drops only the optional detail, never the basic observation.
+    let loader = loader
+        .filter(|failure| {
+            cfg!(feature = "passive-loader-observer")
+                && vm.is_none()
+                && matches!(error, InstructionError::InvalidAccountData)
+                && bpf_loader_upgradeable::check_id(program_id)
+                && account_count >= 8
+                && matches!(
+                    limited_deserialize(&ix.data),
+                    Ok(UpgradeableLoaderInstruction::DeployWithMaxDataLen { max_data_len })
+                        if max_data_len == failure.max_data_len
+                )
+        })
+        .map(Loader::from);
     Some(Observation {
         version: 1,
         slot: bank.slot(),
@@ -414,6 +434,7 @@ fn project(
         parent_hash: hex(bank.parent_hash().as_ref()),
         vote,
         vm: vm.map(Vm::from),
+        loader,
     })
 }
 
@@ -428,12 +449,55 @@ impl From<&VmFailure> for Vm {
             units_before: v.units_before,
             units_after: v.units_after,
             use_jit: v.use_jit,
-            elf: v.elf.map(|elf| Elf {
-                kind: elf.kind.into(),
-                instruction: elf.instruction.map(|n| n as u64),
-                file_offset: elf.file_offset.map(|n| n as u64),
-                symbol_sha256: elf.symbol_sha256.map(|sha| hex(&sha)),
+            elf: v.elf.map(Elf::from),
+        }
+    }
+}
+
+impl From<ElfFailure> for Elf {
+    fn from(elf: ElfFailure) -> Self {
+        Self {
+            kind: elf.kind.into(),
+            instruction: elf.instruction.map(|n| n as u64),
+            file_offset: elf.file_offset.map(|n| n as u64),
+            symbol_sha256: elf.symbol_sha256.map(|sha| hex(&sha)),
+        }
+    }
+}
+
+impl From<&LoaderFailure> for Loader {
+    fn from(failure: &LoaderFailure) -> Self {
+        let (step, program, elf, verifier) = match failure.step {
+            DeployStep::ProgramState => (LoaderStep::ProgramState, None, None, None),
+            DeployStep::BufferState => (LoaderStep::BufferState, None, None, None),
+            DeployStep::InvalidBuffer => (LoaderStep::InvalidBuffer, None, None, None),
+            DeployStep::NativeInvoke => (LoaderStep::NativeInvoke, None, None, None),
+            DeployStep::FromElf(p, e) => (LoaderStep::FromElf, Some(p), Some(Elf::from(e)), None),
+            DeployStep::Verify(p, v) => (
+                LoaderStep::Verify,
+                Some(p),
+                None,
+                Some(Verifier {
+                    kind: v.kind.into(),
+                    instruction: v.instruction.map(|n| n as u64),
+                }),
+            ),
+        };
+        Self {
+            step,
+            max_data_len: failure.max_data_len as u64,
+            program_len: program.map(|p| p.len as u64),
+            program_sha256: program.map(|p| hex(&p.sha256)),
+            flags: program.map(|p| LoaderFlags {
+                reject_unresolved_syscalls: p.reject_unresolved_syscalls,
+                reject_section_virtual_address_file_offset_mismatch: p
+                    .reject_section_virtual_address_file_offset_mismatch,
+                verify_mul64_imm_nonzero: p.verify_mul64_imm_nonzero,
+                verify_shift32_imm: p.verify_shift32_imm,
+                reject_all_writable_sections: p.reject_all_writable_sections,
             }),
+            elf,
+            verifier,
         }
     }
 }

@@ -12,6 +12,19 @@ use std::process::{Child, ChildStdin};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 
+pub(in crate::recovery) const UPGRADEABLE_LOADER: &str =
+    "BPFLoaderUpgradeab1e11111111111111111111111";
+
+const LOADER_GUIDANCE: &str = concat!(
+    "For InvalidAccountData, check finalized_position.instruction_comparison for separate program and instruction digest matches. ",
+    "Only finalized_position.loader confirms a matching top-level DeployWithMaxDataLen from the canonical encoding. An account layout alone cannot do so. ",
+    "diagnostic.worker_execution.matched.loader describes a direct local deployment failure before VM execution. ",
+    "Its step distinguishes ProgramState, BufferState, InvalidBuffer and NativeInvoke from executable validation. ",
+    "For FromElf or Verify use the recorded elf or verifier classification and feature flags. Instruction numbers are dump indices. ",
+    "program_len and program_sha256 describe the local program bytes after the buffer header. Compare max_data_len separately with the requested deployment capacity. ",
+    "These commitments do not prove historical buffer contents. Absent steps or hashes are unknown. Never request raw program, account or instruction bytes."
+);
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Outcome {
@@ -948,6 +961,12 @@ pub(crate) fn run(
     let failure = &context["request"]["incident"];
     let mut note = capture_note(failure);
     if context["request"].get("diagnostic_replay").is_some() {
+        if context["request"]["diagnostic_replay"]["diagnostic"]["execution_mismatch"]["actual"]["Error"]
+            ["InstructionError"]["error"]
+            == "InvalidAccountData"
+        {
+            note["loader_guidance"] = json!(LOADER_GUIDANCE);
+        }
         note["diagnostic_guidance"] = json!(
             "The original incident and the isolated diagnostic_replay are separate runs. Compare their evidence and use any checked stderr excerpt from the diagnostic. Only execution_mismatch provides typed expected and actual outcomes. If absent, do not infer either value from masked text. worker_execution.matched joins a worker instruction to the current parent entry, transaction offset, signature digest, instruction index and exact error. Use its Bank, vote and VM fields when present. The worker observes instruction errors broadly, including InvalidAccountData. Custom(2) is program-specific. For a vote mismatch, vote.boundary can show the frozen opening Bank, its preceding Bank and child-construction writes (excluding entries and freeze). Missing totals are unknown. Compare predecessor_vote only with boundary.parent_hash, never with a PoH blockhash. A signed vote is corroboration only. In finalized_position.worker_link the instruction data digest and previous PoH blockhash are exact worker matches at the failed instruction and its parent respectively. opening_rewards compares finalized staking and voting counts and lamports to local transition totals. Equal totals alone cannot establish agreement on individual balances. When available, matches_local_records also compares the sorted staking and voting credits by type, account, lamports and post-balance. It excludes commission, fees and rent. vote.boundary.freeze captures the local accounts delta hash and any hard-fork extension used to compute bank_hash. These are local inputs only. A missing comparison is unknown. request_more_time alone cannot retrieve uncaptured history. Report only work you can do with the supplied evidence. last_wave is a pre-execution cursor and can run ahead of verification. Program keys and hashes are hex, the public program is base58. A VM program can be an inner invocation. For ElfError, vm.elf gives the typed loader detail when available. UnresolvedSymbol uses the ELF dump instruction number and byte offset, not a runtime PC. symbol_sha256 hashes the reported label, which can be Unknown. finalized_position.instruction_comparison compares the top-level program and instruction bytes only. It cannot establish full message equality. Account keys and voted slots are bounded. Missing packets, missing VM details or an unmatched wave cannot establish execution or a cause. The diagnostic worker may have separate instrumentation. No observation is authority to retry. If present, finalized_position compares the top-level instruction at the same slot and transaction offset on public finalized mainnet. Unless signature_matched is true, this is a positional lead only. It cannot identify a nested error source, prove a cause or authorize retry. feature_activations lists surviving feature accounts whose finalized activation slot equals the failing boundary. It cannot prove a missing local write or a historical account hash. The v1.8.11 SDK lacks turbine_peers_shuffle. A diagnostic with turbine_observer can process its native pending activation. Compare against the prior failure before drawing conclusions. A closed queue alone cannot explain why the receiver exited. While the replay runs, investigate from available facts. Progress is not a failure location. A timeout, interruption or successful reproduction attempt does not establish a fix or authorize a production retry."
         );

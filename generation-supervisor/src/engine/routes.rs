@@ -189,6 +189,18 @@ fn running_renewal(
                 prior.turbine_worker = None;
                 &prior == old
             }
+            (Some(old), Some(new))
+                if old.worker_trace.is_some()
+                    && old.boundary_worker.is_some()
+                    && old.freeze_worker.is_some()
+                    && old.elf_worker.is_some()
+                    && old.loader_worker.is_none()
+                    && new.loader_worker.is_some() =>
+            {
+                let mut prior = new.clone();
+                prior.loader_worker = None;
+                &prior == old
+            }
             _ => false,
         };
         let mut expected = serde_json::to_value(active)?;
@@ -704,6 +716,12 @@ pub(super) fn report(
                 "base_worker_sha256":observer.base_worker_sha256
             });
         }
+        if let Some(observer) = &sender.loader_worker {
+            data["trace_sender"]["loader_worker"] = json!({
+                "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
+                "base_worker_sha256":observer.base_worker_sha256
+            });
+        }
         if let Some(observer) = sender.default_observers().next_back() {
             data["trace_sender"]["diagnostic_worker"] = json!({
                 "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
@@ -935,6 +953,7 @@ mod tests {
             freeze_worker: None,
             elf_worker: None,
             turbine_worker: None,
+            loader_worker: None,
             worker_trace: None,
             node: replay::Bound {
                 path: tmp.path().join("new"),
@@ -1023,6 +1042,50 @@ mod tests {
         assert_ne!(next.runtime_hash(&turbine)?, next.runtime_hash(&elf)?);
         assert!(running_renewal(&db, &next, &frozen, &next, &turbine).is_err());
         assert!(running_renewal(&db, &next, &turbine, &next, &elf).is_err());
+        let mut loader = elf.clone();
+        loader.trace_sender.as_mut().unwrap().loader_worker = Some(executor::WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("loader-observer"),
+                sha256: sha("loader"),
+            },
+            source_revision: "9".repeat(40),
+            base_worker_sha256: sha("worker"),
+        });
+        running_renewal(&db, &next, &elf, &next, &loader)?;
+        assert_ne!(next.runtime_hash(&loader)?, next.runtime_hash(&elf)?);
+        let mut both = turbine.clone();
+        both.trace_sender.as_mut().unwrap().loader_worker =
+            loader.trace_sender.as_ref().unwrap().loader_worker.clone();
+        running_renewal(&db, &next, &turbine, &next, &both)?;
+        running_renewal(&db, &next, &loader, &next, &both)?;
+        for (prior, proposed) in [
+            (&frozen, &loader),
+            (&elf, &both),
+            (&turbine, &loader),
+            (&loader, &turbine),
+            (&both, &loader),
+            (&both, &turbine),
+        ] {
+            assert!(running_renewal(&db, &next, prior, &next, proposed).is_err());
+        }
+        for edit in [
+            |s: &mut executor::TraceSender| s.elf_worker = None,
+            |s: &mut executor::TraceSender| {
+                s.turbine_worker.as_mut().unwrap().worker.sha256 = sha("replacement")
+            },
+            |s: &mut executor::TraceSender| {
+                s.elf_worker.as_mut().unwrap().source_revision = "a".repeat(40)
+            },
+        ] {
+            let mut changed = both.clone();
+            edit(changed.trace_sender.as_mut().unwrap());
+            assert!(running_renewal(&db, &next, &turbine, &next, &changed).is_err());
+        }
+        let mut replacement = both.clone();
+        let sender = replacement.trace_sender.as_mut().unwrap();
+        sender.loader_worker.as_mut().unwrap().worker.sha256 = sha("replacement");
+        assert!(running_renewal(&db, &next, &both, &next, &replacement).is_err());
+        assert!(running_renewal(&db, &next, &loader, &next, &replacement).is_err());
         for edit in [
             |s: &mut executor::TraceSender| s.elf_worker = None,
             |s: &mut executor::TraceSender| {

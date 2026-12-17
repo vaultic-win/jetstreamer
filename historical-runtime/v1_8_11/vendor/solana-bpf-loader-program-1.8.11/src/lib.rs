@@ -82,6 +82,24 @@ pub fn create_executor(
     use_jit: bool,
     reject_deployment_of_broken_elfs: bool,
 ) -> Result<Arc<BpfExecutor>, InstructionError> {
+    create_executor_inner(
+        program_account_index,
+        program_data_offset,
+        invoke_context,
+        use_jit,
+        reject_deployment_of_broken_elfs,
+        None,
+    )
+}
+
+fn create_executor_inner(
+    program_account_index: usize,
+    program_data_offset: usize,
+    invoke_context: &mut dyn InvokeContext,
+    use_jit: bool,
+    reject_deployment_of_broken_elfs: bool,
+    observed_deploy: Option<usize>,
+) -> Result<Arc<BpfExecutor>, InstructionError> {
     let syscall_registry = syscalls::register_syscalls(invoke_context).map_err(|e| {
         ic_msg!(invoke_context, "Failed to register syscalls: {}", e);
         InstructionError::ProgramEnvironmentSetupFailure
@@ -108,11 +126,19 @@ pub fn create_executor(
         let account = program.try_account_ref()?;
         let data = &account.data()[program_data_offset..];
         Executable::<BpfError, ThisInstructionMeter>::from_elf(data, None, config, syscall_registry)
+            .and_then(|executable| {
+                verifier::check(executable.get_text_bytes().1, &config)
+                    .map_err(|e| EbpfError::UserError(BpfError::VerifierError(e)))?;
+                Ok(executable)
+            })
+            .map_err(|e| {
+                if let Some(max_data_len) = observed_deploy {
+                    vm_error::record_deploy_validation(max_data_len, data, &config, &e);
+                }
+                e
+            })
     }
     .map_err(|e| map_ebpf_error(invoke_context, e))?;
-    let text_bytes = executable.get_text_bytes().1;
-    verifier::check(text_bytes, &config)
-        .map_err(|e| map_ebpf_error(invoke_context, EbpfError::UserError(e.into())))?;
     if use_jit {
         if let Err(err) = Executable::<BpfError, ThisInstructionMeter>::jit_compile(&mut executable)
         {
@@ -330,6 +356,19 @@ fn process_loader_upgradeable_instruction(
             )?;
         }
         UpgradeableLoaderInstruction::DeployWithMaxDataLen { max_data_len } => {
+            use vm_failure::{DeployStep, LoaderFailure};
+
+            let observed_deploy = if vm_failure::capturing() && invoke_context.invoke_depth() == 1 {
+                Some(max_data_len)
+            } else {
+                None
+            };
+            let observe = |step, error| {
+                if observed_deploy.is_some() && error == InstructionError::InvalidAccountData {
+                    vm_failure::record_loader(LoaderFailure { max_data_len, step });
+                }
+                error
+            };
             let payer = keyed_account_at_index(keyed_accounts, 0)?;
             let programdata = keyed_account_at_index(keyed_accounts, 1)?;
             let program = keyed_account_at_index(keyed_accounts, 2)?;
@@ -342,7 +381,11 @@ fn process_loader_upgradeable_instruction(
 
             // Verify Program account
 
-            if UpgradeableLoaderState::Uninitialized != program.state()? {
+            if UpgradeableLoaderState::Uninitialized
+                != program
+                    .state()
+                    .map_err(|e| observe(DeployStep::ProgramState, e))?
+            {
                 ic_logger_msg!(logger, "Program account already initialized");
                 return Err(InstructionError::AccountAlreadyInitialized);
             }
@@ -359,7 +402,10 @@ fn process_loader_upgradeable_instruction(
 
             // Verify Buffer account
 
-            if let UpgradeableLoaderState::Buffer { authority_address } = buffer.state()? {
+            if let UpgradeableLoaderState::Buffer { authority_address } = buffer
+                .state()
+                .map_err(|e| observe(DeployStep::BufferState, e))?
+            {
                 if authority_address != upgrade_authority_address {
                     ic_logger_msg!(logger, "Buffer and upgrade authority don't match");
                     return Err(InstructionError::IncorrectAuthority);
@@ -382,7 +428,10 @@ fn process_loader_upgradeable_instruction(
                 || buffer_data_len == 0
             {
                 ic_logger_msg!(logger, "Buffer account too small");
-                return Err(InstructionError::InvalidAccountData);
+                return Err(observe(
+                    DeployStep::InvalidBuffer,
+                    InstructionError::InvalidAccountData,
+                ));
             }
             if max_data_len < buffer_data_len {
                 ic_logger_msg!(logger, "Max data length is too small to hold Buffer data");
@@ -436,10 +485,18 @@ fn process_loader_upgradeable_instruction(
                 instruction,
                 &[0, 1, 3, 6],
                 signers.as_slice(),
-            )?;
+            )
+            .map_err(|e| observe(DeployStep::NativeInvoke, e))?;
 
             // Load and verify the program bits
-            let executor = create_executor(3, buffer_data_offset, invoke_context, use_jit, true)?;
+            let executor = create_executor_inner(
+                3,
+                buffer_data_offset,
+                invoke_context,
+                use_jit,
+                true,
+                observed_deploy,
+            )?;
             invoke_context.add_executor(&new_program_id, executor);
 
             let keyed_accounts = invoke_context.get_keyed_accounts()?;

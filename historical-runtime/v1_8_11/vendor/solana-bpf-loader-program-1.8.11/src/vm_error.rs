@@ -2,8 +2,10 @@
 //! Never format the error. Its payload may contain guest strings or addresses.
 
 use crate::{syscalls::SyscallError, BpfError};
-use solana_rbpf::{elf::ElfError, error::EbpfError};
-use solana_runtime::vm_failure::ElfFailure;
+use solana_rbpf::{elf::ElfError, error::EbpfError, verifier::VerifierError, vm::Config};
+use solana_runtime::vm_failure::{
+    self, DeployStep, ElfFailure, LoaderFailure, LoaderProgram, VerifierFailure,
+};
 use solana_sdk::hash::hash;
 
 /// Keep rbpf's actual instruction numbers. A section, symbol index,
@@ -51,6 +53,63 @@ pub(super) fn elf_failure(error: &ElfError) -> ElfFailure {
         file_offset: None,
         symbol_sha256: None,
     }
+}
+
+/// Only expose the pinned verifier variant and its reported dump index.
+/// The opcode, register values, branch destinations and immediates are private.
+fn verifier_failure(error: &VerifierError) -> VerifierFailure {
+    use VerifierError::*;
+    let (kind, instruction) = match error {
+        ProgramLengthNotMultiple => ("ProgramLengthNotMultiple", None),
+        ProgramTooLarge(_) => ("ProgramTooLarge", None),
+        NoProgram => ("NoProgram", None),
+        DivisionByZero(i) => ("DivisionByZero", Some(i)),
+        UnsupportedLEBEArgument(i) => ("UnsupportedLEBEArgument", Some(i)),
+        LDDWCannotBeLast => ("LDDWCannotBeLast", None),
+        IncompleteLDDW(i) => ("IncompleteLDDW", Some(i)),
+        InfiniteLoop(i) => ("InfiniteLoop", Some(i)),
+        JumpOutOfCode(_, i) => ("JumpOutOfCode", Some(i)),
+        JumpToMiddleOfLDDW(_, i) => ("JumpToMiddleOfLDDW", Some(i)),
+        InvalidSourceRegister(i) => ("InvalidSourceRegister", Some(i)),
+        CannotWriteR10(i) => ("CannotWriteR10", Some(i)),
+        InvalidDestinationRegister(i) => ("InvalidDestinationRegister", Some(i)),
+        UnknownOpCode(_, i) => ("UnknownOpCode", Some(i)),
+        ShiftWithOverflow(_, _, i) => ("ShiftWithOverflow", Some(i)),
+        InvalidRegister(i) => ("InvalidRegister", Some(i)),
+    };
+    VerifierFailure {
+        kind,
+        instruction: instruction.copied(),
+    }
+}
+
+/// Executable::from_elf is called with no verifier, so its only error source
+/// is Executable::load (ElfError). The subsequent explicit verifier check
+/// uses BpfError::VerifierError. Commit to the original, unrelocated input.
+pub(super) fn record_deploy_validation(
+    max_data_len: usize,
+    data: &[u8],
+    config: &Config,
+    error: &EbpfError<BpfError>,
+) {
+    let program = LoaderProgram {
+        len: data.len(),
+        sha256: hash(data).to_bytes(),
+        reject_unresolved_syscalls: config.reject_unresolved_syscalls,
+        reject_section_virtual_address_file_offset_mismatch: config
+            .reject_section_virtual_address_file_offset_mismatch,
+        verify_mul64_imm_nonzero: config.verify_mul64_imm_nonzero,
+        verify_shift32_imm: config.verify_shift32_imm,
+        reject_all_writable_sections: config.reject_all_writable_sections,
+    };
+    let step = match error {
+        EbpfError::ElfError(e) => DeployStep::FromElf(program, elf_failure(e)),
+        EbpfError::UserError(BpfError::VerifierError(e)) => {
+            DeployStep::Verify(program, verifier_failure(e))
+        }
+        _ => return,
+    };
+    vm_failure::record_loader(LoaderFailure { max_data_len, step });
 }
 
 fn syscall_kind(error: &SyscallError) -> &'static str {
@@ -167,6 +226,29 @@ mod tests {
                     instruction: None,
                     file_offset: None,
                     symbol_sha256: None,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn verifier_position_excludes_program_bytes_immediates_and_destinations() {
+        use VerifierError::*;
+        for (error, kind, index) in &[
+            (ProgramTooLarge(123456), "ProgramTooLarge", None),
+            (JumpOutOfCode(usize::MAX, 37), "JumpOutOfCode", Some(37)),
+            (UnknownOpCode(255, 42), "UnknownOpCode", Some(42)),
+            (
+                ShiftWithOverflow(100, 64, 30),
+                "ShiftWithOverflow",
+                Some(30),
+            ),
+        ] {
+            assert_eq!(
+                verifier_failure(error),
+                VerifierFailure {
+                    kind: *kind,
+                    instruction: *index
                 }
             );
         }

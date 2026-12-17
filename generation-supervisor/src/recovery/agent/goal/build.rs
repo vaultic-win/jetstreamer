@@ -15,6 +15,8 @@ const NODE_SEAL: &str = "3c5af751221b95ea0b535e090c373ddcb73a06f2e1d7783a8c7abad
 const WORKER_SEAL: &str = "388680eef161e5808d425011a0758c36ffdc2dc9ce3a57218ef74d1fab77ba03";
 const NODE: &str = "88cfc82b7a2e9b9848d777ea616be3102278943f";
 const WORKER: &str = "1dc5025454610bb141626a4e31b85e5ec7317445";
+const BPF_LOADER: &str =
+    "historical-runtime/v1_8_11/vendor/solana-bpf-loader-program-1.8.11/src/lib.rs";
 
 // Long functions must be complete, in source order, with each part
 // independently bounded and screened. Never splice around a missing arm.
@@ -298,14 +300,45 @@ fn instruction_context(
     let transaction = mismatch["transaction"].as_u64()?;
     let instruction = &mismatch["actual"]["Error"]["InstructionError"];
     let index = u8::try_from(instruction["instruction_index"].as_u64()?).ok()?;
+    let position = &replay["finalized_position"];
+    if instruction["error"] == "InvalidAccountData" {
+        let comparison = &position["instruction_comparison"];
+        let worker = &replay["diagnostic"]["worker_execution"]["matched"];
+        if position["chain_success"] != true
+            || position["signature_matched"] != true
+            || position["slot"] != slot
+            || position["transaction"] != transaction
+            || position["instruction"] != index
+            || position["top_level_program"] != UPGRADEABLE_LOADER
+            || comparison["matches_worker_program"] != true
+            || comparison["matches_worker_data"] != true
+            || worker["error"] != instruction["error"]
+            || worker["slot"] != slot
+            || worker["entry"] != mismatch["entry"].as_u64()?
+            || worker["instruction_index"] != index
+            || worker["signature_sha256"].as_str()? != mismatch["signature_sha256"].as_str()?
+            || worker["program_id"]
+                != hex::encode(bs58::decode(UPGRADEABLE_LOADER).into_vec().ok()?)
+            || worker["instruction_data_sha256"].as_str()? != comparison["data_sha256"].as_str()?
+        {
+            return None;
+        }
+        let loader = load(WORKER, BPF_LOADER).ok()?;
+        return Some(json!({
+            "scope":"The ordered loader can return InvalidAccountData before VM execution. Deployment is a candidate until the exact instruction is checked. Use matched.loader.step for the local failure site when recorded. Source excerpts alone cannot establish the branch.",
+            "dispatch":reference(&loader, "fn process_instruction_common(", "UpgradeableLoaderInstruction::InitializeBuffer =>")?,
+            "deploy_parts":contiguous_parts(&loader, &[
+                "UpgradeableLoaderInstruction::DeployWithMaxDataLen { max_data_len } =>",
+                "// Create ProgramData account",
+                "UpgradeableLoaderInstruction::Upgrade =>",
+            ])?,
+            "create_executor":reference(&loader, "fn map_ebpf_error(", "\nfn write_program_data(")?,
+        }));
+    }
     const BANK: &str = "historical-runtime/v1_8_11/vendor/solana-runtime-1.8.11/src/bank.rs";
     if instruction["error"] == "ProgramFailedToComplete" {
         let bank = load(WORKER, BANK).ok()?;
-        let loader = load(
-            WORKER,
-            "historical-runtime/v1_8_11/vendor/solana-bpf-loader-program-1.8.11/src/lib.rs",
-        )
-        .ok()?;
+        let loader = load(WORKER, BPF_LOADER).ok()?;
         return Some(json!({
             "scope":"Compare worker_commit recording flags with the Bank parameters and possible loader errors. These sources cannot identify the executed branch or recover a VM trace.",
             "bank_execution":reference(&bank, "pub fn load_execute_and_commit_transactions(", "\n    /// Process a Transaction. This is used for unit tests")?,
@@ -315,7 +348,6 @@ fn instruction_context(
 
     // Custom codes are program-specific. Only use this search hint for
     // the matching finalized position already checked by lane::comparison.
-    let position = &replay["finalized_position"];
     if instruction["error"] != json!({"Custom":2})
         || position["chain_success"] != true
         || position["slot"] != slot
@@ -832,6 +864,108 @@ mod tests {
             assert!(parts.get("slot_hashes").is_none());
             assert_eq!(v["evidence"], evidence);
             assert_eq!(v["target"], "current");
+        }
+    }
+
+    fn loader_prompt() -> Value {
+        let mut v = mismatch_prompt(json!("InvalidAccountData"));
+        let replay = &mut v["evidence"]["request"]["diagnostic_replay"];
+        let mismatch = &mut replay["diagnostic"]["execution_mismatch"];
+        mismatch["entry"] = json!(518);
+        mismatch["signature_sha256"] = json!(sha([42; 64]));
+        replay["diagnostic"]["worker_execution"] = json!({"matched":{
+            "slot":90720001,"entry":518,"instruction_index":1,"signature_sha256":sha([42;64]),
+            "error":"InvalidAccountData","instruction_data_sha256":sha("instruction"),
+            "program_id":hex::encode(bs58::decode(UPGRADEABLE_LOADER).into_vec().unwrap())
+        }});
+        replay["finalized_position"] = json!({
+            "slot":90720001,"transaction":7,"instruction":1,"chain_success":true,
+            "signature_matched":true,"retry_authorized":false,"top_level_program":UPGRADEABLE_LOADER,
+            "instruction_comparison":{"data_sha256":sha("instruction"),
+                "matches_worker_program":true,"matches_worker_data":true}
+        });
+        v
+    }
+
+    #[test]
+    fn loader_references_cover_deployment_and_executor_before_any_vm() {
+        for focus in [Focus::Replay, Focus::Response] {
+            let mut v = loader_prompt();
+            let before = v["evidence"].clone();
+            supplement(&mut v, focus, |revision, path| {
+                if path.contains("solana-bpf-loader") {
+                    assert_eq!((revision, path), (WORKER, BPF_LOADER));
+                }
+                checkout(revision, path)
+            });
+            let parts = &v["read_only_references"]["ordered_build"]["instruction_context"];
+            assert!(
+                parts["dispatch"]
+                    .as_str()
+                    .unwrap()
+                    .contains("process_loader_upgradeable_instruction")
+            );
+            let deploy: Vec<String> =
+                serde_json::from_value(parts["deploy_parts"].clone()).unwrap();
+            assert!(deploy.iter().all(|s| s.len() <= 8192 && safe(s)));
+            for marker in [
+                "DeployWithMaxDataLen",
+                "Buffer account too small",
+                "MessageProcessor::native_invoke",
+                "buffer_data_offset",
+                "set_executable(true)",
+            ] {
+                assert!(deploy.concat().contains(marker), "{marker}");
+            }
+            let executor = parts["create_executor"].as_str().unwrap();
+            for marker in [
+                "fn map_ebpf_error",
+                "InvalidAccountData",
+                "pub fn create_executor",
+                "from_elf",
+                "verifier::check",
+            ] {
+                assert!(executor.contains(marker), "{marker}");
+            }
+            assert!(parts.get("loader_execution").is_none());
+            assert_eq!(v["evidence"], before);
+            assert!(input::allowed(&v.to_string()));
+        }
+    }
+
+    #[test]
+    fn loader_references_require_the_bound_site_and_complete_safe_windows() {
+        let prompt = loader_prompt();
+        let request = &prompt["evidence"]["request"];
+        for field in [
+            "/finalized_position/slot",
+            "/finalized_position/transaction",
+            "/finalized_position/instruction",
+            "/finalized_position/top_level_program",
+            "/finalized_position/chain_success",
+            "/finalized_position/signature_matched",
+            "/finalized_position/instruction_comparison/matches_worker_program",
+            "/finalized_position/instruction_comparison/matches_worker_data",
+            "/finalized_position/instruction_comparison/data_sha256",
+            "/diagnostic/worker_execution/matched/program_id",
+            "/diagnostic/worker_execution/matched/instruction_data_sha256",
+            "/diagnostic/worker_execution/matched/signature_sha256",
+        ] {
+            let mut changed = request.clone();
+            *changed["diagnostic_replay"].pointer_mut(field).unwrap() = serde_json::Value::Null;
+            assert!(
+                instruction_context(&changed, &mut |_, _| unreachable!()).is_none(),
+                "{field}"
+            );
+        }
+        for substitution in ["missing", "// Create ProgramData account authorization:"] {
+            assert!(
+                instruction_context(request, &mut |rev, path| {
+                    assert_eq!((rev, path), (WORKER, BPF_LOADER));
+                    Ok(checkout(rev, path)?.replace("// Create ProgramData account", substitution))
+                })
+                .is_none()
+            );
         }
     }
 

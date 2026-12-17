@@ -27,6 +27,9 @@ pub struct TraceSender {
     /// The v1.8.11 turbine diagnostic extends the ELF observer only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turbine_worker: Option<WorkerObserver>,
+    /// Passive loader evidence extends ELF independently of turbine activation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader_worker: Option<WorkerObserver>,
 }
 
 pub(super) const OBSERVED_RUNTIME: &str = "solana-v1.8.11";
@@ -120,6 +123,7 @@ impl TraceSender {
             freeze_worker: None,
             elf_worker: None,
             turbine_worker: None,
+            loader_worker: None,
             node,
             source_revision,
             base_node_sha256: template.node.sha256.clone(),
@@ -245,6 +249,27 @@ impl TraceSender {
         Ok(self)
     }
 
+    pub fn with_loader_worker(
+        mut self,
+        template: &replay::ReplayTemplate,
+        worker: replay::Bound,
+        source_revision: String,
+    ) -> Result<Self> {
+        let elf = self.elf_worker.as_ref().context("missing ELF observer")?;
+        ensure!(
+            self.loader_worker.is_none(),
+            "loader worker already enrolled"
+        );
+        self.loader_worker = Some(WorkerObserver {
+            worker,
+            source_revision,
+            base_worker_sha256: elf.base_worker_sha256.clone(),
+        });
+        self.validate(template)?;
+        self.probe()?;
+        Ok(self)
+    }
+
     pub(crate) const TURBINE_EPOCH: u64 = 294;
 
     pub(crate) fn default_observers(&self) -> impl DoubleEndedIterator<Item = &WorkerObserver> {
@@ -253,6 +278,7 @@ impl TraceSender {
             .chain(&self.boundary_worker)
             .chain(&self.freeze_worker)
             .chain(&self.elf_worker)
+            .chain(&self.loader_worker)
     }
 
     pub(crate) fn observers(&self) -> impl DoubleEndedIterator<Item = &WorkerObserver> {
@@ -275,6 +301,9 @@ impl TraceSender {
         if let Some(observer) = &self.turbine_worker {
             trace::probe::check_turbine_worker(&observer.worker)?;
         }
+        if let Some(observer) = &self.loader_worker {
+            trace::probe::check_loader_worker(&observer.worker)?;
+        }
         trace::probe::check(&self.node, &self.source_revision)
     }
 
@@ -294,7 +323,8 @@ impl TraceSender {
             "missing freeze observer"
         );
         ensure!(
-            self.turbine_worker.is_none() || self.elf_worker.is_some(),
+            (self.turbine_worker.is_none() && self.loader_worker.is_none())
+                || self.elf_worker.is_some(),
             "missing ELF observer"
         );
         for (i, observer) in self.observers().enumerate() {
@@ -365,6 +395,31 @@ impl TraceSender {
 }
 
 impl Order {
+    // Releases can carry both siblings. A diagnostic order must have already
+    // selected just one. Production replays retain the entire release pin.
+    fn diagnostic_worker(&self) -> Result<Option<&WorkerObserver>> {
+        if !matches!(self.action, Action::DiagnosticReplay { .. }) {
+            return Ok(None);
+        }
+        let Some(sender) = &self.trace_sender else {
+            return Ok(None);
+        };
+        if let Some(turbine) = &sender.turbine_worker {
+            ensure!(
+                self.plan.epoch == TraceSender::TURBINE_EPOCH
+                    && self.plan.private_tail.is_none()
+                    && sender.loader_worker.is_none(),
+                "turbine observer requires an isolated epoch 294 diagnostic"
+            );
+            return Ok(Some(turbine));
+        }
+        Ok(if replay::runtime(self.plan.epoch)? == OBSERVED_RUNTIME {
+            sender.default_observers().next_back()
+        } else {
+            None
+        })
+    }
+
     /// Identification also works on old drained orders after a binary retires.
     pub(crate) fn replay_node(&self) -> Result<&replay::Bound> {
         if let Some(sender) = &self.trace_sender {
@@ -373,6 +428,7 @@ impl Order {
                 "trace sender on a non-replay order"
             );
             sender.verify_plan(&self.plan)?;
+            self.diagnostic_worker()?;
             Ok(&sender.node)
         } else {
             Ok(&self.plan.node)
@@ -380,17 +436,7 @@ impl Order {
     }
 
     pub(crate) fn worker_trace(&self) -> Option<&WorkerObserver> {
-        if !matches!(self.action, Action::DiagnosticReplay { .. })
-            || replay::runtime(self.plan.epoch).ok()? != OBSERVED_RUNTIME
-        {
-            return None;
-        }
-        let sender = self.trace_sender.as_ref()?;
-        if self.plan.epoch == TraceSender::TURBINE_EPOCH {
-            sender.observers().next_back()
-        } else {
-            sender.default_observers().next_back()
-        }
+        self.diagnostic_worker().ok().flatten()
     }
 
     pub(super) fn execution_plan(&self) -> Result<ReplayPlan> {
@@ -480,6 +526,7 @@ mod tests {
             freeze_worker: None,
             elf_worker: None,
             turbine_worker: None,
+            loader_worker: None,
         };
         order.trace_sender = Some(grant.clone());
         let legacy = serde_json::to_string(&order)?;
@@ -575,7 +622,14 @@ mod tests {
         assert_eq!(order.execution_plan()?.worker, turbine.worker);
         let mut other = order.clone();
         other.plan.epoch = 295;
+        assert!(other.execution_plan().is_err());
+        assert!(other.worker_trace().is_none());
+        other.trace_sender.as_mut().unwrap().turbine_worker = None;
         assert_eq!(other.execution_plan()?.worker, elf.worker);
+        let mut tail = order.clone();
+        tail.plan.private_tail = Some(295);
+        assert!(tail.execution_plan().is_err());
+        assert!(tail.worker_trace().is_none());
         assert_eq!(order.plan, original);
         assert_eq!(
             grant.observers().collect::<Vec<_>>(),
@@ -617,9 +671,8 @@ mod tests {
             .unwrap()
             .path = turbine.worker.path.clone();
         assert!(grant.validate(&template).is_err());
-        order.plan.epoch = previous_epoch;
-        assert_eq!(order.execution_plan()?.worker, base);
-        order.plan.epoch = original.epoch;
+        other.plan.epoch = previous_epoch;
+        assert_eq!(other.execution_plan()?.worker, base);
         order.action = Action::Replay;
         assert_eq!(order.execution_plan()?.worker, base);
         assert!(order.worker_trace().is_none());
@@ -729,6 +782,117 @@ mod tests {
     }
 
     #[test]
+    fn loader_and_turbine_share_a_release_but_never_a_diagnostic_order() -> Result<()> {
+        let (tmp, mut order) = crate::executor::tests::diagnostic_order()?;
+        let base = order.plan.worker.clone();
+        let pin = |name: &str| WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join(name),
+                sha256: sha(name),
+            },
+            source_revision: "a".repeat(40),
+            base_worker_sha256: base.sha256.clone(),
+        };
+        let mut template: replay::ReplayTemplate =
+            serde_json::from_value(replay::example_template())?;
+        template.node = order.plan.node.clone();
+        template.workers = BTreeMap::from([
+            (replay::runtime(order.plan.epoch)?.into(), base.clone()),
+            (OBSERVED_RUNTIME.into(), base.clone()),
+        ]);
+        let mut grant = TraceSender {
+            node: pin("trace").worker,
+            source_revision: "a".repeat(40),
+            base_node_sha256: template.node.sha256.clone(),
+            workers: template
+                .workers
+                .keys()
+                .map(|k| (k.clone(), base.sha256.clone()))
+                .collect(),
+            worker_trace: Some(pin("initial")),
+            boundary_worker: Some(pin("boundary")),
+            freeze_worker: Some(pin("freeze")),
+            elf_worker: Some(pin("elf")),
+            turbine_worker: Some(pin("turbine")),
+            loader_worker: None,
+        };
+        let previous_epoch = order.plan.epoch;
+        let diagnostic = order.action.clone();
+        order.plan.epoch = 294;
+        order.trace_sender = Some(grant.clone());
+        let old = serde_json::to_string(&order)?;
+        assert!(!old.contains("loader_worker"));
+        assert_eq!(serde_json::from_str::<Order>(&old)?.digest()?, sha(&old));
+        let loader = pin("loader");
+        grant.loader_worker = Some(loader.clone());
+        grant.validate(&template)?;
+        assert_eq!(grant.default_observers().next_back(), Some(&loader));
+        let enroll = |s: TraceSender| {
+            s.with_loader_worker(
+                &template,
+                loader.worker.clone(),
+                loader.source_revision.clone(),
+            )
+        };
+        assert_eq!(
+            enroll(grant.clone()).unwrap_err().to_string(),
+            "loader worker already enrolled"
+        );
+        let mut missing = grant.clone();
+        missing.elf_worker = None;
+        missing.loader_worker = None;
+        assert_eq!(
+            enroll(missing).unwrap_err().to_string(),
+            "missing ELF observer"
+        );
+        for prior in grant.observers().filter(|p| **p != loader) {
+            let mut duplicate = grant.clone();
+            duplicate.loader_worker.as_mut().unwrap().worker.path = prior.worker.path.clone();
+            assert!(duplicate.validate(&template).is_err());
+            let mut duplicate = grant.clone();
+            duplicate.loader_worker.as_mut().unwrap().worker.sha256 = prior.worker.sha256.clone();
+            assert!(duplicate.validate(&template).is_err());
+        }
+        order.trace_sender = Some(grant.clone());
+        assert!(order.worker_trace().is_none());
+        assert!(order.execution_plan().is_err());
+        order.action = Action::Replay;
+        assert!(order.worker_trace().is_none());
+        assert_eq!(order.execution_plan()?.worker, base);
+        order.action = diagnostic;
+        grant.turbine_worker = None;
+        grant.validate(&template)?;
+        order.trace_sender = Some(grant.clone());
+        for epoch in [266, 290, 294, 300] {
+            order.plan.epoch = epoch;
+            assert_eq!(order.worker_trace(), Some(&loader));
+            assert_eq!(order.execution_plan()?.worker, loader.worker);
+            assert_eq!(order.plan.worker, base);
+        }
+        order.plan.epoch = previous_epoch;
+        assert!(order.worker_trace().is_none());
+        assert_eq!(order.execution_plan()?.worker, base);
+        for edit in [
+            |s: &mut TraceSender| s.elf_worker = None,
+            |s: &mut TraceSender| s.freeze_worker = None,
+            |s: &mut TraceSender| s.boundary_worker = None,
+            |s: &mut TraceSender| s.worker_trace = None,
+            |s: &mut TraceSender| {
+                s.loader_worker.as_mut().unwrap().source_revision = "X".repeat(40)
+            },
+            |s: &mut TraceSender| {
+                s.loader_worker.as_mut().unwrap().base_worker_sha256 = sha("other")
+            },
+        ] {
+            let mut changed = grant.clone();
+            edit(&mut changed);
+            assert!(changed.validate(&template).is_err());
+            assert!(changed.verify_plan(&order.plan).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn original_order_digest_and_plan_survive_trace_enrollment() -> Result<()> {
         let (tmp, mut order) = crate::executor::tests::diagnostic_order()?;
         let old = order.plan.clone();
@@ -750,6 +914,7 @@ mod tests {
             freeze_worker: None,
             elf_worker: None,
             turbine_worker: None,
+            loader_worker: None,
             node: node.clone(),
             source_revision: "b".repeat(40),
             base_node_sha256: old.node.sha256.clone(),

@@ -225,6 +225,7 @@ pub(super) fn traced(db: &State, old: &Order) -> Result<Order> {
     next.trace_sender = Some(executor::TraceSender {
         elf_worker: None,
         turbine_worker: None,
+        loader_worker: None,
         freeze_worker: None,
         boundary_worker: None,
         worker_trace: None,

@@ -1,5 +1,5 @@
 //! One upgrade per missing observation, in order (parent, worker, boundary,
-//! freeze, ELF detail, turbine activation). No production order or retry token is issued.
+//! freeze, ELF detail, loader validation, turbine activation). No production order or retry token is issued.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -9,6 +9,7 @@ pub(super) enum Upgrade {
     Boundary,
     Freeze,
     Elf,
+    Loader,
     Turbine,
 }
 
@@ -20,6 +21,7 @@ impl Upgrade {
             Self::Boundary => "legacy_missing_vote_boundary",
             Self::Freeze => "legacy_missing_vote_freeze",
             Self::Elf => "legacy_missing_elf_detail",
+            Self::Loader => "legacy_missing_loader_validation",
             Self::Turbine => "legacy_missing_turbine_peers_shuffle",
         }
     }
@@ -40,8 +42,14 @@ pub(super) fn turbine_enrolled(order: &Order) -> bool {
 pub(super) fn sender_for(
     grant: &executor::TraceSender,
     upgrade: Option<Upgrade>,
+    epoch: u64,
 ) -> executor::TraceSender {
     let mut sender = grant.clone();
+    // E294's isolated Bank experiment and the passive observer are
+    // siblings. Keep the original control for its opening vote comparison.
+    if epoch == TURBINE_EPOCH && upgrade != Some(Upgrade::Loader) {
+        sender.loader_worker = None;
+    }
     if upgrade != Some(Upgrade::Turbine) {
         sender.turbine_worker = None;
     }
@@ -149,6 +157,25 @@ fn missing_elf_detail(order: &Order, detail: &Value) -> Option<Upgrade> {
     .then_some(Upgrade::Elf)
 }
 
+// The Bank maps several pre-execution validation failures to the same
+// InstructionError. An account list is only a candidate signal; checked()
+// authenticates the finalized deployment and the exact instruction digest.
+fn missing_loader_detail(order: &Order, detail: &Value) -> Option<Upgrade> {
+    let sender = order.trace_sender.as_ref()?;
+    order.worker_trace()?;
+    let matched = &detail["worker_execution"]["matched"];
+    (sender.loader_worker.is_none()
+        && matched["error"] == "InvalidAccountData"
+        && matched["program_id"] == executor::UPGRADEABLE_LOADER
+        && matched["account_count"].as_u64()? >= 8
+        && matched["loader"].is_null()
+        && matched["vm"].is_null()
+        && matched["vote"].is_null()
+        && detail["execution_mismatch"]["actual"]["Error"]["InstructionError"]["error"]
+            == matched["error"])
+        .then_some(Upgrade::Loader)
+}
+
 // Only inspect the typed projection returned by outcome(). In particular,
 // checked_failure already matched both outcomes to the exact stderr site.
 pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Option<Upgrade> {
@@ -184,6 +211,7 @@ pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Opt
         }
         if order.worker_trace().is_some() || !detail["worker_execution"].is_null() {
             return missing_elf_detail(order, detail)
+                .or_else(|| missing_loader_detail(order, detail))
                 .or_else(|| missing_vote_observation(order, detail));
         }
         return Some(Upgrade::Worker);
@@ -262,6 +290,7 @@ impl Upgrade {
         {
             return false;
         }
+        let loader = sender.loader_worker.take();
         let elf = sender.elf_worker.take();
         match self {
             Self::Trace => old.trace_sender.is_none() && old.image != next.image,
@@ -282,7 +311,13 @@ impl Upgrade {
                 };
                 old.worker_trace().is_some()
                     && next.worker_trace()
-                        == Some(elf.as_ref().or(freeze.as_ref()).unwrap_or(&boundary))
+                        == Some(
+                            loader
+                                .as_ref()
+                                .or(elf.as_ref())
+                                .or(freeze.as_ref())
+                                .unwrap_or(&boundary),
+                        )
                     && old.trace_sender.as_ref() == Some(&sender)
             }
             Self::Freeze => {
@@ -293,13 +328,24 @@ impl Upgrade {
                 };
                 sender.boundary_worker.is_some()
                     && old.worker_trace() == sender.boundary_worker.as_ref()
-                    && next.worker_trace() == Some(elf.as_ref().unwrap_or(&freeze))
+                    && next.worker_trace()
+                        == Some(loader.as_ref().or(elf.as_ref()).unwrap_or(&freeze))
                     && old.trace_sender.as_ref() == Some(&sender)
             }
-            Self::Elf => {
-                let (Some(elf), Some(previous)) = (elf, &old.trace_sender) else {
+            Self::Elf | Self::Loader => {
+                let Some(previous) = &old.trace_sender else {
                     return false;
                 };
+                let selected = loader.as_ref().or(elf.as_ref());
+                if selected.is_none()
+                    || (self == Self::Loader && loader.is_none())
+                    || (self == Self::Elf && previous.elf_worker.is_some())
+                {
+                    return false;
+                }
+                if previous.elf_worker.is_some() {
+                    sender.elf_worker = elf.clone();
+                }
                 // An older diagnostic can predate both vote observers.
                 // Compare every pin it actually used, including the parent
                 // and the entire enrolled production worker map.
@@ -310,7 +356,7 @@ impl Upgrade {
                     sender.boundary_worker = None;
                 }
                 old.worker_trace().is_some()
-                    && next.worker_trace() == Some(&elf)
+                    && next.worker_trace() == selected
                     && previous == &sender
             }
             Self::Turbine => {
@@ -397,7 +443,7 @@ pub(super) fn checked(db: &State, prior: &Run, order: &Order) -> Result<Option<U
         return Ok(None);
     };
     let upgrade = missing(order, &r, &detail);
-    if upgrade == Some(Upgrade::Turbine) {
+    if matches!(upgrade, Some(Upgrade::Turbine | Upgrade::Loader)) {
         // Use the closed predecessor, even during retirement when the
         // current diagnostic pointer already identifies the successor.
         let view = json!({
@@ -405,7 +451,12 @@ pub(super) fn checked(db: &State, prior: &Run, order: &Order) -> Result<Option<U
             "operation": prior.operation, "spec_sha256": prior.spec, "receipt_sha256": prior.receipt,
             "state": "failed", "production": false, "diagnostic": detail,
         });
-        if !crate::recovery::lane::turbine_activation(&db.conn, &view)? {
+        let confirmed = if upgrade == Some(Upgrade::Loader) {
+            crate::recovery::lane::confirmed_deploy(&db.conn, &view)?
+        } else {
+            crate::recovery::lane::turbine_activation(&db.conn, &view)?
+        };
+        if !confirmed {
             return Ok(None);
         }
     }
@@ -450,7 +501,7 @@ fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) 
     let mut q = db.conn.prepare(
         "SELECT id FROM effects WHERE epoch=? AND
          (result IS NULL OR (kind='diagnostic' AND json_extract(spec,'$.attempt')=?))
-         ORDER BY rowid DESC LIMIT 8",
+         ORDER BY rowid DESC LIMIT 9",
     )?;
     let ids = q
         .query_map(params![e.epoch, e.attempt], |r| r.get::<_, String>(0))?
@@ -458,9 +509,9 @@ fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) 
     let [latest, previous @ ..] = ids.as_slice() else {
         return Ok(false);
     };
-    // Six strictly ordered observations may follow the one separately
+    // Seven strictly ordered observations may follow the one separately
     // retired runtime limit. Read one extra row to detect a longer history.
-    if latest != &order.id.to_string() || previous.len() > 6 {
+    if latest != &order.id.to_string() || previous.len() > 7 {
         return Ok(false);
     }
     // A spent opportunity stays spent even if someone restores an old run

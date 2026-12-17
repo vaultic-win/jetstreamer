@@ -166,6 +166,7 @@ fn verified(db: &State, order: &Order, prior: Option<&Value>) -> Result<(Scratch
                             capture::Upgrade::Boundary,
                             capture::Upgrade::Freeze,
                             capture::Upgrade::Elf,
+                            capture::Upgrade::Loader,
                             capture::Upgrade::Turbine,
                         ]
                         .iter()

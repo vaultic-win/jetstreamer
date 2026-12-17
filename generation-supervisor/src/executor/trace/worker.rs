@@ -86,16 +86,19 @@ pub(super) fn freeze_hash_matches(b: &Boundary) -> bool {
 // Here we know the enrolled mainnet schedule. Check it on both receipt
 // construction and revalidation so optional evidence cannot poison a stop.
 fn evidence_permitted(o: &Observation, order: &Order) -> bool {
-    if o.vm.as_ref().is_some_and(|vm| vm.elf.is_some())
-        && !order.trace_sender.as_ref().is_some_and(|s| {
-            s.elf_worker.is_some()
-                && (s.elf_worker.as_ref() == order.worker_trace()
-                    || (s.turbine_worker.is_some()
-                        && s.turbine_worker.as_ref() == order.worker_trace()))
-                && order.replay_node().is_ok()
-        })
-    {
-        return false;
+    if o.loader.is_some() || o.vm.as_ref().is_some_and(|vm| vm.elf.is_some()) {
+        let (Some(sender), Some(observer)) = (&order.trace_sender, order.worker_trace()) else {
+            return false;
+        };
+        // Both siblings inherit ELF evidence. Only the passive loader pin
+        // may supply loader observations, including pre-execution ELF errors.
+        let loader = sender.loader_worker.as_ref() == Some(observer);
+        let elf = sender.elf_worker.as_ref() == Some(observer)
+            || sender.turbine_worker.as_ref() == Some(observer)
+            || loader;
+        if !elf || (o.loader.is_some() && !loader) || order.replay_node().is_err() {
+            return false;
+        }
     }
     o.vote
         .as_ref()
@@ -236,6 +239,7 @@ mod tests {
             parent_slot: SLOT - 1,
             offset,
             signature_sha256: sha([offset as u8; 64]),
+            loader: None,
             ..Observation::probe()
         }
     }
@@ -247,6 +251,7 @@ mod tests {
             freeze_worker: None,
             elf_worker: None,
             turbine_worker: None,
+            loader_worker: None,
             node: replay::Bound {
                 path: "/trace/parent".into(),
                 sha256: sha("parent"),
@@ -397,25 +402,29 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn elf_location_requires_correlated_failure_and_enrolled_diagnostic() -> Result<()> {
-        let (_tmp, mut order) = diagnostic_order()?;
-        grant(&mut order);
-        enroll_boundary(&mut order);
-        let pin = |name: &str| WorkerObserver {
+    fn pin(order: &Order, name: &str) -> WorkerObserver {
+        WorkerObserver {
             worker: replay::Bound {
                 path: Path::new("/trace").join(name),
                 sha256: sha(name),
             },
             base_worker_sha256: order.plan.worker.sha256.clone(),
             source_revision: "f".repeat(40),
-        };
-        let sender = order.trace_sender.as_mut().unwrap();
-        sender.freeze_worker = Some(pin("freeze"));
+        }
+    }
+
+    #[test]
+    fn elf_location_requires_correlated_failure_and_enrolled_diagnostic() -> Result<()> {
+        let (_tmp, mut order) = diagnostic_order()?;
+        grant(&mut order);
+        enroll_boundary(&mut order);
+        order.trace_sender.as_mut().unwrap().freeze_worker = Some(pin(&order, "freeze"));
         let legacy = order.clone();
-        order.trace_sender.as_mut().unwrap().elf_worker = Some(pin("elf"));
+        order.trace_sender.as_mut().unwrap().elf_worker = Some(pin(&order, "elf"));
         let mut turbine = order.clone();
-        turbine.trace_sender.as_mut().unwrap().turbine_worker = Some(pin("turbine"));
+        turbine.trace_sender.as_mut().unwrap().turbine_worker = Some(pin(&order, "turbine"));
+        let mut loader = order.clone();
+        loader.trace_sender.as_mut().unwrap().loader_worker = Some(pin(&order, "loader"));
         let scope = Scope::new(&order);
         let mut receiver = Receiver::default();
         receiver.observe(scope, &serde_json::to_vec(&frame())?);
@@ -423,17 +432,22 @@ mod tests {
         let mismatch = telemetry::Mismatch::parse(terminal().trim().as_bytes()).unwrap();
         let packet = Observation {
             vm: Observation::elf_probe().vm,
+            loader: None,
             ..observation(5)
         };
         let mut window = Window::default();
         window.observe(scope, &serde_json::to_vec(&packet)?);
-        let report = |o| window.report(o, Some(&mismatch), trace.as_ref()).unwrap();
+        let report = |o: &Order| window.report(o, Some(&mismatch), trace.as_ref()).unwrap();
         assert!(report(&legacy).matched.is_none());
-        assert_eq!(report(&turbine).matched.as_ref(), Some(&packet));
+        assert!(report(&turbine).matched.is_none());
+        turbine.plan.epoch = TraceSender::TURBINE_EPOCH;
+        assert!(evidence_permitted(&packet, &turbine));
+        assert_eq!(report(&loader).matched.as_ref(), Some(&packet));
         let saved = report(&order);
         assert_eq!(saved.matched.as_ref(), Some(&packet));
         let valid = |o: &Order| saved.valid(o, Some(&mismatch), trace.as_ref());
         assert!(valid(&order));
+        assert!(valid(&loader));
         assert!(!valid(&legacy));
         assert!(!saved.valid(&order, None, trace.as_ref()));
         assert!(!saved.valid(&order, Some(&mismatch), None));
@@ -442,6 +456,57 @@ mod tests {
         assert!(!valid(&production));
         order.trace_sender.as_mut().unwrap().freeze_worker = None;
         assert!(!valid(&order));
+        Ok(())
+    }
+
+    #[test]
+    fn loader_evidence_requires_the_selected_diagnostic_pin_and_correlated_error() -> Result<()> {
+        let (_tmp, mut order) = diagnostic_order()?;
+        grant(&mut order);
+        enroll_boundary(&mut order);
+        order.trace_sender.as_mut().unwrap().freeze_worker = Some(pin(&order, "freeze"));
+        order.trace_sender.as_mut().unwrap().elf_worker = Some(pin(&order, "elf"));
+        let elf = order.clone();
+        order.trace_sender.as_mut().unwrap().loader_worker = Some(pin(&order, "loader"));
+        let mut turbine = elf.clone();
+        turbine.plan.epoch = TraceSender::TURBINE_EPOCH;
+        turbine.trace_sender.as_mut().unwrap().turbine_worker = Some(pin(&order, "turbine"));
+        let scope = Scope::new(&order);
+        let mut receiver = Receiver::default();
+        receiver.observe(scope, &serde_json::to_vec(&frame())?);
+        let trace = receiver.report(&order);
+        let line = terminal().replace("ProgramFailedToComplete", "InvalidAccountData");
+        let mismatch = telemetry::Mismatch::parse(line.trim().as_bytes()).unwrap();
+        let wrong = telemetry::Mismatch::parse(terminal().trim().as_bytes()).unwrap();
+        let packet = Observation {
+            slot: SLOT,
+            bank_slot: SLOT,
+            parent_slot: SLOT - 1,
+            signature_sha256: sha([5; 64]),
+            ..Observation::loader_probe()
+        };
+        let mut window = Window::default();
+        window.observe(scope, &serde_json::to_vec(&packet)?);
+        let report = |o: &Order| window.report(o, Some(&mismatch), trace.as_ref()).unwrap();
+        let saved = report(&order);
+        assert_eq!(saved.matched.as_ref(), Some(&packet));
+        assert!(saved.valid(&order, Some(&mismatch), trace.as_ref()));
+        assert!(!saved.valid(&order, Some(&wrong), trace.as_ref()));
+        assert!(!saved.valid(&order, None, trace.as_ref()));
+        assert!(!saved.valid(&order, Some(&mismatch), None));
+        assert!(!evidence_permitted(&packet, &turbine));
+        let mut production = order.clone();
+        production.action = Action::Replay;
+        let mut incomplete = order.clone();
+        incomplete.trace_sender.as_mut().unwrap().elf_worker = None;
+        let mut duplicate = order.clone();
+        duplicate.trace_sender.as_mut().unwrap().loader_worker = Some(pin(&order, "elf"));
+        let mut mixed = turbine.clone();
+        mixed.trace_sender.as_mut().unwrap().loader_worker = Some(pin(&order, "loader"));
+        for invalid in [&elf, &production, &incomplete, &duplicate, &mixed] {
+            assert!(report(invalid).matched.is_none());
+            assert!(!saved.valid(invalid, Some(&mismatch), trace.as_ref()));
+        }
         Ok(())
     }
 

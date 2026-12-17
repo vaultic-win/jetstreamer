@@ -50,6 +50,8 @@ pub struct Observation {
     pub parent_hash: String,
     pub vote: Option<Vote>,
     pub vm: Option<Vm>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader: Option<Loader>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -150,6 +152,57 @@ pub struct Vm {
     pub elf: Option<Elf>,
 }
 
+/// BPFLoaderUpgradeab1e11111111111111111111111, decoded as 32 bytes.
+pub const UPGRADEABLE_LOADER: &str =
+    "02a8f6914e88a1b0e210153ef763ae2b00c2b93d16c124d2c0537a1004800000";
+
+/// Only direct DeployWithMaxDataLen failures before VM execution. The input
+/// commitment and verifier flags are absent until executable validation.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Loader {
+    pub step: LoaderStep,
+    pub max_data_len: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_len: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flags: Option<LoaderFlags>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elf: Option<Elf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verifier: Option<Verifier>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum LoaderStep {
+    ProgramState,
+    BufferState,
+    InvalidBuffer,
+    NativeInvoke,
+    FromElf,
+    Verify,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LoaderFlags {
+    pub reject_unresolved_syscalls: bool,
+    pub reject_section_virtual_address_file_offset_mismatch: bool,
+    pub verify_mul64_imm_nonzero: bool,
+    pub verify_shift32_imm: bool,
+    pub reject_all_writable_sections: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Verifier {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<u64>,
+}
+
 /// Sanitized solana_rbpf 0.2.19 ElfError. Instruction is the number
 /// reported for an ELF dump. The execution PC remains a separate field.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -241,6 +294,14 @@ impl Observation {
             && self.accounts.len() == MAX_KEYS.min(self.account_count as usize)
             && self.accounts.iter().all(|a| digest(&a.key))
             && self.vote.as_ref().map_or(true, |vote| vote.valid(self))
+            && self.loader.as_ref().map_or(true, |loader| {
+                self.vm.is_none()
+                    && self.vote.is_none()
+                    && self.program_id == UPGRADEABLE_LOADER
+                    && self.account_count >= 8
+                    && self.error == InstructionError::InvalidAccountData
+                    && loader.valid()
+            })
             && self.vm.as_ref().map_or(true, |vm| {
                 vm.valid()
                     && (vm.elf.is_none() || self.error == InstructionError::ProgramFailedToComplete)
@@ -271,6 +332,7 @@ impl Observation {
             parent_slot: 41,
             parent_hash: "06".repeat(32),
             vote: None,
+            loader: None,
             vm: Some(Vm {
                 program_id: "02".repeat(32),
                 kind: "ExceededMaxInstructions".into(),
@@ -295,6 +357,40 @@ impl Observation {
             instruction: Some(37),
             file_offset: Some(64),
             symbol_sha256: Some("0b".repeat(32)),
+        });
+        frame
+    }
+
+    // Only the passive build and the guardian can run this probe.
+    #[allow(dead_code)]
+    pub fn loader_probe() -> Self {
+        let mut frame = Self::probe();
+        frame.program_id = UPGRADEABLE_LOADER.into();
+        frame.error = InstructionError::InvalidAccountData;
+        frame.vm = None;
+        frame.account_count = 8;
+        frame.accounts = (0..8)
+            .map(|index| Account {
+                index,
+                key: format!("{:02x}", 16 + index).repeat(32),
+                signer: index == 0 || index == 7,
+                writable: index < 4,
+            })
+            .collect();
+        frame.loader = Some(Loader {
+            step: LoaderStep::FromElf,
+            max_data_len: 2048,
+            program_len: Some(1024),
+            program_sha256: Some("0c".repeat(32)),
+            flags: Some(LoaderFlags {
+                reject_unresolved_syscalls: true,
+                reject_section_virtual_address_file_offset_mismatch: true,
+                verify_mul64_imm_nonzero: false,
+                verify_shift32_imm: true,
+                reject_all_writable_sections: true,
+            }),
+            elf: Self::elf_probe().vm.unwrap().elf,
+            verifier: None,
         });
         frame
     }
@@ -422,6 +518,74 @@ impl Vote {
     }
 }
 
+impl Loader {
+    fn valid(&self) -> bool {
+        // In this SDK the ProgramData header uses 45 bytes of the account.
+        const MAX_PROGRAM_LEN: u64 = 10 * 1024 * 1024 - 45;
+        let flags = match self.step {
+            LoaderStep::FromElf | LoaderStep::Verify => match (
+                self.program_len,
+                self.program_sha256.as_deref(),
+                self.flags.as_ref(),
+            ) {
+                (Some(len), Some(hash), Some(flags))
+                    if len != 0
+                        && len <= self.max_data_len
+                        && self.max_data_len <= MAX_PROGRAM_LEN
+                        && digest(hash) =>
+                {
+                    flags
+                }
+                _ => return false,
+            },
+            _ => {
+                // Native invocation follows the nonempty buffer/size checks.
+                return self.program_len.is_none()
+                    && self.program_sha256.is_none()
+                    && self.flags.is_none()
+                    && self.elf.is_none()
+                    && self.verifier.is_none()
+                    && (self.step != LoaderStep::NativeInvoke
+                        || (self.max_data_len != 0 && self.max_data_len <= MAX_PROGRAM_LEN));
+            }
+        };
+        match (self.step, &self.elf, &self.verifier) {
+            (LoaderStep::FromElf, Some(elf), None) => {
+                elf.valid()
+                    && (elf.kind != "UnresolvedSymbol" || flags.reject_unresolved_syscalls)
+                    && (elf.kind != "WritableSectionNotSupported"
+                        || flags.reject_all_writable_sections)
+            }
+            (LoaderStep::Verify, None, Some(v)) => v.valid(),
+            _ => false,
+        }
+    }
+}
+
+impl Verifier {
+    fn valid(&self) -> bool {
+        // As in the ELF diagnostic, this is a dump number, not an execution PC.
+        match self.kind.as_str() {
+            "ProgramLengthNotMultiple" | "ProgramTooLarge" | "NoProgram" | "LDDWCannotBeLast" => {
+                self.instruction.is_none()
+            }
+            "DivisionByZero"
+            | "UnsupportedLEBEArgument"
+            | "IncompleteLDDW"
+            | "InfiniteLoop"
+            | "JumpOutOfCode"
+            | "JumpToMiddleOfLDDW"
+            | "InvalidSourceRegister"
+            | "CannotWriteR10"
+            | "InvalidDestinationRegister"
+            | "UnknownOpCode"
+            | "ShiftWithOverflow"
+            | "InvalidRegister" => self.instruction.map_or(false, |n| n >= 29),
+            _ => false,
+        }
+    }
+}
+
 impl Elf {
     fn valid(&self) -> bool {
         // Pinned rbpf ebpf constants. Both its relocation and runtime
@@ -533,6 +697,101 @@ impl Vm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loader_only_allows_consistent_deploy_evidence() {
+        use serde_json::json;
+        let probe = Observation::loader_probe();
+        assert!(probe.valid());
+        let bytes = serde_json::to_vec(&probe).unwrap();
+        assert!(bytes.len() <= MAX_FRAME);
+        assert_eq!(
+            serde_json::from_slice::<Observation>(&bytes).unwrap(),
+            probe
+        );
+        let prior = serde_json::to_value(Observation::elf_probe()).unwrap();
+        assert!(prior.get("loader").is_none());
+        let good = serde_json::to_value(&probe).unwrap();
+        let rejects = |v| !serde_json::from_value::<Observation>(v).map_or(false, |f| f.valid());
+        for (key, bad) in &[
+            ("error", json!("ProgramFailedToComplete")),
+            ("program_id", json!("02".repeat(32))),
+            ("vm", json!(Observation::probe().vm)),
+            ("vote", json!(Observation::boundary_probe().vote)),
+        ] {
+            let mut packet = good.clone();
+            packet[*key] = bad.clone();
+            assert!(rejects(packet));
+        }
+        let mut short = probe.clone();
+        short.account_count = 7;
+        short.accounts.truncate(7);
+        assert!(!short.valid());
+        for (key, bad) in &[
+            ("step", json!("guest text")),
+            ("step", json!("Verify")),
+            ("step", json!("ProgramState")),
+            ("program_sha256", json!("AA".repeat(32))),
+            ("program_len", json!(0)),
+            ("max_data_len", json!(1023)),
+            ("max_data_len", json!(u64::MAX)),
+            ("elf", json!({"kind": "UnresolvedSymbol"})),
+            ("verifier", json!({"kind": "NoProgram"})),
+            ("log", json!("guest text")),
+        ] {
+            let mut packet = good.clone();
+            packet["loader"][*key] = bad.clone();
+            assert!(rejects(packet));
+        }
+        for key in &[
+            "flags",
+            "step",
+            "program_len",
+            "program_sha256",
+            "elf",
+            "max_data_len",
+        ] {
+            let mut packet = good.clone();
+            packet["loader"].as_object_mut().unwrap().remove(*key);
+            assert!(rejects(packet));
+        }
+        let mut packet = good.clone();
+        packet["loader"]["flags"]["reject_unresolved_syscalls"] = json!(false);
+        assert!(rejects(packet));
+        let mut packet = good.clone();
+        packet["loader"]["flags"]["untrusted"] = json!(true);
+        assert!(rejects(packet));
+
+        let mut packet = good.clone();
+        packet["loader"].as_object_mut().unwrap().remove("elf");
+        packet["loader"]["step"] = json!("Verify");
+        packet["loader"]["verifier"] = json!({"kind":"UnknownOpCode", "instruction":29});
+        assert!(!rejects(packet.clone()));
+        for bad in &[
+            json!({"kind":"UnknownOpCode"}),
+            json!({"kind":"UnknownOpCode", "instruction":28}),
+            json!({"kind":"UnknownOpCode", "instruction":29, "opcode":255}),
+            json!({"kind":"NoProgram", "instruction":29}),
+            json!({"kind":"guest text"}),
+        ] {
+            packet["loader"]["verifier"] = bad.clone();
+            assert!(rejects(packet.clone()));
+        }
+        packet["loader"]["verifier"] = json!({"kind":"NoProgram"});
+        assert!(!rejects(packet));
+        let mut early = good;
+        for kind in &[
+            "ProgramState",
+            "BufferState",
+            "InvalidBuffer",
+            "NativeInvoke",
+        ] {
+            early["loader"] = json!({"step":kind, "max_data_len":2048});
+            assert!(!rejects(early.clone()));
+            early["loader"]["program_len"] = json!(1);
+            assert!(rejects(early.clone()));
+        }
+    }
 
     #[test]
     fn elf_rejects_mismatched_vm_and_invented_details() {

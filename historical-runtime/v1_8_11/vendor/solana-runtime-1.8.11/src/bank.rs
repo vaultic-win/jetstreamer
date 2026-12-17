@@ -169,7 +169,12 @@ pub mod mainnet_turbine_peers_shuffle_feature {
     solana_sdk::declare_id!("4VvpgRD6UsHvkXwpuQhtR5NG1G4esMaExeWuSEpsYRUa");
 
     pub fn register(cluster_type: ClusterType, features: &mut FeatureSet) {
-        if cluster_type == ClusterType::MainnetBeta && !features.is_active(&id()) {
+        // The loader observer must replay the feature set of the ELF
+        // observer, independently of the E294 activation experiment.
+        if !cfg!(feature = "passive-loader-observer")
+            && cluster_type == ClusterType::MainnetBeta
+            && !features.is_active(&id())
+        {
             features.inactive.insert(id());
         }
     }
@@ -12718,6 +12723,7 @@ pub(crate) mod tests {
         assert!(!bank.feature_set.is_active(&legacy));
     }
 
+    #[cfg(not(feature = "passive-loader-observer"))]
     #[test]
     fn mainnet_turbine_restore_and_activation_write_once_and_change_bank_hash() {
         let (mut genesis, _) = create_genesis_config(100_000);

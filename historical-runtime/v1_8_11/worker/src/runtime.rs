@@ -386,9 +386,7 @@ impl RuntimeState {
                         }),
                     ) = (&self.trace, &error)
                     {
-                        let vm = vm_failures
-                            .as_ref()
-                            .and_then(|wave| wave.get(wave_index, *instruction_index));
+                        let failures = vm_failures.as_ref();
                         trace.failure(
                             &self.bank,
                             request.entry_index,
@@ -396,7 +394,8 @@ impl RuntimeState {
                             transaction,
                             *instruction_index,
                             error,
-                            vm,
+                            failures.and_then(|wave| wave.get(wave_index, *instruction_index)),
+                            failures.and_then(|wave| wave.loader(wave_index, *instruction_index)),
                         );
                     }
                     outcomes.push(TransactionOutcome {
@@ -2150,6 +2149,162 @@ mod tests {
     }
 
     #[test]
+    fn loader_trace_keeps_bank_errors_and_hashes_only_the_failed_validation_input() {
+        use crate::observation_wire::{Cursor, LoaderStep, Observation, MAX_FRAME};
+        use solana_sdk::{
+            account::{AccountSharedData, WritableAccount},
+            account_utils::StateMut,
+            bpf_loader_upgradeable::{self as loader, UpgradeableLoaderState},
+            genesis_config::create_genesis_config,
+        };
+
+        let (mut genesis, payer) = create_genesis_config(1_000_000_000);
+        genesis.poh_config.hashes_per_tick = None;
+        let mut bank = Bank::new(&genesis);
+        bank.feature_set = Arc::new(feature_set::FeatureSet::all_enabled());
+        bank.add_builtin(
+            "solana_bpf_loader_upgradeable_program",
+            loader::id(),
+            solana_bpf_loader_program::process_instruction,
+        );
+        let mut state =
+            RuntimeState::from_test_bank(bank, false, snapshot::private_state_dir(None).unwrap());
+        let authority = Keypair::new();
+        let (trace, rx) = crate::observation::test_pair();
+        state.trace = Some(trace);
+        assert_eq!(
+            UpgradeableLoaderState::programdata_data_offset().unwrap(),
+            45
+        );
+        let program_balance = state
+            .bank
+            .get_minimum_balance_for_rent_exemption(UpgradeableLoaderState::program_len().unwrap());
+        let mut bad_text = include_bytes!(
+            "../../vendor/solana-bpf-loader-program-1.8.11/test_elfs/noop_aligned.so"
+        )
+        .to_vec();
+        bad_text[0xe8] = 0xff; // first instruction of this fixture's .text
+        let cases = [
+            (LoaderStep::ProgramState, &[][..]),
+            (LoaderStep::BufferState, &[][..]),
+            (LoaderStep::InvalidBuffer, &[][..]),
+            (LoaderStep::FromElf, &b"private invalid ELF"[..]),
+            (LoaderStep::Verify, &bad_text[..]),
+        ];
+        for (entry, &(step, data)) in cases.iter().enumerate() {
+            let program = Keypair::new();
+            let buffer = Pubkey::new_unique();
+            let max_data_len = data.len() + 16;
+            let mut instructions = loader::deploy_with_max_program_len(
+                &payer.pubkey(),
+                &program.pubkey(),
+                &buffer,
+                &authority.pubkey(),
+                program_balance,
+                max_data_len,
+            )
+            .unwrap();
+            let buffer_len = UpgradeableLoaderState::buffer_len(data.len()).unwrap();
+            let mut account = AccountSharedData::new(
+                state
+                    .bank
+                    .get_minimum_balance_for_rent_exemption(buffer_len),
+                buffer_len,
+                &loader::id(),
+            );
+            account
+                .set_state(&UpgradeableLoaderState::Buffer {
+                    authority_address: Some(authority.pubkey()),
+                })
+                .unwrap();
+            let start = UpgradeableLoaderState::buffer_data_offset().unwrap();
+            account.data_as_mut_slice()[start..].copy_from_slice(data);
+            if step == LoaderStep::BufferState {
+                account.data_as_mut_slice()[0] = 0xff;
+            }
+            state.bank.store_account(&buffer, &account);
+            let mut signers = vec![&payer, &authority];
+            if step == LoaderStep::ProgramState {
+                instructions.remove(0);
+                let mut malformed = AccountSharedData::new(program_balance, 36, &loader::id());
+                malformed.data_as_mut_slice()[0] = 0xff;
+                state.bank.store_account(&program.pubkey(), &malformed);
+            } else {
+                signers.push(&program);
+            }
+            let tx = Transaction::new_signed_with_payer(
+                &instructions,
+                Some(&payer.pubkey()),
+                &signers,
+                state.bank.last_blockhash(),
+            );
+            let ix = (instructions.len() - 1) as u8;
+            // Process exactly the same transaction with observation disabled
+            // and enabled. The failed deploy must leave the buffer unchanged.
+            assert_eq!(
+                state.bank.process_transaction(&tx),
+                Err(TransactionError::InstructionError(
+                    ix,
+                    InstructionError::InvalidAccountData
+                ))
+            );
+            state.bank.clear_signatures();
+            state.write_cursor = state.bank.accounts().accounts_db.next_write_version();
+            let request = request_for(&state, 0, entry as u64, 1, &[tx]);
+            let processed = state.process_entry(request).unwrap();
+            assert_eq!(
+                processed.outcomes[0].error,
+                Some(WireTransactionError::InstructionError {
+                    instruction_index: ix,
+                    error: WireInstructionError::InvalidAccountData,
+                })
+            );
+            assert_eq!(state.bank.get_account(&buffer).unwrap(), account);
+            let mut buf = [0; MAX_FRAME + 1];
+            let n = rx.recv(&mut buf).unwrap();
+            assert!(serde_json::from_slice::<Cursor>(&buf[..n]).unwrap().valid());
+            let n = rx.recv(&mut buf).unwrap();
+            assert!(n <= MAX_FRAME);
+            assert!(!std::str::from_utf8(&buf[..n])
+                .unwrap()
+                .contains("private invalid ELF"));
+            let frame: Observation = serde_json::from_slice(&buf[..n]).unwrap();
+            assert!(frame.valid());
+            assert!(frame.vm.is_none());
+            assert_eq!((frame.entry, frame.instruction_index), (entry as u64, ix));
+            if !cfg!(feature = "passive-loader-observer") {
+                assert!(frame.loader.is_none());
+                continue;
+            }
+            let evidence = frame.loader.unwrap();
+            assert_eq!(evidence.step, step);
+            assert_eq!(evidence.max_data_len, max_data_len as u64);
+            if data.is_empty() {
+                assert!(evidence.program_sha256.is_none());
+                continue;
+            }
+            let digest = solana_sdk::hash::hash(data)
+                .as_ref()
+                .iter()
+                .map(|b| format!("{:02x}", b))
+                .collect::<String>();
+            assert_eq!(evidence.program_sha256, Some(digest));
+            assert_eq!(evidence.program_len, Some(data.len() as u64));
+            let flags = evidence.flags.unwrap();
+            assert!(flags.reject_unresolved_syscalls && flags.reject_all_writable_sections);
+            assert!(flags.reject_section_virtual_address_file_offset_mismatch);
+            assert!(flags.verify_shift32_imm && !flags.verify_mul64_imm_nonzero);
+            if step == LoaderStep::FromElf {
+                assert_eq!(evidence.elf.unwrap().kind, "FailedToParse");
+            } else {
+                let verifier = evidence.verifier.unwrap();
+                assert_eq!(verifier.kind, "UnknownOpCode");
+                assert_eq!(verifier.instruction, Some(29));
+            }
+        }
+    }
+
+    #[test]
     fn epoch_boundary_evidence_joins_child_writes_to_frozen_vote_parent_only() {
         use crate::observation_wire::{Observation, MAX_FRAME};
         use solana_vote_program::vote_state::Vote;
@@ -2198,6 +2353,7 @@ mod tests {
                 &tx,
                 0,
                 &WireInstructionError::Custom(2),
+                None,
                 None,
             );
             let mut buf = [0; MAX_FRAME + 1];

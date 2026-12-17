@@ -101,9 +101,15 @@ fn turbine_preserves_both_prior_lineages_and_is_excluded_from_other_orders() -> 
         Some(Upgrade::Freeze),
         Some(Upgrade::Elf),
     ] {
-        assert_eq!(Some(capture::sender_for(grant, upgrade)), elf.trace_sender);
+        assert_eq!(
+            Some(capture::sender_for(grant, upgrade, TURBINE_EPOCH)),
+            elf.trace_sender
+        );
     }
-    assert_eq!(capture::sender_for(grant, Some(Upgrade::Turbine)), *grant);
+    assert_eq!(
+        capture::sender_for(grant, Some(Upgrade::Turbine), TURBINE_EPOCH),
+        *grant
+    );
     assert!(reserve(&db, &mut e, &ticket, original.id, &next).is_err());
     assert!(!Upgrade::Elf.same_inputs(&freeze, &next));
     assert!(!Upgrade::Turbine.same_inputs(&trace, &next));

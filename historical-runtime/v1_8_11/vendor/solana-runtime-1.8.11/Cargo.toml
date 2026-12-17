@@ -10,6 +10,7 @@ documentation = "https://docs.rs/solana-runtime"
 edition = "2018"
 
 [features]
+passive-loader-observer = []
 epoch271-boundary-trace = []
 
 [dependencies]
