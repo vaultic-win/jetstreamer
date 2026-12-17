@@ -71,6 +71,46 @@ pub struct Vote {
     /// The bank's SlotHashes value for the last slot, if present.
     pub slot_hash: Option<String>,
     pub status: VoteStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<Boundary>,
+}
+
+/// A frozen epoch-opening bank, observed as the immediate parent of this vote.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Boundary {
+    pub parent_slot: u64,
+    pub parent_hash: String,
+    pub slot: u64,
+    pub bank_hash: String,
+    pub last_blockhash: String,
+    pub capitalization: u64,
+    pub signature_count: u64,
+    pub transition: Transition,
+}
+
+/// Only the child-construction drain, excluding the preceding freeze and
+/// subsequent entries. Both ends of the write-version range are inclusive.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Transition {
+    pub parent_epoch: u64,
+    pub epoch: u64,
+    pub optimize_epoch_boundary_updates: bool,
+    pub write_count: u64,
+    pub first_write_version: u64,
+    pub last_write_version: u64,
+    pub slot_hashes_write_version: u64,
+    pub rewards: Option<Rewards>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Rewards {
+    pub staking_count: u64,
+    pub staking_lamports: u64,
+    pub voting_count: u64,
+    pub voting_lamports: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -167,7 +207,7 @@ impl Observation {
             && digest(&self.parent_hash)
             && self.accounts.len() == MAX_KEYS.min(self.account_count as usize)
             && self.accounts.iter().all(|a| digest(&a.key))
-            && self.vote.as_ref().map_or(true, Vote::valid)
+            && self.vote.as_ref().map_or(true, |vote| vote.valid(self))
             && self.vm.as_ref().map_or(true, Vm::valid)
     }
 
@@ -207,10 +247,83 @@ impl Observation {
             }),
         }
     }
+
+    pub fn boundary_probe() -> Self {
+        let mut frame = Self::probe();
+        frame.program_id =
+            "0761481d357474bb7c4d7624ebd3bdb3d8355e73d11043fc0da3538000000000".into();
+        frame.error = InstructionError::Custom(2);
+        frame.vm = None;
+        frame.vote = Some(Vote {
+            slot_count: 2,
+            slots: vec![40, 41],
+            hash: "07".repeat(32),
+            slot_hash: Some(frame.parent_hash.clone()),
+            status: VoteStatus::Mismatch,
+            boundary: Some(Boundary {
+                parent_slot: 40,
+                parent_hash: "08".repeat(32),
+                slot: frame.parent_slot,
+                bank_hash: frame.parent_hash.clone(),
+                last_blockhash: "09".repeat(32),
+                capitalization: 5_000_000,
+                signature_count: 17,
+                transition: Transition {
+                    parent_epoch: 1,
+                    epoch: 2,
+                    optimize_epoch_boundary_updates: true,
+                    write_count: 10,
+                    first_write_version: 100,
+                    last_write_version: 109,
+                    slot_hashes_write_version: 106,
+                    rewards: Some(Rewards {
+                        staking_count: 2,
+                        staking_lamports: 20,
+                        voting_count: 1,
+                        voting_lamports: 3,
+                    }),
+                },
+            }),
+        });
+        frame
+    }
+}
+
+impl Boundary {
+    pub fn matches(&self, frame: &Observation) -> bool {
+        let t = &self.transition;
+        frame.program_id == "0761481d357474bb7c4d7624ebd3bdb3d8355e73d11043fc0da3538000000000"
+            && frame.error == InstructionError::Custom(2)
+            && self.parent_slot < self.slot
+            && self.slot == frame.parent_slot
+            && self.slot < frame.bank_slot
+            && self.bank_hash == frame.parent_hash
+            && digest(&self.parent_hash)
+            && digest(&self.last_blockhash)
+            && t.parent_epoch < t.epoch
+            && t.first_write_version <= t.slot_hashes_write_version
+            && t.slot_hashes_write_version <= t.last_write_version
+            && t.last_write_version
+                .checked_sub(t.first_write_version)
+                .and_then(|n| n.checked_add(1))
+                == Some(t.write_count)
+            && t.rewards.as_ref().map_or(true, |r| {
+                (r.staking_count != 0 || r.staking_lamports == 0)
+                    && (r.voting_count != 0 || r.voting_lamports == 0)
+            })
+            && frame.vote.as_ref().map_or(false, |vote| {
+                vote.status == VoteStatus::Mismatch
+                    && vote.slots.last() == Some(&self.slot)
+                    && vote.slot_hash.as_ref() == Some(&self.bank_hash)
+            })
+    }
 }
 
 impl Vote {
-    fn valid(&self) -> bool {
+    fn valid(&self, frame: &Observation) -> bool {
+        if !self.boundary.as_ref().map_or(true, |b| b.matches(frame)) {
+            return false;
+        }
         if !digest(&self.hash) || self.slots.len() != MAX_VOTE_SLOTS.min(self.slot_count as usize) {
             return false;
         }

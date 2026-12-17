@@ -1,5 +1,7 @@
 //! Optional public corroboration for a checked historical mismatch. The RPC
 //! sees only a slot. Nothing here can produce a retry basis or a handback.
+mod boundary;
+
 use super::*;
 use std::{io::Read, time::Duration};
 
@@ -62,6 +64,12 @@ struct Observation {
     blockhash: String,
     parent_slot: u64,
     response_sha256: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "boundary::read_proof"
+    )]
+    predecessor_vote: Option<boundary::Proof>,
 }
 
 fn valid_key(s: &str) -> bool {
@@ -78,14 +86,13 @@ impl Observation {
             && self.response_sha256.bytes().all(|b| b.is_ascii_hexdigit())
     }
 
-    fn parse(site: Site, data: &[u8]) -> Option<Self> {
-        if data.len() as u64 > LIMIT {
-            return None;
-        }
-        let reply: V = serde_json::from_slice(data).ok()?;
-        if reply["jsonrpc"] != "2.0" || reply["id"] != site.slot || reply.get("error").is_some() {
-            return None;
-        }
+    fn parse(
+        site: Site,
+        data: &[u8],
+        target: Option<boundary::Target>,
+        parent: impl FnOnce(u64) -> Option<Vec<u8>>,
+    ) -> Option<Self> {
+        let reply = finalized(site.slot, data)?;
         let block = &reply["result"];
         let tx = block["transactions"].get(site.transaction)?;
         if !tx["meta"].get("err")?.is_null() {
@@ -113,18 +120,34 @@ impl Observation {
         if idx == 0 {
             return None;
         }
-        let result = Self {
+        let mut result = Self {
             top_level_program: msg["accountKeys"][usize::from(idx)].as_str()?.into(),
             blockhash: block["blockhash"].as_str()?.into(),
             parent_slot: block["parentSlot"].as_u64()?,
             response_sha256: sha(data),
+            predecessor_vote: None,
             site,
         };
-        result.valid(&result.site).then_some(result)
+        if !result.valid(&result.site) {
+            return None;
+        }
+        // Never let missing, conflicting or unreachable extra evidence
+        // invalidate the position or schedule another position probe.
+        result.predecessor_vote = target.and_then(|t| t.compare(&result, reply, parent));
+        Some(result)
     }
 }
 
-fn fetch(site: Site) -> Option<Observation> {
+fn finalized(slot: u64, data: &[u8]) -> Option<V> {
+    if data.len() as u64 > LIMIT {
+        return None;
+    }
+    let reply: V = serde_json::from_slice(data).ok()?;
+    (reply["jsonrpc"] == "2.0" && reply["id"] == slot && reply.get("error").is_none())
+        .then_some(reply)
+}
+
+fn fetch(site: Site, target: Option<boundary::Target>) -> Option<Observation> {
     let client = reqwest::blocking::Client::builder()
         .https_only(true)
         .no_proxy()
@@ -134,21 +157,25 @@ fn fetch(site: Site) -> Option<Observation> {
         .timeout(Duration::from_secs(15))
         .build()
         .ok()?;
-    let response = client
-        .post("https://api.mainnet-beta.solana.com")
-        .json(
-            &json!({"jsonrpc":"2.0","id":site.slot,"method":"getBlock","params":[site.slot,
-            {"commitment":"finalized","transactionDetails":"full","encoding":"json","rewards":false,
-            "maxSupportedTransactionVersion":0}]}),
-        )
-        .send()
-        .ok()?;
-    if response.status() != reqwest::StatusCode::OK {
-        return None;
-    }
-    let mut data = Vec::new();
-    response.take(LIMIT + 1).read_to_end(&mut data).ok()?;
-    Observation::parse(site, &data)
+    let block = |slot: u64| {
+        let response = client
+            .post("https://api.mainnet-beta.solana.com")
+            .json(
+                &json!({"jsonrpc":"2.0","id":slot,"method":"getBlock","params":[slot,
+                {"commitment":"finalized","transactionDetails":"full","encoding":"json","rewards":false,
+                "maxSupportedTransactionVersion":0}]}),
+            )
+            .send()
+            .ok()?;
+        if response.status() != reqwest::StatusCode::OK {
+            return None;
+        }
+        let mut data = Vec::new();
+        response.take(LIMIT + 1).read_to_end(&mut data).ok()?;
+        Some(data)
+    };
+    let data = block(site.slot)?;
+    Observation::parse(site, &data, target, block)
 }
 
 // Invalid optional evidence is never shown, and cannot make an otherwise
@@ -172,12 +199,18 @@ pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
         && let Ok(o) = serde_json::from_str::<Observation>(&raw)
         && o.valid(&site)
     {
-        let extra = json!({"slot":site.slot,"transaction":site.transaction,"instruction":site.instruction,
+        let mut extra = json!({"slot":site.slot,"transaction":site.transaction,"instruction":site.instruction,
             "top_level_program":o.top_level_program, "blockhash":o.blockhash, "parent_slot":o.parent_slot,
             "chain_success":true, "signature_matched":site.signature_sha256.is_some(),
             "receipt_sha256":digest,"retry_authorized":false});
-        if serde_json::to_vec(v)?.len() + serde_json::to_vec(&extra)?.len() + 32 <= DIAGNOSTIC_LIMIT
-        {
+        let used = serde_json::to_vec(v)?.len() + serde_json::to_vec(&extra)?.len() + 32;
+        if used <= DIAGNOSTIC_LIMIT {
+            if let Some(proof) = &o.predecessor_vote
+                && let Some(summary) = proof.summary(&o, v)
+                && used + serde_json::to_vec(&summary)?.len() + 32 <= DIAGNOSTIC_LIMIT
+            {
+                extra["predecessor_vote"] = summary;
+            }
             v["finalized_position"] = extra;
         }
     }
@@ -246,9 +279,10 @@ impl Probes {
         }
         self.retry.insert(site.operation, now() + 3600);
         let query = site.clone();
+        let target = boundary::Target::from_view(v, &site);
         if let Ok(handle) = thread::Builder::new()
             .name("finalized-position".into())
-            .spawn(move || fetch(query))
+            .spawn(move || fetch(query, target))
         {
             self.pending = Some(Pending { site, handle });
         }
@@ -261,7 +295,7 @@ mod tests {
     use super::*;
 
     const PROGRAM: &str = "Vote111111111111111111111111111111111111111";
-    fn sample() -> (V, V) {
+    pub(super) fn sample() -> (V, V) {
         let view = json!({
             "epoch":294, "attempt":1, "operation":uuid::Uuid::new_v4(), "ticket":"T",
             "production":false, "state":"failed", "spec_sha256":sha("order"), "receipt_sha256":sha("drain"),
@@ -278,7 +312,9 @@ mod tests {
     }
 
     fn compare(v: &V, data: &V) -> Option<Observation> {
-        Observation::parse(Site::from_view(v)?, &serde_json::to_vec(data).ok()?)
+        let site = Site::from_view(v)?;
+        let target = boundary::Target::from_view(v, &site);
+        Observation::parse(site, &serde_json::to_vec(data).ok()?, target, |_| None)
     }
 
     #[test]

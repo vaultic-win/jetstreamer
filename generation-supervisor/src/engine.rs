@@ -259,7 +259,7 @@ impl Config {
         if let Some(sender) = &r.trace_sender {
             sender.validate(&self.replay)?;
             sender.node.executable()?;
-            if let Some(observer) = &sender.worker_trace {
+            for observer in sender.observers() {
                 observer.worker.executable()?;
             }
         }

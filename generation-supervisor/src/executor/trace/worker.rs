@@ -47,6 +47,25 @@ fn correlated(
             .is_some_and(|tx| mismatch.is_some_and(|m| m.identifies(o, tx)))
 }
 
+// The worker can also run with a custom epoch schedule in its own tests.
+// Here we know the enrolled mainnet schedule. Check it on both receipt
+// construction and revalidation so optional evidence cannot poison a stop.
+fn boundary_permitted(o: &Observation, order: &Order) -> bool {
+    o.vote
+        .as_ref()
+        .and_then(|v| v.boundary.as_ref())
+        .is_none_or(|b| {
+            order.worker_trace().is_some()
+                && order
+                    .trace_sender
+                    .as_ref()
+                    .is_some_and(|s| s.boundary_worker.is_some())
+                && b.transition.parent_epoch == b.parent_slot / crate::planner::SLOTS
+                && b.transition.epoch == b.slot / crate::planner::SLOTS
+                && b.transition.epoch == o.slot / crate::planner::SLOTS
+        })
+}
+
 fn permitted(scope: Scope, cursor: &Cursor) -> bool {
     cursor.valid()
         && (scope.first.saturating_sub(1)..=scope.through)
@@ -68,6 +87,7 @@ impl Report {
             && self.evicted == self.received.saturating_sub(WINDOW as u64)
             && self.matched.as_ref().is_none_or(|o| {
                 self.received > 0
+                    && boundary_permitted(o, order)
                     && correlated(o, mismatch, trace)
                     && serde_json::to_vec(o).is_ok_and(|b| b.len() <= MAX_FRAME)
             })
@@ -122,7 +142,7 @@ impl Window {
         let mut matches = self
             .packets
             .iter()
-            .filter(|o| correlated(o, mismatch, trace));
+            .filter(|o| boundary_permitted(o, order) && correlated(o, mismatch, trace));
         let matched = matches.next().filter(|_| matches.next().is_none()).cloned();
         Some(Report {
             matched,
@@ -175,6 +195,7 @@ mod tests {
     fn grant(order: &mut Order) {
         order.plan.epoch = 290;
         order.trace_sender = Some(TraceSender {
+            boundary_worker: None,
             node: replay::Bound {
                 path: "/trace/parent".into(),
                 sha256: sha("parent"),
@@ -322,6 +343,70 @@ mod tests {
             receipt.replay_failure = Some(bad);
             assert!(checked_failure(&receipt, &order).is_err(), "{pointer}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn parent_boundary_requires_the_qualified_observer_and_both_trace_channels() -> Result<()> {
+        let (_tmp, mut order) = diagnostic_order()?;
+        grant(&mut order);
+        let scope = Scope::new(&order);
+        let mut window = Window::default();
+        let mut receiver = Receiver::default();
+        receiver.observe(scope, &serde_json::to_vec(&frame())?);
+        let trace = receiver.report(&order);
+        let terminal = terminal().replace("ProgramFailedToComplete", "Custom(2)");
+        let mismatch = telemetry::Mismatch::parse(terminal.trim().as_bytes()).unwrap();
+        let mut packet = Observation::boundary_probe();
+        packet.slot = SLOT;
+        packet.bank_slot = SLOT;
+        packet.parent_slot = SLOT - 1;
+        packet.signature_sha256 = sha([5u8; 64]);
+        let vote = packet.vote.as_mut().unwrap();
+        vote.slots = vec![SLOT - 13, SLOT - 1];
+        let boundary = vote.boundary.as_mut().unwrap();
+        boundary.slot = SLOT - 1;
+        boundary.parent_slot = SLOT - 13;
+        boundary.transition.parent_epoch = 289;
+        boundary.transition.epoch = 290;
+        assert!(packet.valid());
+        window.observe(scope, &serde_json::to_vec(&packet)?);
+        let report = window
+            .report(&order, Some(&mismatch), trace.as_ref())
+            .unwrap();
+        assert_eq!(report.matched, None);
+        assert!(report.valid(&order, Some(&mismatch), trace.as_ref()));
+        order.trace_sender.as_mut().unwrap().boundary_worker = Some(WorkerObserver {
+            worker: replay::Bound {
+                path: "/trace/boundary".into(),
+                sha256: sha("boundary"),
+            },
+            base_worker_sha256: order.plan.worker.sha256.clone(),
+            source_revision: "d".repeat(40),
+        });
+        let report = window
+            .report(&order, Some(&mismatch), trace.as_ref())
+            .unwrap();
+        assert_eq!(report.matched, Some(packet));
+        assert!(report.valid(&order, Some(&mismatch), trace.as_ref()));
+        let mut forged = report.clone();
+        forged
+            .matched
+            .as_mut()
+            .unwrap()
+            .vote
+            .as_mut()
+            .unwrap()
+            .boundary
+            .as_mut()
+            .unwrap()
+            .transition
+            .epoch += 1;
+        assert!(!forged.valid(&order, Some(&mismatch), trace.as_ref()));
+        assert!(!report.valid(&order, None, trace.as_ref()));
+        assert!(!report.valid(&order, Some(&mismatch), None));
+        order.action = Action::Replay;
+        assert!(!report.valid(&order, Some(&mismatch), trace.as_ref()));
         Ok(())
     }
 

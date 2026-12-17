@@ -328,7 +328,7 @@ fn instruction_context(
     let bank = load(WORKER, BANK).ok()?;
     let runtime = load(WORKER, "historical-runtime/v1_8_11/worker/src/runtime.rs").ok()?;
     Some(json!({
-        "scope":"The finalized top-level vote instruction is a positional lead only. Check signature_matched separately. Neither the failing program nor the actual parent hash and SlotHashes contents can be inferred here.",
+        "scope":"The finalized instruction is a positional lead only. Check signature_matched separately. These excerpts describe possible paths only. Use worker_execution.matched for the observed instruction and local SlotHashes. Its vote.boundary, when present, includes the preceding local Bank hash and opening reward totals if available. Compare the signed predecessor_vote at that exact preceding slot. Never substitute the last blockhash for either Bank hash.",
         "worker_advance":reference(&runtime, "fn advance_to(", "\n    #[cfg(feature = \"epoch271-boundary-trace\")]\n    fn new_child_with_reward_trace(")?,
         "child_bank_parts":contiguous_parts(&bank, &[
             "fn _new_from_parent(",

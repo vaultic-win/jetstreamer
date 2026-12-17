@@ -13,6 +13,10 @@ pub struct TraceSender {
     /// Diagnostic-only, independent of both the producer and parent pins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_trace: Option<WorkerObserver>,
+    /// Additive diagnostic capability. Keep the first worker pin so an
+    /// interrupted order or a retry grant cannot inherit a replacement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary_worker: Option<WorkerObserver>,
 }
 
 pub(super) const OBSERVED_RUNTIME: &str = "solana-v1.8.11";
@@ -102,6 +106,7 @@ impl TraceSender {
     ) -> Result<Self> {
         let sender = Self {
             worker_trace: None,
+            boundary_worker: None,
             node,
             source_revision,
             base_node_sha256: template.node.sha256.clone(),
@@ -136,9 +141,40 @@ impl TraceSender {
         Ok(self)
     }
 
+    pub fn with_boundary_worker(
+        mut self,
+        template: &replay::ReplayTemplate,
+        worker: replay::Bound,
+        source_revision: String,
+    ) -> Result<Self> {
+        let first = self
+            .worker_trace
+            .as_ref()
+            .context("missing initial observer")?;
+        ensure!(
+            self.boundary_worker.is_none(),
+            "boundary worker already enrolled"
+        );
+        self.boundary_worker = Some(WorkerObserver {
+            worker,
+            source_revision,
+            base_worker_sha256: first.base_worker_sha256.clone(),
+        });
+        self.validate(template)?;
+        self.probe()?;
+        Ok(self)
+    }
+
+    pub(crate) fn observers(&self) -> impl Iterator<Item = &WorkerObserver> {
+        self.worker_trace.iter().chain(&self.boundary_worker)
+    }
+
     pub(crate) fn probe(&self) -> Result<()> {
         if let Some(observer) = &self.worker_trace {
             trace::probe::check_worker(&observer.worker)?;
+        }
+        if let Some(observer) = &self.boundary_worker {
+            trace::probe::check_boundary_worker(&observer.worker)?;
         }
         trace::probe::check(&self.node, &self.source_revision)
     }
@@ -146,7 +182,18 @@ impl TraceSender {
     fn check_base(&self, base: &replay::Bound) -> Result<()> {
         self.node.validate()?;
         base.validate()?;
-        if let Some(observer) = &self.worker_trace {
+        if let Some(boundary) = &self.boundary_worker {
+            let first = self
+                .worker_trace
+                .as_ref()
+                .context("missing initial observer")?;
+            ensure!(
+                boundary.worker.path != first.worker.path
+                    && boundary.worker.sha256 != first.worker.sha256,
+                "boundary observer must be independently pinned"
+            );
+        }
+        for observer in self.observers() {
             observer.validate(self)?;
             ensure!(
                 observer.worker.path != base.path,
@@ -179,9 +226,8 @@ impl TraceSender {
         for (name, worker) in &template.workers {
             worker.validate()?;
             ensure!(
-                self.worker_trace
-                    .as_ref()
-                    .is_none_or(|observer| observer.worker.path != worker.path),
+                self.observers()
+                    .all(|observer| observer.worker.path != worker.path),
                 "observer cannot replace an enrolled path"
             );
             ensure!(
@@ -197,9 +243,8 @@ impl TraceSender {
         plan.worker.validate()?;
         let runtime = replay::runtime(plan.epoch)?;
         ensure!(
-            self.worker_trace
-                .as_ref()
-                .is_none_or(|observer| observer.worker.path != plan.worker.path)
+            self.observers()
+                .all(|observer| observer.worker.path != plan.worker.path)
                 && self.workers.get(runtime) == Some(&plan.worker.sha256)
                 && replay::runtime(plan.through())? == runtime,
             "trace sender does not cover this worker"
@@ -229,7 +274,11 @@ impl Order {
         {
             return None;
         }
-        self.trace_sender.as_ref()?.worker_trace.as_ref()
+        let sender = self.trace_sender.as_ref()?;
+        sender
+            .boundary_worker
+            .as_ref()
+            .or(sender.worker_trace.as_ref())
     }
 
     pub(super) fn execution_plan(&self) -> Result<ReplayPlan> {
@@ -315,6 +364,7 @@ mod tests {
                 (OBSERVED_RUNTIME.into(), base.sha256.clone()),
             ]),
             worker_trace: None,
+            boundary_worker: None,
         };
         order.trace_sender = Some(grant.clone());
         let legacy = serde_json::to_string(&order)?;
@@ -331,10 +381,44 @@ mod tests {
         let original = order.plan.clone();
         assert_eq!(order.execution_plan()?.worker, observer.worker);
         assert_eq!(order.plan, original);
+        let prior = serde_json::to_string(&order)?;
+        assert!(!prior.contains("boundary_worker"));
+        assert_eq!(
+            serde_json::from_str::<Order>(&prior)?.digest()?,
+            sha(&prior)
+        );
+        let extra = WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("boundary"),
+                sha256: sha("boundary"),
+            },
+            source_revision: "e".repeat(40),
+            base_worker_sha256: base.sha256.clone(),
+        };
+        grant.boundary_worker = Some(extra.clone());
+        order.trace_sender = Some(grant.clone());
+        assert_eq!(order.execution_plan()?.worker, extra.worker);
+        assert_eq!(order.plan, original);
+        assert_ne!(order.digest()?, sha(prior));
         order.action = Action::Replay;
         assert_eq!(order.execution_plan()?.worker, base);
         assert!(order.worker_trace().is_none());
         order.action = diagnostic;
+        for k in 0..7 {
+            let mut changed = grant.clone();
+            let w = changed.boundary_worker.as_mut().unwrap();
+            match k {
+                0 => w.worker.path = base.path.clone(),
+                1 => w.worker.sha256 = base.sha256.clone(),
+                2 => w.base_worker_sha256 = sha("foreign"),
+                3 => w.source_revision = "X".repeat(40),
+                4 => w.worker.path = observer.worker.path.clone(),
+                5 => w.worker.sha256 = observer.worker.sha256.clone(),
+                _ => changed.worker_trace = None,
+            }
+            order.trace_sender = Some(changed);
+            assert!(order.execution_plan().is_err());
+        }
         for k in 0..5 {
             let mut changed = grant.clone();
             let w = changed.worker_trace.as_mut().unwrap();
@@ -369,6 +453,7 @@ mod tests {
         let runtime = replay::runtime(old.epoch)?;
         let grant = TraceSender {
             worker_trace: None,
+            boundary_worker: None,
             node: node.clone(),
             source_revision: "b".repeat(40),
             base_node_sha256: old.node.sha256.clone(),

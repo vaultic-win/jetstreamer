@@ -652,11 +652,19 @@ impl RuntimeState {
         let child = self.new_child_with_reward_trace(&leader, slot)?;
         #[cfg(not(feature = "epoch271-boundary-trace"))]
         let child = Bank::new_from_parent(&self.bank, &leader, slot);
+        let parent_epoch = self.bank.epoch();
+        if let Some(trace) = &mut self.trace {
+            trace.frozen_parent(&self.bank);
+        }
         self.bank = Arc::new(child);
         self.next_entry_index = 0;
         self.last_entry_hash = child_poh_start;
         self.tick_hash_count = 0;
-        writes.extend(self.drain_writes(None)?);
+        let child_writes = self.drain_writes(None)?;
+        if let Some(trace) = &mut self.trace {
+            trace.child_created(parent_epoch, &self.bank, &child_writes);
+        }
+        writes.extend(child_writes);
         Ok(writes)
     }
 
@@ -2139,6 +2147,93 @@ mod tests {
                 std::io::ErrorKind::WouldBlock
             );
         }
+    }
+
+    #[test]
+    fn epoch_boundary_evidence_joins_child_writes_to_frozen_vote_parent_only() {
+        use crate::observation_wire::{Observation, MAX_FRAME};
+        use solana_vote_program::vote_state::Vote;
+        let leader = Pubkey::new_from_array([7; 32]);
+        let mut genesis = create_genesis_config_with_leader(1_000_000, &leader, 500_000);
+        genesis.genesis_config.ticks_per_slot = 1;
+        genesis.genesis_config.epoch_schedule =
+            solana_sdk::epoch_schedule::EpochSchedule::custom(32, 32, false);
+        let bank = Bank::new(&genesis.genesis_config);
+        let mut state =
+            RuntimeState::from_test_bank(bank, false, snapshot::private_state_dir(None).unwrap());
+        let (trace, rx) = crate::observation::test_pair();
+        state.trace = Some(trace);
+        state.bank.register_tick(&Hash::new_from_array([1; 32]));
+        let writes = state.advance_to(32).unwrap();
+        let child_writes: Vec<_> = writes.iter().filter(|w| w.slot == 32).collect();
+        let sysvar = child_writes
+            .iter()
+            .find(|w| w.pubkey == sysvar::slot_hashes::id().as_ref())
+            .unwrap();
+        let preceding_hash = state.bank.parent_hash();
+        // Include 31 skipped slots. No tick or freeze writes belong to
+        // the transition, even if the bank was checkpointed before advance.
+        for n in 2..=33 {
+            state.bank.register_tick(&Hash::new_from_array([n; 32]));
+        }
+        state.freeze_checkpoint(32).unwrap();
+        let frozen_hash = state.bank.hash();
+        let capitalization = state.bank.capitalization();
+        state.advance_to(33).unwrap();
+        let observe = |state: &RuntimeState, hash| {
+            let tx = Transaction::new_signed_with_payer(
+                &[Instruction::new_with_bincode(
+                    solana_vote_program::id(),
+                    &VoteInstruction::Vote(Vote::new(vec![32], hash)),
+                    vec![],
+                )],
+                Some(&genesis.mint_keypair.pubkey()),
+                &[&genesis.mint_keypair],
+                state.bank.last_blockhash(),
+            );
+            state.trace.as_ref().unwrap().failure(
+                &state.bank,
+                0,
+                0,
+                &tx,
+                0,
+                &WireInstructionError::Custom(2),
+                None,
+            );
+            let mut buf = [0; MAX_FRAME + 1];
+            let n = rx.recv(&mut buf).unwrap();
+            let frame: Observation = serde_json::from_slice(&buf[..n]).unwrap();
+            assert!(frame.valid());
+            frame.vote.unwrap().boundary
+        };
+        assert!(observe(&state, frozen_hash).is_none());
+        let b = observe(&state, Hash::default()).unwrap();
+        let hex = |h: Hash| {
+            h.as_ref()
+                .iter()
+                .map(|n| format!("{:02x}", n))
+                .collect::<String>()
+        };
+        assert_eq!(b.parent_slot, 0);
+        assert_eq!(b.parent_hash, hex(preceding_hash));
+        assert_eq!(b.slot, 32);
+        assert_eq!(b.bank_hash, hex(frozen_hash));
+        assert_eq!(b.last_blockhash, hex(Hash::new_from_array([33; 32])));
+        assert_eq!(b.capitalization, capitalization);
+        assert_eq!(b.signature_count, 0);
+        let t = b.transition;
+        assert_eq!((t.parent_epoch, t.epoch), (0, 1));
+        assert_eq!(t.write_count, child_writes.len() as u64);
+        assert_eq!(t.first_write_version, child_writes[0].write_version);
+        assert_eq!(
+            t.last_write_version,
+            child_writes.last().unwrap().write_version
+        );
+        assert_eq!(t.slot_hashes_write_version, sysvar.write_version);
+        assert!(t.rewards.is_some());
+        state.bank.register_tick(&Hash::new_from_array([34; 32]));
+        state.advance_to(34).unwrap();
+        assert!(observe(&state, Hash::default()).is_none());
     }
 
     #[test]

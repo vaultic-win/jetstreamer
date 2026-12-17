@@ -141,9 +141,27 @@ pub(crate) fn check(node: &Bound, revision: &str) -> Result<()> {
     verify(rx, revision, &stdout, &stderr)
 }
 
+use crate::executor::observation_wire as wire;
+
 pub(crate) fn check_worker(worker: &Bound) -> Result<()> {
-    use crate::executor::observation_wire as wire;
-    let (rx, out, err) = invoke(worker, "--probe-worker-trace-v1", wire::FD_ENV)?;
+    check_packet(
+        worker,
+        "--probe-worker-trace-v1",
+        wire::Observation::probe(),
+    )
+}
+
+pub(crate) fn check_boundary_worker(worker: &Bound) -> Result<()> {
+    check_worker(worker)?;
+    check_packet(
+        worker,
+        "--probe-worker-boundary-v1",
+        wire::Observation::boundary_probe(),
+    )
+}
+
+fn check_packet(worker: &Bound, flag: &str, expected: wire::Observation) -> Result<()> {
+    let (rx, out, err) = invoke(worker, flag, wire::FD_ENV)?;
     ensure!(
         out.is_empty() && err.is_empty(),
         "unexpected worker trace probe output"
@@ -153,8 +171,8 @@ pub(crate) fn check_worker(worker: &Bound) -> Result<()> {
     let n = rx.recv(&mut buf)?;
     ensure!(
         n <= wire::MAX_FRAME
-            && serde_json::from_slice::<wire::Observation>(&buf[..n])?
-                == wire::Observation::probe()
+            && expected.valid()
+            && serde_json::from_slice::<wire::Observation>(&buf[..n])? == expected
             && matches!(rx.recv(&mut buf), Err(e) if e.kind() == ErrorKind::WouldBlock),
         "invalid worker trace probe"
     );

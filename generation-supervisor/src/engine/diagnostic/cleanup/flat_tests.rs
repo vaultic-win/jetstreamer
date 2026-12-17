@@ -223,6 +223,7 @@ pub(super) fn traced(db: &State, old: &Order) -> Result<Order> {
     };
     *stall_timeout_secs = Some(1800);
     next.trace_sender = Some(executor::TraceSender {
+        boundary_worker: None,
         worker_trace: None,
         node: replay::Bound {
             path: db.dir.join("sender"),

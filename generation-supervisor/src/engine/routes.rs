@@ -138,14 +138,23 @@ fn running_renewal(
         "changed runtime deferred until existing jobs drain"
     );
     if active.trace_sender != release.trace_sender {
-        // A first parent enrollment or a first diagnostic-only observer on
-        // the exact same parent. Never swap a previously approved image.
-        let first = match (&active.trace_sender, &release.trace_sender) {
+        // Accept only additive enrollment. Each diagnostic observer has
+        // a separate probe. Existing parent and worker pins stay immutable.
+        let addition = match (&active.trace_sender, &release.trace_sender) {
             (None, Some(_)) => true,
             (Some(old), Some(new)) if old.worker_trace.is_none() && new.worker_trace.is_some() => {
                 let mut parent = new.clone();
                 parent.worker_trace = None;
                 &parent == old
+            }
+            (Some(old), Some(new))
+                if old.worker_trace.is_some()
+                    && old.boundary_worker.is_none()
+                    && new.boundary_worker.is_some() =>
+            {
+                let mut prior = new.clone();
+                prior.boundary_worker = None;
+                &prior == old
             }
             _ => false,
         };
@@ -154,10 +163,10 @@ fn running_renewal(
         let mut expected_config = serde_json::to_value(old)?;
         expected_config["ownership"] = json!(next.ownership);
         ensure!(
-            first
+            addition
                 && expected == serde_json::to_value(release)?
                 && expected_config == serde_json::to_value(next)?,
-            "only an isolated first trace enrollment is allowed while jobs are live"
+            "only an isolated additional trace enrollment is allowed while jobs are live"
         );
         // A replay grant can precede preflight by hours. Don't strand that
         // grant or clean up its old cache under a different execution image.
@@ -655,7 +664,11 @@ pub(super) fn report(
     if let Some(sender) = runtime.and_then(|r| r.release.trace_sender.as_ref()) {
         data["trace_sender"] =
             json!({"source_revision":sender.source_revision,"sha256":sender.node.sha256});
-        if let Some(observer) = &sender.worker_trace {
+        if let Some(observer) = sender
+            .boundary_worker
+            .as_ref()
+            .or(sender.worker_trace.as_ref())
+        {
             data["trace_sender"]["diagnostic_worker"] = json!({
                 "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
                 "base_worker_sha256":observer.base_worker_sha256
@@ -882,6 +895,7 @@ mod tests {
         next.ownership = extended.ownership;
         let mut proposed = active.clone();
         proposed.trace_sender = Some(executor::TraceSender {
+            boundary_worker: None,
             worker_trace: None,
             node: replay::Bound {
                 path: tmp.path().join("new"),
@@ -919,6 +933,29 @@ mod tests {
             next.runtime_hash(&proposed)?
         );
         assert!(running_renewal(&db, &next, &with_observer, &next, &proposed).is_err());
+        let mut extended = with_observer.clone();
+        extended.trace_sender.as_mut().unwrap().boundary_worker = Some(executor::WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("boundary-observer"),
+                sha256: sha("boundary"),
+            },
+            source_revision: "5".repeat(40),
+            base_worker_sha256: sha("worker"),
+        });
+        running_renewal(&db, &next, &with_observer, &next, &extended)?;
+        assert!(running_renewal(&db, &next, &extended, &next, &with_observer).is_err());
+        assert!(running_renewal(&db, &next, &proposed, &next, &extended).is_err());
+        for edit in [
+            |s: &mut executor::TraceSender| s.worker_trace = None,
+            |s: &mut executor::TraceSender| {
+                s.worker_trace.as_mut().unwrap().worker.sha256 = sha("other")
+            },
+            |s: &mut executor::TraceSender| s.node.sha256 = sha("other"),
+        ] {
+            let mut changed = extended.clone();
+            edit(changed.trace_sender.as_mut().unwrap());
+            assert!(running_renewal(&db, &next, &with_observer, &next, &changed).is_err());
+        }
         let mut changed = with_observer.clone();
         changed.trace_sender.as_mut().unwrap().source_revision = "4".repeat(40);
         assert!(running_renewal(&db, &next, &proposed, &next, &changed).is_err());

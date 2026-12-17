@@ -160,9 +160,13 @@ fn verified(db: &State, order: &Order, prior: Option<&Value>) -> Result<(Scratch
                 && (successor.get("replacement").is_none()
                     || status == "time_limit"
                     || (status == "failed"
-                        && [capture::Upgrade::Trace, capture::Upgrade::Worker]
-                            .iter()
-                            .any(|u| successor["reason"] == u.reason()))),
+                        && [
+                            capture::Upgrade::Trace,
+                            capture::Upgrade::Worker,
+                            capture::Upgrade::Boundary
+                        ]
+                        .iter()
+                        .any(|u| successor["reason"] == u.reason()))),
             "legacy drain or supersession changed"
         );
         let directory = match prior {

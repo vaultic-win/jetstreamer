@@ -1,11 +1,12 @@
-//! One upgrade per missing observation, in order (parent, worker). Only the missing
+//! One upgrade per missing observation, in order (parent, worker, boundary). Only the missing
 //! observation is being retried. No production order or retry token is issued.
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) enum Upgrade {
     Trace,
     Worker,
+    Boundary,
 }
 
 impl Upgrade {
@@ -13,19 +14,69 @@ impl Upgrade {
         match self {
             Self::Trace => "legacy_missing_trace",
             Self::Worker => "legacy_missing_worker_execution",
+            Self::Boundary => "legacy_missing_vote_boundary",
         }
     }
 }
 
 const MASKED_QUEUE: &str = "error: [redacted] entry [redacted] closed: [redacted] on a [redacted]";
 
+// Vote111111111111111111111111111111111111111 in the worker's wire encoding.
+pub(super) const VOTE_PROGRAM: &str =
+    "0761481d357474bb7c4d7624ebd3bdb3d8355e73d11043fc0da3538000000000";
+
+// A direct Bank parent at the first slot proves the boundary on its own.
+// With leading skips, require the first produced slot from the order's
+// pinned finalized reader evidence. Proximity to a boundary isn't proof.
+fn first_bank(order: &Order, parent: u64) -> Option<bool> {
+    let offset = parent % planner::SLOTS;
+    if offset == 0 || offset >= 512 {
+        return Some(offset == 0);
+    }
+    let epoch = parent / planner::SLOTS;
+    let reader = order.plan.reader.as_ref()?;
+    let pin = r2::Bound {
+        path: reader.path.clone(),
+        sha256: reader.sha256.clone(),
+    };
+    let plan: Value = serde_json::from_slice(&pin.read().ok()?).ok()?;
+    if plan["schema"] != "horizon-current-reader-plan-v1" {
+        return None;
+    }
+    let pin: r2::Bound =
+        serde_json::from_value(plan["epoch_expectations"][epoch.to_string()].clone()).ok()?;
+    let endpoint: Value = serde_json::from_slice(&pin.read().ok()?).ok()?;
+    let (left, _) = landing_links::finalized(&endpoint, epoch).ok()?;
+    Some(left?["child_slot"] == parent)
+}
+
+fn missing_boundary(order: &Order, detail: &Value) -> Option<Upgrade> {
+    let sender = order.trace_sender.as_ref()?;
+    let matched = &detail["worker_execution"]["matched"];
+    let parent = matched["parent_slot"].as_u64()?;
+    let child = matched["bank_slot"].as_u64()?;
+    let vote = &matched["vote"];
+    // checked_failure already joined the worker to the actual instruction
+    // by slot, entry, absolute transaction, signature, index and error.
+    (sender.boundary_worker.is_none()
+        && order.worker_trace().is_some()
+        && matched["error"] == json!({"Custom":2})
+        && matched["program_id"] == VOTE_PROGRAM
+        && vote["boundary"].is_null()
+        && vote["status"] == "Mismatch"
+        && vote["slots"].as_array()?.last()?.as_u64()? == parent
+        && vote["slot_hash"].as_str()? == matched["parent_hash"].as_str()?
+        && child > parent
+        && child / planner::SLOTS == parent / planner::SLOTS
+        && first_bank(order, parent)?)
+    .then_some(Upgrade::Boundary)
+}
+
 // Only inspect the typed projection returned by outcome(). In particular,
 // checked_failure already matched both outcomes to the exact stderr site.
 pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Option<Upgrade> {
     let resources = &detail["resources"];
-    if order.worker_trace().is_some()
-        || !detail["worker_execution"].is_null()
-        || !detail["signal"].is_null()
+    if !detail["signal"].is_null()
         || result.exit != Some(1)
         || result.error.as_deref()
             != Some("Warm up failed: Warm up engine returned Some(1), outputs retained")
@@ -44,13 +95,19 @@ pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Opt
         // The progress cursor can lag the failure. Require both to be
         // plausible without substituting the cursor for the mismatch site.
         let epochs = order.plan.epoch.saturating_sub(1)..=order.plan.through();
-        return (matches!(detail["phase"].as_str(), Some("generate" | "warmup"))
+        if !(matches!(detail["phase"].as_str(), Some("generate" | "warmup"))
             && epochs.contains(&(detail["slot"].as_u64()? / planner::SLOTS))
             && epochs.contains(&(pair["slot"].as_u64()? / planner::SLOTS))
             && detail["stderr_hint"] == "transaction_mismatch"
             && pair["expected"] == "Success"
             && pair["actual"]["Error"]["InstructionError"].is_object())
-        .then_some(Upgrade::Worker);
+        {
+            return None;
+        }
+        if order.worker_trace().is_some() || !detail["worker_execution"].is_null() {
+            return missing_boundary(order, detail);
+        }
+        return Some(Upgrade::Worker);
     }
 
     let in_range =
@@ -61,6 +118,7 @@ pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Opt
         || (detail["stderr_hint"] == "unknown" && detail["stderr_excerpt"] == MASKED_QUEUE);
     (missing_site
         && order.trace_sender.is_none()
+        && detail["worker_execution"].is_null()
         && detail["trace"].is_null()
         && detail["phase"] == "generate"
         && detail["slot"].as_u64().is_some_and(in_range))
@@ -113,22 +171,40 @@ pub(super) fn same_replay(old: &Order, next: &Order) -> bool {
 
 // Used at both reservation and retirement, even if the controller restarted.
 impl Upgrade {
-    pub(super) fn same_inputs(self, old: &Order, next: &Order) -> bool {
-        same_replay(old, next)
-            && next.trace_sender.is_some()
-            && next.replay_node().is_ok()
-            && match self {
-                Self::Trace => old.trace_sender.is_none() && old.image != next.image,
-                Self::Worker => {
-                    // An already deployed guardian can enroll the observer
-                    // later. Its own hash need not change again. Preserve
-                    // the prior parent and every production worker pin.
-                    let mut parent = next.trace_sender.clone().unwrap();
-                    parent.worker_trace = None;
-                    next.worker_trace().is_some()
-                        && old.trace_sender.as_ref().is_none_or(|old| old == &parent)
-                }
+    // Check the proposed release before placement, then recheck its exact
+    // observer lineage inside the reservation and during retirement.
+    pub(super) fn permits(self, old: &Order, next: &Order) -> bool {
+        let Some(mut sender) = next.trace_sender.clone() else {
+            return false;
+        };
+        if next.replay_node().is_err() {
+            return false;
+        }
+        match self {
+            Self::Trace => old.trace_sender.is_none() && old.image != next.image,
+            Self::Worker => {
+                // Both observers may have been enrolled between diagnostics.
+                sender.boundary_worker = None;
+                sender.worker_trace = None;
+                next.worker_trace().is_some()
+                    && old.trace_sender.as_ref().is_none_or(|old| old == &sender)
             }
+            Self::Boundary => {
+                // verify_plan requires distinct images and pins both to the
+                // same base worker. Removing only the new observer must
+                // recover the *entire* previously used sender.
+                let Some(boundary) = sender.boundary_worker.take() else {
+                    return false;
+                };
+                old.worker_trace().is_some()
+                    && next.worker_trace() == Some(&boundary)
+                    && old.trace_sender.as_ref() == Some(&sender)
+            }
+        }
+    }
+
+    pub(super) fn same_inputs(self, old: &Order, next: &Order) -> bool {
+        same_replay(old, next) && self.permits(old, next)
     }
 }
 
@@ -222,15 +298,15 @@ pub(super) fn replaceable(
     .then_some(upgrade))
 }
 
-// Walk backwards from the current diagnostic. Only a retired timeout and
-// then a retired pre-trace copy may precede a worker upgrade. Check every
+// Walk backwards from the current diagnostic. Each step must be a strictly
+// earlier upgrade, optionally preceded by the one retired timeout. Check every
 // effect, including unstarted reservations, rather than trusting the latest
 // run setting to tell us which opportunities have already been spent.
 fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) -> Result<bool> {
     let mut q = db.conn.prepare(
         "SELECT id FROM effects WHERE epoch=? AND
          (result IS NULL OR (kind='diagnostic' AND json_extract(spec,'$.attempt')=?))
-         ORDER BY rowid DESC LIMIT 4",
+         ORDER BY rowid DESC LIMIT 5",
     )?;
     let ids = q
         .query_map(params![e.epoch, e.attempt], |r| r.get::<_, String>(0))?
@@ -238,11 +314,24 @@ fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) 
     let [latest, previous @ ..] = ids.as_slice() else {
         return Ok(false);
     };
-    if latest != &order.id.to_string() || previous.len() > 2 {
+    if latest != &order.id.to_string() || previous.len() > 3 {
+        return Ok(false);
+    }
+    // A spent opportunity stays spent even if someone restores an old run
+    // pointer and removes its successor effect. Each link below must account
+    // for exactly one predecessor on this ticket.
+    let links = db.conn.query_row(
+        "SELECT count(*) FROM evidence WHERE epoch=? AND kind='diagnostic_replaced'
+         AND json_extract(data,'$.prior.ticket')=?",
+        params![e.epoch, prior.ticket],
+        |row| row.get::<_, usize>(0),
+    )?;
+    if links != previous.len() {
         return Ok(false);
     }
 
     let mut next = order.clone();
+    let mut expected_before = upgrade;
     for (i, id) in previous.iter().enumerate() {
         // Refuse competing or dangling successor records.
         let hash: Option<String> = db.conn.query_row(
@@ -281,14 +370,16 @@ fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) 
                 && old.stall_timeout().is_none()
                 && matches!(closed(db, &run, &old)?, Some(("time_limit", ..))));
         }
-        if i != 0
-            || upgrade != Upgrade::Worker
-            || link["reason"] != Upgrade::Trace.reason()
-            || !Upgrade::Trace.same_inputs(&old, &next)
-            || checked(db, &run, &old)? != Some(Upgrade::Trace)
+        let Some(step) = checked(db, &run, &old)? else {
+            return Ok(false);
+        };
+        if step >= expected_before
+            || link["reason"] != step.reason()
+            || !step.same_inputs(&old, &next)
         {
             return Ok(false);
         }
+        expected_before = step;
         next = old;
     }
     Ok(true)

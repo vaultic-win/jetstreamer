@@ -223,16 +223,18 @@ fn worker_error(code: WorkerErrorCode, message: String) -> WorkerError {
 
 fn main() -> io::Result<()> {
     let trace = observation::Trace::inherited();
-    if std::env::args_os()
-        .skip(1)
-        .eq(std::iter::once(std::ffi::OsString::from(
-            "--probe-worker-trace-v1",
-        )))
-    {
-        if !trace
-            .as_ref()
-            .map_or(false, |t| t.send(&observation_wire::Observation::probe()))
-        {
+    let mut args = std::env::args_os().skip(1);
+    let probe = match (args.next().as_deref(), args.next()) {
+        (Some(arg), None) if arg == "--probe-worker-trace-v1" => {
+            Some(observation_wire::Observation::probe())
+        }
+        (Some(arg), None) if arg == "--probe-worker-boundary-v1" => {
+            Some(observation_wire::Observation::boundary_probe())
+        }
+        _ => None,
+    };
+    if let Some(frame) = probe {
+        if !trace.as_ref().map_or(false, |t| t.send(&frame)) {
             std::process::exit(1);
         }
         return Ok(());

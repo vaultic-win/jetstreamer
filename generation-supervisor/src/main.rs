@@ -244,6 +244,13 @@ enum Cmd {
         worker_sha256: Option<String>,
         #[arg(long, requires = "worker")]
         worker_revision: Option<String>,
+        /// Additional v1.8.11 diagnostic worker with epoch-transition evidence.
+        #[arg(long, requires_all = ["worker", "boundary_worker_sha256", "boundary_worker_revision"])]
+        boundary_worker: Option<PathBuf>,
+        #[arg(long, requires = "boundary_worker", value_parser=parse_review)]
+        boundary_worker_sha256: Option<String>,
+        #[arg(long, requires = "boundary_worker")]
+        boundary_worker_revision: Option<String>,
     },
     /// Inspect one epoch's replay inputs offline, even before a release exists.
     CheckInputs {
@@ -517,11 +524,14 @@ fn main() -> Result<()> {
             worker,
             worker_sha256,
             worker_revision,
+            boundary_worker,
+            boundary_worker_sha256,
+            boundary_worker_revision,
         } => {
             let db = State::open(&dir, None, false)?;
             let cfg = engine::load_config(&db, &config, &config_sha256)?;
             cfg.verify_inputs(&db)?;
-            let sender = generation_supervisor::executor::TraceSender::qualify(
+            let mut sender = generation_supervisor::executor::TraceSender::qualify(
                 &cfg.replay,
                 replay::Bound { path: node, sha256 },
                 revision,
@@ -529,11 +539,19 @@ fn main() -> Result<()> {
             if let (Some(path), Some(sha256), Some(revision)) =
                 (worker, worker_sha256, worker_revision)
             {
-                return print(&sender.with_worker(
+                sender =
+                    sender.with_worker(&cfg.replay, replay::Bound { path, sha256 }, revision)?;
+            }
+            if let (Some(path), Some(sha256), Some(revision)) = (
+                boundary_worker,
+                boundary_worker_sha256,
+                boundary_worker_revision,
+            ) {
+                sender = sender.with_boundary_worker(
                     &cfg.replay,
                     replay::Bound { path, sha256 },
                     revision,
-                )?);
+                )?;
             }
             print(&sender)
         }

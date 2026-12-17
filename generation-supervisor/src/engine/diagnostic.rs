@@ -447,11 +447,11 @@ fn launch(
         };
         // A release may cover other runtimes only. Do not reserve an
         // uninstrumented replay or spend the upgrade for this epoch.
-        let mut proposed = effect(db, prior.operation)?;
+        let previous = effect(db, prior.operation)?;
+        let mut proposed = previous.clone();
+        proposed.image = hash.into();
         proposed.trace_sender = release.trace_sender.clone();
-        if (upgrade == capture::Upgrade::Trace && proposed.image == hash)
-            || (upgrade == capture::Upgrade::Worker && proposed.worker_trace().is_none())
-        {
+        if !upgrade.permits(&previous, &proposed) {
             return Ok(false);
         }
     }
@@ -548,6 +548,9 @@ fn launch(
     Ok(true)
 }
 
+// This is a candidate filter only. A previously observed failure must
+// look like an unobserved vote boundary. The checked drain and lineage are
+// authoritative at launch and again under the reservation transaction.
 // Close the read cursor before taking a durable admission reservation.
 fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<(u64, String)>> {
     let mut q = c.prepare(
@@ -557,8 +560,24 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
          WHERE t.result IS NULL AND j.result IS NOT NULL AND json_extract(e.data,'$.phase')='repair'
          AND NOT EXISTS(SELECT 1 FROM effects d WHERE d.epoch=t.epoch AND d.kind='diagnostic'
          AND json_extract(d.spec,'$.attempt')=json_extract(t.request,'$.attempt')
-         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.worker_trace') IS NOT NULL OR
-              NOT ((json_extract(d.spec,'$.trace_sender') IS NULL AND
+         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.boundary_worker') IS NOT NULL OR
+              CASE WHEN json_extract(d.spec,'$.trace_sender.worker_trace') IS NOT NULL THEN
+                NOT (json_extract(d.result,'$.exit') IS 1 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.error.Custom') IS 2 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.program_id') IS ?1 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vote.status') IS 'Mismatch' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vote.boundary') IS NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.parent_slot') % ?2 < 512 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.bank_slot') >
+                         json_extract(d.result,'$.replay_failure.worker_execution.matched.parent_slot') AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.bank_slot') / ?2 =
+                         json_extract(d.result,'$.replay_failure.worker_execution.matched.parent_slot') / ?2 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vote.slots[#-1]')
+                         IS json_extract(d.result,'$.replay_failure.worker_execution.matched.parent_slot') AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vote.slot_hash')
+                         IS json_extract(d.result,'$.replay_failure.worker_execution.matched.parent_hash'))
+              ELSE NOT ((json_extract(d.spec,'$.trace_sender') IS NULL AND
                    ((json_extract(d.spec,'$.runtime')=10800 AND
                      COALESCE(json_extract(d.result,'$.error'),'')='Warm up failed: runtime limit reached')
                    OR (COALESCE(json_extract(d.result,'$.exit'),0)=1 AND
@@ -568,9 +587,10 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
                    OR (COALESCE(json_extract(d.result,'$.exit'),0)=1 AND
                        json_extract(d.result,'$.replay_failure.worker_execution') IS NULL AND
                        json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
-                       json_type(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError') IS 'object'))))
+                       json_type(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError') IS 'object'))
+              END))
          ORDER BY json_extract(t.request,'$.created')-j.started,t.epoch")?;
-    let rows = q.query_map([], |r| {
+    let rows = q.query_map(params![capture::VOTE_PROGRAM, planner::SLOTS], |r| {
         Ok((
             r.get::<_, u64>(0)?,
             r.get::<_, String>(1)?,
