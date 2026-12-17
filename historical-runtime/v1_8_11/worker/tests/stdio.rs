@@ -74,6 +74,30 @@ fn worker_remains_alive_across_framed_requests() -> io::Result<()> {
 
 #[test]
 fn probe_requires_an_exact_invocation_and_emits_one_private_datagram() -> io::Result<()> {
+    let packet = probe("--probe-worker-trace-v1")?;
+    assert_eq!(packet["vm"]["kind"], "ExceededMaxInstructions");
+    assert!(packet["vm"].get("elf").is_none());
+    Ok(())
+}
+
+#[test]
+fn elf_probe_keeps_dump_positions_separate_from_execution_pc() -> io::Result<()> {
+    let packet = probe("--probe-worker-elf-v1")?;
+    assert_eq!(packet["vm"]["kind"], "ElfError");
+    assert!(packet["vm"]["pc"].is_null());
+    assert_eq!(
+        packet["vm"]["elf"],
+        serde_json::json!({
+            "kind": "UnresolvedSymbol",
+            "instruction": 37,
+            "file_offset": 64,
+            "symbol_sha256": "0b".repeat(32)
+        })
+    );
+    Ok(())
+}
+
+fn probe(flag: &str) -> io::Result<serde_json::Value> {
     use std::os::unix::{io::AsRawFd, net::UnixDatagram, process::CommandExt};
 
     let (tx, rx) = UnixDatagram::pair()?;
@@ -81,7 +105,7 @@ fn probe_requires_an_exact_invocation_and_emits_one_private_datagram() -> io::Re
     let mut cmd = Command::new(worker_path()?);
     cmd.env_clear()
         .env("JETSTREAMER_WORKER_TRACE_FD", fd.to_string())
-        .arg("--probe-worker-trace-v1")
+        .arg(flag)
         .stdin(Stdio::null());
     // The parent keeps its close-on-exec descriptor. Only the probe child
     // needs to inherit the socket, and fcntl is async-signal-safe.
@@ -103,7 +127,6 @@ fn probe_requires_an_exact_invocation_and_emits_one_private_datagram() -> io::Re
     let packet: serde_json::Value = serde_json::from_slice(&buf[..n])?;
     assert_eq!(packet["version"], 1);
     assert_eq!(packet["error"], "ProgramFailedToComplete");
-    assert_eq!(packet["vm"]["kind"], "ExceededMaxInstructions");
     assert_eq!(
         rx.recv(&mut buf).unwrap_err().kind(),
         io::ErrorKind::WouldBlock
@@ -116,5 +139,5 @@ fn probe_requires_an_exact_invocation_and_emits_one_private_datagram() -> io::Re
         rx.recv(&mut buf).unwrap_err().kind(),
         io::ErrorKind::WouldBlock
     );
-    Ok(())
+    Ok(packet)
 }

@@ -68,9 +68,36 @@ struct Observation {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_digest"
+    )]
+    instruction_data_sha256: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "boundary::read_proof"
     )]
     predecessor_vote: Option<boundary::Proof>,
+}
+
+fn read_digest<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    let v = V::deserialize(d)?;
+    Ok(v.as_str()
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f')))
+        .map(str::to_owned))
+}
+
+// Reuse the already fetched finalized transaction. Keep only a digest
+// of the top-level instruction, never the base58 data or arbitrary logs.
+fn instruction_digest(data: &V) -> Option<String> {
+    let data = data.as_str()?;
+    let mut decoded = [0u8; 1232]; // maximum transaction packet
+    if data.len() > 2 * decoded.len() {
+        return None;
+    }
+    let n = bs58::decode(data).onto(&mut decoded[..]).ok()?;
+    Some(sha(&decoded[..n]))
 }
 
 fn valid_key(s: &str) -> bool {
@@ -78,6 +105,27 @@ fn valid_key(s: &str) -> bool {
 }
 
 impl Observation {
+    fn instruction_comparison(&self, v: &V) -> Option<V> {
+        let d = &v["diagnostic"];
+        let w = &d["worker_execution"]["matched"];
+        let digest = self.instruction_data_sha256.as_deref()?;
+        if w["slot"] != self.site.slot
+            || w["entry"] != d["execution_mismatch"]["entry"]
+            || w["signature_sha256"].as_str()? != self.site.signature_sha256.as_deref()?
+            || w["instruction_index"] != self.site.instruction
+            || w["error"] != "ProgramFailedToComplete"
+            || w["error"] != d["execution_mismatch"]["actual"]["Error"]["InstructionError"]["error"]
+        {
+            return None;
+        }
+        let program = hex::encode(bs58::decode(&self.top_level_program).into_vec().ok()?);
+        Some(json!({
+            "data_sha256": digest,
+            "matches_worker_data": w["instruction_data_sha256"].as_str()? == digest,
+            "matches_worker_program": w["program_id"].as_str()? == program,
+        }))
+    }
+
     fn valid(&self, site: &Site) -> bool {
         self.site == *site
             && self.parent_slot < site.slot
@@ -112,10 +160,8 @@ impl Observation {
             return None;
         }
         let msg = &tx["message"];
-        let idx = u8::try_from(
-            msg["instructions"][usize::from(site.instruction)]["programIdIndex"].as_u64()?,
-        )
-        .ok()?;
+        let instruction = &msg["instructions"][usize::from(site.instruction)];
+        let idx = u8::try_from(instruction["programIdIndex"].as_u64()?).ok()?;
         // Top-level program IDs must be static keys. Never guess from
         // address tables, logs, inner instructions or a neighboring slot.
         if idx == 0 {
@@ -126,6 +172,7 @@ impl Observation {
             blockhash: block["blockhash"].as_str()?.into(),
             parent_slot: block["parentSlot"].as_u64()?,
             response_sha256: sha(data),
+            instruction_data_sha256: instruction_digest(&instruction["data"]),
             predecessor_vote: None,
             site,
         };
@@ -235,6 +282,11 @@ pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
             "receipt_sha256":digest,"retry_authorized":false});
         let used = serde_json::to_vec(v)?.len() + serde_json::to_vec(&extra)?.len() + 32;
         if used <= DIAGNOSTIC_LIMIT {
+            if let Some(comparison) = o.instruction_comparison(v)
+                && used + serde_json::to_vec(&comparison)?.len() + 40 <= DIAGNOSTIC_LIMIT
+            {
+                extra["instruction_comparison"] = comparison;
+            }
             if let Some(proof) = &o.predecessor_vote
                 && let Some((summary, link)) = proof.summary(&o, v)
                 && used + serde_json::to_vec(&summary)?.len() + 32 <= DIAGNOSTIC_LIMIT
@@ -454,6 +506,74 @@ mod tests {
             pending: Some(Pending { site, handle }),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn finalized_instruction_compares_only_the_signature_bound_program_and_data() -> Result<()> {
+        let (_root, db, n, id) = engine::review_fixture(None)?;
+        let (mut view, mut rpc) = sample();
+        view["epoch"] = json!(n);
+        view["ticket"] = json!(id);
+        let mismatch = &mut view["diagnostic"]["execution_mismatch"];
+        mismatch["signature_sha256"] = json!(sha([42; 64]));
+        mismatch["actual"]["Error"]["InstructionError"]["error"] = json!("ProgramFailedToComplete");
+        let bytes = [0, 0, 7, 42, 99];
+        let site = Site::from_view(&view).unwrap();
+        let legacy = compare(&view, &rpc).unwrap();
+        assert!(
+            serde_json::to_value(&legacy)?
+                .get("instruction_data_sha256")
+                .is_none()
+        );
+        let worker = json!({"slot":site.slot,"entry":3,"signature_sha256":sha([42;64]),
+            "program_id":hex::encode(bs58::decode(PROGRAM).into_vec()?),"instruction_index":1,
+            "instruction_data_sha256":sha(bytes),"error":"ProgramFailedToComplete"});
+        view["diagnostic"]["worker_execution"] = json!({"matched":worker});
+        let data = "/result/transactions/1/transaction/message/instructions/1/data";
+        for invalid in [
+            json!(false),
+            json!("?!"),
+            json!("1".repeat(1233)),
+            json!("2".repeat(3000)),
+        ] {
+            rpc.pointer_mut(data.trim_end_matches("/data")).unwrap()["data"] = invalid;
+            assert!(
+                compare(&view, &rpc)
+                    .unwrap()
+                    .instruction_comparison(&view)
+                    .is_none()
+            );
+        }
+        *rpc.pointer_mut(data).unwrap() = json!(bs58::encode(bytes).into_string());
+        let obs = compare(&view, &rpc).unwrap();
+        for field in [
+            "slot",
+            "entry",
+            "instruction_index",
+            "signature_sha256",
+            "error",
+        ] {
+            let mut other = view.clone();
+            other["diagnostic"]["worker_execution"]["matched"][field] = V::Null;
+            assert!(obs.instruction_comparison(&other).is_none());
+        }
+        let mut different = view.clone();
+        different["diagnostic"]["worker_execution"]["matched"]["program_id"] = json!(sha("other"));
+        different["diagnostic"]["worker_execution"]["matched"]["instruction_data_sha256"] =
+            json!(sha("wrong"));
+        let flags = obs.instruction_comparison(&different).unwrap();
+        assert_eq!(flags["matches_worker_data"], false);
+        assert_eq!(flags["matches_worker_program"], false);
+        ready(&view, &rpc)?.collect(&db, Some(&view))?;
+        attach(&db.conn, &mut view)?;
+        let f = &view["finalized_position"];
+        assert_eq!(f["retry_authorized"], false);
+        assert_eq!(
+            f["instruction_comparison"],
+            json!({"data_sha256":sha(bytes),
+            "matches_worker_program":true,"matches_worker_data":true})
+        );
+        Ok(())
     }
 
     #[test]

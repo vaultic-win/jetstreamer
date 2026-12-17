@@ -549,7 +549,7 @@ fn launch(
 }
 
 // This is a candidate filter only. A previously observed failure must
-// look like a missing vote boundary or freeze. The checked drain and lineage are
+// look like missing vote or VM evidence. The checked drain and lineage are
 // authoritative at launch and again under the reservation transaction.
 // Close the read cursor before taking a durable admission reservation.
 fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<(u64, String)>> {
@@ -560,8 +560,19 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
          WHERE t.result IS NULL AND j.result IS NOT NULL AND json_extract(e.data,'$.phase')='repair'
          AND NOT EXISTS(SELECT 1 FROM effects d WHERE d.epoch=t.epoch AND d.kind='diagnostic'
          AND json_extract(d.spec,'$.attempt')=json_extract(t.request,'$.attempt')
-         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.freeze_worker') IS NOT NULL OR
-              CASE WHEN json_extract(d.spec,'$.trace_sender.worker_trace') IS NOT NULL THEN
+         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.elf_worker') IS NOT NULL OR
+              CASE WHEN json_extract(d.spec,'$.trace_sender.worker_trace') IS NOT NULL
+                    AND json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'ProgramFailedToComplete' THEN
+                NOT (json_extract(d.result,'$.exit') IS 1 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError.error') IS 'ProgramFailedToComplete' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vm.kind') IS 'ElfError' AND
+                     json_type(d.result,'$.replay_failure.worker_execution.matched.vm.use_jit') IS 'false' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vm.pc') IS NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vm.syscall') IS NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vm.elf') IS NULL)
+              WHEN json_extract(d.spec,'$.trace_sender.freeze_worker') IS NOT NULL THEN 1
+              WHEN json_extract(d.spec,'$.trace_sender.worker_trace') IS NOT NULL THEN
                 NOT (json_extract(d.result,'$.exit') IS 1 AND
                      json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
                      json_extract(d.result,'$.replay_failure.worker_execution.matched.error.Custom') IS 2 AND

@@ -85,7 +85,16 @@ pub(super) fn freeze_hash_matches(b: &Boundary) -> bool {
 // The worker can also run with a custom epoch schedule in its own tests.
 // Here we know the enrolled mainnet schedule. Check it on both receipt
 // construction and revalidation so optional evidence cannot poison a stop.
-fn boundary_permitted(o: &Observation, order: &Order) -> bool {
+fn evidence_permitted(o: &Observation, order: &Order) -> bool {
+    if o.vm.as_ref().is_some_and(|vm| vm.elf.is_some())
+        && !order.trace_sender.as_ref().is_some_and(|s| {
+            s.elf_worker.is_some()
+                && s.elf_worker.as_ref() == order.worker_trace()
+                && order.replay_node().is_ok()
+        })
+    {
+        return false;
+    }
     o.vote
         .as_ref()
         .and_then(|v| v.boundary.as_ref())
@@ -124,7 +133,7 @@ impl Report {
             && self.evicted == self.received.saturating_sub(WINDOW as u64)
             && self.matched.as_ref().is_none_or(|o| {
                 self.received > 0
-                    && boundary_permitted(o, order)
+                    && evidence_permitted(o, order)
                     && correlated(o, mismatch, trace)
                     && serde_json::to_vec(o).is_ok_and(|b| b.len() <= MAX_FRAME)
             })
@@ -179,7 +188,7 @@ impl Window {
         let mut matches = self
             .packets
             .iter()
-            .filter(|o| boundary_permitted(o, order) && correlated(o, mismatch, trace));
+            .filter(|o| correlated(o, mismatch, trace) && evidence_permitted(o, order));
         let matched = matches.next().filter(|_| matches.next().is_none()).cloned();
         Some(Report {
             matched,
@@ -234,6 +243,7 @@ mod tests {
         order.trace_sender = Some(TraceSender {
             boundary_worker: None,
             freeze_worker: None,
+            elf_worker: None,
             node: replay::Bound {
                 path: "/trace/parent".into(),
                 sha256: sha("parent"),
@@ -381,6 +391,51 @@ mod tests {
             receipt.replay_failure = Some(bad);
             assert!(checked_failure(&receipt, &order).is_err(), "{pointer}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn elf_location_requires_correlated_failure_and_enrolled_diagnostic() -> Result<()> {
+        let (_tmp, mut order) = diagnostic_order()?;
+        grant(&mut order);
+        enroll_boundary(&mut order);
+        let pin = |name: &str| WorkerObserver {
+            worker: replay::Bound {
+                path: Path::new("/trace").join(name),
+                sha256: sha(name),
+            },
+            base_worker_sha256: order.plan.worker.sha256.clone(),
+            source_revision: "f".repeat(40),
+        };
+        let sender = order.trace_sender.as_mut().unwrap();
+        sender.freeze_worker = Some(pin("freeze"));
+        let legacy = order.clone();
+        order.trace_sender.as_mut().unwrap().elf_worker = Some(pin("elf"));
+        let scope = Scope::new(&order);
+        let mut receiver = Receiver::default();
+        receiver.observe(scope, &serde_json::to_vec(&frame())?);
+        let trace = receiver.report(&order);
+        let mismatch = telemetry::Mismatch::parse(terminal().trim().as_bytes()).unwrap();
+        let packet = Observation {
+            vm: Observation::elf_probe().vm,
+            ..observation(5)
+        };
+        let mut window = Window::default();
+        window.observe(scope, &serde_json::to_vec(&packet)?);
+        let report = |o| window.report(o, Some(&mismatch), trace.as_ref()).unwrap();
+        assert!(report(&legacy).matched.is_none());
+        let saved = report(&order);
+        assert_eq!(saved.matched.as_ref(), Some(&packet));
+        let valid = |o: &Order| saved.valid(o, Some(&mismatch), trace.as_ref());
+        assert!(valid(&order));
+        assert!(!valid(&legacy));
+        assert!(!saved.valid(&order, None, trace.as_ref()));
+        assert!(!saved.valid(&order, Some(&mismatch), None));
+        let mut production = order.clone();
+        production.action = Action::Replay;
+        assert!(!valid(&production));
+        order.trace_sender.as_mut().unwrap().freeze_worker = None;
+        assert!(!valid(&order));
         Ok(())
     }
 

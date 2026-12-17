@@ -1,5 +1,5 @@
 //! One upgrade per missing observation, in order (parent, worker, boundary,
-//! freeze). No production order or retry token is issued.
+//! freeze, ELF detail). No production order or retry token is issued.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -8,6 +8,7 @@ pub(super) enum Upgrade {
     Worker,
     Boundary,
     Freeze,
+    Elf,
 }
 
 impl Upgrade {
@@ -17,6 +18,7 @@ impl Upgrade {
             Self::Worker => "legacy_missing_worker_execution",
             Self::Boundary => "legacy_missing_vote_boundary",
             Self::Freeze => "legacy_missing_vote_freeze",
+            Self::Elf => "legacy_missing_elf_detail",
         }
     }
 }
@@ -86,6 +88,26 @@ fn missing_vote_observation(order: &Order, detail: &Value) -> Option<Upgrade> {
     }
 }
 
+// checked_failure joined the parent and worker by entry, absolute transaction,
+// signature, instruction and error. An inner VM invocation can legitimately
+// name a different program from the top-level instruction.
+fn missing_elf_detail(order: &Order, detail: &Value) -> Option<Upgrade> {
+    let sender = order.trace_sender.as_ref()?;
+    order.worker_trace()?;
+    let actual = &detail["execution_mismatch"]["actual"]["Error"]["InstructionError"];
+    let matched = &detail["worker_execution"]["matched"];
+    let vm = &matched["vm"];
+    (sender.elf_worker.is_none()
+        && actual["error"] == "ProgramFailedToComplete"
+        && matched["error"] == actual["error"]
+        && vm["kind"] == "ElfError"
+        && vm["use_jit"] == false
+        && vm["pc"].is_null()
+        && vm["syscall"].is_null()
+        && vm["elf"].is_null())
+    .then_some(Upgrade::Elf)
+}
+
 // Only inspect the typed projection returned by outcome(). In particular,
 // checked_failure already matched both outcomes to the exact stderr site.
 pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Option<Upgrade> {
@@ -119,7 +141,8 @@ pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Opt
             return None;
         }
         if order.worker_trace().is_some() || !detail["worker_execution"].is_null() {
-            return missing_vote_observation(order, detail);
+            return missing_elf_detail(order, detail)
+                .or_else(|| missing_vote_observation(order, detail));
         }
         return Some(Upgrade::Worker);
     }
@@ -194,6 +217,7 @@ impl Upgrade {
         if next.replay_node().is_err() {
             return false;
         }
+        let elf = sender.elf_worker.take();
         match self {
             Self::Trace => old.trace_sender.is_none() && old.image != next.image,
             Self::Worker => {
@@ -205,26 +229,44 @@ impl Upgrade {
                     && old.trace_sender.as_ref().is_none_or(|old| old == &sender)
             }
             Self::Boundary => {
-                // A freeze observer also captures the boundary. Keep the
+                // Later observers also capture the boundary. Keep the
                 // original worker and the entire parent enrollment pinned.
                 let freeze = sender.freeze_worker.take();
                 let Some(boundary) = sender.boundary_worker.take() else {
                     return false;
                 };
                 old.worker_trace().is_some()
-                    && next.worker_trace() == Some(freeze.as_ref().unwrap_or(&boundary))
+                    && next.worker_trace()
+                        == Some(elf.as_ref().or(freeze.as_ref()).unwrap_or(&boundary))
                     && old.trace_sender.as_ref() == Some(&sender)
             }
             Self::Freeze => {
-                // Only the new pin may differ. verify_plan also checks that
-                // all three images are distinct and share the enrolled base.
+                // verify_plan also checks that all images are distinct and
+                // share the enrolled base.
                 let Some(freeze) = sender.freeze_worker.take() else {
                     return false;
                 };
                 sender.boundary_worker.is_some()
                     && old.worker_trace() == sender.boundary_worker.as_ref()
-                    && next.worker_trace() == Some(&freeze)
+                    && next.worker_trace() == Some(elf.as_ref().unwrap_or(&freeze))
                     && old.trace_sender.as_ref() == Some(&sender)
+            }
+            Self::Elf => {
+                let (Some(elf), Some(previous)) = (elf, &old.trace_sender) else {
+                    return false;
+                };
+                // An older diagnostic can predate both vote observers.
+                // Compare every pin it actually used, including the parent
+                // and the entire enrolled production worker map.
+                if previous.freeze_worker.is_none() {
+                    sender.freeze_worker = None;
+                }
+                if previous.boundary_worker.is_none() {
+                    sender.boundary_worker = None;
+                }
+                old.worker_trace().is_some()
+                    && next.worker_trace() == Some(&elf)
+                    && previous == &sender
             }
         }
     }
@@ -332,7 +374,7 @@ fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) 
     let mut q = db.conn.prepare(
         "SELECT id FROM effects WHERE epoch=? AND
          (result IS NULL OR (kind='diagnostic' AND json_extract(spec,'$.attempt')=?))
-         ORDER BY rowid DESC LIMIT 6",
+         ORDER BY rowid DESC LIMIT 7",
     )?;
     let ids = q
         .query_map(params![e.epoch, e.attempt], |r| r.get::<_, String>(0))?
@@ -340,9 +382,9 @@ fn history(db: &State, e: &Epoch, prior: &Run, order: &Order, upgrade: Upgrade) 
     let [latest, previous @ ..] = ids.as_slice() else {
         return Ok(false);
     };
-    // Four strictly ordered observations may follow the one separately
+    // Five strictly ordered observations may follow the one separately
     // retired runtime limit. Read one extra row to detect a longer history.
-    if latest != &order.id.to_string() || previous.len() > 4 {
+    if latest != &order.id.to_string() || previous.len() > 5 {
         return Ok(false);
     }
     // A spent opportunity stays spent even if someone restores an old run

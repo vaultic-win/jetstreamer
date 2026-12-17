@@ -962,6 +962,7 @@ impl Executor for BpfExecutor {
                 syscall,
                 invoke_depth,
                 pc,
+                elf: None,
                 units_before: before,
                 units_after: after,
                 use_jit,
@@ -984,6 +985,12 @@ impl Executor for BpfExecutor {
                 }
                 Err(error) => {
                     let (kind, syscall, pc) = vm_error::classify(&error);
+                    let mut failure = failure(kind, syscall, pc);
+                    if let EbpfError::ElfError(ref elf) = error {
+                        if vm_failure::capturing() {
+                            failure.elf = Some(vm_error::elf_failure(elf));
+                        }
+                    }
                     let error = match error {
                         EbpfError::UserError(BpfError::SyscallError(
                             SyscallError::InstructionError(error),
@@ -993,7 +1000,7 @@ impl Executor for BpfExecutor {
                             InstructionError::ProgramFailedToComplete
                         }
                     };
-                    vm_failure::record(failure(kind, syscall, pc), &error);
+                    vm_failure::record(failure, &error);
                     stable_log::program_failure(&logger, program_id, &error);
                     return Err(error);
                 }

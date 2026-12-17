@@ -166,6 +166,17 @@ fn running_renewal(
                 prior.freeze_worker = None;
                 &prior == old
             }
+            (Some(old), Some(new))
+                if old.worker_trace.is_some()
+                    && old.boundary_worker.is_some()
+                    && old.freeze_worker.is_some()
+                    && old.elf_worker.is_none()
+                    && new.elf_worker.is_some() =>
+            {
+                let mut prior = new.clone();
+                prior.elf_worker = None;
+                &prior == old
+            }
             _ => false,
         };
         let mut expected = serde_json::to_value(active)?;
@@ -903,6 +914,7 @@ mod tests {
         proposed.trace_sender = Some(executor::TraceSender {
             boundary_worker: None,
             freeze_worker: None,
+            elf_worker: None,
             worker_trace: None,
             node: replay::Bound {
                 path: tmp.path().join("new"),
@@ -965,6 +977,38 @@ mod tests {
         assert_ne!(next.runtime_hash(&frozen)?, next.runtime_hash(&extended)?);
         assert!(running_renewal(&db, &next, &frozen, &next, &extended).is_err());
         assert!(running_renewal(&db, &next, &with_observer, &next, &frozen).is_err());
+        let mut elf = frozen.clone();
+        elf.trace_sender.as_mut().unwrap().elf_worker = Some(executor::WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("elf-observer"),
+                sha256: sha("elf"),
+            },
+            source_revision: "7".repeat(40),
+            base_worker_sha256: sha("worker"),
+        });
+        running_renewal(&db, &next, &frozen, &next, &elf)?;
+        assert_ne!(next.runtime_hash(&elf)?, next.runtime_hash(&frozen)?);
+        assert!(running_renewal(&db, &next, &elf, &next, &frozen).is_err());
+        assert!(running_renewal(&db, &next, &extended, &next, &elf).is_err());
+        for edit in [
+            |s: &mut executor::TraceSender| s.freeze_worker = None,
+            |s: &mut executor::TraceSender| {
+                s.freeze_worker.as_mut().unwrap().worker.sha256 = sha("replacement")
+            },
+            |s: &mut executor::TraceSender| {
+                s.boundary_worker.as_mut().unwrap().source_revision = "b".repeat(40)
+            },
+            |s: &mut executor::TraceSender| s.worker_trace = None,
+            |s: &mut executor::TraceSender| s.node.sha256 = sha("other"),
+        ] {
+            let mut changed = elf.clone();
+            edit(changed.trace_sender.as_mut().unwrap());
+            assert!(running_renewal(&db, &next, &frozen, &next, &changed).is_err());
+        }
+        let mut replacement = elf.clone();
+        let sender = replacement.trace_sender.as_mut().unwrap();
+        sender.elf_worker.as_mut().unwrap().worker.sha256 = sha("replacement");
+        assert!(running_renewal(&db, &next, &elf, &next, &replacement).is_err());
         for edit in [
             |s: &mut executor::TraceSender| s.worker_trace = None,
             |s: &mut executor::TraceSender| s.boundary_worker = None,
@@ -1035,6 +1079,7 @@ mod tests {
         put(&db.conn, "lane-retry-pending:233", &sha("missing grant"))?;
         assert!(running_renewal(&db, &old, &active, &next, &proposed).is_err());
         assert!(running_renewal(&db, &next, &extended, &next, &frozen).is_err());
+        assert!(running_renewal(&db, &next, &frozen, &next, &elf).is_err());
         Ok(())
     }
 

@@ -697,6 +697,7 @@ pub(super) mod tests {
         Ok(TraceSender {
             boundary_worker: None,
             freeze_worker: None,
+            elf_worker: None,
             worker_trace: None,
             node: replay::Bound {
                 path: "/test/instrumented".into(),

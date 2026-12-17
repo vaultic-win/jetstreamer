@@ -144,6 +144,12 @@ For an opening Bank mismatch, keep both previous worker argument groups and appe
 `--freeze-worker <new-path> --freeze-worker-sha256 <new-digest> --freeze-worker-revision <new-commit>`.
 The additional probe checks the frozen Bank hash inputs. An eligible prior diagnostic that recorded the opening vote mismatch with only the boundary observer may acquire the new evidence once, subject to the ordinary admission and cleanup checks. This does not authorize a production retry.
 
+For interpreter errors, keep the three earlier observer groups and append
+`--elf-worker <new-path> --elf-worker-sha256 <new-digest> --elf-worker-revision <new-commit>`.
+The new worker must pass all previous probes and the ELF probe. After a matched `ProgramFailedToComplete` with a previously undifferentiated interpreter `ElfError`, the coordinator can admit one isolated replay with this worker. A missing packet from this worker does not trigger another replay.
+
+`worker_execution.matched.vm.elf` identifies the ELF error variant. For an unresolved symbol it also gives the instruction number in the ELF dump, the byte offset in the file and a digest of the reported symbol label. The interpreter can report the fallback label `Unknown`. The worker never forwards symbol text. When available, `finalized_position.instruction_comparison` compares the top-level program and instruction data from the same signature-matched finalized transaction. It does not compare all message fields or identify an inner invocation.
+
 Add the returned object as `trace_sender` to a new copy of the ownership release. Update only the `ownership` path and digest in a new config. With a following controller, use `bind --config <new-config-path> --sha256 <new-config-digest>` after review. Check `routes` for the accepted trace revision and digest. Binding and controller adoption repeat the probe. Active orders, including the second member of a private cohort, keep their original node. A pending replay retry remains tied to the approved image. Tracing alone never authorizes a retry.
 
 ## Set up Google Cloud

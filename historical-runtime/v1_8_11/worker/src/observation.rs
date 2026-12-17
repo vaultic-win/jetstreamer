@@ -1,7 +1,7 @@
 //! Lossy replay evidence, deliberately outside the historical protocol.
 //! Never wait for or read from a guardian, and never use stderr as a fallback.
 use crate::observation_wire::{
-    Account, Boundary, Cursor, Freeze, Observation, Rewards, Transition, Vm, Vote, VoteStatus,
+    Account, Boundary, Cursor, Elf, Freeze, Observation, Rewards, Transition, Vm, Vote, VoteStatus,
     FD_ENV, MAX_FRAME, MAX_KEYS, MAX_VOTE_SLOTS,
 };
 use jetstreamer_historical_protocol::{AccountWrite, InstructionError};
@@ -413,7 +413,13 @@ fn project(
         parent_slot: bank.parent_slot(),
         parent_hash: hex(bank.parent_hash().as_ref()),
         vote,
-        vm: vm.map(|v| Vm {
+        vm: vm.map(Vm::from),
+    })
+}
+
+impl From<&VmFailure> for Vm {
+    fn from(v: &VmFailure) -> Self {
+        Self {
             program_id: hex(v.program_id.as_ref()),
             kind: v.kind.into(),
             syscall: v.syscall.map(String::from),
@@ -422,8 +428,14 @@ fn project(
             units_before: v.units_before,
             units_after: v.units_after,
             use_jit: v.use_jit,
-        }),
-    })
+            elf: v.elf.map(|elf| Elf {
+                kind: elf.kind.into(),
+                instruction: elf.instruction.map(|n| n as u64),
+                file_offset: elf.file_offset.map(|n| n as u64),
+                symbol_sha256: elf.symbol_sha256.map(|sha| hex(&sha)),
+            }),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -484,6 +496,63 @@ mod tests {
         assert!((0..32768).any(|_| !tx.send(&probe)));
         drop(rx);
         assert!(!tx.send(&probe));
+    }
+
+    #[test]
+    fn elf_projection_is_bounded_and_preserves_legacy_bytes() {
+        use solana_runtime::vm_failure::ElfFailure;
+        let probe = Observation::elf_probe();
+        let mut legacy = probe.clone();
+        legacy.vm.as_mut().unwrap().elf = None;
+        let bytes = serde_json::to_vec(&legacy).unwrap();
+        assert_eq!(
+            hex(hash(&bytes).as_ref()),
+            "41da02facea06e9506ce9ac1c6167d4811edd0059f528c0891f5c75d0fd2a4cd"
+        );
+        let decoded: Observation = serde_json::from_slice(&bytes).unwrap();
+        assert!(decoded.valid());
+        assert_eq!(decoded, legacy);
+        assert_eq!(serde_json::to_vec(&decoded).unwrap(), bytes);
+
+        let mut vm = VmFailure {
+            program_id: Pubkey::new_from_array([2; 32]),
+            kind: "ElfError",
+            syscall: None,
+            invoke_depth: 1,
+            pc: None,
+            units_before: 200_000,
+            units_after: 0,
+            use_jit: false,
+            elf: Some(ElfFailure {
+                kind: "UnresolvedSymbol",
+                instruction: Some(37),
+                file_offset: Some(64),
+                symbol_sha256: Some([11; 32]),
+            }),
+        };
+        assert_eq!(Some(Vm::from(&vm)), probe.vm);
+        assert!(probe.valid());
+        let bytes = serde_json::to_vec(&probe).unwrap();
+        assert_eq!(
+            hex(hash(&bytes).as_ref()),
+            "25e6f42857b4b4db40dfce5c24e20579eddad7659877051121edf690fbc39e16"
+        );
+        assert_eq!(
+            serde_json::from_slice::<Observation>(&bytes).unwrap(),
+            probe
+        );
+        vm.elf.as_mut().unwrap().symbol_sha256 = Some(hash(b"guest-symbol").to_bytes());
+        let mut frame = probe;
+        frame.vm = Some(Vm::from(&vm));
+        let (trace, rx) = test_pair();
+        assert!(trace.send(&frame));
+        let mut buf = [0; MAX_FRAME + 1];
+        let n = rx.recv(&mut buf).unwrap();
+        assert!(n <= MAX_FRAME);
+        let json = std::str::from_utf8(&buf[..n]).unwrap();
+        assert!(!json.contains("guest-symbol"));
+        assert!(json.contains("5575f53de1c65480c92fbf06059ac59a62a1459a4b6adc84dbfcc52e9a16d9a2"));
+        assert_eq!(serde_json::from_str::<Observation>(json).unwrap(), frame);
     }
 
     #[test]

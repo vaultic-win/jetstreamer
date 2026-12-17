@@ -258,6 +258,13 @@ enum Cmd {
         freeze_worker_sha256: Option<String>,
         #[arg(long, requires = "freeze_worker")]
         freeze_worker_revision: Option<String>,
+        /// Additional v1.8.11 diagnostic worker with sanitized ELF loader errors.
+        #[arg(long, requires_all = ["freeze_worker", "elf_worker_sha256", "elf_worker_revision"])]
+        elf_worker: Option<PathBuf>,
+        #[arg(long, requires = "elf_worker", value_parser=parse_review)]
+        elf_worker_sha256: Option<String>,
+        #[arg(long, requires = "elf_worker")]
+        elf_worker_revision: Option<String>,
     },
     /// Inspect one epoch's replay inputs offline, even before a release exists.
     CheckInputs {
@@ -537,6 +544,9 @@ fn main() -> Result<()> {
             freeze_worker,
             freeze_worker_sha256,
             freeze_worker_revision,
+            elf_worker,
+            elf_worker_sha256,
+            elf_worker_revision,
         } => {
             let db = State::open(&dir, None, false)?;
             let cfg = engine::load_config(&db, &config, &config_sha256)?;
@@ -567,6 +577,15 @@ fn main() -> Result<()> {
                 (freeze_worker, freeze_worker_sha256, freeze_worker_revision)
             {
                 sender = sender.with_freeze_worker(
+                    &cfg.replay,
+                    replay::Bound { path, sha256 },
+                    revision,
+                )?;
+            }
+            if let (Some(path), Some(sha256), Some(revision)) =
+                (elf_worker, elf_worker_sha256, elf_worker_revision)
+            {
+                sender = sender.with_elf_worker(
                     &cfg.replay,
                     replay::Bound { path, sha256 },
                     revision,
@@ -978,7 +997,7 @@ mod commands {
     use super::*;
 
     #[test]
-    fn freeze_qualification_requires_all_three_observer_pins() {
+    fn elf_qualification_requires_all_four_observer_pins() {
         let digest = "1".repeat(64);
         let revision = "a".repeat(40);
         let base: [&str; 12] = [
@@ -995,7 +1014,7 @@ mod commands {
             "--revision",
             &revision,
         ];
-        let pins: [[&str; 2]; 9] = [
+        let pins: [[&str; 2]; 12] = [
             ["--worker", "/worker"],
             ["--worker-sha256", &digest],
             ["--worker-revision", &revision],
@@ -1005,21 +1024,32 @@ mod commands {
             ["--freeze-worker", "/freeze"],
             ["--freeze-worker-sha256", &digest],
             ["--freeze-worker-revision", &revision],
+            ["--elf-worker", "/elf"],
+            ["--elf-worker-sha256", &digest],
+            ["--elf-worker-revision", &revision],
         ];
         let parse = |args: &[[&str; 2]]| {
             Cli::try_parse_from(base.into_iter().chain(args.iter().flatten().copied()))
         };
-        for count in [0, 3, 6, 9] {
-            assert!(parse(&pins[..count]).is_ok());
+        for count in [0, 3, 6, 9, 12] {
+            let chain = &pins[..count];
+            assert!(parse(chain).is_ok());
+            for (i, pin) in chain.iter().enumerate() {
+                let mut partial = chain.to_vec();
+                partial.remove(i);
+                assert!(parse(&partial).is_err(), "missing {}", pin[0]);
+            }
         }
-        for (i, pin) in pins.iter().enumerate() {
-            let mut partial = pins.to_vec();
-            partial.remove(i);
-            assert!(parse(&partial).is_err(), "missing {}", pin[0]);
+        for start in [0, 3, 6] {
+            let mut skipped = pins.to_vec();
+            skipped.drain(start..start + 3);
+            assert!(parse(&skipped).is_err(), "skipped {}", pins[start][0]);
         }
-        let mut invalid = pins;
-        invalid[7][1] = "not-a-sha256";
-        assert!(parse(&invalid).is_err());
+        for index in [1, 4, 7, 10] {
+            let mut invalid = pins;
+            invalid[index][1] = "not-a-sha256";
+            assert!(parse(&invalid).is_err(), "invalid {}", pins[index][0]);
+        }
     }
 
     #[test]

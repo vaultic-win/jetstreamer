@@ -146,6 +146,22 @@ pub struct Vm {
     pub units_before: u64,
     pub units_after: u64,
     pub use_jit: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elf: Option<Elf>,
+}
+
+/// Sanitized solana_rbpf 0.2.19 ElfError. Instruction is the number
+/// reported for an ELF dump. The execution PC remains a separate field.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Elf {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_offset: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_sha256: Option<String>,
 }
 
 // Exactly the normalized historical InstructionError vocabulary. The
@@ -225,7 +241,10 @@ impl Observation {
             && self.accounts.len() == MAX_KEYS.min(self.account_count as usize)
             && self.accounts.iter().all(|a| digest(&a.key))
             && self.vote.as_ref().map_or(true, |vote| vote.valid(self))
-            && self.vm.as_ref().map_or(true, Vm::valid)
+            && self.vm.as_ref().map_or(true, |vm| {
+                vm.valid()
+                    && (vm.elf.is_none() || self.error == InstructionError::ProgramFailedToComplete)
+            })
     }
 
     /// Single deterministic packet for qualifying the inherited FD path.
@@ -261,8 +280,23 @@ impl Observation {
                 units_before: 200_000,
                 units_after: 0,
                 use_jit: false,
+                elf: None,
             }),
         }
+    }
+
+    pub fn elf_probe() -> Self {
+        let mut frame = Self::probe();
+        let vm = frame.vm.as_mut().unwrap();
+        vm.kind = "ElfError".into();
+        vm.pc = None;
+        vm.elf = Some(Elf {
+            kind: "UnresolvedSymbol".into(),
+            instruction: Some(37),
+            file_offset: Some(64),
+            symbol_sha256: Some("0b".repeat(32)),
+        });
+        frame
     }
 
     pub fn boundary_probe() -> Self {
@@ -388,12 +422,62 @@ impl Vote {
     }
 }
 
+impl Elf {
+    fn valid(&self) -> bool {
+        // Pinned rbpf ebpf constants. Both its relocation and runtime
+        // reporting paths use file_offset / INSN_SIZE + ELF_INSN_DUMP_OFFSET.
+        const INSN_SIZE: u64 = 8;
+        const ELF_INSN_DUMP_OFFSET: u64 = 29;
+        match (
+            self.kind.as_str(),
+            self.instruction,
+            self.file_offset,
+            self.symbol_sha256.as_deref(),
+        ) {
+            ("UnresolvedSymbol", Some(instruction), Some(offset), Some(symbol)) => {
+                instruction.checked_sub(ELF_INSN_DUMP_OFFSET) == Some(offset / INSN_SIZE)
+                    && digest(symbol)
+            }
+            ("RelativeJumpOutOfBounds", Some(instruction), None, None) => {
+                instruction >= ELF_INSN_DUMP_OFFSET
+            }
+            (kind, None, None, None) => matches!(
+                kind,
+                "FailedToParse"
+                    | "EntrypointOutOfBounds"
+                    | "InvalidEntrypoint"
+                    | "FailedToGetSection"
+                    | "SectionNotFound"
+                    | "SymbolHashCollision"
+                    | "WrongEndianess"
+                    | "WrongAbi"
+                    | "WrongMachine"
+                    | "WrongClass"
+                    | "NotOneTextSection"
+                    | "BssNotSupported"
+                    | "WritableSectionNotSupported"
+                    | "AddressOutsideLoadableSection"
+                    | "InvalidVirtualAddress"
+                    | "UnknownRelocation"
+                    | "FailedToReadRelocationInfo"
+                    | "WrongType"
+                    | "UnknownSymbol"
+                    | "ValueOutOfBounds"
+            ),
+            _ => false,
+        }
+    }
+}
+
 impl Vm {
     fn valid(&self) -> bool {
         if !digest(&self.program_id)
             || self.invoke_depth == 0
             || self.invoke_depth > 64
             || self.units_after > self.units_before
+            || self.elf.as_ref().map_or(false, |elf| {
+                self.kind != "ElfError" || self.pc.is_some() || !elf.valid()
+            })
         {
             return false;
         }
@@ -443,5 +527,61 @@ impl Vm {
             ),
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elf_rejects_mismatched_vm_and_invented_details() {
+        use serde_json::json;
+        let good = serde_json::to_value(Observation::elf_probe()).unwrap();
+        let rejects = |v| !serde_json::from_value::<Observation>(v).map_or(false, |f| f.valid());
+        for (key, bad) in &[
+            ("kind", json!("InvalidVirtualAddress")),
+            ("syscall", json!("Abort")),
+            ("pc", json!(37)),
+        ] {
+            let mut value = good.clone();
+            value["vm"][*key] = bad.clone();
+            assert!(rejects(value));
+        }
+        let mut value = good.clone();
+        value["error"] = json!("InvalidArgument");
+        assert!(rejects(value));
+        for (key, bad) in &[
+            ("kind", json!("guest text")),
+            ("kind", json!("UnknownSymbol")),
+            ("kind", json!("RelativeJumpOutOfBounds")),
+            ("instruction", json!(28)),
+            ("instruction", json!(36)),
+            ("instruction", json!(u64::MAX)),
+            ("file_offset", json!(72)),
+            ("symbol_sha256", json!("AA".repeat(32))),
+            ("symbol_sha256", json!("aa".repeat(31))),
+            ("symbol_sha256", json!("guest-symbol")),
+            ("name", json!("guest-symbol")),
+            ("address", json!(123)),
+        ] {
+            let mut value = good.clone();
+            value["vm"]["elf"][*key] = bad.clone();
+            assert!(rejects(value));
+        }
+        for key in &["kind", "instruction", "file_offset", "symbol_sha256"] {
+            let mut value = good.clone();
+            value["vm"]["elf"].as_object_mut().unwrap().remove(*key);
+            assert!(rejects(value));
+        }
+        let mut value = good;
+        value["vm"]["elf"] = json!({"kind": "RelativeJumpOutOfBounds", "instruction": 29});
+        assert!(!rejects(value.clone()));
+        value["vm"]["elf"]["instruction"] = json!(28);
+        assert!(rejects(value.clone()));
+        value["vm"]["elf"] = json!({"kind": "UnknownSymbol"});
+        assert!(!rejects(value.clone()));
+        value["vm"]["elf"]["instruction"] = json!(37);
+        assert!(rejects(value));
     }
 }

@@ -1,6 +1,6 @@
 use super::*;
 
-fn with_boundary(db: &State, prior: &Order) -> Result<Order> {
+pub(super) fn with_boundary(db: &State, prior: &Order) -> Result<Order> {
     let mut next = observing(db, prior)?;
     next.trace_sender.as_mut().unwrap().boundary_worker = Some(executor::WorkerObserver {
         worker: replay::Bound {
@@ -13,7 +13,7 @@ fn with_boundary(db: &State, prior: &Order) -> Result<Order> {
     Ok(next)
 }
 
-fn with_freeze(db: &State, prior: &Order) -> Result<Order> {
+pub(super) fn with_freeze(db: &State, prior: &Order) -> Result<Order> {
     let mut next = with_boundary(db, prior)?;
     next.trace_sender.as_mut().unwrap().freeze_worker = Some(executor::WorkerObserver {
         worker: replay::Bound {
@@ -28,7 +28,12 @@ fn with_freeze(db: &State, prior: &Order) -> Result<Order> {
 
 // Build a failure that must pass the actual guardian correlation checks, not
 // just the SQL prefilter. Skipped slots between the two Banks are permitted.
-fn vote_failure(r: &mut ResultFile, order: &Order, parent: u64, child: u64) -> Result<()> {
+pub(super) fn vote_failure(
+    r: &mut ResultFile,
+    order: &Order,
+    parent: u64,
+    child: u64,
+) -> Result<()> {
     mismatch(r, order, false)?;
     let f = r.replay_failure.as_mut().unwrap();
     f["slot"] = json!(parent);
@@ -58,7 +63,13 @@ fn vote_failure(r: &mut ResultFile, order: &Order, parent: u64, child: u64) -> R
     Ok(())
 }
 
-fn start(db: &State, e: &mut Epoch, ticket: &str, original: &Order, order: &Order) -> Result<()> {
+pub(super) fn start(
+    db: &State,
+    e: &mut Epoch,
+    ticket: &str,
+    original: &Order,
+    order: &Order,
+) -> Result<()> {
     reserve(db, e, ticket, original.id, order)?;
     private(&order.plan.root)?;
     created(order)?;
@@ -234,15 +245,20 @@ fn add_freeze(r: &mut ResultFile) -> Result<()> {
 
 #[test]
 fn freeze_extends_the_exact_retired_chain_and_restarts_at_the_fifth_result() -> Result<()> {
-    complete_chain(false)
+    complete_chain(false, false)
 }
 
 #[test]
 fn retired_legacy_timeout_does_not_consume_an_observation() -> Result<()> {
-    complete_chain(true)
+    complete_chain(true, false)
 }
 
-fn complete_chain(timeout: bool) -> Result<()> {
+#[test]
+fn elf_can_follow_the_retired_timeout_and_all_four_earlier_upgrades() -> Result<()> {
+    complete_chain(true, true)
+}
+
+fn complete_chain(timeout: bool, elf_error: bool) -> Result<()> {
     let (_tmp, db, mut e, ticket, original, traced_order, mut r) = campaign()?;
     let parent = e.epoch * planner::SLOTS;
     let before = repair::lane_incident(&db, e.epoch, &ticket)?.unwrap();
@@ -355,6 +371,25 @@ fn complete_chain(timeout: bool) -> Result<()> {
         sha("freeze-worker")
     );
     assert!(queue(&db.conn, &[e.epoch], false, now() + REPAIR_SECONDS)?.is_empty());
+    if elf_error {
+        elf::failure(&mut r, &freeze)?;
+        finish(&db, &mut e, &freeze, Some(&r))?;
+        retire(&db, &freeze, i64::MAX, || Ok(()))?;
+        assert_eq!(
+            queue(&db.conn, &[e.epoch], false, now() + REPAIR_SECONDS)?,
+            pending
+        );
+        let last = elf::with_elf(&db, &freeze)?;
+        start(&db, &mut e, &ticket, &original, &last)?;
+        // Even a dropped ELF detail from the new observer is terminal.
+        elf::failure(&mut r, &last)?;
+        finish(&db, &mut e, &last, Some(&r))?;
+        retire(&db, &last, i64::MAX, || Ok(()))?;
+        assert!(queue(&db.conn, &[e.epoch], false, now() + REPAIR_SECONDS)?.is_empty());
+        let repeat = elf::with_elf(&db, &last)?;
+        assert!(reserve(&db, &mut e, &ticket, original.id, &repeat).is_err());
+        return Ok(());
+    }
     vote_failure(&mut r, &freeze, parent, parent + 1)?;
     add_boundary(&mut r, e.epoch);
     add_freeze(&mut r)?;

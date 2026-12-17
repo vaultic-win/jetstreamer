@@ -21,6 +21,9 @@ pub struct TraceSender {
     /// this field so their serialized plans and receipt digests stay exact.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub freeze_worker: Option<WorkerObserver>,
+    /// ELF evidence requires the complete freeze-capable lineage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elf_worker: Option<WorkerObserver>,
 }
 
 pub(super) const OBSERVED_RUNTIME: &str = "solana-v1.8.11";
@@ -112,6 +115,7 @@ impl TraceSender {
             worker_trace: None,
             boundary_worker: None,
             freeze_worker: None,
+            elf_worker: None,
             node,
             source_revision,
             base_node_sha256: template.node.sha256.clone(),
@@ -195,11 +199,33 @@ impl TraceSender {
         Ok(self)
     }
 
+    pub fn with_elf_worker(
+        mut self,
+        template: &replay::ReplayTemplate,
+        worker: replay::Bound,
+        source_revision: String,
+    ) -> Result<Self> {
+        let freeze = self
+            .freeze_worker
+            .as_ref()
+            .context("missing freeze observer")?;
+        ensure!(self.elf_worker.is_none(), "ELF worker already enrolled");
+        self.elf_worker = Some(WorkerObserver {
+            worker,
+            source_revision,
+            base_worker_sha256: freeze.base_worker_sha256.clone(),
+        });
+        self.validate(template)?;
+        self.probe()?;
+        Ok(self)
+    }
+
     pub(crate) fn observers(&self) -> impl DoubleEndedIterator<Item = &WorkerObserver> {
         self.worker_trace
             .iter()
             .chain(&self.boundary_worker)
             .chain(&self.freeze_worker)
+            .chain(&self.elf_worker)
     }
 
     pub(crate) fn probe(&self) -> Result<()> {
@@ -211,6 +237,9 @@ impl TraceSender {
         }
         if let Some(observer) = &self.freeze_worker {
             trace::probe::check_freeze_worker(&observer.worker)?;
+        }
+        if let Some(observer) = &self.elf_worker {
+            trace::probe::check_elf_worker(&observer.worker)?;
         }
         trace::probe::check(&self.node, &self.source_revision)
     }
@@ -225,6 +254,10 @@ impl TraceSender {
         ensure!(
             self.freeze_worker.is_none() || self.boundary_worker.is_some(),
             "missing boundary observer"
+        );
+        ensure!(
+            self.elf_worker.is_none() || self.freeze_worker.is_some(),
+            "missing freeze observer"
         );
         for (i, observer) in self.observers().enumerate() {
             observer.validate(self)?;
@@ -402,6 +435,7 @@ mod tests {
             worker_trace: None,
             boundary_worker: None,
             freeze_worker: None,
+            elf_worker: None,
         };
         order.trace_sender = Some(grant.clone());
         let legacy = serde_json::to_string(&order)?;
@@ -413,6 +447,7 @@ mod tests {
         grant.worker_trace = Some(observer.clone());
         order.trace_sender = Some(grant.clone());
         assert_eq!(order.execution_plan()?.worker, base);
+        let previous_epoch = order.plan.epoch;
         order.plan.epoch = 294;
         let diagnostic = order.action.clone();
         let original = order.plan.clone();
@@ -459,10 +494,57 @@ mod tests {
         assert_eq!(old.digest()?, sha(&boundary_order));
         assert_ne!(order.digest()?, old.digest()?);
         assert_eq!(old.execution_plan()?.worker, extra.worker);
+        let freeze_order = serde_json::to_string(&order)?;
+        assert!(!freeze_order.contains("elf_worker"));
+        let elf = WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("elf"),
+                sha256: sha("elf"),
+            },
+            source_revision: "c".repeat(40),
+            base_worker_sha256: base.sha256.clone(),
+        };
+        grant.elf_worker = Some(elf.clone());
+        order.trace_sender = Some(grant.clone());
+        assert_eq!(order.execution_plan()?.worker, elf.worker);
+        assert_eq!(order.plan, original);
+        assert_eq!(
+            grant.observers().collect::<Vec<_>>(),
+            vec![&observer, &extra, &freeze, &elf]
+        );
+        let old = serde_json::from_str::<Order>(&freeze_order)?;
+        assert_eq!(old.digest()?, sha(&freeze_order));
+        assert_ne!(order.digest()?, old.digest()?);
+        assert_eq!(old.execution_plan()?.worker, freeze.worker);
+        order.plan.epoch = previous_epoch;
+        assert_eq!(order.execution_plan()?.worker, base);
+        order.plan.epoch = original.epoch;
         order.action = Action::Replay;
         assert_eq!(order.execution_plan()?.worker, base);
         assert!(order.worker_trace().is_none());
         order.action = diagnostic;
+        for k in 0..13 {
+            let mut changed = grant.clone();
+            let w = changed.elf_worker.as_mut().unwrap();
+            match k {
+                0 => w.worker.path = base.path.clone(),
+                1 => w.worker.sha256 = base.sha256.clone(),
+                2 => w.base_worker_sha256 = sha("foreign"),
+                3 => w.source_revision = "X".repeat(40),
+                4 => w.worker.path = observer.worker.path.clone(),
+                5 => w.worker.sha256 = observer.worker.sha256.clone(),
+                6 => w.worker.path = extra.worker.path.clone(),
+                7 => w.worker.sha256 = extra.worker.sha256.clone(),
+                8 => w.worker.path = freeze.worker.path.clone(),
+                9 => w.worker.sha256 = freeze.worker.sha256.clone(),
+                10 => changed.freeze_worker = None,
+                11 => changed.boundary_worker = None,
+                _ => changed.worker_trace = None,
+            }
+            order.trace_sender = Some(changed);
+            assert!(order.execution_plan().is_err());
+        }
+        grant.elf_worker = None;
         for k in 0..10 {
             let mut changed = grant.clone();
             let w = changed.freeze_worker.as_mut().unwrap();
@@ -533,6 +615,7 @@ mod tests {
             worker_trace: None,
             boundary_worker: None,
             freeze_worker: None,
+            elf_worker: None,
             node: node.clone(),
             source_revision: "b".repeat(40),
             base_node_sha256: old.node.sha256.clone(),

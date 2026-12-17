@@ -13,6 +13,16 @@ use std::{
 // reuse another transaction's entry if a wave exhausts the diagnostic budget.
 const MAX_FAILURES: usize = 4096;
 
+/// Fixed-size projection of rbpf's ELF error. Dump instruction numbers
+/// have their own coordinate system and never supply the execution PC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElfFailure {
+    pub kind: &'static str,
+    pub instruction: Option<usize>,
+    pub file_offset: Option<usize>,
+    pub symbol_sha256: Option<[u8; 32]>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VmFailure {
     pub program_id: Pubkey,
@@ -20,6 +30,7 @@ pub struct VmFailure {
     pub syscall: Option<&'static str>,
     pub invoke_depth: usize,
     pub pc: Option<usize>,
+    pub elf: Option<ElfFailure>,
     pub units_before: u64,
     pub units_after: u64,
     pub use_jit: bool,
@@ -80,6 +91,11 @@ pub fn capture_wave() -> WaveCapture {
         previous: WAVE.with(|wave| wave.replace(Some(State::default()))),
         _thread: PhantomData,
     }
+}
+
+/// Avoid hashing ELF symbols when the diagnostic channel is disabled.
+pub fn capturing() -> bool {
+    WAVE.with(|wave| wave.borrow().is_some())
 }
 
 impl WaveCapture {
@@ -178,6 +194,7 @@ mod tests {
             syscall: None,
             invoke_depth: depth,
             pc: Some(31),
+            elf: None,
             units_before: 10,
             units_after: 0,
             use_jit: false,
@@ -229,6 +246,33 @@ mod tests {
         record(wrapper(1), &Trap);
         finish_error(0, 1, Trap);
         assert_eq!(scope.finish().get(0, 1), Some(&leaf));
+    }
+
+    #[test]
+    fn forwarded_elf_detail_is_scoped_to_the_failed_instruction() {
+        assert!(!capturing());
+        let scope = capture_wave();
+        assert!(capturing());
+        let leaf = VmFailure {
+            kind: "ElfError",
+            pc: None,
+            elf: Some(ElfFailure {
+                kind: "UnresolvedSymbol",
+                instruction: Some(37),
+                file_offset: Some(64),
+                symbol_sha256: Some([11; 32]),
+            }),
+            ..failure(2)
+        };
+        record(leaf, &Trap);
+        forward_cpi(&Trap);
+        record(wrapper(1), &Trap);
+        finish_error(2, 4, Trap);
+        finish_error(3, 4, Trap);
+        let failures = scope.finish();
+        assert!(!capturing());
+        assert_eq!(failures.get(2, 4), Some(&leaf));
+        assert_eq!(failures.get(3, 4), None);
     }
 
     #[test]

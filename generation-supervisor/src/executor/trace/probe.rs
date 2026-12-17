@@ -174,6 +174,15 @@ pub(crate) fn check_freeze_worker(worker: &Bound) -> Result<()> {
     check_packet(worker, "--probe-worker-freeze-v1", expected)
 }
 
+pub(crate) fn check_elf_worker(worker: &Bound) -> Result<()> {
+    check_freeze_worker(worker)?;
+    check_packet(
+        worker,
+        "--probe-worker-elf-v1",
+        wire::Observation::elf_probe(),
+    )
+}
+
 fn check_packet(worker: &Bound, flag: &str, expected: wire::Observation) -> Result<()> {
     let (rx, out, err) = invoke(worker, flag, wire::FD_ENV)?;
     verify_packet(rx, &out, &err, expected)
@@ -285,11 +294,30 @@ mod tests {
     }
 
     #[test]
+    fn elf_probe_rejects_a_legacy_error_and_a_different_symbol() -> Result<()> {
+        let expected = wire::Observation::elf_probe();
+        for symbol in [None, Some("aa".repeat(32))] {
+            let mut changed = expected.clone();
+            let vm = changed.vm.as_mut().unwrap();
+            match symbol {
+                None => vm.elf = None,
+                Some(other) => vm.elf.as_mut().unwrap().symbol_sha256 = Some(other),
+            }
+            assert!(changed.valid());
+            let (rx, tx) = UnixDatagram::pair()?;
+            tx.send(&serde_json::to_vec(&changed)?)?;
+            assert!(verify_packet(rx, b"", b"", expected.clone()).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn each_worker_probe_requires_one_matching_packet_and_no_other_output() -> Result<()> {
         let packets = [
             wire::Observation::probe(),
             wire::Observation::boundary_probe(),
             wire::Observation::freeze_probe(),
+            wire::Observation::elf_probe(),
         ];
         for (i, expected) in packets.iter().enumerate() {
             let run = |sent: &[wire::Observation], out: &[u8], err: &[u8]| {

@@ -3,6 +3,7 @@ use super::*;
 use capture::Upgrade;
 use flat_tests::traced;
 mod boundary;
+mod elf;
 
 fn bind(result: &mut ResultFile, order: &Order) -> Result<()> {
     result.id = order.id;
