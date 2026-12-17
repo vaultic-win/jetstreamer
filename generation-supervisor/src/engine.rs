@@ -2208,7 +2208,7 @@ fn peer_link(
         {
             return Ok(None);
         }
-        let endpoint = r2::checked_boundary(&proof, epoch)?;
+        let endpoint = r2::checked_saved(c, &proof, epoch, None)?;
         ensure!(
             endpoint["epoch"] == epoch && proof["epoch"] == epoch,
             "wrong accepted boundary"
@@ -2278,6 +2278,9 @@ fn private_tail_covered(c: &Connection, e: &Epoch, resuming: bool) -> Result<boo
             .as_deref()
             .context("missing tail digest")?,
         pair.archive_length.context("missing tail length")?,
+        if resuming && matches!(archive.receipt.path.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
+            Some(landed::saved_batch(c,&archive)?)
+        } else {None},
     )
 }
 

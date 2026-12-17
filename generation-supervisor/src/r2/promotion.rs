@@ -1,6 +1,13 @@
 //! Independent receipt acceptance, including the *entire* local and public
 //! plugin envelopes. The read-only adapter cannot create a ready marker.
 use super::*;
+mod archived;
+pub(crate) use archived::{checked_saved, save_delivery_evidence, saved_documents};
+
+type Documents<'a> = dyn Fn(&Bound) -> Result<Vec<u8>> + 'a;
+fn document(resolve: &Documents<'_>, pin: &Bound) -> Result<Value> {
+    Ok(serde_json::from_slice(&resolve(pin)?)?)
+}
 use base64::{Engine, engine::general_purpose::STANDARD};
 use md5::Md5;
 use serde_json::{Value, json};
@@ -227,6 +234,7 @@ fn playback(
     plan: &Value,
     run: &Value,
     inventory: Option<&Bound>,
+    resolve: &Documents<'_>,
 ) -> Result<()> {
     let t = plan["threads"].as_u64().context("reader threads")?;
     let local = inventory.is_none();
@@ -245,7 +253,7 @@ fn playback(
             })
             && run["pipeline"] == plan["pipeline"]
             && run["process_exit_code"] == 0
-            && read(&report)? == run["report"],
+            && document(resolve, &report)? == run["report"],
         "plugin artifact, exit or result changed"
     );
     let mut argv = vec![
@@ -307,7 +315,7 @@ pub(super) fn validate_acceptances(
     dir: &Path,
     local: &Value,
 ) -> Result<()> {
-    validate_documents(d, receipt, remote, dir, local, true)
+    validate_documents(d, receipt, remote, dir, local, true, &Bound::read)
 }
 
 fn validate_documents(
@@ -317,6 +325,7 @@ fn validate_documents(
     dir: &Path,
     local: &Value,
     running_reader: bool,
+    resolve: &Documents<'_>,
 ) -> Result<()> {
     let plan = read(&d.reader_plan)?;
     let q = evidence(&plan["qualification"])?;
@@ -440,7 +449,7 @@ fn validate_documents(
         "wrong public archive identity"
     );
     let inv = bound(&public["archive_inventory"])?;
-    let inventory = read(&inv)?;
+    let inventory = document(resolve, &inv)?;
     ensure!(
         inv.path == dir.join("public-archive-inventory.json")
             && inventory["schema"] == "horizon-r2-chronological-audit-inventory-v1"
@@ -453,8 +462,8 @@ fn validate_documents(
             "etag":format!("\"{}\"",receipt.archive_etag)}]),
         "playback not pinned to this object"
     );
-    playback(d, dir, &plan, &local["local_playback"], None)?;
-    playback(d, dir, &plan, &public["playback"], Some(&inv))?;
+    playback(d, dir, &plan, &local["local_playback"], None, resolve)?;
+    playback(d, dir, &plan, &public["playback"], Some(&inv), resolve)?;
     ensure!(
         local["local_playback"]["report"]["report"] == public["playback"]["report"]["report"],
         "plugin counters or stream digest differ"
@@ -470,15 +479,24 @@ pub fn checked_boundary(proof: &Value, epoch: u64) -> Result<Value> {
 }
 
 pub(crate) fn checked_output(proof: &Value, epoch: u64, archive: Option<&Path>) -> Result<Value> {
+    checked_documents(proof, epoch, archive, &Bound::read)
+}
+
+fn checked_documents(
+    proof: &Value,
+    epoch: u64,
+    archive: Option<&Path>,
+    resolve: &Documents<'_>,
+) -> Result<Value> {
     campaign(epoch)?;
     let destination: Destination = serde_json::from_value(proof["destination"].clone())?;
     destination.validate()?;
     let pair: Pair = serde_json::from_value(proof["pair"].clone())?;
     let receipt = bound(&proof["receipt"])?;
-    let r = parse_archive_receipt(&receipt.read()?, epoch)?;
+    let r = parse_archive_receipt(&resolve(&receipt)?, epoch)?;
     verify_remote(&r, &pair)?;
     let local = bound(&proof["local"])?;
-    let remote = read(&r.current_reader_playback)?;
+    let remote = document(resolve, &r.current_reader_playback)?;
     let reports = r
         .current_reader_playback
         .path
@@ -496,7 +514,7 @@ pub(crate) fn checked_output(proof: &Value, epoch: u64, archive: Option<&Path>) 
             && r.current_reader_playback.path == reports.join("remote-playback-acceptance.json"),
         "foreign delivery or changed receipt"
     );
-    let local = read(&local)?;
+    let local = document(resolve, &local)?;
     let d = Delivery {
         epoch,
         directory: local["local_playback"]["report"]["source"]
@@ -513,7 +531,7 @@ pub(crate) fn checked_output(proof: &Value, epoch: u64, archive: Option<&Path>) 
         "local verification was for a different output"
     );
     d.args(true)?;
-    validate_documents(&d, &r, &remote, reports, &local, false)?;
+    validate_documents(&d, &r, &remote, reports, &local, false, resolve)?;
     let stream: [u8; 32] = serde_json::from_value(
         local["local_playback"]["report"]["report"]["stream_digest"].clone(),
     )?;

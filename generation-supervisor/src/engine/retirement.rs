@@ -284,7 +284,13 @@ fn failed(
     put(c, &format!("released:{hash}"), &true)
 }
 
-fn has_proof(c: &Connection, n: u64, kind: &str, digest: &str, body: &str) -> Result<bool> {
+pub(super) fn has_proof(
+    c: &Connection,
+    n: u64,
+    kind: &str,
+    digest: &str,
+    body: &str,
+) -> Result<bool> {
     Ok(c.query_row(
         "SELECT EXISTS(SELECT 1 FROM evidence WHERE epoch=? AND kind=? AND sha=? AND data=?)",
         params![n, kind, digest, body],
@@ -319,6 +325,16 @@ fn terminal(
     attempt: u64,
     ids: &[Uuid; 3],
 ) -> Result<(Order, ResultFile, String)> {
+    terminal_with_store(db, n, attempt, ids, &store(db)?)
+}
+
+pub(super) fn terminal_with_store(
+    db: &State,
+    n: u64,
+    attempt: u64,
+    ids: &[Uuid; 3],
+    storage: &Store<'_>,
+) -> Result<(Order, ResultFile, String)> {
     let c = &db.conn;
     ensure!(
         !c.query_row::<bool, _, _>(
@@ -347,7 +363,7 @@ fn terminal(
             && receipt.error.is_some(),
         "missing failed terminal receipt"
     );
-    let path = |i: usize| store(db)?.recorded_path(ids[i]);
+    let path = |i: usize| storage.recorded_path(ids[i]);
     ensure!(
         order.plan.snapshot_dir() == path(0)?
             && order.plan.cache_path() == path(1)?
@@ -370,7 +386,7 @@ fn terminal(
     Ok((order, receipt, digest))
 }
 
-fn assignment(
+pub(super) fn assignment(
     rows: &[storage::StorageSummary],
     n: u64,
     attempt: u64,

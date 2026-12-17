@@ -174,7 +174,12 @@ impl Catalog {
                     "drained"
                 };
                 let ops = db.dir.join("ops").join(&id);
-                let mut entry = Entry::new(&ops, "operation", Some(n), &id, status);
+                let state = if get::<String>(&c, &format!("operation_retired:{id}"))?.is_some() {
+                    "reappeared"
+                } else {
+                    status
+                };
+                let mut entry = Entry::new(&ops, "operation", Some(n), &id, state);
                 entry.attempt = attempt;
                 this.rows.insert(ops, entry);
                 if r.get::<_, String>(2)? == "diagnostic" {
@@ -453,13 +458,12 @@ pub fn scan(db: &State) -> Result<Report> {
     let disk = crate::planner::disk_space(&mount)
         .ok()
         .and_then(|(free, capacity)| Disk::summarize(&walk.entries[start..], free, capacity?));
-    for mut x in walk
-        .catalog
-        .rows
-        .into_values()
-        .filter(|e| e.kind == "diagnostic")
+    for mut x in
+        walk.catalog.rows.into_values().filter(|e| {
+            e.kind == "diagnostic" || (e.kind == "operation" && e.status == "reappeared")
+        })
     {
-        x.status = if get::<serde_json::Value>(&db.conn, &format!("diagnostic_retired:{}", x.id))?
+        x.status = if get::<serde_json::Value>(&db.conn, &format!("{}_retired:{}", x.kind, x.id))?
             .is_some()
         {
             "retired"

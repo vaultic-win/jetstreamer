@@ -73,11 +73,13 @@ pub(crate) use manage::{
     Maintenance, ResumeRequest, can_prepare_resume, resuming, rotate, scratch_seconds,
 };
 pub use manage::{maintain, probe, probe_campaign};
+mod finished;
 pub(crate) mod policy;
 mod pressure;
 mod remote;
 mod repository;
 mod scratch;
+mod superseded;
 use local::{Checkout, Identity, Manifest};
 pub use pressure::*;
 pub use remote::{Download, Object, ObjectSpace, R2Scratch, Removal, ScratchBackend, ScratchScope};
@@ -1225,7 +1227,7 @@ impl<'a> Store<'a> {
         self.fence()?;
         for item in explain(self.db, &self.node)? {
             let mut a = self.load(item.id)?;
-            if a.recovery_import() {
+            if a.recovery_import() || a.consumers.contains(superseded::PIN) {
                 // Even after an interrupted unlink the dedicated landing queue
                 // must authenticate the replacement again.
                 continue;

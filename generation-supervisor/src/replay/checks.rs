@@ -128,7 +128,7 @@ impl Archive {
     /// 260. Compare the preserved batch with the independently proven copy.
     #[cfg(test)]
     pub(crate) fn covers_tail(&self, epoch: u64, sha: &str, length: u64) -> Result<bool> {
-        self.check_tail(false, epoch, sha, length)
+        self.check_tail(false, epoch, sha, length, None)
     }
 
     pub(crate) fn check_tail(
@@ -137,8 +137,19 @@ impl Archive {
         epoch: u64,
         sha: &str,
         length: u64,
+        saved: Option<Vec<u8>>,
     ) -> Result<bool> {
-        let r: Receipt = serde_json::from_slice(&self.receipt.read()?)?;
+        let bytes = match saved {
+            Some(raw) => {
+                ensure!(
+                    resuming && files::digest(&raw) == self.receipt.sha256,
+                    "wrong archived tail receipt"
+                );
+                raw
+            }
+            None => self.receipt.read()?,
+        };
+        let r: Receipt = serde_json::from_slice(&bytes)?;
         let [first, tail] = r.outcome.members.as_slice() else {
             return Ok(false);
         };

@@ -197,7 +197,7 @@ impl Permit<'_> {
         );
         // A stable bundle hash alone does not protect its linked evidence
         // against disappearance during the process census or network read.
-        let endpoint = r2::checked_boundary(&self.delivery, self.epoch())?;
+        let endpoint = r2::checked_saved(&self.db.conn, &self.delivery, self.epoch(), None)?;
         ensure!(
             self.links
                 == verified_links(
@@ -273,7 +273,7 @@ pub(super) fn retire(
         delivery["destination"] == json!(destination) && delivery["pair"] == json!(observed.pair),
         "recovery replacement does not match inventory"
     );
-    let endpoint = r2::checked_boundary(&delivery, n)?;
+    let endpoint = r2::checked_saved(c, &delivery, n, None)?;
     let links = verified_links(c, &delivery, &endpoint, n, &digest)?;
     storage.retire_imports(&Permit {
         db,

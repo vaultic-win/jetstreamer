@@ -1,7 +1,12 @@
 //! Local retirement follows a committed, verified landing. The landing and
 //! storage rows are the queue, including after a crash between any two writes.
 use super::*;
+mod finish;
 pub(crate) mod held;
+mod operations;
+mod superseded;
+pub(super) use operations::saved_batch;
+mod delivery;
 
 pub(super) enum Job {
     Output(u64),
@@ -12,7 +17,13 @@ pub(super) fn next(db: &State, cfg: &Config) -> Result<Option<Job>> {
     if let Some(n) = pending(db, &cfg.assigned)? {
         return Ok(Some(Job::Output(n)));
     }
-    held::pending_imports(db, &cfg.assigned, &cfg.existing_proofs)
+    if let Some(n) = superseded::pending(db, &cfg.assigned)? {
+        return Ok(Some(Job::Output(n)));
+    }
+    if let Some(job) = held::pending_imports(db, &cfg.assigned, &cfg.existing_proofs)? {
+        return Ok(Some(job));
+    }
+    Ok(finish::pending(db, &cfg.assigned)?.map(Job::Output))
 }
 
 pub(super) fn pending(db: &State, assigned: &BTreeSet<u64>) -> Result<Option<u64>> {
@@ -165,7 +176,7 @@ fn links(
     hash: &str,
 ) -> Result<[String; 2]> {
     let n = archive.epoch;
-    let endpoint = r2::checked_output(delivery, n, Some(&archive.path))?;
+    let endpoint = r2::checked_saved(c, delivery, n, Some(&archive.path))?;
     ensure!(
         endpoint["terminal_slot"] == archive.terminal_slot
             && endpoint["terminal_blockhash"] == archive.terminal_blockhash
@@ -223,20 +234,21 @@ fn retire(
     })?;
     let proof = sha(&raw);
     eligible(c, n, id, &proof)?;
+    let removed = superseded::output_removed(c, id)?;
     let delivery: Value = serde_json::from_str(&raw)?;
     let archive =
         get::<replay::Archive>(c, &format!("archive:{n}"))?.context("missing producer proof")?;
     ensure!(
         archive.epoch == n
             && delivery["destination"] == json!(destination)
-            && archive.path == storage.recorded_path(id)?.join(r2::archive_key(n)?),
+            && archive.path == storage.landing_path(id)?.join(r2::archive_key(n)?),
         "wrong landing destination or producer path"
     );
     let tail = if let Some(t) = e.private_tail {
         let cut = get::<i64>(c, "inventory_at")?.context("no private tail inventory")?;
         ensure!(
             (0..1800).contains(&(now() - cut))
-                && private_tail_covered(c, &e, storage.removing(id)?)?,
+                && private_tail_covered(c, &e, removed || storage.removing(id)?)?,
             "private tail still needs independent delivery and both boundaries"
         );
         Some(
@@ -265,7 +277,14 @@ fn retire(
         delivery,
     };
     permit.fence()?;
-    storage.retire_landed(&permit)
+    if !removed {
+        return storage.retire_landed(&permit);
+    }
+    superseded::retire(db, storage, &permit)?;
+    if finish::ready(db, n)? {
+        finish::clean(db, storage, &permit)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn local_mutation_lock() -> Result<File> {
@@ -485,6 +504,74 @@ mod tests {
         Ok(())
     }
 
+    fn finish_artifacts(f: &Fixture) -> Result<()> {
+        f.run(&|_| Ok(f.observed.clone()))?;
+        assert!(!f.output.exists());
+        let db = &f.state;
+        assert!(finish::pending(db, &[N].into())?.is_none());
+        let mut s = store(db)?;
+        s.probe = Some(|_| Ok(()));
+        for &id in &db.epoch(N)?.artifacts[..2] {
+            s.close(id)?;
+            for gate in [Gate::Drained, Gate::NoStagedUsers, Gate::Obsolete] {
+                s.prove(id, gate, &sha("terminal"))?;
+            }
+            s.release(id, "e296-a1")?;
+        }
+        s.sweep()?;
+        assert_eq!(finish::pending(db, &[N].into())?, Some(N));
+        Ok(())
+    }
+
+    #[test]
+    fn completed_landing_retires_epoch_root_and_survives_lost_completion() -> Result<()> {
+        let f = Fixture::new()?;
+        let db = &f.state;
+        let parent = f.output.parent().unwrap();
+        finish_artifacts(&f)?;
+        assert!(parent.exists());
+        assert!(finish::pending(db, &[N].into())? == Some(N));
+        let marker = parent.join("not-ours");
+        fs::write(&marker, b"foreign")?;
+        assert!(f.run(&|_| Ok(f.observed.clone())).is_err());
+        assert!(marker.exists());
+        fs::remove_file(marker)?;
+        let mut missing = f.observed.clone();
+        missing.pair.archive = None;
+        assert!(f.run(&|_| Ok(missing.clone())).is_err());
+        assert!(parent.exists());
+        f.run(&|_| Ok(f.observed.clone()))?;
+        assert!(!parent.exists());
+        assert!(finish::pending(db, &[N].into())?.is_none());
+        assert_eq!(
+            db.conn.execute(
+                "DELETE FROM evidence WHERE epoch=? AND kind='local_cleanup_complete'",
+                [N]
+            )?,
+            1
+        );
+        assert!(finish::pending(db, &[N].into())?.is_some());
+        f.run(&|_| Ok(f.observed.clone()))?;
+        assert!(finish::pending(db, &[N].into())?.is_none());
+        r2::checked_boundary(&f.proof, N)?;
+        store(db)?.sweep()?;
+        Ok(())
+    }
+
+    #[test]
+    fn unconfirmed_parent_disappearance_and_pending_agent_hold_completion() -> Result<()> {
+        let f = Fixture::new()?;
+        let db = &f.state;
+        finish_artifacts(&f)?;
+        db.conn
+            .execute("INSERT INTO tickets VALUES ('repair',?,'x','{}',NULL)", [N])?;
+        assert!(finish::pending(db, &[N].into())?.is_none());
+        db.conn.execute("UPDATE tickets SET result='{}'", [])?;
+        fs::remove_dir(f.output.parent().unwrap())?;
+        assert!(f.run(&|_| Ok(f.observed.clone())).is_err());
+        assert!(finish::pending(db, &[N].into())?.is_some());
+        Ok(())
+    }
     #[test]
     fn cleanup_preempts_inventory_and_preserves_readback_receipts() -> Result<()> {
         let f = Fixture::new()?;

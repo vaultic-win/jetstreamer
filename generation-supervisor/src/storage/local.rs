@@ -104,7 +104,7 @@ fn open(dir: &File, path: &str, flags: i32, mode: u64) -> Result<File> {
 pub(crate) fn open_dir(dir: &File, path: &str) -> Result<File> {
     open(dir, path, libc::O_RDONLY | libc::O_DIRECTORY, 0)
 }
-pub(super) fn read_file(dir: &File, path: &str) -> Result<File> {
+pub(crate) fn read_file(dir: &File, path: &str) -> Result<File> {
     let file = open(dir, path, libc::O_RDONLY, 0)?;
     let m = file.metadata()?;
     ensure!(
@@ -148,7 +148,7 @@ pub(super) fn install_between(from_dir: &File, from: &str, to_dir: &File, to: &s
     installed?;
     Ok(())
 }
-pub(super) fn present(dir: &File, name: &str) -> Result<bool> {
+pub(crate) fn present(dir: &File, name: &str) -> Result<bool> {
     component(name)?;
     match open(dir, name, libc::O_PATH, 0) {
         Ok(_) => Ok(true),
@@ -164,7 +164,7 @@ pub(super) fn present(dir: &File, name: &str) -> Result<bool> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Entry {
+pub(crate) struct Entry {
     id: Identity,
     pub path: String,
     pub directory: bool,
@@ -267,7 +267,7 @@ impl Entry {
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Manifest(pub Vec<Entry>);
+pub(crate) struct Manifest(pub Vec<Entry>);
 impl Manifest {
     pub(super) fn check_landed(
         &self,
@@ -548,7 +548,7 @@ impl Manifest {
 }
 
 // Validate all entry names and types before reading any file contents.
-pub(super) fn portable_snapshot(
+pub(crate) fn portable_snapshot(
     root: &File,
     name: &str,
     validate: impl FnOnce(&Manifest) -> Result<()>,
@@ -653,7 +653,7 @@ pub(super) fn check_metadata(root: &File, name: &str, expected: &Manifest) -> Re
 
 /// Reconciliation allows an already removed suffix. Replaced files, even if their
 /// content is identical, never match. Parent ctimes change during partial deletion.
-pub(super) fn remove_manifest(
+pub(crate) fn remove_manifest(
     root: &File,
     name: &str,
     expected: &Manifest,
@@ -1354,7 +1354,7 @@ pub(super) fn check_held_processes(
     checked_helper(&body)
 }
 
-pub(super) fn check_lane_processes(
+pub(crate) fn check_lane_processes(
     target: &Path,
     manifest: &Manifest,
     missing_ok: bool,

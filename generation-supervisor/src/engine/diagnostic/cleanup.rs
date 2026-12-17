@@ -250,6 +250,7 @@ fn run(db: &State, expires: i64) -> Result<()> {
             .join("lane-agents")
             .join(format!("epoch-{n}"))
             .try_exists()?
+            && get::<String>(&db.conn, &format!("retire_home:lane-agents:{n}"))?.is_none()
             && crate::recovery::reset_idle(&db.dir, n).is_err()
         {
             failures.insert(n);

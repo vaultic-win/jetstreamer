@@ -23,7 +23,16 @@ The dashboard groups registered cache, JET files, snapshots, diagnostics, ledger
 | Superseded flat diagnostic | Remove the whole retired copy once a recorded replacement has started or the original attempt has been superseded and its ticket closed. Verify the original drain, directory lifetime, private snapshot and lack of users first. |
 | Other legacy hold, unconfirmed, orphan or reappeared | Keep visible for investigation. A filename, age or lack of a matching record cannot authorize deletion. |
 | Storage artifact or restore staging | Resolve through the existing storage journal and its verification and consumer gates. |
-| Operation files, state, receipts and chat | Retain as recovery and audit history. These can grow across rounds. |
+| Closed operations and agent sessions | Keep them across rounds until the epoch lands. Move required receipts to SQLite, retire drained operation directories and clear the private agent home once no repair can still use it. |
+| Delivered epoch | Recheck the exact marker, remote archive and boundaries, then remove the registered output and superseded local attempts. Confirm physical cleanup separately from delivery. |
+
+### After a verified landing
+
+The first available maintenance turn handles the archive. The controller requires a committed delivery, authenticated whole-object readback, full and plugin verification, both boundary proofs, the matching R2 marker and retirement of the owned status object. It checks the current R2 identity again under the local mutation lock. A peer conflict, unreadable evidence, live owner or changed output blocks deletion.
+
+The controller follows the storage journal through removal of snapshots, caches and superseded attempts. It then archives the signed status history, guardian receipts, delivery receipt and five reader documents in the private database. The original path and byte digest remain binding when a neighbor checks the delivery. Any surviving loose copy must match. Shared reader binaries, plans and independent boundary inputs remain in use. Earlier delivery journals with unresolved multipart ownership stay protected.
+
+The last pass retires disposable operation files, reader output, agent history, diagnostics and empty epoch directories. It only removes registered trees and never recursively clears unknown files in the artifact parent. A crash resumes from the recorded identities. A successful `local_cleanup_complete` event records physical completion for that landing. Inspect `gate:retirement:<epoch>` for a refusal. The controller retries after a minute without holding up other epochs.
 
 The executing repair controller reconciles eligible scratch on startup and every minute. Pause, drain, expired authority and disputed ownership prevent new cleanup. A refusal stays visible until a successful pass. A blocked scoped diagnostic prevents another disposable copy in that epoch. Old flat diagnostic paths remain bound to their original orders and lack the new creation receipt. The sweep can release them only with the separate supersession evidence above. It preserves the original failed attempt, inputs and operation records. A manual deletion without a retirement record shows up as missing.
 

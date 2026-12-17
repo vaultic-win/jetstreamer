@@ -15,6 +15,9 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs};
 use uuid::Uuid;
 
+mod retire;
+pub(crate) use retire::{cleanup_landed_status, status_cleanup_pending};
+
 #[derive(Serialize, Deserialize)]
 struct Pending {
     op: StatusOperation,
@@ -997,6 +1000,14 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
         carried(db, e, old, hash)?;
     }
     let sent = existing(&log.join("request.json"))?.is_some();
+    // An unsent operation can still own an intent or an empty directory.
+    // Preserve its UUID so landing cleanup never has to infer ownership.
+    let cancel = || {
+        db.transaction(|c| {
+            state::evidence(c, epoch, "status_unsent", &p.op)?;
+            state::put(c, &pending_key, &Value::Null)
+        })
+    };
     let (receipt, record) = if let Some(status) = &p.sample {
         let current = e.operation == Some(p.operation_id)
             && e.owner.as_ref().is_some_and(|o| o.iid == p.op.owner)
@@ -1010,7 +1021,7 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
             if _lock.is_some() {
                 clear_barrier(&opdir, current_id)?;
             }
-            db.transaction(|c| state::put(c, &pending_key, &Value::Null))?;
+            cancel()?;
             return Ok(true);
         }
         let retrying = std::cell::Cell::new(false);
@@ -1055,7 +1066,7 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
         (owned.receipt, Some(record))
     } else {
         if p.op.generation != generation && !sent {
-            db.transaction(|c| state::put(c, &pending_key, &Value::Null))?;
+            cancel()?;
             return Ok(true);
         }
         let old = prior.as_ref().context("missing publication")?;
@@ -1254,7 +1265,16 @@ fn report_inner(
                     .get(&n)
                     .is_some_and(|reason| local_sample_race(reason))
             {
-                return completed_intake(db, &e);
+                if e.phase != Phase::Landed {
+                    return completed_intake(db, &e);
+                }
+                // A missed local sample cannot postpone status retirement
+                // until the next cut. Fall through to the authenticated CAS
+                // if there's an actual publication to retire.
+                if e.status.is_none() {
+                    assert_current(db, &e, None)?;
+                    return Ok(true);
+                }
             }
             if e.imported
                 || e.held
@@ -1391,7 +1411,7 @@ mod tests {
         Ok(())
     }
 
-    fn idle_plan(t: i64) -> Plan {
+    pub(super) fn idle_plan(t: i64) -> Plan {
         Plan {
             observed_ratio: None,
             measurements: Default::default(),
@@ -1416,7 +1436,7 @@ mod tests {
         }
     }
 
-    fn controller(root: &Path, node: &str) -> Result<State> {
+    pub(super) fn controller(root: &Path, node: &str) -> Result<State> {
         State::open(
             &root.join("state"),
             Some(state::Campaign::new(
@@ -1635,7 +1655,7 @@ mod tests {
         Ok((id, owner))
     }
 
-    fn published(db: &State) -> Result<Epoch> {
+    pub(super) fn published(db: &State) -> Result<Epoch> {
         let mut e = db.epoch(253)?;
         e.attempt = 3;
         let (id, owner) = closed_effect(db, &e)?;
@@ -1661,11 +1681,21 @@ mod tests {
         };
         let log = db.dir.join("status").join(&op.operation_id);
         state::private(&log)?;
+        let intent = journal::commit(
+            &log,
+            "intent.json",
+            &serde_json::to_vec(&json!({
+                "schema":"generation-supervisor-status-intent-v1",
+                "operation":op, "key":status_key(e.epoch)?
+            }))?,
+        )?;
+        journal::commit(&log, "request.json", &serde_json::to_vec(&intent)?)?;
         let data = json!({"schema":"generation-supervisor-status-publication-v1",
-            "epoch":e.epoch, "key":status_key(e.epoch)?, "owner":owner.iid,
+            "epoch":e.epoch, "key":status_key(e.epoch)?, "owner":owner.iid, "intent":intent,
             "operation":op, "object":obj, "bucket":BUCKET, "destination":dest(),
             "readback_sha256":digest(&obj.bytes), "authenticated_readback":true});
         let receipt = journal::commit(&log, "result.json", &serde_json::to_vec(&data)?)?;
+        state::evidence(&db.conn, e.epoch, "status_result", &receipt)?;
         e.status = Some(json!({
             "owned":OwnedStatus {epoch:e.epoch, owner:owner.iid.clone(), object:obj.clone(), receipt},
             "operation_id":id, "owner_iid":owner.iid, "origin_iid":owner.iid,
