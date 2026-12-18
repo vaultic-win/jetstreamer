@@ -52,6 +52,8 @@ const MAX_REMOTE_READ_ATTEMPTS: usize = 64;
 const MAX_REMOTE_READ_RANGE_SIZE: u64 = 64 * 1024 * 1024;
 const MIN_REMOTE_READ_RANGE_SIZE: u64 = 8 * 1024 * 1024;
 const REMOTE_READ_BUFFER_BUDGET: u64 = 512 * 1024 * 1024;
+const SUPERVISED_READ_RANGE: u64 = 4 << 20;
+const SUPERVISED_RETRY_RANGE: u64 = 1 << 20;
 const RECEIPT_SCHEMA: &str = "jetstreamer-horizon-r2-receipt-v1";
 const PUBLIC_RECEIPT_SCHEMA: &str = "jetstreamer-horizon-r2-public-read-receipt-v1";
 const STATUS_RECEIPT_SCHEMA: &str =
@@ -3085,8 +3087,8 @@ impl RemoteRangeRetry {
         Self {
             idle_timeout: Some(Duration::from_secs(30)),
             total_timeout: Some(Duration::from_secs(100)),
-            range_size_limit: Some(16 << 20),
-            timeout_subrange_size: Some(1 << 20),
+            range_size_limit: Some(SUPERVISED_READ_RANGE),
+            timeout_subrange_size: Some(SUPERVISED_RETRY_RANGE),
             max_retries: 4,
         }
     }
@@ -3206,13 +3208,32 @@ async fn read_remote_range(
     }
 }
 
+// Reserve a temporary fallback buffer for every active request. Count both
+// in-flight and completed ranges against the previous 16 MiB per reader,
+// even if the next range needed by the ordered digest is still outstanding.
+fn supervised_read_window(concurrency: usize) -> Result<usize> {
+    ensure!((1..=64).contains(&concurrency), "invalid readback concurrency");
+    let readers = concurrency as u64;
+    let budget = (readers * (16 << 20)).min(REMOTE_READ_BUFFER_BUDGET);
+    Ok(((budget - readers * SUPERVISED_RETRY_RANGE) / SUPERVISED_READ_RANGE) as usize)
+}
+
 async fn read_remote_sha256_resumable<W: Write>(
     client: &Client,
     spec: RemoteReadSpec<'_>,
     writer: &mut W,
 ) -> Result<()> {
-    let retry = RemoteRangeRetry::for_readback(supervised::active().is_some());
-    read_remote_sha256_with_retry(client, spec, retry, writer).await
+    if supervised::active().is_some() {
+        return read_remote_sha256_windowed(
+            client,
+            spec,
+            RemoteRangeRetry::for_readback(true),
+            supervised_read_window(spec.concurrency)?,
+            writer,
+        )
+        .await;
+    }
+    read_remote_sha256_with_retry(client, spec, RemoteRangeRetry::default(), writer).await
 }
 
 async fn read_remote_sha256_with_retry<W: Write>(
@@ -3221,8 +3242,23 @@ async fn read_remote_sha256_with_retry<W: Write>(
     retry: RemoteRangeRetry,
     writer: &mut W,
 ) -> Result<()> {
+    // Retained restores and ordinary reads keep their original window.
+    read_remote_sha256_windowed(client, spec, retry, spec.concurrency, writer).await
+}
+
+async fn read_remote_sha256_windowed<W: Write>(
+    client: &Client,
+    spec: RemoteReadSpec<'_>,
+    retry: RemoteRangeRetry,
+    window: usize,
+    writer: &mut W,
+) -> Result<()> {
     use futures_util::{StreamExt as _, stream};
 
+    ensure!(
+        spec.concurrency > 0 && window >= spec.concurrency,
+        "invalid readback window"
+    );
     let mut digest = Sha256::new();
     let mut received = 0u64;
     let started = Instant::now();
@@ -3240,9 +3276,11 @@ async fn read_remote_sha256_with_retry<W: Write>(
             "whole_file_sha256_verified": false
         })
     );
-    // `buffered` polls several range requests concurrently but yields them in
-    // input order. The writer and whole-object digest therefore still see one
-    // canonical byte stream.
+    // A finished request frees its network permit immediately. Its bytes
+    // still occupy a slot in the ordered window until written and hashed.
+    // Waiting for a permit consumes neither a byte buffer nor a deadline.
+    let permits = tokio::sync::Semaphore::new(spec.concurrency);
+    let permits = &permits;
     let ranges = remote_read_ranges(
         spec.expected_length,
         spec.concurrency,
@@ -3250,6 +3288,7 @@ async fn read_remote_sha256_with_retry<W: Write>(
     );
     let downloads = stream::iter(ranges)
         .map(|(start, end)| async move {
+            let _permit = permits.acquire().await?;
             // The total deadline covers the initial request, partial resumes and backoff.
             let deadline = retry.total_timeout.map(|limit| tokio::time::Instant::now() + limit);
             let bytes = match range_progress(deadline, read_remote_range(client, spec, retry, start, end)).await {
@@ -3279,7 +3318,7 @@ async fn read_remote_sha256_with_retry<W: Write>(
             };
             Ok::<_, anyhow::Error>((start, bytes))
         })
-        .buffered(spec.concurrency);
+        .buffered(window);
     futures_util::pin_mut!(downloads);
     while let Some(download) = downloads.next().await {
         let (start, bytes) = download?;
@@ -5254,8 +5293,19 @@ mod tests {
         assert_eq!(bounded.max_retries, 4);
         let length = (250 << 30) + 17;
         let ranges = remote_read_ranges(length, 8, bounded.range_size_limit);
-        assert_eq!(ranges.len(), 16_001);
-        assert_eq!(ranges.first(), Some(&(0, 16 << 20)));
+        assert_eq!(ranges.len(), 64_001);
+        assert_eq!(ranges.first(), Some(&(0, 4 << 20)));
+        assert!(supervised_read_window(0).is_err());
+        assert!(supervised_read_window(65).is_err());
+        assert_eq!(supervised_read_window(8).unwrap(), 30);
+        for readers in 1..=64 {
+            let window = supervised_read_window(readers).unwrap();
+            let bytes = window as u64 * bounded.range_size_limit.unwrap()
+                + readers as u64 * bounded.timeout_subrange_size.unwrap();
+            assert!(window >= readers);
+            assert!(bytes <= REMOTE_READ_BUFFER_BUDGET);
+            assert!(bytes <= readers as u64 * (16 << 20));
+        }
         assert_eq!(ranges.last(), Some(&(length - 17, length)));
         assert!(ranges.windows(2).all(|p| p[0].1 == p[1].0));
         assert!(ranges.iter().all(|&(a, b)| (b - a) * 8 <= REMOTE_READ_BUFFER_BUDGET));
@@ -5281,6 +5331,128 @@ mod tests {
             remote_read_ranges(2 * limit + 1, 8, Some(limit)),
             [(0, limit), (limit, 2 * limit), (2 * limit, 2 * limit + 1)],
         );
+    }
+
+    fn readback_test_client(endpoint: String) -> Client {
+        Client::from_conf(
+            S3ConfigBuilder::new()
+                .behavior_version(BehaviorVersion::latest())
+                .region(Region::new("auto"))
+                .credentials_provider(SharedCredentialsProvider::new(Credentials::new(
+                    "fixture", "fixture", None, None, "fixture",
+                )))
+                .endpoint_url(endpoint)
+                .force_path_style(true)
+                .build(),
+        )
+    }
+
+    #[tokio::test]
+    async fn supervised_readback_refills_around_a_slow_head_but_bounds_ready_bytes() {
+        const BODY: &[u8] = b"0123456789";
+        const CONCURRENCY: usize = 2;
+        let window = supervised_read_window(CONCURRENCY).unwrap();
+        assert!(CONCURRENCY < window && window < BODY.len());
+        for bad_head in [false, true] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            listener.set_nonblocking(true).unwrap();
+            let server = std::thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let accept = || {
+                    let mut conn = loop {
+                        match listener.accept() {
+                            Ok((c, _)) => break c,
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                assert!(Instant::now() < deadline, "readback did not refill");
+                                std::thread::sleep(Duration::from_millis(2));
+                            }
+                            Err(e) => panic!("{e}"),
+                        }
+                    };
+                    conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                    let mut header = Vec::new();
+                    while !header.ends_with(b"\r\n\r\n") {
+                        let mut byte = [0];
+                        conn.read_exact(&mut byte).unwrap();
+                        header.push(byte[0]);
+                        assert!(header.len() <= 16384);
+                    }
+                    let header = String::from_utf8(header).unwrap().to_ascii_lowercase();
+                    assert!(header.contains("if-match: \"fixture\"\r\n"));
+                    let index = (0..BODY.len())
+                        .find(|i| header.contains(&format!("range: bytes={i}-{i}\r\n")))
+                        .unwrap();
+                    (index, conn)
+                };
+                let no_more = || {
+                    std::thread::sleep(Duration::from_millis(50));
+                    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                };
+                let respond = |(i, mut conn): (usize, std::net::TcpStream)| {
+                    let tag = if i == 0 && bad_head { "changed" } else { "fixture" };
+                    write!(
+                        conn,
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes {i}-{i}/{}\r\nETag: \"{tag}\"\r\nConnection: close\r\n\r\n",
+                        BODY.len()
+                    )
+                    .unwrap();
+                    conn.write_all(&BODY[i..=i]).unwrap();
+                };
+                let mut first = [accept(), accept()];
+                first.sort_by_key(|x| x.0);
+                let [head, second] = first;
+                assert_eq!((head.0, second.0), (0, 1));
+                no_more(); // Only two active GETs, even with a larger window.
+                respond(second);
+                for i in 2..window {
+                    let next = accept();
+                    assert_eq!(next.0, i);
+                    respond(next);
+                }
+                no_more(); // Buffered output cannot grow past the missing first byte.
+                respond(head);
+                if !bad_head {
+                    let mut tail = BTreeSet::new();
+                    for _ in window..BODY.len() {
+                        let next = accept();
+                        assert!(tail.insert(next.0));
+                        respond(next);
+                    }
+                    assert_eq!(tail, (window..BODY.len()).collect());
+                }
+            });
+            let client = readback_test_client(endpoint);
+            let digest = format!("{:x}", Sha256::digest(BODY));
+            let mut output = Vec::new();
+            let result = read_remote_sha256_windowed(
+                &client,
+                RemoteReadSpec {
+                    bucket: "fixture",
+                    key: "epoch-144.jet",
+                    etag: "fixture",
+                    expected_length: BODY.len() as u64,
+                    expected_sha256: &digest,
+                    concurrency: CONCURRENCY,
+                },
+                RemoteRangeRetry {
+                    range_size_limit: Some(1),
+                    max_retries: 0,
+                    ..RemoteRangeRetry::for_readback(true)
+                },
+                window,
+                &mut output,
+            )
+            .await;
+            server.join().unwrap();
+            if bad_head {
+                assert!(result.unwrap_err().to_string().contains("ETag mismatch"));
+                assert!(output.is_empty());
+            } else {
+                result.unwrap();
+                assert_eq!(output, BODY);
+            }
+        }
     }
 
     #[tokio::test]
@@ -5392,17 +5564,7 @@ mod tests {
                 }
                 drop(stalled);
             });
-            let client = Client::from_conf(
-                S3ConfigBuilder::new()
-                    .behavior_version(BehaviorVersion::latest())
-                    .region(Region::new("auto"))
-                    .credentials_provider(SharedCredentialsProvider::new(Credentials::new(
-                        "fixture", "fixture", None, None, "fixture",
-                    )))
-                    .endpoint_url(endpoint)
-                    .force_path_style(true)
-                    .build(),
-            );
+            let client = readback_test_client(endpoint);
             let expected_sha256 = if outcome == "digest-mismatch" {
                 "0".repeat(64)
             } else {

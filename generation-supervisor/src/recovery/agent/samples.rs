@@ -34,6 +34,7 @@ const SLOTS: u64 = 432_000;
 const FOOTER: u64 = 48;
 const MAX_HEADER: u64 = 1 << 20;
 const MAX_BUCKET: u64 = 128 << 20;
+const MAX_REQUEST: u64 = 4 << 20;
 const MAX_INDEX: u64 = 16 << 20;
 
 // Signed inventory is collected outside the sandbox. Never serialize an
@@ -154,14 +155,16 @@ fn client() -> Result<Client> {
         .map_err(|_| anyhow!("R2 sample client unavailable"))
 }
 
-fn get(
-    client: &Client,
+// A complete bucket can exceed one request's timeout on a slow connection.
+// Never switch samples or refresh the deadline. Check each response against
+// the original archive, and only expose the fully assembled logical range.
+fn fetch_range(
     budget: &Budget<'_>,
-    row: &r2::Observation,
+    archive: &r2::ArchiveHead,
     offset: u64,
     bytes: u64,
+    mut fetch: impl FnMut(u64, u64) -> Result<Vec<u8>>,
 ) -> Result<Vec<u8>> {
-    let archive = row.pair.archive.as_ref().context("missing archive")?;
     ensure!(
         (1..=MAX_BUCKET).contains(&bytes)
             && bytes < archive.length
@@ -170,23 +173,51 @@ fn get(
                 .is_some_and(|end| end <= archive.length),
         "R2 sample exceeds range budget"
     );
-    let response = client
-        .get(format!(
-            "{}{}",
-            r2::PUBLIC_ORIGIN,
-            r2::archive_key(row.pair.epoch)?
-        ))
-        .header(header::ACCEPT_ENCODING, "identity")
-        .header(header::CACHE_CONTROL, "no-cache")
-        .header(
-            header::RANGE,
-            format!("bytes={offset}-{}", offset + bytes - 1),
-        )
-        .header(header::IF_MATCH, format!("\"{}\"", archive.etag))
-        .timeout(budget.remaining()?.min(Duration::from_secs(60)))
-        .send()
-        .map_err(|_| anyhow!("R2 sample transport failed"))?;
-    body(response, budget, archive, offset, bytes)
+    let mut data = Vec::new();
+    while (data.len() as u64) < bytes {
+        budget.remaining()?;
+        let done = data.len() as u64;
+        let chunk = (bytes - done).min(MAX_REQUEST);
+        let part = fetch(offset + done, chunk)?;
+        ensure!(part.len() as u64 == chunk, "wrong R2 sample chunk length");
+        if chunk == bytes {
+            return Ok(part);
+        }
+        if done == 0 {
+            data.reserve_exact(bytes as usize);
+        }
+        data.extend_from_slice(&part);
+    }
+    Ok(data)
+}
+
+fn get(
+    client: &Client,
+    budget: &Budget<'_>,
+    row: &r2::Observation,
+    offset: u64,
+    bytes: u64,
+) -> Result<Vec<u8>> {
+    let archive = row.pair.archive.as_ref().context("missing archive")?;
+    fetch_range(budget, archive, offset, bytes, |offset, bytes| {
+        let response = client
+            .get(format!(
+                "{}{}",
+                r2::PUBLIC_ORIGIN,
+                r2::archive_key(row.pair.epoch)?
+            ))
+            .header(header::ACCEPT_ENCODING, "identity")
+            .header(header::CACHE_CONTROL, "no-cache")
+            .header(
+                header::RANGE,
+                format!("bytes={offset}-{}", offset + bytes - 1),
+            )
+            .header(header::IF_MATCH, format!("\"{}\"", archive.etag))
+            .timeout(budget.remaining()?.min(Duration::from_secs(60)))
+            .send()
+            .map_err(|_| anyhow!("R2 sample transport failed"))?;
+        body(response, budget, archive, offset, bytes)
+    })
 }
 
 fn body(
@@ -472,15 +503,19 @@ fn corroborate(
         observed,
         ranges,
         |offset, len| {
-            // The signed client allows 30s per request. Preserve the shared deadline.
-            ensure!(
-                budget.remaining()? > Duration::from_secs(30),
-                "no time for archive confirmation"
-            );
-            let response = live
-                .sample_range(epoch, offset, offset + len - 1, &archive.etag)
-                .map_err(|_| anyhow!("suspect {kind} checksum; independent read unavailable"))?;
-            body(response, budget, archive, offset, len)
+            fetch_range(budget, archive, offset, len, |offset, len| {
+                // The signed client allows 30s per request. Preserve the shared deadline.
+                ensure!(
+                    budget.remaining()? > Duration::from_secs(30),
+                    "no time for archive confirmation"
+                );
+                let response = live
+                    .sample_range(epoch, offset, offset + len - 1, &archive.etag)
+                    .map_err(|_| {
+                        anyhow!("suspect {kind} checksum; independent read unavailable")
+                    })?;
+                body(response, budget, archive, offset, len)
+            })
         },
         || {
             ensure!(
@@ -903,6 +938,51 @@ pub(super) mod tests {
             bad.evidence["observed_xxh64"],
             format!("{:016x}", xxh64(b"bad", 0))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn large_bucket_pins_every_subrange_without_skips_or_overlap() -> Result<()> {
+        let archive = row(213).pair.archive.unwrap();
+        let cancel = AtomicBool::new(false);
+        let budget = Budget {
+            cancel: &cancel,
+            deadline: Instant::now() + Duration::from_secs(30),
+        };
+        let start = 123;
+        let mut reads = vec![];
+        let data = fetch_range(&budget, &archive, start, MAX_REQUEST * 2 + 7, |at, n| {
+            reads.push((at, n));
+            Ok(vec![reads.len() as u8; n as usize])
+        })?;
+        assert_eq!(
+            reads,
+            [
+                (start, MAX_REQUEST),
+                (start + MAX_REQUEST, MAX_REQUEST),
+                (start + 2 * MAX_REQUEST, 7)
+            ]
+        );
+        for (i, chunk) in data.chunks(MAX_REQUEST as usize).enumerate() {
+            assert!(chunk.iter().all(|b| *b == i as u8 + 1));
+        }
+        for (offset, size) in [
+            (0, 0),
+            (u64::MAX, 2),
+            (start, MAX_BUCKET + 1),
+            (archive.length - 2, 3),
+        ] {
+            assert!(fetch_range(&budget, &archive, offset, size, |_, _| unreachable!()).is_err());
+        }
+        assert!(fetch_range(&budget, &archive, start, MAX_REQUEST + 1, |_, _| Ok(vec![])).is_err());
+        let mut calls = 0;
+        let err = fetch_range(&budget, &archive, start, MAX_REQUEST + 1, |_, n| {
+            calls += 1;
+            cancel.store(true, Ordering::Release);
+            Ok(vec![0; n as usize])
+        });
+        assert!(err.unwrap_err().to_string().contains("cancelled"));
+        assert_eq!(calls, 1);
         Ok(())
     }
 

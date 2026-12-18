@@ -122,6 +122,17 @@ deliveries start. Restarting the controller preserves the running guardians,
 their resource reservations and their separate operation journals. Each
 upload still uses 64 MiB parts with up to eight concurrent requests.
 
+Supervised readback requests 4 MiB ranges pinned to the staged ETag. With
+eight concurrent GETs, up to 30 ranges can be in flight or waiting for an
+earlier range. That leaves 8 MiB of the 128 MiB payload budget for timeout
+recovery in 1 MiB pieces. A completed GET frees a connection immediately,
+even when its bytes must wait. Only the ordered stream advances the SHA-256
+and progress counter. Smaller ranges increase GET counts and reduce the
+time other connections sit idle behind a slow request.
+
+The release pins the uploader executable. Existing deliveries finish on
+their original version. Enroll the new digest for future deliveries.
+
 The executor binds a `r2::SupervisorPlan` to the UUID, attempt, generation,
 destination, uploader hash, archive size and digest, reader plan and any owned
 staging ETag. Its `prepare` or `prepare_verify` builds the exact single-epoch
