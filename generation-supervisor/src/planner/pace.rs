@@ -17,16 +17,11 @@ impl ReplayPace {
     /// give each new interval its share of half an hour, gradually forgetting
     /// older rates. No sample list or extra reads are needed after restart.
     pub(crate) fn update(old: &Sample, new: &Sample) -> Option<Self> {
-        let elapsed = new.at.checked_sub(old.at)?;
-        let slot = new.slot?;
-        if old.at <= 0 || old.target != new.target || slot > new.target? {
-            return None;
-        }
-        let delta = slot.checked_sub(old.slot?)?;
+        let (elapsed, delta) = new.slot_interval(old)?;
         if elapsed == 0 && delta == 0 {
             return old.replay_pace;
         }
-        if !(1..=MAX_GAP).contains(&elapsed) {
+        if elapsed == 0 {
             return None;
         }
         let prior = old
@@ -43,6 +38,26 @@ impl ReplayPace {
 }
 
 impl Sample {
+    fn slot_interval(&self, old: &Self) -> Option<(i64, u64)> {
+        let elapsed = self.at.checked_sub(old.at)?;
+        let slot = self.slot?;
+        if old.at <= 0
+            || !(0..=MAX_GAP).contains(&elapsed)
+            || old.target != self.target
+            || slot > self.target?
+        {
+            return None;
+        }
+        Some((elapsed, slot.checked_sub(old.slot?)?))
+    }
+
+    /// A repeated slot over a positive interval is measured zero. The node's
+    /// last progress line can keep its old rate for many guardian polls.
+    pub(crate) fn slot_rate_since(&self, old: &Self) -> Option<f64> {
+        let (elapsed, delta) = self.slot_interval(old)?;
+        (elapsed > 0).then(|| delta as f64 / elapsed as f64)
+    }
+
     pub(super) fn forecast_sps(&self) -> Option<f64> {
         self.replay_pace
             .map(|pace| pace.sps)
@@ -109,6 +124,22 @@ mod tests {
     }
 
     #[test]
+    fn idle_legacy_sample_has_zero_display_rate_and_preserves_forecast_history() {
+        let burst = advance(&first(), 10, 25);
+        let mut idle = Sample {
+            at: burst.at + 10,
+            ..burst.clone()
+        };
+        assert_eq!(idle.sps, Some(2.5));
+        idle.sps = idle.slot_rate_since(&burst);
+        idle.replay_pace = ReplayPace::update(&burst, &idle);
+        assert_eq!(idle.sps, Some(0.));
+        assert_eq!(idle.forecast_sps(), Some(1.25));
+        assert_eq!(idle.slot_rate_since(&idle), None);
+        assert_eq!(idle.slot_rate_since(&first()), Some(1.25));
+    }
+
+    #[test]
     fn discontinuities_do_not_carry_a_generation_rate_forward() {
         let old = advance(&first(), 10, 30);
         let next = advance(&old, 10, 10);
@@ -147,6 +178,7 @@ mod tests {
             },
         ] {
             assert_eq!(ReplayPace::update(&old, &bad), None);
+            assert_eq!(bad.slot_rate_since(&old), None);
         }
     }
 }

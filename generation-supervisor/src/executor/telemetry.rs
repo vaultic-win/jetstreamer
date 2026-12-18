@@ -373,9 +373,7 @@ pub(super) fn rates(previous: &Sample, sample: &mut Sample, changed: bool) {
     };
     sample.bps = delta(sample.bytes, previous.bytes);
     sample.tps = delta(sample.tx, previous.tx);
-    if sample.slot != previous.slot {
-        sample.sps = delta(sample.slot, previous.slot).or(sample.sps);
-    }
+    sample.sps = sample.slot_rate_since(previous);
 }
 
 pub(super) fn stream(
@@ -953,12 +951,40 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_slot_does_not_repeat_the_nodes_last_positive_rate() {
+        let previous = Sample {
+            at: 100,
+            slot: Some(112_378_897),
+            target: Some(112_751_999),
+            tx: Some(93_177_235),
+            sps: Some(1.72),
+            ..Default::default()
+        };
+        let mut next = Sample {
+            at: 110,
+            ..previous.clone()
+        };
+        rates(&previous, &mut next, false);
+        assert_eq!((next.sps, next.tps), (Some(0.), Some(0.)));
+
+        next.sps = previous.sps;
+        next.slot = Some(112_378_896);
+        rates(&previous, &mut next, false);
+        assert_eq!(next.sps, None);
+
+        next.slot = Some(112_378_911);
+        rates(&previous, &mut next, false);
+        assert_eq!(next.sps, Some(1.4));
+    }
+
+    #[test]
     fn no_rates_across_phase_or_clock_changes() {
         let previous = Sample {
             at: 100,
             bytes: Some(421),
             tx: Some(33),
             slot: Some(555),
+            target: Some(600),
             ..Default::default()
         };
         let mut next = Sample {
@@ -966,6 +992,7 @@ mod tests {
             bytes: Some(921),
             tx: Some(63),
             slot: Some(585),
+            target: Some(600),
             ..Default::default()
         };
         rates(&previous, &mut next, false);

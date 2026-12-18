@@ -791,7 +791,6 @@ fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Re
                 } else {
                     (plan.through() + 1) * 432000 - 1
                 });
-                s.sps = x.slots_per_sec;
                 s.slot = x.slot;
                 s.tx = x.transactions;
             }

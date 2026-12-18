@@ -2076,8 +2076,14 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                             (same_scope && (diagnostic || p.phase == e.phase)).then_some(&e.sample);
                         // An operation starts with an empty sample. Keep timing
                         // history only across checks of the same live owner.
-                        p.sample.replay_pace = prior
-                            .filter(|_| !changed && p.phase == Phase::Generate)
+                        let previous = prior.filter(|_| !changed);
+                        // Older guardians can repeat a positive rate while idle.
+                        // Use matched counters even when adopting a live replay.
+                        if matches!(p.phase, Phase::Warmup | Phase::Generate) {
+                            p.sample.sps = previous.and_then(|old| p.sample.slot_rate_since(old));
+                        }
+                        p.sample.replay_pace = previous
+                            .filter(|_| p.phase == Phase::Generate)
                             .and_then(|old| planner::ReplayPace::update(old, &p.sample));
                         p.sample.record_memory(memory, prior);
                         if diagnostic {
