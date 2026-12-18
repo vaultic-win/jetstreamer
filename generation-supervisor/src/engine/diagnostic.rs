@@ -595,6 +595,15 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
                      json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.freeze.accounts_delta_hash') IS 'text' AND
                      json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.freeze.reward_records_sha256') IS 'text' AND
                      json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.transition.rewards') IS 'object')
+              WHEN d.epoch=?9 AND json_extract(d.spec,'$.trace_sender.loader_worker') IS NOT NULL THEN
+                NOT (json_extract(d.result,'$.exit') IS 1 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'InvalidAccountData' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.program_id') IS ?5 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.loader.step') IS 'FromElf' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.loader.elf.kind') IS 'UnresolvedSymbol' AND
+                     (json_extract(d.result,'$.replay_failure.worker_execution.matched.loader.elf.symbol_sha256') IS ?7 OR
+                      json_extract(d.result,'$.replay_failure.worker_execution.matched.loader.elf.symbol_sha256') IS ?8))
               WHEN json_extract(d.spec,'$.trace_sender.loader_worker') IS NOT NULL THEN 1
               WHEN json_extract(d.spec,'$.trace_sender.worker_trace') IS NOT NULL
                     AND json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'InvalidAccountData' THEN
@@ -659,7 +668,8 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
             executor::UPGRADEABLE_LOADER,
             capture::RETURN_DATA_EPOCH,
             sha("sol_set_return_data"),
-            sha("sol_get_return_data")
+            sha("sol_get_return_data"),
+            capture::RETURN_DATA_DEPLOY_EPOCH
         ],
         |r| {
             Ok((

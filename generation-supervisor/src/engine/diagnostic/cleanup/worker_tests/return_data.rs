@@ -1,7 +1,7 @@
 use super::*;
 use capture::RETURN_DATA_EPOCH;
 
-fn candidate(db: &State, prior: &Order) -> Result<Order> {
+pub(super) fn candidate(db: &State, prior: &Order) -> Result<Order> {
     let mut next = loader::with_loader(db, prior)?;
     next.trace_sender.as_mut().unwrap().return_data_worker = Some(executor::WorkerObserver {
         worker: replay::Bound {

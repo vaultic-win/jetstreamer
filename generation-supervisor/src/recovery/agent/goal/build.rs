@@ -325,7 +325,7 @@ fn instruction_context(
             return None;
         }
         let loader = load(WORKER, BPF_LOADER).ok()?;
-        return Some(json!({
+        let mut parts = json!({
             "scope":"The ordered loader can return InvalidAccountData before VM execution. Deployment is a candidate until the exact instruction is checked. Use matched.loader.step for the local failure site when recorded. Source excerpts alone cannot establish the branch.",
             "dispatch":reference(&loader, "fn process_instruction_common(", "UpgradeableLoaderInstruction::InitializeBuffer =>")?,
             "deploy_parts":contiguous_parts(&loader, &[
@@ -334,7 +334,11 @@ fn instruction_context(
                 "UpgradeableLoaderInstruction::Upgrade =>",
             ])?,
             "create_executor":reference(&loader, "fn map_ebpf_error(", "\nfn write_program_data(")?,
-        }));
+        });
+        if let Some(found) = symbol::identify(request, slot, transaction, index, load) {
+            parts["unresolved_symbol"] = found;
+        }
+        return Some(parts);
     }
     const BANK: &str = "historical-runtime/v1_8_11/vendor/solana-runtime-1.8.11/src/bank.rs";
     if instruction["error"] == "ProgramFailedToComplete" {

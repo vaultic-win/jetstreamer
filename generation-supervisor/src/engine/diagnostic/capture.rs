@@ -41,6 +41,7 @@ pub(super) fn turbine_enrolled(order: &Order) -> bool {
 }
 
 pub(super) const RETURN_DATA_EPOCH: u64 = executor::TraceSender::RETURN_DATA_EPOCH;
+pub(super) const RETURN_DATA_DEPLOY_EPOCH: u64 = executor::TraceSender::RETURN_DATA_DEPLOY_EPOCH;
 
 pub(super) fn return_data_enrolled(order: &Order) -> bool {
     order
@@ -69,7 +70,7 @@ pub(super) fn sender_for(
     if upgrade != Some(Upgrade::Turbine) {
         sender.turbine_worker = None;
     }
-    if upgrade != Some(Upgrade::ReturnData) || epoch != RETURN_DATA_EPOCH {
+    if upgrade != Some(Upgrade::ReturnData) || !executor::TraceSender::return_data_epoch(epoch) {
         sender.return_data_worker = None;
     }
     sender
@@ -184,24 +185,50 @@ fn missing_return_data(order: &Order, detail: &Value) -> Option<Upgrade> {
     let observer = order.worker_trace()?;
     let worker = &detail["worker_execution"]["matched"];
     let vm = &worker["vm"];
-    let elf = &vm["elf"];
+    let loader = &worker["loader"];
     let mismatch = &detail["execution_mismatch"];
+    if order.plan.private_tail.is_some()
+        || mismatch["slot"].as_u64()? / planner::SLOTS != order.plan.epoch
+        || mismatch["slot"] != worker["bank_slot"]
+        || mismatch["actual"]["Error"]["InstructionError"]["error"] != worker["error"]
+        || sender.elf_worker.is_none()
+        || sender.loader_worker.as_ref().or(sender.elf_worker.as_ref()) != Some(observer)
+    {
+        return None;
+    }
+    // Deployment rejects unresolved syscalls before any VM runs. Never use
+    // a VM observation as evidence for that path or vice versa.
+    let elf = match order.plan.epoch {
+        RETURN_DATA_EPOCH
+            if worker["error"] == "ProgramFailedToComplete"
+                && worker["program_id"] == vm["program_id"]
+                && vm["invoke_depth"] == 1
+                && vm["kind"] == "ElfError"
+                && vm["use_jit"] == false
+                && vm["pc"].is_null()
+                && vm["syscall"].is_null()
+                && loader.is_null() =>
+        {
+            &vm["elf"]
+        }
+        RETURN_DATA_DEPLOY_EPOCH
+            if sender.loader_worker.as_ref() == Some(observer)
+                && worker["error"] == "InvalidAccountData"
+                && worker["program_id"] == executor::UPGRADEABLE_LOADER
+                && worker["account_count"].as_u64()? >= 8
+                && vm.is_null()
+                && worker["vote"].is_null()
+                && loader["step"] == "FromElf"
+                && loader["flags"]["reject_unresolved_syscalls"] == true
+                && loader["elf"]["file_offset"].as_u64()? < loader["program_len"].as_u64()? =>
+        {
+            &loader["elf"]
+        }
+        _ => return None,
+    };
     let label = elf["symbol_sha256"].as_str()?;
-    (order.plan.epoch == RETURN_DATA_EPOCH
-        && mismatch["slot"].as_u64()? / planner::SLOTS == RETURN_DATA_EPOCH
-        && mismatch["slot"] == worker["bank_slot"]
-        && mismatch["actual"]["Error"]["InstructionError"]["error"] == worker["error"]
-        && worker["error"] == "ProgramFailedToComplete"
-        && worker["program_id"] == vm["program_id"]
-        && vm["invoke_depth"] == 1
-        && vm["kind"] == "ElfError"
-        && vm["use_jit"] == false
-        && vm["pc"].is_null()
-        && vm["syscall"].is_null()
-        && elf["kind"] == "UnresolvedSymbol"
-        && (label == sha("sol_set_return_data") || label == sha("sol_get_return_data"))
-        && sender.elf_worker.is_some()
-        && sender.loader_worker.as_ref().or(sender.elf_worker.as_ref()) == Some(observer))
+    (elf["kind"] == "UnresolvedSymbol"
+        && (label == sha("sol_set_return_data") || label == sha("sol_get_return_data")))
     .then_some(Upgrade::ReturnData)
 }
 
@@ -421,8 +448,10 @@ impl Upgrade {
                 if previous.loader_worker.is_some() {
                     sender.loader_worker = loader;
                 }
-                old.plan.epoch == RETURN_DATA_EPOCH
-                    && next.plan.epoch == RETURN_DATA_EPOCH
+                executor::TraceSender::return_data_epoch(old.plan.epoch)
+                    && old.plan.epoch == next.plan.epoch
+                    && (old.plan.epoch != RETURN_DATA_DEPLOY_EPOCH
+                        || previous.loader_worker.is_some())
                     && previous.elf_worker.is_some()
                     && old.worker_trace().is_some()
                     && next.worker_trace() == Some(&observer)
@@ -523,13 +552,14 @@ pub(super) fn checked(db: &State, prior: &Run, order: &Order) -> Result<Option<U
             "operation": prior.operation, "spec_sha256": prior.spec, "receipt_sha256": prior.receipt,
             "state": "failed", "production": false, "diagnostic": detail,
         });
-        let confirmed = if upgrade == Some(Upgrade::ReturnData) {
-            crate::recovery::lane::confirmed_vm_call(&db.conn, &view)?
-        } else if upgrade == Some(Upgrade::Loader) {
-            crate::recovery::lane::confirmed_deploy(&db.conn, &view)?
-        } else {
-            crate::recovery::lane::turbine_activation(&db.conn, &view)?
-        };
+        let confirmed =
+            if upgrade == Some(Upgrade::ReturnData) && order.plan.epoch == RETURN_DATA_EPOCH {
+                crate::recovery::lane::confirmed_vm_call(&db.conn, &view)?
+            } else if matches!(upgrade, Some(Upgrade::Loader | Upgrade::ReturnData)) {
+                crate::recovery::lane::confirmed_deploy(&db.conn, &view)?
+            } else {
+                crate::recovery::lane::turbine_activation(&db.conn, &view)?
+            };
         if !confirmed {
             return Ok(None);
         }

@@ -95,6 +95,8 @@ fn marker(v: &V) -> Option<(String, String)> {
         "failed+feature-activations"
     } else if v["finalized_position"].get("opening_rewards").is_some() {
         "failed+opening-rewards"
+    } else if v["finalized_position"]["loader"].is_object() {
+        "failed+deployment"
     } else if v.get("finalized_position").is_some() {
         "failed+position"
     } else {
@@ -1306,6 +1308,29 @@ mod tests {
             assert_eq!((retry.failures, retry.decisions), (1, 0));
             assert!(retry.due > now() && !retry.waiting_on(diagnostic));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn verified_deployment_wakes_a_waiting_agent_once_and_respects_provider_delay() -> Result<()> {
+        let mut replay =
+            json!({"operation":"op","state":"failed","finalized_position":{"slot":123}});
+        let mut session = Session {
+            diagnostic: marker(&replay),
+            provider_resume: now() + 30,
+            due: now() + 1800,
+            ..Default::default()
+        };
+        let queued = session.due;
+        session.wake(Some(&replay));
+        assert_eq!(session.due, queued);
+        replay["finalized_position"]["loader"] = json!({"instruction":"DeployWithMaxDataLen"});
+        session.wake(Some(&replay));
+        assert_eq!(session.due, session.provider_resume);
+        session.due = queued;
+        let mut resumed: Session = serde_json::from_value(serde_json::to_value(&session)?)?;
+        resumed.wake(Some(&replay));
+        assert_eq!(resumed.due, queued);
         Ok(())
     }
 

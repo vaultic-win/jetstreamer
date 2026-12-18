@@ -441,6 +441,10 @@ fn deployment(c: &Connection, o: &Observation, digest: &str, view: &V) -> Result
         && check.response_sha256.bytes().all(|b| b.is_ascii_hexdigit())
         && let LoaderInstruction::DeployWithMaxDataLen { max_data_len } = check.instruction
         && o.instruction_data_sha256.as_ref() == Some(&sha(deploy_bytes(max_data_len)))
+        && {
+            let loader = &view["diagnostic"]["worker_execution"]["matched"]["loader"];
+            loader.is_null() || loader["max_data_len"] == max_data_len
+        }
     {
         return Ok(Some(
             json!({"instruction":"DeployWithMaxDataLen", "max_data_len":max_data_len, "accounts_sha256":check.accounts_sha256,
@@ -887,6 +891,12 @@ mod tests {
         assert_eq!(position["loader"]["instruction"], "DeployWithMaxDataLen");
         assert_eq!(position["loader"]["max_data_len"], 0x1234);
         assert!(confirmed_deploy(&db.conn, &view)?);
+        for capacity in [0x1234, 0x1235] {
+            let mut local = view.clone();
+            local["diagnostic"]["worker_execution"]["matched"]["loader"] =
+                json!({"step":"FromElf", "max_data_len":capacity});
+            assert_eq!(confirmed_deploy(&db.conn, &local)?, capacity == 0x1234);
+        }
         for (field, different) in [
             ("program_id", "matches_worker_program"),
             ("instruction_data_sha256", "matches_worker_data"),

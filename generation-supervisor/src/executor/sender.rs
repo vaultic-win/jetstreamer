@@ -30,7 +30,7 @@ pub struct TraceSender {
     /// Passive loader evidence extends ELF independently of turbine activation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loader_worker: Option<WorkerObserver>,
-    /// Epoch 295 mainnet return-data feature mapping, with loader evidence.
+    /// Mainnet return-data account comparison for qualified VM and deployment diagnostics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub return_data_worker: Option<WorkerObserver>,
 }
@@ -300,6 +300,14 @@ impl TraceSender {
 
     pub(crate) const TURBINE_EPOCH: u64 = 294;
     pub(crate) const RETURN_DATA_EPOCH: u64 = 295;
+    pub(crate) const RETURN_DATA_DEPLOY_EPOCH: u64 = 290;
+
+    pub(crate) fn return_data_epoch(epoch: u64) -> bool {
+        matches!(
+            epoch,
+            Self::RETURN_DATA_EPOCH | Self::RETURN_DATA_DEPLOY_EPOCH
+        )
+    }
 
     pub(crate) fn default_observers(&self) -> impl DoubleEndedIterator<Item = &WorkerObserver> {
         self.worker_trace
@@ -444,11 +452,11 @@ impl Order {
         };
         if let Some(return_data) = &sender.return_data_worker {
             ensure!(
-                self.plan.epoch == TraceSender::RETURN_DATA_EPOCH
+                TraceSender::return_data_epoch(self.plan.epoch)
                     && self.plan.private_tail.is_none()
                     && sender.loader_worker.is_some()
                     && sender.turbine_worker.is_none(),
-                "return-data observer requires an isolated epoch 295 diagnostic"
+                "return-data observer requires an isolated epoch 290 or 295 diagnostic"
             );
             return Ok(Some(return_data));
         }
@@ -943,7 +951,7 @@ mod tests {
     }
 
     #[test]
-    fn return_data_requires_an_explicit_isolated_epoch_295_loader_upgrade() -> Result<()> {
+    fn return_data_requires_an_explicit_isolated_loader_or_vm_upgrade() -> Result<()> {
         let (tmp, mut order) = crate::executor::tests::diagnostic_order()?;
         order.plan.epoch = 295;
         let base = order.plan.worker.clone();
@@ -1008,7 +1016,12 @@ mod tests {
             grant.default_observers().next_back(),
             grant.loader_worker.as_ref()
         );
-        for epoch in [294, 296] {
+        let mut deployment = order.clone();
+        deployment.plan.epoch = 290;
+        assert_eq!(deployment.execution_plan()?.worker, observer.worker);
+        deployment.action = Action::Replay;
+        assert_eq!(deployment.execution_plan()?.worker, base);
+        for epoch in [289, 291, 294, 296] {
             let mut wrong = order.clone();
             wrong.plan.epoch = epoch;
             assert!(wrong.worker_trace().is_none());

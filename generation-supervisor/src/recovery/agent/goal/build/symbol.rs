@@ -45,10 +45,44 @@ fn digest(value: &Value) -> Option<&str> {
         .filter(|s| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
-// instruction_context already checked the failed diagnostic, original
-// operation, epoch and Success -> ProgramFailedToComplete mismatch. Rejoin
-// the checked parent entry to the matched worker, never the last wave or
-// sampled progress. A nested VM can have a different program ID.
+// instruction_context checked the finalized top-level loader, signed position
+// and instruction digest. Bind the local validation failure to the separate
+// deployment receipt too. The instruction commits to capacity, not ELF bytes.
+fn deployment_elf<'a>(replay: &Value, worker: &'a Value) -> Option<&'a Value> {
+    let position = &replay["finalized_position"];
+    let deploy = &position["loader"];
+    let loader = &worker["loader"];
+    let capacity = deploy["max_data_len"].as_u64()?;
+    let len = loader["program_len"].as_u64()?;
+    let elf = &loader["elf"];
+    let mut instruction = [0u8; 12];
+    instruction[..4].copy_from_slice(&2u32.to_le_bytes());
+    instruction[4..].copy_from_slice(&capacity.to_le_bytes());
+    if position["retry_authorized"] != false
+        || digest(&position["receipt_sha256"]).is_none()
+        || digest(&deploy["receipt_sha256"]).is_none()
+        || deploy["instruction"] != "DeployWithMaxDataLen"
+        || position["parent_slot"] != worker["parent_slot"].as_u64()?
+        || deploy["accounts_sha256"] != digest(&worker["accounts_sha256"])?
+        || worker["account_count"].as_u64()? < 8
+        || worker["instruction_data_sha256"] != sha(instruction)
+        || !worker["vm"].is_null()
+        || !worker["vote"].is_null()
+        || loader["step"] != "FromElf"
+        || !loader["verifier"].is_null()
+        || loader["max_data_len"] != capacity
+        || !(1..=capacity).contains(&len)
+        || digest(&loader["program_sha256"]).is_none()
+        || loader["flags"]["reject_unresolved_syscalls"] != true
+        || elf["file_offset"].as_u64()? >= len
+    {
+        return None;
+    }
+    Some(elf)
+}
+
+// Rejoin the checked parent entry to the matched worker, never the last
+// wave or sampled progress. Only the execution path can name an inner VM.
 pub(super) fn identify(
     request: &Value,
     slot: u64,
@@ -61,10 +95,7 @@ pub(super) fn identify(
     let mismatch = &failure["execution_mismatch"];
     let current = &failure["trace"]["last"]["current"];
     let worker = &failure["worker_execution"]["matched"];
-    let vm = &worker["vm"];
-    let elf = &vm["elf"];
-    if elf["kind"] != "UnresolvedSymbol"
-        || replay["attempt"] != request["incident"]["attempt"].as_u64()?
+    if replay["attempt"] != request["incident"]["attempt"].as_u64()?
         || replay["operation"] == replay["original"]
         || failure["id"] != replay["operation"].as_str()?
         || failure["schema"] != "generation-supervisor-replay-failure-v2"
@@ -80,7 +111,7 @@ pub(super) fn identify(
         return None;
     }
     let offset = worker["offset"].as_u64()?;
-    if worker["error"] != "ProgramFailedToComplete"
+    if worker["error"] != mismatch["actual"]["Error"]["InstructionError"]["error"]
         || worker["slot"] != slot
         || worker["bank_slot"] != slot
         || current["slot"] != slot
@@ -93,14 +124,27 @@ pub(super) fn identify(
     {
         return None;
     }
-    let program = digest(&worker["program_id"])?;
-    let executing = digest(&vm["program_id"])?;
-    if vm["kind"] != "ElfError"
-        || vm["use_jit"] != false
-        || !vm.get("pc")?.is_null()
-        || !vm.get("syscall")?.is_null()
-        || !(1..=64).contains(&vm["invoke_depth"].as_u64()?)
-        || (vm["invoke_depth"] == 1 && executing != program)
+    let deployment = worker["error"] == "InvalidAccountData";
+    let elf = if deployment {
+        deployment_elf(replay, worker)?
+    } else {
+        let vm = &worker["vm"];
+        let program = digest(&worker["program_id"])?;
+        let executing = digest(&vm["program_id"])?;
+        if worker["error"] != "ProgramFailedToComplete"
+            || !worker["loader"].is_null()
+            || vm["kind"] != "ElfError"
+            || vm["use_jit"] != false
+            || !vm.get("pc")?.is_null()
+            || !vm.get("syscall")?.is_null()
+            || !(1..=64).contains(&vm["invoke_depth"].as_u64()?)
+            || (vm["invoke_depth"] == 1 && executing != program)
+        {
+            return None;
+        }
+        &vm["elf"]
+    };
+    if elf["kind"] != "UnresolvedSymbol"
         // rbpf 0.2.19 dump instruction = file offset / 8 + 29.
         || elf["instruction"].as_u64()?.checked_sub(29)? != elf["file_offset"].as_u64()? / 8
     {
@@ -128,11 +172,18 @@ pub(super) fn identify(
         (_, Some(_)) => "The ordered loader requires the named feature to register this syscall.",
         (_, None) => "The ordered loader registers this name unconditionally.",
     };
-    Some(json!({
+    let mut found = json!({
         "name": name, "feature_gate": feature, "syscalls_sha256": SOURCE_SHA256,
         "registration": meaning,
         "scope": "Digest match only. This cannot establish feature activation, a cause or permission to retry."
-    }))
+    });
+    if deployment {
+        found["site"] = json!("DeployWithMaxDataLen.FromElf");
+        found["scope"] = json!(
+            "The local loader rejected this symbol during ELF validation before VM execution. This digest match cannot establish feature activation, historical buffer contents, a cause or permission to retry."
+        );
+    }
+    Some(found)
 }
 
 #[cfg(test)]
@@ -198,6 +249,163 @@ mod tests {
                     "instruction":37,"file_offset":64}}
         }});
         prompt
+    }
+
+    fn deploy_failure() -> Value {
+        let mut prompt = failure();
+        let request = &mut prompt["evidence"]["request"];
+        let slot = 290 * crate::planner::SLOTS + 1;
+        request["epoch"] = json!(290);
+        request["incident"]["epoch"] = json!(290);
+        let replay = &mut request["diagnostic_replay"];
+        replay["epoch"] = json!(290);
+        let report = &mut replay["diagnostic"];
+        let mismatch = &mut report["execution_mismatch"];
+        mismatch["slot"] = json!(slot);
+        mismatch["actual"]["Error"]["InstructionError"]["error"] = json!("InvalidAccountData");
+        report["trace"]["last"]["current"]["slot"] = json!(slot);
+        let worker = &mut report["worker_execution"]["matched"];
+        let elf = worker["vm"]["elf"].take();
+        worker["vm"] = Value::Null;
+        worker["error"] = json!("InvalidAccountData");
+        worker["slot"] = json!(slot);
+        worker["bank_slot"] = json!(slot);
+        worker["parent_slot"] = json!(slot - 1);
+        worker["program_id"] = json!(hex::encode(
+            bs58::decode(UPGRADEABLE_LOADER).into_vec().unwrap()
+        ));
+        worker["account_count"] = json!(8);
+        worker["accounts_sha256"] = json!(sha("ordered accounts"));
+        let data = sha([2, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0]);
+        worker["instruction_data_sha256"] = json!(data);
+        worker["loader"] = json!({
+            "step":"FromElf", "max_data_len":2048, "program_len":1024,
+            "program_sha256":sha("local program"), "elf":elf,
+            "flags":{"reject_unresolved_syscalls":true}
+        });
+        replay["finalized_position"] = json!({
+            "slot":slot,"parent_slot":slot-1,"transaction":7,"instruction":1,
+            "top_level_program":UPGRADEABLE_LOADER,"receipt_sha256":sha("position"),
+            "chain_success":true,"signature_matched":true,"retry_authorized":false,
+            "instruction_comparison":{"data_sha256":data,"matches_worker_data":true,
+                "matches_worker_program":true},
+            "loader":{"instruction":"DeployWithMaxDataLen","max_data_len":2048,
+                "accounts_sha256":sha("ordered accounts"),"receipt_sha256":sha("deployment")}
+        });
+        prompt
+    }
+
+    #[test]
+    fn deployment_symbol_is_pre_execution_and_uses_the_pinned_registry() {
+        for focus in [Focus::Replay, Focus::Response] {
+            let mut prompt = deploy_failure();
+            let original = prompt["evidence"].clone();
+            supplement(&mut prompt, focus, pinned);
+            let found = prompt.pointer(SYMBOL).unwrap();
+            assert_eq!(found["name"], "sol_set_return_data");
+            assert_eq!(found["site"], "DeployWithMaxDataLen.FromElf");
+            assert_eq!(found["feature_gate"], "return_data_syscall_enabled");
+            assert_eq!(found["syscalls_sha256"], SOURCE_SHA256);
+            assert!(
+                found["scope"]
+                    .as_str()
+                    .unwrap()
+                    .contains("before VM execution")
+            );
+            assert!(found.get("retry_authorized").is_none());
+            assert_eq!(prompt["evidence"], original);
+        }
+        let mut prompt = deploy_failure();
+        supplement(&mut prompt, Focus::Replay, |rev, path| {
+            let mut source = pinned(rev, path)?;
+            if path == SYSCALLS {
+                source.push(' ');
+            }
+            Ok(source)
+        });
+        assert!(prompt.pointer(SYMBOL).is_none());
+        assert!(
+            prompt["read_only_references"]["ordered_build"]["instruction_context"]["deploy_parts"]
+                .is_array()
+        );
+    }
+
+    #[test]
+    fn deployment_requires_the_signed_capacity_ordered_accounts_and_local_elf_failure() {
+        for (field, value) in [
+            ("/finalized_position/receipt_sha256", Value::Null),
+            ("/finalized_position/parent_slot", json!(0)),
+            ("/finalized_position/retry_authorized", json!(true)),
+            ("/finalized_position/loader", Value::Null),
+            ("/finalized_position/loader/receipt_sha256", Value::Null),
+            ("/finalized_position/loader/instruction", json!("Upgrade")),
+            (
+                "/finalized_position/loader/accounts_sha256",
+                json!(sha("other")),
+            ),
+            ("/finalized_position/loader/max_data_len", json!(2049)),
+            ("/diagnostic/trace/last/current/tx_start", json!(4)),
+            ("/diagnostic/worker_execution/matched/vm", json!({})),
+            (
+                "/diagnostic/worker_execution/matched/account_count",
+                json!(7),
+            ),
+            (
+                "/diagnostic/worker_execution/matched/loader/step",
+                json!("Verify"),
+            ),
+            (
+                "/diagnostic/worker_execution/matched/loader/max_data_len",
+                json!(2049),
+            ),
+            (
+                "/diagnostic/worker_execution/matched/loader/program_len",
+                json!(2049),
+            ),
+            (
+                "/diagnostic/worker_execution/matched/loader/program_sha256",
+                Value::Null,
+            ),
+            (
+                "/diagnostic/worker_execution/matched/loader/flags/reject_unresolved_syscalls",
+                json!(false),
+            ),
+            (
+                "/diagnostic/worker_execution/matched/loader/elf/kind",
+                json!("UnknownSymbol"),
+            ),
+            (
+                "/diagnostic/worker_execution/matched/loader/elf/file_offset",
+                json!(65_536),
+            ),
+            (
+                "/diagnostic/worker_execution/matched/loader/elf/instruction",
+                json!(38),
+            ),
+            (
+                "/diagnostic/worker_execution/matched/loader/elf/symbol_sha256",
+                json!(sha("unlisted")),
+            ),
+        ] {
+            let mut prompt = deploy_failure();
+            let request = &mut prompt["evidence"]["request"];
+            *request["diagnostic_replay"].pointer_mut(field).unwrap() = value;
+            let parts = instruction_context(request, &mut |rev, path| {
+                assert_ne!(path, SYSCALLS, "{field}");
+                checkout(rev, path)
+            })
+            .unwrap();
+            assert!(parts["deploy_parts"].is_array());
+            assert!(parts.get("unresolved_symbol").is_none(), "{field}");
+        }
+        // Matching labels and limits cannot replace canonical instruction bytes.
+        let mut prompt = deploy_failure();
+        let request = &mut prompt["evidence"]["request"];
+        let replay = &mut request["diagnostic_replay"];
+        replay["finalized_position"]["loader"]["max_data_len"] = json!(2049);
+        replay["diagnostic"]["worker_execution"]["matched"]["loader"]["max_data_len"] = json!(2049);
+        let parts = instruction_context(request, &mut pinned).unwrap();
+        assert!(parts.get("unresolved_symbol").is_none());
     }
 
     #[test]

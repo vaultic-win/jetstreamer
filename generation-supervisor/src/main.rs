@@ -85,7 +85,7 @@ struct QualifyTraceArgs {
     loader_worker_sha256: Option<String>,
     #[arg(long, requires = "loader_worker")]
     loader_worker_revision: Option<String>,
-    /// Additional epoch 295 diagnostic worker for mainnet return-data activation.
+    /// Isolated return-data diagnostic worker for deployment (290) and VM (295) failures.
     #[arg(long, requires_all = ["loader_worker", "return_data_worker_sha256", "return_data_worker_revision"])]
     return_data_worker: Option<PathBuf>,
     #[arg(long, requires = "return_data_worker", value_parser=parse_review)]
