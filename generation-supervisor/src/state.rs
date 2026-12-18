@@ -220,6 +220,14 @@ pub struct ExecutionSample {
     pub applied: Option<u64>,
 }
 
+/// Both clocks refer to the last accepted, ordered R2 hash checkpoint.
+/// Polling a live process again must not refresh the checkpoint.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReadbackClock {
+    pub observed_at: i64,
+    pub elapsed_ms: u64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 pub struct Sample {
     /// Last useful advancement seen by the private guardian, never a poll time.
@@ -235,6 +243,8 @@ pub struct Sample {
     pub tx: Option<u64>,
     pub bytes: Option<u64>,
     pub total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readback_clock: Option<ReadbackClock>,
     pub sps: Option<f64>,
     /// Controller estimate for the planner only. The guardian still supplies
     /// the short-interval display rate and owns diagnostic stall detection.

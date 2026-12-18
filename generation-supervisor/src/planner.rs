@@ -602,6 +602,10 @@ fn current_phase(e: &Epoch) -> Phase {
     }
 }
 
+fn supervised_readback(e: &Epoch, phase: Phase) -> bool {
+    phase == Phase::Readback && e.phase == phase && e.operation.is_some()
+}
+
 /// Only use counters from the current stage. Imported delivery claims often
 /// carry the terminal slot of the replay and no transfer telemetry at all.
 fn counters(e: &Epoch, phase: Phase) -> Option<(u64, u64, Option<f64>)> {
@@ -646,7 +650,19 @@ fn counters(e: &Epoch, phase: Phase) -> Option<(u64, u64, Option<f64>)> {
             } else {
                 e.archive_bytes
             });
-            (total, s.bytes?, s.bps)
+            let bytes = s.bytes?;
+            // The supervised reader reports a GiB at a time. A ten-second
+            // poll usually sees either zero or a whole checkpoint. The reader
+            // clock covers the ordered hash stream, including waits and retries.
+            let rate = if supervised_readback(e, phase) {
+                s.readback_clock
+                    .map(|clock| clock.elapsed_ms)
+                    .filter(|ms| *ms > 0)
+                    .map(|ms| bytes as f64 * 1000. / ms as f64)
+            } else {
+                s.bps
+            };
+            (total, bytes, rate)
         }
         _ => return None,
     };
@@ -855,13 +871,23 @@ fn task<'a>(
             if let Some((units, done, rate)) = counters(e, phase) {
                 pct_done = (done as f64 * 100. / units as f64).min(99.9);
                 completed += median * pct_done / 100.;
-                let weight = if s.at > 0 && (0..=pace::MAX_GAP).contains(&at.saturating_sub(s.at)) {
-                    0.8
+                // Give the historical rate one minute of prior weight so
+                // a fast first range cannot dominate the entire forecast.
+                let (observed_at, mut weight) = if supervised_readback(e, phase)
+                    && let Some(clock) = s.readback_clock
+                {
+                    let ms = clock.elapsed_ms as f64;
+                    (clock.observed_at, (ms / (ms + 60_000.)).min(0.95))
                 } else {
+                    (s.at, 0.8)
+                };
+                if observed_at <= 0
+                    || !(0..=pace::MAX_GAP).contains(&at.saturating_sub(observed_at))
+                {
                     plan_only = true;
                     progress_note = "Last observed progress is stale. ETA uses mostly prior rates";
-                    0.1
-                };
+                    weight = weight.min(0.1);
+                }
                 let baseline = units as f64 / median;
                 let speed = rate
                     .filter(|v| v.is_finite() && *v > 0.)
@@ -2861,6 +2887,74 @@ mod tests {
         assert!(forecast(&c, &rows, &l, &h, &[], false, AT).is_err());
         Ok(())
     }
+    #[test]
+    fn readback_eta_uses_ordered_hash_time_across_idle_and_burst_polls() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(1);
+        let e = &mut rows[0];
+        e.phase = Phase::Readback;
+        active(e, l.ram_per_lane);
+        e.archive_bytes = 210_870_185_588;
+        e.sample.total = Some(e.archive_bytes);
+        e.sample.bytes = Some(39_745_224_704);
+        e.sample.readback_clock = Some(ReadbackClock {
+            observed_at: AT,
+            elapsed_ms: 2_100_000,
+        });
+        e.sample.bps = Some(GIB as f64 / 10.);
+        let burst = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        let left = burst.epochs[0].phase_eta - AT;
+        assert!((7_900..=8_200).contains(&left), "{left}");
+        rows[0].sample.bps = Some(0.);
+        let idle = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(idle.epochs[0].phase_eta, burst.epochs[0].phase_eta);
+        assert_eq!(idle.epochs[0].reserve, l.staging);
+        assert_eq!(rows[0].sample.bps, Some(0.));
+        // The guardian continues polling, but the hash stream has stopped.
+        rows[0].sample.at = AT + 181;
+        let stale = forecast(&c, &rows, &l, &h, &[], false, AT + 181)?;
+        assert!(stale.epochs[0].plan_only);
+        rows[0].sample.readback_clock.as_mut().unwrap().observed_at = AT + 181;
+        assert!(!forecast(&c, &rows, &l, &h, &[], false, AT + 181)?.epochs[0].plan_only);
+        Ok(())
+    }
+
+    #[test]
+    fn readback_clock_is_optional_and_cannot_price_another_stage() -> Result<()> {
+        let (_, mut rows, l, _) = fixture(1);
+        let e = &mut rows[0];
+        e.phase = Phase::Readback;
+        active(e, l.ram_per_lane);
+        e.sample.total = Some(2 * GIB);
+        e.sample.bytes = Some(GIB);
+        e.sample.bps = Some(123.);
+        let old = serde_json::to_value(&e.sample)?;
+        assert!(old.get("readback_clock").is_none());
+        e.sample = serde_json::from_value(old)?;
+        assert_eq!(counters(e, Phase::Readback).unwrap().2, None);
+        e.sample.readback_clock = Some(ReadbackClock {
+            observed_at: AT,
+            elapsed_ms: 0,
+        });
+        assert_eq!(counters(e, Phase::Readback).unwrap().2, None);
+        e.sample.readback_clock = Some(ReadbackClock {
+            observed_at: AT,
+            elapsed_ms: 60_000,
+        });
+        e.sample = serde_json::from_value(serde_json::to_value(&e.sample)?)?;
+        assert_eq!(
+            counters(e, Phase::Readback).unwrap().2,
+            Some(GIB as f64 / 60.)
+        );
+        for phase in [Phase::Acquire, Phase::Upload] {
+            e.phase = phase;
+            assert_eq!(counters(e, phase).unwrap().2, Some(123.));
+        }
+        e.phase = Phase::External;
+        e.operation = None;
+        assert_eq!(counters(e, Phase::Readback).unwrap().2, Some(123.));
+        Ok(())
+    }
+
     #[test]
     fn live_delivery_keeps_publisher_and_whole_staging() -> Result<()> {
         let (c, mut rows, l, h) = fixture(3);

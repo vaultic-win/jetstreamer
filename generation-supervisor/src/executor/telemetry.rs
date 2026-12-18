@@ -245,10 +245,17 @@ impl Counters {
         // commit. A playback log alone cannot authenticate a reader counter.
         sample.bytes = None;
         sample.total = None;
+        sample.readback_clock = None;
         if let Some(d) = &self.delivery {
             let position = match phase {
                 Phase::Upload => d.upload,
-                Phase::Readback => d.readback,
+                Phase::Readback => {
+                    sample.readback_clock = d.readback.map(|p| crate::state::ReadbackClock {
+                        observed_at: p.observed_at,
+                        elapsed_ms: p.millis,
+                    });
+                    d.readback
+                }
                 _ => return,
             };
             sample.bytes = position.map(|p| p.bytes);
@@ -259,6 +266,7 @@ impl Counters {
 
 #[derive(Clone, Copy)]
 struct Position {
+    observed_at: i64,
     bytes: u64,
     millis: u64,
 }
@@ -319,6 +327,7 @@ impl Delivery {
                 (
                     &mut self.upload,
                     Position {
+                        observed_at: crate::state::now(),
                         bytes: acknowledged_bytes,
                         millis: elapsed_millis,
                     },
@@ -333,6 +342,7 @@ impl Delivery {
             }) if key == self.key && total_bytes == self.length => (
                 &mut self.readback,
                 Position {
+                    observed_at: crate::state::now(),
                     bytes: hashed_bytes,
                     millis: elapsed_millis,
                 },
@@ -489,6 +499,31 @@ mod tests {
         let mut s = Sample::default();
         c.lock().unwrap().measure(phase, &mut s);
         s
+    }
+
+    #[test]
+    fn readback_clock_follows_the_accepted_position_and_clears_on_phase_change() {
+        let c = job(false);
+        send(&c, &upload(TOTAL, 200_000));
+        let mut s = sample(&c, Phase::Upload);
+        assert_eq!(s.readback_clock, None);
+        send(&c, &readback(1 << 30, 60_000));
+        c.lock().unwrap().measure(Phase::Readback, &mut s);
+        let clock = s.readback_clock.unwrap();
+        assert_eq!((s.bytes, clock.elapsed_ms), (Some(1 << 30), 60_000));
+        assert!(clock.observed_at > 0);
+        s.at = clock.observed_at;
+        send(&c, &readback(1 << 30, 90_000));
+        send(&c, &readback(TOTAL, 20_000));
+        let mut later = s.clone();
+        later.at += 10;
+        c.lock().unwrap().measure(Phase::Readback, &mut later);
+        rates(&s, &mut later, false);
+        assert_eq!(later.bps, Some(0.));
+        assert_eq!(later.readback_clock, Some(clock));
+        c.lock().unwrap().measure(Phase::Playback, &mut later);
+        assert_eq!((later.bytes, later.readback_clock), (None, None));
+        assert_eq!(sample(&job(true), Phase::Readback).readback_clock, None);
     }
 
     #[test]
