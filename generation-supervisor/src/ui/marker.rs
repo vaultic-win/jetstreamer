@@ -188,6 +188,50 @@ impl Position {
 }
 
 impl View {
+    /// Project only this diagnostic's generation work. The planner reserves
+    /// extra time for stalls and the fresh production attempt after repair.
+    pub(super) fn diagnostic_remaining(&self, e: &Epoch) -> Option<i64> {
+        let sample = &e.sample;
+        let owner = e.owner.as_ref()?;
+        if !planner::diagnostic_generating(e, self.at)
+            || e.since <= 0
+            || e.restart_after > self.at
+            || owner.observed < e.since
+            || sample.diagnostic_progress_at? < owner.observed
+            || owner.unit
+                != format!(
+                    "generation-supervisor-{}-{}.scope",
+                    e.epoch,
+                    e.operation?.simple()
+                )
+        {
+            return None;
+        }
+        let range = ReplayRange::new(e, self.fresh_replay_sample(e))?;
+        let slot = range.slot?;
+        // Applied work can trail the input. Refuse a trace from another
+        // attempt, a warmup cursor, or a lead over the sampled input.
+        if !(range.start..=sample.slot?).contains(&slot) {
+            return None;
+        }
+        let observed = match sample.execution {
+            Some(cursor) => {
+                if cursor.at < owner.observed
+                    || self.at.checked_sub(cursor.at)? > state::Sample::FRESH_SECS
+                    || cursor.current.is_some_and(|n| n < slot || n >= range.end)
+                {
+                    return None;
+                }
+                cursor.at
+            }
+            None => sample.at,
+        };
+        let pace = sample.replay_pace?.smoothed_sps()?;
+        let seconds = ((range.end - 1 - slot) as f64 / pace).ceil() as i64;
+        let remaining = observed.checked_add(seconds)?.checked_sub(self.at)?;
+        (remaining > 0).then_some(remaining)
+    }
+
     pub(super) fn diagnostic_pct(&self, e: &Epoch) -> Option<f64> {
         let range = ReplayRange::new(e, self.fresh_replay_sample(e))?;
         let slot = range.slot?;
@@ -293,6 +337,110 @@ impl Item {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn diagnostic() -> Result<(View, Epoch)> {
+        let (_tmp, _db, reader) = crate::ui::tests::sample()?;
+        let mut view = View::read(&reader)?;
+        let at = view.at;
+        view.controller = Some(1);
+        view.owners_checked = Some(at);
+        let mut e = Epoch::new(202, at - 600);
+        let id = Uuid::new_v4();
+        let unit = format!("generation-supervisor-202-{}.scope", id.simple());
+        e.phase = Phase::Repair;
+        e.operation = Some(id);
+        e.owner = Some(state::Owner {
+            host: view.node.clone(),
+            cgroup: format!("/user.slice/{unit}"),
+            unit,
+            boot: "boot".into(),
+            iid: "iid".into(),
+            pid: 42,
+            ticks: 1,
+            exe: "guardian".into(),
+            ram: planner::GB,
+            cpus: "0".into(),
+            phase: Phase::Warmup.name().into(),
+            observed: at - 590,
+            matched: true,
+            remote: false,
+        });
+        let target = (e.epoch + 1) * SLOTS - 1;
+        e.sample = state::Sample {
+            at,
+            diagnostic_progress_at: Some(at),
+            slot: Some(target - 100),
+            target: Some(target),
+            sps: Some(9.),
+            execution: Some(state::ExecutionSample {
+                at,
+                current: Some(target - 200),
+                applied: Some(target - 201),
+            }),
+            ..Default::default()
+        };
+        let mut old = e.sample.clone();
+        old.at -= 60;
+        old.slot = Some(target - 220);
+        e.sample.replay_pace = planner::ReplayPace::update(&old, &e.sample);
+        Ok((view, e))
+    }
+
+    #[test]
+    fn diagnostic_eta_uses_smoothed_pace_and_applied_work_through_the_private_tail() -> Result<()> {
+        let (mut view, mut e) = diagnostic()?;
+        // 201 slots at two slots per second, rounded up. No production plan.
+        assert_eq!(view.diagnostic_remaining(&e), Some(101));
+        view.at += 5;
+        assert_eq!(view.diagnostic_remaining(&e), Some(96));
+        e.private_tail = Some(crate::replay::PrivateTail {
+            through: e.epoch + 1,
+            index_and_log_bytes: 1,
+        });
+        assert_eq!(view.diagnostic_remaining(&e), None);
+        e.sample.target = Some((e.epoch + 2) * SLOTS - 1);
+        assert_eq!(view.diagnostic_remaining(&e), Some(216_096));
+        e.sample.execution = None; // Older guardians have only the slot counter.
+        assert_eq!(view.diagnostic_remaining(&e), Some(216_045));
+        e.sample.slot = e.sample.target;
+        assert_eq!(view.diagnostic_remaining(&e), None);
+        Ok(())
+    }
+
+    #[test]
+    fn diagnostic_eta_requires_recent_progress_for_this_operation_and_comparable_slots()
+    -> Result<()> {
+        let (view, e) = diagnostic()?;
+        let target = e.sample.target.unwrap();
+        let rejects = |change: fn(&mut Epoch)| {
+            let mut other = e.clone();
+            change(&mut other);
+            assert_eq!(view.diagnostic_remaining(&other), None);
+        };
+        rejects(|e| e.sample.replay_pace = None);
+        rejects(|e| e.sample.diagnostic_progress_at = None);
+        rejects(|e| e.sample.diagnostic_progress_at = Some(e.sample.at - 21));
+        rejects(|e| e.sample.execution.as_mut().unwrap().at -= 21);
+        rejects(|e| e.sample.execution.as_mut().unwrap().applied = None);
+        rejects(|e| e.operation = Some(Uuid::new_v4()));
+        rejects(|e| e.owner.as_mut().unwrap().matched = false);
+        rejects(|e| e.since = e.sample.at);
+        rejects(|e| e.phase = Phase::Generate);
+        rejects(|e| e.sample.target = Some(e.epoch * SLOTS - 1));
+        let mut other = e.clone();
+        for slot in [e.epoch * SLOTS - 1, target - 99, target + 1] {
+            other.sample.execution.as_mut().unwrap().applied = Some(slot);
+            assert_eq!(view.diagnostic_remaining(&other), None);
+        }
+        let mut idle = e.clone();
+        let mut old = e.sample.clone();
+        old.replay_pace = None;
+        old.at -= 60;
+        idle.sample.replay_pace = planner::ReplayPace::update(&old, &e.sample);
+        assert_eq!(view.diagnostic_remaining(&idle), None);
+        Ok(())
+    }
+
     fn mark(slot: u64) -> ReplayMark {
         ReplayMark {
             slot,

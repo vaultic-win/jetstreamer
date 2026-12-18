@@ -131,6 +131,19 @@ pub(super) struct ReaderSample {
 }
 
 impl DeliveryPace {
+    // Carry only archive facts across the gap between local reader exit
+    // and upload. A new observation must establish the live rate again.
+    fn next(operation: Uuid, uploader: (u32, u64), old: Option<&Self>) -> Self {
+        let prior = old.filter(|v| v.operation == operation && v.uploader == uploader);
+        Self {
+            operation,
+            uploader,
+            baseline: prior.and_then(|p| p.baseline),
+            transactions: prior.and_then(|p| p.transactions),
+            public: None,
+        }
+    }
+
     pub(super) fn observe(
         order: &Order,
         owner: &Owner,
@@ -153,14 +166,7 @@ impl DeliveryPace {
             return None;
         }
         let uploader = (p.child, p.child_ticks);
-        let prior = old.filter(|v| v.operation == order.id && v.uploader == uploader);
-        let mut pace = Self {
-            operation: order.id,
-            uploader,
-            baseline: prior.and_then(|v| v.baseline),
-            transactions: None,
-            public: None,
-        };
+        let mut pace = Self::next(order.id, uploader, old);
         match (p.phase, reader) {
             (Phase::LocalChecks, Some(s)) => {
                 pace.baseline =
@@ -188,16 +194,15 @@ impl DeliveryPace {
                     budget,
                     moving: false,
                 };
-                public.moving = prior
+                public.moving = old
+                    .filter(|v| v.operation == order.id && v.uploader == uploader)
                     .and_then(|v| v.public.as_ref())
                     .is_some_and(|prev| public.advances(prev));
                 pace.transactions = s.transactions;
                 pace.public = Some(public);
             }
-            (Phase::Commit | Phase::Playback, None) => {
-                pace.transactions = prior.and_then(|p| p.transactions);
-            }
-            _ => {}
+            (_, None) => {}
+            _ => return None,
         }
         ((if p.phase == Phase::Commit {
             executor::is_live(owner)
@@ -209,19 +214,23 @@ impl DeliveryPace {
 }
 
 impl Epoch {
-    fn delivery_pace(&self, at: i64) -> Option<&DeliveryPace> {
-        let pace = self.sample.delivery_pace.as_ref()?;
-        (self.operation == Some(pace.operation)
+    fn current_delivery(&self, at: i64) -> bool {
+        self.operation.is_some()
             && !self.imported
             && !self.held
             && self.owner.as_ref().is_some_and(|o| o.matched && !o.remote)
             && self.sample.at >= self.since
-            && (0..=FRESH).contains(&at.checked_sub(self.sample.at)?))
-        .then_some(pace)
+            && (0..=FRESH).contains(&at.saturating_sub(self.sample.at))
+            && self
+                .sample
+                .delivery_pace
+                .as_ref()
+                .is_none_or(|p| self.operation == Some(p.operation))
     }
     pub(crate) fn public_playback(&self, at: i64) -> Option<&PublicReading> {
-        let r = self.delivery_pace(at)?.public.as_ref()?;
-        (self.phase == Phase::Playback
+        let r = self.sample.delivery_pace.as_ref()?.public.as_ref()?;
+        (self.current_delivery(at)
+            && self.phase == Phase::Playback
             && r.moving
             && r.age >= 60
             && r.cpu > 0
@@ -235,36 +244,61 @@ impl Epoch {
             .as_ref()
             .is_some_and(|p| p.baseline.is_none())
     }
-    // Display only. Keep transaction-equivalent rates out of generation
-    // totals and progress receipts, especially during byte-only hashing.
-    pub(crate) fn playback_tps(&self, at: i64) -> Option<f64> {
-        let tx = self.delivery_pace(at)?.transactions? as f64;
-        if let Some(h) = self.final_check(at) {
-            return Some(tx * h.bps()? / self.archive_bytes as f64);
+    // One JET spans one epoch even when replay needed a private tail.
+    // Convert work into an epoch fraction per second for display only.
+    fn delivery_fraction_per_second(&self, at: i64) -> Option<f64> {
+        if !self.current_delivery(at)
+            || self
+                .sample
+                .jet_bytes
+                .is_some_and(|bytes| bytes != self.archive_bytes)
+        {
+            return None;
         }
-        let fraction_per_second = match self.phase {
+        if let Some(h) = self.final_check(at) {
+            return Some(h.bps()? / self.archive_bytes as f64);
+        }
+        Some(match self.phase {
             Phase::Playback => {
                 let r = self.public_playback(at)?;
                 r.percent() / 100. / r.age as f64
             }
             Phase::LocalChecks => self.local_playback(at)?.read_rate(at)?,
-            Phase::Readback => {
+            Phase::Upload | Phase::Readback => {
                 let s = &self.sample;
-                let clock = s.readback_clock?;
                 let done = s.bytes?;
-                if !(0..=180).contains(&at.checked_sub(clock.observed_at)?)
-                    || clock.elapsed_ms == 0
-                    || done == 0
-                    || done > self.archive_bytes
-                    || s.total != Some(self.archive_bytes)
-                {
+                if done == 0 || done > self.archive_bytes || s.total != Some(self.archive_bytes) {
                     return None;
                 }
-                done as f64 / self.archive_bytes as f64 * 1000. / clock.elapsed_ms as f64
+                if self.phase == Phase::Upload {
+                    // Acknowledged-byte deltas reset on every stage change.
+                    s.bps? / self.archive_bytes as f64
+                } else {
+                    let clock = s.readback_clock?;
+                    if !(0..=180).contains(&at.checked_sub(clock.observed_at)?)
+                        || clock.elapsed_ms == 0
+                    {
+                        return None;
+                    }
+                    done as f64 / self.archive_bytes as f64 * 1000. / clock.elapsed_ms as f64
+                }
             }
             _ => return None,
-        };
-        Some(tx * fraction_per_second)
+        })
+    }
+
+    // The slot span is known even if the transaction count is unavailable.
+    pub(crate) fn delivery_rates(&self, at: i64) -> Option<(Option<f64>, f64)> {
+        let fraction = self
+            .delivery_fraction_per_second(at)
+            .filter(|v| v.is_finite() && *v >= 0.)?;
+        let tps = self
+            .sample
+            .delivery_pace
+            .as_ref()
+            .and_then(|p| p.transactions)
+            .map(|tx| tx as f64 * fraction);
+        Some((tps, planner::SLOTS as f64 * fraction))
     }
 }
 
@@ -290,6 +324,25 @@ pub(crate) fn example(operation: Uuid, at: i64) -> DeliveryPace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_keeps_the_transaction_count_only_for_the_same_uploader() {
+        let id = Uuid::new_v4();
+        let local = example(id, 2000);
+        let gap = DeliveryPace::next(id, local.uploader, Some(&local));
+        let upload = DeliveryPace::next(id, local.uploader, Some(&gap));
+        assert_eq!(upload.transactions, Some(120_000_000));
+        assert_eq!(upload.baseline, local.baseline);
+        assert!(upload.public.is_none());
+        for (operation, uploader) in [
+            (Uuid::new_v4(), local.uploader),
+            (id, (91, 26)),
+            (id, (92, 25)),
+        ] {
+            let retry = DeliveryPace::next(operation, uploader, Some(&upload));
+            assert!(retry.transactions.is_none() && retry.baseline.is_none());
+        }
+    }
 
     #[test]
     fn kernel_cpu_sample_keeps_reaped_children_separate() {

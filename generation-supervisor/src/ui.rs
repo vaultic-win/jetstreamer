@@ -244,13 +244,14 @@ fn throughput(n: Option<f64>) -> String {
 #[derive(Clone, Copy, Default)]
 struct LaneRates {
     tps: Option<f64>,
-    estimated: bool,
+    estimated_tps: bool,
     sps: Option<f64>,
+    estimated_sps: bool,
     bps: Option<f64>,
 }
 
-fn tps_label(tps: Option<f64>, estimated: bool) -> String {
-    let text = rate(tps, 0);
+fn rate_label(value: Option<f64>, places: usize, estimated: bool) -> String {
+    let text = rate(value, places);
     if estimated && text != "—" {
         format!("~{text}")
     } else {
@@ -261,8 +262,8 @@ fn tps_label(tps: Option<f64>, estimated: bool) -> String {
 impl LaneRates {
     fn display(self) -> (String, String, String) {
         (
-            tps_label(self.tps, self.estimated),
-            rate(self.sps, 2),
+            rate_label(self.tps, 0, self.estimated_tps),
+            rate_label(self.sps, 2, self.estimated_sps),
             throughput(self.bps),
         )
     }
@@ -274,11 +275,14 @@ fn current_rates(e: &Epoch, at: i64) -> LaneRates {
         return LaneRates::default();
     }
     let valid = |v: &f64| v.is_finite() && *v >= 0.;
-    let playback = e.playback_tps(at).filter(valid);
+    let delivery = e.delivery_rates(at);
+    let tps = delivery.and_then(|(tps, _)| tps).filter(valid);
+    let sps = delivery.map(|(_, sps)| sps).filter(valid);
     LaneRates {
-        tps: playback.or(s.tps.filter(valid)),
-        estimated: playback.is_some(),
-        sps: s.sps.filter(valid),
+        tps: tps.or(s.tps.filter(valid)),
+        estimated_tps: tps.is_some(),
+        sps: sps.or(s.sps.filter(valid)),
+        estimated_sps: sps.is_some(),
         bps: e.final_check(at).map_or(s.bps, |h| h.bps()),
     }
 }
@@ -1746,13 +1750,25 @@ impl View {
                 step
             ));
         }
-        if !self.stale() && e.playback_tps(self.at).is_some() {
-            lines.push(match e.phase {
-                _ if e.final_check(self.at).is_some()=>"~TPS converts archive reads per second to transaction equivalents.",
-                Phase::Readback=>"~TPS is the transaction equivalent of hashed bytes per second, using the local report.",
-                Phase::LocalChecks=>"~TPS uses the fraction read and the last transaction count near the end of generation.",
-                _=>"~TPS uses estimated playback progress and the verified local transaction count.",
-            }.into());
+        if !self.stale()
+            && let Some((tx, _)) = e.delivery_rates(self.at)
+        {
+            let basis = match e.phase {
+                _ if e.final_check(self.at).is_some() => "archive reads",
+                Phase::Readback => "R2 bytes hashed",
+                Phase::Upload => "acknowledged upload bytes",
+                Phase::LocalChecks => "local playback reads",
+                _ => "public playback CPU progress",
+            };
+            let rates = if tx.is_some() {
+                "~TPS and ~Slots/s"
+            } else {
+                "~Slots/s"
+            };
+            lines.push(format!(
+                "{rates} estimate equivalent work from {basis} over {} slots.",
+                grouped(planner::SLOTS)
+            ));
         }
         if let Some(cursor) = e.sample.execution {
             let slot = |n: Option<u64>| n.map(grouped).unwrap_or_else(|| "—".into());

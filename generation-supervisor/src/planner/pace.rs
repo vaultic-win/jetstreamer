@@ -13,6 +13,12 @@ pub struct ReplayPace {
 }
 
 impl ReplayPace {
+    /// Display a diagnostic ETA only with a measured averaging window.
+    pub(crate) fn smoothed_sps(&self) -> Option<f64> {
+        ((1..=HORIZON).contains(&self.seconds) && self.sps > 0. && self.sps.is_finite())
+            .then_some(self.sps)
+    }
+
     /// Average all the slots and seconds during the first half hour. Then
     /// give each new interval its share of half an hour, gradually forgetting
     /// older rates. No sample list or extra reads are needed after restart.

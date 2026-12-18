@@ -73,6 +73,31 @@ struct Metrics<'a> {
     progress: &'a str,
 }
 
+// Keep estimate markers and digits in view. Drop separators first, then
+// reduce precision for e.g. a fast checksum on a narrow terminal.
+fn fit_rate(text: &str, width: usize) -> String {
+    if text.len() <= width {
+        return text.to_owned();
+    }
+    let digits = text.replace(',', "");
+    if digits.len() <= width {
+        return digits;
+    }
+    let (prefix, value) = digits
+        .strip_prefix('~')
+        .map_or(("", digits.as_str()), |n| ("~", n));
+    let Ok(value) = value.parse::<f64>() else {
+        return clip(text, width);
+    };
+    for places in [1, 0] {
+        let shorter = format!("{prefix}{value:.places$}");
+        if shorter.len() <= width {
+            return shorter;
+        }
+    }
+    clip(&format!("{prefix}{value:.2e}"), width)
+}
+
 impl Metrics<'_> {
     fn time_width(width: usize) -> usize {
         if width < 40 || (64..75).contains(&width) {
@@ -130,13 +155,11 @@ impl Metrics<'_> {
         }
         if width >= 64 {
             let w = if width >= 135 { 9 } else { 7 };
-            // Keep the leading estimate marker and all six digits on narrow screens.
-            let tps = if self.tps.len() > w {
-                self.tps.replace(',', "")
-            } else {
-                self.tps.to_owned()
-            };
-            metrics.push_str(&format!(" {:<w$} {:<7}", clip(&tps, w), clip(self.sps, 7)));
+            metrics.push_str(&format!(
+                " {:<w$} {:<w$}",
+                fit_rate(self.tps, w),
+                fit_rate(self.sps, w)
+            ));
         }
         // Keep both clocks together. On small terminals show the leading
         // unit of each duration so the remaining time never loses its unit.
@@ -231,6 +254,7 @@ struct LocalTotals {
     bytes: [Option<u64>; 7],
     rates: [Option<f64>; 2],
     estimated_tps: bool,
+    estimated_sps: bool,
     replayed: f64,
     written: u64,
     partial: bool,
@@ -265,7 +289,8 @@ impl LocalTotals {
             }
         }
         if width >= 64 {
-            self.estimated_tps |= rates.estimated;
+            self.estimated_tps |= rates.estimated_tps;
+            self.estimated_sps |= rates.estimated_sps;
             for (sum, n) in self.rates.iter_mut().zip([rates.tps, rates.sps]) {
                 if let Some(n) = n {
                     *sum = Some(sum.unwrap_or(0.) + n);
@@ -298,8 +323,8 @@ impl LocalTotals {
                 ratio: &apparent_ratio(Some((self.replayed, self.written))),
                 anon: &anon,
                 file: &file,
-                tps: &tps_label(self.rates[0], self.estimated_tps),
-                sps: &rate(self.rates[1], 2),
+                tps: &rate_label(self.rates[0], 0, self.estimated_tps),
+                sps: &rate_label(self.rates[1], 2, self.estimated_sps),
                 ..Default::default()
             }
             .render(width, Some(&title)),
@@ -587,6 +612,9 @@ impl View {
             return ("—".into(), None);
         }
         let elapsed = duration(self.at - since);
+        if state == LaneState::Diagnostic {
+            return (elapsed, self.diagnostic_remaining(e));
+        }
         if !e.imported && (e.phase == Phase::Commit || e.final_check(self.at).is_some()) {
             return (
                 elapsed,
@@ -1681,15 +1709,21 @@ mod metric_tests {
             }
             assert_eq!(totals.lanes, 3);
             assert!((totals.rates[0].unwrap() - (1234. + 4567. + expected)).abs() < 0.001);
-            assert_eq!(totals.rates[1], Some(5.25));
-            assert!(totals.estimated_tps);
+            let expected_slots = 5.25 + planner::SLOTS as f64 * expected / 120_000_000.;
+            assert!((totals.rates[1].unwrap() - expected_slots).abs() < 0.001);
+            assert!(totals.estimated_tps && totals.estimated_sps);
             let total = totals.row(216).unwrap();
             let expected_tps = format!("~{:.0}", 5801. + expected);
             assert!(
                 total.replace(',', "").contains(&expected_tps),
                 "{phase:?} missing {expected_tps} in {total}"
             );
-            assert!(total.contains("5.25") && total.contains("partial"));
+            assert!(
+                total
+                    .replace(',', "")
+                    .contains(&format!("~{expected_slots:.2}")),
+                "{total}"
+            );
         }
         reader.phase = Phase::Readback;
         let mut totals = LocalTotals::default();
@@ -1698,6 +1732,69 @@ mod metric_tests {
         }
         assert!(totals.row(110).unwrap().contains("~105801"));
         Ok(())
+    }
+
+    #[test]
+    fn delivery_slots_are_independent_of_transaction_availability() -> Result<()> {
+        let (mut v, mut e) = reporting_failure()?;
+        v.failures.clear();
+        e.phase = Phase::LocalChecks;
+        e.archive_bytes = 200 * planner::GB;
+        e.sample.jet_bytes = Some(e.archive_bytes);
+        e.sample.tps = None;
+        e.sample.sps = None;
+        e.sample.local_playback = Some(engine::local_playback::example(v.at));
+        let row = |e: &Epoch| v.live_item(e, 216, &mut LocalTotals::default()).0;
+        let mut totals = LocalTotals::default();
+        let (local, _) = v.live_item(&e, 216, &mut totals);
+        assert!(local.rows[0].contains("~387.69"));
+        assert!(local.detail.join(" ").contains("~387.69 slots/s"));
+        assert!(!totals.estimated_tps && totals.estimated_sps);
+        assert_eq!(totals.rates[0], None);
+        assert!(totals.row(216).unwrap().contains("~387.69"));
+        e.sample.local_playback = Some(state::LocalPlayback::Unavailable);
+        assert!(e.delivery_rates(v.at).is_none());
+        e.phase = Phase::Upload;
+        e.sample.total = Some(e.archive_bytes);
+        e.sample.bytes = Some(20 * planner::GB);
+        e.sample.bps = Some(100_000_000.);
+        assert_eq!(e.delivery_rates(v.at), Some((None, 216.)));
+        assert!(row(&e).rows[0].contains("~216.00"));
+        e.sample.delivery_pace = Some(engine::public_playback::example(e.operation.unwrap(), v.at));
+        let upload = &row(&e).rows[0];
+        assert!(
+            upload.contains("~60,000") && upload.contains("~216.00"),
+            "{upload}"
+        );
+        for change in [
+            |e: &mut Epoch| e.held = true,
+            |e: &mut Epoch| e.imported = true,
+            |e: &mut Epoch| e.sample.total = Some(100),
+            |e: &mut Epoch| e.sample.at -= 46,
+            |e: &mut Epoch| e.sample.bytes = Some(e.archive_bytes + 1),
+            |e: &mut Epoch| e.sample.bps = Some(f64::INFINITY),
+            |e: &mut Epoch| e.sample.bps = Some(-1.),
+            |e: &mut Epoch| e.owner.as_mut().unwrap().remote = true,
+            |e: &mut Epoch| e.owner.as_mut().unwrap().matched = false,
+            |e: &mut Epoch| e.operation = Some(Uuid::new_v4()),
+            |e: &mut Epoch| e.phase = Phase::Acquire,
+        ] {
+            let mut bad = e.clone();
+            change(&mut bad);
+            assert_eq!(bad.delivery_rates(v.at), None);
+        }
+        e.sample.bps = Some(0.);
+        assert_eq!(e.delivery_rates(v.at), Some((Some(0.), 0.)));
+        Ok(())
+    }
+
+    #[test]
+    fn equivalent_rates_keep_estimate_markers_and_column_boundaries() {
+        assert_eq!(fit_rate("~4,320.00", 9), "~4,320.00");
+        assert_eq!(fit_rate("~4,320.00", 7), "~4320.0");
+        assert_eq!(fit_rate("~1,205,801", 9), "~1205801");
+        assert_eq!(fit_rate("~1,205,801", 7), "~1.21e6");
+        assert_eq!(fit_rate("~1,999.99", 7), "~2000.0");
     }
 
     #[test]
@@ -1725,7 +1822,7 @@ mod metric_tests {
         v.live_item(&other, 216, &mut totals);
         assert_eq!(totals.lanes, 3);
         assert_eq!(totals.rates, [Some(1234.), Some(3.5)]);
-        assert!(!totals.estimated_tps);
+        assert!(!totals.estimated_tps && !totals.estimated_sps);
         assert!(totals.partial);
         let row = totals.row(216).unwrap();
         assert!(row.contains("1,234") && !row.contains('~'), "{row}");
@@ -1747,11 +1844,17 @@ mod metric_tests {
         let mut totals = LocalTotals::default();
         let (item, eta) = v.live_item(&e, 216, &mut totals);
         assert_eq!(eta, Some(900));
-        assert_eq!(totals.rates[0], e.playback_tps(v.at));
-        assert!(totals.estimated_tps);
+        assert_eq!(totals.rates[0], e.delivery_rates(v.at).unwrap().0);
+        assert_eq!(totals.rates[1], Some(240.));
+        assert!(totals.estimated_tps && totals.estimated_sps);
         assert!(item.bar.is_some());
         let text = &item.rows[0];
-        for s in ["~50.0% est · public playback", "~66,667", "2.40×"] {
+        for s in [
+            "~50.0% est · public playback",
+            "~66,667",
+            "~240.00",
+            "2.40×",
+        ] {
             assert!(text.contains(s), "{s} missing in {text}");
         }
         assert_eq!(v.progress(&e), "~50.0% est");
@@ -1786,23 +1889,28 @@ mod metric_tests {
         let read = &row(&e, 216).0.rows[0];
         assert!(
             read.contains("~100,000")
+                && read.contains("~360.00")
                 && read.contains("2.40×")
                 && read.contains("50.0%")
                 && !read.contains("~50.0%"),
             "{read}"
         );
         e.sample.readback_clock.as_mut().unwrap().observed_at -= 181;
-        assert_eq!(e.playback_tps(v.at), None);
+        assert_eq!(e.delivery_rates(v.at), None);
         e.phase = Phase::LocalChecks;
         e.sample.local_playback = Some(engine::local_playback::example(v.at));
-        assert!(e.playback_tps(v.at).unwrap() > 100000.);
+        assert!(e.delivery_rates(v.at).unwrap().0.unwrap() > 100000.);
+        assert!(row(&e, 216).0.rows[0].contains("~387.69"));
         for phase in [Phase::Playback, Phase::Commit] {
             e.phase = phase;
             e.sample.final_check = Some(engine::final_check::example(&e, v.at));
             let (item, eta) = row(&e, 216);
             let txt = &item.rows[0];
             assert!(
-                txt.contains("50.0%") && !txt.contains("~50.0%") && txt.contains("2.40×"),
+                txt.contains("50.0%")
+                    && !txt.contains("~50.0%")
+                    && txt.contains("2.40×")
+                    && txt.contains("~4,320.00"),
                 "{txt}"
             );
             assert!(
