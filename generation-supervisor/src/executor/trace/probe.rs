@@ -194,6 +194,26 @@ pub(crate) fn check_turbine_worker(worker: &Bound) -> Result<()> {
     )
 }
 
+const TURBINE_LOADER_PROBE: &str = "--probe-worker-turbine-loader-v1";
+
+pub(crate) fn check_turbine_loader_worker(worker: &Bound) -> Result<()> {
+    check_elf_worker(worker)?;
+    // This image checks the turbine activation and passive loader together.
+    // The original turbine and passive loader probes belong to their controls.
+    for flag in [
+        "--probe-worker-turbine-v1",
+        "--probe-worker-loader-v1",
+        "--probe-worker-return-data-v1",
+    ] {
+        exclude_probe(worker, flag)?;
+    }
+    check_packet(
+        worker,
+        TURBINE_LOADER_PROBE,
+        wire::Observation::loader_probe(),
+    )
+}
+
 pub(crate) fn check_loader_worker(worker: &Bound) -> Result<()> {
     check_elf_worker(worker)?;
     check_packet(
@@ -217,19 +237,27 @@ pub(crate) fn check_return_data_worker(worker: &Bound) -> Result<()> {
 const ED25519_PROBE: &str = "--probe-worker-ed25519-v1";
 
 pub(crate) fn exclude_ed25519_worker(worker: &Bound) -> Result<()> {
-    // Older images ignore unknown flags and exit zero on stdin EOF.
-    // A newer control may explicitly reject the flag with exit one.
-    let (rx, out, err) = invoke(worker, ED25519_PROBE, wire::FD_ENV, &[0, 1])?;
-    verify_no_packet(rx, &out, &err)
+    exclude_probe(worker, ED25519_PROBE)
 }
 
-fn verify_no_packet(rx: UnixDatagram, out: &[u8], err: &[u8]) -> Result<()> {
+pub(crate) fn exclude_turbine_loader_worker(worker: &Bound) -> Result<()> {
+    exclude_probe(worker, TURBINE_LOADER_PROBE)
+}
+
+fn exclude_probe(worker: &Bound, flag: &str) -> Result<()> {
+    // Older images ignore unknown flags and exit zero on stdin EOF.
+    // A newer control may explicitly reject the flag with exit one.
+    let (rx, out, err) = invoke(worker, flag, wire::FD_ENV, &[0, 1])?;
+    verify_no_packet(rx, &out, &err, flag)
+}
+
+fn verify_no_packet(rx: UnixDatagram, out: &[u8], err: &[u8], flag: &str) -> Result<()> {
     rx.set_nonblocking(true)?;
     ensure!(
         out.is_empty()
             && err.is_empty()
             && matches!(rx.recv(&mut [0; 1]), Err(e) if e.kind() == ErrorKind::WouldBlock),
-        "unexpected Ed25519 probe response from a different observer"
+        "unexpected {flag} response from a different observer"
     );
     Ok(())
 }
@@ -396,13 +424,22 @@ mod tests {
 
     #[test]
     fn ed25519_probe_must_be_silent_for_every_prior_worker() -> Result<()> {
+        check_silent_probe(ED25519_PROBE)
+    }
+
+    #[test]
+    fn turbine_loader_probe_must_be_silent_for_every_prior_worker() -> Result<()> {
+        check_silent_probe(TURBINE_LOADER_PROBE)
+    }
+
+    fn check_silent_probe(flag: &str) -> Result<()> {
         let run = |packet: Option<&[u8]>, out: &[u8], err: &[u8]| {
             let (rx, tx) = UnixDatagram::pair()?;
             if let Some(bytes) = packet {
                 tx.send(bytes)?;
             }
             drop(tx);
-            verify_no_packet(rx, out, err)
+            verify_no_packet(rx, out, err, flag)
         };
         let packet = serde_json::to_vec(&wire::Observation::loader_probe())?;
         run(None, b"", b"")?;

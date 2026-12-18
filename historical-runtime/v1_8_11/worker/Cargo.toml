@@ -8,6 +8,9 @@ build = "build.rs"
 
 [features]
 passive-loader-observer = ["solana-runtime/passive-loader-observer"]
+# E294 diagnostic only. Keep the turbine Bank and trace loader failures without
+# the return-data or Ed25519 feature-account substitutions.
+turbine-loader-observer = ["passive-loader-observer", "solana-runtime/turbine-loader-observer"]
 return-data-observer = ["passive-loader-observer", "solana-runtime/return-data-observer"]
 ed25519-observer = ["return-data-observer", "solana-runtime/ed25519-observer"]
 epoch271-boundary-trace = ["solana-runtime/epoch271-boundary-trace"]

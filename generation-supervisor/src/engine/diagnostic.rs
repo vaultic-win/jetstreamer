@@ -231,6 +231,9 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
         if capture::turbine_enrolled(&order) {
             view["turbine_observer"] = json!(true);
         }
+        if capture::turbine_loader_enrolled(&order) {
+            view["turbine_loader_observer"] = json!(true);
+        }
         if capture::return_data_enrolled(&order) {
             view["return_data_observer"] = json!(true);
         }
@@ -684,9 +687,23 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
          WHERE t.result IS NULL AND j.result IS NOT NULL AND json_extract(e.data,'$.phase')='repair'
          AND NOT EXISTS(SELECT 1 FROM effects d WHERE d.epoch=t.epoch AND d.kind='diagnostic'
          AND json_extract(d.spec,'$.attempt')=json_extract(t.request,'$.attempt')
-         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.turbine_worker') IS NOT NULL OR
+         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.turbine_loader_worker') IS NOT NULL OR
               json_extract(d.spec,'$.trace_sender.ed25519_worker') IS NOT NULL OR
-              CASE WHEN json_extract(d.spec,'$.trace_sender.return_data_worker') IS NOT NULL THEN
+              CASE WHEN json_extract(d.spec,'$.trace_sender.turbine_worker') IS NOT NULL THEN
+                NOT (d.epoch=?3 AND json_extract(d.spec,'$.trace_sender.loader_worker') IS NULL AND
+                     json_extract(d.result,'$.exit') IS 1 AND
+                     json_extract(d.result,'$.replay_failure.phase') IS 'generate' AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.slot') > ?4 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.slot') / ?2 IS ?3 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError.error') IS 'InvalidAccountData' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'InvalidAccountData' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.program_id') IS ?5 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.account_count') IS 8 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.loader') IS NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vm') IS NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vote') IS NULL)
+              WHEN json_extract(d.spec,'$.trace_sender.return_data_worker') IS NOT NULL THEN
                 NOT (d.epoch=?6 AND json_extract(d.result,'$.exit') IS 1 AND
                      json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
                      json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'UnsupportedProgramId' AND

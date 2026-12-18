@@ -18,6 +18,7 @@ use std::{io, mem};
 const BACKEND_ID: &str = "solana-v1.8.11";
 const SOLANA_TAG: &str = "v1.8.11";
 const SOLANA_COMMIT: &str = "423a4d65461e36fefb371a2f164c20c4e7ed5afa";
+const TURBINE_FEATURE: &str = "4VvpgRD6UsHvkXwpuQhtR5NG1G4esMaExeWuSEpsYRUa";
 const ENTRY_CHUNK_TARGET_BYTES: u64 = (MAX_FRAME_BYTES / 2) as u64;
 const ENTRY_CHUNK_OVERHEAD_BYTES: u64 = 256;
 
@@ -241,7 +242,7 @@ fn main() -> io::Result<()> {
 
             let mut features = FeatureSet::default();
             turbine::register(ClusterType::MainnetBeta, &mut features);
-            if turbine::id().to_string() != "4VvpgRD6UsHvkXwpuQhtR5NG1G4esMaExeWuSEpsYRUa"
+            if turbine::id().to_string() != TURBINE_FEATURE
                 || !features.inactive.contains(&turbine::id())
                 || features.is_active(&turbine::id())
             {
@@ -252,6 +253,7 @@ fn main() -> io::Result<()> {
         #[cfg(feature = "passive-loader-observer")]
         (Some(arg), None)
             if arg == "--probe-worker-loader-v1"
+                || arg == "--probe-worker-turbine-loader-v1"
                 || arg == "--probe-worker-return-data-v1"
                 || arg == "--probe-worker-ed25519-v1" =>
         {
@@ -263,6 +265,7 @@ fn main() -> io::Result<()> {
                 genesis_config::ClusterType,
             };
 
+            let turbine_loader = arg == "--probe-worker-turbine-loader-v1";
             let ed25519 = arg == "--probe-worker-ed25519-v1";
             let alias = ed25519 || arg == "--probe-worker-return-data-v1";
             let legacy = return_data_syscall_enabled::id();
@@ -271,20 +274,29 @@ fn main() -> io::Result<()> {
             let ed_account = feature_account_id(Some(ClusterType::MainnetBeta), &ed_key);
             let mut features = FeatureSet::default();
             turbine::register(ClusterType::MainnetBeta, &mut features);
-            if alias != cfg!(feature = "return-data-observer")
+            // Each observer has one identifying probe. The E294 pair must
+            // resolve both legacy accounts and retain the pending turbine key.
+            if turbine_loader != cfg!(feature = "turbine-loader-observer")
+                || turbine::id().to_string() != TURBINE_FEATURE
+                || feature_account_id(Some(ClusterType::MainnetBeta), &turbine::id())
+                    != turbine::id()
+                || features.inactive.contains(&turbine::id()) != turbine_loader
+                || features.is_active(&turbine::id())
+                || alias != cfg!(feature = "return-data-observer")
+                || legacy.to_string() != "BJVXq6NdLC7jCDGjfqJv7M1XHD4Y13VrpDqRF2U7UBcC"
                 || (account != legacy) != alias
                 || (alias && account.to_string() != "DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB")
                 || feature_account_id(Some(ClusterType::Development), &legacy) != legacy
                 || !features.inactive.contains(&legacy)
+                || features.is_active(&legacy)
                 || ed25519 != cfg!(feature = "ed25519-observer")
+                || ed_key.to_string() != "E1TvTNipX8TKNHrhRC8SMuAwQmGY58TZ4drdztP3Gxwc"
                 || (ed_account != ed_key) != ed25519
                 || (ed25519
                     && ed_account.to_string() != "6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX")
                 || feature_account_id(Some(ClusterType::Development), &ed_key) != ed_key
                 || !features.inactive.contains(&ed_key)
                 || features.is_active(&ed_key)
-                || features.inactive.contains(&turbine::id())
-                || features.is_active(&turbine::id())
             {
                 std::process::exit(1);
             }
@@ -740,14 +752,15 @@ mod tests {
         let pending = feature::create_account(&Feature::default(), 1_000_000);
         genesis.add_account(id, pending.clone());
         let parent = Arc::new(Bank::new(&genesis));
-        let passive = cfg!(feature = "passive-loader-observer");
-        assert_eq!(parent.feature_set.inactive.contains(&id), !passive);
+        let enabled =
+            !cfg!(feature = "passive-loader-observer") || cfg!(feature = "turbine-loader-observer");
+        assert_eq!(parent.feature_set.inactive.contains(&id), enabled);
         assert_eq!(parent.get_account(&id).unwrap(), pending);
 
         // Skip the first possible slot. The activation slot comes from the actual child.
         let slot = genesis.epoch_schedule.get_first_slot_in_epoch(1) + 1;
         let child = Arc::new(Bank::new_from_parent(&parent, &Pubkey::default(), slot));
-        if passive {
+        if !enabled {
             assert_eq!(child.feature_set.activated_slot(&id), None);
             assert_eq!(child.get_account(&id).unwrap(), pending);
             let (_, writes) = child

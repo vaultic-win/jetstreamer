@@ -268,3 +268,206 @@ fn turbine_reopens_all_comparisons_and_spends_once_even_on_lost_dispatch() -> Re
     }
     Ok(())
 }
+
+fn with_turbine_loader(db: &State, prior: &Order) -> Result<Order> {
+    let mut next = with_turbine(db, prior)?;
+    next.trace_sender.as_mut().unwrap().turbine_loader_worker = Some(executor::WorkerObserver {
+        worker: replay::Bound {
+            path: db.dir.join("turbine-loader-worker"),
+            sha256: sha("turbine-loader-worker"),
+        },
+        source_revision: "7".repeat(40),
+        base_worker_sha256: prior.plan.worker.sha256.clone(),
+    });
+    Ok(next)
+}
+
+#[test]
+fn turbine_loader_preserves_the_exact_turbine_control_and_excludes_passive_loader() -> Result<()> {
+    let (_tmp, db, _, _, _, trace, mut r) = campaign()?;
+    let control = elf::with_elf(&db, &trace)?;
+    let old = with_turbine(&db, &control)?;
+    let passive = loader::with_loader(&db, &control)?;
+    let next = with_turbine_loader(&db, &old)?;
+    let mut grant = next.trace_sender.clone().unwrap();
+    grant.loader_worker = passive.trace_sender.as_ref().unwrap().loader_worker.clone();
+    let upgrade = Upgrade::TurbineLoader;
+    for (kind, expected) in [
+        (None, &control),
+        (Some(Upgrade::Turbine), &old),
+        (Some(Upgrade::Loader), &passive),
+        (Some(upgrade), &next),
+    ] {
+        assert_eq!(
+            Some(capture::sender_for(&grant, kind, TURBINE_EPOCH)),
+            expected.trace_sender
+        );
+    }
+    for kind in [None, Some(Upgrade::Loader), Some(upgrade)] {
+        assert!(
+            capture::sender_for(&grant, kind, 295)
+                .turbine_loader_worker
+                .is_none()
+        );
+    }
+    assert!(upgrade.same_inputs(&old, &next));
+    assert!(!upgrade.same_inputs(&control, &next));
+    assert!(!upgrade.same_inputs(&passive, &next));
+    assert!(!upgrade.same_inputs(&next, &with_turbine_loader(&db, &next)?));
+    assert!(!Upgrade::Loader.same_inputs(&old, &passive));
+    assert!(!Upgrade::Turbine.same_inputs(&control, &next));
+    for i in 0..9 {
+        let mut bad = next.clone();
+        let s = bad.trace_sender.as_mut().unwrap();
+        match i {
+            0 => s.turbine_loader_worker = None,
+            1 => s.turbine_loader_worker = s.turbine_worker.clone(),
+            2 => s.turbine_worker = None,
+            3 => s.turbine_worker.as_mut().unwrap().source_revision = "8".repeat(40),
+            4 => s.loader_worker = grant.loader_worker.clone(),
+            5 => s.elf_worker.as_mut().unwrap().worker.sha256 = sha("different"),
+            6 => s.node.sha256 = sha("other parent"),
+            7 => bad.plan.private_tail = Some(TURBINE_EPOCH + 1),
+            _ => bad.plan.manifest_fingerprint = sha("different"),
+        }
+        assert!(!upgrade.same_inputs(&old, &bad), "{i}");
+    }
+
+    loader::failure(&mut r, &old)?;
+    let (_, detail) = outcome(&old, &r)?;
+    assert_eq!(capture::missing(&old, &r, &detail), Some(upgrade));
+    assert_eq!(
+        capture::missing(&control, &r, &detail),
+        Some(Upgrade::Loader)
+    );
+    assert!(capture::missing(&next, &r, &detail).is_none());
+    for (path, bad) in [
+        ("/phase", json!("warmup")),
+        ("/worker_execution/matched/program_id", json!(sha("other"))),
+        ("/worker_execution/matched/account_count", json!(7)),
+        ("/worker_execution/matched/account_count", json!(9)),
+        ("/worker_execution/matched/loader", json!({})),
+        ("/worker_execution/matched/vm", json!({})),
+        ("/worker_execution/matched/vote", json!({})),
+        ("/worker_execution/matched/error", json!("InvalidArgument")),
+        ("/worker_execution/matched/bank_slot", json!(TURBINE_SLOT)),
+        ("/execution_mismatch/expected", json!("Error")),
+        ("/resources/memory_oom_events", json!(1)),
+    ] {
+        let mut bad_detail = detail.clone();
+        if let Some(field) = path.strip_prefix("/worker_execution/matched/") {
+            bad_detail["worker_execution"]["matched"][field] = bad;
+        } else {
+            *bad_detail.pointer_mut(path).unwrap() = bad;
+        }
+        assert!(capture::missing(&old, &r, &bad_detail).is_none(), "{path}");
+    }
+    for slot in [
+        TURBINE_SLOT - 1,
+        TURBINE_SLOT,
+        TURBINE_SLOT + planner::SLOTS,
+    ] {
+        let mut bad = detail.clone();
+        bad["execution_mismatch"]["slot"] = json!(slot);
+        bad["worker_execution"]["matched"]["slot"] = json!(slot);
+        bad["worker_execution"]["matched"]["bank_slot"] = json!(slot);
+        assert!(capture::missing(&old, &r, &bad).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn turbine_loader_reopens_both_sites_and_spends_once_even_on_lost_dispatch() -> Result<()> {
+    for lost in [false, true] {
+        let (_tmp, db, mut e, ticket, original, trace, mut r) = campaign()?;
+        let n = e.epoch;
+        let opening = with_freeze(&db, &trace)?;
+        let old = with_turbine(&db, &opening)?;
+        let next = with_turbine_loader(&db, &old)?;
+        assert!(reserve(&db, &mut e, &ticket, original.id, &next).is_err());
+        start(&db, &mut e, &ticket, &original, &opening)?;
+        frozen(&mut r, &opening, TURBINE_SLOT)?;
+        finish(&db, &mut e, &opening, Some(&r))?;
+        retire(&db, &opening, i64::MAX, || Ok(()))?;
+        comparisons(&db, &evidence(&db, n, &ticket)?.unwrap())?;
+        assert!(reserve(&db, &mut e, &ticket, original.id, &next).is_err());
+        start(&db, &mut e, &ticket, &original, &old)?;
+        loader::failure(&mut r, &old)?;
+        finish(&db, &mut e, &old, Some(&r))?;
+        let saved = load(&db.conn, &e)?.unwrap();
+        let view = evidence(&db, n, &ticket)?.unwrap();
+        let position = loader::pin_position(&db, &old, &view)?;
+        assert!(capture::checked(&db, &saved, &old)?.is_none());
+        let accounts = &view["diagnostic"]["worker_execution"]["matched"]["accounts_sha256"];
+        for (digest, max, valid) in [
+            (json!(sha("foreign")), 2048, false),
+            (accounts.clone(), 2049, false),
+            (accounts.clone(), 2048, true),
+        ] {
+            let kind = "diagnostic_finalized_loader";
+            let pin = crate::state::evidence(
+                &db.conn,
+                n,
+                kind,
+                &json!({
+                    "position_sha256":position,"response_sha256":sha("block"),"accounts_sha256":digest,
+                    "instruction":{"DeployWithMaxDataLen":{"max_data_len":max}}
+                }),
+            )?;
+            put(&db.conn, &format!("{kind}:{}", old.id), &pin)?;
+            assert_eq!(
+                capture::checked(&db, &saved, &old)?,
+                valid.then_some(Upgrade::TurbineLoader)
+            );
+        }
+        assert!(capture::replaceable(&db, &e, &ticket, &saved)?.is_none());
+        retire(&db, &old, i64::MAX, || Ok(()))?;
+        let path = db.dir.clone();
+        drop(db);
+        let db = State::open(&path, None, true)?;
+        let mut e = db.epoch(n)?;
+        assert_eq!(
+            queue(&db.conn, &[n], false, now() + REPAIR_SECONDS)?,
+            vec![(n, ticket.clone())]
+        );
+        assert_eq!(
+            capture::replaceable(&db, &e, &ticket, &saved)?,
+            Some(Upgrade::TurbineLoader)
+        );
+        for (kind, id) in [
+            ("diagnostic_feature_activations", opening.id),
+            ("diagnostic_finalized_position", old.id),
+            ("diagnostic_finalized_loader", old.id),
+        ] {
+            let name = format!("{kind}:{id}");
+            let digest = get::<String>(&db.conn, &name)?.unwrap();
+            put(&db.conn, &name, &sha("stale"))?;
+            assert!(reserve(&db, &mut e, &ticket, original.id, &next).is_err());
+            put(&db.conn, &name, &digest)?;
+        }
+        reserve(&db, &mut e, &ticket, original.id, &next)?;
+        let view = evidence(&db, n, &ticket)?.unwrap();
+        assert_eq!(view["production"], false);
+        assert_eq!(view["turbine_observer"], true);
+        assert_eq!(view["turbine_loader_observer"], true);
+        assert_eq!(view["worker_sha256"], sha("turbine-loader-worker"));
+        let reason: String = db.conn.query_row(
+            "SELECT json_extract(data,'$.reason') FROM evidence WHERE epoch=? AND kind='diagnostic_replaced'
+             AND json_extract(data,'$.prior.operation')=?",
+            params![n, old.id.to_string()], |row| row.get(0),
+        )?;
+        assert_eq!(reason, "legacy_missing_turbine_loader_validation");
+        loader::failure(&mut r, &next)?;
+        finish(&db, &mut e, &next, (!lost).then_some(&r))?;
+        assert!(queue(&db.conn, &[n], false, now() + REPAIR_SECONDS)?.is_empty());
+        put(&db.conn, &key(n, e.attempt), &saved)?;
+        let repeat = with_turbine_loader(&db, &old)?;
+        assert!(reserve(&db, &mut e, &ticket, original.id, &repeat).is_err());
+        db.conn
+            .execute("DELETE FROM effects WHERE id=?", [next.id.to_string()])?;
+        assert!(reserve(&db, &mut e, &ticket, original.id, &repeat).is_err());
+        assert_eq!(e.attempt, original.attempt);
+        assert_eq!(e.phase, Phase::Repair);
+    }
+    Ok(())
+}

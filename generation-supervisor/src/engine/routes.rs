@@ -201,9 +201,10 @@ fn running_renewal(
         // Accept only additive enrollment. Each diagnostic observer has
         // a separate probe. Existing parent and worker pins stay immutable.
         let addition = match (&active.trace_sender, &release.trace_sender) {
-            // A live Ed25519 enrollment must extend an already pinned
-            // return-data baseline, even on a previously untraced release.
-            (None, Some(new)) => new.ed25519_worker.is_none(),
+            // These experiments each extend an already pinned baseline.
+            (None, Some(new)) => {
+                new.ed25519_worker.is_none() && new.turbine_loader_worker.is_none()
+            }
             (Some(old), Some(new)) if old.worker_trace.is_none() && new.worker_trace.is_some() => {
                 let mut parent = new.clone();
                 parent.worker_trace = None;
@@ -249,6 +250,19 @@ fn running_renewal(
             {
                 let mut prior = new.clone();
                 prior.turbine_worker = None;
+                &prior == old
+            }
+            (Some(old), Some(new))
+                if old.worker_trace.is_some()
+                    && old.boundary_worker.is_some()
+                    && old.freeze_worker.is_some()
+                    && old.elf_worker.is_some()
+                    && old.turbine_worker.is_some()
+                    && old.turbine_loader_worker.is_none()
+                    && new.turbine_loader_worker.is_some() =>
+            {
+                let mut prior = new.clone();
+                prior.turbine_loader_worker = None;
                 &prior == old
             }
             (Some(old), Some(new))
@@ -845,6 +859,13 @@ pub(super) fn report(
                 "base_worker_sha256":observer.base_worker_sha256
             });
         }
+        if let Some(observer) = &sender.turbine_loader_worker {
+            data["trace_sender"]["turbine_loader_worker"] = json!({
+                "epoch": executor::TraceSender::TURBINE_EPOCH,
+                "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
+                "base_worker_sha256":observer.base_worker_sha256
+            });
+        }
         if let Some(observer) = &sender.loader_worker {
             data["trace_sender"]["loader_worker"] = json!({
                 "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
@@ -1158,6 +1179,7 @@ mod tests {
             freeze_worker: None,
             elf_worker: None,
             turbine_worker: None,
+            turbine_loader_worker: None,
             loader_worker: None,
             return_data_worker: None,
             ed25519_worker: None,
@@ -1308,7 +1330,35 @@ mod tests {
         let mut replaced = ed25519.clone();
         let sender = replaced.trace_sender.as_mut().unwrap();
         sender.ed25519_worker.as_mut().unwrap().worker.sha256 = sha("replacement");
+        let combined = executor::WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("turbine-loader-observer"),
+                sha256: sha("turbine-loader"),
+            },
+            source_revision: "c".repeat(40),
+            base_worker_sha256: sha("worker"),
+        };
+        let mut full = ed25519.clone();
+        full.trace_sender.as_mut().unwrap().turbine_loader_worker = Some(combined.clone());
+        let mut minimal = turbine.clone();
+        minimal.trace_sender.as_mut().unwrap().turbine_loader_worker = Some(combined);
+        running_renewal(&db, &next, &turbine, &next, &minimal)?;
+        running_renewal(&db, &next, &ed25519, &next, &full)?;
+        assert_ne!(next.runtime_hash(&full)?, next.runtime_hash(&ed25519)?);
+        let mut no_baseline = minimal.clone();
+        no_baseline.trace_sender.as_mut().unwrap().turbine_worker = None;
+        let mut altered = full.clone();
+        let sender = altered.trace_sender.as_mut().unwrap();
+        sender.turbine_loader_worker.as_mut().unwrap().worker.sha256 = sha("replacement");
         for (prior, proposed) in [
+            (&active, &minimal),
+            (&elf, &minimal),
+            (&elf, &no_baseline),
+            (&without_turbine, &full),
+            (&all, &full),
+            (&replaced, &full),
+            (&full, &altered),
+            (&full, &ed25519),
             (&active, &ed25519),
             (&both, &ed25519),
             (&all, &without_turbine),

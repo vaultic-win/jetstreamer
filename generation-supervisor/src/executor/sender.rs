@@ -36,6 +36,9 @@ pub struct TraceSender {
     /// E295 only. Retain the exact return-data observer as the comparison baseline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ed25519_worker: Option<WorkerObserver>,
+    /// E294 only. Preserve the turbine control when adding passive loader evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turbine_loader_worker: Option<WorkerObserver>,
 }
 
 pub(super) const OBSERVED_RUNTIME: &str = "solana-v1.8.11";
@@ -132,6 +135,7 @@ impl TraceSender {
             loader_worker: None,
             return_data_worker: None,
             ed25519_worker: None,
+            turbine_loader_worker: None,
             node,
             source_revision,
             base_node_sha256: template.node.sha256.clone(),
@@ -257,6 +261,30 @@ impl TraceSender {
         Ok(self)
     }
 
+    pub fn with_turbine_loader_worker(
+        mut self,
+        template: &replay::ReplayTemplate,
+        worker: replay::Bound,
+        source_revision: String,
+    ) -> Result<Self> {
+        let turbine = self
+            .turbine_worker
+            .as_ref()
+            .context("missing turbine observer")?;
+        ensure!(
+            self.turbine_loader_worker.is_none(),
+            "turbine loader worker already enrolled"
+        );
+        self.turbine_loader_worker = Some(WorkerObserver {
+            worker,
+            source_revision,
+            base_worker_sha256: turbine.base_worker_sha256.clone(),
+        });
+        self.validate(template)?;
+        self.probe()?;
+        Ok(self)
+    }
+
     pub fn with_loader_worker(
         mut self,
         template: &replay::ReplayTemplate,
@@ -354,14 +382,19 @@ impl TraceSender {
     }
 
     pub(crate) fn observers(&self) -> impl DoubleEndedIterator<Item = &WorkerObserver> {
-        self.prior_observers().chain(&self.ed25519_worker)
+        self.prior_observers()
+            .chain(&self.ed25519_worker)
+            .chain(&self.turbine_loader_worker)
     }
 
     pub(crate) fn probe(&self) -> Result<()> {
-        // Earlier observers share their basic probes with the experimental
-        // build. A positive Ed25519 self-check disqualifies every other role.
-        for observer in self.prior_observers() {
+        // Experimental builds share the earlier probes. A positive self-check
+        // for either experiment disqualifies that image for every other role.
+        for observer in self.prior_observers().chain(&self.turbine_loader_worker) {
             trace::probe::exclude_ed25519_worker(&observer.worker)?;
+        }
+        for observer in self.prior_observers().chain(&self.ed25519_worker) {
+            trace::probe::exclude_turbine_loader_worker(&observer.worker)?;
         }
         if let Some(observer) = &self.worker_trace {
             trace::probe::check_worker(&observer.worker)?;
@@ -377,6 +410,9 @@ impl TraceSender {
         }
         if let Some(observer) = &self.turbine_worker {
             trace::probe::check_turbine_worker(&observer.worker)?;
+        }
+        if let Some(observer) = &self.turbine_loader_worker {
+            trace::probe::check_turbine_loader_worker(&observer.worker)?;
         }
         if let Some(observer) = &self.loader_worker {
             trace::probe::check_loader_worker(&observer.worker)?;
@@ -409,6 +445,10 @@ impl TraceSender {
             (self.turbine_worker.is_none() && self.loader_worker.is_none())
                 || self.elf_worker.is_some(),
             "missing ELF observer"
+        );
+        ensure!(
+            self.turbine_loader_worker.is_none() || self.turbine_worker.is_some(),
+            "missing turbine observer"
         );
         ensure!(
             self.return_data_worker.is_none() || self.loader_worker.is_some(),
@@ -495,6 +535,19 @@ impl Order {
         let Some(sender) = &self.trace_sender else {
             return Ok(None);
         };
+        if let Some(turbine_loader) = &sender.turbine_loader_worker {
+            sender.verify_plan(&self.plan)?;
+            ensure!(
+                self.plan.epoch == TraceSender::TURBINE_EPOCH
+                    && self.plan.private_tail.is_none()
+                    && replay::runtime(self.plan.epoch)? == OBSERVED_RUNTIME
+                    && sender.loader_worker.is_none()
+                    && sender.return_data_worker.is_none()
+                    && sender.ed25519_worker.is_none(),
+                "turbine loader observer requires an isolated epoch 294 diagnostic"
+            );
+            return Ok(Some(turbine_loader));
+        }
         if let Some(ed25519) = &sender.ed25519_worker {
             // Standalone evidence readers can ask for worker_trace before
             // replay_node, so authenticate the complete control lineage here.
@@ -643,6 +696,7 @@ mod tests {
             loader_worker: None,
             return_data_worker: None,
             ed25519_worker: None,
+            turbine_loader_worker: None,
         };
         order.trace_sender = Some(grant.clone());
         let legacy = serde_json::to_string(&order)?;
@@ -937,6 +991,7 @@ mod tests {
             loader_worker: None,
             return_data_worker: None,
             ed25519_worker: None,
+            turbine_loader_worker: None,
         };
         let previous_epoch = order.plan.epoch;
         let diagnostic = order.action.clone();
@@ -1036,8 +1091,127 @@ mod tests {
             loader_worker: Some(pin("loader")),
             return_data_worker: None,
             ed25519_worker: None,
+            turbine_loader_worker: None,
         });
         Ok((tmp, order, template))
+    }
+
+    #[test]
+    fn turbine_loader_requires_the_exact_isolated_e294_control() -> Result<()> {
+        let (tmp, mut order, template) = loader_diagnostic()?;
+        order.plan.epoch = TraceSender::TURBINE_EPOCH;
+        let base = order.plan.worker.clone();
+        let pin = |name: &str| observer_pin(tmp.path(), &base, name);
+        let turbine = pin("turbine");
+        let observer = pin("turbine-loader");
+        let enroll = |sender: TraceSender| {
+            sender.with_turbine_loader_worker(
+                &template,
+                observer.worker.clone(),
+                observer.source_revision.clone(),
+            )
+        };
+        let mut sender = order.trace_sender.take().unwrap();
+        assert_eq!(
+            enroll(sender.clone()).unwrap_err().to_string(),
+            "missing turbine observer"
+        );
+        sender.loader_worker = None;
+        sender.turbine_worker = Some(turbine.clone());
+        order.trace_sender = Some(sender.clone());
+        let raw = serde_json::to_string(&order)?;
+        assert!(!raw.contains("turbine_loader_worker"));
+        let control: Order = serde_json::from_str(&raw)?;
+        assert_eq!(control.digest()?, sha(&raw));
+        assert_eq!(control.execution_plan()?.worker, turbine.worker);
+
+        sender.turbine_loader_worker = Some(observer.clone());
+        sender.validate(&template)?;
+        assert_eq!(
+            enroll(sender.clone()).unwrap_err().to_string(),
+            "turbine loader worker already enrolled"
+        );
+        assert_eq!(
+            sender.default_observers().next_back(),
+            sender.elf_worker.as_ref()
+        );
+        order.trace_sender = Some(sender.clone());
+        assert_ne!(control.digest()?, order.digest()?);
+        assert_eq!(control.plan, order.plan);
+        assert_eq!(order.worker_trace(), Some(&observer));
+        assert_eq!(order.execution_plan()?.worker, observer.worker);
+        let mut restored = order.clone();
+        restored
+            .trace_sender
+            .as_mut()
+            .unwrap()
+            .turbine_loader_worker = None;
+        assert_eq!(serde_json::to_string(&restored)?, raw);
+
+        for epoch in [265, 290, 293, 295, 296, 300] {
+            let mut wrong = order.clone();
+            wrong.plan.epoch = epoch;
+            assert!(wrong.worker_trace().is_none());
+            assert!(wrong.execution_plan().is_err());
+        }
+        let mut tail = order.clone();
+        tail.plan.private_tail = Some(295);
+        assert!(tail.worker_trace().is_none());
+        assert!(tail.execution_plan().is_err());
+        for edit in [
+            |s: &mut TraceSender| s.turbine_worker = None,
+            |s: &mut TraceSender| s.elf_worker = None,
+            |s: &mut TraceSender| s.freeze_worker = None,
+            |s: &mut TraceSender| s.boundary_worker = None,
+            |s: &mut TraceSender| s.worker_trace = None,
+            |s: &mut TraceSender| {
+                s.turbine_loader_worker.as_mut().unwrap().base_worker_sha256 = sha("other")
+            },
+            |s: &mut TraceSender| {
+                s.turbine_loader_worker.as_mut().unwrap().source_revision = "X".repeat(40)
+            },
+        ] {
+            let mut invalid = order.clone();
+            let grant = invalid.trace_sender.as_mut().unwrap();
+            edit(grant);
+            assert!(grant.validate(&template).is_err());
+            assert!(invalid.worker_trace().is_none());
+            assert!(invalid.execution_plan().is_err());
+        }
+
+        // A grant can retain every independent role. Only production can
+        // carry the complete grant, and its worker remains the original.
+        sender.loader_worker = Some(pin("loader"));
+        order.trace_sender = Some(sender.clone());
+        assert!(order.worker_trace().is_none());
+        assert!(order.execution_plan().is_err());
+        sender.return_data_worker = Some(pin("return-data"));
+        sender.ed25519_worker = Some(pin("ed25519"));
+        sender.validate(&template)?;
+        assert_eq!(
+            sender.default_observers().next_back(),
+            sender.loader_worker.as_ref()
+        );
+        order.trace_sender = Some(sender.clone());
+        assert!(order.worker_trace().is_none());
+        assert!(order.execution_plan().is_err());
+        order.action = Action::Replay;
+        assert!(order.worker_trace().is_none());
+        assert_eq!(order.execution_plan()?.worker, base);
+        for prior in sender.observers().filter(|p| **p != observer) {
+            let mut changed = sender.clone();
+            changed.turbine_loader_worker.as_mut().unwrap().worker.path = prior.worker.path.clone();
+            assert!(changed.validate(&template).is_err());
+            let mut changed = sender.clone();
+            changed
+                .turbine_loader_worker
+                .as_mut()
+                .unwrap()
+                .worker
+                .sha256 = prior.worker.sha256.clone();
+            assert!(changed.validate(&template).is_err());
+        }
+        Ok(())
     }
 
     #[test]
@@ -1255,6 +1429,7 @@ mod tests {
             loader_worker: None,
             return_data_worker: None,
             ed25519_worker: None,
+            turbine_loader_worker: None,
             node: node.clone(),
             source_revision: "b".repeat(40),
             base_node_sha256: old.node.sha256.clone(),
