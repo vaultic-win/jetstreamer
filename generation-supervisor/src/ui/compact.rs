@@ -129,12 +129,14 @@ impl Metrics<'_> {
             ));
         }
         if width >= 64 {
-            metrics.push_str(&format!(
-                " {:<w$} {:<7}",
-                clip(self.tps, if width >= 135 { 9 } else { 7 }),
-                clip(self.sps, 7),
-                w = if width >= 135 { 9 } else { 7 }
-            ));
+            let w = if width >= 135 { 9 } else { 7 };
+            // Keep the leading estimate marker and all six digits on narrow screens.
+            let tps = if self.tps.len() > w {
+                self.tps.replace(',', "")
+            } else {
+                self.tps.to_owned()
+            };
+            metrics.push_str(&format!(" {:<w$} {:<7}", clip(&tps, w), clip(self.sps, 7)));
         }
         // Keep both clocks together. On small terminals show the leading
         // unit of each duration so the remaining time never loses its unit.
@@ -228,13 +230,14 @@ struct LocalTotals {
     lanes: usize,
     bytes: [Option<u64>; 7],
     rates: [Option<f64>; 2],
+    estimated_tps: bool,
     replayed: f64,
     written: u64,
     partial: bool,
 }
 
 impl LocalTotals {
-    fn add(&mut self, bytes: [Option<u64>; 7], rates: Option<[Option<f64>; 2]>, width: usize) {
+    fn add(&mut self, bytes: [Option<u64>; 7], rates: LaneRates, width: usize) {
         self.lanes += 1;
         for (index, (sum, n)) in self
             .bytes
@@ -261,11 +264,10 @@ impl LocalTotals {
                 self.partial = true;
             }
         }
-        if width >= 64
-            && let Some(rates) = rates
-        {
-            for (sum, n) in self.rates.iter_mut().zip(rates) {
-                if let Some(n) = n.filter(|v| v.is_finite() && *v >= 0.) {
+        if width >= 64 {
+            self.estimated_tps |= rates.estimated;
+            for (sum, n) in self.rates.iter_mut().zip([rates.tps, rates.sps]) {
+                if let Some(n) = n {
                     *sum = Some(sum.unwrap_or(0.) + n);
                 } else {
                     self.partial = true;
@@ -296,7 +298,7 @@ impl LocalTotals {
                 ratio: &apparent_ratio(Some((self.replayed, self.written))),
                 anon: &anon,
                 file: &file,
-                tps: &rate(self.rates[0], 0),
+                tps: &tps_label(self.rates[0], self.estimated_tps),
                 sps: &rate(self.rates[1], 2),
                 ..Default::default()
             }
@@ -683,7 +685,6 @@ impl View {
     fn live_item(&self, e: &Epoch, width: usize, totals: &mut LocalTotals) -> (Item, Option<i64>) {
         let state = self.lane_state(e);
         let stale = state == LaneState::Seen;
-        let (tps, sps, speed) = current_rates(e, self.at);
         let recent = e.sample.at > 0 && (0..=180).contains(&self.at.saturating_sub(e.sample.at));
         let name = self.row_phase(e);
         let verifying = e
@@ -693,6 +694,12 @@ impl View {
         let (elapsed, remaining) = self.stage_times(e, state);
         let eta = remaining.map_or_else(|| "—".into(), duration);
         let current = recent && !stale && e.sample.at >= e.since;
+        let rates = if current && self.traffic_sample(e).is_none() {
+            current_rates(e, self.at)
+        } else {
+            LaneRates::default()
+        };
+        let (tps, sps, speed) = rates.display();
         // status_failures tracks R2 reporting independently of the worker's
         // exit. Only a fresh, matched production operation can distinguish the
         // two here. Keep blocked rows and unconfirmed owners in the error color.
@@ -757,18 +764,13 @@ impl View {
         let group = if e.owner.as_ref().is_some_and(|owner| owner.remote) {
             Group::External
         } else {
-            let rates = if current && self.traffic_sample(e).is_none() {
-                [e.sample.tps, e.sample.sps]
-            } else {
-                [None; 2]
-            };
             if let Some((car_part, written)) = sizes {
                 totals.replayed += car_part;
                 totals.written = totals.written.saturating_add(written);
             }
-            // Count the private worker's physical usage but keep its
-            // throughput out of the production totals.
-            totals.add(bytes, (!diagnostic_replay(e)).then_some(rates), width);
+            // The footer measures work on this host, including diagnostics.
+            // Forecasts and production counts use their own evidence.
+            totals.add(bytes, rates, width);
             Group::Server
         };
         let [disk, ram, jet, car, snapshot, anon, file] =
@@ -834,8 +836,8 @@ impl View {
             ratio: &ratio,
             anon: &anon,
             file: &file,
-            tps: if current { &tps } else { "—" },
-            sps: if current { &sps } else { "—" },
+            tps: &tps,
+            sps: &sps,
             elapsed: &elapsed,
             eta: &eta,
             progress: "",
@@ -1641,6 +1643,96 @@ mod metric_tests {
     }
 
     #[test]
+    fn host_rates_include_replay_diagnostics_and_each_delivery_rate_once() -> Result<()> {
+        let (mut v, production) = reporting_failure()?;
+        v.failures.clear();
+        let mut diagnostic = production.clone();
+        diagnostic.phase = Phase::Repair;
+        diagnostic.sample.tps = Some(4567.);
+        diagnostic.sample.sps = Some(1.75);
+        let mut reader = production.clone();
+        reader.archive_bytes = 200 * planner::GB;
+        reader.sample.tps = Some(99.); // A playback estimate must replace this value.
+        reader.sample.sps = None;
+        reader.sample.delivery_pace = Some(engine::public_playback::example(
+            reader.operation.unwrap(),
+            v.at,
+        ));
+        reader.sample.local_playback = Some(engine::local_playback::example(v.at));
+        reader.sample.bytes = Some(reader.archive_bytes / 2);
+        reader.sample.total = Some(reader.archive_bytes);
+        reader.sample.readback_clock = Some(state::ReadbackClock {
+            observed_at: v.at,
+            elapsed_ms: 600_000,
+        });
+        for (phase, expected) in [
+            (Phase::LocalChecks, 120_000_000. * 1050. / 1300. / 900.),
+            (Phase::Playback, 120_000_000. / 1800.),
+            (Phase::Readback, 100_000.),
+            (Phase::Commit, 1_200_000.),
+        ] {
+            reader.phase = phase;
+            if phase == Phase::Commit {
+                reader.sample.final_check = Some(engine::final_check::example(&reader, v.at));
+            }
+            let mut totals = LocalTotals::default();
+            for e in [&production, &diagnostic, &reader] {
+                v.live_item(e, 216, &mut totals);
+            }
+            assert_eq!(totals.lanes, 3);
+            assert!((totals.rates[0].unwrap() - (1234. + 4567. + expected)).abs() < 0.001);
+            assert_eq!(totals.rates[1], Some(5.25));
+            assert!(totals.estimated_tps);
+            let total = totals.row(216).unwrap();
+            let expected_tps = format!("~{:.0}", 5801. + expected);
+            assert!(
+                total.replace(',', "").contains(&expected_tps),
+                "{phase:?} missing {expected_tps} in {total}"
+            );
+            assert!(total.contains("5.25") && total.contains("partial"));
+        }
+        reader.phase = Phase::Readback;
+        let mut totals = LocalTotals::default();
+        for e in [&production, &diagnostic, &reader] {
+            v.live_item(e, 110, &mut totals);
+        }
+        assert!(totals.row(110).unwrap().contains("~105801"));
+        Ok(())
+    }
+
+    #[test]
+    fn stale_invalid_and_remote_rates_neither_add_work_nor_mark_a_total_estimated() -> Result<()> {
+        let (v, production) = reporting_failure()?;
+        let mut totals = LocalTotals::default();
+        v.live_item(&production, 216, &mut totals);
+        let mut other = production.clone();
+        other.phase = Phase::Repair;
+        other.sample.tps = Some(f64::NAN);
+        other.sample.sps = Some(-1.);
+        v.live_item(&other, 216, &mut totals);
+        other = production.clone();
+        other.owner.as_mut().unwrap().remote = true;
+        v.live_item(&other, 216, &mut totals);
+        other = production.clone();
+        other.phase = Phase::Playback;
+        other.sample.tps = None;
+        other.sample.sps = None;
+        other.sample.delivery_pace = Some(engine::public_playback::example(
+            other.operation.unwrap(),
+            v.at,
+        ));
+        other.sample.at -= 46;
+        v.live_item(&other, 216, &mut totals);
+        assert_eq!(totals.lanes, 3);
+        assert_eq!(totals.rates, [Some(1234.), Some(3.5)]);
+        assert!(!totals.estimated_tps);
+        assert!(totals.partial);
+        let row = totals.row(216).unwrap();
+        assert!(row.contains("1,234") && !row.contains('~'), "{row}");
+        Ok(())
+    }
+
+    #[test]
     fn public_reader_estimates_are_labeled_fresh_and_never_count_as_replay() -> Result<()> {
         let (mut v, mut e) = reporting_failure()?;
         v.failures.clear();
@@ -1655,7 +1747,8 @@ mod metric_tests {
         let mut totals = LocalTotals::default();
         let (item, eta) = v.live_item(&e, 216, &mut totals);
         assert_eq!(eta, Some(900));
-        assert_eq!(totals.rates, [None, None]);
+        assert_eq!(totals.rates[0], e.playback_tps(v.at));
+        assert!(totals.estimated_tps);
         assert!(item.bar.is_some());
         let text = &item.rows[0];
         for s in ["~50.0% est · public playback", "~66,667", "2.40×"] {

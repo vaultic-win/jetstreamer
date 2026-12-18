@@ -239,17 +239,48 @@ fn throughput(n: Option<f64>) -> String {
     n.filter(|v| v.is_finite() && *v >= 0.)
         .map_or_else(|| "—".into(), |v| format!("{}/s", size(v as u64)))
 }
-fn current_rates(e: &Epoch, at: i64) -> (String, String, String) {
+// Keep the row and the local total on the same unrounded measurements.
+// A playback estimate replaces (never supplements) the raw lane rate.
+#[derive(Clone, Copy, Default)]
+struct LaneRates {
+    tps: Option<f64>,
+    estimated: bool,
+    sps: Option<f64>,
+    bps: Option<f64>,
+}
+
+fn tps_label(tps: Option<f64>, estimated: bool) -> String {
+    let text = rate(tps, 0);
+    if estimated && text != "—" {
+        format!("~{text}")
+    } else {
+        text
+    }
+}
+
+impl LaneRates {
+    fn display(self) -> (String, String, String) {
+        (
+            tps_label(self.tps, self.estimated),
+            rate(self.sps, 2),
+            throughput(self.bps),
+        )
+    }
+}
+
+fn current_rates(e: &Epoch, at: i64) -> LaneRates {
     let s = &e.sample;
     if s.at <= 0 || !(0..=180).contains(&at.saturating_sub(s.at)) {
-        return ("—".into(), "—".into(), "—".into());
+        return LaneRates::default();
     }
-    let tps = e.playback_tps(at).map_or_else(
-        || rate(s.tps, 0),
-        |value| format!("~{}", rate(Some(value), 0)),
-    );
-    let bps = e.final_check(at).map_or(s.bps, |h| h.bps());
-    (tps, rate(s.sps, 2), throughput(bps))
+    let valid = |v: &f64| v.is_finite() && *v >= 0.;
+    let playback = e.playback_tps(at).filter(valid);
+    LaneRates {
+        tps: playback.or(s.tps.filter(valid)),
+        estimated: playback.is_some(),
+        sps: s.sps.filter(valid),
+        bps: e.final_check(at).map_or(s.bps, |h| h.bps()),
+    }
 }
 fn meter(p: f64, w: usize) -> String {
     let filled = ((p.clamp(0., 100.) / 100.) * (w as f64)).floor() as usize;
@@ -1830,7 +1861,7 @@ impl View {
                         .map_or_else(String::new, |n| format!(" / {}", size(n)))
                 ));
             }
-            let (tps, sps, bps) = current_rates(e, self.at);
+            let (tps, sps, bps) = current_rates(e, self.at).display();
             if tps != "—" {
                 measurements.push(format!("{tps} tx/s"));
             }
@@ -2909,7 +2940,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn diagnostic_replay_keeps_repair_visible_without_counting_production() -> Result<()> {
+    fn diagnostic_rates_count_as_local_work_without_crediting_production() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         let _online = engine::register(&db, true)?;
         plan(&db)?;
@@ -2926,6 +2957,7 @@ mod tests {
             slot: Some(87_000_001),
             resident: 10_000_000_000,
             ram: Some(4_000_000_000),
+            tps: Some(1200.),
             sps: Some(3.25),
             ..Default::default()
         };
@@ -2948,7 +2980,7 @@ mod tests {
         }
         let total = lanes.local_total.unwrap();
         assert!(total.contains("4.0GB") && total.contains("10.0GB"));
-        assert!(!total.contains("3.25"));
+        assert!(total.contains("1,200") && total.contains("3.25"), "{total}");
         let detail = diagnostic.detail.join(" ");
         assert!(detail.contains("Diagnostic replay") && detail.contains("ETA —"));
         assert!(!detail.contains("15.0%"));
@@ -3718,9 +3750,9 @@ mod tests {
         let mut e = Epoch::new(256, 1000);
         e.sample.at = 1000;
         e.sample.sps = Some(3.5);
-        assert_eq!(current_rates(&e, 1180).1, "3.50");
-        assert_eq!(current_rates(&e, 1181).1, "—");
-        assert_eq!(current_rates(&e, 999).1, "—");
+        assert_eq!(current_rates(&e, 1180).display().1, "3.50");
+        assert_eq!(current_rates(&e, 1181).display().1, "—");
+        assert_eq!(current_rates(&e, 999).display().1, "—");
     }
     #[test]
     fn read_only_and_no_sensitive_payloads() -> Result<()> {
