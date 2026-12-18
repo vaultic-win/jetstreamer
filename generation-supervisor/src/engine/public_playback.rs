@@ -222,6 +222,56 @@ impl Epoch {
                 .as_ref()
                 .is_none_or(|p| self.operation == Some(p.operation))
     }
+
+    pub(crate) fn needs_readback_timing(&self) -> bool {
+        self.phase == Phase::Readback
+            && !self.imported
+            && self.operation.is_some()
+            && self.sample.readback_clock.is_none()
+    }
+
+    // Some already-running guardians report ordered hashed bytes without
+    // elapsed time. The monitor may time an advance between snapshots, but
+    // never let a repeated poll, another uploader or a new stage refresh it.
+    pub(crate) fn untimed_readback(&self, at: i64) -> Option<(u64, Option<u64>)> {
+        let p = self.sample.delivery_pace.as_ref()?;
+        let bytes = self.sample.bytes?;
+        (self.phase == Phase::Readback
+            && self.current_delivery(at)
+            && self.since > 0
+            && self.sample.readback_clock.is_none()
+            && self.sample.total == Some(self.archive_bytes)
+            && self.sample.jet_bytes == Some(self.archive_bytes)
+            && bytes > 0
+            && bytes < self.archive_bytes)
+            .then_some((bytes, p.transactions))
+    }
+
+    pub(crate) fn readback_advance(&self, old: &Self, last: Option<i64>, at: i64) -> Option<i64> {
+        let (bytes, _) = self.untimed_readback(at)?;
+        let (previous, _) = old.untimed_readback(at)?;
+        let a = self.owner.as_ref()?;
+        let b = old.owner.as_ref()?;
+        if self.epoch != old.epoch
+            || self.operation != old.operation
+            || self.since != old.since
+            || self.archive_bytes != old.archive_bytes
+            || a.iid != b.iid
+            || a.boot != b.boot
+            || a.cgroup != b.cgroup
+            || (a.pid, a.ticks) != (b.pid, b.ticks)
+            || self.sample.delivery_pace.as_ref()?.uploader
+                != old.sample.delivery_pace.as_ref()?.uploader
+            || self.sample.at < old.sample.at
+        {
+            return None;
+        }
+        if bytes == previous {
+            return last;
+        }
+        (bytes > previous && self.sample.at > old.sample.at).then_some(self.sample.at)
+    }
+
     pub(crate) fn public_playback(&self, at: i64) -> Option<&PublicReading> {
         let r = self.sample.delivery_pace.as_ref()?.public.as_ref()?;
         (self.current_delivery(at)

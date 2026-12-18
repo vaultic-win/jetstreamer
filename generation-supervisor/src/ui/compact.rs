@@ -629,6 +629,13 @@ impl View {
                     .and_then(|p| p.remaining(self.at)),
             );
         }
+        if e.needs_readback_timing() {
+            let remaining = self
+                .readback_estimate(e)
+                .filter(|_| state == LaneState::Publishing && e.restart_after <= self.at)
+                .and_then(|m| m.1);
+            return (elapsed, remaining);
+        }
         if e.phase == Phase::Playback && !e.imported {
             let remaining = e
                 .public_playback(self.at)
@@ -725,7 +732,7 @@ impl View {
         let eta = remaining.map_or_else(|| "—".into(), duration);
         let current = recent && !stale && e.sample.at >= e.since;
         let rates = if current && self.traffic_sample(e).is_none() {
-            current_rates(e, self.at)
+            self.lane_rates(e)
         } else {
             LaneRates::default()
         };
@@ -846,6 +853,10 @@ impl View {
         } else {
             "—".into()
         };
+        if current && state == LaneState::Publishing && e.needs_readback_timing() && speed == "—"
+        {
+            progress.push_str("  Awaiting hash checkpoint");
+        }
         if current && verifying.is_none() && speed != "—" {
             progress.push_str(&format!("  {speed}"));
         }
@@ -1790,6 +1801,116 @@ mod metric_tests {
             change(&mut bad);
             assert_eq!(bad.delivery_rates(v.at), None);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn untimed_readback_waits_for_real_hash_progress_and_expires() -> Result<()> {
+        let (mut old, mut e) = reporting_failure()?;
+        let (mut v, _) = reporting_failure()?;
+        old.failures.clear();
+        v.failures.clear();
+        v.at = old.at;
+        e.phase = Phase::Readback;
+        e.archive_bytes = 200 * planner::GB;
+        e.sample.total = Some(e.archive_bytes);
+        e.sample.jet_bytes = Some(e.archive_bytes);
+        e.sample.delivery_pace = Some(engine::public_playback::example(e.operation.unwrap(), v.at));
+        e.sample.bytes = Some(10 * planner::GB);
+        e.sample.bps = Some(0.);
+        e.sample.at = v.at - 10;
+        old.epochs = vec![e.clone()];
+        e.sample.at = v.at;
+        v.epochs = vec![e.clone()];
+        v.track_readback(&old);
+        let row = |v: &View, e: &Epoch| v.live_item(e, 216, &mut LocalTotals::default()).0;
+        assert!(row(&v, &e).rows[0].contains("Awaiting hash checkpoint"));
+        assert_eq!(v.stage_times(&e, LaneState::Publishing).1, None);
+        assert!(v.lane_rates(&e).sps.is_none());
+
+        e.sample.bytes = Some(20 * planner::GB);
+        e.sample.bps = Some(1_000_000_000.);
+        v.epochs[0] = e.clone();
+        v.track_readback(&old);
+        assert_eq!(v.epochs[0], e);
+        assert_eq!(v.stage_times(&e, LaneState::Publishing).1, Some(900));
+        let mut totals = LocalTotals::default();
+        let (item, _) = v.live_item(&e, 216, &mut totals);
+        for expected in ["~120,000", "~432.00", "~200.0MB/s", "15m 00s"] {
+            assert!(item.rows[0].contains(expected), "{:?}", item.rows);
+        }
+        assert_eq!(totals.rates, [Some(120_000.), Some(432.)]);
+        assert!(item.detail.join(" ").contains("~432.00 slots/s"));
+
+        let original = v.at;
+        for _ in 0..19 {
+            std::mem::swap(&mut old, &mut v);
+            v.at = old.at + 10;
+            v.owners_checked = Some(v.at);
+            e.sample.at = v.at;
+            e.sample.bps = Some(0.);
+            v.epochs[0] = e.clone();
+            v.track_readback(&old);
+            assert_eq!(v.readback_at[&e.epoch], original);
+        }
+        assert!(v.readback_estimate(&e).is_none());
+        assert!(row(&v, &e).rows[0].contains("Awaiting hash checkpoint"));
+        assert_eq!(v.stage_times(&e, LaneState::Publishing).1, None);
+        e.sample.bytes = Some(21 * planner::GB);
+        v.epochs[0] = e.clone();
+        v.track_readback(&old);
+        assert!(v.readback_estimate(&e).is_some());
+        e.sample.readback_clock = Some(state::ReadbackClock {
+            observed_at: v.at,
+            elapsed_ms: 210_000,
+        });
+        v.epochs[0] = e.clone();
+        v.track_readback(&old);
+        assert!(v.readback_at.is_empty());
+        assert_eq!(v.lane_rates(&e).sps, Some(216.));
+        Ok(())
+    }
+
+    #[test]
+    fn untimed_readback_never_bridges_a_change_of_owner_or_stage() -> Result<()> {
+        let (v, mut e) = reporting_failure()?;
+        e.phase = Phase::Readback;
+        e.archive_bytes = 200 * planner::GB;
+        e.sample.jet_bytes = Some(e.archive_bytes);
+        e.sample.total = Some(e.archive_bytes);
+        e.sample.delivery_pace = Some(engine::public_playback::example(e.operation.unwrap(), v.at));
+        e.sample.bytes = Some(20 * planner::GB);
+        let mut old = e.clone();
+        old.sample.at -= 10;
+        old.sample.bytes = Some(19 * planner::GB);
+        assert_eq!(e.readback_advance(&old, None, v.at), Some(v.at));
+        let mut other = old.clone();
+        let mut pace = serde_json::to_value(&other.sample.delivery_pace)?;
+        pace["uploader"][1] = serde_json::json!(26);
+        other.sample.delivery_pace = serde_json::from_value(pace)?;
+        assert_eq!(e.readback_advance(&other, Some(v.at - 20), v.at), None);
+        for change in [
+            |x: &mut Epoch| x.held = true,
+            |x: &mut Epoch| x.imported = true,
+            |x: &mut Epoch| x.operation = Some(Uuid::new_v4()),
+            |x: &mut Epoch| x.owner.as_mut().unwrap().iid.push('2'),
+            |x: &mut Epoch| x.owner.as_mut().unwrap().ticks += 1,
+            |x: &mut Epoch| x.owner.as_mut().unwrap().matched = false,
+            |x: &mut Epoch| x.owner.as_mut().unwrap().remote = true,
+            |x: &mut Epoch| x.since -= 1,
+            |x: &mut Epoch| x.sample.at -= 46,
+            |x: &mut Epoch| x.phase = Phase::Upload,
+            |x: &mut Epoch| x.sample.delivery_pace = None,
+            |x: &mut Epoch| x.sample.total = Some(1),
+            |x: &mut Epoch| x.sample.jet_bytes = None,
+            |x: &mut Epoch| x.sample.bytes = Some(0),
+            |x: &mut Epoch| x.sample.bytes = Some(x.archive_bytes + 1),
+        ] {
+            let mut bad = old.clone();
+            change(&mut bad);
+            assert_eq!(e.readback_advance(&bad, Some(v.at - 20), v.at), None);
+        }
+        assert_eq!(old.readback_advance(&e, None, v.at), None);
         Ok(())
     }
 

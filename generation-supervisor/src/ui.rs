@@ -248,6 +248,7 @@ struct LaneRates {
     sps: Option<f64>,
     estimated_sps: bool,
     bps: Option<f64>,
+    estimated_bps: bool,
 }
 
 fn rate_label(value: Option<f64>, places: usize, estimated: bool) -> String {
@@ -264,7 +265,11 @@ impl LaneRates {
         (
             rate_label(self.tps, 0, self.estimated_tps),
             rate_label(self.sps, 2, self.estimated_sps),
-            throughput(self.bps),
+            if self.estimated_bps {
+                format!("~{}", throughput(self.bps))
+            } else {
+                throughput(self.bps)
+            },
         )
     }
 }
@@ -292,6 +297,7 @@ fn current_rates(e: &Epoch, at: i64) -> LaneRates {
         sps: sps.or(s.sps.filter(valid)),
         estimated_sps: sps.is_some(),
         bps: e.final_check(at).map_or(s.bps, |h| h.bps()),
+        estimated_bps: false,
     }
 }
 fn meter(p: f64, w: usize) -> String {
@@ -553,6 +559,8 @@ impl Recovery {
 }
 struct View {
     host_average: Option<String>,
+    // Display only. Never write estimated timing into a worker receipt or SQLite.
+    readback_at: BTreeMap<u64, i64>,
     intake: state::Intake,
     at: i64,
     node: String,
@@ -580,6 +588,62 @@ struct View {
     missing: usize,
 }
 impl View {
+    fn track_readback(&mut self, old: &Self) {
+        self.readback_at.clear();
+        if self.controller != old.controller
+            || self.stale()
+            || old.stale()
+            || self.owners_checked.is_none()
+            || old.owners_checked.is_none()
+        {
+            return;
+        }
+        for e in self.epochs.iter().filter(|e| e.phase == Phase::Readback) {
+            if let Some(prev) = old.epochs.iter().find(|x| x.epoch == e.epoch)
+                && let Some(advanced) =
+                    e.readback_advance(prev, old.readback_at.get(&e.epoch).copied(), self.at)
+            {
+                self.readback_at.insert(e.epoch, advanced);
+            }
+        }
+    }
+
+    fn readback_estimate(&self, e: &Epoch) -> Option<(LaneRates, Option<i64>)> {
+        let (bytes, transactions) = e.untimed_readback(self.at)?;
+        let advanced = *self.readback_at.get(&e.epoch)?;
+        let elapsed = advanced.checked_sub(e.since)?;
+        if self.stale()
+            || elapsed < 60
+            || advanced > e.sample.at
+            || !(0..=180).contains(&self.at.checked_sub(advanced)?)
+        {
+            return None;
+        }
+        let bps = bytes as f64 / elapsed as f64;
+        let fraction = bps / e.archive_bytes as f64;
+        let seconds = ((e.archive_bytes - bytes) as f64 / bps).ceil() as i64;
+        let left = seconds.checked_sub(self.at - advanced).filter(|t| *t > 0);
+        Some((
+            LaneRates {
+                tps: transactions.map(|n| n as f64 * fraction),
+                estimated_tps: transactions.is_some(),
+                sps: Some(planner::SLOTS as f64 * fraction),
+                estimated_sps: true,
+                bps: Some(bps),
+                estimated_bps: true,
+            },
+            left,
+        ))
+    }
+
+    fn lane_rates(&self, e: &Epoch) -> LaneRates {
+        if e.needs_readback_timing() {
+            // A ten-second burst between two GiB checkpoints is not a sustained rate.
+            return self.readback_estimate(e).map(|m| m.0).unwrap_or_default();
+        }
+        current_rates(e, self.at)
+    }
+
     fn read(db: &State) -> Result<Self> {
         let tx = db.conn.unchecked_transaction()?;
         let intake = state::Intake::load(&tx, &db.config)?;
@@ -893,6 +957,7 @@ impl View {
         }
         Ok(Self {
             host_average: None,
+            readback_at: BTreeMap::new(),
             intake,
             at: state::now(),
             node,
@@ -1759,7 +1824,8 @@ impl View {
             ));
         }
         if !self.stale()
-            && let Some((tx, _)) = e.delivery_rates(self.at)
+            && let rates = self.lane_rates(e)
+            && rates.estimated_sps
         {
             let basis = match e.phase {
                 _ if e.final_check(self.at).is_some() => "archive reads",
@@ -1767,7 +1833,7 @@ impl View {
                 Phase::LocalChecks => "local playback reads",
                 _ => "public playback CPU progress",
             };
-            let rates = if tx.is_some() {
+            let rates = if rates.estimated_tps {
                 "~TPS and ~Slots/s"
             } else {
                 "~Slots/s"
@@ -1884,7 +1950,7 @@ impl View {
                         .map_or_else(String::new, |n| format!(" / {}", size(n)))
                 ));
             }
-            let (tps, sps, bps) = current_rates(e, self.at).display();
+            let (tps, sps, bps) = self.lane_rates(e).display();
             if tps != "—" {
                 measurements.push(format!("{tps} tx/s"));
             }
@@ -2798,7 +2864,9 @@ pub fn run(db: &State, stop: &AtomicBool, attached: bool) -> Result<()> {
         if version != current
             || (view.controller.is_some() && engine::controller(&db.conn)? != view.controller)
         {
-            view = View::read(db)?;
+            let mut next = View::read(db)?;
+            next.track_readback(&view);
+            view = next;
             version = current;
         }
         view.at = state::now();
