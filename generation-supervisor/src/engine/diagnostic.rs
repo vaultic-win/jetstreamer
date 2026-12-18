@@ -111,6 +111,89 @@ pub(super) fn check_running(db: &State, e: &Epoch, order: &Order) -> Result<()> 
     Ok(())
 }
 
+// A status publication can outlive the run pointer, which a later diagnostic
+// on the same attempt may replace. Bind both ends to the immutable effect.
+fn status_order(db: &State, order: &Order) -> Result<()> {
+    ensure!(
+        order.plan.root == workspace(db, order.plan.epoch, order.id)
+            && order.dir == db.dir.join("ops").join(order.id.to_string())
+            && order.generation <= db.generation
+            && db.conn.query_row::<bool, _, _>(
+                "SELECT EXISTS(SELECT 1 FROM effects WHERE id=? AND epoch=? AND kind='diagnostic'
+                 AND generation=? AND started=? AND spec=?)",
+                params![
+                    order.id.to_string(),
+                    order.plan.epoch,
+                    order.generation,
+                    order.issued,
+                    serde_json::to_string(order)?
+                ],
+                |row| row.get(0)
+            )?,
+        "unbound diagnostic status order"
+    );
+    storage::local::private_root(&order.dir)?;
+    Ok(())
+}
+
+/// The caller checks process liveness. Bind that invocation to the original
+/// failed replay, open repair ticket and exact private directory it created.
+pub(crate) fn status_claim(db: &State, e: &Epoch, order: &Order) -> Result<(Uuid, String)> {
+    ensure!(
+        eligible(e)
+            && e.since == order.issued
+            && crate::state::Intake::load(&db.conn, &db.config)?.includes(e.epoch),
+        "ineligible diagnostic status"
+    );
+    check_running(db, e, order)?;
+    status_order(db, order)?;
+    let run = load(&db.conn, e)?.context("missing diagnostic reservation")?;
+    let failure: String = db.conn.query_row(
+        "SELECT json_extract(request,'$.evidence') FROM tickets
+         WHERE id=?1 AND epoch=?2 AND result IS NULL
+           AND json_extract(request,'$.id')=?1 AND json_extract(request,'$.epoch')=?2
+           AND json_extract(request,'$.attempt')=?3
+           AND rowid=(SELECT MAX(rowid) FROM tickets WHERE epoch=?2)
+           AND (SELECT COUNT(*) FROM tickets WHERE epoch=?2 AND result IS NULL)=1",
+        params![run.ticket, e.epoch, e.attempt],
+        |row| row.get(0),
+    )?;
+    let origin = receipt(&db.conn, e.epoch, "repair_failure", &failure)?;
+    ensure!(
+        origin["campaign"] == json!(db.config.id)
+            && origin["epoch"] == e.epoch
+            && origin["attempt"] == e.attempt
+            && origin["diagnostics"]["actions"][0]["id"] == json!(run.original),
+        "different diagnostic repair origin"
+    );
+    cleanup::status_workspace(order, e.owner.as_ref().context("missing diagnostic owner")?)?;
+    Ok((run.original, run.ticket))
+}
+
+/// Authenticate the retained operation files even after the repair ticket
+/// closes and the disposable workspace is gone.
+pub(crate) fn status_drain(
+    db: &State,
+    order: &Order,
+    result_sha: &str,
+    original: Uuid,
+    ticket: &str,
+) -> Result<r2::Bound> {
+    status_order(db, order)?;
+    let digest = cleanup::status_drain_hash(db, order)?;
+    let proof = receipt(&db.conn, order.plan.epoch, "diagnostic_drain", &digest)?;
+    ensure!(
+        proof["original"] == json!(original)
+            && proof["ticket"] == ticket
+            && proof["result_sha256"] == result_sha,
+        "different diagnostic status drain"
+    );
+    Ok(r2::Bound {
+        path: order.dir.join("diagnostic-drain.json"),
+        sha256: digest,
+    })
+}
+
 fn receipt(c: &Connection, n: u64, kind: &str, digest: &str) -> Result<Value> {
     let raw: String = c.query_row(
         "SELECT data FROM evidence WHERE epoch=? AND kind=? AND sha=?",
@@ -339,6 +422,30 @@ fn empty_workspace_slot(db: &State, n: u64) -> Result<bool> {
     Ok(fs::read_dir(format!("/proc/self/fd/{}", fd.as_raw_fd()))?
         .next()
         .is_none())
+}
+
+#[cfg(test)]
+pub(crate) fn closed_status_fixture() -> Result<(
+    tempfile::TempDir,
+    State,
+    Epoch,
+    String,
+    Order,
+    Order,
+    ResultFile,
+)> {
+    let (root, db, mut e, ticket, old, order, mut r) = tests::fixture()?;
+    reserve(&db, &mut e, &ticket, old.id, &order)?;
+    private(&order.plan.root)?;
+    cleanup::created(&order)?;
+    publish(&order.dir.join("order.json"), &serde_json::to_vec(&order)?)?;
+    r.safe = true;
+    r.exit = Some(0);
+    r.error = None;
+    r.result = json!({"diagnostic":true});
+    publish(&order.dir.join("result.json"), &serde_json::to_vec(&r)?)?;
+    finish(&db, &mut e, &order, Some(&r))?;
+    Ok((root, db, e, ticket, old, order, r))
 }
 
 #[cfg(test)]

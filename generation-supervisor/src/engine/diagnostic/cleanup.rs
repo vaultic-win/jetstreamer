@@ -17,6 +17,16 @@ struct Claim {
     spec: String,
     directory: Scratch,
 }
+impl Claim {
+    fn capture(order: &Order) -> Result<Self> {
+        Ok(Self {
+            operation: order.id,
+            epoch: order.plan.epoch,
+            spec: order.digest()?,
+            directory: Scratch::capture(&order.plan.root)?,
+        })
+    }
+}
 /// Called by the guardian immediately after mkdir, before the first byte of
 /// the private copy. An older guardian never provided this identity.
 pub(crate) fn created(order: &Order) -> Result<()> {
@@ -24,12 +34,7 @@ pub(crate) fn created(order: &Order) -> Result<()> {
         matches!(order.action, Action::DiagnosticReplay { .. }),
         "not diagnostic"
     );
-    let claim = Claim {
-        operation: order.id,
-        epoch: order.plan.epoch,
-        spec: order.digest()?,
-        directory: Scratch::capture(&order.plan.root)?,
-    };
+    let claim = Claim::capture(order)?;
     publish(
         &order.dir.join("workspace.json"),
         &serde_json::to_vec(&claim)?,
@@ -114,6 +119,38 @@ fn read_private(order: &Order, name: &str) -> Result<Vec<u8>> {
 }
 pub(super) fn claim_hash(order: &Order) -> Result<String> {
     Ok(sha(read_private(order, "workspace.json")?))
+}
+
+pub(super) fn status_workspace(order: &Order, owner: &Owner) -> Result<()> {
+    let claim = Claim::capture(order)?;
+    ensure!(
+        owner.matched
+            && !owner.remote
+            && owner.host == order.node
+            && owner.boot == order.boot
+            && owner.unit == order.unit()
+            && owner.cgroup.ends_with(&format!("/{}", owner.unit))
+            && owner.phase == order.action.initial().name()
+            && owner.observed >= order.issued
+            && read_private(order, "owner.json")? == serde_json::to_vec(owner)?
+            && sha(read_private(order, "order.json")?) == claim.spec
+            && read_private(order, "workspace.json")? == serde_json::to_vec(&claim)?,
+        "diagnostic status owner or workspace changed"
+    );
+    Ok(())
+}
+
+// The scoped branch of verified authenticates the creation receipt without
+// opening the scratch directory. Never use the legacy supersession route.
+pub(super) fn status_drain_hash(db: &State, order: &Order) -> Result<String> {
+    ensure!(
+        order.plan.root == workspace(db, order.plan.epoch, order.id)
+            && !order.dir.join("drain.json").try_exists()?,
+        "unexpected diagnostic status layout"
+    );
+    order.replay_node()?;
+    let (_, digest, _) = verified(db, order, None)?;
+    Ok(digest)
 }
 
 fn verified(db: &State, order: &Order, prior: Option<&Value>) -> Result<(Scratch, String, Value)> {
@@ -350,6 +387,68 @@ mod tests {
     use super::*;
 
     #[test]
+    fn status_claim_requires_the_open_ticket_owner_and_original_scratch() -> Result<()> {
+        let (_t, db, mut e, ticket, old, order, r) = fixture()?;
+        reserve(&db, &mut e, &ticket, old.id, &order)?;
+        publish(&order.dir.join("order.json"), &serde_json::to_vec(&order)?)?;
+        publish(
+            &order.dir.join("owner.json"),
+            &serde_json::to_vec(&r.owner)?,
+        )?;
+        e.owner = Some(r.owner.clone());
+        db.save(&mut e, "diagnostic_running")?;
+        private(&order.plan.root)?;
+        assert!(status_claim(&db, &e, &order).is_err());
+        created(&order)?;
+        assert_eq!(status_claim(&db, &e, &order)?, (old.id, ticket.clone()));
+        let mut wrong = e.clone();
+        wrong.since += 1;
+        assert!(status_claim(&db, &wrong, &order).is_err());
+        wrong = e.clone();
+        wrong.owner.as_mut().unwrap().iid = Uuid::new_v4().simple().to_string();
+        assert!(status_claim(&db, &wrong, &order).is_err());
+        wrong = e.clone();
+        wrong.held = true;
+        assert!(status_claim(&db, &wrong, &order).is_err());
+        let moved = order.plan.root.with_file_name("moved");
+        fs::rename(&order.plan.root, &moved)?;
+        private(&order.plan.root)?;
+        assert!(status_claim(&db, &e, &order).is_err());
+        fs::remove_dir(&order.plan.root)?;
+        fs::rename(moved, &order.plan.root)?;
+        assert!(status_claim(&db, &e, &order).is_ok());
+        db.conn
+            .execute("UPDATE tickets SET result='{}' WHERE id=?", [ticket])?;
+        assert!(status_claim(&db, &e, &order).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn diagnostic_status_drain_survives_retirement_and_a_new_attempt() -> Result<()> {
+        let (_t, db, mut e, ticket, old, order, r) = closed_status_fixture()?;
+        let result_sha = sha(serde_json::to_vec(&r)?);
+        let expected = status_drain(&db, &order, &result_sha, old.id, &ticket)?;
+        assert_eq!(expected.path, order.dir.join("diagnostic-drain.json"));
+        expected.verify()?;
+        retire(&db, &order, i64::MAX, || Ok(()))?;
+        assert!(!order.plan.root.exists());
+        db.conn
+            .execute("UPDATE tickets SET result='{}' WHERE id=?", [&ticket])?;
+        e.attempt += 1;
+        db.save(&mut e, "retry")?;
+        assert_eq!(
+            status_drain(&db, &order, &result_sha, old.id, &ticket)?,
+            expected
+        );
+        assert!(status_drain(&db, &order, &sha("other"), old.id, &ticket).is_err());
+        assert!(status_drain(&db, &order, &result_sha, order.id, &ticket).is_err());
+        assert!(status_drain(&db, &order, &result_sha, old.id, "other").is_err());
+        fs::rename(&expected.path, order.dir.join("drain.json"))?;
+        assert!(status_drain(&db, &order, &result_sha, old.id, &ticket).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn restart_cannot_forget_disposal_or_delete_evidence_or_a_later_tree() -> Result<()> {
         let (_t, db, mut e, ticket, old, order, r) = fixture()?;
         let id = order.id;
@@ -412,6 +511,9 @@ mod tests {
                 }
                 _ => {}
             }
+            assert!(
+                status_drain(&db, &order, &sha(serde_json::to_vec(&r)?), old.id, &ticket).is_err()
+            );
             assert!(retire(&db, &order, i64::MAX, || panic!()).is_err());
             assert!(order.plan.root.exists());
             assert!(get::<Value>(&db.conn, &marker(order.id))?.is_none());

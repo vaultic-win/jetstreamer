@@ -250,12 +250,26 @@ fn request(db: &State, s: &Store<'_>, a: &Artifact) -> Result<Option<Pin>> {
         manifest: a.manifest.digest()?,
         generation: db.generation,
     };
-    if e.status.as_ref().is_some_and(|status| {
-        !status["file"].is_null()
-            || status["operation_id"] != json!(old.id)
-            || status["origin_attempt"] != e.attempt
-    }) || !pin.current(db, &e, a)?
-    {
+    if let Some(status) = &e.status {
+        if !status["file"].is_null() || status["origin_attempt"] != e.attempt {
+            return Ok(None);
+        }
+        if let Some(diag) = status.get("diagnostic") {
+            // A private reproduction can own dashboard progress while the
+            // original failed replay still owns the recoverable input.
+            if diag["original"] != json!(old.id)
+                || diag["ticket"] != pin.ticket
+                || status.get("predecessor_sha256").is_some()
+                || crate::r2::export_predecessor(db, &e)?["drain"]["diagnostic_drain_sha256"]
+                    .is_null()
+            {
+                return Ok(None);
+            }
+        } else if status["operation_id"] != json!(old.id) {
+            return Ok(None);
+        }
+    }
+    if !pin.current(db, &e, a)? {
         return Ok(None);
     }
     s.verify_dir(a)?;

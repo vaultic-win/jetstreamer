@@ -113,6 +113,23 @@ and a fresh matching pair. The separate `retire_inactive` API requires
 terminal and drain evidence plus a caller-supplied all-host inactivity check,
 including on recovery. A missing local PID never authorizes removal.
 
+### Diagnostic replay status
+
+While a repair runs a private diagnostic, the controller reports `replay`
+only after fresh slot progress from the live child. It checks the active
+ticket, worker identity and private workspace and measures the epoch’s
+actual JET bytes. The clock starts with that diagnostic invocation.
+The estimated arrival includes the remaining diagnostic, a fresh production
+run and delivery through checksum publication. A queued ticket, setup copy
+or stale sample cannot take ownership. A missed sample is retried on the
+next fresh tick.
+
+Only progress metadata leaves the host. Diagnostic files remain in the
+private workspace and never satisfy production or delivery gates. The
+controller preserves the original production file identity separately.
+When status ownership changes again, it verifies the diagnostic result
+and physical drain, even if the scratch directory has already been retired.
+
 ## Delivery and recovery
 
 Each guardian holds an exclusive epoch lock through verification, upload,

@@ -484,6 +484,11 @@ impl StatusOperation {
                     && (history.last.is_none() || history.throttled.is_some()),
                 "status send already recorded; authenticate outcome"
             );
+            // Only the controller tracks an unsent request in SQLite and
+            // revalidates the worker before resuming it. Check that claim
+            // before journaling a potential PUT. Keep the direct caller's
+            // one-shot fence and never roll back a consumed retry.
+            let new_report = sent.is_none() && retry.is_some() && action.proposal().is_some();
             let request = if let Some(request) = sent {
                 let authorize =
                     retry.context("unresolved status request, recheck operation before retry")?;
@@ -519,9 +524,14 @@ impl StatusOperation {
                 request
             } else {
                 ensure!(uncertain.is_none(), "unexpected status transport record");
+                if new_report {
+                    check()?;
+                }
                 commit(dir, "request.json", &serde_json::to_vec(&intent)?)?
             };
-            check()?;
+            if !new_report {
+                check()?;
+            }
             let result = match client.change(n, before, action.proposal()) {
                 Ok(value) => value,
                 Err(err) => {
@@ -690,6 +700,46 @@ mod tests {
         sample.elapsed_execution_millis += 2000;
         sample.jet_size_bytes += 33;
         sample
+    }
+
+    #[test]
+    fn rejected_handoff_before_send_never_leaves_an_uncertain_request() -> Result<()> {
+        let create = tmp();
+        let replace = tmp();
+        let b = Disposable::empty();
+        let old = put(create.path(), &b, &op(1), &status(), None)?;
+        let mut handoff = op(2);
+        handoff.owner = "b".repeat(32);
+        handoff.origin = handoff.owner.clone();
+        handoff.handoff_sha256 = Some("4".repeat(64));
+        let mut checks = 0;
+        let dir = replace.path();
+        let sample = replacement();
+        let send = |check: &mut dyn FnMut() -> Result<()>| {
+            handoff.apply_checked(
+                dir,
+                &b,
+                Some(&old),
+                Action::Publish(&sample),
+                check,
+                Some(&|_, _| panic!("an unsent report must not consume a retry")),
+            )
+        };
+        let changed = send(&mut || {
+            checks += 1;
+            ensure!(checks != 3, "worker exited");
+            Ok(())
+        });
+        assert_eq!(changed.unwrap_err().to_string(), "worker exited");
+        assert!(dir.join("intent.json").is_file());
+        assert!(!dir.join("request.json").exists());
+        assert_eq!(b.writes.get(), 1);
+        assert!(send(&mut || anyhow::bail!("still fenced")).is_err());
+        assert_eq!(b.writes.get(), 1);
+        let done = send(&mut || Ok(()))?;
+        assert_eq!(handoff.owned(done)?.validated()?, sample);
+        assert_eq!(b.writes.get(), 2);
+        Ok(())
     }
 
     #[test]

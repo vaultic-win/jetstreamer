@@ -3,7 +3,8 @@
 use super::journal::{existing, private_dir};
 use super::*;
 use crate::{
-    executor::{Check, Order},
+    engine::diagnostic,
+    executor::{Action, Check, Order},
     planner::{self, Plan},
     state::{self, Epoch, Owner, Phase, State},
     storage::{Kind, Store},
@@ -120,6 +121,7 @@ fn delivery_phase(e: &Epoch, directory: &Path) -> Result<Option<StatusPhase>> {
 fn active_phase(e: &Epoch, directory: &Path) -> Result<Option<StatusPhase>> {
     Ok(Some(match e.phase {
         Phase::Warmup | Phase::Generate => StatusPhase::Replay,
+        Phase::Repair if live_diagnostic(e, state::now()) => StatusPhase::Replay,
         Phase::Preflight | Phase::Acquire => StatusPhase::Verification,
         Phase::LocalChecks | Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit => {
             // The first potentially multi-hour phase inside sync is local
@@ -130,11 +132,125 @@ fn active_phase(e: &Epoch, directory: &Path) -> Result<Option<StatusPhase>> {
     }))
 }
 
+fn live_diagnostic(e: &Epoch, now: i64) -> bool {
+    !e.held
+        && e.owner.as_ref().is_some_and(|o| o.matched && !o.remote)
+        && e.sample.fresh_through(now).is_some()
+        && planner::diagnostic_generating(e, now)
+}
+
+// R2 observations can outlast the original progress sample. Require fresh
+// slot movement in the guardian's own reread, not just a recent heartbeat.
+fn diagnostic_advance(e: &Epoch, sample: &state::Sample, now: i64) -> bool {
+    if sample.target != e.sample.target
+        || sample
+            .slot
+            .zip(e.sample.slot)
+            .is_none_or(|(current, last)| current < last)
+        || sample.diagnostic_progress_at < e.sample.diagnostic_progress_at
+    {
+        return false;
+    }
+    let mut updated = e.clone();
+    updated.sample = sample.clone();
+    live_diagnostic(&updated, now)
+}
+
+// A reproduction can supply live dashboard measurements, never a completed
+// production stage. Require the planner to budget both runs through commit.
+fn diagnostic_forecast(e: &Epoch, at: i64, row: &planner::Forecast) -> bool {
+    let stages = &row.stages;
+    at >= e.since
+        && e.owner.as_ref().is_some_and(|owner| row.host == owner.host)
+        && row.epoch == e.epoch
+        && stages
+            .first()
+            .is_some_and(|stage| stage.phase == Phase::Repair)
+        && stages.iter().any(|stage| stage.phase == Phase::Generate)
+        && stages
+            .last()
+            .is_some_and(|stage| stage.phase == Phase::Commit && stage.end == row.eta)
+}
+
 type Measurement = (u64, Option<Value>);
+
+// An archive first appearing between the zero-byte measurement and the
+// conditional write is allowed. A replaced child or pinned inode is not.
+fn diagnostic_continues(previous: &Value, current: &Value, bytes: u64) -> bool {
+    if !previous.is_object() || !current.is_object() {
+        return false;
+    }
+    let mut expected = previous.clone();
+    if bytes == 0 && previous.get("file").is_some_and(Value::is_null) {
+        expected["file"] = current["file"].clone();
+    }
+    expected == *current
+}
+
+fn matches_measurement(previous: &Option<Value>, current: &Option<Value>, bytes: u64) -> bool {
+    match (previous, current) {
+        (Some(a), Some(b)) if a.get("diagnostic").is_some() => {
+            diagnostic_continues(&a["diagnostic"], &b["diagnostic"], bytes)
+        }
+        _ => previous == current,
+    }
+}
+
+// This pin is private evidence for the status request only. The operation
+// UUID is local to the scratch copy, never a production artifact ID.
+fn diagnostic_output(db: &State, e: &Epoch, order: &Order) -> Result<Option<Measurement>> {
+    let (original, ticket) = diagnostic::status_claim(db, e, order)?;
+    let Check::Running(owner, Some(progress)) = order.check()? else {
+        return Ok(None);
+    };
+    ensure!(
+        Some(owner.as_ref()) == e.owner.as_ref(),
+        "wrong diagnostic owner"
+    );
+    if progress.phase != Phase::Generate
+        || !diagnostic_advance(e, &progress.sample, state::now())
+        || !progress.live_child(&owner)?
+    {
+        return Ok(None);
+    }
+    private_dir(&order.plan.cache_path())?;
+    private_dir(&order.plan.output_dir())?;
+    let sample = sample_cohort(db, e, order.id, order, progress.child);
+    if !progress.live_child(&owner)? {
+        return Ok(None);
+    }
+    let Some((size, file)) = sample? else {
+        return Ok(None);
+    };
+    ensure!(
+        diagnostic::status_claim(db, e, order)? == (original, ticket.clone()),
+        "diagnostic workspace changed"
+    );
+    let pin = json!({"original":original, "ticket":ticket, "operation":order.id,
+        "child":progress.child, "ticks":progress.child_ticks, "file":file});
+    if let Some(last) = &e.status
+        && last["operation_id"] == json!(order.id)
+    {
+        ensure!(
+            diagnostic_continues(
+                &last["diagnostic"],
+                &pin,
+                last["payload"]["jet_size_bytes"]
+                    .as_u64()
+                    .context("missing prior diagnostic size")?
+            ),
+            "diagnostic status identity changed"
+        );
+    }
+    Ok(Some((size, Some(json!({"diagnostic":pin})))))
+}
 
 /// None defers a sample without creating a status intent. A measured zero
 /// means the authenticated attempt has no archive yet or it is still empty.
 fn storage_output(db: &State, e: &Epoch, order: &Order) -> Result<Option<Measurement>> {
+    if e.phase == Phase::Repair {
+        return diagnostic_output(db, e, order);
+    }
     let store = Store::open(
         &db.conn,
         &db.config.node,
@@ -195,6 +311,22 @@ fn sample_replay(
         store.attempt_path(cache, Kind::Cache, e)? == plan.cache_path(),
         "wrong order cache"
     );
+    let sample = sample_cohort(db, e, id, order, child)?;
+    ensure!(
+        store.path(cache)? == plan.cache_path(),
+        "managed cache moved during measurement"
+    );
+    Ok(sample)
+}
+
+fn sample_cohort(
+    db: &State,
+    e: &Epoch,
+    id: Uuid,
+    order: &Order,
+    child: u32,
+) -> Result<Option<Measurement>> {
+    let plan = &order.plan;
     let path = plan.archive_path();
     let published = !missing(&path)?;
     let sample = (|| -> Result<Measurement> {
@@ -213,8 +345,7 @@ fn sample_replay(
         };
         let measurement = sample_output(db, e, id, dir)?;
         ensure!(
-            store.path(cache)? == plan.cache_path()
-                && plan.staged_archives(child, order.issued)? == staged,
+            plan.staged_archives(child, order.issued)? == staged,
             "cohort changed during measurement"
         );
         Ok(measurement)
@@ -240,7 +371,18 @@ fn sample_output(db: &State, e: &Epoch, id: Uuid, dir: &Path) -> Result<Measurem
     let prior = e
         .status
         .as_ref()
-        .filter(|v| v["origin_attempt"] == e.attempt && !v["file"].is_null());
+        .filter(|v| v["origin_attempt"] == e.attempt)
+        .and_then(|v| {
+            let pin = if e.phase == Phase::Repair {
+                if v["operation_id"] != json!(id) {
+                    return None;
+                }
+                &v["diagnostic"]["file"]
+            } else {
+                &v["file"]
+            };
+            (!pin.is_null()).then_some((pin, &v["payload"]["jet_size_bytes"]))
+        });
     let sealed = matches!(
         e.phase,
         Phase::LocalChecks | Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit
@@ -252,11 +394,8 @@ fn sample_output(db: &State, e: &Epoch, id: Uuid, dir: &Path) -> Result<Measurem
                 "archive present before the producer started"
             );
             let identity = json!({"dev":m.dev(),"inode":m.ino(),"artifact":id});
-            if let Some(old) = prior {
-                ensure!(
-                    old["file"] == identity,
-                    "archive replaced since previous sample"
-                );
+            if let Some((old, _)) = prior {
+                ensure!(*old == identity, "archive replaced since previous sample");
             }
             let output = if sealed {
                 let a = state::get::<crate::replay::Archive>(
@@ -290,11 +429,9 @@ fn sample_output(db: &State, e: &Epoch, id: Uuid, dir: &Path) -> Result<Measurem
         Err(err) => return Err(err).context("expected archive is inaccessible or missing"),
     };
     let size = measure_output(dir, e.epoch, expected)?;
-    if let Some(previous) = prior {
+    if let Some((_, previous)) = prior {
         ensure!(
-            previous["payload"]["jet_size_bytes"]
-                .as_u64()
-                .is_some_and(|old| size >= old),
+            previous.as_u64().is_some_and(|old| size >= old),
             "archive shrank since previous sample"
         );
     }
@@ -346,7 +483,7 @@ fn assert_current(db: &State, e: &Epoch, live: Option<&Owner>) -> Result<Option<
         let order: crate::executor::Order = serde_json::from_str(&spec)?;
         let initial = match e.phase {
             Phase::Preflight | Phase::Acquire => e.phase,
-            Phase::Warmup | Phase::Generate => Phase::Warmup,
+            Phase::Warmup | Phase::Generate | Phase::Repair => Phase::Warmup,
             Phase::LocalChecks
             | Phase::Upload
             | Phase::Readback
@@ -366,11 +503,20 @@ fn assert_current(db: &State, e: &Epoch, live: Option<&Owner>) -> Result<Option<
                 && started <= o.observed
                 && o.observed <= state::now()
                 && order.action.initial() == initial
-                && json!(initial) == kind
+                && matches!(order.action, Action::DiagnosticReplay { .. })
+                    == (e.phase == Phase::Repair)
+                && (if e.phase == Phase::Repair {
+                    kind == "diagnostic"
+                } else {
+                    json!(initial) == kind
+                })
                 && o.phase == initial.name(),
             "missing or expired effect"
         );
-        if let crate::executor::Action::Deliver { plan, verify, .. } = &order.action {
+        if e.phase == Phase::Repair {
+            diagnostic::status_claim(db, e, &order)?;
+        }
+        if let Action::Deliver { plan, verify, .. } = &order.action {
             ensure!(
                 !*verify
                     && plan.generation == u64::try_from(generation)?
@@ -394,7 +540,14 @@ fn timestamp(ts: i64) -> Result<DateTime<Utc>> {
 
 // Match the guardian's actual result and the controller's independent
 // cgroup-drain evidence. Mere absence from the active queue is insufficient.
-fn drained(db: &State, n: u64, id: Uuid, attempt: u64, iid: Option<&str>) -> Result<Value> {
+fn drained(
+    db: &State,
+    n: u64,
+    id: Uuid,
+    attempt: u64,
+    iid: Option<&str>,
+    diagnostic_pin: Option<&Value>,
+) -> Result<Value> {
     let (spec, raw): (String, String) = db.conn.query_row(
         "SELECT spec,result FROM effects WHERE epoch=? AND id=? AND result IS NOT NULL",
         params![n, id.to_string()],
@@ -425,6 +578,33 @@ fn drained(db: &State, n: u64, id: Uuid, attempt: u64, iid: Option<&str>) -> Res
     };
     terminal.verify()?;
     let expected = json!({"id":id,"epoch":n,"owner":result.owner,"exit":result.exit,"physically_drained":true,"result_sha256":terminal.sha256});
+    if matches!(order.action, Action::DiagnosticReplay { .. }) {
+        let pin = diagnostic_pin.context("missing diagnostic predecessor")?;
+        ensure!(
+            iid.is_some() && pin["operation"] == json!(id),
+            "wrong diagnostic predecessor"
+        );
+        let drain = diagnostic::status_drain(
+            db,
+            &order,
+            &terminal.sha256,
+            serde_json::from_value(pin["original"].clone())?,
+            pin["ticket"]
+                .as_str()
+                .context("missing diagnostic ticket")?,
+        )?;
+        // The transfer carries the same small owner summary, plus the real
+        // diagnostic drain digest. Never mint a production drain on disk.
+        let mut summary = expected;
+        summary["diagnostic_drain_sha256"] = json!(drain.sha256);
+        return Ok(
+            json!({"owner":result.owner,"terminal":terminal,"drain":drain,"summary":summary}),
+        );
+    }
+    ensure!(
+        diagnostic_pin.is_none(),
+        "diagnostic status names a production order"
+    );
     let drain = Bound {
         path: root.join("drain.json"),
         sha256: digest(&serde_json::to_vec(&expected)?),
@@ -471,7 +651,17 @@ impl Predecessor {
                 && !owner.remote
                 && owner.iid == old.owner
                 && lower_hex(&owner.iid, 32)
-                && status["origin_attempt"] == self.attempt,
+                && status["origin_attempt"] == self.attempt
+                && match (
+                    status.get("diagnostic"),
+                    self.drain.get("diagnostic_drain_sha256")
+                ) {
+                    (None, None) => true,
+                    (Some(pin), Some(sha)) =>
+                        pin["operation"] == json!(id)
+                            && sha.as_str().is_some_and(|s| lower_hex(s, 64)),
+                    _ => false,
+                },
             "different status predecessor drain"
         );
         let receipt: Value = serde_json::from_str(&self.receipt)?;
@@ -520,7 +710,14 @@ fn predecessor(db: &State, e: &Epoch, old: &OwnedStatus) -> Result<Value> {
     }
     let id = serde_json::from_value(last["operation_id"].clone())?;
     let attempt = last["origin_attempt"].as_u64().context("attempt")?;
-    drained(db, e.epoch, id, attempt, Some(&old.owner))
+    drained(
+        db,
+        e.epoch,
+        id,
+        attempt,
+        Some(&old.owner),
+        last.get("diagnostic"),
+    )
 }
 
 pub(crate) fn export_predecessor(db: &State, e: &Epoch) -> Result<Value> {
@@ -542,11 +739,17 @@ pub(crate) fn export_predecessor(db: &State, e: &Epoch) -> Result<Value> {
     }
     let checked = predecessor(db, e, &old)?;
     let drain: Bound = serde_json::from_value(checked["drain"].clone())?;
+    let (drain, drain_sha256) = if let Some(summary) = checked.get("summary") {
+        drain.verify()?;
+        (summary.clone(), digest(&serde_json::to_vec(summary)?))
+    } else {
+        (serde_json::from_slice(&drain.read()?)?, drain.sha256)
+    };
     let proof = Predecessor {
         receipt: String::from_utf8(old.receipt.read()?)?,
         attempt: last["origin_attempt"].as_u64().context("attempt")?,
-        drain: serde_json::from_slice(&drain.read()?)?,
-        drain_sha256: drain.sha256,
+        drain,
+        drain_sha256,
     };
     ensure!(
         proof.check(e, &old)? <= status_generation(db, e.epoch)?,
@@ -607,6 +810,11 @@ pub(crate) fn import_predecessor(db: &State, e: &mut Epoch, proof: &Value) -> Re
     // An inode on the previous host cannot identify a restored local output.
     record["file"] = Value::Null;
     Ok(())
+}
+
+fn missed_diagnostic_cut(c: &rusqlite::Connection, previous: &EpochStatus) -> Result<bool> {
+    let sampled = DateTime::parse_from_rfc3339(&previous.sampled_at_utc)?.timestamp();
+    Ok(state::get::<i64>(c, "status_inventory_at")?.is_some_and(|at| sampled < at))
 }
 
 fn candidate(
@@ -671,6 +879,9 @@ fn candidate(
                 .iter()
                 .find(|f| f.epoch == epoch)
                 .context("incomplete status forecast")?;
+            if e.phase == Phase::Repair && !diagnostic_forecast(e, plan.at, row) {
+                return Ok(None);
+            }
             let forecast = timestamp(row.eta)?;
             if !cycle
                 && !transferred
@@ -682,6 +893,10 @@ fn candidate(
                     && previous.phase == phase
                     && eta.timestamp() > now
                     && eta.timestamp().abs_diff(row.eta) < 1800
+                    // If a scheduled cut caught a stale diagnostic sample,
+                    // catch up on the next fresh tick without a second audit.
+                    && (e.phase != Phase::Repair
+                        || !missed_diagnostic_cut(&db.conn, previous)?)
                 {
                     return Ok(None);
                 }
@@ -693,7 +908,8 @@ fn candidate(
             let order = assert_current(db, e, Some(o))?.context("missing active order")?;
             let producer = matches!(e.phase, Phase::Warmup | Phase::Generate);
             let retain = last.filter(|v| {
-                v["origin_attempt"] == e.attempt
+                e.phase != Phase::Repair
+                    && v["origin_attempt"] == e.attempt
                     && ((!transferred && v["owner_iid"] == o.iid)
                         || (!producer && v["producer_clock"] == true))
             });
@@ -764,7 +980,7 @@ fn candidate(
         let handoff_sha256 = if let Some(previous) = transfer {
             let predecessor = predecessor(db, e, previous)?;
             let completed = if landing.is_some() {
-                Some(drained(db, epoch, operation_id, e.attempt, None)?)
+                Some(drained(db, epoch, operation_id, e.attempt, None, None)?)
             } else {
                 None
             };
@@ -884,7 +1100,8 @@ fn retry_claim(
     let order = assert_current(db, e, Some(owner))?.context("missing live order")?;
     let (size, identity) = storage_output(db, e, &order)?.context("status output unavailable")?;
     ensure!(
-        identity == *file && size >= status.jet_size_bytes,
+        matches_measurement(file, &identity, status.jet_size_bytes)
+            && size >= status.jet_size_bytes,
         "status retry output changed"
     );
     status_generation(db, e.epoch)
@@ -927,7 +1144,8 @@ fn retry_evidence(
             && sampled <= now
             && status.landing()?.timestamp() > now
             && (0..=1800).contains(&(now - plan.at))
-            && latest.eta > now,
+            && latest.eta > now
+            && (e.phase != Phase::Repair || diagnostic_forecast(e, plan.at, latest)),
         "status retry no longer current"
     );
     let evidence = |kind: &str, sha: &str| -> Result<Value> {
@@ -955,6 +1173,19 @@ fn retry_evidence(
         "unbound retry evidence"
     );
     Ok(())
+}
+
+// Recover a sent request from the journal even if the worker has since
+// exited. Keep its scratch inode separate from production custody.
+fn separate_diagnostic_pin(e: &Epoch, record: &mut Value) {
+    if let Some(pin) = record["file"].get("diagnostic").cloned() {
+        record["diagnostic"] = pin;
+        record["file"] = e
+            .status
+            .as_ref()
+            .filter(|last| last["origin_attempt"] == record["origin_attempt"])
+            .map_or(Value::Null, |last| last["file"].clone());
+    }
 }
 
 fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> Result<bool> {
@@ -1032,7 +1263,19 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
         };
         let mut check = || {
             if current || retrying.get() {
-                assert_current(db, e, e.owner.as_ref())?;
+                let checked = assert_current(db, e, e.owner.as_ref())?;
+                // retry_claim already remeasures progress immediately before
+                // consuming a retry. Afterwards only the writer fence applies.
+                if e.phase == Phase::Repair && !sent {
+                    let order = checked.context("missing diagnostic owner")?;
+                    let (size, pin) = diagnostic_output(db, e, &order)?
+                        .context("diagnostic child unavailable")?;
+                    ensure!(
+                        matches_measurement(&file, &pin, status.jet_size_bytes)
+                            && size >= status.jet_size_bytes,
+                        "diagnostic output changed before status update"
+                    );
+                }
             } else {
                 // Observation alone never grants send authority. An explicit
                 // review is scoped to one request and one successor writer.
@@ -1059,10 +1302,11 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
         let owned = outcome?;
         // Preserve the exact original sample on recovery, then force a fresh
         // measured update on the next normal pass even if ETA barely moved.
-        let record = json!({"refresh_after_recovery":sent,"payload":status,"sampled_at_utc":status.sampled_at_utc,"owned":owned,
+        let mut record = json!({"refresh_after_recovery":sent,"payload":status,"sampled_at_utc":status.sampled_at_utc,"owned":owned,
             "etag":owned.object.etag,"sha256":digest(&owned.object.bytes),"origin_iid":p.op.origin,
             "owner_iid":p.op.owner,"origin_started":p.origin_started,"origin_attempt":p.attempt,
             "operation_id":p.operation_id,"producer_clock":p.producer_clock,"file":file});
+        separate_diagnostic_pin(e, &mut record);
         (owned.receipt, Some(record))
     } else {
         if p.op.generation != generation && !sent {
@@ -1122,7 +1366,7 @@ fn completed_intake(db: &State, e: &Epoch) -> Result<bool> {
         return Ok(false);
     }
     let id = id.parse()?;
-    drained(db, e.epoch, id, e.attempt, None)?;
+    drained(db, e.epoch, id, e.attempt, None, None)?;
     if let Some(owned) = prior(e)? {
         owned.validated()?;
         let Some(status) = &e.status else {
@@ -1498,6 +1742,238 @@ mod tests {
         Ok(())
     }
 
+    // No credential or controller lock needed. Exercise workspace and drain
+    // checks on a single read-only cut, without ever creating a status intent.
+    #[test]
+    #[ignore = "requires an active local diagnostic and its private state directory"]
+    fn live_diagnostic_status_inputs() -> Result<()> {
+        let path = std::env::var_os("GS_DIAGNOSTIC_STATE").context("missing state path")?;
+        let db = State::open(Path::new(&path), None, false)?;
+        db.conn.execute_batch("PRAGMA query_only=ON; BEGIN")?;
+        let plan = planner::latest(&db.conn)?.context("missing plan")?;
+        let mut count = 0;
+        for e in db.epochs()?.into_iter().filter(planner::diagnostic_replay) {
+            let id = e.operation.unwrap();
+            let order: Order = serde_json::from_str(&db.conn.query_row::<String, _, _>(
+                "SELECT spec FROM effects WHERE epoch=? AND id=? AND result IS NULL",
+                params![e.epoch, id.to_string()],
+                |r| r.get(0),
+            )?)?;
+            let owner = e.owner.as_ref().context("missing owner")?;
+            ensure!(crate::executor::is_live(owner), "guardian exited");
+            let now = state::now();
+            let row = plan
+                .epochs
+                .iter()
+                .find(|r| r.epoch == e.epoch)
+                .context("missing row")?;
+            ensure!(
+                diagnostic_forecast(&e, plan.at, row),
+                "missing diagnostic budget for {}",
+                e.epoch
+            );
+            ensure!(
+                active_phase(&e, &order.dir)? == Some(StatusPhase::Replay),
+                "stale diagnostic {}",
+                e.epoch
+            );
+            let (size, pin) = storage_output(&db, &e, &order)?.context("missing measurement")?;
+            let status = EpochStatus::measured(
+                e.epoch,
+                size,
+                timestamp(owner.observed)?,
+                timestamp(now)?,
+                timestamp(row.eta)?,
+                StatusPhase::Replay,
+            )?;
+            status.validate(e.epoch, false)?;
+            if let Some(old) = prior(&e)? {
+                old.validated()?;
+                if old.owner != owner.iid {
+                    predecessor(&db, &e, &old)?;
+                }
+            }
+            ensure!(
+                pin.context("missing diagnostic identity")?["diagnostic"]["operation"] == json!(id),
+                "wrong status pin"
+            );
+            eprintln!(
+                "epoch {} measured {} bytes, planned through {}",
+                e.epoch, size, row.eta
+            );
+            count += 1;
+        }
+        ensure!(count > 0, "no current diagnostics");
+        Ok(())
+    }
+
+    #[test]
+    fn only_current_diagnostic_generation_can_use_a_full_repair_forecast() -> Result<()> {
+        let root = tmp();
+        let db = controller(root.path(), "test")?;
+        let now = state::now();
+        let mut e = db.epoch(253)?;
+        let (id, owner) = closed_effect(&db, &e)?;
+        e.phase = Phase::Repair;
+        e.operation = Some(id);
+        e.owner = Some(owner);
+        e.since = now - 100;
+        e.sample.at = now;
+        e.sample.slot = Some(e.epoch * planner::SLOTS + 99);
+        e.sample.target = Some((e.epoch + 1) * planner::SLOTS - 1);
+        assert!(!live_diagnostic(&e, now));
+        e.sample.diagnostic_progress_at = Some(now);
+        assert!(live_diagnostic(&e, now));
+        assert!(!live_diagnostic(&e, now + state::Sample::FRESH_SECS + 1));
+        let mut later = e.sample.clone();
+        later.at = now + state::Sample::FRESH_SECS + 1;
+        assert!(!diagnostic_advance(&e, &later, later.at));
+        later.slot = Some(e.sample.slot.unwrap() + 1);
+        later.diagnostic_progress_at = Some(later.at);
+        assert!(diagnostic_advance(&e, &later, later.at));
+        later.slot = Some(e.sample.slot.unwrap() - 1);
+        assert!(!diagnostic_advance(&e, &later, later.at));
+        later.slot = e.sample.slot;
+        later.target = Some(0);
+        assert!(!diagnostic_advance(&e, &later, later.at));
+        for i in 0..7 {
+            let mut wrong = e.clone();
+            match i {
+                0 => wrong.operation = None,
+                1 => wrong.held = true,
+                2 => wrong.imported = true,
+                3 => wrong.owner.as_mut().unwrap().remote = true,
+                4 => wrong.sample.diagnostic_progress_at = Some(e.since - 1),
+                5 => wrong.sample.target = Some(0),
+                _ => wrong.owner = None,
+            }
+            assert!(!live_diagnostic(&wrong, now));
+        }
+        let limits = planner::Limits::default();
+        let host = planner::Host {
+            free: 3_000_000_000_000,
+            disk_capacity: None,
+            ram: 1 << 40,
+            cores: (0..64).collect(),
+            map_limit: limits.vm_maps,
+            boot: e.owner.as_ref().unwrap().boot.clone(),
+        };
+        let campaign = state::Campaign::new(
+            db.config.node.clone(),
+            e.epoch,
+            e.epoch,
+            db.config.root.clone(),
+        )?;
+        let plan = planner::forecast(
+            &campaign,
+            std::slice::from_ref(&e),
+            &limits,
+            &host,
+            &[],
+            false,
+            now,
+        )?;
+        let row = &plan.epochs[0];
+        assert!(diagnostic_forecast(&e, now, row));
+        assert!(!diagnostic_forecast(&e, e.since - 1, row));
+        for phase in [Phase::Repair, Phase::Generate, Phase::Commit] {
+            let mut incomplete = row.clone();
+            incomplete.stages.retain(|s| s.phase != phase);
+            assert!(!diagnostic_forecast(&e, now, &incomplete));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn first_file_can_appear_during_diagnostic_status_revalidation() {
+        let empty = Some(json!({"diagnostic":{"operation":"a","child":11,"ticks":4,"file":null}}));
+        let first =
+            Some(json!({"diagnostic":{"operation":"a","child":11,"ticks":4,"file":{"inode":5}}}));
+        assert!(matches_measurement(&empty, &first, 0));
+        assert!(!matches_measurement(&empty, &first, 1));
+        assert!(!matches_measurement(&first, &empty, 0));
+        for field in ["operation", "child", "ticks"] {
+            let mut changed = first.clone();
+            changed.as_mut().unwrap()["diagnostic"][field] = json!(999);
+            assert!(!matches_measurement(&empty, &changed, 0));
+        }
+        let mut changed = first.clone();
+        changed.as_mut().unwrap()["diagnostic"]["file"]["inode"] = json!(7);
+        assert!(!matches_measurement(&first, &changed, 0));
+        assert!(!matches_measurement(&None, &Some(json!({"inode":7})), 0));
+    }
+
+    #[test]
+    fn diagnostic_size_is_measured_and_pinned_apart_from_production() -> Result<()> {
+        let root = tmp();
+        let db = controller(root.path(), "test")?;
+        let mut e = published(&db)?;
+        let original = e.status.clone().unwrap()["file"].clone();
+        let sample = prior(&e)?.unwrap().validated()?;
+        let sampled = DateTime::parse_from_rfc3339(&sample.sampled_at_utc)?.timestamp();
+        state::put(&db.conn, "status_inventory_at", &sampled)?;
+        assert!(!missed_diagnostic_cut(&db.conn, &sample)?);
+        state::put(&db.conn, "status_inventory_at", &(sampled + 1))?;
+        assert!(missed_diagnostic_cut(&db.conn, &sample)?);
+        let mut order = replay_order(&db, &e);
+        order.plan.root = root.path().join("copy");
+        state::private(&order.plan.cache_path())?;
+        state::private(&order.plan.output_dir())?;
+        e.operation = Some(order.id);
+        e.phase = Phase::Repair;
+        let measure = |e: &Epoch| sample_cohort(&db, e, order.id, &order, 123)?.context("sample");
+        assert_eq!(measure(&e)?, (0, None));
+        let jet = order.plan.archive_path();
+        fs::write(&jet, b"abc")?;
+        let (bytes, pin) = measure(&e)?;
+        assert_eq!(bytes, 3);
+        let mut record = json!({"operation_id":order.id,"origin_attempt":e.attempt,
+            "payload":{"jet_size_bytes":bytes},"file":{"diagnostic":{"operation":order.id,"file":pin}}});
+        separate_diagnostic_pin(&e, &mut record);
+        assert_eq!(record["file"], original);
+        assert_eq!(record["diagnostic"]["file"]["artifact"], json!(order.id));
+        e.status = Some(record);
+        fs::write(&jet, b"x")?;
+        assert!(measure(&e).is_err());
+        fs::write(&jet, b"abcd")?;
+        assert_eq!(measure(&e)?.0, 4);
+        fs::rename(&jet, jet.with_extension("old"))?;
+        assert!(measure(&e).is_err());
+        fs::write(&jet, b"abcd")?;
+        assert!(measure(&e).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn diagnostic_predecessor_handoff_requires_its_own_terminal_evidence() -> Result<()> {
+        let (_root, db, mut e, ticket, old, order, result) = diagnostic::closed_status_fixture()?;
+        e = published_for(&db, e, order.id, result.owner)?;
+        let pin = json!({"operation":order.id,"original":old.id,"ticket":ticket});
+        assert!(export_predecessor(&db, &e).is_err());
+        let record = e.status.as_mut().unwrap();
+        record["diagnostic"] = pin;
+        record["producer_clock"] = json!(false);
+        record["file"] = Value::Null;
+        db.save(&mut e, "diagnostic_status")?;
+        let proof = export_predecessor(&db, &e)?;
+        assert!(!order.dir.join("drain.json").exists());
+        assert_eq!(
+            proof["drain"]["diagnostic_drain_sha256"],
+            state::sha(fs::read(order.dir.join("diagnostic-drain.json"))?)
+        );
+        let other = tmp();
+        let target = controller(other.path(), "target")?;
+        let mut received = target.epoch(e.epoch)?;
+        received.status = e.status.clone();
+        import_predecessor(&target, &mut received, &proof)?;
+        target.save(&mut received, "transfer")?;
+        assert_eq!(export_predecessor(&target, &received)?, proof);
+        e.status.as_mut().unwrap()["diagnostic"]["ticket"] = json!("other");
+        db.save(&mut e, "changed_ticket")?;
+        assert!(export_predecessor(&db, &e).is_err());
+        Ok(())
+    }
+
     fn replay_order(db: &State, e: &Epoch) -> Order {
         let (_root, plan) = crate::replay::tests::fixture();
         assert_eq!(plan.epoch, e.epoch);
@@ -1659,6 +2135,10 @@ mod tests {
         let mut e = db.epoch(253)?;
         e.attempt = 3;
         let (id, owner) = closed_effect(db, &e)?;
+        published_for(db, e, id, owner)
+    }
+
+    fn published_for(db: &State, mut e: Epoch, id: Uuid, owner: Owner) -> Result<Epoch> {
         let sample = EpochStatus::measured(
             e.epoch,
             15,
