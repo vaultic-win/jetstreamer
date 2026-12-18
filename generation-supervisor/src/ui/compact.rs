@@ -1834,6 +1834,15 @@ mod metric_tests {
         v.track_readback(&old);
         assert_eq!(v.epochs[0], e);
         assert_eq!(v.stage_times(&e, LaneState::Publishing).1, Some(900));
+        // A new viewer can use the controller's persisted checkpoint before
+        // it has seen an advance of its own.
+        let mut tracked = e.clone();
+        tracked.track_readback(&old.epochs[0], v.at);
+        assert!(old.readback_at.is_empty());
+        assert_eq!(old.readback_estimate(&tracked).unwrap().1, Some(900));
+        let checked = old.owners_checked.take();
+        assert!(old.readback_estimate(&tracked).is_none());
+        old.owners_checked = checked;
         let mut totals = LocalTotals::default();
         let (item, _) = v.live_item(&e, 216, &mut totals);
         for expected in ["~120,000", "~432.00", "~200.0MB/s", "15m 00s"] {

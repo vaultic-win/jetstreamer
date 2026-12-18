@@ -609,30 +609,23 @@ impl View {
     }
 
     fn readback_estimate(&self, e: &Epoch) -> Option<(LaneRates, Option<i64>)> {
-        let (bytes, transactions) = e.untimed_readback(self.at)?;
-        let advanced = *self.readback_at.get(&e.epoch)?;
-        let elapsed = advanced.checked_sub(e.since)?;
-        if self.stale()
-            || elapsed < 60
-            || advanced > e.sample.at
-            || !(0..=180).contains(&self.at.checked_sub(advanced)?)
-        {
+        if self.stale() || self.owners_checked.is_none() {
             return None;
         }
-        let bps = bytes as f64 / elapsed as f64;
-        let fraction = bps / e.archive_bytes as f64;
-        let seconds = ((e.archive_bytes - bytes) as f64 / bps).ceil() as i64;
-        let left = seconds.checked_sub(self.at - advanced).filter(|t| *t > 0);
+        let estimate = e
+            .estimated_readback(self.at, self.readback_at.get(&e.epoch).copied())
+            .filter(|m| m.fresh)?;
+        let fraction = estimate.bps / e.archive_bytes as f64;
         Some((
             LaneRates {
-                tps: transactions.map(|n| n as f64 * fraction),
-                estimated_tps: transactions.is_some(),
+                tps: estimate.transactions.map(|n| n as f64 * fraction),
+                estimated_tps: estimate.transactions.is_some(),
                 sps: Some(planner::SLOTS as f64 * fraction),
                 estimated_sps: true,
-                bps: Some(bps),
+                bps: Some(estimate.bps),
                 estimated_bps: true,
             },
-            left,
+            estimate.remaining,
         ))
     }
 

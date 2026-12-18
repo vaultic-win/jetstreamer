@@ -868,7 +868,22 @@ fn task<'a>(
         let mut base = median;
         if i == start && phase == current && live {
             let s = &e.sample;
-            let playback = match phase {
+            let measured = match phase {
+                Readback if e.needs_readback_timing() => {
+                    // Legacy guardians report ordered bytes but no clock.
+                    // Never price a ten-second burst or a repeated poll as
+                    // sustained throughput. Reserve the last measured pace
+                    // between sparse checkpoints even when the ETA expires.
+                    let estimate = e.estimated_readback(at, None);
+                    let left = estimate.as_ref().and_then(|m| m.remaining);
+                    plan_only = left.is_none();
+                    let fraction = counters(e, phase)
+                        .map_or(0., |(total, done, _)| done as f64 / total as f64);
+                    pct_done = (fraction * 100.).min(99.9);
+                    completed += median * pct_done / 100.;
+                    let prior = (median * (1. - fraction)).ceil().max(1.) as i64;
+                    Some(estimate.map_or(prior, |m| left.unwrap_or(m.reserve_secs)))
+                }
                 Playback | Commit if e.final_check(at).is_some() => {
                     e.final_check(at).and_then(|p| p.remaining(at))
                 }
@@ -876,9 +891,7 @@ fn task<'a>(
                 Playback => e.public_playback(at).and_then(|p| p.remaining(at)),
                 _ => None,
             };
-            if let Some(seconds) = playback {
-                // Parallel ranges finish at different times. The slowest
-                // reader governs the tail, even after its peers have exited.
+            if let Some(seconds) = measured {
                 base = seconds as f64;
                 // Step::duration rounds the P50 index up for even lengths.
                 if let Some(&p50) = times.get(times.len() / 2) {
@@ -886,7 +899,11 @@ fn task<'a>(
                         *t = (*t / p50) * base;
                     }
                 }
-                progress_note = if e.final_check(at).is_some() {
+                progress_note = if phase == Readback && plan_only {
+                    "Waiting for a fresh ordered hash checkpoint. Time reserved for planning only"
+                } else if phase == Readback {
+                    "Readback ETA uses ordered bytes through the last observed hash checkpoint"
+                } else if e.final_check(at).is_some() {
                     "Archive recheck ETA follows bytes read"
                 } else if phase == Playback {
                     "Public reader ETA uses the same archive's local CPU work. Final checks still require receipts"
@@ -2999,6 +3016,114 @@ mod tests {
         assert!(forecast(&c, &rows, &l, &h, &[], false, AT).is_err());
         Ok(())
     }
+    #[test]
+    fn old_guardian_readback_forecast_times_only_matching_ordered_advances() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(1);
+        let e = &mut rows[0];
+        e.phase = Phase::Readback;
+        active(e, l.ram_per_lane);
+        e.since = AT - 3600;
+        e.archive_bytes = 200 * GB;
+        e.sample.jet_bytes = Some(e.archive_bytes);
+        e.sample.total = Some(e.archive_bytes);
+        e.sample.bytes = Some(15 * GB);
+        e.sample.delivery_pace = Some(crate::engine::public_playback::example(
+            e.operation.unwrap(),
+            AT,
+        ));
+        let make = |e: &Epoch| -> Result<Forecast> {
+            Ok(
+                forecast(&c, std::slice::from_ref(e), &l, &h, &[], false, e.sample.at)?
+                    .epochs
+                    .remove(0),
+            )
+        };
+        let mut old = e.clone();
+        old.sample.at -= 10;
+        // No timing in the persisted sample before the first real increase.
+        assert!(
+            serde_json::to_value(&old.sample)?["delivery_pace"]
+                .get("readback_at")
+                .is_none()
+        );
+        e.track_readback(&old, AT);
+        assert!(make(e)?.plan_only);
+        e.sample.bytes = Some(16 * GB);
+        e.sample.bps = Some(100_000_000.);
+        e.track_readback(&old, AT);
+        let measured = make(e)?;
+        assert_eq!(measured.phase_eta, AT + 41_400);
+        assert!(!measured.plan_only && measured.eta > measured.phase_eta);
+        assert_eq!(measured.observed_pct(e), Some(8.));
+        assert_eq!(measured.reserve, l.staging);
+        assert!(e.sample.readback_clock.is_none());
+        // Controller restart and repeated polls preserve the checkpoint.
+        let mut next: Epoch = serde_json::from_slice(&serde_json::to_vec(&e)?)?;
+        next.sample.bps = Some(0.);
+        for i in 1..=19 {
+            let prior = next.clone();
+            next.sample.at += 10;
+            next.track_readback(&prior, next.sample.at);
+            let p = make(&next)?;
+            if i <= 18 {
+                assert!(!p.plan_only);
+                assert_eq!(p.phase_eta, measured.phase_eta);
+            } else {
+                assert!(p.plan_only);
+                assert_eq!(p.phase_eta - next.sample.at, 41_400);
+            }
+        }
+        let old = next.clone();
+        next.sample.at += 10;
+        next.sample.bytes = Some(17 * GB);
+        next.track_readback(&old, next.sample.at);
+        assert!(!make(&next)?.plan_only);
+        for change in [
+            |e: &mut Epoch| e.owner.as_mut().unwrap().iid.push('2'),
+            |e: &mut Epoch| e.since += 1,
+            |e: &mut Epoch| e.sample.bytes = Some(15 * GB),
+            |e: &mut Epoch| e.sample.total = Some(100 * GB),
+            |e: &mut Epoch| e.sample.jet_bytes = None,
+            |e: &mut Epoch| e.operation = Some(Uuid::new_v4()),
+        ] {
+            let mut bad = next.clone();
+            change(&mut bad);
+            bad.track_readback(&old, bad.sample.at);
+            assert!(make(&bad)?.plan_only);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn untimed_readback_needs_one_minute_and_cannot_forecast_past_the_last_byte() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(1);
+        let e = &mut rows[0];
+        e.phase = Phase::Readback;
+        active(e, l.ram_per_lane);
+        e.since = AT - 60;
+        e.archive_bytes = 7 * GB;
+        e.sample.jet_bytes = Some(e.archive_bytes);
+        e.sample.total = Some(e.archive_bytes);
+        e.sample.delivery_pace = Some(crate::engine::public_playback::example(
+            e.operation.unwrap(),
+            AT,
+        ));
+        e.sample.at = AT - 10;
+        e.sample.bytes = Some(4 * GB);
+        for (offset, bytes, expected) in [(-1, 5, None), (0, 6, Some(10)), (10, 6, None)] {
+            let prior = e.clone();
+            e.sample.at = AT + offset;
+            e.sample.bytes = Some(bytes * GB);
+            e.track_readback(&prior, e.sample.at);
+            let plan = forecast(&c, std::slice::from_ref(e), &l, &h, &[], false, e.sample.at)?;
+            let f = &plan.epochs[0];
+            assert_eq!((!f.plan_only).then_some(f.phase_eta - plan.at), expected);
+            assert!(f.phase_eta > plan.at && f.eta > f.phase_eta);
+            assert_eq!(f.reserve, l.staging);
+        }
+        Ok(())
+    }
+
     #[test]
     fn readback_eta_uses_ordered_hash_time_across_idle_and_burst_polls() -> Result<()> {
         let (c, mut rows, l, h) = fixture(1);

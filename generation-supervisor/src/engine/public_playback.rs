@@ -14,7 +14,19 @@ pub struct DeliveryPace {
     // verifier from the later public estimate, even across a controller restart.
     baseline: Option<(u64, u64)>,
     transactions: Option<u64>,
+    // Last ordered advance observed by the controller for an older guardian.
+    // Never populate the worker's readback_clock from a supervisor poll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    readback_at: Option<i64>,
     public: Option<PublicReading>,
+}
+
+pub(crate) struct ReadbackEstimate {
+    pub bps: f64,
+    pub transactions: Option<u64>,
+    pub fresh: bool,
+    pub reserve_secs: i64,
+    pub remaining: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -159,6 +171,7 @@ impl DeliveryPace {
             uploader,
             baseline: prior.and_then(|v| v.baseline),
             transactions: None,
+            readback_at: None,
             public: None,
         };
         match (p.phase, reader) {
@@ -231,9 +244,9 @@ impl Epoch {
     }
 
     // Some already-running guardians report ordered hashed bytes without
-    // elapsed time. The monitor may time an advance between snapshots, but
+    // elapsed time. We may time an advance between snapshots, but
     // never let a repeated poll, another uploader or a new stage refresh it.
-    pub(crate) fn untimed_readback(&self, at: i64) -> Option<(u64, Option<u64>)> {
+    fn untimed_readback(&self, at: i64) -> Option<(u64, Option<u64>)> {
         let p = self.sample.delivery_pace.as_ref()?;
         let bytes = self.sample.bytes?;
         (self.phase == Phase::Readback
@@ -270,6 +283,52 @@ impl Epoch {
             return last;
         }
         (bytes > previous && self.sample.at > old.sample.at).then_some(self.sample.at)
+    }
+
+    pub(crate) fn track_readback(&mut self, old: &Self, at: i64) {
+        let last = old
+            .sample
+            .delivery_pace
+            .as_ref()
+            .and_then(|p| p.readback_at);
+        let advanced = self.readback_advance(old, last, at);
+        if let Some(pace) = &mut self.sample.delivery_pace {
+            pace.readback_at = advanced;
+        }
+    }
+
+    // A monitor attached to an older controller can still time its own
+    // snapshots. Both use the same stage start and freshness requirements.
+    pub(crate) fn estimated_readback(
+        &self,
+        at: i64,
+        viewer_advance: Option<i64>,
+    ) -> Option<ReadbackEstimate> {
+        let (bytes, transactions) = self.untimed_readback(at)?;
+        let advanced = self
+            .sample
+            .delivery_pace
+            .as_ref()?
+            .readback_at
+            .or(viewer_advance)?;
+        let elapsed = advanced.checked_sub(self.since)?;
+        if elapsed < 60 || advanced > self.sample.at {
+            return None;
+        }
+        let bps = bytes as f64 / elapsed as f64;
+        let work = u128::from(self.archive_bytes - bytes) * elapsed as u128;
+        let reserve_secs = i64::try_from(work.div_ceil(u128::from(bytes))).ok()?;
+        let fresh = at - advanced <= 180;
+        let remaining = reserve_secs
+            .checked_sub(at - advanced)
+            .filter(|t| fresh && *t > 0);
+        Some(ReadbackEstimate {
+            bps,
+            transactions,
+            fresh,
+            reserve_secs,
+            remaining,
+        })
     }
 
     pub(crate) fn public_playback(&self, at: i64) -> Option<&PublicReading> {
@@ -349,6 +408,7 @@ pub(crate) fn example(operation: Uuid, at: i64) -> DeliveryPace {
         uploader: (91, 25),
         baseline: Some((321, 100)),
         transactions: Some(120_000_000),
+        readback_at: None,
         public: Some(PublicReading {
             pid: 92,
             ticks: 26,

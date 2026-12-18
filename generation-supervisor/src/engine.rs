@@ -2119,6 +2119,9 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                         e.sample.delivery_pace.as_ref().filter(|_| same_scope),
                     )
                 });
+                // Keep the previous owner and stage until both snapshots
+                // (including the locally observed JET size) can be compared.
+                let prior_readback = e.needs_readback_timing().then(|| e.clone());
                 db.transaction(|c| {
                     e.owner = Some(o.clone());
                     if let Some(mut p) = p {
@@ -2168,6 +2171,9 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                                 | Action::Deliver { .. }
                         ) {
                             e.sample.jet_bytes = sizes::jet(&order.plan, &o.cgroup);
+                        }
+                        if let Some(old) = &prior_readback {
+                            e.track_readback(old, now());
                         }
                     } else if !diagnostic {
                         LocalPlayback::invalidate(&mut e.sample);
