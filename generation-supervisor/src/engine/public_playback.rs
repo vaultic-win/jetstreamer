@@ -131,19 +131,6 @@ pub(super) struct ReaderSample {
 }
 
 impl DeliveryPace {
-    // Carry only archive facts across the gap between local reader exit
-    // and upload. A new observation must establish the live rate again.
-    fn next(operation: Uuid, uploader: (u32, u64), old: Option<&Self>) -> Self {
-        let prior = old.filter(|v| v.operation == operation && v.uploader == uploader);
-        Self {
-            operation,
-            uploader,
-            baseline: prior.and_then(|p| p.baseline),
-            transactions: prior.and_then(|p| p.transactions),
-            public: None,
-        }
-    }
-
     pub(super) fn observe(
         order: &Order,
         owner: &Owner,
@@ -166,7 +153,14 @@ impl DeliveryPace {
             return None;
         }
         let uploader = (p.child, p.child_ticks);
-        let mut pace = Self::next(order.id, uploader, old);
+        let prior = old.filter(|v| v.operation == order.id && v.uploader == uploader);
+        let mut pace = Self {
+            operation: order.id,
+            uploader,
+            baseline: prior.and_then(|v| v.baseline),
+            transactions: None,
+            public: None,
+        };
         match (p.phase, reader) {
             (Phase::LocalChecks, Some(s)) => {
                 pace.baseline =
@@ -194,15 +188,16 @@ impl DeliveryPace {
                     budget,
                     moving: false,
                 };
-                public.moving = old
-                    .filter(|v| v.operation == order.id && v.uploader == uploader)
+                public.moving = prior
                     .and_then(|v| v.public.as_ref())
                     .is_some_and(|prev| public.advances(prev));
                 pace.transactions = s.transactions;
                 pace.public = Some(public);
             }
-            (_, None) => {}
-            _ => return None,
+            (Phase::Commit | Phase::Playback, None) => {
+                pace.transactions = prior.and_then(|p| p.transactions);
+            }
+            _ => {}
         }
         ((if p.phase == Phase::Commit {
             executor::is_live(owner)
@@ -264,24 +259,19 @@ impl Epoch {
                 r.percent() / 100. / r.age as f64
             }
             Phase::LocalChecks => self.local_playback(at)?.read_rate(at)?,
-            Phase::Upload | Phase::Readback => {
+            Phase::Readback => {
                 let s = &self.sample;
+                let clock = s.readback_clock?;
                 let done = s.bytes?;
-                if done == 0 || done > self.archive_bytes || s.total != Some(self.archive_bytes) {
+                if !(0..=180).contains(&at.checked_sub(clock.observed_at)?)
+                    || clock.elapsed_ms == 0
+                    || done == 0
+                    || done > self.archive_bytes
+                    || s.total != Some(self.archive_bytes)
+                {
                     return None;
                 }
-                if self.phase == Phase::Upload {
-                    // Acknowledged-byte deltas reset on every stage change.
-                    s.bps? / self.archive_bytes as f64
-                } else {
-                    let clock = s.readback_clock?;
-                    if !(0..=180).contains(&at.checked_sub(clock.observed_at)?)
-                        || clock.elapsed_ms == 0
-                    {
-                        return None;
-                    }
-                    done as f64 / self.archive_bytes as f64 * 1000. / clock.elapsed_ms as f64
-                }
+                done as f64 / self.archive_bytes as f64 * 1000. / clock.elapsed_ms as f64
             }
             _ => return None,
         })
@@ -324,25 +314,6 @@ pub(crate) fn example(operation: Uuid, at: i64) -> DeliveryPace {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn upload_keeps_the_transaction_count_only_for_the_same_uploader() {
-        let id = Uuid::new_v4();
-        let local = example(id, 2000);
-        let gap = DeliveryPace::next(id, local.uploader, Some(&local));
-        let upload = DeliveryPace::next(id, local.uploader, Some(&gap));
-        assert_eq!(upload.transactions, Some(120_000_000));
-        assert_eq!(upload.baseline, local.baseline);
-        assert!(upload.public.is_none());
-        for (operation, uploader) in [
-            (Uuid::new_v4(), local.uploader),
-            (id, (91, 26)),
-            (id, (92, 25)),
-        ] {
-            let retry = DeliveryPace::next(operation, uploader, Some(&upload));
-            assert!(retry.transactions.is_none() && retry.baseline.is_none());
-        }
-    }
 
     #[test]
     fn kernel_cpu_sample_keeps_reaped_children_separate() {

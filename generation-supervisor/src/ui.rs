@@ -274,6 +274,14 @@ fn current_rates(e: &Epoch, at: i64) -> LaneRates {
     if s.at <= 0 || !(0..=180).contains(&at.saturating_sub(s.at)) {
         return LaneRates::default();
     }
+    // Upload measures acknowledged bytes. Ignore any leftover replay
+    // counters, including samples written by older controllers.
+    if e.phase == Phase::Upload {
+        return LaneRates {
+            bps: s.bps,
+            ..Default::default()
+        };
+    }
     let valid = |v: &f64| v.is_finite() && *v >= 0.;
     let delivery = e.delivery_rates(at);
     let tps = delivery.and_then(|(tps, _)| tps).filter(valid);
@@ -1756,7 +1764,6 @@ impl View {
             let basis = match e.phase {
                 _ if e.final_check(self.at).is_some() => "archive reads",
                 Phase::Readback => "R2 bytes hashed",
-                Phase::Upload => "acknowledged upload bytes",
                 Phase::LocalChecks => "local playback reads",
                 _ => "public playback CPU progress",
             };

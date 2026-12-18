@@ -261,7 +261,7 @@ struct LocalTotals {
 }
 
 impl LocalTotals {
-    fn add(&mut self, bytes: [Option<u64>; 7], rates: LaneRates, width: usize) {
+    fn add(&mut self, bytes: [Option<u64>; 7], rates: Option<LaneRates>, width: usize) {
         self.lanes += 1;
         for (index, (sum, n)) in self
             .bytes
@@ -288,7 +288,9 @@ impl LocalTotals {
                 self.partial = true;
             }
         }
-        if width >= 64 {
+        if width >= 64
+            && let Some(rates) = rates
+        {
             self.estimated_tps |= rates.estimated_tps;
             self.estimated_sps |= rates.estimated_sps;
             for (sum, n) in self.rates.iter_mut().zip([rates.tps, rates.sps]) {
@@ -798,7 +800,9 @@ impl View {
             }
             // The footer measures work on this host, including diagnostics.
             // Forecasts and production counts use their own evidence.
-            totals.add(bytes, rates, width);
+            // Upload still consumes local resources. Inapplicable rates
+            // should neither add throughput nor mark the total partial.
+            totals.add(bytes, (e.phase != Phase::Upload).then_some(rates), width);
             Group::Server
         };
         let [disk, ram, jet, car, snapshot, anon, file] =
@@ -1754,17 +1758,20 @@ mod metric_tests {
         assert!(totals.row(216).unwrap().contains("~387.69"));
         e.sample.local_playback = Some(state::LocalPlayback::Unavailable);
         assert!(e.delivery_rates(v.at).is_none());
-        e.phase = Phase::Upload;
+        e.phase = Phase::Readback;
         e.sample.total = Some(e.archive_bytes);
         e.sample.bytes = Some(20 * planner::GB);
-        e.sample.bps = Some(100_000_000.);
+        e.sample.readback_clock = Some(state::ReadbackClock {
+            observed_at: v.at,
+            elapsed_ms: 200_000,
+        });
         assert_eq!(e.delivery_rates(v.at), Some((None, 216.)));
         assert!(row(&e).rows[0].contains("~216.00"));
         e.sample.delivery_pace = Some(engine::public_playback::example(e.operation.unwrap(), v.at));
-        let upload = &row(&e).rows[0];
+        let readback = &row(&e).rows[0];
         assert!(
-            upload.contains("~60,000") && upload.contains("~216.00"),
-            "{upload}"
+            readback.contains("~60,000") && readback.contains("~216.00"),
+            "{readback}"
         );
         for change in [
             |e: &mut Epoch| e.held = true,
@@ -1772,8 +1779,8 @@ mod metric_tests {
             |e: &mut Epoch| e.sample.total = Some(100),
             |e: &mut Epoch| e.sample.at -= 46,
             |e: &mut Epoch| e.sample.bytes = Some(e.archive_bytes + 1),
-            |e: &mut Epoch| e.sample.bps = Some(f64::INFINITY),
-            |e: &mut Epoch| e.sample.bps = Some(-1.),
+            |e: &mut Epoch| e.sample.readback_clock = None,
+            |e: &mut Epoch| e.sample.readback_clock.as_mut().unwrap().elapsed_ms = 0,
             |e: &mut Epoch| e.owner.as_mut().unwrap().remote = true,
             |e: &mut Epoch| e.owner.as_mut().unwrap().matched = false,
             |e: &mut Epoch| e.operation = Some(Uuid::new_v4()),
@@ -1783,8 +1790,73 @@ mod metric_tests {
             change(&mut bad);
             assert_eq!(bad.delivery_rates(v.at), None);
         }
-        e.sample.bps = Some(0.);
-        assert_eq!(e.delivery_rates(v.at), Some((Some(0.), 0.)));
+        Ok(())
+    }
+
+    #[test]
+    fn upload_shows_bytes_only_and_does_not_dilute_replay_totals() -> Result<()> {
+        let (mut v, mut replay) = reporting_failure()?;
+        v.failures.clear();
+        replay.sample.memory = Some(crate::memory::Usage {
+            current: 4 * planner::GB,
+            anon: planner::GB,
+            file: 2 * planner::GB,
+            working: 2 * planner::GB,
+            peak_working: 2 * planner::GB,
+        });
+        let mut e = replay.clone();
+        e.epoch += 1;
+        e.phase = Phase::Upload;
+        e.archive_bytes = 200 * planner::GB;
+        e.car_bytes = 480 * planner::GB;
+        e.sample.jet_bytes = Some(e.archive_bytes);
+        e.sample.total = Some(e.archive_bytes);
+        e.sample.bytes = Some(20 * planner::GB);
+        // Leave raw replay rates in the sample and try both generations of controller.
+        for pace in [
+            None,
+            Some(engine::public_playback::example(e.operation.unwrap(), v.at)),
+        ] {
+            e.sample.delivery_pace = pace;
+            for bps in [None, Some(0.), Some(100_000_000.)] {
+                e.sample.bps = bps;
+                assert!(e.delivery_rates(v.at).is_none());
+                let mut totals = LocalTotals::default();
+                let (item, _) = v.live_item(&e, 216, &mut totals);
+                let text = &item.rows[0];
+                assert!(text.contains("10.0%") && text.contains("2.40×"), "{text}");
+                if bps.is_some() {
+                    assert!(text.contains(&throughput(bps)), "{text}");
+                }
+                let heading = Metrics::header(216);
+                let columns = |name: &str| heading.split_once(name).unwrap().0.chars().count();
+                let cells: String = text
+                    .chars()
+                    .take(columns("Progress"))
+                    .skip(columns("TPS"))
+                    .collect();
+                assert_eq!(cells.split_whitespace().collect::<Vec<_>>(), ["—", "—"]);
+                let detail = item.detail.join(" ");
+                assert!(
+                    !detail.contains(" tx/s")
+                        && !detail.contains(" slots/s")
+                        && !detail.contains("~TPS"),
+                    "{detail}"
+                );
+                assert_eq!(totals.rates, [None, None]);
+                assert!(!totals.partial);
+                v.live_item(&replay, 216, &mut totals);
+                assert_eq!(totals.rates, [Some(1234.), Some(3.5)]);
+                assert_eq!(totals.bytes[1], Some(8 * planner::GB));
+                let footer = totals.row(216).unwrap();
+                assert!(
+                    footer.contains("2 local")
+                        && !footer.contains("partial")
+                        && !footer.contains('~'),
+                    "{footer}"
+                );
+            }
+        }
         Ok(())
     }
 
