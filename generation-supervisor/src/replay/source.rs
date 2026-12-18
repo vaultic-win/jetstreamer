@@ -11,6 +11,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub const AGAVE_V3: &str = "agave-v3";
+
+/// This is the supervisor's supported modern campaign range, not a statement
+/// that Old Faithful has published an epoch or that its inputs are ready.
+pub const fn modern_epoch(epoch: u64) -> bool {
+    matches!(epoch, 1_001..=1_000_000)
+}
+
 pub fn runtime(epoch: u64) -> Result<&'static str> {
     Ok(match epoch {
         201 | 202 | 204 | 206 | 213 => "solana-v1.6.16",
@@ -21,7 +29,8 @@ pub fn runtime(epoch: u64) -> Result<&'static str> {
         216..=232 => "solana-v1.6.20",
         233..=265 => "solana-v1.7.15",
         266..=300 => "solana-v1.8.11",
-        _ => bail!("epoch {epoch} outside Foundation range"),
+        _ if modern_epoch(epoch) => AGAVE_V3,
+        _ => bail!("epoch {epoch} outside supported replay ranges"),
     })
 }
 
@@ -142,15 +151,15 @@ struct Record {
     versioned_uri: String,
 }
 impl Record {
-    fn snapshot(&self, bucket: &str, allow_hourly: bool) -> Result<Snapshot> {
+    fn snapshot(&self, bucket: &str, allow_hourly: bool, extensions: &[&str]) -> Result<Snapshot> {
         ensure!(
             self.generation > 0 && self.size > 0 && self.size <= 5 * (1u64 << 40),
             "invalid GCS object generation or length"
         );
         hash32(&self.accounts_hash)?;
         ensure!(
-            matches!(self.extension.as_str(), ".tar.zst" | ".tar.bz2"),
-            "unsupported historical snapshot extension"
+            extensions.contains(&self.extension.as_str()),
+            "snapshot extension incompatible with runtime"
         );
         let name = format!(
             "snapshot-{}-{}{}",
@@ -225,6 +234,21 @@ pub(super) struct Cohort {
     pub slot: u64,
     pub hash: [u8; 32],
     pub checkpoints: Vec<(u64, [u8; 32])>,
+}
+
+impl Cohort {
+    /// Match the AccountsLtHash text format of jetstreamer-node's
+    /// write_epoch_hashes_file. The suffix labels the hash scheme here, even
+    /// for a bootstrap whose actual archive is lz4. Include the loaded bank.
+    pub(super) fn agave_hashes(&self) -> Result<String> {
+        let mut names = String::new();
+        for (slot, hash) in std::iter::once(&(self.slot, self.hash)).chain(&self.checkpoints) {
+            let hash = bs58::encode(hash).into_string();
+            names.push_str(&format!("snapshot-{slot}-{hash}.tar.zst\n"));
+            ensure!(names.len() <= 1 << 20, "oversized node checkpoint set");
+        }
+        Ok(names)
+    }
 }
 
 // Mirror the node's ASCII and integer-only canonicalization, including when
@@ -329,17 +353,25 @@ impl Manifest {
 
     fn validate_entry(&self, e: &Entry, publish_through: u64) -> Result<Cohort> {
         let (epoch, last) = (e.first_epoch, e.last_epoch);
+        let extensions = if modern_epoch(epoch) {
+            ensure!(last == epoch, "Agave replay requires a singleton");
+            [".tar.zst", ".tar.lz4"]
+        } else {
+            [".tar.zst", ".tar.bz2"]
+        };
         ensure!(
             e.publish_through_epoch.unwrap_or(epoch) == publish_through
                 && e.publication_gate == "all-archives-validated-and-final-root-verified"
                 && e.runtime == runtime(epoch)?
                 && e.accepted_extensions.len() == 2
-                && [".tar.zst", ".tar.bz2"]
+                && extensions
                     .iter()
                     .all(|ext| e.accepted_extensions.iter().any(|s| s == ext)),
             "incompatible runtime, extension or publication gate"
         );
-        let bootstrap = e.bootstrap.snapshot(&self.bucket, epoch == last)?;
+        let bootstrap = e
+            .bootstrap
+            .snapshot(&self.bucket, epoch == last, &extensions)?;
         let first = epoch * SLOTS;
         let slot = e.bootstrap.slot;
         ensure!(
@@ -363,7 +395,7 @@ impl Manifest {
         let mut previous = slot;
         let mut checkpoints = Vec::new();
         for cp in &e.root_checkpoints {
-            cp.snapshot(&self.bucket, false)?;
+            cp.snapshot(&self.bucket, false, &extensions)?;
             ensure!(
                 cp.slot > previous && cp.slot < (last + 1) * SLOTS,
                 "unordered or out-of-range root"
@@ -412,6 +444,8 @@ pub struct ReplayTemplate {
     pub root: PathBuf,
     pub manifests: BTreeMap<PathBuf, String>,
     pub node: Bound,
+    /// Isolated historical workers only. Agave runs inside the pinned node.
+    #[serde(default)]
     pub workers: BTreeMap<String, Bound>,
     pub genesis: PathBuf,
     pub threads: usize,
@@ -473,7 +507,7 @@ pub fn audit_cohort(inputs: &Bound, campaign: std::ops::RangeInclusive<u64>) -> 
     let worker = source.workers.get(route).context("missing cohort worker")?;
     let node = source.nodes.get(&first).unwrap_or(&source.node);
     ReplayPlan::verify_ranges(source.slot_ranges.get(&first), first, last)?;
-    ReplayPlan::verify_producer(node, worker, &source.genesis)?;
+    ReplayPlan::verify_producer(node, Some(worker), &source.genesis)?;
     let missing: Vec<_> = (first..=last)
         .filter(|n| source.readers.get(n).or(source.reader.as_ref()).is_none())
         .collect();
@@ -571,8 +605,9 @@ impl ReplayTemplate {
     }
     pub fn expand(&self, first: u64, last: u64) -> Result<Vec<ReplayPlan>> {
         ensure!(
-            first >= 201 && first <= last && last <= 300,
-            "invalid Foundation range"
+            first <= last
+                && ((first >= 201 && last <= 300) || (modern_epoch(first) && modern_epoch(last))),
+            "invalid replay range"
         );
         self.validate_tails(|i| (first..=last).contains(&i))?;
         files::absolute(&self.root)?;
@@ -586,6 +621,18 @@ impl ReplayTemplate {
                 manifest: ref m,
             } = self.resolve(&manifests, epoch)?;
             let private_tail = self.private_tails.get(&epoch).map(|t| t.through);
+            let node = self.nodes.get(&epoch).unwrap_or(&self.node);
+            let worker = if route == AGAVE_V3 {
+                ensure!(
+                    !self.workers.contains_key(AGAVE_V3),
+                    "Agave v3 is in-process and does not accept a separate worker"
+                );
+                node
+            } else {
+                self.workers
+                    .get(route)
+                    .with_context(|| format!("missing sealed worker {route}"))?
+            };
             let plan = ReplayPlan {
                 epoch,
                 private_tail,
@@ -594,12 +641,8 @@ impl ReplayTemplate {
                 snapshot: m.select(epoch, private_tail)?.bootstrap,
                 manifest: path.clone(),
                 manifest_fingerprint: pin.clone(),
-                node: self.nodes.get(&epoch).unwrap_or(&self.node).clone(),
-                worker: self
-                    .workers
-                    .get(route)
-                    .with_context(|| format!("missing sealed worker {route}"))?
-                    .clone(),
+                node: node.clone(),
+                worker: worker.clone(),
                 genesis: self.genesis.clone(),
                 threads: self.threads,
                 reader: self.readers.get(&epoch).or(self.reader.as_ref()).cloned(),

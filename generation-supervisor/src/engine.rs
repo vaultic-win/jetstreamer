@@ -25,16 +25,19 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+mod corroborate;
 pub(crate) mod diagnostic;
 pub(crate) mod final_check;
 mod handoff;
 pub(crate) mod landed;
 mod landing_links;
+mod live_retire;
 pub(crate) mod local_playback;
 pub(crate) mod public_playback;
 pub(crate) mod relief;
 mod routes;
 mod sizes;
+mod stream;
 mod takeover;
 pub use handoff::accept_handoff;
 pub use landed::compact::restore_stats;
@@ -97,13 +100,28 @@ pub struct Release {
     /// Explicit permission for newly issued orders only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trace_sender: Option<executor::TraceSender>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip: Option<crate::tip::capture::Grant>,
 }
-pub fn load_config(db: &State, path: &Path, hash: &str) -> Result<Config> {
+fn read_config(path: &Path, hash: &str) -> Result<Config> {
     let bytes = fs::read(path)?;
     ensure!(sha(&bytes) == hash, "configuration digest changed");
-    let cfg: Config = serde_json::from_slice(&bytes)?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+pub fn load_config(db: &State, path: &Path, hash: &str) -> Result<Config> {
+    let cfg = read_config(path, hash)?;
     cfg.validate(db)?;
     Ok(cfg)
+}
+
+/// Report preview-only reservations separately. They cannot satisfy the
+/// reader checks required for replay, publication or trace qualification.
+pub fn check_config(db: &State, path: &Path, hash: &str) -> Result<(usize, BTreeSet<u64>)> {
+    let cfg = read_config(path, hash)?;
+    let release = cfg.validate(db)?;
+    let previews = cfg.check_assignments(db, Some(&release))?;
+    Ok((cfg.assigned.len() - previews.len(), previews))
 }
 fn executable_volume(path: &Path) -> Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
@@ -196,11 +214,23 @@ impl Config {
         )
     }
     pub fn verify_inputs(&self, db: &State) -> Result<()> {
-        executable_volume(&db.config.root)?;
-        for &n in &self.assigned {
-            self.plan(n)?.verify_enrollment()?;
+        self.check_assignments(db, None).map(|_| ())
+    }
+    fn check_assignments(&self, db: &State, release: Option<&Release>) -> Result<BTreeSet<u64>> {
+        let mut previews = BTreeSet::new();
+        if self.assigned.iter().any(|n| !replay::modern_epoch(*n)) {
+            executable_volume(&db.config.root)?;
         }
-        Ok(())
+        for &n in &self.assigned {
+            if let Some(r) = release
+                && routes::preview_only(db, self, r, n)?
+            {
+                previews.insert(n);
+            } else {
+                self.plan(n)?.verify_enrollment()?;
+            }
+        }
+        Ok(previews)
     }
 
     pub fn validate(&self, db: &State) -> Result<Release> {
@@ -260,7 +290,14 @@ impl Config {
                 "repair base differs from release"
             )
         }
+        if let Some(grant) = &r.tip {
+            grant.validate(db, &self.assigned)?;
+        }
         if let Some(sender) = &r.trace_sender {
+            ensure!(
+                self.assigned.iter().all(|&n| n < 1001),
+                "historical trace sender cannot override modern Agave"
+            );
             sender.validate(&self.replay)?;
             sender.node.executable()?;
             for observer in sender.observers() {
@@ -312,6 +349,7 @@ impl Config {
     }
 }
 pub fn setup(db: &State, g: &Gcloud, plan: &ReplayPlan) -> Result<()> {
+    ensure!(!corroborate::using_sdk(&db.conn)?, "audit owns SDK binding");
     ensure!(db.epochs()?.iter().all(|e|e.operation.is_none()||!matches!(e.phase,Phase::Preflight|Phase::Acquire)),"live SDK user, cannot change binding");
     auth::refresh(g, plan)?;
     db.transaction(|c|{
@@ -361,6 +399,9 @@ fn login_refresh_due(c: &Connection, at: i64) -> Result<bool> {
 // One login per campaign. Refresh only while source work remains. The
 // operation-specific preflight must still check the exact requested object.
 fn refresh_login(db: &State, cfg: &Config) -> Result<()> {
+    if corroborate::using_sdk(&db.conn)? {
+        return Ok(());
+    }
     let at = now();
     let intake = Intake::load(&db.conn, &db.config)?;
     let Some(g) = get::<Gcloud>(&db.conn, "gcloud")? else {
@@ -526,7 +567,10 @@ fn refresh(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<i6
     let at = now();
     let last = get::<i64>(&db.conn, "next_report")?.unwrap_or_default();
     ensure!(at >= last, "routine observation is not due until {last}");
-    let rows = live.inventory(db.config.first, db.config.last)?;
+    let mut rows = vec![];
+    for first in (db.config.first..=db.config.last).step_by(1000) {
+        rows.extend(live.inventory(first, db.config.last.min(first + 999))?);
+    }
     ensure!(
         rows.iter()
             .map(|x| x.pair.epoch)
@@ -871,7 +915,12 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
                 changed = true;
             }
         }
-        if e.held || e.phase != Phase::Reconcile || e.restart_after > now() {
+        if e.held
+            || e.phase != Phase::Reconcile
+            || e.restart_after > now()
+            || !crate::tip::backfill_available(db, n)?
+            || stream::claimed(db, &e)?
+        {
             continue;
         }
         if !gate(
@@ -1127,7 +1176,8 @@ pub(crate) fn ready_for_dispatch(db: &State, e: &Epoch) -> Result<bool> {
         return Ok(false);
     }
     if matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire)
-        && (get::<Gcloud>(&db.conn, "gcloud")?.is_none()
+        && (!crate::tip::backfill_available(db, e.epoch)?
+            || get::<Gcloud>(&db.conn, "gcloud")?.is_none()
             || get::<u32>(&db.conn, "gcloud_failures")?.unwrap_or_default() > 0
             || get::<i64>(&db.conn, "gcloud_retry")?.unwrap_or(0) > now())
     {
@@ -1214,8 +1264,9 @@ pub(crate) fn merge_capacity(db: &State, cfg: &Config) -> Result<bool> {
         }
     }
     let disk = disk.saturating_add(growth.max(plan.growth));
-    Ok(h.ram >= ram
-        && h.free.min(plan.free) >= disk
+    let reserve = stream::reserve(db)?;
+    Ok(h.ram >= ram.saturating_add(reserve.memory)
+        && h.free.min(plan.free) >= disk.saturating_add(reserve.disk)
         && fs2::available_space(&db.dir)? >= MERGE_SCRATCH)
 }
 
@@ -1288,8 +1339,14 @@ fn fit(
         ram = ram.saturating_add(MERGE_MEMORY);
         disk = disk.saturating_add(MERGE_SCRATCH);
     }
+    if db.config.track_tip {
+        let reserved = stream::reserve(db)?;
+        in_use.extend(reserved.cpus);
+        ram = ram.saturating_add(reserved.memory);
+        disk = disk.saturating_add(reserved.disk);
+    }
     let mut pending = Vec::new();
-    let mut running = 0;
+    let mut running = usize::from(db.config.track_tip && corroborate::pending(&db.conn)?.is_some());
     let mut resuming = 0;
     let new_intake = matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire)
         && get::<Option<String>>(&db.conn, "gate:storage")?
@@ -1647,6 +1704,9 @@ fn admit(
         // Backfill around an older exclusive publisher without consuming
         // an attempt. The guardian independently holds this shared lease
         // for its lifetime, including across a controller restart.
+        if !stream::eligible(db, &e, release)? {
+            continue;
+        }
         let _publisher = if e.phase == Phase::LocalChecks {
             let Some(lease) =
                 executor::publication_lease(&executor::lock_root()?, &cfg.destination)?
@@ -1662,7 +1722,9 @@ fn admit(
             allocate(db, &mut e)?;
             let replay = plan_for(db, cfg, &e)?;
             if matches!(e.phase, Phase::Planned | Phase::Preflight) {
-                executable_volume(&db.config.root)?;
+                if !replay::modern_epoch(e.epoch) {
+                    executable_volume(&db.config.root)?;
+                }
                 replay.verify_enrollment()?;
             }
             let action = author(db, cfg, &e, &replay, id)?;
@@ -1967,6 +2029,9 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
  }else{marker_at};
  ensure!(landed>0&&landed<=now()+1,"invalid landing timestamp");
  c.execute("INSERT INTO landings VALUES(?,?,?,?)",params![n,identity,landed,serde_json::to_string(v)?])?;
+ if db.config.track_tip && get::<Value>(c,&format!("tip_verified:{n}"))?.is_none(){
+     put(c,&format!("tip_verified:{n}"),&json!({"archive_sha256":plan.archive_sha256,"verification_sha256":sha(serde_json::to_vec(&verified)?),"operation":order.id,"at":landed}))?;
+ }
  e.inventory="ready-pair".into();e.landed=Some(landed);
  delivery_measurement(c,order,r.observed)?;
  advance_delivery(c,e,Phase::Commit)?;
@@ -2063,6 +2128,24 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
         }
         Check::Running(o, p) => {
             let o = *o;
+            if db.config.track_tip
+                && let Some(progress) = p.as_ref()
+                && let Action::Deliver { plan, verify, .. } = &order.action
+                && plan.operation_id == id.to_string()
+                && plan.epoch == e.epoch
+                && o.matched
+                && !o.remote
+                && get::<Value>(&db.conn, &format!("tip_verified:{}", e.epoch))?.is_none()
+                && progress.live_child(&o).unwrap_or(false)
+                && let Ok(local) =
+                    r2::local_verified(plan, *verify, progress.child, &order.dir.join("delivery"))
+                && progress.live_child(&o).unwrap_or(false)
+            {
+                db.transaction(|c| {
+                    event(c, Some(e.epoch), "poh_verified", &local)?;
+                    put(c, &format!("tip_verified:{}", e.epoch), &local)
+                })?;
+            }
             let changed = e.owner.as_ref() != Some(&o)
                 || (!diagnostic && p.as_ref().is_some_and(|x| x.phase != e.phase));
             if changed
@@ -2481,7 +2564,7 @@ fn retire(
                     storage::Phase::Writing | storage::Phase::Retained | storage::Phase::Cleared
                 ) {
                     let mut consumer = creator.clone();
-                    let first = if row.kind == Kind::Snapshot {
+                    let first = if row.kind == Kind::Snapshot && e.profile != stream::PROFILE {
                         consumer = format!("replay-{n}-{}", e.attempt);
                         snapshot
                             .as_ref()
@@ -3053,7 +3136,7 @@ pub fn range_to(
             publish(
                 &file,
                 &serde_json::to_vec(&json!({"action":"range","generation":generation,
-                "intake":(current.revision,next.label()),"recipient":recipient}))?,
+                "intake":(current.revision,if next.follows_growth() { "all".to_owned() } else { next.label() }),"recipient":recipient}))?,
             )?;
             result["queued_revision"] = json!(next.revision);
         }
@@ -3071,7 +3154,7 @@ pub fn request(db: &State, action: &str) -> Result<()> {
         controller(&tx)?.context("controller offline, start run before sending commands")?;
     ensure!(
         action == "replan"
-            || matches!(get::<String>(&tx, "mode")?.as_deref(),Some("execute") | Some("storage") if action!="recheck")
+            || matches!(get::<String>(&tx, "mode")?.as_deref(),Some("execute") | Some("storage") | Some("capture") if action!="recheck")
             || (action == "recheck" && get::<String>(&tx, "mode")?.as_deref() == Some("execute")),
         "only replan is available in shadow mode"
     );
@@ -3210,6 +3293,8 @@ fn plan_after_work(db: &State, limits: &Limits, replanned: i64) -> Result<i64> {
 }
 
 pub struct Options {
+    pub live_plan: Option<r2::Bound>,
+    pub daemon: bool,
     pub diagnostic_replays: bool,
     pub follow: bool,
     pub recovery: Option<crate::recovery::Options>,
@@ -3253,6 +3338,16 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         options.recovery.is_none() || !options.once,
         "source repairs require a persistent controller"
     );
+    let capture = if db.config.track_tip && !options.once {
+        crate::tip::capture::Capture::load(db, options.live_plan)?
+    } else {
+        ensure!(
+            options.live_plan.is_none(),
+            "live capture requires a persistent N-tip controller"
+        );
+        None
+    };
+    let mut stream = stream::Pipeline::new(capture);
     let mut runtime = options
         .config
         .map(|c| routes::Runtime::new(db, c))
@@ -3294,6 +3389,14 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     let mut last_legacy = 0;
     let mut reports = ReportCadence::default();
     let mut last_gc = 0;
+    // The registration retains the original writer lock. Only this loop
+    // may extend the enrollment, between controller-owned worker batches.
+    let mut tracked = if db.config.track_tip {
+        Some(db.maintenance()?)
+    } else {
+        None
+    };
+    let mut tracker = crate::tip::Tracker::default();
     let mut checked_binding = 0;
     let mut binding_valid = !options.follow;
     let mut last_route = 0;
@@ -3302,6 +3405,22 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     let mut sweeper = diagnostic::cleanup::Sweeper::default();
     let mut maintenance: Option<thread::JoinHandle<Result<storage::Maintenance>>> = None;
     while !stop.load(Ordering::SeqCst) {
+        if let Some(current) = tracked.as_mut()
+            && maintenance.is_none()
+        {
+            let res = tracker.tick(current, options.once, |first, last| {
+                if let Some(r) = runtime.as_mut() {
+                    r.extend_leases(first, last)?;
+                }
+                Ok(())
+            });
+            if matches!(res, Ok(true)) {
+                dirty = true;
+                reports = ReportCadence::default();
+            }
+            gate(&current.conn, "tip", res.map(|_| ()))?;
+        }
+        let db = tracked.as_ref().unwrap_or(db);
         if !options.once {
             maintenance_gate(&db.conn, "disk_inventory", inventory.tick(db))?;
         }
@@ -3335,6 +3454,8 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         let enabled = runtime.as_ref().filter(|_| binding_valid && valid);
         let mode = if enabled.is_some() {
             "execute"
+        } else if stream.active() {
+            "capture"
         } else {
             "shadow"
         };
@@ -3354,7 +3475,11 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             },
         )?;
         let limits = runtime.as_ref().map_or(&default_limits, |r| &r.cfg.limits);
-        dirty |= process_requests(db, enabled.is_some(), maintenance.is_none())?;
+        dirty |= process_requests(
+            db,
+            enabled.is_some() || stream.active(),
+            maintenance.is_none(),
+        )?;
         if now() - last_legacy >= 60 {
             dirty |= reconcile_legacy(db, options.sudo_read)?;
             last_legacy = now();
@@ -3373,6 +3498,17 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             Poll::default()
         };
         dirty |= workers.changed;
+        if stream.active() {
+            let result = stream.tick(
+                db,
+                enabled,
+                limits,
+                &hash,
+                !workers.unresolved && maintenance.is_none(),
+            );
+            dirty |= matches!(result, Ok(true));
+            gate(&db.conn, "live_capture", result.map(|_| ()))?;
+        }
         if let Some(active) = enabled
             && !workers.unresolved
             && !db.paused()?
@@ -3442,8 +3578,9 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 let other = db.maintenance()?;
                 let destination = cfg.destination.clone();
                 let until = release.valid_until;
+                let fence = r.fence();
                 maintenance = Some(thread::spawn(move || {
-                    landed::collect(&other, job, &destination, until)?;
+                    landed::collect(&other, job, &fence, &destination, until)?;
                     Ok(storage::Maintenance::Idle)
                 }));
             } else if !repoll && !stop.load(Ordering::SeqCst) && between_batches {
@@ -3495,14 +3632,20 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                     last_gc = now();
                 }
             }
-            if get::<bool>(&db.conn, "drain")?.unwrap_or(false)
-                && db.epochs()?.iter().all(|e| e.operation.is_none())
-                && repair::active(db) == 0
-            {
-                break;
-            }
         } else {
             dirty = false;
+        }
+        // A capture-only controller has no execution release. It must still
+        // finish a requested drain, but only after a positive owner census.
+        if !options.daemon
+            && (enabled.is_some() || stream.active())
+            && get::<bool>(&db.conn, "drain")?.unwrap_or(false)
+            && !workers.unresolved
+            && stream.drained(db)?
+            && db.epochs()?.iter().all(|e| e.operation.is_none())
+            && repair::active(db) == 0
+        {
+            break;
         }
         if options.once {
             break;
@@ -3551,6 +3694,9 @@ fn run_offload(
         db.paused()?
             && db.epochs()?.iter().all(|e| e.operation.is_none())
             && repair::active(db) == 0
+            && corroborate::pending(&db.conn)?.is_none()
+            && get::<Value>(&db.conn, "capture_intent")?.is_none()
+            && get::<Value>(&db.conn, "capture_owner")?.is_none()
             && !db.conn.query_row::<bool, _, _>(
                 "SELECT EXISTS(SELECT 1 FROM effects WHERE result IS NULL)",
                 [],

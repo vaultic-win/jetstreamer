@@ -4,6 +4,14 @@ A Rust controller for generating and publishing Jetstreamer epochs on Linux. It 
 
 **Start in shadow mode.** It refreshes local process identity, measures host capacity and saves forecasts. It never contacts R2, signs in to Google, calls a model, starts an epoch, cleans files or changes the dashboard. The display counts an undisputed archive with its canonical `.sha256` as verified. It tracks new landings and local cleanup evidence separately.
 
+## Follow mainnet or run as a service
+
+Use [the moving range and daemon guide](TIP.md) to start a paused
+`1001-tip` campaign, install a systemd user service, or attach over SSH with
+`generation-supervisor connect user@server mainnet`. A moving campaign probes
+public mainnet and Old Faithful metadata even while paused. Live capture needs
+a separate pinned source. Publication requires an explicit release.
+
 ## Try it
 
 Build the standalone workspace from the repository root. Use the operator's ordinary account, a private directory and an absolute state path. Keep the same path when you restart.
@@ -33,7 +41,10 @@ With `CARGO_TARGET_DIR` set, use the binary under that directory's `release/`. F
 | `diagnose --epoch 253` | Inspect saved diagnostics and any replay investigation in a private terminal. |
 | `backup --out /absolute/fresh.db` | Save and verify an online SQLite backup. Preserve the associated files separately. |
 
-For a persistent shadow session, run these commands after setting `GS` and `GENERATION_SUPERVISOR_STATE` as above. Use the original imported state on Foundation.
+For a persistent service, use `"$GS" service install`, then `"$GS" service start`.
+Attach with `"$GS" connect --local`. A service follows any valid execution
+binding already installed for that campaign. Keep one writer per directory.
+The following tmux example remains available for a foreground shadow session.
 
 ```sh
 tmux new-session -d -s generation-supervisor -n controller "$GS" run --state "$GENERATION_SUPERVISOR_STATE" --headless --sudo-read
@@ -209,7 +220,7 @@ The default invocation never launches a job. Execution requires a separate bound
 3. Use `setup` as the personal gcloud login owner to test a metadata read of the pinned generation. The controller requests renewal after 45 minutes while needed. A rejected login invalidates cached success. Work requiring GCS waits indefinitely while the controller checks for renewed credentials once a minute. After sign-in or MFA, a successful check releases the wait. Replays using retained local snapshots continue independently.
 4. Only after exclusive handoff, use `"$GS" bind --config "$CONFIG" --sha256 "$CONFIG_SHA256"` with the existing `--follow` controller. This queues an atomic pin for the campaign. Watch `routes` for the expected release digest and `execution_release_current`. The saved pause remains in effect until `"$GS" control resume`. A previously unpaused campaign can start immediately. For a fixed release, start with `run --execute "$CONFIG" --sha256 "$CONFIG_SHA256" --resume` instead.
 
-The controller checks the pin every five seconds between storage batches and reloads it on restart. At least one assignment must pass offline enrollment for `bind`. Each lane must still pass its own checks. Renew with a new config file and digest. Keep the same destination and scratch scope. To change the runtime, drain outstanding work first. A rejected or expired binding prevents new external actions while the controller continues checking worker receipts. A malformed worker receipt keeps that claim and blocks new mutations until the next successful check. Other worker receipts still advance. Never edit a bound file in place.
+The controller checks the pin every five seconds between storage batches and reloads it on restart. At least one assignment must pass offline enrollment for `bind`, including the separate [live preview qualification](TIP.md#verification-early-data-and-independent-replay) where applicable. Each lane must still pass its own checks. Renew with a new config file and digest. Keep the same destination and scratch scope. To change the runtime, drain outstanding work first. A rejected or expired binding prevents new external actions while the controller continues checking worker receipts. A malformed worker receipt keeps that claim and blocks new mutations until the next successful check. Other worker receipts still advance. Never edit a bound file in place.
 
 While workers run, a new reviewed release may extend the assignment with unclaimed, missing singleton epochs. Keep every existing assignment and source pin. Add the new per-epoch readers, CAR sizes, slot ranges and manifest selections as needed. Use `manifest_for` to resolve an overlapping report without changing any previous plan. Keep the same source revision, binaries, scratch and transfer permissions, and an expiry at least as late as the current release. Every added epoch must pass full offline enrollment. Both `bind` and the running controller check compatibility. Use matching supervisor builds for both commands. The normal intake range, inventory, owner and capacity checks still govern dispatch.
 

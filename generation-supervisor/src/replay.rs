@@ -1,4 +1,4 @@
-//! Historical replay via jetstreamer-node's production root-checkpoint protocol.
+//! Historical root-checkpoint cohorts and in-process Agave v3 singleton replay.
 //!
 //! Import an audited v4 snapshot inventory with [ReplayTemplate::expand]. A lane
 //! owns one whole cohort and a fresh private root. A private look-ahead
@@ -13,8 +13,10 @@
 //! Ordinary jetstreamer-r2 sync performs both local checks internally. The
 //! separate [ReplayPlan::local_checks] entry point is for standalone verification.
 //!
-//! [example_template] shows the input format. Supply the actual node and worker
-//! build hashes, canonical mainnet genesis.bin and reviewed report fingerprint.
+//! [example_template] shows the historical input format. For Agave v3 omit
+//! workers, pin the in-process node, and supply an independent current-reader
+//! expectation including its provenance SHA-256. Both routes require canonical
+//! mainnet genesis.bin and a reviewed report fingerprint.
 //! A changed build or source selection requires a new attempt root.
 use std::{collections::BTreeMap, fs, os::unix::fs::MetadataExt, path::PathBuf};
 
@@ -29,7 +31,10 @@ pub(crate) use files::Identity;
 pub use files::{Bound, FileProof};
 use files::{absolute, ensure_private, utf8};
 pub(crate) use source::audit_tail;
-pub use source::{PrivateTail, ReplayTemplate, Snapshot, audit_cohort, example_template, runtime};
+pub use source::{
+    AGAVE_V3, PrivateTail, ReplayTemplate, Snapshot, audit_cohort, example_template, modern_epoch,
+    runtime,
+};
 
 const SLOTS: u64 = 432_000;
 const GENESIS: &str = "45296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef0";
@@ -67,6 +72,8 @@ pub struct ReplayPlan {
     pub manifest: PathBuf,
     pub manifest_fingerprint: String,
     pub node: Bound,
+    /// Execution image. For historical replay this pins a separate binary.
+    /// In-process Agave plans bind this to the exact selected node itself.
     pub worker: Bound,
     pub genesis: PathBuf,
     pub threads: usize,
@@ -115,6 +122,12 @@ impl ReplayPlan {
         }
         self.node.validate()?;
         self.worker.validate()?;
+        if modern_epoch(self.epoch) {
+            ensure!(
+                self.worker == self.node && self.private_tail.is_none(),
+                "Agave singleton requires one in-process executable"
+            );
+        }
         if let Some(s) = &self.storage {
             for p in [&s.snapshot, &s.cache, &s.output] {
                 absolute(p)?;
@@ -137,6 +150,9 @@ impl ReplayPlan {
             reader.validate()?;
         }
         let cohort = self.cohort()?;
+        if modern_epoch(self.epoch) {
+            cohort.agave_hashes()?;
+        }
         ensure!(
             cohort.bootstrap == self.snapshot,
             "snapshot differs from audited cohort"
@@ -179,12 +195,22 @@ impl ReplayPlan {
     fn producer_inputs(&self) -> Result<Vec<u8>> {
         self.validate()?;
         self.check_ranges()?;
-        Self::verify_producer(&self.node, &self.worker, &self.genesis)
+        Self::verify_producer(
+            &self.node,
+            (!modern_epoch(self.epoch)).then_some(&self.worker),
+            &self.genesis,
+        )
     }
 
-    fn verify_producer(node: &Bound, worker: &Bound, genesis: &std::path::Path) -> Result<Vec<u8>> {
+    fn verify_producer(
+        node: &Bound,
+        worker: Option<&Bound>,
+        genesis: &std::path::Path,
+    ) -> Result<Vec<u8>> {
         node.executable()?;
-        worker.executable()?;
+        if let Some(worker) = worker {
+            worker.executable()?;
+        }
         let bytes = files::small(genesis, 132_347)?;
         ensure!(
             bytes.len() == 132_347 && files::digest(&bytes) == GENESIS,
@@ -218,7 +244,7 @@ impl ReplayPlan {
 
     fn prepare_replay(&self, snapshot: impl FnOnce() -> Result<()>) -> Result<Job> {
         let bytes = self.producer_inputs()?;
-        if self.reader.is_some() {
+        if modern_epoch(self.epoch) || self.reader.is_some() {
             self.verify_reader()?;
         }
         snapshot()?;
@@ -242,7 +268,21 @@ impl ReplayPlan {
         );
         // The node otherwise fetches genesis implicitly, outside the login broker.
         files::put_once(&out.join("genesis.bin"), &bytes)?;
+        if modern_epoch(self.epoch) {
+            files::put_once(
+                &self.agave_hashes_path(),
+                self.cohort()?.agave_hashes()?.as_bytes(),
+            )?;
+        }
         self.node_job()
+    }
+
+    fn agave_hashes_path(&self) -> PathBuf {
+        self.cache_path().join("epoch-hashes.txt")
+    }
+
+    fn agave_plan_digest(&self) -> Result<String> {
+        Ok(files::digest(&serde_json::to_vec(self)?))
     }
 
     fn check_ranges(&self) -> Result<()> {
@@ -291,7 +331,6 @@ impl ReplayPlan {
         let private = utf8(&cache)?.to_owned();
         let threads = self.threads.to_string();
         let mut env = BTreeMap::from([
-            ("JETSTREAMER_ALLOW_CANDIDATE_RUNTIME".into(), "yes".into()),
             ("JETSTREAMER_PRIVATE_RUN_ROOT".into(), private.clone()),
             ("JETSTREAMER_EPOCH_ATTEMPTS".into(), "1".into()),
             ("TMPDIR".into(), private.clone()),
@@ -308,23 +347,41 @@ impl ReplayPlan {
                 pin.sha256.clone(),
             );
         }
-        let ver = runtime(self.epoch)?
-            .trim_start_matches("solana-v")
-            .replace('.', "_");
-        env.insert(
-            format!("JETSTREAMER_HISTORICAL_WORKER_V{ver}"),
-            utf8(&self.worker.path)?.into(),
-        );
         for key in [
             "JETSTREAMER_THREADS",
             "JETSTREAMER_REPLAY_THREADS",
-            "JETSTREAMER_HISTORICAL_POH_THREADS",
             "JETSTREAMER_RIPGET_THREADS",
             "RAYON_NUM_THREADS",
             "TOKIO_WORKER_THREADS",
         ] {
             env.insert(key.into(), threads.clone());
         }
+        let route = runtime(self.epoch)?;
+        if route == AGAVE_V3 {
+            // Agave uses the ordinary verified single-epoch path. Supplying
+            // both overrides suppresses the node's own GCS selection. No
+            // --range-info, which would suppress the final archive readback.
+            return Ok(Job {
+                program: self.node.path.clone(),
+                args: vec![
+                    self.epoch.to_string(),
+                    utf8(&out)?.into(),
+                    "--verify".into(),
+                    format!("--snapshot-archive={}", utf8(&self.snapshot_path())?),
+                    format!("--epoch-hashes={}", utf8(&self.agave_hashes_path())?),
+                    format!("--replay-scratch={}", utf8(&cache.join("scratch"))?),
+                    format!("--agave-receipt={}", self.agave_plan_digest()?),
+                ],
+                env,
+            });
+        }
+        env.insert("JETSTREAMER_ALLOW_CANDIDATE_RUNTIME".into(), "yes".into());
+        env.insert("JETSTREAMER_HISTORICAL_POH_THREADS".into(), threads);
+        let ver = route.trim_start_matches("solana-v").replace('.', "_");
+        env.insert(
+            format!("JETSTREAMER_HISTORICAL_WORKER_V{ver}"),
+            utf8(&self.worker.path)?.into(),
+        );
         Ok(Job {
             program: self.node.path.clone(),
             args: vec![

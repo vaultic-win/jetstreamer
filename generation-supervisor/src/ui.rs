@@ -32,6 +32,7 @@ use std::{
 use uuid::Uuid;
 
 mod compact;
+pub mod connect;
 mod dashboard;
 mod handoff;
 pub use handoff::r2_handoff;
@@ -558,6 +559,7 @@ impl Recovery {
     }
 }
 struct View {
+    tip: Option<String>,
     host_average: Option<String>,
     // Display only. Never write estimated timing into a worker receipt or SQLite.
     readback_at: BTreeMap<u64, i64>,
@@ -639,7 +641,10 @@ impl View {
 
     fn read(db: &State) -> Result<Self> {
         let tx = db.conn.unchecked_transaction()?;
-        let intake = state::Intake::load(&tx, &db.config)?;
+        let current =
+            state::get::<state::Campaign>(&tx, "campaign")?.unwrap_or_else(|| db.config.clone());
+        let tip = crate::tip::summary(&tx, &current)?;
+        let intake = state::Intake::load(&tx, &current)?;
         let epochs = db.epochs()?;
         let missing = epochs
             .iter()
@@ -696,6 +701,13 @@ impl View {
                     "STORAGE · PAUSED"
                 } else {
                     "STORAGE ONLY"
+                }
+            }
+            (true, false, _) if controller_mode.as_deref() == Some("capture") => {
+                if paused {
+                    "LIVE · PAUSED"
+                } else {
+                    "LIVE · LOCAL"
                 }
             }
             (true, false, true) => "SHADOW · PAUSED",
@@ -949,6 +961,7 @@ impl View {
             }
         }
         Ok(Self {
+            tip,
             host_average: None,
             readback_at: BTreeMap::new(),
             intake,
@@ -1551,6 +1564,9 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
             "{} · r2-handoff --epoch {epoch}",
             corruption_alert(epoch)
         )?;
+    }
+    if let Some(tip) = &v.tip {
+        writeln!(out, "{tip}")?;
     }
     if let Some(route) = &v.route_summary {
         writeln!(out, "Route   {route}")?;
@@ -2731,8 +2747,10 @@ impl Browser {
                 KeyCode::Char(c @ '0'..='9') if input.len() < 7 => input.push(c),
                 KeyCode::Enter => {
                     let s = self.jump.take().unwrap_or_default();
+                    let last = state::get::<state::Campaign>(&db.conn, "campaign")?
+                        .map_or(db.config.last, |c| c.last);
                     if let Ok(n) = s.parse::<u64>()
-                        && (db.config.first..=db.config.last).contains(&n)
+                        && (db.config.first..=last).contains(&n)
                     {
                         self.switch(1);
                         self.detail = true;
@@ -2740,7 +2758,7 @@ impl Browser {
                     } else {
                         self.inform(format!(
                             "Enter an epoch from {} to {}.",
-                            db.config.first, db.config.last
+                            db.config.first, last
                         ));
                     }
                 }
@@ -2804,7 +2822,7 @@ impl Browser {
                 if c != 'f'
                     && !matches!(
                         state::get::<String>(&db.conn, "mode")?.as_deref(),
-                        Some("execute" | "storage")
+                        Some("execute" | "storage" | "capture")
                     )
                 {
                     self.inform("Replay controls are disabled. Press f to replan.");

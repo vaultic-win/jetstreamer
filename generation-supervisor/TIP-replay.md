@@ -1,0 +1,155 @@
+# Replay and verify epochs from 1001 to tip
+
+**A closed rooted epoch can land before Old Faithful publishes its CAR.**
+Capture reads a local validator. The supervisor can deliver the closed pair
+after independent verification, then replay the CAR separately when available.
+The current delivery configuration still needs a reviewed **local** snapshot
+manifest for each assignment. Missing snapshot metadata can delay enrollment
+even though live delivery never downloads that snapshot.
+
+## 1. Start capture or select a backfill
+
+Initialize a paused campaign with `init --range 1001-tip` and a private
+artifact volume as in the [replay guide](README-replay.md). Choose a first
+epoch from 1001 through 1000000. For backfill alone, omit the live flags.
+
+For live input, follow the [validator and node guide](../jetstreamer-node/LIVE_ROOTED.md).
+Attach capture before any worker claims a covered epoch. In the commands
+below, `CAPTURE` is a supervisor JSON file with schema
+`generation-supervisor-capture-v1`. Set `campaign` and `host` from `doctor`,
+`node` to the qualified executable binding and `plan` to the binding of the
+node's `jetstreamer-live-rooted-v1` JSON. A binding is
+`{"path":"/absolute/file","sha256":"<64 lowercase hex digits>"}` over exact
+file bytes. Give `reserve` a sorted unique `cpus` array and `memory` and
+`disk` budgets in bytes (at least 1 GiB each). Set positive `ram_floor` and
+`disk_floor` alongside `reserve`. For early access set
+`spool` to a dedicated empty private directory on the artifact volume.
+For corroboration bind the qualified `compare_tip` executable as `comparator`.
+
+```sh
+generation-supervisor --state "$STATE" run --follow --live-plan "$CAPTURE" --live-sha256 "$CAPTURE_SHA"
+```
+
+Use one persistent controller. Keep its capture binding across restarts.
+Assign only epochs within the observed campaign range.
+
+## 2. Prepare the replay inputs
+
+Use the [template](README-replay.md#bind-the-inputs) with a private `root`,
+the same `node` as capture, canonical mainnet `genesis`, and `threads` from 1
+through the smaller of 256 and `limits.cpu_per_lane`. Agave runs in process.
+Omit `workers` and the release's `trace_sender`. An `agave-v3` worker entry is
+rejected. Omit `car_bytes` when unknown.
+
+For each epoch N, prepare a reviewed JSON report from generation-specific
+GCS metadata. The historical preflight script ends at epoch 301. Use the
+[modern parser](src/replay/source.rs) and [fixture](src/replay/tests/agave.rs)
+as the contract for a separately prepared inventory.
+
+* Set `manifest.schema` to `jetstreamer-gcs-snapshot-preflight-v4`,
+  `epoch_slots` to 432000, `first_epoch` and `last_epoch` to N and `bucket`
+  to `gs://mainnet-beta-ledger-us-ny5`, `gs://mainnet-beta-ledger-europe-fr2`
+  or `gs://mainnet-beta-ledger-asia-sg1`.
+* Give `manifest.verification_cohorts` one entry with `first_epoch` and
+  `last_epoch` equal to N, `runtime` set to `agave-v3`, `accepted_extensions`
+  set to `[".tar.zst",".tar.lz4"]` and `publication_gate` set to
+  `all-archives-validated-and-final-root-verified`. Include a `bootstrap`
+  from epoch N−1 at or before the first block's parent and strictly increasing
+  `root_checkpoints` after it, ending inside N by the last produced block.
+* Every record requires `source`, `anchor_slot`, `slot`, base58 `accounts_hash`,
+  `extension`, positive integer `generation` and `size`, base64 `crc32c`,
+  and base64 `md5_hash` or explicit null when absent. A `root` uses
+  `anchor_slot = slot` and `uri` of `BUCKET/SLOT/snapshot-SLOT-HASH.tar.zst`
+  (or the corresponding `.tar.lz4` name). Only the bootstrap can use
+  `hourly` with `BUCKET/ANCHOR/hourly/snapshot-SLOT-HASH.tar.zst`
+  and anchor at or before its slot. Append `#GENERATION` to form `versioned_uri`.
+* Recursively sort object keys and serialize `manifest` alone as compact
+  ASCII JSON with integer numbers and no trailing newline. Set the report's
+  sibling `manifest_fingerprint` to `sha256:<digest>` of those bytes. Map the
+  absolute report path to that reviewed fingerprint in `replay.manifests`.
+  Resolve overlapping reports explicitly with `replay.manifest_for[N]`.
+
+## 3. Establish independent reader expectations
+
+Independently reconstruct the expected [V1 provenance](../jetstreamer-horizon/src/archive/provenance.rs)
+from the approved build, mainnet genesis, bootstrap kind, slot and hash,
+epoch interval and observed metadata policy. Hash the exact bytes returned
+by `encode_archive_provenance`. Use `jetstreamer-node/VERSION/ROUTE@REVISION`
+with `rooted-blockstore-v1` for capture or `old-faithful-to-horizon-v2` for replay.
+Match [Agave's runtime descriptor](../jetstreamer-node/src/compatibility.rs)
+and [node encoding](../jetstreamer-node/src/main.rs). Later live epochs use
+the carried parent Bank. Never derive the approval
+from the candidate's receipt. Finalized RPC establishes chain edges only.
+
+Once the terminal block or skipped-tail successor is finalized, prepare a
+root-owned mode-0444 [boundary plan](../tools/horizon_epoch_boundaries.rs)
+and a fresh root-owned mode-0700 output directory for each source.
+
+```json
+{
+  "schema": "horizon-independent-epoch-boundary-plan-v3",
+  "epoch": 1001,
+  "output_directory": "/srv/campaign/evidence/1001-live",
+  "provenance_sha256": "<independently approved nonzero SHA-256>"
+}
+```
+
+```sh
+horizon-epoch-boundaries "$PLAN" --plan-sha256 "$PLAN_SHA" --self-sha256 "$TOOL_SHA"
+```
+
+Run the sealed collector as root. Preserve its [RPC evidence](../docs/horizon-independent-epoch-boundaries.md)
+and `epoch-N.json` at the recorded paths. Seal them read-only and grant the
+service user read and directory traversal access. The expectation is v1 for
+an exact terminal and v2 for a proven skipped tail.
+
+Build a root-owned immutable `horizon-current-reader-plan-v1` for each
+provenance. Include the operator-owned `repository`, SSH `origin_url`,
+40-hex `reader_commit`, private `scratch_directory`, `threads` (1–32),
+positive `maximum_archive_bytes` and `minimum_free_bytes`, and bindings for
+`pipeline`, `full_verifier`, `qualification` and `epoch_expectations[N]`.
+The last points to `epoch-N.json`. The [qualification](src/replay/checks.rs)
+uses schema `horizon-current-reader-main-acceptance-v1`, the same commit and
+binaries, `rustc_flags`, `cargo_features`, nonempty `source_build_evidence`
+and optional `minimum_thread_stack_bytes`. Require approved
+`source_artifact_correspondence_accepted` and `full_and_plugin_capabilities_accepted`.
+Follow the [reader custody and branch requirements](README-publishing.md).
+
+## 4. Authorize, verify and retain
+
+Set `replay.readers[N]` to the primary reader binding for each assignment.
+Use the live expectation for a rooted candidate and the CAR expectation for
+ordinary replay. Complete the [owner release](README-replay.md#authorize-a-release).
+For capture, add `tip.capture_sha256` equal to `CAPTURE_SHA` and enable only
+the approved `tip.live_delivery`, `tip.early_access` and `tip.retire` actions.
+Set `tip.audit_readers[N]` to the separate CAR reader binding for each
+authorized post-landing audit.
+
+```sh
+generation-supervisor --state "$STATE" check-inputs --template "$CONFIG" --epoch "$N"
+generation-supervisor --state "$STATE" check --config "$CONFIG" --sha256 "$CONFIG_SHA"
+generation-supervisor --state "$STATE" bind --config "$CONFIG" --sha256 "$CONFIG_SHA"
+generation-supervisor --state "$STATE" control resume
+generation-supervisor --state "$STATE" tip
+```
+
+For a preview-only reservation, omit the epoch reader and any fallback
+reader. Skip `check-inputs` for that epoch. Use `check` to validate the
+capture and spool bindings. It lists preview epochs separately. Run the
+full sequence once independent reader expectations are available.
+
+`bind` requires a running `--follow` controller. Use `setup --template "$CONFIG" --epoch "$N"`
+for GCS access before snapshot acquisition. Under tip tracking, CAR replay
+waits for a completed epoch, CAR and slot index. The supervisor probes and
+downloads the pinned snapshot, runs verified Agave replay, checks the
+bootstrap and every root, and validates `agave-receipt.json`.
+
+Preserve `epoch-N.jet`, `epoch-N.jet.sha256`, the producer receipt and
+verification evidence. A rooted close produces `live-N.json`. The supervisor
+checks its plan, file identities, full digest and independent boundaries,
+then stages a private copy for ordinary full PoH, plugin and delivery checks.
+A successful live landing permits a separately authorized replay under
+`tip-audits/N/attempt-UUID`. Its orders and drain evidence stay in
+`tip-audit-ops` under state. This replay cannot publish. A lost order keeps
+its reservation. A mismatch freezes retirement. Let the supervisor issue
+`live-N.retired.json` after corroboration and all retirement checks pass.

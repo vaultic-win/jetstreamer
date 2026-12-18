@@ -387,6 +387,14 @@ impl View {
                 Line::from(format!("  Route   {}", clip(route, w - 10))).fg(MUTED),
             );
         }
+        if h >= 16
+            && let Some(tip) = &self.tip
+        {
+            rows.insert(
+                0,
+                Line::from(format!("  {}", clip(tip, w.saturating_sub(2)))).fg(AQUA),
+            );
+        }
         if h >= 19
             && let Some(counts) = self.lane_counts()
         {

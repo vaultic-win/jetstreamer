@@ -386,3 +386,61 @@ fn release_scaffold_is_bound_and_disabled() {
     assert_eq!(r.valid_until, 0);
     assert!(r.transfers.is_empty());
 }
+
+#[test]
+fn moving_campaign_service_pins_identity_and_preserves_pause() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("private state");
+    let init = || {
+        let out = invoke(&dir, &["init", "--range", "1001-tip"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.stderr);
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let campaign = init();
+    assert_eq!(campaign["track_tip"], true);
+    assert_eq!(campaign["first"], 1001);
+    assert_eq!(campaign, init());
+    for other in ["1001-1001", "1002-tip"] {
+        assert!(
+            !invoke(&dir, &["init", "--range", other])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    let service = invoke(&dir, &["service", "print"]).output().unwrap();
+    assert!(service.status.success(), "{:?}", service.stderr);
+    let text = String::from_utf8(service.stdout).unwrap();
+    let start = text.lines().find(|s| s.starts_with("ExecStart=")).unwrap();
+    for value in [
+        "--headless",
+        "--listen",
+        "--follow",
+        "--campaign",
+        campaign["id"].as_str().unwrap(),
+        dir.to_str().unwrap(),
+    ] {
+        assert!(start.contains(&format!("\"{value}\"")), "{start}");
+    }
+    assert!(!start.contains("--resume") && !start.contains("--range"));
+    for option in ["--resume", "--range=1001-1002"] {
+        assert!(
+            !invoke(&dir, &["service", "print", "--", option])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    let tip = invoke(&dir, &["tip"]).output().unwrap();
+    assert!(tip.status.success());
+    let view = serde_json::from_slice::<Value>(&tip.stdout).unwrap();
+    assert_eq!(view["campaign"], campaign["id"]);
+    assert_eq!(view["range"], "1001-tip");
+    assert_eq!(view["paused"], true);
+    assert_eq!(view["epochs"][0]["trust"], "pending");
+    assert_eq!(view["epochs"][0]["landed"], false);
+}

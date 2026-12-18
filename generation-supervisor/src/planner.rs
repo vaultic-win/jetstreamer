@@ -1362,7 +1362,7 @@ fn scoped_forecast(
     l.validate()?;
     ensure!(
         (0..i64::MAX / 2).contains(&at)
-            && rows.len() <= 1000
+            && (cfg.track_tip || rows.len() <= 1000)
             && !rows.is_empty()
             && rows.iter().map(|e| e.epoch).eq(cfg.first..=cfg.last),
         "incomplete epoch set or invalid time"

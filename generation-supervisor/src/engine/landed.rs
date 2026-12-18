@@ -44,6 +44,10 @@ pub(super) fn pending(db: &State, assigned: &BTreeSet<u64>) -> Result<Option<u64
         if assigned.contains(&n)
             && get::<i64>(&db.conn, &format!("retire_after:{n}"))?.unwrap_or_default() <= now()
             && status_clear(&db.conn, n)?
+            && (!db.config.track_tip
+                || get::<Value>(&db.conn, &format!("live_archive:{n}"))?.is_none()
+                || get::<Value>(&db.conn, &format!("comparison:{n}"))?
+                    .is_some_and(|v| v["matches"] == true))
         {
             return Ok(Some(n));
         }
@@ -91,9 +95,10 @@ pub(super) fn eligible(c: &Connection, n: u64, id: Uuid, hash: &str) -> Result<E
 type Inspect<'a> = dyn Fn(u64) -> Result<r2::Observation> + 'a;
 
 pub(crate) struct Permit<'a> {
-    db: &'a State,
+    pub(super) db: &'a State,
+    authority: Option<&'a routes::Fence>,
     destination: &'a r2::Destination,
-    until: i64,
+    pub(super) until: i64,
     inspect: &'a Inspect<'a>,
     pub(crate) id: Uuid,
     pub(crate) creator: String,
@@ -105,6 +110,20 @@ pub(crate) struct Permit<'a> {
 }
 
 impl Permit<'_> {
+    pub(super) fn release(&self) -> Result<Release> {
+        let release = self
+            .authority
+            .context("missing live cleanup authority")?
+            .release(self.db)?;
+        ensure!(
+            release.destination == *self.destination
+                && release.valid_until == self.until
+                && release.exclusive.contains(&self.archive.epoch),
+            "wrong live retirement release"
+        );
+        Ok(release)
+    }
+
     pub(crate) fn fence(&self) -> Result<()> {
         let c = &self.db.conn;
         let n = self.archive.epoch;
@@ -222,12 +241,24 @@ fn verified_links(
     Ok([side(n - 1, left)?, side(n, right)?])
 }
 
+#[cfg(test)]
 fn retire(
     db: &State,
     storage: &Store<'_>,
     n: u64,
     destination: &r2::Destination,
     until: i64,
+    inspect: &Inspect<'_>,
+) -> Result<()> {
+    retire_bound(db, storage, n, destination, until, None, inspect)
+}
+fn retire_bound(
+    db: &State,
+    storage: &Store<'_>,
+    n: u64,
+    destination: &r2::Destination,
+    until: i64,
+    authority: Option<&routes::Fence>,
     inspect: &Inspect<'_>,
 ) -> Result<()> {
     let c = &db.conn;
@@ -269,6 +300,7 @@ fn retire(
     let links = links(c, &delivery, &archive, &proof)?;
     let permit = Permit {
         db,
+        authority,
         destination,
         until,
         inspect,
@@ -282,6 +314,10 @@ fn retire(
     };
     permit.fence()?;
     if !removed {
+        if e.profile == stream::PROFILE || get::<Value>(c, &format!("live_archive:{n}"))?.is_some()
+        {
+            super::live_retire::retire(&permit)?;
+        }
         return storage.retire_landed(&permit);
     }
     if c.query_row::<bool, _, _>(
@@ -318,6 +354,7 @@ pub(crate) fn local_mutation_lock() -> Result<File> {
 pub(super) fn collect(
     db: &State,
     job: Job,
+    authority: &routes::Fence,
     destination: &r2::Destination,
     until: i64,
 ) -> Result<()> {
@@ -329,9 +366,15 @@ pub(super) fn collect(
         let storage = store(db)?;
         let _mutation = local_mutation_lock()?;
         match &job {
-            Job::Output(_) => retire(db, &storage, n, destination, until, &|epoch| {
-                client.inspect(epoch)
-            }),
+            Job::Output(_) => retire_bound(
+                db,
+                &storage,
+                n,
+                destination,
+                until,
+                Some(authority),
+                &|epoch| client.inspect(epoch),
+            ),
             Job::Imports(_, prior) => held::retire(
                 db,
                 &storage,

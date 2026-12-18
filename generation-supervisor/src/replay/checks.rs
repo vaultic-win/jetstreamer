@@ -1,6 +1,6 @@
-//! Validate the exact v2 publication receipt produced by
-//! jetstreamer-node/src/cohort_publication.rs. Neither a final "progress"
-//! log line nor a .jet file and its adjacent checksum can replace this proof.
+//! Historical replays require the exact v2 receipt produced by
+//! jetstreamer-node/src/cohort_publication.rs. The in-process Agave singleton
+//! has its own evidence contract. Neither accepts a "progress" line as proof.
 use super::{
     Bound, Job, ReplayPlan, SLOTS,
     files::{self, Identity, utf8},
@@ -209,6 +209,11 @@ impl ReplayPlan {
     /// A replay order uses a fresh cache and starts one root-cohort run.
     /// Never pick the newest run or infer ownership from a filename alone.
     pub(crate) fn staged_archives(&self, pid: u32, issued: i64) -> Result<Option<PathBuf>> {
+        if source::modern_epoch(self.epoch) {
+            // An ordinary singleton records directly in its private output
+            // directory. It never creates a historical staging cohort.
+            return Ok(None);
+        }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Run {
@@ -269,6 +274,9 @@ impl ReplayPlan {
     /// have both succeeded and drained before consuming this evidence.
     pub fn finish(&self) -> Result<Archive> {
         self.validate()?;
+        if source::modern_epoch(self.epoch) {
+            return self.finish_agave();
+        }
         let dir = self.receipt_dir()?;
         files::ensure_private(&dir, false)?;
         let mut entries = fs::read_dir(&dir)?;
@@ -316,6 +324,9 @@ impl ReplayPlan {
     }
 
     fn checked_archive(&self, receipt: Bound, bytes: &[u8], mode: Verification) -> Result<Archive> {
+        if source::modern_epoch(self.epoch) {
+            return self.checked_agave(receipt, bytes, mode);
+        }
         let r: Receipt = serde_json::from_slice(bytes)?;
         let epochs = self.receipt_epochs()?;
         ensure!(
@@ -681,14 +692,46 @@ impl ReplayPlan {
         Ok(())
     }
 
-    fn checked_reader(&self, mode: ReaderUse) -> Result<Vec<Job>> {
+    fn bound_expectation(&self, mode: &ReaderUse, p: &Reader) -> Result<Expectation> {
+        let e = mode.expectation(
+            self.epoch,
+            p.epoch_expectations
+                .get(&self.epoch)
+                .context("missing epoch expectation")?,
+        )?;
+        if source::modern_epoch(self.epoch) {
+            ensure!(
+                e.provenance_sha256
+                    .as_deref()
+                    .is_some_and(|pin| pin.bytes().any(|b| b != b'0')),
+                "Agave replay requires independently pinned archive provenance"
+            );
+        }
+        Ok(e)
+    }
+
+    fn reader_expectation(&self, mode: &ReaderUse, p: &Reader) -> Result<Expectation> {
+        let e = self.bound_expectation(mode, p)?;
+        if source::modern_epoch(self.epoch) {
+            let c = self.cohort()?;
+            ensure!(
+                c.slot <= e.parent_slot
+                    && c.checkpoints
+                        .last()
+                        .is_some_and(|(slot, _)| *slot <= e.terminal_slot),
+                "Agave snapshot or checkpoint lies beyond the proven epoch boundaries"
+            );
+        }
+        Ok(e)
+    }
+
+    fn approved_reader(&self, mode: &ReaderUse) -> Result<(Reader, Qualification)> {
         let reader = self
             .reader
             .as_ref()
             .context("a pinned current-reader plan is required")?;
         let p: Reader = mode.document(reader)?;
         let q: Qualification = mode.document(&p.qualification)?;
-        let archive = self.archive_path();
         files::absolute(&p.repository)?;
         let repo = fs::symlink_metadata(&p.repository)?;
         ensure!(
@@ -708,11 +751,6 @@ impl ReplayPlan {
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
                 && (1..=32).contains(&p.threads)
                 && p.maximum_archive_bytes > 0
-                && match mode {
-                    ReaderUse::Enrollment => true,
-                    ReaderUse::Local =>
-                        (1..=p.maximum_archive_bytes).contains(&files::identity(&archive)?.length),
-                }
                 && q.schema == "horizon-current-reader-main-acceptance-v1"
                 && p.reader_commit == q.reader_commit
                 && p.full_verifier == q.full_verifier
@@ -733,12 +771,25 @@ impl ReplayPlan {
         for b in &q.source_build_evidence {
             mode.evidence(b)?;
         }
-        let e = mode.expectation(
-            self.epoch,
-            p.epoch_expectations
-                .get(&self.epoch)
-                .context("missing epoch expectation")?,
-        )?;
+        if let Some(stack) = q.minimum_thread_stack_bytes {
+            ensure!(
+                (2 << 20..=64 << 20).contains(&stack),
+                "invalid thread stack"
+            );
+        }
+        Ok((p, q))
+    }
+
+    fn checked_reader(&self, mode: ReaderUse) -> Result<Vec<Job>> {
+        let (p, q) = self.approved_reader(&mode)?;
+        let archive = self.archive_path();
+        if matches!(mode, ReaderUse::Local) {
+            ensure!(
+                (1..=p.maximum_archive_bytes).contains(&files::identity(&archive)?.length),
+                "archive exceeds reader limits"
+            );
+        }
+        let e = self.reader_expectation(&mode, &p)?;
         let mut args = vec![
             utf8(&archive)?.into(),
             "--full".into(),
@@ -764,10 +815,6 @@ impl ReplayPlan {
         }
         let mut env = BTreeMap::new();
         if let Some(stack) = q.minimum_thread_stack_bytes {
-            ensure!(
-                (2 << 20..=64 << 20).contains(&stack),
-                "invalid thread stack"
-            );
             env.insert("RUST_MIN_STACK".into(), stack.to_string());
         }
         Ok(vec![
@@ -868,3 +915,6 @@ impl ReplayPlan {
 
 #[cfg(test)]
 mod tail_tests;
+
+mod agave;
+mod live;

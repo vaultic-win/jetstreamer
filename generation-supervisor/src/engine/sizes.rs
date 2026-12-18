@@ -187,7 +187,7 @@ pub(super) fn jet(plan: &ReplayPlan, group: &str) -> Option<u64> {
 
 fn car_url(epoch: u64) -> Result<String> {
     ensure!(
-        (FIRST_EPOCH..=LAST_EPOCH).contains(&epoch),
+        (FIRST_EPOCH..=LAST_EPOCH).contains(&epoch) || crate::replay::modern_epoch(epoch),
         "epoch outside CAR origin"
     );
     let url = format!("{CAR_ORIGIN}{epoch}/epoch-{epoch}.car");
@@ -270,6 +270,12 @@ mod tests {
         );
         assert!(car_url(200).is_err());
         assert!(car_url(301).is_err());
+        assert!(car_url(1_000).is_err());
+        assert_eq!(
+            car_url(1_001).unwrap(),
+            "https://files.old-faithful.net/1001/epoch-1001.car"
+        );
+        assert!(car_url(u64::MAX).is_err());
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! Collect independent finalized boundary expectations before archive delivery.
 //! Reads public RPC metadata only; never opens an archive or mutates R2.
+//! A modern v3 plan supplies the SHA-256 of the independently approved
+//! encoded Agave provenance. RPC cannot establish a runtime identity.
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -19,6 +21,36 @@ struct Plan {
     schema: String,
     epoch: u64,
     output_directory: PathBuf,
+    // Preserve the old schemas, including their rejection of explicit null.
+    #[serde(default, deserialize_with = "provenance_pin")]
+    provenance_sha256: Option<String>,
+}
+fn provenance_pin<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+impl Plan {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            match (self.schema.as_str(), self.provenance_sha256.as_deref()) {
+                ("horizon-independent-epoch-boundary-plan-v1", None) =>
+                    (201..=300).contains(&self.epoch),
+                ("horizon-independent-epoch-boundary-plan-v2", None) =>
+                    (101..=300).contains(&self.epoch),
+                ("horizon-independent-epoch-boundary-plan-v3", Some(hash)) =>
+                    (1_001..=1_000_000).contains(&self.epoch)
+                        && hash.len() == 64
+                        && hash
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                        && hash.bytes().any(|b| b != b'0'),
+                _ => false,
+            },
+            "invalid boundary plan, epoch or expected provenance"
+        );
+        Ok(())
+    }
 }
 fn digest(b: &[u8]) -> String {
     format!("{:x}", Sha256::digest(b))
@@ -106,7 +138,7 @@ fn first_slot(v: &Value, start: u64) -> Result<u64> {
     rows[0].as_u64().context("first slot")
 }
 fn expectation(
-    epoch: u64,
+    plan: &Plan,
     first: u64,
     a: &Value,
     parent: &Value,
@@ -114,6 +146,8 @@ fn expectation(
     skipped_tail: Option<(u64, Value)>,
     evidence: Value,
 ) -> Result<Value> {
+    plan.validate()?;
+    let epoch = plan.epoch;
     let start = epoch.checked_mul(432000).context("epoch overflow")?;
     let end = start.checked_add(431999).context("terminal overflow")?;
     let terminal = match &skipped_tail {
@@ -144,8 +178,12 @@ fn expectation(
     );
     hash_text(z, "previousBlockhash")?;
     let terminal_hash = hash_text(z, "blockhash")?;
-    let mut value = json!({"schema":"horizon-current-reader-epoch-expectation-v1","epoch":epoch,"parent_slot":parent_slot,"parent_blockhash":parent_hash,"terminal_slot":terminal,"terminal_blockhash":terminal_hash,"provenance_sha256":null,"independent_evidence":evidence});
+    let mut value = json!({"schema":"horizon-current-reader-epoch-expectation-v1","epoch":epoch,"parent_slot":parent_slot,"parent_blockhash":parent_hash,"terminal_slot":terminal,"terminal_blockhash":terminal_hash,"provenance_sha256":plan.provenance_sha256,"independent_evidence":evidence});
     if let Some((_, successor)) = skipped_tail {
+        ensure!(
+            plan.schema != "horizon-independent-epoch-boundary-plan-v1",
+            "v1 plan cannot represent a skipped tail"
+        );
         value["schema"] = json!("horizon-current-reader-epoch-expectation-v2");
         value["successor"] = successor;
     }
@@ -217,14 +255,7 @@ async fn run(args: Vec<String>) -> Result<()> {
     let raw = plan_bytes(Path::new(&args[0]))?;
     ensure!(digest(&raw) == args[2], "plan digest differs");
     let p: Plan = serde_json::from_slice(&raw)?;
-    ensure!(
-        match p.schema.as_str() {
-            "horizon-independent-epoch-boundary-plan-v1" => (201..=300).contains(&p.epoch),
-            "horizon-independent-epoch-boundary-plan-v2" => (101..=300).contains(&p.epoch),
-            _ => false,
-        },
-        "foreign plan/epoch"
-    );
+    p.validate()?;
     private_directory(&p.output_directory)?;
     ensure!(
         fs::read_dir(&p.output_directory)?.next().is_none(),
@@ -312,7 +343,7 @@ async fn run(args: Vec<String>) -> Result<()> {
         }
     };
     let v = expectation(
-        p.epoch,
+        &p,
         first,
         &a,
         &parent,
@@ -363,6 +394,74 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn plan(version: u8, epoch: u64) -> Plan {
+        Plan {
+            schema: format!("horizon-independent-epoch-boundary-plan-v{version}"),
+            epoch,
+            output_directory: "/unused".into(),
+            provenance_sha256: (version == 3).then(|| "ab".repeat(32)),
+        }
+    }
+
+    #[test]
+    fn modern_plan_requires_its_own_range_and_independent_digest() {
+        for (version, first, last) in [(1, 201, 300), (2, 101, 300), (3, 1001, 1_000_000)] {
+            assert!(plan(version, first - 1).validate().is_err());
+            assert!(plan(version, first).validate().is_ok());
+            assert!(plan(version, last).validate().is_ok());
+            assert!(plan(version, last + 1).validate().is_err());
+            let mut p = plan(version, first);
+            p.provenance_sha256 = if version == 3 {
+                None
+            } else {
+                Some("a".repeat(64))
+            };
+            assert!(p.validate().is_err());
+        }
+        let mut v = json!({"schema":"horizon-independent-epoch-boundary-plan-v3","epoch":1001,
+            "output_directory":"/unused","provenance_sha256":"ab".repeat(32)});
+        serde_json::from_value::<Plan>(v.clone())
+            .unwrap()
+            .validate()
+            .unwrap();
+        for bad in [
+            json!("0".repeat(64)),
+            json!("ab".repeat(31)),
+            json!("A".repeat(64)),
+            json!("z".repeat(64)),
+        ] {
+            v["provenance_sha256"] = bad;
+            assert!(
+                serde_json::from_value::<Plan>(v.clone())
+                    .unwrap()
+                    .validate()
+                    .is_err()
+            );
+        }
+        v["provenance_sha256"] = Value::Null;
+        assert!(serde_json::from_value::<Plan>(v).is_err());
+    }
+
+    #[test]
+    fn modern_expectations_bind_provenance_for_exact_or_skipped_terminal() {
+        let p = plan(3, 1001);
+        let start = p.epoch * 432000;
+        let h = bs58::encode([1u8; 32]).into_string();
+        let first = json!({"parentSlot":start-1,"previousBlockhash":h,"blockhash":h});
+        let parent = json!({"blockhash":h});
+        let terminal = json!({"parentSlot":start+431990,"previousBlockhash":h,"blockhash":h});
+        for tail in [None, Some((start + 431998, json!({"slot":start+432000})))] {
+            let expected = if tail.is_some() {
+                "horizon-current-reader-epoch-expectation-v2"
+            } else {
+                "horizon-current-reader-epoch-expectation-v1"
+            };
+            let doc = expectation(&p, start, &first, &parent, &terminal, tail, json!([])).unwrap();
+            assert_eq!(doc["schema"], expected);
+            assert_eq!(doc["provenance_sha256"], "ab".repeat(32));
+            assert_eq!(doc["epoch"], 1001);
+        }
+    }
     #[test]
     fn skipped_tail_requires_exact_successor_parent_and_hash() {
         let h = bs58::encode([1u8; 32]).into_string();
@@ -394,16 +493,18 @@ mod tests {
     }
     #[test]
     fn independent_parent_and_terminal_must_agree() {
+        let p = plan(2, 247);
         let start = 247 * 432000;
         let hash = bs58::encode([1u8; 32]).into_string();
         let other = bs58::encode([2u8; 32]).into_string();
         let a = json!({"parentSlot":start-1,"previousBlockhash":hash,"blockhash":other});
         let parent = json!({"blockhash":hash});
         let z = json!({"parentSlot":start+431998,"previousBlockhash":other,"blockhash":hash});
-        assert!(expectation(247, start, &a, &parent, &z, None, json!([])).is_ok());
+        let exact = expectation(&p, start, &a, &parent, &z, None, json!([])).unwrap();
+        assert!(exact["provenance_sha256"].is_null());
         assert!(
             expectation(
-                247,
+                &p,
                 start,
                 &a,
                 &json!({"blockhash":other}),
@@ -416,7 +517,7 @@ mod tests {
         let link = json!({"slot": start + 432002, "request":{"path":"r"}, "response":{"path":"b"}});
         let skipped = json!({"parentSlot":start+431990,"previousBlockhash":other,"blockhash":hash});
         let value = expectation(
-            247,
+            &p,
             start,
             &a,
             &parent,
@@ -433,7 +534,7 @@ mod tests {
         assert_eq!(value["successor"], link);
         assert!(
             expectation(
-                247,
+                &p,
                 start,
                 &a,
                 &parent,
@@ -445,12 +546,12 @@ mod tests {
         );
         let mut bad = a.clone();
         bad["parentSlot"] = json!(start);
-        assert!(expectation(247, start, &bad, &parent, &z, None, json!([])).is_err());
+        assert!(expectation(&p, start, &bad, &parent, &z, None, json!([])).is_err());
         let mut bad = z.clone();
         bad["parentSlot"] = json!(start + 431999);
-        assert!(expectation(247, start, &a, &parent, &bad, None, json!([])).is_err());
+        assert!(expectation(&p, start, &a, &parent, &bad, None, json!([])).is_err());
         let mut bad = z.clone();
         bad["blockhash"] = json!("invalid");
-        assert!(expectation(247, start, &a, &parent, &bad, None, json!([])).is_err());
+        assert!(expectation(&p, start, &a, &parent, &bad, None, json!([])).is_err());
     }
 }

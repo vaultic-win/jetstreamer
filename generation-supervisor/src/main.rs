@@ -103,6 +103,12 @@ struct QualifyTraceArgs {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Attach the local dashboard to a running supervisor over OpenSSH.
+    Connect(ui::connect::Connect),
+    #[command(name = "__connect", hide = true)]
+    Endpoint,
+    /// Manage one persistent systemd user service per campaign.
+    Service(generation_supervisor::service::Service),
     /// Create a paused campaign. Repeating with the same arguments is safe.
     Init {
         #[arg(long)]
@@ -236,8 +242,21 @@ enum Cmd {
         #[arg(long)]
         resume_command: bool,
     },
-    /// Run the scheduler. Plain run is read-only outside the state directory.
+    /// Show chain and CAR coverage, rooted capture, verification and audit states.
+    Tip,
+    /// Run the scheduler. N-tip also reads public finalized mainnet and CAR metadata.
     Run {
+        /// Serve a private local dashboard socket for connect.
+        #[arg(long, conflicts_with = "once")]
+        listen: bool,
+        /// Bind an independent local rooted capture plan to a paused tip campaign.
+        #[arg(long,requires="live_sha256",conflicts_with_all=["once","offload"])]
+        live_plan: Option<PathBuf>,
+        #[arg(long,requires="live_plan",value_parser=parse_review)]
+        live_sha256: Option<String>,
+        /// Refuse a different campaign in the configured directory.
+        #[arg(long)]
+        campaign: Option<uuid::Uuid>,
         #[arg(long)]
         range: Option<String>,
         #[arg(long)]
@@ -415,9 +434,24 @@ enum Cmd {
         out: PathBuf,
     },
 }
-fn range(s: &str) -> Result<(u64, u64)> {
+fn range(s: &str) -> Result<(u64, u64, bool)> {
     let (l, r) = s.split_once('-').unwrap_or((s, s));
-    Ok((l.parse()?, r.parse()?))
+    ensure!(
+        !l.is_empty() && l.bytes().all(|c| c.is_ascii_digit()),
+        "expected EPOCH, FIRST-LAST or FIRST-tip"
+    );
+    let n: u64 = l.parse()?;
+    let tip = r == "tip";
+    ensure!(
+        tip || !r.is_empty() && r.bytes().all(|c| c.is_ascii_digit()),
+        "invalid upper bound"
+    );
+    let last = if tip { n } else { r.parse()? };
+    ensure!(
+        n > 0 && n <= last && last <= generation_supervisor::tip::MAX_EPOCH,
+        "invalid range"
+    );
+    Ok((n, last, tip))
 }
 fn print(x: &impl serde::Serialize) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(x)?);
@@ -440,6 +474,15 @@ fn main() -> Result<()> {
         "limits":planner::Limits::default(),"repairs":generation_supervisor::repair::Config::default(),"scratch":"production","dashboard":null,"existing_proofs":{}
         }));
     }
+    if let Cmd::Connect(opts) = cli.command {
+        let stop = Arc::new(AtomicBool::new(false));
+        let sig = stop.clone();
+        ctrlc::set_handler(move || sig.store(true, Ordering::Release))?;
+        return ui::connect::run(opts, &stop);
+    }
+    if matches!(cli.command, Cmd::Endpoint) {
+        return ui::connect::helper();
+    }
     let dir = cli
         .state
         .context("pass --state /absolute/path or export GENERATION_SUPERVISOR_STATE")?;
@@ -457,16 +500,26 @@ fn main() -> Result<()> {
     } else {
         ctrlc::set_handler(move || interrupt.store(true, Ordering::SeqCst))?;
     }
-    let create = |first, last, node: String, root: Option<PathBuf>| -> Result<State> {
+    let create = |first, last, track_tip, node: String, root: Option<PathBuf>| -> Result<State> {
         let root = root.unwrap_or_else(|| {
             dir.with_file_name(format!(
                 "{}-artifacts",
                 dir.file_name().unwrap_or_default().to_string_lossy()
             ))
         });
-        State::open(&dir, Some(Campaign::new(node, first, last, root)?), true)
+        let mut campaign = Campaign::new(node, first, last, root)?;
+        campaign.track_tip = track_tip;
+        State::open(&dir, Some(campaign), true)
     };
     match cli.command {
+        Cmd::Service(service) => {
+            let db = State::open(&dir, None, false)?;
+            service.apply(&db,|args|{
+                let parsed=Cli::try_parse_from(std::iter::once("gs").chain(args.iter().map(String::as_str)))?;
+                ensure!(parsed.state.as_deref()==Some(&dir) && matches!(parsed.command,Cmd::Run{range:None,follow:true,listen:true,campaign:Some(id),headless:true,resume:false,review_status_request:None,..} if id==db.config.id),"invalid persistent run options");
+                Ok(())
+            })
+        }
         Cmd::RestoreStats { epoch, backup } => {
             let db = State::open(&dir, None, true)?;
             let restored = engine::restore_stats(&db, epoch, &backup)?;
@@ -477,8 +530,8 @@ fn main() -> Result<()> {
             node: name,
             artifacts,
         } => {
-            let (first, last) = range(&s)?;
-            let db = create(first, last, name.unwrap_or(node()?), artifacts)?;
+            let (first, last, track_tip) = range(&s)?;
+            let db = create(first, last, track_tip, name.unwrap_or(node()?), artifacts)?;
             planner::replan(&db, &Default::default())?;
             print(&db.config)
         }
@@ -494,7 +547,7 @@ fn main() -> Result<()> {
                 "import manifest digest does not match"
             );
             let cut: foundation::Cut = serde_json::from_slice(&bytes)?;
-            let db = create(201, 300, node()?, artifacts)?;
+            let db = create(201, 300, false, node()?, artifacts)?;
             let initial = get::<String>(&db.conn, "import")?.is_none();
             let report = cut.import(&db, sudo_read)?;
             if initial || planner::latest(&db.conn)?.is_none() {
@@ -693,12 +746,11 @@ fn main() -> Result<()> {
         }
         Cmd::Check { config, sha256 } => {
             let db = State::open(&dir, None, false)?;
-            let c = engine::load_config(&db, &config, &sha256)?;
-            c.verify_inputs(&db)?;
-            println!(
-                "{} source assignments passed offline enrollment checks.",
-                c.assigned.len()
-            );
+            let (count, previews) = engine::check_config(&db, &config, &sha256)?;
+            println!("{count} source assignments passed offline enrollment checks.");
+            if !previews.is_empty() {
+                println!("Preview only, awaiting reader qualification for epochs {previews:?}.");
+            }
             Ok(())
         }
         Cmd::ImportHeldJets {
@@ -774,6 +826,10 @@ fn main() -> Result<()> {
             )?)
         }
         Cmd::Run {
+            listen,
+            campaign,
+            live_plan,
+            live_sha256,
             range: s,
             once,
             headless,
@@ -797,15 +853,40 @@ fn main() -> Result<()> {
                 execute.is_some() || offload.is_some() || (!resume && sha256.is_none()),
                 "resume and sha256 require an execution or storage release"
             );
+            if let Some(id) = campaign {
+                ensure!(
+                    State::open(&dir, None, false)?.config.id == id,
+                    "campaign identity changed"
+                );
+            }
             let db = if dir.join("state.db").is_file() {
                 State::open(&dir, None, true)?
             } else {
-                let (first, last) = range(s.as_deref().context("new state requires --range")?)?;
-                create(first, last, node()?, None)?
+                let (first, last, track_tip) =
+                    range(s.as_deref().context("new state requires --range")?)?;
+                create(first, last, track_tip, node()?, None)?
+            };
+            ensure!(
+                campaign.is_none_or(|id| db.config.id == id),
+                "different campaign"
+            );
+            let _listener = if listen {
+                Some(ui::connect::listen(&db)?)
+            } else {
+                None
             };
             if let Some(s) = s {
                 ensure!(
-                    range(&s)? == (db.config.first, db.config.last),
+                    range(&s)?
+                        == (
+                            db.config.first,
+                            if db.config.track_tip {
+                                db.config.first
+                            } else {
+                                db.config.last
+                            },
+                            db.config.track_tip
+                        ),
                     "different range already enrolled"
                 )
             }
@@ -832,6 +913,11 @@ fn main() -> Result<()> {
                 None => None,
             };
             let opt = engine::Options {
+                live_plan: live_plan.map(|path| generation_supervisor::r2::Bound {
+                    path,
+                    sha256: live_sha256.unwrap_or_default(),
+                }),
+                daemon: listen,
                 diagnostic_replays,
                 follow,
                 recovery,
@@ -873,6 +959,7 @@ fn main() -> Result<()> {
         cmd => {
             let db = State::open(&dir, None, false)?;
             match cmd {
+                Cmd::Tip => print(&generation_supervisor::tip::report(&db)?),
                 Cmd::Catalog { template, sha256 } => {
                     let pin = generation_supervisor::r2::Bound {
                         path: template,
@@ -912,6 +999,7 @@ fn main() -> Result<()> {
                         transfers: Default::default(),
                         offload: None,
                         trace_sender: None,
+                        tip: None,
                     })
                 }
                 Cmd::Bind { config, sha256 } => {
@@ -1093,6 +1181,26 @@ fn executor_entry(dir: &std::path::Path) -> Result<()> {
 #[cfg(test)]
 mod commands {
     use super::*;
+
+    #[test]
+    fn fixed_and_tip_ranges_are_distinct() {
+        assert_eq!(range("1001-tip").unwrap(), (1001, 1001, true));
+        assert_eq!(range("1001").unwrap(), (1001, 1001, false));
+        assert_eq!(range("201-300").unwrap(), (201, 300, false));
+        for s in [
+            "0-tip",
+            "1--tip",
+            "1-tip-3",
+            "tip",
+            "1000001-tip",
+            "10-9",
+            "10-+11",
+            "-1",
+            "1-",
+        ] {
+            assert!(range(s).is_err(), "{s}");
+        }
+    }
 
     #[test]
     fn elf_qualification_requires_all_four_observer_pins() {

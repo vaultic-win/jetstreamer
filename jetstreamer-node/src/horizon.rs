@@ -39,7 +39,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, RwLock};
@@ -135,6 +135,64 @@ pub fn init(
     )?;
     *slot = Some(Arc::new(recorder));
     Ok(())
+}
+
+/// Live producers expose an append-only prefix while the epoch is still
+/// open. Only publish a byte count after the whole bucket has reached the
+/// underlying File. The ordinary archival writer keeps its larger buffers.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn init_live(
+    path: &Path,
+    epoch: u64,
+    slot_start: Slot,
+    slot_count: u64,
+    presence: Arc<SlotPresenceMap>,
+    provenance: &ArchiveProvenance,
+    parent: (Slot, Hash),
+    resume: Option<(File, Slot)>,
+) -> Result<(), String> {
+    let mut slot = RECORDER
+        .write()
+        .map_err(|_| "horizon recorder lock poisoned".to_string())?;
+    if slot.is_some() {
+        return Err("horizon recorder already initialized".into());
+    }
+    *slot = Some(Arc::new(HorizonRecorder::create_with_config(
+        path,
+        epoch,
+        slot_start,
+        slot_count,
+        presence,
+        Some(provenance),
+        Some(parent),
+        ArchiveWriterConfig {
+            bucket_slots: crate::live_rooted::WIDTH,
+            zstd_level: 3,
+            ..ArchiveWriterConfig::default()
+        },
+        0,
+        resume,
+    )?));
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn init_transfer_test(path: &Path, parent: Hash, presence: Arc<SlotPresenceMap>) {
+    // The temporary genesis fixture has no mainnet archive provenance.
+    let recorder =
+        HorizonRecorder::create(path, 0, 1, 1, presence, None, Some((0, parent))).unwrap();
+    assert!(
+        RECORDER
+            .write()
+            .unwrap()
+            .replace(Arc::new(recorder))
+            .is_none()
+    );
+}
+
+#[cfg(test)]
+pub(super) fn interrupt_live_test() {
+    RECORDER.write().unwrap().take();
 }
 
 /// Finalizes and removes the active recorder (writes the footer + bucket
@@ -372,6 +430,78 @@ struct SlotAssembly {
     entries: Vec<EntryRecord>,
 }
 
+impl SlotAssembly {
+    /// AccountsDb reserves raw numbers per batch. Independent batches can
+    /// finish in either order and a different snapshot can reset the counter.
+    /// Validate the entire frozen slot before replacing the raw numbers with
+    /// epoch-local ordinals in precisely the order used by emit_slot.
+    fn normalize_live_writes(
+        &mut self,
+        raw: std::ops::Range<u64>,
+        archive_start: u64,
+    ) -> Result<(), String> {
+        let count = self.pre_orphans.len()
+            + self.tx_updates.values().map(Vec::len).sum::<usize>()
+            + self.post_orphans.len();
+        if raw.end.checked_sub(raw.start) != Some(count as u64) {
+            return Err("live write counter disagrees with captured updates".into());
+        }
+        let end = archive_start
+            .checked_add(count as u64)
+            .ok_or("live write ordinal overflow")?;
+        let mut next = archive_start;
+        // Size this table from captured writes, never from an unchecked
+        // counter delta. MAX cannot be an ordinal with a representable end.
+        let mut ordinal = vec![u64::MAX; count];
+        let mut last = HashMap::new();
+        let mut visit = |updates: &[OwnedAccountUpdate]| -> Result<(), String> {
+            for update in updates {
+                let version = update.write_version;
+                if !raw.contains(&version) {
+                    return Err("live write outside frozen slot counter range".into());
+                }
+                let entry = &mut ordinal[(version - raw.start) as usize];
+                if *entry != u64::MAX {
+                    return Err("duplicate live write version".into());
+                }
+                if last
+                    .insert(update.pubkey, version)
+                    .is_some_and(|v| v >= version)
+                {
+                    return Err("live writes reversed for the same account".into());
+                }
+                *entry = next;
+                next += 1;
+            }
+            Ok(())
+        };
+        visit(&self.pre_orphans)?;
+        for committed in &self.txs {
+            let signature = committed
+                .tx
+                .signatures
+                .first()
+                .ok_or("unsigned live transaction")?;
+            if let Some(updates) = self.tx_updates.get(signature) {
+                visit(updates)?;
+            }
+        }
+        visit(&self.post_orphans)?;
+        if next != end {
+            return Err("live writes without a committed transaction".into());
+        }
+        for update in self
+            .pre_orphans
+            .iter_mut()
+            .chain(self.tx_updates.values_mut().flatten())
+            .chain(&mut self.post_orphans)
+        {
+            update.write_version = ordinal[(update.write_version - raw.start) as usize];
+        }
+        Ok(())
+    }
+}
+
 /// Original chain block metadata buffered from the input side.
 #[derive(Debug, PartialEq)]
 struct BufferedBlockMeta {
@@ -386,8 +516,35 @@ struct BufferedBlockMeta {
     entry_count: u64,
 }
 
+// A resumed live stream keeps its original header and published buckets.
+// The fresh encoder still computes its own offsets; the live closer rebuilds
+// the index from the actual bucket boundaries. Other users always write
+// through, including during construction.
+struct RecorderSink {
+    inner: BufWriter<File>,
+    starting: Option<Arc<std::sync::atomic::AtomicBool>>,
+}
+
+impl Write for RecorderSink {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self
+            .starting
+            .as_ref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            return Ok(bytes.len());
+        }
+        self.inner.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 struct RecorderState {
-    writer: ArchiveWriter<BufWriter<File>>,
+    writer: ArchiveWriter<RecorderSink>,
+    first_unwritten: Slot,
     archive_parent: File,
     epoch: u64,
     slot_start: Slot,
@@ -426,6 +583,33 @@ impl HorizonRecorder {
         provenance: Option<&ArchiveProvenance>,
         expected_initial_parent: Option<(Slot, Hash)>,
     ) -> Result<Self, String> {
+        Self::create_with_config(
+            path,
+            epoch,
+            slot_start,
+            slot_count,
+            presence,
+            provenance,
+            expected_initial_parent,
+            ArchiveWriterConfig::default(),
+            8 << 20,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_with_config(
+        path: &Path,
+        epoch: u64,
+        slot_start: Slot,
+        slot_count: u64,
+        presence: Arc<SlotPresenceMap>,
+        provenance: Option<&ArchiveProvenance>,
+        expected_initial_parent: Option<(Slot, Hash)>,
+        config: ArchiveWriterConfig,
+        capacity: usize,
+        resume: Option<(File, Slot)>,
+    ) -> Result<Self, String> {
         let slot_end_inclusive = slot_count
             .checked_sub(1)
             .and_then(|count| slot_start.checked_add(count))
@@ -436,13 +620,32 @@ impl HorizonRecorder {
             .unwrap_or(Path::new("."));
         let archive_parent = File::open(parent)
             .map_err(|err| format!("failed to open horizon archive directory: {err}"))?;
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|err| format!("failed to create horizon archive {}: {err}", path.display()))?;
-        let sink = BufWriter::with_capacity(8 << 20, file);
-        let config = ArchiveWriterConfig::default();
+        let (file, first_unwritten, starting) = match resume {
+            Some((file, start)) => (
+                file,
+                start,
+                Some(Arc::new(std::sync::atomic::AtomicBool::new(true))),
+            ),
+            None => {
+                let mut options = OpenOptions::new();
+                if capacity == 0 {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                let file = options
+                    .write(true)
+                    .create_new(true)
+                    .open(path)
+                    .map_err(|err| {
+                        format!("failed to create horizon archive {}: {err}", path.display())
+                    })?;
+                (file, slot_start, None)
+            }
+        };
+        let sink = RecorderSink {
+            inner: BufWriter::with_capacity(capacity, file),
+            starting: starting.clone(),
+        };
         let writer = match provenance {
             Some(provenance) => ArchiveWriter::new_with_provenance(
                 sink, epoch, slot_start, slot_count, config, provenance,
@@ -450,9 +653,15 @@ impl HorizonRecorder {
             None => ArchiveWriter::new(sink, epoch, slot_start, slot_count, config),
         }
         .map_err(|err| format!("failed to initialize horizon archive writer: {err}"))?;
+        if let Some(starting) = starting {
+            starting.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        let continued_epoch = first_unwritten > slot_start
+            && expected_initial_parent.is_some_and(|(slot, _)| slot >= slot_start);
         Ok(HorizonRecorder {
             state: Mutex::new(RecorderState {
                 writer,
+                first_unwritten,
                 archive_parent,
                 epoch,
                 slot_start,
@@ -464,7 +673,7 @@ impl HorizonRecorder {
                 last_emitted: None,
                 last_emitted_blockhash: None,
                 expected_initial_parent,
-                epoch_meta_written: false,
+                epoch_meta_written: continued_epoch,
                 tx_scratch: Transaction::new_boxed(),
                 meta_scratch: BlockMeta::new_boxed(),
                 epoch_scratch: EpochMeta::new_boxed(),
@@ -728,6 +937,34 @@ impl HorizonRecorder {
         }
     }
 
+    /// The live caller has frozen this bank and checked its hash against
+    /// Blockstore. Emit without waiting for a write in the following slot.
+    pub(super) fn emit_live_frozen(
+        &self,
+        slot: Slot,
+        raw: std::ops::Range<u64>,
+        archive_start: u64,
+    ) -> Result<ArchiveStats, String> {
+        let mut state = self.lock();
+        if state.assemblies.len() != 1
+            || state.block_metas.len() != 1
+            || !state.block_metas.contains_key(&slot)
+        {
+            return Err(format!("expected exactly one live slot at {slot}"));
+        }
+        state
+            .assemblies
+            .get_mut(&slot)
+            .ok_or_else(|| format!("missing live assembly for slot {slot}"))?
+            .normalize_live_writes(raw, archive_start)
+            .map_err(|error| format!("slot {slot}: {error}"))?;
+        state.emit_complete_below(slot.checked_add(1).ok_or("live slot overflow")?);
+        if state.last_emitted != Some(slot) {
+            return Err(format!("live recorder did not emit slot {slot}"));
+        }
+        Ok(*state.writer.stats())
+    }
+
     /// Emits everything still buffered (including trailing leader-skipped
     /// slots), finalizes the archive, and returns the writer stats.
     ///
@@ -838,7 +1075,12 @@ impl HorizonRecorder {
         let writer = std::mem::replace(
             &mut state.writer,
             ArchiveWriter::new(
-                BufWriter::new(File::create("/dev/null").map_err(|err| err.to_string())?),
+                RecorderSink {
+                    inner: BufWriter::new(
+                        File::create("/dev/null").map_err(|err| err.to_string())?,
+                    ),
+                    starting: None,
+                },
                 state.epoch,
                 state.slot_start,
                 1,
@@ -850,6 +1092,7 @@ impl HorizonRecorder {
             .finish()
             .map_err(|err| format!("horizon: failed to finalize archive: {err}"))?;
         let file = sink
+            .inner
             .into_inner()
             .map_err(|err| format!("horizon: failed to flush archive: {err}"))?;
         file.sync_all()
@@ -1005,7 +1248,10 @@ impl RecorderState {
                 });
         }
         // Leader-skipped frames for the gap since the previous block.
-        let next = self.last_emitted.map(|s| s + 1).unwrap_or(self.slot_start);
+        let next = self
+            .last_emitted
+            .map(|s| s + 1)
+            .unwrap_or(self.first_unwritten);
         for gap_slot in next..slot {
             self.check_gap_slot_skipped(gap_slot);
             self.writer
@@ -1198,6 +1444,54 @@ mod tests {
             ..Default::default()
         };
         (tx, meta)
+    }
+
+    #[test]
+    fn live_versions_follow_wire_order_across_parallel_batches_and_freeze() {
+        let mut slot = SlotAssembly::default();
+        let update = |key, raw| OwnedAccountUpdate::capture(&pk(key), &account(50, &[], 9), raw);
+        slot.pre_orphans.push(update(1, 90));
+        let mut signatures = vec![];
+        // Two independent batches committed in reverse order. The third
+        // transaction and freeze write touch the first account again.
+        for (i, (key, raw)) in [(1, 92), (2, 91), (1, 93)].into_iter().enumerate() {
+            let (tx, meta) = legacy_tx(i as u8 + 1, key);
+            let sig = tx.signatures[0];
+            signatures.push(sig);
+            slot.txs.push(CommittedTx { tx, meta });
+            slot.tx_updates.insert(sig, vec![update(key, raw)]);
+        }
+        slot.post_orphans.push(update(1, 94));
+        slot.normalize_live_writes(90..95, 301).unwrap();
+        assert_eq!(slot.pre_orphans[0].write_version, 301);
+        for (i, sig) in signatures.iter().enumerate() {
+            assert_eq!(slot.tx_updates[sig][0].write_version, 302 + i as u64);
+        }
+        assert_eq!(slot.post_orphans[0].write_version, 305);
+    }
+
+    #[test]
+    fn live_versions_reject_missing_duplicate_or_reversed_notifications() {
+        let mut slot = SlotAssembly::default();
+        let update = |key, raw| OwnedAccountUpdate::capture(&pk(key), &account(50, &[], 9), raw);
+        slot.pre_orphans.push(update(1, 11));
+        assert!(slot.normalize_live_writes(11..13, 0).is_err());
+        assert!(slot.normalize_live_writes(10..11, 0).is_err());
+        assert!(slot.normalize_live_writes(11..12, u64::MAX).is_err());
+        slot.post_orphans.push(update(2, 11));
+        assert!(slot.normalize_live_writes(11..13, 0).is_err());
+        slot.post_orphans[0] = update(1, 10);
+        assert!(slot.normalize_live_writes(10..12, 0).is_err());
+        assert_eq!(slot.pre_orphans[0].write_version, 11);
+        slot.post_orphans.clear();
+        slot.tx_updates
+            .insert(Signature::default(), vec![update(1, 12)]);
+        assert!(slot.normalize_live_writes(11..13, 0).is_err());
+        assert!(
+            SlotAssembly::default()
+                .normalize_live_writes(98..98, 10)
+                .is_ok()
+        );
     }
 
     /// (slot, blockhash, n_rewards, pre write_versions, post

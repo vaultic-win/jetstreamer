@@ -15,3 +15,6 @@ pub mod replay;
 pub mod state;
 pub mod storage;
 pub mod ui;
+
+pub mod service;
+pub mod tip;

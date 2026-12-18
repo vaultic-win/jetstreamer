@@ -89,6 +89,26 @@ fn process_cpu(pid: u32, ticks: u64, waited: bool) -> Option<u64> {
 // gives a transaction estimate. Bind it to the *producing* order, never to
 // the latest diagnostic or a neighbouring archive.
 pub(super) fn recorded_transactions(db: &State, archive: &replay::Archive) -> Option<u64> {
+    if db.config.track_tip
+        && let Some(live) =
+            get::<replay::Archive>(&db.conn, &format!("live_archive:{}", archive.epoch)).ok()?
+    {
+        if live.receipt != archive.receipt
+            || live.sha256 != archive.sha256
+            || live.epoch != archive.epoch
+            || live.bytes != archive.bytes
+        {
+            return None;
+        }
+        let pin = r2::Bound {
+            path: live.receipt.path,
+            sha256: live.receipt.sha256,
+        };
+        let data: Value = serde_json::from_slice(&pin.read().ok()?).ok()?;
+        return data["transactions"].as_u64().filter(|n| {
+            *n > 0 && data["archive_sha256"] == archive.sha256 && data["epoch"] == archive.epoch
+        });
+    }
     let id = Uuid::parse_str(archive.receipt.path.parent()?.file_name()?.to_str()?).ok()?;
     let produce = effect(db, id).ok()?;
     if !matches!(produce.action, Action::Replay)

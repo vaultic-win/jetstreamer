@@ -284,7 +284,7 @@ pub(crate) fn public_playback_inputs(
     dir: &Path,
     scratch: &Path,
 ) -> Result<u64> {
-    playback_inputs(plan, verify, uploader, dir, Some(scratch))
+    playback_inputs(plan, verify, uploader, dir, Some(scratch), None)
 }
 
 /// Readback has no reader argv. Require a unique scratch directory for
@@ -295,7 +295,21 @@ pub(crate) fn readback_transactions(
     uploader: u32,
     dir: &Path,
 ) -> Result<u64> {
-    playback_inputs(plan, verify, uploader, dir, None)
+    playback_inputs(plan, verify, uploader, dir, None, None)
+}
+
+/// Establish local PoH confidence independently of the later upload, byte
+/// readback, public playback, checksum commit and delivery receipt.
+pub(crate) fn local_verified(
+    plan: &SupervisorPlan,
+    verify: bool,
+    uploader: u32,
+    dir: &Path,
+) -> Result<Value> {
+    let mut local = Value::Null;
+    playback_inputs(plan, verify, uploader, dir, None, Some(&mut local))?;
+    ensure!(local.is_object(), "missing local evidence");
+    Ok(local)
 }
 
 fn playback_inputs(
@@ -304,6 +318,7 @@ fn playback_inputs(
     uploader: u32,
     dir: &Path,
     public: Option<&Path>,
+    local_proof: Option<&mut Value>,
 ) -> Result<u64> {
     journal::private_dir(dir)?;
     let d = &plan.delivery;
@@ -371,48 +386,6 @@ fn playback_inputs(
         );
         Ok(())
     };
-    let staged_tag = if let Some(tag) = &plan.staged_etag {
-        for name in ["create-intent", "upload-id", "part-1", "complete-intent"] {
-            absent(dir.join(format!("{name}.json")))?;
-        }
-        tag.clone()
-    } else {
-        let part = d.part_size_mib << 20;
-        let (_, create) = event("create-intent")?;
-        let (_, complete) = event("complete-intent")?;
-        ensure!(
-            create
-                == json!({"key":key,"length":plan.archive_length,
-                "sha256":plan.archive_sha256,"part_size":part})
-                && complete["key"] == key
-                && complete["parts"] == plan.archive_length.div_ceil(part)
-                && complete["if_none_match"] == "*",
-            "different multipart intent"
-        );
-        complete["etag"]
-            .as_str()
-            .context("missing ETag")?
-            .to_owned()
-    };
-    etag(&staged_tag)?;
-    let (_, staged) = event("staged")?;
-    ensure!(
-        staged["etag"] == staged_tag && staged["length"] == plan.archive_length,
-        "different staged object"
-    );
-    let verified_at = if public.is_some() {
-        let (at, verified) = event("bytes-verified")?;
-        ensure!(
-            verified
-                == json!({"etag":staged_tag,
-                "length":plan.archive_length,"sha256":plan.archive_sha256}),
-            "different verified object"
-        );
-        Some(at)
-    } else {
-        None
-    };
-
     let reader = read(&d.reader_plan)?;
     let threads = reader["threads"].as_u64().context("reader threads")?;
     let prefix = format!("epoch-{}-{uploader}-", plan.epoch);
@@ -482,6 +455,59 @@ fn playback_inputs(
         ensure!(digest(&bytes) == b.sha256, "local plugin report changed");
         Ok(bytes)
     })?;
+    if let Some(proof) = local_proof {
+        ensure!(
+            full == &json!(verifier_args(d, &reader, threads)?),
+            "different PoH boundaries"
+        );
+        absent(dir.join("disarmed"))?;
+        let sha = digest(&serde_json::to_vec(&json!([hash, accepted, local]))?);
+        *proof = json!({"archive_sha256":plan.archive_sha256, "operation":plan.operation_id,
+                      "at":accepted_at/1000,"verification_sha256":sha});
+        return Ok(0);
+    }
+    let staged_tag = if let Some(tag) = &plan.staged_etag {
+        for name in ["create-intent", "upload-id", "part-1", "complete-intent"] {
+            absent(dir.join(format!("{name}.json")))?;
+        }
+        tag.clone()
+    } else {
+        let part = d.part_size_mib << 20;
+        let (_, create) = event("create-intent")?;
+        let (_, complete) = event("complete-intent")?;
+        ensure!(
+            create
+                == json!({"key":key,"length":plan.archive_length,
+                "sha256":plan.archive_sha256,"part_size":part})
+                && complete["key"] == key
+                && complete["parts"] == plan.archive_length.div_ceil(part)
+                && complete["if_none_match"] == "*",
+            "different multipart intent"
+        );
+        complete["etag"]
+            .as_str()
+            .context("missing ETag")?
+            .to_owned()
+    };
+    etag(&staged_tag)?;
+    let (_, staged) = event("staged")?;
+    ensure!(
+        staged["etag"] == staged_tag && staged["length"] == plan.archive_length,
+        "different staged object"
+    );
+    let verified_at = if public.is_some() {
+        let (at, verified) = event("bytes-verified")?;
+        ensure!(
+            verified
+                == json!({"etag":staged_tag,
+                "length":plan.archive_length,"sha256":plan.archive_sha256}),
+            "different verified object"
+        );
+        Some(at)
+    } else {
+        None
+    };
+
     let inventory_path = scratch.join("public-archive-inventory.json");
     if let Some(at) = verified_at {
         let inventory: Value = serde_json::from_slice(&committed(&inventory_path)?)?;
@@ -1219,6 +1245,11 @@ mod tests {
             json!({"archive":identity(&key)?,
             "checksum":identity(&checksum_key(p.epoch)?)?, "sha256":p.archive_sha256}),
         )?;
+        let proof = local_verified(&p, false, 42, dir)?;
+        assert_eq!(proof["archive_sha256"], p.archive_sha256);
+        assert_eq!(proof["operation"], p.operation_id);
+        assert!(local_verified(&p, false, 43, dir).is_err());
+        assert!(readback_transactions(&p, false, 42, dir).is_err());
         event(
             "create-intent",
             41_200,

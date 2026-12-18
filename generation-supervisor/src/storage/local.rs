@@ -1095,6 +1095,19 @@ enum CensusRequest {
     Artifact(ArtifactRequest),
     Lane(LaneRequest),
     Held(HeldRequest),
+    Closed(ClosedRequest),
+}
+
+// A live output directory may also contain the *next* active epoch. Limit
+// the census to a single previously measured member. Derive the actual
+// inode using openat2 beneath the caller's own private directory.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClosedRequest {
+    canonical_root: PathBuf,
+    closed_v1: String,
+    directory: Identity,
+    file: crate::replay::Identity,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1156,6 +1169,45 @@ fn parse_request(bytes: &[u8]) -> Result<CensusRequest> {
                     && r.directory.mount != 0
                     && normalized.as_os_str() == r.canonical_root.as_os_str(),
                 "invalid lane census request"
+            );
+            &r.canonical_root
+        }
+        CensusRequest::Closed(r) => {
+            let name = &r.closed_v1;
+            check_name(name)?;
+            let archive = name
+                .strip_prefix("epoch-")
+                .and_then(|s| {
+                    s.strip_suffix(".jet")
+                        .or_else(|| s.strip_suffix(".jet.sha256"))
+                })
+                .is_some_and(|s| {
+                    s.parse::<u64>()
+                        .is_ok_and(|n| (1001..=1_000_000).contains(&n) && n.to_string() == s)
+                });
+            let snapshot = name
+                .strip_prefix("snapshot-")
+                .and_then(|s| {
+                    s.strip_suffix(".tar.zst")
+                        .or_else(|| s.strip_suffix(".tar.lz4"))
+                })
+                .and_then(|s| s.split_once('-'))
+                .is_some_and(|(slot, hash)| {
+                    slot.parse::<u64>()
+                        .is_ok_and(|n| n > 0 && n.to_string() == slot)
+                        && (32..=44).contains(&hash.len())
+                        && hash.bytes().all(|b| b.is_ascii_alphanumeric())
+                });
+            ensure!(
+                (archive || snapshot)
+                    && r.directory.inode != 0
+                    && r.directory.mount != 0
+                    && r.file.inode != 0
+                    && r.file.link_count == 1
+                    && r.file.length > 0
+                    && r.file.mode & libc::S_IFMT == libc::S_IFREG
+                    && matches!(r.file.mode & 0o7777, 0o400 | 0o440 | 0o640),
+                "invalid closed-file census request"
             );
             &r.canonical_root
         }
@@ -1221,6 +1273,12 @@ fn census_tree(request: &CensusRequest, uid: u32) -> Result<(PathBuf, CensusIds)
             Some(&r.directory),
             r.missing_ok,
         ),
+        CensusRequest::Closed(r) => (
+            &r.canonical_root,
+            r.closed_v1.clone(),
+            Some(&r.directory),
+            false,
+        ),
     };
     ensure!(
         fs::canonicalize(root)?.as_os_str() == root.as_os_str(),
@@ -1242,6 +1300,20 @@ fn census_tree(request: &CensusRequest, uid: u32) -> Result<(PathBuf, CensusIds)
         ensure!(identity(&parent)?.same_mount(expected), "wrong lane mount");
     }
     let mut ids = BTreeSet::new();
+    if let CensusRequest::Closed(r) = request {
+        let file = open(&parent, &name, libc::O_PATH, 0)?;
+        let m = file.metadata()?;
+        ensure!(
+            identity(&parent)? == r.directory
+                && m.is_file()
+                && m.uid() == uid
+                && m.nlink() == 1
+                && crate::replay::Identity::from(&m) == r.file,
+            "closed file changed"
+        );
+        ids.insert((m.dev(), m.ino()));
+        return Ok((root.join(name), ids));
+    }
     if present(&parent, &name)? {
         let dir = open_dir(&parent, &name)?;
         let m = dir.metadata()?;
@@ -1354,6 +1426,32 @@ pub(super) fn check_held_processes(
     checked_helper(&body)
 }
 
+pub(crate) fn check_closed_processes(
+    target: &Path,
+    expected: &crate::replay::Identity,
+) -> Result<()> {
+    let root = target.parent().context("missing closed file root")?;
+    let name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("missing closed file name")?;
+    ensure!(
+        root.join(name).as_os_str() == target.as_os_str(),
+        "inexact closed file path"
+    );
+    let body = serde_json::to_vec(&CensusRequest::Closed(ClosedRequest {
+        canonical_root: root.into(),
+        closed_v1: name.into(),
+        directory: identity(&private_root(root)?)?,
+        file: expected.clone(),
+    }))?;
+    if unsafe { libc::geteuid() } == 0 {
+        let (path, ids) = census_tree(&parse_request(&body)?, 0)?;
+        return scan_host(&path, &ids);
+    }
+    checked_helper(&body)
+}
+
 pub(crate) fn check_lane_processes(
     target: &Path,
     manifest: &Manifest,
@@ -1437,6 +1535,52 @@ mod privilege_tests {
     use super::*;
     use serde_json::json;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn closed_census_derives_only_the_bound_file_in_a_private_parent() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("capture");
+        crate::state::private(&root)?;
+        let uid = unsafe { libc::geteuid() };
+        let original = root.join("epoch-1001.jet");
+        fs::write(&original, b"bound")?;
+        fs::set_permissions(&original, fs::Permissions::from_mode(0o440))?;
+        let meta = original.metadata()?;
+        fs::write(root.join("epoch-1002.jet.partial"), b"active")?;
+        let mut msg = json!({"canonical_root":root,"closed_v1":"epoch-1001.jet",
+            "directory":identity(&private_root(&root)?)?,"file":crate::replay::Identity::from(&meta)});
+        let check =
+            |msg: &serde_json::Value| census_tree(&parse_request(&serde_json::to_vec(msg)?)?, uid);
+        let (target, ids) = check(&msg)?;
+        assert_eq!(target, original);
+        assert_eq!(ids, BTreeSet::from([(meta.dev(), meta.ino())]));
+        for name in [
+            "../../epoch-1001.jet",
+            "epoch-999.jet",
+            "epoch-1001.jet.partial",
+            "epoch-1002.jet",
+            "live-1001.json",
+            "epoch-01001.jet",
+            "snapshot-.tar.zst",
+        ] {
+            let mut wrong = msg.clone();
+            wrong["closed_v1"] = json!(name);
+            assert!(check(&wrong).is_err());
+        }
+        for field in ["uid", "inode", "length", "mode", "changed_nanoseconds"] {
+            let mut wrong = msg.clone();
+            wrong["file"][field] = json!(1111);
+            assert!(check(&wrong).is_err());
+        }
+        let name = "snapshot-123456789-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.tar.zst";
+        fs::rename(&original, root.join(name))?;
+        symlink(name, &original)?;
+        assert!(check(&msg).is_err());
+        msg["closed_v1"] = json!(name);
+        msg["file"] = json!(crate::replay::Identity::from(&root.join(name).metadata()?));
+        assert!(check(&msg).is_ok());
+        Ok(())
+    }
 
     #[test]
     fn held_census_is_flat_and_bound_to_the_epoch_and_directory() -> Result<()> {

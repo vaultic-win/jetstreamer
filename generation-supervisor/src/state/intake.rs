@@ -9,6 +9,8 @@ const KEY: &str = "intake_v1";
 #[serde(deny_unknown_fields)]
 pub struct Intake {
     ranges: Vec<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    follow_growth: bool,
     pub carry: BTreeSet<u64>,
     pub revision: u64,
     #[serde(default)]
@@ -21,6 +23,7 @@ impl Intake {
     pub fn full(cfg: &Campaign) -> Self {
         Self {
             ranges: vec![(cfg.first, cfg.last)],
+            follow_growth: cfg.track_tip,
             carry: BTreeSet::new(),
             revision: 0,
             recipient: None,
@@ -28,14 +31,27 @@ impl Intake {
         }
     }
     pub fn load(c: &Connection, cfg: &Campaign) -> Result<Self> {
-        let Some(policy) = get::<Self>(c, KEY)? else {
+        let Some(mut policy) = get::<Self>(c, KEY)? else {
             return Ok(Self::full(cfg));
         };
         ensure!(
             policy.revision > 0 && policy.valid(cfg),
             "invalid stored intake policy"
         );
+        if policy.follow_growth {
+            ensure!(
+                cfg.track_tip
+                    && policy.ranges.len() == 1
+                    && policy.ranges[0].0 == cfg.first
+                    && policy.transferred.is_empty(),
+                "invalid open intake"
+            );
+            policy.ranges[0].1 = cfg.last;
+        }
         Ok(policy)
+    }
+    pub(crate) fn follows_growth(&self) -> bool {
+        self.follow_growth
     }
     pub fn in_range(&self, n: u64) -> bool {
         self.active(n)
@@ -84,6 +100,7 @@ impl Intake {
         if text == "all" {
             return Ok(next);
         }
+        next.follow_growth = false;
         next.ranges.clear();
         let number = |s: &str| -> Result<u64> {
             ensure!(
@@ -126,7 +143,10 @@ impl Intake {
             next.valid(&db.config),
             "invalid recipient or range includes a transferred epoch"
         );
-        if prior.ranges == next.ranges && next.recipient == prior.recipient {
+        if prior.ranges == next.ranges
+            && next.recipient == prior.recipient
+            && next.follow_growth == prior.follow_growth
+        {
             return Ok(prior);
         }
         next.revision = prior

@@ -1,0 +1,554 @@
+use super::{MAX_EPOCH, SLOTS};
+use crate::state::{Campaign, Epoch, State, event, get, now, put, record};
+use anyhow::{Context, Result, ensure};
+use reqwest::{StatusCode, blocking::Client, redirect::Policy};
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, io::Read, thread, time::Duration};
+
+const MAINNET: &str = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+const RPC: &str = "https://api.mainnet-beta.solana.com";
+const OF: &str = "https://files.old-faithful.net";
+const KEY: &str = "tip_discovery_v1";
+const POLL: i64 = 60;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Chain {
+    pub epoch: u64,
+    pub finalized_slot: u64,
+    pub sampled: i64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Availability {
+    Missing,
+    AwaitIndex,
+    Ready,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Source {
+    pub availability: Availability,
+    pub bytes: Option<u64>,
+    pub sampled: i64,
+    pub retry_at: i64,
+    pub failures: u32,
+    #[serde(default)]
+    pub last_ready: Option<i64>,
+}
+
+#[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Snapshot {
+    pub chain: Option<Chain>,
+    pub sources: BTreeMap<u64, Source>,
+    pub next_poll: i64,
+    pub rpc_failures: u32,
+}
+
+pub fn snapshot(conn: &Connection) -> Result<Snapshot> {
+    Ok(get(conn, KEY)?.unwrap_or_default())
+}
+
+impl Snapshot {
+    pub fn newest_car(&self) -> Option<u64> {
+        self.sources
+            .iter()
+            .rev()
+            .find(|(_, s)| s.availability == Availability::Ready)
+            .map(|(&n, _)| n)
+    }
+    fn due(&self, first: u64, through: u64, time: i64) -> Vec<u64> {
+        // Probe new holes first, then overdue checks in order. One missing
+        // CAR cannot hide a newer epoch or consume the entire polling budget.
+        let mut work = (first..through)
+            .filter_map(|epoch| {
+                let due = self.sources.get(&epoch).map_or(0, |s| s.retry_at);
+                (due <= time).then_some((due, std::cmp::Reverse(epoch)))
+            })
+            .collect::<Vec<_>>();
+        work.sort_unstable();
+        work.into_iter().take(8).map(|(_, n)| n.0).collect()
+    }
+    fn observe(&mut self, n: u64, time: i64, probe: Result<(Availability, Option<u64>)>) {
+        let (availability, bytes, failures) = match probe {
+            Ok((kind, len)) => (kind, len, 0),
+            Err(_) => (
+                Availability::Unknown,
+                None,
+                self.sources
+                    .get(&n)
+                    .map_or(1, |s| s.failures.saturating_add(1)),
+            ),
+        };
+        let delta = self.chain.map_or(0, |c| c.epoch.saturating_sub(n));
+        let interval = match availability {
+            Availability::Ready => 6 * 3600,
+            Availability::AwaitIndex => 120,
+            Availability::Unknown => (60 << (failures - 1).min(4)).min(900),
+            Availability::Missing if delta <= 1 => 300,
+            Availability::Missing if delta <= 4 => 1800,
+            Availability::Missing => 7200,
+        };
+        let last_ready = if availability == Availability::Ready {
+            Some(time)
+        } else {
+            self.sources.get(&n).and_then(|s| s.last_ready)
+        };
+        self.sources.insert(
+            n,
+            Source {
+                availability,
+                bytes,
+                sampled: time,
+                retry_at: time + interval,
+                failures,
+                last_ready,
+            },
+        );
+    }
+}
+
+pub fn backfill_available(db: &State, n: u64) -> Result<bool> {
+    if !db.config.track_tip {
+        return Ok(true);
+    }
+    let snap = snapshot(&db.conn)?;
+    Ok(snap.chain.is_some_and(|c| n < c.epoch)
+        && snap
+            .sources
+            .get(&n)
+            .is_some_and(|s| s.availability == Availability::Ready && s.retry_at + 300 >= now()))
+}
+
+pub fn summary(c: &Connection, cfg: &Campaign) -> Result<Option<String>> {
+    if !cfg.track_tip {
+        return Ok(None);
+    }
+    let snap = snapshot(c)?;
+    let Some(head) = snap.chain else {
+        return Ok(Some(format!(
+            "{}–tip · awaiting finalized mainnet",
+            cfg.first
+        )));
+    };
+    let newest = snap
+        .newest_car()
+        .map_or_else(|| "—".to_owned(), |n| format!("E{n}"));
+    let available = snap
+        .sources
+        .values()
+        .filter(|s| s.availability == Availability::Ready)
+        .count();
+    let live = get::<super::capture::Status>(c, "capture_progress")?
+        .map(|v| {
+            format!(
+                " · Rooted E{} slot {} ({} behind)",
+                v.epoch,
+                v.recorded_slot,
+                head.finalized_slot.saturating_sub(v.recorded_slot)
+            )
+        })
+        .unwrap_or_default();
+    Ok(Some(format!(
+        "{}–tip · Mainnet E{} slot {} · Old Faithful {} ({} ready){}{live}",
+        cfg.first,
+        head.epoch,
+        head.finalized_slot,
+        newest,
+        available,
+        if snap.rpc_failures > 0 || now() - head.sampled > 180 {
+            " · stale"
+        } else {
+            ""
+        }
+    )))
+}
+
+fn mainnet(info: &Value, genesis: &str, time: i64) -> Result<Chain> {
+    ensure!(genesis == MAINNET, "unexpected chain genesis");
+    let slot = info["absoluteSlot"]
+        .as_u64()
+        .context("missing finalized slot")?;
+    let epoch = info["epoch"].as_u64().context("missing epoch")?;
+    // Reject unbounded growth before even constructing the probe list.
+    // Even a slot every 100ms since mainnet genesis leaves ample slack.
+    let ceiling = u64::try_from(time.saturating_sub(1_584_368_000))?.saturating_mul(10);
+    ensure!(
+        (1..=MAX_EPOCH).contains(&epoch)
+            && slot <= ceiling
+            && slot / SLOTS == epoch
+            && info["slotIndex"].as_u64() == Some(slot % SLOTS)
+            && info["slotsInEpoch"].as_u64() == Some(SLOTS),
+        "inconsistent finalized epoch schedule"
+    );
+    Ok(Chain {
+        epoch,
+        finalized_slot: slot,
+        sampled: time,
+    })
+}
+
+fn rpc(c: &Client, method: &str, params: Value) -> Result<Value> {
+    let response = c
+        .post(RPC)
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
+        .send()?
+        .error_for_status()?;
+    let mut buf = Vec::new();
+    response.take(16385).read_to_end(&mut buf)?;
+    ensure!(buf.len() <= 16384, "oversize mainnet RPC reply");
+    let v: Value = serde_json::from_slice(&buf)?;
+    ensure!(
+        v["id"] == 1 && v["jsonrpc"] == "2.0" && v.get("error").is_none() && !v["result"].is_null(),
+        "invalid mainnet RPC reply"
+    );
+    Ok(v["result"].clone())
+}
+fn head(c: &Client) -> Result<Chain> {
+    let genesis = rpc(c, "getGenesisHash", json!([]))?;
+    let info = rpc(c, "getEpochInfo", json!([{"commitment":"finalized"}]))?;
+    mainnet(
+        &info,
+        genesis.as_str().context("invalid network identity")?,
+        now(),
+    )
+}
+
+fn len(c: &Client, url: String) -> Result<Option<u64>> {
+    let r = c.head(url).header("Accept-Encoding", "identity").send()?;
+    if r.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    ensure!(
+        r.status() == StatusCode::OK
+            && r.headers().get("content-range").is_none()
+            && r.headers().get_all("content-length").iter().count() == 1,
+        "invalid archive HEAD"
+    );
+    let length: u64 = r.headers()["content-length"].to_str()?.parse()?;
+    ensure!(length > 0, "empty archive response");
+    Ok(Some(length))
+}
+fn car(c: &Client, n: u64) -> Result<(Availability, Option<u64>)> {
+    let Some(bytes) = len(c, format!("{OF}/{n}/epoch-{n}.car"))? else {
+        return Ok((Availability::Missing, None));
+    };
+    let index = len(c, format!("{OF}/{n}/epoch-{n}-slot-ranges.raw"))?;
+    // Discovery is an advisory input. The replay engine still checks the
+    // actual index contents, CAR coverage and state commitments.
+    Ok((
+        if index == Some(SLOTS * 12) {
+            Availability::Ready
+        } else {
+            Availability::AwaitIndex
+        },
+        Some(bytes),
+    ))
+}
+
+struct Observation {
+    chain: Option<Chain>,
+    sources: BTreeMap<u64, Source>,
+}
+fn probe(first: u64, mut state: Snapshot) -> Result<Observation> {
+    let c = Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(8))
+        .retry(reqwest::retry::never())
+        .build()?;
+    let chain = head(&c).ok().filter(|new| {
+        state
+            .chain
+            .is_none_or(|prev| new.finalized_slot >= prev.finalized_slot)
+    });
+    if let Some(new) = chain {
+        state.chain = Some(new);
+    }
+    let mut sources = BTreeMap::new();
+    if let Some(known) = state.chain {
+        let due = state.due(first, known.epoch, now());
+        for batch in due.chunks(4) {
+            thread::scope(|scope| {
+                let client = &c;
+                let work = batch
+                    .iter()
+                    .map(|&n| (n, scope.spawn(move || car(client, n))))
+                    .collect::<Vec<_>>();
+                for (n, res) in work {
+                    state.observe(
+                        n,
+                        now(),
+                        res.join()
+                            .unwrap_or_else(|_| Err(anyhow::anyhow!("archive probe failed"))),
+                    );
+                    sources.insert(n, state.sources[&n]);
+                }
+            });
+        }
+    }
+    Ok(Observation { chain, sources })
+}
+
+fn commit(db: &mut State, data: Observation, at: i64) -> Result<bool> {
+    let mut snap = snapshot(&db.conn)?;
+    ensure!(db.config.track_tip, "fixed campaign cannot follow tip");
+    let mut cfg = db.config.clone();
+    let old = cfg.last;
+    if let Some(h) = data.chain {
+        ensure!(
+            h.epoch <= MAX_EPOCH
+                && h.epoch == h.finalized_slot / SLOTS
+                && snap
+                    .chain
+                    .is_none_or(|p| p.finalized_slot <= h.finalized_slot),
+            "finalized tip regressed"
+        );
+        snap.chain = Some(h);
+        snap.rpc_failures = 0;
+        cfg.last = cfg.last.max(h.epoch);
+    } else {
+        snap.rpc_failures = snap.rpc_failures.saturating_add(1);
+    }
+    snap.next_poll = at + POLL;
+    db.transaction(|c| {
+        ensure!(
+            get::<Campaign>(c, "campaign")?.as_ref() == Some(&db.config),
+            "campaign changed"
+        );
+        if old < cfg.last {
+            for i in old + 1..=cfg.last {
+                c.execute(
+                    "INSERT INTO epochs VALUES(?,0,?)",
+                    params![i, serde_json::to_string(&Epoch::new(i, at))?],
+                )?;
+            }
+            put(c, "campaign", &cfg)?;
+            // The previous authenticated inventory covers the old range only.
+            // Keep the rows for comparing immutable pairs on the next cut.
+            put(c, "inventory_at", &0i64)?;
+            event(c, None, "tip_extended", &(old, cfg.last))?;
+        }
+        for (n, src) in data.sources {
+            ensure!(
+                n >= cfg.first && n < cfg.last,
+                "out-of-range source observation"
+            );
+            let mut e = db.epoch(n)?;
+            if e.operation.is_none()
+                && !e.delivery_complete()
+                && src.availability == Availability::Ready
+                && e.car_bytes == 0
+            {
+                e.car_bytes = src.bytes.context("missing source size")?;
+                record(c, &mut e, "tip_car")?;
+            }
+            snap.sources.insert(n, src);
+        }
+        put(c, KEY, &snap)?;
+        put(
+            c,
+            "gate:mainnet",
+            &(snap.rpc_failures > 0)
+                .then_some("Finalized mainnet observation unavailable, retrying"),
+        )?;
+        Ok(())
+    })?;
+    db.config = cfg;
+    Ok(old != db.config.last)
+}
+
+#[derive(Default)]
+pub struct Tracker {
+    job: Option<thread::JoinHandle<Result<Observation>>>,
+}
+impl Tracker {
+    pub fn tick(
+        &mut self,
+        db: &mut State,
+        once: bool,
+        mut reserve: impl FnMut(u64, u64) -> Result<()>,
+    ) -> Result<bool> {
+        if !db.config.track_tip {
+            return Ok(false);
+        }
+        if self.job.is_none() {
+            let state = snapshot(&db.conn)?;
+            if state.next_poll > now() && state.next_poll <= now() + POLL {
+                return Ok(false);
+            }
+            let first = db.config.first;
+            self.job = Some(thread::spawn(move || probe(first, state)));
+        }
+        if !once && !self.job.as_ref().unwrap().is_finished() {
+            return Ok(false);
+        }
+        let data = self
+            .job
+            .take()
+            .unwrap()
+            .join()
+            .map_err(|_| anyhow::anyhow!("tip poll stopped"))??;
+        if let Some(h) = data.chain
+            && h.epoch > db.config.last
+        {
+            reserve(db.config.last + 1, h.epoch)?;
+        }
+        commit(db, data, now())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{Intake, Phase};
+    fn campaign(tmp: &Path, open: bool) -> Result<Campaign> {
+        let mut cfg = Campaign::new("test".into(), 1001, 1001, tmp.join("storage"))?;
+        cfg.track_tip = open;
+        Ok(cfg)
+    }
+    use std::path::Path;
+    fn observed(n: u64, at: i64) -> Observation {
+        Observation {
+            chain: Some(Chain {
+                epoch: n,
+                finalized_slot: n * SLOTS + 20,
+                sampled: at,
+            }),
+            sources: BTreeMap::new(),
+        }
+    }
+    #[test]
+    fn only_consistent_finalized_mainnet_schedules() -> Result<()> {
+        let ok =
+            json!({"absoluteSlot":SLOTS*1001+20,"epoch":1001,"slotIndex":20,"slotsInEpoch":SLOTS});
+        assert_eq!(mainnet(&ok, MAINNET, now())?.epoch, 1001);
+        assert!(mainnet(&ok, "other", now()).is_err());
+        for (field, value) in [
+            ("absoluteSlot", 0),
+            ("epoch", 1002),
+            ("slotIndex", 21),
+            ("slotsInEpoch", 5),
+        ] {
+            let mut bad = ok.clone();
+            bad[field] = json!(value);
+            assert!(mainnet(&bad, MAINNET, now()).is_err());
+        }
+        let huge = json!({"absoluteSlot":SLOTS*MAX_EPOCH,"epoch":MAX_EPOCH,"slotIndex":0,"slotsInEpoch":SLOTS});
+        assert!(mainnet(&huge, MAINNET, now()).is_err());
+        Ok(())
+    }
+    #[test]
+    fn growth_is_atomic_monotonic_and_preserves_pause_and_intake() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let cfg = campaign(tmp.path(), true)?;
+        let dir = tmp.path().join("state");
+        let at = now();
+        let mut db = State::open(&dir, Some(cfg.clone()), true)?;
+        let viewer = State::open(&dir, None, false)?;
+        put(&db.conn, "inventory_at", &at)?;
+        assert!(!commit(&mut db, observed(1000, at), at)?);
+        assert_eq!(db.epochs()?.len(), 1);
+        let mut bad = observed(1004, at);
+        bad.sources.insert(
+            999,
+            Source {
+                sampled: at,
+                availability: Availability::Ready,
+                bytes: Some(11),
+                retry_at: at + 1,
+                failures: 0,
+                last_ready: Some(at),
+            },
+        );
+        assert!(commit(&mut db, bad, at).is_err());
+        assert_eq!(db.epochs()?.len(), 1);
+        assert_eq!(get::<i64>(&db.conn, "inventory_at")?, Some(at));
+        assert!(commit(&mut db, observed(1003, at), at)?);
+        assert_eq!(get::<i64>(&db.conn, "inventory_at")?, Some(0));
+        assert!(db.paused()?);
+        assert!(
+            db.epochs()?
+                .iter()
+                .all(|e| e.phase == Phase::Reconcile && e.owner.is_none() && e.operation.is_none())
+        );
+        assert_eq!(viewer.epochs()?.len(), 3);
+        assert_eq!(
+            crate::tip::report(&viewer)?["epochs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        assert!(!commit(&mut db, observed(1003, at), at)?);
+        assert!(commit(&mut db, observed(1002, at), at).is_err());
+        assert!(Intake::apply(&db, "1001-1003", 0, None)?);
+        assert!(commit(&mut db, observed(1004, at), at)?);
+        assert!(!Intake::load(&db.conn, &db.config)?.includes(1004));
+        assert!(Intake::apply(&db, "all", 1, None)?);
+        assert!(commit(&mut db, observed(1005, at), at)?);
+        assert!(Intake::load(&db.conn, &db.config)?.includes(1005));
+        assert!(!commit(
+            &mut db,
+            Observation {
+                chain: None,
+                sources: BTreeMap::new()
+            },
+            at
+        )?);
+        assert_eq!(snapshot(&db.conn)?.rpc_failures, 1);
+        drop(db);
+        let reopened = State::open(&dir, Some(cfg), true)?;
+        assert_eq!(reopened.epochs()?.len(), 5);
+        assert!(reopened.paused()?);
+        drop(reopened);
+        assert!(State::open(&dir, Some(campaign(tmp.path(), false)?), true).is_err());
+        Ok(())
+    }
+    #[test]
+    fn adaptive_car_polls_distinguish_missing_lagging_and_failed() -> Result<()> {
+        let mut s = Snapshot {
+            chain: observed(1012, 200).chain,
+            ..Default::default()
+        };
+        assert_eq!(
+            s.due(1001, 1012, 200),
+            (1004..1012).rev().collect::<Vec<_>>()
+        );
+        for n in 1004..1012 {
+            s.observe(n, 200, Ok((Availability::Missing, None)))
+        }
+        assert_eq!(s.due(1001, 1012, 201), [1003, 1002, 1001]);
+        assert_eq!(s.due(1004, 1012, 500), [1011]);
+        s.observe(1011, 500, Ok((Availability::AwaitIndex, Some(500))));
+        assert!(s.newest_car().is_none());
+        s.observe(1011, 620, Ok((Availability::Ready, Some(500))));
+        assert_eq!(s.newest_car(), Some(1011));
+        for time in 700..710 {
+            s.observe(1011, time, Err(anyhow::anyhow!("timeout")));
+        }
+        assert!(s.newest_car().is_none());
+        assert_eq!(s.sources[&1011].last_ready, Some(620));
+        assert_eq!(s.sources[&1011].retry_at, 1609);
+        Ok(())
+    }
+    #[test]
+    fn fixed_campaign_never_follows_or_gains_materialized_epochs() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut db = State::open(
+            &tmp.path().join("db"),
+            Some(campaign(tmp.path(), false)?),
+            true,
+        )?;
+        assert!(!Tracker::default().tick(&mut db, true, |_, _| unreachable!())?);
+        assert!(commit(&mut db, observed(1100, now()), now()).is_err());
+        assert_eq!(db.epochs()?.len(), 1);
+        assert!(crate::tip::report(&db).is_err());
+        Ok(())
+    }
+}

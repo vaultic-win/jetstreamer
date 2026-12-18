@@ -5,7 +5,7 @@ use std::{io::Read, os::fd::AsRawFd};
 
 const PIN: &str = "execution-binding.json";
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Binding {
     campaign: Uuid,
@@ -52,6 +52,29 @@ impl Binding {
     }
 }
 
+// Terminal expectations do not exist for an open epoch. A release may
+// explicitly reserve its early-access stream without authorizing any
+// canonical operation. Config::plan still requires a real reader.
+pub(super) fn preview_only(db: &State, cfg: &Config, release: &Release, n: u64) -> Result<bool> {
+    if !release.tip.as_ref().is_some_and(|g| g.early_access)
+        || !release.exclusive.contains(&n)
+        || cfg.replay.reader.is_some()
+        || cfg.replay.readers.contains_key(&n)
+        || !crate::tip::capture::covers(db, n)?
+    {
+        return Ok(false);
+    }
+    let cap = crate::tip::capture::Capture::load(db, None)?.context("capture missing")?;
+    ensure!(
+        cap.cfg.spool.is_some()
+            && cap.cfg.node == *cfg.replay.nodes.get(&n).unwrap_or(&cfg.replay.node)
+            && !release.transfers.contains_key(&n),
+        "unqualified early stream"
+    );
+    cap.cfg.node.executable()?;
+    Ok(true)
+}
+
 /// The operator's ordinary account owns the private state directory. Publish
 /// the exact config pin atomically, never an in-place editable manifest.
 pub fn bind(db: &State, path: PathBuf, sha256: String) -> Result<()> {
@@ -63,13 +86,16 @@ pub fn bind(db: &State, path: PathBuf, sha256: String) -> Result<()> {
     };
     let cfg = pin.config()?;
     let release = reviewed(db, &cfg)?;
-    executable_volume(&db.config.root)?;
+    if cfg.assigned.iter().any(|n| !replay::modern_epoch(*n)) {
+        executable_volume(&db.config.root)?;
+    }
     // Each replay still verifies its own inputs immediately before dispatch.
     // One unresolved assignment must not strand another healthy lane.
     ensure!(
         cfg.assigned
             .iter()
-            .any(|&n| cfg.plan(n).and_then(|p| p.verify_enrollment()).is_ok()),
+            .any(|&n| cfg.plan(n).and_then(|p| p.verify_enrollment()).is_ok()
+                || preview_only(db, &cfg, &release, n).unwrap_or(false)),
         "no assigned epoch has qualified input bindings"
     );
     let generation = controller(&db.conn)?.context("controller offline")?;
@@ -94,11 +120,39 @@ pub fn bind(db: &State, path: PathBuf, sha256: String) -> Result<()> {
     Ok(())
 }
 
+/// A background action must still be covered by the very same approval.
+pub(super) struct Fence {
+    binding: Option<Binding>,
+    ownership: r2::Bound,
+}
+impl Fence {
+    pub(super) fn release(&self, db: &State) -> Result<Release> {
+        if let Some(pin) = &self.binding {
+            ensure!(
+                Binding::read(db)?.as_ref() == Some(pin),
+                "execution binding changed"
+            );
+            pin.config.verify()?;
+        }
+        let r: Release = serde_json::from_slice(&self.ownership.read()?)?;
+        ensure!(
+            r.campaign == db.config.id
+                && r.node == db.config.node
+                && r.boot == boot()?
+                && r.valid_until > now()
+                && controller(&db.conn)? == Some(db.generation),
+            "inactive release"
+        );
+        Ok(r)
+    }
+}
+
 pub(super) struct Runtime {
     pub cfg: Config,
     pub release: Release,
     pub client: r2::LiveR2,
     _locks: Vec<File>,
+    locked_through: u64,
     binding: Option<Binding>,
 }
 
@@ -115,7 +169,8 @@ fn same_running_policy(mut old: Value, mut new: Value) -> bool {
 
 fn running(db: &State) -> Result<bool> {
     // A parked warmup or the gap between two orders still owns its inputs.
-    Ok(repair::active(db) > 0
+    Ok(corroborate::pending(&db.conn)?.is_some()
+        || repair::active(db) > 0
         || db.epochs()?.iter().any(|e| {
             e.operation.is_some()
                 || (!e.imported
@@ -134,7 +189,12 @@ fn running_renewal(
     release: &Release,
 ) -> Result<()> {
     ensure!(
-        active.source_revision == release.source_revision,
+        active.source_revision == release.source_revision
+            && match (&active.tip, &release.tip) {
+                (None, None) => true,
+                (Some(prior), Some(next)) => prior.permits_renewal(next),
+                _ => false,
+            },
         "changed runtime deferred until existing jobs drain"
     );
     if active.trace_sender != release.trace_sender {
@@ -257,11 +317,9 @@ fn running_renewal(
             }
         }
     }
-    if old.assigned == next.assigned {
-        ensure!(
-            same_running_policy(serde_json::to_value(old)?, serde_json::to_value(next)?),
-            "changed runtime deferred until existing jobs drain"
-        );
+    if old.assigned == next.assigned
+        && same_running_policy(serde_json::to_value(old)?, serde_json::to_value(next)?)
+    {
         return Ok(());
     }
     ensure!(
@@ -274,7 +332,27 @@ fn running_renewal(
             && release.valid_until >= active.valid_until,
         "live extensions must preserve every assignment and storage or transfer grant"
     );
-    let additions = singleton_extension(old, next)?;
+    // Compare all previously runnable plans unchanged. A preview-only
+    // assignment may acquire its first reviewed reader after finalization.
+    let mut prior = old.clone();
+    let mut updated = next.clone();
+    if db.config.track_tip {
+        for &n in &old.assigned {
+            if preview_only(db, old, active, n)? {
+                prior.assigned.remove(&n);
+            }
+        }
+        for &n in &next.assigned {
+            if preview_only(db, next, release, n)? {
+                ensure!(
+                    !prior.assigned.contains(&n),
+                    "cannot downgrade an assigned reader"
+                );
+                updated.assigned.remove(&n);
+            }
+        }
+    }
+    let additions = singleton_extension(&prior, &updated)?;
     for p in additions {
         let e = db.epoch(p.epoch)?;
         ensure!(
@@ -354,6 +432,27 @@ fn renewal_only_retunes_the_next_lane_count() {
 }
 
 impl Runtime {
+    pub(super) fn fence(&self) -> Fence {
+        Fence {
+            binding: self.binding.clone(),
+            ownership: self.cfg.ownership.clone(),
+        }
+    }
+
+    pub(super) fn extend_leases(&mut self, first: u64, last: u64) -> Result<()> {
+        let root = executor::lock_root()?;
+        let mut locks = Vec::new();
+        ensure!(first <= self.locked_through + 1, "destination lease gap");
+        for n in first.max(self.locked_through + 1)..=last {
+            locks.push(lock(
+                &root.join(format!("{}-{n}.lock", self.cfg.destination.account)),
+            )?);
+        }
+        self._locks.extend(locks);
+        self.locked_through = self.locked_through.max(last);
+        Ok(())
+    }
+
     pub(super) fn check_binding(&self, db: &State) -> Result<()> {
         if let Some(pin) = &self.binding {
             ensure!(
@@ -380,6 +479,7 @@ impl Runtime {
             release,
             client,
             _locks: locks,
+            locked_through: db.config.last,
             binding: None,
         })
     }
@@ -896,6 +996,65 @@ mod tests {
     }
 
     #[test]
+    fn pending_live_preview_cannot_authorize_a_reader_or_replace_inputs() -> Result<()> {
+        let (_tmp, db, cap) = crate::tip::capture::tests::fixture()?;
+        let (mut config, _) = extension(&db.dir)?;
+        config.assigned = BTreeSet::from([1001]);
+        config.replay.node = cap.cfg.node.clone();
+        config.replay.manifests.clear();
+        config.replay.readers.clear();
+        let release = |c: &Config| Release {
+            schema: "generation-supervisor-owner-v1".into(),
+            campaign: db.config.id,
+            node: db.config.node.clone(),
+            boot: boot().unwrap(),
+            destination: c.destination.clone(),
+            scratch_cleanup_prefix: None,
+            exclusive: c.assigned.clone(),
+            rules_sha256: c.rules.sha256.clone(),
+            uploader_sha256: c.uploader.sha256.clone(),
+            source_revision: "1".repeat(40),
+            prior_writer_drained: true,
+            conditional_writes_verified: true,
+            valid_until: 12345,
+            transfers: BTreeMap::new(),
+            offload: None,
+            trace_sender: None,
+            tip: None,
+        };
+        let mut active = release(&config);
+        assert!(!preview_only(&db, &config, &active, 1001)?);
+        assert!(config.check_assignments(&db, Some(&active)).is_err());
+        active.tip = Some(crate::tip::capture::Grant {
+            capture_sha256: cap.pin.sha256.clone(),
+            early_access: true,
+            live_delivery: false,
+            retire: false,
+            audit_readers: Default::default(),
+        });
+        assert!(preview_only(&db, &config, &active, 1001)?);
+        assert!(!preview_only(&db, &config, &active, 1002)?);
+        assert_eq!(
+            config.check_assignments(&db, Some(&active))?,
+            BTreeSet::from([1001])
+        );
+        assert!(config.verify_inputs(&db).is_err());
+        assert!(config.plan(1001).is_err());
+        let mut next = config.clone();
+        next.replay.readers.insert(1001, cap.cfg.node.clone());
+        assert!(!preview_only(&db, &next, &active, 1001)?);
+        assert!(next.check_assignments(&db, Some(&active)).is_err());
+        assert!(running_renewal(&db, &config, &active, &next, &active).is_err());
+        let mut changed = config.clone();
+        changed.replay.node.sha256 = sha("changed");
+        assert!(preview_only(&db, &changed, &active, 1001).is_err());
+        let mut widened = active.clone();
+        widened.tip.as_mut().unwrap().live_delivery = true;
+        assert!(running_renewal(&db, &config, &active, &config, &widened).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn extension_needs_new_authority_and_sealed_inputs_even_between_orders() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let db = State::open(
@@ -926,6 +1085,7 @@ mod tests {
             transfers: BTreeMap::new(),
             offload: None,
             trace_sender: None,
+            tip: None,
         };
         let active = release(&old);
         let check = |r: &Release| {
@@ -980,6 +1140,7 @@ mod tests {
             transfers: BTreeMap::new(),
             offload: None,
             trace_sender: None,
+            tip: None,
         };
         let previous_hash = sha(serde_json::to_vec(&json!([
             old.uploader,

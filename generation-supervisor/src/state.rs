@@ -110,6 +110,9 @@ pub struct Campaign {
     pub node: String,
     pub first: u64,
     pub last: u64,
+    /// The observed horizon can grow. Never widens an execution lease.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub track_tip: bool,
     pub created: i64,
     pub root: PathBuf,
 }
@@ -130,6 +133,7 @@ impl Campaign {
             node,
             first,
             last,
+            track_tip: false,
             created: now(),
             root,
         })
@@ -535,8 +539,11 @@ impl State {
         let config = if let Some(prior) = get::<Campaign>(&conn, "campaign")? {
             if let Some(want) = init {
                 ensure!(
-                    (prior.first, prior.last, &prior.node, &prior.root)
-                        == (want.first, want.last, &want.node, &want.root),
+                    prior.first == want.first
+                        && prior.track_tip == want.track_tip
+                        && (prior.track_tip || prior.last == want.last)
+                        && prior.node == want.node
+                        && prior.root == want.root,
                     "state is already enrolled with a different range, node or artifact root"
                 )
             }
@@ -596,10 +603,16 @@ impl State {
         for s in raw {
             rows.push(serde_json::from_str::<Epoch>(&s?)?)
         }
+        // A long-lived monitor may have opened before the next epoch.
+        let last = if self.config.track_tip && self._lock.is_none() {
+            get::<Campaign>(&self.conn, "campaign")?
+                .context("campaign missing")?
+                .last
+        } else {
+            self.config.last
+        };
         ensure!(
-            rows.iter()
-                .map(|e| e.epoch)
-                .eq(self.config.first..=self.config.last),
+            rows.iter().map(|e| e.epoch).eq(self.config.first..=last),
             "campaign coverage changed"
         );
         Ok(rows)

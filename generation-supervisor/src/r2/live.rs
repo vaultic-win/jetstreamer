@@ -1,5 +1,6 @@
 //! Signed path-style HTTPS requests for exact raw observations and status CAS.
-//! No API for generic keys. The existing Rust uploader owns all archive I/O.
+//! No generic keys. The uploader owns canonical archive writes. Early-access
+//! objects have a separate, fixed namespace and no delete operation.
 use super::*;
 use anyhow::{anyhow, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -8,7 +9,7 @@ use hmac::{Hmac, Mac};
 use md5::Md5;
 use reqwest::{
     Method, StatusCode,
-    blocking::{Client, Response},
+    blocking::{Body, Client, Response},
     header::HeaderMap,
 };
 use std::{collections::BTreeMap, time::Duration};
@@ -136,15 +137,32 @@ impl LiveR2 {
         &self,
         method: Method,
         key: &str,
-        mut headers: BTreeMap<&str, String>,
+        headers: BTreeMap<&str, String>,
         body: Vec<u8>,
+    ) -> Result<Response> {
+        let hash = digest(&body);
+        self.signed(
+            method,
+            key,
+            headers,
+            hash,
+            (!body.is_empty()).then(|| Body::from(body)),
+        )
+    }
+
+    fn signed(
+        &self,
+        method: Method,
+        key: &str,
+        mut headers: BTreeMap<&str, String>,
+        hash: String,
+        body: Option<Body>,
     ) -> Result<Response> {
         let now = Utc::now();
         let date = now.format("%Y%m%d").to_string();
         let time = now.format("%Y%m%dT%H%M%SZ").to_string();
         let host = format!("{}.r2.cloudflarestorage.com", self.destination.account);
         let path = format!("/{BUCKET}/{key}");
-        let hash = digest(&body);
         headers.insert("host", host.clone());
         headers.insert("x-amz-date", time.clone());
         headers.insert("x-amz-content-sha256", hash.clone());
@@ -175,7 +193,7 @@ impl LiveR2 {
         for (k, v) in headers {
             builder = builder.header(k, v);
         }
-        if !body.is_empty() {
+        if let Some(body) = body {
             builder = builder.body(body);
         }
         builder.send().map_err(|_| TransportUncertain.into())
@@ -374,5 +392,128 @@ impl LiveR2 {
                 response.status().as_u16()
             ),
         }
+    }
+}
+
+// Keep the early lane physically disjoint from the canonical pair and status.
+// The caller fences each conditional PUT and supplies a private read-only file.
+impl LiveR2 {
+    pub(crate) fn early_manifest(&self, epoch: u64) -> Result<Option<Object>> {
+        campaign(epoch)?;
+        self.get(
+            &format!("early-access/v1/epoch-{epoch}/manifest.json"),
+            1 << 20,
+        )
+    }
+
+    pub(crate) fn early_advance(
+        &self,
+        epoch: u64,
+        old: Option<&Object>,
+        raw: Vec<u8>,
+    ) -> Result<()> {
+        campaign(epoch)?;
+        ensure!(
+            (1..=1 << 20).contains(&raw.len()),
+            "invalid early manifest size"
+        );
+        let mut headers = BTreeMap::from([
+            ("content-length", raw.len().to_string()),
+            ("content-type", "application/json".into()),
+            ("content-md5", STANDARD.encode(Md5::digest(&raw))),
+            ("cache-control", "no-store".into()),
+        ]);
+        if let Some(old) = old {
+            old.validate(1 << 20)?;
+            headers.insert("if-match", format!("\"{}\"", old.etag));
+        } else {
+            headers.insert("if-none-match", "*".into());
+        }
+        let key = format!("early-access/v1/epoch-{epoch}/manifest.json");
+        let response = self.send(Method::PUT, &key, headers, raw)?;
+        ensure!(
+            response.status() == StatusCode::OK,
+            "early manifest CAS refused ({})",
+            response.status().as_u16()
+        );
+        Ok(())
+    }
+
+    pub(crate) fn early_install(
+        &self,
+        epoch: u64,
+        sha: &str,
+        len: u64,
+        file: File,
+        check: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<()> {
+        use std::os::unix::fs::FileExt;
+        campaign(epoch)?;
+        ensure!(
+            lower_hex(sha, 64) && (1..=772 << 20).contains(&len) && file.metadata()?.len() == len,
+            "invalid early object"
+        );
+        let key = format!("early-access/v1/epoch-{epoch}/{sha}.bin");
+        let mut md5 = Md5::new();
+        let mut hash = Sha256::new();
+        let mut buffer = [0; 65536];
+        let mut at = 0;
+        while at < len {
+            let n = (len - at).min(buffer.len() as u64) as usize;
+            file.read_exact_at(&mut buffer[..n], at)?;
+            md5.update(&buffer[..n]);
+            hash.update(&buffer[..n]);
+            at += n as u64;
+        }
+        ensure!(
+            hex::encode(hash.finalize()) == sha,
+            "early object digest mismatch"
+        );
+        let md5 = md5.finalize();
+        let exists = || -> Result<bool> {
+            let response = self.send(Method::HEAD, &key, BTreeMap::new(), vec![])?;
+            if response.status() == StatusCode::NOT_FOUND {
+                return Ok(false);
+            }
+            let h = response.headers();
+            ensure!(
+                response.status() == StatusCode::OK
+                    && length(h)? == len
+                    && tag(h)? == hex::encode(md5)
+                    && header(h, "x-amz-meta-sha256")? == Some(sha)
+                    && header(h, "content-encoding")?.is_none(),
+                "early object missing or conflicting"
+            );
+            Ok(true)
+        };
+        if !exists()? {
+            check()?;
+            let headers = BTreeMap::from([
+                ("content-length", len.to_string()),
+                ("content-type", "application/octet-stream".into()),
+                ("content-md5", STANDARD.encode(md5)),
+                ("x-amz-meta-sha256", sha.to_owned()),
+                ("if-none-match", "*".into()),
+                (
+                    "cache-control",
+                    "public, max-age=31536000, immutable".into(),
+                ),
+            ]);
+            let response = self.signed(
+                Method::PUT,
+                &key,
+                headers,
+                sha.into(),
+                Some(Body::sized(file, len)),
+            )?;
+            ensure!(
+                matches!(
+                    response.status(),
+                    StatusCode::OK | StatusCode::PRECONDITION_FAILED
+                ) && exists()?,
+                "early object install not confirmed"
+            );
+        }
+        Ok(())
     }
 }

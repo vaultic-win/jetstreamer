@@ -1,4 +1,7 @@
 //! Purely local fixtures. Never start gcloud, a node, or a reader.
+mod agave;
+pub(crate) use agave::audit_fixture;
+
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use crc::{CRC_32_ISCSI, Crc};

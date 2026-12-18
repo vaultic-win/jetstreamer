@@ -377,11 +377,13 @@ use tokio::process::{Child, Command};
 use xxhash_rust::xxh64::xxh64;
 
 mod adaptive_epoch;
+mod agave_receipt;
 mod cohort_publication;
 mod compatibility;
 mod historical;
 mod historical_replay;
 mod horizon;
+mod live_rooted;
 mod plugin;
 
 const RIPGET_LOG_INTERVAL_SECS: u64 = 5;
@@ -5485,6 +5487,8 @@ fn usage(program: &str) -> String {
          \x20       --recover-unreceipted-root-cohort-only]\n\
          \x20      [--source-cohort-receipt=PATH | --unreceipted-recovery-evidence=PATH]\n\
          \x20      [--publish-through-epoch=N] [--require-local-slot-ranges=167] [--epoch141-strict-suffix]\n\
+         Rooted capture: {program} --live-rooted PLAN.json SHA256\n\
+         Requires a local history-enabled Agave ledger. See LIVE_ROOTED.md.\n\
          Read-only source diagnostic: {program} --probe-successor-boundary=SLOT\n\
          SLOT must be a nonzero epoch boundary; no other arguments are accepted.\n\
          This runs the production boundary reader with a 60-second total timeout,\n\
@@ -5516,6 +5520,8 @@ fn usage(program: &str) -> String {
          JETSTREAMER_PRUNE_EPOCH_SNAPSHOTS=0 keeps each boundary snapshot archive\n\
          after its epoch finalizes (default: kept). Set it to 1 to reclaim disk.\n\
          --horizon-output applies only to a single epoch.\n\
+         --agave-receipt=PLAN_SHA256 records a private verified singleton receipt\n\
+         for the generation supervisor with explicit snapshot, hashes and scratch.\n\
          --qualification-end-slot runs a focused qualification from an explicit\n\
          snapshot in the target or preceding epoch through SLOT. SLOT may be in\n\
          the target epoch or its immediate successor when a later canonical root\n\
@@ -20169,6 +20175,13 @@ async fn main() {
     // Protect the supervisor's private descriptor before spawning any children.
     let trace = replay_trace::ReplayTrace::inherited();
     let probe_args: Vec<_> = env::args().skip(1).collect();
+    if probe_args.first().is_some_and(|arg| arg == "--live-rooted") {
+        if let Err(error) = live_rooted::run(&probe_args[1..]) {
+            eprintln!("live rooted replay: {error:#}");
+            exit(1);
+        }
+        return;
+    }
     if probe_args
         .first()
         .is_some_and(|arg| arg == "--probe-replay-trace")
@@ -20545,6 +20558,10 @@ async fn main() {
         }
     };
 
+    let mut agave_receipt = agave_receipt::Request::parse(&probe_args).unwrap_or_else(|error| {
+        eprintln!("error: {error}");
+        exit(2);
+    });
     let mut dest_dir_arg = None;
     let mut verify_snapshots = env_truthy_default("JETSTREAMER_VERIFY_SNAPSHOTS", true);
     // Qualification requires a deliberate CLI opt-in, not merely the default
@@ -20684,6 +20701,8 @@ async fn main() {
                 eprintln!("{error}");
                 exit(2);
             }
+        } else if agave_receipt.is_some() && arg.starts_with("--agave-receipt=") {
+            // The exact singleton argument vector was checked before parsing.
         } else if let Some(path) = arg.strip_prefix("--epoch-hashes=") {
             epoch_hashes = Some(PathBuf::from(path));
         } else if let Some(path) = arg.strip_prefix("--snapshot-archive=") {
@@ -22681,6 +22700,12 @@ async fn main() {
                     } else {
                         expected
                     };
+                    if let Some(request) = &mut agave_receipt
+                        && let Err(error) = request.bind_checkpoints(&expected)
+                    {
+                        eprintln!("error: {error}");
+                        exit(1);
+                    }
                     info!(
                         "snapshot verification: {} snapshot hash(es) loaded from {}",
                         expected.len(),
@@ -23416,7 +23441,16 @@ async fn main() {
                 } else if result.historical_evidence.is_some() {
                     info!("historical replay evidence captured for epoch {epoch}");
                 }
-                if finalization_route == ArchiveFinalizationRoute::OrdinaryTopLevel {
+                if let Some(request) = agave_receipt.take() {
+                    if finalization_route != ArchiveFinalizationRoute::OrdinaryTopLevel {
+                        eprintln!("error: Agave receipt requires ordinary singleton finalization");
+                        exit(1);
+                    }
+                    if let Err(error) = request.finish(&horizon_output, epoch, result.execution) {
+                        eprintln!("error: failed to bind verified Agave replay: {error}");
+                        exit(1);
+                    }
+                } else if finalization_route == ArchiveFinalizationRoute::OrdinaryTopLevel {
                     let (slot_start, slot_end_inclusive) = epoch_to_slot_range(epoch);
                     let spans = compatibility::plan_runtime_spans(
                         slot_start..slot_end_inclusive.saturating_add(1),
