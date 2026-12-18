@@ -23,6 +23,18 @@ fn parse_review(hash: &str) -> std::result::Result<String, String> {
     }
 }
 
+fn parse_trace_revision(revision: &str) -> std::result::Result<String, String> {
+    if revision.len() == 40
+        && revision
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    {
+        Ok(revision.to_owned())
+    } else {
+        Err("expected a full lowercase Git commit ID".into())
+    }
+}
+
 #[derive(Parser)]
 #[command(version, about = "Durable Jetstreamer epoch orchestration")]
 struct Cli {
@@ -41,63 +53,70 @@ struct QualifyTraceArgs {
     node: PathBuf,
     #[arg(long, value_parser=parse_review)]
     sha256: String,
-    #[arg(long)]
+    #[arg(long, value_parser=parse_trace_revision)]
     revision: String,
     /// Optional observer for isolated v1.8.11 diagnostics only.
     #[arg(long, requires_all = ["worker_sha256", "worker_revision"])]
     worker: Option<PathBuf>,
     #[arg(long, requires = "worker", value_parser=parse_review)]
     worker_sha256: Option<String>,
-    #[arg(long, requires = "worker")]
+    #[arg(long, requires = "worker", value_parser=parse_trace_revision)]
     worker_revision: Option<String>,
     /// Additional v1.8.11 diagnostic worker with epoch-transition evidence.
     #[arg(long, requires_all = ["worker", "boundary_worker_sha256", "boundary_worker_revision"])]
     boundary_worker: Option<PathBuf>,
     #[arg(long, requires = "boundary_worker", value_parser=parse_review)]
     boundary_worker_sha256: Option<String>,
-    #[arg(long, requires = "boundary_worker")]
+    #[arg(long, requires = "boundary_worker", value_parser=parse_trace_revision)]
     boundary_worker_revision: Option<String>,
     /// Additional v1.8.11 diagnostic worker with frozen Bank hash inputs.
     #[arg(long, requires_all = ["boundary_worker", "freeze_worker_sha256", "freeze_worker_revision"])]
     freeze_worker: Option<PathBuf>,
     #[arg(long, requires = "freeze_worker", value_parser=parse_review)]
     freeze_worker_sha256: Option<String>,
-    #[arg(long, requires = "freeze_worker")]
+    #[arg(long, requires = "freeze_worker", value_parser=parse_trace_revision)]
     freeze_worker_revision: Option<String>,
     /// Additional v1.8.11 diagnostic worker with sanitized ELF loader errors.
     #[arg(long, requires_all = ["freeze_worker", "elf_worker_sha256", "elf_worker_revision"])]
     elf_worker: Option<PathBuf>,
     #[arg(long, requires = "elf_worker", value_parser=parse_review)]
     elf_worker_sha256: Option<String>,
-    #[arg(long, requires = "elf_worker")]
+    #[arg(long, requires = "elf_worker", value_parser=parse_trace_revision)]
     elf_worker_revision: Option<String>,
     /// Additional v1.8.11 diagnostic worker for mainnet turbine activation.
     #[arg(long, requires_all = ["elf_worker", "turbine_worker_sha256", "turbine_worker_revision"])]
     turbine_worker: Option<PathBuf>,
     #[arg(long, requires = "turbine_worker", value_parser=parse_review)]
     turbine_worker_sha256: Option<String>,
-    #[arg(long, requires = "turbine_worker")]
+    #[arg(long, requires = "turbine_worker", value_parser=parse_trace_revision)]
     turbine_worker_revision: Option<String>,
+    /// Isolated E294 turbine diagnostic with passive loader evidence.
+    #[arg(long, requires_all = ["turbine_worker", "turbine_loader_worker_sha256", "turbine_loader_worker_revision"])]
+    turbine_loader_worker: Option<PathBuf>,
+    #[arg(long, requires = "turbine_loader_worker", value_parser=parse_review)]
+    turbine_loader_worker_sha256: Option<String>,
+    #[arg(long, requires = "turbine_loader_worker", value_parser=parse_trace_revision)]
+    turbine_loader_worker_revision: Option<String>,
     /// Additional v1.8.11 observer for loader validation failures.
     #[arg(long, requires_all = ["elf_worker", "loader_worker_sha256", "loader_worker_revision"])]
     loader_worker: Option<PathBuf>,
     #[arg(long, requires = "loader_worker", value_parser=parse_review)]
     loader_worker_sha256: Option<String>,
-    #[arg(long, requires = "loader_worker")]
+    #[arg(long, requires = "loader_worker", value_parser=parse_trace_revision)]
     loader_worker_revision: Option<String>,
     /// Isolated return-data diagnostic worker for deployment (290) and VM (295) failures.
     #[arg(long, requires_all = ["loader_worker", "return_data_worker_sha256", "return_data_worker_revision"])]
     return_data_worker: Option<PathBuf>,
     #[arg(long, requires = "return_data_worker", value_parser=parse_review)]
     return_data_worker_sha256: Option<String>,
-    #[arg(long, requires = "return_data_worker")]
+    #[arg(long, requires = "return_data_worker", value_parser=parse_trace_revision)]
     return_data_worker_revision: Option<String>,
     /// Isolated E295 Ed25519 diagnostic with the return-data worker retained.
     #[arg(long, requires_all = ["return_data_worker", "ed25519_worker_sha256", "ed25519_worker_revision"])]
     ed25519_worker: Option<PathBuf>,
     #[arg(long, requires = "ed25519_worker", value_parser=parse_review)]
     ed25519_worker_sha256: Option<String>,
-    #[arg(long, requires = "ed25519_worker")]
+    #[arg(long, requires = "ed25519_worker", value_parser=parse_trace_revision)]
     ed25519_worker_revision: Option<String>,
 }
 
@@ -594,6 +613,9 @@ fn main() -> Result<()> {
                 turbine_worker,
                 turbine_worker_sha256,
                 turbine_worker_revision,
+                turbine_loader_worker,
+                turbine_loader_worker_sha256,
+                turbine_loader_worker_revision,
                 loader_worker,
                 loader_worker_sha256,
                 loader_worker_revision,
@@ -684,6 +706,17 @@ fn main() -> Result<()> {
                 ed25519_worker_revision,
             ) {
                 sender = sender.with_ed25519_worker(
+                    &cfg.replay,
+                    replay::Bound { path, sha256 },
+                    revision,
+                )?;
+            }
+            if let (Some(path), Some(sha256), Some(revision)) = (
+                turbine_loader_worker,
+                turbine_loader_worker_sha256,
+                turbine_loader_worker_revision,
+            ) {
+                sender = sender.with_turbine_loader_worker(
                     &cfg.replay,
                     replay::Bound { path, sha256 },
                     revision,
@@ -1107,6 +1140,14 @@ mod commands {
     }
 
     #[test]
+    fn turbine_loader_qualification_requires_turbine_and_preserves_loader_siblings() {
+        check_observer_pins(6, false, false, false);
+        check_observer_pins(6, true, false, false);
+        check_observer_pins(6, true, true, false);
+        check_observer_pins(6, true, true, true);
+    }
+
+    #[test]
     fn loader_qualification_requires_elf_and_allows_a_separate_turbine_pin() {
         check_observer_pins(4, true, false, false);
         check_observer_pins(5, true, false, false);
@@ -1141,7 +1182,7 @@ mod commands {
             "--revision",
             &revision,
         ];
-        let pins: [[&str; 2]; 15] = [
+        let pins: [[&str; 2]; 18] = [
             ["--worker", "/worker"],
             ["--worker-sha256", &digest],
             ["--worker-revision", &revision],
@@ -1157,6 +1198,9 @@ mod commands {
             ["--turbine-worker", "/turbine"],
             ["--turbine-worker-sha256", &digest],
             ["--turbine-worker-revision", &revision],
+            ["--turbine-loader-worker", "/turbine-loader"],
+            ["--turbine-loader-worker-sha256", &digest],
+            ["--turbine-loader-worker-revision", &revision],
         ];
         let parse = |args: &[[&str; 2]]| {
             Cli::try_parse_from(base.into_iter().chain(args.iter().flatten().copied()))
@@ -1194,10 +1238,20 @@ mod commands {
             skipped.drain(start..start + 3);
             assert_eq!(
                 parse(&skipped).is_ok(),
-                chain[start][0] == "--turbine-worker",
+                // Only the tip of the turbine branch is optional when
+                // the independent loader branch follows it.
+                chain[start][0] == "--turbine-loader-worker"
+                    || (chain[start][0] == "--turbine-worker" && count == 5),
                 "skipped {}",
                 chain[start][0]
             );
+        }
+        for index in (2..chain.len()).step_by(3) {
+            let mut invalid = chain.clone();
+            invalid[index][1] = "A123456789012345678901234567890123456789";
+            assert!(parse(&invalid).is_err(), "invalid {}", chain[index][0]);
+            invalid[index][1] = "abc";
+            assert!(parse(&invalid).is_err(), "short {}", chain[index][0]);
         }
         for index in (1..chain.len()).step_by(3) {
             let mut invalid = chain.clone();

@@ -90,9 +90,10 @@ fn evidence_permitted(o: &Observation, order: &Order) -> bool {
         let (Some(sender), Some(observer)) = (&order.trace_sender, order.worker_trace()) else {
             return false;
         };
-        // Both return-data variants inherit loader and ELF evidence. The
-        // isolated turbine observer supports ELF evidence only.
+        // Only the upgraded turbine observer may attach loader evidence.
+        // Its independently pinned turbine control remains ELF-only.
         let loader = sender.loader_worker.as_ref() == Some(observer)
+            || sender.turbine_loader_worker.as_ref() == Some(observer)
             || sender.return_data_worker.as_ref() == Some(observer)
             || sender.ed25519_worker.as_ref() == Some(observer);
         let elf = sender.elf_worker.as_ref() == Some(observer)
@@ -256,6 +257,7 @@ mod tests {
             loader_worker: None,
             return_data_worker: None,
             ed25519_worker: None,
+            turbine_loader_worker: None,
             node: replay::Bound {
                 path: "/trace/parent".into(),
                 sha256: sha("parent"),
@@ -460,6 +462,69 @@ mod tests {
         assert!(!valid(&production));
         order.trace_sender.as_mut().unwrap().freeze_worker = None;
         assert!(!valid(&order));
+        Ok(())
+    }
+
+    #[test]
+    fn turbine_loader_adds_correlated_loader_evidence_and_preserves_elf() -> Result<()> {
+        let (_tmp, mut order) = diagnostic_order()?;
+        grant(&mut order);
+        enroll_boundary(&mut order);
+        order.plan.epoch = TraceSender::TURBINE_EPOCH;
+        order.trace_sender.as_mut().unwrap().freeze_worker = Some(pin(&order, "freeze"));
+        order.trace_sender.as_mut().unwrap().elf_worker = Some(pin(&order, "elf"));
+        order.trace_sender.as_mut().unwrap().turbine_worker = Some(pin(&order, "turbine"));
+        let control = order.clone();
+        order.trace_sender.as_mut().unwrap().turbine_loader_worker =
+            Some(pin(&order, "turbine-loader"));
+        let mut mixed = order.clone();
+        mixed.trace_sender.as_mut().unwrap().loader_worker = Some(pin(&order, "loader"));
+        let mut missing = order.clone();
+        missing.trace_sender.as_mut().unwrap().turbine_worker = None;
+        let mut production = order.clone();
+        production.action = Action::Replay;
+
+        let mut frame = frame();
+        let slot = order.plan.epoch * crate::planner::SLOTS + 12;
+        frame.epoch = order.plan.epoch;
+        frame.current.as_mut().unwrap().slot = slot;
+        let scope = Scope::new(&order);
+        let mut receiver = Receiver::default();
+        receiver.observe(scope, &serde_json::to_vec(&frame)?);
+        let trace = receiver.report(&order);
+        for (probe, error) in [
+            (Observation::loader_probe(), "InvalidAccountData"),
+            (Observation::elf_probe(), "ProgramFailedToComplete"),
+        ] {
+            let packet = Observation {
+                slot,
+                bank_slot: slot,
+                parent_slot: slot - 1,
+                signature_sha256: sha([5; 64]),
+                ..probe
+            };
+            let line = terminal()
+                .replace(&SLOT.to_string(), &slot.to_string())
+                .replace("ProgramFailedToComplete", error);
+            let mismatch = telemetry::Mismatch::parse(line.trim().as_bytes()).unwrap();
+            let mut window = Window::default();
+            window.observe(scope, &serde_json::to_vec(&packet)?);
+            let report = |o: &Order| window.report(o, Some(&mismatch), trace.as_ref()).unwrap();
+            let saved = report(&order);
+            assert_eq!(saved.matched.as_ref(), Some(&packet));
+            assert!(saved.valid(&order, Some(&mismatch), trace.as_ref()));
+            assert!(!saved.valid(&order, None, trace.as_ref()));
+            assert!(!saved.valid(&order, Some(&mismatch), None));
+            assert_eq!(report(&control).matched.is_some(), packet.loader.is_none());
+            assert_eq!(
+                saved.valid(&control, Some(&mismatch), trace.as_ref()),
+                packet.loader.is_none()
+            );
+            for invalid in [&mixed, &missing, &production] {
+                assert!(report(invalid).matched.is_none());
+                assert!(!saved.valid(invalid, Some(&mismatch), trace.as_ref()));
+            }
+        }
         Ok(())
     }
 

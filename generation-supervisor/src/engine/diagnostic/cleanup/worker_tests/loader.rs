@@ -14,7 +14,7 @@ pub(super) fn with_loader(db: &State, prior: &Order) -> Result<Order> {
     Ok(next)
 }
 
-fn failure(r: &mut ResultFile, order: &Order) -> Result<()> {
+pub(super) fn failure(r: &mut ResultFile, order: &Order) -> Result<()> {
     elf::failure(r, order)?;
     let report = r.replay_failure.as_mut().unwrap();
     report["execution_mismatch"]["actual"]["Error"]["InstructionError"]["error"] =
@@ -158,6 +158,34 @@ fn only_a_bound_passive_deployment_can_select_the_return_data_observer() -> Resu
     Ok(())
 }
 
+pub(super) fn pin_position(db: &State, old: &Order, view: &Value) -> Result<String> {
+    let n = old.plan.epoch;
+    let m = &view["diagnostic"]["execution_mismatch"];
+    let w = &view["diagnostic"]["worker_execution"]["matched"];
+    let binding = sha(serde_json::to_vec(&(
+        &view["ticket"],
+        &view["attempt"],
+        &view["spec_sha256"],
+        &view["receipt_sha256"],
+        m,
+    ))?);
+    let pin = |kind: &str, data: Value| -> Result<String> {
+        let digest = crate::state::evidence(&db.conn, n, kind, &data)?;
+        put(&db.conn, &format!("{kind}:{}", old.id), &digest)?;
+        Ok(digest)
+    };
+    pin(
+        "diagnostic_finalized_position",
+        json!({
+            "site":{"epoch":n,"operation":old.id,"binding":binding,"slot":m["slot"],
+                "transaction":m["transaction"],"instruction":w["instruction_index"],"signature_sha256":m["signature_sha256"]},
+            "top_level_program":"BPFLoaderUpgradeab1e11111111111111111111111",
+            "blockhash":bs58::encode([9u8;32]).into_string(),"parent_slot":w["parent_slot"],
+            "response_sha256":sha("block"),"instruction_data_sha256":w["instruction_data_sha256"]
+        }),
+    )
+}
+
 #[test]
 fn loader_reopens_deployment_and_spends_once_even_on_lost_dispatch() -> Result<()> {
     for lost in [false, true] {
@@ -212,30 +240,13 @@ fn check_deployment_upgrade(upgrade: Upgrade, lost: bool) -> Result<()> {
         vec![(n, ticket.clone())]
     );
     let view = evidence(&db, n, &ticket)?.unwrap();
-    let m = &view["diagnostic"]["execution_mismatch"];
+    let position = pin_position(&db, &old, &view)?;
     let w = &view["diagnostic"]["worker_execution"]["matched"];
-    let binding = sha(serde_json::to_vec(&(
-        &view["ticket"],
-        &view["attempt"],
-        &view["spec_sha256"],
-        &view["receipt_sha256"],
-        m,
-    ))?);
     let pin = |kind: &str, data: Value| -> Result<String> {
         let digest = crate::state::evidence(&db.conn, n, kind, &data)?;
         put(&db.conn, &format!("{kind}:{}", old.id), &digest)?;
         Ok(digest)
     };
-    let position = pin(
-        "diagnostic_finalized_position",
-        json!({
-            "site":{"epoch":n,"operation":old.id,"binding":binding,"slot":m["slot"],
-                "transaction":m["transaction"],"instruction":w["instruction_index"],"signature_sha256":m["signature_sha256"]},
-            "top_level_program":"BPFLoaderUpgradeab1e11111111111111111111111",
-            "blockhash":bs58::encode([9u8;32]).into_string(),"parent_slot":w["parent_slot"],
-            "response_sha256":sha("block"),"instruction_data_sha256":w["instruction_data_sha256"]
-        }),
-    )?;
     if experiment {
         pin(
             "diagnostic_finalized_loader",

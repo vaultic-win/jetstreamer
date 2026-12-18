@@ -699,6 +699,7 @@ pub(super) mod tests {
             freeze_worker: None,
             elf_worker: None,
             turbine_worker: None,
+            turbine_loader_worker: None,
             loader_worker: None,
             return_data_worker: None,
             ed25519_worker: None,

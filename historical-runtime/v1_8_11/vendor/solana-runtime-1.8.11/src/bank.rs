@@ -161,6 +161,13 @@ mod mainnet_sol_log_data_feature {
     solana_sdk::declare_id!("6uaHcKPGUy4J7emLBgUTeufhJdiwhngW6a1R9B7c2ob9");
 }
 
+// Guard the Bank itself, including features unified through another dependency.
+#[cfg(all(
+    feature = "turbine-loader-observer",
+    any(feature = "return-data-observer", feature = "ed25519-observer")
+))]
+compile_error!("turbine-loader-observer cannot enable return-data-observer or ed25519-observer");
+
 #[cfg(feature = "return-data-observer")]
 mod mainnet_return_data_feature {
     solana_sdk::declare_id!("DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB");
@@ -199,8 +206,9 @@ pub mod mainnet_turbine_peers_shuffle_feature {
     solana_sdk::declare_id!("4VvpgRD6UsHvkXwpuQhtR5NG1G4esMaExeWuSEpsYRUa");
 
     pub fn register(cluster_type: ClusterType, features: &mut FeatureSet) {
-        // Loader observers exclude the E294 activation experiment.
-        if !cfg!(feature = "passive-loader-observer")
+        // Only the paired E294 diagnostic retains turbine activation while
+        // collecting passive loader evidence.
+        if (!cfg!(feature = "passive-loader-observer") || cfg!(feature = "turbine-loader-observer"))
             && cluster_type == ClusterType::MainnetBeta
             && !features.is_active(&id())
         {
@@ -12811,7 +12819,10 @@ pub(crate) mod tests {
         assert_eq!(accounts.accounts_db.next_write_version(), cursor + 1);
     }
 
-    #[cfg(not(feature = "passive-loader-observer"))]
+    #[cfg(any(
+        not(feature = "passive-loader-observer"),
+        feature = "turbine-loader-observer"
+    ))]
     #[test]
     fn mainnet_turbine_restore_and_activation_write_once_and_change_bank_hash() {
         let (mut genesis, _) = create_genesis_config(100_000);

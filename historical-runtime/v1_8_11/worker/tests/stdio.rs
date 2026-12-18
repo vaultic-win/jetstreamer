@@ -104,9 +104,12 @@ fn elf_probe_keeps_dump_positions_separate_from_execution_pc() -> io::Result<()>
 #[test]
 fn loader_probe_sends_one_validation_failure_without_a_vm() -> io::Result<()> {
     let loader = "--probe-worker-loader-v1";
+    let turbine_loader = "--probe-worker-turbine-loader-v1";
     let return_data = "--probe-worker-return-data-v1";
     let ed25519 = "--probe-worker-ed25519-v1";
-    let selected = if cfg!(feature = "ed25519-observer") {
+    let selected = if cfg!(feature = "turbine-loader-observer") {
+        turbine_loader
+    } else if cfg!(feature = "ed25519-observer") {
         ed25519
     } else if cfg!(feature = "return-data-observer") {
         return_data
@@ -114,7 +117,7 @@ fn loader_probe_sends_one_validation_failure_without_a_vm() -> io::Result<()> {
         loader
     };
     let packet = probe(selected)?;
-    for &other in &[loader, return_data, ed25519] {
+    for &other in &[loader, turbine_loader, return_data, ed25519] {
         if selected != other {
             rejected_probe(other, false)?;
         }
@@ -158,6 +161,8 @@ fn turbine_probe_reuses_the_freeze_packet() -> io::Result<()> {
     let packet = probe("--probe-worker-turbine-v1")?;
     assert_eq!(packet, probe("--probe-worker-freeze-v1")?);
     assert!(packet["vote"]["boundary"]["freeze"].is_object());
+    rejected_probe("--probe-worker-loader-v1", true)?;
+    rejected_probe("--probe-worker-turbine-loader-v1", true)?;
     rejected_probe("--probe-worker-return-data-v1", true)?;
     rejected_probe("--probe-worker-ed25519-v1", true)?;
     Ok(())
