@@ -141,7 +141,9 @@ fn running_renewal(
         // Accept only additive enrollment. Each diagnostic observer has
         // a separate probe. Existing parent and worker pins stay immutable.
         let addition = match (&active.trace_sender, &release.trace_sender) {
-            (None, Some(_)) => true,
+            // A live Ed25519 enrollment must extend an already pinned
+            // return-data baseline, even on a previously untraced release.
+            (None, Some(new)) => new.ed25519_worker.is_none(),
             (Some(old), Some(new)) if old.worker_trace.is_none() && new.worker_trace.is_some() => {
                 let mut parent = new.clone();
                 parent.worker_trace = None;
@@ -212,6 +214,20 @@ fn running_renewal(
             {
                 let mut prior = new.clone();
                 prior.return_data_worker = None;
+                &prior == old
+            }
+            (Some(old), Some(new))
+                if old.worker_trace.is_some()
+                    && old.boundary_worker.is_some()
+                    && old.freeze_worker.is_some()
+                    && old.elf_worker.is_some()
+                    && old.loader_worker.is_some()
+                    && old.return_data_worker.is_some()
+                    && old.ed25519_worker.is_none()
+                    && new.ed25519_worker.is_some() =>
+            {
+                let mut prior = new.clone();
+                prior.ed25519_worker = None;
                 &prior == old
             }
             _ => false,
@@ -743,6 +759,13 @@ pub(super) fn report(
                 "base_worker_sha256":observer.base_worker_sha256
             });
         }
+        if let Some(observer) = &sender.ed25519_worker {
+            data["trace_sender"]["ed25519_worker"] = json!({
+                "epoch": executor::TraceSender::ED25519_EPOCH,
+                "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
+                "base_worker_sha256":observer.base_worker_sha256
+            });
+        }
         if let Some(observer) = sender.default_observers().next_back() {
             data["trace_sender"]["diagnostic_worker"] = json!({
                 "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
@@ -976,6 +999,7 @@ mod tests {
             turbine_worker: None,
             loader_worker: None,
             return_data_worker: None,
+            ed25519_worker: None,
             worker_trace: None,
             node: replay::Bound {
                 path: tmp.path().join("new"),
@@ -1101,7 +1125,36 @@ mod tests {
         let mut changed_return = all.clone();
         let sender = changed_return.trace_sender.as_mut().unwrap();
         sender.return_data_worker.as_mut().unwrap().worker.sha256 = sha("replacement");
+        let mut ed25519 = all.clone();
+        ed25519.trace_sender.as_mut().unwrap().ed25519_worker = Some(executor::WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("ed25519-observer"),
+                sha256: sha("ed25519"),
+            },
+            source_revision: "b".repeat(40),
+            base_worker_sha256: sha("worker"),
+        });
+        let mut without_turbine = ed25519.clone();
+        without_turbine
+            .trace_sender
+            .as_mut()
+            .unwrap()
+            .turbine_worker = None;
+        running_renewal(&db, &next, &all, &next, &ed25519)?;
+        running_renewal(&db, &next, &return_data, &next, &without_turbine)?;
+        running_renewal(&db, &next, &without_turbine, &next, &ed25519)?;
+        assert_ne!(next.runtime_hash(&all)?, next.runtime_hash(&ed25519)?);
+        let mut replaced = ed25519.clone();
+        let sender = replaced.trace_sender.as_mut().unwrap();
+        sender.ed25519_worker.as_mut().unwrap().worker.sha256 = sha("replacement");
         for (prior, proposed) in [
+            (&active, &ed25519),
+            (&both, &ed25519),
+            (&all, &without_turbine),
+            (&changed_return, &ed25519),
+            (&changed_loader, &ed25519),
+            (&ed25519, &all),
+            (&ed25519, &replaced),
             (&both, &changed_loader),
             (&all, &changed_return),
             (&all, &both),

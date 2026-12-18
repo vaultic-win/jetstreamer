@@ -103,13 +103,22 @@ fn elf_probe_keeps_dump_positions_separate_from_execution_pc() -> io::Result<()>
 #[cfg(feature = "passive-loader-observer")]
 #[test]
 fn loader_probe_sends_one_validation_failure_without_a_vm() -> io::Result<()> {
-    let (selected, other) = if cfg!(feature = "return-data-observer") {
-        ("--probe-worker-return-data-v1", "--probe-worker-loader-v1")
+    let loader = "--probe-worker-loader-v1";
+    let return_data = "--probe-worker-return-data-v1";
+    let ed25519 = "--probe-worker-ed25519-v1";
+    let selected = if cfg!(feature = "ed25519-observer") {
+        ed25519
+    } else if cfg!(feature = "return-data-observer") {
+        return_data
     } else {
-        ("--probe-worker-loader-v1", "--probe-worker-return-data-v1")
+        loader
     };
     let packet = probe(selected)?;
-    rejected_probe(other, false)?;
+    for &other in &[loader, return_data, ed25519] {
+        if selected != other {
+            rejected_probe(other, false)?;
+        }
+    }
     rejected_probe("--probe-worker-turbine-v1", true)?;
     assert_eq!(packet["error"], "InvalidAccountData");
     assert_eq!(packet["account_count"], 8);
@@ -150,6 +159,7 @@ fn turbine_probe_reuses_the_freeze_packet() -> io::Result<()> {
     assert_eq!(packet, probe("--probe-worker-freeze-v1")?);
     assert!(packet["vote"]["boundary"]["freeze"].is_object());
     rejected_probe("--probe-worker-return-data-v1", true)?;
+    rejected_probe("--probe-worker-ed25519-v1", true)?;
     Ok(())
 }
 

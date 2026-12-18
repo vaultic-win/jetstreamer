@@ -137,7 +137,7 @@ pub(crate) fn check(node: &Bound, revision: &str) -> Result<()> {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
         "invalid trace sender revision"
     );
-    let (rx, stdout, stderr) = invoke(node, "--probe-replay-trace", super::FD_ENV)?;
+    let (rx, stdout, stderr) = invoke(node, "--probe-replay-trace", super::FD_ENV, &[0])?;
     verify(rx, revision, &stdout, &stderr)
 }
 
@@ -214,8 +214,35 @@ pub(crate) fn check_return_data_worker(worker: &Bound) -> Result<()> {
     )
 }
 
+const ED25519_PROBE: &str = "--probe-worker-ed25519-v1";
+
+pub(crate) fn exclude_ed25519_worker(worker: &Bound) -> Result<()> {
+    // Older images ignore unknown flags and exit zero on stdin EOF.
+    // A newer control may explicitly reject the flag with exit one.
+    let (rx, out, err) = invoke(worker, ED25519_PROBE, wire::FD_ENV, &[0, 1])?;
+    verify_no_packet(rx, &out, &err)
+}
+
+fn verify_no_packet(rx: UnixDatagram, out: &[u8], err: &[u8]) -> Result<()> {
+    rx.set_nonblocking(true)?;
+    ensure!(
+        out.is_empty()
+            && err.is_empty()
+            && matches!(rx.recv(&mut [0; 1]), Err(e) if e.kind() == ErrorKind::WouldBlock),
+        "unexpected Ed25519 probe response from a different observer"
+    );
+    Ok(())
+}
+
+pub(crate) fn check_ed25519_worker(worker: &Bound) -> Result<()> {
+    check_elf_worker(worker)?;
+    // This self-check covers both aliases. The return-data-only probe
+    // belongs to the independently qualified control image.
+    check_packet(worker, ED25519_PROBE, wire::Observation::loader_probe())
+}
+
 fn check_packet(worker: &Bound, flag: &str, expected: wire::Observation) -> Result<()> {
-    let (rx, out, err) = invoke(worker, flag, wire::FD_ENV)?;
+    let (rx, out, err) = invoke(worker, flag, wire::FD_ENV, &[0])?;
     verify_packet(rx, &out, &err, expected)
 }
 
@@ -242,7 +269,12 @@ fn verify_packet(
     Ok(())
 }
 
-fn invoke(node: &Bound, flag: &str, env: &str) -> Result<(UnixDatagram, Vec<u8>, Vec<u8>)> {
+fn invoke(
+    node: &Bound,
+    flag: &str,
+    env: &str,
+    exit_codes: &[i32],
+) -> Result<(UnixDatagram, Vec<u8>, Vec<u8>)> {
     let (mut cmd, image) = super::node_command(node)?;
     let (rx, tx) = UnixDatagram::pair()?;
     let (stdout, out) = UnixStream::pair()?;
@@ -261,7 +293,10 @@ fn invoke(node: &Bound, flag: &str, env: &str) -> Result<(UnixDatagram, Vec<u8>,
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                ensure!(status.success(), "trace probe failed");
+                ensure!(
+                    status.code().is_some_and(|code| exit_codes.contains(&code)),
+                    "trace probe failed"
+                );
                 break;
             }
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
@@ -356,6 +391,25 @@ mod tests {
             tx.send(&serde_json::to_vec(&changed)?)?;
             assert!(verify_packet(rx, b"", b"", expected.clone()).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn ed25519_probe_must_be_silent_for_every_prior_worker() -> Result<()> {
+        let run = |packet: Option<&[u8]>, out: &[u8], err: &[u8]| {
+            let (rx, tx) = UnixDatagram::pair()?;
+            if let Some(bytes) = packet {
+                tx.send(bytes)?;
+            }
+            drop(tx);
+            verify_no_packet(rx, out, err)
+        };
+        let packet = serde_json::to_vec(&wire::Observation::loader_probe())?;
+        run(None, b"", b"")?;
+        assert!(run(Some(&packet), b"", b"").is_err());
+        assert!(run(Some(b""), b"", b"").is_err());
+        assert!(run(None, b"reply", b"").is_err());
+        assert!(run(None, b"", b"reply").is_err());
         Ok(())
     }
 

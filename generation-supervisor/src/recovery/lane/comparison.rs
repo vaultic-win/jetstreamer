@@ -31,6 +31,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     }
 }
 
+const ED25519: &str = "Ed25519SigVerify111111111111111111111111111";
 const KIND: &str = "diagnostic_finalized_position";
 const LOADER_KIND: &str = "diagnostic_finalized_loader";
 const LIMIT: u64 = 16 * 1024 * 1024;
@@ -202,11 +203,12 @@ impl Observation {
         let digest = self.instruction_data_sha256.as_deref()?;
         let loader = w["error"] == "InvalidAccountData"
             && self.top_level_program == goal::UPGRADEABLE_LOADER;
+        let ed25519 = w["error"] == "UnsupportedProgramId" && self.top_level_program == ED25519;
         if w["slot"] != self.site.slot
             || w["entry"] != d["execution_mismatch"]["entry"]
             || w["signature_sha256"].as_str()? != self.site.signature_sha256.as_deref()?
             || w["instruction_index"] != self.site.instruction
-            || (!loader && w["error"] != "ProgramFailedToComplete")
+            || (!loader && !ed25519 && w["error"] != "ProgramFailedToComplete")
             || w["error"] != d["execution_mismatch"]["actual"]["Error"]["InstructionError"]["error"]
         {
             return None;
@@ -462,6 +464,25 @@ pub(crate) fn confirmed_deploy(c: &Connection, v: &V) -> Result<bool> {
         && o.valid(&site)
     {
         return Ok(deployment(c, &o, &digest, v)?.is_some());
+    }
+    Ok(false)
+}
+
+// Require the exact signed top-level instruction. In particular a missing
+// or unsupported CPI program is not evidence of a missing Ed25519 builtin.
+pub(crate) fn confirmed_ed25519(c: &Connection, v: &V) -> Result<bool> {
+    let w = &v["diagnostic"]["worker_execution"]["matched"];
+    if let Some(site) = Site::from_view(v)
+        && let Some((_, o)) = pinned::<Observation>(c, site.epoch, KIND, &site.key())?
+        && o.valid(&site)
+        && o.top_level_program == ED25519
+        && w["error"] == "UnsupportedProgramId"
+        && w["bank_slot"] == site.slot
+        && w["parent_slot"] == o.parent_slot
+        && let Some(comparison) = o.instruction_comparison(v)
+    {
+        return Ok(comparison["matches_worker_program"] == true
+            && comparison["matches_worker_data"] == true);
     }
     Ok(false)
 }

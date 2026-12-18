@@ -251,19 +251,24 @@ fn main() -> io::Result<()> {
         }
         #[cfg(feature = "passive-loader-observer")]
         (Some(arg), None)
-            if arg == "--probe-worker-loader-v1" || arg == "--probe-worker-return-data-v1" =>
+            if arg == "--probe-worker-loader-v1"
+                || arg == "--probe-worker-return-data-v1"
+                || arg == "--probe-worker-ed25519-v1" =>
         {
             use solana_runtime::bank::{
                 feature_account_id, mainnet_turbine_peers_shuffle_feature as turbine,
             };
             use solana_sdk::{
-                feature_set::{return_data_syscall_enabled, FeatureSet},
+                feature_set::{ed25519_program_enabled, return_data_syscall_enabled, FeatureSet},
                 genesis_config::ClusterType,
             };
 
-            let alias = arg == "--probe-worker-return-data-v1";
+            let ed25519 = arg == "--probe-worker-ed25519-v1";
+            let alias = ed25519 || arg == "--probe-worker-return-data-v1";
             let legacy = return_data_syscall_enabled::id();
             let account = feature_account_id(Some(ClusterType::MainnetBeta), &legacy);
+            let ed_key = ed25519_program_enabled::id();
+            let ed_account = feature_account_id(Some(ClusterType::MainnetBeta), &ed_key);
             let mut features = FeatureSet::default();
             turbine::register(ClusterType::MainnetBeta, &mut features);
             if alias != cfg!(feature = "return-data-observer")
@@ -271,6 +276,13 @@ fn main() -> io::Result<()> {
                 || (alias && account.to_string() != "DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB")
                 || feature_account_id(Some(ClusterType::Development), &legacy) != legacy
                 || !features.inactive.contains(&legacy)
+                || ed25519 != cfg!(feature = "ed25519-observer")
+                || (ed_account != ed_key) != ed25519
+                || (ed25519
+                    && ed_account.to_string() != "6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX")
+                || feature_account_id(Some(ClusterType::Development), &ed_key) != ed_key
+                || !features.inactive.contains(&ed_key)
+                || features.is_active(&ed_key)
                 || features.inactive.contains(&turbine::id())
                 || features.is_active(&turbine::id())
             {
@@ -539,13 +551,131 @@ mod tests {
         ] {
             assert_eq!(feature_account_id(cluster, &legacy), legacy);
         }
-        let other = feature_set::ed25519_program_enabled::id();
+        let other = feature_set::add_compute_budget_program::id();
         assert_eq!(feature_account_id(mainnet, &other), other);
         assert_eq!(
             feature_account_id(mainnet, &feature_set::sol_log_data_syscall_enabled::id())
                 .to_string(),
             "6uaHcKPGUy4J7emLBgUTeufhJdiwhngW6a1R9B7c2ob9"
         );
+    }
+
+    #[test]
+    fn ed25519_alias_is_mainnet_only_and_opt_in() {
+        use solana_runtime::bank::feature_account_id;
+        use solana_sdk::{feature_set, genesis_config::ClusterType, pubkey::Pubkey};
+
+        let legacy = feature_set::ed25519_program_enabled::id();
+        assert_eq!(
+            legacy.to_string(),
+            "E1TvTNipX8TKNHrhRC8SMuAwQmGY58TZ4drdztP3Gxwc"
+        );
+        let canonical = "6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX"
+            .parse::<Pubkey>()
+            .unwrap();
+        let mainnet = Some(ClusterType::MainnetBeta);
+        let expected = if cfg!(feature = "ed25519-observer") {
+            canonical
+        } else {
+            legacy
+        };
+        assert_eq!(feature_account_id(mainnet, &legacy), expected);
+        assert_eq!(feature_account_id(mainnet, &canonical), canonical);
+        for &cluster in &[
+            None,
+            Some(ClusterType::Devnet),
+            Some(ClusterType::Testnet),
+            Some(ClusterType::Development),
+        ] {
+            assert_eq!(feature_account_id(cluster, &legacy), legacy);
+        }
+    }
+
+    #[test]
+    fn ed25519_restored_feature_controls_builtin_dispatch() {
+        use solana_runtime::bank::Bank;
+        use solana_sdk::{
+            ed25519_program,
+            feature::{self, Feature},
+            feature_set::{ed25519_program_enabled, remove_native_loader},
+            genesis_config::{create_genesis_config, ClusterType},
+            instruction::{Instruction, InstructionError},
+            native_loader,
+            signature::Signer,
+            transaction::{Transaction, TransactionError},
+        };
+
+        // As in a restored Bank, the executable account already exists. Only
+        // the feature account can cause the native processor to be registered.
+        let (mut genesis, payer) = create_genesis_config(1_000_000_000);
+        genesis.cluster_type = ClusterType::MainnetBeta;
+        let program = ed25519_program::id();
+        let executable = native_loader::create_loadable_account_for_test("ed25519_program");
+        genesis.add_account(program, executable.clone());
+        let active = feature::create_account(
+            &Feature {
+                activated_at: Some(0),
+            },
+            1_000_000,
+        );
+        genesis.add_account(remove_native_loader::id(), active.clone());
+        let canonical = "6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX"
+            .parse()
+            .unwrap();
+        genesis.add_account(canonical, active.clone());
+        let bank = Bank::new(&genesis);
+        let enabled = cfg!(feature = "ed25519-observer");
+        let legacy = ed25519_program_enabled::id();
+        assert!(bank.feature_set.is_active(&remove_native_loader::id()));
+        assert_eq!(bank.feature_set.is_active(&legacy), enabled);
+        assert!(!bank.feature_set.is_active(&canonical));
+        assert_eq!(bank.get_account(&canonical), Some(active));
+        assert_eq!(bank.get_account(&program), Some(executable));
+        assert!(bank.get_account(&legacy).is_none());
+
+        // One self-contained signature using the SDK's 14-byte offset record.
+        let message = b"ed25519 dispatch";
+        let mut data = vec![1, 0];
+        for &field in &[
+            48,
+            u16::MAX,
+            16,
+            u16::MAX,
+            112,
+            message.len() as u16,
+            u16::MAX,
+        ] {
+            data.extend_from_slice(&field.to_le_bytes());
+        }
+        data.extend_from_slice(payer.pubkey().as_ref());
+        data.extend_from_slice(payer.sign_message(message).as_ref());
+        data.extend_from_slice(message);
+        let ix = Instruction {
+            program_id: program,
+            accounts: vec![],
+            data,
+        };
+        let mut tx = Transaction::new_signed_with_payer(
+            &[ix],
+            Some(&payer.pubkey()),
+            &[&payer],
+            bank.last_blockhash(),
+        );
+        assert_eq!(tx.verify_precompiles(&bank.feature_set), Ok(()));
+        let outcome = bank.process_transaction(&tx);
+        if enabled {
+            assert_eq!(outcome, Ok(()));
+            *tx.message.instructions[0].data.last_mut().unwrap() ^= 1;
+            assert!(tx.verify_precompiles(&bank.feature_set).is_err());
+        } else {
+            assert_eq!(
+                outcome,
+                Err(TransactionError::InstructionError(
+                    0,
+                    InstructionError::UnsupportedProgramId
+                ))
+            );
+        }
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub(super) enum Upgrade {
     Loader,
     Turbine,
     ReturnData,
+    Ed25519,
 }
 
 impl Upgrade {
@@ -26,6 +27,7 @@ impl Upgrade {
             Self::Loader => "legacy_missing_loader_validation",
             Self::Turbine => "legacy_missing_turbine_peers_shuffle",
             Self::ReturnData => "legacy_return_data_account",
+            Self::Ed25519 => "legacy_ed25519_account",
         }
     }
 }
@@ -50,8 +52,15 @@ pub(super) fn return_data_enrolled(order: &Order) -> bool {
         .is_some_and(|s| s.return_data_worker.is_some())
 }
 
+pub(super) fn ed25519_enrolled(order: &Order) -> bool {
+    order
+        .trace_sender
+        .as_ref()
+        .is_some_and(|s| s.ed25519_worker.is_some())
+}
+
 pub(super) fn feature_experiment(order: &Order) -> bool {
-    turbine_enrolled(order) || return_data_enrolled(order)
+    turbine_enrolled(order) || return_data_enrolled(order) || ed25519_enrolled(order)
 }
 
 // These observers change the replayed feature set. Preserve the original
@@ -70,7 +79,15 @@ pub(super) fn sender_for(
     if upgrade != Some(Upgrade::Turbine) {
         sender.turbine_worker = None;
     }
-    if upgrade != Some(Upgrade::ReturnData) || !executor::TraceSender::return_data_epoch(epoch) {
+    let ed25519 =
+        upgrade == Some(Upgrade::Ed25519) && epoch == executor::TraceSender::ED25519_EPOCH;
+    if !ed25519 {
+        sender.ed25519_worker = None;
+    }
+    if !ed25519
+        && (upgrade != Some(Upgrade::ReturnData)
+            || !executor::TraceSender::return_data_epoch(epoch))
+    {
         sender.return_data_worker = None;
     }
     sender
@@ -251,12 +268,40 @@ fn missing_loader_detail(order: &Order, detail: &Value) -> Option<Upgrade> {
         .then_some(Upgrade::Loader)
 }
 
+// The return-data experiment can reach a later independent feature gate.
+// Keep that worker as the control and only permit a second comparison
+// after a top-level, zero-account Ed25519 failure in the same epoch.
+pub(super) const ED25519_PROGRAM: &str =
+    "037d46d67c93fbbe12f9428f838d40ff0570744927f48a64fcca704480000000";
+
+fn missing_ed25519(order: &Order, detail: &Value) -> Option<Upgrade> {
+    let sender = order.trace_sender.as_ref()?;
+    let w = &detail["worker_execution"]["matched"];
+    let m = &detail["execution_mismatch"];
+    (order.plan.epoch == executor::TraceSender::ED25519_EPOCH
+        && order.plan.private_tail.is_none()
+        && sender.return_data_worker.as_ref()? == order.worker_trace()?
+        && !ed25519_enrolled(order)
+        && !turbine_enrolled(order)
+        && detail["phase"] == "generate"
+        && m["slot"].as_u64()? / planner::SLOTS == order.plan.epoch
+        && w["bank_slot"] == m["slot"]
+        && w["program_id"] == ED25519_PROGRAM
+        && w["error"] == "UnsupportedProgramId"
+        && w["instruction_index"] == 0
+        && m["actual"]["Error"]["InstructionError"]["error"] == w["error"]
+        && w["account_count"] == 0
+        && w["loader"].is_null()
+        && w["vote"].is_null()
+        && w["vm"].is_null())
+    .then_some(Upgrade::Ed25519)
+}
+
 // Only inspect the typed projection returned by outcome(). In particular,
 // checked_failure already matched both outcomes to the exact stderr site.
 pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Option<Upgrade> {
     let resources = &detail["resources"];
-    if feature_experiment(order)
-        || !detail["signal"].is_null()
+    if !detail["signal"].is_null()
         || result.exit != Some(1)
         || result.error.as_deref()
             != Some("Warm up failed: Warm up engine returned Some(1), outputs retained")
@@ -283,6 +328,9 @@ pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Opt
             && pair["actual"]["Error"]["InstructionError"].is_object())
         {
             return None;
+        }
+        if feature_experiment(order) {
+            return missing_ed25519(order, detail);
         }
         if order.worker_trace().is_some() || !detail["worker_execution"].is_null() {
             return missing_elf_detail(order, detail)
@@ -361,8 +409,9 @@ impl Upgrade {
             return false;
         };
         if next.replay_node().is_err()
-            || feature_experiment(old)
-            || return_data_enrolled(next) != (self == Self::ReturnData)
+            || (feature_experiment(old) && self != Self::Ed25519)
+            || ed25519_enrolled(next) != (self == Self::Ed25519)
+            || return_data_enrolled(next) != matches!(self, Self::ReturnData | Self::Ed25519)
             || turbine_enrolled(next) != (self == Self::Turbine)
         {
             return false;
@@ -370,6 +419,19 @@ impl Upgrade {
         let loader = sender.loader_worker.take();
         let elf = sender.elf_worker.take();
         match self {
+            Self::Ed25519 => {
+                let Some(observer) = sender.ed25519_worker.take() else {
+                    return false;
+                };
+                sender.loader_worker = loader;
+                sender.elf_worker = elf;
+                old.plan.epoch == executor::TraceSender::ED25519_EPOCH
+                    && old.plan.epoch == next.plan.epoch
+                    && sender.return_data_worker.is_some()
+                    && old.worker_trace() == sender.return_data_worker.as_ref()
+                    && next.worker_trace() == Some(&observer)
+                    && old.trace_sender.as_ref() == Some(&sender)
+            }
             Self::Trace => old.trace_sender.is_none() && old.image != next.image,
             Self::Worker => {
                 // Several observers may have been enrolled between diagnostics.
@@ -543,7 +605,7 @@ pub(super) fn checked(db: &State, prior: &Run, order: &Order) -> Result<Option<U
     let upgrade = missing(order, &r, &detail);
     if matches!(
         upgrade,
-        Some(Upgrade::Turbine | Upgrade::Loader | Upgrade::ReturnData)
+        Some(Upgrade::Turbine | Upgrade::Loader | Upgrade::ReturnData | Upgrade::Ed25519)
     ) {
         // Use the closed predecessor, even during retirement when the
         // current diagnostic pointer already identifies the successor.
@@ -552,14 +614,15 @@ pub(super) fn checked(db: &State, prior: &Run, order: &Order) -> Result<Option<U
             "operation": prior.operation, "spec_sha256": prior.spec, "receipt_sha256": prior.receipt,
             "state": "failed", "production": false, "diagnostic": detail,
         });
-        let confirmed =
-            if upgrade == Some(Upgrade::ReturnData) && order.plan.epoch == RETURN_DATA_EPOCH {
-                crate::recovery::lane::confirmed_vm_call(&db.conn, &view)?
-            } else if matches!(upgrade, Some(Upgrade::Loader | Upgrade::ReturnData)) {
-                crate::recovery::lane::confirmed_deploy(&db.conn, &view)?
-            } else {
-                crate::recovery::lane::turbine_activation(&db.conn, &view)?
-            };
+        let confirmed = if upgrade == Some(Upgrade::Ed25519) {
+            crate::recovery::lane::confirmed_ed25519(&db.conn, &view)?
+        } else if upgrade == Some(Upgrade::ReturnData) && order.plan.epoch == RETURN_DATA_EPOCH {
+            crate::recovery::lane::confirmed_vm_call(&db.conn, &view)?
+        } else if matches!(upgrade, Some(Upgrade::Loader | Upgrade::ReturnData)) {
+            crate::recovery::lane::confirmed_deploy(&db.conn, &view)?
+        } else {
+            crate::recovery::lane::turbine_activation(&db.conn, &view)?
+        };
         if !confirmed {
             return Ok(None);
         }

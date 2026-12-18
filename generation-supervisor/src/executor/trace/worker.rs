@@ -90,10 +90,11 @@ fn evidence_permitted(o: &Observation, order: &Order) -> bool {
         let (Some(sender), Some(observer)) = (&order.trace_sender, order.worker_trace()) else {
             return false;
         };
-        // The return-data observer inherits loader and ELF evidence. The
+        // Both return-data variants inherit loader and ELF evidence. The
         // isolated turbine observer supports ELF evidence only.
         let loader = sender.loader_worker.as_ref() == Some(observer)
-            || sender.return_data_worker.as_ref() == Some(observer);
+            || sender.return_data_worker.as_ref() == Some(observer)
+            || sender.ed25519_worker.as_ref() == Some(observer);
         let elf = sender.elf_worker.as_ref() == Some(observer)
             || sender.turbine_worker.as_ref() == Some(observer)
             || loader;
@@ -254,6 +255,7 @@ mod tests {
             turbine_worker: None,
             loader_worker: None,
             return_data_worker: None,
+            ed25519_worker: None,
             node: replay::Bound {
                 path: "/trace/parent".into(),
                 sha256: sha("parent"),
@@ -463,6 +465,15 @@ mod tests {
 
     #[test]
     fn return_data_accepts_loader_and_elf_evidence_only_for_its_isolated_order() -> Result<()> {
+        check_loader_and_elf_evidence(false)
+    }
+
+    #[test]
+    fn ed25519_inherits_loader_and_elf_evidence_only_for_its_isolated_order() -> Result<()> {
+        check_loader_and_elf_evidence(true)
+    }
+
+    fn check_loader_and_elf_evidence(ed25519: bool) -> Result<()> {
         let (_tmp, mut order) = diagnostic_order()?;
         grant(&mut order);
         enroll_boundary(&mut order);
@@ -473,6 +484,11 @@ mod tests {
         let observer = pin(&order, "return-data");
         order.trace_sender.as_mut().unwrap().return_data_worker = Some(observer.clone());
         assert_eq!(order.worker_trace(), Some(&observer));
+        if ed25519 {
+            let observer = pin(&order, "ed25519");
+            order.trace_sender.as_mut().unwrap().ed25519_worker = Some(observer.clone());
+            assert_eq!(order.worker_trace(), Some(&observer));
+        }
 
         let mut frame = frame();
         let slot = order.plan.epoch * crate::planner::SLOTS + 12;
@@ -514,6 +530,14 @@ mod tests {
             production.action = Action::Replay;
             for invalid in [&wrong, &mixed, &missing, &production] {
                 assert!(!saved.valid(invalid, Some(&mismatch), trace.as_ref()));
+            }
+            if ed25519 {
+                let mut incomplete = order.clone();
+                incomplete.trace_sender.as_mut().unwrap().return_data_worker = None;
+                assert!(!saved.valid(&incomplete, Some(&mismatch), trace.as_ref()));
+                let mut deployment = order.clone();
+                deployment.plan.epoch = TraceSender::RETURN_DATA_DEPLOY_EPOCH;
+                assert!(!saved.valid(&deployment, Some(&mismatch), trace.as_ref()));
             }
         }
         Ok(())

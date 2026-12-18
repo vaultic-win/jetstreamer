@@ -92,6 +92,13 @@ struct QualifyTraceArgs {
     return_data_worker_sha256: Option<String>,
     #[arg(long, requires = "return_data_worker")]
     return_data_worker_revision: Option<String>,
+    /// Isolated E295 Ed25519 diagnostic with the return-data worker retained.
+    #[arg(long, requires_all = ["return_data_worker", "ed25519_worker_sha256", "ed25519_worker_revision"])]
+    ed25519_worker: Option<PathBuf>,
+    #[arg(long, requires = "ed25519_worker", value_parser=parse_review)]
+    ed25519_worker_sha256: Option<String>,
+    #[arg(long, requires = "ed25519_worker")]
+    ed25519_worker_revision: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -593,6 +600,9 @@ fn main() -> Result<()> {
                 return_data_worker,
                 return_data_worker_sha256,
                 return_data_worker_revision,
+                ed25519_worker,
+                ed25519_worker_sha256,
+                ed25519_worker_revision,
             } = *args;
             let db = State::open(&dir, None, false)?;
             let cfg = engine::load_config(&db, &config, &config_sha256)?;
@@ -663,6 +673,17 @@ fn main() -> Result<()> {
                 return_data_worker_revision,
             ) {
                 sender = sender.with_return_data_worker(
+                    &cfg.replay,
+                    replay::Bound { path, sha256 },
+                    revision,
+                )?;
+            }
+            if let (Some(path), Some(sha256), Some(revision)) = (
+                ed25519_worker,
+                ed25519_worker_sha256,
+                ed25519_worker_revision,
+            ) {
+                sender = sender.with_ed25519_worker(
                     &cfg.replay,
                     replay::Bound { path, sha256 },
                     revision,
@@ -1076,28 +1097,34 @@ mod commands {
     #[test]
     fn elf_qualification_requires_all_four_observer_pins() {
         for count in 0..=4 {
-            check_observer_pins(count, false, false);
+            check_observer_pins(count, false, false, false);
         }
     }
 
     #[test]
     fn turbine_qualification_requires_all_five_observer_pins() {
-        check_observer_pins(5, false, false);
+        check_observer_pins(5, false, false, false);
     }
 
     #[test]
     fn loader_qualification_requires_elf_and_allows_a_separate_turbine_pin() {
-        check_observer_pins(4, true, false);
-        check_observer_pins(5, true, false);
+        check_observer_pins(4, true, false, false);
+        check_observer_pins(5, true, false, false);
     }
 
     #[test]
     fn return_data_qualification_requires_loader_with_or_without_turbine() {
-        check_observer_pins(4, true, true);
-        check_observer_pins(5, true, true);
+        check_observer_pins(4, true, true, false);
+        check_observer_pins(5, true, true, false);
     }
 
-    fn check_observer_pins(count: usize, loader: bool, return_data: bool) {
+    #[test]
+    fn ed25519_qualification_requires_return_data_with_or_without_turbine() {
+        check_observer_pins(4, true, true, true);
+        check_observer_pins(5, true, true, true);
+    }
+
+    fn check_observer_pins(count: usize, loader: bool, return_data: bool, ed25519: bool) {
         let digest = "1".repeat(64);
         let revision = "a".repeat(40);
         let base: [&str; 12] = [
@@ -1147,6 +1174,13 @@ mod commands {
                 ["--return-data-worker", "/return-data"],
                 ["--return-data-worker-sha256", &digest],
                 ["--return-data-worker-revision", &revision],
+            ]);
+        }
+        if ed25519 {
+            chain.extend([
+                ["--ed25519-worker", "/ed25519"],
+                ["--ed25519-worker-sha256", &digest],
+                ["--ed25519-worker-revision", &revision],
             ]);
         }
         assert!(parse(&chain).is_ok());

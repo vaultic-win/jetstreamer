@@ -166,8 +166,14 @@ mod mainnet_return_data_feature {
     solana_sdk::declare_id!("DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB");
 }
 
+#[cfg(feature = "ed25519-observer")]
+mod mainnet_ed25519_feature {
+    // ed25519_program_enabled in agave-feature-set 3.1.12.
+    solana_sdk::declare_id!("6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX");
+}
+
 /// Mainnet uses feature accounts shipped after v1.8.11. Resolve only the
-/// address read and written by the Bank. The loader still checks the SDK key.
+/// address read and written by the Bank. Builtins and the loader still check SDK keys.
 pub fn feature_account_id(cluster: Option<ClusterType>, feature_id: &Pubkey) -> Pubkey {
     if cluster == Some(ClusterType::MainnetBeta) {
         if *feature_id == feature_set::sol_log_data_syscall_enabled::id() {
@@ -176,6 +182,10 @@ pub fn feature_account_id(cluster: Option<ClusterType>, feature_id: &Pubkey) -> 
         #[cfg(feature = "return-data-observer")]
         if *feature_id == feature_set::return_data_syscall_enabled::id() {
             return mainnet_return_data_feature::id();
+        }
+        #[cfg(feature = "ed25519-observer")]
+        if *feature_id == feature_set::ed25519_program_enabled::id() {
+            return mainnet_ed25519_feature::id();
         }
     }
     *feature_id
@@ -189,7 +199,7 @@ pub mod mainnet_turbine_peers_shuffle_feature {
     solana_sdk::declare_id!("4VvpgRD6UsHvkXwpuQhtR5NG1G4esMaExeWuSEpsYRUa");
 
     pub fn register(cluster_type: ClusterType, features: &mut FeatureSet) {
-        // Both loader observers exclude the E294 activation experiment.
+        // Loader observers exclude the E294 activation experiment.
         if !cfg!(feature = "passive-loader-observer")
             && cluster_type == ClusterType::MainnetBeta
             && !features.is_active(&id())
@@ -12736,12 +12746,27 @@ pub(crate) mod tests {
     #[cfg(feature = "return-data-observer")]
     #[test]
     fn mainnet_return_data_observer_preserves_native_activation_and_restore() {
+        check_observer_activation_and_restore(
+            feature_set::return_data_syscall_enabled::id(),
+            mainnet_return_data_feature::id(),
+        );
+    }
+
+    #[cfg(feature = "ed25519-observer")]
+    #[test]
+    fn mainnet_ed25519_observer_preserves_native_activation_and_restore() {
+        check_observer_activation_and_restore(
+            feature_set::ed25519_program_enabled::id(),
+            mainnet_ed25519_feature::id(),
+        );
+    }
+
+    #[cfg(feature = "return-data-observer")]
+    fn check_observer_activation_and_restore(legacy: Pubkey, canonical: Pubkey) {
         let (mut genesis, _) = create_genesis_config(100_000);
         genesis.cluster_type = ClusterType::MainnetBeta;
         let parent = Arc::new(Bank::new(&genesis));
         let mut bank = Bank::new_from_parent(&parent, &Pubkey::default(), 1);
-        let legacy = feature_set::return_data_syscall_enabled::id();
-        let canonical = mainnet_return_data_feature::id();
         let pending = feature::create_account(&Feature::default(), 42);
 
         // Neither a missing account nor an account at the old address is sufficient.

@@ -234,6 +234,9 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
         if capture::return_data_enrolled(&order) {
             view["return_data_observer"] = json!(true);
         }
+        if capture::ed25519_enrolled(&order) {
+            view["ed25519_observer"] = json!(true);
+        }
     }
     let sample = if let Some(hash) = &run.receipt {
         let proof = receipt(&db.conn, n, "diagnostic_drain", hash)?;
@@ -682,8 +685,15 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
          AND NOT EXISTS(SELECT 1 FROM effects d WHERE d.epoch=t.epoch AND d.kind='diagnostic'
          AND json_extract(d.spec,'$.attempt')=json_extract(t.request,'$.attempt')
          AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.turbine_worker') IS NOT NULL OR
-              json_extract(d.spec,'$.trace_sender.return_data_worker') IS NOT NULL OR
-              CASE WHEN d.epoch=?6 AND json_extract(d.spec,'$.trace_sender.elf_worker') IS NOT NULL
+              json_extract(d.spec,'$.trace_sender.ed25519_worker') IS NOT NULL OR
+              CASE WHEN json_extract(d.spec,'$.trace_sender.return_data_worker') IS NOT NULL THEN
+                NOT (d.epoch=?6 AND json_extract(d.result,'$.exit') IS 1 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'UnsupportedProgramId' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.program_id') IS ?10 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.instruction_index') IS 0 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.account_count') IS 0)
+              WHEN d.epoch=?6 AND json_extract(d.spec,'$.trace_sender.elf_worker') IS NOT NULL
                     AND json_extract(d.result,'$.replay_failure.worker_execution.matched.vm.elf.kind') IS 'UnresolvedSymbol' THEN
                 NOT (json_extract(d.result,'$.exit') IS 1 AND
                      json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
@@ -776,7 +786,8 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
             capture::RETURN_DATA_EPOCH,
             sha("sol_set_return_data"),
             sha("sol_get_return_data"),
-            capture::RETURN_DATA_DEPLOY_EPOCH
+            capture::RETURN_DATA_DEPLOY_EPOCH,
+            capture::ED25519_PROGRAM
         ],
         |r| {
             Ok((
