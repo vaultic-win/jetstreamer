@@ -26,10 +26,12 @@ use std::{
 };
 use uuid::Uuid;
 pub(crate) mod diagnostic;
+pub(crate) mod final_check;
 mod handoff;
 pub(crate) mod landed;
 mod landing_links;
 pub(crate) mod local_playback;
+pub(crate) mod public_playback;
 pub(crate) mod relief;
 mod routes;
 mod sizes;
@@ -2052,8 +2054,11 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
             }
         }
         Check::Starting | Check::DrainPending => {
-            if LocalPlayback::invalidate(&mut e.sample) {
-                db.save(e, "local_reader_unavailable")?;
+            if LocalPlayback::invalidate(&mut e.sample)
+                | e.sample.delivery_pace.take().is_some()
+                | e.sample.final_check.take().is_some()
+            {
+                db.save(e, "delivery_reader_unavailable")?;
             }
         }
         Check::Running(o, p) => {
@@ -2062,9 +2067,14 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                 || (!diagnostic && p.as_ref().is_some_and(|x| x.phase != e.phase));
             if changed
                 || (p.is_none()
-                    && matches!(e.sample.local_playback, Some(LocalPlayback::Reading(_))))
+                    && (e.sample.delivery_pace.is_some()
+                        || e.sample.final_check.is_some()
+                        || matches!(e.sample.local_playback, Some(LocalPlayback::Reading(_)))))
                 || p.as_ref().is_some_and(|x| {
                     x.sample.at > e.sample.at
+                        || (matches!(order.action, Action::Deliver { .. })
+                            && x.phase == Phase::Commit
+                            && now().saturating_sub(e.sample.at) >= 10)
                         || x.sample.verifying_since != e.sample.verifying_since
                 })
             {
@@ -2075,13 +2085,41 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                     .and_then(|_| crate::memory::Usage::read(&executor::groupdir(&o.cgroup).ok()?));
                 // Sample outside the write transaction. Only this controller
                 // observes readers, so old guardians need no new permissions.
-                let playback = p
+                let (playback, reader) = p
                     .as_ref()
-                    .and_then(|progress| local_playback::sample(db, &order, &o, progress));
+                    .and_then(|progress| local_playback::sample(db, &order, &o, progress))
+                    .unzip();
+                let same_scope = e.owner.as_ref().is_some_and(|old| {
+                    old.iid == o.iid && old.cgroup == o.cgroup && old.boot == o.boot
+                });
+                let hash = p.as_ref().filter(|_| reader.is_none()).and_then(|p| {
+                    final_check::observe(
+                        db,
+                        &order,
+                        &o,
+                        p,
+                        e.sample.final_check.as_ref().filter(|_| same_scope),
+                    )
+                });
+                let allocation = p
+                    .as_ref()
+                    .filter(|p| {
+                        matches!(order.action, Action::Deliver { .. })
+                            && p.phase == Phase::Commit
+                            && memory.is_some()
+                            && executor::is_live(&o)
+                    })
+                    .and_then(|_| executor::allocated(&order.plan.output_dir()).ok());
+                let pace = p.as_ref().and_then(|p| {
+                    DeliveryPace::observe(
+                        &order,
+                        &o,
+                        p,
+                        reader.as_ref(),
+                        e.sample.delivery_pace.as_ref().filter(|_| same_scope),
+                    )
+                });
                 db.transaction(|c| {
-                    let same_scope = e.owner.as_ref().is_some_and(|old| {
-                        old.iid == o.iid && old.cgroup == o.cgroup && old.boot == o.boot
-                    });
                     e.owner = Some(o.clone());
                     if let Some(mut p) = p {
                         let prior =
@@ -2089,9 +2127,21 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                         // An operation starts with an empty sample. Keep timing
                         // history only across checks of the same live owner.
                         let previous = prior.filter(|_| !changed);
+                        // The guardian stops sampling once the uploader exits.
+                        // Refresh only resources we measured again ourselves.
+                        if let Some(resident) = allocation {
+                            p.sample = Sample {
+                                at: now(),
+                                resident,
+                                peak: p.sample.peak.max(resident),
+                                ..Sample::default()
+                            };
+                        }
+                        p.sample.final_check = hash;
+                        p.sample.delivery_pace = pace;
                         p.sample.local_playback = LocalPlayback::update(
                             p.phase,
-                            playback,
+                            playback.flatten(),
                             previous.and_then(|s| s.local_playback.as_ref()),
                         );
                         // Older guardians can repeat a positive rate while idle.
@@ -2121,6 +2171,8 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                         }
                     } else if !diagnostic {
                         LocalPlayback::invalidate(&mut e.sample);
+                        e.sample.delivery_pace = None;
+                        e.sample.final_check = None;
                         e.reason = format!("{} · guardian matched", e.phase.name());
                     }
                     record(c, e, "progress")

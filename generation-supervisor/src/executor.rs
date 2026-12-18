@@ -222,7 +222,7 @@ pub fn is_live(o: &Owner) -> bool {
     })()
     .unwrap_or(false)
 }
-fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let file = File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -720,7 +720,7 @@ fn directory_size(dir: &Path) -> Result<DirectorySize> {
     }
     Ok(size)
 }
-fn allocated(dir: &Path) -> Result<u64> {
+pub(crate) fn allocated(dir: &Path) -> Result<u64> {
     Ok(directory_size(dir)?.allocated)
 }
 

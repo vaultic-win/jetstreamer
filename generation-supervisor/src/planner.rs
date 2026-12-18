@@ -868,9 +868,15 @@ fn task<'a>(
         let mut base = median;
         if i == start && phase == current && live {
             let s = &e.sample;
-            if phase == LocalChecks
-                && let Some(seconds) = e.local_playback(at).and_then(|p| p.remaining(at))
-            {
+            let playback = match phase {
+                Playback | Commit if e.final_check(at).is_some() => {
+                    e.final_check(at).and_then(|p| p.remaining(at))
+                }
+                LocalChecks => e.local_playback(at).and_then(|p| p.remaining(at)),
+                Playback => e.public_playback(at).and_then(|p| p.remaining(at)),
+                _ => None,
+            };
+            if let Some(seconds) = playback {
                 // Parallel ranges finish at different times. The slowest
                 // reader governs the tail, even after its peers have exited.
                 base = seconds as f64;
@@ -880,7 +886,13 @@ fn task<'a>(
                         *t = (*t / p50) * base;
                     }
                 }
-                progress_note = "Local playback ETA uses the slowest reader's pace. Read-ahead can precede verification";
+                progress_note = if e.final_check(at).is_some() {
+                    "Archive recheck ETA follows bytes read"
+                } else if phase == Playback {
+                    "Public reader ETA uses the same archive's local CPU work. Final checks still require receipts"
+                } else {
+                    "Local playback ETA uses the slowest reader's pace. Read-ahead can precede verification"
+                };
             } else if let Some((units, done, rate)) = counters(e, phase) {
                 pct_done = (done as f64 * 100. / units as f64).min(99.9);
                 completed += median * pct_done / 100.;
@@ -926,6 +938,9 @@ fn task<'a>(
                 progress_note = if phase == LocalChecks && s.local_playback.is_some() {
                     plan_only = true;
                     "Waiting for fresh movement in each remaining local reader"
+                } else if phase == Playback && !e.imported {
+                    plan_only = true;
+                    "Awaiting public reader progress or final checks"
                 } else if plan_only && elapsed >= median {
                     "No stage counter. Expected duration exceeded. Times are for planning only"
                 } else if plan_only {
@@ -2029,6 +2044,36 @@ mod tests {
         assert!(make(e)?.epochs[0].plan_only);
         e.phase = Phase::Playback;
         assert!(e.local_playback(AT).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn public_estimate_reserves_commit_without_counting_a_verified_fraction() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(1);
+        let e = &mut rows[0];
+        e.phase = Phase::Playback;
+        e.archive_bytes = 200 * GB;
+        e.since = AT - 900;
+        active(e, l.ram_per_lane);
+        let make = |e: &Epoch| forecast(&c, std::slice::from_ref(e), &l, &h, &[], false, AT);
+        let cold = make(e)?;
+        assert!(cold.epochs[0].plan_only);
+        e.sample.delivery_pace = Some(crate::engine::public_playback::example(
+            e.operation.unwrap(),
+            AT,
+        ));
+        let live = make(e)?;
+        let f = &live.epochs[0];
+        assert!(!f.plan_only);
+        assert_eq!(f.phase_eta, AT + 900);
+        assert_eq!(f.reserve, cold.epochs[0].reserve);
+        assert_eq!(f.observed_pct(e), None);
+        assert_eq!(
+            f.stages.iter().map(|s| s.phase).collect::<Vec<_>>(),
+            [Phase::Playback, Phase::Commit]
+        );
+        e.sample.at -= 46;
+        assert!(make(e)?.epochs[0].plan_only);
         Ok(())
     }
 

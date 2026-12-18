@@ -2,6 +2,7 @@
 //! plugin envelopes. The read-only adapter cannot create a ready marker.
 use super::*;
 mod archived;
+mod hash;
 pub(crate) use archived::{checked_saved, save_delivery_evidence, saved_documents};
 
 type Documents<'a> = dyn Fn(&Bound) -> Result<Vec<u8>> + 'a;
@@ -271,6 +272,250 @@ fn playback(
     }
     ensure!(run["invocation"] == json!(argv), "wrong plugin invocation");
     validate_plugin(&run["report"], d.epoch, source, &argv, t)
+}
+
+/// Bind a live public reader to its uploader and completed local run. This
+/// projection never reads archive bytes, walks parts or accepts a delivery.
+/// It returns the local report's transaction count for an estimated rate.
+pub(crate) fn public_playback_inputs(
+    plan: &SupervisorPlan,
+    verify: bool,
+    uploader: u32,
+    dir: &Path,
+    scratch: &Path,
+) -> Result<u64> {
+    playback_inputs(plan, verify, uploader, dir, Some(scratch))
+}
+
+/// Readback has no reader argv. Require a unique scratch directory for
+/// this uploader, with its creation nonce inside this operation's window.
+pub(crate) fn readback_transactions(
+    plan: &SupervisorPlan,
+    verify: bool,
+    uploader: u32,
+    dir: &Path,
+) -> Result<u64> {
+    playback_inputs(plan, verify, uploader, dir, None)
+}
+
+fn playback_inputs(
+    plan: &SupervisorPlan,
+    verify: bool,
+    uploader: u32,
+    dir: &Path,
+    public: Option<&Path>,
+) -> Result<u64> {
+    journal::private_dir(dir)?;
+    let d = &plan.delivery;
+    let expected = plan.body(verify)?.1;
+    // Read each small, privately committed document once per observation.
+    let committed = |path: &Path| -> Result<Vec<u8>> {
+        let mut f = open_file(path)?;
+        let m = f.metadata()?;
+        ensure!(
+            m.uid() == unsafe { libc::geteuid() }
+                && m.mode() & 0o777 == 0o400
+                && m.len() <= 1 << 20,
+            "unsafe playback input"
+        );
+        let mut bytes = vec![0; m.len() as usize];
+        f.read_exact(&mut bytes)?;
+        ensure!(
+            stamp(&m) == stamp(&f.metadata()?) && stamp(&m) == stamp(&open_file(path)?.metadata()?),
+            "playback input changed"
+        );
+        Ok(bytes)
+    };
+    ensure!(
+        uploader > 1
+            && (!verify || plan.staged_etag.is_some())
+            && committed(&dir.join("plan.json"))? == expected,
+        "wrong playback operation"
+    );
+    let hash = digest(&expected);
+    let mut last = 0;
+    let mut event = |name: &str| -> Result<(u64, Value)> {
+        let bytes = committed(&dir.join(format!("{name}.json")))?;
+        let v: Value = serde_json::from_slice(&bytes)?;
+        let at = v["at_unix_millis"].as_u64().context("missing event time")?;
+        ensure!(
+            v["event"] == name && v["plan_sha256"] == hash && at > 0 && at >= last,
+            "unbound or unordered playback event"
+        );
+        last = at;
+        Ok((at, v["detail"].clone()))
+    };
+    let (started, owner) = event("started")?;
+    ensure!(owner["pid"] == uploader, "different uploader");
+    let (accepted_at, accepted) = event("local-accepted")?;
+    let key = archive_key(plan.epoch)?;
+    let checksum = checksum_key(plan.epoch)?;
+    ensure!(
+        accepted["sha256"] == plan.archive_sha256
+            && accepted["archive"]["length"] == plan.archive_length,
+        "different accepted archive"
+    );
+    for (field, name) in [("archive", &key), ("checksum", &checksum)] {
+        let m = open_file(&d.directory.join(name))?.metadata()?;
+        ensure!(
+            accepted[field]
+                == json!({"device":m.dev(),"inode":m.ino(),"length":m.len(),
+                "modified_seconds":m.mtime(),"modified_nanoseconds":m.mtime_nsec()}),
+            "accepted local file changed"
+        );
+    }
+    let absent = |path: PathBuf| -> Result<()> {
+        ensure!(
+            matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
+            "unexpected playback artifact"
+        );
+        Ok(())
+    };
+    let staged_tag = if let Some(tag) = &plan.staged_etag {
+        for name in ["create-intent", "upload-id", "part-1", "complete-intent"] {
+            absent(dir.join(format!("{name}.json")))?;
+        }
+        tag.clone()
+    } else {
+        let part = d.part_size_mib << 20;
+        let (_, create) = event("create-intent")?;
+        let (_, complete) = event("complete-intent")?;
+        ensure!(
+            create
+                == json!({"key":key,"length":plan.archive_length,
+                "sha256":plan.archive_sha256,"part_size":part})
+                && complete["key"] == key
+                && complete["parts"] == plan.archive_length.div_ceil(part)
+                && complete["if_none_match"] == "*",
+            "different multipart intent"
+        );
+        complete["etag"]
+            .as_str()
+            .context("missing ETag")?
+            .to_owned()
+    };
+    etag(&staged_tag)?;
+    let (_, staged) = event("staged")?;
+    ensure!(
+        staged["etag"] == staged_tag && staged["length"] == plan.archive_length,
+        "different staged object"
+    );
+    let verified_at = if public.is_some() {
+        let (at, verified) = event("bytes-verified")?;
+        ensure!(
+            verified
+                == json!({"etag":staged_tag,
+                "length":plan.archive_length,"sha256":plan.archive_sha256}),
+            "different verified object"
+        );
+        Some(at)
+    } else {
+        None
+    };
+
+    let reader = read(&d.reader_plan)?;
+    let threads = reader["threads"].as_u64().context("reader threads")?;
+    let prefix = format!("epoch-{}-{uploader}-", plan.epoch);
+    let root = Path::new(
+        reader["scratch_directory"]
+            .as_str()
+            .context("missing reader scratch")?,
+    );
+    journal::private_dir(root)?;
+    let matched;
+    let scratch = if let Some(path) = public {
+        path
+    } else {
+        let mut candidate = None;
+        for (i, item) in std::fs::read_dir(root)?.enumerate() {
+            ensure!(i < 64, "reader scratch listing too large");
+            let entry = item?;
+            if entry
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(prefix.as_bytes())
+            {
+                ensure!(candidate.is_none(), "ambiguous reader scratch");
+                candidate = Some(entry.path());
+            }
+        }
+        matched = candidate.context("missing reader scratch")?;
+        matched.as_path()
+    };
+    journal::private_dir(scratch)?;
+    let nonce = scratch
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix(&prefix))
+        .context("wrong reader scratch")?
+        .parse::<std::num::NonZeroU128>()?;
+    let created = u64::try_from(nonce.get() / 1_000_000)?;
+    ensure!(
+        reader["schema"] == "horizon-current-reader-plan-v1"
+            && (1..=32).contains(&threads)
+            && scratch == root.join(format!("{prefix}{nonce}"))
+            && (started..=accepted_at).contains(&created)
+            && reader["maximum_archive_bytes"]
+                .as_u64()
+                .is_some_and(|n| n >= plan.archive_length),
+        "different public reader"
+    );
+    let local: Value = serde_json::from_slice(&committed(&scratch.join("local-acceptance.json"))?)?;
+    // The final landing checks the boundary proof. Here we need only the
+    // archive and thread binding, without reopening independent RPC records.
+    let full = &local["full_invocation"];
+    ensure!(
+        local["schema"] == "horizon-current-reader-local-acceptance-v1"
+            && local["reader_plan"] == json!(d.reader_plan)
+            && local["full_verifier"] == reader["full_verifier"]
+            && local["full_exit_code"] == 0
+            && full[0] == json!(d.directory.join(&key))
+            && full[1] == "--full"
+            && full[2] == "--threads"
+            && full[3].as_str() == Some(threads.to_string().as_str())
+            && full[4] == "--anchor"
+            && full[7] == "--expected-terminal",
+        "different local acceptance"
+    );
+    playback(d, scratch, &reader, &local["local_playback"], None, &|b| {
+        let bytes = committed(&b.path)?;
+        ensure!(digest(&bytes) == b.sha256, "local plugin report changed");
+        Ok(bytes)
+    })?;
+    let inventory_path = scratch.join("public-archive-inventory.json");
+    if let Some(at) = verified_at {
+        let inventory: Value = serde_json::from_slice(&committed(&inventory_path)?)?;
+        let observed = inventory["observed_at"]
+            .as_u64()
+            .context("inventory time")?;
+        ensure!(
+            observed > 0
+                && observed >= at / 1000
+                && inventory
+                    == json!({"schema":"horizon-r2-chronological-audit-inventory-v1",
+                "bucket":BUCKET,"observed_at":observed,
+                "objects":[{"epoch":plan.epoch,"key":key,"bytes":plan.archive_length,
+                    "etag":format!("\"{staged_tag}\"")}]}),
+            "different public inventory"
+        );
+    } else {
+        absent(inventory_path)?;
+        absent(dir.join("bytes-verified.json"))?;
+    }
+    for name in [
+        "disarmed",
+        "playback-verified.json",
+        "commit-intent.json",
+        "marker-response.json",
+        "receipt.json",
+    ] {
+        absent(dir.join(name))?;
+    }
+    absent(scratch.join("remote-playback-acceptance.json"))?;
+    absent(scratch.join("remote-plugin.json"))?;
+    local["local_playback"]["report"]["report"]["transactions"]
+        .as_u64()
+        .context("missing local transaction count")
 }
 
 // Both sets are used by the upstream qualified reader. The narrow set is
@@ -558,32 +803,12 @@ fn verify_local(d: &Delivery, r: &ArchiveReceipt) -> Result<String> {
     let mut stored = vec![0; body.len()];
     marker.read_exact(&mut stored)?;
     ensure!(body == stored, "local checksum differs");
-    let mut whole = Sha256::new();
-    let mut tags = Md5::new();
-    let mut composite = Sha256::new();
-    let mut buffer = vec![0; 1024 * 1024];
-    let mut left = r.archive_length;
-    while left > 0 {
-        let mut remaining = left.min(r.multipart_part_size);
-        left -= remaining;
-        let mut md5 = Md5::new();
-        let mut sha = Sha256::new();
-        while remaining > 0 {
-            let n = remaining.min(buffer.len() as u64) as usize;
-            file.read_exact(&mut buffer[..n])?;
-            whole.update(&buffer[..n]);
-            md5.update(&buffer[..n]);
-            sha.update(&buffer[..n]);
-            remaining -= n as u64;
-        }
-        tags.update(md5.finalize());
-        composite.update(sha.finalize());
-    }
+    let sums = hash::archive(&mut file, r.archive_length, r.multipart_part_size)?;
     let pieces = r.archive_length.div_ceil(r.multipart_part_size);
-    let native = STANDARD.encode(composite.finalize());
+    let native = STANDARD.encode(sums.composite);
     ensure!(
-        r.archive_sha256 == hex::encode(whole.finalize())
-            && r.archive_etag == format!("{:x}-{pieces}", tags.finalize())
+        r.archive_sha256 == hex::encode(sums.whole)
+            && r.archive_etag == format!("{:x}-{pieces}", sums.tags)
             && r.r2_composite_sha256
                 .as_ref()
                 .is_none_or(|value| value == &native || value == &format!("{native}-{pieces}"))
@@ -764,7 +989,7 @@ mod tests {
         let last = first + SLOTS - 1;
         let receipt_directory = root.join("receipts");
         let scratch = root.join("reports");
-        let reports = scratch.join(format!("epoch-{epoch}-test"));
+        let reports = scratch.join(format!("epoch-{epoch}-42-41000000000"));
         for d in [&receipt_directory, &scratch, &reports] {
             fs::create_dir(d)?;
             fs::set_permissions(d, fs::Permissions::from_mode(0o700))?;
@@ -950,6 +1175,161 @@ mod tests {
             verified_unix_seconds: r.verified_unix_seconds,
         };
         Ok((d, proof, composite))
+    }
+
+    #[test]
+    fn public_playback_requires_matching_in_progress_reader_and_journal() -> Result<()> {
+        let root = tmp();
+        let (d, pair) = fixture(root.path())?;
+        let scratch = root.path().join("reports/epoch-227-42-41000000000");
+        for file in ["remote-plugin.json", "remote-playback-acceptance.json"] {
+            fs::remove_file(scratch.join(file))?;
+        }
+        let archive = pair.archive.unwrap();
+        let p = SupervisorPlan {
+            epoch: d.epoch,
+            generation: 2,
+            attempt_id: "227-1".into(),
+            operation_id: "operation".into(),
+            destination: super::super::tests::dest(),
+            archive_length: archive.length,
+            archive_sha256: archive.metadata["sha256"].clone(),
+            staged_etag: None,
+            uploader_sha256: "b".repeat(64),
+            delivery: d,
+        };
+        let journal = tmp();
+        let dir = journal.path();
+        let args = p.prepare(dir)?;
+        let event = |name: &str, at: u64, detail: Value| -> Result<Bound> {
+            let v = json!({"plan_sha256":args.last().unwrap(), "event":name,
+                "detail":detail, "at_unix_millis":at});
+            commit(dir, &format!("{name}.json"), &serde_json::to_vec(&v)?)
+        };
+        let identity = |key: &str| -> Result<Value> {
+            let m = p.delivery.directory.join(key).metadata()?;
+            Ok(json!({"device":m.dev(),"inode":m.ino(),"length":m.len(),
+                "modified_seconds":m.mtime(),"modified_nanoseconds":m.mtime_nsec()}))
+        };
+        let key = archive_key(p.epoch)?;
+        event("started", 40_000, json!({"pid":42}))?;
+        event(
+            "local-accepted",
+            41_100,
+            json!({"archive":identity(&key)?,
+            "checksum":identity(&checksum_key(p.epoch)?)?, "sha256":p.archive_sha256}),
+        )?;
+        event(
+            "create-intent",
+            41_200,
+            json!({"key":key,"length":p.archive_length,
+            "sha256":p.archive_sha256,"part_size":64<<20}),
+        )?;
+        event(
+            "complete-intent",
+            41_300,
+            json!({"key":key,"parts":1,"etag":archive.etag,
+            "composite_sha256":archive.checksum_sha256,"if_none_match":"*"}),
+        )?;
+        event(
+            "staged",
+            41_400,
+            json!({"length":p.archive_length,
+            "etag":archive.etag,"native_composite_sha256":null}),
+        )?;
+        let sample = || public_playback_inputs(&p, false, 42, dir, &scratch);
+        assert!(sample().is_err());
+        let inv = "public-archive-inventory.json";
+        let inventory = fs::read(scratch.join(inv))?;
+        fs::remove_file(scratch.join(inv))?;
+        let readback = || readback_transactions(&p, false, 42, dir);
+        assert_eq!(readback()?, 11);
+        let duplicate = scratch.with_file_name("epoch-227-42-41000000001");
+        fs::create_dir(&duplicate)?;
+        assert!(readback().is_err());
+        fs::remove_dir(duplicate)?;
+        event(
+            "bytes-verified",
+            42_001,
+            json!({"length":p.archive_length,
+            "etag":archive.etag,"sha256":p.archive_sha256}),
+        )?;
+        assert!(readback().is_err());
+        assert!(sample().is_err());
+        commit(&scratch, inv, &inventory)?;
+        assert_eq!(sample()?, 11);
+        assert!(public_playback_inputs(&p, true, 42, dir, &scratch).is_err());
+        assert!(public_playback_inputs(&p, false, 43, dir, &scratch).is_err());
+        for (base, file, field, change) in [
+            (dir, "started.json", "/detail/pid", json!(43)),
+            (dir, "started.json", "/at_unix_millis", json!(41_050)),
+            (
+                dir,
+                "local-accepted.json",
+                "/detail/archive/inode",
+                json!(0),
+            ),
+            (
+                dir,
+                "local-accepted.json",
+                "/detail/checksum/length",
+                json!(0),
+            ),
+            (dir, "complete-intent.json", "/detail/etag", json!("other")),
+            (dir, "staged.json", "/plan_sha256", json!("0".repeat(64))),
+            (dir, "bytes-verified.json", "/at_unix_millis", json!(1)),
+            (dir, "bytes-verified.json", "/detail/sha256", json!("bad")),
+            (&scratch, inv, "/objects/0/etag", json!(archive.etag)),
+            (&scratch, inv, "/objects/0/bytes", json!(100)),
+            (&scratch, inv, "/observed_at", json!(41)),
+            (
+                &scratch,
+                "local-plugin.json",
+                "/report/transactions",
+                json!(0),
+            ),
+            (
+                &scratch,
+                "local-acceptance.json",
+                "/full_exit_code",
+                json!(1),
+            ),
+            (
+                &scratch,
+                "local-acceptance.json",
+                "/reader_plan/sha256",
+                json!("bad"),
+            ),
+            (
+                &scratch,
+                "local-acceptance.json",
+                "/local_playback/invocation/1",
+                json!("228"),
+            ),
+        ] {
+            let path = base.join(file);
+            let old = fs::read(&path)?;
+            let mut changed: Value = serde_json::from_slice(&old)?;
+            *changed.pointer_mut(field).unwrap() = change;
+            fs::remove_file(&path)?;
+            commit(base, file, &serde_json::to_vec(&changed)?)?;
+            assert!(sample().is_err(), "{file} {field}");
+            fs::remove_file(&path)?;
+            commit(base, file, &old)?;
+        }
+        for (base, file) in [
+            (dir, "disarmed"),
+            (dir, "playback-verified.json"),
+            (dir, "commit-intent.json"),
+            (dir, "receipt.json"),
+            (&scratch, "remote-plugin.json"),
+        ] {
+            commit(base, file, b"{}")?;
+            assert!(sample().is_err(), "{file}");
+            fs::remove_file(base.join(file))?;
+        }
+        assert_eq!(sample()?, 11);
+        Ok(())
     }
 
     #[test]

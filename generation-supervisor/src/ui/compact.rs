@@ -585,6 +585,27 @@ impl View {
             return ("—".into(), None);
         }
         let elapsed = duration(self.at - since);
+        if !e.imported && (e.phase == Phase::Commit || e.final_check(self.at).is_some()) {
+            return (
+                elapsed,
+                e.final_check(self.at)
+                    .filter(|_| {
+                        !self.stale()
+                            && state == LaneState::Publishing
+                            && e.restart_after <= self.at
+                    })
+                    .and_then(|p| p.remaining(self.at)),
+            );
+        }
+        if e.phase == Phase::Playback && !e.imported {
+            let remaining = e
+                .public_playback(self.at)
+                .filter(|_| {
+                    !self.stale() && state == LaneState::Publishing && e.restart_after <= self.at
+                })
+                .and_then(|p| p.remaining(self.at));
+            return (elapsed, remaining);
+        }
         if e.phase == Phase::LocalChecks && e.sample.local_playback.is_some() {
             let remaining = e
                 .local_playback(self.at)
@@ -704,7 +725,22 @@ impl View {
             e.sample.jet_bytes.filter(|_| current)
         };
         // Only production pairs contribute to the weighted total.
-        let sizes = planner::replay_sizes(e, jet);
+        let sizes = planner::replay_sizes(e, jet).or_else(|| {
+            // During delivery the archive is complete, even while the publisher
+            // is verifying it. Never extrapolate from a changed or partial JET.
+            (matches!(
+                e.phase,
+                Phase::LocalChecks
+                    | Phase::Upload
+                    | Phase::Readback
+                    | Phase::Playback
+                    | Phase::Commit
+            ) && self.fresh_replay_sample(e)
+                && e.car_bytes > 0
+                && e.archive_bytes > 0
+                && jet == Some(e.archive_bytes))
+            .then_some((e.car_bytes as f64, e.archive_bytes))
+        });
         let ratio = self
             .diagnostic_ratio(e)
             .unwrap_or_else(|| apparent_ratio(sizes));
@@ -744,6 +780,10 @@ impl View {
             None
         } else if diagnostic_replay(e) {
             self.diagnostic_pct(e)
+        } else if let Some(h) = e.final_check(self.at) {
+            Some(h.percent())
+        } else if e.phase == Phase::Playback && !e.imported {
+            e.public_playback(self.at).map(|p| p.percent())
         } else if let Some(reader) = e.local_playback(self.at) {
             Some(reader.percent())
         } else {
@@ -809,8 +849,15 @@ impl View {
                     position.progress(&meter, room, &progress, e.owner.as_ref().map(|o| o.pid));
                 bar = Some(meter);
             } else if let Some(percent) = measured {
-                let (meter, mut label) =
-                    marker::Bar::measured(percent, room, e.phase == Phase::LocalChecks);
+                let (meter, mut label) = marker::Bar::measured(
+                    percent,
+                    room,
+                    if e.final_check(self.at).is_some() {
+                        Phase::Commit
+                    } else {
+                        e.phase
+                    },
+                );
                 for part in progress.split("  ").filter(|s| !s.is_empty()) {
                     if label.chars().count() + part.chars().count() + 2 <= room {
                         label.push_str("  ");
@@ -1199,11 +1246,16 @@ impl View {
         }
     }
 
-    fn agent_activity(&self, e: &Epoch) -> Option<&str> {
-        self.repairs
-            .get(&e.epoch)
-            .filter(|r| r.pending == 1)
-            .and_then(|r| r.activity.as_deref())
+    fn agent_activity(&self, e: &Epoch) -> Option<String> {
+        let repair = self.repairs.get(&e.epoch).filter(|r| r.pending == 1)?;
+        let activity = repair.activity.as_deref()?;
+        if !repair.running && diagnostic_replay(e) && activity == "Waiting for diagnostic result" {
+            let position = self
+                .diagnostic_pct(e)
+                .map_or_else(|| self.diagnostic_progress(e), pct);
+            return Some(format!("E{} replay {} · review on exit", e.epoch, position));
+        }
+        Some(activity.to_owned())
     }
 
     fn ticket_item(
@@ -1218,7 +1270,10 @@ impl View {
         // Give its agent a distinct selection without adding a second worker.
         let agent_only = !repairs && diagnostic_replay(e);
         let mut item = if agent_only {
-            let step = self.ticket_step(e).unwrap_or_default();
+            let step = self
+                .ticket_step(e)
+                .or_else(|| self.replay_position(e).map(|p| p.summary()))
+                .unwrap_or_default();
             Item {
                 group: Group::Queue,
                 key: format!("agent:{}", e.epoch),
@@ -1237,7 +1292,7 @@ impl View {
             self.queued_item(e, left, repairs)
         };
         if let Some(value) = self.agent_activity(e) {
-            let value = compact(value);
+            let value = compact(&value);
             if let Some(column) = column {
                 column.append(&mut item.rows[0], &value);
             } else if !repairs {
@@ -1291,7 +1346,7 @@ impl View {
         let queue_activity = pending
             .iter()
             .filter_map(|e| self.agent_activity(e))
-            .map(str::len)
+            .map(|s| s.chars().count())
             .max()
             .and_then(|longest| ActivityColumn::fit(width, longest));
         pending.sort_by_key(|e| {
@@ -1388,7 +1443,7 @@ impl View {
             .iter()
             .chain(&other)
             .filter_map(|e| self.agent_activity(e))
-            .map(str::len)
+            .map(|s| s.chars().count())
             .max()
             .unwrap_or_default();
         let column = ActivityColumn::fit(width, longest);
@@ -1586,6 +1641,92 @@ mod metric_tests {
     }
 
     #[test]
+    fn public_reader_estimates_are_labeled_fresh_and_never_count_as_replay() -> Result<()> {
+        let (mut v, mut e) = reporting_failure()?;
+        v.failures.clear();
+        e.phase = Phase::Playback;
+        e.archive_bytes = 200 * planner::GB;
+        e.car_bytes = 480 * planner::GB;
+        e.sample.jet_bytes = Some(e.archive_bytes);
+        e.sample.tps = None;
+        e.sample.sps = None;
+        e.sample.delivery_pace = Some(engine::public_playback::example(e.operation.unwrap(), v.at));
+        let row = |e: &Epoch, w| v.live_item(e, w, &mut LocalTotals::default());
+        let mut totals = LocalTotals::default();
+        let (item, eta) = v.live_item(&e, 216, &mut totals);
+        assert_eq!(eta, Some(900));
+        assert_eq!(totals.rates, [None, None]);
+        assert!(item.bar.is_some());
+        let text = &item.rows[0];
+        for s in ["~50.0% est · public playback", "~66,667", "2.40×"] {
+            assert!(text.contains(s), "{s} missing in {text}");
+        }
+        assert_eq!(v.progress(&e), "~50.0% est");
+        for width in 70..=240 {
+            let (item, _) = row(&e, width);
+            assert!(item.rows[0].chars().count() <= width);
+            if width >= 150 {
+                assert!(item.rows[0].contains("~50.0%") && item.bar.is_some());
+            }
+        }
+        e.sample.jet_bytes = Some(e.archive_bytes - 1);
+        assert!(!row(&e, 216).0.rows[0].contains("2.40×"));
+        e.sample.jet_bytes = Some(e.archive_bytes);
+        let mut other = e.clone();
+        other.operation = Some(Uuid::new_v4());
+        assert!(row(&other, 216).0.bar.is_none());
+        assert!(row(&other, 216).1.is_none());
+        e.sample.at -= 46;
+        assert!(row(&e, 216).0.bar.is_none());
+        assert!(row(&e, 216).1.is_none());
+        e.sample.at = v.at;
+        e.owner.as_mut().unwrap().matched = false;
+        assert!(row(&e, 216).1.is_none());
+        e.owner.as_mut().unwrap().matched = true;
+        e.phase = Phase::Readback;
+        e.sample.bytes = Some(e.archive_bytes / 2);
+        e.sample.total = Some(e.archive_bytes);
+        e.sample.readback_clock = Some(state::ReadbackClock {
+            observed_at: v.at,
+            elapsed_ms: 600_000,
+        });
+        let read = &row(&e, 216).0.rows[0];
+        assert!(
+            read.contains("~100,000")
+                && read.contains("2.40×")
+                && read.contains("50.0%")
+                && !read.contains("~50.0%"),
+            "{read}"
+        );
+        e.sample.readback_clock.as_mut().unwrap().observed_at -= 181;
+        assert_eq!(e.playback_tps(v.at), None);
+        e.phase = Phase::LocalChecks;
+        e.sample.local_playback = Some(engine::local_playback::example(v.at));
+        assert!(e.playback_tps(v.at).unwrap() > 100000.);
+        for phase in [Phase::Playback, Phase::Commit] {
+            e.phase = phase;
+            e.sample.final_check = Some(engine::final_check::example(&e, v.at));
+            let (item, eta) = row(&e, 216);
+            let txt = &item.rows[0];
+            assert!(
+                txt.contains("50.0%") && !txt.contains("~50.0%") && txt.contains("2.40×"),
+                "{txt}"
+            );
+            assert!(
+                txt.contains(if phase == Phase::Commit {
+                    "Final checksum"
+                } else {
+                    "Source recheck"
+                }),
+                "{txt}"
+            );
+            assert_eq!(eta, Some(50));
+        }
+        assert!(row(&e, 216).0.rows[0].contains("2.40×"));
+        Ok(())
+    }
+
+    #[test]
     fn live_status_warning_preserves_counters_and_replay_marker() -> Result<()> {
         let (mut v, e) = reporting_failure()?;
         v.repairs.insert(
@@ -1715,6 +1856,14 @@ mod metric_tests {
         assert!(lanes.items[1].rows[0].ends_with(update));
         assert!(lanes.items[1].bar.is_none());
         let totals = lanes.local_total;
+        v.repairs.get_mut(&289).unwrap().activity = Some("Waiting for diagnostic result".into());
+        let agent = &v.lanes(200).items[1].rows[0];
+        assert!(
+            agent.contains("E289 replay 3.0%")
+                && agent.contains("review on exit")
+                && agent.contains("Passed"),
+            "{agent}"
+        );
         v.repairs.get_mut(&289).unwrap().pending = 0;
         let lanes = v.lanes(200);
         assert_eq!(lanes.local_total, totals);

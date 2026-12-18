@@ -1,6 +1,7 @@
 //! Read-only estimates for the local plugin within supervised delivery.
 //! A reader can prefetch buckets. These cursors are never replay positions,
 //! transfer counters, stall evidence, or proof that any checks have passed.
+use super::public_playback::{ReaderSample, recorded_transactions};
 use crate::{
     executor::{self, Action, Order, Progress},
     r2, replay,
@@ -88,6 +89,11 @@ impl LocalPlayback {
 }
 
 impl Reading {
+    pub(super) fn read_rate(&self, at: i64) -> Option<f64> {
+        self.remaining(at)?;
+        Some(self.percent() / 100. / self.age as f64)
+    }
+
     pub(crate) fn percent(&self) -> f64 {
         let read: f64 = self.parts.iter().map(|p| p.read as f64).sum();
         let total: f64 = self.parts.iter().map(|p| p.total as f64).sum();
@@ -145,37 +151,50 @@ struct Reader {
     threads: usize,
 }
 
-fn local_command(raw: &[u8], reader: &Reader, d: &r2::Delivery, parent: u32) -> Option<()> {
-    let args: [&str; 8] = std::str::from_utf8(raw)
+fn command(
+    raw: &[u8],
+    reader: &Reader,
+    d: &r2::Delivery,
+    parent: u32,
+    phase: Phase,
+) -> Option<(PathBuf, u64)> {
+    let args = std::str::from_utf8(raw)
         .ok()?
         .strip_suffix('\0')?
         .split('\0')
-        .collect::<Vec<_>>()
-        .try_into()
-        .ok()?;
+        .collect::<Vec<_>>();
     let prefix = format!("epoch-{}-{parent}-", d.epoch);
-    let nonce = Path::new(args[7])
+    let nonce = Path::new(args.get(7)?)
         .parent()?
         .file_name()?
         .to_str()?
-        .strip_prefix(&prefix)?;
-    let nanos = nonce.parse::<std::num::NonZeroU128>().ok()?;
-    let report = reader
-        .scratch_directory
-        .join(format!("{prefix}{nanos}"))
-        .join("local-plugin.json");
-    (args
-        == [
-            reader.pipeline.path.to_str()?,
-            &d.epoch.to_string(),
-            d.directory.to_str()?,
-            "--verify-only",
-            "--threads",
-            &reader.threads.to_string(),
-            "--verification-report",
-            report.to_str()?,
-        ])
-    .then_some(())
+        .strip_prefix(&prefix)?
+        .parse::<std::num::NonZeroU64>()
+        .ok()?;
+    let dir = reader.scratch_directory.join(format!("{prefix}{nonce}"));
+    let (source, report) = match phase {
+        Phase::LocalChecks => (d.directory.to_str()?, "local-plugin.json"),
+        Phase::Playback => (r2::PUBLIC_ORIGIN, "remote-plugin.json"),
+        _ => return None,
+    };
+    let report = dir.join(report);
+    let inventory = dir.join("public-archive-inventory.json");
+    let epoch = d.epoch.to_string();
+    let threads = reader.threads.to_string();
+    let mut expected = vec![
+        reader.pipeline.path.to_str()?,
+        &epoch,
+        source,
+        "--verify-only",
+        "--threads",
+        &threads,
+        "--verification-report",
+        report.to_str()?,
+    ];
+    if phase == Phase::Playback {
+        expected.extend(["--archive-inventory", inventory.to_str()?]);
+    }
+    (args == expected).then_some((dir, nonce.get()))
 }
 
 fn child_pid(rows: &str, guardian: u32, uploader: u32) -> Option<u32> {
@@ -209,7 +228,7 @@ fn identify(
     parent: &Progress,
     reader: &Reader,
     d: &r2::Delivery,
-) -> Option<(u32, u64, replay::Identity)> {
+) -> Option<(u32, u64, replay::Identity, PathBuf, u64)> {
     let members = executor::groupdir(&owner.cgroup).ok()?.join("cgroup.procs");
     let pid = child_pid(&fs::read_to_string(members).ok()?, owner.pid, parent.child)?;
     let root = Path::new("/proc").join(pid.to_string());
@@ -234,8 +253,8 @@ fn identify(
         .read_to_end(&mut raw)
         .ok()?;
     (raw.len() <= 8192).then_some(())?;
-    local_command(&raw, reader, d, parent.child)?;
-    Some((pid, ticks, image))
+    let (dir, nonce) = command(&raw, reader, d, parent.child, parent.phase)?;
+    Some((pid, ticks, image, dir, nonce))
 }
 
 // Each descriptor reads one contiguous partition. The kernel reports the
@@ -306,11 +325,16 @@ fn cursors(pid: u32, archive: &replay::Archive, spans: &[Range<u64>]) -> Option<
     partitions(spans, &positions, reads)
 }
 
-pub(super) fn sample(db: &State, order: &Order, owner: &Owner, p: &Progress) -> Option<Reading> {
-    let Action::Deliver { plan, .. } = &order.action else {
+pub(super) fn sample(
+    db: &State,
+    order: &Order,
+    owner: &Owner,
+    p: &Progress,
+) -> Option<(Option<Reading>, ReaderSample)> {
+    let Action::Deliver { plan, verify, .. } = &order.action else {
         return None;
     };
-    if p.phase != Phase::LocalChecks
+    if !matches!(p.phase, Phase::LocalChecks | Phase::Playback)
         || !owner.matched
         || owner.remote
         || plan.operation_id != order.id.to_string()
@@ -334,7 +358,7 @@ pub(super) fn sample(db: &State, order: &Order, owner: &Owner, p: &Progress) -> 
     if reader.schema != "horizon-current-reader-plan-v1" || !(1..=32).contains(&reader.threads) {
         return None;
     }
-    let (pid, ticks, stamp) = identify(owner, p, &reader, &plan.delivery)?;
+    let (pid, ticks, stamp, scratch, nonce) = identify(owner, p, &reader, &plan.delivery)?;
     // Rehash only on a new image, including any ctime or binding change.
     static PINS: Mutex<Vec<(r2::Bound, replay::Identity)>> = Mutex::new(Vec::new());
     let key = (reader.pipeline.clone(), stamp.clone());
@@ -354,26 +378,51 @@ pub(super) fn sample(db: &State, order: &Order, owner: &Owner, p: &Progress) -> 
     if replay::Identity::from(&file.metadata().ok()?) != archive.identity {
         return None;
     }
-    let spans = crate::recovery::local_playback_extents(&file, plan.epoch, reader.threads).ok()?;
-    let parts = cursors(pid, &archive, &spans)?;
+    let (parts, transactions) = if p.phase == Phase::Playback {
+        let tx = r2::public_playback_inputs(
+            plan,
+            *verify,
+            p.child,
+            &order.dir.join("delivery"),
+            &scratch,
+        )
+        .ok()?;
+        (None, Some(tx))
+    } else {
+        let spans =
+            crate::recovery::local_playback_extents(&file, plan.epoch, reader.threads).ok()?;
+        (
+            Some(cursors(pid, &archive, &spans)?),
+            recorded_transactions(db, &archive),
+        )
+    };
     let uptime = fs::read_to_string("/proc/uptime").ok()?;
     let seconds = uptime.split_once('.')?.0.parse::<u64>().ok()?;
     let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
     let age = seconds.checked_sub(ticks.checked_div(hz)?)?;
     if replay::Identity::from(&file.metadata().ok()?) != archive.identity
         || replay::Identity::from(&fs::symlink_metadata(&archive.path).ok()?) != archive.identity
-        || identify(owner, p, &reader, &plan.delivery)? != (pid, ticks, stamp)
+        || identify(owner, p, &reader, &plan.delivery)? != (pid, ticks, stamp, scratch, nonce)
         || !executor::is_live(owner)
     {
         return None;
     }
-    Some(Reading {
-        pid,
-        ticks,
-        at: now(),
-        age,
-        parts,
-    })
+    Some((
+        parts.map(|parts| Reading {
+            pid,
+            ticks,
+            at: now(),
+            age,
+            parts,
+        }),
+        ReaderSample {
+            pid,
+            ticks,
+            nonce,
+            age,
+            transactions,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -560,7 +609,22 @@ mod tests {
             threads: 4,
         };
         let cmd="/x/pipeline 289 /data --verify-only --threads 4 --verification-report /work/epoch-289-81-4321/local-plugin.json ".replace(' ',"\0");
-        assert!(local_command(cmd.as_bytes(), &r, &d, 81).is_some());
+        assert!(command(cmd.as_bytes(), &r, &d, 81, Phase::LocalChecks).is_some());
+        let public = cmd
+            .replace("/data", r2::PUBLIC_ORIGIN)
+            .replace("local-", "remote-")
+            + "--archive-inventory\0/work/epoch-289-81-4321/public-archive-inventory.json\0";
+        assert!(command(public.as_bytes(), &r, &d, 81, Phase::Playback).is_some());
+        for bad in [
+            cmd.clone(),
+            public.replace("4321/public", "4322/public"),
+            public.replace(r2::PUBLIC_ORIGIN, "https://other/"),
+            public.replace("remote-plugin", "local-plugin"),
+            public.replace("threads\x004", "threads\x005"),
+            format!("{public}x\0"),
+        ] {
+            assert!(command(bad.as_bytes(), &r, &d, 81, Phase::Playback).is_none());
+        }
         for bad in [
             cmd.replace("289", "290"),
             cmd.replace("/data", "/other"),
@@ -572,7 +636,7 @@ mod tests {
             cmd.replace("threads\x004", "threads\x005"),
             format!("{cmd}extra\0"),
         ] {
-            assert!(local_command(bad.as_bytes(), &r, &d, 81).is_none());
+            assert!(command(bad.as_bytes(), &r, &d, 81, Phase::LocalChecks).is_none());
         }
     }
 
@@ -593,7 +657,8 @@ mod tests {
             let executor::Check::Running(o, Some(p)) = order.check()? else {
                 continue;
             };
-            if let Some(reading) = sample(&db, &order, &o, &p) {
+            if let Some((Some(reading), metadata)) = sample(&db, &order, &o, &p) {
+                println!("generation transactions {:?}", metadata.transactions);
                 println!(
                     "epoch {} reader {} age {}s parts {} read {:.1}%",
                     e.epoch,

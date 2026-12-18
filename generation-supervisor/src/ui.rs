@@ -244,7 +244,12 @@ fn current_rates(e: &Epoch, at: i64) -> (String, String, String) {
     if s.at <= 0 || !(0..=180).contains(&at.saturating_sub(s.at)) {
         return ("—".into(), "—".into(), "—".into());
     }
-    (rate(s.tps, 0), rate(s.sps, 2), throughput(s.bps))
+    let tps = e.playback_tps(at).map_or_else(
+        || rate(s.tps, 0),
+        |value| format!("~{}", rate(Some(value), 0)),
+    );
+    let bps = e.final_check(at).map_or(s.bps, |h| h.bps());
+    (tps, rate(s.sps, 2), throughput(bps))
 }
 fn meter(p: f64, w: usize) -> String {
     let filled = ((p.clamp(0., 100.) / 100.) * (w as f64)).floor() as usize;
@@ -1064,6 +1069,17 @@ impl View {
             }
             return "Outside active range".into();
         }
+        if !self.stale() && e.final_check(self.at).is_some() {
+            return if e.phase == Phase::Commit {
+                "Final checksum"
+            } else {
+                "Source recheck"
+            }
+            .into();
+        }
+        if e.phase == Phase::Commit && !e.imported {
+            return "Confirm R2 pair".into();
+        }
         if self.live_reader(e).is_some() {
             return "Public playback".into();
         }
@@ -1368,6 +1384,17 @@ impl View {
         {
             return format!("{} read", pct(reader.percent()));
         }
+        if !self.stale()
+            && let Some(h) = e.final_check(self.at)
+        {
+            return format!("{} read", pct(h.percent()));
+        }
+        if !e.imported && e.phase == Phase::Playback {
+            return e
+                .public_playback(self.at)
+                .filter(|_| !self.stale())
+                .map_or_else(|| "—".into(), |r| format!("~{} est", pct(r.percent())));
+        }
         self.measured_pct(e).map_or_else(|| "—".into(), pct)
     }
     fn schedule(&self, e: &Epoch) -> String {
@@ -1660,6 +1687,42 @@ impl View {
                 pct(reader.percent())
             ));
         }
+        if !self.stale()
+            && let Some(reader) = e.public_playback(self.at)
+        {
+            let basis = if e.combined_baseline() {
+                "combined local verification and playback"
+            } else {
+                "local playback"
+            };
+            lines.push(format!(
+                "Public playback   ~{} estimated from CPU time against {basis} for this archive.",
+                pct(reader.percent())
+            ));
+            lines.push("The reader ETA excludes the final archive recheck and marker. Only the receipt proves verification.".into());
+        }
+        if !self.stale()
+            && let Some(h) = e.final_check(self.at)
+        {
+            let step = if e.phase == Phase::Commit {
+                "After marker publication the supervisor independently checks SHA-256 and multipart hashes."
+            } else {
+                "The uploader rechecks the source after public playback and before publishing the marker."
+            };
+            lines.push(format!(
+                "Archive recheck   {} read · {}",
+                pct(h.percent()),
+                step
+            ));
+        }
+        if !self.stale() && e.playback_tps(self.at).is_some() {
+            lines.push(match e.phase {
+                _ if e.final_check(self.at).is_some()=>"~TPS converts archive reads per second to transaction equivalents.",
+                Phase::Readback=>"~TPS is the transaction equivalent of hashed bytes per second, using the local report.",
+                Phase::LocalChecks=>"~TPS uses the fraction read and the last transaction count near the end of generation.",
+                _=>"~TPS uses estimated playback progress and the verified local transaction count.",
+            }.into());
+        }
         if let Some(cursor) = e.sample.execution {
             let slot = |n: Option<u64>| n.map(grouped).unwrap_or_else(|| "—".into());
             lines.push(format!(
@@ -1834,6 +1897,16 @@ impl View {
                     lines.push("ETA uses the slowest remaining reader. Acceptance requires the final verification receipt.".into());
                 } else {
                     lines.push("Waiting for fresh movement from each remaining reader.".into());
+                }
+            } else if !self.stale() && e.final_check(self.at).is_some() {
+                lines.push("ETA follows bytes read. All checksum and R2 identity checks must pass before retirement.".into());
+            } else if e.phase == Phase::Playback && !e.imported {
+                if self.stale()
+                    || e.public_playback(self.at)
+                        .and_then(|r| r.remaining(self.at))
+                        .is_none()
+                {
+                    lines.push("Public reader ETA unavailable. Waiting for live reader progress or the verification receipt.".into());
                 }
             } else if f.plan_only {
                 lines.push(

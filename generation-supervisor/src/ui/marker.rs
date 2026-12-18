@@ -228,9 +228,15 @@ pub(super) struct Bar {
 impl Bar {
     /// Fit the percentage before allocating space for the gauge. The
     /// current stage and ETA live in separate columns even on small screens.
-    pub(super) fn measured(percent: f64, room: usize, local: bool) -> (Option<Self>, String) {
+    pub(super) fn measured(percent: f64, room: usize, phase: Phase) -> (Option<Self>, String) {
         let mut value = pct(percent);
-        if local && room >= value.len() + 8 {
+        if phase == Phase::Playback {
+            value.insert(0, '~');
+            if room >= value.len() + 7 {
+                value.push_str(" est");
+            }
+        }
+        if matches!(phase, Phase::LocalChecks | Phase::Commit) && room >= value.len() + 8 {
             value.push_str(" read");
         }
         let width = room.saturating_sub(value.len() + 1).min(21);
@@ -239,8 +245,13 @@ impl Bar {
         }
         let fill = meter(percent, width);
         let mut text = format!("{fill} {value}");
-        if local && text.chars().count() + " · local playback".chars().count() <= room {
-            text.push_str(" · local playback");
+        let suffix = match phase {
+            Phase::LocalChecks => " · local playback",
+            Phase::Playback => " · public playback",
+            _ => "",
+        };
+        if text.chars().count() + suffix.chars().count() <= room {
+            text.push_str(suffix);
         }
         (
             Some(Self {
