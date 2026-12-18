@@ -29,6 +29,7 @@ pub(crate) mod diagnostic;
 mod handoff;
 pub(crate) mod landed;
 mod landing_links;
+pub(crate) mod local_playback;
 pub(crate) mod relief;
 mod routes;
 mod sizes;
@@ -2050,12 +2051,18 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                 db.save(e, "diagnostic_drain_pending")?;
             }
         }
-        Check::Starting | Check::DrainPending => {}
+        Check::Starting | Check::DrainPending => {
+            if LocalPlayback::invalidate(&mut e.sample) {
+                db.save(e, "local_reader_unavailable")?;
+            }
+        }
         Check::Running(o, p) => {
             let o = *o;
             let changed = e.owner.as_ref() != Some(&o)
                 || (!diagnostic && p.as_ref().is_some_and(|x| x.phase != e.phase));
             if changed
+                || (p.is_none()
+                    && matches!(e.sample.local_playback, Some(LocalPlayback::Reading(_))))
                 || p.as_ref().is_some_and(|x| {
                     x.sample.at > e.sample.at
                         || x.sample.verifying_since != e.sample.verifying_since
@@ -2066,6 +2073,11 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                 let memory = p
                     .as_ref()
                     .and_then(|_| crate::memory::Usage::read(&executor::groupdir(&o.cgroup).ok()?));
+                // Sample outside the write transaction. Only this controller
+                // observes readers, so old guardians need no new permissions.
+                let playback = p
+                    .as_ref()
+                    .and_then(|progress| local_playback::sample(db, &order, &o, progress));
                 db.transaction(|c| {
                     let same_scope = e.owner.as_ref().is_some_and(|old| {
                         old.iid == o.iid && old.cgroup == o.cgroup && old.boot == o.boot
@@ -2077,6 +2089,11 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                         // An operation starts with an empty sample. Keep timing
                         // history only across checks of the same live owner.
                         let previous = prior.filter(|_| !changed);
+                        p.sample.local_playback = LocalPlayback::update(
+                            p.phase,
+                            playback,
+                            previous.and_then(|s| s.local_playback.as_ref()),
+                        );
                         // Older guardians can repeat a positive rate while idle.
                         // Use matched counters even when adopting a live replay.
                         if matches!(p.phase, Phase::Warmup | Phase::Generate) {
@@ -2103,6 +2120,7 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                             e.sample.jet_bytes = sizes::jet(&order.plan, &o.cgroup);
                         }
                     } else if !diagnostic {
+                        LocalPlayback::invalidate(&mut e.sample);
                         e.reason = format!("{} · guardian matched", e.phase.name());
                     }
                     record(c, e, "progress")

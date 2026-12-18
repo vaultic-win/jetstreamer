@@ -585,6 +585,15 @@ impl View {
             return ("—".into(), None);
         }
         let elapsed = duration(self.at - since);
+        if e.phase == Phase::LocalChecks && e.sample.local_playback.is_some() {
+            let remaining = e
+                .local_playback(self.at)
+                .filter(|_| {
+                    !self.stale() && state == LaneState::Running && e.restart_after <= self.at
+                })
+                .and_then(|p| p.remaining(self.at));
+            return (elapsed, remaining);
+        }
         let stale_sample = admitted(e)
             && e.sample.at != 0
             && (e.sample.at < since || !(0..=180).contains(&self.at.saturating_sub(e.sample.at)));
@@ -655,10 +664,6 @@ impl View {
         let stale = state == LaneState::Seen;
         let (tps, sps, speed) = current_rates(e, self.at);
         let recent = e.sample.at > 0 && (0..=180).contains(&self.at.saturating_sub(e.sample.at));
-        let measured = self
-            .forecast(e)
-            .and_then(|f| f.observed_pct(e))
-            .filter(|_| recent);
         let name = self.row_phase(e);
         let verifying = e
             .sample
@@ -732,34 +737,25 @@ impl View {
         };
         let [disk, ram, jet, car, snapshot, anon, file] =
             bytes.map(|n| n.map_or_else(|| "—".into(), size));
-        let position = self.replay_position(e);
+        let position = matches!(e.phase, Phase::Warmup | Phase::Generate | Phase::Repair)
+            .then(|| self.replay_position(e))
+            .flatten();
+        let measured = if !current || verifying.is_some() || position.is_some() {
+            None
+        } else if diagnostic_replay(e) {
+            self.diagnostic_pct(e)
+        } else if let Some(reader) = e.local_playback(self.at) {
+            Some(reader.percent())
+        } else {
+            self.measured_pct(e)
+        };
         let mut progress = if diagnostic_replay(e) {
             self.diagnostic_progress(e)
         } else if stale {
             "Owner stale".to_owned()
         } else if verifying.is_some() {
             "Checksum pending".into()
-        } else if let Some(n) = measured.filter(|_| current && position.is_none()) {
-            let bar = if width < 86 {
-                2
-            } else {
-                width
-                    .saturating_sub(match width {
-                        135.. => 134,
-                        110.. => 116,
-                        100.. => 108,
-                        _ => 99,
-                    })
-                    .saturating_sub(if speed == "—" { 0 } else { speed.len() + 2 })
-                    .min(21)
-            };
-            if bar >= 2 || width >= 70 {
-                let bar = bar.max(2);
-                format!("{} {}", meter(n, bar), pct(n))
-            } else {
-                pct(n)
-            }
-        } else if current && position.is_some() && e.sample.slot.is_some() {
+        } else if measured.is_some() || (current && position.is_some() && e.sample.slot.is_some()) {
             String::new()
         } else if !recent && e.sample.at > 0 {
             "Stale".into()
@@ -805,15 +801,24 @@ impl View {
             progress: "",
         };
         let mut bar = None;
-        if width >= 70
-            && let Some(position) = position
-        {
+        if width >= 70 {
             let room = width.saturating_sub(metrics.row(width).chars().count());
-            if room >= 3 {
+            if let Some(position) = position.filter(|_| room >= 3) {
                 let meter = position.bar(if room < 12 { room } else { (room - 7).min(21) });
                 progress =
                     position.progress(&meter, room, &progress, e.owner.as_ref().map(|o| o.pid));
                 bar = Some(meter);
+            } else if let Some(percent) = measured {
+                let (meter, mut label) =
+                    marker::Bar::measured(percent, room, e.phase == Phase::LocalChecks);
+                for part in progress.split("  ").filter(|s| !s.is_empty()) {
+                    if label.chars().count() + part.chars().count() + 2 <= room {
+                        label.push_str("  ");
+                        label.push_str(part);
+                    }
+                }
+                progress = label;
+                bar = meter;
             }
         }
         metrics.progress = &progress;
@@ -1517,6 +1522,67 @@ mod metric_tests {
         e.sample.resident = 15 * planner::GB;
         e.sample.ram = Some(4 * planner::GB);
         Ok((v, e))
+    }
+
+    #[test]
+    fn diagnostic_meter_uses_applied_slot_without_an_incident_marker() -> Result<()> {
+        let (v, mut e) = reporting_failure()?;
+        let first = e.epoch * planner::SLOTS;
+        e.phase = Phase::Repair;
+        e.sample.slot = Some(first + 300_000);
+        e.sample.execution = Some(state::ExecutionSample {
+            at: v.at,
+            current: e.sample.slot,
+            applied: Some(first + planner::SLOTS / 2 - 1),
+        });
+        let row = |e: &Epoch| v.live_item(e, 216, &mut LocalTotals::default()).0;
+        let i = row(&e);
+        assert!(
+            i.rows[0].contains(&format!("{} 50.0%  Slot ", meter(50., 21))),
+            "{:?}",
+            i.rows
+        );
+        assert!(!i.rows[0].contains('|'));
+        e.sample.execution.as_mut().unwrap().applied = None;
+        assert!(row(&e).bar.is_none());
+        e.sample.execution = None;
+        assert!(row(&e).bar.is_some());
+        e.sample.target = Some(first);
+        assert!(row(&e).bar.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn progress_bars_use_fresh_stage_counters_even_before_the_next_plan() -> Result<()> {
+        let (v, mut e) = reporting_failure()?;
+        let item = |e: &Epoch, w| v.live_item(e, w, &mut LocalTotals::default()).0;
+        e.phase = Phase::LocalChecks;
+        e.sample.local_playback = Some(engine::local_playback::example(v.at));
+        for w in 70..=240 {
+            let i = item(&e, w);
+            let row = &i.rows[0];
+            assert!(row.chars().count() <= w);
+            if w >= 150 {
+                assert!(row.contains("80.8%") && i.bar.is_some(), "{w} {row}");
+            }
+        }
+        e.phase = Phase::Upload;
+        e.archive_bytes = 1000;
+        e.sample.total = Some(1000);
+        e.sample.bytes = Some(700);
+        assert!(item(&e, 216).rows[0].contains("70.0%"));
+        e.phase = Phase::Readback;
+        e.sample.bytes = Some(150);
+        assert!(item(&e, 216).rows[0].contains("15.0%"));
+        e.sample.total = Some(900);
+        assert!(item(&e, 216).bar.is_none());
+        e.sample.total = Some(1000);
+        e.phase = Phase::Playback;
+        assert!(item(&e, 216).bar.is_none());
+        e.phase = Phase::LocalChecks;
+        e.sample.at -= 46;
+        assert!(item(&e, 216).bar.is_none());
+        Ok(())
     }
 
     #[test]

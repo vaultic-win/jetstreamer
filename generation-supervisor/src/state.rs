@@ -14,6 +14,7 @@ use std::{
 };
 use uuid::Uuid;
 
+pub use crate::engine::local_playback::LocalPlayback;
 mod intake;
 pub use intake::Intake;
 
@@ -245,6 +246,9 @@ pub struct Sample {
     pub total: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readback_clock: Option<ReadbackClock>,
+    /// Controller-only forecast input. Uploader journals still own the stage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_playback: Option<LocalPlayback>,
     pub sps: Option<f64>,
     /// Controller estimate for the planner only. The guardian still supplies
     /// the short-interval display rate and owns diagnostic stall detection.

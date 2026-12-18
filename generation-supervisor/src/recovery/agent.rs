@@ -10,6 +10,7 @@ mod session;
 use crate::repair::provider::{production_rules, safe};
 use crate::state::{publish, sha};
 use anyhow::{Context, Result, bail, ensure};
+pub(crate) use samples::local_playback_extents;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{

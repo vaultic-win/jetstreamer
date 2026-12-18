@@ -868,7 +868,20 @@ fn task<'a>(
         let mut base = median;
         if i == start && phase == current && live {
             let s = &e.sample;
-            if let Some((units, done, rate)) = counters(e, phase) {
+            if phase == LocalChecks
+                && let Some(seconds) = e.local_playback(at).and_then(|p| p.remaining(at))
+            {
+                // Parallel ranges finish at different times. The slowest
+                // reader governs the tail, even after its peers have exited.
+                base = seconds as f64;
+                // Step::duration rounds the P50 index up for even lengths.
+                if let Some(&p50) = times.get(times.len() / 2) {
+                    for t in &mut times {
+                        *t = (*t / p50) * base;
+                    }
+                }
+                progress_note = "Local playback ETA uses the slowest reader's pace. Read-ahead can precede verification";
+            } else if let Some((units, done, rate)) = counters(e, phase) {
                 pct_done = (done as f64 * 100. / units as f64).min(99.9);
                 completed += median * pct_done / 100.;
                 // Give the historical rate one minute of prior weight so
@@ -910,7 +923,10 @@ fn task<'a>(
                     plan_only = elapsed >= median * 0.90;
                     (median - elapsed).max(median * 0.10)
                 };
-                progress_note = if plan_only && elapsed >= median {
+                progress_note = if phase == LocalChecks && s.local_playback.is_some() {
+                    plan_only = true;
+                    "Waiting for fresh movement in each remaining local reader"
+                } else if plan_only && elapsed >= median {
                     "No stage counter. Expected duration exceeded. Times are for planning only"
                 } else if plan_only {
                     "No stage counter. Too few comparable runs to estimate time left"
@@ -1963,6 +1979,57 @@ mod tests {
             matched: true,
             remote: false,
         });
+    }
+
+    #[test]
+    fn local_playback_forecasts_use_reader_age_and_keep_all_delivery_stages() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(1);
+        let e = &mut rows[0];
+        e.phase = Phase::LocalChecks;
+        e.archive_bytes = 200 * GB;
+        e.since = AT - 24_000;
+        active(e, l.ram_per_lane);
+        let make = |e: &Epoch| forecast(&c, std::slice::from_ref(e), &l, &h, &[], false, AT);
+        let cold = make(e)?;
+        assert!(cold.epochs[0].plan_only);
+        e.sample.local_playback = Some(crate::engine::local_playback::example(AT));
+        let live = make(e)?;
+        let f = &live.epochs[0];
+        assert!(!f.plan_only);
+        assert_eq!(f.phase_eta, AT + 900);
+        let history = (0..10)
+            .map(|n| {
+                let mut row = obs(n);
+                row.car = e.car_bytes;
+                row.profile = e.profile.clone();
+                row.warmup = e.warmup_slots;
+                row.seconds
+                    .insert(Phase::LocalChecks, if n < 5 { 100 } else { 200 });
+                row
+            })
+            .collect::<Vec<_>>();
+        let warm = forecast(&c, std::slice::from_ref(e), &l, &h, &history, false, AT)?;
+        assert_eq!(warm.epochs[0].phase_eta, AT + 900);
+        assert_eq!(f.reserve, cold.epochs[0].reserve);
+        assert_eq!(f.observed_pct(e), None);
+        assert_eq!(
+            f.stages.iter().map(|s| s.phase).collect::<Vec<_>>(),
+            [
+                Phase::LocalChecks,
+                Phase::Upload,
+                Phase::Readback,
+                Phase::Playback,
+                Phase::Commit
+            ]
+        );
+        e.owner.as_mut().unwrap().matched = false;
+        assert!(make(e)?.epochs[0].plan_only);
+        e.owner.as_mut().unwrap().matched = true;
+        e.sample.at -= 46;
+        assert!(make(e)?.epochs[0].plan_only);
+        e.phase = Phase::Playback;
+        assert!(e.local_playback(AT).is_none());
+        Ok(())
     }
 
     fn generating(e: &mut Epoch, l: &Limits) {

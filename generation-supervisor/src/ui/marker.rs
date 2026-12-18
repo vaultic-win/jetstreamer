@@ -37,8 +37,16 @@ pub(super) struct Position {
     warmup: bool,
 }
 
-impl Position {
-    fn new(e: &Epoch, mark: ReplayMark, live: bool) -> Option<Self> {
+// Both plain diagnostic meters and incident markers must use the same
+// execution position, including when the input stream is ahead of playback.
+struct ReplayRange {
+    warm: u64,
+    start: u64,
+    end: u64,
+    slot: Option<u64>,
+}
+impl ReplayRange {
+    fn new(e: &Epoch, live: bool) -> Option<Self> {
         let start = e.epoch.checked_mul(SLOTS)?;
         let warm = start.checked_sub(e.warmup_slots)?;
         let through = e.private_tail.map_or(e.epoch, |p| p.through);
@@ -46,9 +54,6 @@ impl Position {
             return None;
         }
         let end = through.checked_add(1)?.checked_mul(SLOTS)?;
-        if !(warm..end).contains(&mark.slot) {
-            return None;
-        }
         // Firehose notifications can run ahead of verification. When an
         // execution channel exists, do not fall back to the input high-water
         // mark even if no entry has been applied or the trace is stale.
@@ -62,6 +67,26 @@ impl Position {
                 .filter(|&n| e.sample.target == Some(if n < start { start - 1 } else { end - 1 })),
         }
         .filter(|n| live && (warm..end).contains(n));
+        Some(Self {
+            warm,
+            start,
+            end,
+            slot,
+        })
+    }
+}
+
+impl Position {
+    fn new(e: &Epoch, mark: ReplayMark, live: bool) -> Option<Self> {
+        let ReplayRange {
+            warm,
+            start,
+            end,
+            slot,
+        } = ReplayRange::new(e, live)?;
+        if !(warm..end).contains(&mark.slot) {
+            return None;
+        }
         // Use the failed stage's scale during setup. Once a warmup failure
         // has been passed, keep it at the left edge of the recording bar.
         let warmup = mark.slot < start && slot.is_none_or(|n| n < start);
@@ -163,6 +188,17 @@ impl Position {
 }
 
 impl View {
+    pub(super) fn diagnostic_pct(&self, e: &Epoch) -> Option<f64> {
+        let range = ReplayRange::new(e, self.fresh_replay_sample(e))?;
+        let slot = range.slot?;
+        let (first, end) = if slot < range.start {
+            (range.warm, range.start)
+        } else {
+            (range.start, range.end)
+        };
+        Some((100. * (slot - first + 1) as f64 / (end - first) as f64).min(99.9))
+    }
+
     pub(super) fn replay_position(&self, e: &Epoch) -> Option<Position> {
         let mark = self.repairs.get(&e.epoch)?.mark?;
         Position::new(e, mark, self.fresh_replay_sample(e))
@@ -187,6 +223,33 @@ impl View {
 pub(super) struct Bar {
     pub(super) text: String,
     color: Color,
+}
+
+impl Bar {
+    /// Fit the percentage before allocating space for the gauge. The
+    /// current stage and ETA live in separate columns even on small screens.
+    pub(super) fn measured(percent: f64, room: usize, local: bool) -> (Option<Self>, String) {
+        let mut value = pct(percent);
+        if local && room >= value.len() + 8 {
+            value.push_str(" read");
+        }
+        let width = room.saturating_sub(value.len() + 1).min(21);
+        if width < 2 {
+            return (None, value);
+        }
+        let fill = meter(percent, width);
+        let mut text = format!("{fill} {value}");
+        if local && text.chars().count() + " · local playback".chars().count() <= room {
+            text.push_str(" · local playback");
+        }
+        (
+            Some(Self {
+                text: fill,
+                color: AQUA,
+            }),
+            text,
+        )
+    }
 }
 
 impl Item {

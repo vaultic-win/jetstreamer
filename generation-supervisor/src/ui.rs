@@ -1346,6 +1346,16 @@ impl View {
             ),
         }
     }
+    fn measured_pct(&self, e: &Epoch) -> Option<f64> {
+        // An upload can switch to readback between plans. The delivery
+        // guardian resets these counters and only emits them for that phase.
+        if matches!(e.phase, Phase::Upload | Phase::Readback) && self.fresh_replay_sample(e) {
+            let (n, total) = (e.sample.bytes?, e.sample.total?);
+            return (total > 0 && n <= total && total == e.archive_bytes)
+                .then(|| (100. * n as f64 / total as f64).min(99.9));
+        }
+        self.forecast(e)?.observed_pct(e)
+    }
     fn progress(&self, e: &Epoch) -> String {
         if e.delivery_complete() {
             return "100%".into();
@@ -1353,9 +1363,12 @@ impl View {
         if ready(e) && !admitted(e) {
             return "—".into();
         }
-        self.forecast(e)
-            .and_then(|f| f.observed_pct(e))
-            .map_or_else(|| "—".into(), pct)
+        if !self.stale()
+            && let Some(reader) = e.local_playback(self.at)
+        {
+            return format!("{} read", pct(reader.percent()));
+        }
+        self.measured_pct(e).map_or_else(|| "—".into(), pct)
     }
     fn schedule(&self, e: &Epoch) -> String {
         if e.delivery_complete() {
@@ -1639,6 +1652,14 @@ impl View {
                 self.diagnostic_summary(e)
             ));
         }
+        if !self.stale()
+            && let Some(reader) = e.local_playback(self.at)
+        {
+            lines.push(format!(
+                "Local playback   {} read · data may be buffered ahead of verification",
+                pct(reader.percent())
+            ));
+        }
         if let Some(cursor) = e.sample.execution {
             let slot = |n: Option<u64>| n.map(grouped).unwrap_or_else(|| "—".into());
             lines.push(format!(
@@ -1776,7 +1797,10 @@ impl View {
             .forecast(e)
             .filter(|f| !e.delivery_complete() && !f.stages.is_empty())
         {
-            if !f.assumption.is_empty() && f.assumption.trim() != e.reason.trim() {
+            if !f.assumption.is_empty()
+                && f.assumption.trim() != e.reason.trim()
+                && !(e.phase == Phase::LocalChecks && e.sample.local_playback.is_some())
+            {
                 lines.push(format!("Assumption    {}", label(&f.assumption)));
             }
             lines.push(format!(
@@ -1801,7 +1825,17 @@ impl View {
                     lines.push(format!("Size model    {}", assumptions.join("    ")));
                 }
             }
-            if f.plan_only {
+            if e.phase == Phase::LocalChecks && e.sample.local_playback.is_some() {
+                if !self.stale()
+                    && e.local_playback(self.at)
+                        .and_then(|p| p.remaining(self.at))
+                        .is_some()
+                {
+                    lines.push("ETA uses the slowest remaining reader. Acceptance requires the final verification receipt.".into());
+                } else {
+                    lines.push("Waiting for fresh movement from each remaining reader.".into());
+                }
+            } else if f.plan_only {
                 lines.push(
                     "Live ETA unknown. The schedule below reserves time for planning.".into(),
                 );
@@ -4115,6 +4149,57 @@ mod tests {
         assert!(clocks(&view).ends_with("ETA —"));
         view.controller = None;
         assert_eq!(clocks(&view), "Stage elapsed —    ETA —");
+        Ok(())
+    }
+
+    #[test]
+    fn local_playback_replaces_exhausted_model_eta_and_expires_without_delivery_credit()
+    -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut view = View::read(&reader)?;
+        let now = view.plan.as_ref().unwrap().at;
+        view.at = now;
+        view.controller = Some(1);
+        view.owners_checked = Some(now);
+        let (_, worker) = traffic_fixture()?;
+        let e = &mut view.epochs[1];
+        e.phase = Phase::LocalChecks;
+        e.owner = worker.owner;
+        e.since = now - 24_000;
+        e.operation = Some(Uuid::new_v4());
+        e.sample.at = now;
+        e.sample.local_playback = Some(engine::local_playback::example(now));
+        let f = view.forecasts.get_mut(&202).unwrap();
+        f.stages[0].phase = Phase::LocalChecks;
+        f.plan_only = true;
+        let row = |v: &View| {
+            v.lanes(216)
+                .items
+                .into_iter()
+                .find(|i| i.key == "epoch:202")
+                .unwrap()
+        };
+        let item = row(&view);
+        assert!(
+            item.rows[0].contains("80.8% read · local playback"),
+            "{:?}",
+            item.rows
+        );
+        assert_eq!(item.bar.as_ref().unwrap().text, meter(80.769, 21));
+        assert!(item.detail[1].ends_with("ETA 15m 00s"));
+        assert!(!item.detail.join(" ").contains("Live ETA unknown"));
+        assert!(!view.epochs[1].delivery_complete());
+        view.at += 12;
+        assert!(row(&view).detail[1].ends_with("ETA 14m 48s"));
+        view.at += 34;
+        assert!(row(&view).detail[1].ends_with("ETA —"));
+        assert!(!row(&view).rows[0].contains("80.8%"));
+        view.at = now;
+        view.forecasts.get_mut(&202).unwrap().plan_only = false;
+        view.epochs[1].sample.local_playback = Some(state::LocalPlayback::Unavailable);
+        assert!(row(&view).detail[1].ends_with("ETA —"));
+        assert!(!row(&view).rows[0].contains("80.8%"));
         Ok(())
     }
 

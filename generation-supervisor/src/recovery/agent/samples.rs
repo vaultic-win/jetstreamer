@@ -1,4 +1,5 @@
-//! Controller-only spot checks on authenticated, previously verified R2 pairs.
+//! Controller spot checks on authenticated, previously verified R2 pairs.
+//! The monitor also uses the framing parser to locate local reader partitions.
 //! Only sparse, independently decodable archive buckets enter the offline sandbox.
 //! A successful sample says nothing about the rest of the archive.
 use crate::{r2, state::sha};
@@ -302,7 +303,13 @@ fn header_len(prefix: &[u8]) -> Result<u64> {
     Ok(size + (prefix.len() - rest.len()) as u64)
 }
 
-fn choose(epoch: u64, head: &[u8], footer: &Footer, index: &[u8]) -> Result<Bucket> {
+fn visit_buckets(
+    epoch: u64,
+    head: &[u8],
+    footer: &Footer,
+    index: &[u8],
+    mut visit: impl FnMut(Bucket),
+) -> Result<()> {
     ensure!(
         header_len(head)? == head.len() as u64,
         "unexpected archive header length"
@@ -311,7 +318,8 @@ fn choose(epoch: u64, head: &[u8], footer: &Footer, index: &[u8]) -> Result<Buck
     integer(&mut fields)?;
     let version = integer(&mut fields)?;
     let width = integer(&mut fields)?;
-    let start = epoch * SLOTS;
+    let start = epoch.checked_mul(SLOTS).context("epoch overflow")?;
+    let end = start.checked_add(SLOTS).context("slot range overflow")?;
     ensure!(
         (1..=u16::MAX as u64).contains(&width)
             && integer(&mut fields)? == epoch
@@ -331,7 +339,6 @@ fn choose(epoch: u64, head: &[u8], footer: &Footer, index: &[u8]) -> Result<Buck
         "archive bucket count mismatch"
     );
     let mut offset = head.len() as u64;
-    let mut eligible = Vec::new();
     for number in 0..footer.count {
         let first = integer(&mut src)?;
         let here = integer(&mut src)?;
@@ -341,21 +348,81 @@ fn choose(epoch: u64, head: &[u8], footer: &Footer, index: &[u8]) -> Result<Buck
             "noncontiguous or invalid archive bucket"
         );
         offset = offset.checked_add(len).context("bucket overflow")?;
-        if len <= MAX_BUCKET {
-            eligible.push(Bucket {
-                number,
-                first,
-                slots: width.min(start + SLOTS - first),
-                offset: here,
-                len,
-            });
-        }
+        visit(Bucket {
+            number,
+            first,
+            slots: width.min(end - first),
+            offset: here,
+            len,
+        });
     }
     ensure!(
         src.is_empty() && offset == footer.offset,
         "archive index does not cover bucket region"
     );
+    Ok(())
+}
+
+fn choose(epoch: u64, head: &[u8], footer: &Footer, index: &[u8]) -> Result<Bucket> {
+    let mut eligible = Vec::new();
+    visit_buckets(epoch, head, footer, index, |bucket| {
+        if bucket.len <= MAX_BUCKET {
+            eligible.push(bucket);
+        }
+    })?;
     Ok(eligible[random(eligible.len() as u64)? as usize])
+}
+
+/// Byte spans assigned by firehose_horizon::partition_buckets for a full
+/// epoch. Positional reads leave the worker's file position untouched. This
+/// validates the layout for an estimate only, never the payload or playback.
+pub(crate) fn local_playback_extents(
+    file: &File,
+    epoch: u64,
+    threads: usize,
+) -> Result<Vec<std::ops::Range<u64>>> {
+    let meta = file.metadata()?;
+    let size = meta.len();
+    ensure!(
+        meta.is_file() && (FOOTER + 18..=5 << 40).contains(&size),
+        "invalid local archive size or type"
+    );
+    let mut tail = [0; FOOTER as usize];
+    file.read_exact_at(&mut tail, size - FOOTER)?;
+    let f = footer(&tail, size)?;
+    ensure!(
+        (1..=32).contains(&threads) && threads <= f.count as usize,
+        "invalid or empty playback partition"
+    );
+    let mut prefix = [0; 17];
+    file.read_exact_at(&mut prefix, 0)?;
+    let len = header_len(&prefix)?;
+    ensure!(len > 17 && len < f.offset, "bad archive framing");
+    let mut head = vec![0; len as usize];
+    head[..17].copy_from_slice(&prefix);
+    file.read_exact_at(&mut head[17..], 17)?;
+    let mut index = vec![0; f.len as usize];
+    file.read_exact_at(&mut index, f.offset)?;
+    ensure!(xxh64(&index, 0) == f.hash, "local index checksum mismatch");
+
+    // Give one extra bucket to each of the first remainder workers.
+    let per = f.count as usize / threads;
+    let remainder = f.count as usize % threads;
+    let mut ranges = Vec::with_capacity(threads);
+    let mut start = len;
+    visit_buckets(epoch, &head, &f, &index, |bucket| {
+        let n = ranges.len() + 1;
+        if bucket.number as usize + 1 == n * per + n.min(remainder) {
+            let end = bucket.offset + bucket.len;
+            ranges.push(start..end);
+            start = end;
+        }
+    })?;
+    ensure!(
+        ranges.len() == threads && start == f.offset,
+        "incomplete playback coverage"
+    );
+    Ok(ranges)
 }
 
 fn payload(bucket: Bucket, frame: &[u8]) -> Result<(u64, &[u8])> {
@@ -867,6 +934,83 @@ pub(super) mod tests {
             }
         }
         v
+    }
+
+    // Eight unequal frames, the last covering only 12,000 slots. Sparse
+    // payloads exercise just the same framing reads as the live monitor.
+    fn indexed_file(gap: bool) -> Result<(File, Vec<u64>)> {
+        let start = SLOTS * 201;
+        let fields = ints(&[2, 60000, 201, start, SLOTS, 42, 1, 0, 0, 0]);
+        let mut head = b"JSHZN1\0\0".to_vec();
+        head.push(fields.len() as u8);
+        head.extend(fields);
+        let file = tempfile::tempfile()?;
+        file.write_all_at(&head, 0)?;
+        let mut index = ints(&[8]);
+        let mut bounds = vec![head.len() as u64];
+        for i in 0..8 {
+            let here = *bounds.last().unwrap();
+            let len = 1000 + i * 17;
+            index.extend(ints(&[
+                start + i * 60000,
+                here + u64::from(gap && i == 2),
+                len,
+            ]));
+            bounds.push(here + len);
+        }
+        let offset = bounds[8];
+        let mut tail = Vec::new();
+        for v in [offset, index.len() as u64, 8, xxh64(&index, 0), 0] {
+            tail.extend(v.to_le_bytes());
+        }
+        tail.extend(b"\0\0NZHSJ1");
+        file.write_all_at(&index, offset)?;
+        file.write_all_at(&tail, offset + index.len() as u64)?;
+        Ok((file, bounds))
+    }
+
+    #[test]
+    fn local_playback_extents_match_balanced_bucket_groups_without_seeking() -> Result<()> {
+        use std::io::Seek;
+        let (mut file, b) = indexed_file(false)?;
+        file.seek(std::io::SeekFrom::Start(555))?;
+        for (threads, cuts) in [
+            (1, vec![0, 8]),
+            (3, vec![0, 3, 6, 8]),
+            (4, vec![0, 2, 4, 6, 8]),
+            (5, vec![0, 2, 4, 6, 7, 8]),
+        ] {
+            let expected: Vec<_> = cuts.windows(2).map(|v| b[v[0]]..b[v[1]]).collect();
+            assert_eq!(local_playback_extents(&file, 201, threads)?, expected);
+        }
+        assert_eq!(file.stream_position()?, 555);
+        Ok(())
+    }
+
+    #[test]
+    fn local_playback_extents_reject_unbound_or_invalid_layouts() -> Result<()> {
+        let (file, b) = indexed_file(false)?;
+        for (epoch, threads) in [
+            (201, 0),
+            (201, 9),
+            (201, usize::MAX),
+            (202, 4),
+            (u64::MAX, 4),
+        ] {
+            assert!(local_playback_extents(&file, epoch, threads).is_err());
+        }
+        assert!(local_playback_extents(&indexed_file(true)?.0, 201, 4).is_err());
+        let n = file.metadata()?.len();
+        for pos in [0, 9, b[8], n - FOOTER + 8, n - FOOTER + 24, n - 1] {
+            let mut byte = [0];
+            file.read_exact_at(&mut byte, pos)?;
+            file.write_all_at(&[byte[0] ^ 1], pos)?;
+            assert!(local_playback_extents(&file, 201, 4).is_err());
+            file.write_all_at(&byte, pos)?;
+        }
+        file.set_len(FOOTER - 1)?;
+        assert!(local_playback_extents(&file, 201, 4).is_err());
+        Ok(())
     }
 
     #[test]
