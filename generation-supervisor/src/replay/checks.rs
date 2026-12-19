@@ -116,7 +116,7 @@ struct Receipt {
 }
 enum Verification<'a> {
     Identities,
-    Contents(&'a mut dyn FnMut() -> Result<()>),
+    Contents(&'a mut dyn FnMut(u64, u64, u64) -> Result<()>),
 }
 
 fn b64(path: &Path) -> String {
@@ -273,12 +273,16 @@ impl ReplayPlan {
     /// controller restart. The caller must prove the OS invocation and guard
     /// have both succeeded and drained before consuming this evidence.
     pub fn finish(&self) -> Result<Archive> {
-        self.finish_checked(|| Ok(()))
+        self.finish_checked(|_, _, _| Ok(()))
     }
 
     /// As [Self::finish], checking the guardian before each 1 MiB chunk and
-    /// after the last read of every archive, including a private tail.
-    pub(crate) fn finish_checked(&self, mut guard: impl FnMut() -> Result<()>) -> Result<Archive> {
+    /// after the last read of every archive, including a private tail. Each
+    /// callback reports that member's epoch, bytes hashed and expected length.
+    pub(crate) fn finish_checked(
+        &self,
+        mut guard: impl FnMut(u64, u64, u64) -> Result<()>,
+    ) -> Result<Archive> {
         self.validate()?;
         if source::modern_epoch(self.epoch) {
             return self.finish_agave(&mut guard);
@@ -415,7 +419,9 @@ impl ReplayPlan {
         if let Verification::Contents(guard) = mode {
             for member in &r.outcome.members {
                 let path = out.join(format!("epoch-{}.jet", member.epoch));
-                let archive = files::measure_checked(&path, None, guard)?;
+                let archive = files::measure_progress(&path, None, |read| {
+                    guard(member.epoch, read, member.committed_archive.length)
+                })?;
                 ensure!(
                     archive.sha256 == member.archive_sha256
                         && archive.identity == member.committed_archive,
@@ -876,7 +882,7 @@ impl ReplayPlan {
                 && jobs[0].args[9] == archive.terminal_blockhash,
             "local archive changed or terminal differs"
         );
-        self.recheck_retained(archive, Verification::Contents(&mut || Ok(())))?;
+        self.recheck_retained(archive, Verification::Contents(&mut |_, _, _| Ok(())))?;
         let bytes = files::small(&self.report_path(), 1 << 20)?;
         let report: Value = serde_json::from_slice(&bytes)?;
         let plugin = &jobs[1];

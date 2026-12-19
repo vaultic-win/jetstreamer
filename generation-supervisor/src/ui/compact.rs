@@ -605,6 +605,12 @@ impl View {
         if state == LaneState::Seen || self.live_reader(e).is_some() {
             return ("—".into(), None);
         }
+        if checking_local(e) {
+            let elapsed = self
+                .local_scan(e)
+                .map_or_else(|| "—".into(), |scan| duration(self.at - scan.since));
+            return (elapsed, None);
+        }
         let verifying = e
             .sample
             .verifying_since
@@ -722,6 +728,8 @@ impl View {
     fn live_item(&self, e: &Epoch, width: usize, totals: &mut LocalTotals) -> (Item, Option<i64>) {
         let state = self.lane_state(e);
         let stale = state == LaneState::Seen;
+        let checking = checking_local(e);
+        let scan = self.local_scan(e);
         let recent = e.sample.at > 0 && (0..=180).contains(&self.at.saturating_sub(e.sample.at));
         let name = self.row_phase(e);
         let verifying = e
@@ -769,7 +777,7 @@ impl View {
             e.sample.jet_bytes.filter(|_| current)
         };
         // Only production pairs contribute to the weighted total.
-        let sizes = planner::replay_sizes(e, jet).or_else(|| {
+        let sizes = planner::replay_sizes(e, jet.filter(|_| !checking)).or_else(|| {
             // During delivery the archive is complete, even while the publisher
             // is verifying it. Never extrapolate from a changed or partial JET.
             (matches!(
@@ -807,17 +815,22 @@ impl View {
             }
             // The footer measures work on this host, including diagnostics.
             // Forecasts and production counts use their own evidence.
-            // Upload still consumes local resources. Inapplicable rates
+            // Upload and checks still consume resources. Inapplicable rates
             // should neither add throughput nor mark the total partial.
-            totals.add(bytes, (e.phase != Phase::Upload).then_some(rates), width);
+            totals.add(
+                bytes,
+                (!checking && e.phase != Phase::Upload).then_some(rates),
+                width,
+            );
             Group::Server
         };
         let [disk, ram, jet, car, snapshot, anon, file] =
             bytes.map(|n| n.map_or_else(|| "—".into(), size));
-        let position = matches!(e.phase, Phase::Warmup | Phase::Generate | Phase::Repair)
-            .then(|| self.replay_position(e))
-            .flatten();
-        let measured = if !current || verifying.is_some() || position.is_some() {
+        let position = (!checking
+            && matches!(e.phase, Phase::Warmup | Phase::Generate | Phase::Repair))
+        .then(|| self.replay_position(e))
+        .flatten();
+        let measured = if checking || !current || verifying.is_some() || position.is_some() {
             None
         } else if diagnostic_replay(e) {
             self.diagnostic_pct(e)
@@ -834,6 +847,14 @@ impl View {
             self.diagnostic_progress(e)
         } else if stale {
             "Owner stale".to_owned()
+        } else if let Some(scan) = scan {
+            scan_progress(scan)
+        } else if checking {
+            if !recent && e.sample.at > 0 {
+                "Stale".into()
+            } else {
+                "Awaiting sample".into()
+            }
         } else if verifying.is_some() {
             "Checksum pending".into()
         } else if measured.is_some() || (current && position.is_some() && e.sample.slot.is_some()) {
@@ -915,6 +936,18 @@ impl View {
         }
         metrics.progress = &progress;
         let mut row = metrics.row(width);
+        // Small tables have no progress column or only enough space for a
+        // percentage. Keep both byte counts together ahead of resource data.
+        if let Some(scan) = scan {
+            let counts = scan_progress(scan);
+            if !row.contains(&counts) || !row.contains(&name) {
+                let warning = if width < 86 && r2_warning { "R2! " } else { "" };
+                row = format!(
+                    "{}{warning}{name}  {counts}  {elapsed} elapsed  Disk {disk}  RAM {ram}",
+                    metrics.prefix(width)
+                );
+            }
+        }
         if !stale && let Some((t, _)) = self.traffic_sample(e) {
             // A public reader reports a service deadline and CPU, never a
             // measured byte fraction from TCP traffic.
@@ -1622,6 +1655,114 @@ mod metric_tests {
         e.sample.resident = 15 * planner::GB;
         e.sample.ram = Some(4 * planner::GB);
         Ok((v, e))
+    }
+
+    #[test]
+    fn guardian_reads_are_visible_without_replay_or_transfer_credit() -> Result<()> {
+        let (v, mut e) = reporting_failure()?;
+        e.private_tail = Some(crate::replay::PrivateTail {
+            through: 290,
+            index_and_log_bytes: 123,
+        });
+        e.sample.target = Some(291 * planner::SLOTS - 1);
+        e.sample.jet_bytes = Some(planner::GB);
+        e.car_bytes = 8 * planner::GB;
+        e.sample.tx = Some(570);
+        e.sample.bps = Some(3_000_000.);
+        for (phase, archive, name) in [
+            (Phase::Acquire, None, "Check snapshot"),
+            (Phase::Warmup, None, "Check snapshot"),
+            (Phase::Warmup, Some(289), "Check 289 JET"),
+            (Phase::Generate, Some(290), "Check 290 JET"),
+        ] {
+            e.phase = phase;
+            let acquire = phase == Phase::Acquire;
+            e.sample.verifying_since = acquire.then_some(v.at - 15);
+            e.sample.bytes = acquire.then_some(2 * planner::GB);
+            e.sample.total = acquire.then_some(8 * planner::GB);
+            e.sample.local_scan = Some(state::LocalScan {
+                archive,
+                read: 2 * planner::GB,
+                total: 8 * planner::GB,
+                since: v.at - 15,
+            });
+            for width in [55, 77, 120, 160, 216] {
+                let mut totals = LocalTotals::default();
+                let (item, eta) = v.live_item(&e, width, &mut totals);
+                let row = &item.rows[0];
+                assert!(row.chars().count() <= width);
+                assert!(row.contains("R2!") && row.contains(name), "{row}");
+                assert!(row.contains("2.0GB / 8.0GB read"), "{row}");
+                assert!(eta.is_none() && item.bar.is_none());
+                let detail = item.detail.join(" ");
+                assert!(detail.contains("Stage elapsed 15s    ETA —"));
+                assert!(detail.contains("2,000,000,000 / 8,000,000,000 bytes"));
+                assert_eq!(detail.matches("2.0GB / 8.0GB").count(), 1);
+                for hidden in [
+                    "Checksum pending",
+                    "MB/s",
+                    "3.50",
+                    "1,234",
+                    "570 tx",
+                    "Slot ",
+                ] {
+                    assert!(
+                        !row.contains(hidden) && !detail.contains(hidden),
+                        "{detail}"
+                    );
+                }
+                assert_eq!(totals.rates, [None, None]);
+                assert_eq!(totals.written, 0);
+                assert_eq!(totals.bytes[1], Some(4 * planner::GB));
+                if width < 135 {
+                    assert!(!totals.partial);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn local_read_counters_require_a_fresh_matching_guardian_and_file() -> Result<()> {
+        let (mut v, mut e) = reporting_failure()?;
+        e.sample.local_scan = Some(state::LocalScan {
+            archive: Some(e.epoch),
+            read: 128,
+            total: 512,
+            since: v.at - 5,
+        });
+        let visible = |v: &View, e: &Epoch| {
+            let (item, _) = v.live_item(e, 160, &mut LocalTotals::default());
+            let counts = "128B / 512B read";
+            assert_eq!(
+                item.rows[0].contains(counts),
+                item.detail.join(" ").contains(counts)
+            );
+            item.rows[0].contains(counts)
+        };
+        assert!(visible(&v, &e));
+        for corrupt in [
+            |e: &mut Epoch| e.owner.as_mut().unwrap().matched = false,
+            |e: &mut Epoch| e.owner.as_mut().unwrap().remote = true,
+            |e: &mut Epoch| e.owner.as_mut().unwrap().host = "other".into(),
+            |e: &mut Epoch| e.operation = None,
+            |e: &mut Epoch| e.held = true,
+            |e: &mut Epoch| e.sample.at += 1,
+            |e: &mut Epoch| e.sample.local_scan.as_mut().unwrap().archive = Some(290),
+            |e: &mut Epoch| e.sample.local_scan.as_mut().unwrap().read = 513,
+            |e: &mut Epoch| e.sample.local_scan.as_mut().unwrap().since += 6,
+        ] {
+            let mut other = e.clone();
+            corrupt(&mut other);
+            assert!(!visible(&v, &other));
+        }
+        v.at += 181;
+        v.owners_checked = Some(v.at);
+        assert!(!visible(&v, &e));
+        e.sample.at = v.at;
+        v.controller = None;
+        assert!(!visible(&v, &e));
+        Ok(())
     }
 
     #[test]

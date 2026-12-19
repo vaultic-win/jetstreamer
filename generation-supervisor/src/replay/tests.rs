@@ -783,7 +783,7 @@ fn node_invocation_uses_exact_worker_cache_and_verified_cohort() {
     bind(&p.genesis, b"bad");
     assert!(p.replay().unwrap_err().to_string().contains("genesis"));
     assert!(
-        p.replay_checked(|| panic!("snapshot read before producer checks"))
+        p.replay_checked(|_| panic!("snapshot read before producer checks"))
             .unwrap_err()
             .to_string()
             .contains("genesis")
@@ -807,6 +807,12 @@ fn snapshot_guard_can_stop_before_each_chunk_and_after_the_last_read() -> Result
     files::ensure_private(&p.root, true)?;
     bind(&p.staging_path(), &body);
     let proof = p.install_snapshot()?;
+    let mut offsets = Vec::new();
+    p.verify_snapshot_progress(|read| {
+        offsets.push(read);
+        Ok(())
+    })?;
+    assert_eq!(offsets, [0, 1 << 20, body.len() as u64]);
     for stop in 1..=3 {
         let mut calls = 0;
         let error = p

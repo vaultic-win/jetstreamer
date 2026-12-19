@@ -2204,6 +2204,7 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                         || matches!(e.sample.local_playback, Some(LocalPlayback::Reading(_)))))
                 || p.as_ref().is_some_and(|x| {
                     x.sample.at > e.sample.at
+                        || x.sample.local_scan != e.sample.local_scan
                         || (matches!(order.action, Action::Deliver { .. })
                             && x.phase == Phase::Commit
                             && now().saturating_sub(e.sample.at) >= 10)

@@ -85,6 +85,7 @@ pub(super) fn check(db: &State, cfg: &Config) -> Result<()> {
             return Ok(());
         }
         if e.owner.as_ref().is_none_or(|x| !x.matched || x.remote)
+            || e.sample.local_scan.is_some()
             || !(0..=30).contains(&(at - e.sample.at))
         {
             continue;
@@ -110,8 +111,16 @@ pub(super) fn check(db: &State, cfg: &Config) -> Result<()> {
     };
     let id = db.epoch(n)?.operation.context("missing yield order")?;
     let order = effect(db, id)?;
-    if !matches!(order.check()?, Check::Running(..)) {
+    let Check::Running(owner, progress) = order.check()? else {
         return Ok(());
+    };
+    // A selected producer may have finished while we priced the other
+    // lanes. Never request a replay yield from its checksum reader.
+    if matches!(order.action, Action::Replay) {
+        let Some(p) = progress else { return Ok(()) };
+        if p.sample.local_scan.is_some() || !p.live_child(&owner)? {
+            return Ok(());
+        }
     }
     let digest = order.digest()?;
     let decision =

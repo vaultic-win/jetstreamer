@@ -235,8 +235,20 @@ pub struct ReadbackClock {
     pub elapsed_ms: u64,
 }
 
+/// Local guardian reads never count as replayed slots, downloads or R2 checks.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocalScan {
+    /// None for the bootstrap, otherwise the archive member being checked.
+    pub archive: Option<u64>,
+    pub read: u64,
+    pub total: u64,
+    pub since: i64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 pub struct Sample {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_scan: Option<LocalScan>,
     /// Last useful advancement seen by the private guardian, never a poll time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostic_progress_at: Option<i64>,

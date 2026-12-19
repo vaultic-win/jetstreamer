@@ -31,7 +31,10 @@ struct AgaveReceipt {
 }
 
 impl ReplayPlan {
-    pub(super) fn finish_agave(&self, guard: &mut dyn FnMut() -> Result<()>) -> Result<Archive> {
+    pub(super) fn finish_agave(
+        &self,
+        guard: &mut dyn FnMut(u64, u64, u64) -> Result<()>,
+    ) -> Result<Archive> {
         let cache = self.cache_path();
         files::ensure_private(&cache, false)?;
         let path = cache.join("agave-receipt.json");
@@ -117,7 +120,9 @@ impl ReplayPlan {
         };
         check()?;
         if let Verification::Contents(guard) = mode {
-            let actual = files::measure_checked(&r.archive_path, None, guard)?;
+            let actual = files::measure_progress(&r.archive_path, None, |read| {
+                guard(self.epoch, read, r.archive.length)
+            })?;
             ensure!(
                 actual.identity == r.archive && actual.sha256 == r.archive_sha256,
                 "Agave archive checksum mismatch"

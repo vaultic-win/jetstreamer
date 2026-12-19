@@ -237,13 +237,13 @@ impl ReplayPlan {
     /// Construct a producer command only after all immutable inputs have been
     /// checked. No fallback to unpinned gcloud downloads or ambient worker paths.
     pub fn replay(&self) -> Result<Job> {
-        self.replay_checked(|| Ok(()))
+        self.replay_checked(|_| Ok(()))
     }
 
     /// As [Self::replay], checking the guardian before each 1 MiB snapshot
     /// chunk and after the last read. An error stops before preparing output.
-    pub(crate) fn replay_checked(&self, guard: impl FnMut() -> Result<()>) -> Result<Job> {
-        self.prepare_replay(|| self.verify_snapshot_checked(guard).map(|_| ()))
+    pub(crate) fn replay_checked(&self, guard: impl FnMut(u64) -> Result<()>) -> Result<Job> {
+        self.prepare_replay(|| self.verify_snapshot_progress(guard).map(|_| ()))
     }
 
     pub(crate) fn diagnostic_replay(

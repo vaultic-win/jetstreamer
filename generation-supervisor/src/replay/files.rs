@@ -254,10 +254,18 @@ pub(super) fn measure_checked(
     snapshot: Option<&Snapshot>,
     guard: &mut dyn FnMut() -> Result<()>,
 ) -> Result<FileProof> {
-    let (proof, file) = measure_open(path, snapshot, |_| guard())?;
+    measure_progress(path, snapshot, |_| guard())
+}
+
+pub(super) fn measure_progress(
+    path: &Path,
+    snapshot: Option<&Snapshot>,
+    mut guard: impl FnMut(u64) -> Result<()>,
+) -> Result<FileProof> {
+    let (proof, file) = measure_open(path, snapshot, &mut guard)?;
     // The final read may have blocked. Check again before accepting the
     // digest, then rebind the open descriptor and name across the callback.
-    guard()?;
+    guard(proof.bytes)?;
     unchanged(path, &file, &proof.identity)?;
     Ok(proof)
 }
@@ -480,7 +488,12 @@ impl ReplayPlan {
     // The recovery journal precedes rename. A crash can leave the source,
     // the isolated file, or just the journal. Keep the receipt in the
     // attempt's private evidence directory so a later valid input can park.
-    fn finish_interruption(&self, directory: &File, token: uuid::Uuid) -> Result<()> {
+    fn finish_interruption(
+        &self,
+        directory: &File,
+        token: uuid::Uuid,
+        guard: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<()> {
         let dir = self.snapshot_dir();
         ensure!(
             self.managed_download() && !self.root.starts_with(&dir),
@@ -531,6 +544,7 @@ impl ReplayPlan {
                 let (source, id) = open(&r.path)?;
                 let _held = RecoveryLock::acquire(&source)?;
                 ensure!(id == r.staged, "interrupted staging file changed");
+                guard()?;
                 unchanged(&intent, &claim, &claim_id)?;
                 unchanged(&path, &record, &record_id)?;
                 current_dir()?;
@@ -549,14 +563,17 @@ impl ReplayPlan {
                 original.changed_nanoseconds = id.changed_nanoseconds;
                 ensure!(original == id, "isolated download changed");
                 if let Some(bad) = &r.rejected {
-                    let err = measure(&r.parked, Some(&self.snapshot))
+                    let err = measure_checked(&r.parked, Some(&self.snapshot), guard)
                         .err()
                         .context("isolated snapshot has valid bytes")?;
                     ensure!(
-                        err.downcast_ref::<BadChecksum>() == Some(bad),
+                        err.downcast::<BadChecksum>()? == *bad,
                         "checksum failure did not reproduce"
                     );
                 }
+                // A rejected checksum returns before the successful-read guard.
+                // Check again after the last read, before rebinding and unlinking.
+                guard()?;
                 unchanged(&intent, &claim, &claim_id)?;
                 unchanged(&path, &record, &record_id)?;
                 current_dir()?;
@@ -588,17 +605,38 @@ impl ReplayPlan {
     /// attempt and private directory inode. Never trust the SDK's filename
     /// alone. Unknown files and full-sized checksum failures are preserved.
     pub fn recover_download(&self) -> Result<Option<FileProof>> {
-        self.reconcile_staging(false)
+        self.recover_download_checked(|| Ok(()))
+    }
+
+    pub(crate) fn recover_download_checked(
+        &self,
+        mut guard: impl FnMut() -> Result<()>,
+    ) -> Result<Option<FileProof>> {
+        self.reconcile_staging(false, &mut guard)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn completed_download(&self, metadata: &[u8]) -> Result<FileProof> {
+        self.completed_download_checked(metadata, || Ok(()))
     }
 
     /// Only the executor that just drained this download can discard a
     /// checksum-invalid full write. Keep the integrity failure visible.
-    pub(crate) fn completed_download(&self, metadata: &[u8]) -> Result<FileProof> {
+    pub(crate) fn completed_download_checked(
+        &self,
+        metadata: &[u8],
+        mut guard: impl FnMut() -> Result<()>,
+    ) -> Result<FileProof> {
         self.accept_preflight(metadata)?;
-        self.reconcile_staging(true)?.context("incomplete download")
+        self.reconcile_staging(true, &mut guard)?
+            .context("incomplete download")
     }
 
-    fn reconcile_staging(&self, just_downloaded: bool) -> Result<Option<FileProof>> {
+    fn reconcile_staging(
+        &self,
+        just_downloaded: bool,
+        guard: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<Option<FileProof>> {
         ensure!(
             self.bootstrap_handoff.is_none(),
             "local bootstrap requires handoff"
@@ -637,7 +675,7 @@ impl ReplayPlan {
                     && token.get_version_num() == 4
                     && token.to_string() == id
                 {
-                    self.finish_interruption(&directory, token)?;
+                    self.finish_interruption(&directory, token, guard)?;
                 }
             }
         }
@@ -653,7 +691,7 @@ impl ReplayPlan {
             return Ok(None);
         };
         if path == target {
-            return self.verify_snapshot().map(Some);
+            return self.verify_snapshot_checked(guard).map(Some);
         }
         ensure!(
             !just_downloaded || path == self.staging_path(),
@@ -676,7 +714,7 @@ impl ReplayPlan {
         );
         unchanged(&intent, &claim, &claim_id)?;
         let rejected = if id.length == self.snapshot.size {
-            match self.install_from(&path) {
+            match self.install_from(&path, guard) {
                 Ok(proof) => return Ok(Some(proof)),
                 Err(err) if just_downloaded && err.is::<BadChecksum>() => {
                     Some(err.downcast::<BadChecksum>()?)
@@ -693,6 +731,9 @@ impl ReplayPlan {
         // Move the known bad write to a fresh name before unlink. A changed
         // inode, link count or any metadata mismatch preserves it for review.
         // An interruption leaves only this attempt's registered artifact.
+        guard()?;
+        unchanged(&intent, &claim, &claim_id)?;
+        unchanged(&path, &file, &id)?;
         let token = uuid::Uuid::new_v4();
         let parked = dir.join(format!(".interrupted-{token}"));
         let receipt = serde_json::json!({"intent_sha256":digest(&expected),"staged":id,"path":path,"parked":parked,"rejected":rejected});
@@ -700,11 +741,12 @@ impl ReplayPlan {
             &dir.join(format!(".interrupted-{token}.json")),
             &serde_json::to_vec(&receipt)?,
         )?;
+        guard()?;
         unchanged(&intent, &claim, &claim_id)?;
         unchanged(&path, &file, &id)?;
         publish(&path, &parked)?;
         drop(_file_lock);
-        self.finish_interruption(&directory, token)?;
+        self.finish_interruption(&directory, token, guard)?;
         if let Some(err) = rejected {
             return Err(err.into());
         }
@@ -725,12 +767,16 @@ impl ReplayPlan {
         if dest.try_exists()? {
             return self.verify_snapshot();
         }
-        self.install_from(&staged)
+        self.install_from(&staged, &mut || Ok(()))
     }
 
-    fn install_from(&self, staged: &Path) -> Result<FileProof> {
+    fn install_from(
+        &self,
+        staged: &Path,
+        guard: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<FileProof> {
         let dest = self.snapshot_path();
-        let mut proof = measure(staged, Some(&self.snapshot))?;
+        let mut proof = measure_checked(staged, Some(&self.snapshot), guard)?;
         let (file, stamp) = open(staged)?;
         ensure!(
             proof.identity == stamp && stamp.uid == unsafe { libc::geteuid() },
@@ -747,6 +793,7 @@ impl ReplayPlan {
                 && before.mode & 0o7777 == 0o400,
             "staging file changed during seal"
         );
+        guard()?;
         unchanged(staged, &file, &before)?;
         publish(staged, &dest)?;
         let after = Identity::from(&file.metadata()?);
@@ -768,13 +815,116 @@ impl ReplayPlan {
         &self,
         mut guard: impl FnMut() -> Result<()>,
     ) -> Result<FileProof> {
+        self.verify_snapshot_progress(|_| guard())
+    }
+
+    pub(super) fn verify_snapshot_progress(
+        &self,
+        guard: impl FnMut(u64) -> Result<()>,
+    ) -> Result<FileProof> {
         self.validate()?;
         ensure_private(&self.snapshot_dir(), false)?;
-        let proof = measure_checked(&self.snapshot_path(), Some(&self.snapshot), &mut guard)?;
+        let proof = measure_progress(&self.snapshot_path(), Some(&self.snapshot), guard)?;
         ensure!(proof.identity.mode & 0o222 == 0, "snapshot is writable");
         if let Some(pin) = &self.bootstrap_handoff {
             ensure!(proof.sha256 == pin.file.sha256, "bootstrap SHA-256 changed");
         }
         Ok(proof)
+    }
+}
+
+#[cfg(test)]
+mod download_guard_tests {
+    use super::*;
+    use crate::replay::tests::{fixture, login, metadata};
+
+    fn staged(bytes: &[u8]) -> Result<(tempfile::TempDir, ReplayPlan, Vec<u8>)> {
+        let (tmp, plan) = fixture();
+        let [s, c, o] = [(); 3].map(|_| tmp.path().join(uuid::Uuid::new_v4().to_string()));
+        ensure_private(&s, true)?;
+        let plan = plan.with_storage(s, c, o)?;
+        let approved = serde_json::to_vec(&metadata(&plan))?;
+        plan.download(&login(), &approved)?;
+        fs::write(plan.staging_path(), bytes)?;
+        fs::set_permissions(plan.staging_path(), Permissions::from_mode(0o600))?;
+        Ok((tmp, plan, approved))
+    }
+
+    fn stop_at(call: usize) -> impl FnMut() -> Result<()> {
+        let mut n = 0;
+        move || {
+            n += 1;
+            ensure!(n != call, "guard stop");
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn guard_covers_download_install_and_recovery_of_staged_or_installed_bytes() -> Result<()> {
+        let (_tmp, plan, approved) = staged(b"snapshot bytes")?;
+        let original = identity(&plan.staging_path())?;
+        for call in [1, 2] {
+            let err = plan
+                .completed_download_checked(&approved, stop_at(call))
+                .unwrap_err();
+            assert_eq!(err.to_string(), "guard stop");
+            let err = plan.recover_download_checked(stop_at(call)).unwrap_err();
+            assert_eq!(err.to_string(), "guard stop");
+            assert_eq!(identity(&plan.staging_path())?, original);
+            assert!(!plan.snapshot_path().exists());
+        }
+        // A stop after chmod and fsync can leave an already sealed staging
+        // file. Recovery must verify it again before publishing the name.
+        let err = plan
+            .completed_download_checked(&approved, stop_at(3))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "guard stop");
+        let sealed = identity(&plan.staging_path())?;
+        assert_eq!(sealed.inode, original.inode);
+        assert_eq!(sealed.mode & 0o7777, 0o400);
+        assert!(!plan.snapshot_path().exists());
+        let proof = plan.recover_download()?.unwrap();
+        assert_eq!(proof.identity.inode, original.inode);
+        let err = plan.recover_download_checked(stop_at(2)).unwrap_err();
+        assert_eq!(err.to_string(), "guard stop");
+        assert_eq!(plan.recover_download()?, Some(proof));
+        Ok(())
+    }
+
+    #[test]
+    fn guard_stops_rejection_before_journal_and_during_isolated_recheck() -> Result<()> {
+        let wrong: &[u8] = b"snapshot wrong";
+        let (_tmp, plan, approved) = staged(wrong)?;
+        let dir = plan.snapshot_dir();
+        let err = plan
+            .completed_download_checked(&approved, stop_at(2))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "guard stop");
+        assert_eq!(fs::read(plan.staging_path())?, wrong);
+        assert_eq!(fs::read_dir(&dir)?.count(), 2);
+
+        // Interrupt after journaling and before rename. Recovery must check
+        // the guard again before isolation, during rehash and before unlink.
+        let err = plan
+            .completed_download_checked(&approved, || {
+                ensure!(fs::read_dir(&dir)?.count() == 2, "journaled");
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(err.to_string(), "journaled");
+        let err = plan.recover_download_checked(stop_at(1)).unwrap_err();
+        assert_eq!(err.to_string(), "guard stop");
+        assert_eq!(fs::read(plan.staging_path())?, wrong);
+        // The first retry starts with a staged file, the second with its
+        // parked inode. The second guard polls before and after rehash respectively.
+        for _ in 0..2 {
+            let err = plan.recover_download_checked(stop_at(2)).unwrap_err();
+            assert_eq!(err.to_string(), "guard stop");
+            assert!(!plan.staging_path().exists());
+            assert_eq!(fs::read_dir(&dir)?.count(), 3);
+        }
+        assert!(plan.recover_download()?.is_none());
+        assert_eq!(fs::read_dir(&dir)?.count(), 1);
+        Ok(())
     }
 }

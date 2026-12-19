@@ -37,6 +37,8 @@ Replace the example with the actual device paths and decimal major and minor num
 
 The guardian checks the signed `ram_floor` in bytes against host `MemAvailable` before execution and while it monitors the job, including final verification. A failed check stops the job and preserves the evidence for reconciliation. This check continues independently if the controller exits. Allow extra headroom for the validator's peak demand and filesystem cache.
 
+During a local bootstrap or replay checksum scan, the monitor shows which file the guardian is reading and the bytes checked so far. These reads earn no replay or transfer credit. In a PID 1 scope the guardian also checks limits during recovery of a staged or installed snapshot. An interrupted scan must verify the file again before accepting it.
+
 Scope limits cover the guardian and its children. The controller separately paces maintenance reads for file manifests at the lowest configured read rate, in chunks of at most 1 MiB. Pause, shutdown or lease expiry can interrupt a scan. A later attempt rechecks the files. Budget both readers when they overlap. For a hard ceiling on the controller, including metadata and read-ahead, give its service separate kernel limits. Check combined resource use with the live validator and independent host safeguards before admission.
 
 With either scope type you can set independent stage deadlines in seconds. Acquisition defaults to 7,200 and delivery to 86,400. Replay still uses `max_runtime_secs`. Each accepts 60 seconds through 90 days. Allow time for all local verification passes, remote transfer, readback and playback under the chosen caps. Before dispatch, the remaining ownership lease must cover the whole stage plus 125 seconds.

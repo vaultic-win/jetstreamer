@@ -79,19 +79,22 @@ fn checked_finish_guards_both_committed_archives_before_returning_the_first() ->
     committed(&p)?;
     let mut calls = 0;
     let error = p
-        .finish_checked(|| {
+        .finish_checked(|_, _, _| {
             calls += 1;
             ensure!(calls < 3, "private tail stopped");
             Ok(())
         })
         .unwrap_err();
     assert_eq!(error.to_string(), "private tail stopped");
-    let mut calls = 0;
-    let archive = p.finish_checked(|| {
-        calls += 1;
+    let mut members = Vec::new();
+    let archive = p.finish_checked(|epoch, read, total| {
+        members.push((epoch, read, total));
         Ok(())
     })?;
-    assert_eq!(calls, 4);
+    assert_eq!(
+        members,
+        [(259, 0, 11), (259, 11, 11), (260, 0, 11), (260, 11, 11)]
+    );
     assert_eq!(archive, p.finish()?);
     Ok(())
 }

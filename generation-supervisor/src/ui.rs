@@ -277,7 +277,7 @@ impl LaneRates {
 
 fn current_rates(e: &Epoch, at: i64) -> LaneRates {
     let s = &e.sample;
-    if s.at <= 0 || !(0..=180).contains(&at.saturating_sub(s.at)) {
+    if checking_local(e) || s.at <= 0 || !(0..=180).contains(&at.saturating_sub(s.at)) {
         return LaneRates::default();
     }
     // Upload measures acknowledged bytes. Ignore any leftover replay
@@ -305,6 +305,23 @@ fn meter(p: f64, w: usize) -> String {
     let filled = ((p.clamp(0., 100.) / 100.) * (w as f64)).floor() as usize;
     format!("{}{}", "━".repeat(filled), "─".repeat(w - filled))
 }
+// A guardian can retain the preceding transfer or slot counters while it
+// checks a local file. Even an expired scan must mask those counters.
+fn checking_local(e: &Epoch) -> bool {
+    e.operation.is_some()
+        && !e.imported
+        && matches!(e.phase, Phase::Acquire | Phase::Warmup | Phase::Generate)
+        && e.sample.local_scan.is_some()
+}
+fn scan_progress(scan: state::LocalScan) -> String {
+    let (read, total) = (size(scan.read), size(scan.total));
+    let rounding = if scan.read < scan.total && read == total {
+        "…"
+    } else {
+        ""
+    };
+    format!("{read} / {total} read{rounding}")
+}
 fn phase(e: &Epoch) -> String {
     if diagnostic_replay(e) {
         return "Diagnostic replay".into();
@@ -322,7 +339,11 @@ fn phase(e: &Epoch) -> String {
     if e.held {
         return format!("Hold · {}", e.phase.name());
     }
-    if e.phase == Phase::Acquire && e.operation.is_some() && e.sample.verifying_since.is_some() {
+    if e.phase == Phase::Acquire
+        && e.operation.is_some()
+        && e.sample.verifying_since.is_some()
+        && e.sample.local_scan.is_none()
+    {
         return "Check snapshot".into();
     }
     if e.delivery_complete() {
@@ -1099,8 +1120,11 @@ impl View {
         ))
     }
     fn forecast(&self, e: &Epoch) -> Option<&Forecast> {
-        // A repair can start or drain between plans. Keep an older
-        // production percentage or ETA out of the diagnostic display.
+        // Repairs and local checks can begin between plans. The preceding
+        // production percentage and ETA don't describe this work.
+        if checking_local(e) {
+            return None;
+        }
         self.forecasts.get(&e.epoch).filter(|f| {
             f.stages.first().is_some_and(|s| s.phase == Phase::Repair) == diagnostic_replay(e)
         })
@@ -1176,10 +1200,40 @@ impl View {
         rows.sort_by_key(|(e, r)| (r.state(), if r.due > 0 { r.due } else { 0 }, e.epoch));
         rows
     }
+    fn local_scan(&self, e: &Epoch) -> Option<state::LocalScan> {
+        let scan = e.sample.local_scan?;
+        if !checking_local(e)
+            || !self.fresh_replay_sample(e)
+            || scan.since <= 0
+            || scan.since < e.owner.as_ref()?.observed
+            || scan.since > e.sample.at
+            || scan.total == 0
+            || scan.read > scan.total
+        {
+            return None;
+        }
+        match (e.phase, scan.archive) {
+            (Phase::Acquire | Phase::Warmup, None) => Some(scan),
+            (Phase::Warmup | Phase::Generate, Some(n))
+                if n == e.epoch
+                    || (Some(n) == e.epoch.checked_add(1)
+                        && e.private_tail.is_some_and(|tail| tail.through == n)) =>
+            {
+                Some(scan)
+            }
+            _ => None,
+        }
+    }
     fn row_phase(&self, e: &Epoch) -> String {
+        let stage = || match self.local_scan(e) {
+            Some(scan) => scan
+                .archive
+                .map_or_else(|| "Check snapshot".into(), |n| format!("Check {n} JET")),
+            None => phase(e),
+        };
         if !self.active_scope(e) {
             if self.carryover(e) {
-                return format!("Carryover · {}", phase(e));
+                return format!("Carryover · {}", stage());
             }
             return "Outside active range".into();
         }
@@ -1200,7 +1254,7 @@ impl View {
         self.recovery
             .get(&e.epoch)
             .filter(|_| !admitted(e))
-            .map_or_else(|| phase(e), Recovery::stage_name)
+            .map_or_else(stage, Recovery::stage_name)
     }
     fn open_ticket(&self, e: &Epoch) -> bool {
         e.phase == Phase::Repair
@@ -1487,6 +1541,9 @@ impl View {
         self.forecast(e)?.observed_pct(e)
     }
     fn progress(&self, e: &Epoch) -> String {
+        if checking_local(e) {
+            return self.local_scan(e).map_or_else(|| "—".into(), scan_progress);
+        }
         if e.delivery_complete() {
             return "100%".into();
         }
@@ -1512,6 +1569,9 @@ impl View {
         self.measured_pct(e).map_or_else(|| "—".into(), pct)
     }
     fn schedule(&self, e: &Epoch) -> String {
+        if checking_local(e) {
+            return "Live ETA unknown".into();
+        }
         if e.delivery_complete() {
             return self.landed.get(&e.epoch).map_or_else(
                 || "Archive + checksum verified".into(),
@@ -1642,7 +1702,9 @@ pub fn text(db: &State, entire: bool) -> Result<String> {
                 v.diagnostic_summary(e)
             )?;
         }
-        if let Some(position) = v.replay_position(e) {
+        if !checking_local(e)
+            && let Some(position) = v.replay_position(e)
+        {
             writeln!(out, "       | {}", position.summary())?;
         }
         if let Some(line) = v.traffic_line(e) {
@@ -1775,6 +1837,7 @@ impl List {
 }
 impl View {
     fn details(&self, e: &Epoch) -> Vec<String> {
+        let checking = checking_local(e);
         let mut lines = vec![format!(
             "Epoch {}   {}   {}",
             e.epoch,
@@ -1794,6 +1857,14 @@ impl View {
             lines.push(format!(
                 "Private replay · {} · no production credit",
                 self.diagnostic_summary(e)
+            ));
+        }
+        if let Some(scan) = self.local_scan(e) {
+            lines.push(format!(
+                "Local verification   {}    ({} / {} bytes)",
+                scan_progress(scan),
+                grouped(scan.read),
+                grouped(scan.total)
             ));
         }
         if !self.stale()
@@ -1852,7 +1923,7 @@ impl View {
                 grouped(planner::SLOTS)
             ));
         }
-        if let Some(cursor) = e.sample.execution {
+        if !checking && let Some(cursor) = e.sample.execution {
             let slot = |n: Option<u64>| n.map(grouped).unwrap_or_else(|| "—".into());
             lines.push(format!(
                 "Execution at {}  ·  Current slot {}  ·  Last applied entry in slot {}",
@@ -1861,7 +1932,7 @@ impl View {
                 slot(cursor.applied)
             ));
         }
-        if let Some(position) = self.replay_position(e) {
+        if !checking && let Some(position) = self.replay_position(e) {
             lines.push(format!("| {}", position.summary()));
         }
         if let Some(minimums) = self.repair_minimums(e) {
@@ -1933,7 +2004,7 @@ impl View {
                     size(m.peak_working)
                 ));
             }
-            if let Some(slot) = sample.slot {
+            if let Some(slot) = sample.slot.filter(|_| !checking) {
                 let label = if e.private_tail.is_some() && e.phase == Phase::Generate {
                     "Cohort slot"
                 } else {
@@ -1947,10 +2018,10 @@ impl View {
                         .map_or_else(String::new, |t| format!(" / {}", grouped(t)))
                 ));
             }
-            if let Some(tx) = sample.tx {
+            if let Some(tx) = sample.tx.filter(|_| !checking) {
                 measurements.push(format!("{} tx", grouped(tx)));
             }
-            if let Some(bytes) = sample.bytes {
+            if let Some(bytes) = sample.bytes.filter(|_| !checking) {
                 measurements.push(format!(
                     "{}{}",
                     size(bytes),
@@ -4356,6 +4427,37 @@ mod tests {
         assert!(clocks(&view).ends_with("ETA —"));
         view.controller = None;
         assert_eq!(clocks(&view), "Stage elapsed —    ETA —");
+        Ok(())
+    }
+
+    #[test]
+    fn guardian_scan_hides_the_previous_stage_forecast_until_replay_resumes() -> Result<()> {
+        let (mut view, worker) = traffic_fixture()?;
+        let mut e = view.epochs[1].clone();
+        e.since = view.at - 90;
+        e.phase = Phase::Warmup;
+        e.operation = Some(Uuid::new_v4());
+        e.owner = worker.owner;
+        e.sample.at = view.at;
+        e.sample.local_scan = Some(state::LocalScan {
+            archive: None,
+            read: 2 * planner::GB - 1,
+            total: 2 * planner::GB,
+            since: view.at - 10,
+        });
+        assert_eq!(view.row_phase(&e), "Check snapshot");
+        assert_eq!(view.progress(&e), "2.0GB / 2.0GB read…");
+        assert_eq!(view.schedule(&e), "Live ETA unknown");
+        assert!(view.forecast(&e).is_none());
+        assert!(!view.details(&e).join(" ").contains("Measured stage"));
+        view.at += 181;
+        view.owners_checked = Some(view.at);
+        assert_eq!(view.progress(&e), "—");
+        assert!(view.forecast(&e).is_none());
+        e.sample.at = view.at;
+        e.sample.local_scan = None;
+        assert!(view.forecast(&e).is_some());
+        assert_eq!(view.row_phase(&e), "Warm up");
         Ok(())
     }
 

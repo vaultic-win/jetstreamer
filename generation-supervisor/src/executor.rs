@@ -107,11 +107,110 @@ pub struct Progress {
     pub exe: PathBuf,
 }
 impl Progress {
+    fn guardian(owner: &Owner, phase: Phase, mut sample: Sample) -> Self {
+        // Preserve the producer's last slot, transaction count and peak sizes
+        // for the closed attempt. They are no longer live rates.
+        sample.execution = None;
+        sample.bps = None;
+        sample.sps = None;
+        sample.tps = None;
+        Self {
+            phase,
+            sample,
+            child: owner.pid,
+            child_ticks: owner.ticks,
+            exe: owner.exe.clone().into(),
+        }
+    }
+
+    fn record_scan(
+        &mut self,
+        order: &Order,
+        archive: Option<u64>,
+        read: u64,
+        total: u64,
+    ) -> Result<()> {
+        ensure!(total > 0 && read <= total, "invalid local scan offset");
+        let at = now();
+        let since = if read == 0 {
+            at
+        } else {
+            let last = self
+                .sample
+                .local_scan
+                .context("missing first checksum sample")?;
+            ensure!(
+                last.archive == archive && last.total == total && last.read <= read,
+                "checksum input changed"
+            );
+            if read < total && at < self.sample.at + 10 {
+                return Ok(());
+            }
+            last.since
+        };
+        self.sample.at = at;
+        self.sample.local_scan = Some(LocalScan {
+            archive,
+            read,
+            total,
+            since,
+        });
+        write_progress(order, self)
+    }
+
+    fn check_scan(&self, order: &Order, owner: &Owner, scan: LocalScan) -> Result<()> {
+        let input = match (&order.action, scan.archive) {
+            (Action::Replay, Some(n)) => {
+                matches!(self.phase, Phase::Warmup | Phase::Generate)
+                    && (n == order.plan.epoch || Some(n) == order.plan.private_tail)
+            }
+            (Action::Replay, None) => {
+                self.phase == Phase::Warmup && scan.total == order.plan.snapshot.size
+            }
+            (Action::Download(..), None) => {
+                order.plan.bootstrap_handoff.is_some()
+                    && self.phase == Phase::Acquire
+                    && scan.total == order.plan.snapshot.size
+                    && self.sample.bytes == Some(scan.read)
+                    && self.sample.total == Some(scan.total)
+            }
+            _ => false,
+        };
+        ensure!(
+            input
+                && scan.total > 0
+                && scan.read <= scan.total
+                && (order.issued..=self.sample.at).contains(&scan.since)
+                && self.child == owner.pid
+                && self.child_ticks == owner.ticks
+                && self.exe == Path::new(&owner.exe)
+                && (scan.archive.is_some()
+                    || (self.sample.slot.is_none() && self.sample.tx.is_none())),
+            "invalid local checksum progress"
+        );
+        Ok(())
+    }
+
+    // Keep the original producer counters in progress.json for the closed
+    // attempt. A checksum timestamp cannot make them fresh for the planner
+    // or turn the guardian's memory footprint into a replay observation.
+    fn live_progress(mut self) -> Self {
+        if self.sample.local_scan.is_some() {
+            self.sample.slot = None;
+            self.sample.target = None;
+            self.sample.tx = None;
+            self.sample.bytes = None;
+            self.sample.total = None;
+        }
+        self
+    }
+
     /// Order::check also returns the last progress after the child exits.
     /// Binding live private output requires the original process throughout.
     pub(crate) fn live_child(&self, owner: &Owner) -> Result<bool> {
         if self.child == owner.pid {
-            // The guardian can report diagnostic setup before any node exists.
+            // The guardian reports setup and local checks independently of
+            // the producer. Neither can establish a live publication source.
             return Ok(false);
         }
         match self.check_child(owner) {
@@ -534,7 +633,11 @@ impl Order {
             self.check_limits(&owner)?;
             let p = if dir.join("progress.json").try_exists()? {
                 let p: Progress = read(&dir.join("progress.json"))?;
+                if let Some(scan) = p.sample.local_scan {
+                    p.check_scan(self, &owner, scan)?;
+                }
                 let expected: &Path = match &self.action {
+                    Action::Replay if p.sample.local_scan.is_some() => Path::new(&owner.exe),
                     Action::Download(..) if self.plan.bootstrap_handoff.is_some() => {
                         ensure!(
                             p.child == owner.pid
@@ -577,7 +680,7 @@ impl Order {
                         ensure!(cgroup(p.child)? == owner.cgroup, "child escaped scope")
                     }
                 }
-                Some(p)
+                Some(p.live_progress())
             } else {
                 None
             };
@@ -627,9 +730,12 @@ impl Order {
             }
             Action::Download(g, obj) => self.plan.download(g, &serde_json::to_vec(obj)?),
             Action::Replay => {
-                let mut job = self
-                    .execution_plan()?
-                    .replay_checked(self.scan_guard(owner, started))?;
+                let mut progress = Progress::guardian(owner, Phase::Warmup, Sample::default());
+                let mut guard = self.scan_guard(owner, started);
+                let mut job = self.execution_plan()?.replay_checked(|read| {
+                    guard()?;
+                    progress.record_scan(self, None, read, self.plan.snapshot.size)
+                })?;
                 if self.system_scope.is_some() && replay::modern_epoch(self.plan.epoch) {
                     job.env
                         .insert("JETSTREAMER_SNAPSHOT_UNPACK_NO_PERCENT".into(), "1".into());
@@ -1150,17 +1256,15 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             // bytes should be counted as network or replay progress.
             let total = order.plan.snapshot.size;
             let mut guard = order.scan_guard(owner, started);
-            let mut progress = Progress {
-                phase: Phase::Acquire,
-                sample: Sample {
+            let mut progress = Progress::guardian(
+                owner,
+                Phase::Acquire,
+                Sample {
                     total: Some(total),
                     verifying_since: Some(now()),
                     ..Default::default()
                 },
-                child: owner.pid,
-                child_ticks: owner.ticks,
-                exe: owner.exe.clone().into(),
-            };
+            );
             Some(order.plan.take_bootstrap(&bytes, |read| {
                 guard()?;
                 ensure!(
@@ -1175,19 +1279,26 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                             && fs2::available_space(order.plan.output_dir())? > order.disk_floor,
                         "lost bootstrap guardian or protected capacity"
                     );
-                    progress.sample.at = at;
                     progress.sample.bytes = Some(read);
-                    write_progress(order, &progress)?;
+                    progress.record_scan(order, None, read, total)?;
                 }
                 Ok(())
             })?)
         } else {
             order.plan.accept_preflight(&bytes)?;
-            order.plan.recover_download()?
+            order
+                .plan
+                .recover_download_checked(order.scan_guard(owner, started))?
         };
         if let Some(file) = file {
             ensure!(is_live(owner), "guardian changed during download recovery");
             order.check_limits(owner)?;
+            if order.system_scope.is_some() {
+                ensure!(
+                    !order.runtime_reached(started),
+                    "scope deadline during download recovery"
+                );
+            }
             rf.exit = Some(0);
             rf.result = serde_json::to_value(&file)?;
             rf.safe = true;
@@ -1477,7 +1588,13 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         )
     }
     order.check_limits(owner)?;
-    let result = success_payload(order, &stdout, order.scan_guard(owner, started))?;
+    let mut scan = Progress::guardian(owner, p.phase, p.sample);
+    let result = success_payload(
+        order,
+        &stdout,
+        order.scan_guard(owner, started),
+        |epoch, read, total| scan.record_scan(order, Some(epoch), read, total),
+    )?;
     ensure!(is_live(owner), "guardian identity changed");
     order.check_limits(owner)?;
     if order.system_scope.is_some() {
@@ -1494,7 +1611,8 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
 fn success_payload(
     order: &Order,
     stdout: &[u8],
-    guard: impl FnMut() -> Result<()>,
+    mut guard: impl FnMut() -> Result<()>,
+    mut archive_read: impl FnMut(u64, u64, u64) -> Result<()>,
 ) -> Result<Value> {
     Ok(match &order.action {
         Action::Probe(_) => {
@@ -1504,9 +1622,14 @@ fn success_payload(
         Action::Download(_, metadata) => serde_json::to_value(
             order
                 .plan
-                .completed_download(&serde_json::to_vec(metadata)?)?,
+                .completed_download_checked(&serde_json::to_vec(metadata)?, guard)?,
         )?,
-        Action::Replay => serde_json::to_value(order.plan.finish_checked(guard)?)?,
+        Action::Replay => {
+            serde_json::to_value(order.plan.finish_checked(|epoch, read, total| {
+                guard()?;
+                archive_read(epoch, read, total)
+            })?)?
+        }
         Action::DiagnosticReplay { .. } => json!({ "diagnostic": true }),
         Action::Deliver { plan, .. } => serde_json::to_value(plan.accept_checked(
             &order.dir.join("delivery"),
@@ -1726,7 +1849,12 @@ mod tests {
         assert!(order.action.is_replay());
         assert_eq!(order.action.initial(), Phase::Warmup);
         assert_eq!(
-            success_payload(&order, b"untrusted", || Ok(()))?,
+            success_payload(
+                &order,
+                b"untrusted",
+                || Ok(()),
+                |_, _, _| panic!("diagnostic archive")
+            )?,
             json!({"diagnostic": true})
         );
         assert!(!order.plan.root.exists());
@@ -1741,7 +1869,7 @@ mod tests {
         assert!(order.check_diagnostic_limits().is_err());
         order.action = Action::Replay;
         assert_eq!(serde_json::to_string(&order.action)?, r#""Replay""#);
-        assert!(success_payload(&order, b"untrusted", || Ok(())).is_err());
+        assert!(success_payload(&order, b"untrusted", || Ok(()), |_, _, _| Ok(())).is_err());
         Ok(())
     }
 
@@ -1780,6 +1908,96 @@ mod tests {
             exe: order.plan.node.path.clone(),
         };
         Ok((receipt, previous))
+    }
+
+    #[test]
+    fn guardian_checks_are_bound_to_the_input_and_do_not_impersonate_a_replay() -> Result<()> {
+        let (_tmp, mut order) = diagnostic_order()?;
+        let (r, prior) = stopped_fixture(&order)?;
+        assert!(
+            serde_json::to_value(prior)?
+                .get("sample")
+                .unwrap()
+                .get("local_scan")
+                .is_none()
+        );
+        let owner = r.owner;
+        let n = order.plan.epoch;
+        let size = order.plan.snapshot.size;
+        let mut progress = Progress::guardian(&owner, Phase::Warmup, Sample::default());
+        assert!(progress.record_scan(&order, None, 1, size).is_err());
+        progress.record_scan(&order, None, 0, size)?;
+        let file = order.dir.join("progress.json");
+        let start: Progress = read(&file)?;
+        assert!(!start.live_child(&owner)?);
+        let scan = start.sample.local_scan.unwrap();
+        assert_eq!((scan.read, scan.total), (0, size));
+        assert!(start.check_scan(&order, &owner, scan).is_err());
+        order.action = Action::Replay;
+        start.check_scan(&order, &owner, scan)?;
+        assert!(progress.record_scan(&order, None, size + 1, size).is_err());
+        assert!(progress.record_scan(&order, None, 1, size + 1).is_err());
+        progress.record_scan(&order, None, size, size)?;
+        let last: Progress = read(&file)?;
+        assert_eq!(last.sample.local_scan.unwrap().read, size);
+        assert_eq!(
+            (last.sample.slot, last.sample.tx, last.sample.bytes),
+            (None, None, None)
+        );
+        assert!(progress.record_scan(&order, None, 1, size).is_err());
+        let mut forged = start.clone();
+        forged.child_ticks += 1;
+        assert!(forged.check_scan(&order, &owner, scan).is_err());
+        forged = start.clone();
+        forged.sample.slot = Some(1);
+        assert!(forged.check_scan(&order, &owner, scan).is_err());
+        let mut final_hash = Progress::guardian(
+            &owner,
+            Phase::Generate,
+            Sample {
+                slot: Some(9),
+                tx: Some(10),
+                peak: 18,
+                cache: 11,
+                sps: Some(3.),
+                tps: Some(4.),
+                ..Default::default()
+            },
+        );
+        final_hash.record_scan(&order, Some(n), 0, 12)?;
+        final_hash.record_scan(&order, Some(n), 12, 12)?;
+        let hash: Progress = read(&file)?;
+        let checked = hash.sample.local_scan.unwrap();
+        hash.check_scan(&order, &owner, checked)?;
+        assert!(!hash.live_child(&owner)?);
+        assert_eq!(
+            (
+                hash.sample.slot,
+                hash.sample.tx,
+                hash.sample.peak,
+                hash.sample.cache
+            ),
+            (Some(9), Some(10), 18, 11)
+        );
+        assert_eq!((hash.sample.sps, hash.sample.tps), (None, None));
+        let live = hash.clone().live_progress().sample;
+        assert_eq!((live.slot, live.tx, live.target), (None, None, None));
+        assert_eq!(live.local_scan, Some(checked));
+        assert_eq!((live.peak, live.cache), (18, 11));
+        let mut acquire = start.clone();
+        acquire.sample.total = Some(size);
+        acquire.sample.bytes = Some(0);
+        let sample = acquire.live_progress().sample;
+        assert_eq!((sample.total, sample.bytes), (None, None));
+        assert_eq!(sample.local_scan, Some(scan));
+        let tail = LocalScan {
+            archive: Some(n + 1),
+            ..checked
+        };
+        assert!(hash.check_scan(&order, &owner, tail).is_err());
+        order.plan.private_tail = Some(n + 1);
+        hash.check_scan(&order, &owner, tail)?;
+        Ok(())
     }
 
     #[test]
