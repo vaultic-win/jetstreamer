@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs, os::unix::fs::MetadataExt, path::Path};
 
 const PACKET: &[u8] = include_bytes!(
-    "../../scripts/horizon_foundation_delivery247_20261124/epoch212_91664048_source/prepared/source-prospect.json"
+    "epoch212_presence/91664048-source-prospect.json"
 );
 const PACKET_SHA: &str = "55beec7127bd357e0e1815fbfec2a5e972680ee7d387e0b2383db23e23699b88";
 const SEALED_PACKET: &str =
@@ -464,7 +464,7 @@ fn recovery_fields(
 #[test]
 fn retained_91664048_recovery_rejects_false_original_success_and_identity_drift() {
     let source = packet();
-    let fixture: Value = serde_json::from_slice(include_bytes!("../../scripts/horizon_foundation_delivery247_20261124/epoch212_91664048_source/prepared/predecessor-evidence.json")).unwrap();
+    let fixture: Value = serde_json::from_slice(include_bytes!("epoch212_presence/91664048-predecessor-evidence.json")).unwrap();
     let check = |x: &Value| {
         recovery_fields(
             &source["completed_predecessor"],

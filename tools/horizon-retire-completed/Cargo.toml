@@ -6,13 +6,6 @@ publish = false
 
 [workspace]
 
-[features]
-anza-closed-144-lanek = []
-anza-parked-183 = []
-anza-closed-154 = []
-anza-closed-canaries = []
-anza-obsolete-168 = []
-
 [dependencies]
 anyhow = "1"
 libc = "0.2"

@@ -5282,7 +5282,7 @@ fn check_retained212_lineage(profile: &Value, predecessor: &Value, bank: &Value,
     }
     Ok(())
 }
-include!("../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91677935_retained/verified_prefix.rs");
+include!("verified_prefix_91677935.rs");
 
 fn check_retained212_91677935_lineage(profile: &Value, predecessor: &Value, bank: &Value,
     completion: &Value, recovery: &Value, custody: &Value) -> Result<()> {
@@ -5385,7 +5385,7 @@ fn check_retained212_91677935_evidence(profile: &Value) -> Result<()> {
     Ok(())
 }
 
-include!("../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91671049_retained/verified_prefix.rs");
+include!("verified_prefix_91671049.rs");
 
 fn check_retained212_91671049_lineage(profile: &Value, predecessor: &Value, bank: &Value,
     completion: &Value, recovery: &Value, custody: &Value) -> Result<()> {
@@ -7499,8 +7499,8 @@ mod tests {
     }
     #[test]
     fn retained212_91664048_recovery_rejects_false_original_success_and_identity_drift() {
-        let source:Value=serde_json::from_slice(include_bytes!("../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91664048_source/prepared/source-prospect.json")).unwrap();
-        let fixture:Value=serde_json::from_slice(include_bytes!("../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91664048_source/prepared/predecessor-evidence.json")).unwrap();
+        let source:Value=serde_json::from_slice(include_bytes!("../../../jetstreamer-node/src/epoch212_presence/91664048-source-prospect.json")).unwrap();
+        let fixture:Value=serde_json::from_slice(include_bytes!("../../../jetstreamer-node/src/epoch212_presence/91664048-predecessor-evidence.json")).unwrap();
         let check=|x:&Value| retained212_91664048_recovery_fields(&source["completed_predecessor"],&x["terminal"],&x["completion"],&x["drain"],&x["full_poh"],&x["strict_overlap"],&x["composite"]);
         assert!(check(&fixture));
         for (row, field) in [
@@ -7523,7 +7523,7 @@ mod tests {
     }
     #[test]
     fn retained212_91677935_rejects_prior_completion_and_cursor_drift() {
-        let sample: Value=serde_json::from_slice(include_bytes!("../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91677935_retained/verified-prefix-example.json")).unwrap();
+        let sample: Value=serde_json::from_slice(include_bytes!("fixtures/91677935-verified-prefix.json")).unwrap();
         let check=|v:&Value| verified_91671049_prefix(&v["profile"], &v["terminal"], &v["full_poh"], &v["completion"], &v["drain"], &v["prior_strict_overlap"]);
         check(&sample).unwrap();
         for (row,key) in [("completion","strict_overlap_verified"),("completion","full_poh"),("drain","verifier_invocation"),("full_poh","positions"),("terminal","invocation_id"),("prior_strict_overlap","raw_write_end_exclusive")] {
@@ -7558,7 +7558,7 @@ mod tests {
 
     #[test]
     fn retained212_91671049_rejects_prior_completion_and_cursor_drift() {
-        let sample: Value=serde_json::from_slice(include_bytes!("../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91671049_retained/verified-prefix-example.json")).unwrap();
+        let sample: Value=serde_json::from_slice(include_bytes!("fixtures/91671049-verified-prefix.json")).unwrap();
         let check=|v:&Value| verified_91664048_prefix(&v["profile"], &v["terminal"], &v["full_poh"], &v["completion"], &v["drain"], &v["prior_strict_overlap"]);
         check(&sample).unwrap();
         for (row,key) in [("completion","strict_overlap_verified"),("completion","full_poh"),("drain","verifier_invocation"),("full_poh","positions"),("terminal","invocation_id"),("prior_strict_overlap","raw_write_end_exclusive")] {

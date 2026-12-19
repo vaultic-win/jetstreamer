@@ -501,7 +501,7 @@ mod tests {
     }
     #[test]
     fn all_eighteen_actual_native_arrays_match_their_registered_argv() {
-        let fixture:Value=serde_json::from_str(include_str!("../../scripts/horizon_snapshot92447542_cache_v1/fixtures/actual18-typed-commands1042.json")).unwrap();
+        let fixture:Value=serde_json::from_str(include_str!("fixtures/snapshot92447542/actual18-typed-commands1042.json")).unwrap();
         let rows = registrations().unwrap();
         assert_eq!(fixture.as_object().unwrap().len(), rows.len());
         for r in rows {

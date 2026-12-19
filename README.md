@@ -1282,6 +1282,14 @@ export CPPFLAGS="-I/opt/homebrew/opt/llvm@16/include"
 - Run tests: `cargo test --workspace`.
 - Regenerate docs: `cargo doc --workspace --open`.
 
+Keep reusable commands in `scripts/` and `tools/`. Put permanent epoch compatibility
+fixes and small regression fixtures next to the code that reads them. Keep one-off
+launchers, generated source copies, receipts and investigation output outside the
+checkout. For earlier investigation files, see Git history at `6bfb3cb5d`.
+
+The `tools/singleton211-launch` library still validates historical handoffs and
+resource claims for `jetstreamer-r2`. Its old command-line launchers are retired.
+
 ## Community
 
 Questions, issues, and contributions are welcome! Open a discussion or pull request on

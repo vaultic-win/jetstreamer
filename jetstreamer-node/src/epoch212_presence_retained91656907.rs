@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs, os::unix::fs::MetadataExt, path::Path};
 
 const PACKET: &[u8] = include_bytes!(
-    "../../scripts/horizon_foundation_delivery247_20261124/epoch212_91656907_source/prepared/source-prospect.json"
+    "epoch212_presence/91656907-source-prospect.json"
 );
 const PACKET_SHA: &str = "0ab225ce3d38d02d28e05bbb47f1f47bbe0ab47a0621792652373424e0d1bc07";
 const SEALED_PACKET: &str =

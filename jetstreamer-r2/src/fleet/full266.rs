@@ -1,6 +1,6 @@
 //! Register original guarded epochs 228 and 266 entry replays.
 use super::*;
-#[path = "../../../tools/horizon266_entry_registration.rs"]
+#[path = "full266/entry_registration.rs"]
 pub(super) mod bridge;
 
 fn profile(c: &DiagnosticClaim) -> Option<&'static bridge::Pilot> {

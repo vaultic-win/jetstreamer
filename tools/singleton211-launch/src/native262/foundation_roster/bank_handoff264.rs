@@ -3,9 +3,7 @@ use super::*;
 
 pub(super) const UNIT: &str = "foundation-264-114121424-bank-handoff-v1.service";
 const STATE: &str = "/var/lib/jetstreamer/horizon264-114121424-frozen-bank-dec10-v1";
-const ACTOR: &[u8] = include_bytes!(
-    "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114121424_bank_handoff.py"
-);
+const ACTOR_SHA: &str = "96b5f0079c5daabd68a00a32ee135a53aa632ab95b956d558477f056eea6758f";
 const MEMORY: u64 = 512 << 20;
 const EVIDENCE: u64 = 16 << 20;
 
@@ -28,7 +26,7 @@ fn validate(owner: &Value, raw: &[u8], actor: &Bound, source: &Value) -> Result<
 
 pub(super) fn active(n: &mut Native) -> Result<(AuxiliaryOwner, BTreeSet<u64>, u64)> {
     let state = Path::new(STATE);
-    let actor = Bound::new(state.join("handoff.py"), digest(ACTOR));
+    let actor = Bound::new(state.join("handoff.py"), ACTOR_SHA);
     trusted_parents(&actor.path)?;
     actor.artifact()?;
     let source_path = state.join("operator-source.json");
@@ -81,7 +79,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_exact_bounded_handoff_is_recognized() {
-        let actor = Bound::new(Path::new(STATE).join("handoff.py"), digest(ACTOR));
+        let actor = Bound::new(Path::new(STATE).join("handoff.py"), ACTOR_SHA);
         let owner = json!({"Id":UNIT,"AllowedCPUs":"47","MemoryMax":MEMORY.to_string(),"MemorySwapMax":"0"});
         let source = json!({"handoff_sha256":actor.sha256,"replay_authorized":false});
         let args = format!("/usr/bin/python3\0-IB\0{}\0", actor.path.display());

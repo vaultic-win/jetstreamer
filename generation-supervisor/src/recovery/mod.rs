@@ -606,7 +606,7 @@ impl Recovery {
             if n == 264 {
                 // Source estimates are local to the specified replay tree.
                 // They cannot authorize a cap change or consume host space.
-                let cap = self.cfg.blob("scripts/horizon_foundation_delivery247_20261124/epoch264_114163221_native_source/cap-reconciliation.json")?;
+                let cap = self.cfg.blob(checkpoint::CAP_PATH)?;
                 let pins = self.cfg.blob(auth::RECOVERY_PINS)?;
                 data["facts"]["tree_forecast"] = checkpoint::cap_review(&cap, &pins)?;
             }

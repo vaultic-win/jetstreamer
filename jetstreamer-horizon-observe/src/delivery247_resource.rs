@@ -1,9 +1,9 @@
 //! Exact live delivery owner, measured inside the coordinated observer cadence.
 //! Reuses native process-image checks and ordinary unit/cgroup/RSS sampling.
 use super::*;
-#[path = "../../tools/horizon226_staged_command.rs"]
+#[path = "delivery247_resource/staged226.rs"]
 mod staged226;
-#[path = "../../tools/horizon247_recovery_delivery.rs"]
+#[path = "delivery247_resource/recovery247.rs"]
 mod fourth;
 use jetstreamer_horizon_observe::staged247_rss as staged;
 use jetstreamer_horizon_observe::successor247 as next;

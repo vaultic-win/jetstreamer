@@ -4,8 +4,9 @@ use crate::{planner::GIB, state::sha};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
-const CAP_SHA: &str = "cd2eb6fc48477a780f7e4517d8a11306429c8dfa5808774ad737481f11d3a7e5";
-const PINS_SHA: &str = "f5a27422c3105a9b0524fa70c57a3343f76be436535e177ab76d5c007554ad3a";
+pub(super) const CAP_PATH: &str =
+    "generation-supervisor/fixtures/recovery/264/cap-reconciliation.json";
+pub(super) const CAP_SHA: &str = "cd2eb6fc48477a780f7e4517d8a11306429c8dfa5808774ad737481f11d3a7e5";
 const HISTORY_SHA: &str = "e54458bb562e5ae55c08cbfd9ea3f24235a938911a7dec7f40f301310a010466";
 const BOOT: u64 = 114_128_536;
 const PRIOR: u64 = 114_156_709;
@@ -31,7 +32,7 @@ const ANCHORS: [(u64, u64); 9] = [
 
 pub(super) fn cap_review(cap: &str, pins: &str) -> Result<Value> {
     ensure!(
-        sha(cap) == CAP_SHA && sha(pins) == PINS_SHA,
+        sha(cap) == CAP_SHA && sha(pins) == crate::auth::PINS_SHA,
         "unrecognized E264 cap evidence"
     );
     review(&serde_json::from_str(cap)?, &serde_json::from_str(pins)?)
@@ -186,15 +187,9 @@ fn review(cap: &Value, pins: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const CAP: &str = include_str!(
-        "../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114163221_native_source/cap-reconciliation.json"
-    );
-    const PINS: &str = include_str!(
-        "../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114163221_native_source/pins.json"
-    );
-    const HISTORY: &str = include_str!(
-        "../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114156709_retained_v3/prospective-budget.json"
-    );
+    const CAP: &str = include_str!("../../fixtures/recovery/264/cap-reconciliation.json");
+    const PINS: &str = include_str!("../../fixtures/recovery/264/pins.json");
+    const HISTORY: &str = include_str!("../../fixtures/recovery/264/prospective-budget.json");
 
     #[test]
     fn historical_slopes_reach_the_same_guard_sample() -> Result<()> {

@@ -11,7 +11,7 @@ const FINALIZED_GAP: &str = "4076ab7512d93888fe88d42d261e49551930656ad8d7a612750
 const DIAGNOSTIC: &str = "04210de64ca8d944af1cd43a4d6ffdabd4005d83ce155f385afba3deddd1af75";
 const DRAIN: &str = "5c96c79b0ec78cbd8762ce16e9fff17d8d68147d98a7babce76cee2092a21c7b";
 const PREFIX: &[u8; 6202] = include_bytes!(
-    "../../scripts/horizon_foundation_delivery247_20261124/epoch212_91685157_source/finalized.bits"
+    "epoch212_presence/91685157-finalized.bits"
 );
 
 #[test]
@@ -89,7 +89,7 @@ fn seam_checkpoint() -> Value {
 #[test]
 fn retained_91692166_rejects_checkpoint_cursor_and_closure_drift() {
     let previous: Value = serde_json::from_slice(include_bytes!(
-        "../../scripts/horizon_foundation_delivery247_20261124/epoch212_91685157_source/source-prospect.json"
+        "epoch212_presence/91685157-source-prospect.json"
     )).unwrap();
     let mut candidate = json!({
         "closed_predecessor":{"drain":{"sha256":DRAIN}},

@@ -1,6 +1,6 @@
 //! Read-only exact-tree consumer census for operator cleanup review.
 //! A successful census does not authorize deletion or prove staged work absent.
-#[path = "../scripts/horizon_standard166_scratch_retirement_20261110_v1/source/process_references.rs"]
+#[path = "process_references.rs"]
 mod process_references;
 use anyhow::{Result, ensure};
 use serde::Deserialize;

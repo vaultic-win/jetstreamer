@@ -386,7 +386,7 @@ fn bootstrap_child(n: &NativeConfig, u: &UnitObservation) -> Result<Value> {
     Ok(image)
 }
 #[allow(dead_code)]
-#[path="../../tools/horizon266-native-input/src/capped_site.rs"]
+#[path="native_input_diagnostic/capped_site.rs"]
 mod capped_site;
 mod capped266 {
     use super::capped_site as site;
@@ -400,7 +400,7 @@ mod capped266 {
         pub(crate) const BYTES:u64=128<<30;
         pub(crate) const INODES:u64=1_048_576;
         const SOURCE:&str="horizon266-capped-native-cold";
-        include!("../../tools/horizon261-native-input/src/mount.rs");
+        include!("native_input_diagnostic/mount.rs");
     }
     const ROOT_CAP:u64=124<<30;
     include!("native_tmpfs_sample.rs");
@@ -412,7 +412,7 @@ mod cold266 {
         pub(super) const FILESYSTEM: &str = "/var/lib/jetstreamer";
     }
     mod tmpfs {
-        include!("../../tools/horizon266-native-input/src/original_tmpfs.rs");
+        include!("native_input_diagnostic/tmpfs266.rs");
     }
     const ROOT_CAP: u64 = 124 << 30;
     include!("native_tmpfs_sample.rs");
@@ -424,7 +424,7 @@ mod cold212 {
         pub(super) const FILESYSTEM: &str = "/var/lib/jetstreamer";
     }
     mod tmpfs {
-        include!("../../tools/horizon212-native-input/src/tmpfs.rs");
+        include!("native_input_diagnostic/tmpfs212.rs");
     }
     const ROOT_CAP: u64 = 44 << 30;
     include!("native_tmpfs_sample.rs");
@@ -435,7 +435,7 @@ mod cold261 {
         pub(super) const FILESYSTEM: &str = "/var/lib/jetstreamer";
     }
     mod tmpfs {
-        include!("../../tools/horizon261-native-input/src/tmpfs.rs");
+        include!("native_input_diagnostic/tmpfs261.rs");
     }
     const ROOT_CAP: u64 = 124 << 30;
     include!("native_tmpfs_sample.rs");
@@ -447,7 +447,7 @@ mod cold262 {
         pub(super) const FILESYSTEM: &str = "/var/lib/jetstreamer";
     }
     mod tmpfs {
-        include!("../../tools/horizon262-native-input/src/tmpfs.rs");
+        include!("native_input_diagnostic/tmpfs262.rs");
     }
     const ROOT_CAP: u64 = 124 << 30;
     include!("native_tmpfs_sample.rs");

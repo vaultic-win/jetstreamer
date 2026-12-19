@@ -1,7 +1,7 @@
 //! Retire the exact restored shard while preserving its root and the other shards.
 use super::*;
 
-#[path = "../../scripts/horizon_standard_backfill_scratch_retirement_20261110_v1/source/stopped_tree.rs"]
+#[path = "holding/stopped_tree.rs"]
 mod stopped_tree;
 
 const CHECK: &str = "holding-foundation-288-accounts-check-retire";

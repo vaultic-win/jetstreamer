@@ -255,9 +255,8 @@ fn staged_output_requires_one_private_run_for_this_order() -> Result<()> {
 fn reviewed_v4_singleton_fixture() {
     let tmp = tempfile::tempdir().unwrap();
     let mut t = template(tmp.path(), manifest());
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-        "../tools/horizon-old220-peers/fixtures/02-preflight-233-301-target1-offline-publish300.json"
-    );
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/preflight-233-301.json");
     let input = bind(
         &tmp.path().join("reviewed.json"),
         &fs::read(source).unwrap(),

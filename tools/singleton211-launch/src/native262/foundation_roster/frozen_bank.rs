@@ -385,8 +385,7 @@ mod tests {
     fn following_266_bank_pins_its_actual_actor_and_new_bootstrap() {
         let route = ROUTES.iter().find(|r| r.unit ==
             "horizon-qualify-266-115139016-frozen-bank-dec10-v1.service").unwrap();
-        let image = include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115139016_bank/actor.py");
-        assert_eq!(route.actor.1, digest(image));
+        assert_eq!(route.actor.1, "000288ddf4fa97055bf267deaa9dea1efb9fe1ad760b3e6d8eae1a53848a0618");
         assert_eq!(route.slot, 115_133_733);
         assert_eq!(route.cpu, "56-59");
         assert_eq!(route.guard_cpu, "62");
@@ -410,8 +409,7 @@ mod tests {
     fn following_264_bank_pins_its_actual_actor_and_new_bootstrap() {
         let route = ROUTES.iter().find(|r| r.unit ==
             "horizon-qualify-264-114135306-frozen-bank-dec10-v1.service").unwrap();
-        let image = include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114135306_bank/actor.py");
-        assert_eq!(route.actor.1, digest(image));
+        assert_eq!(route.actor.1, "58d15bedd2b6ccf242fac9638b1bd481c7cebebb2e719691e580daec79f8762f");
         assert_eq!(route.slot, 114_128_536);
         assert_eq!(route.cpu, "42-45");
         assert_eq!(route.guard_cpu, "46");
@@ -460,8 +458,7 @@ mod tests {
     #[test]
     fn recovered_212_bank_binds_exact_new_parent_and_bootstrap() {
         let route = ROUTES.iter().find(|r| r.epoch == 212).unwrap();
-        let image = include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91642648_bank/actor.py");
-        assert_eq!(route.actor.1, digest(image));
+        assert_eq!(route.actor.1, "8a0512451a57e99ac0165b2853d6787264859be41acd90646046cce73d20639c");
         assert_eq!(route.slot, 91_635_541);
         assert_eq!(route.cpu, "40-43");
         assert_eq!(route.siblings, "40-43,104-107");

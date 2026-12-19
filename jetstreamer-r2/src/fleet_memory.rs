@@ -1,7 +1,7 @@
 //! Reuse one coordinated sample for the 201–300 resident-memory target.
 //! Private long-running prefix qualifications are comparable replay lanes;
 //! restore/repair/delivery stages consume RSS separately. No admission authority.
-#[path = "../../tools/horizon247_recovery_delivery.rs"]
+#[path = "../../jetstreamer-horizon-observe/src/delivery247_resource/recovery247.rs"]
 mod fourth;
 use anyhow::{Context, Result, ensure};
 use jetstreamer_horizon_observe::staged247_rss::{

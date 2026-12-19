@@ -916,9 +916,8 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     fn extension(dir: &Path) -> Result<(Config, Config)> {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../tools/horizon-old220-peers/fixtures/02-preflight-233-301-target1-offline-publish300.json"
-        );
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/preflight-233-301.json");
         let report: Value = serde_json::from_slice(&fs::read(fixture)?)?;
         let manifest = |n: u64| -> Result<(PathBuf, String)> {
             let mut body = report["manifest"].clone();

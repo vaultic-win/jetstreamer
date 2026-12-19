@@ -3,7 +3,7 @@ use super::*;
 mod funding;
 use native257::{process_ticks, publication};
 mod first_guard {
-    include!("../../native265-launch/src/first_guard.rs");
+    include!("native/first_guard.rs");
 }
 mod handoff {
     include!("native257/handoff.rs");
@@ -16,7 +16,7 @@ mod startup {
     include!("native257/startup.rs");
 }
 mod stop {
-    include!("../../native265-launch/src/qualification.rs");
+    include!("native/qualification.rs");
 }
 mod units {
     include!("native257/units.rs");
@@ -28,7 +28,7 @@ mod profile {
     pub(super) const ROOT: &str = "/run/horizon261-native-cold-v1";
     pub(super) const FILESYSTEM: &str = "/var/lib/jetstreamer";
 }
-#[path = "../../horizon261-native-input/src/tmpfs.rs"]
+#[path = "../../../jetstreamer-horizon-observe/src/native_input_diagnostic/tmpfs261.rs"]
 mod tmpfs;
 use profile::{FILESYSTEM, ROOT};
 

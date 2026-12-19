@@ -3,7 +3,7 @@
 use super::{V, agent, json, sha};
 use anyhow::{Result, ensure};
 
-const WRITER: &str = "513abf795ea04adcea247bbd570c491f1769b8fae0cce5f062c50734e73df640";
+pub(super) const WRITER: &str = "513abf795ea04adcea247bbd570c491f1769b8fae0cce5f062c50734e73df640";
 const SEALER: &str = "jetstreamer-utils/src/seal_deployment_bin.rs";
 const READER: &str = "0ec25f2f7516aa52ea77a80c4a5f67d6b87cee19c24ec721342d76ca64c32b8e";
 const ACCOUNTS: &str = "historical-runtime/v1_6_20/vendor/solana-runtime-1.6.20/src/accounts.rs";
@@ -127,6 +127,9 @@ pub(super) fn checked_source(cfg: &agent::Config, n: u64, observations: &V) -> R
 }
 
 pub(super) fn denies_change(path: &str, original: &str, candidate: &str) -> bool {
+    if path == super::checkpoint::CAP_PATH {
+        return true;
+    }
     if agent::target(230, true).is_some_and(|(test, _)| path == test) {
         return !store_proposal(original, candidate);
     }
@@ -146,6 +149,11 @@ mod tests {
     use super::*;
     use crate::recovery::handback;
     use std::{fs, path::Path};
+    #[test]
+    fn cap_evidence_is_read_only() {
+        let path = agent::source(264).unwrap().0;
+        assert!(denies_change(path, "{}", r#"{"admission_issued":true}"#));
+    }
     #[test]
     fn old_plan_is_evidence_only_and_cannot_be_replaced() -> Result<()> {
         let mut plan = json!({"schema":"jetstreamer-sealed-deployment-plan-v1",
@@ -188,6 +196,10 @@ mod tests {
         };
         let mut answer = json!({"file":path,"source_sha256":STORE_ORIGINAL,"candidate_sha256":STORE_REVIEWED,
             "advice":{"summary":"test","next":"no execution","original":edit(&original),"replacement":edit(&proposal)}});
+        assert!(agent::stored_diagnostic(&original, &answer)?);
+        answer["file"] = json!("other/epoch230_99695961.rs");
+        assert!(!agent::stored_diagnostic(&original, &answer)?);
+        answer["file"] = json!(agent::LEGACY_DIAGNOSTIC);
         assert!(agent::stored_diagnostic(&original, &answer)?);
         answer["advice"]["replacement"] = json!(edit(&proposal).replace("11,", "9,"));
         assert!(!agent::stored_diagnostic(&original, &answer)?);

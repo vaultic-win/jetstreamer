@@ -92,7 +92,7 @@ const ADDITIONAL_COMPILED: &[(&str, &str, &str)] = &[
     ),
 ];
 const PROFILES: &str =
-    include_str!("../../scripts/horizon_epoch167_ancestor_accounts_20261122_v1/profiles168.json");
+    include_str!("holding/profiles168.json");
 const DIGEST_RECEIPT: &str =
     "/home/sol/.jetstreamer-private/four-prefix-recovery-20261122/receipts/epoch-168.json";
 const DIGEST_SHA: &str = "c1a93d6a62271731f85e684867d97606bb699b6a9cb8655abeecb0934fdb9825";

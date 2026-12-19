@@ -1,7 +1,7 @@
 //! First-guard admission for epoch 266's capped worker on its own bounded tmpfs.
 use super::*;
 
-#[path = "../../horizon266-native-input/src/capped_site.rs"]
+#[path = "../../../jetstreamer-horizon-observe/src/native_input_diagnostic/capped_site.rs"]
 mod site;
 pub(crate) use site::{GUARD_UNIT, UNIT};
 use site::{ROOT, TOKENS, WORKER, WORKER_SHA};
@@ -14,7 +14,7 @@ mod tmpfs {
     pub(crate) const BYTES: u64 = 128 << 30;
     pub(crate) const INODES: u64 = 1_048_576;
     const SOURCE: &str = "horizon266-capped-native-cold";
-    include!("../../horizon261-native-input/src/mount.rs");
+    include!("../../../jetstreamer-horizon-observe/src/native_input_diagnostic/mount.rs");
 }
 const INPUT: &str = site::HARNESS;
 const INPUT_SHA: &str = "72f04be574d9f81a0d0e610392ae9b53aed171029c2ea0e81bfd34a4919f9bac";

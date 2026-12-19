@@ -7,7 +7,7 @@ const PRIOR: u64 = 91_664_048;
 const LAST: u64 = 91_671_049;
 const PIN: &str = "43795134029e03af5e14b118a6c809c1d21ec5411df26db6c832d67a904976aa";
 const PACKET: &[u8] = include_bytes!(
-    "../../scripts/horizon_foundation_delivery247_20261124/epoch212_91671049_source/prepared/source-prospect.json"
+    "epoch212_presence/91671049-source-prospect.json"
 );
 
 fn immutable_json(r: &Value) -> Value {

@@ -69,7 +69,7 @@ fn compiled_sources() -> BTreeMap<String, String> {
         ("Cargo.toml", include_bytes!("../Cargo.toml").as_slice()),
         (
             "README.md",
-            include_bytes!("../../scripts/horizon_snapshot92447542_cache_v1/README.md").as_slice(),
+            include_bytes!("fixtures/snapshot92447542/README.md").as_slice(),
         ),
     ]
     .into_iter()

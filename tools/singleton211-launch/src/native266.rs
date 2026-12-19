@@ -11,7 +11,7 @@ mod profile {
     pub(super) const ROOT: &str = "/run/horizon266-native-cold-v1";
     pub(super) const FILESYSTEM: &str = "/var/lib/jetstreamer";
 }
-#[path = "../../horizon266-native-input/src/original_tmpfs.rs"]
+#[path = "../../../jetstreamer-horizon-observe/src/native_input_diagnostic/tmpfs266.rs"]
 mod tmpfs;
 use profile::{FILESYSTEM, ROOT};
 

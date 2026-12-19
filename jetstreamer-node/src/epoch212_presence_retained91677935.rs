@@ -6,10 +6,10 @@ const FIRST: u64 = 91_635_542;
 const END: u64 = 91_677_935;
 const PREVIOUS: u64 = 91_671_049;
 const FINALIZED: &[u8; 5300] = include_bytes!(
-    "../../scripts/horizon_foundation_delivery247_20261124/epoch212_91677935_source/finalized.bits"
+    "epoch212_presence/91677935-finalized.bits"
 );
 const PROSPECT: &[u8] = include_bytes!(
-    "../../scripts/horizon_foundation_delivery247_20261124/epoch212_91677935_source/source-prospect.json"
+    "epoch212_presence/91677935-source-prospect.json"
 );
 fn finalized(slot: u64) -> bool {
     let i = (slot - FIRST) as usize;

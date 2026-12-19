@@ -405,7 +405,7 @@ fn validate_extent(
 }
 
 include!(
-    "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91671049_retained/verified_prefix.rs"
+    "../../../../../jetstreamer-r2/src/fleet/verified_prefix_91671049.rs"
 );
 
 #[cfg(test)]

@@ -1,5 +1,8 @@
 # Singleton replay to delivery handoff
 
+> Historical record. Git revision `6bfb3cb5d` contains the retired campaign tools
+> and scripts referenced here.
+
 `tools/horizon_singleton_delivery_handoff.rs` captures the exact clean producer
 exit and committed local output for Foundation singletons 247–251. It imports
 the node's production `cohort_publication` module rather than duplicating its

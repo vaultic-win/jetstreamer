@@ -1,7 +1,7 @@
 //! Identity and command shared by the epoch 226 staged delivery and its roster.
 use serde_json::Value;
 
-#[path = "../../horizon226_staged_command.rs"]
+#[path = "../../../jetstreamer-horizon-observe/src/delivery247_resource/staged226.rs"]
 mod command;
 pub use command::*;
 

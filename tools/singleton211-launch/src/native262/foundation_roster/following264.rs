@@ -3,8 +3,7 @@ use super::*;
 pub(super) const UNIT: &str = "foundation-264-114135306-following-handoff-v1.service";
 const STATE: &str = "/var/lib/jetstreamer/horizon264-114135306-following-handoff-dec10-v1";
 const ARTIFACT: &str = "d0f19bb137a0537c84ee184e5d5e79a0ab3306921e94c9e9beb0a82e044f670b";
-const SOURCE: &[u8] =
-    include_bytes!("../../../../horizon257-source-profile/src/bin/epoch264_114135306_handoff.rs");
+const SOURCE_SHA: &str = "8a56a16f17e8a692d15d5f82089be4c989e94bdabecd58bdea71f902953fd00c";
 const MEMORY: u64 = 128 << 20;
 fn validate(
     owner: &Value,
@@ -19,7 +18,7 @@ fn validate(
             && owner["MemoryMax"] == MEMORY.to_string()
             && owner["MemorySwapMax"] == "0"
             && plan["actor"] == json!(actor)
-            && plan["compiled_source_sha256"] == digest(SOURCE)
+            && plan["compiled_source_sha256"] == SOURCE_SHA
             && plan["replay_admitted"] == false
             && plan["publication_authorized"] == false,
         "following epoch 264 binder envelope or source changed"
@@ -83,7 +82,7 @@ mod tests {
         let actor = Bound::new(Path::new(STATE).join("handoff"), ARTIFACT);
         let plan_ref = Bound::new(Path::new(STATE).join("plan.json"), "f".repeat(64));
         let owner = json!({"Id":UNIT,"AllowedCPUs":"47","MemoryMax":MEMORY.to_string(),"MemorySwapMax":"0"});
-        let plan = json!({"actor":actor,"compiled_source_sha256":digest(SOURCE),"replay_admitted":false,"publication_authorized":false});
+        let plan = json!({"actor":actor,"compiled_source_sha256":SOURCE_SHA,"replay_admitted":false,"publication_authorized":false});
         let argv = format!("{}\0{}\0", actor.path.display(), plan_ref.sha256);
         validate(&owner, argv.as_bytes(), &actor, &plan_ref, &plan).unwrap();
         for (k, v) in [

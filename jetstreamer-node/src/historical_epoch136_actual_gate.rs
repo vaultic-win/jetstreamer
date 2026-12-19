@@ -4,9 +4,9 @@ use std::os::{
     fd::AsRawFd,
     unix::fs::{FileTypeExt, MetadataExt},
 };
-#[path = "../../scripts/horizon_epoch136_actual_20261120_v1/socket.rs"]
+#[path = "historical_epoch136_actual_gate/socket.rs"]
 mod fixed_socket;
-#[path = "../../scripts/horizon_epoch136_actual_20261120_v1/scope.rs"]
+#[path = "historical_epoch136_actual_gate/scope.rs"]
 mod scope;
 
 fn worker_scratch_parent(root: &Path) -> PathBuf {

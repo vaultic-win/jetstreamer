@@ -5,7 +5,7 @@ pub(super) struct Scope {
     state: &'static str,
     runtime: &'static str,
     units: [&'static str; 3],
-    actor: &'static [u8],
+    actor_sha256: &'static str,
     admin_cores: (&'static str, &'static str),
     verify_cores: (&'static str, &'static str),
     digest_admission: bool,
@@ -20,7 +20,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-227-98249569-private-verification-v1.service",
             "foundation-227-98249569-private-verification-collect-v1.service",
         ],
-        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch227_98249569_retained/verify_private.py"),
+        actor_sha256: "06aa04bb889d2a202ba7a6278737b817eb98338d2dde0c919f4f1cf807b85655",
         admin_cores: ("37", "37,101"),
         verify_cores: ("28-29", "28-29,92-93"),
         digest_admission: false,
@@ -33,7 +33,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-227-98249569-private-overlap-v1.service",
             "foundation-227-98249569-private-overlap-collect-v1.service",
         ],
-        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch227_98249569_retained/verify_private.py"),
+        actor_sha256: "06aa04bb889d2a202ba7a6278737b817eb98338d2dde0c919f4f1cf807b85655",
         admin_cores: ("37", "37,101"),
         verify_cores: ("28-29", "28-29,92-93"),
         digest_admission: false,
@@ -46,7 +46,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-227-98257605-private-verification-v1.service",
             "foundation-227-98257605-private-verification-collect-v1.service",
         ],
-        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch227_98257605_retained/verify_private.py"),
+        actor_sha256: "8b0a84b2fc642671692d3014eacc8446dc538695cfffe06bbb2b802ca5d7a6b9",
         admin_cores: ("27", "27,91"),
         verify_cores: ("28-29", "28-29,92-93"),
         digest_admission: false,
@@ -59,7 +59,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-227-98257605-private-overlap-v1.service",
             "foundation-227-98257605-private-overlap-collect-v1.service",
         ],
-        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch227_98257605_retained/verify_private.py"),
+        actor_sha256: "8b0a84b2fc642671692d3014eacc8446dc538695cfffe06bbb2b802ca5d7a6b9",
         admin_cores: ("27", "27,91"),
         verify_cores: ("28-29", "28-29,92-93"),
         digest_admission: false,
@@ -72,7 +72,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-227-98257605-strict-recovery-v1.service",
             "foundation-227-98257605-strict-recovery-collect-v1.service",
         ],
-        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch227_strict_recovery/verify_private.py"),
+        actor_sha256: "ed3aaadd592e083209c4c74b767f47b63c64558ea3c226dc25d397eef3d75e0d",
         admin_cores: ("27", "27,91"),
         verify_cores: ("28-29", "28-29,92-93"),
         digest_admission: false,
@@ -85,7 +85,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-231-99950049-strict-recovery-v1.service",
             "foundation-231-99950049-strict-recovery-collect-v1.service",
         ],
-        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99950049_strict_recovery/verify_private.py"),
+        actor_sha256: "8dbb7b024b290d647cd1dfa7312fee6b5b8b7e4df98d117e8d749fa84893b06f",
         admin_cores: ("44", "44,108"),
         verify_cores: ("38-41", "38-41,102-105"),
         digest_admission: false,
@@ -98,7 +98,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-231-99941839-retained-private-verification-v1.service",
             "foundation-231-99941839-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99941839_retained/verify_private.py"),
+        actor_sha256: "92ee8d2b776ad15c2c53beabecdeda5565c5be68715ebf123921cbc4f1189ad1",
         admin_cores: ("6", "6,70"), verify_cores: ("0-3", "0-3,64-67"), digest_admission: false,
     },
     Scope {
@@ -109,7 +109,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-231-99950049-retained-private-verification-v1.service",
             "foundation-231-99950049-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!("../../../../../scripts/horizon_foundation_delivery247_20261124/epoch231_99950049_retained/verify_private.py"),
+        actor_sha256: "6962fa963e742b35995dfb46eb1bf9deccf147a1d5244e7f1256ed8273b71267",
         admin_cores: ("44", "44,108"), verify_cores: ("38-41", "38-41,102-105"), digest_admission: false,
     },
 
@@ -121,9 +121,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-229-98986209-causal-private-verification-v1.service",
             "foundation-229-98986209-causal-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_causal/verify_private.py"
-        ),
+        actor_sha256: "e7b0a93eda9fe8e9a6370ad0cb1ab6d6f0e6ac0a7d7e8a623363a28351f2af02",
         admin_cores: ("25", "25,89"),
         verify_cores: ("20-21", "20-21,84-85"),
         digest_admission: false,
@@ -136,9 +134,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-229-98986209-later-causal-private-verification-v1.service",
             "foundation-229-98986209-later-causal-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98981869/verify_private.py"
-        ),
+        actor_sha256: "56aff0fb60ed8c6373c394c988b133cec1ecb67551fa1698cf2ec5dea3f23fd3",
         admin_cores: ("25", "25,89"),
         verify_cores: ("20-21", "20-21,84-85"),
         digest_admission: false,
@@ -151,9 +147,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-229-98986209-third-causal-private-verification-v1.service",
             "foundation-229-98986209-third-causal-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98984299/verify_private.py"
-        ),
+        actor_sha256: "0d120db9c4021768537eb128b6f905043392063de47e525bee555b502b2ede1a",
         admin_cores: ("25", "25,89"),
         verify_cores: ("20-21", "20-21,84-85"),
         digest_admission: false,
@@ -166,9 +160,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-229-98986209-fourth-causal-private-verification-v1.service",
             "foundation-229-98986209-fourth-causal-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch229_98986209_bank98985338/verify_private.py"
-        ),
+        actor_sha256: "3ac9f26c5b480664b69db260c6cb6dc902887365da942733928f72fd44a07f30",
         admin_cores: ("25", "25,89"),
         verify_cores: ("20-21", "20-21,84-85"),
         digest_admission: false,
@@ -181,9 +173,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-229-98994104-retained-private-verification-v1.service",
             "foundation-229-98994104-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch229_98994104_retained/verify_private.py"
-        ),
+        actor_sha256: "33cad934f336628c9452b4a178fac999f260e1325f1a8390a00be31ce56df906",
         admin_cores: ("25", "25,89"),
         verify_cores: ("20-21", "20-21,84-85"),
         digest_admission: false,
@@ -196,9 +186,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-229-98994104-bank98989414-private-verification-v1.service",
             "foundation-229-98994104-bank98989414-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch229_98994104_bank98989414/verify_private.py"
-        ),
+        actor_sha256: "88098409843ed134ea3ecc632c572eea3886ddb24efdc8ee6721d8ca7fead3fb",
         admin_cores: ("5", "5,69"),
         verify_cores: ("0-1", "0-1,64-65"),
         digest_admission: false,
@@ -211,9 +199,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-264-114114098-recovery-private-verification-v1.service",
             "foundation-264-114114098-recovery-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114114098_recovery_verify.py"
-        ),
+        actor_sha256: "97f9675eed8f8ba1672f95a17787521cbdc84fe7e73ae421b32ad69be3c69d78",
         admin_cores: ("47", "47,111"),
         verify_cores: ("42-43", "42-43,106-107"),
         digest_admission: true,
@@ -226,9 +212,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-264-114114098-recovery-private-verification-v2.service",
             "foundation-264-114114098-recovery-verification-collect-v2.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114114098_recovery_verify_v2.py"
-        ),
+        actor_sha256: "b6210c6dd77e47dedc6d87257da21d07a6c95a8949cd7af091f9bbd864668813",
         admin_cores: ("47", "47,111"),
         verify_cores: ("42-43", "42-43,106-107"),
         digest_admission: true,
@@ -241,9 +225,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-230-99641735-corrected-private-verification-v1.service",
             "foundation-230-99641735-corrected-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99641735_corrected/verify_private.py"
-        ),
+        actor_sha256: "6c65d72e38f04e21ad28a170deb93ef62101be1606ee681af32c1204987cf73e",
         admin_cores: ("39", "39,103"),
         verify_cores: ("32-33", "32-33,96-97"),
         digest_admission: false,
@@ -256,9 +238,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-264-114135306-standalone-private-verification-v1.service",
             "foundation-264-114135306-standalone-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114135306_standalone/verify_private.py"
-        ),
+        actor_sha256: "ae744f2aad0230b29738bafd915c7b734f3e4e2e17811628f31b5a7fa8fc78f3",
         admin_cores: ("47", "47,111"),
         verify_cores: ("42-43", "42-43,106-107"),
         digest_admission: false,
@@ -271,9 +251,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-264-114128536-standalone-private-verification-v1.service",
             "foundation-264-114128536-standalone-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114128536_standalone/verify_private.py"
-        ),
+        actor_sha256: "57ace5ce1d6ff68a2d4f25ff888bd7608e56f6f8578b2fa44dc54aa1ca7631fc",
         admin_cores: ("47", "47,111"),
         verify_cores: ("42-43", "42-43,106-107"),
         digest_admission: false,
@@ -286,9 +264,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-264-114121424-standalone-private-verification-v1.service",
             "foundation-264-114121424-standalone-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114121424_standalone/verify_private.py"
-        ),
+        actor_sha256: "0f2621053fe5dd0bdb99f0c5651ad3842a16c57c0323dd5e6acc6e80c3ba7bf3",
         admin_cores: ("47", "47,111"),
         verify_cores: ("42-43", "42-43,106-107"),
         digest_admission: false,
@@ -301,9 +277,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-212-91642648-recovered-private-verification-v1.service",
             "foundation-212-91642648-recovered-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91642648_recovered/verify_private.py"
-        ),
+        actor_sha256: "b4279ceae7d90c6ecaa5d8ab7378fd2817ebad8d31a18df358ad956f91ff3f4b",
         admin_cores: ("45", "45,109"),
         verify_cores: ("40-41", "40-41,104-105"),
         digest_admission: false,
@@ -316,9 +290,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-212-91649763-retained-private-verification-v1.service",
             "foundation-212-91649763-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91649763_retained/verify_private.py"
-        ),
+        actor_sha256: "1f94035a239a40feebd27d56ef7de7050db9d29a2c24261b629bb82e1ff5485d",
         admin_cores: ("45", "45,109"),
         verify_cores: ("40-41", "40-41,104-105"),
         digest_admission: false,
@@ -331,9 +303,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-266-115155416-retained-private-verification-v1.service",
             "foundation-266-115155416-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115155416_retained/verify_private.py"
-        ),
+        actor_sha256: "8a8cac003c397be9de44de2489304f1d6926c1b8218b1ad6dc189673951e0b0b",
         admin_cores: ("63", "63,127"),
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: false,
@@ -347,9 +317,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-266-115150480-retained-private-verification-v1.service",
             "foundation-266-115150480-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115150480_retained/verify_private.py"
-        ),
+        actor_sha256: "d78a50e3e24a0a966a97cadff85000e6eae317f69ebef5415efa3f2028d3d202",
         admin_cores: ("63", "63,127"),
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: false,
@@ -362,9 +330,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-266-115143762-retained-private-verification-v1.service",
             "foundation-266-115143762-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115143762_retained/verify_private.py"
-        ),
+        actor_sha256: "d8fafe66c2d544bade34431955227c19bd0923567581c466ef07bb7a1e139392",
         admin_cores: ("63", "63,127"),
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: false,
@@ -377,9 +343,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-264-114149276-retained-private-verification-v1.service",
             "foundation-264-114149276-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114149276_retained/verify_private.py"
-        ),
+        actor_sha256: "3aca75d8547c1175c64e1b45804b7f79945d857f27fec779d2400b892249e53d",
         admin_cores: ("7", "7,71"),
         verify_cores: ("0-1", "0-1,64-65"),
         digest_admission: false,
@@ -392,9 +356,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-264-114141852-retained-private-verification-v1.service",
             "foundation-264-114141852-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch264_114141852_retained/verify_private.py"
-        ),
+        actor_sha256: "31b7a52ebb3d0e7c4d3455f501a28f62ac23a236575b5f2a05196870b30ec89b",
         admin_cores: ("7", "7,71"),
         verify_cores: ("0-1", "0-1,64-65"),
         digest_admission: false,
@@ -407,9 +369,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-230-99689371-retained-private-verification-v1.service",
             "foundation-230-99689371-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99689371_retained/verify_private.py"
-        ),
+        actor_sha256: "92228a3c761d0ddcffb2547e07d51de48139f62b010f9b656f3226dd6058e8b6",
         admin_cores: ("47", "47,111"),
         verify_cores: ("32-33", "32-33,96-97"),
         digest_admission: false,
@@ -422,9 +382,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-230-99689371-retained-private-verification-v2.service",
             "foundation-230-99689371-retained-verification-collect-v2.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99689371_retained_retry/verify_private.py"
-        ),
+        actor_sha256: "81aff0577fd8d09f8dc68b29455e280802d311a49461ea5682cdb248326307ab",
         admin_cores: ("47", "47,111"),
         verify_cores: ("32-33", "32-33,96-97"),
         digest_admission: false,
@@ -437,9 +395,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-230-99681184-retained-private-verification-v1.service",
             "foundation-230-99681184-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99681184_retained/verify_private.py"
-        ),
+        actor_sha256: "367bf40e622bc75b29dfb6d577652a6a4dcb910788fdcfa2caf8a9b195aa5499",
         admin_cores: ("25", "25,89"),
         verify_cores: ("18-19", "18-19,82-83"),
         digest_admission: false,
@@ -452,9 +408,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-212-91656907-retained-private-verification-v1.service",
             "foundation-212-91656907-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91656907_retained/verify_private.py"
-        ),
+        actor_sha256: "32444c8e38e5dac8a0ced391671c88fc67e239cae4380092cbcf3460679e78f3",
         admin_cores: ("45", "45,109"),
         verify_cores: ("40-41", "40-41,104-105"),
         digest_admission: false,
@@ -467,9 +421,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-212-91664048-retained-private-verification-v1.service",
             "foundation-212-91664048-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91664048_retained/verify_private.py"
-        ),
+        actor_sha256: "153f2c88d89583d9d3e4f1ee4d1bf93f1397a2d1de3f988ef56875d00e4940c5",
         admin_cores: ("45", "45,109"),
         verify_cores: ("40-41", "40-41,104-105"),
         digest_admission: false,
@@ -482,9 +434,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-212-91677935-retained-private-verification-v1.service",
             "foundation-212-91677935-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91677935_retained/verify_private.py"
-        ),
+        actor_sha256: "ab7987333f678cdd88937bb82a971daa0b334b3d5287067cb5c8822c85e96cc6",
         admin_cores: ("25", "25,89"),
         verify_cores: ("20-21", "20-21,84-85"),
         digest_admission: false,
@@ -497,9 +447,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-212-91671049-retained-private-verification-v1.service",
             "foundation-212-91671049-retained-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91671049_retained/verify_private.py"
-        ),
+        actor_sha256: "09c30b7d2cbeef841b2ad02a1605fc11fcc8d7f882661f716b72c81a19176808",
         admin_cores: ("25", "25,89"),
         verify_cores: ("20-21", "20-21,84-85"),
         digest_admission: false,
@@ -512,9 +460,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-230-99673304-stock-private-verification-v1.service",
             "foundation-230-99673304-stock-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99673304_stock/verify_private.py"
-        ),
+        actor_sha256: "b2b3cf956c25cd194a00feddaff71568acfa3262009584980a5981fb3f2aa78e",
         admin_cores: ("39", "39,103"),
         verify_cores: ("32-33", "32-33,96-97"),
         digest_admission: false,
@@ -527,9 +473,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-230-99665644-stock-private-verification-v1.service",
             "foundation-230-99665644-stock-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99665644_stock/verify_private.py"
-        ),
+        actor_sha256: "1b888e1ed7aa1fb41e3e775224f21a368d74acbfb8ca9b22d0a20e5b37356339",
         admin_cores: ("39", "39,103"),
         verify_cores: ("32-33", "32-33,96-97"),
         digest_admission: false,
@@ -542,9 +486,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-230-99657573-stock-private-verification-v1.service",
             "foundation-230-99657573-stock-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99657573_stock/verify_private.py"
-        ),
+        actor_sha256: "844f4e552228c954e98fb99832960039e9b0035fd7f29b68575b0e0612d54ca1",
         admin_cores: ("39", "39,103"),
         verify_cores: ("32-33", "32-33,96-97"),
         digest_admission: false,
@@ -557,9 +499,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-230-99649822-stock-private-verification-v1.service",
             "foundation-230-99649822-stock-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99649822_stock/verify_private.py"
-        ),
+        actor_sha256: "d900ad57702eb043332081652a8f8d819482ac0c481cbec94209b4fa34a3842b",
         admin_cores: ("39", "39,103"),
         verify_cores: ("32-33", "32-33,96-97"),
         digest_admission: false,
@@ -572,9 +512,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-266-115121901-recorder-private-verification-v1.service",
             "foundation-266-115121901-recorder-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115121901_recorder/verify_private.py"
-        ),
+        actor_sha256: "5bac1192f996c39597e7055035e61dd360dd0b3ea0c56ff7436364301fb75b74",
         admin_cores: ("63", "63,127"),
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: true,
@@ -587,9 +525,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-266-115127248-recorder-private-verification-v1.service",
             "foundation-266-115127248-recorder-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115127248_recorder/verify_private.py"
-        ),
+        actor_sha256: "20a58a28256138cc3c7ee8254f1c1524b8fc23bcf9ca7b06aca41de830daa5b8",
         admin_cores: ("63", "63,127"),
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: true,
@@ -602,9 +538,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-266-115133733-recorder-private-verification-v1.service",
             "foundation-266-115133733-recorder-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115133733_recorder/verify_private.py"
-        ),
+        actor_sha256: "275b95a459a977995554332c1c93a973df6697dc6b064c6b5cc35b091544fb60",
         admin_cores: ("63", "63,127"),
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: true,
@@ -618,9 +552,7 @@ const SCOPES: &[Scope] = &[
             "qa-foundation-266-115139016-recorder-private-verification-v1.service",
             "foundation-266-115139016-recorder-verification-collect-v1.service",
         ],
-        actor: include_bytes!(
-            "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115139016_recorder/verify_private.py"
-        ),
+        actor_sha256: "3a76c6c445c68fbfd7e86f73f93005f66aa28eb3f06963b774e313b8be7d4fa2",
         admin_cores: ("63", "63,127"),
         verify_cores: ("56-57", "56-57,120-121"),
         digest_admission: true,
@@ -662,9 +594,7 @@ const RETAINED266_DISPATCH_REPAIR: Scope = Scope {
         "qa-foundation-266-115155416-retained-private-verification-v1.service",
         "foundation-266-115155416-retained-verification-collect-v1.service",
     ],
-    actor: include_bytes!(
-        "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch266_115155416_retained/repair_dispatch.py"
-    ),
+    actor_sha256: "7145653d9ddc7743243b502dec7ec7b8e7e634464b7e2ad8d370c4157465373e",
     admin_cores: ("63", "63,127"),
     verify_cores: ("56-57", "56-57,120-121"),
     digest_admission: false,
@@ -811,7 +741,7 @@ impl Scope {
         let state = Path::new("/var/lib/jetstreamer").join(self.state);
         let runtime = Path::new("/var/lib/jetstreamer").join(self.runtime);
         let (scope_ref, scope) = sealed(state.join("dispatch-scope.json"))?;
-        let actor = Bound::new(self.actor_path(), digest(self.actor));
+        let actor = Bound::new(self.actor_path(), self.actor_sha256);
         actor.artifact()?;
         ensure!(
             binding(&scope["actor"])? == actor
@@ -980,15 +910,8 @@ mod tests {
         let prior = route(&worker.replace("91677935", "91671049")).unwrap().0;
         assert_ne!(scope.runtime, prior.runtime);
         assert_ne!(scope.state, prior.state);
-        assert_ne!(scope.actor, prior.actor);
+        assert_ne!(scope.actor_sha256, prior.actor_sha256);
         assert!(route(&worker.replace("v1.", "v2.")).is_none());
-        let actor = std::str::from_utf8(scope.actor).unwrap();
-        for k in ["qualify-retained212-91677935-poh-source", "check-retained212-91677935-poh-terminal",
-                  "check-retained212-91677935-poh-transcript", "compare-retained212-91677935-strict-overlap",
-                  "check-retained212-91677935-full-overlap-completion", "timeout=2400",
-                  "timeout=3600", "RuntimeMaxSec=6600"] {
-            assert!(actor.contains(k), "{k}");
-        }
     }
 
     #[test]
@@ -1005,16 +928,16 @@ mod tests {
         assert_eq!(old_stage, Stage::Dispatch);
         assert_eq!(repair.runtime, old.runtime);
         assert_ne!(repair.state, old.state);
-        assert_ne!(repair.actor, old.actor);
+        assert_ne!(repair.actor_sha256, old.actor_sha256);
         assert_eq!(
-            digest(old.actor),
+            old.actor_sha256,
             "8a8cac003c397be9de44de2489304f1d6926c1b8218b1ad6dc189673951e0b0b"
         );
         for action in [Stage::Verify, Stage::Collect] {
             let name = repair.units[action.index()];
             let (existing, found) = route(name).unwrap();
             assert_eq!(action, found);
-            assert_eq!(existing.actor, old.actor);
+            assert_eq!(existing.actor_sha256, old.actor_sha256);
             assert_eq!(existing.state, old.state);
             assert_eq!(existing.units, old.units);
             assert!(route(&name.replace("-v1.", "-v2.")).is_none());
@@ -1046,12 +969,6 @@ mod tests {
         assert_eq!(scope.admin_cores, ("25", "25,89"));
         assert_eq!(scope.verify_cores, ("20-21", "20-21,84-85"));
         assert!(!scope.digest_admission);
-        let actor = std::str::from_utf8(scope.actor).unwrap();
-        for check in ["closed=drained_inputs()", "assert drained_inputs() == closed", "held_receiver_ram(owners)",
-            "verification-release.json", "check-causal229-poh-terminal", "check-causal229-poh-transcript",
-            "qualify-causal229-poh-source", "{PRODUCER,WATCHER,UNIT,GUARD+\".service\"}.isdisjoint(owners)"] {
-            assert!(actor.contains(check), "missing {check}");
-        }
         assert!(route("horizon-qualify-229-98986209-bank98979572-disk-v1.service").is_none());
         assert!(route("foundation-229-98986209-causal-verification-dispatch-v2.service").is_none());
     }
@@ -1064,12 +981,6 @@ mod tests {
         assert_eq!(scope.admin_cores, ("25", "25,89"));
         assert_eq!(scope.verify_cores, ("20-21", "20-21,84-85"));
         assert!(!scope.digest_admission);
-        let actor = std::str::from_utf8(scope.actor).unwrap();
-        for check in ["closed=drained_inputs()", "assert drained_inputs() == closed", "held_receiver_ram(owners)",
-            "verification-release.json", "check-later229-poh-terminal", "check-later229-poh-transcript",
-            "qualify-later229-poh-source", "{PRODUCER,WATCHER,UNIT,GUARD+\".service\"}.isdisjoint(owners)"] {
-            assert!(actor.contains(check), "missing {check}");
-        }
         assert!(route("horizon-qualify-229-98986209-bank98981869-disk-v1.service").is_none());
         assert!(route("foundation-229-98986209-later-causal-verification-dispatch-v2.service").is_none());
     }
@@ -1081,12 +992,6 @@ mod tests {
         assert_eq!(scope.admin_cores, ("25", "25,89"));
         assert_eq!(scope.verify_cores, ("20-21", "20-21,84-85"));
         assert!(!scope.digest_admission);
-        let actor = std::str::from_utf8(scope.actor).unwrap();
-        for check in ["closed=drained_inputs()", "assert drained_inputs() == closed", "held_receiver_ram(owners)",
-            "verification-release.json", "check-third229-poh-terminal", "check-third229-poh-transcript",
-            "qualify-third229-poh-source", "{PRODUCER,WATCHER,UNIT,GUARD+\".service\"}.isdisjoint(owners)"] {
-            assert!(actor.contains(check), "missing {check}");
-        }
         assert!(route("horizon-qualify-229-98986209-bank98984299-disk-v1.service").is_none());
         assert!(route("foundation-229-98986209-third-causal-verification-dispatch-v2.service").is_none());
     }
@@ -1098,12 +1003,6 @@ mod tests {
         assert_eq!(scope.admin_cores, ("25", "25,89"));
         assert_eq!(scope.verify_cores, ("20-21", "20-21,84-85"));
         assert!(!scope.digest_admission);
-        let actor = std::str::from_utf8(scope.actor).unwrap();
-        for check in ["closed=drained_inputs()", "assert drained_inputs() == closed", "held_receiver_ram(owners)",
-            "verification-release.json", "check-fourth229-poh-terminal", "check-fourth229-poh-transcript",
-            "qualify-fourth229-poh-source", "{PRODUCER,WATCHER,UNIT,GUARD+\".service\"}.isdisjoint(owners)"] {
-            assert!(actor.contains(check), "missing {check}");
-        }
         assert!(route("horizon-qualify-229-98986209-bank98985338-disk-v1.service").is_none());
         assert!(route("foundation-229-98986209-fourth-causal-verification-dispatch-v2.service").is_none());
     }
@@ -1115,12 +1014,6 @@ mod tests {
         assert_eq!(scope.admin_cores, ("25", "25,89"));
         assert_eq!(scope.verify_cores, ("20-21", "20-21,84-85"));
         assert!(!scope.digest_admission);
-        let actor = std::str::from_utf8(scope.actor).unwrap();
-        for check in ["closed=drained_inputs()", "assert drained_inputs() == closed", "held_receiver_ram(owners)",
-            "verification-release.json", "check-retained229-poh-terminal", "check-retained229-poh-transcript",
-            "qualify-retained229-poh-source", "{PRODUCER,WATCHER,UNIT,GUARD+\".service\"}.isdisjoint(owners)"] {
-            assert!(actor.contains(check), "missing {check}");
-        }
         assert!(route("horizon-qualify-229-98994104-retained-disk-v1.service").is_none());
         assert!(route("foundation-229-98994104-retained-verification-dispatch-v2.service").is_none());
     }
@@ -1132,12 +1025,6 @@ mod tests {
         assert_eq!(scope.admin_cores, ("5", "5,69"));
         assert_eq!(scope.verify_cores, ("0-1", "0-1,64-65"));
         assert!(!scope.digest_admission);
-        let actor = std::str::from_utf8(scope.actor).unwrap();
-        for check in ["closed=drained_inputs()", "assert drained_inputs() == closed", "held_receiver_ram(owners)",
-            "verification-release.json", "check-fifth229-poh-terminal", "check-fifth229-poh-transcript",
-            "qualify-fifth229-poh-source", "{PRODUCER,WATCHER,UNIT,GUARD+\".service\"}.isdisjoint(owners)"] {
-            assert!(actor.contains(check), "missing {check}");
-        }
         assert!(route("horizon-qualify-229-98994104-bank98989414-disk-v1.service").is_none());
         assert!(route("foundation-229-98994104-bank98989414-verification-dispatch-v2.service").is_none());
     }
@@ -1160,13 +1047,6 @@ mod tests {
             assert_eq!(scope.envelope(Stage::Dispatch), (1 << 30, 4 << 20, ("37", "37,101")));
             assert_eq!(scope.envelope(Stage::Collect), scope.envelope(Stage::Dispatch));
             assert_eq!(scope.actor_path(), Path::new("/var/lib/jetstreamer").join(state).join("verify-private.py"));
-            let actor = std::str::from_utf8(scope.actor).unwrap();
-            for gate in ["RAW_FIRST, RAW_NEXT = 112109474228, 112184207586",
-                "assert closed_output(scope)==closed", "full_poh_closed(scope,closed)",
-                "fitter()['live'](census,p['state'],CPUS,RAM,EVIDENCE)",
-                "'write_count','next_write_version'", "scope['normalization_authorized'] is False"] {
-                assert!(actor.contains(gate), "missing {gate}");
-            }
             assert!(route(&unit.replace("98249569", "98241655")).is_none());
         }
         assert!(route("horizon-qualify-227-v1625-checkpoint-retained-98249569-v1.service").is_none());
@@ -1189,13 +1069,6 @@ mod tests {
             assert_eq!(scope.envelope(Stage::Dispatch), (1 << 30, 4 << 20, ("27", "27,91")));
             assert_eq!(scope.envelope(Stage::Collect), scope.envelope(Stage::Dispatch));
             assert_eq!(scope.actor_path(), Path::new("/var/lib/jetstreamer").join(state).join("verify-private.py"));
-            let actor = std::str::from_utf8(scope.actor).unwrap();
-            for gate in ["RAW_FIRST, RAW_NEXT = 112109474228, 112208418753",
-                "assert closed_output(scope)==closed", "full_poh_closed(scope,closed)",
-                "fitter()['live'](census,p['state'],CPUS,RAM,EVIDENCE)",
-                "'write_count','next_write_version'", "scope['normalization_authorized'] is False"] {
-                assert!(actor.contains(gate), "missing {gate}");
-            }
             assert!(route(&unit.replace("98257605", "98257604")).is_none());
         }
         assert!(route("horizon-qualify-227-v1625-checkpoint-retained-98257605-v1.service").is_none());
@@ -1241,12 +1114,6 @@ mod tests {
             changed.as_object_mut().unwrap().remove(k);
             assert!(recovery_227_scope(&changed, worker).is_err(), "{k}");
         }
-        let actor = std::str::from_utf8(scope.actor).unwrap();
-        for k in ["compare-227-98257605-retained-overlap", "full_poh_closed(scope,closed)",
-                  "assert closed_output(scope)==closed", "112109474228, 112208418753", FAILED_227] {
-            assert!(actor.contains(k), "{k}");
-        }
-        assert!(!actor.contains("pass_fds="));
     }
 
     #[test]
@@ -1271,7 +1138,7 @@ mod tests {
         assert_ne!(original.state, scope.state);
         assert_eq!(original.runtime, scope.runtime);
         assert_eq!(original.envelope(stage), scope.envelope(stage));
-        assert_eq!(digest(original.actor), "6962fa963e742b35995dfb46eb1bf9deccf147a1d5244e7f1256ed8273b71267");
+        assert_eq!(original.actor_sha256, "6962fa963e742b35995dfb46eb1bf9deccf147a1d5244e7f1256ed8273b71267");
         assert!(route(&worker.replace("v1.", "v2.")).is_none());
         let p = json!({
             "schema":"foundation-epoch231-99950049-strict-recovery-scope-v1", "phase":"strict",
@@ -1295,12 +1162,27 @@ mod tests {
             changed.as_object_mut().unwrap().remove(k);
             assert!(recovery_231_scope(&changed, worker).is_err(), "{k}");
         }
-        let actor = std::str::from_utf8(scope.actor).unwrap();
-        for k in ["compare-retained231-99950049-strict-overlap", "validate_full_completion(full,terminal)",
-                  "assert original['drained_inputs']()==closed", "118278697028, 118351150055", FAILED_231] {
-            assert!(actor.contains(k), "{k}");
+    }
+
+    #[test]
+    fn registered_actor_pins_match_reviewed_scripts() {
+        // Bind each unit triple and installed path to the SHA-256 of the
+        // original script in 6bfb3cb5d, independent of registry order.
+        let mut rows = Vec::new();
+        for scope in SCOPES.iter().chain([&RETAINED266_DISPATCH_REPAIR]) {
+            assert!(hex(scope.actor_sha256, 64), "{}", scope.state);
+            rows.push(format!(
+                "{}\t{}\t{}\n",
+                scope.units.join("\t"),
+                scope.actor_path().display(),
+                scope.actor_sha256,
+            ));
         }
-        assert!(!actor.contains("pass_fds="));
+        rows.sort_unstable();
+        assert_eq!(
+            digest(rows.concat().as_bytes()),
+            "87437418375b14c61bf870ba426ce32b8790b1e49fc9c280dc450d11f78b9c30"
+        );
     }
 
     #[test]

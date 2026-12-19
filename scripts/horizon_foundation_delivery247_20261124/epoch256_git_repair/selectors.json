@@ -1,9 +1,0 @@
-[
-  "native262::foundation_roster::publication256::retry::tests::allows_only_new_service_identity",
-  "native262::foundation_roster::publication256::retry::tests::requires_working_reader_login",
-  "native262::foundation_roster::publication256::retry::tests::rejects_bad_socket_spellings",
-  "native262::foundation_roster::publication256::retry::tests::binds_original_failure",
-  "native262::foundation_roster::publication256::retry::tests::rejects_partial_retry_proof",
-  "native262::foundation_roster::publication256::retry::tests::only_exact_retry_sources",
-  "native262::foundation_roster::publication256::retry::tests::rejects_lost_test_or_wrong_map"
-]

@@ -1,5 +1,8 @@
 # Epoch 227 v1.6.25 native-input lifecycle
 
+> Historical record. Git revision `6bfb3cb5d` contains the retired campaign tools
+> and scripts referenced here.
+
 This route qualifies only restoration/freezing of the retained 98063464 snapshot
 with the separately sealed FULL-profile v1.6.25 test runner. It never launches
 entries, promotes an era, creates an archive/sidecar, or grants R2 authority.

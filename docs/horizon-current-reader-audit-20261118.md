@@ -1,5 +1,8 @@
 # Current account-updates reader qualification
 
+> Historical record. Git revision `6bfb3cb5d` contains the retired campaign tools
+> and scripts referenced here.
+
 The publication requirement is archive readability by the latest fetched
 `origin/account-updates`, in addition to full/plugin verification and authenticated
 R2 byte readback. Source ancestry alone does not prove reader equivalence.
@@ -115,10 +118,12 @@ re-audit may retain an existing canonical receipt while writing its new playback
 acceptance separately. Failed attempts preserve their readback files for diagnosis
 and qualified cleanup. The ETag-only bypass is rejected.
 
-`tools/horizon-current-reader-tests` exercises the production gate and coordinator
-without the full uploader dependency graph. The source integration still needs
-full-crate compilation, native end-to-end qualification, sealed deployment and
-operational admission. No new publication has been performed with this code.
+Run the current reader gate and coordinator tests directly in the production crates.
+
+```sh
+cargo test --locked -p jetstreamer-r2 --bin jetstreamer-r2 \
+  -p jetstreamer-r2-progressive --bin jetstreamer-r2-progressive
+```
 
 At published merge `72751e30`, the full uploader and its test targets passed
 `cargo check --offline --locked -p jetstreamer-r2 --bin jetstreamer-r2 --tests

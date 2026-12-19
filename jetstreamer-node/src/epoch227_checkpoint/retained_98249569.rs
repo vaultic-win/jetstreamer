@@ -81,7 +81,7 @@ mod tests {
         assert_eq!(
             names,
             include_str!(
-                "../../../scripts/horizon_foundation_delivery247_20261124/epoch227_98249569_retained_source/checkpoint-names.txt"
+                "98249569-checkpoint-names.txt"
             )
         );
         assert_eq!(names.lines().count(), 5);

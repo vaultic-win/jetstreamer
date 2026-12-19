@@ -1,6 +1,6 @@
 use native257::{process_ticks, publication};
 mod first_guard {
-    include!("../../native265-launch/src/first_guard.rs");
+    include!("native/first_guard.rs");
 }
 mod handoff {
     include!("native257/handoff.rs");
@@ -15,7 +15,7 @@ mod startup {
     include!("native257/startup.rs");
 }
 mod stop {
-    include!("../../native265-launch/src/qualification.rs");
+    include!("native/qualification.rs");
 }
 mod units {
     include!("native257/units.rs");

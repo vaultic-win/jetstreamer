@@ -6,10 +6,8 @@ pub(super) const COLLECT: &str =
 const STATE: &str = "/var/lib/jetstreamer/horizon231-99941839-strict-overlap-recovery-dec11-v1";
 // Qualified actor build 518d8fa6: seven policy tests plus actual metadata fixture and physical drain.
 const ACTOR_SHA: &str = "6d41b3fb75e208605e3f2d5bb877d7a58a2b8fdca4d10ff9d5ad61a90ebf9c83";
-const SOURCE: &[u8] =
-    include_bytes!("../../../../horizon257-source-profile/src/bin/epoch231_strict_recovery.rs");
-const POLICY: &[u8] =
-    include_bytes!("../../../../horizon257-source-profile/src/strict231_recovery_policy.rs");
+const SOURCE_SHA: &str = "47bf70e3f6460ee779d74307cfa8138822c36655d704db9d4fa6fcd0c7c4613c";
+const POLICY_SHA: &str = "87164252941d23d7c9c289ac827168a71053a808663528afc18270070832facf";
 const POH: &str = "35dcacf99bdbb22e78714cfee34c2b1e538fb4163458a03769719f264b7e2b48";
 const FAILURE: &str = "3b9242721942d851b13bfd205f0f1b3d894935944947a9800a068cf9343a67a3";
 const OLD_IID: &str = "8867878fe7054c25a4333cb124f66790";
@@ -43,8 +41,8 @@ fn validate(
             && owner["MemorySwapMax"] == "0"
             && p["schema"] == "foundation-epoch231-strict-overlap-recovery-plan-v1"
             && p["actor"] == json!(actor)
-            && p["source_sha256"] == digest(SOURCE)
-            && p["policy_sha256"] == digest(POLICY)
+            && p["source_sha256"] == SOURCE_SHA
+            && p["policy_sha256"] == POLICY_SHA
             && p["publication_authorized"] == false
             && p["replay_authorized"] == false
             && p["full_poh"]["sha256"] == POH
@@ -183,7 +181,7 @@ mod tests {
         let actor = Bound::new(Path::new(STATE).join("recover"), "a".repeat(64));
         let pr = Bound::new(Path::new(STATE).join("plan.json"), "b".repeat(64));
         let ar = Bound::new(Path::new(STATE).join("admission.json"), "c".repeat(64));
-        let p = json!({"schema":"foundation-epoch231-strict-overlap-recovery-plan-v1","actor":actor,"source_sha256":digest(SOURCE),"policy_sha256":digest(POLICY),"publication_authorized":false,"replay_authorized":false,"full_poh":{"sha256":POH},"failure":{"sha256":FAILURE},"memory_bytes":6u64<<30,"evidence_bytes":64u64<<20,"comparison_timeout_seconds":1800,"collection_memory_bytes":1u64<<30,"collection_evidence_bytes":4u64<<20});
+        let p = json!({"schema":"foundation-epoch231-strict-overlap-recovery-plan-v1","actor":actor,"source_sha256":SOURCE_SHA,"policy_sha256":POLICY_SHA,"publication_authorized":false,"replay_authorized":false,"full_poh":{"sha256":POH},"failure":{"sha256":FAILURE},"memory_bytes":6u64<<30,"evidence_bytes":64u64<<20,"comparison_timeout_seconds":1800,"collection_memory_bytes":1u64<<30,"collection_evidence_bytes":4u64<<20});
         let o = json!({"Id":UNIT,"AllowedCPUs":"40-41","MemoryMax":(6u64<<30).to_string(),"MemorySwapMax":"0"});
         let raw = format!(
             "{}\0run\0{}\0{}\0",

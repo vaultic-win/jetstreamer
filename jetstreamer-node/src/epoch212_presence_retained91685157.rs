@@ -6,10 +6,10 @@ const FIRST: u64 = 91_635_542;
 const END: u64 = 91_685_157;
 const PREVIOUS: u64 = 91_677_935;
 const FINALIZED: &[u8; 6202] = include_bytes!(
-    "../../scripts/horizon_foundation_delivery247_20261124/epoch212_91685157_source/finalized.bits"
+    "epoch212_presence/91685157-finalized.bits"
 );
 const PROSPECT: &[u8] = include_bytes!(
-    "../../scripts/horizon_foundation_delivery247_20261124/epoch212_91685157_source/source-prospect.json"
+    "epoch212_presence/91685157-source-prospect.json"
 );
 fn finalized(slot: u64) -> bool {
     let i = (slot - FIRST) as usize;
@@ -133,7 +133,7 @@ fn receipt(row: &Value, capture: bool) -> Value {
 fn verify_finalized_pages(source: &Value) {
     let prior = receipt(&source["source"], false);
     const PREFIX: &[u8; 5300] = include_bytes!(
-        "../../scripts/horizon_foundation_delivery247_20261124/epoch212_91677935_source/finalized.bits"
+        "epoch212_presence/91677935-finalized.bits"
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(PREFIX)),

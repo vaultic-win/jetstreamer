@@ -377,9 +377,9 @@ pub fn refresh(gcloud: &Gcloud, plan: &ReplayPlan) -> Result<()> {
     plan.accept_preflight(&run(&job.program, &gcloud.config, &job.args)?)
 }
 
-pub(crate) const RECOVERY_PINS: &str =
-    "scripts/horizon_foundation_delivery247_20261124/epoch264_114163221_native_source/pins.json";
-const PINS_SHA: &str = "f5a27422c3105a9b0524fa70c57a3343f76be436535e177ab76d5c007554ad3a";
+pub(crate) const RECOVERY_PINS: &str = "generation-supervisor/fixtures/recovery/264/pins.json";
+pub(crate) const PINS_SHA: &str =
+    "f5a27422c3105a9b0524fa70c57a3343f76be436535e177ab76d5c007554ad3a";
 const SLOTS: [u64; 3] = [114128536, 114156709, 114163221];
 
 pub(crate) fn billing_arg(project: &str) -> Result<String> {
@@ -509,9 +509,7 @@ mod tests {
         Ok(vec!["private@example.org".into()])
     }
 
-    const PINS: &str = include_str!(
-        "../../scripts/horizon_foundation_delivery247_20261124/epoch264_114163221_native_source/pins.json"
-    );
+    const PINS: &str = include_str!("../fixtures/recovery/264/pins.json");
     fn sample(url: &str) -> serde_json::Value {
         let (_, t, etag) = targets(PINS)
             .unwrap()

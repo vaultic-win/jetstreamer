@@ -859,7 +859,7 @@ pub(crate) fn run() -> Result<()> {
 #[test]
 fn suffix_launch_returns_to_the_controller_before_prestart_releases_the_node() -> Result<()> {
     let template = include_str!(
-        "../../../../scripts/horizon_foundation_delivery247_20261124/epoch226_suffix.service.template"
+        "suffix.service.template"
     );
     let hash = "e".repeat(64);
     let args = service_args(template, &hash)?;

@@ -82,7 +82,7 @@ fn restore_deadline(n: &mut Native) -> Result<u64> {
 }
 
 mod first_guard {
-    include!("../../../../../native265-launch/src/first_guard.rs");
+    include!("../../../native/first_guard.rs");
 }
 
 fn untouched(n: &mut Native) -> Result<()> {

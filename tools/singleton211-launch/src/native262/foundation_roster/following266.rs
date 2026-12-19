@@ -3,12 +3,12 @@ use super::*;
 pub(super) const UNIT: &str = "foundation-266-115139016-following-handoff-v1.service";
 const STATE: &str = "/var/lib/jetstreamer/horizon266-115139016-following-handoff-dec10-v1";
 const ARTIFACT: &str = "855967eb5df43f11da02ec6fa8d165c94f98ec58f99d90a78a1fecb4d1e88fac";
-const SOURCE: &[u8] = include_bytes!("../../../../horizon257-source-profile/src/bin/epoch266_115139016_handoff.rs");
+const SOURCE_SHA: &str = "13d8a5ad6f9e7c14c5d16fd7e192cbda2144fc0315356520f4466db04b4e05fd";
 const MEMORY: u64 = 128 << 20;
 fn validate(owner: &Value, argv: &[u8], actor: &Bound, plan_ref: &Bound, plan: &Value) -> Result<()> {
     ensure!(owner["Id"] == UNIT && owner["AllowedCPUs"] == "30" && owner["MemoryMax"] == MEMORY.to_string()
         && owner["MemorySwapMax"] == "0" && plan["actor"] == json!(actor)
-        && plan["compiled_source_sha256"] == digest(SOURCE)
+        && plan["compiled_source_sha256"] == SOURCE_SHA
         && plan["replay_admitted"] == false && plan["publication_authorized"] == false,
         "following epoch 266 binder envelope or source changed");
     ensure!(argv == format!("{}\0{}\0",actor.path.display(),plan_ref.sha256).as_bytes(),
@@ -41,7 +41,7 @@ pub(super) fn active(n: &mut Native) -> Result<(AuxiliaryOwner,BTreeSet<u64>,u64
         let actor=Bound::new(Path::new(STATE).join("handoff"),ARTIFACT);
         let plan_ref=Bound::new(Path::new(STATE).join("plan.json"),"f".repeat(64));
         let owner=json!({"Id":UNIT,"AllowedCPUs":"30","MemoryMax":MEMORY.to_string(),"MemorySwapMax":"0"});
-        let plan=json!({"actor":actor,"compiled_source_sha256":digest(SOURCE),"replay_admitted":false,"publication_authorized":false});
+        let plan=json!({"actor":actor,"compiled_source_sha256":SOURCE_SHA,"replay_admitted":false,"publication_authorized":false});
         let argv=format!("{}\0{}\0",actor.path.display(),plan_ref.sha256);
         validate(&owner,argv.as_bytes(),&actor,&plan_ref,&plan).unwrap();
         for(k,v)in [("Id","foreign.service"),("AllowedCPUs","21"),("MemoryMax","1073741824"),("MemorySwapMax","1")] {

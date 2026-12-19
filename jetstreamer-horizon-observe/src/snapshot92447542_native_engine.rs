@@ -426,8 +426,8 @@ fn embedded_sources() -> BTreeMap<&'static str, String> {
             include_bytes!("../Cargo.toml").as_slice(),
         ),
         (
-            "scripts/horizon_snapshot92447542_cache_v1/README.md",
-            include_bytes!("../../scripts/horizon_snapshot92447542_cache_v1/README.md").as_slice(),
+            "jetstreamer-horizon-observe/src/fixtures/snapshot92447542/README.md",
+            include_bytes!("fixtures/snapshot92447542/README.md").as_slice(),
         ),
     ]
     .into_iter()

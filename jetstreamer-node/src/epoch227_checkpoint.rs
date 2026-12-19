@@ -435,7 +435,7 @@ pub(crate) fn validate_launch(args: &[String]) -> Result<(), String> {
 
 fn checkpoint_content() -> String {
     if RETAINED_98257605 {
-        return include_str!("../../scripts/horizon_foundation_delivery247_20261124/epoch227_98257605_retained_source/checkpoint-names.txt").to_owned();
+        return include_str!("epoch227_checkpoint/98257605-checkpoint-names.txt").to_owned();
     }
     let mut checkpoint_content = if BOOTSTRAP_98217355 {
         concat!(

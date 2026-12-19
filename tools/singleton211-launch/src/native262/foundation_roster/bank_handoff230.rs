@@ -3,14 +3,10 @@ use super::*;
 
 pub(super) const UNIT: &str = "foundation-230-99657573-bank-handoff-v3.service";
 const STATE: &str = "/var/lib/jetstreamer/horizon230-99657573-stock-frozen-bank-dec10-v3";
-const ACTOR: &[u8] = include_bytes!(
-    "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99657573_bank_handoff.py"
-);
+const ACTOR_SHA: &str = "a67bcbdd8d50bb14e1c64bab4e21cd029716c2b9e032234da8be2fe18946416f";
 pub(super) const NEXT_UNIT: &str = "foundation-230-99665644-bank-handoff-v1.service";
 const NEXT_STATE: &str = "/var/lib/jetstreamer/horizon230-99665644-stock-frozen-bank-dec10-v1";
-const NEXT_ACTOR: &[u8] = include_bytes!(
-    "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch230_99665644_bank_handoff.py"
-);
+const NEXT_ACTOR_SHA: &str = "655b9e19f968a68e7a3bda24feeb01b553cf128c0ac143f3c5b62f04ee2b7015";
 const MEMORY: u64 = 512 << 20;
 const EVIDENCE: u64 = 16 << 20;
 
@@ -33,11 +29,11 @@ fn validate(unit: &str, owner: &Value, raw: &[u8], actor: &Bound, source: &Value
 
 pub(super) fn active(n: &mut Native, unit: &str) -> Result<(AuxiliaryOwner, BTreeSet<u64>, u64)> {
     let (state, expected) = match unit {
-        UNIT => (Path::new(STATE), ACTOR),
-        NEXT_UNIT => (Path::new(NEXT_STATE), NEXT_ACTOR),
+        UNIT => (Path::new(STATE), ACTOR_SHA),
+        NEXT_UNIT => (Path::new(NEXT_STATE), NEXT_ACTOR_SHA),
         _ => bail!("unregistered epoch 230 Bank handoff"),
     };
-    let actor = Bound::new(state.join("handoff.py"), digest(expected));
+    let actor = Bound::new(state.join("handoff.py"), expected);
     trusted_parents(&actor.path)?;
     actor.artifact()?;
     let source_path = state.join("operator-source.json");
@@ -96,7 +92,7 @@ mod tests {
     use super::*;
     #[test]
     fn next_230_handoff_requires_its_own_state_and_cpu() {
-        let actor = Bound::new(Path::new(NEXT_STATE).join("handoff.py"), digest(NEXT_ACTOR));
+        let actor = Bound::new(Path::new(NEXT_STATE).join("handoff.py"), NEXT_ACTOR_SHA);
         let owner = json!({"Id":NEXT_UNIT,"AllowedCPUs":"39","MemoryMax":MEMORY.to_string(),"MemorySwapMax":"0"});
         let operator = json!({"handoff_sha256":actor.sha256,"replay_authorized":false});
         let argv = format!("/usr/bin/python3\0-IB\0{}\0", actor.path.display());
@@ -109,7 +105,7 @@ mod tests {
 
     #[test]
     fn only_the_exact_bounded_handoff_is_recognized() {
-        let actor = Bound::new(Path::new(STATE).join("handoff.py"), digest(ACTOR));
+        let actor = Bound::new(Path::new(STATE).join("handoff.py"), ACTOR_SHA);
         let owner = json!({"Id":UNIT,"AllowedCPUs":"39","MemoryMax":MEMORY.to_string(),"MemorySwapMax":"0"});
         let source = json!({"handoff_sha256":actor.sha256,"replay_authorized":false});
         let args = format!("/usr/bin/python3\0-IB\0{}\0", actor.path.display());

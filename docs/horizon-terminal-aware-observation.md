@@ -1,5 +1,8 @@
 # Preserve observations across singleton completion
 
+> Historical record. Git revision `6bfb3cb5d` contains the retired campaign tools
+> and scripts referenced here.
+
 The ordinary observer requires every configured primary producer to remain live.
 When a singleton finishes, its missing worker or retired scratch can reject the
 entire sample, delaying status refreshes for unrelated healthy lanes.

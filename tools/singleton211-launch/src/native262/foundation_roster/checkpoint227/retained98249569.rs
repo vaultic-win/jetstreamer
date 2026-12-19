@@ -404,9 +404,9 @@ mod tests {
         }
     }
     fn actual_namespace_values() -> (Value, Value, Value, Value, Value) {
-        let source: Value = serde_json::from_str(include_str!("../../../../../../scripts/horizon_foundation_delivery247_20261124/epoch227_98249569_retained/source-preparation.json")).unwrap();
-        let scope: Value = serde_json::from_str(include_str!("../../../../../../scripts/horizon_foundation_delivery247_20261124/epoch227_98249569_retained/namespace-scope.json")).unwrap();
-        let drain: Value = serde_json::from_str(include_str!("../../../../../../scripts/horizon_foundation_delivery247_20261124/epoch227_98249569_retained/namespace-drain.json")).unwrap();
+        let source: Value = serde_json::from_str(include_str!("../../../fixtures/98249569-source-preparation.json")).unwrap();
+        let scope: Value = serde_json::from_str(include_str!("../../../fixtures/98249569-namespace-scope.json")).unwrap();
+        let drain: Value = serde_json::from_str(include_str!("../../../fixtures/98249569-namespace-drain.json")).unwrap();
         let inputs: Vec<_> = scope["bindings"]
             .as_array()
             .unwrap()

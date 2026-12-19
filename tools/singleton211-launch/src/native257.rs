@@ -1,6 +1,6 @@
 //! Root control of the measured epoch 257 bootstrap. Its worker never executes entries.
 use super::*;
-#[path = "../../native265-launch/src/first_guard.rs"]
+#[path = "native/first_guard.rs"]
 mod first_guard;
 mod handoff;
 mod legacy;
@@ -12,7 +12,7 @@ mod startup;
 mod stop_sandbox;
 mod units;
 const EXPECTED_FILESYSTEM: &str = ROOT;
-#[path = "../../native265-launch/src/qualification.rs"]
+#[path = "native/qualification.rs"]
 mod stop;
 
 pub(crate) mod publication;

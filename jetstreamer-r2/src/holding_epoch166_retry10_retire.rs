@@ -73,7 +73,7 @@ const ACTUAL_BOOKING: &str = concat!(directory_root!(), "/PARK_ADMISSION.json");
 const RETRY10_IID: &str = "3c220efd0d0740f59572a96447e83762";
 const ORIGINAL_SCANNER_IID: &str = "f3b74aa33a734cb38debea76fb883395";
 const INDEXES_AND_PROTECTED: &str =
-    include_str!("../../scripts/horizon_epoch167_ancestor_accounts_20261122_v1/profiles166.json");
+    include_str!("holding/profiles166.json");
 const ADDITIONAL_COMPILED: &[(&str, &str, &str)] = &[];
 const ORIGINAL_NODE: (&str, &str) = super::INDEPENDENT_166_NODE;
 const HOLDING_IMAGE_FIELD: &str = "qualified_image";

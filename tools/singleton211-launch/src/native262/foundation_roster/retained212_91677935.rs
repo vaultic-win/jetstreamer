@@ -510,7 +510,7 @@ fn validate_extent(
 }
 
 include!(
-    "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91677935_retained/verified_prefix.rs"
+    "../../../../../jetstreamer-r2/src/fleet/verified_prefix_91677935.rs"
 );
 
 #[cfg(test)]
@@ -519,7 +519,7 @@ mod tests {
     #[test]
     fn retained_212_91677935_binds_all_six_checkpoint_tuples_and_strict_boundaries() {
         let row: Value = serde_json::from_slice(include_bytes!(
-           "../../../../../scripts/horizon_foundation_delivery247_20261124/epoch212_91677935_retained/verified-prefix-example.json"
+           "../../../../../jetstreamer-r2/src/fleet/fixtures/91677935-verified-prefix.json"
         )).unwrap();
         let check = |v: &Value| {
             verified_91671049_prefix(
