@@ -87,6 +87,7 @@ fn template(dir: &Path, mut m: Value) -> ReplayTemplate {
         manifest_for: BTreeMap::new(),
         readers: BTreeMap::new(),
         nodes: BTreeMap::new(),
+        bootstrap_handoffs: BTreeMap::new(),
     }
 }
 pub(crate) fn fixture() -> (TempDir, ReplayPlan) {
@@ -1061,6 +1062,165 @@ fn managed() -> (TempDir, ReplayPlan) {
     files::ensure_private(&s, true).unwrap();
     let p = p.with_storage(s, c, o).unwrap();
     (temp, p)
+}
+
+fn staged_bootstrap() -> Result<(TempDir, ReplayPlan, FileProof)> {
+    let (tmp, p) = managed();
+    let mut source = p.clone();
+    source.storage = None;
+    source.root = tmp.path().join("external");
+    files::ensure_private(&source.root, true)?;
+    bind(&source.staging_path(), BODY);
+    let proof = source.install_snapshot()?;
+    let mut p = p;
+    p.bootstrap_handoff = Some(Box::new(BootstrapHandoff {
+        attempt: 1,
+        versioned_uri: p.snapshot_uri(),
+        file: proof.clone(),
+    }));
+    Ok((tmp, p, proof))
+}
+
+#[test]
+fn bootstrap_handoff_binds_template_and_preserves_old_order_bytes() -> Result<()> {
+    let (_staging, p, source) = staged_bootstrap()?;
+    let tmp = TempDir::new()?;
+    let mut template = template(tmp.path(), manifest());
+    let legacy = serde_json::to_vec(&template)?;
+    assert!(
+        !serde_json::from_slice::<Value>(&legacy)?
+            .as_object()
+            .unwrap()
+            .contains_key("bootstrap_handoffs")
+    );
+    let mut old = template.expand(EPOCH, EPOCH)?.pop().unwrap();
+    let bytes = serde_json::to_vec(&old)?;
+    assert!(
+        !serde_json::from_slice::<Value>(&bytes)?
+            .as_object()
+            .unwrap()
+            .contains_key("bootstrap_handoff")
+    );
+    template
+        .bootstrap_handoffs
+        .insert(EPOCH, *p.bootstrap_handoff.clone().unwrap());
+    let selected = serde_json::from_slice::<ReplayTemplate>(&serde_json::to_vec(&template)?)?
+        .expand(EPOCH, EPOCH)?
+        .pop()
+        .unwrap();
+    assert_eq!(selected.bootstrap_handoff.as_ref().unwrap().file, source);
+    assert_ne!(serde_json::to_vec(&selected)?, bytes);
+    old.bootstrap_handoff = selected.bootstrap_handoff;
+    old.validate()?;
+    template
+        .bootstrap_handoffs
+        .get_mut(&EPOCH)
+        .unwrap()
+        .versioned_uri
+        .push('1');
+    assert!(template.expand(EPOCH, EPOCH).is_err());
+    Ok(())
+}
+
+#[test]
+fn bootstrap_handoff_restarts_after_intent_or_rename_without_an_sdk_copy() -> Result<()> {
+    let (_tmp, p, source) = staged_bootstrap()?;
+    let raw = raw(&metadata(&p));
+    assert!(p.download(&login(), &raw).is_err());
+    assert!(p.recover_download().is_err());
+    assert!(p.install_snapshot().is_err());
+    assert_eq!(fs::read_dir(p.snapshot_dir())?.count(), 0);
+    p.enroll_download()?;
+    let mut seen = vec![];
+    let proof = p.take_bootstrap(&raw, |n| {
+        seen.push(n);
+        Ok(())
+    })?;
+    assert_eq!(seen, [0, source.bytes]);
+    assert_eq!(proof.identity.inode, source.identity.inode);
+    assert_eq!(proof.sha256, source.sha256);
+    assert!(!source.path.exists());
+    assert_eq!(proof, p.verify_snapshot()?);
+    assert_eq!(fs::read_dir(p.snapshot_dir())?.count(), 2);
+    assert_eq!(proof, p.take_bootstrap(&raw, |_| Ok(()))?);
+    let mut other = p.clone();
+    other.root = p.root.join("other-attempt");
+    assert!(other.take_bootstrap(&raw, |_| Ok(())).is_err());
+    fs::remove_file(p.snapshot_dir().join(".snapshot-intent-v1.json"))?;
+    assert!(p.take_bootstrap(&raw, |_| Ok(())).is_err());
+    assert_eq!(proof, p.verify_snapshot()?);
+    Ok(())
+}
+
+#[test]
+fn bootstrap_handoff_rejects_conflicts_and_stops_before_any_move() -> Result<()> {
+    let (tmp, p, source) = staged_bootstrap()?;
+    let mut wrong = metadata(&p);
+    wrong["generation"] = json!(53);
+    let metadata = raw(&metadata(&p));
+    assert!(p.take_bootstrap(&raw(&wrong), |_| panic!()).is_err());
+    assert!(
+        p.take_bootstrap(&metadata, |n| {
+            ensure!(n == 0, "guard stop");
+            Ok(())
+        })
+        .is_err()
+    );
+    let locker = fs::File::open(&source.path)?;
+    fs2::FileExt::try_lock_exclusive(&locker)?;
+    assert!(p.take_bootstrap(&metadata, |_| panic!()).is_err());
+    drop(locker);
+    for conflict in [
+        p.snapshot_path(),
+        p.staging_path(),
+        p.sdk_staging_path(),
+        p.snapshot_dir().join("unknown"),
+    ] {
+        symlink(tmp.path().join("absent"), &conflict)?;
+        assert!(p.take_bootstrap(&metadata, |_| Ok(())).is_err());
+        assert!(conflict.is_symlink());
+        fs::remove_file(conflict)?;
+    }
+    for change in 0..9 {
+        let mut changed = p.clone();
+        let pin = changed.bootstrap_handoff.as_mut().unwrap();
+        match change {
+            0 => pin.file.identity.inode += 1,
+            1 => pin.file.sha256 = files::digest(b"wrong"),
+            2 => pin.file.bytes += 1,
+            3 => pin.file.identity.mode |= 0o200,
+            4 => pin.file.path.set_file_name("snapshot.partial"),
+            5 => pin.attempt = 0,
+            6 => pin.file.identity.gid += 1,
+            7 => pin.file.sha256 = "0".repeat(64),
+            _ => pin.file.identity.changed_seconds += 1,
+        }
+        assert!(changed.take_bootstrap(&metadata, |_| Ok(())).is_err());
+    }
+    assert_eq!(fs::read_dir(p.snapshot_dir())?.count(), 0);
+    assert_eq!(fs::read(&source.path)?, BODY);
+    let alias = tmp.path().join("linked");
+    fs::hard_link(&source.path, alias)?;
+    assert!(p.take_bootstrap(&metadata, |_| Ok(())).is_err());
+    Ok(())
+}
+
+#[test]
+fn bootstrap_handoff_rejects_wrong_contents_even_with_a_matching_local_pin() -> Result<()> {
+    let (_tmp, mut p, source) = staged_bootstrap()?;
+    fs::remove_file(&source.path)?;
+    bind(&source.path, &[0; BODY.len()]);
+    fs::set_permissions(&source.path, fs::Permissions::from_mode(0o400))?;
+    p.bootstrap_handoff.as_mut().unwrap().file = files::measure(&source.path, None)?;
+    assert!(
+        p.take_bootstrap(&raw(&metadata(&p)), |_| Ok(()))
+            .unwrap_err()
+            .to_string()
+            .contains("checksum mismatch")
+    );
+    assert!(source.path.exists());
+    assert!(!p.snapshot_path().exists());
+    Ok(())
 }
 
 #[test]

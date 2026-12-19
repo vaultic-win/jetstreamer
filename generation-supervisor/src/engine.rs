@@ -236,6 +236,15 @@ impl Config {
     pub fn validate(&self, db: &State) -> Result<Release> {
         self.destination.validate()?;
         self.replay.validate_tails(|n| self.assigned.contains(&n))?;
+        for (&n, pin) in &self.replay.bootstrap_handoffs {
+            ensure!(
+                self.assigned.contains(&n)
+                    && !crate::tip::capture::covers(db, n)?
+                    && !pin.file.path.starts_with(&db.dir)
+                    && !pin.file.path.starts_with(&db.config.root),
+                "bootstrap handoff needs a separate source for an assigned backfill outside live capture"
+            );
+        }
         ensure!(
             self.replay
                 .private_tails
@@ -976,13 +985,18 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
     Ok(changed)
 }
 
+fn planned_attempt(e: &Epoch) -> Result<u64> {
+    e.attempt
+        .checked_add(u64::from(e.artifacts.is_empty()))
+        .context("attempt counter overflow")
+}
 fn allocate(db: &State, e: &mut Epoch) -> Result<()> {
     if !e.artifacts.is_empty() {
         ensure!(e.artifacts.len() == 3, "incomplete artifact assignment");
         return Ok(());
     }
     let s = store(db)?;
-    let attempt = e.attempt + 1;
+    let attempt = planned_attempt(e)?;
     let creator = format!("e{}-a{attempt}", e.epoch);
     let mut ids = vec![];
     let previous = storage::explain(&db.conn, &db.config.node)?;
@@ -1007,6 +1021,9 @@ fn plan_for(db: &State, cfg: &Config, e: &Epoch) -> Result<ReplayPlan> {
     ensure!(e.artifacts.len() == 3, "missing managed artifacts");
     let s = store(db)?;
     let mut plan = cfg.plan(e.epoch)?;
+    if let Some(pin) = &plan.bootstrap_handoff {
+        pin.check_attempt(e.attempt)?;
+    }
     ensure!(
         e.private_tail == cfg.replay.private_tails.get(&e.epoch).copied()
             && plan.private_tail == e.private_tail.map(|t| t.through)
@@ -1284,6 +1301,10 @@ fn fit(
         e.private_tail == cfg.replay.private_tails.get(&e.epoch).copied(),
         "private tail budget changed since enrollment"
     );
+    if let Some(pin) = cfg.replay.bootstrap_handoffs.get(&e.epoch) {
+        ensure!(!e.imported, "bootstrap handoff requires a managed backfill");
+        pin.check_attempt(planned_attempt(e)?)?;
+    }
     let h = planner::host(&db.config.root)?;
     let l = &cfg.limits;
     if (e.phase != Phase::LocalChecks && h.map_limit < l.vm_maps)
@@ -1858,7 +1879,7 @@ fn record_measurement(
             "preflight" => {
                 seconds.insert(Phase::Preflight, (end - t).max(1) as u64);
             }
-            "acquire" => {
+            "acquire" if order.plan.bootstrap_handoff.is_none() => {
                 seconds.insert(Phase::Acquire, (end - t).max(1) as u64);
             }
             _ => {}
@@ -2002,6 +2023,7 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
  Action::Download(..)=>{
  let p:replay::FileProof=serde_json::from_value(r.result.clone())?;
  ensure!(p.path==order.plan.snapshot_path()&&p.bytes==e.snapshot_bytes,"snapshot receipt mismatch");
+ if let Some(pin)=&order.plan.bootstrap_handoff { pin.check_install(&p)?; }
  let saved=evidence(c,n,"snapshot",&p)?;
  put(c,&format!("snapshot:{n}:{}",e.attempt),&json!({"drain":hash,"file":saved,"manifest":order.plan.manifest_fingerprint,"size":p.bytes,"name":order.plan.snapshot_path().file_name().context("unnamed snapshot")?.to_str()}))?;
  e.sample.resident=e.snapshot_bytes;
@@ -2813,6 +2835,7 @@ fn resume_download(
                 && download.bytes == e.snapshot_bytes
                 && snapshot["file"] == sha(serde_json::to_vec(&download)?)
                 && first.snapshot == plan.snapshot
+                && first.bootstrap_handoff == plan.bootstrap_handoff
                 && first.private_tail == plan.private_tail
                 && first.manifest_fingerprint == plan.manifest_fingerprint
                 && snapshot["manifest"] == plan.manifest_fingerprint

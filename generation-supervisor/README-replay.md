@@ -61,6 +61,39 @@ Example `replay` object
 
 Epochs 203, 205 and 207–212 require a separately qualified route. Leave gaps and unsupported joint cohorts outside the execution assignment. A supported runtime still requires valid warmup coverage and a publication boundary that includes the epoch.
 
+## Use a snapshot already staged on this host
+
+For an assigned backfill, you can hand the supervisor a completed, independently
+verified bootstrap on the artifact filesystem. First drain the staging writer
+and release its exclusive ownership. Keep the canonical snapshot basename in a
+separate private `0700` directory outside state and managed storage. The file
+must have one link, mode `0400`, and the executor's user and group. Record its
+identity **after** sealing. Never use a partial file or a shared snapshot.
+
+Add an entry to `replay.bootstrap_handoffs` keyed by the decimal epoch. Its
+fields are `attempt` (one-based managed attempt), `versioned_uri` (the exact
+`gs://…#GENERATION` in the manifest) and `file`. Supply the absolute `path`,
+integer `bytes`, lowercase `sha256` and `identity` in `file`. The identity
+contains the integer stat fields `device`, `inode`, `mode` (including the file
+type, 33024), `uid`, `gid`, `link_count`, `length`, `modified_seconds`,
+`modified_nanoseconds`, `changed_seconds` and `changed_nanoseconds`. Each
+nanosecond field is the fractional part of the corresponding timestamp.
+This route excludes live capture, private tails and imported recovery.
+
+Keep the personal GCS login and ordinary release checks. After an authenticated
+generation probe, the acquisition guardian verifies the full SHA-256, CRC32C
+and any manifest MD5, records the acquisition intent, then moves the file
+without replacement into the attempt's managed directory. It syncs both
+directories. Keep the empty staging directory in place until the acquisition
+receipt is durable. A restart after the move requires the matching intent,
+the same inode and a fresh verification. Replay verifies the snapshot again.
+The managed file is subject to normal parking, restore and retirement.
+
+Missing or conflicting inputs fail closed. There is no automatic fallback to
+an SDK copy. If a failed replay needs a new attempt, review and bind a fresh
+handoff for that attempt or remove the entry in a reviewed configuration to
+use ordinary GCS acquisition. Omit the map entirely for ordinary downloads.
+
 ## Check a joint cohort offline
 
 Use `generation-supervisor --state "$STATE" audit-cohort --inputs "$INPUTS" --sha256 "$DIGEST"` to check one complete group before preparing a joint replay adapter. Pin the SHA-256 of the input document itself. The document binds a replay template or full config and an [independent expectation](../docs/horizon-independent-epoch-boundaries.md) for every epoch in order.

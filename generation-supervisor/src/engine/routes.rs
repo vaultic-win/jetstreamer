@@ -412,6 +412,9 @@ fn singleton_extension(old: &Config, next: &Config) -> Result<Vec<ReplayPlan>> {
         if let Some(&bytes) = next.replay.car_bytes.get(&n) {
             t.car_bytes.entry(n).or_insert(bytes);
         }
+        if let Some(pin) = next.replay.bootstrap_handoffs.get(&n) {
+            t.bootstrap_handoffs.entry(n).or_insert_with(|| pin.clone());
+        }
         additions.push(p);
     }
     ensure!(

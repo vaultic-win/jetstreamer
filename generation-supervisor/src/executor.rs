@@ -494,6 +494,19 @@ impl Order {
             let p = if dir.join("progress.json").try_exists()? {
                 let p: Progress = read(&dir.join("progress.json"))?;
                 let expected: &Path = match &self.action {
+                    Action::Download(..) if self.plan.bootstrap_handoff.is_some() => {
+                        ensure!(
+                            p.child == owner.pid
+                                && p.child_ticks == owner.ticks
+                                && p.phase == Phase::Acquire
+                                && p.sample.total == Some(self.plan.snapshot.size)
+                                && p.sample.bytes.is_some_and(|n| n <= self.plan.snapshot.size)
+                                && p.sample.slot.is_none()
+                                && p.sample.tx.is_none(),
+                            "invalid local bootstrap progress"
+                        );
+                        Path::new(&owner.exe)
+                    }
                     Action::Download(g, _) | Action::Probe(g) => &g.executable,
                     Action::DiagnosticReplay { snapshot, .. } if p.child == owner.pid => {
                         ensure!(
@@ -1045,11 +1058,50 @@ fn replay_readers_finished(
 
 fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     let started = Instant::now();
+    if let Some(pin) = &order.plan.bootstrap_handoff {
+        pin.check_attempt(order.attempt)?;
+    }
     if let Action::Download(_, metadata) = &order.action {
-        order
-            .plan
-            .accept_preflight(&serde_json::to_vec(metadata)?)?;
-        if let Some(file) = order.plan.recover_download()? {
+        let bytes = serde_json::to_vec(metadata)?;
+        let file = if order.plan.bootstrap_handoff.is_some() {
+            // The guardian owns this read. No SDK child exists and no copied
+            // bytes should be counted as network or replay progress.
+            let total = order.plan.snapshot.size;
+            let mut progress = Progress {
+                phase: Phase::Acquire,
+                sample: Sample {
+                    total: Some(total),
+                    verifying_since: Some(now()),
+                    ..Default::default()
+                },
+                child: owner.pid,
+                child_ticks: owner.ticks,
+                exe: owner.exe.clone().into(),
+            };
+            Some(order.plan.take_bootstrap(&bytes, |read| {
+                ensure!(
+                    !order.runtime_reached(started),
+                    "handoff runtime limit reached"
+                );
+                let at = now();
+                if read == 0 || read == total || at >= progress.sample.at + 10 {
+                    ensure!(
+                        is_live(owner)
+                            && !order.yield_requested()?
+                            && fs2::available_space(order.plan.output_dir())? > order.disk_floor,
+                        "lost bootstrap guardian or protected capacity"
+                    );
+                    progress.sample.at = at;
+                    progress.sample.bytes = Some(read);
+                    write_progress(order, &progress)?;
+                }
+                Ok(())
+            })?)
+        } else {
+            order.plan.accept_preflight(&bytes)?;
+            order.plan.recover_download()?
+        };
+        if let Some(file) = file {
             ensure!(is_live(owner), "guardian changed during download recovery");
             rf.exit = Some(0);
             rf.result = serde_json::to_value(&file)?;

@@ -261,6 +261,7 @@ fn scope_drain() {
         generation: 1,
         attempt: 1,
         plan: ReplayPlan {
+            bootstrap_handoff: None,
             slot_ranges: None,
             private_tail: None,
             epoch: 212,

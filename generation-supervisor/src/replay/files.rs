@@ -1,8 +1,10 @@
 //! Bounded, no-follow reads and crash-safe, no-replace installation on Linux.
+mod handoff;
 use super::{ReplayPlan, Snapshot};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use crc::{CRC_32_ISCSI, Crc};
+pub use handoff::BootstrapHandoff;
 use md5::Md5;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -443,7 +445,7 @@ impl ReplayPlan {
             serde_json::to_vec(&claim)?,
         ))
     }
-    /// Only called by download after an exact generation metadata check and
+    /// Only called by download or handoff after an exact generation metadata check and
     /// after establishing that neither staging name was already in use.
     pub(super) fn enroll_download(&self) -> Result<()> {
         let (path, bytes) = self.intent()?;
@@ -584,6 +586,10 @@ impl ReplayPlan {
     }
 
     fn reconcile_staging(&self, just_downloaded: bool) -> Result<Option<FileProof>> {
+        ensure!(
+            self.bootstrap_handoff.is_none(),
+            "local bootstrap requires handoff"
+        );
         self.validate()?;
         let dir = self.snapshot_dir();
         let present = |p: &Path| -> Result<bool> {
@@ -695,6 +701,10 @@ impl ReplayPlan {
     /// Install only a complete, rehashed GCS object. A crash after the rename is
     /// recovered by validating the installed inode again, never overwriting it.
     pub fn install_snapshot(&self) -> Result<FileProof> {
+        ensure!(
+            self.bootstrap_handoff.is_none(),
+            "local bootstrap requires handoff"
+        );
         self.validate()?;
         ensure_private(&self.snapshot_dir(), false)?;
         let staged = self.staging_path();
@@ -742,6 +752,9 @@ impl ReplayPlan {
         ensure_private(&self.snapshot_dir(), false)?;
         let proof = measure(&self.snapshot_path(), Some(&self.snapshot))?;
         ensure!(proof.identity.mode & 0o222 == 0, "snapshot is writable");
+        if let Some(pin) = &self.bootstrap_handoff {
+            ensure!(proof.sha256 == pin.file.sha256, "bootstrap SHA-256 changed");
+        }
         Ok(proof)
     }
 }

@@ -28,7 +28,7 @@ mod files;
 mod source;
 pub use checks::Archive;
 pub(crate) use files::Identity;
-pub use files::{Bound, FileProof};
+pub use files::{BootstrapHandoff, Bound, FileProof};
 use files::{absolute, ensure_private, utf8};
 pub(crate) use source::audit_tail;
 pub use source::{
@@ -69,6 +69,9 @@ pub struct ReplayPlan {
     pub slot_ranges: Option<Bound>,
     pub root: PathBuf,
     pub snapshot: Snapshot,
+    /// An explicitly released, fully sealed predecessor, never a partial.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bootstrap_handoff: Option<Box<BootstrapHandoff>>,
     pub manifest: PathBuf,
     pub manifest_fingerprint: String,
     pub node: Bound,
@@ -157,6 +160,9 @@ impl ReplayPlan {
             cohort.bootstrap == self.snapshot,
             "snapshot differs from audited cohort"
         );
+        if let Some(pin) = &self.bootstrap_handoff {
+            pin.check_plan(self)?;
+        }
         Ok(())
     }
 

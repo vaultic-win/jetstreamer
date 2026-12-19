@@ -464,6 +464,9 @@ pub struct ReplayTemplate {
     pub readers: BTreeMap<u64, Bound>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub nodes: BTreeMap<u64, Bound>,
+    /// Authorize a one-way move from private staging into managed custody.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bootstrap_handoffs: BTreeMap<u64, super::BootstrapHandoff>,
 }
 
 struct Reviewed<'a> {
@@ -639,6 +642,7 @@ impl ReplayTemplate {
                 slot_ranges: self.slot_ranges.get(&epoch).cloned(),
                 root: self.root.join(format!("epoch-{epoch}")),
                 snapshot: m.select(epoch, private_tail)?.bootstrap,
+                bootstrap_handoff: self.bootstrap_handoffs.get(&epoch).cloned().map(Box::new),
                 manifest: path.clone(),
                 manifest_fingerprint: pin.clone(),
                 node: node.clone(),
@@ -731,6 +735,10 @@ impl ReplayPlan {
         self.snapshot.accept_metadata(bytes)
     }
     pub fn download(&self, gcloud: &Gcloud, metadata: &[u8]) -> Result<Job> {
+        ensure!(
+            self.bootstrap_handoff.is_none(),
+            "local bootstrap requires handoff"
+        );
         self.accept_preflight(metadata)?;
         let job = gcloud.command(vec![
             "cp".into(),

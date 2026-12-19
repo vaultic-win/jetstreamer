@@ -1320,6 +1320,62 @@ fn code_incident_yields_slot_and_keeps_one_local_window() -> Result<()> {
 }
 
 #[test]
+fn bootstrap_handoff_records_the_drained_acquisition_before_warmup() -> Result<()> {
+    let (tmp, db, mut e, mut p) = campaign()?;
+    let mut from = p.clone();
+    from.storage = None;
+    from.root = tmp.path().join("private-staging");
+    private(&from.root)?;
+    fs::write(from.staging_path(), b"snapshot bytes")?;
+    fs::set_permissions(
+        from.staging_path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )?;
+    let source = from.install_snapshot()?;
+    p.bootstrap_handoff = Some(Box::new(replay::BootstrapHandoff {
+        attempt: planned_attempt(&e)?,
+        versioned_uri: p.snapshot_uri(),
+        file: source.clone(),
+    }));
+    let (probe, mut response) = intent(&db, &mut e, &p, Action::Probe(login()))?;
+    response.result = metadata(&p);
+    finished(&db, &mut e, &probe, &response)?;
+    assert_eq!(e.phase, Phase::Acquire);
+    let (download, mut response) =
+        intent(&db, &mut e, &p, Action::Download(login(), metadata(&p)))?;
+    let file = download
+        .plan
+        .take_bootstrap(&serde_json::to_vec(&metadata(&p))?, |_| Ok(()))?;
+    assert_eq!(file.identity.inode, source.identity.inode);
+    response.result = json!(file);
+    finished(&db, &mut e, &download, &response)?;
+    assert_eq!(e.phase, Phase::Warmup);
+    let path = db.dir.clone();
+    drop(db);
+    let db = State::open(&path, None, true)?;
+    assert!(resume_download(&db, &db.epoch(e.epoch)?, &p, None)?);
+    let mut changed = p.clone();
+    changed.bootstrap_handoff = None;
+    assert!(resume_download(&db, &e, &changed, None).is_err());
+    assert_eq!(p.verify_snapshot()?, file);
+    let pin = p.bootstrap_handoff.as_ref().unwrap();
+    pin.check_attempt(planned_attempt(&e)?)?;
+    let (replay, mut response) = intent(&db, &mut e, &p, Action::Replay)?;
+    response.exit = Some(1);
+    response.safe = false;
+    response.error = Some("failed replay".into());
+    finished(&db, &mut e, &replay, &response)?;
+    assert!(!resume_download(&db, &e, &p, None)?);
+    retain_failed(&db.conn, &mut e, "confirmed transport interruption")?;
+    assert!(e.artifacts.is_empty());
+    assert_eq!(planned_attempt(&e)?, 2);
+    assert!(pin.check_attempt(planned_attempt(&e)?).is_err());
+    assert!(!source.path.exists());
+    assert_eq!(p.verify_snapshot()?, file);
+    Ok(())
+}
+
+#[test]
 fn approval_can_reuse_a_verified_download_only_before_first_replay() -> Result<()> {
     let (_root, db, mut e, p) = campaign()?;
     let (probe, mut response) = intent(&db, &mut e, &p, Action::Probe(login()))?;
