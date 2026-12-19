@@ -270,7 +270,11 @@ mod tests {
         );
         assert!(car_url(200).is_err());
         assert!(car_url(301).is_err());
-        assert!(car_url(1_000).is_err());
+        assert!(car_url(999).is_err());
+        assert_eq!(
+            car_url(1_000).unwrap(),
+            "https://files.old-faithful.net/1000/epoch-1000.car"
+        );
         assert_eq!(
             car_url(1_001).unwrap(),
             "https://files.old-faithful.net/1001/epoch-1001.car"

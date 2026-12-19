@@ -1,0 +1,192 @@
+#[path = "../examples/tip-provenance/recipe.rs"]
+mod recipe;
+
+use jetstreamer_horizon::archive::{
+    ArchiveProvenance, ArchiveProvenanceV1, BootstrapStateKind, RuntimeAdmission,
+    TransactionMetadataPolicy, encode_archive_provenance,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use solana_hash::Hash;
+
+// Synthetic build and Bank. Neither the fixture nor the expected digest is
+// evidence for an actual epoch.
+const GENESIS: &str = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+const REVISION: &str = "1234567890123456789012345678901234567890";
+const RUSTC: &str = "rustc 1.98.0 (aaaaaaaaa 2026-01-01); commit-hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; host: aarch64-unknown-linux-gnu";
+
+fn approval() -> Value {
+    json!({
+        "schema":"tip-provenance-v1", "epoch":1000, "node_version":"0.9.0",
+        "build_revision":REVISION, "build_rustc":RUSTC, "build_target":"x86_64-unknown-linux-gnu",
+        "genesis_hash":GENESIS,
+        "origin":{"kind":"car","slot":431_980_000,"snapshot_hash":Hash::new_from_array([7; 32]).to_string()}
+    })
+}
+
+fn sha(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn compute(a: &Value) -> recipe::Result<String> {
+    let bytes = serde_json::to_vec(a)?;
+    recipe::digest(bytes.as_slice(), &sha(&bytes))
+}
+
+#[test]
+fn full_v1_header_matches_car_then_live_snapshot_then_carried() {
+    let mut a = approval();
+    let mut header = ArchiveProvenanceV1 {
+        generation_profile: format!("jetstreamer-node/0.9.0/old-faithful-to-horizon-v2@{REVISION}"),
+        runtime_profile: "agave-v3".into(),
+        runtime_admission: RuntimeAdmission::Verified,
+        runtime_revision: REVISION.into(),
+        runtime_toolchain: format!("{RUSTC}; target=x86_64-unknown-linux-gnu"),
+        genesis_hash: GENESIS.parse().unwrap(),
+        bootstrap_state_kind: BootstrapStateKind::SnapshotArchive,
+        bootstrap_slot: 431_980_000,
+        bootstrap_state_hash: Hash::new_from_array([7; 32]),
+        requested_slot_start: 432_000_000,
+        requested_slot_count: 432_000,
+        transaction_metadata: TransactionMetadataPolicy::observed(),
+    };
+    let expected = |p: &ArchiveProvenanceV1| {
+        sha(&encode_archive_provenance(&ArchiveProvenance::V1(p.clone())).unwrap())
+    };
+    let car = compute(&a).unwrap();
+    assert_eq!(car, expected(&header));
+    // Pin wire bytes too, so an encoder change cannot silently bless a new format.
+    assert_eq!(
+        car,
+        "d0b604f205c4454ce1217de82c217320909c26a40947e45012c5ebc065d906e1"
+    );
+
+    a["origin"]["kind"] = json!("live-snapshot");
+    a["origin"]["first_epoch"] = json!(1000);
+    header.generation_profile = format!("jetstreamer-node/0.9.0/rooted-blockstore-v1@{REVISION}");
+    let live = compute(&a).unwrap();
+    assert_eq!(live, expected(&header));
+    assert_eq!(
+        live,
+        "e8973bf4e3e9b2f27a082a4e32b70a513695b821237c959fde6b3f5c22fee0af"
+    );
+    assert_ne!(car, live);
+
+    // The final two positions of epoch 1000 were skipped.
+    a["epoch"] = json!(1001);
+    a["origin"] = json!({"kind":"live-carried", "first_epoch":1000, "parent_slot":432_431_997,
+        "parent_snapshot_hash":Hash::new_from_array([8;32]).to_string()});
+    header.requested_slot_start = 432_432_000;
+    header.bootstrap_state_kind = BootstrapStateKind::CarriedBank;
+    header.bootstrap_slot = 432_431_997;
+    header.bootstrap_state_hash = Hash::new_from_array([8; 32]);
+    let carried = compute(&a).unwrap();
+    assert_eq!(carried, expected(&header));
+    assert_eq!(
+        carried,
+        "c9f5aa36a0386a73259e924dc9a4d27f48b2d489a57fda36b39763f2dcc6e733"
+    );
+}
+
+#[test]
+fn build_and_bootstrap_are_bound_independently() {
+    let expected = compute(&approval()).unwrap();
+    for (key, replacement) in [
+        (
+            "/build_revision",
+            json!(format!("{REVISION}-dirty-{}", "e".repeat(24))),
+        ),
+        ("/build_target", json!("aarch64-unknown-linux-gnu")),
+        ("/build_rustc", json!(RUSTC.replace("aarch64", "x86_64"))),
+        ("/node_version", json!("0.9.1")),
+        ("/origin/slot", json!(431_980_001)),
+        (
+            "/origin/snapshot_hash",
+            json!(Hash::new_from_array([2; 32]).to_string()),
+        ),
+    ] {
+        let mut changed = approval();
+        *changed.pointer_mut(key).unwrap() = replacement;
+        assert_ne!(compute(&changed).unwrap(), expected, "{key}");
+    }
+}
+
+#[test]
+fn rejects_unknown_duplicate_or_incomplete_inputs_and_pin_drift() {
+    let a = approval();
+    let raw = a.to_string();
+    let duplicate = raw.replacen('{', "{\"epoch\":1000,", 1);
+    assert!(recipe::digest(duplicate.as_bytes(), &sha(duplicate.as_bytes())).is_err());
+    assert!(recipe::digest(raw.as_bytes(), &sha(b"other")).is_err());
+    assert!(recipe::digest(format!("{raw}\n").as_bytes(), &sha(raw.as_bytes())).is_err());
+    let oversized = format!("{raw}{}", " ".repeat(8192));
+    assert!(recipe::digest(oversized.as_bytes(), &sha(oversized.as_bytes())).is_err());
+    for key in a.as_object().unwrap().keys() {
+        let mut missing = a.clone();
+        missing.as_object_mut().unwrap().remove(key);
+        assert!(compute(&missing).is_err(), "{key}");
+    }
+    for key in [
+        "provenance_sha256",
+        "runtime_profile",
+        "worker_executable_sha256",
+        "receipt",
+    ] {
+        let mut extra = a.clone();
+        extra[key] = json!("invalid");
+        assert!(compute(&extra).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn rejects_invalid_network_build_hash_and_epoch() {
+    for (key, replacement) in [
+        ("/schema", json!("other")),
+        ("/epoch", json!(999)),
+        ("/epoch", json!(1_000_001)),
+        (
+            "/genesis_hash",
+            json!(Hash::new_from_array([1; 32]).to_string()),
+        ),
+        ("/build_revision", json!("1234567")),
+        ("/build_target", json!("host; target=other")),
+        (
+            "/build_rustc",
+            json!(format!("{RUSTC}; target=x86_64-unknown-linux-gnu")),
+        ),
+        ("/node_version", json!("0.9.0/live")),
+        ("/origin/kind", json!("live-carried")),
+        ("/origin/snapshot_hash", json!(Hash::default().to_string())),
+        ("/origin/snapshot_hash", json!("not-a-hash")),
+        ("/origin/slot", json!(431_567_999)),
+        ("/origin/slot", json!(432_000_000)),
+    ] {
+        let mut invalid = approval();
+        *invalid.pointer_mut(key).unwrap() = replacement;
+        assert!(compute(&invalid).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn bootstrap_kinds_follow_capture_start_and_agave_range() {
+    let mut a = approval();
+    a["origin"]["first_epoch"] = json!(1000);
+    assert!(compute(&a).is_err()); // CAR takes no capture fields.
+    a["origin"]["kind"] = json!("live-snapshot");
+    a["origin"]["slot"] = json!(406_080_000);
+    assert!(compute(&a).is_ok());
+    a["origin"]["slot"] = json!(406_079_999);
+    assert!(compute(&a).is_err());
+    a["origin"]["slot"] = json!(431_999_999);
+    a["epoch"] = json!(1001);
+    assert!(compute(&a).is_err()); // A restart cannot substitute a fresh snapshot.
+    a["origin"] = json!({"kind":"live-carried","first_epoch":1000,"parent_slot":431_999_999,
+        "parent_snapshot_hash":Hash::new_from_array([1;32]).to_string()});
+    assert!(compute(&a).is_err());
+    a["origin"]["parent_slot"] = json!(432_000_000);
+    assert!(compute(&a).is_ok());
+    for first in [999, 1001, 1002] {
+        a["origin"]["first_epoch"] = json!(first);
+        assert!(compute(&a).is_err());
+    }
+}

@@ -1183,7 +1183,7 @@ fn parse_request(bytes: &[u8]) -> Result<CensusRequest> {
                 })
                 .is_some_and(|s| {
                     s.parse::<u64>()
-                        .is_ok_and(|n| (1001..=1_000_000).contains(&n) && n.to_string() == s)
+                        .is_ok_and(|n| crate::replay::modern_epoch(n) && n.to_string() == s)
                 });
             let snapshot = name
                 .strip_prefix("snapshot-")
@@ -1542,25 +1542,33 @@ mod privilege_tests {
         let root = temp.path().join("capture");
         crate::state::private(&root)?;
         let uid = unsafe { libc::geteuid() };
-        let original = root.join("epoch-1001.jet");
+        let original = root.join("epoch-1000.jet");
         fs::write(&original, b"bound")?;
         fs::set_permissions(&original, fs::Permissions::from_mode(0o440))?;
         let meta = original.metadata()?;
         fs::write(root.join("epoch-1002.jet.partial"), b"active")?;
-        let mut msg = json!({"canonical_root":root,"closed_v1":"epoch-1001.jet",
+        let mut msg = json!({"canonical_root":root,"closed_v1":"epoch-1000.jet",
             "directory":identity(&private_root(&root)?)?,"file":crate::replay::Identity::from(&meta)});
         let check =
             |msg: &serde_json::Value| census_tree(&parse_request(&serde_json::to_vec(msg)?)?, uid);
         let (target, ids) = check(&msg)?;
         assert_eq!(target, original);
         assert_eq!(ids, BTreeSet::from([(meta.dev(), meta.ino())]));
+        let checksum = "epoch-1000.jet.sha256";
+        let sidecar = root.join(checksum);
+        fs::write(&sidecar, b"digest")?;
+        fs::set_permissions(&sidecar, fs::Permissions::from_mode(0o440))?;
+        let mut sidecar_msg = msg.clone();
+        sidecar_msg["closed_v1"] = json!(checksum);
+        sidecar_msg["file"] = json!(crate::replay::Identity::from(&sidecar.metadata()?));
+        assert_eq!(check(&sidecar_msg)?.0, sidecar);
         for name in [
-            "../../epoch-1001.jet",
+            "../../epoch-1000.jet",
             "epoch-999.jet",
-            "epoch-1001.jet.partial",
+            "epoch-1000.jet.partial",
             "epoch-1002.jet",
-            "live-1001.json",
-            "epoch-01001.jet",
+            "live-1000.json",
+            "epoch-01000.jet",
             "snapshot-.tar.zst",
         ] {
             let mut wrong = msg.clone();

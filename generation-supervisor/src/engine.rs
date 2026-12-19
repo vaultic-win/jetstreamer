@@ -295,7 +295,7 @@ impl Config {
         }
         if let Some(sender) = &r.trace_sender {
             ensure!(
-                self.assigned.iter().all(|&n| n < 1001),
+                self.assigned.iter().all(|&n| !replay::modern_epoch(n)),
                 "historical trace sender cannot override modern Agave"
             );
             sender.validate(&self.replay)?;

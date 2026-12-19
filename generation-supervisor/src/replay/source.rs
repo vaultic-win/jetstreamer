@@ -16,7 +16,7 @@ pub const AGAVE_V3: &str = "agave-v3";
 /// This is the supervisor's supported modern campaign range, not a statement
 /// that Old Faithful has published an epoch or that its inputs are ready.
 pub const fn modern_epoch(epoch: u64) -> bool {
-    matches!(epoch, 1_001..=1_000_000)
+    matches!(epoch, 1_000..=crate::tip::MAX_EPOCH)
 }
 
 pub fn runtime(epoch: u64) -> Result<&'static str> {

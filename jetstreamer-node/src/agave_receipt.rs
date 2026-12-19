@@ -92,7 +92,7 @@ impl Request {
         );
         let cache = hashes.parent().context("missing Agave cache")?;
         ensure!(
-            (1_001..=1_000_000).contains(&epoch)
+            (1_000..=1_000_000).contains(&epoch)
                 && *number == epoch.to_string()
                 && verify == "--verify"
                 && snapshot.is_absolute()
@@ -277,6 +277,16 @@ mod tests {
             format!("--replay-scratch={}/scratch", cache.display()),
             format!("--agave-receipt={}", "1".repeat(64)),
         ];
+        // Give each epoch its own valid predecessor to isolate the admission floor.
+        for (epoch, admitted) in [(999, false), (1000, true)] {
+            let mut boundary = args.clone();
+            boundary[0] = epoch.to_string();
+            boundary[3] = format!(
+                "--snapshot-archive=/snapshots/snapshot-{}-{HASH}.tar.lz4",
+                epoch_to_slot_range(epoch).0 - 2
+            );
+            assert_eq!(Request::parse(&boundary).is_ok(), admitted);
+        }
         let mut request = Request::parse(&args)?.unwrap();
         let snapshot =
             parse_snapshot_archive_name(&format!("snapshot-{}-{HASH}.tar.zst", start - 2))
@@ -305,7 +315,7 @@ mod tests {
             assert!(request.bind_checkpoints(&bad).is_err());
         }
         for (idx, wrong) in [
-            (0, "1000"),
+            (0, "1000"), // The 1001 fixture snapshot is already inside epoch 1000.
             (0, "1001-1002"),
             (2, "--no-verify"),
             (3, "--snapshot-archive=/invalid"),

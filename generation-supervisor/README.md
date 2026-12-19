@@ -7,7 +7,7 @@ A Rust controller for generating and publishing Jetstreamer epochs on Linux. It 
 ## Follow mainnet or run as a service
 
 Use [the moving range and daemon guide](TIP.md) to start a paused
-`1001-tip` campaign, install a systemd user service, or attach over SSH with
+`1000-tip` campaign, install a systemd user service, or attach over SSH with
 `generation-supervisor connect user@server mainnet`. A moving campaign probes
 public mainnet and Old Faithful metadata even while paused. Live capture needs
 a separate pinned source. Publication requires an explicit release.

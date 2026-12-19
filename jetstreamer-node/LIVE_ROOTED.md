@@ -1,7 +1,7 @@
 # Capturing rooted mainnet epochs
 
 `jetstreamer-node --live-rooted PLAN.json SHA256` follows a local Agave
-validator and writes Horizon V2 archives for epochs 1001 onward. The validator
+validator and writes Horizon V2 archives for epochs 1000 onward. The validator
 handles consensus. The node opens the ledger as a RocksDB secondary, restores
 a separate Bank, verifies entries and signatures, executes transactions, and
 checks the frozen Bank at **every rooted block**. It records account writes
@@ -109,19 +109,21 @@ Replace all example paths and the snapshot hash with actual values.
 {
   "schema": "jetstreamer-live-rooted-v1",
   "ledger": "/srv/agave/ledger",
-  "snapshot": "/srv/snapshots/snapshot-432420000-HASH.tar.zst",
+  "snapshot": "/srv/snapshots/snapshot-431988000-HASH.tar.zst",
   "scratch": "/srv/replay/live-work",
   "output": "/srv/replay/live-archives",
-  "first_epoch": 1001,
-  "last_epoch": 1002,
+  "first_epoch": 1000,
+  "last_epoch": 1001,
   "poll_ms": 1000,
   "stall_secs": 300
 }
 ```
 
 `last_epoch` is inclusive. Omit it for continuous operation. Supported epochs
-are 1001 through 1000000. Poll and stall defaults are shown above. Their valid
-ranges are 250–30000 milliseconds and 30–86400 seconds, respectively.
+are 1000 through 1000000. Epoch 1000 starts at slot 432000000, so the example
+uses a full snapshot from epoch 999. The poll interval accepts 250–30000
+milliseconds and the stall timeout accepts 30–86400 seconds. The example
+uses the defaults for both.
 Pin the exact plan bytes and executable in the supervisor. The standalone
 invocation for an isolated run is
 

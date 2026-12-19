@@ -1,0 +1,82 @@
+# Compute a tip reader's provenance SHA-256 offline
+
+Use `tip-provenance` to prepare the `provenance_sha256` field of a
+[boundary plan](../../generation-supervisor/TIP-replay.md#3-establish-independent-reader-expectations)
+for one epoch from 1000 through 1000000. Run it separately for each producer.
+The Cargo example leaves the `compare_tip` executable and its CLI unchanged.
+
+The tool checks the SHA-256 of the exact JSON input bytes against an
+independently approved digest. Obtain that digest through the review process.
+Computing a fresh pin from unreviewed input would defeat this check. The tool
+cannot authenticate the approval, verify the producer build or prove Bank
+state. Never take inputs from a candidate archive, its metadata or its receipts.
+
+## Approve the build and initial Bank
+
+For an epoch 1000 CAR singleton, prepare a JSON document using this template.
+Replace all angle-bracket placeholders with reviewed values. The slot is a
+JSON integer. The compact or formatted document must fit in 8192 bytes.
+
+```text
+{
+  "schema": "tip-provenance-v1",
+  "epoch": 1000,
+  "node_version": "<node CARGO_PKG_VERSION>",
+  "build_revision": "<JETSTREAMER_BUILD_REVISION>",
+  "build_rustc": "<JETSTREAMER_BUILD_RUSTC>",
+  "build_target": "<JETSTREAMER_BUILD_TARGET>",
+  "genesis_hash": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "origin": {
+    "kind": "car",
+    "slot": <approved bootstrap slot in epoch 999>,
+    "snapshot_hash": "<approved base58 snapshot accounts hash>"
+  }
+}
+```
+
+Use the approved **producer's** exact build values. [The node build script](../../jetstreamer-node/build.rs)
+records the full revision including any dirty suffix, or a `package-VERSION`
+fallback. Review source and binary correspondence independently, especially
+for a fallback. `build_rustc` is the `rustc `, `commit-hash:` and `host:` lines
+of the producing compiler's verbose version, joined in order with `; `.
+`build_target` is Cargo's target, which may differ from the compiler's host.
+The tool appends `; target=TARGET` exactly once. It never inspects local Git,
+the current compiler or an executable to infer any of these fields.
+
+* **CAR** uses the reviewed manifest's exact bootstrap record. For E1000 its
+  slot is in `[431568000, 432000000)` and at or before the first block's parent.
+  The first block's parent must be checked independently.
+* **First live epoch** uses the capture plan's independently verified original
+  full snapshot. For capture starting at E1000, replace only `origin` with
+  `{"kind":"live-snapshot","first_epoch":1000,"slot":SLOT,"snapshot_hash":"HASH"}`.
+  The slot is in `[406080000, 432000000)`. A later restore used to warm up
+  a resumed stream leaves the original header intact.
+* **Later live epoch** uses the last produced parent Bank from the preceding
+  epoch. For E1001 after starting capture at E1000 set `epoch` to 1001 and use
+  `{"kind":"live-carried","first_epoch":1000,"parent_slot":SLOT,"parent_snapshot_hash":"HASH"}`.
+  Obtain the actual slot and `bank.get_snapshot_hash().0` independently.
+  Skipped tail slots can move the parent earlier. The frozen Bank hash and
+  finalized RPC blockhash cannot substitute for this snapshot hash. If it is
+  unavailable, leave the expectation unapproved.
+
+## Compute each E1000 digest
+
+From the repository root, with cached dependencies and the approved input
+paths and lowercase SHA-256 pins already supplied, run
+
+```sh
+cargo run --offline --locked --quiet --manifest-path tools/compare-tip/Cargo.toml \
+  --example tip-provenance -- --approval-sha256 "$CAR_APPROVAL_SHA256" < "$CAR_APPROVAL"
+cargo run --offline --locked --quiet --manifest-path tools/compare-tip/Cargo.toml \
+  --example tip-provenance -- --approval-sha256 "$LIVE_APPROVAL_SHA256" < "$LIVE_APPROVAL"
+```
+
+Each successful invocation prints one lowercase SHA-256 digest. Errors exit
+nonzero without a digest. The result covers the full
+[encoded Horizon V1 envelope](../../jetstreamer-horizon/src/archive/provenance.rs),
+including its magic and version. It binds the verified `agave-v3` descriptor,
+observed transaction metadata, bootstrap, all 432000 slots starting at
+`epoch * 432000`, and the producer's generation profile. Ordinary CAR uses
+`old-faithful-to-horizon-v2` and live uses `rooted-blockstore-v1`. Use each
+result only for that producer's reader. The approval digest pins the JSON
+and serves a separate purpose.

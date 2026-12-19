@@ -95,8 +95,22 @@ fn verified_in_process_job_and_exact_checkpoint_encoding() -> Result<()> {
 
 #[test]
 fn modern_singletons_reject_foreign_profiles_and_missing_roots() -> Result<()> {
-    for n in [203, 205, 208, 301, 1000, 1_000_001, u64::MAX] {
+    for n in [203, 205, 208, 301, 999, 1_000_001, u64::MAX] {
         assert!(runtime(n).is_err(), "{n}");
+    }
+    for n in [1000, 1001] {
+        let dir = tempfile::tempdir()?;
+        let p = template(dir.path(), inventory(n))
+            .expand(n, n)?
+            .pop()
+            .unwrap();
+        assert_eq!(runtime(n)?, AGAVE_V3);
+        assert!(
+            p.snapshot_uri()
+                .contains(&format!("snapshot-{}-", n * SLOTS - 4))
+        );
+        p.accept_preflight(&raw(&metadata(&p)))?;
+        assert_eq!(p.node_job()?.args[0], n.to_string());
     }
     assert_eq!(runtime(1_000_000)?, AGAVE_V3);
     for (key, value) in [

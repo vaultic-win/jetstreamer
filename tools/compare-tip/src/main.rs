@@ -49,6 +49,14 @@ impl Epoch {
     fn start(&self) -> u64 {
         self.number * SLOTS
     }
+
+    fn valid_anchors(&self) -> bool {
+        (1_000..=1_000_000).contains(&self.number)
+            && self.parent.0 < self.start()
+            && (self.start()..self.start() + self.slots).contains(&self.terminal.0)
+            && self.parent.1 != Hash::default()
+            && self.terminal.1 != Hash::default()
+    }
 }
 
 #[derive(Serialize)]
@@ -255,11 +263,7 @@ fn run() -> Result<ExitCode> {
         parent: (p.parse()?, ph.parse()?),
         terminal: (t.parse()?, th.parse()?),
     };
-    if !(1001..=1_000_000).contains(&epoch.number)
-        || epoch.parent.0 >= epoch.start()
-        || !(epoch.start()..epoch.start() + SLOTS).contains(&epoch.terminal.0)
-        || epoch.parent.1 == Hash::default()
-        || epoch.terminal.1 == Hash::default()
+    if !epoch.valid_anchors()
         || [sha, car_sha].iter().any(|v| {
             v.len() != 64
                 || !v

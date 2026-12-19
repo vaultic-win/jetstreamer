@@ -1,6 +1,6 @@
 # Run a moving range and attach over SSH
 
-A campaign such as `1001-tip` keeps its lower bound. Its upper bound grows
+A campaign such as `1000-tip` keeps its lower bound. Its upper bound grows
 with finalized mainnet. A second, independent observation tracks ready Old
 Faithful CARs and their slot indexes. An observed epoch gets a row in the
 schedule. Only a separately authorized epoch can run or publish.
@@ -20,7 +20,7 @@ install -m 0555 "${CARGO_TARGET_DIR:-generation-supervisor/target}/release/gener
 export PATH="$HOME/.local/bin:$PATH"
 export GENERATION_SUPERVISOR_STATE="$HOME/.jetstreamer-private/generation-supervisor/mainnet"
 mkdir -p "$(dirname "$GENERATION_SUPERVISOR_STATE")"
-generation-supervisor init --range 1001-tip
+generation-supervisor init --range 1000-tip
 generation-supervisor service print
 generation-supervisor service install
 generation-supervisor service start
@@ -37,7 +37,7 @@ admitting work. No archive upload, snapshot download or node bootstrap is
 part of these commands.
 
 The foreground equivalent for a new directory is
-`generation-supervisor run --range 1001-tip --follow --listen`.
+`generation-supervisor run --range 1000-tip --follow --listen`.
 Use one controller at a time. To resume the same directory, omit `--range`.
 A stored fixed range stays fixed. Use `range all` to restore automatic growth
 of intake after narrowing an open campaign. An explicit numeric intake
@@ -123,7 +123,7 @@ at its last durable prefix. Preserve partial files and recover the missing
 source before attempting to continue that prefix.
 
 The campaign lower bound and the live writer's first epoch can differ.
-Do not set the live start to 1001 unless the ledger and bootstrap reach it.
+Do not set the live start to 1000 unless the ledger and bootstrap reach it.
 Leave `last_epoch` out of the node plan to rotate continuously. Keep output,
 spool and scratch separate. Budget for the validator, replay Bank, private
 archive copy, optional early spool, independent CAR replay, and delayed

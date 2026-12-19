@@ -106,7 +106,7 @@ fn json(path: &Path, data: &impl Serialize, replace: bool) -> Result<()> {
 
 fn head(start: u64) -> Result<Slot> {
     ensure!(
-        (1_001..=1_000_000).contains(&start),
+        (1_000..=1_000_000).contains(&start),
         "outside live epoch range"
     );
     Ok(start * SLOTS)
@@ -522,7 +522,7 @@ mod tests {
     fn plan(home: &Path) -> Result<Plan> {
         let mut plan: Plan = serde_json::from_value(serde_json::json!({
             "schema":"jetstreamer-live-rooted-v1",
-            "first_epoch":1001,"ledger":home.join("ledger"),"scratch":home.join("scratch"),
+            "first_epoch":1000,"ledger":home.join("ledger"),"scratch":home.join("scratch"),
             "output":home.join("out"),"snapshot":home.join("unused")
         }))?;
         for dir in [&plan.ledger, &plan.scratch, &plan.output] {
@@ -532,7 +532,7 @@ mod tests {
         fs::write(plan.ledger.join("rocksdb/CURRENT"), b"")?;
         plan.snapshot = home.join(format!(
             "snapshot-{}-{}.tar.zst",
-            head(1001)? - 100,
+            head(plan.first_epoch)? - 100,
             Hash::new_unique()
         ));
         fs::write(&plan.snapshot, b"")?;
@@ -564,12 +564,14 @@ mod tests {
         let home = tempfile::tempdir()?;
         let mut p = plan(home.path())?;
         p.check()?;
+        assert_eq!(head(1000)?, 432_000_000);
+        assert!(head(999).is_err());
         p.last_epoch = Some(1000);
+        p.check()?;
+        p.first_epoch = 1001;
         assert!(p.check().is_err());
         p.last_epoch = None;
-        p.first_epoch = 1000;
-        assert!(p.check().is_err());
-        p.first_epoch = 1001;
+        p.check()?;
         fs::set_permissions(&p.output, fs::Permissions::from_mode(0o755))?;
         assert!(p.check().is_err());
         fs::set_permissions(&p.output, fs::Permissions::from_mode(0o700))?;

@@ -11,6 +11,25 @@ use solana_address::Address;
 use solana_signature::Signature;
 use std::{fs, os::unix::fs::PermissionsExt};
 
+#[test]
+fn comparison_starts_at_epoch_1000_and_requires_both_anchors() {
+    for (number, admitted) in [(999, false), (1000, true), (1001, true), (1_000_001, false)] {
+        let start = number * SLOTS;
+        let mut epoch = Epoch {
+            number,
+            slots: SLOTS,
+            parent: (start - 1, Hash::new_from_array([1; 32])),
+            terminal: (start + SLOTS - 1, Hash::new_from_array([2; 32])),
+        };
+        assert_eq!(epoch.valid_anchors(), admitted);
+        epoch.parent.0 = start;
+        assert!(!epoch.valid_anchors());
+        epoch.parent.0 -= 1;
+        epoch.terminal.0 += 1;
+        assert!(!epoch.valid_anchors());
+    }
+}
+
 fn update(version: u64, data: &'static [u8]) -> AccountUpdateView<'static> {
     AccountUpdateView {
         pubkey: Address::new_from_array([1; 32]),
@@ -28,9 +47,9 @@ fn update(version: u64, data: &'static [u8]) -> AccountUpdateView<'static> {
 // transactions. Account 1 also receives epoch and pre/post notifications.
 fn fixture(path: &Path, live: bool, mutation: &str) -> Result<(Epoch, String)> {
     let mut epoch = Epoch {
-        number: 1001,
+        number: 1000,
         slots: 5,
-        parent: (1001 * SLOTS - 2, Hash::new_from_array([9; 32])),
+        parent: (1000 * SLOTS - 2, Hash::new_from_array([9; 32])),
         terminal: (0, Hash::default()),
     };
     let route = if live {

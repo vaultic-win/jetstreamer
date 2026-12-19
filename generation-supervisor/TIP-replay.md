@@ -1,4 +1,4 @@
-# Replay and verify epochs from 1001 to tip
+# Replay and verify epochs from 1000 to tip
 
 **A closed rooted epoch can land before Old Faithful publishes its CAR.**
 Capture reads a local validator. The supervisor can deliver the closed pair
@@ -9,9 +9,9 @@ even though live delivery never downloads that snapshot.
 
 ## 1. Start capture or select a backfill
 
-Initialize a paused campaign with `init --range 1001-tip` and a private
+Initialize a paused campaign with `init --range 1000-tip` and a private
 artifact volume as in the [replay guide](README-replay.md). Choose a first
-epoch from 1001 through 1000000. For backfill alone, omit the live flags.
+epoch from 1000 through 1000000. For backfill alone, omit the live flags.
 
 For live input, follow the [validator and node guide](../jetstreamer-node/LIVE_ROOTED.md).
 Attach capture before any worker claims a covered epoch. In the commands
@@ -41,10 +41,29 @@ through the smaller of 256 and `limits.cpu_per_lane`. Agave runs in process.
 Omit `workers` and the release's `trace_sender`. An `agave-v3` worker entry is
 rejected. Omit `car_bytes` when unknown.
 
-For each epoch N, prepare a reviewed JSON report from generation-specific
-GCS metadata. The historical preflight script ends at epoch 301. Use the
-[modern parser](src/replay/source.rs) and [fixture](src/replay/tests/agave.rs)
-as the contract for a separately prepared inventory.
+For each epoch N, use the [Agave preflight](../scripts/preflight_agave_snapshots.py)
+to prepare a reviewed report from generation-specific GCS metadata. The
+following example reads only inventory metadata using the operator's own
+GCS login. Use a fresh private directory. Add the relevant billing project
+if the bucket requires it.
+
+```sh
+umask 077
+D=$(mktemp -d)
+B=gs://mainnet-beta-ledger-us-ny5
+gcloud storage ls --json "$B/431*/snapshot-*" > "$D/roots-431.json"
+gcloud storage ls --json "$B/432*/snapshot-*" > "$D/roots-432.json"
+gcloud storage ls --json "$B/431*/hourly/snapshot-*" > "$D/hourly.json"
+python3 -IB scripts/preflight_agave_snapshots.py --epoch 1000 \
+  --inventory-root-json "$D/roots-431.json" --inventory-root-json "$D/roots-432.json" \
+  --inventory-hourly-json "$D/hourly.json" --output "$D/epoch-1000.json"
+```
+
+Check that the listings succeeded. If hourly snapshots are unavailable,
+omit the hourly listing and its argument. For other epochs change the
+prefixes to cover the previous and requested epoch. Review the selected
+bootstrap generation and root checkpoints against the [supervisor
+parser](src/replay/source.rs) before pinning the report.
 
 * Set `manifest.schema` to `jetstreamer-gcs-snapshot-preflight-v4`,
   `epoch_slots` to 432000, `first_epoch` and `last_epoch` to N and `bucket`
@@ -71,7 +90,8 @@ as the contract for a separately prepared inventory.
 
 ## 3. Establish independent reader expectations
 
-Independently reconstruct the expected [V1 provenance](../jetstreamer-horizon/src/archive/provenance.rs)
+Use the [offline provenance tool](../tools/compare-tip/PROVENANCE.md)
+to independently reconstruct the expected [V1 provenance](../jetstreamer-horizon/src/archive/provenance.rs)
 from the approved build, mainnet genesis, bootstrap kind, slot and hash,
 epoch interval and observed metadata policy. Hash the exact bytes returned
 by `encode_archive_provenance`. Use `jetstreamer-node/VERSION/ROUTE@REVISION`
@@ -88,8 +108,8 @@ and a fresh root-owned mode-0700 output directory for each source.
 ```json
 {
   "schema": "horizon-independent-epoch-boundary-plan-v3",
-  "epoch": 1001,
-  "output_directory": "/srv/campaign/evidence/1001-live",
+  "epoch": 1000,
+  "output_directory": "/srv/campaign/evidence/1000-live",
   "provenance_sha256": "<independently approved nonzero SHA-256>"
 }
 ```

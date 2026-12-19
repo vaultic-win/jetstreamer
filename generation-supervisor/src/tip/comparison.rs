@@ -1,7 +1,7 @@
 //! Read-only comparison of independently produced JETs. The reader runs in
 //! the separate, co-installed Horizon `compare_tip` executable. Its success
 //! never grants write access, promotes a pair, or retires the early copy.
-use super::{MAX_EPOCH, SLOTS};
+use super::SLOTS;
 use crate::replay::Bound;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -82,7 +82,7 @@ fn sha(s: &str) -> bool {
 
 impl Receipt {
     fn covers(&self, epoch: u64) -> bool {
-        if !(1001..=MAX_EPOCH).contains(&epoch) {
+        if !crate::replay::modern_epoch(epoch) {
             return false;
         }
         let start = epoch * SLOTS;
@@ -363,10 +363,7 @@ fn pair(
 }
 
 fn run(tool: Option<&Bound>, live: &Path, backfill: &Path, epoch: u64) -> Result<Comparison> {
-    ensure!(
-        (1001..=MAX_EPOCH).contains(&epoch),
-        "unsupported live epoch"
-    );
+    ensure!(crate::replay::modern_epoch(epoch), "unsupported live epoch");
     let name = format!("epoch-{epoch}.jet");
     for path in [live, backfill] {
         ensure!(

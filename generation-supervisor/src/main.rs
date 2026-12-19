@@ -1217,6 +1217,7 @@ mod commands {
 
     #[test]
     fn fixed_and_tip_ranges_are_distinct() {
+        assert_eq!(range("1000-tip").unwrap(), (1000, 1000, true));
         assert_eq!(range("1001-tip").unwrap(), (1001, 1001, true));
         assert_eq!(range("1001").unwrap(), (1001, 1001, false));
         assert_eq!(range("201-300").unwrap(), (201, 300, false));

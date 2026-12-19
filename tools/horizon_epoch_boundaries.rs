@@ -39,7 +39,7 @@ impl Plan {
                 ("horizon-independent-epoch-boundary-plan-v2", None) =>
                     (101..=300).contains(&self.epoch),
                 ("horizon-independent-epoch-boundary-plan-v3", Some(hash)) =>
-                    (1_001..=1_000_000).contains(&self.epoch)
+                    (1_000..=1_000_000).contains(&self.epoch)
                         && hash.len() == 64
                         && hash
                             .bytes()
@@ -405,7 +405,7 @@ mod tests {
 
     #[test]
     fn modern_plan_requires_its_own_range_and_independent_digest() {
-        for (version, first, last) in [(1, 201, 300), (2, 101, 300), (3, 1001, 1_000_000)] {
+        for (version, first, last) in [(1, 201, 300), (2, 101, 300), (3, 1000, 1_000_000)] {
             assert!(plan(version, first - 1).validate().is_err());
             assert!(plan(version, first).validate().is_ok());
             assert!(plan(version, last).validate().is_ok());
@@ -444,7 +444,7 @@ mod tests {
 
     #[test]
     fn modern_expectations_bind_provenance_for_exact_or_skipped_terminal() {
-        let p = plan(3, 1001);
+        let p = plan(3, 1000);
         let start = p.epoch * 432000;
         let h = bs58::encode([1u8; 32]).into_string();
         let first = json!({"parentSlot":start-1,"previousBlockhash":h,"blockhash":h});
@@ -459,7 +459,7 @@ mod tests {
             let doc = expectation(&p, start, &first, &parent, &terminal, tail, json!([])).unwrap();
             assert_eq!(doc["schema"], expected);
             assert_eq!(doc["provenance_sha256"], "ab".repeat(32));
-            assert_eq!(doc["epoch"], 1001);
+            assert_eq!(doc["epoch"], 1000);
         }
     }
     #[test]

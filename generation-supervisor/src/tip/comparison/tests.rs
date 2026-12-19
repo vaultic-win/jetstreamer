@@ -27,6 +27,22 @@ fn fixture() -> (Receipt, Comparison) {
 }
 
 #[test]
+fn modern_receipt_requires_supported_epoch_and_correct_slot_window() {
+    let (mut r, _) = fixture();
+    for epoch in [1001, 1000, 999] {
+        r.epoch = epoch;
+        r.first_slot = epoch * SLOTS;
+        r.first_block_slot = r.first_slot;
+        r.parent_slot = r.first_slot - 1;
+        r.last_slot = r.first_slot + SLOTS - 1;
+        r.finalized_slot = r.last_slot;
+        r.terminal_slot = r.last_slot;
+        assert_eq!(r.covers(epoch), epoch >= 1000);
+        assert!(!r.covers(epoch + 1));
+    }
+}
+
+#[test]
 fn restart_uses_both_immutable_receipts_even_after_archive_removal() -> Result<()> {
     use crate::replay::Archive;
     use std::{fs, os::unix::fs::PermissionsExt};
