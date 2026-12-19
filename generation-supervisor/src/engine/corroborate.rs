@@ -488,11 +488,7 @@ fn request(plan: &ReplayPlan, a: &Action, l: &Limits) -> Result<(u64, u64, u64)>
                 .size
                 .checked_add(l.staging)
                 .context("snapshot charge overflow")?,
-            if matches!(a, Action::Probe(_)) {
-                180
-            } else {
-                7200
-            },
+            l.runtime(a.initial()),
         ),
         Action::Replay => (
             l.ram_per_lane,
@@ -716,6 +712,7 @@ pub(super) fn tick(
             id,
             generation: db.generation,
             system_scope: r.cfg.limits.system_scope.clone(),
+            host_ram_floor: r.cfg.limits.scope_ram_floor(),
             attempt: 1,
             plan: run.plan.clone(),
             action,
@@ -792,6 +789,7 @@ mod tests {
         let order = Order {
             id,
             system_scope: None,
+            host_ram_floor: None,
             generation: 7,
             attempt: 1,
             plan: run.plan.clone(),

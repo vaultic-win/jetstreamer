@@ -80,6 +80,7 @@ pub(crate) mod policy;
 mod pressure;
 mod remote;
 mod repository;
+pub(crate) mod scans;
 mod scratch;
 mod superseded;
 use local::{Checkout, Identity, Manifest};
@@ -545,6 +546,7 @@ impl<'a> Store<'a> {
     }
 
     fn fence(&self) -> Result<()> {
+        scans::check()?;
         ensure!(self.db.is_autocommit(), "must persist intent before I/O");
         let current: u64 = self.db.query_row(
             "SELECT generation FROM storage_nodes WHERE node=?",
@@ -865,6 +867,7 @@ impl<'a> Store<'a> {
                 AND NOT EXISTS(SELECT 1 FROM effects WHERE epoch=?5 AND result IS NULL AND kind!='local_checks')"#
         )?);
         let check_version = |artifact: &Artifact| -> Result<()> {
+            scans::check()?;
             ensure!(
                 self.db.is_autocommit()
                     && now() < until
@@ -1326,6 +1329,7 @@ impl<'a> Store<'a> {
     pub fn recover(&self, backend: Option<&dyn ScratchBackend>) -> Result<Vec<StorageSummary>> {
         self.fence()?;
         for item in explain(self.db, &self.node)? {
+            scans::check()?;
             let mut a = self.load(item.id)?;
             if a.recovery_import() || a.consumers.contains(superseded::PIN) {
                 // Even after an interrupted unlink the dedicated landing queue
@@ -1357,6 +1361,7 @@ impl<'a> Store<'a> {
                 )?;
             }
         }
+        scans::check()?;
         explain(self.db, &self.node)
     }
 }

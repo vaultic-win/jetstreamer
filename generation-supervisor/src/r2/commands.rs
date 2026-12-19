@@ -46,8 +46,27 @@ pub struct Delivery {
     pub concurrency: u64,
 }
 
-/// This is the *only* mutation recipe for immutable objects. Pass it only
-/// to a publisher whose mutation authority is externally generation-fenced.
+const DEFAULT_PART_MIB: u64 = 64;
+const DEFAULT_CONCURRENCY: u64 = 8;
+const MAX_ARCHIVE_BYTES: u64 = (5 << 40) - (5 << 30);
+
+/// Choose (part size in MiB, concurrency) from the immutable archive length.
+/// A staged retry must reproduce the original part boundaries and multipart ETag.
+pub fn multipart_layout(archive_bytes: u64) -> Result<(u64, u64)> {
+    ensure!(
+        (1..=MAX_ARCHIVE_BYTES).contains(&archive_bytes),
+        "archive length {archive_bytes} outside R2 multipart range 1..={MAX_ARCHIVE_BYTES}"
+    );
+    // Round up to whole MiB across at most 10,000 parts. Keep the original
+    // 512 MiB payload budget unless even a single part needs more (up to 524 MiB).
+    let part_size_mib = archive_bytes.div_ceil(10_000 << 20).max(DEFAULT_PART_MIB);
+    let concurrency = (DEFAULT_PART_MIB * DEFAULT_CONCURRENCY / part_size_mib).max(1);
+    Ok((part_size_mib, concurrency))
+}
+
+/// Default recipe for archives up to 625 GiB. Supervised deliveries use
+/// `multipart_layout` and `Delivery::args` with the proven archive length.
+/// Pass only to a publisher whose mutation authority is generation-fenced.
 pub fn sync_args(
     epoch: u64,
     directory: &Path,
@@ -63,8 +82,8 @@ pub fn sync_args(
             path: reader_plan.into(),
             sha256: reader_plan_sha256.into(),
         },
-        part_size_mib: 64,
-        concurrency: 8,
+        part_size_mib: DEFAULT_PART_MIB,
+        concurrency: DEFAULT_CONCURRENCY,
     }
     .args(false)
 }
@@ -229,4 +248,45 @@ pub fn fallback_preflight_args(
         engine_sha256.into(),
         "--check-only".into(),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multipart_layout_preserves_existing_uploads_and_rejects_invalid_lengths() -> Result<()> {
+        let old_limit = 625 << 30;
+        assert_eq!(multipart_layout(1)?, (64, 8));
+        assert_eq!(multipart_layout(old_limit)?, (64, 8));
+        assert_eq!(multipart_layout(old_limit + 1)?, (65, 7));
+        assert_eq!(multipart_layout(1 << 40)?, (105, 4));
+        let limit = (5 << 40) - (5 << 30);
+        assert_eq!(multipart_layout(limit)?, (524, 1));
+        for invalid in [0, limit + 1, u64::MAX] {
+            assert!(multipart_layout(invalid).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn multipart_layout_uses_smallest_sufficient_parts_and_bounded_workers() -> Result<()> {
+        for mib in 64u64..=524 {
+            let first = if mib == 64 {
+                1
+            } else {
+                ((mib - 1) << 20) * 10_000 + 1
+            };
+            let last = ((mib << 20) * 10_000).min(MAX_ARCHIVE_BYTES);
+            for bytes in [first, last] {
+                let (part, workers) = multipart_layout(bytes)?;
+                assert_eq!(part, mib);
+                assert!(bytes.div_ceil(part << 20) <= 10_000);
+                assert!((1..=8).contains(&workers));
+                assert!(part * workers <= 512 || (part > 512 && workers == 1));
+                assert!(part * (workers + 1) > 512);
+            }
+        }
+        Ok(())
+    }
 }

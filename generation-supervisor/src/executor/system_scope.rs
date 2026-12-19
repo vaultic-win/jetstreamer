@@ -135,6 +135,12 @@ pub(super) fn hard_limits(base: &Path, memory: u64) -> Result<()> {
 }
 
 impl Order {
+    fn check_ram(&self, available: impl FnOnce() -> Result<u64>) -> Result<()> {
+        let floor = self.host_ram_floor.context("missing host RAM floor")?;
+        ensure!(available()? >= floor, "host RAM below the reserved floor");
+        Ok(())
+    }
+
     // The launcher starts before PID 1 admits the scope. Its kernel start tick
     // is a conservative bound even across sudo, setup, exec and clock changes.
     pub(super) fn execution_start(&self) -> Result<Instant> {
@@ -203,11 +209,13 @@ impl Order {
             let path = groupdir(group)?;
             hard_limits(&path, self.memory)?;
             limits.verify(&path, &self.cpus)?;
+            self.check_ram(crate::planner::available_ram)?;
         }
         Ok(())
     }
 
     fn validate_system_order(&self) -> Result<&SystemLimits> {
+        self.check_ram(crate::planner::available_ram)?;
         let limits = self
             .system_scope
             .as_ref()
@@ -472,6 +480,7 @@ mod tests {
         let legacy = serde_json::to_vec(&order)?;
         let original: Order = serde_json::from_slice(&legacy)?;
         assert!(!String::from_utf8_lossy(&legacy).contains("system_scope"));
+        assert!(!String::from_utf8_lossy(&legacy).contains("host_ram_floor"));
         assert_eq!(original.digest()?, sha(&legacy));
         assert!(
             !serde_json::to_string(&crate::planner::Limits::default())?.contains("system_scope")
@@ -490,6 +499,25 @@ mod tests {
         l.validate()?;
         l.system_scope.as_mut().unwrap().cpu_quota_percent = l.cpu_per_lane as u32 * 100 + 1;
         assert!(l.validate().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn guardian_uses_the_signed_ram_floor_even_without_a_controller() -> Result<()> {
+        let (_dir, mut order) = diagnostic_order()?;
+        let mut limits = crate::planner::Limits::default();
+        assert_eq!(limits.scope_ram_floor(), None);
+        limits.system_scope = Some(policy());
+        order.system_scope = limits.system_scope.clone();
+        assert!(order.check_ram(|| Ok(u64::MAX)).is_err());
+        order.host_ram_floor = limits.scope_ram_floor();
+        let before = order.digest()?;
+        let floor = limits.ram_floor;
+        order.check_ram(|| Ok(floor))?;
+        assert!(order.check_ram(|| Ok(floor - 1)).is_err());
+        assert!(order.check_ram(|| bail!("unavailable")).is_err());
+        order.host_ram_floor = Some(floor - 1);
+        assert_ne!(order.digest()?, before);
         Ok(())
     }
 
@@ -708,6 +736,7 @@ mod tests {
         order.action = Action::Replay;
         order.cpus = vec![cpu];
         order.system_scope = Some(scope);
+        order.host_ram_floor = Some(1 << 30);
         order.node = node()?;
         order.boot = boot()?;
         order.runtime = 30;

@@ -22,6 +22,8 @@ The default executor runs in the systemd user manager. When a shared host needs 
 {
   "max_lanes": 1,
   "cpu_per_lane": 4,
+  "acquisition_runtime_secs": 14400,
+  "delivery_runtime_secs": 259200,
   "system_scope": {
     "cpu_quota_percent": 200,
     "devices": [
@@ -31,7 +33,13 @@ The default executor runs in the systemd user manager. When a shared host needs 
 }
 ```
 
-Replace the example with the actual device paths and decimal major and minor numbers. For stacked storage include the filesystem device and each physical backing device. Inspect the block topology and effective `io.max` on the target host. Rates are bytes per second per device. A quota of 100 permits one CPU's worth of time across the selected cores. Keep one lane, no parallel audit, and charge other workloads separately. Scope limits cover the guardian and its children. They do not cap the controller's own maintenance reads, other campaigns or the live validator. Check their combined resource use and independent host safeguards before admission.
+Replace the example with the actual device paths and decimal major and minor numbers. For stacked storage include the filesystem device and each physical backing device. Inspect the block topology and effective `io.max` on the target host. Rates are bytes per second per device. A quota of 100 permits one CPU's worth of time across the selected cores. Keep one lane, no parallel audit, and charge other workloads separately.
+
+The guardian checks the signed `ram_floor` in bytes against host `MemAvailable` before execution and while it monitors the job, including final verification. A failed check stops the job and preserves the evidence for reconciliation. This check continues independently if the controller exits. Allow extra headroom for the validator's peak demand and filesystem cache.
+
+Scope limits cover the guardian and its children. The controller separately paces maintenance reads for file manifests at the lowest configured read rate, in chunks of at most 1 MiB. Pause, shutdown or lease expiry can interrupt a scan. A later attempt rechecks the files. Budget both readers when they overlap. For a hard ceiling on the controller, including metadata and read-ahead, give its service separate kernel limits. Check combined resource use with the live validator and independent host safeguards before admission.
+
+With either scope type you can set independent stage deadlines in seconds. Acquisition defaults to 7,200 and delivery to 86,400. Replay still uses `max_runtime_secs`. Each accepts 60 seconds through 90 days. Allow time for all local verification passes, remote transfer, readback and playback under the chosen caps. Before dispatch, the remaining ownership lease must cover the whole stage plus 125 seconds.
 
 This requires systemd with `--expand-environment=no`, cgroup v2, and existing non-interactive authorization for the system launch. Do not grant general sudo privileges to enable this option. The controller stays unprivileged. The system scope drops to the caller's ordinary UID and GID with no new privileges before running any campaign code. The controller checks the unique scope, PID, executable, peer credentials, effective CPU set and the kernel's CPU, memory, swap, task and I/O limits before sending the job token. Delivery credentials travel on the private socket and are excluded from the launcher arguments and environment. A failed launch retains the order for normal reconciliation. There is no fallback to a user scope.
 

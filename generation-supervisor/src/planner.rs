@@ -155,6 +155,10 @@ pub struct Limits {
     pub verify_bps: f64,
     pub guard_margin: u64,
     pub max_runtime_secs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acquisition_runtime_secs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_runtime_secs: Option<u64>,
     pub vm_maps: u64,
 }
 impl Default for Limits {
@@ -175,11 +179,27 @@ impl Default for Limits {
             verify_bps: 50e6,
             guard_margin: 32 * GB,
             max_runtime_secs: 604800,
+            acquisition_runtime_secs: None,
+            delivery_runtime_secs: None,
             vm_maps: 1_000_000,
         }
     }
 }
 impl Limits {
+    pub(crate) fn runtime(&self, phase: Phase) -> u64 {
+        match phase {
+            Phase::Planned | Phase::Preflight => 180,
+            Phase::Acquire => self.acquisition_runtime_secs.unwrap_or(7_200),
+            Phase::Warmup => self.max_runtime_secs,
+            Phase::LocalChecks => self.delivery_runtime_secs.unwrap_or(86_400),
+            _ => unreachable!("phase has no executor order"),
+        }
+    }
+
+    pub(crate) fn scope_ram_floor(&self) -> Option<u64> {
+        self.system_scope.as_ref().map(|_| self.ram_floor)
+    }
+
     pub fn validate(&self) -> Result<()> {
         if let Some(scope) = &self.system_scope {
             scope.validate()?;
@@ -205,7 +225,9 @@ impl Limits {
                 && self.guard_margin < 1 << 60
                 && self.ram_floor < 1 << 60
                 && (60..=86400 * 365).contains(&self.assume_unblock_secs)
-                && (60..=86400 * 90).contains(&self.max_runtime_secs)
+                && [Phase::Acquire, Phase::Warmup, Phase::LocalChecks]
+                    .into_iter()
+                    .all(|p| (60..=86400 * 90).contains(&self.runtime(p)))
                 && (0.001..=1e7).contains(&self.prior_sps)
                 && (1e4..=1e12).contains(&self.transfer_bps)
                 && (1e4..=1e12).contains(&self.verify_bps),
@@ -425,14 +447,28 @@ pub(crate) fn disk_space(path: &Path) -> std::io::Result<(u64, Option<u64>)> {
     Ok((available, capacity))
 }
 
-pub fn host(path: &Path) -> Result<Host> {
-    let ram = fs::read_to_string("/proc/meminfo")?
+fn parse_available(input: &str) -> Result<u64> {
+    let mut rows = input
         .lines()
-        .find_map(|s| s.strip_prefix("MemAvailable:"))
-        .and_then(|s| s.split_whitespace().next())
-        .context("MemAvailable")?
-        .parse::<u64>()?
-        * 1024;
+        .filter_map(|s| s.strip_prefix("MemAvailable:"));
+    let mut fields = rows
+        .next()
+        .context("missing MemAvailable")?
+        .split_whitespace();
+    let kb: u64 = fields.next().context("missing available memory")?.parse()?;
+    ensure!(
+        fields.next() == Some("kB") && fields.next().is_none() && rows.next().is_none(),
+        "invalid MemAvailable"
+    );
+    kb.checked_mul(1024).context("MemAvailable overflow")
+}
+
+pub(crate) fn available_ram() -> Result<u64> {
+    parse_available(&fs::read_to_string("/proc/meminfo")?)
+}
+
+pub fn host(path: &Path) -> Result<Host> {
+    let ram = available_ram()?;
     let st = fs::read_to_string("/proc/self/status")?;
     let allowed = parse_cpu(
         st.lines()
@@ -1792,6 +1828,64 @@ mod tests {
     use super::*;
     use uuid::Uuid;
     const AT: i64 = 1_800_000_000;
+
+    #[test]
+    fn host_ram_requires_one_unambiguous_measurement() -> Result<()> {
+        assert_eq!(
+            parse_available("MemFree: 20 kB\nMemAvailable: 42 kB\n")?,
+            42 * 1024
+        );
+        for bad in [
+            "",
+            "MemAvailable: 1",
+            "MemAvailable: 8 MB",
+            "MemAvailable: 1 kB\nMemAvailable: 2 kB",
+            "MemAvailable: 18446744073709551615 kB",
+            "MemAvailable: 5 kB stale",
+        ] {
+            assert!(parse_available(bad).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stage_deadlines_are_independent_bounded_and_backward_compatible() -> Result<()> {
+        let old = Limits::default();
+        let json = serde_json::to_string(&old)?;
+        assert!(
+            !json.contains("acquisition_runtime_secs") && !json.contains("delivery_runtime_secs")
+        );
+        let mut l: Limits = serde_json::from_str(&json)?;
+        assert_eq!(l.runtime(Phase::Acquire), 7_200);
+        assert_eq!(l.runtime(Phase::LocalChecks), 86_400);
+        l.acquisition_runtime_secs = Some(14_400);
+        l.delivery_runtime_secs = Some(259_200);
+        l.validate()?;
+        assert_eq!(l.runtime(Phase::Acquire), 14_400);
+        assert_eq!(l.runtime(Phase::LocalChecks), 259_200);
+        assert_eq!(l.runtime(Phase::Warmup), old.max_runtime_secs);
+        assert_eq!(l.runtime(Phase::Planned), 180);
+        assert_eq!(l.runtime(Phase::Preflight), 180);
+        for bad in [0, 59, 90 * 86_400 + 1, u64::MAX] {
+            assert!(
+                Limits {
+                    acquisition_runtime_secs: Some(bad),
+                    ..old.clone()
+                }
+                .validate()
+                .is_err()
+            );
+            assert!(
+                Limits {
+                    delivery_runtime_secs: Some(bad),
+                    ..old.clone()
+                }
+                .validate()
+                .is_err()
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn disk_capacity_excludes_reserved_blocks_and_rejects_invalid_samples() {

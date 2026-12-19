@@ -1084,6 +1084,7 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                 plan.revalidate_archive(&a)?;
             }
             let reader = plan.reader.as_ref().context("missing reader")?;
+            let (part_size_mib, concurrency) = r2::multipart_layout(a.bytes)?;
             let client = r2::LiveR2::from_env(&cfg.destination)?;
             let status = client.inspect(n)?;
             let row = status.pair.classify()?;
@@ -1113,6 +1114,11 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                 let (created, marker) =
                     prev.predecessor(&prior.dir.join("delivery"), *verify, &row)?;
                 ensure!(
+                    !(created || prev.staged_etag.is_some())
+                        || prev.delivery.part_size_mib == part_size_mib,
+                    "staged upload part boundaries changed"
+                );
+                ensure!(
                     !(owned && created || committed && marker),
                     "multiple competing upload or commit intents"
                 );
@@ -1137,8 +1143,8 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                     path: reader.path.clone(),
                     sha256: reader.sha256.clone(),
                 },
-                part_size_mib: 64,
-                concurrency: 8,
+                part_size_mib,
+                concurrency,
             };
             Ok(Action::Deliver {
                 publisher: cfg.uploader.clone(),
@@ -1572,7 +1578,12 @@ fn fit(
     }
     Ok(Some(match restore {
         Some((id, _)) => Placement::Restore(id),
-        None => Placement::Launch(free[..l.cpu_per_lane].to_vec(), ram_cost, cost),
+        None => {
+            // Apply the preference before canonicalizing the selected set.
+            free.truncate(l.cpu_per_lane);
+            free.sort_unstable();
+            Placement::Launch(free, ram_cost, cost)
+        }
     }))
 }
 // This state is a preference, not a reservation. Recompute all hard
@@ -1709,12 +1720,7 @@ fn admit(
             }
             Placement::Launch(cpus, memory, budget) => (cpus, memory, budget),
         };
-        let runtime = match e.phase {
-            Phase::Planned | Phase::Preflight => 180,
-            Phase::Acquire => 7200,
-            Phase::Warmup => cfg.limits.max_runtime_secs,
-            _ => 86400,
-        };
+        let runtime = cfg.limits.runtime(e.phase);
         if release.valid_until.saturating_sub(now()) < runtime as i64 + 125 {
             let reason = "Extend ownership through the full operation before dispatch";
             if e.reason != reason {
@@ -1761,6 +1767,7 @@ fn admit(
             Ok(Order {
                 id,
                 system_scope: cfg.limits.system_scope.clone(),
+                host_ram_floor: cfg.limits.scope_ram_floor(),
                 generation: db.generation,
                 attempt: e.attempt,
                 trace_sender: if matches!(action, Action::Replay) {
@@ -3487,7 +3494,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     let mut sizes = sizes::Probes::default();
     let mut inventory = crate::accounting::Monitor::default();
     let mut sweeper = diagnostic::cleanup::Sweeper::default();
-    let mut maintenance: Option<thread::JoinHandle<Result<storage::Maintenance>>> = None;
+    let mut maintenance: Option<storage::scans::Batch> = None;
     while !stop.load(Ordering::SeqCst) {
         if let Some(current) = tracked.as_mut()
             && maintenance.is_none()
@@ -3564,6 +3571,11 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             enabled.is_some() || stream.active(),
             maintenance.is_none(),
         )?;
+        if let Some(batch) = &maintenance
+            && (enabled.is_none() || db.paused()?)
+        {
+            batch.cancel_scans();
+        }
         if now() - last_legacy >= 60 {
             dirty |= reconcile_legacy(db, options.sudo_read)?;
             last_legacy = now();
@@ -3663,10 +3675,14 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 let destination = cfg.destination.clone();
                 let until = release.valid_until;
                 let fence = r.fence();
-                maintenance = Some(thread::spawn(move || {
-                    landed::collect(&other, job, &fence, &destination, until)?;
-                    Ok(storage::Maintenance::Idle)
-                }));
+                maintenance = Some(storage::scans::Batch::spawn(
+                    cfg.limits.system_scope.as_ref(),
+                    until,
+                    move || {
+                        landed::collect(&other, job, &fence, &destination, until)?;
+                        Ok(storage::Maintenance::Idle)
+                    },
+                ));
             } else if !repoll && !stop.load(Ordering::SeqCst) && between_batches {
                 replanned = plan_after_work(db, limits, replanned)?;
                 let port = handoff::tick(db, r);
@@ -3705,14 +3721,17 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 // Fill free slots before a cold archive fingerprint occupies
                 // the storage lock. Reconcile a completed snapshot promptly.
                 if !stop.load(Ordering::SeqCst)
+                    && (cfg.limits.system_scope.is_none() || !db.paused()?)
                     && (preferred.is_some() || (!dirty && now() - last_gc >= 5))
                 {
                     let other = db.maintenance()?;
                     let config = cfg.clone();
                     let release = release.clone();
-                    maintenance = Some(thread::spawn(move || {
-                        retire(&other, &config, &release, preferred)
-                    }));
+                    maintenance = Some(storage::scans::Batch::spawn(
+                        cfg.limits.system_scope.as_ref(),
+                        release.valid_until,
+                        move || retire(&other, &config, &release, preferred),
+                    ));
                     last_gc = now();
                 }
             }
@@ -3741,12 +3760,17 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             thread::sleep(Duration::from_millis(200));
         }
     }
+    if stop.load(Ordering::SeqCst)
+        && let Some(h) = &maintenance
+    {
+        h.cancel_scans();
+    }
     maintenance_gate(&db.conn, "scratch_cleanup", sweeper.finish())?;
     if let Some(h) = maintenance {
         gate(
             &db.conn,
             "storage",
-            h.join()
+            h.finish(stop)
                 .map_err(|_| anyhow::anyhow!("maintenance failed"))?
                 .map(|_| ()),
         )?;

@@ -509,6 +509,7 @@ fn intent(
     let o = Order {
         id,
         system_scope: None,
+        host_ram_floor: None,
         generation: db.generation,
         attempt: e.attempt,
         plan: p.clone(),

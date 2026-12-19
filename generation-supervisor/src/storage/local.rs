@@ -245,18 +245,25 @@ impl Entry {
             && self.parts == other.parts
     }
     fn freeze(mut self, file: &mut File) -> Result<Self> {
+        scans::check()?;
         if !self.directory {
             let mut h = Sha256::new();
             let mut left = self.size;
             let mut buf = vec![0; (left.min(PART as u64)) as usize];
             while left > 0 {
                 let size = left.min(PART as u64) as usize;
-                file.read_exact(&mut buf[..size])?;
-                h.update(&buf[..size]);
+                scans::read(file, &mut buf[..size])?;
+                if self.size > PART as u64 {
+                    h.update(&buf[..size]);
+                }
                 self.parts.push(sha(&buf[..size]));
                 left -= size as u64;
             }
-            self.hash = hex::encode(h.finalize());
+            self.hash = if self.parts.len() == 1 {
+                self.parts[0].clone()
+            } else {
+                hex::encode(h.finalize())
+            };
         }
         file.sync_all()?;
         ensure!(
@@ -380,6 +387,7 @@ fn walk(dir: &File, base: &str, items: &mut Vec<Entry>, freeze: bool) -> Result<
     let list = fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))?;
     let mut names = Vec::new();
     for item in list {
+        scans::check()?;
         let name = item?
             .file_name()
             .into_string()
@@ -392,6 +400,7 @@ fn walk(dir: &File, base: &str, items: &mut Vec<Entry>, freeze: bool) -> Result<
     }
     names.sort_unstable();
     for name in names {
+        scans::check()?;
         let path = if base.is_empty() {
             name.clone()
         } else {
@@ -638,6 +647,7 @@ pub(super) fn failed_output(root: &File, name: &str, epoch: Option<u64>) -> Resu
 pub(super) fn check_metadata(root: &File, name: &str, expected: &Manifest) -> Result<()> {
     let dir = open_dir(root, name)?;
     for e in &expected.0 {
+        scans::check()?;
         let fd = if e.path.is_empty() {
             dir.try_clone()?
         } else {
@@ -685,6 +695,7 @@ pub(crate) fn remove_manifest(
     for item in expected.0[..remaining].iter().rev() {
         // A large tree can take many fsyncs. Recheck authority before each
         // member, leaving the exact physical identity check next to unlinkat.
+        scans::check()?;
         before_unlink()?;
         let path = if item.path.is_empty() {
             name.to_owned()
@@ -706,6 +717,7 @@ pub(crate) fn remove_manifest(
 }
 
 fn unlink_entry(parent: &File, leaf: &str, directory: bool) -> Result<()> {
+    scans::check()?;
     let component = component(leaf)?;
     let flags = if directory { libc::AT_REMOVEDIR } else { 0 };
     if unsafe { libc::unlinkat(parent.as_raw_fd(), component.as_ptr(), flags) } != 0 {

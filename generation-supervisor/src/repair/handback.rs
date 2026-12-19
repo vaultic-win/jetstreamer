@@ -146,10 +146,22 @@ fn dispatch_scope(
     );
     // Keep old pending receipts byte-compatible. The sender constrains the
     // approved dispatch, never the correction or its single-use fingerprint.
-    Ok(sha(match sender {
+    let original = match sender {
         Some(pin) => serde_json::to_vec(&(scope, pin))?,
         None => serde_json::to_vec(&scope)?,
-    }))
+    };
+    if l.system_scope.is_none()
+        && l.delivery_runtime_secs.is_none()
+        && l.acquisition_runtime_secs.is_none()
+    {
+        return Ok(sha(original));
+    }
+    Ok(sha(serde_json::to_vec(&(
+        sha(original),
+        &l.system_scope,
+        l.delivery_runtime_secs,
+        l.acquisition_runtime_secs,
+    ))?))
 }
 
 fn pending_key(epoch: u64) -> String {
@@ -319,10 +331,17 @@ fn correction(
         return Ok(None);
     }
     if exhausted == Some(incident::Limit::Runtime) {
-        return Ok((is_replay && l.max_runtime_secs > old.runtime).then(|| {
+        let runtime = if is_replay {
+            l.max_runtime_secs
+        } else if let Some(limit) = l.delivery_runtime_secs {
+            limit
+        } else {
+            return Ok(None);
+        };
+        return Ok((runtime > old.runtime).then(|| {
             (
-                json!([stage, "runtime", l.max_runtime_secs]),
-                "The enrolled replay runtime exceeds the exhausted limit",
+                json!([stage, "runtime", runtime]),
+                "The enrolled stage runtime exceeds the exhausted limit",
             )
         }));
     }
@@ -1042,6 +1061,14 @@ pub(super) mod tests {
         assert!(fix(&case, &p)?.is_some());
         case.result.error = Some("Local checks failed: runtime limit reached".into());
         assert!(fix(&case, &p)?.is_none());
+        let mut extended = limits.clone();
+        extended.delivery_runtime_secs = Some(case.order.runtime);
+        assert!(correction(&case, &p, &upload, &extended)?.is_none());
+        extended.delivery_runtime_secs = Some(case.order.runtime + 1);
+        assert_eq!(
+            correction(&case, &p, &upload, &extended)?.unwrap().0,
+            json!(["delivery", "runtime", case.order.runtime + 1])
+        );
         Ok(())
     }
 
@@ -1125,6 +1152,15 @@ pub(super) mod tests {
         cfg.limits.max_runtime_secs -= 1;
         assert!(check_retry_dispatch(c, &e, &cfg, "approved", None).is_err());
         cfg.limits.max_runtime_secs += 1;
+        cfg.limits.delivery_runtime_secs = Some(259_200);
+        assert!(check_retry_dispatch(c, &e, &cfg, "approved", None).is_err());
+        cfg.limits.delivery_runtime_secs = None;
+        cfg.limits.acquisition_runtime_secs = Some(14_400);
+        assert!(check_retry_dispatch(c, &e, &cfg, "approved", None).is_err());
+        cfg.limits.acquisition_runtime_secs = None;
+        cfg.limits.system_scope = Some(Default::default());
+        assert!(check_retry_dispatch(c, &e, &cfg, "approved", None).is_err());
+        cfg.limits.system_scope = None;
         cfg.replay.node.sha256 = sha("reverted");
         assert!(check_retry_dispatch(c, &e, &cfg, "approved", None).is_err());
         assert!(clear_retry_dispatch(c, n).is_err());

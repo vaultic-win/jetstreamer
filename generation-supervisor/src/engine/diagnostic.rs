@@ -650,6 +650,7 @@ fn launch(
     let order = Order {
         id,
         system_scope: cfg.limits.system_scope.clone(),
+        host_ram_floor: cfg.limits.scope_ram_floor(),
         generation: db.generation,
         attempt: e.attempt,
         plan: p,

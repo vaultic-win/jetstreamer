@@ -94,6 +94,8 @@ pub struct Order {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_scope: Option<SystemLimits>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_ram_floor: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trace_sender: Option<TraceSender>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1506,9 +1508,10 @@ fn success_payload(
         )?,
         Action::Replay => serde_json::to_value(order.plan.finish_checked(guard)?)?,
         Action::DiagnosticReplay { .. } => json!({ "diagnostic": true }),
-        Action::Deliver { plan, .. } => serde_json::to_value(plan.accept(
+        Action::Deliver { plan, .. } => serde_json::to_value(plan.accept_checked(
             &order.dir.join("delivery"),
             &r2::LiveR2::from_env(&plan.destination)?,
+            guard,
         )?)?,
     })
 }
@@ -1652,6 +1655,7 @@ mod tests {
             Order {
                 id,
                 system_scope: None,
+                host_ram_floor: None,
                 generation: 1,
                 attempt: 3,
                 plan,

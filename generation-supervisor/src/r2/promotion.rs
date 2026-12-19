@@ -814,7 +814,11 @@ fn checked_documents(
     evidence(&plan["epoch_expectations"][epoch.to_string()])
 }
 
-fn verify_local(d: &Delivery, r: &ArchiveReceipt) -> Result<String> {
+fn verify_local(
+    d: &Delivery,
+    r: &ArchiveReceipt,
+    guard: &mut dyn FnMut() -> Result<()>,
+) -> Result<String> {
     let path = d.directory.join(&r.archive_key);
     let checksum = d.directory.join(&r.checksum_key);
     let mut file = open_file(&path)?;
@@ -829,7 +833,7 @@ fn verify_local(d: &Delivery, r: &ArchiveReceipt) -> Result<String> {
     let mut stored = vec![0; body.len()];
     marker.read_exact(&mut stored)?;
     ensure!(body == stored, "local checksum differs");
-    let sums = hash::archive(&mut file, r.archive_length, r.multipart_part_size)?;
+    let sums = hash::archive(&mut file, r.archive_length, r.multipart_part_size, guard)?;
     let pieces = r.archive_length.div_ceil(r.multipart_part_size);
     let native = STANDARD.encode(sums.composite);
     ensure!(
@@ -874,7 +878,10 @@ pub(super) fn verify_remote(r: &ArchiveReceipt, pair: &Pair) -> Result<()> {
 
 /// Local artifact and proof validation is deliberately separate from the live
 /// acceptance entry point. A fixture cannot produce a live VerifiedDelivery.
-fn verify_chain(d: &Delivery) -> Result<(ArchiveReceipt, Bound, Bound, Value, String)> {
+fn verify_chain(
+    d: &Delivery,
+    guard: &mut dyn FnMut() -> Result<()>,
+) -> Result<(ArchiveReceipt, Bound, Bound, Value, String)> {
     d.args(true)?;
     let receipt = pin(d
         .receipt_directory
@@ -896,23 +903,29 @@ fn verify_chain(d: &Delivery) -> Result<(ArchiveReceipt, Bound, Bound, Value, St
     let local = pin(dir.join("local-acceptance.json"))?;
     let remote = read(&r.current_reader_playback)?;
     validate_acceptances(d, &r, &remote, dir, &read(&local)?)?;
-    let composite = verify_local(d, &r)?;
+    let composite = verify_local(d, &r, guard)?;
     Ok((r, receipt, local, remote, composite))
 }
 
 impl LiveR2 {
     pub fn verify_delivery(&self, d: &Delivery) -> Result<VerifiedDelivery> {
-        Ok(self.verify_with_composite(d)?.0)
+        Ok(self.verify_with_composite(d, &mut || Ok(()))?.0)
     }
 
-    pub(super) fn verify_with_composite(&self, d: &Delivery) -> Result<(VerifiedDelivery, String)> {
+    pub(super) fn verify_with_composite(
+        &self,
+        d: &Delivery,
+        guard: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<(VerifiedDelivery, String)> {
+        guard()?;
         let before = self.pair(d.epoch)?;
         ensure!(
             before.classify()?.state == InventoryState::ReadyPair,
             "missing marker or disputed pair"
         );
-        let (r, receipt, local, remote, composite) = verify_chain(d)?;
+        let (r, receipt, local, remote, composite) = verify_chain(d, guard)?;
         let pair = self.pair(d.epoch)?;
+        guard()?;
         ensure!(before == pair, "R2 pair changed during verification");
         verify_remote(&r, &pair)?;
         let stream: [u8; 32] = serde_json::from_value(
@@ -1185,7 +1198,7 @@ mod tests {
     }
 
     fn assemble((d, pair): (Delivery, Pair)) -> Result<(Delivery, VerifiedDelivery, String)> {
-        let (r, receipt, local, _, composite) = verify_chain(&d)?;
+        let (r, receipt, local, _, composite) = verify_chain(&d, &mut || Ok(()))?;
         verify_remote(&r, &pair)?;
         let proof = VerifiedDelivery {
             epoch: d.epoch,
@@ -1463,7 +1476,7 @@ mod tests {
             }),
         )?;
         event("marker-response", json!({"confirmed":false}))?;
-        assert!(p.events(dir, &proof, &composite).is_err());
+        assert!(p.events(dir, &proof, &composite, &mut || Ok(())).is_err());
         event(
             "marker-observed",
             json!({
@@ -1473,13 +1486,35 @@ mod tests {
         )?;
         // The native receipt exists but the final journal acknowledgement
         // may have been lost. Reopening never appends to this event log.
-        let log = p.events(dir, &proof, &composite)?;
-        assert_eq!(p.events(dir, &proof, &composite)?, log);
+        let mut polls = 0;
+        let stopped = p
+            .events(dir, &proof, &composite, &mut || {
+                polls += 1;
+                ensure!(polls != 5, "part guard stopped");
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(stopped.to_string(), "part guard stopped");
+        assert_eq!(polls, 5);
+        let mut polls = 0;
+        let log = p.events(dir, &proof, &composite, &mut || {
+            polls += 1;
+            Ok(())
+        })?;
+        assert_eq!(polls, log.1.len());
+        assert_eq!(p.events(dir, &proof, &composite, &mut || Ok(()))?, log);
         assert_eq!(log.1.len(), 12);
-        assert!(p.events(dir, &proof, "different-local-composite").is_err());
+        assert!(
+            p.events(dir, &proof, "different-local-composite", &mut || Ok(()))
+                .is_err()
+        );
         let mut wrong = p.clone();
         wrong.generation += 1;
-        assert!(wrong.events(dir, &proof, &composite).is_err());
+        assert!(
+            wrong
+                .events(dir, &proof, &composite, &mut || Ok(()))
+                .is_err()
+        );
         assert!(p.predecessor(dir, false, &staged).is_err());
         let row = proof.pair.classify()?;
         assert_eq!(p.predecessor(dir, false, &row)?, (true, true));
@@ -1489,9 +1524,12 @@ mod tests {
         wrapper["identity"] = json!("renamed");
         assert!(p.check_landing(dir, &wrapper, &json!(proof)).is_err());
         event("receipt", json!(proof.receipt))?;
-        assert_eq!(p.events(dir, &proof, &composite)?.1.len(), 13);
+        assert_eq!(
+            p.events(dir, &proof, &composite, &mut || Ok(()))?.1.len(),
+            13
+        );
         fs::remove_file(dir.join("part-1.json"))?;
-        assert!(p.events(dir, &proof, &composite).is_err());
+        assert!(p.events(dir, &proof, &composite, &mut || Ok(())).is_err());
         Ok(())
     }
 
@@ -1521,15 +1559,45 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn checked_chain_propagates_cancellation_and_rebinds_the_archive() -> Result<()> {
+        let root = tmp();
+        let (d, _) = fixture(root.path())?;
+        let mut polls = 0;
+        let error = verify_chain(&d, &mut || {
+            polls += 1;
+            ensure!(polls < 2, "verification cancelled");
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "verification cancelled");
+
+        let path = d.directory.join(archive_key(d.epoch)?);
+        let mut polls = 0;
+        let error = verify_chain(&d, &mut || {
+            polls += 1;
+            if polls == 2 {
+                let old = root.path().join("old.jet");
+                fs::rename(&path, &old)?;
+                fs::copy(old, &path)?;
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(polls, 2);
+        assert!(error.to_string().contains("changed archive"));
+        Ok(())
+    }
+
+    #[test]
     fn complete_chain_and_changed_source_or_archive() -> Result<()> {
         let root = tmp();
         let (d, pair) = fixture(root.path())?;
-        let (r, b, _, _, _) = verify_chain(&d)?;
+        let (r, b, _, _, _) = verify_chain(&d, &mut || Ok(()))?;
         verify_remote(&r, &pair)?;
         assert_eq!(parse_archive_receipt(&b.read()?, 227)?, r);
         let mut bad = d.clone();
         bad.part_size_mib = 32;
-        assert!(verify_chain(&bad).is_err());
+        assert!(verify_chain(&bad, &mut || Ok(())).is_err());
         for key in [
             "r2_composite_sha256",
             "remote_sha256_readback",
@@ -1557,19 +1625,19 @@ mod tests {
         let mut changed = old.clone();
         changed[3] ^= 1;
         fs::write(&path, changed)?;
-        assert!(verify_chain(&d).is_err());
+        assert!(verify_chain(&d, &mut || Ok(())).is_err());
         fs::write(&path, &old)?;
         let build = root.path().join("build");
         fs::remove_file(&build)?;
         fs::write(&build, b"different")?;
-        assert!(verify_chain(&d).is_err());
+        assert!(verify_chain(&d, &mut || Ok(())).is_err());
         Ok(())
     }
     #[test]
     fn reject_unproved_tail_exit_mismatch_or_different_plugin_semantics() -> Result<()> {
         let root = tmp();
         let (d, _) = fixture(root.path())?;
-        let (receipt, _, local, remote, _) = verify_chain(&d)?;
+        let (receipt, _, local, remote, _) = verify_chain(&d, &mut || Ok(()))?;
         let reports = local.path.parent().unwrap();
         let local = read(&local)?;
         for (key, change) in [

@@ -259,6 +259,7 @@ fn scope_drain() {
     let order = Order {
         id,
         system_scope: None,
+        host_ram_floor: None,
         generation: 1,
         attempt: 1,
         plan: ReplayPlan {

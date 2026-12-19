@@ -20,6 +20,15 @@ pub(super) fn private_dir(directory: &Path) -> Result<()> {
 /// A crash can leave an unreferenced temporary inode. It cannot leave a
 /// partial authoritative record or replace a different committed record.
 pub(super) fn commit(directory: &Path, name: &str, body: &[u8]) -> Result<Bound> {
+    commit_checked(directory, name, body, || Ok(()))
+}
+
+fn commit_checked(
+    directory: &Path,
+    name: &str,
+    body: &[u8],
+    guard: impl FnOnce() -> Result<()>,
+) -> Result<Bound> {
     private_dir(directory)?;
     let path = directory.join(name);
     let tmp = directory.join(format!(".pending-{}", Uuid::new_v4()));
@@ -36,6 +45,12 @@ pub(super) fn commit(directory: &Path, name: &str, body: &[u8]) -> Result<Bound>
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let src = CString::new(tmp.as_os_str().as_bytes())?;
     let dst = CString::new(path.as_os_str().as_bytes())?;
+    // A sync can stall. Check again at the publication boundary, while the
+    // candidate is still private and any earlier landing is untouched.
+    if let Err(error) = guard() {
+        fs::remove_file(tmp)?;
+        return Err(error);
+    }
     // SAFETY: Both stable paths are NUL terminated for the duration of the syscall.
     if unsafe {
         libc::renameat2(
@@ -380,6 +395,7 @@ impl SupervisorPlan {
         dir: &Path,
         proof: &VerifiedDelivery,
         local_composite: &str,
+        guard: &mut dyn FnMut() -> Result<()>,
     ) -> Result<(Bound, Vec<Bound>)> {
         private_dir(dir)?;
         let plan = existing(&dir.join("plan.json"))?.context("absent upload intent")?;
@@ -390,6 +406,8 @@ impl SupervisorPlan {
         );
         let mut events = Vec::new();
         let mut event = |kind: &str| -> Result<Value> {
+            // A multipart journal may contain 10,000 part acknowledgements.
+            guard()?;
             let r = existing(&dir.join(format!("{kind}.json")))?
                 .with_context(|| format!("missing {kind}"))?;
             let v: Value = serde_json::from_slice(&r.read()?)?;
@@ -488,12 +506,23 @@ impl SupervisorPlan {
     }
 
     pub fn accept(&self, dir: &Path, live: &LiveR2) -> Result<VerifiedDelivery> {
+        self.accept_checked(dir, live, || Ok(()))
+    }
+
+    /// As [Self::accept], polling on every local archive read (at most 256
+    /// KiB), during journal validation and immediately before landing.
+    pub(crate) fn accept_checked(
+        &self,
+        dir: &Path,
+        live: &LiveR2,
+        mut guard: impl FnMut() -> Result<()>,
+    ) -> Result<VerifiedDelivery> {
         ensure!(
             self.destination == live.destination,
             "delivery destination changed"
         );
-        let (proof, composite) = live.verify_with_composite(&self.delivery)?;
-        let (plan, events) = self.events(dir, &proof, &composite)?;
+        let (proof, composite) = live.verify_with_composite(&self.delivery, &mut guard)?;
+        let (plan, events) = self.events(dir, &proof, &composite, &mut guard)?;
         let path = dir.join("landing.json");
         let accepted = if let Some(b) = existing(&path)? {
             let v: Value = serde_json::from_slice(&b.read()?)?;
@@ -524,7 +553,8 @@ impl SupervisorPlan {
             "existing-pair"
         };
         let id = digest(&serde_json::to_vec(&json!([self.destination, proof.pair]))?);
-        commit(
+        guard()?;
+        commit_checked(
             dir,
             "landing.json",
             &serde_json::to_vec(&json!({
@@ -534,7 +564,36 @@ impl SupervisorPlan {
                 "marker_first_observed_millis":marker["at_unix_millis"],
                 "marker_modified_seconds":marker["detail"]["modified_unix_seconds"]
             }))?,
+            guard,
         )?;
         Ok(proof)
     }
+}
+
+#[test]
+fn guard_refusal_at_rename_never_publishes_or_replaces_a_landing() -> Result<()> {
+    let root = super::tests::tmp();
+    let dir = root.path();
+    let path = dir.join("landing.json");
+    for existing_landing in [false, true] {
+        let prior = if existing_landing {
+            Some(commit(dir, "landing.json", b"original")?)
+        } else {
+            None
+        };
+        let error = commit_checked(dir, "landing.json", b"candidate", || {
+            // The final poll runs after staging, immediately before rename.
+            assert_eq!(
+                fs::read_dir(dir)?.count(),
+                usize::from(existing_landing) + 1
+            );
+            assert_eq!(existing(&path)?, prior);
+            bail!("landing guard stopped")
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "landing guard stopped");
+        assert_eq!(existing(&path)?, prior);
+        assert_eq!(fs::read_dir(dir)?.count(), usize::from(existing_landing));
+    }
+    Ok(())
 }

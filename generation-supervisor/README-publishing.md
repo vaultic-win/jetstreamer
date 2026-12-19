@@ -71,7 +71,7 @@ generation-supervisor --state /srv/campaign/state explain --epoch 227 --evidence
 
 | Key | Rule |
 | --- | --- |
-| `epoch-N.jet` | Immutable multipart archive. The controller requests 64 MiB parts and concurrency 8. |
+| `epoch-N.jet` | Immutable multipart archive. The controller chooses part boundaries from the sealed length. |
 | `epoch-N.jet.sha256` | Immutable readiness marker. The exact body is the lowercase archive SHA-256, two spaces, the archive filename and one LF. |
 | `epoch-N.epoch-status.json` | Mutable progress. Create only if absent. Replacements require a matching publication receipt. Every replacement and deletion requires exact prior bytes and a strong ETag. |
 
@@ -136,8 +136,14 @@ Each guardian holds an exclusive epoch lock through verification, upload,
 readback and commit. It also holds a shared lock on the destination account.
 An older guardian holding that lock exclusively can finish before new
 deliveries start. Restarting the controller preserves the running guardians,
-their resource reservations and their separate operation journals. Each
-upload still uses 64 MiB parts with up to eight concurrent requests.
+their resource reservations and their separate operation journals.
+
+Archives up to and including 625 GiB use 64 MiB parts and eight concurrent
+requests. For larger archives, the controller chooses the smallest whole
+MiB part size that fits within 10,000 parts. It reduces concurrency to keep
+the combined payload within 512 MiB, allowing one larger part when needed.
+The maximum archive size is 5 TiB minus 5 GiB. A reader plan can set a lower
+ceiling. Staged retries must retain the original multipart boundaries.
 
 Supervised readback requests 4 MiB ranges pinned to the staged ETag. With
 eight concurrent GETs, up to 30 ranges can be in flight or waiting for an
