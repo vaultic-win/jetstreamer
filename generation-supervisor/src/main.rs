@@ -1085,6 +1085,9 @@ fn main() -> Result<()> {
                         .context("missing epoch plan")?;
                     ensure!(p.reader.is_some(), "current reader plan required");
                     p.verify_enrollment()?;
+                    if let Some(pin) = &p.bootstrap_handoff {
+                        pin.verify_staged(&db.config.root)?;
+                    }
                     print(
                         &serde_json::json!({"epoch":epoch,"runtime":replay::runtime(epoch)?,
                         "transaction_warning":generation_supervisor::tip::transaction_warning(epoch),

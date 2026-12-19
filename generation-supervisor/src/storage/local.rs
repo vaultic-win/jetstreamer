@@ -43,6 +43,15 @@ pub(super) fn identity(file: &File) -> Result<Identity> {
         mount,
     })
 }
+/// A bind mount can expose the same device while still preventing a rename.
+pub(crate) fn require_same_mount(left: &File, right: &File) -> Result<()> {
+    ensure!(
+        identity(left)?.same_mount(&identity(right)?),
+        "different mounts"
+    );
+    Ok(())
+}
+
 pub(crate) fn private_root(root: &Path) -> Result<File> {
     ensure!(
         root.is_absolute() && root.parent().is_some() && fs::canonicalize(root)? == root,

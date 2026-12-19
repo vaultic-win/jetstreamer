@@ -113,6 +113,12 @@ type, 33024), `uid`, `gid`, `link_count`, `length`, `modified_seconds`,
 nanosecond field is the fractional part of the corresponding timestamp.
 This route excludes live capture, private tails and imported recovery.
 
+Use `check-inputs` before the handoff. It checks the sealed file's identity,
+ownership and parent permissions, and requires the same mount as managed
+storage. Bind mounts with the same device number can still prevent a rename.
+The controller repeats the checks for fresh attempts. After the move, use
+the operation journal to check the installed file.
+
 Keep the personal GCS login and ordinary release checks. After an authenticated
 generation probe, the acquisition guardian verifies the full SHA-256, CRC32C
 and any manifest MD5, records the acquisition intent, then moves the file

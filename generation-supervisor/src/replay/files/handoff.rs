@@ -1,7 +1,7 @@
 //! Optional transfer from an exclusive, finished staging area. The managed
 //! acquisition still owns the lane, the metadata probe and the snapshot proof.
 use super::*;
-use crate::storage::local::private_root;
+use crate::storage::local::{private_root, require_same_mount};
 use std::os::fd::AsRawFd;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +41,32 @@ impl BootstrapHandoff {
             self.attempt
         );
         Ok(())
+    }
+
+    /// Check custody before claiming a fresh attempt. No content is read and
+    /// no reservation is made here. Once installed, the original name must
+    /// disappear and only the acquisition intent can authorize recovery.
+    pub fn verify_staged(&self, root: &Path) -> Result<()> {
+        let source = &self.file;
+        let parent = source.path.parent().context("missing staging parent")?;
+        ensure!(
+            !root.starts_with(parent) && !source.path.starts_with(root),
+            "bootstrap staging must be separate from managed artifacts"
+        );
+        let from = private_root(parent)?;
+        let to = private_root(root)?;
+        let (file, stamp) = open(&source.path)?;
+        ensure!(
+            stamp == source.identity
+                && stamp.uid == unsafe { libc::geteuid() }
+                && stamp.gid == unsafe { libc::getegid() }
+                && stamp.length == source.bytes
+                && stamp.mode == libc::S_IFREG | 0o400,
+            "staged bootstrap identity or permissions changed"
+        );
+        require_same_mount(&from, &to)?;
+        require_same_mount(&from, &file)?;
+        unchanged(&source.path, &file, &stamp)
     }
 
     pub(crate) fn check_install(&self, installed: &FileProof) -> Result<()> {
@@ -93,6 +119,7 @@ impl ReplayPlan {
         let to = private_root(&dir)?;
         let _src_lock = RecoveryLock::acquire(&from)?;
         let _dst_lock = RecoveryLock::acquire(&to)?;
+        require_same_mount(&from, &to)?;
         ensure!(
             from.metadata()?.dev() == source.identity.device
                 && to.metadata()?.dev() == source.identity.device,
@@ -122,6 +149,7 @@ impl ReplayPlan {
         check_directory()?;
         let path = if installed { &dest } else { &source.path };
         let (file, stamp) = open(path)?;
+        require_same_mount(&from, &file)?;
         let _lock = RecoveryLock::acquire(&file)?;
         if !installed {
             ensure!(stamp == source.identity, "staged bootstrap changed");

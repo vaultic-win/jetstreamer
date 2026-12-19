@@ -1122,6 +1122,31 @@ fn staged_bootstrap() -> Result<(TempDir, ReplayPlan, FileProof)> {
 }
 
 #[test]
+fn bootstrap_preflight_requires_exact_external_custody_without_consuming_it() -> Result<()> {
+    let (_tmp, p, source) = staged_bootstrap()?;
+    let pin = p.bootstrap_handoff.as_ref().unwrap();
+    let dir = p.snapshot_dir();
+    let parent = source.path.parent().unwrap();
+    pin.verify_staged(&dir)?;
+    assert_eq!(fs::read_dir(&dir)?.count(), 0);
+    assert!(pin.verify_staged(parent).is_err());
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o750))?;
+    assert!(pin.verify_staged(&dir).is_err());
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+    pin.verify_staged(&dir)?;
+    let mut stale = pin.clone();
+    stale.file.identity.inode ^= 1;
+    assert!(stale.verify_staged(&dir).is_err());
+    let backup = parent.join("alternate");
+    fs::rename(&source.path, &backup)?;
+    assert!(pin.verify_staged(&dir).is_err());
+    fs::copy(&backup, &source.path)?;
+    assert!(pin.verify_staged(&dir).is_err());
+    assert_eq!(fs::read_dir(&dir)?.count(), 0);
+    Ok(())
+}
+
+#[test]
 fn bootstrap_handoff_binds_template_and_preserves_old_order_bytes() -> Result<()> {
     let (_staging, p, source) = staged_bootstrap()?;
     let tmp = TempDir::new()?;

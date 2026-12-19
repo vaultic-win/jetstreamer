@@ -92,10 +92,12 @@ pub fn bind(db: &State, path: PathBuf, sha256: String) -> Result<()> {
     // Each replay still verifies its own inputs immediately before dispatch.
     // One unresolved assignment must not strand another healthy lane.
     ensure!(
-        cfg.assigned
-            .iter()
-            .any(|&n| cfg.plan(n).and_then(|p| p.verify_enrollment()).is_ok()
-                || preview_only(db, &cfg, &release, n).unwrap_or(false)),
+        cfg.assigned.iter().any(|&n| cfg
+            .plan(n)
+            .and_then(|p| p.verify_enrollment())
+            .and_then(|_| cfg.check_fresh_staging(db, n))
+            .is_ok()
+            || preview_only(db, &cfg, &release, n).unwrap_or(false)),
         "no assigned epoch has qualified input bindings"
     );
     let generation = controller(&db.conn)?.context("controller offline")?;
@@ -385,6 +387,7 @@ fn running_renewal(
         );
         p.verify_enrollment()
             .with_context(|| format!("unqualified new epoch {}", p.epoch))?;
+        next.check_fresh_staging(db, p.epoch)?;
     }
     Ok(())
 }

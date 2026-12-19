@@ -216,6 +216,16 @@ impl Config {
     pub fn verify_inputs(&self, db: &State) -> Result<()> {
         self.check_assignments(db, None).map(|_| ())
     }
+    fn check_fresh_staging(&self, db: &State, n: u64) -> Result<()> {
+        if let Some(pin) = self.replay.bootstrap_handoffs.get(&n) {
+            let e = db.epoch(n)?;
+            if e.artifacts.is_empty() && e.landed.is_none() && !e.delivery_complete() {
+                pin.check_attempt(planned_attempt(&e)?)?;
+                pin.verify_staged(&db.config.root)?;
+            }
+        }
+        Ok(())
+    }
     fn check_assignments(&self, db: &State, release: Option<&Release>) -> Result<BTreeSet<u64>> {
         let mut previews = BTreeSet::new();
         if self.assigned.iter().any(|n| !replay::modern_epoch(*n)) {
@@ -228,6 +238,7 @@ impl Config {
                 previews.insert(n);
             } else {
                 self.plan(n)?.verify_enrollment()?;
+                self.check_fresh_staging(db, n)?;
             }
         }
         Ok(previews)
@@ -950,7 +961,7 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
         )? {
             continue;
         }
-        let plan = match cfg.plan(n) {
+        let plan = match cfg.check_fresh_staging(db, n).and_then(|_| cfg.plan(n)) {
             Ok(p) => p,
             Err(err) => {
                 let msg = format!("Input qualification: {err}");
@@ -1315,6 +1326,9 @@ fn fit(
     if let Some(pin) = cfg.replay.bootstrap_handoffs.get(&e.epoch) {
         ensure!(!e.imported, "bootstrap handoff requires a managed backfill");
         pin.check_attempt(planned_attempt(e)?)?;
+        if e.artifacts.is_empty() {
+            pin.verify_staged(&db.config.root)?;
+        }
     }
     let h = planner::host(&db.config.root)?;
     let l = &cfg.limits;
