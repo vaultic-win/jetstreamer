@@ -6,6 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::Read,
+    num::NonZeroU64,
     os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
@@ -170,6 +171,15 @@ impl DeviceLimit {
 }
 
 impl SystemLimits {
+    /// The guardian paces logical snapshot reads even on cache hits.
+    pub(crate) fn snapshot_read_rate(&self) -> Option<NonZeroU64> {
+        self.devices
+            .iter()
+            .map(|d| d.read_bps)
+            .min()
+            .and_then(NonZeroU64::new)
+    }
+
     /// Structural checks only, also usable when loading a saved order.
     pub fn validate(&self) -> Result<()> {
         ensure!(

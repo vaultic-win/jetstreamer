@@ -503,6 +503,8 @@ pub fn host(path: &Path) -> Result<Host> {
 #[derive(Clone)]
 struct Step {
     phase: Phase,
+    // Logical read pacing applies even at the fastest forecast quantile.
+    scan_secs: f64,
     base: f64,
     // Matched historic durations, after conditioning on live progress.
     times: Vec<f64>,
@@ -524,7 +526,7 @@ impl Step {
                     1. + (q - 0.5) * 1.25
                 }
         };
-        secs.ceil().clamp(1., 315360000.) as i64
+        (self.scan_secs + secs).ceil().clamp(1., 315360000.) as i64
     }
 }
 #[derive(Clone, Copy, Default)]
@@ -659,6 +661,9 @@ fn supervised_readback(e: &Epoch, phase: Phase) -> bool {
 fn counters(e: &Epoch, phase: Phase) -> Option<(u64, u64, Option<f64>)> {
     use Phase::*;
     let s = &e.sample;
+    if s.local_scan.is_some() {
+        return None;
+    }
     let result = match phase {
         Warmup | Generate | Playback => {
             let start = e.epoch.checked_mul(SLOTS)?;
@@ -819,16 +824,55 @@ fn lifetime(e: &Epoch, limits: &Limits, jet: u64, cache: u64, snapshot: Option<u
         .saturating_add(limits.staging)
 }
 
+struct TaskContext<'a> {
+    node: &'a str,
+    boot: &'a str,
+    at: i64,
+    paused: bool,
+}
+
+impl TaskContext<'_> {
+    fn current_sample(&self, e: &Epoch) -> bool {
+        fresh(e, self.at)
+            && e.owner.as_ref().is_some_and(|o| {
+                o.matched
+                    && !o.remote
+                    && o.host == self.node
+                    && o.boot == self.boot
+                    && o.phase == e.phase.name()
+                    && e.sample.at >= o.observed.max(e.since)
+            })
+    }
+
+    fn checked_snapshot_bytes(&self, e: &Epoch) -> Option<u64> {
+        let s = &e.sample;
+        let scan = s.local_scan?;
+        (self.current_sample(e)
+            && scan.archive.is_none()
+            && scan.total == e.snapshot_bytes
+            && scan.total > 0
+            && scan.read <= scan.total
+            && scan.since > 0
+            && (e.owner.as_ref()?.observed..=s.at).contains(&scan.since)
+            && s.slot.is_none()
+            && s.target.is_none()
+            && s.tx.is_none()
+            && s.bytes.is_none()
+            && s.total.is_none())
+        .then_some(scan.read)
+    }
+}
+
 fn task<'a>(
     e: &'a Epoch,
     obs: &[Observation],
     l: &Limits,
-    at: i64,
-    paused: bool,
+    ctx: &TaskContext<'_>,
     storage: &[StorageSummary],
     sizes: Priors,
 ) -> Task<'a> {
     use Phase::*;
+    let TaskContext { at, paused, .. } = *ctx;
     let proof_only = proof_only(e);
     let current = current_phase(e);
     let done = e.delivery_complete();
@@ -849,6 +893,17 @@ fn task<'a>(
     // number of bytes expected to traverse the network.
     let jet = sizes.jet.unwrap_or(budget);
     let cold = sizes.snapshot.unwrap_or(l.cold_snapshot);
+    let scan_rate = l
+        .system_scope
+        .as_ref()
+        .filter(|_| {
+            !e.held
+                && !e.imported
+                && !diagnostic_replay(e)
+                && e.phase != External
+                && (!live || e.operation.is_some())
+        })
+        .and_then(|scope| scope.snapshot_read_rate());
     let sequence = [
         (Preflight, 30.),
         (Acquire, cold as f64 / l.transfer_bps),
@@ -903,19 +958,72 @@ fn task<'a>(
         }
         let mut times = by_epoch.into_values().collect::<Vec<_>>();
         times.sort_by(f64::total_cmp);
+        let running = i == start && phase == current && live;
+        let s = &e.sample;
+        let downloading = running
+            && phase == Acquire
+            && s.verifying_since.is_none()
+            && counters(e, phase).is_some();
+        let rate = scan_rate.filter(|_| {
+            i >= start
+                && !done
+                && matches!(phase, Acquire | Warmup)
+                && (!running
+                    || (s.local_scan.is_none_or(|scan| scan.archive.is_none())
+                        && (phase == Acquire || counters(e, phase).is_none())))
+        });
+        let mut prior = fallback.max(1.);
+        let mut scan_secs = 0.;
+        if let Some(rate) = rate {
+            scan_secs = cold as f64 / rate.get() as f64;
+            // Successful timings include the checksum. Keep its fixed
+            // cost separate at every quantile and ignore samples shorter
+            // than the minimum time to read this snapshot.
+            times.retain(|&t| t > scan_secs);
+            for t in &mut times {
+                *t -= scan_secs;
+            }
+            if phase == Acquire && !downloading {
+                if running && (s.local_scan.is_some() || s.verifying_since.is_some()) {
+                    // Local handoff or a completed SDK child. Neither
+                    // needs any more network time.
+                    times.clear();
+                    prior = 0.;
+                } else {
+                    // Until we see the SDK transfer we can't distinguish
+                    // a handoff from a download. Reserve at least one pass.
+                    prior = (prior - scan_secs).max(0.);
+                }
+            }
+        }
         let median = if times.len() < 3 {
-            fallback.max(1.)
+            prior
         } else {
             times[(times.len() - 1) / 2]
         };
-        total += median;
+        total += median + scan_secs;
         if i < start || done {
             completed += median;
             continue;
         }
         let mut base = median;
-        if i == start && phase == current && live {
-            let s = &e.sample;
+        if running
+            && !downloading
+            && let Some(rate) = rate
+        {
+            plan_only = true;
+            if phase == Warmup && s.local_scan.is_none() && ctx.current_sample(e) {
+                // The first node sample replaces the guardian's scan.
+                // Dispatch age also includes the scan and any pauses.
+                scan_secs = 0.;
+                progress_note = "Waiting for the first warmup slot";
+            } else {
+                let read = ctx.checked_snapshot_bytes(e).unwrap_or(0);
+                scan_secs = cold.saturating_sub(read) as f64 / rate.get() as f64;
+                progress_note =
+                    "Snapshot read time reserved at the device cap. Pressure may extend it";
+            }
+        } else if running {
             let measured = match phase {
                 Readback if e.needs_readback_timing() => {
                     // Legacy guardians report ordered bytes but no clock.
@@ -1015,7 +1123,12 @@ fn task<'a>(
                 };
             }
         }
-        stages.push(Step { phase, base, times });
+        stages.push(Step {
+            phase,
+            scan_secs,
+            base,
+            times,
+        });
     }
     // The guardian samples a private reproduction. Its output cannot
     // complete any stage or supply resident bytes to the fresh attempt.
@@ -1041,6 +1154,7 @@ fn task<'a>(
             0,
             Step {
                 phase: Repair,
+                scan_secs: 0.,
                 base: estimate,
                 times: vec![],
             },
@@ -1422,11 +1536,17 @@ fn scoped_forecast(
     );
     let observed_ratio = history.observe(cfg, rows, obs, &h.boot, at);
     let measurements = Measurements::collect(rows, obs, history, &cfg.node, &h.boot, at);
+    let ctx = TaskContext {
+        node: &cfg.node,
+        boot: &h.boot,
+        at,
+        paused,
+    };
     let mut jobs = rows
         .iter()
         .map(|e| {
             let sizes = measurements.priors(e, observed_ratio);
-            let mut j = task(e, obs, l, at, paused, storage, sizes);
+            let mut j = task(e, obs, l, &ctx, storage, sizes);
             if !intake.includes(e.epoch) && !j.live() {
                 // Preserve one row per inventory member, but give inactive
                 // rows no duration, reservation or projected completion.
@@ -2044,7 +2164,13 @@ mod tests {
             Some((2 * SLOTS, SLOTS, None))
         );
         let sizes = Measurements::default().priors(&e, None);
-        let t = task(&e, &[], &l, AT, false, &[], sizes);
+        let ctx = TaskContext {
+            node: "host",
+            boot: "boot",
+            at: AT,
+            paused: false,
+        };
+        let t = task(&e, &[], &l, &ctx, &[], sizes);
         assert_eq!(t.stages[0].phase, Phase::Generate);
         assert_eq!(t.stages[0].base, SLOTS as f64 / l.prior_sps);
         e.sample.slot = Some(260 * SLOTS);
@@ -2117,6 +2243,187 @@ mod tests {
             matched: true,
             remote: false,
         });
+    }
+
+    fn scoped_snapshot() -> (Campaign, Epoch, Limits, Host) {
+        use crate::executor::{DeviceLimit, SystemLimits};
+        let (mut c, _, mut l, h) = fixture(1);
+        c.first = 1000;
+        c.last = 1000;
+        let mut e = Epoch::new(1000, AT);
+        e.phase = Phase::Acquire;
+        e.snapshot_bytes = 108_260_267_354;
+        e.warmup_slots = 120;
+        l.max_lanes = 1;
+        l.system_scope = Some(SystemLimits {
+            cpu_quota_percent: 200,
+            devices: [64, 16, 32]
+                .into_iter()
+                .enumerate()
+                .map(|(i, mib)| DeviceLimit {
+                    path: format!("/dev/test{i}").into(),
+                    major: 259,
+                    minor: i as u32,
+                    read_bps: mib << 20,
+                    write_bps: 8 << 20,
+                })
+                .collect(),
+            snapshot_io_pause_bp: Some(100),
+        });
+        (c, e, l, h)
+    }
+
+    #[test]
+    fn scoped_snapshot_budgets_both_passes_without_doubling_history() -> Result<()> {
+        let (c, mut e, l, h) = scoped_snapshot();
+        let make = |e: &Epoch, l: &Limits, history: &[Observation]| {
+            forecast(&c, std::slice::from_ref(e), l, &h, history, false, AT)
+        };
+        let cold = make(&e, &l, &[])?;
+        let f = &cold.epochs[0];
+        assert_eq!(end(f, Phase::Acquire) - AT, 6453);
+        assert_eq!(end(f, Phase::Warmup) - end(f, Phase::Acquire), 6453 + 240);
+        // Closed acquisition evidence may remain on a queued replay.
+        e.phase = Phase::Warmup;
+        e.sample.local_scan = Some(LocalScan {
+            archive: None,
+            read: e.snapshot_bytes,
+            total: e.snapshot_bytes,
+            since: AT,
+        });
+        let queued = make(&e, &l, &[])?;
+        assert_eq!(queued.epochs[0].phase_eta - AT, 6453 + 240);
+        let mut ordinary = l.clone();
+        ordinary.system_scope = None;
+        let plain = make(&e, &ordinary, &[])?;
+        assert_eq!(plain.epochs[0].phase_eta - AT, 240);
+        for (a, b) in [
+            (queued.p10, plain.p10),
+            (queued.eta, plain.eta),
+            (queued.p90, plain.p90),
+        ] {
+            assert_eq!(a - b, 6453);
+        }
+        assert_eq!(queued.epochs[0].reserve, plain.epochs[0].reserve);
+        let mut history = (0..10)
+            .map(|n| {
+                let mut o = obs(n);
+                o.profile = e.profile.clone();
+                o.snapshot = e.snapshot_bytes;
+                o.seconds.insert(Phase::Warmup, 7_000);
+                o
+            })
+            .collect::<Vec<_>>();
+        for count in [3, 10] {
+            let warm = make(&e, &l, &history[..count])?;
+            assert_eq!(warm.epochs[0].phase_eta - AT, 7000);
+        }
+        active(&mut e, l.ram_per_lane);
+        assert_eq!(make(&e, &l, &history)?.epochs[0].phase_eta - AT, 548);
+        for o in &mut history {
+            o.seconds.insert(Phase::Warmup, 600);
+        }
+        assert_eq!(make(&e, &l, &history)?.epochs[0].phase_eta - AT, 240);
+        Ok(())
+    }
+
+    #[test]
+    fn scoped_snapshot_waits_never_advance_the_scan_or_the_producer() -> Result<()> {
+        let (c, mut e, l, h) = scoped_snapshot();
+        let make = |e: &Epoch, at| forecast(&c, std::slice::from_ref(e), &l, &h, &[], false, at);
+        for (phase, after) in [(Phase::Acquire, 0), (Phase::Warmup, 240)] {
+            e.phase = phase;
+            active(&mut e, l.ram_per_lane);
+            e.sample.local_scan = Some(LocalScan {
+                archive: None,
+                read: 0,
+                total: e.snapshot_bytes,
+                since: AT,
+            });
+            for (elapsed, read, left) in [
+                (0, 0, 6453),
+                (8000, 0, 6453),
+                (9000, 16 << 30, 5429),
+                (10000, 16 << 30, 5429),
+                (16000, e.snapshot_bytes, 0),
+            ] {
+                let at = AT + elapsed;
+                e.sample.at = at;
+                e.sample.local_scan.as_mut().unwrap().read = read;
+                let plan = make(&e, at)?;
+                let f = &plan.epochs[0];
+                assert_eq!(f.phase_eta - at, (left + after).max(1));
+                assert!(f.plan_only);
+                assert_eq!(f.pct, 0.);
+                assert_eq!(f.observed_pct(&e), None);
+            }
+            let at = e.sample.at;
+            let full = 6453 + after;
+            assert_eq!(make(&e, at + 21)?.epochs[0].phase_eta - at - 21, full);
+            for change in [
+                |e: &mut Epoch| e.owner.as_mut().unwrap().boot.push('x'),
+                |e: &mut Epoch| e.owner.as_mut().unwrap().host.push('x'),
+                |e: &mut Epoch| e.owner.as_mut().unwrap().remote = true,
+                |e: &mut Epoch| e.owner.as_mut().unwrap().matched = false,
+                |e: &mut Epoch| e.owner.as_mut().unwrap().phase = "other".into(),
+                |e: &mut Epoch| e.sample.bytes = Some(e.snapshot_bytes),
+                |e: &mut Epoch| e.sample.slot = Some(e.epoch * SLOTS - 1),
+                |e: &mut Epoch| e.sample.local_scan.as_mut().unwrap().since = e.sample.at + 1,
+                |e: &mut Epoch| e.sample.local_scan.as_mut().unwrap().since -= 1,
+                |e: &mut Epoch| e.sample.local_scan.as_mut().unwrap().total += 1,
+                |e: &mut Epoch| e.sample.local_scan.as_mut().unwrap().read += 1,
+            ] {
+                let mut bad = e.clone();
+                change(&mut bad);
+                assert_eq!(make(&bad, at)?.epochs[0].phase_eta - at, full);
+            }
+        }
+        // Node startup has no slot counters yet. Dispatch age includes
+        // the entire checksum and can't count down the remaining warmup.
+        e.sample.local_scan = None;
+        let at = e.sample.at;
+        assert_eq!(make(&e, at)?.epochs[0].phase_eta - at, 240);
+        e.sample.slot = Some(e.epoch * SLOTS - 61);
+        let f = &make(&e, at)?.epochs[0];
+        assert_eq!(f.pct, 50.);
+        assert_eq!(f.phase_eta - at, 120);
+        Ok(())
+    }
+
+    #[test]
+    fn scoped_snapshot_distinguishes_download_checks_and_output_hashes() -> Result<()> {
+        let (c, mut e, l, h) = scoped_snapshot();
+        let make =
+            |e: &Epoch, l: &Limits| forecast(&c, std::slice::from_ref(e), l, &h, &[], false, AT);
+        active(&mut e, l.ram_per_lane);
+        // A growing or preallocated SDK file still needs a full scan.
+        e.sample.bytes = Some(e.snapshot_bytes / 2);
+        let download = make(&e, &l)?;
+        assert_eq!(download.epochs[0].phase_eta - AT, 7286);
+        assert_eq!(download.epochs[0].pct, 50.);
+        e.sample.bytes = Some(e.snapshot_bytes);
+        assert_eq!(make(&e, &l)?.epochs[0].phase_eta - AT, 6454);
+        e.sample.verifying_since = Some(AT);
+        assert_eq!(make(&e, &l)?.epochs[0].phase_eta - AT, 6453);
+        e.phase = Phase::Warmup;
+        active(&mut e, l.ram_per_lane);
+        e.sample = Sample {
+            at: AT,
+            local_scan: Some(LocalScan {
+                archive: Some(e.epoch),
+                read: 0,
+                total: e.snapshot_bytes,
+                since: AT,
+            }),
+            ..Default::default()
+        };
+        let mut ordinary = l.clone();
+        ordinary.system_scope = None;
+        assert_eq!(
+            make(&e, &l)?.epochs[0].phase_eta,
+            make(&e, &ordinary)?.epochs[0].phase_eta
+        );
+        Ok(())
     }
 
     #[test]

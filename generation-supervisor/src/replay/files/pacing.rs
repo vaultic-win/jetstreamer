@@ -16,11 +16,7 @@ thread_local! {
 
 pub(crate) fn limit_snapshot_reads(scope: &SystemLimits) -> Result<()> {
     let rate = scope
-        .devices
-        .iter()
-        .map(|d| d.read_bps)
-        .min()
-        .and_then(NonZeroU64::new)
+        .snapshot_read_rate()
         .context("missing snapshot read limit")?;
     if let Some(bp) = scope.snapshot_io_pause_bp {
         ensure!(
