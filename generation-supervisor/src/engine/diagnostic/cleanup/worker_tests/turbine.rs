@@ -282,6 +282,22 @@ fn with_turbine_loader(db: &State, prior: &Order) -> Result<Order> {
     Ok(next)
 }
 
+fn with_turbine_return_data(db: &State, prior: &Order) -> Result<Order> {
+    let mut next = with_turbine_loader(db, prior)?;
+    next.trace_sender
+        .as_mut()
+        .unwrap()
+        .turbine_return_data_worker = Some(executor::WorkerObserver {
+        worker: replay::Bound {
+            path: db.dir.join("turbine-return-data-worker"),
+            sha256: sha("turbine-return-data-worker"),
+        },
+        source_revision: "6".repeat(40),
+        base_worker_sha256: prior.plan.worker.sha256.clone(),
+    });
+    Ok(next)
+}
+
 #[test]
 fn turbine_loader_preserves_the_exact_turbine_control_and_excludes_passive_loader() -> Result<()> {
     let (_tmp, db, _, _, _, trace, mut r) = campaign()?;
@@ -468,6 +484,296 @@ fn turbine_loader_reopens_both_sites_and_spends_once_even_on_lost_dispatch() -> 
         assert!(reserve(&db, &mut e, &ticket, original.id, &repeat).is_err());
         assert_eq!(e.attempt, original.attempt);
         assert_eq!(e.phase, Phase::Repair);
+    }
+    Ok(())
+}
+
+#[test]
+fn turbine_return_data_is_a_single_addition_to_the_isolated_loader() -> Result<()> {
+    let (_tmp, db, _, _, _, trace, _) = campaign()?;
+    let control = elf::with_elf(&db, &trace)?;
+    let turbine = with_turbine(&db, &control)?;
+    let old = with_turbine_loader(&db, &turbine)?;
+    let next = with_turbine_return_data(&db, &old)?;
+    let standalone = return_data::ed25519_candidate(&db, &control)?
+        .trace_sender
+        .unwrap();
+    let mut grant = next.trace_sender.clone().unwrap();
+    grant.loader_worker = standalone.loader_worker.clone();
+    grant.return_data_worker = standalone.return_data_worker.clone();
+    grant.ed25519_worker = standalone.ed25519_worker.clone();
+    let upgrade = Upgrade::TurbineReturnData;
+    for (kind, order) in [
+        (None, &control),
+        (Some(Upgrade::Turbine), &turbine),
+        (Some(Upgrade::TurbineLoader), &old),
+        (Some(upgrade), &next),
+    ] {
+        assert_eq!(
+            Some(capture::sender_for(&grant, kind, TURBINE_EPOCH)),
+            order.trace_sender
+        );
+    }
+    for (n, kind) in [
+        (290, Upgrade::ReturnData),
+        (295, Upgrade::ReturnData),
+        (295, Upgrade::Ed25519),
+        (TURBINE_EPOCH, Upgrade::Loader),
+    ] {
+        assert_eq!(
+            capture::sender_for(&grant, Some(kind), n),
+            capture::sender_for(&standalone, Some(kind), n)
+        );
+    }
+    for n in [290, 293, 295] {
+        let selected = capture::sender_for(&grant, Some(upgrade), n);
+        assert!(selected.turbine_worker.is_none());
+        assert!(selected.turbine_loader_worker.is_none());
+        assert!(selected.turbine_return_data_worker.is_none());
+        let mut other = old.clone();
+        let mut candidate = next.clone();
+        other.plan.epoch = n;
+        candidate.plan.epoch = n;
+        assert!(!upgrade.same_inputs(&other, &candidate));
+    }
+    assert!(upgrade.same_inputs(&old, &next));
+    assert!(!upgrade.same_inputs(&turbine, &next));
+    assert!(!upgrade.same_inputs(&next, &with_turbine_return_data(&db, &next)?));
+    assert!(!Upgrade::TurbineLoader.same_inputs(&turbine, &next));
+    assert!(!Upgrade::ReturnData.same_inputs(&old, &next));
+    for i in 0..13 {
+        let mut bad = next.clone();
+        let s = bad.trace_sender.as_mut().unwrap();
+        match i {
+            0 => s.turbine_return_data_worker = None,
+            1 => s.turbine_return_data_worker = s.turbine_loader_worker.clone(),
+            2 => s.turbine_worker = None,
+            3 => s.turbine_loader_worker = None,
+            4 => s.turbine_worker.as_mut().unwrap().worker.sha256 = sha("different turbine"),
+            5 => s.turbine_loader_worker.as_mut().unwrap().source_revision = "8".repeat(40),
+            6 => s.elf_worker.as_mut().unwrap().worker.sha256 = sha("different ELF"),
+            7 => s.node.sha256 = sha("different parent"),
+            8 => s.loader_worker = grant.loader_worker.clone(),
+            9 => s.return_data_worker = grant.return_data_worker.clone(),
+            10 => s.ed25519_worker = grant.ed25519_worker.clone(),
+            11 => bad.plan.private_tail = Some(TURBINE_EPOCH + 1),
+            _ => bad.plan.manifest_fingerprint = sha("different manifest"),
+        }
+        assert!(!upgrade.same_inputs(&old, &bad), "{i}");
+    }
+    Ok(())
+}
+
+#[test]
+fn turbine_return_data_requires_a_matched_from_elf_rejection() -> Result<()> {
+    let (_tmp, db, _, _, _, trace, mut r) = campaign()?;
+    let old = with_turbine_loader(&db, &trace)?;
+    loader::deployment_failure(&mut r, &old, "sol_set_return_data")?;
+    let (_, detail) = outcome(&old, &r)?;
+    assert_eq!(
+        capture::missing(&old, &r, &detail),
+        Some(Upgrade::TurbineReturnData)
+    );
+    for (path, value) in [
+        ("/phase", json!("warmup")),
+        ("/execution_mismatch/expected", json!("Error")),
+        ("/resources/memory_oom_events", json!(1)),
+        ("/worker_execution/matched/program_id", json!(sha("other"))),
+        ("/worker_execution/matched/error", json!("InvalidArgument")),
+        ("/worker_execution/matched/account_count", json!(7)),
+        ("/worker_execution/matched/account_count", json!(9)),
+        ("/worker_execution/matched/bank_slot", json!(TURBINE_SLOT)),
+        ("/worker_execution/matched/loader", Value::Null),
+        ("/worker_execution/matched/loader/step", json!("Verify")),
+        (
+            "/worker_execution/matched/loader/flags/reject_unresolved_syscalls",
+            json!(false),
+        ),
+        ("/worker_execution/matched/loader/elf/kind", json!("Other")),
+        (
+            "/worker_execution/matched/loader/elf/file_offset",
+            json!(1024),
+        ),
+        (
+            "/worker_execution/matched/loader/elf/symbol_sha256",
+            json!(sha("sol_log_data")),
+        ),
+        (
+            "/worker_execution/matched/loader/elf/symbol_sha256",
+            Value::Null,
+        ),
+    ] {
+        let mut wrong = detail.clone();
+        *wrong.pointer_mut(path).unwrap() = value;
+        assert!(capture::missing(&old, &r, &wrong).is_none(), "{path}");
+    }
+    for kind in ["vm", "vote"] {
+        let mut wrong = detail.clone();
+        wrong["worker_execution"]["matched"][kind] = json!({});
+        assert!(capture::missing(&old, &r, &wrong).is_none());
+    }
+    for slot in [
+        TURBINE_SLOT - 1,
+        TURBINE_SLOT,
+        TURBINE_SLOT + planner::SLOTS,
+    ] {
+        let mut wrong = detail.clone();
+        wrong["execution_mismatch"]["slot"] = json!(slot);
+        wrong["worker_execution"]["matched"]["slot"] = json!(slot);
+        wrong["worker_execution"]["matched"]["bank_slot"] = json!(slot);
+        assert!(capture::missing(&old, &r, &wrong).is_none());
+    }
+    Ok(())
+}
+
+// Use the incident's slot, transaction and instruction in a synthetic
+// campaign. Both controls independently bind the signed deployment.
+fn deployment_site(r: &mut ResultFile) {
+    let f = r.replay_failure.as_mut().unwrap();
+    let slot = 127_178_511_u64;
+    f["slot"] = json!(slot - 1);
+    f["stderr_excerpt"] = json!(format!(
+        "error: historical execution mismatch at slot {slot} entry 0 transaction 163 signature [redacted] expected [redacted] got [redacted] error: [redacted]"
+    ));
+    let m = &mut f["execution_mismatch"];
+    m["slot"] = json!(slot);
+    m["transaction"] = json!(163);
+    m["actual"]["Error"]["InstructionError"]["instruction_index"] = json!(1);
+    let frame = &mut f["trace"]["last"];
+    frame["current"]["slot"] = json!(slot);
+    frame["current"]["tx_start"] = json!(161);
+    frame["counts"] = json!({"latest_slot":slot,"last_tx_slot":slot,"last_entry_slot":slot,
+        "last_block_meta_slot":slot-1,"last_account_update_slot":slot-1,
+        "tx_count":164,"account_update_count":1});
+    let w = &mut f["worker_execution"]["matched"];
+    w["slot"] = json!(slot);
+    w["bank_slot"] = json!(slot);
+    w["parent_slot"] = json!(slot - 1);
+    w["instruction_index"] = json!(1);
+}
+
+fn pin_deployment(db: &State, ticket: &str, order: &Order, max: u64) -> Result<()> {
+    let view = evidence(db, order.plan.epoch, ticket)?.unwrap();
+    let position = loader::pin_position(db, order, &view)?;
+    let kind = "diagnostic_finalized_loader";
+    let digest = crate::state::evidence(
+        &db.conn,
+        order.plan.epoch,
+        kind,
+        &json!({
+            "position_sha256":position,"response_sha256":sha("block"),
+            "accounts_sha256":view["diagnostic"]["worker_execution"]["matched"]["accounts_sha256"],
+            "instruction":{"DeployWithMaxDataLen":{"max_data_len":max}}
+        }),
+    )?;
+    put(&db.conn, &format!("{kind}:{}", order.id), &digest)?;
+    Ok(())
+}
+
+#[test]
+fn turbine_return_data_rechecks_three_sites_and_spends_once_across_restart() -> Result<()> {
+    for (label, lost, drift) in [
+        ("sol_set_return_data", false, false),
+        ("sol_get_return_data", true, false),
+        ("sol_set_return_data", false, true),
+    ] {
+        let (_tmp, db, mut e, ticket, original, trace, mut r) = campaign()?;
+        let n = e.epoch;
+        let opening = with_freeze(&db, &trace)?;
+        let turbine = with_turbine(&db, &opening)?;
+        let old = with_turbine_loader(&db, &turbine)?;
+        let next = with_turbine_return_data(&db, &old)?;
+        let upgrade = Upgrade::TurbineReturnData;
+        assert!(reserve(&db, &mut e, &ticket, original.id, &next).is_err());
+        start(&db, &mut e, &ticket, &original, &opening)?;
+        frozen(&mut r, &opening, TURBINE_SLOT)?;
+        finish(&db, &mut e, &opening, Some(&r))?;
+        retire(&db, &opening, i64::MAX, || Ok(()))?;
+        comparisons(&db, &evidence(&db, n, &ticket)?.unwrap())?;
+
+        start(&db, &mut e, &ticket, &original, &turbine)?;
+        loader::failure(&mut r, &turbine)?;
+        deployment_site(&mut r);
+        finish(&db, &mut e, &turbine, Some(&r))?;
+        retire(&db, &turbine, i64::MAX, || Ok(()))?;
+        pin_deployment(&db, &ticket, &turbine, 2048)?;
+        assert!(reserve(&db, &mut e, &ticket, original.id, &next).is_err());
+
+        start(&db, &mut e, &ticket, &original, &old)?;
+        loader::deployment_failure(&mut r, &old, label)?;
+        deployment_site(&mut r);
+        if drift {
+            let f = r.replay_failure.as_mut().unwrap();
+            f["execution_mismatch"]["signature_sha256"] = json!(sha("other signature"));
+            f["worker_execution"]["matched"]["signature_sha256"] = json!(sha("other signature"));
+        }
+        finish(&db, &mut e, &old, Some(&r))?;
+        let saved = load(&db.conn, &e)?.unwrap();
+        assert!(capture::checked(&db, &saved, &old)?.is_none());
+        pin_deployment(&db, &ticket, &old, 2049)?;
+        assert!(capture::checked(&db, &saved, &old)?.is_none());
+        pin_deployment(&db, &ticket, &old, 2048)?;
+        assert_eq!(capture::checked(&db, &saved, &old)?, Some(upgrade));
+        assert!(capture::replaceable(&db, &e, &ticket, &saved)?.is_none());
+        retire(&db, &old, i64::MAX, || Ok(()))?;
+        let path = db.dir.clone();
+        drop(db);
+        let db = State::open(&path, None, true)?;
+        let mut e = db.epoch(n)?;
+        if drift {
+            assert!(capture::replaceable(&db, &e, &ticket, &saved)?.is_none());
+            assert!(reserve(&db, &mut e, &ticket, original.id, &next).is_err());
+            continue;
+        }
+        assert_eq!(
+            queue(&db.conn, &[n], false, now() + REPAIR_SECONDS)?,
+            vec![(n, ticket.clone())]
+        );
+        assert_eq!(
+            capture::replaceable(&db, &e, &ticket, &saved)?,
+            Some(upgrade)
+        );
+        for (kind, id) in [
+            ("diagnostic_finalized_position", opening.id),
+            ("diagnostic_opening_rewards", opening.id),
+            ("diagnostic_feature_activations", opening.id),
+            ("diagnostic_finalized_position", turbine.id),
+            ("diagnostic_finalized_loader", turbine.id),
+            ("diagnostic_finalized_position", old.id),
+            ("diagnostic_finalized_loader", old.id),
+        ] {
+            let key = format!("{kind}:{id}");
+            let digest = get::<String>(&db.conn, &key)?.unwrap();
+            put(&db.conn, &key, &sha("foreign"))?;
+            assert!(
+                reserve(&db, &mut e, &ticket, original.id, &next).is_err(),
+                "{key}"
+            );
+            put(&db.conn, &key, &digest)?;
+        }
+        reserve(&db, &mut e, &ticket, original.id, &next)?;
+        let view = evidence(&db, n, &ticket)?.unwrap();
+        assert_eq!(view["production"], false);
+        assert_eq!(view["turbine_observer"], true);
+        assert_eq!(view["turbine_loader_observer"], true);
+        assert_eq!(view["turbine_return_data_observer"], true);
+        assert_eq!(view["worker_sha256"], sha("turbine-return-data-worker"));
+        assert_eq!(view["return_data_observer"], true);
+        assert!(!capture::return_data_enrolled(&next));
+        assert!(view["ed25519_observer"].is_null());
+        loader::deployment_failure(&mut r, &next, label)?;
+        deployment_site(&mut r);
+        finish(&db, &mut e, &next, (!lost).then_some(&r))?;
+        assert!(queue(&db.conn, &[n], false, now() + REPAIR_SECONDS)?.is_empty());
+        assert!(capture::checked(&db, &load(&db.conn, &e)?.unwrap(), &next)?.is_none());
+        put(&db.conn, &key(n, e.attempt), &saved)?;
+        let repeat = with_turbine_return_data(&db, &old)?;
+        assert!(reserve(&db, &mut e, &ticket, original.id, &repeat).is_err());
+        db.conn
+            .execute("DELETE FROM effects WHERE id=?", [next.id.to_string()])?;
+        assert!(reserve(&db, &mut e, &ticket, original.id, &repeat).is_err());
+        assert_eq!(e.phase, Phase::Repair);
+        assert_eq!(e.attempt, original.attempt);
     }
     Ok(())
 }

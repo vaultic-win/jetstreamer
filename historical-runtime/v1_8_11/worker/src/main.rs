@@ -15,6 +15,12 @@ use runtime::{ProcessEntriesError, RuntimeState};
 use solana_sdk::system_instruction::MAX_PERMITTED_DATA_LENGTH;
 use std::{io, mem};
 
+#[cfg(all(feature = "turbine-return-data-observer", feature = "poh-force-soft"))]
+compile_error!("turbine-return-data-observer requires ordinary PoH dispatch");
+
+const _: [(); 1] = [(); (cfg!(feature = "turbine-return-data-observer")
+    == solana_runtime::bank::TURBINE_RETURN_DATA_OBSERVER) as usize];
+
 const BACKEND_ID: &str = "solana-v1.8.11";
 const SOLANA_TAG: &str = "v1.8.11";
 const SOLANA_COMMIT: &str = "423a4d65461e36fefb371a2f164c20c4e7ed5afa";
@@ -254,6 +260,7 @@ fn main() -> io::Result<()> {
         (Some(arg), None)
             if arg == "--probe-worker-loader-v1"
                 || arg == "--probe-worker-turbine-loader-v1"
+                || arg == "--probe-worker-turbine-return-data-v1"
                 || arg == "--probe-worker-return-data-v1"
                 || arg == "--probe-worker-ed25519-v1" =>
         {
@@ -266,23 +273,27 @@ fn main() -> io::Result<()> {
             };
 
             let turbine_loader = arg == "--probe-worker-turbine-loader-v1";
+            let turbine_return_data = arg == "--probe-worker-turbine-return-data-v1";
+            let keep_turbine = turbine_loader || turbine_return_data;
             let ed25519 = arg == "--probe-worker-ed25519-v1";
-            let alias = ed25519 || arg == "--probe-worker-return-data-v1";
+            let return_data = ed25519 || arg == "--probe-worker-return-data-v1";
+            let alias = return_data || turbine_return_data;
             let legacy = return_data_syscall_enabled::id();
             let account = feature_account_id(Some(ClusterType::MainnetBeta), &legacy);
             let ed_key = ed25519_program_enabled::id();
             let ed_account = feature_account_id(Some(ClusterType::MainnetBeta), &ed_key);
             let mut features = FeatureSet::default();
             turbine::register(ClusterType::MainnetBeta, &mut features);
-            // Each observer has one identifying probe. The E294 pair must
-            // resolve both legacy accounts and retain the pending turbine key.
+            // Each observer has one identifying probe. Both E294 builds keep
+            // turbine pending. Only the follow-up maps the return-data key.
             if turbine_loader != cfg!(feature = "turbine-loader-observer")
+                || turbine_return_data != cfg!(feature = "turbine-return-data-observer")
                 || turbine::id().to_string() != TURBINE_FEATURE
                 || feature_account_id(Some(ClusterType::MainnetBeta), &turbine::id())
                     != turbine::id()
-                || features.inactive.contains(&turbine::id()) != turbine_loader
+                || features.inactive.contains(&turbine::id()) != keep_turbine
                 || features.is_active(&turbine::id())
-                || alias != cfg!(feature = "return-data-observer")
+                || return_data != cfg!(feature = "return-data-observer")
                 || legacy.to_string() != "BJVXq6NdLC7jCDGjfqJv7M1XHD4Y13VrpDqRF2U7UBcC"
                 || (account != legacy) != alias
                 || (alias && account.to_string() != "DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB")
@@ -548,7 +559,10 @@ mod tests {
             .unwrap();
         assert_ne!(legacy, canonical);
         let mainnet = Some(ClusterType::MainnetBeta);
-        let expected = if cfg!(feature = "return-data-observer") {
+        let expected = if cfg!(any(
+            feature = "return-data-observer",
+            feature = "turbine-return-data-observer"
+        )) {
             canonical
         } else {
             legacy
@@ -715,7 +729,10 @@ mod tests {
 
         let slot = genesis.epoch_schedule.get_first_slot_in_epoch(1) + 1;
         let child = Bank::new_from_parent(&parent, &Pubkey::default(), slot);
-        let enabled = cfg!(feature = "return-data-observer");
+        let enabled = cfg!(any(
+            feature = "return-data-observer",
+            feature = "turbine-return-data-observer"
+        ));
         let activation = if enabled { Some(slot) } else { None };
         assert_eq!(child.feature_set.activated_slot(&legacy), activation);
         assert!(!child.feature_set.is_active(&canonical));
@@ -736,6 +753,59 @@ mod tests {
         assert!(!writes.iter().any(|w| w.pubkey == legacy));
     }
 
+    #[cfg(feature = "turbine-return-data-observer")]
+    #[test]
+    fn turbine_return_data_preserves_turbine_and_ignores_the_ed25519_alias() {
+        use solana_runtime::bank::{mainnet_turbine_peers_shuffle_feature, Bank};
+        use solana_sdk::{
+            feature::{self, Feature},
+            feature_set::{ed25519_program_enabled, return_data_syscall_enabled},
+            genesis_config::{create_genesis_config, ClusterType},
+            pubkey::Pubkey,
+        };
+        use std::sync::Arc;
+
+        let (mut genesis, _) = create_genesis_config(1_000_000);
+        genesis.cluster_type = ClusterType::MainnetBeta;
+        let turbine = mainnet_turbine_peers_shuffle_feature::id();
+        let legacy = return_data_syscall_enabled::id();
+        let canonical = "DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB"
+            .parse::<Pubkey>()
+            .unwrap();
+        let ed_alias = "6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX"
+            .parse::<Pubkey>()
+            .unwrap();
+        let active = feature::create_account(
+            &Feature {
+                activated_at: Some(0),
+            },
+            1_000_000,
+        );
+        genesis.add_account(turbine, active.clone());
+        genesis.add_account(ed_alias, active);
+        genesis.add_account(
+            canonical,
+            feature::create_account(&Feature::default(), 1_000_000),
+        );
+        let parent = Arc::new(Bank::new(&genesis));
+        assert_eq!(parent.feature_set.activated_slot(&turbine), Some(0));
+        assert!(!parent.feature_set.is_active(&legacy));
+        assert!(!parent.feature_set.is_active(&ed25519_program_enabled::id()));
+
+        let slot = genesis.epoch_schedule.get_first_slot_in_epoch(1) + 1;
+        let child = Bank::new_from_parent(&parent, &Pubkey::default(), slot);
+        assert_eq!(child.feature_set.activated_slot(&turbine), Some(0));
+        assert_eq!(child.feature_set.activated_slot(&legacy), Some(slot));
+        assert!(!child.feature_set.is_active(&canonical));
+        assert!(!child.feature_set.is_active(&ed25519_program_enabled::id()));
+        assert!(child.get_account(&legacy).is_none());
+        let account = child.get_account(&canonical).unwrap();
+        assert_eq!(
+            feature::from_account(&account).unwrap().activated_at,
+            Some(slot)
+        );
+    }
+
     #[test]
     fn turbine_activation_is_isolated_from_passive_loader_diagnostics() {
         use solana_runtime::bank::{mainnet_turbine_peers_shuffle_feature, Bank};
@@ -752,8 +822,11 @@ mod tests {
         let pending = feature::create_account(&Feature::default(), 1_000_000);
         genesis.add_account(id, pending.clone());
         let parent = Arc::new(Bank::new(&genesis));
-        let enabled =
-            !cfg!(feature = "passive-loader-observer") || cfg!(feature = "turbine-loader-observer");
+        let enabled = cfg!(any(
+            not(feature = "passive-loader-observer"),
+            feature = "turbine-loader-observer",
+            feature = "turbine-return-data-observer"
+        ));
         assert_eq!(parent.feature_set.inactive.contains(&id), enabled);
         assert_eq!(parent.get_account(&id).unwrap(), pending);
 

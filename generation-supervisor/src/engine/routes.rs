@@ -143,7 +143,9 @@ fn running_renewal(
         let addition = match (&active.trace_sender, &release.trace_sender) {
             // These experiments each extend an already pinned baseline.
             (None, Some(new)) => {
-                new.ed25519_worker.is_none() && new.turbine_loader_worker.is_none()
+                new.ed25519_worker.is_none()
+                    && new.turbine_loader_worker.is_none()
+                    && new.turbine_return_data_worker.is_none()
             }
             (Some(old), Some(new)) if old.worker_trace.is_none() && new.worker_trace.is_some() => {
                 let mut parent = new.clone();
@@ -203,6 +205,20 @@ fn running_renewal(
             {
                 let mut prior = new.clone();
                 prior.turbine_loader_worker = None;
+                &prior == old
+            }
+            (Some(old), Some(new))
+                if old.worker_trace.is_some()
+                    && old.boundary_worker.is_some()
+                    && old.freeze_worker.is_some()
+                    && old.elf_worker.is_some()
+                    && old.turbine_worker.is_some()
+                    && old.turbine_loader_worker.is_some()
+                    && old.turbine_return_data_worker.is_none()
+                    && new.turbine_return_data_worker.is_some() =>
+            {
+                let mut prior = new.clone();
+                prior.turbine_return_data_worker = None;
                 &prior == old
             }
             (Some(old), Some(new))
@@ -863,6 +879,13 @@ pub(super) fn report(
                 "base_worker_sha256":observer.base_worker_sha256
             });
         }
+        if let Some(observer) = &sender.turbine_return_data_worker {
+            data["trace_sender"]["turbine_return_data_worker"] = json!({
+                "epoch": executor::TraceSender::TURBINE_EPOCH,
+                "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
+                "base_worker_sha256":observer.base_worker_sha256
+            });
+        }
         if let Some(observer) = &sender.loader_worker {
             data["trace_sender"]["loader_worker"] = json!({
                 "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
@@ -1205,6 +1228,7 @@ mod tests {
             elf_worker: None,
             turbine_worker: None,
             turbine_loader_worker: None,
+            turbine_return_data_worker: None,
             loader_worker: None,
             return_data_worker: None,
             ed25519_worker: None,
@@ -1375,7 +1399,47 @@ mod tests {
         let mut altered = full.clone();
         let sender = altered.trace_sender.as_mut().unwrap();
         sender.turbine_loader_worker.as_mut().unwrap().worker.sha256 = sha("replacement");
+        let comparison = executor::WorkerObserver {
+            worker: replay::Bound {
+                path: tmp.path().join("turbine-return-data-observer"),
+                sha256: sha("turbine-return-data"),
+            },
+            source_revision: "d".repeat(40),
+            base_worker_sha256: sha("worker"),
+        };
+        let mut experiment = full.clone();
+        experiment
+            .trace_sender
+            .as_mut()
+            .unwrap()
+            .turbine_return_data_worker = Some(comparison.clone());
+        let mut isolated = minimal.clone();
+        isolated
+            .trace_sender
+            .as_mut()
+            .unwrap()
+            .turbine_return_data_worker = Some(comparison);
+        running_renewal(&db, &next, &full, &next, &experiment)?;
+        running_renewal(&db, &next, &minimal, &next, &isolated)?;
+        assert_ne!(next.runtime_hash(&experiment)?, next.runtime_hash(&full)?);
+        let mut swapped = experiment.clone();
+        let sender = swapped.trace_sender.as_mut().unwrap();
+        sender
+            .turbine_return_data_worker
+            .as_mut()
+            .unwrap()
+            .worker
+            .sha256 = sha("replacement");
+        let mut skipped = isolated.clone();
+        skipped.trace_sender.as_mut().unwrap().turbine_loader_worker = None;
         for (prior, proposed) in [
+            (&active, &experiment),
+            (&turbine, &skipped),
+            (&turbine, &isolated),
+            (&ed25519, &experiment),
+            (&altered, &experiment),
+            (&experiment, &swapped),
+            (&experiment, &full),
             (&active, &minimal),
             (&elf, &minimal),
             (&elf, &no_baseline),

@@ -168,7 +168,21 @@ mod mainnet_sol_log_data_feature {
 ))]
 compile_error!("turbine-loader-observer cannot enable return-data-observer or ed25519-observer");
 
-#[cfg(feature = "return-data-observer")]
+#[cfg(all(
+    feature = "turbine-return-data-observer",
+    any(
+        feature = "turbine-loader-observer",
+        feature = "return-data-observer",
+        feature = "ed25519-observer",
+        feature = "epoch271-boundary-trace"
+    )
+))]
+compile_error!("turbine-return-data-observer requires a separate E294 diagnostic build");
+
+/// Keep the worker and Bank in agreement even under Cargo feature unification.
+pub const TURBINE_RETURN_DATA_OBSERVER: bool = cfg!(feature = "turbine-return-data-observer");
+
+#[cfg(any(feature = "return-data-observer", feature = "turbine-return-data-observer"))]
 mod mainnet_return_data_feature {
     solana_sdk::declare_id!("DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB");
 }
@@ -186,7 +200,7 @@ pub fn feature_account_id(cluster: Option<ClusterType>, feature_id: &Pubkey) -> 
         if *feature_id == feature_set::sol_log_data_syscall_enabled::id() {
             return mainnet_sol_log_data_feature::id();
         }
-        #[cfg(feature = "return-data-observer")]
+        #[cfg(any(feature = "return-data-observer", feature = "turbine-return-data-observer"))]
         if *feature_id == feature_set::return_data_syscall_enabled::id() {
             return mainnet_return_data_feature::id();
         }
@@ -206,10 +220,12 @@ pub mod mainnet_turbine_peers_shuffle_feature {
     solana_sdk::declare_id!("4VvpgRD6UsHvkXwpuQhtR5NG1G4esMaExeWuSEpsYRUa");
 
     pub fn register(cluster_type: ClusterType, features: &mut FeatureSet) {
-        // Only the paired E294 diagnostic retains turbine activation while
-        // collecting passive loader evidence.
-        if (!cfg!(feature = "passive-loader-observer") || cfg!(feature = "turbine-loader-observer"))
-            && cluster_type == ClusterType::MainnetBeta
+        // Only the E294 diagnostics retain turbine while tracing the loader.
+        if cfg!(any(
+            not(feature = "passive-loader-observer"),
+            feature = "turbine-loader-observer",
+            feature = "turbine-return-data-observer"
+        )) && cluster_type == ClusterType::MainnetBeta
             && !features.is_active(&id())
         {
             features.inactive.insert(id());
@@ -12751,7 +12767,7 @@ pub(crate) mod tests {
         assert!(!bank.feature_set.is_active(&legacy));
     }
 
-    #[cfg(feature = "return-data-observer")]
+    #[cfg(any(feature = "return-data-observer", feature = "turbine-return-data-observer"))]
     #[test]
     fn mainnet_return_data_observer_preserves_native_activation_and_restore() {
         check_observer_activation_and_restore(
@@ -12769,7 +12785,7 @@ pub(crate) mod tests {
         );
     }
 
-    #[cfg(feature = "return-data-observer")]
+    #[cfg(any(feature = "return-data-observer", feature = "turbine-return-data-observer"))]
     fn check_observer_activation_and_restore(legacy: Pubkey, canonical: Pubkey) {
         let (mut genesis, _) = create_genesis_config(100_000);
         genesis.cluster_type = ClusterType::MainnetBeta;
@@ -12821,7 +12837,8 @@ pub(crate) mod tests {
 
     #[cfg(any(
         not(feature = "passive-loader-observer"),
-        feature = "turbine-loader-observer"
+        feature = "turbine-loader-observer",
+        feature = "turbine-return-data-observer"
     ))]
     #[test]
     fn mainnet_turbine_restore_and_activation_write_once_and_change_bank_hash() {

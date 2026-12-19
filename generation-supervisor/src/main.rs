@@ -118,6 +118,13 @@ struct QualifyTraceArgs {
     ed25519_worker_sha256: Option<String>,
     #[arg(long, requires = "ed25519_worker", value_parser=parse_trace_revision)]
     ed25519_worker_revision: Option<String>,
+    /// Isolated E294 return-data experiment retaining the turbine loader control.
+    #[arg(long, requires_all = ["turbine_loader_worker", "turbine_return_data_worker_sha256", "turbine_return_data_worker_revision"])]
+    turbine_return_data_worker: Option<PathBuf>,
+    #[arg(long, requires = "turbine_return_data_worker", value_parser=parse_review)]
+    turbine_return_data_worker_sha256: Option<String>,
+    #[arg(long, requires = "turbine_return_data_worker", value_parser=parse_trace_revision)]
+    turbine_return_data_worker_revision: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -625,6 +632,9 @@ fn main() -> Result<()> {
                 ed25519_worker,
                 ed25519_worker_sha256,
                 ed25519_worker_revision,
+                turbine_return_data_worker,
+                turbine_return_data_worker_sha256,
+                turbine_return_data_worker_revision,
             } = *args;
             let db = State::open(&dir, None, false)?;
             let cfg = engine::load_config(&db, &config, &config_sha256)?;
@@ -717,6 +727,17 @@ fn main() -> Result<()> {
                 turbine_loader_worker_revision,
             ) {
                 sender = sender.with_turbine_loader_worker(
+                    &cfg.replay,
+                    replay::Bound { path, sha256 },
+                    revision,
+                )?;
+            }
+            if let (Some(path), Some(sha256), Some(revision)) = (
+                turbine_return_data_worker,
+                turbine_return_data_worker_sha256,
+                turbine_return_data_worker_revision,
+            ) {
+                sender = sender.with_turbine_return_data_worker(
                     &cfg.replay,
                     replay::Bound { path, sha256 },
                     revision,
@@ -1148,6 +1169,14 @@ mod commands {
     }
 
     #[test]
+    fn turbine_return_data_qualification_requires_both_turbine_controls() {
+        check_observer_pins(7, false, false, false);
+        check_observer_pins(7, true, false, false);
+        check_observer_pins(7, true, true, false);
+        check_observer_pins(7, true, true, true);
+    }
+
+    #[test]
     fn loader_qualification_requires_elf_and_allows_a_separate_turbine_pin() {
         check_observer_pins(4, true, false, false);
         check_observer_pins(5, true, false, false);
@@ -1182,7 +1211,7 @@ mod commands {
             "--revision",
             &revision,
         ];
-        let pins: [[&str; 2]; 18] = [
+        let pins: [[&str; 2]; 21] = [
             ["--worker", "/worker"],
             ["--worker-sha256", &digest],
             ["--worker-revision", &revision],
@@ -1201,6 +1230,9 @@ mod commands {
             ["--turbine-loader-worker", "/turbine-loader"],
             ["--turbine-loader-worker-sha256", &digest],
             ["--turbine-loader-worker-revision", &revision],
+            ["--turbine-return-data-worker", "/turbine-return-data"],
+            ["--turbine-return-data-worker-sha256", &digest],
+            ["--turbine-return-data-worker-revision", &revision],
         ];
         let parse = |args: &[[&str; 2]]| {
             Cli::try_parse_from(base.into_iter().chain(args.iter().flatten().copied()))
@@ -1240,8 +1272,7 @@ mod commands {
                 parse(&skipped).is_ok(),
                 // Only the tip of the turbine branch is optional when
                 // the independent loader branch follows it.
-                chain[start][0] == "--turbine-loader-worker"
-                    || (chain[start][0] == "--turbine-worker" && count == 5),
+                count >= 5 && start + 3 == 3 * count,
                 "skipped {}",
                 chain[start][0]
             );
