@@ -961,6 +961,14 @@ pub(crate) fn run(
     let snippet = excerpt(&original, anchor).map_err(|_| Failure::Source)?;
     let failure = &context["request"]["incident"];
     let mut note = capture_note(failure);
+    // The same note goes to disposition even on a resumed goal that skips
+    // investigation and no longer sees the original request.
+    if let Some(inputs) = context["request"].get("replay_inputs") {
+        note["replay_inputs"] = inputs.clone();
+        note["input_guidance"] = json!(
+            "Compare the selected executable digests and ordered memory limits. The original snapshot comes from the drained acquisition and the diagnostic snapshot from its replay order. same_snapshot compares full archive SHA-256 and length. Missing values are unknown. These pins cannot prove runtime settings, individual root verification, a fix or authority to retry."
+        );
+    }
     if context["request"].get("diagnostic_replay").is_some() {
         if context["request"]["diagnostic_replay"]["diagnostic"]["execution_mismatch"]["actual"]["Error"]
             ["InstructionError"]["error"]

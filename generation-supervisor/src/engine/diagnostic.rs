@@ -6,7 +6,9 @@ use rusqlite::OptionalExtension;
 use storage::policy::REPAIR_SECONDS;
 mod capture;
 pub(crate) mod cleanup;
+mod inputs;
 mod legacy;
+pub(crate) use inputs::comparison;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -466,7 +468,13 @@ pub(crate) fn closed_status_fixture() -> Result<(
 }
 
 #[cfg(test)]
-fn reserve(db: &State, e: &mut Epoch, ticket: &str, original: Uuid, order: &Order) -> Result<()> {
+pub(super) fn reserve(
+    db: &State,
+    e: &mut Epoch,
+    ticket: &str,
+    original: Uuid,
+    order: &Order,
+) -> Result<()> {
     reserve_checked(db, e, ticket, original, order, &store(db)?)
 }
 

@@ -150,6 +150,11 @@ fn worker_upgrade_requires_retirement_and_spends_once_even_on_lost_dispatch() ->
     let before = e.clone();
     let incident = repair::lane_incident(&db, n, &ticket)?.unwrap();
     reserve(&db, &mut e, &ticket, original.id, &previous)?;
+    let traced = evidence(&db, n, &ticket)?.unwrap();
+    let inputs = comparison(&db, &e, &ticket, &incident, &traced).unwrap();
+    assert_eq!(inputs["same_worker"], true);
+    assert_eq!(inputs["diagnostic"]["parent_sha256"], sha("instrumented"));
+    assert_eq!(inputs["diagnostic"]["guardian_sha256"], previous.image);
     private(&previous.plan.root)?;
     created(&previous)?;
     publish(
@@ -195,6 +200,13 @@ fn worker_upgrade_requires_retirement_and_spends_once_even_on_lost_dispatch() ->
     reserve(&db, &mut e, &ticket, original.id, &next)?;
     let view = evidence(&db, n, &ticket)?.unwrap();
     assert_eq!(view["production"], false);
+    let inputs = comparison(&db, &e, &ticket, &incident, &view).unwrap();
+    assert_eq!(inputs["same_worker"], false);
+    assert_eq!(
+        inputs["diagnostic"]["worker_sha256"],
+        sha("observing-worker")
+    );
+    assert!(comparison(&db, &e, &ticket, &incident, &traced).is_none());
     assert_eq!(view["worker_sha256"], sha("observing-worker"));
     assert_eq!(view["base_worker_sha256"], original.plan.worker.sha256);
     assert_eq!(view["worker_trace_source_revision"], "d".repeat(40));

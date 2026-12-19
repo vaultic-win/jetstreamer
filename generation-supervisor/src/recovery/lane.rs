@@ -845,6 +845,12 @@ impl Queue {
                 "review_only":inspect.is_some(),"capacity_pressure":can_hand_back && pressure(db)?,"source_focus":s.focus,
                 "turn":s.turns+1,"cycle":s.decisions+1,"previous_status":s.status});
             if let Some(view) = replay.take() {
+                if inspect.is_none()
+                    && let Some(inputs) =
+                        engine::diagnostic::comparison(db, &epoch, id, &incident, &view)
+                {
+                    request["replay_inputs"] = inputs;
+                }
                 request["diagnostic_replay"] = view;
             }
             let prompt = db.transaction(|c| {
@@ -1402,6 +1408,41 @@ mod tests {
         let mut resumed: Session = serde_json::from_value(serde_json::to_value(&session)?)?;
         resumed.wake(Some(&replay));
         assert_eq!(resumed.due, queued);
+        Ok(())
+    }
+
+    #[test]
+    fn repair_thread_receives_replay_inputs_without_changing_retry_or_merge_evidence() -> Result<()>
+    {
+        let (_root, db, e, ticket, old, order, _) = engine::diagnostic::closed_status_fixture()?;
+        let mut q = Queue::default();
+        let incident = repair::lane_incident(&db, e.epoch, &ticket)?.unwrap();
+        let view = diagnostic(&db, e.epoch, &ticket)?.unwrap();
+        let before = merge_context(&ticket, &incident, Some(&view))?;
+        enqueue(&db, &mut q, Outcome::RequestMoreTime)?;
+        collect(&db, &mut q)?;
+        let history = chat::export(&db.conn, e.epoch)?;
+        let request = &history[0]["body"]["message"];
+        let inputs = &request["replay_inputs"];
+        assert_eq!(
+            inputs["diagnostic"]["worker_sha256"],
+            order.plan.worker.sha256
+        );
+        assert_eq!(inputs["original"]["parent_sha256"], old.plan.node.sha256);
+        assert_eq!(inputs["same_worker"], true);
+        assert_eq!(
+            inputs["diagnostic"]["snapshot"]["sha256"],
+            sha("snapshot bytes")
+        );
+        // This legacy fixture has no acquisition receipt. Never backfill it
+        // from a successful diagnostic, even when the input still exists.
+        assert!(inputs["original"]["snapshot"].is_null());
+        assert!(inputs["same_snapshot"].is_null());
+        assert!(!inputs.to_string().contains('/'));
+        assert!(request["retry_basis"].is_null());
+        assert_eq!(request["incident"], incident);
+        assert_eq!(request["diagnostic_replay"], view);
+        assert_eq!(merge_context(&ticket, &incident, Some(&view))?, before);
         Ok(())
     }
 

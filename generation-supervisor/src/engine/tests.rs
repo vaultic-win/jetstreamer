@@ -1436,6 +1436,80 @@ fn handoff_record(db: &State, e: &Epoch) -> Result<Value> {
 }
 
 #[test]
+fn replay_inputs_compare_checked_acquisition_and_isolated_order() -> Result<()> {
+    let (_tmp, db, mut e, p, _, file) = drained_bootstrap()?;
+    let n = e.epoch;
+    e.inventory = "missing".into();
+    let (old, mut result) = intent(&db, &mut e, &p, Action::Replay)?;
+    result.owner.unit = old.unit();
+    result.owner.cgroup = format!("/user.slice/{}", result.owner.unit);
+    result.exit = Some(1);
+    result.safe = false;
+    result.error = Some("Warm up failed: Warm up engine returned Some(1), outputs retained".into());
+    e.transition(Phase::Generate, "producing")?;
+    finished(&db, &mut e, &old, &result)?;
+    let ticket: String = db
+        .conn
+        .query_row("SELECT id FROM tickets", [], |r| r.get(0))?;
+    let incident = repair::lane_incident(&db, n, &ticket)?.unwrap();
+
+    let mut order = old.clone();
+    order.id = Uuid::new_v4();
+    order.dir = db.dir.join("ops").join(order.id.to_string());
+    order.plan.storage = None;
+    order.plan.root = db.dir.join(format!("diagnostics/epoch-{n}/{}", order.id));
+    order.action = Action::DiagnosticReplay {
+        snapshot: Box::new(file.clone()),
+        stall_timeout_secs: None,
+    };
+    order.memory += 1;
+    put(&db.conn, "pause", &false)?;
+    diagnostic::reserve(&db, &mut e, &ticket, old.id, &order)?;
+    let replay = diagnostic::evidence(&db, n, &ticket)?.unwrap();
+    let compare = |a: &Value, b: &Value| diagnostic::comparison(&db, &e, &ticket, a, b);
+    let inputs = compare(&incident, &replay).unwrap();
+    assert_eq!(inputs["same_snapshot"], true);
+    assert_eq!(
+        inputs["original"]["snapshot"],
+        json!({"bytes":file.bytes,"sha256":file.sha256})
+    );
+    assert_eq!(inputs["original"]["memory_limit_bytes"], old.memory);
+    assert_eq!(inputs["diagnostic"]["memory_limit_bytes"], order.memory);
+    assert!(!inputs.to_string().contains('/'));
+    for key in [
+        "epoch",
+        "attempt",
+        "ticket",
+        "operation",
+        "original",
+        "spec_sha256",
+    ] {
+        let mut other = replay.clone();
+        other[key] = json!("foreign");
+        assert!(compare(&incident, &other).is_none(), "{key}");
+    }
+    let mut other = incident.clone();
+    other["capture"]["action"]["spec_sha"] = json!(sha("other"));
+    assert!(compare(&other, &replay).is_none());
+
+    // No local re-read or inference from a surviving diagnostic copy.
+    fs::remove_file(&file.path)?;
+    assert_eq!(compare(&incident, &replay).unwrap(), inputs);
+    db.conn.execute(
+        "UPDATE evidence SET data=data||' ' WHERE kind='snapshot'",
+        [],
+    )?;
+    let unknown = compare(&incident, &replay).unwrap();
+    assert!(unknown["same_snapshot"].is_null());
+    assert!(unknown["original"]["snapshot"].is_null());
+    assert_eq!(
+        unknown["diagnostic"]["snapshot"],
+        inputs["diagnostic"]["snapshot"]
+    );
+    Ok(())
+}
+
+#[test]
 fn bootstrap_handoff_rejects_changed_binding_or_drain_before_close() -> Result<()> {
     let (_tmp, db, e, _, order, _) = drained_bootstrap()?;
     let v = handoff_record(&db, &e)?;

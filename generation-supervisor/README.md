@@ -194,6 +194,8 @@ For [persistent epoch repair goals](README-replay.md#dedicated-repair-goals), ad
 
 Add `--diagnostic-replays` to reproduce a failed local replay in its own lane. An advancing diagnostic has no time limit. The guardian stops it after 30 minutes without progress. A managed repair stays local unless the agent requests offload and the coordinator confirms critical disk pressure.
 
+When both orders match the same repair ticket and attempt, the repair thread can compare the selected parent, worker and guardian digests and the memory limits in the orders. It compares snapshot SHA-256 and length from the drained acquisition receipt and the diagnostic order. Missing or invalid snapshot evidence leaves the comparison unknown. Matching inputs alone cannot establish the cause of a failure or authorize a retry.
+
 For one-shot advice on stopped local replays, add `--investigate-replay` to the `run --repair-source` command above. This separate opt-in permits paid, advisory model calls for pending failures with valid receipts. It leaves retry and approval decisions unchanged. See [Investigate a stopped replay](README-replay.md#investigate-a-stopped-replay) for evidence and privacy limits.
 
 ### Closing a legacy claim
