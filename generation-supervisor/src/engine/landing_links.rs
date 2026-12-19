@@ -43,6 +43,9 @@ struct Block {
     block_height: u64,
     #[serde(rename = "blockTime")]
     _time: Option<i64>,
+    // Epoch-opening headers can include this count even with rewards disabled.
+    #[serde(rename = "numRewardPartitions")]
+    _reward_partitions: Option<u64>,
     parent_slot: u64,
     previous_blockhash: String,
     blockhash: String,
@@ -369,6 +372,44 @@ mod tests {
                 e["successor"]["slot"] = json!(NEXT + 7);
                 assert!(finalized(&e, EPOCH).is_err());
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn accepts_optional_reward_partition_counts_on_both_epoch_edges() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for skipped in [false, true] {
+            let e = fixture(dir.path(), skipped, |name, doc| match name {
+                "first-block" => doc["result"]["numRewardPartitions"] = json!(300),
+                "successor-block" => doc["result"]["numRewardPartitions"] = json!(299),
+                "parent-block" => doc["result"]["numRewardPartitions"] = Value::Null,
+                _ => {}
+            })?;
+            let (left, right) = finalized(&e, EPOCH)?;
+            assert_eq!(left.unwrap()["child_hash"], hash(2));
+            assert_eq!(right.unwrap()["child_hash"], hash(5));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reward_partition_metadata_keeps_header_and_link_checks_strict() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for (field, value) in [
+            ("numRewardPartitions", json!(-1)),
+            ("numRewardPartitions", json!(1.5)),
+            ("numRewardPartitions", json!("300")),
+            ("rewards", json!([])),
+            ("blockHeight", json!(102)),
+        ] {
+            let e = fixture(dir.path(), false, |name, doc| {
+                if name == "first-block" {
+                    doc["result"]["numRewardPartitions"] = json!(300);
+                    doc["result"][field] = value.clone();
+                }
+            })?;
+            assert!(finalized(&e, EPOCH).is_err(), "{field}={value}");
         }
         Ok(())
     }

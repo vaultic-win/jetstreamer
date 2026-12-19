@@ -112,13 +112,13 @@ and [node encoding](../jetstreamer-node/src/main.rs). Later live epochs use
 the carried parent Bank. Never derive the approval
 from the candidate's receipt. Finalized RPC establishes chain edges only.
 
-Once the terminal block or skipped-tail successor is finalized, prepare a
+Once the first produced block of the next epoch is finalized, prepare a
 root-owned mode-0444 [boundary plan](../tools/horizon_epoch_boundaries.rs)
 and a fresh root-owned mode-0700 output directory for each source.
 
 ```json
 {
-  "schema": "horizon-independent-epoch-boundary-plan-v3",
+  "schema": "horizon-independent-epoch-boundary-plan-v4",
   "epoch": 1000,
   "output_directory": "/srv/campaign/evidence/1000-live",
   "provenance_sha256": "<independently approved nonzero SHA-256>"
@@ -132,7 +132,10 @@ horizon-epoch-boundaries "$PLAN" --plan-sha256 "$PLAN_SHA" --self-sha256 "$TOOL_
 Run the sealed collector as root. Preserve its [RPC evidence](../docs/horizon-independent-epoch-boundaries.md)
 and `epoch-N.json` at the recorded paths. Seal them read-only and grant the
 service user read and directory traversal access. The expectation is v1 for
-an exact terminal and v2 for a proven skipped tail.
+an exact terminal and v2 for a proven skipped tail. A v4 collection also
+pins both cross-epoch links for local retirement even when the terminal
+slot was produced. Existing v3 plans still work, but a missing link needs
+independent evidence from the adjacent epoch before cleanup.
 
 Build a root-owned immutable `horizon-current-reader-plan-v1` for each
 provenance. Include the operator-owned `repository`, SSH `origin_url`,
