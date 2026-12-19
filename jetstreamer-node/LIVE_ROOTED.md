@@ -71,6 +71,14 @@ can make old epochs unrecoverable from this source. Use a retained compatible
 ledger or the separate backfill workflow in that case. Never classify a
 missing root, missing parent entries or missing transaction status as a skip.
 
+Check the configured cleanup strategy before estimating coverage. For
+example, Agave 4.5's `--limit-blockstore-size` counts data and coding shreds
+together. At 775 shreds per slot, 200 million shreds cover roughly 258,000
+slots. Keeping a complete 432,000-slot epoch for a later replay would
+require about 335 million just for the epoch, plus the lead-in from the
+retained snapshot and room for load changes and recovery. Measure disk
+growth separately, including extended transaction history.
+
 The node needs access to `LEDGER/rocksdb` and a writable
 `LEDGER/rocksdb/solana-secondary` for Agave's secondary files. It never opens
 the primary for writes. Size for up to 256 roots per read view and temporary
@@ -110,7 +118,13 @@ rpc getBlock "[$CHILD_SLOT,{\"commitment\":\"finalized\",\"encoding\":\"json\",\
 ```
 
 Check that `parentSlot` equals the snapshot slot, hashes, time and height are
-present, and `missing` is zero. These spot checks cannot prove every intervening
+present, and `missing` is zero. If RPC rejects version 0 with error `-32015`,
+check for newer transactions with the [offline signed transaction check](../tools/live-wire-check/README.md).
+This writer and the current Horizon reader support legacy and v0 messages.
+Version 1 transactions require a compatible replay runtime and a lossless
+archive and reader upgrade. Raising the RPC version only changes the diagnostic.
+
+These spot checks cannot prove every intervening
 root. The replay verifies each actual parent, complete tick stream, PoH,
 signature, transaction outcome, final FEC set, Bank hash, timestamp and
 rewards. Asynchronous metadata may lag. A stalled source times out without
