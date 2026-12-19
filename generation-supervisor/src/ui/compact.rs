@@ -1810,7 +1810,10 @@ mod metric_tests {
         let (mut v, _) = reporting_failure()?;
         old.failures.clear();
         v.failures.clear();
+        // The two database fixtures can be opened on opposite sides of a
+        // second boundary. Move the owner observation with the view clock.
         v.at = old.at;
+        v.owners_checked = old.owners_checked;
         e.phase = Phase::Readback;
         e.archive_bytes = 200 * planner::GB;
         e.sample.total = Some(e.archive_bytes);
