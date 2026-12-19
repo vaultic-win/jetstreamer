@@ -275,7 +275,18 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
     view["slot"] = json!(sample.slot);
     view["transactions"] = json!(sample.tx);
     view["sampled_at"] = json!(sample.at);
-    view["resident_bytes"] = json!(sample.resident);
+    // The storage planner's resident count is allocated disk space, not RSS.
+    // Preserve missing RAM observations as null, even for historical drains.
+    view["allocated_disk_bytes"] = json!(sample.resident);
+    view["peak_allocated_disk_bytes"] = json!(sample.peak);
+    view["cgroup_memory_current_bytes"] = json!(sample.ram);
+    view["peak_sampled_working_set_bytes"] = json!(
+        sample
+            .memory
+            .map(|m| m.peak_working)
+            .or(sample.prior_peak_working)
+    );
+    view["cgroup_memory_limit_bytes"] = json!(order.memory);
     if let Some(seconds) = order.stall_timeout() {
         let at = sample.diagnostic_progress_at.unwrap_or(order.issued);
         view["stall_timeout_secs"] = json!(seconds);
@@ -1012,7 +1023,16 @@ mod tests {
         let before = e.clone();
         reserve(&db, &mut e, &ticket, old.id, &order)?;
         assert_eq!(original, repair::lane_incident(&db, n, &ticket)?.unwrap());
-        assert_eq!(evidence(&db, n, &ticket)?.unwrap()["state"], "running");
+        let running = evidence(&db, n, &ticket)?.unwrap();
+        assert_eq!(running["state"], "running");
+        assert_eq!(
+            running.get("cgroup_memory_current_bytes"),
+            Some(&Value::Null)
+        );
+        assert_eq!(
+            running.get("peak_sampled_working_set_bytes"),
+            Some(&Value::Null)
+        );
         assert!(repair::diagnostic_source(&db, &e, &ticket)?.is_none());
         assert!(reserve(&db, &mut e, &ticket, old.id, &order).is_err());
         let dir = db.dir.clone();
@@ -1031,9 +1051,29 @@ mod tests {
         r.result = json!({"archive":"forged"});
         assert!(finished(&db, &mut e, &order, &r).is_err());
         r.result = json!({"diagnostic":true});
+        // Disk allocation can exceed the memory limit in a healthy lane.
+        e.sample.resident = order.memory + 100;
+        e.sample.peak = e.sample.resident + 200;
+        e.sample.record_memory(
+            Some(crate::memory::Usage {
+                current: 8,
+                anon: 2,
+                file: 6,
+                working: 3,
+                peak_working: 5,
+            }),
+            None,
+        );
         finished(&db, &mut e, &order, &r)?;
         assert!(finished(&db, &mut e, &order, &r).is_err());
-        assert_eq!(evidence(&db, n, &ticket)?.unwrap()["state"], "completed");
+        let closed = evidence(&db, n, &ticket)?.unwrap();
+        assert_eq!(closed["state"], "completed");
+        assert!(closed.get("resident_bytes").is_none());
+        assert_eq!(closed["allocated_disk_bytes"], order.memory + 100);
+        assert_eq!(closed["peak_allocated_disk_bytes"], order.memory + 300);
+        assert_eq!(closed["cgroup_memory_current_bytes"], 8);
+        assert_eq!(closed["peak_sampled_working_set_bytes"], 5);
+        assert_eq!(closed["cgroup_memory_limit_bytes"], order.memory);
         let mark = repair::replay_mark(&db, &e, &ticket, 1).unwrap();
         assert!(mark.completed && !mark.reproduced);
         assert_eq!(original, repair::lane_incident(&db, n, &ticket)?.unwrap());
