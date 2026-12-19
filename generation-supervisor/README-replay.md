@@ -297,6 +297,10 @@ The reply includes `outcome`, `focus`, `advice`, `basis` and the boolean `restar
 
 **Enabling `--repair-lanes` permits the controller to push tested fixes directly to `vaultic-win/jetstreamer:account-updates`.** Use `--investigate-replay` for advice only. New reviews start for assigned local tickets during active execution with a valid `--execute` or `--follow` release, resolved worker claims and admissions open. Pause and drain stop new checks. A push already in flight may finish.
 
+Keep `account-updates` limited to permanent production fixes and focused regression tests. Epoch-specific logic belongs there only when a fresh installation needs it to read or replay that historical range. Keep probes, debug logging, temporary workarounds, generated copies and run-specific scripts or receipts out of the branch, including existing files in `tools/` and `scripts/`. Use the private repair conversation or handover for findings that need no permanent change.
+
+The coordinator gives this policy to new and resumed repair agents. The independent reviewer must explicitly confirm that the entire edit is permanent, including after a correction. An older tested proposal without this confirmation cannot be pushed. The controller can still reconcile an earlier successful push.
+
 Before enabling this on each server, check the following.
 
 * Configure the source repository’s Git identity, the SSH alias in `git@github-matt-vaultic:vaultic-win/jetstreamer.git`, trusted host keys and an operator-owned `SSH_AUTH_SOCK` with a loaded identity. The remote must allow ordinary pushes to the branch. This workflow needs no GitHub CLI, API token, pull request or hosted CI job. A pre-upgrade **legacy PR needs review** ticket stays with the operator.

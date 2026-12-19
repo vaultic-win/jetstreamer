@@ -348,6 +348,10 @@ impl Gate<'_> {
     /// This is the write-ahead record. The next lane poll gets it only after
     /// the SQLite transaction commits. No worktree or Git index must survive.
     pub(super) fn seal(&self, plan: Tested) -> Result<Intent> {
+        ensure!(
+            plan.checks["permanent_fix_review"] == true,
+            "missing permanent fix review"
+        );
         let (subject, title) = plan.titles()?;
         let head = self.commit(&plan.tree, &[&plan.tip], &subject)?;
         let merge = self.commit(&plan.tree, &[&plan.tip, &head.id], &title)?;
@@ -399,6 +403,11 @@ impl Gate<'_> {
         let merge = &intent.merge.id;
         let mut remote_tip = tip.to_owned();
         if tip == base {
+            // Old receipts can prove a push already happened, but cannot
+            // authorize a new write without the independent permanence check.
+            if intent.plan.checks["permanent_fix_review"] != true {
+                return Ok(json!({"status":"rejected", "reason":"missing permanent fix review"}));
+            }
             // The sole write is a normal, non-forced update to the fixed ref.
             // A concurrent writer makes this a non-fast-forward. Git also
             // compares the advertised old OID atomically at receive-pack.
@@ -828,8 +837,7 @@ mod tests {
         let candidate = check(&edit, &original, excerpt(&original, anchor)?)?.unwrap();
         let tree = g.tree(base, file, &candidate)?;
         g.export(&g.dir.join("checkout"), file, &candidate)?;
-        let checks =
-            json!({"tree":tree,"status":"passed","archive_regression":true,"offline":true});
+        let checks = json!({"tree":tree,"status":"passed","archive_regression":true,"offline":true,"permanent_fix_review":true});
         g.seal(Tested {
             epoch: n,
             source: g.cfg.revision.clone(),
@@ -844,6 +852,36 @@ mod tests {
             reviewer: "test".into(),
             rounds: 1,
         })
+    }
+
+    #[test]
+    fn legacy_intents_can_only_reconcile_completed_pushes() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let (cfg, remote) = fixture(root.path())?;
+        let dir = session::scratch(&cfg.root, 274, session::Purpose::Pull)?;
+        let gate = local(&cfg, &remote, dir.path());
+        let base = gate.start()?;
+        let mut plan = prepare(&gate, &base, 274, "start", "first")?.plan;
+        plan.checks
+            .as_object_mut()
+            .unwrap()
+            .remove("permanent_fix_review");
+        assert!(gate.seal(plan.clone()).is_err());
+
+        // Reproduce the pre-upgrade commit IDs and receipt.
+        let (subject, title) = plan.titles()?;
+        let head = gate.commit(&plan.tree, &[&base], &subject)?;
+        let merge = gate.commit(&plan.tree, &[&base, &head.id], &title)?;
+        let legacy = Intent { plan, head, merge };
+        let reconcile = |tip| {
+            gate.finish(tip, 274, Focus::Reader, &sha("first"), &legacy, || {
+                panic!("legacy intent requested a new push")
+            })
+        };
+        assert_eq!(reconcile(&base)?["status"], "rejected");
+        assert_eq!(gate.fetch()?, base);
+        assert_eq!(reconcile(&legacy.merge.id)?["status"], "merged");
+        Ok(())
     }
 
     #[test]
