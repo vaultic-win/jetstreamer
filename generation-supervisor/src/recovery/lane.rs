@@ -129,21 +129,33 @@ fn recheck(c: &Connection) -> Result<i64> {
 }
 
 impl Session {
-    fn failed(&mut self, failure: Failure, current_diagnostic: Option<&V>) {
-        if matches!(failure, Failure::MessagingLoop)
-            && self.review.is_none()
-            && let Some(mark) = current_diagnostic.and_then(marker)
-            && mark.1 == "running"
-        {
+    fn failed(&mut self, failure: Failure, current_request: Option<&V>) {
+        let messaging_loop = matches!(failure, Failure::MessagingLoop) && self.review.is_none();
+        let diagnostic = current_request
+            .and_then(|r| r.get("diagnostic_replay"))
+            .and_then(marker);
+        if messaging_loop && diagnostic.as_ref().is_some_and(|m| m.1 == "running") {
             // A blocked messaging loop has no disposition. Release the agent
             // slot and wait for new diagnostic evidence, even across restarts.
             self.generation = None;
             self.status = WAITING_ON_DIAGNOSTIC.into();
             self.activity = Some("Waiting for diagnostic result".into());
-            self.diagnostic = Some(mark);
+            self.diagnostic = diagnostic;
             self.due = self.provider_resume;
         } else {
             self.unavailable(failure);
+            // A successful decision clears the failure counter. Alternating
+            // decisions and messaging loops could then poll the same completed
+            // diagnostic every minute. Keep the normal review interval once
+            // we've had an answer on this evidence. A transition clears it.
+            if messaging_loop
+                && !self.last_answer.is_empty()
+                && self.diagnostic == diagnostic
+                && diagnostic.as_ref().is_some_and(|m| m.1 == "completed")
+                && current_request.and_then(|r| r.get("retry_basis")) == Some(&V::Null)
+            {
+                self.due = self.due.max(now() + self.review_interval());
+            }
         }
     }
 
@@ -172,20 +184,22 @@ impl Session {
         }
     }
 
+    // Launches include provider retries and merge polls. Only completed
+    // decisions advance the investigation's own backoff.
+    fn review_interval(&self) -> i64 {
+        match self.decisions {
+            0 | 1 => 15,
+            2 => 30,
+            3 => 90,
+            4..=6 => 300,
+            7..=12 => 900,
+            _ => 1800,
+        }
+    }
     fn next(&mut self, outcome: &str) {
         self.generation = None;
         self.status = outcome.into();
-        // Launches include provider retries and merge polls. Only completed
-        // decisions advance the investigation's own backoff.
-        self.due = now()
-            + match self.decisions {
-                0 | 1 => 15,
-                2 => 30,
-                3 => 90,
-                4..=6 => 300,
-                7..=12 => 900,
-                _ => 1800,
-            };
+        self.due = now() + self.review_interval();
     }
     fn unavailable(&mut self, f: Failure) {
         if matches!(f, Failure::Transient) {
@@ -1052,7 +1066,7 @@ fn finish(
                 s.due = s.due.min(at + 300).min(deadline.max(at + 30));
             }
         } else if let Err(f) = &reply {
-            s.failed(*f, if current { replay.as_ref() } else { None });
+            s.failed(*f, current.then_some(request));
         }
         if unchanged && s.status != "returned for retry" {
             s.intervention(db, n)?;
@@ -1287,7 +1301,10 @@ mod tests {
             ..Default::default()
         };
         let mut replay = json!({"operation":"a","state":"running","slot":10});
-        s.failed(Failure::MessagingLoop, Some(&replay));
+        s.failed(
+            Failure::MessagingLoop,
+            Some(&json!({"diagnostic_replay":replay})),
+        );
         let mut s: Session = serde_json::from_value(serde_json::to_value(s)?)?;
         assert_eq!(s.status, WAITING_ON_DIAGNOSTIC);
         assert_eq!((s.generation, s.decisions, s.failures), (None, 4, 2));
@@ -1302,13 +1319,67 @@ mod tests {
         s.wake(Some(&replay));
         assert_eq!(s.due, s.provider_resume);
         assert_eq!(s.diagnostic, marker(&replay));
+        let request = json!({"diagnostic_replay":replay,"retry_basis":null});
         for diagnostic in [None, Some(&replay)] {
             let mut retry = Session::default();
-            retry.failed(Failure::MessagingLoop, diagnostic);
+            retry.failed(Failure::MessagingLoop, diagnostic.map(|_| &request));
             assert_eq!((retry.failures, retry.decisions), (1, 0));
             assert!(retry.due > now() && !retry.waiting_on(diagnostic));
         }
         Ok(())
+    }
+
+    #[test]
+    fn blocked_messaging_does_not_accelerate_review_of_an_unchanged_success() -> Result<()> {
+        let replay = json!({"operation":"finished","state":"completed"});
+        let request = json!({"diagnostic_replay":replay,"retry_basis":null});
+        let mut s = Session {
+            decisions: 141,
+            generation: Some(120),
+            diagnostic: marker(&replay),
+            last_answer: sha("prior decision"),
+            ..Default::default()
+        };
+        let at = now();
+        s.failed(Failure::MessagingLoop, Some(&request));
+        assert_eq!((s.failures, s.decisions, s.generation), (1, 141, None));
+        assert!((at + 1800..=now() + 1800).contains(&s.due));
+        let mut resumed: Session = serde_json::from_value(serde_json::to_value(&s)?)?;
+        resumed.wake(Some(&replay));
+        assert_eq!(resumed.due, s.due);
+        assert!(!resumed.waiting_on(Some(&replay)));
+        // Repeated failures still count toward operator intervention.
+        resumed.failures = 15;
+        resumed.failed(Failure::MessagingLoop, Some(&request));
+        assert_eq!(resumed.failures, 16);
+        resumed.wake(Some(&json!({"operation":"new","state":"running"})));
+        assert_eq!(resumed.due, 0);
+        assert!(resumed.last_answer.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn first_review_retry_grant_and_other_failures_keep_their_short_retry() {
+        let replay = json!({"operation":"finished","state":"completed"});
+        let request = json!({"diagnostic_replay":replay,"retry_basis":null});
+        let granted = json!({"diagnostic_replay":replay,"retry_basis":{"id":sha("grant")}});
+        for (prior, failure, current) in [
+            ("", Failure::MessagingLoop, Some(&request)),
+            ("answer", Failure::MessagingLoop, Some(&granted)),
+            ("answer", Failure::MessagingLoop, None),
+            ("answer", Failure::Protocol, Some(&request)),
+        ] {
+            let mut s = Session {
+                decisions: 141,
+                diagnostic: marker(&replay),
+                last_answer: prior.into(),
+                ..Default::default()
+            };
+            let at = now();
+            s.failed(failure, current);
+            assert!((at + 60..=now() + 60).contains(&s.due));
+            assert_eq!(s.failures, 1);
+        }
     }
 
     #[test]
