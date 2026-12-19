@@ -407,7 +407,19 @@ fn routes_deduplicate_joint_inputs_and_charge_staging_without_admitting() -> Res
     );
     assert_eq!(report["scratch"], "R2 scratch unbound");
     assert_eq!(report["independent_input_checks"][0]["epoch"], 258);
-    assert_eq!(report["joint_inputs"], json!([267, 268]));
+    assert_eq!(report["historical_joint_inputs"], json!([267, 268]));
+    assert_eq!(report["joint_inputs"], json!([]));
+    assert_eq!(report["missing_reviewed_manifests"], json!([258, 267, 268]));
+    assert_eq!(
+        report["independent_input_checks"][0]["manifest_selected"],
+        false
+    );
+    assert!(
+        report["summary"]
+            .as_str()
+            .unwrap()
+            .contains("3 without a reviewed manifest")
+    );
     assert_eq!(report["import_holds"], json!([269]));
     assert_eq!(report["cohort_estimates"].as_array().unwrap().len(), 1);
     let cohort = &report["cohort_estimates"][0];
@@ -458,7 +470,9 @@ fn tail_audit_is_generation_bound_and_confers_no_assignment() -> Result<()> {
         )?;
         routes::report(&db, None, &plan, true, true)?;
         let report = get::<Value>(&db.conn, "routes")?.unwrap();
-        assert_eq!(report["joint_inputs"], json!([259]));
+        assert_eq!(report["historical_joint_inputs"], json!([259]));
+        assert_eq!(report["joint_inputs"], json!([]));
+        assert_eq!(report["missing_reviewed_manifests"], json!([259]));
         let tail = &report["private_tail_adapter"];
         assert_eq!(!tail["manifest_check"].is_null(), visible);
         for k in ["admission", "configured", "enrolled"] {

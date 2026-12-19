@@ -438,6 +438,15 @@ struct Reviewed<'a> {
     manifest: Manifest,
 }
 
+/// Report-only coverage of the configured inputs. An absent epoch has no
+/// selected report. Invalid pins or ambiguous choices must stay distinct
+/// from missing data. This does not qualify a reader or authorize execution.
+#[derive(Default)]
+pub(crate) struct ManifestCoverage {
+    pub(crate) cohorts: BTreeMap<u64, (u64, u64)>,
+    pub(crate) unresolved: Vec<u64>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct JointInputs {
@@ -503,19 +512,67 @@ impl ReplayTemplate {
             .collect()
     }
 
-    fn resolve<'a>(&self, manifests: &'a [Reviewed<'a>], epoch: u64) -> Result<&'a Reviewed<'a>> {
+    fn find_reviewed<'a>(
+        &self,
+        manifests: &'a [Reviewed<'a>],
+        epoch: u64,
+    ) -> Result<Option<&'a Reviewed<'a>>> {
         let mut matching = manifests.iter().filter(|m| {
             (m.manifest.first_epoch..=m.manifest.last_epoch).contains(&epoch)
                 && self.manifest_for.get(&epoch).is_none_or(|p| p == m.path)
         });
-        let selected = matching
-            .next()
-            .with_context(|| format!("no reviewed manifest for epoch {epoch}"))?;
+        let selected = matching.next();
         ensure!(
             matching.next().is_none(),
             "multiple manifests for epoch {epoch}"
         );
         Ok(selected)
+    }
+
+    fn resolve<'a>(&self, manifests: &'a [Reviewed<'a>], epoch: u64) -> Result<&'a Reviewed<'a>> {
+        self.find_reviewed(manifests, epoch)?
+            .with_context(|| format!("no reviewed manifest for epoch {epoch}"))
+    }
+
+    /// Read the pinned reports once per projection, even when many epochs
+    /// share a report. Report a grouping only for a selected public member.
+    pub(crate) fn manifest_coverage(&self, epochs: &[u64]) -> ManifestCoverage {
+        let mut coverage = ManifestCoverage::default();
+        if epochs.is_empty() {
+            return coverage;
+        }
+        let Ok(reports) = self.reviewed() else {
+            coverage.unresolved.extend_from_slice(epochs);
+            return coverage;
+        };
+        for &n in epochs {
+            let selected = self.find_reviewed(&reports, n).and_then(|matched| {
+                let Some(report) = matched else {
+                    ensure!(!self.manifest_for.contains_key(&n), "invalid report choice");
+                    return Ok(None);
+                };
+                let m = &report.manifest;
+                let e = m.entry(n)?;
+                let through = e.publish_through_epoch.unwrap_or(e.last_epoch);
+                ensure!(
+                    m.first_epoch <= e.first_epoch
+                        && e.last_epoch <= m.last_epoch
+                        && e.last_epoch < u64::MAX / SLOTS
+                        && (n..=e.last_epoch).contains(&through),
+                    "invalid cohort coverage"
+                );
+                m.validate_entry(e, through)?;
+                Ok(Some((e.first_epoch, e.last_epoch)))
+            });
+            match selected {
+                Ok(Some(range)) => {
+                    coverage.cohorts.insert(n, range);
+                }
+                Ok(None) => {}
+                Err(_) => coverage.unresolved.push(n),
+            }
+        }
+        coverage
     }
 
     pub(super) fn joint(&self, first: u64, last: u64) -> Result<(Cohort, String)> {

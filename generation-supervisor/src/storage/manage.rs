@@ -581,7 +581,9 @@ fn lane_bytes(db: &State, e: &state::Epoch, limits: &Limits) -> Result<u64> {
 /// Protect the next wave, even while short probes and downloads occupy all
 /// slots. Their disk is still charged in measure() until they actually exit.
 /// Charge the same physical working sets and growth margin as admission.
-/// Releasing intake frees at most its anonymous resident bytes.
+/// Releasing intake frees at most its anonymous resident bytes. Return
+/// (memory-priced slots, physical slots) so an unpriced standby input
+/// never becomes a placement or a claim on additional disk.
 fn producer_slots<'a>(
     host: &planner::Host,
     limits: &Limits,
@@ -589,9 +591,9 @@ fn producer_slots<'a>(
     t: i64,
     node: &str,
     candidates: &[&state::Epoch],
-) -> usize {
+) -> (usize, usize) {
     if host.map_limit < limits.vm_maps {
-        return 0;
+        return (0, 0);
     }
     use state::Phase as P;
     let mut slots = limits.max_lanes.min(host.cores.len() / limits.cpu_per_lane);
@@ -616,7 +618,7 @@ fn producer_slots<'a>(
         reserved = reserved.saturating_add(price);
     }
     let mut free = ram.saturating_sub(reserved);
-    (0..slots)
+    let fit = (0..slots)
         .take_while(|&i| {
             let price = candidates.get(i).map_or(limits.ram_per_lane, |e| {
                 model.replay(e, limits.ram_per_lane)
@@ -627,7 +629,45 @@ fn producer_slots<'a>(
             free -= price;
             true
         })
-        .count()
+        .count();
+    (fit, slots)
+}
+
+/// While the first producer is starting, every cold start in that profile
+/// still costs its full memory cap. Keep local snapshots for vacant cores
+/// through that interval. A speculative lifetime forecast alone should not
+/// trigger a round trip for the next inputs. Require measured headroom for
+/// the whole rolling wave and leave pending transfers and due restores alone.
+fn keep_standby(
+    d: &DiskPressure,
+    (fit, physical): (usize, usize),
+    warmups: &[(u64, Option<Uuid>)],
+    offers: &mut Vec<ColdSet>,
+) {
+    let wave = &warmups[..physical.min(warmups.len())];
+    if wave.len() <= fit {
+        return;
+    }
+    let Some(peak) = wave
+        .iter()
+        .try_fold(0u64, |n, (bytes, _)| n.checked_add(*bytes))
+    else {
+        return;
+    };
+    let measured = DiskPressure {
+        candidate_peak: peak,
+        safe_spill_secs: d.safe_spill_secs.max(
+            offers
+                .iter()
+                .map(|c| c.upload_and_verify_secs)
+                .min()
+                .unwrap_or(0),
+        ),
+        ..d.clone()
+    };
+    if !plan_pressure(&measured, false, &[]).freeze {
+        offers.retain(|c| !wave.iter().any(|(_, id)| *id == Some(c.id)));
+    }
 }
 
 /// Match admission priority. Do not evict an input for a lane whose peak
@@ -679,6 +719,7 @@ fn plan_lanes(
     rows: &[StorageSummary],
     d: &mut DiskPressure,
     offers: &mut Vec<ColdSet>,
+    standby: bool,
 ) -> Result<()> {
     use state::Phase as P;
     if db.paused()? || offers.is_empty() {
@@ -687,7 +728,9 @@ fn plan_lanes(
     let t = now();
     let epochs = db.epochs()?;
     let busy = epochs.iter().filter(|e| {
-        e.operation.is_some() || (e.owner.is_some() && !crate::legacy_exit::idle_claim(db, e))
+        e.operation.is_some()
+            || (e.owner.as_ref().is_some_and(|o| !o.remote)
+                && !crate::legacy_exit::idle_claim(db, e))
     });
     let mut candidates = Vec::new();
     for e in epochs.iter().filter(|e| waiting(e, rows, t)) {
@@ -730,7 +773,11 @@ fn plan_lanes(
         &db.config.node,
         &lanes,
     );
-    lane_target(d, slots, &queue, offers);
+    lane_target(d, slots.0, &queue, offers);
+    if standby {
+        let warmups = lanes.partition_point(|e| e.phase == P::Warmup);
+        keep_standby(d, slots, &queue[..warmups], offers);
+    }
     Ok(())
 }
 
@@ -1293,7 +1340,7 @@ pub(crate) fn can_prepare_resume(
     }
     // Use the same protected wave as rotate(). A preferred restore must
     // not defer intake on the promise of parking a protected warmup.
-    plan_lanes(db, limits, &plan, rows, &mut d, &mut offers)?;
+    plan_lanes(db, limits, &plan, rows, &mut d, &mut offers, false)?;
     Ok(!offers.is_empty()
         && offers
             .iter()
@@ -1621,7 +1668,8 @@ pub(crate) fn rotate(
             let before: Vec<_> = offers.iter().map(|c| c.id).collect();
             // The emergency outbound floor is never a replay budget.
             if !idle_spill {
-                plan_lanes(db, limits, &plan, &rows, &mut d, &mut offers)?;
+                let standby = preferred.is_none() && !restores.iter().any(|r| r.deadline() <= t);
+                plan_lanes(db, limits, &plan, &rows, &mut d, &mut offers, standby)?;
             }
             if let Some(target) = restores.iter().find(|r| Some(r.id) == preferred) {
                 restore_target(t, &mut d, &[*target], &mut offers);
@@ -2322,8 +2370,8 @@ mod tests {
             e.operation = Some(Uuid::new_v4());
             e
         });
-        let slots = producer_slots(&host, &l, intake.iter(), p.at, "host", &[]);
-        assert_eq!(slots, 2);
+        let (slots, physical) = producer_slots(&host, &l, intake.iter(), p.at, "host", &[]);
+        assert_eq!((slots, physical), (2, 2));
         let mut d = DiskPressure {
             floor: p.floor,
             available: p.free,
@@ -2490,15 +2538,72 @@ mod tests {
         let mut busy = state::Epoch::new(210, 1);
         busy.phase = state::Phase::Generate;
         busy.operation = Some(Uuid::new_v4());
-        let slots = producer_slots(&host, &l, std::iter::once(&busy), 1, "host", &[]);
-        assert_eq!(slots, 1);
+        let (slots, physical) = producer_slots(&host, &l, std::iter::once(&busy), 1, "host", &[]);
+        assert_eq!((slots, physical), (1, 2));
         lane_target(&mut d, slots, &queue, &mut offers);
         assert_eq!(d.candidate_peak, 100);
         host.map_limit -= 1;
         assert_eq!(
             producer_slots(&host, &l, std::iter::empty(), 1, "host", &[]),
-            0
+            (0, 0)
         );
+    }
+
+    #[test]
+    fn memory_limited_standby_delays_only_discretionary_spills() {
+        let first = cold(100);
+        let next = cold(90);
+        let later = cold(80);
+        let all = vec![first.clone(), next.clone(), later.clone()];
+        let queue = all.iter().map(|c| (60, Some(c.id))).collect::<Vec<_>>();
+        let mut d = disk(270);
+        d.restore_overlap = 10;
+        d.candidate_peak = 5000;
+        let mut offers = all.clone();
+        lane_target(&mut d, 0, &queue, &mut offers);
+        keep_standby(&d, (0, 2), &queue, &mut offers);
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].id, later.id);
+        assert_eq!(d.candidate_peak, 5000);
+        assert_eq!(d.available, 270);
+        assert_eq!(
+            plan_pressure(&d, false, &offers).next,
+            PressureAction::ReserveSpill(later.id)
+        );
+        // One byte short, rapid writer growth, and guard pressure each
+        // leave the original spill decision available. Never displace the
+        // single memory-priced wave or charge a second reservation.
+        for pressured in [
+            DiskPressure {
+                available: 269,
+                ..d.clone()
+            },
+            DiskPressure {
+                write_bytes_per_sec: 6,
+                ..d.clone()
+            },
+            DiskPressure {
+                overrun: true,
+                ..d.clone()
+            },
+        ] {
+            let mut offers = all.clone();
+            lane_target(&mut d, 1, &queue, &mut offers);
+            keep_standby(&pressured, (1, 2), &queue, &mut offers);
+            assert_eq!(
+                offers.iter().map(|c| c.id).collect::<Vec<_>>(),
+                [next.id, later.id]
+            );
+        }
+        let mut offers = all.clone();
+        keep_standby(&d, (0, 0), &queue, &mut offers);
+        keep_standby(
+            &d,
+            (0, 2),
+            &[(u64::MAX, Some(first.id)), (1, Some(next.id))],
+            &mut offers,
+        );
+        assert_eq!(offers.len(), 3);
     }
 
     #[test]
