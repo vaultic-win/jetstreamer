@@ -275,10 +275,14 @@ impl Entry {
             };
         }
         file.sync_all()?;
+        let synced = Self::inspect(file, self.path.clone())?;
         ensure!(
-            self.same_metadata(&Self::inspect(file, self.path.clone())?, false),
+            self.same_metadata(&synced, false),
             "file changed during scan"
         );
+        // Delayed allocation can change st_blocks at fsync without changing
+        // the file's identity or bytes. Price the resulting allocation.
+        self.allocated = synced.allocated;
         Ok(self)
     }
 }
@@ -1032,6 +1036,25 @@ impl Checkout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_prices_synced_blocks_and_rejects_changed_file_identity() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("item");
+        fs::write(&path, b"complete")?;
+        let mut file = File::open(&path)?;
+        file.sync_all()?;
+        let mut initial = Entry::inspect(&file, "item".into())?;
+        // Model the outstanding block reservation seen before ext4 writeback.
+        initial.allocated += 4096;
+        let sealed = initial.clone().freeze(&mut file)?;
+        assert_eq!(sealed.allocated, file.metadata()?.blocks() * 512);
+        assert_eq!(sealed.hash, sha(b"complete"));
+        let other = tmp.path().join("replacement");
+        fs::write(&other, b"complete")?;
+        assert!(initial.freeze(&mut File::open(other)?).is_err());
+        Ok(())
+    }
 
     #[test]
     fn revocation_stops_each_unlink_and_only_final_absence_relaxes_census() -> Result<()> {
