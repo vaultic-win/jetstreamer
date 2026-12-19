@@ -936,12 +936,27 @@ fn references(
     sources
 }
 
-fn capture_note(incident: &Value) -> Value {
-    let capture = &incident["capture"];
+// A resumed goal can skip investigation. Keep the checked plan and order
+// comparison in the note shared by both investigation and disposition.
+fn capture_note(request: &Value) -> Value {
+    let capture = &request["incident"]["capture"];
     if capture.is_null() {
         return Value::Null;
     }
-    json!({"capture":capture,"interpretation":"The action summarizes diagnostics.actions[0]. Exit and signal describe the replay node. No independent worker status is recorded. When present, trace.last.current is unconfirmed work and applied is the last entry reported applied. Notification counts can run ahead. recent holds the last four available pre-exit cgroup samples and parent cursors. Compare elapsed_ms and cumulative CPU and pressure deltas. These samples can precede the crash. Messages can be lost on a crash. A missing or null replay_failure means this authenticated result contains no diagnostic. If stderr_excerpt_retained is false, no approved stderr is available for this attempt. Do not ask again for unavailable logs or status, infer that stderr was empty, or infer a cause. The last cgroup sample may be after teardown and is not a peak. Use a different source focus or identify a specific new check. The reference revision does not identify the failed build."})
+    let mut note = json!({"capture":capture,"interpretation":"The action summarizes diagnostics.actions[0]. Exit and signal describe the replay node. No independent worker status is recorded. When present, trace.last.current is unconfirmed work and applied is the last entry reported applied. Notification counts can run ahead. recent holds the last four available pre-exit cgroup samples and parent cursors. Compare elapsed_ms and cumulative CPU and pressure deltas. These samples can precede the crash. Messages can be lost on a crash. A missing or null replay_failure means this authenticated result contains no diagnostic. If stderr_excerpt_retained is false, no approved stderr is available for this attempt. Do not ask again for unavailable logs or status, infer that stderr was empty, or infer a cause. The last cgroup sample may be after teardown and is not a peak. Use a different source focus or identify a specific new check. The reference revision does not identify the failed build."});
+    if request["runtime_selection"].is_object() {
+        note["runtime_selection"] = request["runtime_selection"].clone();
+        note["plan_guidance"] = json!(
+            "runtime_selection describes the original replay plan. Its bounds and planned roots cannot establish observed coverage or checkpoint verification."
+        );
+    }
+    if let Some(inputs) = request.get("replay_inputs") {
+        note["replay_inputs"] = inputs.clone();
+        note["input_guidance"] = json!(
+            "same_plan_except_workspace compares the ordered base plans excluding the root and storage paths. Compare the selected executables and ordered memory limits separately. These orders cannot establish effective runtime settings. has_slot_ranges_override=false means the order requested no local override. A null digest alone says nothing about coverage. same_snapshot compares the drained acquisition and diagnostic order by full archive SHA-256 and length. Missing values are unknown. A completed diagnostic records a clean exit without certifying individual checkpoints, a production archive, a fix or authority to retry."
+        );
+    }
+    note
 }
 
 pub(crate) fn run(
@@ -960,15 +975,7 @@ pub(crate) fn run(
     let original = cfg.blob(file).map_err(|_| Failure::Source)?;
     let snippet = excerpt(&original, anchor).map_err(|_| Failure::Source)?;
     let failure = &context["request"]["incident"];
-    let mut note = capture_note(failure);
-    // The same note goes to disposition even on a resumed goal that skips
-    // investigation and no longer sees the original request.
-    if let Some(inputs) = context["request"].get("replay_inputs") {
-        note["replay_inputs"] = inputs.clone();
-        note["input_guidance"] = json!(
-            "Compare the selected executable digests and ordered memory limits. The original snapshot comes from the drained acquisition and the diagnostic snapshot from its replay order. same_snapshot compares full archive SHA-256 and length. Missing values are unknown. These pins cannot prove runtime settings, individual root verification, a fix or authority to retry."
-        );
-    }
+    let mut note = capture_note(&context["request"]);
     if context["request"].get("diagnostic_replay").is_some() {
         if context["request"]["diagnostic_replay"]["diagnostic"]["execution_mismatch"]["actual"]["Error"]
             ["InstructionError"]["error"]
@@ -1629,6 +1636,25 @@ mod tests {
         v["diagnostic"]["stderr_hint"] = json!("panic");
         assert!(source_allowed(&v));
     }
+
+    #[test]
+    fn resumed_disposition_keeps_checked_replay_ranges_without_retry_authority() {
+        let selection = json!({"runtime":"solana-v1.8.11","bootstrap_slot":118367120,
+            "warmup_positions":879,"output_start":118368000,"output_end_exclusive":118800000,
+            "planned_root_count":1,"first_planned_root":118799104,"last_planned_root":118799104});
+        let mut request = json!({"incident":{"capture":{"slot_ranges_sha256":null}},
+            "runtime_selection":selection,"replay_inputs":{"same_plan_except_workspace":true},
+            "diagnostic_replay":{"state":"completed"},"retry_basis":{"id":"separate"}});
+        let note = capture_note(&request);
+        assert_eq!(note["runtime_selection"], selection);
+        assert_eq!(note["replay_inputs"], request["replay_inputs"]);
+        assert!(note.get("retry_basis").is_none());
+        request["runtime_selection"] = Value::Null;
+        assert!(capture_note(&request)["runtime_selection"].is_null());
+        request["incident"] = json!({"class":"delivery"});
+        assert!(capture_note(&request).is_null());
+    }
+
     #[test]
     fn limited_references_explain_capture_and_reader_failures_without_changing_target() {
         let load = |path: &str| -> Result<String> {
@@ -1679,7 +1705,7 @@ mod tests {
         );
         assert!(capture_note(&json!({})).is_null());
         assert_eq!(
-            capture_note(&json!({"capture":missing}))["capture"],
+            capture_note(&json!({"incident":{"capture":missing}}))["capture"],
             missing
         );
         assert!(reference("begin bearer secret end", "begin", "end").is_none());

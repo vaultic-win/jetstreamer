@@ -152,6 +152,7 @@ fn worker_upgrade_requires_retirement_and_spends_once_even_on_lost_dispatch() ->
     reserve(&db, &mut e, &ticket, original.id, &previous)?;
     let traced = evidence(&db, n, &ticket)?.unwrap();
     let inputs = comparison(&db, &e, &ticket, &incident, &traced).unwrap();
+    assert_eq!(inputs["same_plan_except_workspace"], true);
     assert_eq!(inputs["same_worker"], true);
     assert_eq!(inputs["diagnostic"]["parent_sha256"], sha("instrumented"));
     assert_eq!(inputs["diagnostic"]["guardian_sha256"], previous.image);
@@ -201,6 +202,7 @@ fn worker_upgrade_requires_retirement_and_spends_once_even_on_lost_dispatch() ->
     let view = evidence(&db, n, &ticket)?.unwrap();
     assert_eq!(view["production"], false);
     let inputs = comparison(&db, &e, &ticket, &incident, &view).unwrap();
+    assert_eq!(inputs["same_plan_except_workspace"], true);
     assert_eq!(inputs["same_worker"], false);
     assert_eq!(
         inputs["diagnostic"]["worker_sha256"],
