@@ -12,6 +12,14 @@ use crate::state::{Campaign, Phase, State, get, now};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
+/// SIMD-0385, mainnet feature txv1aq4pp281K9um3tnPgkfX8UqtFT6wcVW3hNezGLL.
+/// Activation permits v1. It doesn't imply that every block contains one.
+/// Keep discovery independent of the legacy/v0 Horizon message codec.
+pub fn transaction_warning(epoch: u64) -> Option<&'static str> {
+    const V1_ACTIVATION_SLOT: u64 = 447_120_000;
+    (epoch >= V1_ACTIVATION_SLOT / SLOTS).then_some("E1035+ transaction v1 unsupported")
+}
+
 fn confidence(closed: bool, open: bool, verified: bool, audit: Option<&Value>) -> &'static str {
     match audit.map(|a| a["matches"].as_bool()) {
         Some(Some(true)) if verified => "corroborated",
@@ -89,6 +97,7 @@ pub fn report(db: &State) -> Result<Value> {
         }
     }
     let result = json!({"gates":gates,"campaign":config.id,"range":format!("{}-tip",config.first),"as_of":now(),
+        "transaction_warning":transaction_warning(config.last),
         "paused":db.paused()?,"mainnet":snap.chain,"rpc_failures":snap.rpc_failures,
         "old_faithful":newest,"awaiting_car_or_index":holes,"awaiting_comparison":awaiting,
         "capture":live,"behind_slots":snap.chain.zip(live.as_ref()).map(|(h,s)|h.finalized_slot.saturating_sub(s.recorded_slot)),

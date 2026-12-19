@@ -9,6 +9,17 @@ even though live delivery never downloads that snapshot.
 
 ## 1. Start capture or select a backfill
 
+**Check transaction support before assigning work.** Mainnet activated
+[SIMD-0385](https://github.com/anza-xyz/agave/blob/889c59a6add6f8f9ee10aa604d8efd93cd788353/feature-set/src/lib.rs#L1493-L1495)
+at slot 447120000 (E1035). The opening block of E1035 contained only
+legacy and v0 messages, but its closing block at 447551999 contained 97
+v1 messages. The current Agave 3.1.12 replay and Horizon codec cannot
+process that epoch losslessly. `tip` and `check-inputs` report
+`transaction_warning` for ranges reaching the activation. A CAR marked
+ready means the archive and slot index were observed. It does not establish
+runtime compatibility. Use the [wire diagnostic](../tools/live-wire-check/README.md)
+to check individual blocks. A sample without v1 cannot clear an epoch.
+
 Initialize a paused campaign with `init --range 1000-tip` and a private
 artifact volume as in the [replay guide](README-replay.md). Choose a first
 epoch from 1000 through 1000000. For backfill alone, omit the live flags.

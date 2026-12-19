@@ -152,18 +152,17 @@ pub fn summary(c: &Connection, cfg: &Campaign) -> Result<Option<String>> {
             )
         })
         .unwrap_or_default();
+    let stale = if snap.rpc_failures > 0 || now() - head.sampled > 180 {
+        " · stale"
+    } else {
+        ""
+    };
+    let warning = super::transaction_warning(head.epoch)
+        .map(|message| format!(" · {message}"))
+        .unwrap_or_default();
     Ok(Some(format!(
-        "{}–tip · Mainnet E{} slot {} · Old Faithful {} ({} ready){}{live}",
-        cfg.first,
-        head.epoch,
-        head.finalized_slot,
-        newest,
-        available,
-        if snap.rpc_failures > 0 || now() - head.sampled > 180 {
-            " · stale"
-        } else {
-            ""
-        }
+        "{}–tip · Mainnet E{} slot {}{stale}{warning} · Old Faithful {newest} ({available} ready){live}",
+        cfg.first, head.epoch, head.finalized_slot,
     )))
 }
 
@@ -441,6 +440,51 @@ mod tests {
         }
         let huge = json!({"absoluteSlot":SLOTS*MAX_EPOCH,"epoch":MAX_EPOCH,"slotIndex":0,"slotsInEpoch":SLOTS});
         assert!(mainnet(&huge, MAINNET, now()).is_err());
+        Ok(())
+    }
+    #[test]
+    fn car_availability_and_transaction_support_are_independent() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let cfg = campaign(tmp.path(), true)?;
+        let mut db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+        let at = now();
+        commit(&mut db, observed(1034, at), at)?;
+        assert!(crate::tip::report(&db)?["transaction_warning"].is_null());
+        commit(&mut db, observed(1035, at), at)?;
+        let warning = crate::tip::transaction_warning(1035).unwrap();
+        let headline = summary(&db.conn, &db.config)?.unwrap();
+        assert!(
+            headline
+                .chars()
+                .take(78)
+                .collect::<String>()
+                .contains(warning)
+        );
+        let mut next = observed(1036, at);
+        next.sources.insert(
+            1035,
+            Source {
+                sampled: at,
+                availability: Availability::Ready,
+                bytes: Some(123),
+                retry_at: at + POLL,
+                failures: 0,
+                last_ready: Some(at),
+            },
+        );
+        commit(&mut db, next, at)?;
+        let report = crate::tip::report(&db)?;
+        let row = report["epochs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["epoch"] == 1035)
+            .unwrap();
+        assert_eq!(report["transaction_warning"], warning);
+        assert_eq!(row["old_faithful"]["availability"], "ready");
+        assert_eq!(row["trust"], "pending");
+        assert_eq!(row["landed"], false);
+        assert!(db.paused()?);
         Ok(())
     }
     #[test]
