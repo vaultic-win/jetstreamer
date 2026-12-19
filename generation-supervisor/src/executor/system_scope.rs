@@ -464,6 +464,7 @@ mod tests {
     fn policy() -> SystemLimits {
         SystemLimits {
             cpu_quota_percent: 50,
+            snapshot_io_pause_bp: None,
             devices: vec![DeviceLimit {
                 path: "/dev/mapper/storage".into(),
                 major: 252,
@@ -488,6 +489,20 @@ mod tests {
         order.system_scope = Some(policy());
         assert_ne!(order.digest()?, original.digest()?);
         let digest = order.digest()?;
+        assert!(!serde_json::to_string(&order)?.contains("snapshot_io_pause_bp"));
+        let mut with_pause = policy();
+        for bp in [0, 10_001, u16::MAX] {
+            with_pause.snapshot_io_pause_bp = Some(bp);
+            assert!(with_pause.validate().is_err());
+        }
+        with_pause.snapshot_io_pause_bp = Some(25);
+        with_pause.validate()?;
+        order.system_scope = Some(with_pause);
+        assert_ne!(digest, order.digest()?);
+        let scoped: Order = serde_json::from_slice(&serde_json::to_vec(&order)?)?;
+        assert_eq!(scoped.digest()?, order.digest()?);
+        order.system_scope = Some(policy());
+        assert_eq!(digest, order.digest()?);
         order.system_scope.as_mut().unwrap().devices[0].read_bps += 1;
         assert_ne!(order.digest()?, digest);
         let mut l = crate::planner::Limits {

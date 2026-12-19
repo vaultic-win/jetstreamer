@@ -132,7 +132,14 @@ impl Progress {
     ) -> Result<()> {
         ensure!(total > 0 && read <= total, "invalid local scan offset");
         let at = now();
-        let since = if read == 0 {
+        // A pressure pause before the first snapshot chunk may invoke
+        // the guard repeatedly at offset zero. Keep the original start.
+        let repeated_zero = archive.is_none()
+            && self
+                .sample
+                .local_scan
+                .is_some_and(|s| s.read == 0 && s.total == total && s.archive.is_none());
+        let since = if read == 0 && !repeated_zero {
             at
         } else {
             let last = self
@@ -1279,7 +1286,10 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                     "handoff runtime limit reached"
                 );
                 let at = now();
-                if read == 0 || read == total || at >= progress.sample.at + 10 {
+                if progress.sample.local_scan.is_none()
+                    || read == total
+                    || at >= progress.sample.at + 10
+                {
                     ensure!(
                         is_live(owner)
                             && !order.yield_requested()?
@@ -1947,6 +1957,11 @@ mod tests {
         assert!(!start.live_child(&owner)?);
         let scan = start.sample.local_scan.unwrap();
         assert_eq!((scan.read, scan.total), (0, size));
+        progress.sample.at -= 11;
+        progress.sample.local_scan.as_mut().unwrap().since -= 11;
+        progress.record_scan(&order, None, 0, size)?;
+        assert_eq!(progress.sample.local_scan.unwrap().since, scan.since - 11);
+        progress.sample.local_scan = Some(scan);
         assert!(start.check_scan(&order, &owner, scan).is_err());
         order.action = Action::Replay;
         start.check_scan(&order, &owner, scan)?;

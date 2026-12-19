@@ -17,6 +17,9 @@ pub struct SystemLimits {
     pub cpu_quota_percent: u32,
     /// Include each mapper and its backing disks. Use the whole disk for a partition.
     pub devices: Vec<DeviceLimit>,
+    /// Optional host full I/O PSI avg10 trigger in hundredths of a percent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_io_pause_bp: Option<u16>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -173,6 +176,12 @@ impl SystemLimits {
             (1..=libc::CPU_SETSIZE as u32 * 100).contains(&self.cpu_quota_percent),
             "invalid CPU quota"
         );
+        if let Some(bp) = self.snapshot_io_pause_bp {
+            ensure!(
+                (1..=10_000).contains(&bp),
+                "invalid snapshot I/O pause threshold"
+            );
+        }
         ensure!(!self.devices.is_empty(), "no I/O limits");
         let mut paths = BTreeSet::new();
         let mut ids = BTreeSet::new();
@@ -395,6 +404,7 @@ mod tests {
     fn profile() -> SystemLimits {
         SystemLimits {
             cpu_quota_percent: 150,
+            snapshot_io_pause_bp: None,
             devices: vec![
                 DeviceLimit {
                     path: "/dev/mapper/scratch".into(),

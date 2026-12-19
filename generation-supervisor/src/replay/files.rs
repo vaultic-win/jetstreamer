@@ -297,11 +297,12 @@ fn measure_open_with_chunks(
     let mut md5 = snapshot
         .and_then(|s| s.md5_hash.as_ref())
         .map(|_| Md5::new());
-    let pace = pacing::Pace::for_file(snapshot.is_some());
+    let mut pace = pacing::Pace::for_file(snapshot.is_some());
     let mut buf = vec![0; pace.chunk()];
     let mut left = stamp.length;
     while left > 0 {
         guard(stamp.length - left)?;
+        pace.before_read(|| guard(stamp.length - left))?;
         let chunk = left.min(buf.len() as u64) as usize;
         let due = pace.due(chunk);
         file.read_exact(&mut buf[..chunk])?;
@@ -435,11 +436,12 @@ impl ReplayPlan {
             .write(true)
             .mode(0o400)
             .open(&staged)?;
-        let pace = pacing::Pace::for_file(true);
+        let mut pace = pacing::Pace::for_file(true);
         let mut buf = vec![0; pace.chunk()];
         let mut copied = 0;
         while copied < source.bytes {
             let n = (source.bytes - copied).min(buf.len() as u64) as usize;
+            pace.before_read(|| guard(copied, None))?;
             let due = pace.due(n);
             file.read_exact(&mut buf[..n])?;
             pacing::settle(due);

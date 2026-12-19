@@ -1,5 +1,6 @@
 //! The guardian runs one order on one thread. Device limits bound physical
 //! traffic, but a checksum or diagnostic copy can also hit the page cache.
+mod pressure;
 use crate::executor::SystemLimits;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -10,7 +11,7 @@ use std::{
 };
 
 thread_local! {
-    static RATE: OnceCell<NonZeroU64> = const { OnceCell::new() };
+    static POLICY: OnceCell<(NonZeroU64, Option<u16>)> = const { OnceCell::new() };
 }
 
 pub(crate) fn limit_snapshot_reads(scope: &SystemLimits) -> Result<()> {
@@ -21,20 +22,39 @@ pub(crate) fn limit_snapshot_reads(scope: &SystemLimits) -> Result<()> {
         .min()
         .and_then(NonZeroU64::new)
         .context("missing snapshot read limit")?;
-    ensure!(RATE.with(|r| r.set(rate).is_ok()), "reused guardian thread");
+    if let Some(bp) = scope.snapshot_io_pause_bp {
+        ensure!(
+            (1..=10_000).contains(&bp),
+            "invalid snapshot I/O pause threshold"
+        );
+        // Probe and delivery orders share this setup. Only an actual
+        // snapshot reader should require access to the host PSI counters.
+    }
+    ensure!(
+        POLICY.with(|r| r.set((rate, scope.snapshot_io_pause_bp)).is_ok()),
+        "reused guardian thread"
+    );
     Ok(())
 }
 
 const CHUNK: usize = 1 << 20;
-pub(super) struct Pace(Option<NonZeroU64>);
+pub(super) struct Pace(Option<NonZeroU64>, Option<pressure::Gate>);
 
 impl Pace {
     pub(super) fn for_file(snapshot: bool) -> Self {
-        Self(if snapshot {
-            RATE.with(|r| r.get().copied())
-        } else {
-            None
-        })
+        if snapshot && let Some((rate, threshold)) = POLICY.with(|p| p.get().copied()) {
+            return Self(Some(rate), threshold.map(pressure::Gate::new));
+        }
+        Self(None, None)
+    }
+
+    /// A suspended read has no new bytes. The caller must keep checking the
+    /// original order, lease, stall timer and disk while pressure persists.
+    pub(super) fn before_read(&mut self, guard: impl FnMut() -> Result<()>) -> Result<()> {
+        if let Some(gate) = self.1.as_mut() {
+            gate.wait(guard, pressure::host_full_io, Instant::now, thread::sleep)?;
+        }
+        Ok(())
     }
 
     // Keep guard polls at chunk boundaries, even for unusually slow caps.
@@ -73,6 +93,7 @@ mod tests {
     fn limits(rates: &[u64]) -> SystemLimits {
         SystemLimits {
             cpu_quota_percent: 100,
+            snapshot_io_pause_bp: None,
             devices: rates
                 .iter()
                 .map(|&read_bps| DeviceLimit {
@@ -108,9 +129,30 @@ mod tests {
     }
 
     #[test]
+    fn pressure_gate_is_private_to_the_snapshot_reader() -> Result<()> {
+        let mut invalid = limits(&[16 << 20]);
+        invalid.snapshot_io_pause_bp = Some(0);
+        assert!(limit_snapshot_reads(&invalid).is_err());
+        assert!(Pace::for_file(true).1.is_none());
+        let mut policy = limits(&[16 << 20]);
+        policy.snapshot_io_pause_bp = Some(50);
+        limit_snapshot_reads(&policy)?;
+        assert!(Pace::for_file(true).1.is_some());
+        let mut archive = Pace::for_file(false);
+        assert!(archive.1.is_none());
+        archive.before_read(|| unreachable!())?;
+        assert!(
+            thread::spawn(|| Pace::for_file(true).1.is_none())
+                .join()
+                .unwrap()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn bounded_polls_and_final_partial_chunk() -> Result<()> {
         for rate in [1, 9, 10, 11, 1001, 5 << 20, 16 << 20, u64::MAX - 1] {
-            let p = Pace(NonZeroU64::new(rate));
+            let p = Pace(NonZeroU64::new(rate), None);
             assert!((1..=CHUNK).contains(&p.chunk()));
             assert!(
                 duration(p.chunk(), p.0.unwrap())
