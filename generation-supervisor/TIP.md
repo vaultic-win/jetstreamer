@@ -128,8 +128,11 @@ Leave `last_epoch` out of the node plan to rotate continuously. Keep output,
 spool and scratch separate. Budget for the validator, replay Bank, private
 archive copy, optional early spool, independent CAR replay, and delayed
 retirement. Check both CPU affinity and memory controller delegation.
-The live follower is pinned to Agave 3.1.12. A different validator database
-version needs qualification on the actual host.
+The live follower is pinned to Agave 3.1.12. Before enrollment, run
+`jetstreamer-node --probe-live-snapshot "$SNAPSHOT"` on the retained full
+archive. Agave 4.5.0 omits storage metadata this follower needs, despite
+using the same archive version. Keep capture paused on a failed probe.
+Passing the header check alone cannot qualify a different ledger version.
 
 With the reviewed capture configuration from [TIP-replay.md](TIP-replay.md),
 enroll it while paused. Resume only when ready to spend the reserved resources.

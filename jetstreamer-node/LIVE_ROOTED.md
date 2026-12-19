@@ -13,6 +13,12 @@ entries, status records and roots directly from disk.
 
 ## Prepare a compatible ledger
 
+The live writer uses Agave 3.1.12. **Agave 4.5.0 snapshots are incompatible**
+even though their archive version still reads `1.2.0`. The newer writer
+leaves the legacy storage map empty and writes zero in the old Bank epoch
+field. The pinned replay runtime needs both fields. Keep a newer validator's
+database separate from this follower.
+
 Use a dedicated Agave 3.1.12 mainnet validator with an isolated identity,
 sufficient I/O bandwidth, RAM for two account databases, and space for both
 the ledger and replay. Verify your binary's supported options with
@@ -44,6 +50,19 @@ at least 406080000 and strictly below `first_epoch * 432000`. Retain
 `genesis.bin`, the matching root and frozen Bank hash, the snapshot slot's
 own shreds, and continuous rooted data with status metadata from that slot
 onward. Incremental snapshots alone cannot start this reader.
+
+Check the retained full snapshot before enrolling a capture.
+
+```sh
+jetstreamer-node --probe-live-snapshot "$SNAPSHOT"
+```
+
+The probe reads a bounded prefix without extracting accounts. When it can
+decode the header it prints JSON with `slot`, `bank_epoch` and `storage_slots`.
+Exit 2 means the header is unreadable or incompatible. Exit 0 only clears
+this preliminary check. The writer repeats it before each restore, including
+when it selects a newer snapshot on restart. Full Bank and account hash
+verification and the independent ledger checks below are still required.
 
 Budget `--limit-ledger-size` in **shreds**, including the time to restore,
 replay, catch up and recover after outages. A ledger gap, a skipped history

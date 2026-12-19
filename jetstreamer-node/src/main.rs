@@ -5487,6 +5487,7 @@ fn usage(program: &str) -> String {
          \x20       --recover-unreceipted-root-cohort-only]\n\
          \x20      [--source-cohort-receipt=PATH | --unreceipted-recovery-evidence=PATH]\n\
          \x20      [--publish-through-epoch=N] [--require-local-slot-ranges=167] [--epoch141-strict-suffix]\n\
+         Check local snapshot: {program} --probe-live-snapshot FULL_ARCHIVE\n\
          Rooted capture: {program} --live-rooted PLAN.json SHA256\n\
          Requires a local history-enabled Agave ledger. See LIVE_ROOTED.md.\n\
          Read-only source diagnostic: {program} --probe-successor-boundary=SLOT\n\
@@ -20175,6 +20176,16 @@ async fn main() {
     // Protect the supervisor's private descriptor before spawning any children.
     let trace = replay_trace::ReplayTrace::inherited();
     let probe_args: Vec<_> = env::args().skip(1).collect();
+    if probe_args
+        .first()
+        .is_some_and(|arg| arg == "--probe-live-snapshot")
+    {
+        if let Err(error) = live_rooted::manifest::probe(&probe_args[1..]) {
+            eprintln!("snapshot probe: {error:#}");
+            exit(2);
+        }
+        return;
+    }
     if probe_args.first().is_some_and(|arg| arg == "--live-rooted") {
         if let Err(error) = live_rooted::run(&probe_args[1..]) {
             eprintln!("live rooted replay: {error:#}");

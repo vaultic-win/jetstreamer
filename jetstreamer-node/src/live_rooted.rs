@@ -22,6 +22,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 mod archive;
+pub(super) mod manifest;
 mod source;
 use archive::{Active, Receipt};
 use source::{Anchor, View};
@@ -257,6 +258,9 @@ fn snapshot_for(plan: &Plan, through: Slot) -> Result<PathBuf> {
 }
 
 fn backend(plan: &Plan, snapshot: &Path, start: Slot) -> Result<BankReplay> {
+    manifest::inspect(snapshot)
+        .with_context(|| format!("checking live snapshot {}", snapshot.display()))?
+        .require_v3()?;
     let admitted =
         validate_mainnet_genesis_in(&plan.ledger, &plan.scratch).map_err(anyhow::Error::msg)?;
     let ReplayBootstrap::Genesis {
@@ -519,7 +523,7 @@ fn follow(plan: &Plan, digest: &str) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn plan(home: &Path) -> Result<Plan> {
+    pub(super) fn plan(home: &Path) -> Result<Plan> {
         let mut plan: Plan = serde_json::from_value(serde_json::json!({
             "schema":"jetstreamer-live-rooted-v1",
             "first_epoch":1000,"ledger":home.join("ledger"),"scratch":home.join("scratch"),

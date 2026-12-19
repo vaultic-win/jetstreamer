@@ -1,0 +1,332 @@
+//! Cheap negative check before expanding a mainnet snapshot. The archive version
+//! stayed at 1.2.0 when Agave stopped writing fields required by 3.1.12.
+//! Never use this check as a substitute for Bank restore or hash verification.
+
+use super::{SLOTS, open_regular_nofollow};
+use agave_snapshots::{
+    ArchiveFormatDecompressor,
+    snapshot_archive_info::{FullSnapshotArchiveInfo, SnapshotArchiveInfoGetter},
+};
+use anyhow::{Context, Result, bail, ensure};
+use bincode::Options;
+use serde::{Deserialize, Serialize};
+use solana_accounts_db::{ancestors::AncestorsForSerialization, blockhash_queue::BlockhashQueue};
+use solana_runtime::rent_collector::RentCollector;
+use std::{
+    io::{self, BufReader, Read},
+    path::Path,
+};
+
+// Both Agave producers write version and Bank metadata before account files.
+// Cap even skipped tar data, plus the compressed input, independently.
+const LIMIT: u64 = 1 << 30;
+
+#[derive(Debug, Serialize)]
+pub(super) struct Header {
+    slot: u64,
+    bank_epoch: u64,
+    storage_slots: u64,
+}
+
+impl Header {
+    pub(super) fn require_v3(&self) -> Result<()> {
+        let expected = self.slot / SLOTS;
+        ensure!(
+            self.storage_slots > 0 && self.bank_epoch == expected,
+            "snapshot at slot {} is incompatible with Agave 3.1.12: Bank epoch {} (expected {}), {} legacy storage slots. Use a matching replay runtime and retained ledger",
+            self.slot,
+            self.bank_epoch,
+            expected,
+            self.storage_slots
+        );
+        Ok(())
+    }
+}
+
+// Fixed-int bincode wire prefix of SerializableVersionedBank. Keep variable
+// length fields typed. HardForks is a single Vec<(Slot, usize)> on the wire.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(Default, Serialize))]
+struct BankPrefix {
+    _queue: BlockhashQueue,
+    _ancestors: AncestorsForSerialization,
+    _hash: [u8; 32],
+    _parent_hash: [u8; 32],
+    _parent_slot: u64,
+    _forks: Vec<(u64, usize)>,
+    _transactions_ticks_signatures_capitalization_max_ticks: [u64; 5],
+    _hashes_per_tick: Option<u64>,
+    _ticks_per_slot: u64,
+    _ns_per_slot: u128,
+    _genesis_time: i64,
+    _slots_per_year: f64,
+    _accounts_data_len: u64,
+    slot: u64,
+    epoch: u64,
+    _height: u64,
+    _leader: [u8; 32],
+    _fees: u64,
+    _fee_calculator: u64,
+    _fee_governor: ([u64; 4], u8),
+    _collected_rent: u64,
+    _rent: RentCollector,
+    _schedule: (u64, u64, bool, u64, u64),
+    _inflation: [f64; 6],
+}
+
+fn integer(input: &mut impl Read) -> Result<u64> {
+    let mut buf = [0; 8];
+    input.read_exact(&mut buf)?;
+    Ok(u64::from_le_bytes(buf))
+}
+
+fn skip(input: &mut impl Read, count: u64, width: u64) -> Result<()> {
+    let len = count.checked_mul(width).context("Bank length overflow")?;
+    ensure!(
+        len <= LIMIT && io::copy(&mut input.take(len), &mut io::sink())? == len,
+        "truncated or oversized Bank field"
+    );
+    Ok(())
+}
+
+fn bank(mut input: impl Read, expected: u64) -> Result<Header> {
+    let prefix: BankPrefix = bincode::options()
+        .with_fixint_encoding()
+        .with_limit(4 << 20)
+        .deserialize_from(&mut input)?;
+    ensure!(prefix.slot == expected, "Bank slot differs from archive");
+
+    // Stakes<Delegation>. Avoid allocating the vote and delegation maps.
+    // Each vote has a key, stake, lamports, byte vector, owner, executable
+    // flag and rent epoch. Each delegation has two keys and four 8-byte fields.
+    let votes = integer(&mut input)?;
+    ensure!(votes <= 1_000_000, "oversized vote map");
+    for _ in 0..votes {
+        skip(&mut input, 1, 32 + 8 + 8)?;
+        let bytes = integer(&mut input)?;
+        skip(&mut input, bytes, 1)?;
+        skip(&mut input, 1, 32 + 1 + 8)?;
+    }
+    let delegations = integer(&mut input)?;
+    skip(&mut input, delegations, 32 + 32 + 4 * 8)?;
+    skip(&mut input, 2, 8)?; // unused, epoch
+    let history = integer(&mut input)?;
+    skip(&mut input, history, 4 * 8)?;
+    // UnusedAccounts and unused_epoch_stakes. The latter must be empty.
+    for width in [32, 32, 40] {
+        let count = integer(&mut input)?;
+        skip(&mut input, count, width)?;
+    }
+    ensure!(integer(&mut input)? == 0, "unsupported epoch stakes");
+    let _: bool = bincode::deserialize_from(&mut input)?; // is_delta
+
+    // AccountsDbFields starts with slot -> Vec<(id, current_len)>.
+    let storage_slots = integer(&mut input)?;
+    ensure!(storage_slots <= LIMIT / 32, "oversized storage map");
+    for _ in 0..storage_slots {
+        ensure!(integer(&mut input)? <= expected, "future storage slot");
+        ensure!(integer(&mut input)? == 1, "expected one storage per slot");
+        skip(&mut input, 2, 8)?;
+    }
+    let _write_version = integer(&mut input)?;
+    ensure!(integer(&mut input)? == expected, "wrong AccountsDb slot");
+    Ok(Header {
+        slot: expected,
+        bank_epoch: prefix.epoch,
+        storage_slots,
+    })
+}
+
+pub(super) fn inspect(path: &Path) -> Result<Header> {
+    let info = FullSnapshotArchiveInfo::new_from_path(path.to_owned())?;
+    let input = BufReader::new(open_regular_nofollow(path)?.take(LIMIT));
+    let stream = ArchiveFormatDecompressor::new(info.archive_format(), input)?;
+    let mut archive = tar::Archive::new(stream.take(LIMIT));
+    let target = format!("snapshots/{0}/{0}", info.slot());
+    let mut version = false;
+    // Agave writes short paths with sparse handling disabled. Don't let tar
+    // collect unbounded extension payloads before yielding the next member.
+    for entry in archive.entries()?.raw(true).take(16) {
+        let mut entry = entry?;
+        let kind = entry.header().entry_type();
+        ensure!(kind.is_file() || kind.is_dir(), "unexpected tar entry");
+        let name = entry.path()?;
+        if name == Path::new("version") {
+            ensure!(
+                !version && kind.is_file() && entry.size() == 5,
+                "invalid version entry"
+            );
+            let mut v = [0; 5];
+            entry.read_exact(&mut v)?;
+            ensure!(&v == b"1.2.0", "unsupported snapshot version");
+            version = true;
+        } else if name == Path::new(&target) {
+            ensure!(version && kind.is_file(), "invalid Bank entry");
+            return bank(BufReader::new(entry.take(LIMIT)), info.slot())
+                .context("reading snapshot Bank manifest");
+        } else if name.starts_with("accounts") {
+            break;
+        }
+    }
+    bail!("missing {target} in snapshot metadata prefix")
+}
+
+pub(crate) fn probe(args: &[String]) -> Result<()> {
+    let [file] = args else {
+        bail!("expected --probe-live-snapshot FULL_ARCHIVE");
+    };
+    let header = inspect(Path::new(file))?;
+    println!("{}", serde_json::to_string(&header)?);
+    header.require_v3()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agave_snapshots::ArchiveFormat;
+    use solana_runtime::{
+        bank::Bank, genesis_utils::create_genesis_config_with_leader,
+        snapshot_bank_utils::bank_to_full_snapshot_archive,
+    };
+
+    #[test]
+    fn pinned_agave_full_archive_with_votes_and_accounts() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let genesis = create_genesis_config_with_leader(
+            1_000_000_000,
+            &solana_pubkey::Pubkey::new_unique(),
+            1_000_000_000,
+        );
+        let bank = Bank::new_for_tests(&genesis.genesis_config);
+        bank.fill_bank_with_ticks_for_tests();
+        bank.freeze();
+        let archive = bank_to_full_snapshot_archive(
+            dir.path(),
+            &bank,
+            None,
+            dir.path(),
+            dir.path(),
+            ArchiveFormat::TarLz4,
+        )?;
+        let h = inspect(archive.path())?;
+        assert_eq!(h.slot, bank.slot());
+        assert_eq!(h.bank_epoch, bank.epoch());
+        h.require_v3()
+    }
+
+    const SLOT: u64 = 483_198_270;
+
+    fn manifest(epoch: u64, storage: bool) -> Vec<u8> {
+        let mut bank = bincode::serialize(&BankPrefix {
+            slot: SLOT,
+            epoch,
+            _hashes_per_tick: Some(12_500),
+            _forks: vec![(100, 1)],
+            ..BankPrefix::default()
+        })
+        .unwrap();
+        // Empty vote accounts, delegations, two stake counters, history,
+        // three unused collections, unused epoch stakes and is_delta.
+        bank.extend([0; 9 * 8 + 1]);
+        let mut map = std::collections::BTreeMap::new();
+        if storage {
+            map.insert(SLOT - 1, vec![(123_u64, 4096_u64)]);
+        }
+        bank.extend(bincode::serialize(&(map, 0_u64, SLOT)).unwrap());
+        bank
+    }
+
+    #[test]
+    fn rejects_missing_storage_and_zero_epoch_independently() -> Result<()> {
+        for (epoch, storage) in [
+            (0, false),
+            (SLOT / SLOTS, false),
+            (0, true),
+            (SLOT / SLOTS, true),
+        ] {
+            let bytes = manifest(epoch, storage);
+            let header = bank(&bytes[..], SLOT)?;
+            assert_eq!(header.bank_epoch, epoch);
+            assert_eq!(header.storage_slots, u64::from(storage));
+            assert_eq!(header.require_v3().is_ok(), storage && epoch != 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fails_on_wrong_slot_truncation_and_length_overflow() {
+        let mut data = manifest(SLOT / SLOTS, true);
+        assert!(bank(&data[..], SLOT + 1).is_err());
+        for end in [0, 1, data.len() / 2, data.len() - 1] {
+            assert!(bank(&data[..end], SLOT).is_err());
+        }
+        *data.last_mut().unwrap() ^= 1;
+        assert!(bank(&data[..], SLOT).is_err());
+        assert!(skip(&mut io::repeat(0), u64::MAX, 96).is_err());
+        assert!(skip(&mut io::repeat(0), LIMIT + 1, 1).is_err());
+    }
+
+    #[test]
+    fn rejects_tar_extensions_before_reading_their_payload() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join(format!(
+            "snapshot-{SLOT}-{}.tar.zst",
+            solana_hash::Hash::new_unique()
+        ));
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::GNULongName);
+        h.set_size(LIMIT);
+        h.set_cksum();
+        std::fs::write(&file, zstd::stream::encode_all(&h.as_bytes()[..], 1)?)?;
+        assert_eq!(
+            inspect(&file).unwrap_err().to_string(),
+            "unexpected tar entry"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn zstd_probe_is_read_only_and_rejects_incompatible_archive() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join(format!(
+            "snapshot-{SLOT}-{}.tar.zst",
+            solana_hash::Hash::new_unique()
+        ));
+        let mut tar = tar::Builder::new(Vec::new());
+        for (path, data) in [
+            ("version".to_owned(), b"1.2.0".to_vec()),
+            ("snapshots/status_cache".to_owned(), vec![0; 2048]),
+            (format!("snapshots/{SLOT}/{SLOT}"), manifest(0, false)),
+        ] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(data.len() as u64);
+            h.set_cksum();
+            tar.append_data(&mut h, path, &data[..])?;
+        }
+        let compressed = zstd::stream::encode_all(&tar.into_inner()?[..], 1)?;
+        std::fs::write(&file, &compressed)?;
+        let err = probe(&[file.to_str().unwrap().to_owned()]).unwrap_err();
+        assert!(
+            err.to_string().contains("0 legacy storage slots"),
+            "{err:#}"
+        );
+        assert_eq!(std::fs::read(&file)?, compressed);
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        let mut plan = super::super::tests::plan(dir.path())?;
+        plan.first_epoch = 1119;
+        plan.snapshot = file.clone();
+        // A restart also passes through backend(), even if the validator
+        // selected a newer snapshot since this plan was first enrolled.
+        let err = super::super::backend(&plan, &file, 483_408_000)
+            .err()
+            .expect("must reject before genesis validation or unpacking");
+        assert!(err.to_string().contains("0 legacy storage slots"));
+        assert_eq!(std::fs::read_dir(&plan.scratch)?.count(), 0);
+        let alias = plan.ledger.join(file.file_name().unwrap());
+        std::os::unix::fs::symlink(&file, &alias)?;
+        assert!(inspect(&alias).is_err());
+        assert!(probe(&[]).is_err());
+        assert!(probe(&["x".to_owned(), "y".to_owned()]).is_err());
+        Ok(())
+    }
+}
