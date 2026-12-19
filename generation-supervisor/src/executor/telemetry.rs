@@ -712,6 +712,81 @@ mod tests {
     }
 
     #[test]
+    fn recorder_capacity_failure_survives_a_later_channel_close() {
+        let signature = bs58::encode([7; 64]).into_string();
+        let location = "horizon: transaction conversion failed at slot 118401551 index 172";
+        let detail = "instruction.accounts: length 274 exceeds inline capacity 255";
+        let failure = format!("{location} sig Some({signature}): {detail}");
+        let closed = "error: ready entry channel closed: sending on a disconnected channel";
+        let input =
+            format!("thread 'readyEntries' panicked at private/path:1:2:\n{failure}\n{closed}\n");
+        let job = Counters::new(&Action::Replay);
+        stream(input.as_bytes(), job.clone(), false, true);
+        let state = job.lock().unwrap();
+        assert_eq!(
+            state.replay_stderr,
+            format!(
+                "thread '[redacted]' panicked at [redacted]\n{location} sig [redacted]: {detail}\n{closed}"
+            )
+        );
+        assert!(safe_replay_stderr(&state.replay_stderr));
+        assert!(crate::repair::provider::safe(&state.replay_stderr));
+        assert!(!safe_replay_stderr(&failure));
+        assert_eq!(state.replay_hint, ReplayHint::Unknown);
+        assert!(state.execution_mismatch.is_none());
+    }
+
+    #[test]
+    fn recorder_capacity_parser_accepts_only_complete_bounded_instruction_errors() {
+        let sig = bs58::encode([5; 64]).into_string();
+        let line = format!(
+            "horizon: transaction conversion failed at slot 7 index 0 sig Some({sig}): message.instructions.bytes: length 1233 exceeds inline capacity 1232"
+        );
+        for field in [
+            "instruction.accounts",
+            "instruction.data",
+            "message.instructions",
+            "message.instructions.bytes",
+        ] {
+            let input = line.replace("message.instructions.bytes", field);
+            let mut output = String::new();
+            redact::append(&mut output, input.as_bytes());
+            assert_eq!(output, input.replace(&format!("Some({sig})"), "[redacted]"));
+            assert!(safe_replay_stderr(&output));
+        }
+        for bad in [
+            line.replace(&sig, "secret"),
+            line.replace(&sig, &bs58::encode([5; 63]).into_string()),
+            line.replace("slot 7", "slot 07"),
+            line.replace("index 0", "index 18446744073709551616"),
+            line.replace("1233", "1232"),
+            line.replace("1232", "-1"),
+            line.replace("message.instructions.bytes", "private"),
+            line.replace("sig ", "sig\t"),
+            format!("{line} extra"),
+            format!("private {line}"),
+        ] {
+            let mut output = String::new();
+            redact::append(&mut output, bad.as_bytes());
+            assert!(output.is_empty());
+            assert!(!safe_replay_stderr(&bad));
+        }
+        for (action, stderr, terminated) in [
+            (Counters::new(&Action::Replay), true, false),
+            (Counters::new(&Action::Replay), false, true),
+            (job(false), true, true),
+        ] {
+            let input = if terminated {
+                format!("{line}\n")
+            } else {
+                line.clone()
+            };
+            stream(input.as_bytes(), action.clone(), false, stderr);
+            assert!(action.lock().unwrap().replay_stderr.is_empty());
+        }
+    }
+
+    #[test]
     fn replay_queue_diagnostics_require_exact_safe_messages() {
         for text in [
             "error: ready entry channel closed: sending on a disconnected channel",

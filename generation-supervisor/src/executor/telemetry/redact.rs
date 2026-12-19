@@ -150,12 +150,50 @@ fn diagnostic(line: &str) -> bool {
     .any(|p| line.starts_with(p))
 }
 
+// The recorder can panic flushing an earlier slot. Its sender may then
+// report only a disconnected channel. Keep the recorder's own coordinates
+// and bounds without forwarding a signature or general panic text.
+fn instruction_capacity(line: &str) -> Option<String> {
+    const PREFIX: &str = "horizon: transaction conversion failed at slot ";
+    let (slot, rest) = line.strip_prefix(PREFIX)?.split_once(" index ")?;
+    let (index, rest) = rest.split_once(" sig ")?;
+    let (sig, rest) = rest.split_once(": ")?;
+    if sig != MASK {
+        let encoded = sig.strip_prefix("Some(")?.strip_suffix(')')?;
+        let mut bytes = [0; 64];
+        if !(64..=88).contains(&encoded.len())
+            || bs58::decode(encoded).onto(&mut bytes).ok()? != bytes.len()
+        {
+            return None;
+        }
+    }
+    let (field, rest) = rest.split_once(": length ")?;
+    if !matches!(
+        field,
+        "instruction.accounts"
+            | "instruction.data"
+            | "message.instructions"
+            | "message.instructions.bytes"
+    ) {
+        return None;
+    }
+    let (len, max) = rest.split_once(" exceeds inline capacity ")?;
+    if ![slot, index, len, max].into_iter().all(number)
+        || len.parse::<u64>().ok()? <= max.parse::<u64>().ok()?
+    {
+        return None;
+    }
+    Some(format!(
+        "{PREFIX}{slot} index {index} sig {MASK}: {field}: length {len} exceeds inline capacity {max}"
+    ))
+}
+
 fn render(text: &str) -> Option<String> {
     let line = plain(text)?;
     let line = line.trim_matches([' ', '\t']);
     let panic = line.starts_with("thread '") && line.contains("' panicked at ");
     if !panic && !diagnostic(line) {
-        return None;
+        return instruction_capacity(line);
     }
     if line.chars().any(|c| c.is_control() && c != '\t') {
         return None;
