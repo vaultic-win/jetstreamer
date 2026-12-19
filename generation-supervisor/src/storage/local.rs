@@ -1,4 +1,5 @@
 //! Linux managed trees. Use only the opened root and no-crossing descriptor lookups.
+pub(super) mod agave;
 pub(crate) mod disposable;
 use super::*;
 use std::{
@@ -1096,6 +1097,19 @@ enum CensusRequest {
     Lane(LaneRequest),
     Held(HeldRequest),
     Closed(ClosedRequest),
+    Agave(AgaveRequest),
+}
+
+// A separate wire shape keeps ordinary artifact scans link-free. The
+// privileged side derives every input inode, including both ends of aliases.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgaveRequest {
+    canonical_root: PathBuf,
+    agave_v1: Uuid,
+    directory: Identity,
+    archive_name: String,
+    bootstrap_slot: u64,
 }
 
 // A live output directory may also contain the *next* active epoch. Limit
@@ -1138,6 +1152,19 @@ fn parse_request(bytes: &[u8]) -> Result<CensusRequest> {
     let root = match &request {
         CensusRequest::Artifact(r) => {
             ensure!(!r.artifact.is_nil(), "invalid artifact ID");
+            &r.canonical_root
+        }
+        CensusRequest::Agave(r) => {
+            let fields: serde_json::Value = serde_json::from_slice(bytes)?;
+            ensure!(
+                fields["directory"].is_object()
+                    && !r.agave_v1.is_nil()
+                    && r.directory.inode != 0
+                    && r.directory.mount != 0
+                    && r.bootstrap_slot > 0,
+                "invalid Agave census request"
+            );
+            agave::validate_archive(&r.archive_name, r.bootstrap_slot)?;
             &r.canonical_root
         }
         CensusRequest::Held(r) => {
@@ -1261,6 +1288,12 @@ type CensusIds = BTreeSet<(u64, u64)>;
 fn census_tree(request: &CensusRequest, uid: u32) -> Result<(PathBuf, CensusIds)> {
     let (root, name, expected, missing_ok) = match request {
         CensusRequest::Artifact(r) => (&r.canonical_root, r.artifact.to_string(), None, true),
+        CensusRequest::Agave(r) => (
+            &r.canonical_root,
+            r.agave_v1.to_string(),
+            Some(&r.directory),
+            false,
+        ),
         CensusRequest::Held(r) => (
             &r.canonical_root,
             r.held_v1.to_string(),
@@ -1325,7 +1358,9 @@ fn census_tree(request: &CensusRequest, uid: u32) -> Result<(PathBuf, CensusIds)
             ensure!(&identity(&dir)? == expected, "lane directory replaced");
         }
         ids.insert((m.dev(), m.ino()));
-        if matches!(request, CensusRequest::Held(_)) {
+        if let CensusRequest::Agave(r) = request {
+            ids = agave::census(&dir, &r.archive_name, r.bootstrap_slot, uid)?;
+        } else if matches!(request, CensusRequest::Held(_)) {
             // Derive inodes inside the caller's private UUID directory. Never
             // accept inode lists, follow links, open data, or descend a tree.
             let members = recovery_tree(&dir, uid)?;
@@ -1399,6 +1434,35 @@ pub(super) fn check_processes(target: &Path, manifest: &Manifest) -> Result<()> 
         )?,
     };
     checked_helper(&serde_json::to_vec(&CensusRequest::Artifact(request))?)
+}
+
+pub(super) fn check_agave_processes(
+    target: &Path,
+    manifest: &Manifest,
+    archive_name: &str,
+    bootstrap_slot: u64,
+) -> Result<()> {
+    if unsafe { libc::geteuid() } == 0 {
+        return check_processes(target, manifest);
+    }
+    let body = CensusRequest::Agave(AgaveRequest {
+        canonical_root: target.parent().context("no cache parent")?.to_owned(),
+        agave_v1: Uuid::parse_str(
+            target
+                .file_name()
+                .and_then(|v| v.to_str())
+                .context("no cache ID")?,
+        )?,
+        directory: manifest
+            .0
+            .first()
+            .context("empty cache census")?
+            .identity()
+            .clone(),
+        archive_name: archive_name.into(),
+        bootstrap_slot,
+    });
+    checked_helper(&serde_json::to_vec(&body)?)
 }
 
 pub(super) fn check_held_processes(
@@ -1535,6 +1599,52 @@ mod privilege_tests {
     use super::*;
     use serde_json::json;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn agave_census_is_separate_read_only_and_directory_bound() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("private");
+        crate::state::private(&root)?;
+        let id = Uuid::new_v4();
+        let path = root.join(id.to_string());
+        crate::state::private(&path)?;
+        let dir = private_root(&path)?;
+        let run = path.join("scratch/accounts-run");
+        let farm = run.join("snapshot/42");
+        fs::create_dir_all(&farm)?;
+        let source = run.join("41.1");
+        fs::write(&source, b"fixture")?;
+        fs::hard_link(&source, farm.join("41.1"))?;
+        let uid = unsafe { libc::geteuid() };
+        let check =
+            |v: &serde_json::Value| census_tree(&parse_request(&serde_json::to_vec(v)?)?, uid);
+        let original = json!({"canonical_root":root,"artifact":id});
+        assert!(check(&original).is_err());
+        let msg = json!({"canonical_root":root,"agave_v1":id,"directory":identity(&dir)?,
+            "archive_name":"snapshot-42-11111111111111111111111111111111.tar.zst","bootstrap_slot":42});
+        let (target, ids) = check(&msg)?;
+        assert_eq!(target, path);
+        let meta = source.metadata()?;
+        assert_eq!(meta.nlink(), 2);
+        assert!(ids.contains(&(meta.dev(), meta.ino())));
+        assert_eq!(ids.len(), 6);
+        for (field, value) in [
+            ("agave_v1", json!(Uuid::nil())),
+            ("agave_v1", json!(Uuid::new_v4())),
+            ("artifact", json!(id)),
+            ("missing_ok", json!(true)),
+            ("bootstrap_slot", json!(43)),
+            ("archive_name", json!("../unsafe")),
+            ("directory", json!(identity(&private_root(&root)?)?)),
+        ] {
+            let mut bad = msg.clone();
+            bad[field] = value;
+            assert!(check(&bad).is_err(), "{field}");
+        }
+        fs::hard_link(source, temp.path().join("foreign"))?;
+        assert!(check(&msg).is_err());
+        Ok(())
+    }
 
     #[test]
     fn closed_census_derives_only_the_bound_file_in_a_private_parent() -> Result<()> {

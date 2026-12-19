@@ -2502,6 +2502,48 @@ fn private_tail_covered(c: &Connection, e: &Epoch, resuming: bool) -> Result<boo
 }
 
 mod retirement;
+
+fn close_agave_cache(
+    db: &State,
+    store: &Store<'_>,
+    entries: &[storage::StorageSummary],
+    e: &Epoch,
+    drain: &str,
+    until: i64,
+) -> Result<()> {
+    let creator = format!("e{}-a{}", e.epoch, e.attempt);
+    ensure!(e.artifacts.len() == 3, "missing Agave replay assignment");
+    // Validate every role before touching any of the sibling pins. A
+    // concurrent delivery may already have retired the output directory.
+    for (&id, kind) in e
+        .artifacts
+        .iter()
+        .zip([Kind::Snapshot, Kind::Cache, Kind::Archive])
+    {
+        ensure!(
+            entries.iter().any(|row| row.id == id
+                && row.kind == kind
+                && row.epoch == e.epoch
+                && row.creator == creator
+                && row.node == db.config.node),
+            "wrong managed Agave artifact"
+        );
+    }
+    let cache = e.artifacts[1];
+    if entries
+        .iter()
+        .any(|row| row.id == cache && row.phase == storage::Phase::Writing)
+    {
+        landed::prepare_agave_cache(db, store, e, drain, until)?;
+        store.close(cache)?;
+    }
+    ensure!(
+        now() < until && !db.paused()? && !get::<bool>(&db.conn, "drain")?.unwrap_or(false),
+        "Agave cache closure interrupted"
+    );
+    Ok(())
+}
+
 fn retire(
     db: &State,
     cfg: &Config,
@@ -2573,12 +2615,24 @@ fn retire(
         }
         if let Some(ref drain) = completed {
             let s = store(db)?;
+            let agave = replay::modern_epoch(n) && e.profile != stream::PROFILE;
+            if agave {
+                let result = if release.exclusive.contains(&n) && cfg.assigned.contains(&n) {
+                    close_agave_cache(db, &s, &entries, &e, drain, release.valid_until)
+                } else {
+                    Err(anyhow::anyhow!("Agave replay outside current assignment"))
+                };
+                // A busy cache must not starve other epochs or the storage sweep.
+                if !gate(&db.conn, &format!("agave_cache:{n}"), result)? {
+                    continue;
+                }
+            }
             for &id in &e.artifacts[..2] {
                 let row = entries
                     .iter()
                     .find(|r| r.id == id && r.creator == creator)
                     .context("wrong cache binding")?;
-                if row.phase == storage::Phase::Writing {
+                if row.phase == storage::Phase::Writing && !(agave && row.kind == Kind::Cache) {
                     s.close(id)?;
                 }
                 if matches!(

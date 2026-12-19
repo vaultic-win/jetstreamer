@@ -817,6 +817,104 @@ impl<'a> Store<'a> {
         self.path(id)
     }
 
+    // Only the producing replay owns this cache. Never generalize this to
+    // recovery inputs, a registered lane, an output or an abandoned attempt.
+    pub(crate) fn normalize_agave_cache(
+        &self,
+        e: &crate::state::Epoch,
+        basename: &str,
+        slot: u64,
+        drain: &str,
+        until: i64,
+    ) -> Result<()> {
+        let id = *e.artifacts.get(1).context("missing cache")?;
+        let mut a = self.load(id)?;
+        ensure!(
+            a.kind == Kind::Cache
+                && a.epoch == e.epoch
+                && a.phase == Writing
+                && a.creator == format!("e{}-a{}", e.epoch, e.attempt)
+                && a.consumers.len() == 1
+                && a.consumers.contains(&a.creator)
+                && a.released.is_empty()
+                && a.proofs.is_empty()
+                && a.manifest.0.is_empty()
+                && a.epoch_dir.is_some()
+                && a.lane.is_none()
+                && a.checkout.is_none()
+                && a.set.is_none(),
+            "Agave cache is shared or changed"
+        );
+        let path = self.disk_path(&a);
+        let (parent, name) = self.location(&a)?;
+        self.verify_dir(&a)?;
+        let uuid = id.to_string();
+        let artifacts = serde_json::to_string(&e.artifacts)?;
+        // A single SQLite snapshot per unlink. Delivery can advance the epoch
+        // concurrently, but cannot replace any member of the replay attempt.
+        let fence = std::cell::RefCell::new(self.db.prepare(
+            r#"SELECT EXISTS(SELECT 1 FROM storage_nodes WHERE node=?1 AND generation=?2)
+                AND (SELECT v FROM settings WHERE k='generation')=CAST(?2 AS TEXT)
+                AND (SELECT v FROM settings WHERE k='mode')='"execute"'
+                AND (SELECT v FROM settings WHERE k='pause')='false'
+                AND NOT EXISTS(SELECT 1 FROM settings WHERE k='drain' AND v!='false')
+                AND EXISTS(SELECT 1 FROM storage_artifacts WHERE node=?1 AND id=?3 AND version=?4)
+                AND EXISTS(SELECT 1 FROM epochs WHERE epoch=?5
+                    AND json_extract(data,'$.attempt')=?6 AND json_extract(data,'$.artifacts')=?7
+                    AND json_extract(data,'$.held')=0 AND json_extract(data,'$.imported')=0)
+                AND NOT EXISTS(SELECT 1 FROM effects WHERE epoch=?5 AND result IS NULL AND kind!='local_checks')"#
+        )?);
+        let check_version = |artifact: &Artifact| -> Result<()> {
+            ensure!(
+                self.db.is_autocommit()
+                    && now() < until
+                    && fence.borrow_mut().query_row::<bool, _, _>(
+                        params![
+                            self.node,
+                            self.generation,
+                            uuid,
+                            artifact.version,
+                            e.epoch,
+                            e.attempt,
+                            artifacts
+                        ],
+                        |r| r.get(0)
+                    )?,
+                "Agave cache authority or attempt changed"
+            );
+            self.verify_dir(artifact)
+        };
+        check_version(&a)?;
+        self.save(&mut a, Writing, "Agave cache alias review", drain)?;
+        let check = || check_version(&a);
+        let count = local::agave::normalize(
+            &parent,
+            &name,
+            basename,
+            slot,
+            |m| {
+                check()?;
+                ensure!(
+                    m.0.first().map(local::Entry::identity) == a.dir.as_ref(),
+                    "Agave cache replaced"
+                );
+                #[cfg(test)]
+                if let Some(probe) = self.probe {
+                    return probe(&path);
+                }
+                local::check_agave_processes(&path, m, basename, slot)
+            },
+            check,
+        )?;
+        check()?;
+        self.save(
+            &mut a,
+            Writing,
+            "Agave cache aliases checked",
+            &serde_json::json!({"drain":drain,"redundant_names":count}).to_string(),
+        )
+    }
+
     pub fn close(&self, id: Uuid) -> Result<String> {
         let mut a = self.load(id)?;
         ensure!(

@@ -234,6 +234,85 @@ impl Archive {
     }
 }
 
+/// A delivery can already own the output. Select the producing operation
+/// by its durable drain, since an interrupted launch can reuse the attempt.
+/// The original cache receipt must have a durable copy outside the cache.
+pub(in crate::engine) fn prepare_agave_cache(
+    db: &State,
+    store: &Store<'_>,
+    e: &Epoch,
+    drain: &str,
+    until: i64,
+) -> Result<()> {
+    let c = &db.conn;
+    let n = e.epoch;
+    let [snapshot, cache, output]: [Uuid; 3] = e.artifacts.as_slice().try_into()?;
+    ensure!(
+        replay::modern_epoch(n)
+            && e.profile == replay::AGAVE_V3
+            && !e.imported
+            && !e.held
+            && e.attempt > 0
+            && e.private_tail.is_none(),
+        "not a managed Agave singleton"
+    );
+    let (id, raw): (String, String) = c.query_row(
+        "SELECT f.id,f.result FROM evidence d JOIN effects f
+           ON f.id=json_extract(d.data,'$.id') AND f.epoch=d.epoch
+         WHERE d.epoch=? AND d.kind='drain' AND d.sha=? AND f.kind='warmup'
+           AND json_extract(f.spec,'$.attempt')=?",
+        params![n, drain, e.attempt],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let order = effect(db, id.parse()?)?;
+    let result: ResultFile = serde_json::from_str(&raw)?;
+    let plan = &order.plan;
+    ensure!(
+        matches!(order.action, Action::Replay)
+            && order.node == db.config.node
+            && order.attempt == e.attempt
+            && plan.epoch == n
+            && plan.storage.is_some()
+            && plan.private_tail.is_none()
+            && plan.snapshot_dir() == store.recorded_path(snapshot)?
+            && plan.cache_path() == store.attempt_path(cache, Kind::Cache, e)?
+            && plan.output_dir() == store.recorded_path(output)?
+            && result.exit == Some(0)
+            && result.safe
+            && result.error.is_none()
+            && result.replay_failure.is_none(),
+        "unproven Agave replay"
+    );
+    let ops = local::open_dir(&local::private_root(&db.dir)?, "ops")?;
+    let receipts = Archive::capture(&ops, &order.dir, &id, Some(&order))?;
+    receipts.verify(c, &order, &raw, true)?;
+    let archive: replay::Archive = serde_json::from_value(result.result)?;
+    let saved = receipts.document("archive-batch.json")?;
+    let proof: Value = serde_json::from_str(saved)?;
+    let slot = plan.runtime_selection()?["bootstrap_slot"]
+        .as_u64()
+        .context("missing bootstrap")?;
+    ensure!(
+        sha(receipts.document("drain.json")?) == drain
+            && archive.receipt.path == plan.cache_path().join("agave-receipt.json")
+            && archive.transaction_id == sha(saved)
+            && proof["schema"] == "jetstreamer-agave-singleton-receipt-v1"
+            && proof["epoch"] == n
+            && proof["bootstrap_slot"] == slot
+            && proof["plan_sha256"] == sha(serde_json::to_vec(plan)?)
+            && proof["archive_sha256"] == archive.sha256
+            && proof["archive_path"] == json!(plan.archive_path())
+            && proof["archive"] == json!(archive.identity),
+        "Agave receipt does not match replay"
+    );
+    let snapshot_path = plan.snapshot_path();
+    let basename = snapshot_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("bootstrap name")?;
+    store.normalize_agave_cache(e, basename, slot, drain, until)
+}
+
 // A reader can pin arbitrary independent evidence, even if its basename
 // also appears in a guardian directory. Playback reports and the public
 // inventory are siblings of the accepted local and remote documents.
@@ -557,40 +636,12 @@ mod tests {
 
     const N: u64 = 296;
 
-    fn setup(diagnostic: bool) -> Result<(TempDir, State, Order, Value)> {
-        let (tmp, mut plan, snapshot) = replay::tests::diagnostic_fixture()?;
-        let db = State::open(
-            &tmp.path().join("state"),
-            Some(Campaign::new(node()?, N, N, tmp.path().join("artifacts"))?),
-            true,
-        )?;
-        let id = Uuid::new_v4();
-        let output = tmp.path().join("output");
-        private(&output)?;
-        let proof = r2::test_landing(tmp.path(), &output)?;
-        db.conn.execute(
-            "INSERT INTO landings VALUES(?,'landed',?,?)",
-            params![N, now(), proof.to_string()],
-        )?;
-        let mut epoch = db.epoch(N)?;
-        epoch.attempt = 1;
-        plan.epoch = N;
-        let action = if diagnostic {
-            plan.root = db.dir.join(format!("diagnostics/epoch-{N}/{id}"));
-            Action::DiagnosticReplay {
-                snapshot: Box::new(snapshot),
-                stall_timeout_secs: None,
-            }
-        } else {
-            plan.root = db.dir.join(format!("attempts/{N}-1"));
-            private(&plan.root)?;
-            plan.storage = Some(replay::StorageDirs {
-                snapshot: tmp.path().join("snapshot"),
-                cache: tmp.path().join("cache"),
-                output,
-            });
-            Action::Replay
-        };
+    fn make_operation(
+        db: &State,
+        id: Uuid,
+        plan: ReplayPlan,
+        action: Action,
+    ) -> Result<(Order, ResultFile)> {
         let o = Order {
             id,
             generation: db.generation,
@@ -626,18 +677,57 @@ mod tests {
             matched: true,
             remote: false,
         };
-        let mut result = ResultFile {
+        let result = ResultFile {
             id,
             owner,
             spec_sha256: o.digest()?,
             exit: Some(0),
             safe: true,
-            result: json!({"diagnostic":diagnostic}),
+            result: Value::Null,
             replay_failure: None,
             error: None,
             observed: now(),
         };
+        Ok((o, result))
+    }
+
+    fn setup(diagnostic: bool) -> Result<(TempDir, State, Order, Value)> {
+        let (tmp, mut plan, snapshot) = replay::tests::diagnostic_fixture()?;
+        let db = State::open(
+            &tmp.path().join("state"),
+            Some(Campaign::new(node()?, N, N, tmp.path().join("artifacts"))?),
+            true,
+        )?;
+        let id = Uuid::new_v4();
+        let output = tmp.path().join("output");
+        private(&output)?;
+        let proof = r2::test_landing(tmp.path(), &output)?;
+        db.conn.execute(
+            "INSERT INTO landings VALUES(?,'landed',?,?)",
+            params![N, now(), proof.to_string()],
+        )?;
+        let mut epoch = db.epoch(N)?;
+        epoch.attempt = 1;
+        plan.epoch = N;
+        let action = if diagnostic {
+            plan.root = db.dir.join(format!("diagnostics/epoch-{N}/{id}"));
+            Action::DiagnosticReplay {
+                snapshot: Box::new(snapshot),
+                stall_timeout_secs: None,
+            }
+        } else {
+            plan.root = db.dir.join(format!("attempts/{N}-1"));
+            private(&plan.root)?;
+            plan.storage = Some(replay::StorageDirs {
+                snapshot: tmp.path().join("snapshot"),
+                cache: tmp.path().join("cache"),
+                output,
+            });
+            Action::Replay
+        };
+        let (o, mut result) = make_operation(&db, id, plan, action)?;
         let kind = if diagnostic {
+            result.result = json!({"diagnostic":true});
             "diagnostic"
         } else {
             let path = o.plan.archive_path();
@@ -709,6 +799,119 @@ mod tests {
         epoch.phase = Phase::Landed;
         db.save(&mut epoch, "test")?;
         Ok((tmp, db, o, proof))
+    }
+
+    #[test]
+    fn agave_cache_requires_proven_replay_custody_and_preserves_the_archive() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let n = 1001;
+        let db = State::open(
+            &root.path().join("state"),
+            Some(Campaign::new(node()?, n, n, root.path().join("data"))?),
+            true,
+        )?;
+        let mut e = db.epoch(n)?;
+        e.profile = replay::AGAVE_V3.into();
+        e.transition(Phase::Planned, "test")?;
+        allocate(&db, &mut e)?;
+        let mut s = store(&db)?;
+        let cache = e.artifacts[1];
+        let storage = replay::StorageDirs {
+            snapshot: s.path(e.artifacts[0])?,
+            cache: s.path(cache)?,
+            output: s.path(e.artifacts[2])?,
+        };
+        let (_tmp, plan, archive, snapshot) = replay::tests::audit_fixture_in(Some(storage))?;
+        let id = Uuid::new_v4();
+        let (o, mut result) = make_operation(&db, id, plan, Action::Replay)?;
+        result.result = json!(archive);
+        db.conn.execute(
+            "INSERT INTO effects VALUES(?,?,?,?,'warmup',?,NULL)",
+            params![
+                id.to_string(),
+                n,
+                o.generation,
+                o.issued,
+                serde_json::to_string(&o)?
+            ],
+        )?;
+        publish(&o.dir.join("order.json"), &serde_json::to_vec(&o)?)?;
+        publish(&o.dir.join("result.json"), &serde_json::to_vec(&result)?)?;
+        publish(
+            &o.dir.join("owner.json"),
+            &serde_json::to_vec(&result.owner)?,
+        )?;
+        let slot = o.plan.runtime_selection()?["bootstrap_slot"]
+            .as_u64()
+            .unwrap();
+        let accounts = o.plan.cache_path().join("scratch/accounts-run");
+        let farm = accounts.join("snapshot").join(slot.to_string());
+        fs::create_dir_all(&farm)?;
+        let original = accounts.join("1.3");
+        let alias = farm.join("1.3");
+        fs::write(&original, b"fixture")?;
+        fs::hard_link(&original, &alias)?;
+        e.operation = Some(id);
+        e.phase = Phase::Warmup;
+        let until = now() + 600;
+        assert!(prepare_agave_cache(&db, &s, &e, &sha("fake"), until).is_err());
+        finished(&db, &mut e, &o, &result)?;
+        let drain = sha(fs::read(o.dir.join("drain.json"))?);
+        // A lost pre-entry launch can share this attempt with the actual
+        // replay. Only the latter has the bound, successful drain.
+        let lost = Uuid::new_v4();
+        db.conn.execute(
+            "INSERT INTO effects SELECT ?1,epoch,generation,started,kind,
+                json_set(spec,'$.id',?1),?2 FROM effects WHERE id=?3",
+            params![
+                lost.to_string(),
+                json!({"error":"lost"}).to_string(),
+                id.to_string()
+            ],
+        )?;
+        put(&db.conn, "mode", &"execute")?;
+        let rows = storage::explain(&db.conn, &db.config.node)?;
+        let prepare = |s: &Store<'_>| prepare_agave_cache(&db, s, &e, &drain, until);
+        assert!(prepare(&s).is_err()); // paused
+        put(&db.conn, "pause", &false)?;
+        put(&db.conn, "drain", &true)?;
+        assert!(prepare(&s).is_err());
+        put(&db.conn, "drain", &false)?;
+        assert!(prepare_agave_cache(&db, &s, &e, &drain, now()).is_err());
+        s.probe = Some(|_| bail!("open descriptor"));
+        assert!(
+            close_agave_cache(&db, &s, &rows, &e, &drain, until)
+                .unwrap_err()
+                .to_string()
+                .contains("open descriptor")
+        );
+        s.probe = Some(|_| Ok(()));
+        assert!(prepare_agave_cache(&db, &s, &e, &sha("wrong drain"), until).is_err());
+        let mut changed = e.clone();
+        changed.artifacts.swap(0, 2);
+        assert!(close_agave_cache(&db, &s, &rows, &changed, &drain, until).is_err());
+        assert!(prepare_agave_cache(&db, &s, &changed, &drain, until).is_err());
+        for r in storage::explain(&db.conn, &db.config.node)? {
+            let prior = rows.iter().find(|old| old.id == r.id).unwrap();
+            assert_eq!((r.phase, &r.consumers), (prior.phase, &prior.consumers));
+        }
+        let saved = o.dir.join("archive-batch.json");
+        let bytes = fs::read(&saved)?;
+        fs::write(&saved, b"unverified")?;
+        assert!(prepare(&s).is_err());
+        fs::write(&saved, &bytes)?;
+        assert!(alias.exists());
+        assert!(s.close(cache).is_err());
+        prepare(&s)?;
+        assert!(!alias.exists());
+        assert_eq!(fs::read(original)?, b"fixture");
+        close_agave_cache(&db, &s, &rows, &e, &drain, until)?;
+        assert!(prepare(&s).is_err());
+        assert_eq!(o.plan.verify_snapshot()?, snapshot);
+        let a = get::<replay::Archive>(&db.conn, &format!("archive:{n}"))?.unwrap();
+        o.plan.revalidate_archive(&a)?;
+        assert_eq!(fs::read(&a.receipt.path)?, bytes);
+        Ok(())
     }
 
     fn sweep(db: &State) -> Result<()> {

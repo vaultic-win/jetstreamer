@@ -47,6 +47,7 @@ pub(super) fn prune(c: &Connection, n: u64) -> Result<()> {
         format!("gate:handoff:{n}"),
         format!("gate:diagnostic:{n}"),
         format!("gate:retirement:{n}"),
+        format!("gate:agave_cache:{n}"),
     ];
     if n == 256 {
         keys.push("transport:256".into());

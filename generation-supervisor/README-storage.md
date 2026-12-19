@@ -75,6 +75,12 @@ The supervisor invokes `/usr/bin/sudo -n` with this fixed path. The helper accep
 
 **Upgrade the installed helper with the controller.** Older helpers only understand managed artifact UUIDs. Portable inputs use a separate `lane_v1` request with a canonical parent, child name and expected directory identity. An older helper will refuse it even when the controller builds successfully. Reinstall the reviewed helper at the same fixed path with the ownership and mode above. The sudoers grant stays unchanged. The controller's `--sudo-read` option for imported process identity checks does not install or replace the helper.
 
+### Agave replay caches
+
+Agave restores a snapshot using hardlinks between the unpacked account files, the snapshot directory and the run directory. It also creates a single directory symlink and may link the snapshot metadata. After a successful managed replay, the supervisor checks the producing order, physical drain and the saved archive receipt before reducing these aliases. A separate `agave_v1` census request binds the private cache UUID, directory identity, exact bootstrap name and slot. Use the matching census helper for this request.
+
+The controller keeps one regular file per inode and leaves independent copies alone. A foreign link, changed member, extra consumer or failed census blocks the reduction. The ordinary storage checks still apply to the resulting tree. A crash during reduction leaves the survivor in place and requires a fresh review of the remaining names. This path never operates on live capture, failed attempts, input snapshots or output archives.
+
 ## R2 scratch in the production bucket
 
 The execution template selects `"scratch": "production"`. The supervisor uses the existing authenticated R2 destination and login. New sets use one shared epoch namespace. For example, a parked snapshot for epoch 259 uses

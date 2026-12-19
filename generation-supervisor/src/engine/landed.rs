@@ -6,7 +6,7 @@ mod finish;
 pub(crate) mod held;
 mod operations;
 mod superseded;
-pub(super) use operations::saved_batch;
+pub(super) use operations::{prepare_agave_cache, saved_batch};
 mod delivery;
 
 pub(super) enum Job {

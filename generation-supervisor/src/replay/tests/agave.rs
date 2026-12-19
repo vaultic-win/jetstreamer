@@ -146,11 +146,16 @@ fn modern_singletons_reject_foreign_profiles_and_missing_roots() -> Result<()> {
 }
 
 fn setup() -> Result<(TempDir, ReplayPlan, Value)> {
+    setup_in(None)
+}
+
+fn setup_in(storage: Option<StorageDirs>) -> Result<(TempDir, ReplayPlan, Value)> {
     let dir = tempfile::tempdir()?;
     let mut p = template(dir.path(), inventory(MODERN))
         .expand(MODERN, MODERN)?
         .pop()
         .unwrap();
+    p.storage = storage;
     for d in [p.root.clone(), p.cache_path(), p.output_dir()] {
         files::ensure_private(&d, true)?;
     }
@@ -193,7 +198,13 @@ fn setup() -> Result<(TempDir, ReplayPlan, Value)> {
 }
 
 pub(crate) fn audit_fixture() -> Result<(TempDir, ReplayPlan, Archive, FileProof)> {
-    let (dir, p, receipt) = setup()?;
+    audit_fixture_in(None)
+}
+
+pub(crate) fn audit_fixture_in(
+    storage: Option<StorageDirs>,
+) -> Result<(TempDir, ReplayPlan, Archive, FileProof)> {
+    let (dir, p, receipt) = setup_in(storage)?;
     files::put_once(&p.cache_path().join("agave-receipt.json"), &raw(&receipt))?;
     bind(&p.staging_path(), BODY);
     let snapshot = p.install_snapshot()?;

@@ -1,6 +1,6 @@
 //! Purely local fixtures. Never start gcloud, a node, or a reader.
 mod agave;
-pub(crate) use agave::audit_fixture;
+pub(crate) use agave::{audit_fixture, audit_fixture_in};
 
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
