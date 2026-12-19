@@ -1,5 +1,6 @@
 //! Bounded, no-follow reads and crash-safe, no-replace installation on Linux.
 mod handoff;
+pub(crate) mod pacing;
 use super::{ReplayPlan, Snapshot};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -296,11 +297,13 @@ fn measure_open_with_chunks(
     let mut md5 = snapshot
         .and_then(|s| s.md5_hash.as_ref())
         .map(|_| Md5::new());
-    let mut buf = vec![0; 1 << 20];
+    let pace = pacing::Pace::for_file(snapshot.is_some());
+    let mut buf = vec![0; pace.chunk()];
     let mut left = stamp.length;
     while left > 0 {
         guard(stamp.length - left)?;
         let chunk = left.min(buf.len() as u64) as usize;
+        let due = pace.due(chunk);
         file.read_exact(&mut buf[..chunk])?;
         sha.update(&buf[..chunk]);
         on_chunk(&buf[..chunk]);
@@ -310,6 +313,7 @@ fn measure_open_with_chunks(
         if let Some(m) = md5.as_mut() {
             m.update(&buf[..chunk]);
         }
+        pacing::settle(due);
         left -= chunk as u64;
     }
     unchanged(path, &file, &stamp)?;
@@ -431,11 +435,14 @@ impl ReplayPlan {
             .write(true)
             .mode(0o400)
             .open(&staged)?;
-        let mut buf = vec![0; 1 << 20];
+        let pace = pacing::Pace::for_file(true);
+        let mut buf = vec![0; pace.chunk()];
         let mut copied = 0;
         while copied < source.bytes {
             let n = (source.bytes - copied).min(buf.len() as u64) as usize;
+            let due = pace.due(n);
             file.read_exact(&mut buf[..n])?;
+            pacing::settle(due);
             guard(copied, None)?;
             copy.write_all(&buf[..n])?;
             copied += n as u64;

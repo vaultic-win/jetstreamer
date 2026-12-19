@@ -28,6 +28,7 @@ mod files;
 mod source;
 pub use checks::Archive;
 pub(crate) use files::Identity;
+pub(crate) use files::pacing::limit_snapshot_reads;
 pub use files::{BootstrapHandoff, Bound, FileProof};
 use files::{absolute, ensure_private, utf8};
 pub(crate) use source::audit_tail;

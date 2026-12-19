@@ -1250,6 +1250,9 @@ fn replay_readers_finished(
 fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     let started = order.execution_start()?;
     order.check_limits(owner)?;
+    if let Some(scope) = &order.system_scope {
+        replay::limit_snapshot_reads(scope)?;
+    }
     if let Some(pin) = &order.plan.bootstrap_handoff {
         pin.check_attempt(order.attempt)?;
     }
