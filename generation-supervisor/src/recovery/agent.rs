@@ -7,7 +7,7 @@ mod pull;
 pub(crate) mod review;
 mod samples;
 mod session;
-use crate::repair::provider::{production_rules, safe};
+use crate::repair::provider::{BRANCH_POLICY, production_rules, repair_instructions, safe};
 use crate::state::{publish, sha};
 use anyhow::{Context, Result, bail, ensure};
 pub(crate) use samples::local_playback_extents;
@@ -437,7 +437,7 @@ pub(super) fn investigate(cfg: Config, evidence: Value, cancel: Arc<AtomicBool>)
         .as_deref()
         .and_then(|s| excerpt(s, "historical worker batch failed").ok());
     let prompt = serde_json::to_vec(
-        &json!({"task":task, "cleanup":session::CLEANUP, "evidence":evidence, "reference_source":snippet}),
+        &json!({"task":repair_instructions(task), "cleanup":session::CLEANUP, "evidence":evidence, "reference_source":snippet}),
     )?;
     ensure!(
         safe(std::str::from_utf8(&prompt)?),
@@ -490,7 +490,7 @@ pub(super) fn run(cfg: Config, n: u64, context: Value, cancel: Arc<AtomicBool>) 
         }
     };
     let prompt = serde_json::to_vec(
-        &json!({"task":POLICY,"cleanup":session::CLEANUP,"constraints":constraints,"epoch":n,"rules":rules,"history_and_evidence":context,"target":file,"source_excerpt":snippet}),
+        &json!({"task":repair_instructions(POLICY),"cleanup":session::CLEANUP,"constraints":constraints,"epoch":n,"rules":rules,"history_and_evidence":context,"target":file,"source_excerpt":snippet}),
     )?;
     let (a, thread_id, tmp) = ask(&cfg, n, prompt, &cancel)?;
     let work = tmp.path();

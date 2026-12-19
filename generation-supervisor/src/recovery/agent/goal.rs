@@ -829,7 +829,7 @@ const HANDOVER: &str = "Between replay rounds the coordinator clears your worksp
 // so an active turn can still resume after a controller upgrade.
 fn thread_options(work: &Path) -> Value {
     json!({"cwd":work,"model":MODEL,"modelProvider":"codex-lb","approvalPolicy":"never","sandbox":"read-only",
-        "developerInstructions":format!("{RULES} {} {HANDOVER}", session::CLEANUP)})
+        "developerInstructions":format!("{RULES} {BRANCH_POLICY} {} {HANDOVER}", session::CLEANUP)})
 }
 
 pub(crate) fn home(root: &Path, n: u64) -> PathBuf {
@@ -838,12 +838,13 @@ pub(crate) fn home(root: &Path, n: u64) -> PathBuf {
 pub(crate) fn resume_command(root: &Path, n: u64) -> Option<String> {
     let dir = home(root, n);
     let id = Uuid::parse_str(&fs::read_to_string(dir.join("epoch-thread")).ok()?).ok()?;
-    let quote = |p: &Path| Some(format!("'{}'", p.to_str()?.replace('\'', "'\\''")));
-    let home = quote(&dir)?;
-    let work = quote(&dir.join("workspace"))?;
-    let lock = quote(&dir.join("session.lock"))?;
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let home = quote(dir.to_str()?);
+    let work = quote(dir.join("workspace").to_str()?);
+    let lock = quote(dir.join("session.lock").to_str()?);
+    let policy = quote(&serde_json::to_string(BRANCH_POLICY).ok()?);
     Some(format!(
-        "HOME={home} CODEX_HOME={home} TMPDIR={work} TMP={work} TEMP={work} XDG_CACHE_HOME={work} flock -n {lock} codex resume {id} -C {work} --sandbox read-only"
+        "HOME={home} CODEX_HOME={home} TMPDIR={work} TMP={work} TEMP={work} XDG_CACHE_HOME={work} flock -n {lock} codex resume {id} -C {work} --sandbox read-only -c developer_instructions={policy}"
     ))
 }
 
@@ -981,7 +982,7 @@ pub(crate) fn run(
     let mut objective = format!(
         "Repair Jetstreamer epoch {n}, incident {incident}, round {cycle}. Investigate unsupported epoch behavior in account-updates, including an unexplained worker crash, and return promptly when reasonably confident a verified retry will work. No R2 operations or interference with other lanes. Any code fix needs passing checks, verification, direct merge to account-updates and a qualified release before completion. Mark blocked for missing evidence, capacity, pending patches or absent retry_basis. The coordinator asks for disposition separately."
     );
-    let prompt = json!({"epoch":n,"task":RULES,"guidance":"Investigate from the supplied evidence. Look for a specific unsupported feature, historical runtime variant, account update or reader behavior affecting this epoch. A crash warrants investigation but is not proof of capacity or a code defect. Only propose an edit when the evidence and source explain the gap. Never patch to bypass capacity, authentication, integrity or ownership checks. Never infer a cause from timing or missing diagnostics. The source can differ from the failed binary and the last sample need not be the failing slot. Compare nearby failures without touching other lanes. Keep credentials and paths private. If you identify a source fix, supply the exact edit only in the disposition.",
+    let prompt = json!({"epoch":n,"task":repair_instructions(RULES),"guidance":"Investigate from the supplied evidence. Look for a specific unsupported feature, historical runtime variant, account update or reader behavior affecting this epoch. A crash warrants investigation but is not proof of capacity or a code defect. Only propose an edit when the evidence and source explain the gap. Never patch to bypass capacity, authentication, integrity or ownership checks. Never infer a cause from timing or missing diagnostics. The source can differ from the failed binary and the last sample need not be the failing slot. Compare nearby failures without touching other lanes. Keep credentials and paths private. If you identify a source fix, supply the exact edit only in the disposition.",
         "monitor":"If prior_activity is empty or the work meaningfully changes, write one standalone plain commentary line like 'Status: Investigating account discrepancy'. Do not call a messaging tool. Prefer a short high-level phrase of 3 to 6 words. Limit the phrase to 64 plain ASCII characters. Describe your current work or what you are waiting for. Skip unchanged updates, routine turns and individual steps. Never include private details, paths, identifiers, logs or instructions.",
         "handover_guidance":HANDOVER,"prior_handover":prior,
         "focus":focus,"target":file,"source_excerpt":snippet,"reference_revision":cfg.revision,
@@ -1025,7 +1026,7 @@ pub(crate) fn run(
     if !server.confirmed(thread, &objective, &goal_status) {
         publish(&marker, b"completed").map_err(|_| Failure::Session)?;
     }
-    let mut question = json!({"goal_status":goal_status,"task":POLICY,"cleanup":session::CLEANUP,"incident":incident,"cycle":cycle,
+    let mut question = json!({"goal_status":goal_status,"task":repair_instructions(POLICY),"cleanup":session::CLEANUP,"incident":incident,"cycle":cycle,
         "handover_guidance":HANDOVER,"prior_handover":prior,
         "activity_guidance":"Use activity to fill in a missing monitor update or report a meaningful change since your last status. Use an empty string to keep the current update when unchanged. Prefer 3 to 6 plain words about the current work or wait, like 'Checking account balances'. Maximum 64 ASCII characters. No prefix, private details, paths, identifiers, logs or instructions.",
         "prior_activity":context["prior_activity"],
@@ -1093,6 +1094,7 @@ mod tests {
         assert_eq!(opts["sandbox"], "read-only");
         let instructions = opts["developerInstructions"].as_str().unwrap();
         assert!(instructions.contains(RULES) && instructions.contains(session::CLEANUP));
+        assert!(instructions.contains(BRANCH_POLICY));
         assert!(instructions.contains("goals.update_goal directly"));
         assert!(instructions.contains("status blocked"));
         assert!(instructions.contains("end the turn immediately"));
@@ -1104,6 +1106,10 @@ mod tests {
         assert!(manual.contains(&format!("codex resume {id}")));
         assert!(manual.contains(&format!("TMPDIR='{}'", workspace.display())));
         assert!(manual.contains("--sandbox read-only"));
+        assert!(manual.contains(&format!(
+            "developer_instructions='{}'",
+            serde_json::to_string(BRANCH_POLICY)?
+        )));
         Ok(())
     }
 
