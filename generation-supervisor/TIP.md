@@ -43,6 +43,17 @@ A stored fixed range stays fixed. Use `range all` to restore automatic growth
 of intake after narrowing an open campaign. An explicit numeric intake
 remains bounded even if it currently spans every enrolled epoch.
 
+In execute mode the controller takes local destination locks and checks R2
+inventory across the full tracked range, even for a single assigned epoch.
+When the range grows during a pending status audit, the next scheduled
+inventory covers the expanded range. New admissions wait for that inventory
+and its matching status audit. Restarting preserves the 30-minute interval.
+
+At each dispatch the ownership release must have at least the phase runtime
+plus 125 seconds remaining. For example, a seven-day replay limit requires
+604,925 seconds left when replay starts. The same check applies again at
+delivery using its own runtime limit.
+
 ## Connect from another machine
 
 Install a matching supervisor client locally. Put the remote binary on the

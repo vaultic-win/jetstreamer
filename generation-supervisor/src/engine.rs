@@ -3322,6 +3322,19 @@ impl ReportCadence {
     }
 }
 
+fn inventory_due(db: &State, at: i64) -> Result<bool> {
+    if at < get::<i64>(&db.conn, "next_report")?.unwrap_or(0) {
+        return Ok(false);
+    }
+    if !get::<bool>(&db.conn, "report_pending")?.unwrap_or(false) {
+        return Ok(true);
+    }
+    // Tip growth sets inventory_at to zero. The old rows no longer cover
+    // the campaign, so finish_cycle cannot audit them. Keep admission fenced
+    // until a full replacement succeeds, including after a restart.
+    Ok(db.config.track_tip && get::<i64>(&db.conn, "inventory_at")? == Some(0))
+}
+
 fn cycle(
     db: &State,
     runtime: &routes::Runtime,
@@ -3330,8 +3343,7 @@ fn cycle(
     repoll: Option<&Poll>,
 ) -> Result<Option<()>> {
     let cfg = &runtime.cfg;
-    let pending = get::<bool>(&db.conn, "report_pending")?.unwrap_or(false);
-    if !pending && now() >= get::<i64>(&db.conn, "next_report")?.unwrap_or(0) {
+    if inventory_due(db, now())? {
         refresh(db, cfg, &runtime.client, sudo)?;
     }
     let can_audit = between_batches && !repoll.is_some_and(|p| p.expired(now()));

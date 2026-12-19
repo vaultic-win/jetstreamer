@@ -496,6 +496,8 @@ mod tests {
         let mut db = State::open(&dir, Some(cfg.clone()), true)?;
         let viewer = State::open(&dir, None, false)?;
         put(&db.conn, "inventory_at", &at)?;
+        put(&db.conn, "report_pending", &true)?;
+        put(&db.conn, "next_report", &(at + 1800))?;
         assert!(!commit(&mut db, observed(1000, at), at)?);
         assert_eq!(db.epochs()?.len(), 1);
         let mut bad = observed(1004, at);
@@ -515,6 +517,8 @@ mod tests {
         assert_eq!(get::<i64>(&db.conn, "inventory_at")?, Some(at));
         assert!(commit(&mut db, observed(1003, at), at)?);
         assert_eq!(get::<i64>(&db.conn, "inventory_at")?, Some(0));
+        assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(true));
+        assert_eq!(get::<i64>(&db.conn, "next_report")?, Some(at + 1800));
         assert!(db.paused()?);
         assert!(
             db.epochs()?

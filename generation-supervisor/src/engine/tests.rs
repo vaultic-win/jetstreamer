@@ -61,6 +61,61 @@ fn slow_report_returns_to_worker_poll_without_repeating_completed_work() -> Resu
 }
 
 #[test]
+fn tip_growth_during_pending_audit_recovers_on_schedule_after_restart() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("state");
+    let mut campaign = Campaign::new(node()?, 1000, 1001, tmp.path().join("storage"))?;
+    campaign.track_tip = true;
+    let db = State::open(&dir, Some(campaign), true)?;
+    let dest = r2::Destination {
+        account: "1".repeat(32),
+        bucket: r2::BUCKET.into(),
+        public_origin: r2::PUBLIC_ORIGIN.into(),
+    };
+    let missing = |epoch| r2::Observation {
+        destination: dest.clone(),
+        pair: r2::Pair {
+            epoch,
+            archive: None,
+            checksum: None,
+        },
+        status: None,
+    };
+    let at = now();
+    // Discovery extended the range after refresh but before the audit.
+    // These are also the settings persisted by older controllers.
+    put(&db.conn, "inventory", &[missing(1000)])?;
+    put(&db.conn, "inventory_at", &0i64)?;
+    put(&db.conn, "status_inventory_at", &(at - 3600))?;
+    put(&db.conn, "next_report", &at)?;
+    put(&db.conn, "report_pending", &true)?;
+    drop(db);
+    let db = State::open(&dir, None, true)?;
+    let limits = Limits::default();
+    assert!(!inventory_due(&db, at - 1)?);
+    finish_cycle(&db, &limits, |_| panic!("stale audit"), None, true)?;
+    assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(true));
+    assert_eq!(
+        get::<Vec<r2::Observation>>(&db.conn, "inventory")?,
+        Some(vec![missing(1000)])
+    );
+    assert!(inventory_due(&db, at)?);
+    assert!(inventory_due(&db, at + 10)?);
+    // A successful full-range refresh reinstates the ordinary audit fence.
+    put(&db.conn, "inventory", &[missing(1000), missing(1001)])?;
+    put(&db.conn, "inventory_at", &at)?;
+    put(&db.conn, "next_report", &(at + 1800))?;
+    assert!(!inventory_due(&db, at + 1800)?);
+    assert!(finish_cycle(&db, &limits, |_| panic!("busy audit"), None, false)?.is_none());
+    finish_cycle(&db, &limits, |due| r2::report(&db, &dest, due), None, true)?;
+    assert_eq!(get::<i64>(&db.conn, "status_inventory_at")?, Some(at));
+    assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(false));
+    assert!(!inventory_due(&db, at + 1799)?);
+    assert!(inventory_due(&db, at + 1800)?);
+    Ok(())
+}
+
+#[test]
 fn busy_inventory_stays_pending_through_restart_and_completes_once() -> Result<()> {
     let (tmp, db, e, _) = campaign()?;
     let dest = r2::Destination {
@@ -92,6 +147,7 @@ fn busy_inventory_stays_pending_through_restart_and_completes_once() -> Result<(
     drop(db);
     let db = State::open(&tmp.path().join("state"), None, true)?;
     assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(true));
+    assert!(!inventory_due(&db, at + 1800)?);
     assert_eq!(
         get::<i64>(&db.conn, "status_inventory_at")?,
         Some(at - 1800)
