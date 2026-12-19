@@ -138,6 +138,9 @@ pub fn latest(c: &Connection) -> Result<Option<Plan>> {
 pub struct Limits {
     pub floor: u64,
     pub max_lanes: usize,
+    /// Opt in to kernel-enforced device limits on a single PID 1 lane.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_scope: Option<crate::executor::SystemLimits>,
     /// Enable feedback scaling from this initial target up to max_lanes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub initial_lanes: Option<usize>,
@@ -159,6 +162,7 @@ impl Default for Limits {
         Self {
             floor: 200 * GB,
             max_lanes: 16,
+            system_scope: None,
             initial_lanes: None,
             staging: 10 * GB,
             ram_per_lane: 196 * GIB,
@@ -177,6 +181,14 @@ impl Default for Limits {
 }
 impl Limits {
     pub fn validate(&self) -> Result<()> {
+        if let Some(scope) = &self.system_scope {
+            scope.validate()?;
+            ensure!(
+                self.max_lanes == 1
+                    && scope.cpu_quota_percent as usize <= self.cpu_per_lane.saturating_mul(100),
+                "system scopes require one lane and a quota within its CPU allocation"
+            );
+        }
         ensure!(
             (1..=512).contains(&self.max_lanes)
                 && self

@@ -129,7 +129,7 @@ pub(super) fn status_workspace(order: &Order, owner: &Owner) -> Result<()> {
             && owner.host == order.node
             && owner.boot == order.boot
             && owner.unit == order.unit()
-            && owner.cgroup.ends_with(&format!("/{}", owner.unit))
+            && order.matches_group(&owner.cgroup)
             && owner.phase == order.action.initial().name()
             && owner.observed >= order.issued
             && read_private(order, "owner.json")? == serde_json::to_vec(owner)?

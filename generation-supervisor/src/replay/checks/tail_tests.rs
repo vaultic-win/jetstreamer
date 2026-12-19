@@ -74,6 +74,29 @@ fn committed(p: &ReplayPlan) -> Result<(PathBuf, Value)> {
 }
 
 #[test]
+fn checked_finish_guards_both_committed_archives_before_returning_the_first() -> Result<()> {
+    let (_tmp, p) = tail_fixture();
+    committed(&p)?;
+    let mut calls = 0;
+    let error = p
+        .finish_checked(|| {
+            calls += 1;
+            ensure!(calls < 3, "private tail stopped");
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "private tail stopped");
+    let mut calls = 0;
+    let archive = p.finish_checked(|| {
+        calls += 1;
+        Ok(())
+    })?;
+    assert_eq!(calls, 4);
+    assert_eq!(archive, p.finish()?);
+    Ok(())
+}
+
+#[test]
 fn retained_receipt_rechecks_both_outputs_but_returns_only_259() -> Result<()> {
     let (tmp, p) = tail_fixture();
     let (_, doc) = committed(&p)?;

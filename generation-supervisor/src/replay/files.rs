@@ -249,6 +249,19 @@ pub(super) fn measure(path: &Path, snapshot: Option<&Snapshot>) -> Result<FilePr
     measure_open(path, snapshot, |_| Ok(())).map(|(proof, _)| proof)
 }
 
+pub(super) fn measure_checked(
+    path: &Path,
+    snapshot: Option<&Snapshot>,
+    guard: &mut dyn FnMut() -> Result<()>,
+) -> Result<FileProof> {
+    let (proof, file) = measure_open(path, snapshot, |_| guard())?;
+    // The final read may have blocked. Check again before accepting the
+    // digest, then rebind the open descriptor and name across the callback.
+    guard()?;
+    unchanged(path, &file, &proof.identity)?;
+    Ok(proof)
+}
+
 fn measure_open(
     path: &Path,
     snapshot: Option<&Snapshot>,
@@ -748,9 +761,16 @@ impl ReplayPlan {
     }
 
     pub fn verify_snapshot(&self) -> Result<FileProof> {
+        self.verify_snapshot_checked(|| Ok(()))
+    }
+
+    pub(super) fn verify_snapshot_checked(
+        &self,
+        mut guard: impl FnMut() -> Result<()>,
+    ) -> Result<FileProof> {
         self.validate()?;
         ensure_private(&self.snapshot_dir(), false)?;
-        let proof = measure(&self.snapshot_path(), Some(&self.snapshot))?;
+        let proof = measure_checked(&self.snapshot_path(), Some(&self.snapshot), &mut guard)?;
         ensure!(proof.identity.mode & 0o222 == 0, "snapshot is writable");
         if let Some(pin) = &self.bootstrap_handoff {
             ensure!(proof.sha256 == pin.file.sha256, "bootstrap SHA-256 changed");

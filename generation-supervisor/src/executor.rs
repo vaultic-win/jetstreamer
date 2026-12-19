@@ -27,7 +27,11 @@ use std::{
 use uuid::Uuid;
 mod resources;
 mod sender;
+mod system_limits;
+mod system_scope;
 pub use sender::{TraceSender, WorkerObserver};
+pub use system_limits::{DeviceLimit, SystemLimits};
+pub use system_scope::enter;
 // Shared with pinned Rust 1.52.1, which predates Option::is_none_or.
 #[allow(clippy::unnecessary_map_or)]
 #[path = "../../historical-runtime/v1_8_11/worker/src/observation_wire.rs"]
@@ -87,6 +91,8 @@ pub struct Order {
     pub disk_floor: u64,
     pub budget: u64,
     pub image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_scope: Option<SystemLimits>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trace_sender: Option<TraceSender>,
 }
@@ -154,9 +160,16 @@ pub enum Check {
     Lost,
 }
 pub(crate) fn systemctl(unit: &str) -> Result<Value> {
-    let r = Command::new("/usr/bin/systemctl")
+    manager_status(unit, false)
+}
+fn manager_status(unit: &str, system: bool) -> Result<Value> {
+    let mut cmd = Command::new("/usr/bin/systemctl");
+    if system {
+        cmd.env_clear().env("PATH", "/usr/bin:/bin");
+    }
+    let r = cmd
         .args([
-            "--user",
+            if system { "--system" } else { "--user" },
             "show",
             "--no-pager",
             "--property=InvocationID,LoadState,ActiveState,ControlGroup,Result,Id,Job",
@@ -172,7 +185,7 @@ pub(crate) fn systemctl(unit: &str) -> Result<Value> {
     }
     ensure!(
         r.status.success() || val["LoadState"] == "not-found",
-        "user manager unavailable"
+        "scope manager unavailable"
     );
     Ok(val)
 }
@@ -190,7 +203,8 @@ fn cgroup(pid: u32) -> Result<String> {
 }
 pub(crate) fn groupdir(group: &str) -> Result<PathBuf> {
     ensure!(
-        group.starts_with("/user.slice/") && !group.contains("..") && !group.contains("//"),
+        (group.starts_with("/user.slice/") && !group.contains("..") && !group.contains("//"))
+            || system_scope::managed(group),
         "invalid scope"
     );
     Ok(Path::new("/sys/fs/cgroup").join(&group[1..]))
@@ -213,7 +227,11 @@ pub fn is_live(o: &Owner) -> bool {
         {
             return Ok(false);
         }
-        let s = systemctl(&o.unit)?;
+        let system = system_scope::managed(&o.cgroup);
+        if system && o.cgroup != format!("/system.slice/{}", o.unit) {
+            return Ok(false);
+        }
+        let s = manager_status(&o.unit, system)?;
         Ok(s["InvocationID"] == o.iid
             && s["ActiveState"] == "active"
             && s["ControlGroup"] == o.cgroup
@@ -319,6 +337,21 @@ pub(crate) fn publication_lease(
 pub fn image() -> Result<String> {
     Ok(sha(fs::read("/proc/self/exe")?))
 }
+
+fn spawn_guardian(mut cmd: Command) -> Result<std::process::Child> {
+    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            libc::umask(0o077);
+            Ok(())
+        });
+    }
+    Ok(cmd.spawn()?)
+}
+
 impl Order {
     pub(crate) fn stall_timeout(&self) -> Option<u64> {
         match &self.action {
@@ -372,8 +405,26 @@ impl Order {
     pub fn digest(&self) -> Result<String> {
         Ok(sha(serde_json::to_vec(self)?))
     }
+    fn scope_properties(&self) -> [String; 5] {
+        [
+            format!("--unit={}", self.unit()),
+            format!("--property=MemoryMax={}", self.memory),
+            "--property=MemorySwapMax=0".into(),
+            "--property=TasksMax=4096".into(),
+            format!("--property=RuntimeMaxSec={}", self.scope_runtime()),
+        ]
+    }
+    fn record_spawn(&self, id: u32) -> Result<()> {
+        publish(
+            &self.dir.join("spawn.json"),
+            &serde_json::to_vec(&json!({"pid":id,"ticks":ticks(id)?,"boot":self.boot}))?,
+        )
+    }
     /// Called only after committing the SQLite intent and the reservation.
     pub fn dispatch(&self) -> Result<()> {
+        self.dispatch_with(&std::env::current_exe()?)
+    }
+    fn dispatch_with(&self, program: &Path) -> Result<()> {
         self.replay_node()?;
         self.check_diagnostic_limits()?;
         private(&self.dir)?;
@@ -382,6 +433,9 @@ impl Order {
         File::open("/dev/urandom")?.read_exact(&mut key)?;
         publish(&self.dir.join("order.json"), &bytes)?;
         let token = mac(&key, &bytes)?;
+        if self.system_scope.is_some() {
+            return self.dispatch_system(program, &key, &token);
+        }
         let mut cmd = Command::new("/usr/bin/systemd-run");
         cmd.env_clear().env("PATH", "/usr/bin:/bin");
         for name in [
@@ -407,47 +461,22 @@ impl Order {
                 }
             }
         }
-        cmd.args([
-            "--user",
-            "--scope",
-            "--quiet",
-            "--collect",
-            "--unit",
-            &self.unit(),
-            &format!("--property=MemoryMax={}", self.memory),
-            "--property=MemorySwapMax=0",
-            "--property=TasksMax=4096",
-            &format!("--property=RuntimeMaxSec={}", self.scope_runtime()),
-            "--",
-        ])
-        .arg(std::env::current_exe()?)
-        .arg("executor")
-        .arg(&self.dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-        unsafe {
-            cmd.pre_exec(|| {
-                if libc::setsid() < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                libc::umask(0o077);
-                Ok(())
-            });
-        }
-        let mut child = cmd.spawn()?;
+        cmd.args(["--user", "--scope", "--quiet", "--collect"])
+            .args(self.scope_properties())
+            .arg("--")
+            .arg(program)
+            .arg("executor")
+            .arg(&self.dir)
+            .stdin(Stdio::piped());
+        let mut child = spawn_guardian(cmd)?;
         let mut pipe = child.stdin.take().context("handoff pipe")?;
-        let id = child.id();
-        publish(
-            &self.dir.join("spawn.json"),
-            &serde_json::to_vec(&json!({"pid":id,"ticks":ticks(id)?,"boot":self.boot}))?,
-        )?;
-        pipe.write_all(&key)?;
-        pipe.write_all(&token)?;
-        drop(pipe);
+        let result = self.record_spawn(child.id());
         thread::spawn(move || {
             let _ = child.wait();
         });
+        result?;
+        pipe.write_all(&key)?;
+        pipe.write_all(&token)?;
         Ok(())
     }
     pub fn check(&self) -> Result<Check> {
@@ -458,6 +487,12 @@ impl Order {
             // The handoff token is written only after a durable spawn receipt.
             // With no receipt the worker can never enter the job.
             if !dir.join("spawn.json").try_exists()? {
+                if self.system_scope.is_some()
+                    && self.boot == boot()?
+                    && !empty(&format!("/system.slice/{unit}"))?
+                {
+                    return Ok(Check::DrainPending);
+                }
                 return Ok(Check::Lost);
             }
             if now() <= self.issued + 125 && self.boot == boot()? {
@@ -470,7 +505,10 @@ impl Order {
                 {
                     return Ok(Check::DrainPending);
                 }
-                let u = systemctl(&unit)?;
+                let u = manager_status(&unit, self.system_scope.is_some())?;
+                if self.system_scope.is_some() && !empty(&format!("/system.slice/{unit}"))? {
+                    return Ok(Check::DrainPending);
+                }
                 if !matches!(u["ActiveState"].as_str(), Some("inactive" | "failed")) {
                     return Ok(Check::DrainPending);
                 }
@@ -487,10 +525,11 @@ impl Order {
             owner.boot == self.boot
                 && owner.unit == unit
                 && owner.host == self.node
-                && owner.cgroup.ends_with(&format!("/{unit}")),
+                && self.matches_group(&owner.cgroup),
             "wrong owner"
         );
         if is_live(&owner) {
+            self.check_limits(&owner)?;
             let p = if dir.join("progress.json").try_exists()? {
                 let p: Progress = read(&dir.join("progress.json"))?;
                 let expected: &Path = match &self.action {
@@ -546,7 +585,7 @@ impl Order {
             if ticks(owner.pid).ok() == Some(owner.ticks) || !empty(&owner.cgroup)? {
                 return Ok(Check::DrainPending);
             }
-            let s = systemctl(&unit)?;
+            let s = manager_status(&unit, self.system_scope.is_some())?;
             if s["ActiveState"] != "inactive" && s["ActiveState"] != "failed" {
                 return Ok(Check::DrainPending);
             }
@@ -568,6 +607,9 @@ impl Order {
             data.id == self.id && data.owner == owner && data.spec_sha256 == self.digest()?,
             "result belongs to a different attempt"
         );
+        if data.safe && self.scope_fault()? {
+            return Ok(Check::Lost);
+        }
         Ok(Check::Closed(Box::new(data)))
     }
     fn job(
@@ -582,7 +624,22 @@ impl Order {
                 self.plan.preflight(g)
             }
             Action::Download(g, obj) => self.plan.download(g, &serde_json::to_vec(obj)?),
-            Action::Replay => self.execution_plan()?.replay(),
+            Action::Replay => {
+                let mut job = self
+                    .execution_plan()?
+                    .replay_checked(self.scan_guard(owner, started))?;
+                if self.system_scope.is_some() && replay::modern_epoch(self.plan.epoch) {
+                    job.env
+                        .insert("JETSTREAMER_SNAPSHOT_UNPACK_NO_PERCENT".into(), "1".into());
+                    job.env.insert(
+                        "JETSTREAMER_BUFFER_WINDOW".into(),
+                        (512u64 << 20).to_string(),
+                    );
+                    job.env
+                        .insert("JETSTREAMER_ACCOUNTS_INDEX_ON_DISK".into(), "1".into());
+                }
+                Ok(job)
+            }
             Action::DiagnosticReplay { snapshot, .. } => {
                 let mut setup = Progress {
                     phase: Phase::Warmup,
@@ -623,6 +680,7 @@ impl Order {
                             || verifying && setup.sample.verifying_since.is_none()
                         {
                             ensure!(is_live(owner), "lost diagnostic guardian");
+                            self.check_limits(owner)?;
                             ensure!(!self.yield_requested()?, "pressure yield");
                             let s = &mut setup.sample;
                             s.at = at;
@@ -684,6 +742,27 @@ impl Order {
             && fs::read(path).ok().as_deref() == Some(self.digest()?.as_bytes()))
     }
 
+    fn scan_guard<'a>(
+        &'a self,
+        owner: &'a Owner,
+        started: Instant,
+    ) -> impl FnMut() -> Result<()> + 'a {
+        let mut next = Instant::now();
+        move || {
+            if self.system_scope.is_some() && Instant::now() >= next {
+                self.check_limits(owner)?;
+                ensure!(
+                    !self.runtime_reached(started),
+                    "runtime limit reached during verification"
+                );
+                ensure!(!disk_floor_reached(self)?, "disk floor during verification");
+                ensure!(!self.yield_requested()?, "pressure yield");
+                next = Instant::now() + Duration::from_secs(1);
+            }
+            Ok(())
+        }
+    }
+
     fn runtime_reached(&self, started: Instant) -> bool {
         if self.stall_timeout().is_some() {
             return false;
@@ -691,7 +770,7 @@ impl Order {
         // Leave time for the scope to persist the diagnostic, even if a
         // large cache scan is still running. Include dispatch and setup.
         let elapsed = started.elapsed().as_secs();
-        if matches!(self.action, Action::DiagnosticReplay { .. }) {
+        if self.system_scope.is_some() || matches!(self.action, Action::DiagnosticReplay { .. }) {
             let age = now().saturating_sub(self.issued).max(0) as u64;
             elapsed.max(age).saturating_add(10) >= self.runtime
         } else {
@@ -1057,7 +1136,8 @@ fn replay_readers_finished(
 }
 
 fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
-    let started = Instant::now();
+    let started = order.execution_start()?;
+    order.check_limits(owner)?;
     if let Some(pin) = &order.plan.bootstrap_handoff {
         pin.check_attempt(order.attempt)?;
     }
@@ -1067,6 +1147,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             // The guardian owns this read. No SDK child exists and no copied
             // bytes should be counted as network or replay progress.
             let total = order.plan.snapshot.size;
+            let mut guard = order.scan_guard(owner, started);
             let mut progress = Progress {
                 phase: Phase::Acquire,
                 sample: Sample {
@@ -1079,6 +1160,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                 exe: owner.exe.clone().into(),
             };
             Some(order.plan.take_bootstrap(&bytes, |read| {
+                guard()?;
                 ensure!(
                     !order.runtime_reached(started),
                     "handoff runtime limit reached"
@@ -1103,6 +1185,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         };
         if let Some(file) = file {
             ensure!(is_live(owner), "guardian changed during download recovery");
+            order.check_limits(owner)?;
             rf.exit = Some(0);
             rf.result = serde_json::to_value(&file)?;
             rf.safe = true;
@@ -1111,6 +1194,13 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     }
     let mut watch = stall::Watch::new(started, now());
     let mut spec = order.job(owner, started, &mut watch)?;
+    order.check_limits(owner)?;
+    if order.system_scope.is_some() {
+        ensure!(
+            !order.runtime_reached(started),
+            "scope deadline before child"
+        );
+    }
     if matches!(order.action, Action::DiagnosticReplay { .. }) {
         ensure!(
             order.stall_timeout().is_none() || !watch.expired(Instant::now()),
@@ -1200,7 +1290,11 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             }
         };
     let diagnostic = matches!(order.action, Action::DiagnosticReplay { .. });
-    let begin = if diagnostic { started } else { Instant::now() };
+    let begin = if diagnostic || order.system_scope.is_some() {
+        started
+    } else {
+        Instant::now()
+    };
     let mut next = 0;
     let kill = |pid: u32| unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
@@ -1214,6 +1308,13 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     };
     let group = replay_job.then(|| groupdir(&owner.cgroup).ok()).flatten();
     let exit = loop {
+        if let Err(e) = order.check_limits(owner) {
+            // The group leader is still our unreaped child. Keep any
+            // publication intent for reconciliation even if the child exited.
+            kill(pid);
+            stopped(rf, &p, child.wait());
+            return Err(e.context("system scope limits changed"));
+        }
         let secs = begin.elapsed().as_secs();
         if sampler.as_ref().is_some_and(|h| h.is_finished()) {
             match gather(sampler.take().unwrap()) {
@@ -1373,14 +1474,26 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             rf.exit
         )
     }
-    let result = success_payload(order, &stdout)?;
+    order.check_limits(owner)?;
+    let result = success_payload(order, &stdout, order.scan_guard(owner, started))?;
     ensure!(is_live(owner), "guardian identity changed");
+    order.check_limits(owner)?;
+    if order.system_scope.is_some() {
+        ensure!(
+            !order.runtime_reached(started),
+            "scope deadline during final checks"
+        );
+    }
     rf.result = result;
     rf.safe = true;
     Ok(())
 }
 
-fn success_payload(order: &Order, stdout: &[u8]) -> Result<Value> {
+fn success_payload(
+    order: &Order,
+    stdout: &[u8],
+    guard: impl FnMut() -> Result<()>,
+) -> Result<Value> {
     Ok(match &order.action {
         Action::Probe(_) => {
             order.plan.accept_preflight(stdout)?;
@@ -1391,7 +1504,7 @@ fn success_payload(order: &Order, stdout: &[u8]) -> Result<Value> {
                 .plan
                 .completed_download(&serde_json::to_vec(metadata)?)?,
         )?,
-        Action::Replay => serde_json::to_value(order.plan.finish()?)?,
+        Action::Replay => serde_json::to_value(order.plan.finish_checked(guard)?)?,
         Action::DiagnosticReplay { .. } => json!({ "diagnostic": true }),
         Action::Deliver { plan, .. } => serde_json::to_value(plan.accept(
             &order.dir.join("delivery"),
@@ -1456,19 +1569,10 @@ pub fn worker(dir: &Path) -> Result<()> {
     let pid = std::process::id();
     let group = cgroup(pid)?;
     let unit = order.unit();
-    ensure!(
-        group.ends_with(&format!("/{unit}")),
-        "wrong execution scope"
-    );
-    let system = systemctl(&unit)?;
-    let base = groupdir(&group)?;
-    let limit = |k: &str| -> Result<u64> { Ok(fs::read_to_string(base.join(k))?.trim().parse()?) };
-    ensure!(
-        limit("memory.max")? == order.memory
-            && limit("memory.swap.max")? == 0
-            && limit("pids.max")? == 4096,
-        "ineffective resource limits"
-    );
+    ensure!(order.matches_group(&group), "wrong execution scope");
+    order.verify_system_scope(&group)?;
+    let system = manager_status(&unit, order.system_scope.is_some())?;
+    system_scope::hard_limits(&groupdir(&group)?, order.memory)?;
     let owner = Owner {
         host: order.node.clone(),
         unit,
@@ -1547,6 +1651,7 @@ mod tests {
             tmp,
             Order {
                 id,
+                system_scope: None,
                 generation: 1,
                 attempt: 3,
                 plan,
@@ -1617,7 +1722,7 @@ mod tests {
         assert!(order.action.is_replay());
         assert_eq!(order.action.initial(), Phase::Warmup);
         assert_eq!(
-            success_payload(&order, b"untrusted")?,
+            success_payload(&order, b"untrusted", || Ok(()))?,
             json!({"diagnostic": true})
         );
         assert!(!order.plan.root.exists());
@@ -1632,7 +1737,7 @@ mod tests {
         assert!(order.check_diagnostic_limits().is_err());
         order.action = Action::Replay;
         assert_eq!(serde_json::to_string(&order.action)?, r#""Replay""#);
-        assert!(success_payload(&order, b"untrusted").is_err());
+        assert!(success_payload(&order, b"untrusted", || Ok(())).is_err());
         Ok(())
     }
 

@@ -437,7 +437,11 @@ enum Cmd {
     /// Last health gates, import details and durable controller state.
     Doctor,
     #[command(hide = true)]
-    Executor { dir: PathBuf },
+    Executor {
+        dir: PathBuf,
+        #[arg(long)]
+        system_channel: Option<String>,
+    },
     /// Restore missing statistics for a retired epoch from this campaign's private backup.
     RestoreStats {
         #[arg(long)]
@@ -481,7 +485,14 @@ fn main() -> Result<()> {
         libc::umask(0o077);
     }
     let cli = Cli::parse();
-    if let Cmd::Executor { ref dir } = cli.command {
+    if let Cmd::Executor {
+        ref dir,
+        ref system_channel,
+    } = cli.command
+    {
+        if let Some(channel) = system_channel {
+            return generation_supervisor::executor::enter(dir, channel);
+        }
         return executor_entry(dir);
     }
     if matches!(cli.command, Cmd::Template) {

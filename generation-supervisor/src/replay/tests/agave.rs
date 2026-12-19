@@ -213,6 +213,34 @@ pub(crate) fn audit_fixture_in(
 }
 
 #[test]
+fn checked_agave_finish_can_stop_at_eof_and_rebinds_the_sidecar() -> Result<()> {
+    let (_tmp, p, expected, _) = audit_fixture()?;
+    let mut calls = 0;
+    let error = p
+        .finish_checked(|| {
+            calls += 1;
+            ensure!(calls < 2, "archive stopped");
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "archive stopped");
+    assert_eq!(p.finish_checked(|| Ok(()))?, expected);
+    let checksum = p.archive_path().with_extension("jet.sha256");
+    let mut calls = 0;
+    let error = p
+        .finish_checked(|| {
+            calls += 1;
+            if calls == 2 {
+                fs::write(&checksum, b"changed")?;
+            }
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("Agave archive pair"));
+    Ok(())
+}
+
+#[test]
 fn complete_receipt_is_revalidated_after_private_cache_disposal() -> Result<()> {
     let (dir, p, doc) = setup()?;
     let path = p.cache_path().join("agave-receipt.json");

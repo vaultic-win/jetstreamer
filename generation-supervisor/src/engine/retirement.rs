@@ -499,7 +499,7 @@ fn check_unpublished(
             && owner.host == order.node
             && owner.boot == order.boot
             && owner.unit == format!("generation-supervisor-{n}-{}.scope", order.id.simple())
-            && owner.cgroup.ends_with(&format!("/{}", owner.unit))
+            && order.matches_group(&owner.cgroup)
             && metadata(&order.dir.join("owner.json"))? == serde_json::to_string(owner)?
             && metadata(&order.dir.join("result.json"))? == serde_json::to_string(receipt)?
             && matches!(fs::symlink_metadata(order.dir.join("archive-batch.json")),

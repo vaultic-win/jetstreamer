@@ -30,6 +30,7 @@ fn allowed(name: &str) -> bool {
             | "owner.json"
             | "result.json"
             | "spawn.json"
+            | "scope-fault"
             | "run.lock"
             | "progress.json"
             | "yield"
@@ -118,7 +119,7 @@ impl Archive {
                 && !r.owner.remote
                 && r.owner.matched
                 && r.owner.unit == order.unit()
-                && r.owner.cgroup.ends_with(&format!("/{}", r.owner.unit)),
+                && order.matches_group(&r.owner.cgroup),
             "unbound operation result"
         );
         let (kind, drain) = if diagnostic {
@@ -214,6 +215,12 @@ impl Archive {
                     && v["pid"].as_u64().is_some_and(|p| p > 1)
                     && v["ticks"].is_u64(),
                 "invalid spawn receipt"
+            );
+        }
+        if let Some(s) = self.files.get("scope-fault") {
+            ensure!(
+                order.system_scope.is_some() && !r.safe && *s == r.spec_sha256,
+                "unbound system scope violation"
             );
         }
         if let Some(s) = self.files.get("progress.json") {
@@ -644,6 +651,7 @@ mod tests {
     ) -> Result<(Order, ResultFile)> {
         let o = Order {
             id,
+            system_scope: None,
             generation: db.generation,
             attempt: 1,
             plan,

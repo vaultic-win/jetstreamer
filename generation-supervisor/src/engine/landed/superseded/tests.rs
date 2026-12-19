@@ -53,6 +53,7 @@ impl Case {
         let id = Uuid::new_v4();
         let o = Order {
             id,
+            system_scope: None,
             generation: db.generation,
             attempt: 1,
             plan: plan.clone(),

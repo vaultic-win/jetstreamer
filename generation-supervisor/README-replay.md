@@ -14,6 +14,31 @@ generation-supervisor template
 
 Save the template locally as `/srv/campaign/config.json`. Keep credentials out of it. `doctor` shows the campaign UUID and node. The campaign range determines inventory coverage. The nonempty `assigned` array selects epochs authorized for execution.
 
+## Optional device limits for one execution lane
+
+The default executor runs in the systemd user manager. When a shared host needs hard device bandwidth limits and its user manager lacks I/O delegation, an operator with existing PID 1 launch authority can opt in through the reviewed configuration. For example, a single physical block device could use these fields within `limits`.
+
+```json
+{
+  "max_lanes": 1,
+  "cpu_per_lane": 4,
+  "system_scope": {
+    "cpu_quota_percent": 200,
+    "devices": [
+      {"path": "/dev/nvme0n1", "major": 259, "minor": 0, "read_bps": 33554432, "write_bps": 16777216}
+    ]
+  }
+}
+```
+
+Replace the example with the actual device paths and decimal major and minor numbers. For stacked storage include the filesystem device and each physical backing device. Inspect the block topology and effective `io.max` on the target host. Rates are bytes per second per device. A quota of 100 permits one CPU's worth of time across the selected cores. Keep one lane, no parallel audit, and charge other workloads separately. Scope limits cover the guardian and its children. They do not cap the controller's own maintenance reads, other campaigns or the live validator. Check their combined resource use and independent host safeguards before admission.
+
+This requires systemd with `--expand-environment=no`, cgroup v2, and existing non-interactive authorization for the system launch. Do not grant general sudo privileges to enable this option. The controller stays unprivileged. The system scope drops to the caller's ordinary UID and GID with no new privileges before running any campaign code. The controller checks the unique scope, PID, executable, peer credentials, effective CPU set and the kernel's CPU, memory, swap, task and I/O limits before sending the job token. Delivery credentials travel on the private socket and are excluded from the launcher arguments and environment. A failed launch retains the order for normal reconciliation. There is no fallback to a user scope.
+
+The executor walks the kernel block graph and refuses incomplete coverage. It rechecks effective limits while processing the snapshot, running the child and verifying the final archive. A recorded violation disqualifies that operation even after a restart. With this option, modern Agave replay uses the on-disk accounts index, a 512 MiB input window and a single snapshot unpack pass without the progress pre-scan. Budget space and random I/O for the index. All input, checkpoint and archive verification still applies.
+
+Qualify on an idle host using a fresh private `TMPDIR` on the campaign filesystem, `GS_TEST_BINARY` pointing to the reviewed supervisor, `GS_TEST_CPU` naming one allowed CPU and `GS_TEST_SYSTEM_LIMITS` containing just the inner object above with a quota of at most 100. Run `cargo test --locked --offline --lib executor::system_scope::tests::pid1_guardian_drain -- --ignored --exact --nocapture`. This explicit test starts a real scope with a deliberately invalid replay input, verifies the rejection and waits for drain. Normal tests need no privileged launch.
+
 ## Bind the inputs
 
 Keep the template's `limits` object and adjust it to measured host capacity. Set `assigned` to `[253]`. Leave `repairs.enabled` false, `existing_proofs` empty and `dashboard` null. This minimal example explicitly sets `scratch` to null. For normal automatic parking, keep the template's `"scratch": "production"` and its derived release field `scratch_cleanup_prefix`. Set `destination` to the exact object in the release below. Supply `rules` for the reviewed Horizon R2 SKILL.md, `uploader` for the qualified nonwritable `jetstreamer-r2` executable, and `ownership` for the approved release file. These three bindings use the same `path` and `sha256` fields as `node` below. Use 64 lowercase hex digits computed over the file bytes, including any final newline.

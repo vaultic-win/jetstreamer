@@ -114,9 +114,9 @@ struct Receipt {
     publication_context_base64: String,
     outcome: Outcome,
 }
-enum Verification {
+enum Verification<'a> {
     Identities,
-    Contents,
+    Contents(&'a mut dyn FnMut() -> Result<()>),
 }
 
 fn b64(path: &Path) -> String {
@@ -273,9 +273,15 @@ impl ReplayPlan {
     /// controller restart. The caller must prove the OS invocation and guard
     /// have both succeeded and drained before consuming this evidence.
     pub fn finish(&self) -> Result<Archive> {
+        self.finish_checked(|| Ok(()))
+    }
+
+    /// As [Self::finish], checking the guardian before each 1 MiB chunk and
+    /// after the last read of every archive, including a private tail.
+    pub(crate) fn finish_checked(&self, mut guard: impl FnMut() -> Result<()>) -> Result<Archive> {
         self.validate()?;
         if source::modern_epoch(self.epoch) {
-            return self.finish_agave();
+            return self.finish_agave(&mut guard);
         }
         let dir = self.receipt_dir()?;
         files::ensure_private(&dir, false)?;
@@ -287,7 +293,7 @@ impl ReplayPlan {
             path: entry.path(),
             sha256: files::digest(&bytes),
         };
-        let archive = self.checked_archive(binding, &bytes, Verification::Contents)?;
+        let archive = self.checked_archive(binding, &bytes, Verification::Contents(&mut guard))?;
         ensure!(
             entry.file_name().to_str() == Some(&format!("batch-{}.json", archive.transaction_id))
                 && self.receipt_dir()? == dir,
@@ -304,7 +310,7 @@ impl ReplayPlan {
         self.recheck_retained(archive, Verification::Identities)
     }
 
-    fn recheck_retained(&self, archive: &Archive, mode: Verification) -> Result<()> {
+    fn recheck_retained(&self, archive: &Archive, mode: Verification<'_>) -> Result<()> {
         let bytes = archive.receipt.read()?;
         ensure!(
             self.checked_archive(archive.receipt.clone(), &bytes, mode)? == *archive,
@@ -323,7 +329,12 @@ impl ReplayPlan {
             .collect())
     }
 
-    fn checked_archive(&self, receipt: Bound, bytes: &[u8], mode: Verification) -> Result<Archive> {
+    fn checked_archive(
+        &self,
+        receipt: Bound,
+        bytes: &[u8],
+        mode: Verification<'_>,
+    ) -> Result<Archive> {
         if source::modern_epoch(self.epoch) {
             return self.checked_agave(receipt, bytes, mode);
         }
@@ -401,10 +412,10 @@ impl ReplayPlan {
 
         let out = self.output_dir();
         r.check_pairs(&out)?;
-        if matches!(mode, Verification::Contents) {
+        if let Verification::Contents(guard) = mode {
             for member in &r.outcome.members {
                 let path = out.join(format!("epoch-{}.jet", member.epoch));
-                let archive = files::measure(&path, None)?;
+                let archive = files::measure_checked(&path, None, guard)?;
                 ensure!(
                     archive.sha256 == member.archive_sha256
                         && archive.identity == member.committed_archive,
@@ -865,7 +876,7 @@ impl ReplayPlan {
                 && jobs[0].args[9] == archive.terminal_blockhash,
             "local archive changed or terminal differs"
         );
-        self.recheck_retained(archive, Verification::Contents)?;
+        self.recheck_retained(archive, Verification::Contents(&mut || Ok(())))?;
         let bytes = files::small(&self.report_path(), 1 << 20)?;
         let report: Value = serde_json::from_slice(&bytes)?;
         let plugin = &jobs[1];

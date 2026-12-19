@@ -158,7 +158,7 @@ pub(super) fn lane(db: &State, epoch: u64, ticket: &str) -> Result<Option<Incide
             && owner.matched
             && !owner.remote
             && owner.unit == format!("generation-supervisor-{epoch}-{}.scope", order.id.simple())
-            && owner.cgroup.ends_with(&format!("/{}", owner.unit))
+            && order.matches_group(&owner.cgroup)
             && order.id == r.id
             && r.result.is_null()
             && digest(&t.evidence, 64)

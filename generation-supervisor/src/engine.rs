@@ -253,6 +253,11 @@ impl Config {
             "private tail outside assignment"
         );
         self.limits.validate()?;
+        if let Some(scope) = &self.limits.system_scope {
+            scope.preflight()?;
+            scope.check_volume(&db.dir)?;
+            scope.check_volume(&db.config.root)?;
+        }
         self.repairs.validate()?;
         ensure!(
             self.replay.threads <= self.limits.cpu_per_lane,
@@ -1755,6 +1760,7 @@ fn admit(
 
             Ok(Order {
                 id,
+                system_scope: cfg.limits.system_scope.clone(),
                 generation: db.generation,
                 attempt: e.attempt,
                 trace_sender: if matches!(action, Action::Replay) {
@@ -2308,7 +2314,8 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                 .is_none_or(|v| v["operation_id"] != json!(order.id))
                 && !status_pending(&db.conn, e.epoch)?;
             let read_only = matches!(order.action, Action::Probe(_) | Action::Download(..));
-            let can_retry = (before_entry || read_only) && no_owned_status;
+            let can_retry =
+                (before_entry || read_only) && no_owned_status && !order.scope_fault()?;
             db.transaction(|c| {
                 c.execute(
                     "UPDATE effects SET result=? WHERE id=? AND result IS NULL",

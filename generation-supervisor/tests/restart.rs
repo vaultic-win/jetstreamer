@@ -258,6 +258,7 @@ fn scope_drain() {
     };
     let order = Order {
         id,
+        system_scope: None,
         generation: 1,
         attempt: 1,
         plan: ReplayPlan {

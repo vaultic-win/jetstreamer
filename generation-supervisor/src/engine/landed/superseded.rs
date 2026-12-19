@@ -156,7 +156,7 @@ fn attempt(
             && r.owner.host == order.node
             && r.owner.boot == order.boot
             && r.owner.unit == order.unit()
-            && r.owner.cgroup.ends_with(&format!("/{}", r.owner.unit))
+            && order.matches_group(&r.owner.cgroup)
             && order.plan.private_tail == permit.tail.as_ref().map(|p| p.epoch)
             && matches!(fs::symlink_metadata(order.dir.join("archive-batch.json")),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound),

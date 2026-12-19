@@ -31,7 +31,7 @@ struct AgaveReceipt {
 }
 
 impl ReplayPlan {
-    pub(super) fn finish_agave(&self) -> Result<Archive> {
+    pub(super) fn finish_agave(&self, guard: &mut dyn FnMut() -> Result<()>) -> Result<Archive> {
         let cache = self.cache_path();
         files::ensure_private(&cache, false)?;
         let path = cache.join("agave-receipt.json");
@@ -44,7 +44,7 @@ impl ReplayPlan {
             path,
             sha256: files::digest(&bytes),
         };
-        let archive = self.checked_agave(receipt, &bytes, Verification::Contents)?;
+        let archive = self.checked_agave(receipt, &bytes, Verification::Contents(guard))?;
         ensure!(
             files::small(&self.agave_hashes_path(), 1 << 20)?
                 == self.cohort()?.agave_hashes()?.as_bytes(),
@@ -57,7 +57,7 @@ impl ReplayPlan {
         &self,
         receipt: Bound,
         bytes: &[u8],
-        mode: Verification,
+        mode: Verification<'_>,
     ) -> Result<Archive> {
         ensure!(bytes.len() <= 16 << 10, "oversized Agave receipt");
         let r: AgaveReceipt = serde_json::from_slice(bytes)?;
@@ -82,8 +82,8 @@ impl ReplayPlan {
             .epoch_expectations
             .get(&self.epoch)
             .context("missing Agave expectation")?;
-        let edge = match mode {
-            Verification::Contents => self.reader_expectation(&ReaderUse::Local, &reader)?,
+        let edge = match &mode {
+            Verification::Contents(_) => self.reader_expectation(&ReaderUse::Local, &reader)?,
             Verification::Identities => ReaderUse::Local.document(pin)?,
         };
         ensure!(
@@ -116,8 +116,8 @@ impl ReplayPlan {
             Ok(())
         };
         check()?;
-        if matches!(mode, Verification::Contents) {
-            let actual = files::measure(&r.archive_path, None)?;
+        if let Verification::Contents(guard) = mode {
+            let actual = files::measure_checked(&r.archive_path, None, guard)?;
             ensure!(
                 actual.identity == r.archive && actual.sha256 == r.archive_sha256,
                 "Agave archive checksum mismatch"

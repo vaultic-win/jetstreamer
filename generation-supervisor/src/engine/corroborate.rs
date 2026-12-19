@@ -226,7 +226,7 @@ fn validate_result(order: &Order, r: &ResultFile) -> Result<()> {
             && actor.iid.bytes().any(|b| b != b'0')
             && actor.iid.bytes().all(|c| c.is_ascii_hexdigit())
             && Path::new(&actor.exe).is_absolute()
-            && actor.cgroup.ends_with(&format!("/{}", actor.unit))
+            && order.matches_group(&actor.cgroup)
             && actor.phase == order.action.initial().name()
             && actor.ram == order.memory
             && planner::parse_cpu(&actor.cpus)? == order.cpus.iter().copied().collect()
@@ -715,6 +715,7 @@ pub(super) fn tick(
         let order = Order {
             id,
             generation: db.generation,
+            system_scope: r.cfg.limits.system_scope.clone(),
             attempt: 1,
             plan: run.plan.clone(),
             action,
@@ -790,6 +791,7 @@ mod tests {
         let id = Uuid::new_v4();
         let order = Order {
             id,
+            system_scope: None,
             generation: 7,
             attempt: 1,
             plan: run.plan.clone(),
@@ -825,7 +827,7 @@ mod tests {
             iid: "a".repeat(32),
             pid: 700,
             ticks: 88,
-            cgroup: format!("/scope/{}", o.unit()),
+            cgroup: format!("/user.slice/{}", o.unit()),
             exe: "/supervisor".into(),
             ram: o.memory,
             cpus: "5,6".into(),

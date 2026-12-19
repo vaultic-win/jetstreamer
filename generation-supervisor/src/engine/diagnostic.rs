@@ -304,7 +304,7 @@ fn outcome(order: &Order, r: &ResultFile) -> Result<(&'static str, Value)> {
                     order.plan.epoch,
                     order.id.simple()
                 )
-            && r.owner.cgroup.ends_with(&format!("/{}", r.owner.unit)),
+            && order.matches_group(&r.owner.cgroup),
         "unmatched diagnostic closure"
     );
     if r.safe && r.exit == Some(0) && r.error.is_none() {
@@ -649,6 +649,7 @@ fn launch(
     }
     let order = Order {
         id,
+        system_scope: cfg.limits.system_scope.clone(),
         generation: db.generation,
         attempt: e.attempt,
         plan: p,

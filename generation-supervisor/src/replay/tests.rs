@@ -782,6 +782,46 @@ fn node_invocation_uses_exact_worker_cache_and_verified_cohort() {
     p.install_snapshot().unwrap();
     bind(&p.genesis, b"bad");
     assert!(p.replay().unwrap_err().to_string().contains("genesis"));
+    assert!(
+        p.replay_checked(|| panic!("snapshot read before producer checks"))
+            .unwrap_err()
+            .to_string()
+            .contains("genesis")
+    );
+}
+
+#[test]
+fn snapshot_guard_can_stop_before_each_chunk_and_after_the_last_read() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let body = vec![42u8; (1 << 20) + 1];
+    let mut doc = manifest();
+    let snapshot = &mut doc["verification_cohorts"][0]["bootstrap"];
+    snapshot["size"] = json!(body.len());
+    let crc = Crc::<u32>::new(&CRC_32_ISCSI).checksum(&body);
+    snapshot["crc32c"] = json!(STANDARD.encode(crc.to_be_bytes()));
+    snapshot["md5_hash"] = json!(STANDARD.encode(Md5::digest(&body)));
+    let p = template(dir.path(), doc)
+        .expand(EPOCH, EPOCH)?
+        .pop()
+        .unwrap();
+    files::ensure_private(&p.root, true)?;
+    bind(&p.staging_path(), &body);
+    let proof = p.install_snapshot()?;
+    for stop in 1..=3 {
+        let mut calls = 0;
+        let error = p
+            .verify_snapshot_checked(|| {
+                calls += 1;
+                ensure!(calls != stop, "snapshot stopped");
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(error.to_string(), "snapshot stopped");
+        assert_eq!(calls, stop);
+    }
+    assert_eq!(proof, p.verify_snapshot()?);
+    assert!(!p.cache_path().exists() && !p.output_dir().exists());
+    Ok(())
 }
 
 #[test]
@@ -1149,6 +1189,37 @@ fn bootstrap_handoff_restarts_after_intent_or_rename_without_an_sdk_copy() -> Re
     fs::remove_file(p.snapshot_dir().join(".snapshot-intent-v1.json"))?;
     assert!(p.take_bootstrap(&raw, |_| Ok(())).is_err());
     assert_eq!(proof, p.verify_snapshot()?);
+    Ok(())
+}
+
+#[test]
+fn snapshot_guard_preserves_handoff_digest_and_rechecks_identity_after_last_callback() -> Result<()>
+{
+    let (_tmp, mut p, _) = staged_bootstrap()?;
+    let proof = p.take_bootstrap(&raw(&metadata(&p)), |_| Ok(()))?;
+    assert_eq!(p.verify_snapshot_checked(|| Ok(()))?, proof);
+    p.bootstrap_handoff.as_mut().unwrap().file.sha256 = "a".repeat(64);
+    assert!(
+        p.verify_snapshot_checked(|| Ok(()))
+            .unwrap_err()
+            .to_string()
+            .contains("bootstrap SHA-256")
+    );
+    p.bootstrap_handoff.as_mut().unwrap().file.sha256 = proof.sha256;
+    let mut calls = 0;
+    let error = p
+        .verify_snapshot_checked(|| {
+            calls += 1;
+            if calls == 2 {
+                fs::rename(p.snapshot_path(), p.staging_path())?;
+                fs::write(p.snapshot_path(), BODY)?;
+                fs::set_permissions(p.snapshot_path(), fs::Permissions::from_mode(0o400))?;
+            }
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(calls, 2);
+    assert!(error.to_string().contains("artifact changed during read"));
     Ok(())
 }
 
