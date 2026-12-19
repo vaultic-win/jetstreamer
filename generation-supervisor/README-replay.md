@@ -132,8 +132,10 @@ generation probe, the acquisition guardian verifies the full SHA-256, CRC32C
 and any manifest MD5, records the acquisition intent, then moves the file
 without replacement into the attempt's managed directory. It syncs both
 directories. Keep the empty staging directory in place until the acquisition
-receipt is durable. A restart after the move requires the matching intent,
-the same inode and a fresh verification. During this read the guardian also
+receipt is durable. A restart after the move checks the intent and the
+installed inode before reading the snapshot. The guardian hashes the
+locked file from the beginning and rechecks the intent and file identity
+after the scan. During this read the guardian also
 hashes each 32 MiB storage part. After physical drain the controller checks the
 operation, result, acquisition intent and exact installed file identity before
 using these hashes for storage. Older receipts without part hashes still

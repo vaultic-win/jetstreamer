@@ -276,16 +276,21 @@ fn measure_open(
     snapshot: Option<&Snapshot>,
     guard: impl FnMut(u64) -> Result<()>,
 ) -> Result<(FileProof, File)> {
-    measure_open_with_chunks(path, snapshot, guard, |_| {})
+    let (file, stamp) = open(path)?;
+    let proof = measure_file(path, &file, stamp, snapshot, guard, |_| {})?;
+    Ok((proof, file))
 }
 
-fn measure_open_with_chunks(
+// Read from the freshly opened descriptor whose identity the caller checked.
+// In particular a handoff must hash the file under its recovery lock.
+fn measure_file(
     path: &Path,
+    mut file: &File,
+    stamp: Identity,
     snapshot: Option<&Snapshot>,
     mut guard: impl FnMut(u64) -> Result<()>,
     mut on_chunk: impl FnMut(&[u8]),
-) -> Result<(FileProof, File)> {
-    let (mut file, stamp) = open(path)?;
+) -> Result<FileProof> {
     ensure!(
         stamp.length > 0 && snapshot.is_none_or(|s| s.size == stamp.length),
         "invalid length: {}",
@@ -317,7 +322,7 @@ fn measure_open_with_chunks(
         pacing::settle(due);
         left -= chunk as u64;
     }
-    unchanged(path, &file, &stamp)?;
+    unchanged(path, file, &stamp)?;
     let sha256 = hex::encode(sha.finalize());
     if let Some(s) = snapshot {
         let crc32c = STANDARD.encode(checksum.finalize().to_be_bytes());
@@ -331,13 +336,12 @@ fn measure_open_with_chunks(
             .into());
         }
     }
-    let proof = FileProof {
+    Ok(FileProof {
         path: path.to_owned(),
         bytes: stamp.length,
         sha256,
         identity: stamp,
-    };
-    Ok((proof, file))
+    })
 }
 
 fn publish(staged: &Path, dest: &Path) -> Result<()> {

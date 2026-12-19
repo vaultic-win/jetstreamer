@@ -1213,13 +1213,105 @@ fn bootstrap_handoff_restarts_after_intent_or_rename_without_an_sdk_copy() -> Re
     assert!(!source.path.exists());
     assert_eq!(proof, p.verify_snapshot()?);
     assert_eq!(fs::read_dir(p.snapshot_dir())?.count(), 2);
-    assert_eq!(proof, p.take_bootstrap(&raw, |_| Ok(()))?);
+    seen.clear();
+    let (recovered, parts) = p.take_bootstrap_with_parts(&raw, |n| {
+        seen.push(n);
+        Ok(())
+    })?;
+    assert_eq!(seen, [0, source.bytes]);
+    assert_eq!(recovered, proof);
+    assert_eq!(parts, [source.sha256]);
     let mut other = p.clone();
     other.root = p.root.join("other-attempt");
     assert!(other.take_bootstrap(&raw, |_| Ok(())).is_err());
     fs::remove_file(p.snapshot_dir().join(".snapshot-intent-v1.json"))?;
     assert!(p.take_bootstrap(&raw, |_| Ok(())).is_err());
     assert_eq!(proof, p.verify_snapshot()?);
+    Ok(())
+}
+
+#[test]
+fn bootstrap_recovery_refuses_invalid_custody_before_a_paced_read() -> Result<()> {
+    let (tmp, p, source) = staged_bootstrap()?;
+    let metadata = raw(&metadata(&p));
+    let (intent, _) = p.intent()?;
+    let refuse_without_reading = || {
+        assert!(
+            p.take_bootstrap(&metadata, |_| panic!("read started"))
+                .is_err()
+        );
+    };
+    files::put_once(&intent, b"foreign intent")?;
+    refuse_without_reading();
+    assert!(source.path.exists());
+    fs::rename(&source.path, p.snapshot_path())?;
+    refuse_without_reading();
+    fs::remove_file(&intent)?;
+    refuse_without_reading();
+    assert!(!intent.exists());
+
+    // An intact intent cannot authorize an identical copy on a new inode.
+    p.enroll_download()?;
+    fs::rename(p.snapshot_path(), tmp.path().join("original"))?;
+    files::put_once(&p.snapshot_path(), BODY)?;
+    refuse_without_reading();
+    assert_eq!(fs::read(p.snapshot_path())?, BODY);
+    Ok(())
+}
+
+#[test]
+fn bootstrap_recovery_pins_existing_intent_through_the_last_guard() -> Result<()> {
+    for installed in [false, true] {
+        let (tmp, p, source) = staged_bootstrap()?;
+        p.enroll_download()?;
+        if installed {
+            fs::rename(&source.path, p.snapshot_path())?;
+        }
+        let (intent, expected) = p.intent()?;
+        let mut offsets = Vec::new();
+        let error = p
+            .take_bootstrap(&raw(&metadata(&p)), |n| {
+                offsets.push(n);
+                if n == source.bytes {
+                    fs::rename(&intent, tmp.path().join("old-intent"))?;
+                    files::put_once(&intent, &expected)?;
+                }
+                Ok(())
+            })
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("intent changed during verification")
+        );
+        assert_eq!(offsets, [0, source.bytes]);
+        assert_eq!(p.snapshot_path().exists(), installed);
+        assert_eq!(source.path.exists(), !installed);
+    }
+    Ok(())
+}
+
+#[test]
+fn bootstrap_fresh_scan_cannot_adopt_a_late_intent_or_changed_source() -> Result<()> {
+    for replace_source in [false, true] {
+        let (tmp, p, source) = staged_bootstrap()?;
+        let (intent, _) = p.intent()?;
+        let result = p.take_bootstrap(&raw(&metadata(&p)), |n| {
+            if n == source.bytes {
+                if replace_source {
+                    fs::rename(&source.path, tmp.path().join("original"))?;
+                    files::put_once(&source.path, BODY)?;
+                } else {
+                    p.enroll_download()?;
+                }
+            }
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(intent.exists(), !replace_source);
+        assert!(source.path.exists());
+        assert!(!p.snapshot_path().exists());
+    }
     Ok(())
 }
 

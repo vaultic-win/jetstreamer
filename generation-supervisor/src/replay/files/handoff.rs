@@ -69,15 +69,19 @@ impl BootstrapHandoff {
         unchanged(&source.path, &file, &stamp)
     }
 
-    pub(crate) fn check_install(&self, installed: &FileProof) -> Result<()> {
+    fn check_moved_identity(&self, installed: &Identity) -> Result<()> {
         let mut expected = self.file.identity.clone();
         // A local rename changes ctime, never the inode, mtime or file data.
-        expected.changed_seconds = installed.identity.changed_seconds;
-        expected.changed_nanoseconds = installed.identity.changed_nanoseconds;
+        expected.changed_seconds = installed.changed_seconds;
+        expected.changed_nanoseconds = installed.changed_nanoseconds;
+        ensure!(installed == &expected, "different bootstrap installed");
+        Ok(())
+    }
+
+    pub(crate) fn check_install(&self, installed: &FileProof) -> Result<()> {
+        self.check_moved_identity(&installed.identity)?;
         ensure!(
-            installed.identity == expected
-                && installed.sha256 == self.file.sha256
-                && installed.bytes == self.file.bytes,
+            installed.sha256 == self.file.sha256 && installed.bytes == self.file.bytes,
             "different bootstrap installed"
         );
         Ok(())
@@ -197,27 +201,50 @@ impl ReplayPlan {
         let (file, stamp) = open(path)?;
         require_same_mount(&from, &file)?;
         let _lock = RecoveryLock::acquire(&file)?;
-        if !installed {
+        if installed {
+            pin.check_moved_identity(&stamp)?;
+        } else {
             ensure!(stamp == source.identity, "staged bootstrap changed");
         }
+        // A paced check can take hours. Reject missing or foreign recovery
+        // evidence before touching the payload and pin it across the read.
+        let check_intent = || -> Result<Identity> {
+            let record = identity(&intent)?;
+            ensure!(
+                record.uid == source.identity.uid
+                    && record.device == stamp.device
+                    && record.mode & 0o7777 == 0o400
+                    && small(&intent, 64 * 1024)? == expected,
+                "missing or changed acquisition intent"
+            );
+            Ok(record)
+        };
+        let prior = if installed || !absent(&intent)? {
+            Some(check_intent()?)
+        } else {
+            None
+        };
         let mut parts = BootstrapParts::default();
-        let (mut proof, _) =
-            measure_open_with_chunks(path, Some(&self.snapshot), &mut guard, |chunk| {
-                parts.update(chunk)
-            })?;
-        ensure!(proof.identity == stamp, "bootstrap changed while opening");
+        let mut proof = measure_file(
+            path,
+            &file,
+            stamp.clone(),
+            Some(&self.snapshot),
+            &mut guard,
+            |chunk| parts.update(chunk),
+        )?;
         pin.check_install(&proof)?;
         guard(proof.bytes)?;
-        if !installed {
+        if prior.is_none() {
+            check_directory()?;
+            unchanged(path, &file, &stamp)?;
+            ensure!(absent(&intent)?, "unexpected acquisition intent");
             self.enroll_download()?;
         }
-        let record = identity(&intent)?;
+        let record = check_intent()?;
         ensure!(
-            record.uid == source.identity.uid
-                && record.device == stamp.device
-                && record.mode & 0o7777 == 0o400
-                && small(&intent, 64 * 1024)? == expected,
-            "missing or changed acquisition intent"
+            prior.is_none_or(|pin| pin == record),
+            "acquisition intent changed during verification"
         );
         check_directory()?;
         unchanged(path, &file, &stamp)?;
@@ -263,8 +290,11 @@ fn bootstrap_parts_consume_the_full_verified_read_once() -> Result<()> {
     put_once(&path, &data)?;
     let mut parts = BootstrapParts::default();
     let mut offsets = Vec::new();
-    let (proof, _) = measure_open_with_chunks(
+    let (file, stamp) = open(&path)?;
+    let proof = measure_file(
         &path,
+        &file,
+        stamp,
         None,
         |n| {
             offsets.push(n);
