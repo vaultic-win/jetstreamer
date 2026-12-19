@@ -577,6 +577,63 @@ fn reviewed(db: &State, c: &Config) -> Result<Release> {
     Ok(active)
 }
 
+/// Keep input sourcing separate from work already covered by this release.
+/// This view is advisory. The catalog, live extension and dispatch checks
+/// still run against current state and the exact reader and source pins.
+fn refill_queues(
+    db: &State,
+    intake: &Intake,
+    assigned: &BTreeSet<u64>,
+    epochs: &[Epoch],
+    managed: &[storage::StorageSummary],
+) -> Result<(BTreeSet<u64>, BTreeSet<u64>)> {
+    let mut candidates = BTreeSet::new();
+    let mut replacements = BTreeSet::new();
+    let mut occupied = db.conn.prepare(
+        "SELECT EXISTS(SELECT 1 FROM tickets WHERE epoch=?1 AND result IS NULL
+         UNION ALL SELECT 1 FROM effects WHERE epoch=?1 AND result IS NULL)",
+    )?;
+    for e in epochs {
+        let n = e.epoch;
+        if !intake.active(n)
+            || e.inventory != "missing"
+            || e.held
+            || e.landed.is_some()
+            || e.owner.is_some()
+            || e.operation.is_some()
+            || e.restart_after > now()
+        {
+            continue;
+        }
+        if assigned.contains(&n) {
+            // Includes parked inputs. No assumption about present capacity.
+            if !e.imported
+                && matches!(
+                    e.phase,
+                    Phase::Planned | Phase::Preflight | Phase::Acquire | Phase::Warmup
+                )
+            {
+                replacements.insert(n);
+            }
+            continue;
+        }
+        if e.phase == Phase::Reconcile
+            && e.attempt == 0
+            && e.status.is_none()
+            && !e.audit
+            && !e.prior_verified
+            && e.artifacts.is_empty()
+            && !managed.iter().any(|a| a.epoch == n)
+            && !occupied.query_row([n], |r| r.get::<_, bool>(0))?
+            && !status_pending(&db.conn, n)?
+            && !handoff::reserved(db, n).unwrap_or(true)
+        {
+            candidates.insert(n);
+        }
+    }
+    Ok((candidates, replacements))
+}
+
 pub(super) fn report(
     db: &State,
     runtime: Option<&Runtime>,
@@ -722,20 +779,44 @@ pub(super) fn report(
         })
     });
     let cold_bytes = cold.values().copied().fold(0u64, u64::saturating_add);
-    // These numbers identify useful qualifications and spill targets. They
-    // never fund a reservation, split a cohort, or confer ownership.
-    let mut singles = Vec::new();
-    let mut joint = Vec::new();
     let mut held = Vec::new();
-    let mut peaks = Vec::new();
+    let mut unclaimed = Vec::new();
     for e in epochs
         .iter()
-        .filter(|e| intake.includes(e.epoch) && e.imported && e.inventory == "missing")
+        .filter(|e| intake.includes(e.epoch) && e.inventory == "missing" && e.landed.is_none())
     {
         if e.held || e.owner.is_some() || e.status.is_some() || e.operation.is_some() {
-            held.push(e.epoch);
-        } else if let Some((first, last)) = crate::recovery::group(e.epoch) {
-            joint.push(e.epoch);
+            if e.imported {
+                held.push(e.epoch);
+            }
+        } else if e.imported
+            || (e.phase == Phase::Reconcile && e.attempt == 0 && e.artifacts.is_empty())
+        {
+            unclaimed.push(e.epoch);
+        }
+    }
+    let coverage = cfg
+        .map(|c| c.replay.manifest_coverage(&unclaimed))
+        .unwrap_or_default();
+    let mut singles = Vec::new();
+    let mut joint = Vec::new();
+    let mut missing = Vec::new();
+    let mut historical_groups = Vec::new();
+    let mut peaks = Vec::new();
+    for n in unclaimed {
+        let selected = coverage.cohorts.get(&n).copied();
+        match selected {
+            Some((first, last)) if first != last => joint.push(n),
+            None if !coverage.unresolved.contains(&n) => missing.push(n),
+            _ => {}
+        }
+        // Historical groups remain useful for disk estimates when no route
+        // is selected. They cannot establish which inputs are available now.
+        let prior = crate::recovery::group(n);
+        if prior.is_some() {
+            historical_groups.push(n);
+        }
+        if let Some((first, last)) = selected.or(prior).filter(|(a, b)| a != b) {
             // Only count one peak per complete, distinct cohort.
             if let Some(row) = cohorts
                 .iter()
@@ -743,13 +824,12 @@ pub(super) fn report(
             {
                 peaks.push((first, last, row["estimated_bytes"].as_u64().unwrap()));
             }
-        } else if let Some(f) = plan.epochs.iter().find(|f| f.epoch == e.epoch) {
-            singles.push(
-                json!({"epoch":e.epoch,"runtime":replay::runtime(e.epoch).ok(),
+        } else if let Some(f) = plan.epochs.iter().find(|f| f.epoch == n) {
+            singles.push(json!({"epoch":n,"runtime":replay::runtime(n).ok(),
+                "manifest_selected":selected.is_some(),
                 "estimated_bytes":f.reserve,"shortfall_bytes":f.reserve.saturating_sub(headroom),
-                "needs_input_qualification":true, "admission":false}),
-            );
-            peaks.push((e.epoch, e.epoch, f.reserve));
+                "needs_input_qualification":true, "admission":false}));
+            peaks.push((n, n, f.reserve));
         }
     }
     peaks.sort_by_key(|&(first, last, peak)| (peak, first, last));
@@ -825,13 +905,27 @@ pub(super) fn report(
         cold_bytes / planner::GB,
         legacy.len()
     );
-    if let Some(first) = singles.first() {
-        summary.push_str(&format!(" · check E{}", first["epoch"]));
-    } else if !joint.is_empty() {
-        summary.push_str(&format!(" · {} need joint replay", joint.len()));
-        if audited_tail.is_some() && joint.contains(&259) {
-            summary.push_str(" · E259 manifest checked");
-        }
+    if let Some((first, _)) = coverage.cohorts.values().find(|(a, b)| a == b) {
+        summary.push_str(&format!(" · check singleton E{first}"));
+    }
+    if !missing.is_empty() {
+        summary.push_str(&format!(" · {} without a reviewed manifest", missing.len()));
+    }
+    if !coverage.unresolved.is_empty() {
+        summary.push_str(&format!(
+            " · {} with unresolved inputs",
+            coverage.unresolved.len()
+        ));
+    }
+    if !joint.is_empty() {
+        summary.push_str(&format!(
+            " · current inputs group {} {} · check other regions for separate starts",
+            joint.len(),
+            if joint.len() == 1 { "epoch" } else { "epochs" }
+        ));
+    }
+    if audited_tail.is_some() {
+        summary.push_str(" · E259 archived manifest checked");
     }
     let storage_mode = json!({"only":storage_only,"paused":storage_pause,"offload_release":released,
         "valid_until":until,
@@ -855,6 +949,9 @@ pub(super) fn report(
             "enrolled":epochs.iter().any(|e|e.epoch==259 && !e.imported && e.private_tail.is_some()),
             "admission":false},
         "disk_only_projection":relief, "cohort_estimates":cohorts,"summary":summary});
+    data["missing_reviewed_manifests"] = json!(missing);
+    data["unresolved_inputs"] = json!(coverage.unresolved);
+    data["historical_joint_inputs"] = json!(historical_groups);
     if let Some(sender) = runtime.and_then(|r| r.release.trace_sender.as_ref()) {
         data["trace_sender"] =
             json!({"source_revision":sender.source_revision,"sha256":sender.node.sha256});
@@ -900,6 +997,13 @@ pub(super) fn report(
             });
         }
     }
+    let (refill, queue) = if let Some(cfg) = cfg.filter(|_| active) {
+        refill_queues(db, &intake, &cfg.assigned, &epochs, &inventory)?
+    } else {
+        Default::default()
+    };
+    data["refill_candidates"] = json!(refill);
+    data["replacement_queue"] = json!(queue);
     data["active_range"] = json!(intake.label());
     data["continuing"] = json!(intake.carry);
     data["range_revision"] = json!(intake.revision);
@@ -920,6 +1024,50 @@ pub(super) fn report(
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn refill_never_reassigns_held_continuing_or_in_progress_work() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let campaign = Campaign::new(node()?, 260, 276, tmp.path().join("data"))?;
+        let mut intake = Intake::parse(&campaign, "261-275")?;
+        intake.carry.insert(260);
+        let db = State::open(&tmp.path().join("state"), Some(campaign), true)?;
+        let mut rows = db.epochs()?;
+        for e in &mut rows {
+            e.inventory = "missing".into();
+            e.imported = true;
+            match e.epoch {
+                262 => e.held = true,
+                263 => e.status = Some(json!({})),
+                264 => e.operation = Some(Uuid::new_v4()),
+                265 => e.phase = Phase::Repair,
+                266 => e.artifacts.push(Uuid::new_v4()),
+                267 => e.attempt = 1,
+                268 => e.inventory = "ready-pair".into(),
+                269 => e.landed = Some(now()),
+                270 => e.restart_after = now() + 3600,
+                271 => e.audit = true,
+                272 => e.prior_verified = true,
+                274 => {
+                    e.phase = Phase::Warmup;
+                    e.imported = false;
+                    e.status = Some(json!({}));
+                }
+                _ => {}
+            }
+        }
+        put(&db.conn, "orphan_status:273", &"pending")?;
+        let assigned = BTreeSet::from([274, 275]);
+        let queues = refill_queues(&db, &intake, &assigned, &rows, &[])?;
+        assert_eq!(queues, (BTreeSet::from([261]), BTreeSet::from([274])));
+        put(&db.conn, "pending_status_261", &json!({"pending":true}))?;
+        assert!(
+            refill_queues(&db, &intake, &assigned, &rows, &[])?
+                .0
+                .is_empty()
+        );
+        Ok(())
+    }
 
     fn extension(dir: &Path) -> Result<(Config, Config)> {
         let fixture =
@@ -962,6 +1110,44 @@ mod tests {
             .readers
             .insert(234, serde_json::from_value(binding)?);
         Ok((old, next))
+    }
+
+    #[test]
+    fn input_coverage_uses_the_reviewed_epoch_route_instead_of_legacy_groups() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let (mut cfg, _) = extension(tmp.path())?;
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/preflight-233-301.json");
+        let contents = fs::read(fixture)?;
+        let report = tmp.path().join("reviewed.json");
+        publish(&report, &contents)?;
+        let pin = "sha256:3f0e03105ba1e6b166091d3519e1aea1f432d81e51044c3a35f49fb3e8991970";
+        cfg.replay.manifests = BTreeMap::from([(report.clone(), pin.into())]);
+        // Legacy sizing joins 271–274 and 292–295. This report groups
+        // only 272–273 and has independent starts for 274 and 294.
+        let coverage = cfg.replay.manifest_coverage(&[232, 272, 274, 294]);
+        assert_eq!(
+            coverage.cohorts,
+            BTreeMap::from([(272, (272, 273)), (274, (274, 274)), (294, (294, 294))])
+        );
+        assert!(coverage.unresolved.is_empty());
+        assert!(!cfg.assigned.contains(&274));
+
+        let other = tmp.path().join("overlap.json");
+        publish(&other, &contents)?;
+        cfg.replay.manifests.insert(other.clone(), pin.into());
+        cfg.replay.manifest_for.insert(274, report);
+        let coverage = cfg.replay.manifest_coverage(&[272, 274]);
+        assert_eq!(coverage.unresolved, [272]);
+        assert_eq!(coverage.cohorts, BTreeMap::from([(274, (274, 274))]));
+
+        cfg.replay
+            .manifests
+            .insert(other, format!("sha256:{}", sha("changed")));
+        let coverage = cfg.replay.manifest_coverage(&[272, 274]);
+        assert!(coverage.cohorts.is_empty());
+        assert_eq!(coverage.unresolved, [272, 274]);
+        Ok(())
     }
 
     #[test]

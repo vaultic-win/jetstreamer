@@ -149,6 +149,29 @@ an SDK copy. If a failed replay needs a new attempt, review and bind a fresh
 handoff for that attempt or remove the entry in a reviewed configuration to
 use ordinary GCS acquisition. Omit the map entirely for ordinary downloads.
 
+## Refill independent lanes in epochs 201–300
+
+Use `routes` to distinguish the already assigned `replacement_queue` from unclaimed `refill_candidates` in the active range. The first includes parked work. Dispatch still needs the current host fit, ownership and input checks. A historical disk estimate in `historical_joint_inputs` does not establish a dependency. Only `joint_inputs` identifies a shared cohort in a selected report. Check for independent snapshot coverage before considering a shared replay.
+
+Use fresh, reviewed root and hourly inventories from the supported buckets in native gcloud JSON format. Run the planner from the repository root with a fresh private output directory.
+
+```sh
+umask 077
+review=$(mktemp -d)
+generation-supervisor --state /srv/campaign/state routes > "$review/routes.json"
+python3 -B scripts/plan_independent_snapshots.py \
+  --routes "$review/routes.json" --auto-location \
+  --inventory mainnet-beta-ledger-europe-fr2 fr-root.json fr-hourly.json \
+  --inventory mainnet-beta-ledger-us-ny5 ny-root.json ny-hourly.json \
+  --output-dir "$review/inputs" > "$review/proposal.json"
+```
+
+`--auto-location` uses a single HTTPS request to Cloudflare's trace service. It uses the egress country as a proximity estimate and discards the trace, including the IP address. It tries Frankfurt for European locations and Singapore for supported Asia-Pacific locations, with New York as the fallback. Only supplied inventories can be selected. To stay offline, omit location flags for New York or set `--location FR2`, `NY5` or `SG1`. For a known set of unassigned targets, replace `--routes` with `--epochs 272,287,300`.
+
+The planner proposes one complete v4 report per qualifying epoch. It lists failures separately so one missing root does not stop other epochs. Recheck the selected generations, sizes and checksums using the approved login and billing configuration. Verify independent finalized boundaries, reader evidence and the exact worker for each addition. Preserve existing assignments, holds, reader plans and manifest choices. Add only the new per-epoch inputs, matching `assigned` and `exclusive` sets, and a new ownership pin. Inspect `check-inputs`, `catalog` and `check` before an approved `bind`. Recheck the accepted digest in `routes`. A proposal alone grants no execution or publication authority.
+
+A following controller automatically dispatches eligible replacements from the accepted release. During a temporary memory shortfall it can keep local warmup snapshots for vacant producer slots when the whole wave fits the measured rolling disk budget. This preference cannot admit an extra worker, fund a restore with expected savings or override writer pressure.
+
 ## Check a joint cohort offline
 
 Use `generation-supervisor --state "$STATE" audit-cohort --inputs "$INPUTS" --sha256 "$DIGEST"` to check one complete group before preparing a joint replay adapter. Pin the SHA-256 of the input document itself. The document binds a replay template or full config and an [independent expectation](../docs/horizon-independent-epoch-boundaries.md) for every epoch in order.
