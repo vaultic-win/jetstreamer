@@ -249,6 +249,10 @@ pub struct ResultFile {
     // null result on a failed replay. Preserve older receipt digests exactly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay_failure: Option<Value>,
+    // Only the managed handoff guardian produces storage digests. Omission
+    // keeps existing result bytes and their physical drain hashes stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bootstrap_parts: Option<Vec<String>>,
     pub error: Option<String>,
     pub observed: i64,
 }
@@ -1265,7 +1269,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                     ..Default::default()
                 },
             );
-            Some(order.plan.take_bootstrap(&bytes, |read| {
+            let (proof, parts) = order.plan.take_bootstrap_with_parts(&bytes, |read| {
                 guard()?;
                 ensure!(
                     !order.runtime_reached(started),
@@ -1283,7 +1287,13 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                     progress.record_scan(order, None, read, total)?;
                 }
                 Ok(())
-            })?)
+            })?;
+            // Bound result.json well below the 16 MiB operation metadata
+            // limit. Larger snapshots use the ordinary storage scan.
+            if parts.len() <= 128 * 1024 {
+                rf.bootstrap_parts = Some(parts);
+            }
+            Some(proof)
         } else {
             order.plan.accept_preflight(&bytes)?;
             order
@@ -1733,6 +1743,7 @@ pub fn worker(dir: &Path) -> Result<()> {
         safe: false,
         result: Value::Null,
         replay_failure: None,
+        bootstrap_parts: None,
         error: None,
         observed: 0,
     };
@@ -1897,6 +1908,7 @@ mod tests {
             safe: false,
             result: Value::Null,
             replay_failure: None,
+            bootstrap_parts: None,
             error: Some("private error".into()),
             observed: now(),
         };

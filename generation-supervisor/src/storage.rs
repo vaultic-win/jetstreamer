@@ -919,6 +919,40 @@ impl<'a> Store<'a> {
     }
 
     pub fn close(&self, id: Uuid) -> Result<String> {
+        self.close_with(id, |a| self.snapshot_tree(a))
+    }
+
+    /// Only after the engine verifies the acquisition result and physical
+    /// drain. No external file or operator-supplied chunk manifest qualifies.
+    pub(crate) fn close_bootstrap(
+        &self,
+        e: &crate::state::Epoch,
+        proof: &crate::replay::FileProof,
+        parts: Vec<String>,
+        intent: &[u8],
+    ) -> Result<String> {
+        let id = *e.artifacts.first().context("missing snapshot")?;
+        self.close_with(id, |a| {
+            ensure!(
+                a.kind == Kind::Snapshot
+                    && a.epoch == e.epoch
+                    && a.creator == format!("e{}-a{}", e.epoch, e.attempt)
+                    && a.consumers.contains(&a.creator)
+                    && a.checkout.is_none()
+                    && a.lane.is_none()
+                    && proof.path.parent() == Some(self.disk_path(a).as_path()),
+                "wrong managed bootstrap"
+            );
+            let (root, name) = self.location(a)?;
+            local::bootstrap_snapshot(&root, &name, proof, parts, intent)
+        })
+    }
+
+    fn close_with(
+        &self,
+        id: Uuid,
+        snapshot: impl FnOnce(&Artifact) -> Result<Manifest>,
+    ) -> Result<String> {
         let mut a = self.load(id)?;
         ensure!(
             matches!(a.phase, Writing | Retained),
@@ -928,7 +962,7 @@ impl<'a> Store<'a> {
         if let Some(c) = &a.checkout {
             c.verify(&self.disk_path(&a))?;
         }
-        let manifest = self.snapshot_tree(&a)?;
+        let manifest = snapshot(&a)?;
         self.verify_dir(&a)?;
         if a.phase == Retained {
             ensure!(a.manifest == manifest, "closed tree changed");

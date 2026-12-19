@@ -370,12 +370,23 @@ pub(super) fn terminal_with_store(
             && order.plan.output_dir() == path(2)?,
         "wrong attempt storage"
     );
+    let digest = checked_drain(c, &order, &receipt, &result)?;
+    Ok((order, receipt, digest))
+}
+
+fn checked_drain(
+    c: &Connection,
+    order: &Order,
+    receipt: &ResultFile,
+    result: &str,
+) -> Result<String> {
+    let n = order.plan.epoch;
     let drain = metadata(&order.dir.join("drain.json"))?;
     let digest = sha(&drain);
     let d: Value = serde_json::from_str(&drain)?;
     ensure!(
         has_proof(c, n, "drain", &digest, &drain)?
-            && d["id"] == json!(id)
+            && d["id"] == json!(order.id)
             && d["epoch"] == n
             && d["exit"] == json!(receipt.exit)
             && d["physically_drained"] == true
@@ -383,7 +394,82 @@ pub(super) fn terminal_with_store(
             && d["result_sha256"] == sha(result),
         "missing exact drain"
     );
-    Ok((order, receipt, digest))
+    Ok(digest)
+}
+
+/// A detached part list is never a storage proof. Only reuse the exact
+/// successful, drained handoff result bound to this managed attempt.
+pub(super) fn close_snapshot(
+    db: &State,
+    storage: &Store<'_>,
+    e: &Epoch,
+    snapshot: &Value,
+) -> Result<String> {
+    let [id, cache, output] = e.artifacts.as_slice() else {
+        bail!("missing attempt storage");
+    };
+    let Some(operation) = snapshot.get("handoff_operation") else {
+        // Includes previous releases and ordinary downloads.
+        return storage.close(*id);
+    };
+    let op: Uuid = serde_json::from_value(operation.clone())?;
+    let order = effect(db, op)?;
+    let plan = &order.plan;
+    let pin = plan
+        .bootstrap_handoff
+        .as_ref()
+        .context("missing bootstrap pin")?;
+    let raw: String = db.conn.query_row(
+        "SELECT result FROM effects WHERE id=? AND epoch=? AND generation=? AND kind='acquire'",
+        params![op.to_string(), e.epoch, order.generation],
+        |row| row.get(0),
+    )?;
+    let r: ResultFile = serde_json::from_str(&raw)?;
+    ensure!(
+        !e.imported
+            && !e.held
+            && e.phase == Phase::Warmup
+            && e.operation.is_none()
+            && e.owner.is_none()
+            && order.node == db.config.node
+            && order.attempt == e.attempt
+            && plan.epoch == e.epoch
+            && matches!(order.action, Action::Download(..))
+            && plan.snapshot_dir() == storage.attempt_path(*id, Kind::Snapshot, e)?
+            && plan.cache_path() == storage.recorded_path(*cache)?
+            && plan.output_dir() == storage.recorded_path(*output)?
+            && r.id == op
+            && order.digest()? == r.spec_sha256
+            && r.safe
+            && r.exit == Some(0)
+            && r.error.is_none()
+            && metadata(&order.dir.join("result.json"))? == raw
+            && snapshot["drain"] == checked_drain(&db.conn, &order, &r, &raw)?,
+        "unbound bootstrap operation"
+    );
+    let proof: replay::FileProof = serde_json::from_value(r.result)?;
+    let body = serde_json::to_string(&proof)?;
+    let file = sha(&body);
+    pin.check_attempt(e.attempt)?;
+    pin.check_install(&proof)?;
+    ensure!(
+        pin.versioned_uri == plan.snapshot_uri()
+            && proof.path == plan.snapshot_path()
+            && proof.bytes == e.snapshot_bytes
+            && proof.bytes == plan.snapshot.size
+            && snapshot["size"] == proof.bytes
+            && snapshot["manifest"] == plan.manifest_fingerprint
+            && snapshot["name"].as_str() == proof.path.file_name().and_then(|p| p.to_str())
+            && snapshot["file"] == file
+            && has_proof(&db.conn, e.epoch, "snapshot", &file, &body)?,
+        "unbound bootstrap receipt"
+    );
+    storage.close_bootstrap(
+        e,
+        &proof,
+        r.bootstrap_parts.context("missing handoff parts")?,
+        &plan.intent()?.1,
+    )
 }
 
 pub(super) fn assignment(

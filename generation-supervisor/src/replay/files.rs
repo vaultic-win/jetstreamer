@@ -273,7 +273,16 @@ pub(super) fn measure_progress(
 fn measure_open(
     path: &Path,
     snapshot: Option<&Snapshot>,
+    guard: impl FnMut(u64) -> Result<()>,
+) -> Result<(FileProof, File)> {
+    measure_open_with_chunks(path, snapshot, guard, |_| {})
+}
+
+fn measure_open_with_chunks(
+    path: &Path,
+    snapshot: Option<&Snapshot>,
     mut guard: impl FnMut(u64) -> Result<()>,
+    mut on_chunk: impl FnMut(&[u8]),
 ) -> Result<(FileProof, File)> {
     let (mut file, stamp) = open(path)?;
     ensure!(
@@ -294,6 +303,7 @@ fn measure_open(
         let chunk = left.min(buf.len() as u64) as usize;
         file.read_exact(&mut buf[..chunk])?;
         sha.update(&buf[..chunk]);
+        on_chunk(&buf[..chunk]);
         if snapshot.is_some() {
             checksum.update(&buf[..chunk]);
         }
@@ -451,7 +461,7 @@ impl ReplayPlan {
     pub(super) fn sdk_staging_path(&self) -> PathBuf {
         self.snapshot_dir().join("snapshot.partial_.gstmp")
     }
-    fn intent(&self) -> Result<(PathBuf, Vec<u8>)> {
+    pub(crate) fn intent(&self) -> Result<(PathBuf, Vec<u8>)> {
         let dir = self.snapshot_dir();
         let m = fs::symlink_metadata(&dir)?;
         let claim = serde_json::json!({

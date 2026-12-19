@@ -128,6 +128,7 @@ impl Case {
             safe: false,
             result: Value::Null,
             replay_failure: None,
+            bootstrap_parts: None,
             error: Some(relief::REASON.into()),
             observed: now(),
         };

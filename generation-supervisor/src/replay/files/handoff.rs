@@ -1,7 +1,7 @@
 //! Optional transfer from an exclusive, finished staging area. The managed
 //! acquisition still owns the lane, the metadata probe and the snapshot proof.
 use super::*;
-use crate::storage::local::{private_root, require_same_mount};
+use crate::storage::local::{PART, private_root, require_same_mount};
 use std::os::fd::AsRawFd;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,15 +92,61 @@ fn absent(name: &Path) -> Result<bool> {
     }
 }
 
+// Match the storage manifest's part boundaries independently of read size.
+#[derive(Default)]
+struct BootstrapParts {
+    hash: Sha256,
+    used: usize,
+    digests: Vec<String>,
+}
+
+impl BootstrapParts {
+    fn update(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            let (piece, rest) = bytes.split_at(bytes.len().min(PART - self.used));
+            self.hash.update(piece);
+            self.used += piece.len();
+            if self.used == PART {
+                self.flush();
+            }
+            bytes = rest;
+        }
+    }
+
+    fn flush(&mut self) {
+        self.digests
+            .push(hex::encode(std::mem::take(&mut self.hash).finalize()));
+        self.used = 0;
+    }
+
+    fn finish(mut self) -> Vec<String> {
+        if self.used != 0 {
+            self.flush();
+        }
+        self.digests
+    }
+}
+
 impl ReplayPlan {
-    /// The caller must have an authenticated managed acquisition order. Never
-    /// create a child downloader on a discrepancy. A restart can find either
-    /// the exact released source or the same inode under its final name.
+    #[cfg(test)]
     pub(crate) fn take_bootstrap(
         &self,
         metadata: &[u8],
-        mut guard: impl FnMut(u64) -> Result<()>,
+        guard: impl FnMut(u64) -> Result<()>,
     ) -> Result<FileProof> {
+        self.take_bootstrap_with_parts(metadata, guard)
+            .map(|(proof, _)| proof)
+    }
+
+    /// The caller must have an authenticated managed acquisition order. Never
+    /// create a child downloader on a discrepancy. A restart can find either
+    /// the exact released source or the same inode under its final name.
+    /// Compute the storage part digests from the very same snapshot read.
+    pub(crate) fn take_bootstrap_with_parts(
+        &self,
+        metadata: &[u8],
+        mut guard: impl FnMut(u64) -> Result<()>,
+    ) -> Result<(FileProof, Vec<String>)> {
         self.accept_preflight(metadata)?;
         let pin = self.bootstrap_handoff.as_ref().context("missing handoff")?;
         let source = &pin.file;
@@ -154,7 +200,11 @@ impl ReplayPlan {
         if !installed {
             ensure!(stamp == source.identity, "staged bootstrap changed");
         }
-        let (mut proof, _) = measure_open(path, Some(&self.snapshot), &mut guard)?;
+        let mut parts = BootstrapParts::default();
+        let (mut proof, _) =
+            measure_open_with_chunks(path, Some(&self.snapshot), &mut guard, |chunk| {
+                parts.update(chunk)
+            })?;
         ensure!(proof.identity == stamp, "bootstrap changed while opening");
         pin.check_install(&proof)?;
         guard(proof.bytes)?;
@@ -200,6 +250,57 @@ impl ReplayPlan {
             absent(&source.path)? && identity(&intent)? == record,
             "handoff changed"
         );
-        Ok(proof)
+        Ok((proof, parts.finish()))
     }
+}
+
+#[test]
+fn bootstrap_parts_consume_the_full_verified_read_once() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("snapshot");
+    let mut data = vec![0xa5; 1 << 20];
+    data.extend_from_slice(b"final unaligned bytes");
+    put_once(&path, &data)?;
+    let mut parts = BootstrapParts::default();
+    let mut offsets = Vec::new();
+    let (proof, _) = measure_open_with_chunks(
+        &path,
+        None,
+        |n| {
+            offsets.push(n);
+            Ok(())
+        },
+        |chunk| parts.update(chunk),
+    )?;
+    assert_eq!(offsets, [0, 1 << 20]);
+    assert_eq!(proof.sha256, digest(&data));
+    assert_eq!(parts.finish(), [proof.sha256]);
+    Ok(())
+}
+
+#[test]
+fn bootstrap_parts_follow_storage_boundaries_across_uneven_reads() {
+    let mut data = vec![0x5a; PART];
+    data[PART - 1] = 0x7f;
+    data.extend_from_slice(b"short final part");
+    let mut parts = BootstrapParts::default();
+    parts.update(&data[..PART - 3]);
+    parts.update(&data[PART - 3..PART + 5]);
+    parts.update(&data[PART + 5..]);
+    assert_eq!(
+        parts.finish(),
+        [digest(&data[..PART]), digest(&data[PART..])]
+    );
+}
+
+#[test]
+fn bootstrap_parts_omit_empty_final_part() {
+    assert!(BootstrapParts::default().finish().is_empty());
+    let data = vec![0x3c; PART];
+    let mut parts = BootstrapParts::default();
+    for chunk in data.chunks(1_000_003) {
+        parts.update(chunk);
+    }
+    parts.update(&[]);
+    assert_eq!(parts.finish(), [digest(&data)]);
 }

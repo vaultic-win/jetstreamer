@@ -14,7 +14,7 @@ use std::{
     process::Command,
 };
 
-pub(super) const PART: usize = 32 * 1024 * 1024;
+pub(crate) const PART: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -611,6 +611,72 @@ pub(super) fn snapshot(root: &File, name: &str) -> Result<Manifest> {
     walk(&dir, "", &mut items, true)?;
     items[0] = items[0].clone().freeze(&mut dir)?;
     Ok(Manifest(items))
+}
+
+/// Reconstruct exactly the regular three-entry manifest. The guardian read
+/// the payload through EOF and reported its identity *after* the rename.
+/// Unlike the handoff itself, this comparison accepts no ctime change.
+pub(super) fn bootstrap_snapshot(
+    root: &File,
+    name: &str,
+    proof: &crate::replay::FileProof,
+    parts: Vec<String>,
+    expected_intent: &[u8],
+) -> Result<Manifest> {
+    let mut dir = open_dir(root, name)?;
+    let parent = Entry::inspect(&dir, String::new())?;
+    let leaf = proof
+        .path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("snapshot name")?;
+    ensure!(
+        parent.mode == 0o700
+            && proof.bytes > 0
+            && parts.len() as u64 == proof.bytes.div_ceil(PART as u64)
+            && (parts.len() != 1 || parts[0] == proof.sha256),
+        "invalid bootstrap parts"
+    );
+    check_hash(&proof.sha256)?;
+    for hash in &parts {
+        check_hash(hash)?;
+    }
+    let mut manifest = portable_metadata(root, name)?;
+    let [base, intent, snapshot] = manifest.0.as_mut_slice() else {
+        bail!("unexpected bootstrap tree");
+    };
+    ensure!(
+        parent.same_metadata(base, false)
+            && intent.path == ".snapshot-intent-v1.json"
+            && !intent.directory
+            && intent.mode == 0o400
+            && intent.size == expected_intent.len() as u64
+            && snapshot.path == leaf
+            && !snapshot.directory
+            && snapshot.mode == 0o400
+            && snapshot.size == proof.bytes,
+        "wrong bootstrap directory or members"
+    );
+    let mut record = read_file(&dir, &intent.path)?;
+    *intent = intent.clone().freeze(&mut record)?;
+    ensure!(
+        intent.hash == sha(expected_intent),
+        "changed bootstrap intent"
+    );
+    let file = read_file(&dir, leaf)?;
+    file.sync_all()?;
+    let synced = Entry::inspect(&file, leaf.into())?;
+    ensure!(
+        snapshot.same_metadata(&synced, false)
+            && crate::replay::Identity::from(&file.metadata()?) == proof.identity,
+        "bootstrap changed after acquisition"
+    );
+    snapshot.allocated = synced.allocated;
+    snapshot.hash = proof.sha256.clone();
+    snapshot.parts = parts;
+    *base = parent.freeze(&mut dir)?;
+    check_metadata(root, name, &manifest)?;
+    Ok(manifest)
 }
 
 /// A failed, uncommitted replay may leave an empty archive inode. Only

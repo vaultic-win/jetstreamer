@@ -2052,7 +2052,12 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
  ensure!(p.path==order.plan.snapshot_path()&&p.bytes==e.snapshot_bytes,"snapshot receipt mismatch");
  if let Some(pin)=&order.plan.bootstrap_handoff { pin.check_install(&p)?; }
  let saved=evidence(c,n,"snapshot",&p)?;
- put(c,&format!("snapshot:{n}:{}",e.attempt),&json!({"drain":hash,"file":saved,"manifest":order.plan.manifest_fingerprint,"size":p.bytes,"name":order.plan.snapshot_path().file_name().context("unnamed snapshot")?.to_str()}))?;
+ let mut snapshot=json!({"drain":hash,"file":saved,"manifest":order.plan.manifest_fingerprint,"size":p.bytes,"name":order.plan.snapshot_path().file_name().context("unnamed snapshot")?.to_str()});
+ if r.bootstrap_parts.is_some() {
+    ensure!(order.plan.bootstrap_handoff.is_some(),"unexpected handoff digests");
+    snapshot["handoff_operation"]=json!(order.id);
+ }
+ put(c,&format!("snapshot:{n}:{}",e.attempt),&snapshot)?;
  e.sample.resident=e.snapshot_bytes;
  e.transition(Phase::Warmup,"Snapshot installed and checksummed")?;
  }
@@ -2613,7 +2618,7 @@ fn retire(
                 )
             {
                 let s = store(db)?;
-                let manifest = s.close(row.id)?;
+                let manifest = retirement::close_snapshot(db, &s, &e, v)?;
                 let name = v["name"].as_str().context("invalid snapshot file")?;
                 let path = s.path(row.id)?;
                 let mut names = BTreeSet::new();

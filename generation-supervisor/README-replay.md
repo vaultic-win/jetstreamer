@@ -127,7 +127,11 @@ and any manifest MD5, records the acquisition intent, then moves the file
 without replacement into the attempt's managed directory. It syncs both
 directories. Keep the empty staging directory in place until the acquisition
 receipt is durable. A restart after the move requires the matching intent,
-the same inode and a fresh verification. Replay verifies the snapshot again.
+the same inode and a fresh verification. During this read the guardian also
+hashes each 32 MiB storage part. After physical drain the controller checks the
+operation, result, acquisition intent and exact installed file identity before
+using these hashes for storage. Older receipts without part hashes still
+require a full storage scan. Replay independently verifies the snapshot again.
 The managed file is subject to normal parking, restore and retirement.
 
 Missing or conflicting inputs fail closed. There is no automatic fallback to

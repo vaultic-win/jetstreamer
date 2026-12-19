@@ -842,6 +842,7 @@ mod tests {
             safe: true,
             result: data,
             replay_failure: None,
+            bootstrap_parts: None,
             error: None,
             observed: o.issued + 2,
         }

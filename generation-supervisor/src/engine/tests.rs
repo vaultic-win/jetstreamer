@@ -551,6 +551,7 @@ fn intent(
         safe: true,
         result: Value::Null,
         replay_failure: None,
+        bootstrap_parts: None,
         error: None,
         observed: now(),
     };
@@ -1321,8 +1322,7 @@ fn code_incident_yields_slot_and_keeps_one_local_window() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn bootstrap_handoff_records_the_drained_acquisition_before_warmup() -> Result<()> {
+fn drained_bootstrap() -> Result<(TempDir, State, Epoch, ReplayPlan, Order, replay::FileProof)> {
     let (tmp, db, mut e, mut p) = campaign()?;
     let mut from = p.clone();
     from.storage = None;
@@ -1345,17 +1345,152 @@ fn bootstrap_handoff_records_the_drained_acquisition_before_warmup() -> Result<(
     assert_eq!(e.phase, Phase::Acquire);
     let (download, mut response) =
         intent(&db, &mut e, &p, Action::Download(login(), metadata(&p)))?;
-    let file = download
-        .plan
-        .take_bootstrap(&serde_json::to_vec(&metadata(&p))?, |_| Ok(()))?;
+    let raw = serde_json::to_vec(&metadata(&p))?;
+    let (file, parts) = download.plan.take_bootstrap_with_parts(&raw, |_| Ok(()))?;
     assert_eq!(file.identity.inode, source.identity.inode);
+    assert_eq!(parts, std::slice::from_ref(&file.sha256));
+    assert_eq!(
+        download.plan.take_bootstrap_with_parts(&raw, |_| Ok(()))?,
+        (file.clone(), parts.clone())
+    );
     response.result = json!(file);
+    let old = serde_json::to_vec(&response)?;
+    assert!(
+        !json!(response)
+            .as_object()
+            .unwrap()
+            .contains_key("bootstrap_parts")
+    );
+    assert_eq!(
+        old,
+        serde_json::to_vec(&serde_json::from_slice::<ResultFile>(&old)?)?
+    );
+    response.bootstrap_parts = Some(parts);
+    publish(
+        &download.dir.join("result.json"),
+        &serde_json::to_vec(&response)?,
+    )?;
     finished(&db, &mut e, &download, &response)?;
     assert_eq!(e.phase, Phase::Warmup);
+    Ok((tmp, db, e, p, download, file))
+}
+
+fn handoff_record(db: &State, e: &Epoch) -> Result<Value> {
+    get(&db.conn, &format!("snapshot:{}:{}", e.epoch, e.attempt))?.context("no snapshot")
+}
+
+#[test]
+fn bootstrap_handoff_rejects_changed_binding_or_drain_before_close() -> Result<()> {
+    let (_tmp, db, e, _, order, _) = drained_bootstrap()?;
+    let v = handoff_record(&db, &e)?;
+    let s = store(&db)?;
+    assert_eq!(v["handoff_operation"], json!(order.id));
+    for key in [
+        "handoff_operation",
+        "file",
+        "manifest",
+        "size",
+        "name",
+        "drain",
+    ] {
+        let mut changed = v.clone();
+        changed[key] = json!("incorrect");
+        assert!(
+            retirement::close_snapshot(&db, &s, &e, &changed).is_err(),
+            "{key}"
+        );
+    }
+    let path = order.dir.join("result.json");
+    let raw = fs::read(&path)?;
+    let mut changed: ResultFile = serde_json::from_slice(&raw)?;
+    changed.bootstrap_parts = Some(vec!["a".repeat(64)]);
+    let forged = serde_json::to_string(&changed)?;
+    fs::write(&path, &forged)?;
+    assert!(retirement::close_snapshot(&db, &s, &e, &v).is_err());
+    // Even matching forged copies cannot replace the bound drain.
+    db.conn.execute(
+        "UPDATE effects SET result=? WHERE id=?",
+        params![forged, order.id.to_string()],
+    )?;
+    assert!(retirement::close_snapshot(&db, &s, &e, &v).is_err());
+    let row = storage::explain(&db.conn, &db.config.node)?
+        .into_iter()
+        .find(|r| r.id == e.artifacts[0])
+        .unwrap();
+    assert_eq!(row.phase, storage::Phase::Writing);
+    assert!(row.consumers.contains(&row.creator));
+    Ok(())
+}
+
+#[test]
+fn bootstrap_handoff_storage_requires_the_exact_install() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let (_tmp, db, e, p, _, file) = drained_bootstrap()?;
+    let v = handoff_record(&db, &e)?;
+    let s = store(&db)?;
+    let (intent, bytes) = p.intent()?;
+    for parts in [vec![], vec!["a".repeat(64)], vec![file.sha256.clone(); 2]] {
+        assert!(s.close_bootstrap(&e, &file, parts, &bytes).is_err());
+    }
+    let extra = p.snapshot_dir().join("other");
+    fs::write(&extra, b"")?;
+    assert!(retirement::close_snapshot(&db, &s, &e, &v).is_err());
+    fs::remove_file(&extra)?;
+    fs::hard_link(&file.path, &extra)?;
+    assert!(retirement::close_snapshot(&db, &s, &e, &v).is_err());
+    fs::remove_file(extra)?;
+    // Even restoring one link and the same length does not restore ctime.
+    let writable = fs::Permissions::from_mode(0o600);
+    let sealed = fs::Permissions::from_mode(0o400);
+    fs::set_permissions(&file.path, writable)?;
+    fs::write(&file.path, vec![0; file.bytes as usize])?;
+    fs::set_permissions(&file.path, sealed)?;
+    assert_eq!(fs::metadata(&file.path)?.len(), file.bytes);
+    assert_ne!(
+        replay::Identity::from(&fs::metadata(&file.path)?),
+        file.identity
+    );
+    assert!(retirement::close_snapshot(&db, &s, &e, &v).is_err());
+    assert_eq!(fs::read(intent)?, bytes);
+    Ok(())
+}
+
+#[test]
+fn bootstrap_handoff_storage_checks_intent_and_directory() -> Result<()> {
+    let (_tmp, db, e, p, _, _) = drained_bootstrap()?;
+    let v = handoff_record(&db, &e)?;
+    let s = store(&db)?;
+    let (intent, mut bytes) = p.intent()?;
+    bytes[0] ^= 1;
+    fs::remove_file(&intent)?;
+    fs::write(&intent, bytes)?;
+    fs::set_permissions(&intent, std::os::unix::fs::PermissionsExt::from_mode(0o400))?;
+    assert!(retirement::close_snapshot(&db, &s, &e, &v).is_err());
+    fs::rename(
+        p.snapshot_dir(),
+        p.snapshot_dir().with_extension("displaced"),
+    )?;
+    private(&p.snapshot_dir())?;
+    assert!(retirement::close_snapshot(&db, &s, &e, &v).is_err());
+    Ok(())
+}
+
+#[test]
+fn bootstrap_handoff_records_the_drained_acquisition_before_warmup() -> Result<()> {
+    let (_tmp, db, mut e, p, _, file) = drained_bootstrap()?;
+    let source = &p.bootstrap_handoff.as_ref().unwrap().file;
     let path = db.dir.clone();
     drop(db);
     let db = State::open(&path, None, true)?;
     assert!(resume_download(&db, &db.epoch(e.epoch)?, &p, None)?);
+    {
+        let s = store(&db)?;
+        let v = handoff_record(&db, &e)?;
+        let digest = retirement::close_snapshot(&db, &s, &e, &v)?;
+        assert_eq!(retirement::close_snapshot(&db, &s, &e, &v)?, digest);
+        // The ordinary full scan must produce exactly the same manifest.
+        assert_eq!(s.close(e.artifacts[0])?, digest);
+    }
     let mut changed = p.clone();
     changed.bootstrap_handoff = None;
     assert!(resume_download(&db, &e, &changed, None).is_err());
