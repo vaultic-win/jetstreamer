@@ -447,3 +447,97 @@ fn moving_campaign_service_pins_identity_and_preserves_pause() {
     assert_eq!(view["epochs"][0]["trust"], "pending");
     assert_eq!(view["epochs"][0]["landed"], false);
 }
+
+#[test]
+fn check_personal_login_before_handover() -> anyhow::Result<()> {
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let path = root.join("campaign");
+    let db = State::open(
+        &path,
+        Some(Campaign::new(node()?, 233, 233, root.join("artifacts"))?),
+        true,
+    )?;
+    let generation = db.generation;
+    let sdk = root.join("sdk");
+    fs::create_dir(&sdk)?;
+    fs::set_permissions(&sdk, fs::Permissions::from_mode(0o700))?;
+    let gcloud = root.join("gcloud");
+    fs::write(
+        &gcloud,
+        r##"#!/bin/sh
+set -eu
+case "$*" in
+  "--quiet config list "*) echo '{"core":{"account":"fixture@example.org"}}' ;;
+  "--quiet auth list "*) echo '[{"account":"fixture@example.org","status":"ACTIVE"}]' ;;
+  "--quiet --account=fixture@example.org storage objects describe "*"#1634136853781030 --raw --format=json(bucket,name,generation,id,size,crc32c,md5Hash)")
+    if [ ! -f "$CLOUDSDK_CONFIG/reply" ]; then echo 'reauth required: private-detail' >&2; exit 1; fi
+    cat "$CLOUDSDK_CONFIG/reply" ;;
+  *) exit 12 ;;
+esac
+"##,
+    )?;
+    fs::set_permissions(&gcloud, fs::Permissions::from_mode(0o500))?;
+    let manifest = root.join("manifest.json");
+    fs::write(&manifest, include_bytes!("fixtures/preflight-233-301.json"))?;
+    let image = json!({"path":root.join("image"),"sha256":"1".repeat(64)});
+    let cfg = json!({"root":root.join("replay"), "node":image, "workers":{"solana-v1.7.15":image},
+        "manifests":{manifest.to_str().unwrap():"sha256:3f0e03105ba1e6b166091d3519e1aea1f432d81e51044c3a35f49fb3e8991970"},
+        "genesis":root.join("genesis"), "threads":4});
+    let template = root.join("template.json");
+    fs::write(&template, serde_json::to_vec(&json!({"replay": cfg}))?)?;
+    let parsed: generation_supervisor::replay::ReplayTemplate = serde_json::from_value(cfg)?;
+    let s = parsed.expand(233, 233)?.pop().unwrap().snapshot;
+    let run = |probe: bool| {
+        let mut cmd = invoke(&path, &["setup", "--template"]);
+        cmd.arg(&template)
+            .args(["--epoch", "233", "--gcloud"])
+            .arg(&gcloud)
+            .arg("--sdk-config")
+            .arg(&sdk)
+            .env("HOME", root);
+        if probe {
+            cmd.arg("--check-only");
+        }
+        cmd.output().unwrap()
+    };
+    let failed = run(true);
+    let error = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        !failed.status.success()
+            && error.contains("sign-in required")
+            && !error.contains("private-detail"),
+        "{error}"
+    );
+    let mut meta = json!({"bucket":s.bucket,"name":s.name,"generation":s.generation,"size":s.size,
+        "id":format!("{}/{}/{}",s.bucket,s.name,s.generation),"crc32c":s.crc32c,"md5Hash":s.md5_hash});
+    let reply = sdk.join("reply");
+    fs::write(&reply, serde_json::to_vec(&meta)?)?;
+    let good = run(true);
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+    assert!(String::from_utf8_lossy(&good.stdout).contains("No enrollment saved"));
+    assert!(!run(false).status.success());
+    assert_eq!(get::<i64>(&db.conn, "generation")?, Some(generation));
+    assert!(get::<Value>(&db.conn, "gcloud")?.is_none());
+    meta["generation"] = json!("123");
+    fs::write(&reply, serde_json::to_vec(&meta)?)?;
+    assert!(!run(true).status.success());
+    put(&db.conn, "pause", &false)?;
+    assert!(String::from_utf8_lossy(&run(true).stderr).contains("idle, paused shadow"));
+    put(&db.conn, "pause", &true)?;
+    drop(db);
+    meta["generation"] = json!(s.generation);
+    fs::write(&reply, serde_json::to_vec(&meta)?)?;
+    assert!(run(false).status.success());
+    let enrolled = State::open(&path, None, false)?;
+    assert_eq!(enrolled.generation, generation + 1);
+    assert!(get::<Value>(&enrolled.conn, "gcloud")?.is_some());
+    assert!(!run(true).status.success());
+    Ok(())
+}

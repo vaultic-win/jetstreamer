@@ -293,6 +293,10 @@ Add the returned object as `trace_sender` to a new copy of the ownership release
 
 ## Set up Google Cloud
 
+Before stopping a paused shadow for its first enrollment, add `--check-only` to the command below. This makes the same authenticated request for the pinned generation while the shadow keeps its writer lock. The SDK may refresh its own login. The check opens the campaign read-only, leaves the generation unchanged and saves no enrollment. It requires a paused shadow with no operations or enrolled GCS account. Keep other setup and binding changes out of this window.
+
+If the check fails, leave the shadow running while you resolve the failure. After a successful check, stop the shadow, verify its exit and run setup again without `--check-only`. Setup repeats the request under the writer lock before saving the binding.
+
 Use the actual download user's canonical, writable `0700` SDK directory. Keep the SDK configuration private. Avoid impersonation, credential overrides, custom storage endpoints and Application Default Credentials. The following command accepts the config or its `replay` object. It makes a **real metadata request** against the exact snapshot generation. A successful check saves the binding locally.
 
 ```text

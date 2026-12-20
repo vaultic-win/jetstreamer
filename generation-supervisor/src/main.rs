@@ -370,6 +370,9 @@ enum Cmd {
     },
     /// Authenticate a pinned GCS generation using an existing personal login.
     Setup {
+        /// Check the first login on a paused shadow without enrolling or taking the writer lock.
+        #[arg(long)]
+        check_only: bool,
         #[arg(long)]
         template: PathBuf,
         #[arg(long)]
@@ -596,6 +599,7 @@ fn main() -> Result<()> {
             print(&report)
         }
         Cmd::Setup {
+            check_only,
             template,
             epoch,
             account,
@@ -603,7 +607,10 @@ fn main() -> Result<()> {
             gcloud,
             sdk_config,
         } => {
-            let db = State::open(&dir, None, true)?;
+            let db = State::open(&dir, None, !check_only)?;
+            if check_only {
+                engine::check_setup_idle(&db)?;
+            }
             ensure!(
                 (db.config.first..=db.config.last).contains(&epoch),
                 "outside campaign"
@@ -626,7 +633,7 @@ fn main() -> Result<()> {
                     "Use your existing personal login. Run {}",
                     auth::login_hint(&gcloud, &sdk, None)?
                 ),
-                None => anyhow::bail!("Choose one with --account from {}", accounts.join(", ")),
+                None => anyhow::bail!("Multiple personal logins. Select one with --account."),
             };
             let g = replay::Gcloud {
                 executable: gcloud,
@@ -634,6 +641,14 @@ fn main() -> Result<()> {
                 account: selected,
                 billing_project,
             };
+            if check_only {
+                auth::refresh(&g, &p)?;
+                engine::check_setup_idle(&db)?;
+                println!(
+                    "Personal login and object generation confirmed for epoch {epoch}. No enrollment saved."
+                );
+                return Ok(());
+            }
             engine::setup(&db, &g, &p)?;
             println!("Personal login and object generation confirmed for epoch {epoch}.");
             Ok(())

@@ -384,6 +384,21 @@ impl Config {
         Ok(p)
     }
 }
+/// A login check can run beside a paused shadow before its first enrollment.
+/// Recheck after the SDK call, without holding a SQLite transaction across it.
+pub fn check_setup_idle(db: &State) -> Result<()> {
+    ensure!(
+        db.paused()?
+            && get::<String>(&db.conn, "mode")?.is_none_or(|mode| mode == "shadow")
+            && get::<Value>(&db.conn, "gcloud")?.is_none()
+            && !corroborate::using_sdk(&db.conn)?
+            && db.epochs()?.iter().all(|e| e.operation.is_none())
+            && get::<i64>(&db.conn, "generation")? == Some(db.generation),
+        "login check requires the same idle, paused shadow before GCS enrollment"
+    );
+    Ok(())
+}
+
 pub fn setup(db: &State, g: &Gcloud, plan: &ReplayPlan) -> Result<()> {
     ensure!(!corroborate::using_sdk(&db.conn)?, "audit owns SDK binding");
     ensure!(db.epochs()?.iter().all(|e|e.operation.is_none()||!matches!(e.phase,Phase::Preflight|Phase::Acquire)),"live SDK user, cannot change binding");
