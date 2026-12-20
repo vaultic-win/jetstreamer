@@ -375,13 +375,43 @@ mod tests {
     fn journal_requires_a_complete_nonblocking_write() {
         use std::os::unix::net::UnixStream;
         let (writer, mut reader) = UnixStream::pair().unwrap();
+        // A host tuned for high throughput may queue hundreds of MiB. Bound
+        // only this test socket and size the blocked write from its real limit.
+        let mut capacity: libc::c_int = 4096;
+        let mut len = std::mem::size_of_val(&capacity) as libc::socklen_t;
+        // SAFETY: the stream stays open and the pointers and lengths refer to
+        // the live integer buffers expected by the two socket options.
+        unsafe {
+            assert_eq!(
+                libc::setsockopt(
+                    writer.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_SNDBUF,
+                    (&raw const capacity).cast(),
+                    len,
+                ),
+                0
+            );
+            assert_eq!(
+                libc::getsockopt(
+                    writer.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_SNDBUF,
+                    (&raw mut capacity).cast(),
+                    &mut len,
+                ),
+                0
+            );
+        }
+        assert_eq!(len as usize, std::mem::size_of_val(&capacity));
+        assert!((1..=8192).contains(&capacity));
         let row = json!({"sample":42});
         journal(writer.as_fd(), &row).unwrap();
         let mut bytes = [0; 14];
         reader.read_exact(&mut bytes).unwrap();
         assert_eq!(&bytes, b"{\"sample\":42}\n");
-        let large = json!("x".repeat(8192));
-        assert!((0..2048).any(|_| journal(writer.as_fd(), &large).is_err()));
+        let large = json!("x".repeat(4 * capacity as usize));
+        assert!(journal(writer.as_fd(), &large).is_err());
         drop(reader);
         assert!(journal(writer.as_fd(), &row).is_err());
     }
