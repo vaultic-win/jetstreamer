@@ -1149,7 +1149,71 @@ pub(crate) fn ready_for_dispatch(db: &State, e: &Epoch) -> Result<bool> {
             .is_some_and(|m| m.contains_key(&e.epoch)))
 }
 
+// Scratch restores are serialized, but several replay lanes may open at
+// once. Keep the cost of each fitting successor for this admission pass
+// only. Neither a persisted intent nor a forecast can claim a slot.
+#[derive(Default)]
+struct ReturnBudget {
+    slots: usize,
+    ram: u64,
+    disk: u64,
+}
+
+impl ReturnBudget {
+    fn add(&mut self, ram: u64, disk: u64) {
+        self.slots += 1;
+        self.ram = self.ram.saturating_add(ram);
+        self.disk = self.disk.saturating_add(disk);
+    }
+
+    fn including_waiting(mut self, waiting: &Self) -> Self {
+        if self.slots > 0 {
+            self.slots += waiting.slots;
+            self.ram = self.ram.saturating_add(waiting.ram);
+            self.disk = self.disk.saturating_add(waiting.disk);
+        }
+        self
+    }
+
+    fn waiting_placement(&self, ram: u64, disk: u64, gap: u64) -> Option<Placement> {
+        (self.slots > 0 && gap == 0).then_some(Placement::WaitForRestore { ram, disk })
+    }
+
+    fn has_room(&self, open: usize, free_cores: usize, per_lane: usize) -> bool {
+        open > self.slots && free_cores / per_lane > self.slots
+    }
+}
+
+struct AdmissionPass<'a> {
+    plan: &'a planner::Plan,
+    waiting: ReturnBudget,
+}
+
+// A manual operation also serializes storage, but does not claim
+// the next scheduler slots. Validate every blocking row.
+#[derive(PartialEq, Eq, Debug)]
+enum RestoreTurn {
+    Available,
+    BehindController,
+    Blocked,
+}
+
+fn restore_turn(rows: &[storage::StorageSummary]) -> RestoreTurn {
+    use storage::Phase::{DeletePending, Deleting, Installing, Restoring};
+    let mut turn = RestoreTurn::Available;
+    for row in rows {
+        if matches!(row.phase, Restoring | Installing | Deleting | DeletePending) {
+            if !planner::active_return(row) {
+                return RestoreTurn::Blocked;
+            }
+            turn = RestoreTurn::BehindController;
+        }
+    }
+    turn
+}
+
 enum Placement {
+    WaitForRestore { ram: u64, disk: u64 },
     Restore(Uuid),
     PrepareResume(Uuid, u64),
     Launch(Vec<usize>, u64, u64),
@@ -1221,7 +1285,7 @@ fn fit(
     db: &State,
     e: &Epoch,
     cfg: &Config,
-    plan: &planner::Plan,
+    pass: &AdmissionPass<'_>,
     offload: Option<&storage::Offload>,
     reproduce: Option<&[usize]>,
 ) -> Result<Option<Placement>> {
@@ -1237,6 +1301,7 @@ fn fit(
         return Ok(None);
     }
     let rows = storage::explain(&db.conn, &db.config.node)?;
+    let mut turn = RestoreTurn::Available;
     let restore = if !e.imported && storage::warmup_ready(e, &rows)? {
         None
     } else {
@@ -1246,15 +1311,13 @@ fn fit(
         if get::<Option<String>>(&db.conn, "gate:storage")?
             .flatten()
             .is_some()
-            || rows.iter().any(|r| {
-                matches!(
-                    r.phase,
-                    storage::Phase::Restoring
-                        | storage::Phase::Installing
-                        | storage::Phase::Deleting
-                        | storage::Phase::DeletePending
-                )
-            })
+        {
+            return Ok(None);
+        }
+        turn = restore_turn(&rows);
+        if turn == RestoreTurn::Blocked
+            || (turn == RestoreTurn::BehindController
+                && dispatch_rank(e, &rows) != storage::Refill::Restore)
         {
             return Ok(None);
         }
@@ -1286,9 +1349,9 @@ fn fit(
     }
     let mut pending = Vec::new();
     let mut running = 0;
-    let mut resuming = 0;
+    let mut returns = ReturnBudget::default();
     // A fresh local warmup or diagnostic can consume the last lane
-    // just as easily as intake. Reserve one slot per actual return only.
+    // just as easily as intake. Deliveries always come first.
     let protect_returns = e.phase != Phase::LocalChecks
         && get::<Option<String>>(&db.conn, "gate:storage")?
             .flatten()
@@ -1350,27 +1413,20 @@ fn fit(
             && rows.iter().any(|r| {
                 r.epoch == other.epoch
                     && r.creator.starts_with("offload-")
-                    && matches!(
-                        r.phase,
-                        storage::Phase::Restoring
-                            | storage::Phase::Installing
-                            | storage::Phase::Restored
-                            | storage::Phase::DeletePending
-                            | storage::Phase::Deleting
-                    )
+                    && planner::active_return(r)
             })
         {
-            // The controller reserved this return before intake. Hardware
-            // beyond that reservation is still available for other lanes.
-            disk = disk.saturating_add(
+            // Transfer overlap already charges active downloads. A portable
+            // epoch can have further pieces still waiting in remote storage.
+            let pending_bytes = store(db)?.portable_remaining(other.epoch, &rows)?;
+            returns.add(
+                model.replay(&other, l.ram_per_lane),
                 other
                     .snapshot_bytes
                     .max(l.cold_snapshot)
-                    .saturating_add(l.staging),
+                    .saturating_add(l.staging)
+                    .saturating_add(pending_bytes),
             );
-            ram = ram.saturating_add(model.replay(&other, l.ram_per_lane));
-            running += 1;
-            resuming += 1;
         } else if protect_returns
             && other.phase == Phase::Warmup
             && !other.held
@@ -1383,25 +1439,17 @@ fn fit(
                     && r.epoch == other.epoch
                     && r.kind == Kind::Snapshot
                     && r.creator == format!("e{}-a{}", other.epoch, other.attempt)
-                    && matches!(
-                        r.phase,
-                        storage::Phase::Restoring
-                            | storage::Phase::Installing
-                            | storage::Phase::Restored
-                            | storage::Phase::DeletePending
-                            | storage::Phase::Deleting
-                    )
+                    && planner::active_return(r)
             })
             && storage::resuming(&store(db)?, input)?
         {
             // Keep the fitting resume ahead of new intake. Backfill excess
             // capacity. The transfer overlap already includes staging while
             // downloading and the snapshot itself is charged by the device.
-            let reserve = planner::stage_bytes(&other, l);
-            disk = disk.saturating_add(reserve);
-            ram = ram.saturating_add(model.replay(&other, l.ram_per_lane));
-            running += 1;
-            resuming += 1;
+            returns.add(
+                model.replay(&other, l.ram_per_lane),
+                planner::stage_bytes(&other, l),
+            );
         } else if matches!(
             other.phase,
             Phase::Acquire | Phase::Warmup | Phase::LocalChecks
@@ -1423,6 +1471,9 @@ fn fit(
             ));
         }
     }
+    let returns = returns.including_waiting(&pass.waiting);
+    disk = disk.saturating_add(returns.disk);
+    ram = ram.saturating_add(returns.ram);
     disk = disk.saturating_add(queue_charge(h.free.saturating_sub(disk), &mut pending));
     let mut free = cpu_candidates(&h.cores, &in_use)?;
     // Keep the failed lane's physical cores when still available. A queued
@@ -1439,7 +1490,7 @@ fn fit(
     {
         return Ok(None);
     }
-    let cost = plan.reserve(e, &obs, l);
+    let cost = pass.plan.reserve(e, &obs, l);
     let ram_cost = match e.phase {
         Phase::LocalChecks => l.ram_per_lane.min(32 * planner::GIB),
         Phase::Planned | Phase::Acquire => l.ram_per_lane.min(4 * planner::GIB),
@@ -1465,13 +1516,16 @@ fn fit(
     } else {
         ram_cost
     };
-    if running >= planner::lane_limit(db, l)?
-        || free.len() < l.cpu_per_lane * (1 + resuming)
-        || h.ram < ram.saturating_add(reserve)
-    {
+    let open = planner::lane_limit(db, l)?.saturating_sub(running);
+    if !returns.has_room(open, free.len(), l.cpu_per_lane) || h.ram < ram.saturating_add(reserve) {
         return Ok(None);
     }
     let gap = disk.saturating_add(peak).saturating_sub(h.free);
+    // Only a measured fit behind a healthy controller return earns
+    // priority. Do not request another transfer or anticipate an eviction.
+    if turn == RestoreTurn::BehindController {
+        return Ok(returns.waiting_placement(reserve, peak, gap));
+    }
     if let Some((id, _)) = restore
         && gap > 0
     {
@@ -1570,11 +1624,15 @@ fn admit(
     }
     // Try deliveries and qualified returns first. A new failure still
     // precedes fresh work, and older diagnostics can backfill at the end.
+    let mut pass = AdmissionPass {
+        plan: &plan,
+        waiting: ReturnBudget::default(),
+    };
     let mut fresh_diagnostic = diagnostics;
     for mut e in ready {
         if fresh_diagnostic && dispatch_rank(&e, &inventory) > storage::Refill::Restore {
             fresh_diagnostic = false;
-            if diagnostic::admit(db, cfg, release, hash, &plan, &repairing, true)? {
+            if diagnostic::admit(db, cfg, release, hash, &pass, &repairing, true)? {
                 return Ok(true);
             }
         }
@@ -1597,7 +1655,7 @@ fn admit(
             continue;
         }
         let key = format!("fit:{}", e.epoch);
-        let checked = fit(db, &e, cfg, &plan, offload.as_ref(), None);
+        let checked = fit(db, &e, cfg, &pass, offload.as_ref(), None);
         let Ok(fitted) = checked else {
             gate(&db.conn, &key, checked.map(|_| ()))?;
             continue;
@@ -1607,6 +1665,14 @@ fn admit(
             continue;
         };
         let (cpus, memory, budget) = match placement {
+            Placement::WaitForRestore { ram, disk } => {
+                if release.valid_until.saturating_sub(now())
+                    >= cfg.limits.max_runtime_secs as i64 + 125
+                {
+                    pass.waiting.add(ram, disk);
+                }
+                continue;
+            }
             Placement::Restore(id) | Placement::PrepareResume(id, _) => {
                 let choice = match placement {
                     Placement::PrepareResume(_, gap) => {
@@ -1749,11 +1815,11 @@ fn admit(
         }
         return Ok(true);
     }
-    if fresh_diagnostic && diagnostic::admit(db, cfg, release, hash, &plan, &repairing, true)? {
+    if fresh_diagnostic && diagnostic::admit(db, cfg, release, hash, &pass, &repairing, true)? {
         return Ok(true);
     }
     if diagnostics {
-        return diagnostic::admit(db, cfg, release, hash, &plan, &repairing, false);
+        return diagnostic::admit(db, cfg, release, hash, &pass, &repairing, false);
     }
     Ok(false)
 }

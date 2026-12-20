@@ -257,6 +257,71 @@ fn restore_precedes_intake_even_if_fresh_epoch_is_older() {
 }
 
 #[test]
+fn simultaneous_openings_keep_fitting_returns_ahead_of_intake_and_diagnostics() {
+    let mut active = ReturnBudget::default();
+    active.add(10, 30);
+    let mut waiting = ReturnBudget::default();
+    // Six owners, one download and room for one more restore. An
+    // oversized earlier candidate cannot claim the second opening.
+    assert!(active.has_room(8 - 6, 16, 8));
+    assert!(active.waiting_placement(11, 51, 1).is_none());
+    let Some(Placement::WaitForRestore { ram, disk }) = active.waiting_placement(11, 50, 0) else {
+        panic!("second fitting return lost its opening")
+    };
+    waiting.add(ram, disk);
+    let both = active.including_waiting(&waiting);
+    assert_eq!((both.slots, both.ram, both.disk), (2, 21, 80));
+    assert!(!both.has_room(8 - 6, 32, 8));
+    // A third opening can backfill if enough physical cores remain.
+    assert!(!both.has_room(8 - 5, 23, 8));
+    assert!(both.has_room(8 - 5, 24, 8));
+
+    // Deliveries, a closed storage gate or a drained transfer have
+    // no active return charge. Prior preferences must not survive.
+    let none = ReturnBudget::default().including_waiting(&waiting);
+    assert_eq!((none.slots, none.ram, none.disk), (0, 0, 0));
+    assert!(none.waiting_placement(1, 1, 0).is_none());
+    assert!(none.has_room(1, 8, 8));
+}
+
+#[test]
+fn only_healthy_controller_transfers_queue_more_returns() {
+    use storage::Phase as S;
+    let set = Uuid::new_v4();
+    let mut rows = [storage::StorageSummary {
+        id: Uuid::new_v4(),
+        epoch: 280,
+        node: "test".into(),
+        kind: Kind::Snapshot,
+        phase: S::RemoteOnly,
+        creator: "e280-a1".into(),
+        age_secs: 0,
+        bytes: 12,
+        reason: String::new(),
+        measured_free: None,
+        scratch_objects: None,
+        controller_restore: true,
+        scratch_set: Some(set),
+        consumers: vec![],
+    }];
+    assert_eq!(restore_turn(&rows), RestoreTurn::Available);
+    for phase in [S::Restoring, S::Installing, S::DeletePending, S::Deleting] {
+        rows[0].phase = phase;
+        rows[0].consumers = if matches!(phase, S::Deleting | S::DeletePending) {
+            vec![format!("controller-{set}")]
+        } else {
+            vec![]
+        };
+        assert_eq!(restore_turn(&rows), RestoreTurn::BehindController);
+        rows[0].controller_restore = false;
+        assert_eq!(restore_turn(&rows), RestoreTurn::Blocked);
+        rows[0].controller_restore = true;
+        rows[0].consumers.push("manual".into());
+        assert_eq!(restore_turn(&rows), RestoreTurn::Blocked);
+    }
+}
+
+#[test]
 fn queue_backfills_around_oversized_requests_but_respects_real_priority() {
     assert_eq!(queue_charge(100, &mut [(true, 1, 209, 101)]), 0);
     assert_eq!(

@@ -450,6 +450,25 @@ impl Store<'_> {
         let detail = serde_json::to_string(&a.lane)?;
         self.save(&mut a, Retained, "released portable input", &detail)
     }
+    // Charge unopened members by logical size. Allocated blocks in a
+    // storage summary can understate the size of a sparse source.
+    pub(crate) fn portable_remaining(&self, epoch: u64, rows: &[StorageSummary]) -> Result<u64> {
+        rows.iter()
+            .filter(|r| {
+                r.epoch == epoch && r.creator.starts_with("offload-") && r.phase == RemoteOnly
+            })
+            .try_fold(0u64, |bytes, r| {
+                let a = self.load(r.id)?;
+                ensure!(
+                    a.epoch == epoch && a.phase == RemoteOnly && a.creator == r.creator,
+                    "portable member changed during admission"
+                );
+                bytes
+                    .checked_add(a.manifest.logical())
+                    .context("portable restore size overflow")
+            })
+    }
+
     // Size the entire missing input set before preferring this imported
     // epoch. A partially covered release cannot hold a slot indefinitely.
     pub(crate) fn portable_resume(

@@ -536,7 +536,7 @@ fn parked_input(e: &Epoch, rows: &[StorageSummary], l: &Limits) -> Option<Restor
 
 // The controller holds an opening through installation and cleanup. Its
 // transfer already has a staging reservation, so never price a second fetch.
-fn active_return(row: &StorageSummary) -> bool {
+pub(crate) fn active_return(row: &StorageSummary) -> bool {
     use storage::Phase::*;
     let Some(set) = row.scratch_set.filter(|_| row.controller_restore) else {
         return false;
