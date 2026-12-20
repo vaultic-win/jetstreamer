@@ -520,3 +520,46 @@ fn opening_is_queued_only_after_a_passive_failure_and_spent_even_on_lost_dispatc
     }
     Ok(())
 }
+
+#[test]
+fn store8_enrollment_preserves_existing_diagnostic_lineage() -> Result<()> {
+    let (_tmp, db, _, _, _, trace, _) = campaign_at(273)?;
+    let old = loader::with_loader(&db, &trace)?;
+    let digest = old.digest()?;
+    let mut next = candidate(&db, &old)?;
+    let original = next.trace_sender.clone().unwrap();
+    let mut grant = original.clone();
+    grant
+        .workers
+        .insert(routes::STORE8.into(), routes::STORE8_SHA.into());
+    let upgrade = Upgrade::Opening273;
+    next.trace_sender = Some(grant.clone());
+    assert!(!upgrade.permits(&old, &next));
+    next.trace_sender = Some(capture::upgrade_sender(&grant, upgrade, &old));
+    assert_eq!(next.trace_sender.as_ref(), Some(&original));
+    assert!(upgrade.same_inputs(&old, &next));
+    assert_eq!(digest, old.digest()?);
+    let mut newer = old.clone();
+    newer.trace_sender.as_mut().unwrap().workers = grant.workers.clone();
+    assert_eq!(capture::upgrade_sender(&grant, upgrade, &newer), grant);
+    for change in [
+        |s: &mut executor::TraceSender| {
+            s.workers.insert(routes::STORE8.into(), sha("foreign"));
+        },
+        |s: &mut executor::TraceSender| {
+            s.workers.insert("extra".into(), sha("extra"));
+        },
+        |s: &mut executor::TraceSender| {
+            s.workers.insert("solana-v1.8.11".into(), sha("different"));
+        },
+        |s: &mut executor::TraceSender| {
+            s.node.sha256 = sha("different");
+        },
+    ] {
+        let mut changed = grant.clone();
+        change(&mut changed);
+        next.trace_sender = Some(capture::upgrade_sender(&changed, upgrade, &old));
+        assert!(!upgrade.permits(&old, &next));
+    }
+    Ok(())
+}

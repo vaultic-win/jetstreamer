@@ -135,6 +135,33 @@ pub(super) fn sender_for(
     sender
 }
 
+// A diagnostic upgrade reproduces the predecessor's complete worker set.
+// Do not include the unrelated E232 worker on a pre-enrollment diagnostic.
+// The grant and both persisted orders stay immutable. Upgrade::permits
+// still compares every pin on the constructed order.
+pub(super) fn upgrade_sender(
+    grant: &executor::TraceSender,
+    upgrade: Upgrade,
+    prior: &Order,
+) -> executor::TraceSender {
+    let mut proposed = sender_for(grant, Some(upgrade), prior.plan.epoch);
+    if let Some(old) = &prior.trace_sender
+        && replay::runtime(prior.plan.epoch).is_ok_and(|name| name != routes::STORE8)
+        && !old.workers.contains_key(routes::STORE8)
+        && proposed
+            .workers
+            .get(routes::STORE8)
+            .is_some_and(|pin| pin == routes::STORE8_SHA)
+    {
+        let mut baseline = proposed.workers.clone();
+        baseline.remove(routes::STORE8);
+        if baseline == old.workers {
+            proposed.workers = baseline;
+        }
+    }
+    proposed
+}
+
 const MASKED_QUEUE: &str = "error: [redacted] entry [redacted] closed: [redacted] on a [redacted]";
 
 // Vote111111111111111111111111111111111111111 in the worker's wire encoding.

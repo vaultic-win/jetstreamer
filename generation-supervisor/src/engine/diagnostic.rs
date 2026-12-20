@@ -577,7 +577,7 @@ fn launch(
         let previous = effect(db, prior.operation)?;
         let mut proposed = previous.clone();
         proposed.image = hash.into();
-        proposed.trace_sender = Some(capture::sender_for(grant, Some(upgrade), n));
+        proposed.trace_sender = Some(capture::upgrade_sender(grant, upgrade, &previous));
         if !upgrade.permits(&previous, &proposed) {
             return Ok(false);
         }
