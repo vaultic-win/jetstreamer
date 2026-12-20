@@ -240,6 +240,9 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
         if capture::return_data_enrolled(&order) || capture::turbine_return_data_enrolled(&order) {
             view["return_data_observer"] = json!(true);
         }
+        if capture::opening_enrolled(&order) {
+            view["opening_273"] = json!(true);
+        }
         if capture::ed25519_enrolled(&order) {
             view["ed25519_observer"] = json!(true);
         }
@@ -742,12 +745,18 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
                       json_extract(d.result,'$.replay_failure.worker_execution.matched.vm.elf.symbol_sha256') IS ?8))
               WHEN json_extract(d.spec,'$.trace_sender.freeze_worker') IS NOT NULL
                     AND json_extract(d.result,'$.replay_failure.worker_execution.matched.error.Custom') IS 2 THEN
-                NOT (d.epoch=?3 AND json_extract(d.result,'$.exit') IS 1 AND
+                NOT (((d.epoch=?3 AND
+                       json_extract(d.result,'$.replay_failure.worker_execution.matched.parent_slot') IS ?4 AND
+                       json_extract(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.slot') IS ?4)
+                     OR (d.epoch=?11 AND json_extract(d.spec,'$.trace_sender.loader_worker') IS NOT NULL AND
+                       json_extract(d.result,'$.replay_failure.worker_execution.matched.parent_slot') IS ?12 AND
+                       json_extract(d.result,'$.replay_failure.worker_execution.matched.bank_slot') IS (?12+1) AND
+                       json_extract(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.slot') IS ?12 AND
+                       json_extract(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.parent_slot') IS (?11*?2-1)))
+                     AND json_extract(d.result,'$.exit') IS 1 AND
                      json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
                      json_extract(d.result,'$.replay_failure.worker_execution.matched.program_id') IS ?1 AND
-                     json_extract(d.result,'$.replay_failure.worker_execution.matched.parent_slot') IS ?4 AND
                      json_extract(d.result,'$.replay_failure.worker_execution.matched.vote.status') IS 'Mismatch' AND
-                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.slot') IS ?4 AND
                      json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.freeze.accounts_delta_hash') IS 'text' AND
                      json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.freeze.reward_records_sha256') IS 'text' AND
                      json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.transition.rewards') IS 'object')
@@ -826,7 +835,9 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
             sha("sol_set_return_data"),
             sha("sol_get_return_data"),
             capture::RETURN_DATA_DEPLOY_EPOCH,
-            capture::ED25519_PROGRAM
+            capture::ED25519_PROGRAM,
+            capture::OPENING_EPOCH,
+            capture::OPENING_SLOT,
         ],
         |r| {
             Ok((

@@ -174,6 +174,10 @@ E295 can encounter a second mismatch after resolving the return-data calls. The 
 
 This comparison is available once after the E295 return-data observer drains with `UnsupportedProgramId` on a zero-account Ed25519 instruction at index 0. The coordinator rechecks both closed results and their signed finalized positions before reserving the diagnostic. The original production failure remains open even if the comparison succeeds.
 
+For E273, retain the exact passive loader, return-data and Ed25519 pins and add `--opening-273` to `qualify-trace` only after independent review. This enables one private comparison against the combined worker. The pinned first-block census must show eight skipped slots before 117936008. The closed production and loader runs must agree on the signed vote failure at 117936009. The supervisor rechecks the predecessor Bank at 117935999, the opening freeze and reward records, and the exact three surviving feature accounts for Ed25519, log data and return data.
+
+The passive loader already recognizes the log-data account. The comparison changes both other mappings together, so success alone cannot identify which one mattered. Reservation spends the comparison even on a lost dispatch. The ordinary replay worker, retry and publication requirements stay unchanged.
+
 Add the returned object as `trace_sender` to a new copy of the ownership release. Update only the `ownership` path and digest in a new config. With a following controller, use `bind --config <new-config-path> --sha256 <new-config-digest>` after review. Check `routes` for the accepted trace revision and digest. Binding and controller adoption repeat the probe. Active orders, including the second member of a private cohort, keep their original node. A pending replay retry remains tied to the approved image. Tracing alone never authorizes a retry.
 
 ## Set up Google Cloud

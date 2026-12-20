@@ -301,9 +301,13 @@ pub(super) mod tests {
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
     fn vote(kind: u32, slot: u64, bank: u8, timestamp: bool) -> Vec<u8> {
+        vote_slots(kind, slot - 1, slot, bank, timestamp)
+    }
+
+    fn vote_slots(kind: u32, previous: u64, slot: u64, bank: u8, timestamp: bool) -> Vec<u8> {
         let mut data = kind.to_le_bytes().to_vec();
         data.extend(2u64.to_le_bytes());
-        data.extend((slot - 1).to_le_bytes());
+        data.extend(previous.to_le_bytes());
         data.extend(slot.to_le_bytes());
         data.extend([bank; 32]);
         data.push(timestamp as u8);
@@ -337,8 +341,12 @@ pub(super) mod tests {
     }
 
     pub(in super::super) fn signed(bank: u8) -> V {
+        signed_at(40, bank)
+    }
+
+    pub(in super::super) fn signed_at(slot: u64, bank: u8) -> V {
         let key = Ed25519KeyPair::from_seed_unchecked(&[bank; 32]).unwrap();
-        let data = vote(6, 40, bank, true);
+        let data = vote(6, slot, bank, true);
         let keys = json!([
             bs58::encode(key.public_key().as_ref()).into_string(),
             bs58::encode([77; 32]).into_string(),
@@ -361,23 +369,27 @@ pub(super) mod tests {
     }
 
     pub(in super::super) fn sample() -> (V, V) {
+        sample_at(40, 41, 42)
+    }
+
+    pub(in super::super) fn sample_at(previous: u64, opening: u64, child: u64) -> (V, V) {
         let (mut v, mut rpc) = super::super::tests::sample();
         let d = &mut v["diagnostic"];
         let m = &mut d["execution_mismatch"];
-        m["slot"] = json!(42);
+        m["slot"] = json!(child);
         m["signature_sha256"] = json!(sha([42; 64]));
-        let data = vote(2, 41, 7, false);
+        let data = vote_slots(2, previous, opening, 7, false);
         d["worker_execution"] = json!({"matched":{
             "program_id":hex::encode(bs58::decode(PROGRAM).into_vec().unwrap()),
-            "instruction_data_sha256":sha(&data),"slot":42,"bank_slot":42,"entry":3,
-            "parent_slot":41,"parent_hash":hex::encode([6;32]),"instruction_index":1,
+            "instruction_data_sha256":sha(&data),"slot":child,"bank_slot":child,"entry":3,
+            "parent_slot":opening,"parent_hash":hex::encode([6;32]),"instruction_index":1,
             "signature_sha256":sha([42;64]),"error":{"Custom":2},"vote":{
-                "slots":[40,41],"hash":hex::encode([7;32]),"slot_hash":hex::encode([6;32]),"status":"Mismatch",
-                "boundary":{"slot":41,"parent_slot":40,"bank_hash":hex::encode([6;32]),
+                "slots":[previous,opening],"hash":hex::encode([7;32]),"slot_hash":hex::encode([6;32]),"status":"Mismatch",
+                "boundary":{"slot":opening,"parent_slot":previous,"bank_hash":hex::encode([6;32]),
                     "parent_hash":hex::encode([8;32]),"last_blockhash":hex::encode([9;32])}}}});
-        rpc["id"] = json!(42);
+        rpc["id"] = json!(child);
         let block = &mut rpc["result"];
-        block["parentSlot"] = json!(41);
+        block["parentSlot"] = json!(opening);
         block["previousBlockhash"] = json!(bs58::encode([9; 32]).into_string());
         block["transactions"][1]["transaction"]["message"]["instructions"][1]["data"] =
             json!(bs58::encode(data).into_string());

@@ -5,6 +5,7 @@ use flat_tests::traced;
 mod boundary;
 mod elf;
 mod loader;
+mod opening273;
 mod return_data;
 mod turbine;
 
@@ -114,6 +115,17 @@ fn campaign_at(
     snapshot.path = original.plan.snapshot_path();
     snapshot.identity = (&fs::metadata(&snapshot.path)?).into();
     bind(&mut result, &original)?;
+    if n == capture::OPENING_EPOCH {
+        boundary::vote_failure(
+            &mut result,
+            &original,
+            capture::OPENING_SLOT,
+            capture::OPENING_SLOT + 1,
+        )?;
+        let f = result.replay_failure.as_mut().unwrap();
+        f.as_object_mut().unwrap().remove("worker_execution");
+        f.as_object_mut().unwrap().remove("trace");
+    }
     e.operation = Some(original.id);
     for phase in [
         Phase::Preflight,

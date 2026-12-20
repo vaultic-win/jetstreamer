@@ -258,6 +258,7 @@ mod tests {
             loader_worker: None,
             return_data_worker: None,
             ed25519_worker: None,
+            opening_273: false,
             turbine_loader_worker: None,
             turbine_return_data_worker: None,
             node: replay::Bound {

@@ -16,6 +16,7 @@ pub(super) enum Upgrade {
     TurbineReturnData,
     ReturnData,
     Ed25519,
+    Opening273,
 }
 
 impl Upgrade {
@@ -32,10 +33,13 @@ impl Upgrade {
             Self::TurbineReturnData => "legacy_turbine_return_data_account",
             Self::ReturnData => "legacy_return_data_account",
             Self::Ed25519 => "legacy_ed25519_account",
+            Self::Opening273 => "legacy_opening_273_accounts",
         }
     }
 }
 
+pub(super) const OPENING_EPOCH: u64 = executor::TraceSender::OPENING_EPOCH;
+pub(super) const OPENING_SLOT: u64 = OPENING_EPOCH * planner::SLOTS + 8;
 pub(super) const TURBINE_EPOCH: u64 = executor::TraceSender::TURBINE_EPOCH;
 pub(super) const TURBINE_SLOT: u64 = 127_008_000;
 
@@ -77,8 +81,13 @@ pub(super) fn ed25519_enrolled(order: &Order) -> bool {
         .is_some_and(|s| s.ed25519_worker.is_some())
 }
 
+pub(super) fn opening_enrolled(order: &Order) -> bool {
+    order.trace_sender.as_ref().is_some_and(|s| s.opening_273)
+}
+
 pub(super) fn feature_experiment(order: &Order) -> bool {
-    turbine_enrolled(order)
+    opening_enrolled(order)
+        || turbine_enrolled(order)
         || turbine_loader_enrolled(order)
         || turbine_return_data_enrolled(order)
         || return_data_enrolled(order)
@@ -110,8 +119,10 @@ pub(super) fn sender_for(
     if !turbine_loader && (epoch != TURBINE_EPOCH || upgrade != Some(Upgrade::Turbine)) {
         sender.turbine_worker = None;
     }
-    let ed25519 =
-        upgrade == Some(Upgrade::Ed25519) && epoch == executor::TraceSender::ED25519_EPOCH;
+    sender.opening_273 =
+        grant.opening_273 && epoch == OPENING_EPOCH && upgrade == Some(Upgrade::Opening273);
+    let ed25519 = sender.opening_273
+        || (upgrade == Some(Upgrade::Ed25519) && epoch == executor::TraceSender::ED25519_EPOCH);
     if !ed25519 {
         sender.ed25519_worker = None;
     }
@@ -182,26 +193,50 @@ fn missing_vote_observation(order: &Order, detail: &Value) -> Option<Upgrade> {
         // A freeze-capable observer may have been superseded by the ELF
         // observer. Both must have reported the actual local freeze, not
         // just an opening parent. checked() reopens the public comparisons.
-        return (order.plan.epoch == TURBINE_EPOCH
-            && parent == TURBINE_SLOT
-            && sender.elf_worker.as_ref().unwrap_or(freeze) == observer
-            && boundary["slot"] == parent
-            && boundary["freeze"]["accounts_delta_hash"].is_string()
-            && boundary["freeze"]["reward_records_sha256"].is_string()
-            && boundary["transition"]["rewards"].is_object()
-            && detail["execution_mismatch"]["actual"]["Error"]["InstructionError"]["error"]
-                == matched["error"])
-            .then_some(Upgrade::Turbine);
-    }
-    if !first_bank(order, parent)? {
-        return None;
-    }
-    match &sender.boundary_worker {
-        None if boundary.is_null() => Some(Upgrade::Boundary),
-        Some(pin) if pin == observer && boundary.is_object() && boundary["freeze"].is_null() => {
-            Some(Upgrade::Freeze)
+        if boundary["slot"] != parent
+            || !boundary["freeze"]["accounts_delta_hash"].is_string()
+            || !boundary["freeze"]["reward_records_sha256"].is_string()
+            || !boundary["transition"]["rewards"].is_object()
+            || detail["execution_mismatch"]["actual"]["Error"]["InstructionError"]["error"]
+                != matched["error"]
+        {
+            return None;
         }
-        _ => None,
+        match order.plan.epoch {
+            TURBINE_EPOCH
+                if parent == TURBINE_SLOT
+                    && sender.elf_worker.as_ref().unwrap_or(freeze) == observer =>
+            {
+                Some(Upgrade::Turbine)
+            }
+            // Only the first produced Bank after the eight skipped slots
+            // and its immediate child qualify for the mapping comparison.
+            OPENING_EPOCH
+                if order.plan.private_tail.is_none()
+                    && sender.loader_worker.as_ref() == Some(observer)
+                    && parent == OPENING_SLOT
+                    && child == OPENING_SLOT + 1
+                    && boundary["parent_slot"] == OPENING_EPOCH * planner::SLOTS - 1
+                    && detail["phase"] == "generate"
+                    && detail["execution_mismatch"]["slot"] == child
+                    && first_bank(order, parent)? =>
+            {
+                Some(Upgrade::Opening273)
+            }
+            _ => None,
+        }
+    } else if !first_bank(order, parent)? {
+        None
+    } else {
+        match &sender.boundary_worker {
+            None if boundary.is_null() => Some(Upgrade::Boundary),
+            Some(pin)
+                if pin == observer && boundary.is_object() && boundary["freeze"].is_null() =>
+            {
+                Some(Upgrade::Freeze)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -501,8 +536,10 @@ impl Upgrade {
                     self,
                     Self::Ed25519 | Self::TurbineLoader | Self::TurbineReturnData
                 ))
-            || ed25519_enrolled(next) != (self == Self::Ed25519)
-            || return_data_enrolled(next) != matches!(self, Self::ReturnData | Self::Ed25519)
+            || opening_enrolled(next) != (self == Self::Opening273)
+            || ed25519_enrolled(next) != matches!(self, Self::Ed25519 | Self::Opening273)
+            || return_data_enrolled(next)
+                != matches!(self, Self::ReturnData | Self::Ed25519 | Self::Opening273)
             || turbine_enrolled(next)
                 != matches!(
                     self,
@@ -538,6 +575,22 @@ impl Upgrade {
                     && prior.is_some()
                     && old.worker_trace() == prior
                     && observer.is_some()
+                    && next.worker_trace() == observer.as_ref()
+                    && old.trace_sender.as_ref() == Some(&sender)
+            }
+            Self::Opening273 => {
+                // Both changes belong to a single experiment against the
+                // passive loader. Keep every previously used pin identical.
+                sender.opening_273 = false;
+                let observer = sender.ed25519_worker.take();
+                sender.return_data_worker = None;
+                sender.elf_worker = elf;
+                sender.loader_worker = loader;
+                old.plan.epoch == OPENING_EPOCH
+                    && next.plan.epoch == OPENING_EPOCH
+                    && old.plan.private_tail.is_none()
+                    && sender.loader_worker.is_some()
+                    && old.worker_trace() == sender.loader_worker.as_ref()
                     && next.worker_trace() == observer.as_ref()
                     && old.trace_sender.as_ref() == Some(&sender)
             }
@@ -738,6 +791,7 @@ fn checked_detail(db: &State, prior: &Run, order: &Order) -> Result<Option<(Upgr
                 | Upgrade::Loader
                 | Upgrade::ReturnData
                 | Upgrade::Ed25519
+                | Upgrade::Opening273
         )
     ) {
         // Use the closed predecessor, even during retirement when the
@@ -747,7 +801,9 @@ fn checked_detail(db: &State, prior: &Run, order: &Order) -> Result<Option<(Upgr
             "operation": prior.operation, "spec_sha256": prior.spec, "receipt_sha256": prior.receipt,
             "state": "failed", "production": false, "diagnostic": detail,
         });
-        let confirmed = if upgrade == Some(Upgrade::Ed25519) {
+        let confirmed = if upgrade == Some(Upgrade::Opening273) {
+            crate::recovery::lane::opening273_activations(&db.conn, &view)?
+        } else if upgrade == Some(Upgrade::Ed25519) {
             crate::recovery::lane::confirmed_ed25519(&db.conn, &view)?
         } else if upgrade == Some(Upgrade::ReturnData) && order.plan.epoch == RETURN_DATA_EPOCH {
             crate::recovery::lane::confirmed_vm_call(&db.conn, &view)?
@@ -796,6 +852,18 @@ pub(super) fn replaceable(
     let Some((upgrade, detail)) = checked_detail(db, prior, &order)? else {
         return Ok(None);
     };
+    // A corroborated diagnostic at a different signed transaction cannot
+    // explain the production incident. Reopen its authenticated drain too.
+    if upgrade == Upgrade::Opening273
+        && !repair::replay_incident(db, e.epoch, ticket)?.is_some_and(|incident| {
+            incident["operation"] == json!(prior.original)
+                && incident["attempt"] == e.attempt
+                && incident["diagnostic"]["phase"] == "generate"
+                && incident["diagnostic"]["execution_mismatch"] == detail["execution_mismatch"]
+        })
+    {
+        return Ok(None);
+    }
     Ok((history(db, e, prior, &order, upgrade, &detail)?
         && repair::diagnostic_source(db, e, ticket)?.is_some_and(|o| o.id == prior.original))
     .then_some(upgrade))

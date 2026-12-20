@@ -118,6 +118,9 @@ struct QualifyTraceArgs {
     ed25519_worker_sha256: Option<String>,
     #[arg(long, requires = "ed25519_worker", value_parser=parse_trace_revision)]
     ed25519_worker_revision: Option<String>,
+    /// Explicitly allow the combined observer in a single checked epoch 273 diagnostic.
+    #[arg(long = "opening-273", requires = "ed25519_worker")]
+    opening_273: bool,
     /// Isolated E294 return-data experiment retaining the turbine loader control.
     #[arg(long, requires_all = ["turbine_loader_worker", "turbine_return_data_worker_sha256", "turbine_return_data_worker_revision"])]
     turbine_return_data_worker: Option<PathBuf>,
@@ -632,6 +635,7 @@ fn main() -> Result<()> {
                 ed25519_worker,
                 ed25519_worker_sha256,
                 ed25519_worker_revision,
+                opening_273,
                 turbine_return_data_worker,
                 turbine_return_data_worker_sha256,
                 turbine_return_data_worker_revision,
@@ -742,6 +746,9 @@ fn main() -> Result<()> {
                     replay::Bound { path, sha256 },
                     revision,
                 )?;
+            }
+            if opening_273 {
+                sender = sender.with_opening_273(&cfg.replay)?;
             }
             print(&sender)
         }
@@ -1260,6 +1267,11 @@ mod commands {
             ]);
         }
         assert!(parse(&chain).is_ok());
+        let opening = base
+            .into_iter()
+            .chain(chain.iter().flatten().copied())
+            .chain(["--opening-273"]);
+        assert_eq!(Cli::try_parse_from(opening).is_ok(), ed25519);
         for (i, pin) in chain.iter().enumerate() {
             let mut partial = chain.clone();
             partial.remove(i);
