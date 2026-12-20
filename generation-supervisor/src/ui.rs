@@ -5394,6 +5394,7 @@ mod tests {
             consumers: vec![],
             measured_free: None,
             scratch_objects: None,
+            controller_restore: false,
             scratch_set: Some(set),
         };
         let journal = rusqlite::Connection::open_in_memory()?;
@@ -5491,6 +5492,7 @@ mod tests {
             consumers: vec![],
             measured_free: None,
             scratch_objects: None,
+            controller_restore: false,
             scratch_set: None,
         });
         v.allocation = Some(Report {
@@ -5593,6 +5595,7 @@ mod tests {
             consumers: vec![],
             measured_free: None,
             scratch_objects: None,
+            controller_restore: false,
             scratch_set: Some(set),
         };
         for (i, verified) in [Some(1), Some(2), None, None].into_iter().enumerate() {
@@ -5628,6 +5631,7 @@ mod tests {
             consumers: vec![],
             measured_free: None,
             scratch_objects: None,
+            controller_restore: false,
             scratch_set: Some(unknown),
         };
         v.epochs[2].operation = Some(Uuid::new_v4());

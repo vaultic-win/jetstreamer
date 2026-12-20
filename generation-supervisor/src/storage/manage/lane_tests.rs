@@ -811,8 +811,13 @@ fn managed_snapshot_parks_after_deadline_and_returns_to_same_attempt() -> Result
     e.phase = state::Phase::Warmup;
     f.db.save(&mut e, "approved repair")?;
     assert_eq!(s.resume_bytes(&e, &scope)?, Some((id, 14)));
+    assert_eq!(refill_rank(&e, &s.sweep()?), Refill::Restore);
     let root = s.restore(id, set, crate::storage::tests::reserve(), &f.backend)?;
     assert!(!warmup_ready(&e, &s.sweep()?)?);
+    assert!(resuming(
+        &s,
+        s.sweep()?.iter().find(|r| r.id == id).unwrap()
+    )?);
     s.accept_restore(
         id,
         set,
@@ -822,6 +827,7 @@ fn managed_snapshot_parks_after_deadline_and_returns_to_same_attempt() -> Result
     )?;
     release_cleared(&s, &s.sweep()?)?;
     assert!(warmup_ready(&e, &s.sweep()?)?);
+    assert_eq!(refill_rank(&e, &s.sweep()?), Refill::Returned);
     assert_eq!(fs::read(root.join("snapshot"))?, b"verified input");
     state::put(
         &f.db.conn,

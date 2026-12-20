@@ -578,6 +578,13 @@ fn lane_bytes(db: &State, e: &state::Epoch, limits: &Limits) -> Result<u64> {
     ))
 }
 
+fn producer_width(host: &planner::Host, limits: &Limits) -> usize {
+    if host.map_limit < limits.vm_maps {
+        return 0;
+    }
+    limits.max_lanes.min(host.cores.len() / limits.cpu_per_lane)
+}
+
 /// Protect the next wave, even while short probes and downloads occupy all
 /// slots. Their disk is still charged in measure() until they actually exit.
 /// Charge the same physical working sets and growth margin as admission.
@@ -592,11 +599,8 @@ fn producer_slots<'a>(
     node: &str,
     candidates: &[&state::Epoch],
 ) -> (usize, usize) {
-    if host.map_limit < limits.vm_maps {
-        return (0, 0);
-    }
     use state::Phase as P;
-    let mut slots = limits.max_lanes.min(host.cores.len() / limits.cpu_per_lane);
+    let mut slots = producer_width(host, limits);
     let mut ram = host.ram;
     let mut reserved = limits.ram_floor;
     let owners: Vec<_> = owners.collect();
@@ -633,18 +637,16 @@ fn producer_slots<'a>(
     (fit, slots)
 }
 
-/// While the first producer is starting, every cold start in that profile
-/// still costs its full memory cap. Keep local snapshots for vacant cores
-/// through that interval. A speculative lifetime forecast alone should not
-/// trigger a round trip for the next inputs. Require measured headroom for
-/// the whole rolling wave and leave pending transfers and due restores alone.
+/// Protect standby inputs against speculative spills only when the entire
+/// rolling replacement wave fits. Pending transfers and due restores still
+/// use their own measured budgets.
 fn keep_standby(
     d: &DiskPressure,
-    (fit, physical): (usize, usize),
+    (fit, target): (usize, usize),
     warmups: &[(u64, Option<Uuid>)],
     offers: &mut Vec<ColdSet>,
 ) {
-    let wave = &warmups[..physical.min(warmups.len())];
+    let wave = &warmups[..target.min(warmups.len())];
     if wave.len() <= fit {
         return;
     }
@@ -747,13 +749,7 @@ fn plan_lanes(
             .iter()
             .find(|f| f.epoch == e.epoch)
             .context("missing lane forecast")?;
-        let rank = (
-            e.phase != P::Warmup,
-            e.phase != P::Acquire,
-            f.start,
-            e.since,
-            e.epoch,
-        );
+        let rank = (refill_rank(e, rows), f.start, e.since, e.epoch);
         candidates.push((
             rank,
             (lane_bytes(db, e, limits)?, e.artifacts.first().copied()),
@@ -765,18 +761,25 @@ fn plan_lanes(
         candidates.into_iter().map(|(_, lane, e)| (lane, e)).unzip();
     let mut effective = limits.clone();
     effective.max_lanes = planner::lane_limit(db, limits)?;
-    let slots = producer_slots(
-        &planner::host(&db.config.root)?,
-        &effective,
-        busy,
-        t,
-        &db.config.node,
-        &lanes,
-    );
+    let host = planner::host(&db.config.root)?;
+    let slots = producer_slots(&host, &effective, busy, t, &db.config.node, &lanes);
     lane_target(d, slots.0, &queue, offers);
     if standby {
-        let warmups = lanes.partition_point(|e| e.phase == P::Warmup);
-        keep_standby(d, slots, &queue[..warmups], offers);
+        // Keep one replacement wave even when all current cores are busy.
+        // The rendered lifetime forecast alone must not send a just-returned
+        // input back to scratch. Measured pressure still permits relief.
+        let warmups: Vec<_> = queue
+            .iter()
+            .zip(lanes)
+            .filter(|(_, e)| e.phase == P::Warmup)
+            .map(|(input, _)| *input)
+            .collect();
+        keep_standby(
+            d,
+            (slots.0, producer_width(&host, &effective)),
+            &warmups,
+            offers,
+        );
     }
     Ok(())
 }
@@ -2540,13 +2543,30 @@ mod tests {
         busy.operation = Some(Uuid::new_v4());
         let (slots, physical) = producer_slots(&host, &l, std::iter::once(&busy), 1, "host", &[]);
         assert_eq!((slots, physical), (1, 2));
+        assert_eq!(producer_width(&host, &l), 3);
         lane_target(&mut d, slots, &queue, &mut offers);
         assert_eq!(d.candidate_peak, 100);
         host.map_limit -= 1;
+        assert_eq!(producer_width(&host, &l), 0);
         assert_eq!(
             producer_slots(&host, &l, std::iter::empty(), 1, "host", &[]),
             (0, 0)
         );
+    }
+
+    #[test]
+    fn full_machine_keeps_a_replacement_wave_without_booking_idle_bytes() {
+        let mut d = disk(260);
+        d.candidate_peak = 5000;
+        let mut offers = vec![cold(30), cold(40), cold(50)];
+        let queue = [(60, Some(offers[0].id)), (60, Some(offers[1].id))];
+        let later = offers[2].id;
+        lane_target(&mut d, 0, &queue, &mut offers);
+        keep_standby(&d, (0, 2), &queue, &mut offers);
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].id, later);
+        assert_eq!(d.candidate_peak, 5000);
+        assert_eq!(d.available, 260);
     }
 
     #[test]
@@ -2662,6 +2682,7 @@ mod tests {
             consumers: vec![],
             measured_free: None,
             scratch_objects: None,
+            controller_restore: false,
             scratch_set: Some(Uuid::new_v4()),
         }];
         for phase in [

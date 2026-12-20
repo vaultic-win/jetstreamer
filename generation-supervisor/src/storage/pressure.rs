@@ -104,6 +104,97 @@ pub(crate) fn warmup_ready(e: &crate::state::Epoch, rows: &[StorageSummary]) -> 
     Ok(matches!(row.phase, Retained | Cleared) && row.consumers.iter().all(|c| c == &owner))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Refill {
+    Delivery,
+    Returned,
+    Restore,
+    Warmup,
+    Acquire,
+    Preflight,
+    Fresh,
+}
+
+/// A queue preference, never an execution grant. Match a controller
+/// snapshot by attempt as well as epoch: an older attempt's R2 set or an
+/// upload still awaiting verification cannot justify a return.
+pub(crate) fn refill_rank(e: &state::Epoch, rows: &[StorageSummary]) -> Refill {
+    use state::Phase as P;
+    if e.phase == P::LocalChecks {
+        return Refill::Delivery;
+    }
+    let idle = !e.held && e.operation.is_none() && e.owner.is_none() && e.landed.is_none();
+    if idle
+        && e.phase == P::Warmup
+        && !e.imported
+        && let Some(row) = rows.iter().find(|r| {
+            e.artifacts.first() == Some(&r.id)
+                && r.epoch == e.epoch
+                && r.kind == Kind::Snapshot
+                && r.creator == format!("e{}-a{}", e.epoch, e.attempt)
+                && r.scratch_set.is_some()
+                && r.controller_restore
+        })
+    {
+        match row.phase {
+            Cleared if warmup_ready(e, rows).unwrap_or(false) => return Refill::Returned,
+            RemoteOnly if row.consumers.is_empty() => return Refill::Restore,
+            _ => {}
+        }
+    }
+    // Portable inputs can return in several pieces. Keep the priority
+    // through enrollment, even after the last scratch object was cleared.
+    if idle
+        && e.inventory == "missing"
+        && matches!(
+            e.phase,
+            P::Reconcile | P::Planned | P::Preflight | P::Acquire | P::Warmup
+        )
+    {
+        let mut returned = false;
+        let mut remote = false;
+        let mut pending = false;
+        for r in rows
+            .iter()
+            .filter(|r| r.epoch == e.epoch && r.creator.starts_with("offload-"))
+        {
+            match r.phase {
+                Retained if r.consumers.is_empty() => {}
+                Cleared | RemoteOnly
+                    if r.controller_restore
+                        && r.scratch_set.is_some()
+                        && r.consumers.is_empty() =>
+                {
+                    returned |= r.phase == Cleared;
+                    remote |= r.phase == RemoteOnly;
+                }
+                _ => pending = true,
+            }
+        }
+        if remote && !pending && lanes::idle(e) {
+            return Refill::Restore;
+        }
+        // A historical portable set must not boost later retries, an
+        // unrelated warmup or an input being parked again.
+        let first_enrollment = match e.phase {
+            P::Planned => e.attempt == 0 && e.artifacts.is_empty(),
+            P::Preflight | P::Acquire => e.attempt == 1,
+            P::Warmup => e.attempt == 1 && warmup_ready(e, rows).unwrap_or(false),
+            _ => false,
+        };
+        if returned && !remote && !pending && !e.imported && first_enrollment {
+            return Refill::Returned;
+        }
+    }
+    match e.phase {
+        P::Warmup | P::Generate => Refill::Warmup,
+        P::Acquire => Refill::Acquire,
+        P::Preflight => Refill::Preflight,
+        P::Planned if !e.artifacts.is_empty() => Refill::Preflight,
+        _ => Refill::Fresh,
+    }
+}
+
 /// Values are physical bytes. Growth inputs exclude bytes already on disk.
 /// A pressure plan is advice only. Always remeasure after *each* retirement.
 #[derive(Clone, Debug, Default)]

@@ -155,15 +155,105 @@ fn restore_precedes_intake_even_if_fresh_epoch_is_older() {
         consumers: vec![],
         measured_free: None,
         scratch_objects: None,
+        controller_restore: true,
         scratch_set: Some(Uuid::new_v4()),
     }];
+    let mut local = Epoch::new(206, 0);
+    local.phase = Phase::Warmup;
+    local.artifacts.push(Uuid::new_v4());
+    inventory[0].controller_restore = false;
+    assert!(!ahead(&warmup, &local, &inventory));
+    inventory[0].controller_restore = true;
     let parked = dispatch_rank(&warmup, &inventory);
     assert!(parked < dispatch_rank(&download, &inventory));
     assert!(parked < dispatch_rank(&fresh, &inventory));
+    assert!(ahead(&warmup, &local, &inventory));
+    assert!(!ahead(&local, &warmup, &inventory));
+    assert!(!storage::warmup_ready(&warmup, &inventory).unwrap());
+    for phase in [
+        S::Verifying,
+        S::Uploading,
+        S::Parked,
+        S::Evicting,
+        S::Restoring,
+        S::Deleting,
+    ] {
+        inventory[0].phase = phase;
+        assert!(!ahead(&warmup, &local, &inventory));
+        assert!(!storage::warmup_ready(&warmup, &inventory).unwrap());
+    }
     inventory[0].phase = S::Cleared;
     let installed = dispatch_rank(&warmup, &inventory);
     assert!(installed < parked);
     assert!(dispatch_rank(&delivery, &inventory) < installed);
+    assert!(!ahead(&local, &warmup, &inventory));
+    inventory[0].consumers.push("unrelated".into());
+    assert!(!ahead(&warmup, &local, &inventory));
+    inventory[0].consumers.clear();
+    for phase in [S::Cleared, S::RemoteOnly] {
+        inventory[0].phase = phase;
+        warmup.held = true;
+        assert!(!ahead(&warmup, &local, &inventory));
+        warmup.held = false;
+        warmup.attempt += 1;
+        assert!(!ahead(&warmup, &local, &inventory));
+        warmup.attempt -= 1;
+        inventory[0].kind = Kind::Archive;
+        assert!(!ahead(&warmup, &local, &inventory));
+        inventory[0].kind = Kind::Snapshot;
+    }
+    inventory[0].creator = "offload-test".into();
+    warmup.phase = Phase::Reconcile;
+    warmup.imported = true;
+    warmup.artifacts.clear();
+    warmup.inventory = "ready-pair".into();
+    assert!(!ahead(&warmup, &local, &inventory));
+    warmup.inventory = "missing".into();
+    assert_eq!(dispatch_rank(&warmup, &inventory), parked);
+    let [remote] = inventory;
+    let partial = storage::StorageSummary {
+        id: Uuid::new_v4(),
+        node: remote.node.clone(),
+        creator: "offload-second".into(),
+        reason: String::new(),
+        consumers: vec![],
+        phase: S::Verifying,
+        controller_restore: true,
+        scratch_set: Some(Uuid::new_v4()),
+        ..remote
+    };
+    let mut mixed = [remote, partial];
+    assert!(!ahead(&warmup, &local, &mixed));
+    mixed[1].phase = S::Retained;
+    assert_eq!(dispatch_rank(&warmup, &mixed), parked);
+    warmup.status = Some(json!({}));
+    assert!(!ahead(&warmup, &local, &mixed));
+    warmup.status = None;
+    mixed[0].phase = S::Cleared;
+    warmup.imported = false;
+    warmup.phase = Phase::Planned;
+    warmup.attempt = 0;
+    assert_eq!(dispatch_rank(&warmup, &mixed), installed);
+    warmup.attempt = 1;
+    assert_ne!(dispatch_rank(&warmup, &mixed), installed);
+    for phase in [Phase::Preflight, Phase::Acquire] {
+        warmup.phase = phase;
+        assert_eq!(dispatch_rank(&warmup, &mixed), installed);
+        warmup.attempt += 1;
+        assert_ne!(dispatch_rank(&warmup, &mixed), installed);
+        warmup.attempt -= 1;
+    }
+    warmup.phase = Phase::Warmup;
+    assert_ne!(dispatch_rank(&warmup, &mixed), installed);
+    mixed[1].creator = "e204-a1".into();
+    warmup.artifacts.push(mixed[1].id);
+    assert_eq!(dispatch_rank(&warmup, &mixed), installed);
+    mixed[1].phase = S::Uploading;
+    assert_ne!(dispatch_rank(&warmup, &mixed), installed);
+    mixed[1].phase = S::Retained;
+    mixed[1].creator = "e204-a2".into();
+    warmup.attempt = 2;
+    assert_ne!(dispatch_rank(&warmup, &mixed), installed);
 }
 
 #[test]
