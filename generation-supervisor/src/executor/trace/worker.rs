@@ -90,10 +90,11 @@ fn evidence_permitted(o: &Observation, order: &Order) -> bool {
         let (Some(sender), Some(observer)) = (&order.trace_sender, order.worker_trace()) else {
             return false;
         };
-        // Only the upgraded turbine observer may attach loader evidence.
-        // Its independently pinned turbine control remains ELF-only.
+        // Both E294 loader experiments can report loader evidence.
+        // Their independently pinned turbine control remains ELF-only.
         let loader = sender.loader_worker.as_ref() == Some(observer)
             || sender.turbine_loader_worker.as_ref() == Some(observer)
+            || sender.turbine_return_data_worker.as_ref() == Some(observer)
             || sender.return_data_worker.as_ref() == Some(observer)
             || sender.ed25519_worker.as_ref() == Some(observer);
         let elf = sender.elf_worker.as_ref() == Some(observer)
@@ -258,6 +259,7 @@ mod tests {
             return_data_worker: None,
             ed25519_worker: None,
             turbine_loader_worker: None,
+            turbine_return_data_worker: None,
             node: replay::Bound {
                 path: "/trace/parent".into(),
                 sha256: sha("parent"),
@@ -467,6 +469,15 @@ mod tests {
 
     #[test]
     fn turbine_loader_adds_correlated_loader_evidence_and_preserves_elf() -> Result<()> {
+        check_turbine_evidence(false)
+    }
+
+    #[test]
+    fn turbine_return_data_preserves_correlated_loader_and_elf_evidence() -> Result<()> {
+        check_turbine_evidence(true)
+    }
+
+    fn check_turbine_evidence(return_data: bool) -> Result<()> {
         let (_tmp, mut order) = diagnostic_order()?;
         grant(&mut order);
         enroll_boundary(&mut order);
@@ -477,10 +488,23 @@ mod tests {
         let control = order.clone();
         order.trace_sender.as_mut().unwrap().turbine_loader_worker =
             Some(pin(&order, "turbine-loader"));
+        if return_data {
+            let observer = pin(&order, "turbine-return-data");
+            order
+                .trace_sender
+                .as_mut()
+                .unwrap()
+                .turbine_return_data_worker = Some(observer.clone());
+            assert_eq!(order.worker_trace(), Some(&observer));
+        }
         let mut mixed = order.clone();
         mixed.trace_sender.as_mut().unwrap().loader_worker = Some(pin(&order, "loader"));
         let mut missing = order.clone();
-        missing.trace_sender.as_mut().unwrap().turbine_worker = None;
+        if return_data {
+            missing.trace_sender.as_mut().unwrap().turbine_loader_worker = None;
+        } else {
+            missing.trace_sender.as_mut().unwrap().turbine_worker = None;
+        }
         let mut production = order.clone();
         production.action = Action::Replay;
 

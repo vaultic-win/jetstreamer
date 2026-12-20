@@ -195,11 +195,22 @@ pub(crate) fn check_turbine_worker(worker: &Bound) -> Result<()> {
 }
 
 const TURBINE_LOADER_PROBE: &str = "--probe-worker-turbine-loader-v1";
+const TURBINE_RETURN_DATA_PROBE: &str = "--probe-worker-turbine-return-data-v1";
 
 pub(crate) fn check_turbine_loader_worker(worker: &Bound) -> Result<()> {
+    check_turbine_loader_packet(worker, TURBINE_LOADER_PROBE)
+}
+
+pub(crate) fn check_turbine_return_data_worker(worker: &Bound) -> Result<()> {
+    exclude_turbine_loader_worker(worker)?;
+    exclude_ed25519_worker(worker)?;
+    check_turbine_loader_packet(worker, TURBINE_RETURN_DATA_PROBE)
+}
+
+fn check_turbine_loader_packet(worker: &Bound, probe: &str) -> Result<()> {
     check_elf_worker(worker)?;
-    // This image checks the turbine activation and passive loader together.
-    // The original turbine and passive loader probes belong to their controls.
+    // The two E294 experiments have distinct self-checks and the same wire
+    // envelope. Neither may answer for the independent controls.
     for flag in [
         "--probe-worker-turbine-v1",
         "--probe-worker-loader-v1",
@@ -207,11 +218,7 @@ pub(crate) fn check_turbine_loader_worker(worker: &Bound) -> Result<()> {
     ] {
         exclude_probe(worker, flag)?;
     }
-    check_packet(
-        worker,
-        TURBINE_LOADER_PROBE,
-        wire::Observation::loader_probe(),
-    )
+    check_packet(worker, probe, wire::Observation::loader_probe())
 }
 
 pub(crate) fn check_loader_worker(worker: &Bound) -> Result<()> {
@@ -242,6 +249,10 @@ pub(crate) fn exclude_ed25519_worker(worker: &Bound) -> Result<()> {
 
 pub(crate) fn exclude_turbine_loader_worker(worker: &Bound) -> Result<()> {
     exclude_probe(worker, TURBINE_LOADER_PROBE)
+}
+
+pub(crate) fn exclude_turbine_return_data_worker(worker: &Bound) -> Result<()> {
+    exclude_probe(worker, TURBINE_RETURN_DATA_PROBE)
 }
 
 fn exclude_probe(worker: &Bound, flag: &str) -> Result<()> {
@@ -430,6 +441,11 @@ mod tests {
     #[test]
     fn turbine_loader_probe_must_be_silent_for_every_prior_worker() -> Result<()> {
         check_silent_probe(TURBINE_LOADER_PROBE)
+    }
+
+    #[test]
+    fn turbine_return_data_probe_must_be_silent_for_every_prior_worker() -> Result<()> {
+        check_silent_probe(TURBINE_RETURN_DATA_PROBE)
     }
 
     fn check_silent_probe(flag: &str) -> Result<()> {

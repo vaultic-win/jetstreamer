@@ -77,6 +77,24 @@ impl Plan {
         self.epochs.iter().filter(|f| !f.stages.is_empty())
     }
 
+    /// Time-weighted occupancy through the final commit, including ramp-down.
+    /// Only booked stages count. A wait for capacity does not occupy a lane.
+    pub fn mean_lanes(&self) -> Option<f64> {
+        let span = self.eta.checked_sub(self.at).filter(|s| *s > 0)?;
+        let work = self
+            .unfinished()
+            .flat_map(|e| &e.stages)
+            .map(|stage| {
+                (stage
+                    .end
+                    .min(self.eta)
+                    .saturating_sub(stage.start.max(self.at)))
+                .max(0) as f64
+            })
+            .sum::<f64>();
+        (work > 0.).then_some(work / span as f64)
+    }
+
     /// P50 backlog at an arbitrary UTC instant, including calendar month
     /// boundaries. An epoch leaves the count only at its final commit.
     pub fn remaining_at(&self, at: i64) -> usize {
@@ -571,6 +589,8 @@ struct Task<'a> {
     // An active diagnostic and the subsequent production attempt have
     // separate windows, even when the same lane can be reused.
     needs: [Use; 4],
+    // Conditional steady-state price for an unassigned future replay only.
+    generation_ram: Option<u64>,
     pct: f64,
     epoch_pct: f64,
     progress_note: &'static str,
@@ -1212,6 +1232,7 @@ fn task<'a>(
         restore,
         reserve,
         needs,
+        generation_ram: None,
         pct: pct_done,
         epoch_pct: (100. * completed / total.max(1.)).clamp(0., 99.9),
         progress_note,
@@ -1267,6 +1288,28 @@ impl Calendar {
         self.points.insert(start, self.at(start));
         for (_, v) in self.points.range_mut(start..end) {
             v.add(need);
+        }
+    }
+    // A warmup and generation share one worker. Find a contiguous interval
+    // for both prices, even if another reservation starts during generation.
+    fn replay_start(
+        &self,
+        mut start: i64,
+        duration: i64,
+        startup: i64,
+        cold: Use,
+        running: Use,
+    ) -> i64 {
+        if startup >= duration {
+            return self.earliest(start, duration, cold);
+        }
+        loop {
+            start = self.earliest(start, startup, cold);
+            let generation = self.earliest(start + startup, duration - startup, running);
+            if generation == start + startup {
+                return start;
+            }
+            start = generation - startup;
         }
     }
     // Scan each boundary at most once, even for a many-month queue.
@@ -1394,6 +1437,22 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
                 } else {
                     0
                 };
+                // Preserve the full startup reservation until a fresh
+                // generation sample could be available. The upper tail keeps
+                // cold prices throughout, covering a failed working-set bet.
+                let mut running = need;
+                let mut startup = duration;
+                if group == REPLAY
+                    && q < 0.9
+                    && let Some(price) = j.generation_ram
+                {
+                    startup = (secs[offset] + 20).min(duration);
+                    running.ram = price;
+                    reasons.push(format!(
+                        "After warmup assumes {} GiB based on current generation",
+                        price.div_ceil(GIB)
+                    ));
+                }
                 if restore > 0 {
                     // Work back from warmup so storage receives its real
                     // deadline. A parked snapshot is charged just once.
@@ -1414,7 +1473,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
                     };
                     time = time.max(earliest + restore);
                     loop {
-                        time = calendar.earliest(time, duration, need);
+                        time = calendar.replay_start(time, duration, startup, need, running);
                         let fetch = calendar.earliest(time - restore, restore, restoring);
                         if fetch + restore == time {
                             calendar.book(fetch, time, restoring);
@@ -1427,9 +1486,10 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
                         j.restore.bytes, restore
                     ));
                 } else {
-                    time = calendar.earliest(time, duration, need);
+                    time = calendar.replay_start(time, duration, startup, need, running);
                 }
-                calendar.book(time, time + duration, need);
+                calendar.book(time, time + startup, need);
+                calendar.book(time + startup, time + duration, running);
             }
             for (step, seconds) in j.stages[offset..end].iter().zip(&secs[offset..end]) {
                 stages.push(Stage {
@@ -1469,6 +1529,58 @@ fn score(rows: &[Forecast]) -> (i64, i128) {
             (last.max(f.eta), sum + f.eta as i128)
         })
 }
+/// Unassigned epochs have no runtime profile yet. After the assumed
+/// handoff and a cold start, the controller will reprice a producing lane
+/// from its own samples. For planning use the largest headroom-adjusted
+/// price seen across fresh local production workers in the same 100 epochs.
+/// Never borrow from diagnostics, another range, or an unobserved cohort.
+fn forecast_generation(
+    jobs: &mut [Task<'_>],
+    model: &crate::memory::Model,
+    cfg: &Campaign,
+    host: &Host,
+    l: &Limits,
+    at: i64,
+) {
+    let mut groups = BTreeMap::<u64, (BTreeSet<uuid::Uuid>, u64)>::new();
+    for job in jobs.iter() {
+        let e = job.epoch;
+        if e.phase == Phase::Generate
+            && !e.held
+            && !e.imported
+            && e.private_tail.is_none()
+            && e.profile != "default"
+            && counters(e, Phase::Generate).is_some()
+            && let Some(id) = e.operation
+            && let Some(m) = crate::memory::local(e, &cfg.node, &host.boot, at)
+            && m.anon > 0
+        {
+            let (ids, high) = groups.entry((e.epoch - 1) / 100).or_default();
+            ids.insert(id);
+            *high = (*high).max(model.replay(e, l.ram_per_lane));
+        }
+    }
+    for job in jobs {
+        let e = job.epoch;
+        if job.blocked
+            && !job.live()
+            && e.profile == "default"
+            && e.snapshot_bytes == 0
+            && e.private_tail.is_none()
+            && crate::replay::runtime(e.epoch).is_ok()
+            && job
+                .stages
+                .windows(2)
+                .any(|w| w[0].phase == Phase::Warmup && w[1].phase == Phase::Generate)
+            && let Some((ids, high)) = groups.get(&((e.epoch - 1) / 100))
+            && ids.len() >= 2
+            && *high < job.needs[REPLAY].ram
+        {
+            job.generation_ram = Some(*high);
+        }
+    }
+}
+
 pub fn forecast(
     cfg: &Campaign,
     rows: &[Epoch],
@@ -1505,6 +1617,7 @@ fn forecast_with_storage(
         storage,
         &Intake::full(cfg),
         &mut ratio::History::default(),
+        0,
     )
 }
 
@@ -1520,6 +1633,7 @@ fn scoped_forecast(
     storage: &[StorageSummary],
     intake: &Intake,
     history: &mut ratio::History,
+    proven: usize,
 ) -> Result<Plan> {
     l.validate()?;
     ensure!(
@@ -1633,6 +1747,11 @@ fn scoped_forecast(
         }
     }
     let slots = placed.lanes;
+    // Only the forward calendar may use this conditional estimate. Keep
+    // pinned launches, the slot count, fit(), and the memory model unchanged.
+    if !paused && map_ok && proven >= cap.lanes && cap.lanes >= 2 {
+        forecast_generation(&mut jobs, &model, cfg, h, l, at);
+    }
     let input = Inputs {
         cfg,
         limits: l,
@@ -1919,6 +2038,7 @@ pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
         &storage,
         &Intake::load(&db.conn, &db.config)?,
         &mut history,
+        scale.proven,
     )?;
     p.proven = scale.proven;
     p.target = scale.target(l).min(h.cores.len() / l.cpu_per_lane);
@@ -3105,6 +3225,149 @@ mod tests {
         saved.observe(&rows, "another", &h, AT + 180);
         assert_eq!(saved.proven, 0);
         Ok(())
+    }
+
+    #[test]
+    fn mean_lanes_uses_stage_intersections_and_counts_idle_time() -> Result<()> {
+        let (c, rows, l, h) = fixture(2);
+        let mut p = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        p.eta = AT + 100;
+        for (e, (start, end)) in p
+            .epochs
+            .iter_mut()
+            .zip([(AT - 30, AT + 20), (AT + 70, AT + 120)])
+        {
+            e.stages.truncate(1);
+            e.stages[0].start = start;
+            e.stages[0].end = end;
+        }
+        assert_eq!(p.mean_lanes(), Some(0.5));
+        p.eta = AT;
+        assert_eq!(p.mean_lanes(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn sustained_plan_reprices_only_future_unassigned_generation() -> Result<()> {
+        let (c, mut rows, mut l, mut h) = fixture(52);
+        l.max_lanes = 8;
+        h.cores = (0..64).collect();
+        h.ram = l.ram_floor + (1_040 - 8 * 60) * GIB;
+        for e in &mut rows[..8] {
+            generating(e, &l);
+            e.profile = "production".into();
+        }
+        for e in &mut rows[8..] {
+            e.snapshot_bytes = 0;
+            e.phase = Phase::Attention;
+            e.held = true;
+            e.reason = "Waiting on original owner".into();
+        }
+        rows[23].restart_after = AT + 600_000;
+        rows[41].profile = "unmeasured".into();
+        let build = |rows: &[Epoch], proven: usize, at, paused| {
+            scoped_forecast(
+                &c,
+                rows,
+                &l,
+                &h,
+                &[],
+                paused,
+                at,
+                &[],
+                &Intake::full(&c),
+                &mut ratio::History::default(),
+                proven,
+            )
+        };
+        let cold = build(&rows, 7, AT, false)?;
+        let learned = build(&rows, 8, AT, false)?;
+        assert_eq!((learned.slots, learned.growth), (cold.slots, cold.growth));
+        assert!(learned.conditional);
+        assert!(learned.eta < cold.eta);
+        assert!(learned.mean_lanes().unwrap() > 7.);
+        assert!(cold.mean_lanes().unwrap() < 6.);
+        assert!(learned.p10 <= learned.eta && learned.eta <= learned.p90);
+        assert!(learned.epochs[23].start >= rows[23].restart_after);
+        assert!(!learned.epochs[41].assumption.contains("After warmup"));
+        // Unsupported runtime gaps never inherit a steady-state RAM sample.
+        assert!(!learned.epochs[11].assumption.contains("After warmup"));
+        let mut edges = BTreeSet::new();
+        for (i, row) in learned.epochs.iter().enumerate() {
+            if i < 8 {
+                assert_eq!(row.start, AT);
+                assert_eq!(row.phase_eta, cold.epochs[i].phase_eta);
+            } else {
+                assert!(row.assumption.contains("Waiting on original owner"));
+                assert!(row.start >= learned.assumed_release);
+                assert_eq!(
+                    end(row, Phase::Warmup),
+                    row.stages
+                        .iter()
+                        .find(|s| s.phase == Phase::Generate)
+                        .unwrap()
+                        .start
+                );
+            }
+            for stage in &row.stages {
+                edges.insert(stage.start);
+            }
+        }
+        for time in edges {
+            let busy = learned
+                .epochs
+                .iter()
+                .flat_map(|e| &e.stages)
+                .filter(|s| s.start <= time && time < s.end)
+                .count();
+            assert!(busy <= 8);
+        }
+        for other in [build(&rows, 8, AT + 61, false)?, build(&rows, 8, AT, true)?] {
+            assert!(
+                !other
+                    .epochs
+                    .iter()
+                    .any(|e| e.assumption.contains("After warmup"))
+            );
+        }
+        for e in &mut rows[1..8] {
+            e.sample.memory = None;
+        }
+        assert!(
+            !build(&rows, 8, AT, false)?
+                .epochs
+                .iter()
+                .any(|e| e.assumption.contains("After warmup"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn generation_never_borrows_ram_during_startup_or_crosses_a_busy_interval() {
+        let cap = Use {
+            lanes: 8,
+            ram: 10,
+            disk: 100,
+            ..Default::default()
+        };
+        let mut cal = Calendar {
+            points: BTreeMap::new(),
+            cap,
+        };
+        let cold = Use {
+            lanes: 1,
+            ram: 6,
+            disk: 4,
+            ..Default::default()
+        };
+        let running = Use { ram: 3, ..cold };
+        cal.book(0, 50, cold);
+        assert_eq!(cal.replay_start(0, 80, 15, cold, running), 50);
+        cal.book(65, 90, cold);
+        assert_eq!(cal.replay_start(0, 80, 15, cold, running), 50);
+        cal.book(100, 110, Use { ram: 8, ..cold });
+        assert_eq!(cal.replay_start(0, 80, 15, cold, running), 110);
+        assert_eq!(cal.replay_start(0, 80, 80, cold, cold), 110);
     }
 
     #[test]

@@ -209,7 +209,7 @@ fn pin_position(db: &State, ticket: &str, old: &Order, saved: &Run) -> Result<()
     Ok(())
 }
 
-fn ed25519_candidate(db: &State, prior: &Order) -> Result<Order> {
+pub(super) fn ed25519_candidate(db: &State, prior: &Order) -> Result<Order> {
     let mut next = candidate(db, prior)?;
     next.trace_sender.as_mut().unwrap().ed25519_worker = Some(executor::WorkerObserver {
         worker: replay::Bound {

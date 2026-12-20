@@ -12,6 +12,7 @@ edition = "2018"
 [features]
 passive-loader-observer = []
 turbine-loader-observer = ["passive-loader-observer"]
+turbine-return-data-observer = ["passive-loader-observer"]
 return-data-observer = ["passive-loader-observer"]
 ed25519-observer = ["return-data-observer"]
 epoch271-boundary-trace = []

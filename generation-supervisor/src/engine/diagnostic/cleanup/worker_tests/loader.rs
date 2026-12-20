@@ -89,7 +89,7 @@ fn loader_requires_consistent_error_and_preserves_every_enrolled_pin() -> Result
     Ok(())
 }
 
-fn deployment_failure(r: &mut ResultFile, order: &Order, label: &str) -> Result<()> {
+pub(super) fn deployment_failure(r: &mut ResultFile, order: &Order, label: &str) -> Result<()> {
     failure(r, order)?;
     r.replay_failure.as_mut().unwrap()["worker_execution"]["matched"]["loader"] = json!({
         "step":"FromElf", "program_len":1024, "max_data_len":2048, "program_sha256":sha("program"),
