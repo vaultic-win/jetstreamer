@@ -323,6 +323,17 @@ impl Config {
                 self.assigned.iter().all(|&n| !replay::modern_epoch(n)),
                 "historical trace sender cannot override modern Agave"
             );
+            ensure!(
+                !sender.opening_273
+                    || (self
+                        .assigned
+                        .contains(&executor::TraceSender::OPENING_EPOCH)
+                        && !self
+                            .replay
+                            .private_tails
+                            .contains_key(&executor::TraceSender::OPENING_EPOCH)),
+                "opening observer requires an independent epoch 273 assignment"
+            );
             sender.validate(&self.replay)?;
             sender.node.executable()?;
             for observer in sender.observers() {

@@ -205,7 +205,8 @@ fn running_renewal(
         let addition = match (&active.trace_sender, &release.trace_sender) {
             // These experiments each extend an already pinned baseline.
             (None, Some(new)) => {
-                new.ed25519_worker.is_none()
+                !new.opening_273
+                    && new.ed25519_worker.is_none()
                     && new.turbine_loader_worker.is_none()
                     && new.turbine_return_data_worker.is_none()
             }
@@ -320,6 +321,18 @@ fn running_renewal(
             {
                 let mut prior = new.clone();
                 prior.ed25519_worker = None;
+                &prior == old
+            }
+            (Some(old), Some(new))
+                if !old.opening_273
+                    && new.opening_273
+                    && old.ed25519_worker.is_some()
+                    && active
+                        .exclusive
+                        .contains(&executor::TraceSender::OPENING_EPOCH) =>
+            {
+                let mut prior = new.clone();
+                prior.opening_273 = false;
                 &prior == old
             }
             _ => false,
@@ -1013,6 +1026,10 @@ pub(super) fn report(
                 "base_worker_sha256":observer.base_worker_sha256
             });
         }
+        if sender.opening_273 {
+            data["trace_sender"]["ed25519_worker"]["opening_epoch"] =
+                json!(executor::TraceSender::OPENING_EPOCH);
+        }
         if let Some(observer) = sender.default_observers().next_back() {
             data["trace_sender"]["diagnostic_worker"] = json!({
                 "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
@@ -1398,6 +1415,7 @@ mod tests {
             loader_worker: None,
             return_data_worker: None,
             ed25519_worker: None,
+            opening_273: false,
             worker_trace: None,
             node: replay::Bound {
                 path: tmp.path().join("new"),
@@ -1542,6 +1560,33 @@ mod tests {
         running_renewal(&db, &next, &return_data, &next, &without_turbine)?;
         running_renewal(&db, &next, &without_turbine, &next, &ed25519)?;
         assert_ne!(next.runtime_hash(&all)?, next.runtime_hash(&ed25519)?);
+        // An existing E295 observer is not an E273 permission. Adding it
+        // to the same release requires that the epoch is already assigned.
+        let mut opening = ed25519.clone();
+        opening.trace_sender.as_mut().unwrap().opening_273 = true;
+        assert!(running_renewal(&db, &next, &ed25519, &next, &opening).is_err());
+        let mut baseline = ed25519.clone();
+        baseline.exclusive.insert(273);
+        opening.exclusive.insert(273);
+        let mut assigned = next.clone();
+        assigned.assigned.insert(273);
+        running_renewal(&db, &assigned, &baseline, &assigned, &opening)?;
+        assert_ne!(
+            assigned.runtime_hash(&baseline)?,
+            assigned.runtime_hash(&opening)?
+        );
+        assert!(running_renewal(&db, &assigned, &opening, &assigned, &baseline).is_err());
+        let mut drift = opening.clone();
+        drift
+            .trace_sender
+            .as_mut()
+            .unwrap()
+            .ed25519_worker
+            .as_mut()
+            .unwrap()
+            .worker
+            .sha256 = sha("changed");
+        assert!(running_renewal(&db, &assigned, &baseline, &assigned, &drift).is_err());
         let mut replaced = ed25519.clone();
         let sender = replaced.trace_sender.as_mut().unwrap();
         sender.ed25519_worker.as_mut().unwrap().worker.sha256 = sha("replacement");

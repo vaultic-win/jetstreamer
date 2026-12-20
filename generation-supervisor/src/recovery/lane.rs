@@ -81,13 +81,44 @@ fn diagnostic(db: &State, n: u64, id: &str) -> Result<Option<V>> {
 
 // The caller supplies a checked, closed diagnostic. Reconstruct the pinned
 // observation chain even if the ticket has since moved on to a successor.
-pub(crate) fn turbine_activation(c: &Connection, view: &V) -> Result<bool> {
+fn reattach_comparison(c: &Connection, view: &V) -> Result<V> {
     let mut v = view.clone();
     if let Some(fields) = v.as_object_mut() {
         fields.remove("finalized_position");
     }
     comparison::attach(c, &mut v)?;
+    Ok(v)
+}
+
+pub(crate) fn turbine_activation(c: &Connection, view: &V) -> Result<bool> {
+    let v = reattach_comparison(c, view)?;
     Ok(v["finalized_position"]["feature_activations"]["turbine_peers_shuffle"] == true)
+}
+
+// The first eight slots of E273 were skipped. The signed predecessor and
+// matching reward totals and records are prerequisites of the feature query.
+// Only the surviving accounts are observable from the finalized response.
+pub(crate) fn opening273_activations(c: &Connection, view: &V) -> Result<bool> {
+    const OPENING: u64 = 117_936_008;
+    const PREDECESSOR: u64 = 117_935_999;
+    let v = reattach_comparison(c, view)?;
+    let position = &v["finalized_position"];
+    let features = &position["feature_activations"];
+    let transition =
+        &v["diagnostic"]["worker_execution"]["matched"]["vote"]["boundary"]["transition"];
+    Ok(v["epoch"] == 273
+        && transition["epoch"] == 273
+        && transition["parent_epoch"] == 272
+        && position["slot"] == OPENING + 1
+        && position["parent_slot"] == OPENING
+        && position["predecessor_vote"]["slot"] == PREDECESSOR
+        && features["slot"] == OPENING
+        && features["surviving_accounts"]
+            == json!([
+                "6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX",
+                "6uaHcKPGUy4J7emLBgUTeufhJdiwhngW6a1R9B7c2ob9",
+                "DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB"
+            ]))
 }
 
 fn marker(v: &V) -> Option<(String, String)> {

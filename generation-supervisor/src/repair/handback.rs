@@ -723,6 +723,7 @@ pub(super) mod tests {
             loader_worker: None,
             return_data_worker: None,
             ed25519_worker: None,
+            opening_273: false,
             worker_trace: None,
             node: replay::Bound {
                 path: "/test/instrumented".into(),

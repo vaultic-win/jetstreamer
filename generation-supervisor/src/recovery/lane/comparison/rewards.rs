@@ -193,7 +193,7 @@ pub(super) fn summary(c: &Connection, site: &Site, v: &V, position: &V) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use super::super::boundary::tests::{sample, signed};
+    use super::super::boundary::tests::{sample, sample_at, signed, signed_at};
     use super::*;
 
     fn reply() -> V {
@@ -302,6 +302,131 @@ mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    const SLOTS273: [u64; 3] = [117_935_999, 117_936_008, 117_936_009];
+    const FEATURES273: [&str; 3] = [
+        "6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX",
+        "6uaHcKPGUy4J7emLBgUTeufhJdiwhngW6a1R9B7c2ob9",
+        "DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB",
+    ];
+
+    // Feed synthetic RPC responses through all three normal receipt writers.
+    // Each invocation has a distinct operation, even for the same epoch.
+    fn opening_chain(
+        db: &State,
+        epoch: u64,
+        [previous, opening, child]: [u64; 3],
+        keys: &[&str],
+    ) -> Result<V> {
+        let (mut view, mut rpc) = sample_at(previous, opening, child);
+        view["epoch"] = json!(epoch);
+        let boundary = &mut view["diagnostic"]["worker_execution"]["matched"]["vote"]["boundary"];
+        boundary["transition"] = json!({"epoch":epoch,"parent_epoch":epoch-1,"rewards":{
+            "staking_count":1,"staking_lamports":10,"voting_count":1,"voting_lamports":7
+        }});
+        boundary["freeze"] = json!({"reward_records_sha256":RECORDS});
+        rpc["result"]["transactions"][0] = signed_at(previous, 8);
+        let site = Site::from_view(&view).unwrap();
+        let position = Observation::parse(
+            site.clone(),
+            &serde_json::to_vec(&rpc)?,
+            boundary::Target::from_view(&view, &site),
+            |_| panic!("predecessor vote already present"),
+        )
+        .unwrap();
+        ready(&site, Measurement::Position(Box::new(position))).collect(db, Some(&view))?;
+        let projected = reattach_comparison(&db.conn, &view)?;
+        let query = Query::new(&view, &projected["finalized_position"]).unwrap();
+        let mut block = reply();
+        block["id"] = json!(opening);
+        block["result"]["parentSlot"] = json!(previous);
+        let rewards = query
+            .parse(block.to_string().as_bytes(), MAX_BYTES)
+            .unwrap();
+        ready(&site, Measurement::Rewards(rewards)).collect(db, Some(&view))?;
+        let projected = reattach_comparison(&db.conn, &view)?;
+        let query = activations::Query::new(&projected["finalized_position"]).unwrap();
+        let mut accounts = activations::tests::reply(opening);
+        let template = accounts["result"]["value"][0].clone();
+        accounts["result"]["value"] = V::Array(
+            keys.iter()
+                .map(|key| {
+                    let mut row = template.clone();
+                    row["pubkey"] = json!(key);
+                    row
+                })
+                .collect(),
+        );
+        let check = query.parse(&serde_json::to_vec(&accounts)?).unwrap();
+        ready(&site, Measurement::Activations(check)).collect(db, Some(&view))?;
+        let projected = reattach_comparison(&db.conn, &view)?;
+        assert!(projected["finalized_position"]["feature_activations"].is_object());
+        Ok(view)
+    }
+
+    #[test]
+    fn opening273_requires_all_pins_and_ignores_supplied_projection() -> Result<()> {
+        let (_root, db, _, _) = engine::review_fixture(None)?;
+        let view = opening_chain(&db, 273, SLOTS273, &FEATURES273)?;
+        let site = Site::from_view(&view).unwrap();
+        assert!(opening273_activations(&db.conn, &view)?);
+        assert!(!turbine_activation(&db.conn, &view)?);
+        let projected = reattach_comparison(&db.conn, &view)?;
+        assert_eq!(projected["finalized_position"]["retry_authorized"], false);
+        for pin in [site.key(), key(&site), activations::key(&site)] {
+            let digest = get::<String>(&db.conn, &pin)?.unwrap();
+            db.conn.execute("DELETE FROM settings WHERE k=?", [&pin])?;
+            assert!(!opening273_activations(&db.conn, &projected)?, "{pin}");
+            put(&db.conn, &pin, &digest)?;
+            assert!(opening273_activations(&db.conn, &projected)?);
+        }
+        for path in [
+            "/ticket",
+            "/attempt",
+            "/operation",
+            "/receipt_sha256",
+            "/spec_sha256",
+            "/diagnostic/execution_mismatch/signature_sha256",
+            "/diagnostic/worker_execution/matched/vote/boundary/freeze/reward_records_sha256",
+            "/diagnostic/worker_execution/matched/vote/boundary/transition/rewards/voting_count",
+        ] {
+            let mut forged = projected.clone();
+            *forged.pointer_mut(path).unwrap() = V::Null;
+            assert!(!opening273_activations(&db.conn, &forged)?, "{path}");
+        }
+        let features = &projected["finalized_position"]["feature_activations"];
+        db.conn.execute(
+            "UPDATE evidence SET data='{}' WHERE sha=?",
+            [features["receipt_sha256"].as_str().unwrap()],
+        )?;
+        assert!(!opening273_activations(&db.conn, &projected)?);
+        Ok(())
+    }
+
+    #[test]
+    fn opening273_rejects_other_authenticated_boundaries_and_feature_sets() -> Result<()> {
+        let (_root, db, _, _) = engine::review_fixture(None)?;
+        let [previous, opening, child] = SLOTS273;
+        for (epoch, slots) in [
+            (274, SLOTS273),
+            (273, [previous - 1, opening, child]),
+            (273, [previous, opening - 1, child]),
+            (273, [previous, opening, child + 1]),
+        ] {
+            let view = opening_chain(&db, epoch, slots, &FEATURES273)?;
+            assert!(
+                !opening273_activations(&db.conn, &view)?,
+                "{epoch} {slots:?}"
+            );
+        }
+        let [a, b, c] = FEATURES273;
+        let other = "4VvpgRD6UsHvkXwpuQhtR5NG1G4esMaExeWuSEpsYRUa";
+        for keys in [vec![a, b], vec![a, b, other], vec![a, b, c, other]] {
+            let view = opening_chain(&db, 273, SLOTS273, &keys)?;
+            assert!(!opening273_activations(&db.conn, &view)?, "{keys:?}");
+        }
+        Ok(())
     }
 
     #[test]
