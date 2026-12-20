@@ -234,6 +234,12 @@ fn portable_indexes_round_trip_at_original_path_without_claiming_a_replay() -> R
     assert!(f.db.paused()?); // The separate storage release never resumes execution.
     f.run(&s, false, None)?;
     assert_eq!(s.load(f.id)?.phase, RemoteOnly);
+    let remote = s.sweep()?;
+    assert_eq!(
+        s.portable_remaining(EPOCH, &remote)?,
+        original.manifest.logical()
+    );
+    assert_eq!(s.portable_remaining(EPOCH + 1, &remote)?, 0);
     assert_eq!(f.backend.object_count(), 2);
     assert!(!f.path.exists());
     assert_eq!(
@@ -342,6 +348,8 @@ fn partial_restore_survives_a_new_controller_but_not_a_redirected_parent() -> Re
     s.parts_left.set(Some(0));
     let err = f.run(&s, false, Some(f.id)).unwrap_err();
     assert!(err.is::<scratch::BatchComplete>());
+    // The active download is already priced by transfer_overlap.
+    assert_eq!(s.portable_remaining(EPOCH, &s.sweep()?)?, 0);
     assert_eq!(s.load(f.id)?.phase, Restoring);
     assert!(!f.path.exists());
     // Simulate interruption partway through the packed volume.

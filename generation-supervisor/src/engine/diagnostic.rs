@@ -564,7 +564,7 @@ fn launch(
     cfg: &Config,
     release: &Release,
     hash: &str,
-    plan: &planner::Plan,
+    pass: &AdmissionPass<'_>,
     n: u64,
     ticket: &str,
 ) -> Result<bool> {
@@ -633,7 +633,7 @@ fn launch(
         return Ok(false);
     }
     let Some(Placement::Launch(cpus, memory, budget)) =
-        fit(db, &request, cfg, plan, None, Some(&old.cpus))?
+        fit(db, &request, cfg, pass, None, Some(&old.cpus))?
     else {
         return Ok(false);
     };
@@ -667,7 +667,7 @@ fn launch(
     executable_volume(parent)?;
     let issued = now();
     if release.valid_until.saturating_sub(issued) < executor::stall::SECONDS as i64 + 125
-        || issued - plan.at > 70
+        || issued - pass.plan.at > 70
         || !snapshot_ok(db, cfg)?
     {
         return Ok(false);
@@ -884,7 +884,7 @@ pub(super) fn admit(
     cfg: &Config,
     release: &Release,
     hash: &str,
-    plan: &planner::Plan,
+    pass: &AdmissionPass<'_>,
     repairing: &[u64],
     fresh: bool,
 ) -> Result<bool> {
@@ -898,7 +898,7 @@ pub(super) fn admit(
         return Ok(false);
     }
     for (n, t) in queue(&db.conn, repairing, fresh, now())? {
-        let result = launch(db, cfg, release, hash, plan, n, &t);
+        let result = launch(db, cfg, release, hash, pass, n, &t);
         let launched = matches!(result, Ok(true));
         gate(&db.conn, &format!("diagnostic:{n}"), result.map(|_| ()))?;
         if launched {
