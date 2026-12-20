@@ -156,6 +156,12 @@ impl View {
                 summary.push_span(note.fg(BLUE));
             }
         }
+        if let Some(mean) = plan.mean_lanes() {
+            let note = format!(" · {mean:.1} lanes avg");
+            if summary.width() + note.chars().count() + 3 <= width {
+                summary.push_span(note.fg(AQUA));
+            }
+        }
         let stamp = format!(" · Plan {}", timestamp(start));
         if summary.width() + stamp.chars().count() + 3 <= width {
             summary.push_span(stamp.fg(MUTED));
