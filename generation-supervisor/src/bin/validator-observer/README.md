@@ -12,7 +12,8 @@ are unchanged.
 ## Service contract
 
 Use a dedicated unprivileged systemd service with a clean environment, no
-credentials, `Type=notify`, `NotifyAccess=main`, `Restart=no`, a 190-second
+credentials, `Type=notify`, `NotifyAccess=main`, `StandardOutput=journal`,
+`Restart=no`, a 190-second
 startup timeout and a six-second watchdog. Supply a separately bounded
 runtime and retain the invocation ID, unit properties, exit and journal.
 Verify the daemon image, systemctl and the deployed policy independently.
@@ -66,6 +67,11 @@ Watchdog readiness requires 60 seconds with both finalized roots advancing,
 lag at most two slots and no elevated memory pressure. Qualification mode
 then watches for 30 more seconds and exits successfully. Observe mode runs
 until stopped or a fault occurs. Expiry is a fault in either mode.
+
+Rows are sent directly to the journal socket without blocking. A short or
+failed write ends coverage. Treat rows as provisional. Confirm the actual
+manager readiness and watchdog settings independently. Qualification requires
+the complete sequence and matching successful service exit.
 
 The monitor compares local finalized slots with the public Solana mainnet
 endpoint about every four seconds. It verifies both genesis hashes at startup.

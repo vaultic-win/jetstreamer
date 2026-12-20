@@ -157,7 +157,7 @@ impl Roots {
         }
     }
 
-    fn check_time(&self, now: Instant) -> Result<()> {
+    pub(super) fn check_time(&self, now: Instant) -> Result<()> {
         if let Some(last) = self.last {
             ensure!(
                 now.saturating_duration_since(last.at) <= FRESH,

@@ -15,8 +15,9 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{Read, Write},
+    io::Read,
     os::{
+        fd::{AsFd, AsRawFd, BorrowedFd},
         linux::net::SocketAddrExt,
         unix::{
             ffi::OsStrExt,
@@ -124,7 +125,23 @@ impl Plan {
     }
 }
 
+fn watchdog(interval: &str, pid: Option<&std::ffi::OsStr>, expected: u32) -> Result<()> {
+    ensure!(interval == "6000000", "six-second watchdog required");
+    if let Some(owner) = pid {
+        ensure!(
+            owner.as_bytes() == expected.to_string().as_bytes(),
+            "wrong watchdog owner"
+        );
+    }
+    Ok(())
+}
+
 fn notify_socket() -> Result<UnixDatagram> {
+    watchdog(
+        &std::env::var("WATCHDOG_USEC")?,
+        std::env::var_os("WATCHDOG_PID").as_deref(),
+        std::process::id(),
+    )?;
     let name = std::env::var_os("NOTIFY_SOCKET").context("systemd notification socket required")?;
     let socket = UnixDatagram::unbound()?;
     socket.set_nonblocking(true)?;
@@ -196,6 +213,44 @@ impl Coverage {
     }
 }
 
+// StandardOutput=journal supplies a stream socket. Never block an observation
+// behind the journal or change the file status flags shared with stderr.
+fn journal(fd: BorrowedFd<'_>, row: &serde_json::Value) -> Result<()> {
+    let mut bytes = serde_json::to_vec(row)?;
+    bytes.push(b'\n');
+    // SAFETY: the buffer and socket remain live until send returns.
+    let n = unsafe {
+        libc::send(
+            fd.as_raw_fd(),
+            bytes.as_ptr().cast(),
+            bytes.len(),
+            libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
+        )
+    };
+    if n < 0 {
+        return Err(std::io::Error::last_os_error()).context("journal write");
+    }
+    ensure!(n as usize == bytes.len(), "incomplete journal row");
+    Ok(())
+}
+
+fn current(sample: (u64, u64), now: (u64, u64), expires: u64) -> Result<()> {
+    let boot_age = now
+        .0
+        .checked_sub(sample.0)
+        .context("boot clock regression")?;
+    let utc_age = now
+        .1
+        .checked_sub(sample.1)
+        .context("UTC clock regression")?;
+    ensure!(
+        boot_age < 3000 && boot_age.abs_diff(utc_age) <= 1000,
+        "expired observation"
+    );
+    ensure!(now.1 / 1000 < expires, "expired plan");
+    Ok(())
+}
+
 fn observe(args: Args) -> Result<()> {
     let plan = args.load()?;
     let observer = invocation(&std::env::var("INVOCATION_ID")?)?;
@@ -226,7 +281,7 @@ fn observe(args: Args) -> Result<()> {
     plan.site.check()?;
     let mut memory = Memory::start()?;
     let mut roots = Roots::start()?;
-    let mut stdout = std::io::stdout().lock();
+    let stdout = std::io::stdout();
     for sequence in 1u64.. {
         let tick = Instant::now();
         validator.check()?;
@@ -253,8 +308,15 @@ fn observe(args: Args) -> Result<()> {
             "mode":plan.mode,"observer":observer.simple().to_string(),"validator":plan.iid,"boot":plan.boot,
             "sequence":sequence,"boot_ms":boot_ms,"utc_ms":utc_ms,"ready_since_boot_ms":coverage.ready,
             "mapper_available":free,"memory":ram,"roots":pair,"qualification_complete":complete});
-        writeln!(stdout, "{row}")?;
-        stdout.flush()?;
+        journal(stdout.as_fd(), &row)?;
+        // A sample is provisional until it is still current after publication.
+        current(
+            (boot_ms, utc_ms),
+            (boottime_ms()?, utc()?),
+            plan.expires_unix,
+        )?;
+        ensure!(tick.elapsed() < Duration::from_secs(3), "slow journal");
+        roots.check_time(Instant::now())?;
         if coverage.ready.is_some() {
             notify.send(if just_ready {
                 b"READY=1\nWATCHDOG=1"
@@ -263,6 +325,12 @@ fn observe(args: Args) -> Result<()> {
             })?;
         }
         if complete {
+            current(
+                (boot_ms, utc_ms),
+                (boottime_ms()?, utc()?),
+                plan.expires_unix,
+            )?;
+            roots.check_time(Instant::now())?;
             return Ok(());
         }
         std::thread::sleep(Duration::from_secs(1).saturating_sub(tick.elapsed()));
@@ -277,6 +345,46 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watchdog_is_bound_to_this_process() {
+        watchdog("6000000", None, 42).unwrap();
+        watchdog("6000000", Some("42".as_ref()), 42).unwrap();
+        for interval in ["", "0", "600000", "6000001"] {
+            assert!(watchdog(interval, None, 42).is_err());
+        }
+        for pid in ["", "0", "41", "042"] {
+            assert!(watchdog("6000000", Some(pid.as_ref()), 42).is_err());
+        }
+    }
+    #[test]
+    fn log_delay_cannot_outlive_a_policy_or_sample() {
+        let sample = (5000, 12_345);
+        current(sample, (5010, 12_355), 13).unwrap();
+        for now in [
+            (4999, 12_345),
+            (5000, 12_344),
+            (5655, 13_000),
+            (7000, 12_346),
+        ] {
+            assert!(current(sample, now, 13).is_err());
+        }
+        assert!(current(sample, (8000, 15_345), 60).is_err());
+    }
+    #[test]
+    fn journal_requires_a_complete_nonblocking_write() {
+        use std::os::unix::net::UnixStream;
+        let (writer, mut reader) = UnixStream::pair().unwrap();
+        let row = json!({"sample":42});
+        journal(writer.as_fd(), &row).unwrap();
+        let mut bytes = [0; 14];
+        reader.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"{\"sample\":42}\n");
+        let large = json!("x".repeat(8192));
+        assert!((0..2048).any(|_| journal(writer.as_fd(), &large).is_err()));
+        drop(reader);
+        assert!(journal(writer.as_fd(), &row).is_err());
+    }
 
     fn plan() -> serde_json::Value {
         json!({"schema":"validator-observer-v1","campaign":Uuid::new_v4(),"boot":Uuid::new_v4(),
