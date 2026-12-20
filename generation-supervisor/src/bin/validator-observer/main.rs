@@ -251,6 +251,31 @@ fn current(sample: (u64, u64), now: (u64, u64), expires: u64) -> Result<()> {
     Ok(())
 }
 
+fn reclaim_record(
+    plan: &Plan,
+    digest: &str,
+    observer: Uuid,
+    sequence: u64,
+    sampled: (u64, u64),
+    veto: &memory::ReclaimVeto,
+) -> serde_json::Value {
+    json!({
+        "schema": "validator-reclaim-veto-v1",
+        "campaign": plan.campaign,
+        "plan_sha256": digest,
+        "mode": plan.mode,
+        "boot": plan.boot,
+        "observer": observer.simple().to_string(),
+        "validator": plan.iid,
+        "main_pid": plan.pid,
+        "validator_pid": plan.validator_pid,
+        "failed_sequence": sequence,
+        "boot_ms": sampled.0,
+        "utc_ms": sampled.1,
+        "memory": veto.evidence,
+    })
+}
+
 fn observe(args: Args) -> Result<()> {
     let plan = args.load()?;
     let observer = invocation(&std::env::var("INVOCATION_ID")?)?;
@@ -286,7 +311,23 @@ fn observe(args: Args) -> Result<()> {
         let tick = Instant::now();
         validator.check()?;
         let free = plan.site.check()?;
-        let ram = memory.sample(Instant::now())?;
+        let ram = memory.sample(Instant::now()).inspect_err(|error| {
+            // A terminal record cannot extend the healthy sequence. Even a
+            // broken journal must preserve the original failure and exit.
+            if let Some(veto) = error.downcast_ref::<memory::ReclaimVeto>()
+                && let (Ok(boot_ms), Ok(utc_ms)) = (boottime_ms(), utc())
+            {
+                let row = reclaim_record(
+                    &plan,
+                    &args.sha256,
+                    observer,
+                    sequence,
+                    (boot_ms, utc_ms),
+                    veto,
+                );
+                let _ = journal(stdout.as_fd(), &row);
+            }
+        })?;
         let pair = roots.sample(Instant::now())?;
         let boot_ms = boottime_ms()?;
         let utc_ms = utc()?;
@@ -421,6 +462,34 @@ mod tests {
             "unit":"foundation-agave-450-mainnet-no-vote.service","iid":"12345678123412341234123456789abc",
             "pid":314,"ticks":5353,"validator_pid":317,"validator_ticks":5357,"mode":"qualify","expires_unix":12345,
             "site":{"path":"/mnt/data","device":123,"inode":42,"mount_id":8,"dm_uuid":"LVM-mock","floor_bytes":768u64<<30}})
+    }
+
+    #[test]
+    fn a_reclaim_veto_is_distinct_from_every_healthy_sample() -> Result<()> {
+        let mut p: Plan = serde_json::from_value(plan())?;
+        let id = Uuid::new_v4();
+        let digest = "3".repeat(64);
+        let veto = memory::test_veto();
+        for mode in [Mode::Qualify, Mode::Observe] {
+            p.mode = mode;
+            let row = reclaim_record(&p, &digest, id, 8, (1234, 5678), &veto);
+            assert_eq!(row["schema"], "validator-reclaim-veto-v1");
+            assert_eq!(row["failed_sequence"], 8);
+            assert_eq!(row["validator"], p.iid);
+            assert_eq!(row["observer"], id.simple().to_string());
+            assert_eq!(row["plan_sha256"], digest);
+            assert_eq!(row["memory"]["reason"], "inefficient_window");
+            assert!(serde_json::to_vec(&row)?.len() < 8192);
+            for field in [
+                "sequence",
+                "qualification_complete",
+                "ready_since_boot_ms",
+                "roots",
+            ] {
+                assert!(row.get(field).is_none());
+            }
+        }
+        Ok(())
     }
     #[test]
     fn plan_binds_one_subject_and_storage_reserve() {

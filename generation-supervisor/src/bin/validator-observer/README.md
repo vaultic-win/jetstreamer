@@ -86,3 +86,26 @@ loss of coverage, and use the existing control protocol to pause further
 work. Pausing preserves running guardians. Assess their live state and
 protection before deciding on any separate intervention. No observer result
 is a replay approval, release, cleanup authorization or proof of delivery.
+
+## Reclaim failures
+
+On a missing scan, an inefficient rolling window or an elevated or repeated
+direct deficit, the observer tries to write one `validator-reclaim-veto-v1`
+record to the journal before exiting with the original error. Its
+`failed_sequence` identifies the first rejected reading. This record ends
+coverage immediately. It never contributes a sample or a watchdog update.
+The write is nonblocking. A missing record on a failed exit leaves the cause
+unconfirmed if the journal has no other evidence.
+
+The record includes the previous and current cumulative counters, the
+rolling baseline, both deltas and the sampling intervals in microseconds.
+The ages of the last max event and previous direct deficit are in
+nanoseconds, with null for unavailable history. The boot and wall clocks
+date the refusal after the reads.
+For local and hierarchical events, `oom` lists oom, oom_kill and
+oom_group_kill. `pressure` lists low, high and sock_throttled. The pressure
+stall averages cover ten seconds. Kernel files are read separately, so a
+scan and its corresponding steal can appear in different readings. Equal
+tick and window deltas may reflect just one event. Preserve any independent
+post-exit readings separately. They cannot reverse a refusal or restore
+coverage across a gap.

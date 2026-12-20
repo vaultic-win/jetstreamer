@@ -9,6 +9,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
 
 const ROOT: &str = "/sys/fs/cgroup";
 const SLICE: &str = "/sys/fs/cgroup/system.slice";
@@ -120,7 +121,7 @@ impl Psi {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 struct Events {
     max: u64,
     oom: [u64; 3],
@@ -157,7 +158,7 @@ impl Events {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 struct Pair {
     local: Events,
     tree: Events,
@@ -219,7 +220,7 @@ impl Reclaim {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize)]
 struct Stats {
     anon_kernel_shmem: u64,
     inactive_file: u64,
@@ -265,6 +266,24 @@ struct Reading {
 }
 
 impl Reading {
+    // Exclude host paths and other service identities. These are the actual
+    // readings used in the verdict, never a resample taken after the fault.
+    fn evidence(&self) -> Value {
+        json!({
+            "available": self.available,
+            "host_psi": self.host_psi,
+            "validator_psi": self.validator_psi,
+            "validator_current": self.current,
+            "validator_limit": self.limit,
+            "validator_swap": self.swap[0],
+            "slice_swap": self.swap[1],
+            "host_oom_kill": self.host_kills,
+            "validator_events": self.validator,
+            "slice_events": self.slice,
+            "stats": self.stats,
+        })
+    }
+
     fn read() -> Result<Self> {
         let validator = Path::new(VALIDATOR);
         let slice = Path::new(SLICE);
@@ -321,6 +340,20 @@ impl Reading {
         self.host_psi.elevated() || self.validator_psi.elevated()
     }
 }
+
+#[derive(Debug)]
+pub(crate) struct ReclaimVeto {
+    message: String,
+    pub evidence: Value,
+}
+
+impl std::fmt::Display for ReclaimVeto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ReclaimVeto {}
 
 pub(crate) struct Memory {
     prior: Reading,
@@ -423,18 +456,49 @@ impl Memory {
             let repeat = self
                 .last_deficit
                 .is_some_and(|at| now.duration_since(at) <= WINDOW);
-            ensure!(
-                validator_max_delta == 0 || (window_5s.scan > 0 && window_5s.scan_direct > 0),
-                "validator max without both scans: max={validator_max_delta} window={window_5s:?}"
-            );
-            ensure!(
-                window_5s.efficient(),
-                "inefficient validator reclaim: max={validator_max_delta} tick={tick:?} window={window_5s:?}"
-            );
-            ensure!(
-                !(short_direct_deficit && (elevated || repeat)),
-                "direct reclaim deficit: elevated={elevated} repeat={repeat} tick={tick:?} window={window_5s:?}"
-            );
+            let veto = |reason: &str, message: String| ReclaimVeto {
+                message,
+                evidence: json!({
+                    "reason": reason,
+                    "tick": tick,
+                    "window_5s": window_5s,
+                    "tick_us": now.duration_since(self.history.back().unwrap().0).as_micros() as u64,
+                    "window_us": now.duration_since(self.history[0].0).as_micros() as u64,
+                    "window_base": base.reclaim,
+                    "previous": self.prior.evidence(),
+                    "current": next.evidence(),
+                    "max_delta": validator_max_delta,
+                    "max_60s": validator_max_60s,
+                    "last_max_age_ns": self.charges.back().map(|(at, _)| now.duration_since(*at).as_nanos() as u64),
+                    "prior_deficit_age_ns": self.last_deficit.map(|at| now.duration_since(at).as_nanos() as u64),
+                    "elevated": elevated,
+                    "repeat": repeat,
+                }),
+            };
+            if validator_max_delta > 0 && (window_5s.scan == 0 || window_5s.scan_direct == 0) {
+                bail!(veto(
+                    "missing_scan",
+                    format!(
+                        "validator max without both scans: max={validator_max_delta} window={window_5s:?}"
+                    )
+                ));
+            }
+            if !window_5s.efficient() {
+                bail!(veto(
+                    "inefficient_window",
+                    format!(
+                        "inefficient validator reclaim: max={validator_max_delta} tick={tick:?} window={window_5s:?}"
+                    )
+                ));
+            }
+            if short_direct_deficit && (elevated || repeat) {
+                bail!(veto(
+                    "direct_deficit",
+                    format!(
+                        "direct reclaim deficit: elevated={elevated} repeat={repeat} tick={tick:?} window={window_5s:?}"
+                    )
+                ));
+            }
         }
         if short_direct_deficit {
             self.last_deficit = Some(now);
@@ -463,6 +527,9 @@ impl Memory {
         Ok(sample)
     }
 }
+
+#[cfg(test)]
+pub(crate) use tests::test_veto;
 
 #[cfg(test)]
 mod tests {
@@ -506,6 +573,111 @@ mod tests {
         let mut m = Memory::new(snapshot(0, 0, 0), t).unwrap();
         m.observe(snapshot(1, 1000, 1000), t + sec(1)).unwrap();
         m
+    }
+
+    pub(crate) fn test_veto() -> ReclaimVeto {
+        let t = Instant::now();
+        seeded(t)
+            .observe(snapshot(2, 2536, 2280), t + sec(7))
+            .unwrap_err()
+            .downcast()
+            .unwrap()
+    }
+
+    #[test]
+    fn isolated_low_window_reports_the_actual_failed_reading() -> Result<()> {
+        let t = Instant::now();
+        let mut m = Memory::new(snapshot(40, 7000, 7000), t)?;
+        for second in 1..=6 {
+            m.observe(snapshot(40, 7000, 7000), t + sec(second))?;
+        }
+        let mut current = snapshot(41, 8536, 8280);
+        current.validator_psi.full = 0.18;
+        let err = m.observe(current, t + sec(7)).unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("inefficient validator reclaim: max=1 ")
+        );
+        let veto = err.downcast_ref::<ReclaimVeto>().unwrap();
+        let e = &veto.evidence;
+        assert_eq!(e["reason"], "inefficient_window");
+        assert_eq!(e["max_delta"], 1);
+        assert_eq!(e["last_max_age_ns"], 0);
+        assert_eq!(e["prior_deficit_age_ns"], Value::Null);
+        assert_eq!(e["window_us"], 5_000_000);
+        assert_eq!(e["tick_us"], 1_000_000);
+        assert_eq!(e["tick"], e["window_5s"]);
+        assert_eq!(e["tick"]["scan_direct"], 1536);
+        assert_eq!(e["tick"]["steal_direct"], 1280);
+        assert_eq!(e["window_base"], e["previous"]["stats"]["reclaim"]);
+        assert_eq!(e["current"]["stats"]["reclaim"]["steal"], 8280);
+        assert_eq!(e["previous"]["validator_events"]["tree"]["max"], 40);
+        assert_eq!(e["current"]["validator_events"]["local"]["max"], 41);
+        assert_eq!(e["current"]["validator_psi"]["full"], 0.18);
+        assert_eq!(e["current"]["host_oom_kill"], 0);
+        assert_eq!(e["current"]["validator_swap"], 0);
+        assert_eq!(e["elevated"], false);
+        assert_eq!(e["repeat"], false);
+        assert_eq!(m.prior.validator.tree.max, 40);
+        Ok(())
+    }
+
+    #[test]
+    fn no_new_max_retains_charge_and_previous_deficit_times() -> Result<()> {
+        let t = Instant::now();
+        let mut m = seeded(t);
+        m.observe(snapshot(1, 1100, 1080), t + sec(2))?;
+        let error = m.observe(snapshot(1, 1200, 1160), t + sec(3)).unwrap_err();
+        let evidence = error.downcast::<ReclaimVeto>().unwrap().evidence;
+        assert_eq!(evidence["reason"], "direct_deficit");
+        assert_eq!(evidence["max_delta"], 0);
+        assert_eq!(evidence["last_max_age_ns"], 2_000_000_000);
+        assert_eq!(evidence["prior_deficit_age_ns"], 1_000_000_000);
+        assert_eq!(evidence["repeat"], true);
+        Ok(())
+    }
+
+    #[test]
+    fn typed_refusals_preserve_thresholds_and_fault_ordering() {
+        let t = Instant::now();
+        let refusal = |s: Reading| {
+            let err = seeded(t).observe(s, t + sec(7)).unwrap_err();
+            err.downcast::<ReclaimVeto>().unwrap().evidence
+        };
+        assert_eq!(refusal(snapshot(2, 1000, 1000))["reason"], "missing_scan");
+        for direct in [true, false] {
+            let mut s = snapshot(2, 2536, 2383);
+            assert!(seeded(t).observe(s.clone(), t + sec(7)).is_ok());
+            if direct {
+                s.stats.reclaim.steal_direct -= 1;
+            } else {
+                s.stats.reclaim.steal -= 1;
+            }
+            assert_eq!(refusal(s)["reason"], "inefficient_window");
+        }
+        let mut s = snapshot(2, 1100, 1080);
+        s.host_psi.some = 0.51;
+        let err = seeded(t).observe(s.clone(), t + sec(2)).unwrap_err();
+        assert_eq!(
+            err.downcast::<ReclaimVeto>().unwrap().evidence["reason"],
+            "direct_deficit"
+        );
+        s.host_kills += 1;
+        let err = seeded(t).observe(s, t + sec(2)).unwrap_err();
+        assert!(err.downcast_ref::<ReclaimVeto>().is_none());
+        assert_eq!(err.to_string(), "host OOM kill counter changed");
+    }
+
+    #[test]
+    fn paired_pages_in_separate_samples_remain_distinct() -> Result<()> {
+        let t = Instant::now();
+        let mut m = Memory::new(snapshot(0, 0, 0), t)?;
+        let a = m.observe(snapshot(24, 330257, 330001), t + sec(1))?;
+        let b = m.observe(snapshot(80, 1095671, 1095671), t + sec(2))?;
+        assert_eq!(a.tick.scan - a.tick.steal, 256);
+        assert_eq!(b.tick.steal - b.tick.scan, 256);
+        assert_eq!(b.window_5s.steal, b.window_5s.scan);
+        Ok(())
     }
 
     #[test]
