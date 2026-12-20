@@ -1233,28 +1233,13 @@ enum Placement {
     Launch(Vec<usize>, u64, u64),
 }
 
-fn dispatch_rank(e: &Epoch, inventory: &[storage::StorageSummary]) -> u8 {
-    match e.phase {
-        Phase::LocalChecks => 0,
-        Phase::Warmup if storage::warmup_ready(e, inventory).unwrap_or(false) => 1,
-        Phase::Warmup => 2,
-        Phase::Reconcile | Phase::Planned | Phase::Preflight | Phase::Acquire
-            if inventory.iter().any(|r| {
-                r.epoch == e.epoch
-                    && r.creator.starts_with("offload-")
-                    && matches!(
-                        r.phase,
-                        storage::Phase::RemoteOnly | storage::Phase::Cleared
-                    )
-            }) =>
-        {
-            2
-        }
-        Phase::Acquire => 3,
-        Phase::Preflight => 4,
-        Phase::Planned if !e.artifacts.is_empty() => 4,
-        _ => 5,
-    }
+use storage::refill_rank as dispatch_rank;
+
+// Queue protection follows the same precedence as dispatch. In particular,
+// the age of a fresh local download cannot consume a return's disk window.
+fn ahead(other: &Epoch, candidate: &Epoch, rows: &[storage::StorageSummary]) -> bool {
+    let key = |e: &Epoch| (dispatch_rank(e, rows), e.since, e.epoch);
+    key(other) < key(candidate)
 }
 
 // The merge runner has one bounded tmpfs inside its 24 GiB cgroup.
@@ -1394,7 +1379,9 @@ fn fit(
     let mut pending = Vec::new();
     let mut running = usize::from(db.config.track_tip && corroborate::pending(&db.conn)?.is_some());
     let mut resuming = 0;
-    let new_intake = matches!(e.phase, Phase::Planned | Phase::Preflight | Phase::Acquire)
+    // A fresh local warmup or diagnostic can consume the last lane
+    // just as easily as intake. Reserve one slot per actual return only.
+    let protect_returns = e.phase != Phase::LocalChecks
         && get::<Option<String>>(&db.conn, "gate:storage")?
             .flatten()
             .is_none();
@@ -1444,9 +1431,12 @@ fn fit(
             if !o.remote && !crate::legacy_exit::idle_claim(db, &other) {
                 return Ok(None);
             }
-        } else if new_intake
+        } else if protect_returns
             && other.imported
             && other.inventory == "missing"
+            && other.restart_after <= at
+            && other.status.is_none()
+            && ready_for_dispatch(db, &other)?
             && cfg.assigned.contains(&other.epoch)
             && !other.held
             && rows.iter().any(|r| {
@@ -1473,7 +1463,7 @@ fn fit(
             ram = ram.saturating_add(model.replay(&other, l.ram_per_lane));
             running += 1;
             resuming += 1;
-        } else if new_intake
+        } else if protect_returns
             && other.phase == Phase::Warmup
             && !other.held
             && !other.imported
@@ -1514,11 +1504,7 @@ fn fit(
             && storage::warmup_ready(&other, &rows).unwrap_or(false)
             && cfg.assigned.contains(&other.epoch)
             && ready_for_dispatch(db, &other)?
-            && !(e.phase == Phase::Warmup && other.phase == Phase::Acquire)
-            && (!matches!(e.phase, Phase::Warmup | Phase::Acquire)
-                || other.phase == Phase::LocalChecks
-                || other.since < e.since
-                || (other.since == e.since && other.epoch < e.epoch))
+            && ahead(&other, e, &rows)
         {
             let bytes = planner::stage_bytes(&other, l);
             pending.push((
@@ -1663,7 +1649,7 @@ fn admit(
             storage::policy::Intent::Offload
                 if e.imported
                     && e.inventory == "missing"
-                    && dispatch_rank(&e, &inventory) == 2
+                    && dispatch_rank(&e, &inventory) == storage::Refill::Restore
                     && offload.is_some()
                     && e.restart_after <= now()
                     && ready_for_dispatch(db, &e)?
@@ -1679,12 +1665,16 @@ fn admit(
             _ => {}
         }
     }
-    // A newly failed replay keeps first refusal on its lane. Existing
-    // backlog can backfill only after normal dispatch and restore choices.
-    if diagnostics && diagnostic::admit(db, cfg, release, hash, &plan, &repairing, true)? {
-        return Ok(true);
-    }
+    // Try deliveries and qualified returns first. A new failure still
+    // precedes fresh work, and older diagnostics can backfill at the end.
+    let mut fresh_diagnostic = diagnostics;
     for mut e in ready {
+        if fresh_diagnostic && dispatch_rank(&e, &inventory) > storage::Refill::Restore {
+            fresh_diagnostic = false;
+            if diagnostic::admit(db, cfg, release, hash, &plan, &repairing, true)? {
+                return Ok(true);
+            }
+        }
         // Reconciliation can precede placement by hours. A replacement
         // controller must still run the approved remedy on this attempt.
         if !gate(
@@ -1856,6 +1846,9 @@ fn admit(
                 &err.to_string(),
             )?;
         }
+        return Ok(true);
+    }
+    if fresh_diagnostic && diagnostic::admit(db, cfg, release, hash, &plan, &repairing, true)? {
         return Ok(true);
     }
     if diagnostics {

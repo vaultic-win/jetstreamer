@@ -162,6 +162,9 @@ pub struct StorageSummary {
     pub consumers: Vec<String>,
     pub measured_free: Option<u64>,
     pub scratch_set: Option<Uuid>,
+    /// Derived from the journal, never trusted from a serialized report.
+    #[serde(skip)]
+    pub(crate) controller_restore: bool,
     /// Includes the index. Old or partly migrated sets may have many more
     /// objects than an equally sized new archive.
     #[serde(default)]
@@ -426,6 +429,13 @@ pub fn explain(db: &Connection, node: &str) -> Result<Vec<StorageSummary>> {
             consumers: a.consumers.iter().cloned().collect(),
             measured_free: a.after,
             scratch_set,
+            controller_restore: a
+                .set
+                .as_ref()
+                .map(|s| s.controller())
+                .transpose()?
+                .flatten()
+                .is_some(),
             scratch_objects,
         });
     }
