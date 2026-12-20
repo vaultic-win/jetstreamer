@@ -171,8 +171,15 @@ fn same_running_policy(mut old: Value, mut new: Value) -> bool {
 
 fn running(db: &State) -> Result<bool> {
     // A parked warmup or the gap between two orders still owns its inputs.
+    // A verified retry can be the only outstanding grant after failed
+    // scratch has been retired and before replacement admission.
     Ok(corroborate::pending(&db.conn)?.is_some()
         || repair::active(db) > 0
+        || db.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM settings WHERE k GLOB 'lane-retry-pending:*')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?
         || db.epochs()?.iter().any(|e| {
             e.operation.is_some()
                 || (!e.imported
@@ -181,8 +188,44 @@ fn running(db: &State) -> Result<bool> {
         }))
 }
 
-// Both releases have explicit exclusive assignments. Only add independently
-// qualified singletons, with no new transfer, cleanup or executable authority.
+// The stock worker from 16f18d80 is the only new runtime qualified for
+// this extension. Its independent epoch still goes through every normal
+// assignment, input, and retry check. No existing order adopts the new pin.
+pub(super) const STORE8: &str = "solana-v1.6.20";
+pub(super) const STORE8_SHA: &str =
+    "f39140b9a9659e7c6e8207076a2d0c560a6b69df42cc92e19a421cf46c2b761c";
+
+fn store8_extension(
+    old: &Config,
+    active: &Release,
+    next: &Config,
+    release: &Release,
+) -> Result<()> {
+    let mut expected = active.clone();
+    let sender = expected
+        .trace_sender
+        .as_mut()
+        .context("missing prior trace enrollment")?;
+    sender.validate(&old.replay)?;
+    ensure!(
+        expected.exclusive == old.assigned
+            && expected.exclusive.insert(232)
+            && expected.exclusive == next.assigned
+            && sender
+                .workers
+                .insert(STORE8.into(), STORE8_SHA.into())
+                .is_none(),
+        "expected only a new epoch 232 and its first stock worker"
+    );
+    sender.validate(&next.replay)?;
+    ensure!(
+        serde_json::to_value(expected)? == serde_json::to_value(release)?
+            && serde_json::to_value(&old.limits)? == serde_json::to_value(&next.limits)?,
+        "stock worker enrollment must preserve every prior release pin and limit"
+    );
+    Ok(())
+}
+
 fn running_renewal(
     db: &State,
     old: &Config,
@@ -199,7 +242,9 @@ fn running_renewal(
             },
         "changed runtime deferred until existing jobs drain"
     );
-    if active.trace_sender != release.trace_sender {
+    if old.replay.workers != next.replay.workers {
+        store8_extension(old, active, next, release)?;
+    } else if active.trace_sender != release.trace_sender {
         // Accept only additive enrollment. Each diagnostic observer has
         // a separate probe. Existing parent and worker pins stay immutable.
         let addition = match (&active.trace_sender, &release.trace_sender) {
@@ -347,6 +392,8 @@ fn running_renewal(
                 && expected_config == serde_json::to_value(next)?,
             "only an isolated additional trace enrollment is allowed while jobs are live"
         );
+    }
+    if active.trace_sender != release.trace_sender {
         // A replay grant can precede preflight by hours. Don't strand that
         // grant or clean up its old cache under a different execution image.
         for &epoch in &old.assigned {
@@ -429,6 +476,11 @@ fn singleton_extension(old: &Config, next: &Config) -> Result<Vec<ReplayPlan>> {
         ensure!(p.private_tail.is_none(), "expected singleton extension");
         allowed.assigned.insert(n);
         let t = &mut allowed.replay;
+        if n == 232 && p.worker.sha256 == STORE8_SHA {
+            t.workers
+                .entry(STORE8.into())
+                .or_insert_with(|| p.worker.clone());
+        }
         t.manifests
             .entry(p.manifest.clone())
             .or_insert_with(|| p.manifest_fingerprint.clone());
@@ -1187,6 +1239,152 @@ mod tests {
         let coverage = cfg.replay.manifest_coverage(&[272, 274]);
         assert!(coverage.cohorts.is_empty());
         assert_eq!(coverage.unresolved, [272, 274]);
+        Ok(())
+    }
+
+    #[test]
+    fn store8_only_extends_an_unclaimed_singleton_without_changing_prior_plans() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let db = State::open(
+            &dir.join("state"),
+            Some(Campaign::new(node()?, 232, 233, dir.join("data"))?),
+            true,
+        )?;
+        let (old, _) = extension(dir)?;
+        let mut row = db.epoch(233)?;
+        row.imported = false;
+        row.phase = Phase::Warmup;
+        row.artifacts.push(Uuid::new_v4());
+        db.save(&mut row, "parked")?;
+        assert!(running(&db)?);
+        let active: Release = serde_json::from_value(json!({
+            "schema":"generation-supervisor-owner-v1","campaign":db.config.id,"node":db.config.node,
+            "boot":boot()?,"destination":old.destination,"exclusive":old.assigned,
+            "rules_sha256":old.rules.sha256,"uploader_sha256":old.uploader.sha256,
+            "source_revision":"1".repeat(40),"transfers":{},"prior_writer_drained":true,
+            "conditional_writes_verified":true,"valid_until":now()+86400,
+            "trace_sender":{"node":{"path":dir.join("trace"),"sha256":sha("trace")},
+                "base_node_sha256":old.replay.node.sha256,"source_revision":"2".repeat(40),
+                "workers":{"solana-v1.7.15":old.replay.workers["solana-v1.7.15"].sha256}}
+        }))?;
+        let mut release = active.clone();
+        release.exclusive.insert(232);
+        release
+            .trace_sender
+            .as_mut()
+            .unwrap()
+            .workers
+            .insert(STORE8.into(), STORE8_SHA.into());
+        let mut next = old.clone();
+        next.ownership.sha256 = sha("renew");
+        next.assigned.insert(232);
+        next.replay.workers.insert(
+            STORE8.into(),
+            replay::Bound {
+                path: dir.join("uninstalled-worker"),
+                sha256: STORE8_SHA.into(),
+            },
+        );
+        let record = |slot: u64| {
+            let h = "1".repeat(32);
+            let uri = format!("gs://mainnet-beta-ledger-us-ny5/{slot}/snapshot-{slot}-{h}.tar.zst");
+            json!({"source":"root","slot":slot,"anchor_slot":slot,"accounts_hash":h,"uri":uri,
+                "versioned_uri":format!("{uri}#987"),"generation":987,"size":42,"extension":".tar.zst",
+                "crc32c":"AAAAAA==","md5_hash":"AAAAAAAAAAAAAAAAAAAAAA=="})
+        };
+        let mut body = json!({"schema":"jetstreamer-gcs-snapshot-preflight-v4",
+            "bucket":"gs://mainnet-beta-ledger-us-ny5","epoch_slots":planner::SLOTS,"first_epoch":232,"last_epoch":232,
+            "verification_cohorts":[{"first_epoch":232,"last_epoch":232,"runtime":STORE8,
+                "accepted_extensions":[".tar.zst",".tar.bz2"],"publication_gate":"all-archives-validated-and-final-root-verified",
+                "bootstrap":record(99_998_794),"root_checkpoints":[record(100_655_540)]}]});
+        body.sort_all_objects();
+        let pin = format!("sha256:{}", sha(serde_json::to_vec(&body)?));
+        let path = dir.join("epoch-232.json");
+        publish(
+            &path,
+            &serde_json::to_vec(&json!({"manifest":body,"manifest_fingerprint":pin}))?,
+        )?;
+        next.replay.manifests.insert(path.clone(), pin);
+        next.replay.manifest_for.insert(232, path);
+        next.replay
+            .readers
+            .insert(232, old.replay.readers[&233].clone());
+        store8_extension(&old, &active, &next, &release)?;
+        assert_eq!(singleton_extension(&old, &next)?, [next.plan(232)?]);
+        assert_eq!(old.plan(233)?, next.plan(233)?);
+        assert_ne!(old.runtime_hash(&active)?, next.runtime_hash(&release)?);
+        let refusal = |c: &Config, r: &Release| {
+            running_renewal(&db, &old, &active, c, r)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(refusal(&next, &release).contains("unclaimed epoch"));
+        let mut e = db.epoch(232)?;
+        e.inventory = "missing".into();
+        e.imported = true;
+        db.save(&mut e, "missing")?;
+        assert!(refusal(&next, &release).contains("unqualified new epoch"));
+        for change in [
+            |c: &mut Config, _: &mut Release| {
+                c.assigned.insert(234);
+            },
+            |_: &mut Config, r: &mut Release| {
+                r.exclusive.remove(&233);
+            },
+            |_: &mut Config, r: &mut Release| {
+                r.valid_until += 1;
+            },
+            |_: &mut Config, r: &mut Release| {
+                r.trace_sender.as_mut().unwrap().node.sha256 = sha("replacement");
+            },
+            |_: &mut Config, r: &mut Release| {
+                r.trace_sender.as_mut().unwrap().workers.remove(STORE8);
+            },
+            |c: &mut Config, _: &mut Release| {
+                c.limits.max_lanes += 1;
+            },
+            |c: &mut Config, r: &mut Release| {
+                c.replay.workers.get_mut(STORE8).unwrap().sha256 = sha("other");
+                r.trace_sender
+                    .as_mut()
+                    .unwrap()
+                    .workers
+                    .insert(STORE8.into(), sha("other"));
+            },
+            |c: &mut Config, r: &mut Release| {
+                c.replay
+                    .workers
+                    .insert("extra".into(), c.replay.node.clone());
+                r.trace_sender
+                    .as_mut()
+                    .unwrap()
+                    .workers
+                    .insert("extra".into(), c.replay.node.sha256.clone());
+            },
+        ] {
+            let (mut c, mut r) = (next.clone(), release.clone());
+            change(&mut c, &mut r);
+            assert!(store8_extension(&old, &active, &c, &r).is_err());
+        }
+        let mut path_drift = next.clone();
+        path_drift
+            .replay
+            .workers
+            .get_mut("solana-v1.7.15")
+            .unwrap()
+            .path = dir.join("changed");
+        assert!(singleton_extension(&old, &path_drift).is_err());
+        assert_eq!(db.epoch(233)?, row);
+        row.artifacts.clear();
+        row.phase = Phase::Reconcile;
+        db.save(&mut row, "retired")?;
+        assert!(!running(&db)?);
+        put(&db.conn, "lane-retry-pending:233", &sha("unrecognized"))?;
+        assert!(running(&db)?);
+        assert!(!refusal(&next, &release).contains("unqualified new epoch"));
+        assert_eq!(db.epoch(233)?, row);
+        assert_eq!(db.epoch(232)?, e);
         Ok(())
     }
 
