@@ -126,10 +126,11 @@ impl Model {
         self.peaks
             .get(&(e.epoch.saturating_sub(1) / 100, e.profile.clone()))
             .map_or(limit, |&peak| {
-                // Keep 50% growth headroom and at least half the hard budget
-                // for a comparable replay. Initial profiles pay the full limit.
-                let peak = peak.max(own_peak);
-                peak.saturating_add(peak / 2).clamp(limit / 2, limit)
+                // Add 33.33% to the larger peak, rounding up to whole bytes.
+                // Widen before multiplying so even an extreme sample caps safely.
+                let peak = u128::from(peak.max(own_peak));
+                let reserve = peak + (peak * 3_333).div_ceil(10_000);
+                reserve.clamp(u128::from(limit / 2), u128::from(limit)) as u64
             })
     }
 

@@ -3217,6 +3217,31 @@ mod tests {
     }
 
     #[test]
+    fn replay_headroom_is_3333_basis_points_above_the_largest_matching_peak() {
+        let (_, mut rows, l, h) = fixture(3);
+        for e in &mut rows[..2] {
+            generating(e, &l);
+        }
+        let limit = l.ram_per_lane;
+        let price = |rows: &[Epoch]| {
+            let model = crate::memory::Model::observe(rows.iter(), "host", &h.boot, AT);
+            model.replay(&rows[2], limit)
+        };
+        assert_eq!(price(&rows), limit / 2);
+        let peak = 80_000_000_000;
+        rows[0].sample.memory.as_mut().unwrap().peak_working = peak;
+        assert_eq!(price(&rows), 106_664_000_000);
+        rows[1].sample.memory.as_mut().unwrap().peak_working = peak + 1;
+        assert_eq!(price(&rows), 106_664_000_002);
+        rows[1].sample.memory.as_mut().unwrap().peak_working = u64::MAX;
+        assert_eq!(price(&rows), limit);
+        rows[1].sample.at -= Sample::FRESH_SECS + 1;
+        assert_eq!(price(&rows), 106_664_000_000);
+        rows[2].profile = "unseen".into();
+        assert_eq!(price(&rows), limit);
+    }
+
+    #[test]
     fn only_current_diagnostic_generation_uses_comparable_memory() {
         let (_, mut rows, l, h) = fixture(2);
         for e in &mut rows {
@@ -3232,7 +3257,7 @@ mod tests {
         let e = &rows[1];
         let limit = l.ram_per_lane;
         let charge = |e: &Epoch, at| model.running(e, limit, "host", &h.boot, at);
-        assert_eq!(charge(e, AT), (150 * GIB, 60 * GIB));
+        assert_eq!(charge(e, AT), ((13_333 * GIB).div_ceil(100), 60 * GIB));
         assert_eq!(charge(e, AT + 21), (limit, 0));
         // Neither other replays nor a new startup learn this diagnostic's peak.
         assert_eq!(model.replay(&rows[0], limit), limit / 2);
@@ -3243,7 +3268,10 @@ mod tests {
         let mut peer = rows[0].clone();
         peer.sample.memory.as_mut().unwrap().peak_working = 90 * GIB;
         let model = crate::memory::Model::observe([&peer].into_iter(), "host", &h.boot, AT);
-        assert_eq!(model.running(&low, limit, "host", &h.boot, AT).0, 135 * GIB);
+        assert_eq!(
+            model.running(&low, limit, "host", &h.boot, AT).0,
+            (119_997 * GIB).div_ceil(1_000)
+        );
         let mutations: &[fn(&mut Epoch)] = &[
             |e| e.sample.slot = None,
             |e| e.sample.slot = Some(e.epoch * SLOTS - 1),
