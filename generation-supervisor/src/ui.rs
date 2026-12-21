@@ -1509,6 +1509,27 @@ impl View {
                 )
             })
             .fold(0u64, |n, s| n.saturating_add(s.bytes));
+        if let Some((plan, overlap, available)) = self.disk_budget() {
+            let need = plan
+                .floor
+                .saturating_add(plan.growth)
+                .saturating_add(overlap);
+            let balance = if need > plan.free {
+                format!("Short {}", size(need - plan.free))
+            } else {
+                format!("Available {}", size(available))
+            };
+            return format!(
+                "{}   Free {}   Reserved {}   {balance}   Growth {}   Safety {}   Transfers {}   Parked {}",
+                label(&self.node),
+                size(plan.free),
+                size(plan.free - available),
+                size(plan.growth),
+                size(plan.floor),
+                size(overlap),
+                size(parked),
+            );
+        }
         match &self.plan {
             Some(p) => format!(
                 "{}   Free {}   Growth {}   Reserve {}   Balance {}{}   Parked {}",
@@ -5383,6 +5404,171 @@ mod tests {
                     .iter()
                     .any(|line| line.to_string().contains("Coordinator"))
             );
+        }
+        Ok(())
+    }
+
+    fn budget_fixture(v: &mut View, overlap: u64) {
+        let p = v.plan.as_ref().unwrap();
+        v.controller = Some(7);
+        v.routes = serde_json::json!({
+            "at": v.at,
+            "plan": p.id,
+            "plan_at": p.at,
+            "controller_generation": 7,
+            "storage_overlap_bytes": overlap,
+            "after_reserves_bytes": p.free.saturating_sub(p.floor).saturating_sub(p.growth).saturating_sub(overlap)
+        });
+    }
+
+    #[test]
+    fn reserved_space_is_a_share_of_plan_free_and_keeps_the_scan_separate() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut v = View::read(&reader)?;
+        budget_fixture(&mut v, 100_000_000_000);
+        v.allocation = Some(crate::accounting::Report {
+            started: v.at - 40,
+            finished: v.at - 32,
+            complete: true,
+            bytes: 900_000_000_000,
+            entries: vec![],
+            disk: Some(crate::accounting::Disk {
+                capacity: 4_000_000_000_000,
+                free: 1_000_000_000_000,
+                cache: 900_000_000_000,
+                ..Default::default()
+            }),
+        });
+        let rows = v.compact_header(215, 52);
+        let text = rows
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        for part in [
+            "Disk used · 75.0%",
+            "■ Free 1.00TB",
+            "Free space 2.00TB",
+            "Reserved 400.0GB (20.0%)",
+            "Growth 100.0GB",
+            "Safety 200.0GB",
+            "Transfers 100.0GB",
+            "Available 1.60TB",
+            "Coordinator breakdown",
+            "Replay cache",
+        ] {
+            assert!(text.contains(part), "missing {part} in {text}");
+        }
+        assert!(v.capacity().contains("1.6TB after reserves"));
+        assert!(v.resources().contains("Reserved 400.0GB   Available 1.6TB"));
+        // A 215-column dashboard gives each bar exactly 82 cells.
+        assert!(text.contains(&format!(
+            "{}{}{}{}",
+            "█".repeat(4),
+            "▓".repeat(8),
+            "░".repeat(4),
+            "▒".repeat(66)
+        )));
+        assert!(text.contains(&format!(
+            "{}{}{}",
+            "█".repeat(18),
+            "▓".repeat(44),
+            "▒".repeat(20)
+        )));
+        for width in 68..=240 {
+            for height in [24, 30] {
+                let header = v.compact_header(width, height);
+                let n = if height == 30 && width >= 90 { 14 } else { 6 };
+                assert!(header[n].to_string().contains("Host 1m"));
+                assert!(
+                    header[..n].iter().all(|row| row.width() == width),
+                    "{width}×{height}"
+                );
+                assert!(
+                    header[..n]
+                        .iter()
+                        .any(|row| row.to_string().contains("Reserved 400.0GB")),
+                    "{width}×{height}"
+                );
+                assert_eq!(
+                    header[..n]
+                        .iter()
+                        .filter(|row| row.to_string().contains("▒▒"))
+                        .count(),
+                    2,
+                    "{width}×{height}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn free_space_never_borrows_a_stale_or_unrelated_reservation() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut v = View::read(&reader)?;
+        budget_fixture(&mut v, 0);
+        let text = |v: &View| {
+            v.compact_header(215, 52)
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert!(text(&v).contains("Reserved 300.0GB (15.0%)"));
+        assert!(!text(&v).contains("Transfers"));
+        for (name, bad) in [
+            ("at", v.at + 1),
+            ("controller_generation", 8),
+            ("plan", 2),
+            ("plan_at", v.at - 10),
+            ("storage_overlap_bytes", 1),
+            ("after_reserves_bytes", 0),
+        ] {
+            let old = v.routes[name].take();
+            assert!(v.disk_budget().is_none());
+            v.routes[name] = bad.into();
+            assert!(!text(&v).contains("Reserved"), "{name}");
+            v.routes[name] = old;
+        }
+        v.at += 71;
+        assert!(v.disk_budget().is_none());
+        assert!(!v.capacity().contains("after reserves"));
+        assert!(text(&v).contains("Disk used · 50.0%"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_free_space_deficit_stops_at_the_free_byte_count() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut v = View::read(&reader)?;
+        for (free, required, expected) in [
+            (0, 10, "No free space"),
+            (100, 100, "Reserved 100B (100.0%)"),
+            (100, u64::MAX, "Over budget"),
+            (100, 0, "Reserved 0B (0.0%)"),
+        ] {
+            let p = v.plan.as_mut().unwrap();
+            p.free = free;
+            p.floor = required;
+            p.growth = 0;
+            v.history[0].free = Some(free);
+            budget_fixture(&mut v, if required == u64::MAX { 1 } else { 0 });
+            let rows = v.compact_header(215, 52);
+            assert!(
+                rows.iter().any(|row| row.to_string().contains(expected)),
+                "{expected}"
+            );
+            assert!(rows.iter().all(|row| row.width() <= 215));
+            if free == 100 && required >= free {
+                assert!(
+                    rows.iter()
+                        .any(|row| row.to_string().contains("Reserved 100B (100.0%)"))
+                );
+            }
         }
         Ok(())
     }

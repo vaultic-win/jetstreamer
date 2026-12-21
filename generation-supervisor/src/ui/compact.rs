@@ -458,6 +458,29 @@ impl View {
             .filter(|p| (0..=70).contains(&self.at.saturating_sub(p.at)))
     }
 
+    /// The routing report takes transfer overlap into account. Pair it with
+    /// its own free-space reading, never with the five-minute allocation scan.
+    pub(super) fn disk_budget(&self) -> Option<(&Plan, u64, u64)> {
+        let plan = self.fresh_plan()?;
+        let r = &self.routes;
+        let at = r["at"].as_i64()?;
+        if r["controller_generation"].as_i64()? != self.controller?
+            || r["plan"].as_i64()? != plan.id
+            || r["plan_at"].as_i64()? != plan.at
+            || !(plan.at..=self.at).contains(&at)
+            || plan.disk_capacity.is_some_and(|c| c == 0 || plan.free > c)
+        {
+            return None;
+        }
+        let overlap = r["storage_overlap_bytes"].as_u64()?;
+        let available = r["after_reserves_bytes"].as_u64()?;
+        let reserved = plan
+            .floor
+            .saturating_add(plan.growth)
+            .saturating_add(overlap);
+        (available == plan.free.saturating_sub(reserved)).then_some((plan, overlap, available))
+    }
+
     fn planned_slots(&self) -> Option<(usize, usize)> {
         let p = self.fresh_plan()?;
         let occupied = self
@@ -582,16 +605,9 @@ impl View {
                     .any(|e| a.contains(&e.epoch) && !e.delivery_complete() && self.storage_lane(e))
             });
         let gate = self.start_gate(no_backfill).unwrap_or("fit required");
-        let disk = if self.routes["at"]
-            .as_i64()
-            .is_some_and(|t| (0..=70).contains(&self.at.saturating_sub(t)))
-        {
-            self.routes["after_reserves_bytes"]
-                .as_u64()
-                .map(|n| format!("  {} after reserves", size(n)))
-        } else {
-            None
-        };
+        let disk = self
+            .disk_budget()
+            .map(|(_, _, available)| format!("  {} after reserves", size(available)));
         let (n, label) = self.lane_activity();
         format!(
             "{n} {label}  {counts}  {held} held  {idle} · {gate}{}",
