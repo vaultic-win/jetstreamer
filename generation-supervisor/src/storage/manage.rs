@@ -624,9 +624,9 @@ fn producer_slots<'a>(
     let mut free = ram.saturating_sub(reserved);
     let fit = (0..slots)
         .take_while(|&i| {
-            let price = candidates.get(i).map_or(limits.ram_per_lane, |e| {
-                model.replay(e, limits.ram_per_lane)
-            });
+            let price = candidates
+                .get(i)
+                .map_or(limits.ram_per_lane, |e| limits.startup_ram(&model, e));
             if free < price {
                 return false;
             }
@@ -761,7 +761,7 @@ fn plan_lanes(
         candidates.into_iter().map(|(_, lane, e)| (lane, e)).unzip();
     let mut effective = limits.clone();
     effective.max_lanes = planner::lane_limit(db, limits)?;
-    let host = planner::host(&db.config.root)?;
+    let host = planner::lane_host(&db.config.root, limits.smt_overflow)?;
     let slots = producer_slots(&host, &effective, busy, t, &db.config.node, &lanes);
     lane_target(d, slots.0, &queue, offers);
     if standby {

@@ -174,6 +174,7 @@ fn same_running_policy(mut old: Value, mut new: Value) -> bool {
         value["ownership"] = Value::Null;
         value["limits"]["max_lanes"] = Value::Null;
         value["limits"]["initial_lanes"] = Value::Null;
+        value["limits"]["smt_overflow"] = Value::Null;
     }
     old == new
 }
@@ -526,12 +527,13 @@ fn singleton_extension(old: &Config, next: &Config) -> Result<Vec<ReplayPlan>> {
 }
 
 #[test]
-fn renewal_only_retunes_the_next_lane_count() {
+fn renewal_only_retunes_future_lane_counts_and_smt_placement() {
     let cfg = json!({"assigned":[201],"ownership":"a","limits":{"max_lanes":5,"ram_per_lane":10,"floor":4}});
     let mut next = cfg.clone();
     next["ownership"] = json!("b");
     next["limits"]["max_lanes"] = json!(8);
     next["limits"]["initial_lanes"] = json!(5);
+    next["limits"]["smt_overflow"] = json!(true);
     assert!(same_running_policy(cfg.clone(), next.clone()));
     for key in ["ram_per_lane", "floor", "cpu_per_lane"] {
         let mut edited = next.clone();

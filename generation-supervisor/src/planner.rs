@@ -165,6 +165,9 @@ pub struct Limits {
     pub staging: u64,
     pub ram_per_lane: u64,
     pub cpu_per_lane: usize,
+    /// Allow distinct logical CPUs on occupied cores for additional lanes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub smt_overflow: bool,
     pub ram_floor: u64,
     pub assume_unblock_secs: i64,
     pub cold_snapshot: u64,
@@ -189,6 +192,7 @@ impl Default for Limits {
             staging: 10 * GB,
             ram_per_lane: 196 * GIB,
             cpu_per_lane: 8,
+            smt_overflow: false,
             ram_floor: 32 * GIB,
             assume_unblock_secs: 10800,
             cold_snapshot: 15 * GB,
@@ -204,6 +208,16 @@ impl Default for Limits {
     }
 }
 impl Limits {
+    /// An SMT trial has to fit the complete warmup before dispatch. Once a
+    /// lane generates, running() prices its actual working set as usual.
+    pub(crate) fn startup_ram(&self, model: &crate::memory::Model, e: &Epoch) -> u64 {
+        if self.smt_overflow {
+            self.ram_per_lane
+        } else {
+            model.replay(e, self.ram_per_lane)
+        }
+    }
+
     pub(crate) fn runtime(&self, phase: Phase) -> u64 {
         match phase {
             Phase::Planned | Phase::Preflight => 180,
@@ -486,6 +500,10 @@ pub(crate) fn available_ram() -> Result<u64> {
 }
 
 pub fn host(path: &Path) -> Result<Host> {
+    lane_host(path, false)
+}
+
+pub(crate) fn lane_host(path: &Path, smt_overflow: bool) -> Result<Host> {
     let ram = available_ram()?;
     let st = fs::read_to_string("/proc/self/status")?;
     let allowed = parse_cpu(
@@ -496,6 +514,10 @@ pub fn host(path: &Path) -> Result<Host> {
     let mut avoid = BTreeSet::new();
     let mut cores = vec![];
     for cpu in allowed {
+        if smt_overflow {
+            cores.push(cpu);
+            continue;
+        }
         if avoid.contains(&cpu) {
             continue;
         }
@@ -1261,6 +1283,7 @@ fn task<'a>(
         needs[i] = Use {
             lanes: 1,
             ram: match i {
+                INTAKE if l.smt_overflow && !live => l.ram_per_lane,
                 INTAKE => l.ram_per_lane.min(4 * GIB),
                 REPLAY | DIAGNOSTIC => l.ram_per_lane,
                 _ => publisher_ram(l),
@@ -1796,7 +1819,7 @@ fn scoped_forecast(
         // Upcoming replays, including those currently downloading, get
         // the same physical reservation as a new start in engine::fit.
         if j.needs[REPLAY].lanes != 0 && !(j.live() && window(j.stages[0].phase) == REPLAY) {
-            j.needs[REPLAY].ram = model.replay(e, l.ram_per_lane);
+            j.needs[REPLAY].ram = l.startup_ram(&model, e);
         }
         if j.live()
             && let Some(stage) = j.stages.first()
@@ -2091,7 +2114,7 @@ impl Concurrency {
     }
     fn limit(&self, l: &Limits) -> usize {
         // One additional slot tests the next level. It still needs the
-        // ordinary live RAM, disk, physical cores and execution approval.
+        // ordinary live RAM, disk, affinity and execution approval.
         self.target(l).saturating_add(1).min(l.max_lanes)
     }
 }
@@ -2128,7 +2151,7 @@ fn summarize_history(c: &Connection, current: i64) -> Result<()> {
 pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
     let storage = storage::explain(&db.conn, &db.config.node)?;
     let rows = db.epochs()?;
-    let h = host(&db.config.root)?;
+    let h = lane_host(&db.config.root, l.smt_overflow)?;
     let at = now();
     let mut history = get::<ratio::History>(&db.conn, ratio::KEY)?.unwrap_or_default();
     let mut scale = get::<Concurrency>(&db.conn, SCALE_KEY)?.unwrap_or_default();
@@ -3321,6 +3344,30 @@ mod tests {
         rows[1].since = AT - 300;
         rows[1].sample.diagnostic_progress_at = Some(AT - Sample::FRESH_SECS - 1);
         assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn smt_overflow_prices_full_startup_and_only_discounts_live_generation() -> Result<()> {
+        let (c, mut rows, mut l, mut h) = fixture(9);
+        assert!(serde_json::to_value(&l)?.get("smt_overflow").is_none());
+        l.max_lanes = 9;
+        h.cores = (0..128).collect();
+        for e in &mut rows[..8] {
+            generating(e, &l);
+        }
+        let model = crate::memory::Model::observe(rows.iter(), "host", &h.boot, AT);
+        let price = model.replay(&rows[0], l.ram_per_lane);
+        assert_eq!(price, 98 * GIB);
+        h.ram = l.ram_floor + 8 * (price - 60 * GIB) + l.ram_per_lane - 1;
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 9);
+        l.smt_overflow = true;
+        assert_eq!(l.startup_ram(&model, &rows[8]), l.ram_per_lane);
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 8);
+        h.ram += 1;
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 9);
+        h.cores.truncate(64);
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 8);
         Ok(())
     }
 
