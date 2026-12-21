@@ -1117,17 +1117,75 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
     }
 }
 
+fn siblings(cpu: usize) -> Result<BTreeSet<usize>> {
+    planner::parse_cpu(&fs::read_to_string(format!(
+        "/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
+    ))?)
+}
+
 fn cpu_candidates(cores: &[usize], in_use: &BTreeSet<usize>) -> Result<Vec<usize>> {
-    let mut out = vec![];
-    for &c in cores {
-        let siblings = planner::parse_cpu(&fs::read_to_string(format!(
-            "/sys/devices/system/cpu/cpu{c}/topology/thread_siblings_list"
-        ))?)?;
-        if siblings.is_disjoint(in_use) {
-            out.push(c)
+    lane_cpus(cores, in_use, in_use, siblings)
+}
+
+// Prefer idle cores. With SMT overflow only another lane can share a
+// physical core. Keep protected cores (repair, capture) entirely free.
+// Select at most one eligible logical CPU per core for this order.
+fn lane_cpus(
+    allowed: &[usize],
+    busy: &BTreeSet<usize>,
+    protected: &BTreeSet<usize>,
+    topology: impl Fn(usize) -> Result<BTreeSet<usize>>,
+) -> Result<Vec<usize>> {
+    let mut selected = BTreeSet::new();
+    let mut idle = Vec::new();
+    let mut shared = Vec::new();
+    for &cpu in allowed {
+        if busy.contains(&cpu) || selected.contains(&cpu) {
+            continue;
         }
+        let group = topology(cpu)?;
+        ensure!(group.contains(&cpu), "invalid CPU sibling group");
+        if !group.is_disjoint(protected) || !group.is_disjoint(&selected) {
+            continue;
+        }
+        if group.is_disjoint(busy) {
+            idle.push(cpu);
+        } else {
+            shared.push(cpu);
+        }
+        selected.extend(group);
     }
-    Ok(out)
+    idle.extend(shared);
+    Ok(idle)
+}
+
+#[test]
+fn smt_overflow_uses_only_unassigned_siblings_after_idle_cores() -> Result<()> {
+    let allowed = (0..128).collect::<Vec<_>>();
+    let pairs = |cpu: usize| Ok(BTreeSet::from([cpu, cpu ^ 64]));
+    let mut busy = (0..64).collect::<BTreeSet<_>>();
+    assert!(lane_cpus(&allowed, &busy, &busy, pairs)?.is_empty());
+    let protected = BTreeSet::from([127]);
+    let free = lane_cpus(&allowed, &busy, &protected, pairs)?;
+    assert_eq!(free, (64..127).collect::<Vec<_>>());
+    busy.extend(&free[..8]);
+    assert_eq!(
+        lane_cpus(&allowed, &busy, &protected, pairs)?,
+        (72..127).collect::<Vec<_>>()
+    );
+    busy.remove(&8);
+    busy.remove(&2);
+    // 66 is occupied. CPU 2 may only be chosen after idle CPU 8.
+    assert_eq!(
+        lane_cpus(&[2, 66, 8, 72, 127], &busy, &protected, pairs)?,
+        vec![8, 2]
+    );
+    assert_eq!(
+        lane_cpus(&[2, 66, 8, 72, 127], &busy, &busy, pairs)?,
+        vec![8]
+    );
+    assert!(lane_cpus(&[2], &busy, &protected, |_| Ok(BTreeSet::new())).is_err());
+    Ok(())
 }
 
 /// Idle work only has queue priority. It does not yet own space. Protect
@@ -1309,8 +1367,8 @@ fn fit(
         e.private_tail == cfg.replay.private_tails.get(&e.epoch).copied(),
         "private tail budget changed since enrollment"
     );
-    let h = planner::host(&db.config.root)?;
     let l = &cfg.limits;
+    let h = planner::lane_host(&db.config.root, l.smt_overflow)?;
     if (e.phase != Phase::LocalChecks && h.map_limit < l.vm_maps)
         || get::<bool>(&db.conn, "pressure")?.unwrap_or(false)
     {
@@ -1379,6 +1437,7 @@ fn fit(
             in_use.insert(*cpu);
         }
     }
+    let protected = in_use.clone();
     let obs = planner::observations(&db.conn)?;
     let at = now();
     let epochs = db.epochs()?;
@@ -1436,7 +1495,7 @@ fn fit(
             // epoch can have further pieces still waiting in remote storage.
             let pending_bytes = store(db)?.portable_remaining(other.epoch, &rows)?;
             returns.add(
-                model.replay(&other, l.ram_per_lane),
+                l.startup_ram(&model, &other),
                 other
                     .snapshot_bytes
                     .max(l.cold_snapshot)
@@ -1463,7 +1522,7 @@ fn fit(
             // capacity. The transfer overlap already includes staging while
             // downloading and the snapshot itself is charged by the device.
             returns.add(
-                model.replay(&other, l.ram_per_lane),
+                l.startup_ram(&model, &other),
                 planner::stage_bytes(&other, l),
             );
         } else if matches!(
@@ -1491,7 +1550,11 @@ fn fit(
     disk = disk.saturating_add(returns.disk);
     ram = ram.saturating_add(returns.ram);
     disk = disk.saturating_add(queue_charge(h.free.saturating_sub(disk), &mut pending));
-    let mut free = cpu_candidates(&h.cores, &in_use)?;
+    let mut free = if l.smt_overflow {
+        lane_cpus(&h.cores, &in_use, &protected, siblings)?
+    } else {
+        cpu_candidates(&h.cores, &in_use)?
+    };
     // Keep the failed lane's physical cores when still available. A queued
     // reproduction must never displace an owner to reclaim old affinity.
     if let Some(prior) = reproduce
@@ -1525,12 +1588,12 @@ fn fit(
     let peak = remaining
         .checked_add(restore.map_or(0, |(_, bytes)| bytes))
         .context("restore peak overflow")?;
-    // The smaller physical reservation is for placement only. Order.memory
-    // still installs the full, immutable cgroup limit.
-    let reserve = if e.phase == Phase::Warmup && reproduce.is_none() {
-        model.replay(e, ram_cost)
-    } else {
-        ram_cost
+    // In overflow mode require warmup capacity even before starting a
+    // smaller intake. The order still gets its exact stage-specific cap.
+    let reserve = match e.phase {
+        Phase::Planned | Phase::Acquire if l.smt_overflow => l.ram_per_lane,
+        Phase::Warmup if reproduce.is_none() => l.startup_ram(&model, e),
+        _ => ram_cost,
     };
     let open = planner::lane_limit(db, l)?.saturating_sub(running);
     if !returns.has_room(open, free.len(), l.cpu_per_lane) || h.ram < ram.saturating_add(reserve) {
@@ -1556,7 +1619,12 @@ fn fit(
     }
     Ok(Some(match restore {
         Some((id, _)) => Placement::Restore(id),
-        None => Placement::Launch(free[..l.cpu_per_lane].to_vec(), ram_cost, cost),
+        None => {
+            // Apply the preference before canonicalizing the selected set.
+            free.truncate(l.cpu_per_lane);
+            free.sort_unstable();
+            Placement::Launch(free, ram_cost, cost)
+        }
     }))
 }
 // This state is a preference, not a reservation. Recompute all hard
